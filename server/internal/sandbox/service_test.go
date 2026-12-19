@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b/e2btest"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
@@ -282,7 +285,12 @@ func TestReclaimMissedHeartbeatProviderPausesOnItsOwn(t *testing.T) {
 	}
 	// A new server process reconciles and records the provider's pause.
 	svc2 := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
-		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) { return e.drivers[row.ID], nil }},
+		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+			if d, ok := e.drivers[row.ID]; ok {
+				return d, nil
+			}
+			return nil, errors.New("not a test service")
+		}},
 		Billing: e.bill, Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, Scope: e.svc.Scope()})
 	if err := svc2.LoadServices(context.Background()); err != nil {
 		t.Fatal(err)
@@ -567,7 +575,12 @@ func TestReclaimMissedHeartbeatProviderKillsByDefault(t *testing.T) {
 		}
 	}
 	svc2 := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
-		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) { return e.drivers[row.ID], nil }},
+		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+			if d, ok := e.drivers[row.ID]; ok {
+				return d, nil
+			}
+			return nil, errors.New("not a test service")
+		}},
 		Billing: e.bill, Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, Scope: e.svc.Scope()})
 	if err := svc2.LoadServices(context.Background()); err != nil {
 		t.Fatal(err)
@@ -575,5 +588,987 @@ func TestReclaimMissedHeartbeatProviderKillsByDefault(t *testing.T) {
 	svc2.Reconcile(context.Background())
 	if r := e.get(st.Row.ID); r.State != protocol.CloudSandboxKilled {
 		t.Fatalf("after restart: %s (events %v)", r.State, eventTypes(e.events(st.Row.ID)))
+	}
+}
+
+func TestAdminOverviewAndServiceCapabilitiesConfig(t *testing.T) {
+	store := openStore(t)
+	ctx := context.Background()
+	cfg, err := sandbox.LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Provider = "e2b"
+	cfg.Template = "ubuntu-24-04"
+	svc := sandbox.New(sandbox.Options{
+		Store:  store,
+		Config: cfg,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				var ec protocol.CloudServiceE2BConfig
+				_ = json.Unmarshal(row.Config, &ec)
+				tpl := ec.Template
+				if tpl == "" {
+					tpl = cfg.Template
+				}
+				return fake.New(fake.Options{
+					Record:      true,
+					PTY:         true,
+					Ports:       true,
+					Desktop:     ec.Desktop == "true",
+					DesktopPort: ec.DesktopPort,
+					Template:    tpl,
+					OS:          "ubuntu-24.04",
+				}), nil
+			},
+		},
+		Billing: NoopBillingForTest{},
+		Scope:   "test-caps",
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	name := "caps-" + uuid.NewString()[:8]
+	sizes := []protocol.CloudSize{
+		{ID: "large", Label: "Large", VCPU: 4, MemoryMB: 8192, DiskMB: 40960, Template: "ubuntu-24-04"},
+	}
+	saved, err := svc.SaveService(ctx, "", protocol.CloudServiceInput{
+		Name:     &name,
+		Provider: "e2b",
+		APIKey:   "e2b_test_secret_1234",
+		E2B: &protocol.CloudServiceE2BConfig{
+			APIURL:      "https://api.sandbox.test",
+			Template:    "ubuntu-24-04",
+			Desktop:     "true",
+			DesktopPort: 6080,
+		},
+		Sizes: &sizes,
+	})
+	if err != nil {
+		t.Fatalf("SaveService: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, saved.ID)
+	})
+	if saved.Capabilities == nil || !saved.Capabilities.PTY || !saved.Capabilities.Desktop || !saved.Capabilities.Ports || saved.Capabilities.DesktopPort != 6080 || saved.Capabilities.Template != "ubuntu-24-04" {
+		t.Fatalf("saved capabilities: %+v", saved.Capabilities)
+	}
+	if len(saved.Sizes) != 1 || saved.Sizes[0].Template != "ubuntu-24-04" {
+		t.Fatalf("saved sizes: %+v", saved.Sizes)
+	}
+
+	// AdminOverview exposes deployment defaults + service capabilities.
+	ov, err := svc.AdminOverview(ctx)
+	if err != nil {
+		t.Fatalf("AdminOverview: %v", err)
+	}
+	if ov.DefaultTemplate != "ubuntu-24-04" || ov.DefaultSize != "large" || len(ov.Sizes) < 2 {
+		t.Fatalf("overview defaults: template=%q defaultSize=%q sizes=%+v", ov.DefaultTemplate, ov.DefaultSize, ov.Sizes)
+	}
+
+	// Updating desktop=false takes effect immediately on SaveService (no stale DB capabilities),
+	// and uppercase/padded config strings are normalized before storing.
+	updated, err := svc.SaveService(ctx, saved.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{
+			APIURL:          " https://api.sandbox.test ",
+			Template:        " debian-12 ",
+			Desktop:         " FALSE ",
+			MemorySnapshots: " Auto ",
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveService patch: %v", err)
+	}
+	if updated.Capabilities == nil || updated.Capabilities.Desktop || updated.Capabilities.DesktopPort != 0 || updated.Capabilities.Template != "debian-12" {
+		t.Fatalf("patched capabilities: %+v", updated.Capabilities)
+	}
+	if updated.E2B == nil || updated.E2B.Desktop != "false" || updated.E2B.MemorySnapshots != "auto" || updated.E2B.Template != "debian-12" {
+		t.Fatalf("normalized e2b config: %+v", updated.E2B)
+	}
+
+	// Non-E2B (fake) provider must not inherit TON618_E2B_TEMPLATE.
+	fakeEnv := newEnv(t, func(c *sandbox.Config) { c.Template = "ubuntu-24-04" }, "local-fake")
+	if info := fakeEnv.svc.PrimaryProviderInfo(); info == nil || info.Template != "" {
+		t.Fatalf("fake provider must not inherit E2B default template: %+v", info)
+	}
+
+	// Env-seeded service preserves custom size overrides across LoadServices/seedEnvService,
+	// and HealthCheckAll broadcasts OnServiceChange when detected capabilities change on a healthy service.
+	cfgEnv, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfgEnv.Provider = "e2b"
+	cfgEnv.Template = "ton618-agent"
+	cfgEnv.EnvE2B.APIKey = "e2b_env_secret_1234"
+	var serviceChanges int
+	var detectDesktop bool
+	envSvc := sandbox.New(sandbox.Options{
+		Store:  store,
+		Config: cfgEnv,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				return &dynamicCapsDriver{
+					Driver: fake.New(fake.Options{Record: true, PTY: true, Ports: true}),
+					check: func() sandbox.Capabilities {
+						return sandbox.Capabilities{
+							Isolation: sandbox.IsolationContainer,
+							PTY:       true,
+							Ports:     true,
+							Desktop:   detectDesktop,
+							Template:  "ton618-agent",
+						}
+					},
+				}, nil
+			},
+		},
+		OnServiceChange: func() { serviceChanges++ },
+		Billing:         NoopBillingForTest{},
+		Scope:           "test-env-caps",
+	})
+	if err := envSvc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, sandbox.EnvServiceID)
+	})
+	envSizes := []protocol.CloudSize{{ID: "large", Label: "Large", VCPU: 4, MemoryMB: 8192, DiskMB: 40960, Template: "ubuntu-24-04"}}
+	savedEnv, err := envSvc.SaveService(ctx, sandbox.EnvServiceID, protocol.CloudServiceInput{Sizes: &envSizes})
+	if err != nil {
+		t.Fatalf("SaveService env sizes: %v", err)
+	}
+	if len(savedEnv.Sizes) != 1 || savedEnv.Sizes[0].Template != "ubuntu-24-04" {
+		t.Fatalf("env service sizes must survive seedEnvService reload: %+v", savedEnv.Sizes)
+	}
+	// First health check marks service healthy (desktop=false).
+	envSvc.HealthCheckAll(ctx)
+	beforeChanges := serviceChanges
+	// Second health check keeps health="healthy" but detects desktop=true -> must still notify clients.
+	detectDesktop = true
+	envSvc.HealthCheckAll(ctx)
+	if serviceChanges <= beforeChanges {
+		t.Fatalf("HealthCheckAll must trigger OnServiceChange when detected capabilities change (before=%d after=%d)", beforeChanges, serviceChanges)
+	}
+	// Reloading from Postgres JSONB and re-running HealthCheckAll with unchanged capabilities must NOT emit a spurious broadcast.
+	if err := envSvc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	afterReload := serviceChanges
+	envSvc.HealthCheckAll(ctx)
+	if serviceChanges != afterReload {
+		t.Fatalf("unchanged capabilities after JSONB reload must not emit OnServiceChange (before=%d after=%d)", afterReload, serviceChanges)
+	}
+
+	// Invalid desktop mode / port refused (including reserved envd port 49983).
+	if _, err := svc.SaveService(ctx, saved.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{Desktop: "bogus"},
+	}); err == nil {
+		t.Fatal("invalid desktop mode must be rejected")
+	}
+	if _, err := svc.SaveService(ctx, saved.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{DesktopPort: 70000},
+	}); err == nil {
+		t.Fatal("invalid desktopPort must be rejected")
+	}
+	if _, err := svc.SaveService(ctx, saved.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{DesktopPort: sandbox.EnvdPort},
+	}); err == nil {
+		t.Fatal("reserved envd port 49983 must be rejected as desktopPort")
+	}
+}
+
+type dynamicCapsDriver struct {
+	*fake.Driver
+	check func() sandbox.Capabilities
+}
+
+func (d *dynamicCapsDriver) Capabilities() sandbox.Capabilities { return d.check() }
+func (d *dynamicCapsDriver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.CheckResult {
+	caps := d.check()
+	return sandbox.CheckResult{OK: true, Steps: []sandbox.CheckStep{{Name: "health", OK: true}}, Caps: &caps}
+}
+
+type NoopBillingForTest struct{}
+
+func (NoopBillingForTest) AdmitSandbox(context.Context, string) (bool, string, string) {
+	return true, "", ""
+}
+func (NoopBillingForTest) RecordSandboxUsage(context.Context, sandbox.SandboxUsage) error {
+	return nil
+}
+
+// Finding 10: bad E2B config with persisted DB capabilities (even if a factory returns a typed-nil
+// *e2b.Driver alongside an error) must never panic LoadServices/ServiceViews/HealthCheckAll; only
+// that service becomes misconfigured while healthy sibling services keep working.
+func TestLoadServicesBadE2BConfigWithCachedCapsDoesNotPanic(t *testing.T) {
+	store := openStore(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+	badID := "svc_bad_" + suffix
+	goodID := "svc_good_" + suffix
+
+	badCfg, _ := json.Marshal(protocol.CloudServiceE2BConfig{APIURL: "ftp://invalid.example", Template: "ton618-agent"})
+	if _, err := store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: badID, Name: "bad-" + suffix, Provider: "e2b", Enabled: true, Priority: 0, Source: "db",
+		Config: badCfg, APIKey: "e2b_bad_key",
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	cachedCaps := json.RawMessage(`{"id":"e2b","template":"ton618-agent","desktop":true,"hints":{"configFingerprint":"abc","template":"ton618-agent","desktop":true,"detectedFSOnly":true}}`)
+	if err := store.SetCloudServiceHealth(ctx, badID, db.CloudServiceHealthUpdate{
+		Health: string(protocol.CloudServiceHealthy), CheckedAt: time.Now(), Capabilities: cachedCaps,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	goodSrv := e2btest.New(e2btest.Options{APIKey: "e2b_good_key"})
+	defer goodSrv.Close()
+	goodCfg, _ := json.Marshal(protocol.CloudServiceE2BConfig{APIURL: goodSrv.URL, SandboxURL: goodSrv.URL, Template: "ton618-agent"})
+	if _, err := store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: goodID, Name: "good-" + suffix, Provider: "e2b", Enabled: true, Priority: 1, Source: "db",
+		Config: goodCfg, APIKey: "e2b_good_key",
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = ANY($1)`, []string{badID, goodID})
+	})
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	svc := sandbox.New(sandbox.Options{
+		Store: store, Config: cfg, Scope: "test-bad-e2b-" + suffix,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			// Intentionally returns e2b.New directly (typed nil on error) to prove LoadServices guards it too.
+			sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				var c protocol.CloudServiceE2BConfig
+				_ = json.Unmarshal(row.Config, &c)
+				return e2b.New(e2b.Config{APIKey: row.APIKey, APIURL: c.APIURL, SandboxURL: c.SandboxURL, Template: c.Template})
+			},
+		},
+		Billing: NoopBillingForTest{},
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatalf("LoadServices: %v", err)
+	}
+	if !svc.Enabled() {
+		t.Fatal("healthy sibling service must keep Cloud enabled")
+	}
+	svc.HealthCheckAll(ctx)
+	views, err := svc.ServiceViews(ctx)
+	if err != nil {
+		t.Fatalf("ServiceViews: %v", err)
+	}
+	var sawBad, sawGood bool
+	for _, v := range views {
+		if v.ID == badID {
+			sawBad = true
+			if v.Health != protocol.CloudServiceMisconfig || v.HealthError == "" {
+				t.Fatalf("bad service should be misconfigured, got %+v", v)
+			}
+		}
+		if v.ID == goodID {
+			sawGood = true
+			if v.Health != protocol.CloudServiceHealthy {
+				t.Fatalf("good sibling service should stay healthy, got %+v", v)
+			}
+		}
+	}
+	if !sawBad || !sawGood {
+		t.Fatalf("missing services in views: bad=%v good=%v", sawBad, sawGood)
+	}
+}
+
+type connectRecordingDriver struct {
+	*fake.Driver
+	mu          sync.Mutex
+	connectTTLs []time.Duration
+}
+
+func (d *connectRecordingDriver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	d.mu.Lock()
+	d.connectTTLs = append(d.connectTTLs, timeout)
+	d.mu.Unlock()
+	return d.Driver.Connect(ctx, meta, ref, timeout)
+}
+
+func (d *connectRecordingDriver) lastConnectTTL() time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.connectTTLs) == 0 {
+		return 0
+	}
+	return d.connectTTLs[len(d.connectTTLs)-1]
+}
+
+// Finding 31: WakeForThread on an already-running idle sandbox with a +60m manual Extend must
+// preserve the extended DB ExpiresAt and pass at least remaining+idleGrace (bounded by MaxRun)
+// to Connect instead of truncating to TurnLeaseTTL.
+func TestWakePreservesManualTimeExtension(t *testing.T) {
+	store := openStore(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+
+	wsRow, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "wake-ext-" + suffix, Slug: "wake-ext-" + suffix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+
+	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "wake-ext", Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+
+	svcID := "svc_wake_" + suffix
+	baseDrv := fake.New(fake.Options{Record: true, TickEvery: 50 * time.Millisecond})
+	defer baseDrv.Close()
+	recDrv := &connectRecordingDriver{Driver: baseDrv}
+	if _, err := store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: svcID, Name: "wake-" + suffix, Provider: "fake", Enabled: true, Priority: 0, Source: "db", Config: json.RawMessage(`{}`),
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	cfg.IdleAfter = 2 * time.Minute
+	cfg.TurnLeaseTTL = 5 * time.Minute
+	cfg.ReconcileEvery = 30 * time.Second
+	cfg.MaxRun = 2 * time.Hour
+
+	svc := sandbox.New(sandbox.Options{
+		Store: store, Config: cfg, Scope: "wake-ext-" + suffix,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				if row.ID != svcID {
+					return nil, errors.New("not this test service")
+				}
+				return recDrv, nil
+			},
+		},
+		Billing: NoopBillingForTest{}, Nodes: &nodes{up: map[string]bool{"*": true}}, ServerWSURL: "ws://test/ws/nodes",
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	req := sandbox.StartRequest{WorkspaceID: wsRow.ID, ThreadID: th.ID, OwnerUserID: "usr_1"}
+	row, err := svc.WakeForThread(ctx, req, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "usr_1"})
+	if err != nil {
+		t.Fatalf("initial WakeForThread: %v", err)
+	}
+
+	// User manually extends running idle sandbox by +60m.
+	extRow, err := svc.Extend(ctx, row.ID, 60, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "usr_1"})
+	if err != nil {
+		t.Fatalf("Extend: %v", err)
+	}
+	if extRow.ExpiresAt == nil || time.Until(*extRow.ExpiresAt) < 55*time.Minute {
+		t.Fatalf("expected ~60m extension, got %v", extRow.ExpiresAt)
+	}
+
+	// Second WakeForThread reconnects to the already-running idle sandbox: must NOT shorten ExpiresAt or provider TTL!
+	woken, err := svc.WakeForThread(ctx, req, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "usr_1"})
+	if err != nil {
+		t.Fatalf("second WakeForThread: %v", err)
+	}
+	if woken.ID != row.ID {
+		t.Fatalf("expected same sandbox %s, got %s", row.ID, woken.ID)
+	}
+	if woken.ExpiresAt == nil || woken.ExpiresAt.Before(extRow.ExpiresAt.Add(-time.Second)) {
+		t.Fatalf("WakeForThread shortened manual extension: before=%v after=%v", extRow.ExpiresAt, woken.ExpiresAt)
+	}
+	if gotTTL := recDrv.lastConnectTTL(); gotTTL < 59*time.Minute {
+		t.Fatalf("Connect TTL must preserve extended remaining+idleGrace, got %s", gotTTL)
+	}
+}
+
+// Finding 30 (service half): TouchInteractive keeps a sandbox alive past a short IdleAfter while
+// respecting MaxRun (stops extending once MaxRun elapses).
+func TestTouchInteractiveRefreshesShortIdleAndRespectsMaxRun(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	var clockMu sync.Mutex
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	store := openStore(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+	wsRow, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "touch-" + suffix, Slug: "touch-" + suffix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "touch", Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+
+	svcID := "svc_touch_" + suffix
+	drv := fake.New(fake.Options{Record: true, Clock: clock, TickEvery: time.Hour})
+	defer drv.Close()
+	if _, err := store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: svcID, Name: "touch-" + suffix, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	cfg.IdleAfter = 10 * time.Second
+	cfg.MaxRun = 25 * time.Second
+	cfg.ReconcileEvery = time.Second
+
+	svc := sandbox.New(sandbox.Options{
+		Store: store, Config: cfg, Scope: "touch-" + suffix, Clock: clock,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				if row.ID != svcID {
+					return nil, errors.New("other")
+				}
+				return drv, nil
+			},
+		},
+		Billing: NoopBillingForTest{}, Nodes: &nodes{up: map[string]bool{"*": true}}, ServerWSURL: "ws://test/ws/nodes",
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	row, err := svc.WakeForThread(ctx, sandbox.StartRequest{WorkspaceID: wsRow.ID, ThreadID: th.ID}, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxDeadline := row.LastRunningAt.Add(cfg.MaxRun)
+
+	// Touch at +5s (well before 10s IdleAfter) extends ExpiresAt to +15s; reconciler keeps it alive at +12s.
+	advance(5 * time.Second)
+	if err := svc.TouchInteractive(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	advance(7 * time.Second) // now = +12s (> original 10s IdleAfter, < +15s refreshed deadline)
+	svc.Reconcile(ctx)
+	got, err := store.GetCloudSandbox(ctx, row.ID)
+	if err != nil || got.State != protocol.CloudSandboxRunning {
+		t.Fatalf("sandbox should stay running past initial IdleAfter when touched: state=%s err=%v", got.State, err)
+	}
+
+	// Touch at +20s must clamp ExpiresAt to MaxRun (+25s), never +30s!
+	advance(8 * time.Second) // now = +20s
+	if err := svc.TouchInteractive(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = store.GetCloudSandbox(ctx, row.ID)
+	if got.ExpiresAt == nil || got.ExpiresAt.After(maxDeadline.Add(time.Second)) {
+		t.Fatalf("TouchInteractive must clamp ExpiresAt to MaxRun (%v), got %v", maxDeadline, got.ExpiresAt)
+	}
+}
+
+// Findings 33, 34, 36, 38: Service desktop lifecycle with real e2b.Driver against e2btest:
+// - MarkDesktopUnavailable recovers on next HealthCheckAll when template probe reports Desktop:true;
+// - PortTarget / DesktopPortTarget reject reserved envd port 49983;
+// - Incomplete cached Conn (missing TrafficAccessToken) refreshes via Connect, and InvalidateConn drops cache;
+// - Per-template capabilities: desktop size works under headless default, legacy headless sandbox is rejected under desktop default, snapshot sandbox inherits size/default template.
+func TestServiceDesktopCapabilitiesConnRefreshAndEnvdPort(t *testing.T) {
+	store := openStore(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+
+	wsRow, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "desk-" + suffix, Slug: "desk-" + suffix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+
+	e2bSrv := e2btest.New(e2btest.Options{
+		APIKey:  "e2b_k",
+		Desktop: true,
+		Templates: map[string]e2btest.TemplateMeta{
+			"headless-default": {
+				OS:           "debian-12",
+				Capabilities: &e2btest.TemplateCapabilities{PTY: true, Desktop: false, Ports: true},
+			},
+			"ubuntu-desktop": {
+				OS:           "ubuntu-24.04",
+				Capabilities: &e2btest.TemplateCapabilities{PTY: true, Desktop: true, Ports: true, DesktopPort: 6090},
+			},
+		},
+	})
+	defer e2bSrv.Close()
+
+	// 1. Service with headless default template + desktop per-size template override.
+	headlessSvcID := "svc_hl_" + suffix
+	headlessCfg, _ := json.Marshal(protocol.CloudServiceE2BConfig{
+		APIURL: e2bSrv.URL, SandboxURL: e2bSrv.URL, Template: "headless-default", Desktop: "auto",
+	})
+	if _, err := store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: headlessSvcID, Name: "hl-" + suffix, Provider: "e2b", Enabled: true, Priority: 0, Source: "db",
+		Config: headlessCfg, APIKey: "e2b_k",
+		Sizes: []protocol.CloudSize{
+			{ID: "large", Label: "Large", VCPU: 4, MemoryMB: 8192, DiskMB: 40960},
+			{ID: "desktop", Label: "Desktop", VCPU: 4, MemoryMB: 8192, DiskMB: 40960, Template: "ubuntu-desktop"},
+		},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	// 2. Service with desktop default template (used to test legacy headless sandbox + MarkDesktopUnavailable recovery).
+	desktopSvcID := "svc_dk_" + suffix
+	desktopCfg, _ := json.Marshal(protocol.CloudServiceE2BConfig{
+		APIURL: e2bSrv.URL, SandboxURL: e2bSrv.URL, Template: "ubuntu-desktop", Desktop: "auto",
+	})
+	if _, err := store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: desktopSvcID, Name: "dk-" + suffix, Provider: "e2b", Enabled: true, Priority: 1, Source: "db",
+		Config: desktopCfg, APIKey: "e2b_k",
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = ANY($1)`, []string{headlessSvcID, desktopSvcID})
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = ANY($1)`, []string{headlessSvcID, desktopSvcID})
+	})
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	cfg.Sizes = []sandbox.Size{
+		{ID: "large", Label: "Large", VCPU: 4, MemoryMB: 8192, DiskMB: 40960},
+		{ID: "desktop", Label: "Desktop", VCPU: 4, MemoryMB: 8192, DiskMB: 40960, Template: "ubuntu-desktop"},
+	}
+
+	svc := sandbox.New(sandbox.Options{
+		Store: store, Config: cfg, Scope: "desk-caps-" + suffix,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				var c protocol.CloudServiceE2BConfig
+				_ = json.Unmarshal(row.Config, &c)
+				d, err := e2b.New(e2b.Config{
+					APIKey: row.APIKey, APIURL: c.APIURL, SandboxURL: c.SandboxURL,
+					Template: c.Template, Desktop: c.Desktop, DesktopPort: c.DesktopPort,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return d, nil
+			},
+		},
+		Billing: NoopBillingForTest{}, Nodes: &nodes{up: map[string]bool{"*": true}},
+		ServerWSURL: "ws://test/ws/nodes", NoPrepare: true,
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc.HealthCheckAll(ctx)
+
+	// Finding 33: MarkDesktopUnavailable disables Desktop, and next HealthCheckAll recovers it when template reports Desktop:true.
+	if info := svc.ProviderInfoFor(desktopSvcID); info == nil || !info.Desktop {
+		t.Fatalf("desktop service should have Desktop=true after health check: %+v", info)
+	}
+	svc.MarkDesktopUnavailable(ctx, desktopSvcID)
+	if info := svc.ProviderInfoFor(desktopSvcID); info == nil || info.Desktop {
+		t.Fatalf("MarkDesktopUnavailable should disable Desktop: %+v", info)
+	}
+	svc.HealthCheckAll(ctx)
+	if info := svc.ProviderInfoFor(desktopSvcID); info == nil || !info.Desktop {
+		t.Fatalf("HealthCheckAll with trusted Desktop:true template probe must recover Desktop: %+v", info)
+	}
+
+	// Finding 38a: Under headless default service, a sandbox created with the "desktop" size override
+	// (Template="ubuntu-desktop", DesktopPort=6090) MUST succeed on EnsureDesktop, CheckDesktopStatus,
+	// ResizeDesktop, and DesktopPortTarget (targeting port 6090).
+	thDesk, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "th-desk", Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), thDesk.ID) })
+	deskSB, err := svc.WakeForThread(ctx, sandbox.StartRequest{
+		WorkspaceID: wsRow.ID, ThreadID: thDesk.ID, Size: "desktop",
+	}, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"})
+	if err != nil {
+		t.Fatalf("WakeForThread desktop size: %v", err)
+	}
+	if deskSB.ServiceID != headlessSvcID || deskSB.Template != "ubuntu-desktop" {
+		t.Fatalf("expected sandbox on headlessSvc with template ubuntu-desktop, got svc=%s tpl=%s", deskSB.ServiceID, deskSB.Template)
+	}
+	st, err := svc.EnsureDesktop(ctx, deskSB.ID, 1280, 800)
+	if err != nil || !st.Running {
+		t.Fatalf("EnsureDesktop on per-size desktop template under headless default failed: %v %+v", err, st)
+	}
+	if _, err := svc.CheckDesktopStatus(ctx, deskSB.ID); err != nil {
+		t.Fatalf("CheckDesktopStatus on per-size desktop template failed: %v", err)
+	}
+	if _, err := svc.ResizeDesktop(ctx, deskSB.ID, 1024, 768); err != nil {
+		t.Fatalf("ResizeDesktop on per-size desktop template failed: %v", err)
+	}
+	pt, err := svc.DesktopPortTarget(ctx, deskSB.ID, "", 0)
+	if err != nil {
+		t.Fatalf("DesktopPortTarget on per-size desktop template failed: %v", err)
+	}
+	if pt.Headers.Get("E2b-Sandbox-Port") != "6090" {
+		t.Fatalf("expected per-size template port 6090, got %q", pt.Headers.Get("E2b-Sandbox-Port"))
+	}
+
+	// Finding 34: Service.PortTarget and Service.DesktopPortTarget must refuse reserved envd port 49983.
+	if _, err := svc.PortTarget(ctx, deskSB.ID, sandbox.EnvdPort, "/", false); !errors.Is(err, sandbox.ErrReservedPort) {
+		t.Fatalf("Service.PortTarget(49983) = %v, want ErrReservedPort", err)
+	}
+	if _, err := svc.DesktopPortTarget(ctx, deskSB.ID, "/websockify", sandbox.EnvdPort); !errors.Is(err, sandbox.ErrReservedPort) {
+		t.Fatalf("Service.DesktopPortTarget(49983) = %v, want ErrReservedPort", err)
+	}
+
+	// Finding 38b: Under desktop default service, a legacy headless sandbox (Template="headless-default")
+	// MUST be rejected cleanly with ErrDesktopUnsupported across all desktop endpoints.
+	legacyRef := "fk-legacy-" + suffix
+	e2bSrv.Inject(legacyRef, map[string]string{"ton618.scope": "desk-caps-" + suffix})
+	legacyRow, err := store.CreateCloudSandbox(ctx, db.CloudSandboxRow{
+		ID: sandbox.NewSandboxID(), RequestID: sandbox.NewRequestID(), WorkspaceID: wsRow.ID,
+		Kind: string(protocol.CloudSandboxKindPrebuild), Provider: "e2b", Template: "headless-default",
+		StartedFrom: "template", Size: "large", RequestedAt: time.Now(),
+	}, db.CloudEventRow{Type: protocol.CloudEventRequested})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := store.TransitionCloudSandbox(ctx, legacyRow.ID, legacyRow.StateVersion, protocol.CloudSandboxRunning, db.CloudSandboxPatch{
+		ServiceID: strp(desktopSvcID), ProviderRef: strp(legacyRef), AccessToken: strp("tok-" + legacyRef),
+		StartedAt: &now, LastRunningAt: &now,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.EnsureDesktop(ctx, legacyRow.ID, 1024, 768); !errors.Is(err, sandbox.ErrDesktopUnsupported) {
+		t.Fatalf("EnsureDesktop on legacy headless sandbox = %v, want ErrDesktopUnsupported", err)
+	}
+	if _, err := svc.CheckDesktopStatus(ctx, legacyRow.ID); !errors.Is(err, sandbox.ErrDesktopUnsupported) {
+		t.Fatalf("CheckDesktopStatus on legacy headless sandbox = %v, want ErrDesktopUnsupported", err)
+	}
+	if _, err := svc.ResizeDesktop(ctx, legacyRow.ID, 1024, 768); !errors.Is(err, sandbox.ErrDesktopUnsupported) {
+		t.Fatalf("ResizeDesktop on legacy headless sandbox = %v, want ErrDesktopUnsupported", err)
+	}
+	if _, err := svc.DesktopPortTarget(ctx, legacyRow.ID, "", 0); !errors.Is(err, sandbox.ErrDesktopUnsupported) {
+		t.Fatalf("DesktopPortTarget on legacy headless sandbox = %v, want ErrDesktopUnsupported", err)
+	}
+
+	// Finding 38c: Snapshot-started sandbox on desktop default service inherits default template capabilities.
+	snapRef := "fk-snap-" + suffix
+	e2bSrv.Inject(snapRef, map[string]string{"ton618.scope": "desk-caps-" + suffix})
+	snapRow, err := store.CreateCloudSandbox(ctx, db.CloudSandboxRow{
+		ID: sandbox.NewSandboxID(), RequestID: sandbox.NewRequestID(), WorkspaceID: wsRow.ID,
+		Kind: string(protocol.CloudSandboxKindPrebuild), Provider: "e2b", Template: "sandbox/my-repo:main",
+		StartedFrom: "snapshot", SnapshotRef: "sandbox/my-repo:main", Size: "large", RequestedAt: time.Now(),
+	}, db.CloudEventRow{Type: protocol.CloudEventRequested})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionCloudSandbox(ctx, snapRow.ID, snapRow.StateVersion, protocol.CloudSandboxRunning, db.CloudSandboxPatch{
+		ServiceID: strp(desktopSvcID), ProviderRef: strp(snapRef), AccessToken: strp("tok-" + snapRef),
+		StartedAt: &now, LastRunningAt: &now,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ptSnap, err := svc.DesktopPortTarget(ctx, snapRow.ID, "", 0); err != nil || ptSnap.Headers.Get("E2b-Sandbox-Port") != "6090" {
+		t.Fatalf("DesktopPortTarget on snapshot sandbox under desktop default failed: err=%v hdr=%+v", err, ptSnap.Headers)
+	}
+}
+
+type flakyTrafficConnDriver struct {
+	sandbox.Driver
+	connectCalls atomic.Int32
+	tokenSeq     atomic.Int32
+	omitToken    atomic.Bool
+}
+
+func (d *flakyTrafficConnDriver) UsesTrafficAccessToken() bool { return true }
+
+func (d *flakyTrafficConnDriver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox.CreateSpec) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	c, info, res, err := d.Driver.Create(ctx, meta, spec)
+	if err == nil && d.omitToken.Load() {
+		// Simulate initial Create/cache having Ref + AccessToken but empty TrafficAccessToken.
+		c.TrafficAccessToken = ""
+	}
+	return c, info, res, err
+}
+
+func (d *flakyTrafficConnDriver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	d.connectCalls.Add(1)
+	c, info, res, err := d.Driver.Connect(ctx, meta, ref, timeout)
+	if err != nil {
+		return c, info, res, err
+	}
+	if d.omitToken.Load() {
+		c.TrafficAccessToken = ""
+		return c, info, res, nil
+	}
+	n := d.tokenSeq.Add(1)
+	c.TrafficAccessToken = "traffic-fresh-" + string(rune('0'+n))
+	return c, info, res, nil
+}
+
+func (d *flakyTrafficConnDriver) PortTarget(c sandbox.Conn, meta sandbox.CallMeta, port int, path string, websocket bool) (sandbox.PortTarget, error) {
+	return d.Driver.(sandbox.PortRouter).PortTarget(c, meta, port, path, websocket)
+}
+
+// Finding 36: An incomplete cached Conn (Ref!="" but TrafficAccessToken=="") must NOT short-circuit
+// forever in ensureDesktopConn; it refreshes via Connect when needed, caches once recovered, and
+// InvalidateConn drops the cache so the next call fetches a fresh token.
+func TestEnsureDesktopConnRefreshesMissingTrafficTokenAndInvalidateConn(t *testing.T) {
+	store := openStore(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+
+	wsRow, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "conn-" + suffix, Slug: "conn-" + suffix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "conn", Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+
+	e2bSrv := e2btest.New(e2btest.Options{APIKey: "k", Desktop: true})
+	defer e2bSrv.Close()
+	baseDrv, err := e2b.New(e2b.Config{APIKey: "k", APIURL: e2bSrv.URL, SandboxURL: e2bSrv.URL, Template: "ton618-agent", Desktop: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flaky := &flakyTrafficConnDriver{Driver: baseDrv}
+	flaky.omitToken.Store(true)
+
+	svcID := "svc_conn_" + suffix
+	cfgJSON, _ := json.Marshal(protocol.CloudServiceE2BConfig{APIURL: e2bSrv.URL, SandboxURL: e2bSrv.URL, Template: "ton618-agent", Desktop: "true"})
+	if _, err := store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: svcID, Name: "conn-" + suffix, Provider: "e2b", Enabled: true, Source: "db", Config: cfgJSON, APIKey: "k",
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	svc := sandbox.New(sandbox.Options{
+		Store: store, Config: cfg, Scope: "conn-" + suffix,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				if row.ID != svcID {
+					return nil, errors.New("other")
+				}
+				return flaky, nil
+			},
+		},
+		Billing: NoopBillingForTest{}, Nodes: &nodes{up: map[string]bool{"*": true}},
+		ServerWSURL: "ws://test/ws/nodes", NoPrepare: true,
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create sandbox while TrafficAccessToken is omitted -> s.conns caches incomplete Conn (TrafficAccessToken == "").
+	sb, err := svc.WakeForThread(ctx, sandbox.StartRequest{WorkspaceID: wsRow.ID, ThreadID: th.ID}, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Now upstream recovers and starts returning TrafficAccessToken on Connect.
+	flaky.omitToken.Store(false)
+	before := flaky.connectCalls.Load()
+	pt1, err := svc.DesktopPortTarget(ctx, sb.ID, "", 0)
+	if err != nil {
+		t.Fatalf("DesktopPortTarget #1: %v", err)
+	}
+	if got := pt1.Headers.Get("e2b-traffic-access-token"); got != "traffic-fresh-1" {
+		t.Fatalf("expected refreshed traffic token traffic-fresh-1, got %q", got)
+	}
+	if flaky.connectCalls.Load() != before+1 {
+		t.Fatalf("expected 1 Connect refresh for incomplete cached conn, got %d", flaky.connectCalls.Load()-before)
+	}
+
+	// Second call must hit the now-complete cache without another Connect.
+	pt2, err := svc.DesktopPortTarget(ctx, sb.ID, "", 0)
+	if err != nil {
+		t.Fatalf("DesktopPortTarget #2: %v", err)
+	}
+	if pt2.Headers.Get("e2b-traffic-access-token") != "traffic-fresh-1" || flaky.connectCalls.Load() != before+1 {
+		t.Fatalf("expected cached token without extra Connect: tok=%q calls=%d", pt2.Headers.Get("e2b-traffic-access-token"), flaky.connectCalls.Load()-before)
+	}
+
+	// InvalidateConn drops the cached conn so the next call refreshes via Connect again.
+	svc.InvalidateConn(sb.ID)
+	pt3, err := svc.DesktopPortTarget(ctx, sb.ID, "", 0)
+	if err != nil {
+		t.Fatalf("DesktopPortTarget #3 after InvalidateConn: %v", err)
+	}
+	if got := pt3.Headers.Get("e2b-traffic-access-token"); got != "traffic-fresh-2" {
+		t.Fatalf("expected fresh token traffic-fresh-2 after InvalidateConn, got %q", got)
+	}
+	if flaky.connectCalls.Load() != before+2 {
+		t.Fatalf("expected Connect refresh after InvalidateConn, got %d", flaky.connectCalls.Load()-before)
+	}
+}
+
+// Finding 39: Switching a service's memorySnapshots from "false" to "auto" (or changing endpoint/
+// template/desktop config) must clear stale persisted capabilities on upsert AND never poison
+// memory snapshots via SeedCapabilities; meanwhile rotating API key with unchanged config keeps
+// runtime-detected FS-only hints.
+func TestConfigChangeClearsStaleCapabilitiesAndPreservesMemorySnapshots(t *testing.T) {
+	store := openStore(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+
+	srvMem := e2btest.New(e2btest.Options{
+		APIKey: "k1",
+		Templates: map[string]e2btest.TemplateMeta{
+			"ton618-agent": {OS: "ubuntu-24.04", Capabilities: &e2btest.TemplateCapabilities{PTY: true, Desktop: true, Ports: true, DesktopPort: 6080}},
+		},
+	})
+	defer srvMem.Close()
+	srvFS := e2btest.New(e2btest.Options{
+		APIKey: "k1",
+		FSOnly: true,
+		Templates: map[string]e2btest.TemplateMeta{
+			"ton618-agent": {OS: "ubuntu-24.04", Capabilities: &e2btest.TemplateCapabilities{PTY: true, Desktop: true, Ports: true, DesktopPort: 6080}},
+		},
+	})
+	defer srvFS.Close()
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	cfg.Template = "ton618-agent"
+
+	makeSvc := func() *sandbox.Service {
+		s := sandbox.New(sandbox.Options{
+			Store: store, Config: cfg, Scope: "cfg-caps-" + suffix,
+			Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+				sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+					var c protocol.CloudServiceE2BConfig
+					_ = json.Unmarshal(row.Config, &c)
+					d, err := e2b.New(e2b.Config{
+						APIKey: row.APIKey, APIURL: c.APIURL, SandboxURL: c.SandboxURL, Domain: c.Domain,
+						MemorySnapshots: c.MemorySnapshots, Desktop: c.Desktop, DesktopPort: c.DesktopPort,
+						Template: c.Template,
+					})
+					if err != nil {
+						return nil, err
+					}
+					return d, nil
+				},
+			},
+			Billing: NoopBillingForTest{},
+		})
+		if err := s.LoadServices(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	svc := makeSvc()
+	name := "mem-" + suffix
+	created, err := svc.SaveService(ctx, "", protocol.CloudServiceInput{
+		Name: &name, Provider: "e2b", APIKey: "k1",
+		E2B: &protocol.CloudServiceE2BConfig{
+			APIURL: srvMem.URL, SandboxURL: srvMem.URL, Template: "ton618-agent",
+			MemorySnapshots: "false", Desktop: "auto",
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveService initial: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, created.ID)
+	})
+
+	// Run health check while memorySnapshots="false": persists capabilities with memoryPause=false.
+	svc.HealthCheckAll(ctx)
+	rowBefore, err := store.GetCloudService(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prevInfo protocol.CloudProviderInfo
+	if err := json.Unmarshal(rowBefore.Capabilities, &prevInfo); err != nil || prevInfo.ID != "e2b" || prevInfo.MemoryPause {
+		t.Fatalf("expected persisted capabilities with memoryPause=false, got err=%v raw=%s", err, string(rowBefore.Capabilities))
+	}
+
+	// Switch memorySnapshots from "false" -> "auto": upsert must clear stale DB capabilities AND
+	// driver must immediately advertise MemoryPause=true, MemorySnapshot=true (including after restart).
+	updated, err := svc.SaveService(ctx, created.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{
+			APIURL: srvMem.URL, SandboxURL: srvMem.URL, Template: "ton618-agent",
+			MemorySnapshots: "auto", Desktop: "auto",
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveService switch to auto: %v", err)
+	}
+	if updated.Capabilities == nil || !updated.Capabilities.MemoryPause || !updated.Capabilities.MemorySnapshot {
+		t.Fatalf("switching memorySnapshots false->auto must restore memory snapshots: %+v", updated.Capabilities)
+	}
+	rowAfter, err := store.GetCloudService(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(rowAfter.Capabilities) != "{}" {
+		t.Fatalf("changing service config must clear stale DB capabilities, got %s", string(rowAfter.Capabilities))
+	}
+
+	// Reload on a fresh Service instance (simulating server restart): MemoryPause must stay true.
+	svc2 := makeSvc()
+	if info := svc2.ProviderInfoFor(created.ID); info == nil || !info.MemoryPause || !info.MemorySnapshot {
+		t.Fatalf("after restart with auto mode, memory snapshots must stay enabled: %+v", info)
+	}
+
+	// Now point the service to an FS-only endpoint in "auto" mode, persist capabilities, and verify
+	// that updating only the API key (config unchanged) preserves DB capabilities, while changing
+	// apiUrl clears them again.
+	if _, err := svc2.SaveService(ctx, created.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{
+			APIURL: srvFS.URL, SandboxURL: srvFS.URL, Template: "ton618-agent",
+			MemorySnapshots: "auto", Desktop: "auto",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc2.HealthCheckAll(ctx)
+	rowFS, _ := store.GetCloudService(ctx, created.ID)
+	if len(rowFS.Capabilities) <= 2 {
+		t.Fatalf("expected capabilities persisted after health check, got %s", string(rowFS.Capabilities))
+	}
+	// API key rotation with unchanged config keeps persisted capabilities.
+	if _, err := svc2.SaveService(ctx, created.ID, protocol.CloudServiceInput{APIKey: "k1"}); err != nil {
+		t.Fatal(err)
+	}
+	rowRotated, _ := store.GetCloudService(ctx, created.ID)
+	if string(rowRotated.Capabilities) == "{}" {
+		t.Fatalf("API key rotation with unchanged config should preserve capabilities, got %s", string(rowRotated.Capabilities))
+	}
+	// Changing endpoint clears persisted capabilities.
+	if _, err := svc2.SaveService(ctx, created.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{
+			APIURL: srvMem.URL, SandboxURL: srvMem.URL, Template: "ton618-agent",
+			MemorySnapshots: "auto", Desktop: "auto",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rowMoved, _ := store.GetCloudService(ctx, created.ID)
+	if string(rowMoved.Capabilities) != "{}" {
+		t.Fatalf("changing apiUrl/sandboxUrl must clear stale capabilities, got %s", string(rowMoved.Capabilities))
 	}
 }

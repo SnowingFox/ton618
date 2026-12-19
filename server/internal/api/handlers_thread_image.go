@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -14,6 +15,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/drive"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
@@ -92,29 +96,73 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "target not found")
 		return
 	}
-	rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "node_offline", "Your device is offline")
-		return
-	}
-	execTarget, err := rt.Target(tgtCfg)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "target_error", err.Error())
-		return
-	}
 
+	isCloud := tgtCfg.Kind == protocol.TargetKindCloud || isCloudTargetID(thread.TargetID)
 	cwd := strings.TrimSpace(thread.WorktreePath)
 	if cwd == "" {
 		cwd = strings.TrimSpace(thread.Cwd)
 	}
-	if cwd == "" && thread.ProjectID != "" {
-		if proj, pErr := s.db.GetProject(r.Context(), thread.ProjectID); pErr == nil {
-			cwd = strings.TrimSpace(proj.Cwd)
+	if isCloud {
+		// Never resolve a cloud thread's relative image path against a local device's project cwd.
+		if cwd == "" {
+			cwd = protocol.MachineWorkspaceRoot
+		}
+	} else {
+		if cwd == "" && thread.ProjectID != "" {
+			if proj, pErr := s.db.GetProject(r.Context(), thread.ProjectID); pErr == nil {
+				cwd = strings.TrimSpace(proj.Cwd)
+			}
+		}
+		if cwd == "" {
+			cwd = strings.TrimSpace(tgtCfg.DefaultCwd)
 		}
 	}
-	if cwd == "" {
-		cwd = strings.TrimSpace(tgtCfg.DefaultCwd)
+
+	// Enforce captain read access BEFORE reading live from the sandbox (not just in offline
+	// fallback) whenever imgPath targets `.drive` on a thread belonging to a captain.
+	if isSandboxDriveImagePath(cwd, imgPath) {
+		if captainID := s.driveCaptainIDForImageThread(r.Context(), thread); captainID != "" {
+			if !s.canReadCaptainDriveForImage(r, thread.WorkspaceID, captainID) {
+				writeError(w, http.StatusNotFound, "not_found", "image not found")
+				return
+			}
+		}
 	}
+
+	var execTarget target.ExecutionTarget
+	if isCloud {
+		var cErr error
+		tgtCfg, execTarget, cErr = s.cloudExecTarget(r.Context(), tgtCfg, thread.ID)
+		if cErr != nil && strings.TrimSpace(thread.ParentThreadID) != "" {
+			tgtCfg, execTarget, cErr = s.cloudExecTarget(r.Context(), tgtCfg, thread.ParentThreadID)
+		}
+		if cErr != nil {
+			if s.tryServeDriveFallbackImage(w, r, thread, imgPath) {
+				return
+			}
+			if errors.Is(cErr, errSandboxNotRunning) {
+				writeSandboxNotRunning(w)
+				return
+			}
+			writeError(w, http.StatusBadRequest, "target_error", cErr.Error())
+			return
+		}
+	} else {
+		rt, ok := s.resolveTargetNode(tgtCfg)
+		if !ok {
+			if s.tryServeDriveFallbackImage(w, r, thread, imgPath) {
+				return
+			}
+			writeError(w, http.StatusServiceUnavailable, "node_offline", "Your device is offline")
+			return
+		}
+		execTarget, err = rt.Target(tgtCfg)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "target_error", err.Error())
+			return
+		}
+	}
+
 	if cwd == "" && !strings.HasPrefix(imgPath, "/") && !strings.HasPrefix(imgPath, "~/") {
 		writeError(w, http.StatusBadRequest, "validation_error", "relative image path needs a thread working directory")
 		return
@@ -122,6 +170,9 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 
 	img, status, code, msg := readTargetImage(r.Context(), execTarget, threadImagePathExpr(cwd, imgPath), imageConditionsFrom(r))
 	if status != http.StatusOK {
+		if status == http.StatusNotFound && s.tryServeDriveFallbackImage(w, r, thread, imgPath) {
+			return
+		}
 		writeError(w, status, code, msg)
 		return
 	}
@@ -144,6 +195,88 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(img.data)
 	}
+}
+
+// isSandboxDriveImagePath reports whether imgPath (either directly or resolved against cwd)
+// points inside a `.drive` mirror folder.
+func isSandboxDriveImagePath(cwd, imgPath string) bool {
+	if _, ok := drive.ExtractSandboxDriveRelPath(imgPath); ok {
+		return true
+	}
+	clean := strings.ReplaceAll(strings.TrimSpace(imgPath), "\\", "/")
+	if !strings.HasPrefix(clean, "/") && !strings.HasPrefix(clean, "~/") && strings.TrimSpace(cwd) != "" {
+		clean = path.Clean(path.Join(strings.ReplaceAll(strings.TrimSpace(cwd), "\\", "/"), clean))
+	} else {
+		clean = path.Clean(clean)
+	}
+	if _, ok := drive.ExtractSandboxDriveRelPath(clean); ok {
+		return true
+	}
+	for _, seg := range strings.Split(clean, "/") {
+		if seg == drive.SandboxDriveDirName {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) driveCaptainIDForImageThread(ctx context.Context, thread protocol.Thread) string {
+	resolve := func(t protocol.Thread) string {
+		switch {
+		case t.IsCaptain:
+			return t.ID
+		case strings.TrimSpace(t.IntegrationBotID) != "":
+			return strings.TrimSpace(t.IntegrationBotID)
+		case strings.TrimSpace(t.CaptainID) != "":
+			return strings.TrimSpace(t.CaptainID)
+		default:
+			return ""
+		}
+	}
+	if id := resolve(thread); id != "" {
+		return id
+	}
+	if pid := strings.TrimSpace(thread.ParentThreadID); pid != "" && s.db != nil {
+		if parent, err := s.db.GetThread(ctx, pid); err == nil && parent.WorkspaceID == thread.WorkspaceID {
+			return resolve(parent)
+		}
+	}
+	return ""
+}
+
+func (s *Server) canReadCaptainDriveForImage(r *http.Request, workspaceID, captainID string) bool {
+	if s.db == nil || strings.TrimSpace(captainID) == "" {
+		return false
+	}
+	bot, err := s.db.GetThread(r.Context(), captainID)
+	if err != nil || !bot.IsCaptain || bot.WorkspaceID != workspaceID {
+		return false
+	}
+	p := auth.FromContext(r.Context())
+	return s.canAccessThread(p, bot) || s.turnThreadOwnsCaptainDrive(r, bot.ID)
+}
+
+// tryServeDriveFallbackImage serves an image from Captain Drive when imgPath points inside
+// `/workspace/.drive/...` or `.drive/...` and the thread belongs to a captain (TON-222), so
+// transcript images referencing the sandbox Drive folder survive idle sandbox reclaim.
+func (s *Server) tryServeDriveFallbackImage(w http.ResponseWriter, r *http.Request, thread protocol.Thread, imgPath string) bool {
+	if s.drive == nil || !s.drive.Ready() {
+		return false
+	}
+	relPath, ok := drive.ExtractSandboxDriveRelPath(imgPath)
+	if !ok {
+		return false
+	}
+	captainID := s.driveCaptainIDForImageThread(r.Context(), thread)
+	if captainID == "" || !s.canReadCaptainDriveForImage(r, thread.WorkspaceID, captainID) {
+		return false
+	}
+	meta, err := s.drive.LookupFileMeta(r.Context(), captainID, relPath, 0)
+	if err != nil {
+		return false
+	}
+	s.streamDriveFileMeta(w, r, meta)
+	return true
 }
 
 // imageConditions is what the browser already holds, evaluated on the device by readTargetImage.

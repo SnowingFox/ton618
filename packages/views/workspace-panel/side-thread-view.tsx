@@ -2,6 +2,7 @@ import * as React from "react";
 import { GitFork } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
+  isQueuedSendResponse,
   isSteeredTurnResponse,
   newId,
   useCancelTurn,
@@ -17,7 +18,8 @@ import {
   type Thread,
   type TurnAttachment,
 } from "@ton618/core";
-import { cn, toast } from "@ton618/ui";
+import {
+  Button, cn, toast } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
 import { isCheckoutPreparing } from "../thread/checkout-status-model";
@@ -173,6 +175,10 @@ export function SideThreadView({
             }
             return;
           }
+          if (isQueuedSendResponse(res)) {
+            useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId);
+            return;
+          }
           useThreadStreamStore.getState().replaceOptimisticTurn(sideThreadId, tempId, res);
         },
         onError: (err) => {
@@ -316,14 +322,14 @@ export function SideThreadDivider({
         <GitFork aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />
         <span className="shrink-0">Side thread of</span>
         {parent ? (
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={onOpenParent}
             title={parent.title}
             className="min-w-0 cursor-pointer truncate text-[var(--text-link)] outline-none hover:underline focus-visible:underline"
           >
             {parent.title || parent.code || "the main thread"}
-          </button>
+          </Button>
         ) : (
           <span className="inline-block h-3 w-24 animate-pulse rounded-sm bg-secondary" />
         )}

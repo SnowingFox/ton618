@@ -19,8 +19,7 @@ import {
   type MachineSize,
   type MachineView,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -224,11 +223,11 @@ export function MachineActionsMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={`More actions for ${machine.name}`}
+            label={`More actions for ${machine.name}`}
             disabled={machine.optimistic}
           />
         }
@@ -358,7 +357,7 @@ export function MachineCard({
         selected ? "bg-card-hover" : "hover:bg-card-hover",
       )}
     >
-      <button
+      <Button variant="ghost"
         type="button"
         onClick={onOpen}
         disabled={machine.optimistic}
@@ -402,7 +401,7 @@ export function MachineCard({
             )}
           </span>
         </span>
-      </button>
+      </Button>
 
       <MachineTimer machine={machine} now={now} className="max-md:hidden" />
 

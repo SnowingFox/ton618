@@ -32,6 +32,8 @@ func RunToProtocol(r db.AutomationRunRow) protocol.AutomationRun {
 		ThreadTitle:  r.ThreadTitle,
 		TurnID:       r.TurnID,
 		CostUSD:      r.CostUSD,
+		RetryAt:      ts(r.RetryAt),
+		RetryCount:   r.RetryCount,
 		CreatedAt:    ts(&created),
 		StartedAt:    ts(r.StartedAt),
 		FinishedAt:   ts(r.FinishedAt),

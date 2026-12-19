@@ -20,6 +20,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
@@ -552,6 +553,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		editors = append([]string{owningBot.CreatedByUserID}, owningBot.EditorUserIDs...)
 		if visibility == "" {
 			visibility = owningBot.Visibility
+		} else if owningBot.Visibility == "private" && visibility == "workspace" {
+			if ws, err := s.db.GetWorkspace(ctx, wsID); err != nil || ws.AllowPrivateThreads {
+				writeError(w, http.StatusConflict, "visibility_mismatch", "cannot create a workspace-visible crew thread under a private captain")
+				return
+			}
 		}
 	}
 	if visibility != "private" && visibility != "workspace" {
@@ -754,7 +760,8 @@ var allowedAttachmentImageMIME = map[string]bool{
 
 func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+	th, ok := s.loadAccessibleThread(w, r, id)
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -805,12 +812,28 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if protocol.IsWorkstream(th) || protocol.UsesChatLayout(th) {
+		// A chat shows who sent each message (TON-228); a workstream also who is waiting.
+		fillTurnSenders(detail.Turns)
+		if s.coordinator != nil && protocol.IsWorkstream(th) {
+			detail.QueuedMessages = s.coordinator.QueuedMessages(r.Context(), id)
+		}
+	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+// fillTurnSenders exposes each turn's sender (turns.user_id) on a workstream's turns, so the
+// chat draws the right person's avatar and name.
+func fillTurnSenders(turns []protocol.TurnRecord) {
+	for i := range turns {
+		turns[i].SenderUserID = strings.TrimSpace(turns[i].UserID)
+	}
 }
 
 func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+	th, ok := s.loadAccessibleThread(w, r, id)
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -836,6 +859,9 @@ func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		handleDBError(w, err, "thread history lookup failed")
 		return
+	}
+	if protocol.IsWorkstream(th) || protocol.UsesChatLayout(th) {
+		fillTurnSenders(page.Turns)
 	}
 	writeJSON(w, http.StatusOK, page)
 }
@@ -992,6 +1018,19 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
+	}
+
+	// TON-228: a workstream stays a workstream, and its people change through
+	// PUT /api/workstreams/{id}/members (which also hands over crew and drops queued messages).
+	if protocol.IsWorkstream(existing) {
+		if (in.IsCaptain != nil && !*in.IsCaptain) || (in.CaptainID != nil && strings.TrimSpace(*in.CaptainID) != "") {
+			writeError(w, http.StatusBadRequest, "validation_error", "a workstream is always a team captain; archive it instead")
+			return
+		}
+		if in.Visibility != nil || in.EditorUserIDs != nil {
+			writeError(w, http.StatusBadRequest, "workstream_members", "change a workstream's people with Invite / Remove (PUT /api/workstreams/{id}/members)")
+			return
+		}
 	}
 
 	// TON-163: a side thread keeps its parent's harness, machine, working directory and sharing.
@@ -1254,6 +1293,28 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		existing.Status = protocol.ThreadStatusRunning
 	}
 
+	if (in.Visibility != nil || in.EditorUserIDs != nil || in.CaptainID != nil) && strings.TrimSpace(existing.CaptainID) != "" {
+		if capThread, cErr := s.db.GetThread(r.Context(), strings.TrimSpace(existing.CaptainID)); cErr == nil && capThread.IsCaptain && capThread.Visibility == "private" {
+			candidate := existing
+			if in.EditorUserIDs != nil {
+				candidate.EditorUserIDs = nextEditors
+			}
+			if !drive.CanShareCaptainDrive(candidate, capThread) {
+				writeError(w, http.StatusConflict, "visibility_mismatch", "cannot share a crew thread more widely than its private captain")
+				return
+			}
+		}
+	}
+	if existing.CaptainID != before.CaptainID || (before.IsCaptain && !existing.IsCaptain) {
+		nextCap := existing.CaptainID
+		if existing.IsCaptain {
+			nextCap = existing.ID
+		}
+		if !s.requireRetireThreadDriveMirror(w, r.Context(), before, nextCap) {
+			return
+		}
+	}
+
 	updated, err := s.db.UpdateThread(r.Context(), existing)
 	if err != nil {
 		handleDBError(w, err, "thread not found")
@@ -1267,6 +1328,11 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if updated.TargetID != before.TargetID || updated.RouteID != before.RouteID || updated.ModelKey != before.ModelKey || updated.Harness != before.Harness {
 		s.InvalidateThreadContextCache(updated.ID)
+	}
+	if changesSharing {
+		// TON-224/225: immediately disconnect interactive cloud sockets whose thread read/write
+		// access was just revoked or downgraded from editor to viewer.
+		s.cloudWS.recheckThread(r.Context(), updated.ID)
 	}
 	if in.Archived != nil && *in.Archived && !before.Archived && strings.TrimSpace(updated.ParentThreadID) == "" && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndRequest) // archived: nothing will run there
@@ -1329,6 +1395,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		if err := s.db.SyncSideThreadSharing(r.Context(), updated); err != nil {
 			log.Printf("thread %s: sync side thread sharing: %v", updated.ID, err)
 		}
+		go s.recheckCloudWSThread(updated.ID)
 	}
 	writeJSON(w, http.StatusOK, updated)
 }
@@ -1467,16 +1534,19 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.db.DeleteThread(r.Context(), id); err != nil {
+	driveBlobKeys, err := s.db.DeleteThreadReturningDriveBlobs(r.Context(), id)
+	if err != nil {
 		handleDBError(w, err, "thread not found")
 		return
 	}
+	s.cleanupOrphanDriveBlobs(r.Context(), driveBlobKeys)
 	// Its cloud sandbox ends with it (the row stays as history). Deleting a side thread never
 	// ends its parent's shared sandbox (TON-217). Triggered after DB deletion succeeds so a failed
 	// DELETE never destroys the live sandbox.
 	if strings.TrimSpace(existing.ParentThreadID) == "" {
 		s.endCloudSandbox(r.Context(), id, protocol.CloudEndThreadDeleted)
 	}
+	go s.recheckCloudWSThread(id)
 	if s.realtimeHub != nil {
 		ev := protocol.WorkspaceEvent{
 			WorkspaceID: existing.WorkspaceID,
@@ -1565,7 +1635,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := s.coordinator.SendOrSteer(r.Context(), threadID, turn.StartTurnInput{
+	input := turn.StartTurnInput{
 		Message:        in.Message,
 		Attachments:    in.Attachments,
 		Harness:        in.Harness,
@@ -1577,22 +1647,27 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		PermissionMode: strings.TrimSpace(in.PermissionMode),
 		UserID:         callerUserID,
 		Intent:         protocol.NormalizeTurnIntent(in.Intent),
-	})
-	if err != nil {
-		switch {
-		case errors.Is(err, db.ErrNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "thread not found")
-		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
-			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
-		case errors.Is(err, turn.ErrSideThreadHarnessLocked):
-			writeError(w, http.StatusBadRequest, "side_thread_harness_locked", err.Error())
-		case errors.Is(err, turn.ErrParentThreadUnavailable):
-			writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
-		case errors.Is(err, turn.ErrTurnAlreadyActive):
-			writeTurnBusy(w, err)
-		default:
-			writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
+	}
+	var res turn.SendResult
+	var err error
+	if protocol.IsWorkstream(thread) {
+		// Every member's message makes a workstream answer (TON-228): while another member's
+		// turn runs it waits on the server (202 queued) and is sent when that turn ends. A
+		// queued message keeps the thread's settings: per-send overrides apply to own turns only.
+		var qr turn.QueueResult
+		qr, err = s.coordinator.SendOrQueue(r.Context(), threadID, input)
+		if err == nil && qr.Queued != nil {
+			writeJSON(w, http.StatusAccepted, struct {
+				Queued *protocol.QueuedMessage `json:"queued"`
+			}{Queued: qr.Queued})
+			return
 		}
+		res = qr.SendResult
+	} else {
+		res, err = s.coordinator.SendOrSteer(r.Context(), threadID, input)
+	}
+	if err != nil {
+		writeSendTurnError(w, err)
 		return
 	}
 	if res.Steer != nil {
@@ -1605,6 +1680,9 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 			Status  string `json:"status"`
 		}{Steered: true, SteerID: res.Steer.SteerID, TurnID: res.Steer.TurnID, Status: res.Steer.Status})
 		return
+	}
+	if res.Turn != nil && protocol.UsesChatLayout(thread) {
+		res.Turn.SenderUserID = callerUserID // the chat draws who sent it (TON-228)
 	}
 	writeJSON(w, http.StatusCreated, res.Turn)
 }
@@ -1803,6 +1881,8 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, turn.ErrWorkstreamHistoryShared):
+			writeError(w, http.StatusForbidden, "workstream_history_shared", err.Error())
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
@@ -1892,6 +1972,10 @@ func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r)})
 	if err != nil {
+		if errors.Is(err, turn.ErrWorkstreamHistoryShared) || errors.Is(err, turn.ErrWorkstreamNotMember) {
+			writeError(w, http.StatusConflict, "workstream_retry_refused", err.Error())
+			return
+		}
 		if errors.Is(err, turn.ErrNothingToRetry) {
 			writeError(w, http.StatusConflict, "nothing_to_retry", err.Error())
 			return
@@ -1959,9 +2043,11 @@ func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 		// A side thread never changed files; restoring would touch its parent's checkout.
 		in.RestoreFiles = false
 	}
-	res, err := s.coordinator.RewindTurn(r.Context(), threadID, turnID, in.RestoreFiles)
+	res, err := s.coordinator.RewindTurn(turn.WithSender(r.Context(), s.callerUserID(r)), threadID, turnID, in.RestoreFiles)
 	if err != nil {
 		switch {
+		case errors.Is(err, turn.ErrWorkstreamHistoryShared):
+			writeError(w, http.StatusForbidden, "workstream_history_shared", err.Error())
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
@@ -2462,4 +2548,28 @@ func (s *Server) turnOwnThread(w http.ResponseWriter, r *http.Request, p auth.Pr
 	s.auditDenied(r, p, "turn token thread not found")
 	writeError(w, http.StatusForbidden, "forbidden", "this turn token's thread no longer exists")
 	return protocol.Thread{}, false
+}
+
+// writeSendTurnError maps a SendOrSteer / SendOrQueue failure to its HTTP error.
+func writeSendTurnError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, db.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "thread not found")
+	case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+		writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+	case errors.Is(err, turn.ErrSideThreadHarnessLocked):
+		writeError(w, http.StatusBadRequest, "side_thread_harness_locked", err.Error())
+	case errors.Is(err, turn.ErrParentThreadUnavailable):
+		writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
+	case errors.Is(err, turn.ErrWorkstreamNotMember):
+		writeError(w, http.StatusForbidden, protocol.ErrCodeWorkstreamNotMember, err.Error())
+	case errors.Is(err, turn.ErrWorkstreamCloudOnly):
+		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
+	case errors.Is(err, db.ErrQueueFull):
+		writeError(w, http.StatusTooManyRequests, "queue_full", err.Error())
+	case errors.Is(err, turn.ErrTurnAlreadyActive):
+		writeTurnBusy(w, err)
+	default:
+		writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
+	}
 }

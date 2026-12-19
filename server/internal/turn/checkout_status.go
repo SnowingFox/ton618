@@ -598,6 +598,11 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 	}
 	input.Attachments = last.Attachments
 	input.AttachmentsProvided = true
+	// A workstream re-runs the failed message as the member who sent it (TON-228): any member
+	// may press Retry, but the turn keeps its sender, so it never runs on someone else's routes.
+	if protocol.IsWorkstream(thread) && strings.TrimSpace(last.UserID) != "" {
+		input.UserID = last.UserID
+	}
 	return c.EditTurn(ctx, threadID, last.ID, last.UserMessage, input)
 }
 

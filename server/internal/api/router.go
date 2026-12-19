@@ -26,6 +26,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
@@ -53,9 +54,14 @@ var ServerRevision = ""
 
 // Server groups all HTTP & WebSocket handlers for ton618-server.
 type Server struct {
-	cfg         config.Config
-	db          *db.DB
-	blobs       blobstore.Store
+	cfg              config.Config
+	db               *db.DB
+	blobs            blobstore.Store
+	drive            *drive.Service
+	storageMu        sync.Mutex
+	storageLast      blobstore.HealthResult
+	storageAt        time.Time
+	storageInFlight  chan struct{}
 	nodeHub     *node.NodeHub
 	aggregator  *provider.Aggregator
 	realtimeHub *realtime.Hub
@@ -106,6 +112,11 @@ type Server struct {
 	machines *lifecycle.Controller
 	// TON-203: cloud sandboxes (nil = Cloud off). SetCloud.
 	cloud *sandbox.Service
+	// TON-224/225: active interactive cloud WS sessions (tracked for immediate revoke/removal disconnect).
+	cloudWS       cloudWSRegistry
+	shellSessions shellSessionTracker
+	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
+	workstreamChat WorkstreamChatFunc
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
@@ -291,6 +302,9 @@ func NewServer(deps Dependencies) *Server {
 	if deps.Config.Stripe.Enabled() {
 		s.stripe = billing.NewStripeClient(deps.Config.Stripe, deps.DB)
 	}
+	if s.connectors != nil && s.db != nil {
+		s.SetWorkstreamChat(s.workstreamChatBinding)
+	}
 	if s.browserHost != nil {
 		// TON-135: a browser host belongs to the person who connected it.
 		s.browserHost.SetAuthorizer(s.authorizeBrowserHost)
@@ -302,11 +316,20 @@ func NewServer(deps Dependencies) *Server {
 		s.realtimeHub.SetEventScoper(s.scopeWorkspaceEvent)
 		s.realtimeHub.SetThreadWriteAuthorizer(s.authorizeThreadWriteWS)
 	}
+	if deps.DB != nil && deps.BlobStore != nil {
+		s.drive = drive.NewService(deps.DB, deps.BlobStore, drive.Options{
+			DefaultWorkspaceQuotaBytes: deps.Config.DriveQuotaBytes,
+			OnChanged:                  s.broadcastDriveUpdated,
+		})
+	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
 		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
 		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
 		s.coordinator.SetSenderDeviceCheck(s.turnSenderMayUseThreadDevice)
+		if s.drive != nil {
+			s.coordinator.SetDriveSyncer(s.drive)
+		}
 		if deps.DB != nil {
 			s.coordinator.SetSkillsStore(deps.DB)
 		}
@@ -315,6 +338,7 @@ func NewServer(deps Dependencies) *Server {
 			s.coordinator.SetOutcomesProvider(s.listOutcomesForBot)
 			s.coordinator.SetActiveFlowsProvider(s.listActiveFlowsForBot)
 			s.coordinator.SetRelatedThreadsProvider(s.RelatedThreadsForTurn)
+			s.coordinator.SetWorkstreamPeopleProvider(s.workstreamPeople)
 		}
 	}
 	return s
@@ -648,6 +672,12 @@ func (s *Server) Router() http.Handler {
 			s.realtimeHub.Mount(ws)
 		})
 	}
+	// Interactive cloud sandbox WebSockets (TON-224 Shell, TON-225 Desktop), authenticated
+	// through wsAuthMiddleware with Origin checks and periodic credential revalidation.
+	r.Group(func(ws chi.Router) {
+		ws.Use(s.wsAuthMiddleware)
+		s.mountCloudWSRoutes(ws)
+	})
 
 	// W4: metered model gateway (`/gateway/official/*`, `/gateway/r/{routeId}/*`), next to
 	// the relay (more specific routes win in chi).
@@ -819,6 +849,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/outcomes/{id}", s.handleGetOutcome)
 		api.Patch("/outcomes/{id}", s.handleUpdateOutcome)
 		api.Delete("/outcomes/{id}", s.handleDeleteOutcome)
+		api.Post("/outcomes/{id}/approve", s.handleApproveOutcome)
 		api.Post("/outcomes/{id}/track", s.handleOutcomeAction("track"))
 		api.Post("/outcomes/{id}/dismiss", s.handleOutcomeAction("dismiss"))
 		api.Post("/outcomes/{id}/pause", s.handleOutcomeAction("pause"))
@@ -834,6 +865,17 @@ func (s *Server) Router() http.Handler {
 		api.Post("/outcomes/{id}/links", s.handleLinkOutcome)
 		api.Get("/outcomes/{id}/requests/{rid}", s.handleGetOutcomeRequest)
 		// Captains & Fleet Supervision
+		// Workstreams (TON-228): team captains.
+		api.Get("/workstreams", s.handleListWorkstreams)
+		api.Post("/workstreams", s.handleCreateWorkstream)
+		api.Get("/workstreams/{id}", s.handleGetWorkstream)
+		api.Patch("/workstreams/{id}", s.handleUpdateWorkstream)
+		api.Put("/workstreams/{id}/members", s.handleSetWorkstreamMembers)
+		api.Delete("/workstreams/{id}/members/me", s.handleLeaveWorkstream)
+		api.Get("/workstreams/{id}/chat-binding", s.handleGetWorkstreamChatBinding)
+		api.Put("/workstreams/{id}/chat-binding", s.handlePutWorkstreamChatBinding)
+		api.Delete("/workstreams/{id}/chat-binding", s.handleDeleteWorkstreamChatBinding)
+		api.Delete("/threads/{id}/queue/{queuedId}", s.handleWithdrawQueued)
 		api.Get("/captains", s.handleListCaptains)
 		api.Post("/captains", s.handleCreateCaptain)
 		api.Patch("/captains/{id}", s.handleUpdateCaptain)
@@ -867,7 +909,23 @@ func (s *Server) Router() http.Handler {
 		// Composer Attachment Uploads (blobstore-backed streaming uploads up to 100 MB)
 		api.Post("/attachments/upload", s.handleUploadAttachment)
 		api.Get("/attachments/{id}", s.handleGetUploadedAttachment)
+		api.Head("/attachments/{id}", s.handleGetUploadedAttachment)
 		api.Delete("/attachments/{id}", s.handleDeleteUploadedAttachment)
+
+		// Captain Drive (TON-222): workspace-scoped, captain-owned shared artifact storage
+		api.Get("/drive/{captainId}/summary", s.handleGetDriveSummary)
+		api.Get("/drive/{captainId}/entries", s.handleListDriveEntries)
+		api.Get("/drive/{captainId}/stat", s.handleStatDriveEntry)
+		api.Get("/drive/{captainId}/versions", s.handleListDriveVersions)
+		api.Get("/drive/{captainId}/files/*", s.handleGetDriveFile)
+		api.Head("/drive/{captainId}/files/*", s.handleGetDriveFile)
+		api.Put("/drive/{captainId}/files/*", s.handlePutDriveFile)
+		api.Delete("/drive/{captainId}/files/*", s.handleDeleteDriveEntry)
+		api.Delete("/drive/{captainId}/files", s.handleDeleteDriveEntry)
+		api.Post("/drive/{captainId}/upload", s.handleUploadDriveFile)
+		api.Post("/drive/{captainId}/folders", s.handleCreateDriveFolder)
+		api.Post("/drive/{captainId}/move", s.handleMoveDriveEntry)
+		api.Post("/drive/{captainId}/restore", s.handleRestoreDriveVersion)
 
 		// Threads & Turns
 		api.Get("/threads", s.handleListThreads)
@@ -875,6 +933,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/threads/{id}", s.handleGetThread)
 		api.Get("/threads/{id}/history", s.handleGetThreadHistory)
 		api.Get("/threads/{id}/attachments/{attachmentId}", s.handleGetThreadAttachment)
+		api.Head("/threads/{id}/attachments/{attachmentId}", s.handleGetThreadAttachment)
 		api.Get("/threads/{id}/context", s.handleGetThreadContext)
 		api.Get("/threads/{id}/activity", s.handleGetThreadActivity)
 		api.Get("/threads/{id}/related", s.handleGetRelatedThreads)
@@ -888,6 +947,8 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/threads/{id}", s.handleDeleteThread)
 		api.Post("/threads/{id}/turns", s.handleSendTurn)
 		api.Post("/threads/{id}/messages", s.handleSendThreadMessage)
+		api.Get("/threads/{id}/turns/{turnId}/reactions", s.handleListTurnReactions)
+		api.Put("/threads/{id}/turns/{turnId}/reactions", s.handleSetTurnReaction)
 		api.Post("/threads/{id}/turns/{turnId}/edit", s.handleEditTurn)
 		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)
 		api.Post("/threads/{id}/cancel", s.handleCancelTurn)
@@ -972,6 +1033,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/connectors/conversations/{id}/files/{key}", s.handleGetConversationFile)
 		api.Get("/connectors/{id}/identities", s.handleListConnectorIdentities)
 		api.Delete("/connectors/{id}/identities/{identityId}", s.handleDeleteConnectorIdentity)
+		api.Get("/connectors/{id}/groups", s.handleListConnectorGroups)
 		api.Get("/connectors/{id}", s.handleGetConnector)
 		api.Patch("/connectors/{id}", s.handleUpdateConnector)
 		api.Delete("/connectors/{id}", s.handleDeleteConnector)

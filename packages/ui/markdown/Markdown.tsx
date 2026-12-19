@@ -17,7 +17,7 @@ import {
   remarkInlineEntities,
 } from "./entity-utils"
 import { FileListBlock } from "./FileListBlock"
-import { markdownUrlTransform } from "./image-utils"
+import { isServerAssetSrc, markdownUrlTransform, parseDriveFileHref } from "./image-utils"
 import { useMarkdownEntityResolver, type MarkdownEntityResolver } from "./MarkdownEntityResolver"
 import { MarkdownImage } from "./MarkdownImage"
 import { SvgBlock } from "./SvgBlock"
@@ -132,6 +132,9 @@ export function matchFileLink(href: string): { isDir: boolean } | null {
   const trimmed = href.trim()
   if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("#")) return null
   if (URL_SCHEME_RE.test(trimmed)) return null
+  // Captain Drive and server asset links (`/api/drive/...`, `/api/attachments/...`) are API URLs,
+  // never local workspace filesystem paths.
+  if (isServerAssetSrc(trimmed) || parseDriveFileHref(trimmed) !== null) return null
   if (!FILE_PATH_REGEX.test(trimmed)) return null
   return { isDir: trimmed.endsWith("/") }
 }
@@ -176,6 +179,13 @@ const MarkdownAnchor: NonNullable<Components["a"]> = ({ href, children, ...rest 
 
   const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (!href) return
+    if (parseDriveFileHref(href) !== null || isServerAssetSrc(href)) {
+      if (onUrlClick) {
+        e.preventDefault()
+        onUrlClick(href)
+      }
+      return
+    }
     const fileMatch = matchFileLink(href)
     if (fileMatch && onFileClick) {
       e.preventDefault()

@@ -8,10 +8,12 @@ import {
   CircleSlash,
   CircleX,
   Clock,
+  Cloud,
   FileText,
   Flag,
   GitBranch,
   Gauge,
+  Laptop,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -28,8 +30,7 @@ import type {
   OutcomeThreadLink,
   ThreadStatus,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   CardEmpty,
   DotGridLoader,
   DropdownMenu,
@@ -56,7 +57,8 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
 import type { IssueTabRef } from "../workspace-panel/workspace-panel-store";
 import { StatusDot } from "./outcome-card";
-import { BudgetFigures, DecisionActions, DecisionNote, useBudgetDecision } from "./budget-decision";
+import { InlineCodeText, PendingOutcomeApprovalCard, useBoundBudgetDecision } from "./outcome-action-card";
+import { BudgetFigures, DecisionActions, DecisionNote } from "./budget-decision";
 import { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
 import {
   budgetLeftFraction,
@@ -205,6 +207,16 @@ export function OutcomeDetailView({
             <BudgetRing leftFraction={budgetLeftFraction(outcome.budget)} level={level} size={13} />
             {level === "none" ? "No budget" : budgetChipLabel(outcome.budget)}
           </PropertyChip>
+          {(outcome.machineLabel || outcome.machine) && (
+            <PropertyChip>
+              {(outcome.machine ?? "").toLowerCase().startsWith("local") ? (
+                <Laptop className="text-muted-foreground-2" />
+              ) : (
+                <Cloud className="text-muted-foreground-2" />
+              )}
+              <span className="truncate">{outcome.machineLabel || outcome.machine}</span>
+            </PropertyChip>
+          )}
         </div>
         {inlineActions && canManage && onAction && (
           <OutcomeHeaderActions outcome={outcome} onAction={onAction} pending={pendingAction} />
@@ -279,6 +291,12 @@ export function OutcomeDetailView({
               </span>
             </Figure>
           </div>
+          {outcome.proof && (
+            <div data-slot="outcome-proof" className="flex items-baseline gap-3 border-t-[0.5px] border-border-1 pt-3 text-caption">
+              <span className="shrink-0 text-muted-foreground-2">Proof</span>
+              <InlineCodeText text={outcome.proof} className="min-w-0 leading-[1.45] text-foreground" />
+            </div>
+          )}
         </div>
       </section>
 
@@ -377,7 +395,7 @@ export function OutcomeDetailView({
               </div>
             ))}
             {issues.map((iss) => (
-              <button
+              <Button variant="ghost"
                 key={iss.id}
                 type="button"
                 data-slot="outcome-issue-row"
@@ -387,7 +405,7 @@ export function OutcomeDetailView({
                 <IssueStatusIcon status={iss.status} size={13} />
                 <span className="shrink-0 font-mono text-micro text-muted-foreground-3">{iss.code}</span>
                 <span className="min-w-0 flex-1 truncate text-label text-foreground">{iss.title}</span>
-              </button>
+              </Button>
             ))}
           </div>
         )}
@@ -417,9 +435,9 @@ export function OutcomeDetailView({
         <SectionLabel
           action={
             onViewThreads && threads.length > 0 ? (
-              <button type="button" onClick={onViewThreads}>
+              <Button variant="ghost" type="button" onClick={onViewThreads}>
                 View threads
-              </button>
+              </Button>
             ) : undefined
           }
         >
@@ -468,7 +486,7 @@ export function OutcomeHeaderActions({
   return (
     <div data-slot="outcome-actions" className="flex items-center gap-1.5">
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More actions" />}>
+        <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label="More actions" />}>
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
@@ -584,10 +602,20 @@ export function OutcomeDecisionCards({
   pending: OutcomeDetailAction | null;
 }): React.JSX.Element | null {
   const cards: React.ReactNode[] = [];
+  if (outcome.pendingApproval) {
+    cards.push(
+      <PendingOutcomeApprovalCard
+        key="approve"
+        outcome={outcome}
+        approval={outcome.pendingApproval}
+        className="max-w-none"
+      />,
+    );
+  }
   const req = outcome.budget.pendingRequest;
-  if (req) {
+  if (req && !outcome.pendingApproval) {
     cards.push(<BudgetRequestRow key="budget" outcome={outcome} ask={req} />);
-  } else if (outcome.status === "paused_budget") {
+  } else if (outcome.status === "paused_budget" && !outcome.pendingApproval) {
     cards.push(
       <DecisionCallout
         key="paused"
@@ -656,7 +684,7 @@ export function OutcomeDecisionCards({
  * inline inputs under the row; the note appears only when asked for.
  */
 function BudgetRequestRow({ outcome, ask }: { outcome: Outcome; ask: NonNullable<Outcome["budget"]["pendingRequest"]> }): React.JSX.Element {
-  const d = useBudgetDecision(outcome.id, ask);
+  const d = useBoundBudgetDecision(outcome.id, ask.id, ask);
   const paused = outcome.status === "paused_budget";
   const shape = formatBudgetShape(ask.oneTimeUsd, ask.recurringUsd, ask.recurringPeriod);
   const who = ask.auto ? "" : ask.requestedByName || outcome.captain?.title || "The captain";
@@ -917,14 +945,14 @@ function OutcomeActivity({
             <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground-2" />
             {row.turn && nav ? (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">
-                <button
+                <Button variant="ghost"
                   type="button"
                   data-slot="outcome-activity-turn"
                   onClick={() => row.turn && openTurn(row.turn)}
                   className="cursor-pointer rounded-sm outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
                 >
                   {row.text}
-                </button>
+                </Button>
               </span>
             ) : (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">{row.text}</span>
@@ -942,13 +970,13 @@ function OutcomeActivity({
         );
       })}
       {rows.length > shown.length && (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => setAll(true)}
           className="px-3.5 py-2 text-left text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground"
         >
           {rows.length - shown.length} more
-        </button>
+        </Button>
       )}
     </div>
   );

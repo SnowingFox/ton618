@@ -11,7 +11,9 @@ import {
   type ModelConnectionProvider,
 } from "@ton618/core";
 import {
+  Button,
   DotGridLoader,
+  IconButton,
   Input,
   ProviderLogo,
   Skeleton,
@@ -138,7 +140,7 @@ function WebConnectionRow({
           </span>
         ) : null}
       </div>
-      <button
+      <Button
         type="button"
         disabled={removing}
         onClick={onRemove}
@@ -146,7 +148,7 @@ function WebConnectionRow({
       >
         {removing ? <DotGridLoader size={11} /> : <Unplug className="size-3.5" />}
         <span>Disconnect</span>
-      </button>
+      </Button>
     </div>
   );
 }
@@ -167,9 +169,10 @@ function CopyButton({
   const resetTimer = React.useRef<number | undefined>(undefined);
   React.useEffect(() => () => window.clearTimeout(resetTimer.current), []);
   return (
-    <button
+    <IconButton
       type="button"
-      aria-label={label}
+      label={label}
+      size="icon-sm"
       onClick={async () => {
         if (await copyText(text)) {
           setCopied(true);
@@ -189,7 +192,7 @@ function CopyButton({
       ) : (
         <Copy className={iconClassName} />
       )}
-    </button>
+    </IconButton>
   );
 }
 
@@ -337,9 +340,9 @@ export function CodexWebSignIn({
             <DotGridLoader size={11} />
             <span className="ton-shimmer">Waiting for approval</span>
           </span>
-          <button type="button" onClick={stop} className={cn(QUIET_BUTTON, "-mr-3 h-7")}>
+          <Button type="button" variant="ghost" size="xs" onClick={stop} className={cn(QUIET_BUTTON, "-mr-3 h-7")}>
             Cancel
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -357,8 +360,10 @@ export function CodexWebSignIn({
         </div>
       ) : null}
       {connected && !errorText ? (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           disabled={start.isPending}
           onClick={begin}
           className={cn(QUIET_BUTTON, "-ml-3 w-fit")}
@@ -371,7 +376,7 @@ export function CodexWebSignIn({
                 ? "Sign in another ChatGPT account"
                 : "Sign in with ChatGPT"}
           </span>
-        </button>
+        </Button>
       ) : (
         <>
           {!connected && !errorText && (
@@ -379,8 +384,10 @@ export function CodexWebSignIn({
               Use your ChatGPT plan in every thread, on any device.
             </p>
           )}
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             disabled={start.isPending}
             onClick={begin}
             className={cn(PRIMARY_BUTTON, "w-fit")}
@@ -389,7 +396,7 @@ export function CodexWebSignIn({
             <span>
               {start.isPending ? "Starting…" : errorText ? "Try again" : "Sign in with ChatGPT"}
             </span>
-          </button>
+          </Button>
         </>
       )}
     </div>
@@ -448,14 +455,16 @@ export function ClaudeWebSignIn({
             onChange={(e) => setToken(e.target.value)}
             className="h-9 flex-1 rounded-lg font-mono text-[12.5px]"
           />
-          <button
+          <Button
             type="submit"
+            variant="outline"
+            size="sm"
             disabled={!looksValid || connect.isPending}
             className={PRIMARY_BUTTON}
           >
             {connect.isPending && <DotGridLoader size={11} />}
             <span>{connect.isPending ? "Saving…" : "Save"}</span>
-          </button>
+          </Button>
         </form>
         <div className="flex items-center justify-between gap-2">
           {trimmed && !looksValid ? (
@@ -477,8 +486,10 @@ export function ClaudeWebSignIn({
               <span>and paste the result.</span>
             </p>
           )}
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             onClick={() => {
               setEditing(false);
               setToken("");
@@ -486,7 +497,7 @@ export function ClaudeWebSignIn({
             className={cn(QUIET_BUTTON, "-mr-3 h-7 shrink-0")}
           >
             Cancel
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -496,25 +507,29 @@ export function ClaudeWebSignIn({
     <div className="flex flex-col gap-3">
       <WebConnectionList provider="claude" compact />
       {connected ? (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           onClick={() => setEditing(true)}
           className={cn(QUIET_BUTTON, "-ml-3 w-fit")}
         >
           {connections.count > 0 ? "Paste another token" : "Paste token"}
-        </button>
+        </Button>
       ) : (
         <>
           <p className="text-[13px] text-muted-foreground-2">
             Use your Pro or Max plan in every thread, on any device.
           </p>
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setEditing(true)}
             className={cn(PRIMARY_BUTTON, "w-fit")}
           >
             Paste token
-          </button>
+          </Button>
         </>
       )}
     </div>

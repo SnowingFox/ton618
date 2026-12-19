@@ -102,6 +102,19 @@ type Sender interface {
 	SendOrSteer(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.SendResult, error)
 }
 
+// QueueSender delivers a message into a Workstream thread, steering if the live turn belongs to
+// the same sender or queueing server-side when another member's turn is running (satisfied by
+// *turn.Coordinator, TON-228).
+type QueueSender interface {
+	SendOrQueue(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.QueueResult, error)
+}
+
+// ChatBindingStore reads persisted Workstream-to-chat-group bindings (satisfied by *db.DB).
+type ChatBindingStore interface {
+	GetChatBindingByConnector(ctx context.Context, connectorID string) (protocol.ChatBinding, error)
+	GetChatBindingByThread(ctx context.Context, threadID string) (protocol.ChatBinding, error)
+}
+
 // IdleWaiter waits until a thread has no live turn (optional on a Sender; the coordinator
 // implements it).
 type IdleWaiter interface {
@@ -128,13 +141,19 @@ type Deps struct {
 	Logger      *log.Logger
 	WorkspaceID string
 
-	// Identities links Lark senders to ton618 users (account binding). Nil keeps the legacy
-	// allow-list only.
-	Identities LarkIdentityStore
+	// Identities links external chat senders to ton618 users (account binding).
+	Identities IdentityStore
 	// Issues files ton618 issues for the /issue chat command (nil: /issue is unavailable).
 	Issues IssueCreator
+	// Attachments persists inbound chat media (images and files) into blobstore so they appear as
+	// real attachments in chat and materialize onto targets. Optional (nil keeps inline images).
+	Attachments AttachmentSaver
 	// PublicURL is the browser-facing base URL used in account binding links.
 	PublicURL string
+
+	// Providers registers additional or custom ChatProvider implementations (e.g. a stub "slack"
+	// provider in tests). The built-in Lark provider is registered automatically unless overridden.
+	Providers []ChatProvider
 
 	// NewLarkAPI and NewLarkStream build Lark clients (default: the official SDK). Tests pass fakes.
 	NewLarkAPI    func(cfg protocol.LarkConnectorConfig) LarkAPI
@@ -159,16 +178,24 @@ type Manager struct {
 	runners  map[string]*runnerHandle
 	statuses map[string]statusEntry
 	// workspaces maps connector id to its workspace, so connectors.updated reaches that
-	// workspace\'s clients (an untagged event only reaches the default workspace).
+	// workspace's clients (an untagged event only reaches the default workspace).
 	workspaces map[string]string
+	providers  map[protocol.ConnectorKind]ChatProvider
 	larkAPIs   map[string]cachedLarkAPI
 	closed     bool
 	// convLocks serializes integration-thread creation per conversation.
 	convLocks conversationLocks
-	// profiles caches Lark display names and avatars (people and chats) for conversation titles.
+	// profiles caches chat display names and avatars (people and chats) for conversation titles.
 	profiles larkProfileCache
 	// scopes remembers connectors whose app lacks the scopes for names (TON-90).
 	scopes scopeFlags
+	// repliedMsg remembers (conversationID|messageID) pairs that ReplyWith already answered, so
+	// NotifyTurnCompleted never double-posts when the agent already called ReplyWith, even when
+	// multiple queued messages exist in the same workstream group.
+	repliedMsg map[string]struct{}
+	// typingByMsg tracks live typing handles keyed by (conversationID|messageID) so concurrent
+	// queued workstream messages each clear their own message's typing reaction on reply.
+	typingByMsg map[string]ChatTypingHandle
 }
 
 type runnerHandle struct {
@@ -215,16 +242,55 @@ func NewManager(deps Deps) *Manager {
 		deps.SendRetryDelay = 3 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{
-		deps:       deps,
-		log:        deps.Logger,
-		baseCtx:    ctx,
-		cancel:     cancel,
-		runners:    make(map[string]*runnerHandle),
-		statuses:   make(map[string]statusEntry),
-		workspaces: make(map[string]string),
-		larkAPIs:   make(map[string]cachedLarkAPI),
+	m := &Manager{
+		deps:        deps,
+		log:         deps.Logger,
+		baseCtx:     ctx,
+		cancel:      cancel,
+		runners:     make(map[string]*runnerHandle),
+		statuses:    make(map[string]statusEntry),
+		workspaces:  make(map[string]string),
+		providers:   make(map[protocol.ConnectorKind]ChatProvider),
+		larkAPIs:    make(map[string]cachedLarkAPI),
+		repliedMsg:  make(map[string]struct{}),
+		typingByMsg: make(map[string]ChatTypingHandle),
 	}
+	m.providers[protocol.ConnectorKindLark] = &larkProvider{m: m}
+	for _, p := range deps.Providers {
+		if p != nil && p.Kind() != "" {
+			m.providers[p.Kind()] = p
+		}
+	}
+	return m
+}
+
+// RegisterProvider registers (or replaces) a ChatProvider for its ConnectorKind.
+func (m *Manager) RegisterProvider(p ChatProvider) {
+	if p == nil || p.Kind() == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.providers[p.Kind()] = p
+}
+
+// Provider returns the registered ChatProvider for kind, if any.
+func (m *Manager) Provider(kind protocol.ConnectorKind) (ChatProvider, bool) {
+	return m.provider(kind)
+}
+
+func (m *Manager) provider(kind protocol.ConnectorKind) (ChatProvider, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.providers[kind]
+	return p, ok
+}
+
+func (m *Manager) cleanName(kind protocol.ConnectorKind, name string) string {
+	if p, ok := m.provider(kind); ok {
+		return cleanProviderName(p, name)
+	}
+	return strings.TrimSpace(name)
 }
 
 // Start launches a runner for every enabled connector and marks disabled ones.
@@ -420,12 +486,13 @@ func runSafely(ctx context.Context, r runner, rep *reporter) (err error) {
 }
 
 func (m *Manager) newRunner(c protocol.Connector) (runner, error) {
-	switch c.Kind {
-	case protocol.ConnectorKindLark:
-		if c.Lark == nil {
-			return nil, errors.New("lark config is missing")
+	if p, ok := m.provider(c.Kind); ok {
+		if err := p.ValidateConfig(c); err != nil {
+			return nil, err
 		}
-		return &larkRunner{m: m, conn: c, cfg: *c.Lark}, nil
+		return &chatRunner{m: m, provider: p, conn: c}, nil
+	}
+	switch c.Kind {
 	case protocol.ConnectorKindGitHub:
 		if c.GitHub == nil {
 			return nil, errors.New("github config is missing")
@@ -555,28 +622,56 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	meta.LastMessageID = in.externalID
 	meta.LastMessageText = truncateRunes(firstNonEmpty(in.preview, in.text), 280)
 	meta.LastMessageAt = time.Now().UTC().Format(time.RFC3339Nano)
-	integration := m.integrationsEnabled(c)
+	boundGroupID, boundGroupName := m.boundGroup(ctx, c)
+	_, isWorkstream, wsErr := m.isWorkstreamBot(ctx, c.BotID)
+	if wsErr != nil {
+		return "", wsErr
+	}
+	directToBot := boundGroupID != "" || isWorkstream
+	integration := !directToBot && m.integrationsEnabled(ctx, c)
 	threadID := c.BotID
 	if integration {
 		threadID = "" // linked to the conversation's integration thread below
 	}
-	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
+	convDisplayName := in.displayName
+	if convDisplayName == "" && boundGroupName != "" {
+		convDisplayName = boundGroupName
+	}
+	upsertInput := protocol.ExternalConversation{
 		ConnectorID: c.ID,
 		ExternalKey: in.externalKey,
 		ThreadID:    threadID,
 		Meta:        meta,
-		DisplayName: CleanLarkDisplayName(in.displayName),
+		DisplayName: m.cleanName(c.Kind, convDisplayName),
 		AvatarURL:   strings.TrimSpace(in.avatarURL),
-	})
-	if err != nil {
-		return "", err
+	}
+	// On a bound-group Workstream thread where the conversation already exists, defer overwriting
+	// conv.Meta.ReplyToMessageID until SendOrSteer accepts this message so a second sender waiting
+	// in WaitThreadIdle never clobbers the running turn's reply target.
+	var conv protocol.ExternalConversation
+	var err error
+	deferredUpsert := false
+	if directToBot {
+		if existing, ok := m.findConversation(ctx, c.ID, in.externalKey); ok && existing.ThreadID == threadID {
+			conv = existing
+			deferredUpsert = true
+		}
+	}
+	if !deferredUpsert {
+		conv, err = m.deps.Store.UpsertExternalConversation(ctx, upsertInput)
+		if err != nil {
+			return "", err
+		}
+	}
+	if meta.TypingMessageID != "" && meta.TypingReactionID != "" {
+		m.rememberTyping(conv.ID, ChatTypingHandle{MessageID: meta.TypingMessageID, ReactionID: meta.TypingReactionID})
 	}
 	m.logMessage(ctx, protocol.ConversationMessage{
 		ConversationID: conv.ID,
 		Direction:      "in",
 		SenderKind:     "external",
 		SenderID:       meta.SenderOpenID,
-		SenderName:     CleanLarkDisplayName(firstNonEmpty(in.senderName, in.sender)),
+		SenderName:     m.cleanName(c.Kind, firstNonEmpty(in.senderName, in.sender)),
 		Text:           firstNonEmpty(in.preview, in.text),
 		ExternalID:     in.externalID,
 	})
@@ -604,26 +699,78 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			text = note + "\n\n" + text
 		}
 	}
+	if m.deps.Attachments != nil && len(in.attachments) > 0 && threadID != "" {
+		for _, att := range in.attachments {
+			if strings.TrimSpace(att.BlobID) != "" {
+				if berr := m.deps.Attachments.BindAttachmentToThread(ctx, att.BlobID, threadID); berr != nil {
+					m.log.Printf("connector %s: bind attachment %s to thread %s: %v", c.ID, att.BlobID, threadID, berr)
+				}
+			}
+		}
+	}
 	msg := FormatInboundMessage(c.Kind, conv.ID, in.sender, in.where, text)
 	userID := in.userID
 	if userID == "" {
 		userID = m.connectorOwner(ctx, c)
 	}
 	defer m.broadcast(c.ID, "")
+	sourceTitle := oneLine(in.where, "")
+	if directToBot {
+		sourceTitle = oneLine(firstNonEmpty(convDisplayName, in.where), "")
+	}
+	startInput := turn.StartTurnInput{
+		Message:     msg,
+		Attachments: in.attachments,
+		UserID:      userID,
+		Source: &protocol.MessageSource{
+			Kind:              protocol.MessageSourceConnector,
+			Via:               string(c.Kind),
+			ConversationID:    conv.ID,
+			ExternalMessageID: in.meta.ReplyToMessageID,
+			Author:            oneLine(firstNonEmpty(in.senderName, in.sender), ""),
+			Title:             sourceTitle,
+		},
+	}
 	waiter, canWait := m.deps.Sender.(IdleWaiter)
+	// Workstream threads queue messages server-side when another member's turn is running
+	// (TON-228 SendOrQueue), retrying briefly on turn-boundary ErrTurnAlreadyActive races.
+	if isWorkstream {
+		if qs, ok := m.deps.Sender.(QueueSender); ok {
+			for attempt := 0; ; attempt++ {
+				qres, qerr := qs.SendOrQueue(ctx, threadID, startInput)
+				if qerr == nil {
+					// Only update the conversation's active ReplyToMessageID when this message
+					// started or steered the live turn; if it was queued behind another member's
+					// turn, keep the running turn's reply target intact.
+					if deferredUpsert && qres.Queued == nil {
+						if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
+							m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
+						}
+					}
+					return conv.ID, nil
+				}
+				if !errors.Is(qerr, turn.ErrTurnAlreadyActive) || attempt >= 10 {
+					return conv.ID, fmt.Errorf("deliver to workstream %s: %w", c.BotID, qerr)
+				}
+				if canWait {
+					_ = waiter.WaitThreadIdle(ctx, threadID)
+				}
+				select {
+				case <-ctx.Done():
+					return conv.ID, ctx.Err()
+				case <-time.After(m.deps.SendRetryDelay):
+				}
+			}
+		}
+	}
 	for attempt := 0; ; attempt++ {
-		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, turn.StartTurnInput{
-			Message:     msg,
-			Attachments: in.attachments,
-			UserID:      userID,
-			Source: &protocol.MessageSource{
-				Kind:   protocol.MessageSourceConnector,
-				Via:    string(c.Kind),
-				Author: oneLine(firstNonEmpty(in.senderName, in.sender), ""),
-				Title:  oneLine(in.where, ""),
-			},
-		})
+		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, startInput)
 		if err == nil {
+			if deferredUpsert {
+				if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
+					m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
+				}
+			}
 			return conv.ID, nil
 		}
 		if !errors.Is(err, turn.ErrTurnAlreadyActive) || attempt >= 10 {
@@ -670,9 +817,10 @@ func (m *Manager) Test(ctx context.Context, id string) (protocol.ConnectorTestRe
 	if err != nil {
 		return protocol.ConnectorTestResult{}, err
 	}
+	if p, ok := m.provider(c.Kind); ok {
+		return p.Test(ctx, c, m.runnerStatus(c.ID)), nil
+	}
 	switch c.Kind {
-	case protocol.ConnectorKindLark:
-		return m.testLark(ctx, c), nil
 	case protocol.ConnectorKindGitHub:
 		return m.testGitHub(ctx, c), nil
 	default:
@@ -685,7 +833,7 @@ func (m *Manager) Reply(ctx context.Context, conversationID, text string) (proto
 	return m.ReplyWith(ctx, conversationID, ReplyInput{Text: text})
 }
 
-// ReplyWith sends text and files (images and files; Lark only) to an external conversation.
+// ReplyWith sends text and files (images and files; supported by chat providers) to an external conversation.
 func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in ReplyInput) (protocol.ConnectorReplyResult, error) {
 	text := strings.TrimSpace(in.Text)
 	in.Text = text
@@ -704,19 +852,21 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 		return protocol.ConnectorReplyResult{}, ErrConnectorDisabled
 	}
 	var res protocol.ConnectorReplyResult
-	switch c.Kind {
-	case protocol.ConnectorKindLark:
-		res, err = m.replyLark(ctx, c, conv, in)
-	case protocol.ConnectorKindGitHub:
+	if p, ok := m.provider(c.Kind); ok {
+		res, err = m.replyChat(ctx, p, c, conv, in)
+	} else if c.Kind == protocol.ConnectorKindGitHub {
 		if len(in.Files) > 0 {
 			return protocol.ConnectorReplyResult{}, errors.New("GitHub replies can't carry files; link to them in the text")
 		}
 		res, err = m.replyGitHub(ctx, c, conv, text)
-	default:
+	} else {
 		err = fmt.Errorf("unknown connector kind %q", c.Kind)
 	}
 	if err != nil {
 		return protocol.ConnectorReplyResult{}, err
+	}
+	if !in.FromOwner {
+		m.markConversationReplied(conv.ID, firstNonEmpty(in.ReplyToMessageID, conv.Meta.ReplyToMessageID))
 	}
 	res.OK = true
 	res.ConversationID = conv.ID

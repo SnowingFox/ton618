@@ -1,5 +1,8 @@
 import type {
+  CloudSize,
+  ExecutionTarget,
   Outcome,
+  OutcomeBudgetTier,
   OutcomeDirection,
   OutcomeReading,
   OutcomeStatus,
@@ -18,9 +21,9 @@ export const OUTCOME_STAGES: readonly { id: OutcomeStage | "all"; label: string 
 
 export function outcomeStage(status: OutcomeStatus): OutcomeStage | null {
   switch (status) {
-    case "proposed":
     case "scoping":
       return "scoping";
+    case "proposed":
     case "awaiting_approval":
       return "awaiting_approval";
     case "running":
@@ -45,7 +48,7 @@ export interface OutcomeStatusMeta {
 export function outcomeStatusMeta(status: OutcomeStatus): OutcomeStatusMeta {
   switch (status) {
     case "proposed":
-      return { label: "Proposed", tone: "neutral" };
+      return { label: "Proposed", tone: "attention" };
     case "scoping":
       return { label: "Scoping", tone: "neutral" };
     case "awaiting_approval":
@@ -80,6 +83,7 @@ export function outcomeNeedsYou(outcome: Outcome): boolean {
     outcome.status === "proposed" ||
     outcome.status === "awaiting_approval" ||
     outcome.status === "paused_budget" ||
+    Boolean(outcome.pendingApproval) ||
     Boolean(outcome.budget.pendingRequest) ||
     Boolean(outcome.pendingPlan) ||
     Boolean(outcome.pendingCompletion)
@@ -393,4 +397,221 @@ export function storeRange(range: OutcomeRange): void {
   } catch {
     // storage unavailable: the choice lasts for this view only
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Unified approval card helpers (TON-226)                                     */
+/* -------------------------------------------------------------------------- */
+
+export interface OutcomeMachineOption {
+  value: string;
+  label: string;
+  group: "cloud" | "local";
+  proposed?: boolean;
+}
+
+/** Turn a machine spec ("cloud:medium", "local") into a clean display label. */
+export function formatMachineLabel(machine?: string, explicitLabel?: string): string {
+  const lbl = explicitLabel?.trim();
+  if (lbl) return lbl;
+  const raw = machine?.trim() ?? "";
+  if (!raw) return "Cloud · Large";
+  const low = raw.toLowerCase();
+  if (low === "cloud") return "Cloud";
+  if (low === "local") return "Local machine";
+  if (low.startsWith("cloud:")) {
+    const size = raw.slice("cloud:".length).trim();
+    if (!size) return "Cloud";
+    if (size.toLowerCase() === "xlarge" || size.toLowerCase() === "xl") return "Cloud · XL";
+    return `Cloud · ${size[0]!.toUpperCase()}${size.slice(1)}`;
+  }
+  if (low.startsWith("local:")) {
+    const name = raw.slice("local:".length).trim();
+    return name ? `Local · ${name}` : "Local machine";
+  }
+  return raw;
+}
+
+const MAX_OUTCOME_BUDGET_USD = 1_000_000;
+
+function dedupeBudgetTiers(tiers: OutcomeBudgetTier[]): OutcomeBudgetTier[] {
+  const out: OutcomeBudgetTier[] = [];
+  const idxByKey = new Map<string, number>();
+  for (const t of tiers) {
+    const rec = t.recurringUsd && t.recurringUsd > 0 ? t.recurringUsd : 0;
+    const period = rec > 0 ? (t.recurringPeriod ?? "") : "";
+    const key = `${t.oneTimeUsd}|${rec}|${period}`;
+    const prevIdx = idxByKey.get(key);
+    if (prevIdx !== undefined) {
+      if (t.suggested && !out[prevIdx]!.suggested) {
+        out[prevIdx] = t;
+      }
+      continue;
+    }
+    idxByKey.set(key, out.length);
+    out.push(t);
+  }
+  return out;
+}
+
+/** Parse budget tiers from a request payload (always returning 1..3 normalized tiers). */
+export function extractApprovalTiers(
+  rawTiers: unknown,
+  fallbackOneTime?: number,
+  fallbackRecurring?: number,
+  fallbackPeriod?: string,
+): OutcomeBudgetTier[] {
+  const out: OutcomeBudgetTier[] = [];
+  if (Array.isArray(rawTiers)) {
+    for (const item of rawTiers.slice(0, 3)) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const rawOneTime = typeof rec.oneTimeUsd === "number" && Number.isFinite(rec.oneTimeUsd) ? rec.oneTimeUsd : 0;
+      const oneTimeUsd = Math.min(MAX_OUTCOME_BUDGET_USD, Math.max(0, rawOneTime));
+      // Preserve explicit per-tier recurringUsd (do not inject proposal-wide recurring onto a one-time-only tier).
+      const recurringUsd =
+        typeof rec.recurringUsd === "number" && Number.isFinite(rec.recurringUsd) && rec.recurringUsd > 0
+          ? Math.min(MAX_OUTCOME_BUDGET_USD, rec.recurringUsd)
+          : undefined;
+      const recurringPeriod =
+        recurringUsd && typeof rec.recurringPeriod === "string" && rec.recurringPeriod
+          ? (rec.recurringPeriod as OutcomeBudgetTier["recurringPeriod"])
+          : recurringUsd
+            ? ((fallbackPeriod || "monthly") as OutcomeBudgetTier["recurringPeriod"])
+            : undefined;
+      const label = typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : `Tier ${out.length + 1}`;
+      if (oneTimeUsd > 0 || (recurringUsd ?? 0) > 0) {
+        out.push({
+          oneTimeUsd,
+          ...(recurringUsd ? { recurringUsd, recurringPeriod } : {}),
+          label,
+          suggested: rec.suggested === true,
+        });
+      }
+    }
+  }
+  if (out.length === 0) {
+    const rec =
+      fallbackRecurring && fallbackRecurring > 0
+        ? Math.min(MAX_OUTCOME_BUDGET_USD, fallbackRecurring)
+        : undefined;
+    const period = (fallbackPeriod || (rec ? "monthly" : "")) as OutcomeBudgetTier["recurringPeriod"];
+    if ((!fallbackOneTime || fallbackOneTime <= 0) && rec) {
+      // Recurring-only proposal: mirror DefaultOutcomeBudgetTiers without fabricating a $45 one-time fee.
+      const pilotRec =
+        rec < 10 ? Math.floor(rec * 0.5) : Math.max(5, Math.min(rec - 1, Math.round((rec * 0.5) / 5) * 5));
+      const fullRec = Math.min(MAX_OUTCOME_BUDGET_USD, Math.max(rec + 5, Math.round((rec * 2) / 5) * 5));
+      if (pilotRec > 0 && pilotRec < rec) {
+        out.push({ oneTimeUsd: 0, recurringUsd: pilotRec, recurringPeriod: period, label: "Pilot" });
+      }
+      out.push({ oneTimeUsd: 0, recurringUsd: rec, recurringPeriod: period, label: "Suggested", suggested: true });
+      if (fullRec > rec) {
+        out.push({ oneTimeUsd: 0, recurringUsd: fullRec, recurringPeriod: period, label: "Extended" });
+      }
+    } else {
+      const base =
+        fallbackOneTime && fallbackOneTime > 0
+          ? Math.min(MAX_OUTCOME_BUDGET_USD, fallbackOneTime)
+          : 45;
+      const pilot =
+        base === 45
+          ? 15
+          : base < 10
+            ? Math.floor(base * 0.5)
+            : Math.max(5, Math.min(base - 1, Math.round((base * 0.35) / 5) * 5));
+      const full =
+        base === 45
+          ? 120
+          : Math.min(MAX_OUTCOME_BUDGET_USD, Math.max(base + 5, Math.round((base * 2.5) / 5) * 5));
+      if (pilot > 0 && pilot < base) {
+        out.push({ oneTimeUsd: pilot, ...(rec ? { recurringUsd: rec, recurringPeriod: period } : {}), label: "Pilot" });
+      }
+      out.push({
+        oneTimeUsd: base,
+        ...(rec ? { recurringUsd: rec, recurringPeriod: period } : {}),
+        label: "Suggested",
+        suggested: true,
+      });
+      if (full > base) {
+        out.push({ oneTimeUsd: full, ...(rec ? { recurringUsd: rec, recurringPeriod: period } : {}), label: "Extended" });
+      }
+    }
+  }
+  const deduped = dedupeBudgetTiers(out);
+  if (!deduped.some((t) => t.suggested) && deduped.length > 0) {
+    deduped[Math.floor(deduped.length / 2)]!.suggested = true;
+  }
+  return deduped;
+}
+
+/** Index of the suggested tier (0..tiers.length-1). */
+export function suggestedTierIndex(tiers: readonly OutcomeBudgetTier[]): number {
+  const idx = tiers.findIndex((t) => t.suggested);
+  return idx >= 0 ? idx : Math.floor(tiers.length / 2);
+}
+
+/** Build selectable machine options (Cloud sizes + Local devices), keeping the AI-proposed pick first/marked. */
+export function buildMachineOptions({
+  proposedValue,
+  proposedLabel,
+  cloudEnabled,
+  cloudSizes,
+  devices,
+}: {
+  proposedValue?: string;
+  proposedLabel?: string;
+  cloudEnabled: boolean;
+  cloudSizes?: readonly CloudSize[];
+  devices?: readonly Pick<ExecutionTarget, "id" | "name" | "kind" | "machineId">[];
+}): OutcomeMachineOption[] {
+  const options: OutcomeMachineOption[] = [];
+  const seen = new Set<string>();
+  const proposedKey = (proposedValue ?? "").trim().toLowerCase();
+
+  const push = (opt: OutcomeMachineOption) => {
+    const key = opt.value.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    options.push({ ...opt, proposed: proposedKey !== "" && key === proposedKey });
+  };
+
+  if (cloudEnabled && cloudSizes && cloudSizes.length > 0) {
+    for (const s of cloudSizes) {
+      const gb = Math.max(1, Math.round(s.memoryMb / 1024));
+      push({
+        value: `cloud:${s.id}`,
+        label: `Cloud · ${s.label} (${s.vcpu} vCPU, ${gb} GB)`,
+        group: "cloud",
+      });
+    }
+  } else if (cloudEnabled) {
+    push({ value: "cloud:large", label: "Cloud · Large (4 vCPU, 8 GB)", group: "cloud" });
+    push({ value: "cloud:xlarge", label: "Cloud · XL (8 vCPU, 16 GB)", group: "cloud" });
+  }
+
+  const localDevices = (devices ?? []).filter((d) => !d.machineId && d.kind !== "docker" && d.kind !== "cloud");
+  if (localDevices.length > 0) {
+    for (const d of localDevices) {
+      const name = d.name?.trim() || "Local machine";
+      push({
+        value: `local:${d.id}`,
+        label: name.toLowerCase().includes("local") ? name : `Local · ${name}`,
+        group: "local",
+      });
+    }
+  } else {
+    push({ value: "local", label: "Local machine", group: "local" });
+  }
+
+  if (proposedKey && !seen.has(proposedKey)) {
+    const isLocal = proposedKey.startsWith("local");
+    options.unshift({
+      value: proposedValue!.trim(),
+      label: formatMachineLabel(proposedValue, proposedLabel),
+      group: isLocal ? "local" : "cloud",
+      proposed: true,
+    });
+  }
+
+  return options;
 }

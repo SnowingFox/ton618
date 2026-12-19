@@ -17,7 +17,7 @@ import {
   type BrowserTab,
   type PlatformBrowserBridge,
 } from "@ton618/core";
-import {
+import { IconButton,  Input,
   Button,
   DotGridLoader,
   Skeleton,
@@ -285,11 +285,11 @@ function BrowserToolbar({ tab, workspace }: BrowserToolbarProps): React.JSX.Elem
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={label}
+            label={label}
             disabled={disabled}
             onClick={onClick}
           />
@@ -327,7 +327,7 @@ function BrowserToolbar({ tab, workspace }: BrowserToolbarProps): React.JSX.Elem
           ) : (
             <Globe className="size-3 shrink-0 text-muted-foreground-3" />
           )}
-          <input
+          <Input
             ref={inputRef}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}

@@ -21,6 +21,8 @@ import {
 } from "@ton618/core";
 import {
   Button,
+  IconButton,
+  Input,
   Markdown,
   Skeleton,
   Textarea,
@@ -194,14 +196,15 @@ function BotFileDetail({
   return (
     <div data-slot="bot-file-detail" className="flex flex-col gap-2.5">
       <div className="flex items-center gap-1.5">
-        <button
-          type="button"
+        <Button
+          type="button" variant="ghost"
+          size="xs"
           onClick={onBack}
           className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <ArrowLeft className="size-3" />
           <span>Back</span>
-        </button>
+        </Button>
         <span
           title={path}
           className="min-w-0 flex-1 truncate font-mono text-micro font-medium text-foreground"
@@ -213,14 +216,13 @@ function BotFileDetail({
             {formatBytes(file.size)}
           </span>
         )}
-        <button
+        <IconButton
           type="button"
-          onClick={handleCopy}
-          aria-label="Copy file content"
+          onClick={handleCopy} label="Copy file content" size="icon-xs"
           className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-        </button>
+        </IconButton>
       </div>
 
       {file?.editable && (
@@ -232,9 +234,9 @@ function BotFileDetail({
                 { id: "edit", label: "Edit" },
               ] as const
             ).map((item) => (
-              <button
+              <Button
                 key={item.id}
-                type="button"
+                type="button" variant="ghost" shape="square"
                 aria-pressed={mode === item.id}
                 onClick={() => setMode(item.id)}
                 className={cn(
@@ -245,7 +247,7 @@ function BotFileDetail({
                 )}
               >
                 {item.label}
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -253,8 +255,7 @@ function BotFileDetail({
             <div className="flex items-center gap-1.5">
               {dirty && (
                 <Button
-                  type="button"
-                  variant="ghost"
+                  type="button" variant="ghost"
                   size="xs"
                   onClick={() => {
                     setDraft(file.content);
@@ -286,8 +287,7 @@ function BotFileDetail({
             {fileQuery.error?.message || "Couldn't read file."}
           </p>
           <Button
-            type="button"
-            variant="outline"
+            type="button" variant="outline"
             size="xs"
             className="self-start"
             onClick={() => void fileQuery.refetch()}
@@ -393,8 +393,7 @@ function BotHomeFilesList({
           {filesQuery.error.message || "Couldn't list bot files."}
         </p>
         <Button
-          type="button"
-          variant="outline"
+          type="button" variant="outline"
           size="xs"
           className="self-start"
           onClick={() => void filesQuery.refetch()}
@@ -416,7 +415,7 @@ function BotHomeFilesList({
       <div className="flex items-center gap-1.5">
         <div className="relative flex min-w-0 flex-1 items-center">
           <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground-3" />
-          <input
+          <Input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter bot files…"
@@ -424,24 +423,22 @@ function BotHomeFilesList({
             className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
           />
           {filter && (
-            <button
-              type="button"
-              aria-label="Clear filter"
+            <IconButton
+              type="button" label="Clear filter" size="icon-xs"
               onClick={() => setFilter("")}
               className="absolute right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
             >
               <X className="size-3" />
-            </button>
+            </IconButton>
           )}
         </div>
-        <button
-          type="button"
-          aria-label="Refresh files"
+        <IconButton
+          type="button" label="Refresh files" size="icon-sm"
           onClick={() => void filesQuery.refetch()}
           className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-[0.5px] border-border-1 bg-card/60 text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <RefreshCw className="size-3.5" />
-        </button>
+        </IconButton>
       </div>
 
       {totalCount === 0 ? (
@@ -462,9 +459,9 @@ function BotHomeFilesList({
               </div>
               <div className="flex flex-col gap-0.5">
                 {items.map((file) => (
-                  <button
+                  <Button
                     key={file.path}
-                    type="button"
+                    type="button" variant="ghost" shape="square"
                     onClick={() => onSelectFile(file.path)}
                     className="group/bf flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-secondary/75"
                   >
@@ -482,7 +479,7 @@ function BotHomeFilesList({
                     <span className="shrink-0 text-[10.5px] text-muted-foreground-3 tabular-nums">
                       {formatBytes(file.size)}
                     </span>
-                  </button>
+                  </Button>
                 ))}
               </div>
             </section>
@@ -538,14 +535,15 @@ function WorkspaceTargetFilesList({
     return (
       <div className="flex flex-col gap-2 px-3 py-3">
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+          <Button
+            type="button" variant="ghost"
+            size="xs"
             onClick={() => setPreviewPath(null)}
             className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro font-medium text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
           >
             <ArrowLeft className="size-3" />
             <span>Files</span>
-          </button>
+          </Button>
           <span
             title={previewPath}
             className="min-w-0 flex-1 truncate font-mono text-micro font-medium text-foreground"
@@ -554,8 +552,7 @@ function WorkspaceTargetFilesList({
           </span>
           {onOpenWorkspaceFile && (
             <Button
-              type="button"
-              variant="outline"
+              type="button" variant="outline"
               size="xs"
               onClick={() => onOpenWorkspaceFile(previewPath)}
             >
@@ -651,9 +648,9 @@ export function FilesTab({
               { id: "project", label: "Project Files" },
             ] as const
           ).map((item) => (
-            <button
+            <Button
               key={item.id}
-              type="button"
+              type="button" variant="ghost" shape="square"
               aria-pressed={scope === item.id}
               onClick={() => setScope(item.id)}
               className={cn(
@@ -664,7 +661,7 @@ export function FilesTab({
               )}
             >
               {item.label}
-            </button>
+            </Button>
           ))}
         </div>
       )}

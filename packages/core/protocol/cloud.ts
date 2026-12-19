@@ -79,7 +79,12 @@ export type CloudSandboxEventType =
   | "create_attempt_failed"
   /** The service the sandbox lives on went down / came back. */
   | "service_unavailable"
-  | "service_available";
+  | "service_available"
+  /** Interactive Shell / Desktop audit events (TON-224 / TON-225). */
+  | "shell_opened"
+  | "shell_closed"
+  | "desktop_opened"
+  | "desktop_closed";
 
 export type CloudActorKind = "user" | "system" | "policy" | "provider" | "turn";
 
@@ -112,6 +117,29 @@ export interface CloudProviderInfo {
   memorySnapshot: boolean;
   metrics: boolean;
   logs: boolean;
+  /** Interactive PTY terminal via envd (gates the Shell tab, TON-224). */
+  pty?: boolean;
+  /** On-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab, TON-225). */
+  desktop?: boolean;
+  /** HTTP/WebSocket port routing (<port>-<id>.<domain> or E2b-Sandbox-Port, TON-223/225). */
+  ports?: boolean;
+  /** WebSocket VNC port inside the sandbox when `desktop` is true (default 6080). */
+  desktopPort?: number;
+  /** Base template alias/id when known. */
+  template?: string;
+  /** Base template OS slug when reported (e.g. "ubuntu-24.04"). */
+  os?: string;
+}
+
+/** POST /api/cloud/sandboxes/{id}/desktop/start (TON-225). */
+export interface CloudDesktopSession {
+  ready: boolean;
+  port: number;
+  wsPath: string;
+  display?: string;
+  width?: number;
+  height?: number;
+  viewOnly: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -136,6 +164,10 @@ export interface CloudServiceE2BConfig {
   caPem?: string;
   /** Base template override for this service. */
   template?: string;
+  /** "auto" (detect from template metadata/alias) | "true" | "false" (TON-223/225). */
+  desktop?: "auto" | "true" | "false";
+  /** VNC WebSocket port inside sandboxes (default 6080). */
+  desktopPort?: number;
 }
 
 /** One configured provider endpoint (operator-only). */
@@ -210,6 +242,12 @@ export interface CloudAdminOverview {
   providers: { id: string; label: string; services: CloudService[] }[];
   /** E2B_* env is set: its service is the read-only "default" (source "env"). */
   envSeeded: boolean;
+  /** Deployment default template (TON618_E2B_TEMPLATE). */
+  defaultTemplate?: string;
+  /** Deployment default size id (TON618_CLOUD_DEFAULT_SIZE). */
+  defaultSize?: string;
+  /** Deployment size ladder (TON618_CLOUD_SIZES, else Large / XL). */
+  sizes?: CloudSize[];
 }
 
 /** What members see of a service (GET /api/cloud). */

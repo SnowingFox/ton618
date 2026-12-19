@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -73,6 +75,14 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if !s.requireConnectorManager(w, r, botID) {
+		return
+	}
+	if err := s.checkWorkstreamSingleLarkConnector(r.Context(), workspaceID, botID, ""); err != nil {
+		if errors.Is(err, errWorkstreamSingleLark) {
+			writeError(w, http.StatusConflict, "workstream_single_lark_group", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 	name := strings.TrimSpace(in.Name)
@@ -175,6 +185,13 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		if c.Kind != protocol.ConnectorKindLark || c.Lark == nil || c.Lark.AppID != res.AppID {
 			continue
 		}
+		prevBotID := c.BotID
+		if prevBotID != botID && !s.userCanManageBot(ctx, workspaceID, userID, prevBotID) {
+			return "", errors.New("this Lark app is already connected to another captain or workstream you don't manage")
+		}
+		if err := s.checkWorkstreamSingleLarkConnector(ctx, workspaceID, botID, c.ID); err != nil {
+			return "", err
+		}
 		c.BotID = botID
 		c.Enabled = true
 		c.Lark.AppSecret = res.AppSecret
@@ -182,7 +199,15 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		c.Lark.InstallerOpenID = firstNonBlank(res.InstallerOpenID, c.Lark.InstallerOpenID)
 		c.Lark.BotName = firstNonBlank(res.BotName, c.Lark.BotName)
 		c.Lark.CreatedVia = "qr"
-		updated, err := s.db.UpdateConnector(ctx, c)
+		if prevBotID != botID {
+			c.Lark.BoundGroupID = ""
+			c.Lark.BoundGroupName = ""
+		}
+		deleteOld, bind, err := s.desiredWorkstreamChatBinding(ctx, prevBotID, c)
+		if err != nil {
+			return "", err
+		}
+		updated, err := s.db.UpdateConnectorWithChatBinding(ctx, c, deleteOld, bind)
 		if err != nil {
 			return "", err
 		}
@@ -192,6 +217,9 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		return updated.ID, nil
 	}
 
+	if err := s.checkWorkstreamSingleLarkConnector(ctx, workspaceID, botID, ""); err != nil {
+		return "", err
+	}
 	allowed := []string{}
 	enabled := true
 	connName := firstNonBlank(name, res.BotName)
@@ -211,6 +239,21 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 	linkInstaller(created.ID)
 	s.reloadConnector(created.ID)
 	return created.ID, nil
+}
+
+func (s *Server) userCanManageBot(ctx context.Context, workspaceID, userID, botID string) bool {
+	if s.cfg.AuthMode != "jwt" {
+		return true
+	}
+	uid := strings.TrimSpace(userID)
+	if uid == "" || strings.TrimSpace(botID) == "" {
+		return false
+	}
+	if role, err := s.db.GetWorkspaceMemberRole(ctx, workspaceID, uid); err == nil && auth.Role(role).AtLeast(auth.RoleAdmin) {
+		return true
+	}
+	bot, err := s.db.GetThread(ctx, botID)
+	return err == nil && bot.CreatedByUserID != "" && bot.CreatedByUserID == uid
 }
 
 func firstNonBlank(vals ...string) string {

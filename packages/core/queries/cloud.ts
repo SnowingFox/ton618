@@ -13,6 +13,7 @@ import type {
   CloudAdminOverview,
   CloudApplyResult,
   CloudConfig,
+  CloudDesktopSession,
   CloudMetricsRange,
   CloudProjectSnapshots,
   CloudSnapshot,
@@ -231,6 +232,21 @@ export const usePauseCloudSandbox = () => useSandboxAction((api, id) => api.paus
 export const useResumeCloudSandbox = () => useSandboxAction((api, id) => api.resumeCloudSandbox(id));
 export const useKillCloudSandbox = () => useSandboxAction((api, id) => api.killCloudSandbox(id));
 
+/** Wake a cloud thread's sandbox (or start a fresh one) for interactive Shell / Desktop. */
+export function useWakeThreadSandbox() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CloudSandbox, Error, { threadId: string }>({
+    mutationFn: ({ threadId }) => api.wakeThreadSandbox(threadId),
+    onSuccess: (sb) => {
+      writeCloudSandbox(queryClient, sb);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
+    },
+  });
+}
+
 export function useExtendCloudSandbox() {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -240,6 +256,22 @@ export function useExtendCloudSandbox() {
       writeCloudSandbox(queryClient, sb);
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
     },
+  });
+}
+
+/** Start (or attach read-only to) the sandbox's on-demand XFCE/VNC desktop stack (TON-225). */
+export function useStartCloudDesktop() {
+  const api = useApi();
+  return useMutation<CloudDesktopSession, Error, { id: string; width?: number; height?: number }>({
+    mutationFn: ({ id, width, height }) => api.startCloudSandboxDesktop(id, { width, height }),
+  });
+}
+
+/** Resize a running cloud machine's remote desktop to match the pane dimensions (TON-225). */
+export function useResizeCloudDesktop() {
+  const api = useApi();
+  return useMutation<CloudDesktopSession, Error, { id: string; width: number; height: number }>({
+    mutationFn: ({ id, width, height }) => api.resizeCloudSandboxDesktop(id, width, height),
   });
 }
 

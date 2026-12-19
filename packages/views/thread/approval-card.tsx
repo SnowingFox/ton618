@@ -59,7 +59,7 @@ export function ApprovalQueue({
         decision,
       },
       {
-        onSettled: () => setBusyId(null),
+        onSettled: () => setBusyId((curr) => (curr === item.approvalId ? null : curr)),
         onError: (err) => toast.error(err.message),
       },
     );
@@ -131,7 +131,7 @@ export function ApprovalQueue({
               </Button>
               <Button
                 type="button"
-                variant="outline"
+                variant="primary"
                 size="sm"
                 disabled={disabled}
                 onClick={() => handleDecision(item, "approve")}

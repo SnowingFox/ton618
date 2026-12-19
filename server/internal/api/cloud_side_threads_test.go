@@ -35,7 +35,7 @@ func TestCloudSideThreadAPIEndpointsRuntimeSwitchAndCredentials(t *testing.T) {
 	drv := fake.New(fake.Options{Record: true})
 	t.Cleanup(drv.Close)
 	if _, err := f.store.UpsertCloudService(ctx, db.CloudServiceRow{
-		ID: svcID, Name: "local", Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
+		ID: svcID, Name: svcID, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
 	}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +126,24 @@ func TestCloudSideThreadAPIEndpointsRuntimeSwitchAndCredentials(t *testing.T) {
 	rec = f.do(f.creatorTok, f.teamWS.ID, http.MethodGet, "/api/cloud/sandboxes?threadId="+side.ID, nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), row.ID) {
 		t.Fatalf("list sandboxes by side threadId: %d %s", rec.Code, rec.Body)
+	}
+
+	// 3b. POST /api/threads/{sideId}/sandbox/wake resolves to the parent sandbox owner and never
+	//     creates a second billed sandbox keyed to the side thread (FL-20 CR #29).
+	rec = f.do(f.viewerTok, f.teamWS.ID, http.MethodPost, "/api/threads/"+side.ID+"/sandbox/wake", map[string]any{})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer side wake: got %d %s, want 403", rec.Code, rec.Body)
+	}
+	rec = f.do(f.creatorTok, f.teamWS.ID, http.MethodPost, "/api/threads/"+side.ID+"/sandbox/wake", map[string]any{})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("creator side wake: got %d %s, want 200", rec.Code, rec.Body)
+	}
+	woke := decodeBody[protocol.CloudSandbox](t, rec)
+	if woke.ID != row.ID || woke.ThreadID != parent.ID {
+		t.Fatalf("side wake returned %+v, want parent sandbox id=%s threadId=%s", woke, row.ID, parent.ID)
+	}
+	if _, err := f.store.GetLiveThreadSandbox(ctx, side.ID); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("side thread must not own a separate sandbox row, err=%v", err)
 	}
 
 	// 4. Node credential enforcement on sandbox node:

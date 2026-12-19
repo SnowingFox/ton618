@@ -9,6 +9,8 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  Button,
+  IconButton,
   cn,
 } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
@@ -259,8 +261,9 @@ function JobCard({
           status={job.status}
           className="mt-px"
         />
-        <button
+        <Button
           type="button"
+          variant="ghost"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 text-left outline-none"
@@ -288,16 +291,16 @@ function JobCard({
           >
             {jobStatusLine(job)}
           </span>
-        </button>
+        </Button>
         {finished && (
-          <button
-            type="button"
+          <IconButton
+            size="icon-xs"
+            label="Dismiss"
             onClick={() => dismissJob(job.id)}
-            aria-label="Dismiss"
-            className="-mt-0.5 -mr-0.5 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+            className="-mt-0.5 -mr-0.5"
           >
             <X className="size-3" />
-          </button>
+          </IconButton>
         )}
       </div>
       <div className="px-2 pb-2">
@@ -360,22 +363,26 @@ export function SidebarJobsIndicator({
       <div className="flex items-center justify-between px-1 text-micro font-medium text-muted-foreground-2">
         <span>{running > 0 ? `Running · ${running}` : "Background jobs"}</span>
         {hidden > 0 && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             onClick={() => setShowAll(true)}
-            className="cursor-pointer rounded-sm px-1 text-muted-foreground-2 hover:text-foreground"
+            className="h-auto min-h-0 rounded-sm px-1 py-0 text-micro text-muted-foreground-2 hover:text-foreground"
           >
             +{hidden} more
-          </button>
+          </Button>
         )}
         {showAll && jobs.length > MAX_VISIBLE_CARDS && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             onClick={() => setShowAll(false)}
-            className="cursor-pointer rounded-sm px-1 text-muted-foreground-2 hover:text-foreground"
+            className="h-auto min-h-0 rounded-sm px-1 py-0 text-micro text-muted-foreground-2 hover:text-foreground"
           >
             Show less
-          </button>
+          </Button>
         )}
       </div>
       <div
@@ -521,8 +528,9 @@ export function FloatingJobsIndicator({
             render={
               <PopoverTrigger
                 render={
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
                     aria-label={`Background jobs: ${label}`}
                     className="animate-rise-in flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border-2 bg-popover pr-3 pl-2 text-micro font-medium text-foreground shadow-overlay transition-colors hover:bg-card-hover max-md:h-7 max-md:pr-2.5 max-md:pl-1.5"
                   />

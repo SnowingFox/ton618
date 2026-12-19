@@ -17,7 +17,9 @@ import {
 import {
   EMPTY_ATTACHMENTS,
   EMPTY_STEER_QUEUE,
+  isQueuedSendResponse,
   isSteeredTurnResponse,
+  useRememberQueuedMessage,
   newId,
   useApi,
   useBotPRs,
@@ -37,6 +39,7 @@ import {
   useSteerTurn,
   useTargetGit,
   useTargets,
+  useThread,
   useThreadSandbox,
   useCloudConfig,
   useCloudSandboxes,
@@ -60,8 +63,11 @@ import {
   type TurnRecord,
 } from "@ton618/core";
 import {
+  Button,
   DotGridLoader,
   ErrorBoundary,
+  IconButton,
+  Input,
   LarkLogo,
   MarkdownImageResolverProvider,
   Skeleton,
@@ -166,6 +172,8 @@ import {
 } from "./workspace-tabs";
 import { ReadOnlyComposer } from "./read-only-composer";
 import { ThreadReadOnlyContext } from "./thread-read-only";
+import { ChatRoomContext, QueuedMessages } from "../workstreams/chat-presentation";
+import { useWorkstreamChatRoom } from "../workstreams/use-chat-room";
 
 function errorCode(err: unknown): string | undefined {
   if (err && typeof err === "object" && "code" in err) {
@@ -185,10 +193,19 @@ export function ThreadPage({
 }: ThreadPageProps = {}): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const api = useApi();
-  // Local image paths in agent Markdown (`![shot](/tmp/shot.png)`) load through the thread image endpoint
+  const threadQuery = useThread(threadId);
+  const captainId = React.useMemo(() => {
+    const t = threadQuery.data?.thread;
+    if (t?.isCaptain) return t.id;
+    if (t?.integrationBotId) return t.integrationBotId;
+    if (t?.captainId) return t.captainId;
+    return isBotRoute ? threadId : undefined;
+  }, [threadQuery.data?.thread, isBotRoute, threadId]);
+  // Local image paths (`![shot](/tmp/shot.png)`) load through the thread image endpoint;
+  // Captain Drive URLs (`![shot](/api/drive/...)` or `drive://...`) resolve straight to Drive.
   const resolveMarkdownImage = React.useCallback(
-    (src: string) => (threadId ? threadImageUrl(api.baseUrl, threadId, src) : null),
-    [api.baseUrl, threadId],
+    (src: string) => (threadId ? threadImageUrl(api.baseUrl, threadId, src, captainId) : null),
+    [api.baseUrl, threadId, captainId],
   );
   // Images that failed while the server was down reload once the workspace socket reconnects
   const wsStatus = useWorkspaceWsStatus();
@@ -237,6 +254,7 @@ function ThreadPageContent({
   const updateThread = useUpdateThread();
   const deleteThread = useDeleteThread();
   const sendTurn = useSendTurn();
+  const rememberQueued = useRememberQueuedMessage();
   const cancelTurn = useCancelTurn();
   const steerTurn = useSteerTurn();
   const cancelSteer = useCancelSteer();
@@ -377,6 +395,10 @@ function ThreadPageContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread?.id, thread?.unread]);
   const isBot = Boolean(isBotRoute || thread?.isCaptain);
+  // Workstreams (TON-228): a team captain's chat with avatars on every message; a personal
+  // captain can opt into the same chat look in its settings.
+  const chatRoom = useWorkstreamChatRoom(thread);
+  const queuedMessages = detail?.queuedMessages;
   // TON-116: a thread the caller can view but not change is read-only (the server enforces it).
   const access = useThreadAccess(thread);
   const readOnly = Boolean(thread) && !access.canEdit;
@@ -622,6 +644,8 @@ function ThreadPageContent({
     lastSeq,
   });
   const activeTurnId = turnIsStale ? null : rawActiveTurnId;
+  // Who the live turn acts for (workstreams, TON-228): another member's turn takes no steer.
+  const activeTurnOwner = activeTurnId ? stream?.turnsById[activeTurnId]?.senderUserId : undefined;
 
   const effectiveStatus = turnIsStale
     ? (thread?.status ?? "idle")
@@ -888,6 +912,8 @@ function ThreadPageContent({
           planMode: effectivePlanMode,
           permissionMode: composer.permissionMode,
           intent: options.intent,
+          // Workstreams draw the sender's avatar on the optimistic bubble too (TON-228).
+          senderUserId: chatRoom?.viewerId,
           status: "running",
           startedAt: new Date().toISOString(),
         });
@@ -943,6 +969,13 @@ function ThreadPageContent({
                 status: res.status === "delivered" ? "delivered" : "queued",
                 createdAt: Date.now(),
               });
+            } else if (isQueuedSendResponse(res)) {
+              // A workstream member's message while someone else's turn runs (TON-228): it
+              // waits on the server, shown to everyone under the transcript, and runs next.
+              if (tempTurnId) {
+                useThreadStreamStore.getState().removeOptimisticTurn(targetThreadId, tempTurnId);
+              }
+              rememberQueued(res.queued);
             } else if (tempTurnId) {
               useThreadStreamStore
                 .getState()
@@ -1055,6 +1088,8 @@ function ThreadPageContent({
       clearAttachments,
       restoreToComposer,
       enqueueLocalPending,
+      rememberQueued,
+      chatRoom?.viewerId,
     ],
   );
 
@@ -1128,6 +1163,14 @@ function ThreadPageContent({
       clearDraft(targetThreadId);
       if (steerAttachments) clearAttachments(targetThreadId);
       if (composer.planMode) composer.setPlanMode(false);
+    }
+
+    // A workstream (TON-228): another member's turn takes no steer from you, so the message goes
+    // through the send route, which steers your own live turn or queues it on the server where
+    // every member sees it.
+    if (chatRoom && activeTurnOwner && chatRoom.viewerId && activeTurnOwner !== chatRoom.viewerId) {
+      sendMessage(trimmed, { fromComposer: false, attachments: steerAttachments, intent: meta?.intent, skipOptimistic: true });
+      return;
     }
 
     // If messages are already held locally waiting for a draining turn to settle,
@@ -2118,7 +2161,7 @@ function ThreadPageContent({
               }}
               className="flex items-center gap-1"
             >
-              <input
+              <Input
                 type="text"
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
@@ -2129,21 +2172,19 @@ function ThreadPageContent({
                 autoFocus
                 className="h-7 w-64 rounded-md border border-ring bg-field-bg px-2 text-label font-medium text-foreground outline-none"
               />
-              <button
-                type="submit"
-                aria-label="Save title"
+              <IconButton
+                type="submit" label="Save title" size="icon-xs"
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-success hover:bg-secondary"
               >
                 <Check className="size-3.5" />
-              </button>
-              <button
+              </IconButton>
+              <IconButton
                 type="button"
-                onClick={() => setEditingTitle(false)}
-                aria-label="Cancel rename"
+                onClick={() => setEditingTitle(false)} label="Cancel rename" size="icon-xs"
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary"
               >
                 <X className="size-3.5" />
-              </button>
+              </IconButton>
             </form>
           ) : (
             <div
@@ -2153,8 +2194,8 @@ function ThreadPageContent({
               className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-0.5"
             >
               {/* Permanent Thread tab */}
-              <button
-                type="button"
+              <Button
+                type="button" variant="ghost" shape="square"
                 role="tab"
                 aria-selected={isThreadTabActive}
                 onClick={() => {
@@ -2272,7 +2313,7 @@ function ThreadPageContent({
                     isThreadTabActive && "group-hover/title:opacity-100",
                   )}
                 />
-              </button>
+              </Button>
 
               {/* Files browser tab */}
               {workspace.filesTabOpen && threadId && (
@@ -2304,9 +2345,8 @@ function ThreadPageContent({
                 >
                   <FolderTree className="size-3.5 shrink-0 opacity-80" />
                   <span>Files</span>
-                  <button
-                    type="button"
-                    aria-label="Close Files tab"
+                  <IconButton
+                    type="button" label="Close Files tab" size="icon-xs"
                     onClick={(e) => {
                       e.stopPropagation();
                       closeWorkspaceTab(threadId, { kind: "files" });
@@ -2319,7 +2359,7 @@ function ThreadPageContent({
                     )}
                   >
                     <X className="size-3" />
-                  </button>
+                  </IconButton>
                 </div>
               )}
 
@@ -2370,9 +2410,8 @@ function ThreadPageContent({
                     >
                       {fileIconForName(fileName, "size-3.5")}
                       <span className="min-w-0 flex-1 truncate">{fileName}</span>
-                      <button
-                        type="button"
-                        aria-label={`Close ${fileName}`}
+                      <IconButton
+                        type="button" label={`Close ${fileName}`} size="icon-xs"
                         onClick={(e) => {
                           e.stopPropagation();
                           closeWorkspaceTab(threadId, {
@@ -2388,7 +2427,7 @@ function ThreadPageContent({
                         )}
                       >
                         <X className="size-3" />
-                      </button>
+                      </IconButton>
                     </div>
                   );
                 })}
@@ -2428,9 +2467,8 @@ function ThreadPageContent({
                       {diffStats.fileCount}
                     </span>
                   )}
-                  <button
-                    type="button"
-                    aria-label="Close Changes tab"
+                  <IconButton
+                    type="button" label="Close Changes tab" size="icon-xs"
                     onClick={(e) => {
                       e.stopPropagation();
                       closeWorkspaceTab(threadId, { kind: "changes" });
@@ -2443,7 +2481,7 @@ function ThreadPageContent({
                     )}
                   >
                     <X className="size-3" />
-                  </button>
+                  </IconButton>
                 </div>
               )}
 
@@ -2496,9 +2534,8 @@ function ThreadPageContent({
                         )}
                       />
                       <span className="min-w-0 flex-1 truncate">{label}</span>
-                      <button
-                        type="button"
-                        aria-label={`Close browser tab ${label}`}
+                      <IconButton
+                        type="button" label={`Close browser tab ${label}`} size="icon-xs"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleCloseBrowserTab(browserTab.tabId);
@@ -2511,15 +2548,15 @@ function ThreadPageContent({
                         )}
                       >
                         <X className="size-3" />
-                      </button>
+                      </IconButton>
                     </div>
                   );
                 })}
 
               {/* `+ Browser`: open a browser tab for this thread */}
               {canOpenBrowser && (
-                <button
-                  type="button"
+                <Button
+                  type="button" variant="ghost" shape="square"
                   aria-label="New browser tab"
                   title="New browser tab"
                   data-slot="workspace-new-browser-tab"
@@ -2529,20 +2566,19 @@ function ThreadPageContent({
                   <Plus className="size-3" />
                   <Globe className="size-3.5" />
                   {!hasSecondaryTabs && <span>Browser</span>}
-                </button>
+                </Button>
               )}
 
               {/* Quick `+` tab button to browse & open another file */}
               {hasSecondaryTabs && threadId && thread?.targetId && effectiveCwd && (
-                <button
-                  type="button"
-                  aria-label="Open another file"
+                <IconButton
+                  type="button" label="Open another file" size="icon-xs"
                   title="Browse files"
                   onClick={() => openFilesTab(threadId, { focusFilter: true })}
                   className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   <Plus className="size-3.5" />
-                </button>
+                </IconButton>
               )}
             </div>
           )}
@@ -2622,6 +2658,7 @@ function ThreadPageContent({
                   </p>
                 </div>
               ) : (
+                <ChatRoomContext.Provider value={chatRoom}>
                 <TranscriptList
                   key={threadId ?? "empty"}
                   threadId={threadId ?? ""}
@@ -2656,6 +2693,7 @@ function ThreadPageContent({
                     ) : undefined
                   }
                 />
+                </ChatRoomContext.Provider>
               )}
 
               {/* Bottom Dock Stack: gradient + floating pills overlay the transcript right above the composer */}
@@ -2728,8 +2766,8 @@ function ThreadPageContent({
                           )}
 
                           {activeApproval && approvalMinimized && (
-                            <button
-                              type="button"
+                            <Button
+                              type="button" variant="ghost" shape="square"
                               onClick={() => setMinimizedApprovalId(null)}
                               className={DOCK_PILL_CLASS}
                             >
@@ -2740,14 +2778,14 @@ function ThreadPageContent({
                                   ? ` (${pendingApprovals.length})`
                                   : ""}
                               </span>
-                            </button>
+                            </Button>
                           )}
 
                           {activeQuestion &&
                             (questionMinimized ||
                               activeTrayKind !== "question") && (
-                              <button
-                                type="button"
+                              <Button
+                                type="button" variant="ghost" shape="square"
                                 onClick={() => {
                                   setMinimizedQuestionId(null);
                                   if (activeApproval) {
@@ -2760,7 +2798,7 @@ function ThreadPageContent({
                               >
                                 <HelpCircle className="size-3.5 text-muted-foreground-2" />
                                 <span>Question</span>
-                              </button>
+                              </Button>
                             )}
 
                           {activePlan && planDock === "pill" && (
@@ -2768,8 +2806,8 @@ function ThreadPageContent({
                               data-slot="plan-pill"
                               className={cn(DOCK_PILL_CLASS, "group/plan-pill gap-1 pr-1")}
                             >
-                              <button
-                                type="button"
+                              <Button
+                                type="button" variant="ghost" shape="square"
                                 onClick={() => {
                                   setMinimizedPlanId(null);
                                   if (activeApproval) {
@@ -2787,22 +2825,21 @@ function ThreadPageContent({
                               >
                                 <FileText className="size-3.5 text-foreground/75" />
                                 <span>Plan</span>
-                              </button>
-                              <button
-                                type="button"
-                                aria-label="Dismiss plan"
+                              </Button>
+                              <IconButton
+                                type="button" label="Dismiss plan" size="icon-xs"
                                 title="Dismiss until the next plan"
                                 onClick={() => setDismissedPlanId(activePlan.planId)}
                                 className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 opacity-60 outline-none transition-[opacity,background-color] group-hover/plan-pill:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
                               >
                                 <X className="size-3" />
-                              </button>
+                              </IconButton>
                             </span>
                           )}
 
                           {jumpPresence.value && (
-                            <button
-                              type="button"
+                            <Button
+                              type="button" variant="ghost" shape="square"
                               onClick={() =>
                                 scrollToBottomRef.current?.("smooth")
                               }
@@ -2817,7 +2854,7 @@ function ThreadPageContent({
                             >
                               <ArrowDown className="size-3.5 shrink-0" />
                               <span>Scroll to end</span>
-                            </button>
+                            </Button>
                           )}
                         </div>
                       )}
@@ -2889,6 +2926,16 @@ function ThreadPageContent({
                         setPermissionMode(mode);
                         if (threadId) exitThreadPlanMode(threadId);
                       }}
+                    />
+                  )}
+
+                  {/* 2b. Workstreams: members' messages waiting for the running turn (TON-228) */}
+                  {chatRoom && threadId && queuedMessages && queuedMessages.length > 0 && (
+                    <QueuedMessages
+                      threadId={threadId}
+                      queue={queuedMessages}
+                      members={chatRoom.members}
+                      canModerate={chatRoom.canModerate}
                     />
                   )}
 

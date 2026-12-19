@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ArrowRight, ArrowUpDown } from "lucide-react";
 import {
+  isWorkstream,
   useIssue,
   useIssues,
   useThreadPRs,
@@ -11,6 +12,7 @@ import {
   type ThreadStreamState,
 } from "@ton618/core";
 import {
+  Button,
   DotGridLoader,
   SubagentStatusIndicator,
   TextShimmer,
@@ -30,6 +32,7 @@ import {
   type ThreadTaskEntry,
 } from "../thread/transcript-model";
 import { BotOverview } from "./bot-overview";
+import { WorkstreamOverviewHeader } from "../workstreams/workstream-overview";
 import { partitionOverviewSubagents } from "./issue-model";
 import {
   CollapsibleGroup,
@@ -76,6 +79,8 @@ export interface OverviewTabProps {
   onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
   /** Open the Outcomes tab (optionally on one outcome). */
   onOpenOutcome?: (outcomeRef?: string) => void;
+  /** Open the Drive tab (optionally on one file's preview). */
+  onOpenDrive?: (path?: string) => void;
   onJumpToRequest?: (flow: Flow) => void;
   className?: string;
 }
@@ -112,6 +117,34 @@ function subagentTimestampMs(entry: ThreadTaskEntry): number {
 
 /** Captains get the issue/crew/PR-focused BotOverview; ordinary threads keep the thread overview. */
 export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
+  if (props.isBot && isWorkstream(props.thread)) {
+    // A workstream (TON-228): People starts the Overview, followed by shared captain sections
+    // and Drive. The Goal card and Outcomes tab stay out of this view.
+    return (
+      <BotOverview
+        botId={props.threadId}
+        thread={props.thread}
+        stream={props.stream}
+        onOpenIssue={props.onOpenIssue ?? (() => undefined)}
+        onOpenIssueTab={props.onOpenIssueTab}
+        onOpenSubagent={props.onOpenSubagent}
+        onNavigateThread={props.onNavigateThread}
+        onOpenTab={props.onOpenTab}
+        onOpenFlow={props.onOpenFlow}
+        onJumpToRequest={props.onJumpToRequest}
+        hideOutcomes
+        hideIntegrations
+        header={
+          <WorkstreamOverviewHeader
+            workstreamId={props.threadId}
+            includeDrive={false}
+            onOpenDrive={() => (props.onOpenDrive ? props.onOpenDrive() : props.onOpenTab?.("drive"))}
+          />
+        }
+        className={props.className}
+      />
+    );
+  }
   if (props.isBot) {
     return (
       <BotOverview
@@ -125,6 +158,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenTab={props.onOpenTab}
         onOpenFlow={props.onOpenFlow}
         onOpenOutcome={props.onOpenOutcome}
+        onOpenDrive={props.onOpenDrive}
         onJumpToRequest={props.onJumpToRequest}
         className={props.className}
       />
@@ -153,7 +187,7 @@ function ThreadSubagentRow({
     getSubagentStatusText(status);
 
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       onClick={() => onOpenSubagent(entry.task.taskId)}
       className="group/sub flex w-full cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
@@ -192,7 +226,7 @@ function ThreadSubagentRow({
           </span>
         )}
       </span>
-    </button>
+    </Button>
   );
 }
 
@@ -327,14 +361,14 @@ function ThreadOverview({
                 <span className="truncate">{inferredThreadNeedsYou.label}</span>
               </span>
               {inferredThreadNeedsYou.onJump && (
-                <button
+                <Button variant="ghost"
                   type="button"
                   onClick={inferredThreadNeedsYou.onJump}
                   className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-card px-2 text-micro font-medium text-foreground transition-colors hover:bg-secondary"
                 >
                   <span>Jump</span>
                   <ArrowRight className="size-3" />
-                </button>
+                </Button>
               )}
             </div>
           </CollapsibleGroup>
@@ -393,13 +427,13 @@ function ThreadOverview({
           onToggle={() => toggle("subagents")}
           actions={
             subagents.ordered.length > 0 ? (
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => onOpenTab("subagent")}
                 className="cursor-pointer rounded-md px-1.5 py-0.5 text-micro text-muted-foreground-2 transition-colors hover:bg-card-hover hover:text-foreground"
               >
                 Inspect all
-              </button>
+              </Button>
             ) : undefined
           }
         />
@@ -434,7 +468,7 @@ function ThreadOverview({
                     ))}
                     {(hiddenCompletedSubagents > 0 || showAllCompleted) &&
                       subagents.completed.length > COMPLETED_SUBAGENTS_LIMIT && (
-                        <button
+                        <Button variant="ghost"
                           type="button"
                           onClick={() => setShowAllCompleted((v) => !v)}
                           className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
@@ -442,7 +476,7 @@ function ThreadOverview({
                           {showAllCompleted
                             ? "Show less"
                             : `Show ${hiddenCompletedSubagents} more`}
-                        </button>
+                        </Button>
                       )}
                   </>
                 )}

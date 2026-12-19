@@ -1,8 +1,26 @@
 import type { DesktopDownloadInfo } from "../platform/desktop-download";
+import {
+  buildDriveFilePath,
+  validateDriveCaptainId,
+  validateDrivePathSegments,
+  type DeleteDriveEntryInput,
+  type DriveDeleteResponse,
+  type DriveEntry,
+  type DriveListParams,
+  type DriveListResponse,
+  type DriveStatResponse,
+  type DriveSummary,
+  type DriveUploadResponse,
+  type DriveVersionsResponse,
+  type MoveDriveEntryInput,
+  type RestoreDriveVersionInput,
+  type UploadDriveFileInput,
+} from "../protocol/drive";
 import type {
   CloudAdminOverview,
   CloudApplyResult,
   CloudConfig,
+  CloudDesktopSession,
   CloudFolderCopyInfo,
   CloudThreadUsage,
   ThreadCloudChanges,
@@ -22,6 +40,14 @@ import type {
   ListCloudSandboxesParams,
 } from "../protocol/cloud";
 import type {
+  CreateWorkstreamInput,
+  PutWorkstreamChatBindingInput,
+  QueuedSendResponse,
+  WorkstreamCard,
+  WorkstreamChatBinding,
+  WorkstreamDetail,
+} from "../protocol/workstreams";
+import type {
   Automation,
   AutomationDetail,
   AutomationRun,
@@ -39,6 +65,7 @@ import type {
   QuestionAnswers,
 } from "../protocol/blocks";
 import type {
+  ChatGroup,
   Connector,
   ConnectorIdentity,
   ConnectorReplyFile,
@@ -277,11 +304,38 @@ import type {
 import { getActiveWorkspaceId, getCsrfToken, useWorkspaceStore } from "../stores/workspace-store";
 import { notifyApiRequestListeners } from "./request-listeners";
 
+export interface StorageHealthSummary {
+  ok: boolean;
+  driver: "local" | "s3" | string;
+  provider: "local" | "r2" | "s3" | "s3-compatible" | string;
+  presignable: boolean;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface AdminStorageStatus {
+  configured: boolean;
+  ok: boolean;
+  driver: "local" | "s3" | string;
+  provider: "local" | "r2" | "s3" | "s3-compatible" | string;
+  bucket?: string;
+  prefix?: string;
+  endpoint?: string;
+  region?: string;
+  root?: string;
+  presignable: boolean;
+  presignRedirect: boolean;
+  latencyMs: number;
+  error?: string;
+  checkedAt?: string;
+}
+
 export interface HealthResponse {
   ok: boolean;
   status: string;
   version?: string;
   time?: string;
+  storage?: StorageHealthSummary;
 }
 
 export interface UpdateCheckResponse {
@@ -661,7 +715,15 @@ export interface SteeredTurnResponse extends SteerReceipt {
 }
 
 /** Either the newly started turn, or a steer receipt when the message joined a live turn. */
-export type SendTurnResult = TurnRecord | SteeredTurnResponse;
+export type SendTurnResult = TurnRecord | SteeredTurnResponse | QueuedSendResponse;
+
+/**
+ * A send to a workstream while another member's turn runs (TON-228): the message waits on the
+ * server, visible to every member, and is sent when that turn ends.
+ */
+export function isQueuedSendResponse(res: SendTurnResult | undefined): res is QueuedSendResponse {
+  return Boolean(res && (res as QueuedSendResponse).queued && typeof (res as QueuedSendResponse).queued.id === "string");
+}
 
 /** Body of POST /api/threads/{id}/messages (agent-to-thread message). */
 export interface TellThreadInput {
@@ -893,6 +955,20 @@ export interface CreateWorkspaceInput {
   kind?: "personal" | "team";
   defaultThreadVisibility?: "workspace" | "private";
   allowPrivateThreads?: boolean;
+}
+
+export interface TurnReaction {
+  turnId: string;
+  threadId: string;
+  userId: string;
+  emoji: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TurnReactionsResponse {
+  reactions: TurnReaction[];
+  viewerEmoji?: string;
 }
 
 export type UpdateWorkspaceInput = Partial<{
@@ -2180,10 +2256,28 @@ export class Ton618ApiClient {
         ? { ...input, attachments: toWireAttachments(input.attachments) }
         : input,
     });
-    if (!isSteeredTurnResponse(res)) {
+    if (!isSteeredTurnResponse(res) && !isQueuedSendResponse(res)) {
       this.resolveAttachmentDataUrls([res], undefined);
     }
     return res;
+  }
+
+  listTurnReactions(threadId: string, turnId: string, signal?: AbortSignal): Promise<TurnReactionsResponse> {
+    return this.request<TurnReactionsResponse>(
+      `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/reactions`,
+      { signal },
+    );
+  }
+
+  setTurnReaction(
+    threadId: string,
+    turnId: string,
+    emoji: string | null,
+  ): Promise<TurnReactionsResponse> {
+    return this.request<TurnReactionsResponse>(
+      `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/reactions`,
+      { method: "PUT", body: { emoji: emoji ?? "" } },
+    );
   }
 
   /**
@@ -3143,6 +3237,40 @@ export class Ton618ApiClient {
     });
   }
 
+  // Workstreams (TON-228): team captains
+  async listWorkstreams(signal?: AbortSignal): Promise<WorkstreamCard[]> {
+    const data = await this.request<unknown>("/api/workstreams", { signal });
+    return asArray<WorkstreamCard>(data);
+  }
+
+  getWorkstream(id: string, signal?: AbortSignal): Promise<WorkstreamDetail> {
+    return this.request<WorkstreamDetail>(`/api/workstreams/${enc(id)}`, { signal });
+  }
+
+  createWorkstream(input: CreateWorkstreamInput): Promise<WorkstreamDetail> {
+    return this.request<WorkstreamDetail>("/api/workstreams", { method: "POST", body: input });
+  }
+
+  updateWorkstream(id: string, patch: { goal?: string }): Promise<WorkstreamDetail> {
+    return this.request<WorkstreamDetail>(`/api/workstreams/${enc(id)}`, { method: "PATCH", body: patch });
+  }
+
+  setWorkstreamMembers(id: string, userIds: string[]): Promise<WorkstreamDetail> {
+    return this.request<WorkstreamDetail>(`/api/workstreams/${enc(id)}/members`, {
+      method: "PUT",
+      body: { userIds },
+    });
+  }
+
+  async leaveWorkstream(id: string): Promise<void> {
+    await this.request<unknown>(`/api/workstreams/${enc(id)}/members/me`, { method: "DELETE" });
+  }
+
+  /** Withdraw a queued workstream message (the sender's own; owners/admins any). */
+  async withdrawQueuedMessage(threadId: string, queuedId: string): Promise<void> {
+    await this.request<unknown>(`/api/threads/${enc(threadId)}/queue/${enc(queuedId)}`, { method: "DELETE" });
+  }
+
   // Captains & fleet supervision
   async listCaptains(signal?: AbortSignal): Promise<CaptainCard[]> {
     const data = await this.request<unknown>("/api/captains", { signal });
@@ -3553,6 +3681,33 @@ export class Ton618ApiClient {
     return asArray<CloudFolderCopyInfo>(data?.copies);
   }
 
+  /** Wake a paused sandbox or start a fresh cloud sandbox for an interactive tab (TON-224/225). */
+  wakeThreadSandbox(threadId: string): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/threads/${enc(threadId)}/sandbox/wake`, { method: "POST", body: {} });
+  }
+
+  /** Start (or attach read-only to) the sandbox's on-demand XFCE/VNC desktop stack (TON-225). */
+  startCloudSandboxDesktop(
+    id: string,
+    opts?: { width?: number; height?: number },
+  ): Promise<CloudDesktopSession> {
+    return this.request<CloudDesktopSession>(`/api/cloud/sandboxes/${enc(id)}/desktop/start`, {
+      method: "POST",
+      body: opts ?? {},
+    });
+  }
+
+  /** Resize a running cloud machine's remote desktop to match the pane dimensions (TON-225). */
+  resizeCloudSandboxDesktop(
+    id: string,
+    width: number,
+    height: number,
+  ): Promise<CloudDesktopSession> {
+    return this.request<CloudDesktopSession>(`/api/cloud/sandboxes/${enc(id)}/desktop/resize`, {
+      method: "POST",
+      body: { width, height },
+    });
+  }
   getProjectCloudSnapshots(projectId: string, signal?: AbortSignal): Promise<CloudProjectSnapshots> {
     return this.request<CloudProjectSnapshots>(`/api/projects/${enc(projectId)}/cloud-snapshots`, { signal });
   }
@@ -3665,6 +3820,13 @@ export class Ton618ApiClient {
     return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/${action}`, {
       method: "POST",
       body: body ?? {},
+    });
+  }
+
+  approveOutcome(idOrCode: string, input: import("../protocol/outcomes").ApproveOutcomeInput): Promise<Outcome> {
+    return this.request<Outcome>(`/api/outcomes/${enc(idOrCode)}/approve`, {
+      method: "POST",
+      body: input,
     });
   }
 
@@ -4186,6 +4348,10 @@ export class Ton618ApiClient {
     });
   }
 
+  getAdminStorage(signal?: AbortSignal): Promise<AdminStorageStatus> {
+    return this.request<AdminStorageStatus>("/api/admin/storage", { signal });
+  }
+
   async listAdminEvents(
     query: AdminEventsQuery = {},
     signal?: AbortSignal,
@@ -4410,6 +4576,35 @@ export class Ton618ApiClient {
     return asArray<ConnectorIdentity>(data);
   }
 
+  /** External group chats / channels a connector's bot belongs to (for Workstream group binding). */
+  async listConnectorGroups(connectorId: string, signal?: AbortSignal): Promise<ChatGroup[]> {
+    const data = await this.request<unknown>(`/api/connectors/${enc(connectorId)}/groups`, { signal });
+    return asArray<ChatGroup>(data);
+  }
+
+  /** Gets the single external chat group bound to a Workstream. */
+  getWorkstreamChatBinding(workstreamId: string, signal?: AbortSignal): Promise<WorkstreamChatBinding> {
+    return this.request<WorkstreamChatBinding>(`/api/workstreams/${enc(workstreamId)}/chat-binding`, { signal });
+  }
+
+  /** Binds a Workstream to one external chat group (Lark oc_…). */
+  putWorkstreamChatBinding(
+    workstreamId: string,
+    input: PutWorkstreamChatBindingInput,
+  ): Promise<WorkstreamChatBinding> {
+    return this.request<WorkstreamChatBinding>(`/api/workstreams/${enc(workstreamId)}/chat-binding`, {
+      method: "PUT",
+      body: input,
+    });
+  }
+
+  /** Unbinds a Workstream's external chat group. */
+  deleteWorkstreamChatBinding(workstreamId: string): Promise<void> {
+    return this.request<void>(`/api/workstreams/${enc(workstreamId)}/chat-binding`, {
+      method: "DELETE",
+    });
+  }
+
   unlinkConnectorIdentity(connectorId: string, identityId: string): Promise<void> {
     return this.request<void>(
       `/api/connectors/${enc(connectorId)}/identities/${enc(identityId)}`,
@@ -4449,5 +4644,264 @@ export class Ton618ApiClient {
 
   unlinkMyLinkedAccount(id: string): Promise<void> {
     return this.request<void>(`/api/connectors/lark/linked-accounts/${enc(id)}`, { method: "DELETE" });
+  }
+
+  // ==================== Captain Drive (TON-222) ====================
+
+  driveFileUrl(
+    captainId: string,
+    filePath: string,
+    options?: { version?: number; sha?: string; download?: boolean },
+  ): string {
+    return this.buildUrl(buildDriveFilePath(captainId, filePath, options));
+  }
+
+  getDriveSummary(captainId: string, signal?: AbortSignal): Promise<DriveSummary> {
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    return this.request<DriveSummary>(`/api/drive/${enc(safeCaptainId)}/summary`, { signal });
+  }
+
+  async listDriveEntries(
+    captainId: string,
+    params?: DriveListParams,
+    signal?: AbortSignal,
+  ): Promise<DriveListResponse> {
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const cleanPath = params?.path
+      ? validateDrivePathSegments(params.path, { allowEmpty: true }).join("/")
+      : undefined;
+    const data = await this.request<DriveListResponse>(`/api/drive/${enc(safeCaptainId)}/entries`, {
+      query: {
+        path: cleanPath || undefined,
+        recursive: params?.recursive ? "1" : undefined,
+        q: params?.q || undefined,
+        limit: params?.limit,
+      },
+      signal,
+    });
+    return { ...data, entries: asArray<DriveEntry>(data?.entries) };
+  }
+
+  statDriveEntry(captainId: string, path: string, signal?: AbortSignal): Promise<DriveStatResponse> {
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const cleanPath = validateDrivePathSegments(path).join("/");
+    return this.request<DriveStatResponse>(`/api/drive/${enc(safeCaptainId)}/stat`, {
+      query: { path: cleanPath },
+      signal,
+    });
+  }
+
+  listDriveVersions(captainId: string, path: string, signal?: AbortSignal): Promise<DriveVersionsResponse> {
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const cleanPath = validateDrivePathSegments(path).join("/");
+    return this.request<DriveVersionsResponse>(`/api/drive/${enc(safeCaptainId)}/versions`, {
+      query: { path: cleanPath },
+      signal,
+    });
+  }
+
+  /** Fetch raw bytes of a Drive file (for CLI `ton drive get` and text/markdown preview). */
+  async fetchDriveFileBytes(
+    captainId: string,
+    filePath: string,
+    options?: { version?: number; sha?: string; signal?: AbortSignal },
+  ): Promise<{ bytes: Uint8Array; contentType: string }> {
+    const url = this.driveFileUrl(captainId, filePath, { version: options?.version, sha: options?.sha });
+    const headers: Record<string, string> = {
+      ...this.defaultHeaders,
+    };
+    const token = this.getAuthToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const activeWorkspaceId = getActiveWorkspaceId();
+    if (activeWorkspaceId) headers["X-Workspace-ID"] = activeWorkspaceId;
+    const response = await this.fetchImpl(url, {
+      method: "GET",
+      headers,
+      credentials: "include",
+      signal: options?.signal,
+    });
+    if (!response.ok) {
+      let code: string | undefined;
+      let message = `Failed to read Drive file (${response.status})`;
+      try {
+        const text = await response.text();
+        if (text) {
+          const parsed = JSON.parse(text) as Record<string, unknown>;
+          if (typeof parsed.code === "string") code = parsed.code;
+          if (typeof parsed.error === "string") message = parsed.error;
+          else if (typeof parsed.message === "string") message = parsed.message;
+        }
+      } catch {
+        // Non-JSON error body
+      }
+      throw new Ton618ApiError(message, { status: response.status, code });
+    }
+    const buf = await response.arrayBuffer();
+    return {
+      bytes: new Uint8Array(buf),
+      contentType: response.headers.get("Content-Type") || "application/octet-stream",
+    };
+  }
+
+  /** Stream a file upload into a captain's Drive (multipart/form-data, up to 100 MiB). */
+  async uploadDriveFile(input: UploadDriveFileInput): Promise<DriveUploadResponse> {
+    const { captainId, file, path, name, mimeType, note, onProgress, signal } = input;
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const normalizedPath = path
+      ? `${validateDrivePathSegments(path).join("/")}${path.trim().endsWith("/") ? "/" : ""}`
+      : undefined;
+    const apiPath = `/api/drive/${enc(safeCaptainId)}/upload`;
+    const url = this.buildUrl(apiPath);
+    const filename =
+      name ||
+      (typeof File !== "undefined" && file instanceof File ? file.name : "") ||
+      (normalizedPath ? normalizedPath.replace(/\/+$/, "").split("/").pop() || "file" : "file");
+
+    const form = new FormData();
+    if (normalizedPath) form.append("path", normalizedPath);
+    const resolvedMime = mimeType || file.type;
+    if (resolvedMime) form.append("mimeType", resolvedMime);
+    if (note) form.append("note", note);
+    form.append("file", file, filename);
+
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "X-Requested-With": "XMLHttpRequest",
+      ...this.defaultHeaders,
+    };
+    delete headers["Content-Type"];
+    delete headers["content-type"];
+    const token = this.getAuthToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const activeWorkspaceId = getActiveWorkspaceId();
+    if (activeWorkspaceId) headers["X-Workspace-ID"] = activeWorkspaceId;
+    const csrfToken = getCsrfToken();
+    if (csrfToken) headers["X-Ton618-CSRF"] = csrfToken;
+
+    if (typeof XMLHttpRequest !== "undefined" && onProgress) {
+      return new Promise<DriveUploadResponse>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        let settled = false;
+        const onAbort = () => {
+          if (!settled) xhr.abort();
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        const done = () => signal?.removeEventListener("abort", onAbort);
+
+        xhr.open("POST", url, true);
+        xhr.withCredentials = true;
+        for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            onProgress(Math.min(0.99, ev.loaded / ev.total));
+          }
+        };
+        xhr.onload = () => {
+          if (settled) return;
+          settled = true;
+          done();
+          const text = typeof xhr.responseText === "string" ? xhr.responseText : "";
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              onProgress(1);
+              resolve(JSON.parse(text) as DriveUploadResponse);
+            } catch {
+              reject(new Ton618ApiError("Invalid upload response from server", { status: xhr.status }));
+            }
+            return;
+          }
+          let code: string | undefined = xhr.status === 413 ? "payload_too_large" : undefined;
+          let message = xhr.status === 413 ? "File exceeds the 100 MiB Drive limit." : `Upload failed (${xhr.status})`;
+          try {
+            if (text) {
+              const parsed = JSON.parse(text) as Record<string, unknown>;
+              if (typeof parsed.code === "string") code = parsed.code;
+              if (typeof parsed.error === "string") message = parsed.error;
+              else if (typeof parsed.message === "string") message = parsed.message;
+            }
+          } catch {
+            // Non-JSON error body
+          }
+          reject(new Ton618ApiError(message, { status: xhr.status, code }));
+        };
+        xhr.onerror = () => {
+          if (settled) return;
+          settled = true;
+          done();
+          reject(new Error("Upload failed — check your connection."));
+        };
+        xhr.onabort = () => {
+          if (settled) return;
+          settled = true;
+          done();
+          const err = new Error("Upload cancelled");
+          err.name = "AbortError";
+          reject(err);
+        };
+        xhr.send(form);
+      });
+    }
+
+    const response = await this.fetchImpl(url, {
+      method: "POST",
+      headers,
+      body: form,
+      credentials: "include",
+      signal,
+    });
+    if (!response.ok) {
+      let code: string | undefined = response.status === 413 ? "payload_too_large" : undefined;
+      let message = response.status === 413 ? "File exceeds the 100 MiB Drive limit." : `Upload failed (${response.status})`;
+      try {
+        const text = await response.text();
+        if (text) {
+          const parsed = JSON.parse(text) as Record<string, unknown>;
+          if (typeof parsed.code === "string") code = parsed.code;
+          if (typeof parsed.error === "string") message = parsed.error;
+          else if (typeof parsed.message === "string") message = parsed.message;
+        }
+      } catch {
+        // Non-JSON error body
+      }
+      throw new Ton618ApiError(message, { status: response.status, code });
+    }
+    onProgress?.(1);
+    return (await response.json()) as DriveUploadResponse;
+  }
+
+  createDriveFolder(captainId: string, path: string): Promise<DriveEntry> {
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const cleanPath = validateDrivePathSegments(path).join("/");
+    return this.request<DriveEntry>(`/api/drive/${enc(safeCaptainId)}/folders`, {
+      method: "POST",
+      body: { path: cleanPath },
+    });
+  }
+
+  moveDriveEntry(input: MoveDriveEntryInput): Promise<DriveEntry> {
+    const safeCaptainId = validateDriveCaptainId(input.captainId);
+    const cleanFrom = validateDrivePathSegments(input.from).join("/");
+    const cleanTo = validateDrivePathSegments(input.to).join("/");
+    return this.request<DriveEntry>(`/api/drive/${enc(safeCaptainId)}/move`, {
+      method: "POST",
+      body: { from: cleanFrom, to: cleanTo, overwrite: input.overwrite ?? false },
+    });
+  }
+
+  restoreDriveVersion(input: RestoreDriveVersionInput): Promise<DriveEntry> {
+    const safeCaptainId = validateDriveCaptainId(input.captainId);
+    const cleanPath = validateDrivePathSegments(input.path).join("/");
+    return this.request<DriveEntry>(`/api/drive/${enc(safeCaptainId)}/restore`, {
+      method: "POST",
+      body: { path: cleanPath, version: input.version },
+    });
+  }
+
+  deleteDriveEntry(input: DeleteDriveEntryInput): Promise<DriveDeleteResponse> {
+    const fileUrl = buildDriveFilePath(input.captainId, input.path);
+    return this.request<DriveDeleteResponse>(fileUrl, {
+      method: "DELETE",
+      query: { recursive: input.recursive ? "1" : undefined },
+    });
   }
 }

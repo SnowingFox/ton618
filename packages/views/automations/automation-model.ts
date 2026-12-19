@@ -143,7 +143,7 @@ export function automationStateLabel(a: Pick<Automation, "enabled" | "approval" 
   return "Active";
 }
 
-export function runStatusLabel(run: Pick<AutomationRun, "status" | "triggerKind">): string {
+export function runStatusLabel(run: Pick<AutomationRun, "status" | "triggerKind" | "retryAt">): string {
   switch (run.status) {
     case "queued":
       return "Starting";
@@ -152,7 +152,7 @@ export function runStatusLabel(run: Pick<AutomationRun, "status" | "triggerKind"
     case "done":
       return run.triggerKind === "test" ? "Test ran" : "Ran";
     case "failed":
-      return "Failed";
+      return run.retryAt ? "Retrying" : "Failed";
     case "skipped":
       return "Skipped";
   }
@@ -166,6 +166,8 @@ export function triggerKindLabel(kind: string): string {
       return "One-time";
     case "manual":
       return "Run now";
+    case "retry":
+      return "Retry";
     case "test":
       return "Test";
     default:

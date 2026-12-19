@@ -24,6 +24,9 @@ export default defineConfig({
   },
   renderer: {
     define,
+    build: {
+      target: "es2022",
+    },
     server: {
       port: Number(process.env.DESKTOP_RENDERER_PORT) || 5179,
       strictPort: true,

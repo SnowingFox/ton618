@@ -452,10 +452,12 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "archive crew failed")
 		return
 	}
-	if err := s.db.DeleteThread(ctx, bot.ID); err != nil {
+	driveBlobKeys, err := s.db.DeleteThreadReturningDriveBlobs(ctx, bot.ID)
+	if err != nil {
 		handleDBError(w, err, "bot not found")
 		return
 	}
+	s.cleanupOrphanDriveBlobs(ctx, driveBlobKeys)
 	s.endCloudSandbox(ctx, bot.ID, protocol.CloudEndThreadDeleted)
 	if s.realtimeHub != nil {
 		ev := protocol.WorkspaceEvent{

@@ -196,7 +196,7 @@ function ChangePlanDialog({
             : plans.map((plan) => {
                 const active = selected === plan.id;
                 return (
-                  <button
+                  <Button variant="ghost"
                     key={plan.id}
                     type="button"
                     role="radio"
@@ -224,7 +224,7 @@ function ChangePlanDialog({
                     <span className="grid size-4 shrink-0 place-items-center">
                       {active && <Check className="size-4 text-foreground" />}
                     </span>
-                  </button>
+                  </Button>
                 );
               })}
           {plansQuery.isError && <span className="text-caption text-destructive">{plansQuery.error.message}</span>}
@@ -306,14 +306,14 @@ function CreditSourcesCard({
                 ) : !onAddBalance ? (
                   "Available balance"
                 ) : (
-                  <button
+                  <Button variant="ghost"
                     type="button"
                     onClick={onAddBalance}
                     className="inline-flex cursor-pointer items-center gap-1 text-foreground underline-offset-2 hover:underline"
                   >
                     <Plus className="size-3" />
                     Add balance
-                  </button>
+                  </Button>
                 )}
               </span>
             </div>
@@ -414,7 +414,7 @@ function AddBalanceDialog({
             {[...TOPUP_PRESETS_MICROS, "other" as const].map((opt) => {
               const active = choice === opt;
               return (
-                <button
+                <Button variant="ghost"
                   key={String(opt)}
                   type="button"
                   role="radio"
@@ -426,7 +426,7 @@ function AddBalanceDialog({
                   )}
                 >
                   {opt === "other" ? "Other" : formatMicrosShort(opt)}
-                </button>
+                </Button>
               );
             })}
           </div>

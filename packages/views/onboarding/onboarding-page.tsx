@@ -852,7 +852,7 @@ export function OnboardingPage(): React.JSX.Element {
                 const isCurrent = s === step;
                 const isDone = s < step;
                 return (
-                  <button
+                  <Button variant="ghost"
                     key={s}
                     type="button"
                     aria-label={`Go to step ${s}`}
@@ -874,7 +874,7 @@ export function OnboardingPage(): React.JSX.Element {
                         "group-focus-visible/seg:ring-2 group-focus-visible/seg:ring-ring/30",
                       )}
                     />
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -1228,7 +1228,7 @@ export function OnboardingPage(): React.JSX.Element {
 
                 {/* Inline quick-expand BYOK */}
                 <div className={GROUP_CLASS}>
-                  <button
+                  <Button variant="ghost"
                     type="button"
                     aria-expanded={byokOpen}
                     onClick={() => setByokOpen((v) => !v)}
@@ -1255,7 +1255,7 @@ export function OnboardingPage(): React.JSX.Element {
                         byokOpen && "rotate-180",
                       )}
                     />
-                  </button>
+                  </Button>
 
                   {byokOpen && (
                     <form
@@ -1466,7 +1466,7 @@ export function OnboardingPage(): React.JSX.Element {
                                   key={`sk-${key}`}
                                   className="flex cursor-pointer items-start gap-3 px-4 py-2.5 transition-colors hover:bg-secondary/35"
                                 >
-                                  <input
+                                  <Input
                                     type="checkbox"
                                     checked={checked}
                                     onChange={(e) =>
@@ -1503,7 +1503,7 @@ export function OnboardingPage(): React.JSX.Element {
                                   key={`mcp-${key}`}
                                   className="flex cursor-pointer items-start gap-3 px-4 py-2.5 transition-colors hover:bg-secondary/35"
                                 >
-                                  <input
+                                  <Input
                                     type="checkbox"
                                     checked={checked}
                                     onChange={(e) =>
@@ -1707,7 +1707,7 @@ export function OnboardingPage(): React.JSX.Element {
                           {inviteEmails.map((em) => (
                             <Pill key={em} tone="neutral" className="pr-1 text-foreground">
                               <span>{em}</span>
-                              <button
+                              <Button variant="ghost"
                                 type="button"
                                 aria-label={`Remove ${em}`}
                                 onClick={() =>
@@ -1716,7 +1716,7 @@ export function OnboardingPage(): React.JSX.Element {
                                 className="flex size-3.5 cursor-pointer items-center justify-center rounded-full text-muted-foreground-2 transition-colors hover:bg-secondary-hover hover:text-foreground"
                               >
                                 <X className="size-2.5" />
-                              </button>
+                              </Button>
                             </Pill>
                           ))}
                         </div>

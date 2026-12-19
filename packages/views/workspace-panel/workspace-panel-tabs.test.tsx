@@ -61,13 +61,13 @@ function tabTags(strip: string, tab: string): string[] {
 }
 
 describe("WorkspacePanel tab strip accessibility", () => {
-  test("captain strip order: Overview, Flows, Outcomes, Issues, Integrations, none closable", () => {
+  test("captain strip order: Overview, Flows, Outcomes, Issues, Drive, Integrations, none closable", () => {
     const strip = tablist(renderPanel("th-order-bot", true));
     const order = [...strip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
-    expect(order).toEqual(["overview", "flows", "outcomes", "issues", "integrations"]);
+    expect(order).toEqual(["overview", "flows", "outcomes", "issues", "drive", "integrations"]);
     expect(strip).not.toContain("Close ");
     // The strip scrolls sideways with the edge fade on narrow widths, and tabs tighten their
-    // padding under 440px of tab bar so the default 400px panel fits all five and "+".
+    // padding under 440px of tab bar so the default 400px panel fits all tabs and "+".
     expect(strip).toContain("scroll-fade-x");
     expect(strip).toContain("@max-[440px]/wtabs:px-1.5");
     expect(strip).toContain('data-slot="wtab-label"');
@@ -85,7 +85,7 @@ describe("WorkspacePanel tab strip accessibility", () => {
     expect(overviewSelect).toContain('aria-selected="true"');
     expect(overviewSelect).toContain('tabindex="0"');
 
-    for (const tab of ["flows", "outcomes", "issues", "integrations"]) {
+    for (const tab of ["flows", "outcomes", "issues", "drive", "integrations"]) {
       const [wrapper, select] = tabTags(strip, tab);
       expect(wrapper).toContain('role="presentation"');
       expect(select).toStartWith("<button");
@@ -97,7 +97,7 @@ describe("WorkspacePanel tab strip accessibility", () => {
 
     // Every role="tab" in the strip is a button, and exactly one is a Tab stop.
     const tabRoles = strip.match(/<[a-z]+\b[^>]*role="tab"[^>]*>/g) ?? [];
-    expect(tabRoles).toHaveLength(5);
+    expect(tabRoles).toHaveLength(6);
     for (const tag of tabRoles) expect(tag).toStartWith("<button");
     expect(tabRoles.filter((tag) => tag.includes('tabindex="0"'))).toHaveLength(1);
   });

@@ -22,6 +22,7 @@ import {
   type Project,
 } from "@ton618/core";
 import {
+  Input,
   Button,
   Collapse,
   DotGridLoader,
@@ -160,7 +161,7 @@ export function ProjectsPage(): React.JSX.Element {
           <Collapse open={searchOpen || Boolean(search)}>
             <label className="flex h-8 items-center gap-2 border-b-[0.5px] border-border-1 px-1 text-caption">
               <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
-              <input
+              <Input
                 ref={searchRef}
                 type="text"
                 value={search}
@@ -177,14 +178,14 @@ export function ProjectsPage(): React.JSX.Element {
                 className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground-2 max-sm:text-[16px]"
               />
               {search && (
-                <button
+                <Button variant="ghost"
                   type="button"
                   aria-label="Clear search"
                   onClick={() => setSearch("")}
                   className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
                 >
                   <X className="size-3" />
-                </button>
+                </Button>
               )}
             </label>
           </Collapse>
@@ -314,7 +315,7 @@ function ProjectRow({
   return (
     <div data-flip-key={project.id} data-slot="project-row" data-project-id={project.id} className="border-b-[0.5px] border-border-1 last:border-b-0">
       <div className="group/prow flex min-h-11 items-center gap-3 rounded-md px-3 transition-colors hover:bg-row-hover">
-        <button
+        <Button variant="ghost"
           type="button"
           aria-label={expanded ? `Hide where ${project.name} lives` : `Show where ${project.name} lives`}
           aria-expanded={expanded}
@@ -323,8 +324,8 @@ function ProjectRow({
           className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
         >
           <ChevronRight className={cn("size-3.5 transition-transform duration-[var(--motion-base)]", expanded && "rotate-90")} />
-        </button>
-        <button
+        </Button>
+        <Button variant="ghost"
           type="button"
           onClick={() => onOpen()}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 text-left outline-none focus-visible:underline"
@@ -374,7 +375,7 @@ function ProjectRow({
             <MessageSquare className="size-3" />
             {stats?.threadCount ?? 0}
           </span>
-        </button>
+        </Button>
       </div>
 
       <Collapse open={expanded} unmountWhenClosed>
@@ -469,7 +470,7 @@ function ProjectLocations({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       aria-label={`Forget ${project.name} on ${target?.name ?? "this machine"}`}
                       onClick={() => forget(loc)}

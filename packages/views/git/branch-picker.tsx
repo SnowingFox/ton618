@@ -14,7 +14,7 @@ import {
   useThreads,
   type WorktreeInfo,
 } from "@ton618/core";
-import { Skeleton, cn } from "@ton618/ui";
+import { Button, IconButton, Input, RowButton, Skeleton, cn } from "@ton618/ui";
 import { compactPath } from "../common/format";
 import {
   buildBranchPickerModel,
@@ -147,7 +147,7 @@ export function BranchPicker({
       {/* Search / new branch input */}
       <div className="flex items-center gap-2 border-b-[0.5px] border-border-1 px-2.5 py-2">
         <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
-        <input
+        <Input
           ref={inputRef}
           type="text"
           value={query}
@@ -155,7 +155,7 @@ export function BranchPicker({
           onKeyDown={handleKeyDown}
           placeholder="Search or create branch…"
           aria-label="Search or create branch"
-          className="h-5 min-w-0 flex-1 bg-transparent font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground-3 outline-none"
+          className="h-5 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 font-mono text-[12px] text-foreground placeholder:font-sans placeholder:text-muted-foreground-3 shadow-none outline-none"
         />
       </div>
 
@@ -177,27 +177,22 @@ export function BranchPicker({
             {/* Inline create new worktree branch */}
             {model.canCreateBranch && (
               <div className="flex flex-col gap-1">
-                <button
+                <RowButton
                   type="button"
                   disabled={busy}
                   data-slot="branch-picker-create-worktree"
                   onClick={() => createNew("worktree")}
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-md bg-secondary/70 px-2 py-1.5 text-left text-[12px] text-foreground outline-none transition-colors hover:bg-secondary disabled:opacity-50"
-                >
-                  <Plus className="size-3.5 shrink-0 text-foreground" />
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-mono font-medium">
-                      {model.canCreateBranch}
-                    </span>
-                    <span className="text-[10.5px] text-muted-foreground-2">
-                      New worktree from {baseBranch}
-                    </span>
-                  </div>
-                  <FolderTree className="size-3 shrink-0 text-muted-foreground-2" />
-                </button>
+                  leading={<Plus className="size-3.5 text-foreground" />}
+                  title={<span className="truncate font-mono font-medium">{model.canCreateBranch}</span>}
+                  description={<span>New worktree from {baseBranch}</span>}
+                  trailing={<FolderTree className="size-3 text-muted-foreground-2" />}
+                  className="min-h-0 rounded-md bg-secondary/70 px-2 py-1.5 text-[12px] text-foreground hover:bg-secondary"
+                />
                 {context === "thread" && (
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="sm"
                     disabled={busy || disableCheckout}
                     title={
                       disableCheckout
@@ -205,13 +200,11 @@ export function BranchPicker({
                         : `Create and checkout ${model.canCreateBranch} in place`
                     }
                     onClick={() => createNew("checkout")}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+                    className="h-auto min-h-0 w-full justify-start gap-2 rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground-2 hover:bg-secondary/60 hover:text-foreground"
                   >
                     <GitBranch className="size-3 shrink-0" />
-                    <span className="truncate">
-                      Or checkout in place instead
-                    </span>
-                  </button>
+                    <span className="truncate">Or checkout in place instead</span>
+                  </Button>
                 )}
               </div>
             )}
@@ -228,63 +221,33 @@ export function BranchPicker({
                     data-slot="branch-picker-worktree-row"
                     className="group/wtrow flex items-center gap-1 rounded-md hover:bg-secondary/70"
                   >
-                    <button
+                    <RowButton
                       type="button"
                       disabled={busy}
                       onClick={() => pickExisting(item)}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left outline-none disabled:opacity-50"
-                    >
-                      {item.isMain ? (
-                        <GitBranch className="size-3.5 shrink-0 text-muted-foreground-2" />
-                      ) : (
-                        <FolderTree className="size-3.5 shrink-0 text-muted-foreground-2" />
-                      )}
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate font-mono text-[12px] font-medium text-foreground">
-                            {item.branch}
-                          </span>
-                          {item.isMain && (
-                            <span className="shrink-0 rounded-sm bg-secondary px-1 py-px text-[10px] text-muted-foreground-2">
-                              main
-                            </span>
-                          )}
-                          {item.threadCount > 0 && (
-                            <span className="shrink-0 text-[10.5px] text-muted-foreground-3 tabular-nums">
-                              · {item.threadCount}
-                            </span>
-                          )}
-                        </div>
-                        {item.worktree && !item.isMain && (
-                          <span className="truncate font-mono text-[10.5px] text-muted-foreground-3">
-                            {compactPath(item.worktree.path)}
-                          </span>
-                        )}
-                      </div>
-                      {item.isCurrent && (
-                        <Check className="size-3.5 shrink-0 text-foreground" />
-                      )}
-                    </button>
+                      leading={item.isMain ? <GitBranch className="size-3.5 text-muted-foreground-2" /> : <FolderTree className="size-3.5 text-muted-foreground-2" />}
+                      title={<span className="flex items-center gap-1.5"><span className="truncate font-mono text-[12px] font-medium">{item.branch}</span>{item.isMain ? <span className="shrink-0 rounded-sm bg-secondary px-1 py-px text-[10px] text-muted-foreground-2">main</span> : null}{item.threadCount > 0 ? <span className="shrink-0 text-[10.5px] text-muted-foreground-3 tabular-nums">· {item.threadCount}</span> : null}</span>}
+                      description={item.worktree && !item.isMain ? <span className="font-mono">{compactPath(item.worktree.path)}</span> : undefined}
+                      trailing={item.isCurrent ? <Check className="size-3.5 text-foreground" /> : undefined}
+                      selected={item.isCurrent}
+                      className="min-h-0 flex-1 rounded-md px-2 py-1.5 hover:bg-transparent"
+                    />
 
                     {!item.isMain && item.worktree && targetId && (
-                      <button
+                      <IconButton
                         type="button"
-                        aria-label={`Remove worktree ${item.branch}`}
-                        title={
-                          item.hasRunningThread
-                            ? "Worktree has a running thread"
-                            : "Remove worktree"
-                        }
+                        label={`Remove worktree ${item.branch}`}
+                        tooltip={item.hasRunningThread ? "Worktree has a running thread" : "Remove worktree"}
                         onClick={(e) => {
                           e.stopPropagation();
                           setDeletingItem(item);
                         }}
                         className={cn(
-                          "mr-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 opacity-0 outline-none transition-[opacity,color,background-color] group-hover/wtrow:opacity-100 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100",
+                          "mr-1 size-6 shrink-0 rounded-md px-0 text-muted-foreground-3 opacity-0 group-hover/wtrow:opacity-100 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100",
                         )}
                       >
                         <Trash2 className="size-3" />
-                      </button>
+                      </IconButton>
                     )}
                   </div>
                 ))}
@@ -298,26 +261,18 @@ export function BranchPicker({
                   Branches
                 </div>
                 {model.localBranches.map((item) => (
-                  <button
+                  <RowButton
                     key={item.branch}
                     type="button"
                     disabled={busy}
                     onClick={() => pickExisting(item, "worktree")}
-                    title={`Open ${item.branch} in a worktree`}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/70 disabled:opacity-50"
-                  >
-                    <GitBranch className="size-3.5 shrink-0 text-muted-foreground-3" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-foreground/90">
-                      {item.branch}
-                    </span>
-                    {item.isCurrent ? (
-                      <Check className="size-3.5 shrink-0 text-foreground" />
-                    ) : (
-                      <span className="shrink-0 text-[10.5px] text-muted-foreground-3">
-                        worktree
-                      </span>
-                    )}
-                  </button>
+                    aria-label={`Open ${item.branch} in a worktree`}
+                    leading={<GitBranch className="size-3.5 text-muted-foreground-3" />}
+                    title={<span className="truncate font-mono text-[12px] text-foreground/90">{item.branch}</span>}
+                    trailing={item.isCurrent ? <Check className="size-3.5 text-foreground" /> : <span className="text-[10.5px] text-muted-foreground-3">worktree</span>}
+                    selected={item.isCurrent}
+                    className="min-h-0 rounded-md px-2 py-1.5 hover:bg-secondary/70"
+                  />
                 ))}
               </div>
             )}
@@ -329,19 +284,16 @@ export function BranchPicker({
                   Remote
                 </div>
                 {model.remoteBranches.map((item) => (
-                  <button
+                  <RowButton
                     key={`remote:${item.branch}`}
                     type="button"
                     disabled={busy}
                     onClick={() => pickExisting(item, "worktree")}
-                    title={`Open remote branch ${item.branch} in a worktree`}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/70 disabled:opacity-50"
-                  >
-                    <Globe className="size-3.5 shrink-0 text-muted-foreground-3" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground-1">
-                      {item.branch}
-                    </span>
-                  </button>
+                    aria-label={`Open remote branch ${item.branch} in a worktree`}
+                    leading={<Globe className="size-3.5 text-muted-foreground-3" />}
+                    title={<span className="truncate font-mono text-[12px] text-muted-foreground-1">{item.branch}</span>}
+                    className="min-h-0 rounded-md px-2 py-1.5 hover:bg-secondary/70"
+                  />
                 ))}
               </div>
             )}

@@ -1,7 +1,9 @@
 import * as React from "react";
 import { ArrowUp } from "lucide-react";
 import { useAddIssueComment, type Issue, type Thread } from "@ton618/core";
-import { cn, toast, fieldFocusWithin } from "@ton618/ui";
+import {
+  Textarea,
+  Button, cn, toast, fieldFocusWithin } from "@ton618/ui";
 import { getActiveMentionToken } from "../../composer/composer-logic";
 import { BotAvatar, ThreadChip, type BotIdentity } from "../issue-primitives";
 
@@ -160,7 +162,7 @@ export function IssueCommentComposer({
           className="ton-row-enter absolute right-4 bottom-full left-4 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-lg border-[0.5px] border-border-2 bg-popover p-1"
         >
           {mentionCandidates.map((cand, idx) => (
-            <button
+            <Button variant="ghost"
               key={cand.id}
               type="button"
               role="option"
@@ -191,7 +193,7 @@ export function IssueCommentComposer({
               {cand.kind === "captain" && (
                 <span className="shrink-0 text-micro text-muted-foreground-3">Captain</span>
               )}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -203,7 +205,7 @@ export function IssueCommentComposer({
         }}
         className={cn("flex items-end gap-1.5 rounded-lg border-[0.5px] border-border-2 bg-card px-2.5 py-1.5", fieldFocusWithin)}
       >
-        <textarea
+        <Textarea
           ref={ref}
           value={draft}
           onChange={(e) => {
@@ -251,7 +253,7 @@ export function IssueCommentComposer({
           }}
           className="max-h-40 min-h-6 flex-1 resize-none bg-transparent py-0.5 text-caption leading-5 text-foreground outline-none placeholder:text-muted-foreground-3"
         />
-        <button
+        <Button variant="ghost"
           type="submit"
           disabled={!canSend}
           aria-label="Post comment"
@@ -264,7 +266,7 @@ export function IssueCommentComposer({
           )}
         >
           <ArrowUp className="size-3.5" />
-        </button>
+        </Button>
       </form>
     </div>
   );

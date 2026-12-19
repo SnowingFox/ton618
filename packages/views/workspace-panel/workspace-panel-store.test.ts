@@ -4,6 +4,7 @@ import {
   DEFAULT_WORKSPACE_PANEL_WITH_ISSUES,
   WORKSPACE_PANEL_PERSIST_MAX_ENTRIES,
   closeIssueTabState,
+  closeShellTabState,
   closeSideTabState,
   closeWorkspacePanelTabState,
   defaultWorkspacePanelState,
@@ -12,24 +13,36 @@ import {
   isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
   openFlowTabState,
+  closeDesktopTabState,
   closeFlowTabState,
+  parseDesktopTabId,
   parseFlowTabId,
+  desktopTabId,
+  isDesktopTabId,
   isFlowTabId,
+  openDesktopTabState,
+  replaceDesktopTabState,
   isIssueTabId,
+  isShellTabId,
   isSideTabId,
   issueTabId,
+  nextShellTabId,
   openBotFilePanelState,
   openIssuePanelState,
   openIssueTabState,
+  openShellTabState,
   openSideTabState,
   openSubagentPanelState,
   openWorkspacePanelTabState,
   parseIssueTabId,
+  parseShellTabId,
   parseSideTabId,
   partializeWorkspacePanelState,
   replaceIssueTabState,
+  replaceShellTabState,
   sanitizePersistedWorkspacePanel,
   setActiveWorkspacePanelTabState,
+  shellTabId,
   sideTabId,
   subscribeWorkspacePanelStore,
   type WorkspacePanelThreadState,
@@ -387,6 +400,50 @@ describe("workspace-panel-store persistence", () => {
     expect(sanitizePersistedWorkspacePanel("junk")).toEqual({});
   });
 
+  test("shell tabs: open several shells, re-key pending wake in place, close, and drop pending on reload", () => {
+    expect(shellTabId("sbx_1")).toBe("shell:sbx_1");
+    expect(shellTabId("sbx_1", 2)).toBe("shell:sbx_1:2");
+    expect(isShellTabId("shell:sbx_1")).toBe(true);
+    expect(parseShellTabId("shell:sbx_1")).toEqual({ sandboxId: "sbx_1", instance: 1, pending: false });
+    expect(parseShellTabId("shell:sbx_1:2")).toEqual({ sandboxId: "sbx_1", instance: 2, pending: false });
+    expect(parseShellTabId("shell:pending:1")).toEqual({ sandboxId: "", instance: 1, pending: true });
+
+    let state = DEFAULT_WORKSPACE_PANEL_MINIMAL;
+    const first = openShellTabState(state, null);
+    expect(first.tabId).toBe("shell:pending:1");
+    state = first.state;
+    expect(state.activeTab).toBe("shell:pending:1");
+
+    // Re-key pending tab in place once wake resolves sandbox id.
+    state = replaceShellTabState(state, "shell:pending:1", "sbx_abc");
+    expect(state.openTabs).toEqual(["overview", "shell:sbx_abc"]);
+    expect(state.activeTab).toBe("shell:sbx_abc");
+
+    // Opening a second shell on the same sandbox gets :2.
+    const second = openShellTabState(state, "sbx_abc");
+    expect(second.tabId).toBe("shell:sbx_abc:2");
+    expect(nextShellTabId(second.state.openTabs, "sbx_abc")).toBe("shell:sbx_abc:3");
+    state = second.state;
+    expect(state.openTabs).toEqual(["overview", "shell:sbx_abc", "shell:sbx_abc:2"]);
+
+    // Closing the second shell returns focus to the first shell.
+    state = closeShellTabState(state, "shell:sbx_abc:2");
+    expect(state.openTabs).toEqual(["overview", "shell:sbx_abc"]);
+    expect(state.activeTab).toBe("shell:sbx_abc");
+
+    // Sanitize drops ephemeral pending tabs on reload while keeping resolved shell tabs.
+    const sanitized = sanitizePersistedWorkspacePanel({
+      byThread: {
+        bot1: {
+          activeTab: "shell:pending:1",
+          openTabs: ["overview", "shell:pending:1", "shell:sbx_abc"],
+        },
+      },
+    });
+    expect(sanitized.bot1?.openTabs).toEqual(["overview", "shell:sbx_abc"]);
+    expect(sanitized.bot1?.activeTab).toBe("overview");
+  });
+
   test("side chat tab helpers open, close, and survive persistence sanitization", () => {
     expect(sideTabId(" side_1 ")).toBe("side:side_1");
     expect(isSideTabId("side:side_1")).toBe(true);
@@ -447,34 +504,48 @@ describe("workspace-panel-store persistence", () => {
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "integrations",
       "files",
     ]);
     expect(visiblePanelTabs(["overview", "issues", "issue:TON-3", "integrations"], true))
-      .toEqual(["overview", "flows", "outcomes", "issues", "integrations", "issue:TON-3"]);
+      .toEqual(["overview", "flows", "outcomes", "issues", "drive", "integrations", "issue:TON-3"]);
     expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
   });
 
-  test("Outcomes is always resident after Flows on a captain panel, and never closes", () => {
-    // With or without an outcome, and for layouts saved before it was resident (TON-176).
+  test("Outcomes and Drive are always resident on a captain panel, and never close", () => {
+    // With or without an outcome, and for layouts saved before they were resident (TON-176, TON-222).
     expect(visiblePanelTabs(["overview", "issues"], true)).toEqual([
       "overview",
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "integrations",
     ]);
-    expect(visiblePanelTabs(["overview", "issues", "outcomes"], true)).toEqual([
+    expect(visiblePanelTabs(["overview", "issues", "outcomes", "drive"], true)).toEqual([
       "overview",
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "integrations",
     ]);
     const opened = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "outcomes");
     expect(closeWorkspacePanelTabState(opened, "outcomes")).toBe(opened);
+    const openedDrive = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "drive");
+    expect(closeWorkspacePanelTabState(openedDrive, "drive")).toBe(openedDrive);
     // Never on a plain thread.
-    expect(visiblePanelTabs(["overview", "outcomes"], false)).toEqual(["overview"]);
+    expect(visiblePanelTabs(["overview", "outcomes", "drive"], false)).toEqual(["overview"]);
+  });
+
+  test("workstream resident tabs omit Outcomes and Integrations", () => {
+    expect(visiblePanelTabs(["overview", "issues"], true, true)).toEqual([
+      "overview",
+      "flows",
+      "issues",
+      "drive",
+    ]);
   });
 
   test("Automations opens as a closable captain-only tab after the resident ones", () => {
@@ -485,6 +556,7 @@ describe("workspace-panel-store persistence", () => {
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "integrations",
       "automations",
     ]);
@@ -504,6 +576,7 @@ describe("workspace-panel-store persistence", () => {
       "flows",
       "outcomes",
       "issues",
+      "drive",
       "subagent",
       "integrations",
       "files",
@@ -524,5 +597,53 @@ describe("workspace-panel-store persistence", () => {
     const closed = closeFlowTabState(opened, "FL-3");
     expect(closed.openTabs).not.toContain("flow:FL-3");
     expect(closed.activeTab).not.toBe("flow:FL-3");
+  });
+
+  test("desktop tabs open, dedupe, re-key from pending to sandbox id, and close cleanly", () => {
+    expect(desktopTabId(" sbx_123 ")).toBe("desktop:sbx_123");
+    expect(desktopTabId("")).toBe("desktop:new");
+    expect(isDesktopTabId("desktop:sbx_123")).toBe(true);
+    expect(isDesktopTabId("desktop:")).toBe(false);
+    expect(parseDesktopTabId("desktop:sbx_123")).toBe("sbx_123");
+    expect(parseDesktopTabId("overview")).toBeNull();
+
+    let state = openDesktopTabState(DEFAULT_WORKSPACE_PANEL_MINIMAL, null);
+    expect(state.openTabs).toEqual(["overview", "desktop:new"]);
+    expect(state.activeTab).toBe("desktop:new");
+
+    // Re-key pending tab to real sandbox id once wake succeeds.
+    state = replaceDesktopTabState(state, "new", "sbx_abc");
+    expect(state.openTabs).toEqual(["overview", "desktop:sbx_abc"]);
+    expect(state.activeTab).toBe("desktop:sbx_abc");
+
+    // Opening Desktop again focuses existing tab without duplicating.
+    const again = openDesktopTabState(state, "sbx_abc");
+    expect(again).toBe(state);
+
+    // Opening Desktop with a newer sandbox id updates in place.
+    const rotated = openDesktopTabState(state, "sbx_def");
+    expect(rotated.openTabs).toEqual(["overview", "desktop:sbx_def"]);
+    expect(rotated.activeTab).toBe("desktop:sbx_def");
+
+    // Re-opening Desktop when no live sandbox exists re-keys the stale tab to pending "new".
+    const resetToNew = openDesktopTabState(rotated, null);
+    expect(resetToNew.openTabs).toEqual(["overview", "desktop:new"]);
+    expect(resetToNew.activeTab).toBe("desktop:new");
+
+    // Persistence drops transient `desktop:new` while keeping real sandbox ids.
+    const sanitized = sanitizePersistedWorkspacePanel({
+      byThread: {
+        bot1: {
+          activeTab: "desktop:new",
+          openTabs: ["overview", "desktop:new", "desktop:sbx_abc"],
+        },
+      },
+    });
+    expect(sanitized.bot1?.openTabs).toEqual(["overview", "desktop:sbx_abc"]);
+    expect(sanitized.bot1?.activeTab).toBe("overview");
+
+    const closed = closeDesktopTabState(rotated, "sbx_def");
+    expect(closed.openTabs).toEqual(["overview"]);
+    expect(closed.activeTab).toBe("overview");
   });
 });

@@ -1,7 +1,8 @@
 /**
- * "Finish setting up" (TON-196, Capy ref-2): a hairline card above the sidebar's bottom bar while
- * steps remain. Title and ×, a thin progress bar with "n of N", the steps with dashed-circle
- * glyphs that turn into checks, and one outline action for the next undone step.
+ * "Finish setting up" (TON-196, Capy ref-2; TON-227 primary CTA): a hairline card above the
+ * sidebar's bottom bar while steps remain. Title and ×, a thin progress bar with "n of N", the
+ * steps with dashed-circle glyphs that turn into checks, and one solid primary action for the next
+ * undone step.
  *
  * Steps come from real state (setup-progress.ts). × closes it for this person (stored on the
  * server); the avatar menu's "Finish setting up" opens the same steps again. It goes away by
@@ -11,7 +12,7 @@
 import * as React from "react";
 import { Check, X } from "lucide-react";
 import { useConnectGitHubIntegration, usePlatform } from "@ton618/core";
-import { Button, CARD_CLASS, cn, toast } from "@ton618/ui";
+import { Button, CARD_CLASS, cn, IconButton, toast } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { openNewThreadPalette } from "../threads/new-thread-palette";
 import { AddDeviceDialog } from "../machines/devices-section";
@@ -49,14 +50,15 @@ export function SetupChecklist({
       <div className="flex h-6 items-center justify-between gap-2">
         <h2 className="truncate text-label font-medium text-foreground">Finish setting up</h2>
         {onClose && (
-          <button
+          <IconButton
             type="button"
             onClick={onClose}
-            aria-label="Close Finish setting up"
+            label="Close Finish setting up"
+            size="icon-xs"
             className="-mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover"
           >
             <X className="size-3.5" />
-          </button>
+          </IconButton>
         )}
       </div>
       <div className="flex items-center gap-2.5">
@@ -88,7 +90,7 @@ export function SetupChecklist({
         ))}
       </ul>
       {progress.next && (
-        <Button type="button" variant="outline" size="sm" className="mt-0.5 w-full" onClick={() => onAction(progress.next!.id)}>
+        <Button type="button" variant="primary" size="sm" className="mt-0.5 w-full" onClick={() => onAction(progress.next!.id)}>
           {progress.next.action}
         </Button>
       )}

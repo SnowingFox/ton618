@@ -3,6 +3,7 @@ package protocol
 import (
 	"math"
 	"strings"
+	"unicode/utf8"
 )
 
 // Outcomes (TON-169): a captain's measurable goal. Mirrors packages/core/protocol/outcomes.ts.
@@ -144,6 +145,195 @@ func CadenceCron(cadence string) string {
 	}
 }
 
+// OutcomeBudgetTier is one AI-proposed budget limit option on the unified approval card (TON-226).
+type OutcomeBudgetTier struct {
+	OneTimeUSD      float64 `json:"oneTimeUsd"`
+	RecurringUSD    float64 `json:"recurringUsd,omitempty"`
+	RecurringPeriod string  `json:"recurringPeriod,omitempty"`
+	Label           string  `json:"label"`
+	Suggested       bool    `json:"suggested,omitempty"`
+}
+
+// OutcomeApprovalRequest is the single goal + budget approval card waiting on the owner (TON-226).
+type OutcomeApprovalRequest struct {
+	ID              string              `json:"id"`
+	Tiers           []OutcomeBudgetTier `json:"tiers"`
+	RecurringUSD    float64             `json:"recurringUsd,omitempty"`
+	RecurringPeriod string              `json:"recurringPeriod,omitempty"`
+	Summary         string              `json:"summary,omitempty"`
+	Machine         string              `json:"machine,omitempty"`
+	MachineLabel    string              `json:"machineLabel,omitempty"`
+	Models          string              `json:"models,omitempty"`
+	Proof           string              `json:"proof,omitempty"`
+	RequestedByName string              `json:"requestedByName,omitempty"`
+	RequestedAt     string              `json:"requestedAt"`
+	ThreadID        string              `json:"threadId,omitempty"`
+	TurnID          string              `json:"turnId,omitempty"`
+}
+
+// MaxOutcomeBudgetUSD is the approval ceiling for any one-time or recurring outcome budget amount.
+const MaxOutcomeBudgetUSD = 1_000_000
+
+// DefaultOutcomeBudgetTiers builds up to 3 clean tiers (Pilot / Suggested / Extended) around a
+// suggested budget when the caller did not specify custom tiers. Every generated amount is capped
+// at MaxOutcomeBudgetUSD and tiers that collapse to the same amounts at the boundary are deduped.
+func DefaultOutcomeBudgetTiers(oneTime, recurring float64, period string) []OutcomeBudgetTier {
+	if math.IsNaN(oneTime) || math.IsInf(oneTime, 0) || oneTime < 0 {
+		oneTime = 0
+	}
+	if math.IsNaN(recurring) || math.IsInf(recurring, 0) || recurring < 0 {
+		recurring = 0
+	}
+	if oneTime > MaxOutcomeBudgetUSD {
+		oneTime = MaxOutcomeBudgetUSD
+	}
+	if recurring > MaxOutcomeBudgetUSD {
+		recurring = MaxOutcomeBudgetUSD
+	}
+	if oneTime <= 0 && recurring <= 0 {
+		return []OutcomeBudgetTier{
+			{OneTimeUSD: 15, Label: "Pilot"},
+			{OneTimeUSD: 45, Label: "Suggested", Suggested: true},
+			{OneTimeUSD: 120, Label: "Extended"},
+		}
+	}
+	if oneTime > 0 {
+		pilot := roundNiceBudget(oneTime * 0.35)
+		if pilot >= oneTime {
+			pilot = math.Floor(oneTime * 0.5)
+		}
+		full := roundNiceBudget(oneTime * 2.5)
+		if full <= oneTime {
+			full = oneTime + 10
+		}
+		if full > MaxOutcomeBudgetUSD {
+			full = MaxOutcomeBudgetUSD
+		}
+		tiers := make([]OutcomeBudgetTier, 0, 3)
+		if pilot > 0 && pilot < oneTime {
+			tiers = append(tiers, OutcomeBudgetTier{OneTimeUSD: pilot, RecurringUSD: recurring, RecurringPeriod: period, Label: "Pilot"})
+		}
+		tiers = append(tiers, OutcomeBudgetTier{OneTimeUSD: oneTime, RecurringUSD: recurring, RecurringPeriod: period, Label: "Suggested", Suggested: true})
+		if full > oneTime {
+			tiers = append(tiers, OutcomeBudgetTier{OneTimeUSD: full, RecurringUSD: recurring, RecurringPeriod: period, Label: "Extended"})
+		}
+		return DedupeOutcomeBudgetTiers(tiers)
+	}
+	pilotRec := roundNiceBudget(recurring * 0.5)
+	if pilotRec >= recurring {
+		pilotRec = math.Floor(recurring * 0.5)
+	}
+	fullRec := roundNiceBudget(recurring * 2.0)
+	if fullRec <= recurring {
+		fullRec = recurring + 5
+	}
+	if fullRec > MaxOutcomeBudgetUSD {
+		fullRec = MaxOutcomeBudgetUSD
+	}
+	tiers := make([]OutcomeBudgetTier, 0, 3)
+	if pilotRec > 0 && pilotRec < recurring {
+		tiers = append(tiers, OutcomeBudgetTier{RecurringUSD: pilotRec, RecurringPeriod: period, Label: "Pilot"})
+	}
+	tiers = append(tiers, OutcomeBudgetTier{RecurringUSD: recurring, RecurringPeriod: period, Label: "Suggested", Suggested: true})
+	if fullRec > recurring {
+		tiers = append(tiers, OutcomeBudgetTier{RecurringUSD: fullRec, RecurringPeriod: period, Label: "Extended"})
+	}
+	return DedupeOutcomeBudgetTiers(tiers)
+}
+
+// DedupeOutcomeBudgetTiers drops duplicate budget tiers that share the same
+// (OneTimeUSD, RecurringUSD, RecurringPeriod), keeping the Suggested tier when duplicates collide.
+func DedupeOutcomeBudgetTiers(tiers []OutcomeBudgetTier) []OutcomeBudgetTier {
+	if len(tiers) <= 1 {
+		return tiers
+	}
+	type key struct {
+		oneTime float64
+		rec     float64
+		period  string
+	}
+	out := make([]OutcomeBudgetTier, 0, len(tiers))
+	idxByKey := make(map[key]int, len(tiers))
+	for _, t := range tiers {
+		p := t.RecurringPeriod
+		if t.RecurringUSD <= 0 {
+			p = ""
+		}
+		k := key{oneTime: t.OneTimeUSD, rec: t.RecurringUSD, period: p}
+		if prevIdx, seen := idxByKey[k]; seen {
+			if t.Suggested && !out[prevIdx].Suggested {
+				out[prevIdx] = t
+			}
+			continue
+		}
+		idxByKey[k] = len(out)
+		out = append(out, t)
+	}
+	return out
+}
+
+func roundNiceBudget(v float64) float64 {
+	switch {
+	case v < 10:
+		return math.Max(1, math.Round(v))
+	case v < 100:
+		return math.Round(v/5) * 5
+	case v < 500:
+		return math.Round(v/10) * 10
+	case v < 2000:
+		return math.Round(v/50) * 50
+	default:
+		return math.Round(v/100) * 100
+	}
+}
+
+// SuggestedOutcomeTier returns the suggested tier (or the middle/first tier if none is flagged).
+func SuggestedOutcomeTier(tiers []OutcomeBudgetTier) (OutcomeBudgetTier, int) {
+	if len(tiers) == 0 {
+		return OutcomeBudgetTier{OneTimeUSD: 45, Label: "Suggested", Suggested: true}, 0
+	}
+	for i, t := range tiers {
+		if t.Suggested {
+			return t, i
+		}
+	}
+	idx := len(tiers) / 2
+	return tiers[idx], idx
+}
+
+// FormatOutcomeMachineLabel turns a machine spec ("cloud:medium", "local") into a short display label.
+func FormatOutcomeMachineLabel(machine string) string {
+	raw := strings.TrimSpace(machine)
+	if raw == "" {
+		return ""
+	}
+	low := strings.ToLower(raw)
+	switch {
+	case low == "cloud":
+		return "Cloud"
+	case low == "local":
+		return "Local machine"
+	case strings.HasPrefix(low, "cloud:"):
+		size := strings.TrimSpace(raw[len("cloud:"):])
+		if size == "" {
+			return "Cloud"
+		}
+		if strings.EqualFold(size, "xlarge") || strings.EqualFold(size, "xl") {
+			return "Cloud · XL"
+		}
+		r, n := utf8.DecodeRuneInString(size)
+		return "Cloud · " + strings.ToUpper(string(r)) + size[n:]
+	case strings.HasPrefix(low, "local:"):
+		name := strings.TrimSpace(raw[len("local:"):])
+		if name == "" {
+			return "Local machine"
+		}
+		return "Local · " + name
+	default:
+		return raw
+	}
+}
+
 // OutcomeBudgetRequest is a budget request waiting for an approver.
 type OutcomeBudgetRequest struct {
 	ID              string  `json:"id"`
@@ -260,11 +450,17 @@ type Outcome struct {
 	Status            OutcomeStatus       `json:"status"`
 	Cadence           string              `json:"cadence,omitempty"`
 	CheckAutomationID string              `json:"checkAutomationId,omitempty"`
-	Budget            OutcomeBudget       `json:"budget"`
-	Tasks             []OutcomeTask       `json:"tasks"`
-	Readings          []OutcomeReading    `json:"readings"`
-	Links             []OutcomeLink       `json:"links"`
-	PendingPlan       *OutcomePendingPlan `json:"pendingPlan,omitempty"`
+	Budget            OutcomeBudget           `json:"budget"`
+	Tasks             []OutcomeTask           `json:"tasks"`
+	Readings          []OutcomeReading        `json:"readings"`
+	Links             []OutcomeLink           `json:"links"`
+	// Proof, Machine/MachineLabel and Models capture the agreed measuring method and run setup (TON-226).
+	Proof             string                  `json:"proof,omitempty"`
+	Machine           string                  `json:"machine,omitempty"`
+	MachineLabel      string                  `json:"machineLabel,omitempty"`
+	Models            string                  `json:"models,omitempty"`
+	PendingApproval   *OutcomeApprovalRequest `json:"pendingApproval,omitempty"`
+	PendingPlan       *OutcomePendingPlan     `json:"pendingPlan,omitempty"`
 	PendingCompletion *OutcomeReport      `json:"pendingCompletion,omitempty"`
 	Report            *OutcomeReport      `json:"report,omitempty"`
 	ProposedThreadID  string              `json:"proposedThreadId,omitempty"`
@@ -320,25 +516,49 @@ type CreateOutcomeRequest struct {
 	Baseline              *float64 `json:"baseline,omitempty"`
 	Target                *float64 `json:"target,omitempty"`
 	Cadence               string   `json:"cadence,omitempty"`
-	BudgetOneTimeUSD      float64  `json:"budgetOneTimeUsd,omitempty"`
-	BudgetRecurringUSD    float64  `json:"budgetRecurringUsd,omitempty"`
-	BudgetRecurringPeriod string   `json:"budgetRecurringPeriod,omitempty"`
+	BudgetOneTimeUSD      float64             `json:"budgetOneTimeUsd,omitempty"`
+	BudgetRecurringUSD    float64             `json:"budgetRecurringUsd,omitempty"`
+	BudgetRecurringPeriod string              `json:"budgetRecurringPeriod,omitempty"`
+	// Unified proposal fields (TON-226): 3 AI-proposed budget tiers, machine, models, proof and why/how summary.
+	BudgetTiers  []OutcomeBudgetTier `json:"budgetTiers,omitempty"`
+	Machine      string              `json:"machine,omitempty"`
+	MachineLabel string              `json:"machineLabel,omitempty"`
+	Models       string              `json:"models,omitempty"`
+	Proof        string              `json:"proof,omitempty"`
+	Summary      string              `json:"summary,omitempty"`
 	// proposed (default) | scoping (people only: tracked right away)
 	Status string `json:"status,omitempty"`
 }
 
+// ApproveOutcomeRequest approves a proposed outcome and its budget in one decision (TON-226).
+type ApproveOutcomeRequest struct {
+	RequestID       string   `json:"requestId,omitempty"`
+	OneTimeUSD      *float64 `json:"oneTimeUsd,omitempty"`
+	RecurringUSD    *float64 `json:"recurringUsd,omitempty"`
+	RecurringPeriod string   `json:"recurringPeriod,omitempty"`
+	TierIndex       *int     `json:"tierIndex,omitempty"`
+	Machine         string   `json:"machine,omitempty"`
+	MachineLabel    string   `json:"machineLabel,omitempty"`
+	Models          string   `json:"models,omitempty"`
+	Note            string   `json:"note,omitempty"`
+}
+
 // UpdateOutcomeRequest adjusts the goal. Nil fields are unchanged; ClearTarget/ClearBaseline clear.
 type UpdateOutcomeRequest struct {
-	Title      *string  `json:"title,omitempty"`
-	Goal       *string  `json:"goal,omitempty"`
-	Metric     *string  `json:"metric,omitempty"`
-	Unit       *string  `json:"unit,omitempty"`
-	Direction  *string  `json:"direction,omitempty"`
-	Kind       *string  `json:"kind,omitempty"`
-	Baseline   *float64 `json:"baseline,omitempty"`
-	Target     *float64 `json:"target,omitempty"`
-	Cadence    *string  `json:"cadence,omitempty"`
-	PlanChange *string  `json:"planChange,omitempty"`
+	Title        *string  `json:"title,omitempty"`
+	Goal         *string  `json:"goal,omitempty"`
+	Metric       *string  `json:"metric,omitempty"`
+	Unit         *string  `json:"unit,omitempty"`
+	Direction    *string  `json:"direction,omitempty"`
+	Kind         *string  `json:"kind,omitempty"`
+	Baseline     *float64 `json:"baseline,omitempty"`
+	Target       *float64 `json:"target,omitempty"`
+	Cadence      *string  `json:"cadence,omitempty"`
+	Proof        *string  `json:"proof,omitempty"`
+	Machine      *string  `json:"machine,omitempty"`
+	MachineLabel *string  `json:"machineLabel,omitempty"`
+	Models       *string  `json:"models,omitempty"`
+	PlanChange   *string  `json:"planChange,omitempty"`
 }
 
 // SetOutcomeTasksRequest replaces the task plan.
@@ -374,6 +594,7 @@ type RequestOutcomeBudgetRequest struct {
 // DecideOutcomeBudgetRequest approves (the full amount or a different one) or declines the
 // pending budget request, with an optional one-line note for the captain (TON-181).
 type DecideOutcomeBudgetRequest struct {
+	RequestID    string   `json:"requestId,omitempty"`
 	Approve      bool     `json:"approve"`
 	OneTimeUSD   *float64 `json:"oneTimeUsd,omitempty"`
 	RecurringUSD *float64 `json:"recurringUsd,omitempty"`

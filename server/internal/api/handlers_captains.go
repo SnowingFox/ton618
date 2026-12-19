@@ -12,6 +12,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -552,6 +553,26 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if protocol.IsWorkstream(existing) {
+		// A workstream runs only on Cloud machines (TON-228): no device target, machine or crew
+		// placement. It stays a captain (members are its people).
+		devTarget := in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" && !isCloudTargetID(strings.TrimSpace(*in.TargetID))
+		devMachine := in.MachineID != nil && strings.TrimSpace(*in.MachineID) != ""
+		crewDevice := in.BotConfig != nil && (strings.TrimSpace(in.BotConfig.CrewTargetID) != "" || strings.TrimSpace(in.BotConfig.CrewMachineID) != "")
+		if devTarget || devMachine || crewDevice {
+			writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
+			return
+		}
+		if in.IsCaptain != nil && !*in.IsCaptain {
+			writeError(w, http.StatusBadRequest, "validation_error", "a workstream is always a captain; archive it instead")
+			return
+		}
+		if in.BotConfig != nil && in.BotConfig.Workstream == nil && existing.BotConfig != nil {
+			// A settings save that doesn't name the goal keeps it.
+			in.BotConfig.Workstream = existing.BotConfig.Workstream
+		}
+	}
+
 	beforeTargetID := existing.TargetID
 	beforeArchived := existing.Archived
 	beforeSandboxCwd := firstNonEmptyString(strings.TrimSpace(existing.WorktreePath), strings.TrimSpace(existing.Cwd))
@@ -830,7 +851,20 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", "captain cannot recruit itself")
 		return
 	}
-	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
+	existing, ok := s.loadWritableThread(w, r, threadID)
+	if !ok {
+		return
+	}
+	// A workstream's crew run only on Cloud and are shared with its members (TON-228).
+	if protocol.IsWorkstream(captain) && !isCloudTargetID(existing.TargetID) {
+		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
+		return
+	}
+	if captain.Visibility == "private" && !drive.CanShareCaptainDrive(existing, captain) {
+		writeError(w, http.StatusConflict, "visibility_mismatch", "cannot recruit a thread shared more widely than a private captain; restrict the thread's sharing first")
+		return
+	}
+	if existing.CaptainID != captainID && !s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID) {
 		return
 	}
 
@@ -838,6 +872,11 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		handleDBError(w, err, "thread not found")
 		return
+	}
+	if protocol.IsWorkstream(captain) {
+		if shared, err := s.db.SetThreadEditors(r.Context(), updated.ID, crewEditorsAfter(updated, captain, nil)); err == nil {
+			updated = shared
+		}
 	}
 	if s.realtimeHub != nil {
 		cp := updated
@@ -874,6 +913,9 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 		existing.Archived = true
 		updated, err = s.db.UpdateThread(r.Context(), existing)
 	} else {
+		if !s.requireRetireThreadDriveMirror(w, r.Context(), existing, "") {
+			return
+		}
 		updated, err = s.db.SetThreadCaptain(r.Context(), threadID, "")
 	}
 	if err != nil {

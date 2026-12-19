@@ -18,6 +18,22 @@ import (
 // DriverFactory builds a driver for one service row.
 type DriverFactory func(svc db.CloudServiceRow) (Driver, error)
 
+// persistedCapabilities stores protocol.CloudProviderInfo alongside runtime-detected hints and
+// their config fingerprint so restarts restore hints only for matching service configs.
+type persistedCapabilities struct {
+	protocol.CloudProviderInfo
+	Hints *CapabilityHints `json:"hints,omitempty"`
+}
+
+func marshalPersistedCapabilities(drv Driver, ci protocol.CloudProviderInfo) ([]byte, error) {
+	pc := persistedCapabilities{CloudProviderInfo: ci}
+	if hs, ok := drv.(CapabilityHintStore); ok {
+		h := hs.ExportCapabilityHints()
+		pc.Hints = &h
+	}
+	return json.Marshal(pc)
+}
+
 // svcEntry is a loaded service with its driver.
 type svcEntry struct {
 	row    db.CloudServiceRow
@@ -66,7 +82,23 @@ func (s *Service) LoadServices(ctx context.Context) error {
 			e.err = fmt.Errorf("provider %q is not available on this server", r.Provider)
 		} else {
 			d, err := f(r)
-			e.driver, e.err = d, err
+			if err != nil {
+				e.driver, e.err = nil, err
+			} else {
+				e.driver = d
+				if d != nil && len(r.Capabilities) > 2 {
+					if hs, ok := d.(CapabilityHintStore); ok {
+						var prev persistedCapabilities
+						if json.Unmarshal(r.Capabilities, &prev) == nil && prev.ID == r.Provider && prev.Hints != nil {
+							h := *prev.Hints
+							if h.DesktopPort == EnvdPort {
+								h.DesktopPort = 0
+							}
+							hs.SeedCapabilities(h)
+						}
+					}
+				}
+			}
 		}
 		next[r.ID] = e
 		order = append(order, r.ID)
@@ -93,15 +125,22 @@ func (s *Service) seedEnvService(ctx context.Context) error {
 		return err
 	case s.cfg.EnvE2B.APIKey != "":
 		cfg, _ := json.Marshal(protocol.CloudServiceE2BConfig{APIURL: s.cfg.EnvE2B.APIURL, SandboxURL: s.cfg.EnvE2B.SandboxURL,
-			Domain: s.cfg.EnvE2B.Domain, MemorySnapshots: s.cfg.EnvE2B.MemorySnapshots})
+			Domain: s.cfg.EnvE2B.Domain, MemorySnapshots: s.cfg.EnvE2B.MemorySnapshots, Template: s.cfg.Template,
+			Desktop: s.cfg.EnvE2B.Desktop, DesktopPort: s.cfg.EnvE2B.DesktopPort})
 		existing, err := s.db.GetCloudService(ctx, EnvServiceID)
 		enabled, priority, maxRunning := true, -1, 0
-		if err == nil {
-			// Operators may toggle and reorder the env row; endpoint and key stay env-owned.
-			enabled, priority, maxRunning = existing.Enabled, existing.Priority, existing.MaxRunning
+		var sizes []protocol.CloudSize
+		switch {
+		case err == nil:
+			// Operators may toggle, reorder, cap and override sizes on the env row; endpoint,
+			// template and key stay env-owned.
+			enabled, priority, maxRunning, sizes = existing.Enabled, existing.Priority, existing.MaxRunning, existing.Sizes
+		case !errors.Is(err, db.ErrNotFound):
+			return err
 		}
 		_, err = s.db.UpsertCloudService(ctx, db.CloudServiceRow{ID: EnvServiceID, Name: "default", Provider: string(ProviderE2B),
-			Enabled: enabled, Priority: priority, MaxRunning: maxRunning, Source: "env", Config: cfg, APIKey: s.cfg.EnvE2B.APIKey}, false)
+			Enabled: enabled, Priority: priority, MaxRunning: maxRunning, Source: "env", Config: cfg, APIKey: s.cfg.EnvE2B.APIKey,
+			Sizes: sizes}, false)
 		return err
 	}
 	return nil
@@ -215,8 +254,14 @@ func (s *Service) HealthCheckAll(ctx context.Context) {
 			res := e.driver.Check(cctx, CallMeta{RequestID: NewRequestID()})
 			cancel()
 			upd.LatencyMS = res.LatencyMS
+			var nextCaps *protocol.CloudProviderInfo
 			if res.Caps != nil {
-				if b, err := json.Marshal(capsInfo(e.row, *res.Caps, true, "")); err == nil {
+				ci := capsInfo(e.row, *res.Caps, res.OK, res.Error)
+				if ci.Template == "" {
+					ci.Template = s.serviceTemplate(e)
+				}
+				nextCaps = &ci
+				if b, err := marshalPersistedCapabilities(e.driver, ci); err == nil {
 					upd.Capabilities = b
 				}
 			}
@@ -232,16 +277,29 @@ func (s *Service) HealthCheckAll(ctx context.Context) {
 					upd.CircuitOpenUntil = &until
 				}
 			}
+			if nextCaps != nil {
+				var prevCaps protocol.CloudProviderInfo
+				if json.Unmarshal(e.row.Capabilities, &prevCaps) != nil || prevCaps != *nextCaps {
+					changed = true
+				}
+			}
 		}
 		if upd.Health != e.row.Health || upd.ConsecutiveFailures != e.row.ConsecutiveFailures || (upd.CircuitOpenUntil == nil) != (e.row.CircuitOpenUntil == nil) {
 			changed = true
+		}
+		// Skip persisting if LoadServices replaced or removed this service entry while Check was in flight.
+		s.mu.Lock()
+		stillCurrent := s.services[e.row.ID] == e
+		s.mu.Unlock()
+		if !stillCurrent {
+			continue
 		}
 		if err := s.db.SetCloudServiceHealth(ctx, e.row.ID, upd); err != nil {
 			s.logf("cloud: record health of %s: %v", e.row.ID, err)
 			continue
 		}
 		s.mu.Lock()
-		if cur := s.services[e.row.ID]; cur != nil {
+		if cur := s.services[e.row.ID]; cur == e {
 			cur.row.Health, cur.row.HealthError, cur.row.LatencyMS = upd.Health, upd.Error, upd.LatencyMS
 			cur.row.ConsecutiveFailures, cur.row.CircuitOpenUntil = upd.ConsecutiveFailures, upd.CircuitOpenUntil
 			t := upd.CheckedAt
@@ -319,16 +377,30 @@ func (s *Service) TestService(ctx context.Context, id string) (protocol.CloudSer
 		}
 	}
 	if res.Caps != nil {
-		ci := capsInfo(e.row, *res.Caps, res.OK, res.Error)
+		ci := capsInfo(e.row, *res.Caps, out.OK, out.Error)
+		if ci.Template == "" {
+			ci.Template = s.serviceTemplate(e)
+		}
 		out.Capabilities = &ci
 	}
 	return out, nil
 }
 
 func capsInfo(row db.CloudServiceRow, c Capabilities, available bool, problem string) protocol.CloudProviderInfo {
-	return protocol.CloudProviderInfo{ID: row.Provider, Label: ProviderLabel(row.Provider), Available: available, Problem: problem,
+	desktopPort := 0
+	if c.Desktop {
+		desktopPort = c.DesktopPort
+		if desktopPort <= 0 || desktopPort > 65535 || desktopPort == EnvdPort {
+			desktopPort = DefaultDesktopPort
+		}
+	}
+	return protocol.CloudProviderInfo{
+		ID: row.Provider, Label: ProviderLabel(row.Provider), Available: available, Problem: problem,
 		Isolation: string(c.Isolation), Pause: c.Pause, MemoryPause: c.MemoryPause, Snapshots: c.Snapshots,
-		MemorySnapshot: c.MemorySnapshot, Metrics: c.Metrics, Logs: c.Logs}
+		MemorySnapshot: c.MemorySnapshot, Metrics: c.Metrics, Logs: c.Logs,
+		PTY: c.PTY, Desktop: c.Desktop, Ports: c.Ports, DesktopPort: desktopPort,
+		Template: c.Template, OS: c.OS,
+	}
 }
 
 // ServiceViews returns every service for the admin page (keys masked).
@@ -365,13 +437,11 @@ func (s *Service) serviceView(e *svcEntry, running int) protocol.CloudService {
 	for _, sz := range r.Sizes {
 		v.Sizes = append(v.Sizes, sz)
 	}
-	if len(r.Capabilities) > 2 {
-		var ci protocol.CloudProviderInfo
-		if json.Unmarshal(r.Capabilities, &ci) == nil && ci.ID != "" {
-			v.Capabilities = &ci
-		}
-	} else if e.driver != nil {
+	if e.driver != nil {
 		ci := capsInfo(r, e.driver.Capabilities(), r.Health != string(protocol.CloudServiceUnhealthy), r.HealthError)
+		if ci.Template == "" {
+			ci.Template = s.serviceTemplate(e)
+		}
 		v.Capabilities = &ci
 	}
 	return v
@@ -423,6 +493,9 @@ func (s *Service) PrimaryProviderInfo() *protocol.CloudProviderInfo {
 		problem = ErrNoServerURL.Error()
 	}
 	ci := capsInfo(first.row, caps, available, problem)
+	if ci.Template == "" {
+		ci.Template = s.serviceTemplate(first)
+	}
 	return &ci
 }
 

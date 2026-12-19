@@ -18,6 +18,7 @@ import {
   useQuotas,
 } from "@ton618/core";
 import {
+  Button,
   DotGridLoader,
   MagpieLogo,
   ProviderLogo,
@@ -437,7 +438,7 @@ export function GatewaySection(): React.JSX.Element {
                   {status?.relayBaseUrl || "—"}
                 </code>
                 {status?.relayBaseUrl && (
-                  <button
+                  <Button variant="ghost"
                     type="button"
                     aria-label="Copy relay base URL"
                     onClick={() => void handleCopy()}
@@ -448,7 +449,7 @@ export function GatewaySection(): React.JSX.Element {
                     ) : (
                       <Copy className="size-3.5" />
                     )}
-                  </button>
+                  </Button>
                 )}
               </StatusLine>
 
@@ -459,7 +460,7 @@ export function GatewaySection(): React.JSX.Element {
                     <span className="text-caption text-muted-foreground-2">
                       Reconnect to resume syncing models from local Magpie.
                     </span>
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       disabled={magpieReconnecting}
                       onClick={() => void handleReconnectMagpie()}
@@ -473,12 +474,12 @@ export function GatewaySection(): React.JSX.Element {
                       <span>
                         {magpieReconnecting ? "Reconnecting…" : "Reconnect"}
                       </span>
-                    </button>
+                    </Button>
                   </>
                 ) : (
                   <>
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         disabled={magpieRefreshing}
                         onClick={() => void handleRefreshMagpie()}
@@ -493,17 +494,17 @@ export function GatewaySection(): React.JSX.Element {
                         <span>
                           {magpieRefreshing ? "Refreshing…" : "Refresh models"}
                         </span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => setMagpieSheetOpen(true)}
                         className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary/60 hover:text-foreground"
                       >
                         <SlidersHorizontal className="size-3.5" />
                         <span>Manage</span>
-                      </button>
+                      </Button>
                     </div>
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       disabled={magpieDisconnecting}
                       onClick={() => void handleDisconnectMagpie()}
@@ -517,7 +518,7 @@ export function GatewaySection(): React.JSX.Element {
                       <span>
                         {magpieDisconnecting ? "Disconnecting…" : "Disconnect"}
                       </span>
-                    </button>
+                    </Button>
                   </>
                 )}
               </div>

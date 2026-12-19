@@ -163,7 +163,7 @@ export function SidebarAccountMenu({
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <button
+            <Button variant="ghost"
               type="button"
               aria-label={`Account menu, ${accountName}, ${status.text}`}
               title={`${accountName} · ${status.title}`}
@@ -421,7 +421,7 @@ export function CreateWorkspaceDialog({
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Engineering" autoFocus />
           <div className="grid grid-cols-2 gap-2">
             {(["team", "personal"] as const).map((k) => (
-              <button
+              <Button variant="ghost"
                 key={k}
                 type="button"
                 onClick={() => setKind(k)}
@@ -436,7 +436,7 @@ export function CreateWorkspaceDialog({
                 <div className="text-micro text-muted-foreground-2">
                   {k === "team" ? "Shared threads & invites" : "Just for you"}
                 </div>
-              </button>
+              </Button>
             ))}
           </div>
           <DialogFooter className="gap-2">

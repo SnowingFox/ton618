@@ -68,7 +68,10 @@ func TestSideThreadTurnInheritsParentAndIsReadOnly(t *testing.T) {
 	if !strings.Contains(got.SystemInstructions, "read-only") || strings.Contains(got.SystemInstructions, "Co-Authored-By") {
 		t.Fatalf("side thread instructions must say read-only and carry no commit note:\n%s", got.SystemInstructions)
 	}
-	side := store.threads["th-side"]
+	side, err := store.GetThread(context.Background(), "th-side")
+	if err != nil {
+		t.Fatalf("GetThread th-side: %v", err)
+	}
 	if side.WorktreePath != "/repo-wt/feat-x" || side.Branch != "feat/x" || side.PlanMode {
 		t.Fatalf("side thread should follow the parent's worktree and never keep plan mode: %+v", side)
 	}

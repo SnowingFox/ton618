@@ -156,6 +156,29 @@ describe("cloudTimeline", () => {
     ]);
     expect(turns[1]!.durationMs).toBe(446_000);
   });
+
+  test("renders shell_opened and shell_closed audit lines", () => {
+    const rows = cloudTimeline(
+      [
+        ev(10, "shell_opened", "2026-12-18T14:05:00Z", {
+          actorKind: "user",
+          actorId: "u1",
+          data: { cwd: "/workspace", pid: 42 },
+        }),
+        ev(11, "shell_closed", "2026-12-18T14:07:30Z", {
+          actorKind: "user",
+          actorId: "u1",
+          data: { duration_ms: 150_000, exit_code: 0 },
+        }),
+      ],
+      undefined,
+      { me: "u1" },
+    );
+    expect(rows.map((r) => [r.label, r.detail, r.tone])).toEqual([
+      ["Shell opened", "by you · /workspace", "default"],
+      ["Shell closed", "by you · 2m 30s", "muted"],
+    ]);
+  });
 });
 
 describe("filters", () => {

@@ -79,6 +79,12 @@ const GROUPS: Group[] = [
     guide: { href: "/docs/agent/bots", label: "Bots" },
   },
   {
+    slug: "drive",
+    title: "ton drive",
+    description: "Captain Drive: shared, versioned artifacts (images, reports) that survive cloud sandbox reclaim.",
+    commands: ["drive"],
+  },
+  {
     slug: "issues",
     title: "ton issues",
     description: "The native ton618 issue tracker.",
@@ -103,6 +109,12 @@ const GROUPS: Group[] = [
     title: "ton outcomes",
     description: "Outcomes: a captain's measurable goal with readings, budget and a task plan.",
     commands: ["outcomes"],
+  },
+  {
+    slug: "workstreams",
+    title: "ton workstreams",
+    description: "Workstreams: team captains several people chat with, on Cloud machines only.",
+    commands: ["workstreams"],
   },
   {
     slug: "prs",

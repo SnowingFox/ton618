@@ -73,7 +73,24 @@ export {
   useCaptainDialogState,
   type CaptainAvatarProps,
 } from "./captains";
+export {
+  NewWorkstreamDialogHost,
+  SidebarWorkstreamsSection,
+  WorkstreamsPage,
+  WorkstreamOverviewHeader,
+  openNewWorkstreamDialog,
+  registerWorkstreamChatCard,
+  registerWorkstreamDriveCard,
+  type WorkstreamChatCard,
+  type WorkstreamDriveCard,
+} from "./workstreams";
 export * from "./outcomes";
+export {
+  DriveOverviewCard,
+  CaptainDriveTab,
+  type DriveOverviewCardProps,
+  type CaptainDriveTabProps,
+} from "./drive";
 export {
   FloatingJobsIndicator,
   JobProgressBar,

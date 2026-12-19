@@ -1,7 +1,8 @@
 import * as React from "react";
 import { Check, GitBranch, Plus } from "lucide-react";
 import type { BranchList } from "@ton618/core";
-import { SpinningLoader, cn, fieldFocusWithin } from "@ton618/ui";
+import {
+  Input, SpinningLoader, cn, fieldFocusWithin } from "@ton618/ui";
 import { useIsPhone } from "../settings/responsive";
 import {
   ComboboxFooterHints,
@@ -136,7 +137,7 @@ export function BranchCombobox({
         )}
       >
         <GitBranch className="size-3.5 shrink-0 text-muted-foreground-2" />
-        <input
+        <Input
           id={id}
           role="combobox"
           aria-expanded={open}

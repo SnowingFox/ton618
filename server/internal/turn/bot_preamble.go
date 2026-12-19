@@ -41,6 +41,10 @@ type BotPreambleInput struct {
 	// Setup is the "Your setup" block: the bot's project, where it runs and what its crew
 	// inherit. prepareBotTurn fills it with ResolveBotSetup plus names it looks up.
 	Setup BotSetup
+	// Members are a workstream's people by name (TON-228), the owner first; nil for a
+	// personal captain. Sender is who wrote this turn's message ("" for a system wake).
+	Members []WorkstreamPerson
+	Sender  string
 }
 
 // DefaultMaxConcurrentCrew is the live-crew cap the server applies when botConfig leaves
@@ -315,11 +319,12 @@ const botFlowsRule = "- Flows: check active flows before spawning work. Draw (`t
 const botWakeRule = "- To check back later, `ton wake` and end the turn. Create an automation only after your owner confirms (awaits Approve). If `Run only when` fails, reply `[skip] <reason>`."
 
 // BotOutcomesTool is the Tools entry for outcomes: a measurable goal you own (TON-169), one-time
-// or ongoing (TON-179).
-const BotOutcomesTool = "- Outcomes: for a measurable goal or `New outcome:`, measure first, then " +
-	"`ton outcomes propose --metric '...' --unit <u> --direction lower|higher --baseline N --target N --kind one-time|ongoing` " +
-	"(\"cut in half\"=one-time, \"keep <2%\"=ongoing); owner tracks & approves budget. " +
-	"In `ton outcomes set-tasks`, mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel (`ton help outcomes`)."
+// or ongoing (TON-179), proposed in one approval card after researching & fixing the method (TON-226).
+const BotOutcomesTool = "- Outcomes: research & fix the method first; `ton outcomes propose --metric ... --kind one-time|ongoing --budget-tiers ... --machine cloud|local --proof ... --summary '<plain sentence: what approving starts, no jargon>'` " +
+	"(AI picks tiers & machine; owner approves); mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel (`ton help outcomes`)."
+
+// BotDriveTool is the Tools entry for Captain Drive: shared artifacts that survive sandbox reclaim (TON-222).
+const BotDriveTool = "- Drive (shared artifacts surviving sandbox reclaim): `ton drive put <local> [<path>]`, `ton drive ls|get|rm|mv|link <path>`. Put renders/reports for your owner in Drive and embed `/api/drive/...` links."
 
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.
@@ -340,6 +345,7 @@ func botTools(hasConnectors bool) []string {
 		BotOutcomesTool,
 		"- PRs & stacks: `ton prs list|create|stack|restack|land|track` (`ton prs create` links `$TON618_ISSUE_CODE` and moves it to `in_review`; `--base <branch>` to stack; `ton help prs`).",
 		"- Your files & bots: `ton bot soul|memory|crew-rules|notes|files` (`ton bot memory add '<fact>'`), `ton bots list|create|update|show`.",
+		BotDriveTool,
 		"- Desktop browser: `ton browser open|goto|tabs|snapshot|click|fill|type|press|read|eval|screenshot|close` (`--tab <id>`, `ton help browser`).",
 	}
 	if hasConnectors {
@@ -444,6 +450,9 @@ func BuildBotPreamble(in BotPreambleInput) string {
 			sections = append(sections, "## NOTES.md\n\n"+notes)
 		}
 	}
+	if wsSec := workstreamSection(in); wsSec != "" {
+		sections = append(sections, wsSec)
+	}
 	if issuesSec := openIssuesSection(in.OpenIssues); issuesSec != "" {
 		sections = append(sections, issuesSec)
 	}
@@ -504,17 +513,25 @@ func outcomesSection(list []protocol.Outcome) string {
 		if o.Cadence != "" {
 			fmt.Fprintf(&sb, ", checks %s", o.Cadence)
 		}
+		if p := strings.TrimSpace(o.Proof); p != "" {
+			fmt.Fprintf(&sb, "; proof: %s", collapseCaptainPreview(p, 160))
+		}
+		if ml := strings.TrimSpace(o.MachineLabel); ml != "" {
+			fmt.Fprintf(&sb, "; machine: %s", ml)
+		} else if m := strings.TrimSpace(o.Machine); m != "" {
+			fmt.Fprintf(&sb, "; machine: %s", m)
+		}
 		if o.Budget.Approved {
 			fmt.Fprintf(&sb, "; spent $%.2f of $%.2f", o.Budget.SpentUSD, o.Budget.TotalUSD)
 		} else {
-			sb.WriteString("; no budget approved yet (measure and plan only)")
+			sb.WriteString("; no budget approved yet (research, measure and propose only)")
 		}
 		if o.Budget.PendingRequest != nil {
 			sb.WriteString("; your budget request waits for the owner")
 		}
 		switch o.Status {
 		case protocol.OutcomeProposed:
-			sb.WriteString("; proposed, waiting for Track goal")
+			sb.WriteString("; proposed, waiting for owner approval")
 		case protocol.OutcomePausedBudget:
 			sb.WriteString("; PAUSED: no new crew work until the owner adds budget")
 		case protocol.OutcomePaused:

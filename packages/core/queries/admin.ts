@@ -16,6 +16,7 @@ import type {
   AdminEventsQuery,
   AdminRange,
   AdminRunsQuery,
+  AdminStorageStatus,
   AuditLogQuery,
   BillingUsageQuery,
   CheckGrantInput,
@@ -357,6 +358,21 @@ export function useAdminOverview(
     ...options,
     queryKey: queryKeys.admin.overview(range),
     queryFn: ({ signal }) => api.getAdminOverview(range, signal),
+  });
+}
+
+export function useAdminStorage(
+  options?: QueryOptionOverrides<
+    AdminStorageStatus,
+    ReturnType<typeof queryKeys.admin.storage>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 30_000,
+    ...options,
+    queryKey: queryKeys.admin.storage(),
+    queryFn: ({ signal }) => api.getAdminStorage(signal),
   });
 }
 

@@ -221,6 +221,28 @@ describe('ton cloud', () => {
     expect(JSON.parse(output.stdout)).toEqual(config);
   });
 
+  test('availability surfaces template, OS, and interactive capabilities (pty, desktop, ports)', async () => {
+    const withDesktop: CloudConfig = {
+      ...config,
+      provider: {
+        ...config.provider!,
+        pty: true,
+        desktop: true,
+        ports: true,
+        desktopPort: 6080,
+        template: 'ton618-agent',
+        os: 'ubuntu-24.04',
+      },
+    };
+    const { runtime, output } = createTestRuntime(({ path }) =>
+      path === '/api/cloud' ? { body: withDesktop } : { status: 404, body: {} }
+    );
+    expect(await runCli(ton('cloud'), '/repo', runtime)).toBe(0);
+    const text = plain(output.stdout);
+    expect(text).toContain('template:   ton618-agent (ubuntu-24.04)');
+    expect(text).toContain('features:   pty · desktop (:6080) · ports');
+  });
+
   test('Cloud off says so without failing', async () => {
     const { runtime, output } = createTestRuntime(({ path }) =>
       path === '/api/cloud' ? { body: { ...config, enabled: false, services: [], provider: undefined } } : { status: 404, body: {} }

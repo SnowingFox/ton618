@@ -38,6 +38,33 @@ type LarkConnectorConfig struct {
 	// Access is who may use the bot (TON-90). Nil means the default: linked workspace members,
 	// in direct messages and group chats.
 	Access *LarkAccessPolicy `json:"access,omitempty"`
+	// BoundGroupID, when set, binds this connector to exactly ONE Lark group chat (oc_...).
+	// Used by Workstreams (TON-229): only @-mentions in this group are delivered, landing
+	// directly in the bot/workstream's main chat thread with a Lark origin mark, and replies
+	// go back to this group.
+	BoundGroupID   string `json:"boundGroupId,omitempty"`
+	BoundGroupName string `json:"boundGroupName,omitempty"`
+}
+
+// ChatGroup is one external group chat or channel that a connector's bot belongs to.
+type ChatGroup struct {
+	ChatID      string `json:"chatId"`
+	Name        string `json:"name"`
+	AvatarURL   string `json:"avatarUrl,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// ChatBinding binds one Workstream thread to exactly one external chat group (TON-229).
+type ChatBinding struct {
+	ID               string        `json:"id"`
+	WorkspaceID      string        `json:"workspaceId"`
+	ThreadID         string        `json:"threadId"`
+	ConnectorID      string        `json:"connectorId"`
+	Provider         ConnectorKind `json:"provider"`
+	ExternalChatID   string        `json:"externalChatId"`
+	ExternalChatName string        `json:"externalChatName,omitempty"`
+	CreatedAt        string        `json:"createdAt"`
+	UpdatedAt        string        `json:"updatedAt"`
 }
 
 // Who may use a Lark bot (LarkAccessPolicy.Mode).

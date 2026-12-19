@@ -20,7 +20,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/automations"
 	"github.com/SnowingFox/ton618/server/internal/billing"
-	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/browserhost"
 	"github.com/SnowingFox/ton618/server/internal/checkpoint"
 	"github.com/SnowingFox/ton618/server/internal/config"
@@ -62,6 +61,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "password-user" {
 		os.Exit(runPasswordUserCommand(os.Args[2:], cfg, os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "storage" {
+		os.Exit(runStorageCommand(os.Args[2:], cfg, os.Stdout, os.Stderr))
 	}
 	// Developer mock sign-in (TON618_DEV_AUTH=1, `make dev-mock`): refuse to start rather than
 	// run it anywhere but a loopback jwt server on a throwaway database.
@@ -555,16 +557,13 @@ func main() {
 		logger.Printf("machine provider cloudflare: worker %s (image %q)", cfg.Cloudflare.WorkerURL, cfg.Cloudflare.Image)
 	}
 
-	// W3: blob store (portable checkpoints, local FS at TON618_BLOB_DIR), dev environments +
-	// prebuild builder (docker provider snapshots, hourly input check) and the checkpoint
-	// service. W2's controller consumes both through its deps:
-	//   machines.Deps{Checkpoints: checkpointService, Env: envService}
-	// (checkpointService implements machines.CheckpointService, envService
-	// machines.EnvironmentService).
-	blobStore, err := blobstore.NewLocalFS(cfg.BlobDir)
+	// W3 / TON-221: unified storage provider (local | s3 covering Cloudflare R2 & AWS S3) used by
+	// attachments, portable checkpoints, and Captain Drive.
+	blobStore, err := openStorageProvider(cfg.Storage)
 	if err != nil {
-		logger.Fatalf("failed to open blob store %s: %v", cfg.BlobDir, err)
+		logger.Fatalf("failed to configure storage provider (%s): %v", cfg.Storage.Driver, err)
 	}
+	logStorageProvider(logger, blobStore)
 	machineExec := machineexec.New(nodeHub)
 	// Machine prebuilds are retired with the docker provider (TON-207): Cloud snapshots replace
 	// them. Environments stay (they drive cloud setup).
@@ -718,7 +717,8 @@ func main() {
 		Logger:      log.New(os.Stderr, "[connectors] ", log.LstdFlags),
 		WorkspaceID: db.DefaultWorkspaceID,
 		// Lark account binding, /issue from chat and the links they send.
-		Identities: api.NewLarkIdentityStore(store),
+		Identities:  api.NewLarkIdentityStore(store),
+		Attachments: api.NewConnectorAttachmentSaver(store, blobStore),
 		Issues: api.NewChatIssueCreator(store, cfg.PublicURL, func(evType, issueID string, iss *protocol.Issue) {
 			ev := protocol.WorkspaceEvent{Type: evType, IssueID: issueID, Issue: iss}
 			if iss != nil {
@@ -776,6 +776,14 @@ func main() {
 	coordinator.SetOnLaunchFailed(func(th protocol.Thread, tr protocol.TurnRecord, code string, err error) {
 		go connectorManager.NotifyTurnLaunchFailed(th, tr, code, err)
 	})
+	// Bound-group Workstream turns started from chat mirror their final reply back to the group
+	// unless the captain already answered explicitly via `ton connectors reply` (TON-229).
+	coordinator.SetOnTurnCompleted(func(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource) {
+		go connectorManager.NotifyTurnCompleted(th, tr, status, finalText, steerSources...)
+	})
+	coordinator.SetOnMessagesDropped(func(th protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string) {
+		go connectorManager.NotifyMessagesDropped(th, sources, notifyFailure, reason)
+	})
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
 	// telemetry, node.credential → grants broker).
 	nodeHub.SetFrameHandler(apiServer.HandleNodeFrame)
@@ -821,6 +829,9 @@ func main() {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops
 	}
 	go connectorManager.Start(watchCtx)
+	// Workstreams (TON-228): queued member messages survive restarts and hot reloads; this sweep
+	// sends any whose turn ended while no one drained them (a missed drain, a restart).
+	go coordinator.RunQueueSweeper(watchCtx, 30*time.Second)
 
 	// TON-168: scheduled automations and durable wake-ups. One leader per database (a Postgres
 	// advisory lock), so a draining peer never double-fires; cancelWatch() stops it on handover.

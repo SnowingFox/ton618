@@ -9,6 +9,7 @@ import {
   type HarnessId,
 } from "@ton618/core";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -194,7 +195,7 @@ export function HarnessMenu({ harness, target, onSelect }: HarnessMenuProps): Re
           )}
         </div>
         {target && !installing && !finishing && (
-          <button
+          <Button variant="ghost"
             type="button"
             data-slot="harness-install-button"
             onClick={(e) => {
@@ -205,7 +206,7 @@ export function HarnessMenu({ harness, target, onSelect }: HarnessMenuProps): Re
             className="mt-px inline-flex h-7 shrink-0 cursor-pointer items-center rounded-md bg-secondary px-2.5 text-micro font-medium text-foreground transition-colors outline-none hover:bg-secondary-hover focus-visible:ring-1 focus-visible:ring-ring/40"
           >
             {job?.status === "failed" ? "Retry" : "Install now"}
-          </button>
+          </Button>
         )}
       </div>
     );
@@ -214,7 +215,7 @@ export function HarnessMenu({ harness, target, onSelect }: HarnessMenuProps): Re
   if (isMobile) {
     return (
       <>
-        <button
+        <Button variant="ghost"
           type="button"
           data-slot="harness-picker-trigger"
           aria-label={`Agent harness: ${HARNESS_META[harness].label}`}
@@ -222,7 +223,7 @@ export function HarnessMenu({ harness, target, onSelect }: HarnessMenuProps): Re
           className={cn(triggerClass, sheetOpen && "bg-secondary")}
         >
           {triggerInner}
-        </button>
+        </Button>
 
         <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
           <SheetContent
@@ -245,7 +246,7 @@ export function HarnessMenu({ harness, target, onSelect }: HarnessMenuProps): Re
 
                 if (!notInstalled) {
                   return (
-                    <button
+                    <Button variant="ghost"
                       key={id}
                       type="button"
                       onClick={() => {
@@ -267,7 +268,7 @@ export function HarnessMenu({ harness, target, onSelect }: HarnessMenuProps): Re
                         </span>
                       </div>
                       {selected && <Check className="mt-0.5 size-4 shrink-0 text-foreground" />}
-                    </button>
+                    </Button>
                   );
                 }
 
@@ -287,7 +288,7 @@ export function HarnessMenu({ harness, target, onSelect }: HarnessMenuProps): Re
           render={
             <DropdownMenuTrigger
               render={
-                <button
+                <Button variant="ghost"
                   type="button"
                   data-slot="harness-picker-trigger"
                   aria-label={`Agent harness: ${HARNESS_META[harness].label}`}

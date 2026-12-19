@@ -8,8 +8,10 @@ package e2b
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +29,18 @@ import (
 )
 
 // EnvdPort is envd's port inside every sandbox.
-const EnvdPort = 49983
+const EnvdPort = sandbox.EnvdPort
+
+const templateCacheTTL = 5 * time.Minute
+
+type templateProbe struct {
+	os          string
+	pty         *bool
+	desktop     *bool
+	ports       *bool
+	desktopPort int
+	fetchedAt   time.Time
+}
 
 // Config is one e2b service's endpoint config.
 type Config struct {
@@ -41,6 +54,10 @@ type Config struct {
 	Domain string
 	// MemorySnapshots: auto | true | false (filesystem-only endpoint).
 	MemorySnapshots string
+	// Desktop: auto (detect from template alias metadata) | true | false.
+	Desktop string
+	// DesktopPort is the VNC WebSocket port inside sandboxes (default 6080).
+	DesktopPort int
 	// CAPEM / CAFile add a private CA.
 	CAPEM  string
 	CAFile string
@@ -54,23 +71,34 @@ type Config struct {
 
 // Driver talks to one E2B-compatible endpoint.
 type Driver struct {
-	cfg     Config
-	api     string
-	sandbox string // "" = host routing
-	domain  string
-	client  *http.Client
+	cfg         Config
+	api         string
+	sandbox     string // "" = host routing
+	domain      string
+	desktopMode string // auto | true | false
+	client      *http.Client
+	tlsConfig   *tls.Config
 
 	mu   sync.Mutex
 	caps sandbox.Capabilities
 	// detectedFSOnly: a pause/resume showed the endpoint keeps no memory.
 	detectedFSOnly bool
+	// detected template metadata from GET /templates/aliases/{template}.
+	detectedPTY         *bool
+	detectedDesktop     *bool
+	detectedPorts       *bool
+	detectedDesktopPort int
+	detectedOS          string
 	// unsupported marks optional routes the endpoint answered 404/501 on.
 	unsupported map[string]bool
+	// templateCache caches per-template alias probes for non-default templates (e.g. per-size
+	// Size.Template overrides or legacy sandboxes from an older default template).
+	templateCache map[string]templateProbe
 }
 
 // New builds a driver. It fails only on unusable config (bad URL, unreadable CA).
 func New(cfg Config) (*Driver, error) {
-	d := &Driver{cfg: cfg, unsupported: map[string]bool{}}
+	d := &Driver{cfg: cfg, unsupported: map[string]bool{}, templateCache: map[string]templateProbe{}}
 	d.domain = strings.TrimSpace(cfg.Domain)
 	if d.domain == "" {
 		d.domain = "e2b.app"
@@ -108,10 +136,33 @@ func New(cfg Config) (*Driver, error) {
 				return nil, errors.New("CA bundle has no usable PEM certificates")
 			}
 			tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+			d.tlsConfig = tr.TLSClientConfig
 		}
 		client = &http.Client{Transport: tr}
+	} else if tr, ok := client.Transport.(*http.Transport); ok && tr.TLSClientConfig != nil {
+		d.tlsConfig = tr.TLSClientConfig
 	}
 	d.client = client
+	if cfg.DesktopPort < 0 || cfg.DesktopPort > 65535 {
+		return nil, fmt.Errorf("desktopPort %d must be between 1 and 65535", cfg.DesktopPort)
+	}
+	if cfg.DesktopPort == EnvdPort {
+		return nil, fmt.Errorf("desktopPort cannot use reserved envd port %d", EnvdPort)
+	}
+	desktopMode := strings.ToLower(strings.TrimSpace(cfg.Desktop))
+	if desktopMode == "" {
+		desktopMode = "auto"
+	}
+	switch desktopMode {
+	case "auto", "true", "false":
+	default:
+		return nil, fmt.Errorf("desktop mode %q: want auto, true or false", cfg.Desktop)
+	}
+	d.desktopMode = desktopMode
+	desktopPort := cfg.DesktopPort
+	if desktopPort <= 0 {
+		desktopPort = sandbox.DefaultDesktopPort
+	}
 	d.caps = sandbox.Capabilities{
 		Pause:           true,
 		MemoryPause:     true,
@@ -122,6 +173,11 @@ func New(cfg Config) (*Driver, error) {
 		MemorySnapshot:  true,
 		Metrics:         true,
 		Logs:            true,
+		PTY:             true,
+		Desktop:         desktopMode == "true",
+		Ports:           true,
+		DesktopPort:     desktopPort,
+		Template:        strings.TrimSpace(cfg.Template),
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.MemorySnapshots)) {
 	case "false":
@@ -149,11 +205,44 @@ func checkURL(name, raw string) error {
 // Provider implements sandbox.Driver.
 func (d *Driver) Provider() sandbox.ProviderID { return sandbox.ProviderE2B }
 
-// Capabilities implements sandbox.Driver.
-func (d *Driver) Capabilities() sandbox.Capabilities {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+// UsesTrafficAccessToken reports that E2B non-envd port routing requires TrafficAccessToken
+// on private sandboxes (allowPublicTraffic: false).
+func (d *Driver) UsesTrafficAccessToken() bool { return true }
+
+func (d *Driver) defaultTemplate() string {
+	return firstNonEmpty(strings.TrimSpace(d.cfg.Template), "base")
+}
+
+func (d *Driver) memorySnapshotsMode() string {
+	switch strings.ToLower(strings.TrimSpace(d.cfg.MemorySnapshots)) {
+	case "true":
+		return "true"
+	case "false":
+		return "false"
+	default:
+		return "auto"
+	}
+}
+
+func (d *Driver) configFingerprint() string {
+	b, _ := json.Marshal([]any{
+		d.api,
+		d.sandbox,
+		d.domain,
+		strings.TrimSpace(d.cfg.Template),
+		d.memorySnapshotsMode(),
+		d.desktopMode,
+		d.cfg.DesktopPort,
+	})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func (d *Driver) capabilitiesForLocked(template string, probe templateProbe) sandbox.Capabilities {
 	c := d.caps
+	if template != "" {
+		c.Template = template
+	}
 	if d.detectedFSOnly {
 		c.MemoryPause, c.MemorySnapshot = false, false
 	}
@@ -169,7 +258,52 @@ func (d *Driver) Capabilities() sandbox.Capabilities {
 	if d.unsupported["logs"] {
 		c.Logs = false
 	}
+	if probe.os != "" {
+		c.OS = probe.os
+	}
+	if probe.pty != nil {
+		c.PTY = *probe.pty
+	}
+	if probe.ports != nil {
+		c.Ports = *probe.ports
+	}
+	if d.desktopMode == "auto" {
+		if probe.desktop != nil {
+			c.Desktop = *probe.desktop
+		} else {
+			c.Desktop = false
+		}
+	}
+	if d.unsupported["desktop"] {
+		c.Desktop = false
+	}
+	if d.cfg.DesktopPort == 0 && probe.desktopPort > 0 && probe.desktopPort <= 65535 && probe.desktopPort != EnvdPort {
+		c.DesktopPort = probe.desktopPort
+	}
+	if !c.Desktop {
+		c.DesktopPort = 0
+	} else if c.DesktopPort <= 0 || c.DesktopPort > 65535 || c.DesktopPort == EnvdPort {
+		c.DesktopPort = sandbox.DefaultDesktopPort
+	}
 	return c
+}
+
+// Capabilities implements sandbox.Driver.
+func (d *Driver) Capabilities() sandbox.Capabilities {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.capabilitiesForLocked(strings.TrimSpace(d.cfg.Template), templateProbe{
+		os:          d.detectedOS,
+		pty:         d.detectedPTY,
+		desktop:     d.detectedDesktop,
+		ports:       d.detectedPorts,
+		desktopPort: d.detectedDesktopPort,
+	})
+}
+
+// MarkCapabilityUnsupported implements sandbox.CapabilityDisabler.
+func (d *Driver) MarkCapabilityUnsupported(capability string) {
+	d.markUnsupported(capability)
 }
 
 func (d *Driver) markUnsupported(route string) {
@@ -179,12 +313,61 @@ func (d *Driver) markUnsupported(route string) {
 }
 
 func (d *Driver) markFSOnly() {
-	if strings.EqualFold(d.cfg.MemorySnapshots, "true") {
+	if d.memorySnapshotsMode() == "true" {
 		return
 	}
 	d.mu.Lock()
 	d.detectedFSOnly = true
 	d.mu.Unlock()
+}
+
+// ExportCapabilityHints implements sandbox.CapabilityHintStore. It records only runtime-detected
+// hints together with this driver's config fingerprint so explicit config flags (such as
+// memorySnapshots="false") are never mistaken for runtime detection across config changes.
+func (d *Driver) ExportCapabilityHints() sandbox.CapabilityHints {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	h := sandbox.CapabilityHints{
+		ConfigFingerprint: d.configFingerprint(),
+		Template:          strings.TrimSpace(d.cfg.Template),
+		OS:                d.detectedOS,
+		DesktopPort:       d.detectedDesktopPort,
+		DetectedFSOnly:    d.detectedFSOnly && d.memorySnapshotsMode() == "auto",
+	}
+	if d.detectedDesktop != nil && !d.unsupported["desktop"] {
+		h.Desktop = *d.detectedDesktop
+	}
+	if h.DesktopPort == EnvdPort {
+		h.DesktopPort = 0
+	}
+	return h
+}
+
+// SeedCapabilities implements sandbox.CapabilityHintStore. It restores previously detected runtime
+// hints (e.g. from persisted DB state after a server restart or API-key rotation) ONLY when the
+// snapshot was recorded for this driver's exact endpoint, template, and capability modes.
+func (d *Driver) SeedCapabilities(h sandbox.CapabilityHints) {
+	if h.ConfigFingerprint == "" || h.ConfigFingerprint != d.configFingerprint() {
+		return
+	}
+	if h.Template != "" && strings.TrimSpace(d.cfg.Template) != "" && h.Template != strings.TrimSpace(d.cfg.Template) {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if h.OS != "" && d.detectedOS == "" {
+		d.detectedOS = h.OS
+	}
+	if d.desktopMode == "auto" && d.detectedDesktop == nil {
+		v := h.Desktop
+		d.detectedDesktop = &v
+	}
+	if d.cfg.DesktopPort == 0 && d.detectedDesktopPort == 0 && h.DesktopPort > 0 && h.DesktopPort <= 65535 && h.DesktopPort != EnvdPort {
+		d.detectedDesktopPort = h.DesktopPort
+	}
+	if h.DetectedFSOnly && d.memorySnapshotsMode() == "auto" {
+		d.detectedFSOnly = true
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -300,31 +483,33 @@ func transportMessage(err error) string {
 // ---------------------------------------------------------------------------
 
 type wireSandbox struct {
-	TemplateID      string `json:"templateID"`
-	SandboxID       string `json:"sandboxID"`
-	Alias           string `json:"alias,omitempty"`
-	EnvdVersion     string `json:"envdVersion"`
-	EnvdAccessToken string `json:"envdAccessToken,omitempty"`
-	Domain          string `json:"domain,omitempty"`
-	CPUCount        int    `json:"cpuCount,omitempty"`
-	MemoryMB        int    `json:"memoryMB,omitempty"`
+	TemplateID         string `json:"templateID"`
+	SandboxID          string `json:"sandboxID"`
+	Alias              string `json:"alias,omitempty"`
+	EnvdVersion        string `json:"envdVersion"`
+	EnvdAccessToken    string `json:"envdAccessToken,omitempty"`
+	TrafficAccessToken string `json:"trafficAccessToken,omitempty"`
+	Domain             string `json:"domain,omitempty"`
+	CPUCount           int    `json:"cpuCount,omitempty"`
+	MemoryMB           int    `json:"memoryMB,omitempty"`
 }
 
 type wireDetail struct {
-	TemplateID      string            `json:"templateID"`
-	Alias           string            `json:"alias,omitempty"`
-	SandboxID       string            `json:"sandboxID"`
-	StartedAt       time.Time         `json:"startedAt"`
-	EndAt           time.Time         `json:"endAt"`
-	EnvdVersion     string            `json:"envdVersion"`
-	EnvdAccessToken string            `json:"envdAccessToken,omitempty"`
-	Domain          string            `json:"domain,omitempty"`
-	CPUCount        int               `json:"cpuCount"`
-	MemoryMB        int               `json:"memoryMB"`
-	DiskSizeMB      int               `json:"diskSizeMB"`
-	Metadata        map[string]string `json:"metadata,omitempty"`
-	State           string            `json:"state"`
-	PauseMode       string            `json:"pauseMode,omitempty"`
+	TemplateID         string            `json:"templateID"`
+	Alias              string            `json:"alias,omitempty"`
+	SandboxID          string            `json:"sandboxID"`
+	StartedAt          time.Time         `json:"startedAt"`
+	EndAt              time.Time         `json:"endAt"`
+	EnvdVersion        string            `json:"envdVersion"`
+	EnvdAccessToken    string            `json:"envdAccessToken,omitempty"`
+	TrafficAccessToken string            `json:"trafficAccessToken,omitempty"`
+	Domain             string            `json:"domain,omitempty"`
+	CPUCount           int               `json:"cpuCount"`
+	MemoryMB           int               `json:"memoryMB"`
+	DiskSizeMB         int               `json:"diskSizeMB"`
+	Metadata           map[string]string `json:"metadata,omitempty"`
+	State              string            `json:"state"`
+	PauseMode          string            `json:"pauseMode,omitempty"`
 }
 
 func (w wireDetail) info() sandbox.Info {
@@ -392,11 +577,123 @@ func (d *Driver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.Check
 			return err
 		})
 	}
+	if ok {
+		d.mu.Lock()
+		d.templateCache = map[string]templateProbe{}
+		d.mu.Unlock()
+		if tpl := d.defaultTemplate(); tpl != "" {
+			d.probeTemplate(ctx, meta, tpl, &res)
+		}
+	}
 	res.OK = ok
 	res.LatencyMS = time.Since(t0).Milliseconds()
 	caps := d.Capabilities()
 	res.Caps = &caps
 	return res
+}
+
+type wireTemplateAlias struct {
+	TemplateID   string `json:"templateID"`
+	OS           string `json:"os,omitempty"`
+	Capabilities *struct {
+		PTY         *bool `json:"pty,omitempty"`
+		Desktop     *bool `json:"desktop,omitempty"`
+		Ports       *bool `json:"ports,omitempty"`
+		DesktopPort int   `json:"desktopPort,omitempty"`
+	} `json:"capabilities,omitempty"`
+}
+
+func (d *Driver) fetchTemplateAlias(ctx context.Context, meta sandbox.CallMeta, tpl string) (templateProbe, bool, error) {
+	var out wireTemplateAlias
+	_, _, err := d.do(ctx, meta, "GET /templates/aliases", http.MethodGet, "/templates/aliases/"+url.PathEscape(tpl), nil, nil, "", &out)
+	if err != nil {
+		if errors.Is(err, sandbox.ErrNotFound) || errors.Is(err, sandbox.ErrUnsupported) {
+			return templateProbe{}, true, nil
+		}
+		return templateProbe{}, false, err
+	}
+	probe := templateProbe{
+		os: strings.TrimSpace(out.OS),
+	}
+	if out.Capabilities != nil {
+		probe.pty = out.Capabilities.PTY
+		probe.desktop = out.Capabilities.Desktop
+		probe.ports = out.Capabilities.Ports
+		if out.Capabilities.DesktopPort > 0 && out.Capabilities.DesktopPort <= 65535 && out.Capabilities.DesktopPort != EnvdPort {
+			probe.desktopPort = out.Capabilities.DesktopPort
+		}
+	}
+	return probe, false, nil
+}
+
+// probeTemplate asks GET /templates/aliases/{tpl} for optional template metadata and capabilities
+// (pty, desktop, ports, desktopPort, os). Endpoints without alias metadata are ignored cleanly so
+// standard E2B services stay healthy without extra configuration.
+func (d *Driver) probeTemplate(ctx context.Context, meta sandbox.CallMeta, tpl string, res *sandbox.CheckResult) {
+	s := time.Now()
+	probe, notFound, err := d.fetchTemplateAlias(ctx, meta, tpl)
+	if err != nil {
+		return
+	}
+	d.mu.Lock()
+	if notFound {
+		d.detectedOS = ""
+		d.detectedPTY = nil
+		d.detectedDesktop = nil
+		d.detectedPorts = nil
+		d.detectedDesktopPort = 0
+		d.mu.Unlock()
+		return
+	}
+	d.detectedOS = probe.os
+	d.detectedPTY = probe.pty
+	d.detectedDesktop = probe.desktop
+	d.detectedPorts = probe.ports
+	d.detectedDesktopPort = probe.desktopPort
+	if probe.desktop != nil && *probe.desktop {
+		// A fresh trusted template probe reporting Desktop: true recovers any transient
+		// or stale unsupported["desktop"] mark.
+		delete(d.unsupported, "desktop")
+	}
+	d.mu.Unlock()
+	res.Steps = append(res.Steps, sandbox.CheckStep{Name: "template", OK: true, MS: time.Since(s).Milliseconds()})
+}
+
+// TemplateCapabilities implements sandbox.TemplateCapabilitiesProvider. It resolves capabilities
+// for the sandbox's actual template (probing and caching GET /templates/aliases/{template} when
+// template differs from the service's default template) so per-size desktop overrides work under
+// a headless default and legacy headless sandboxes are rejected under a new desktop default.
+func (d *Driver) TemplateCapabilities(ctx context.Context, meta sandbox.CallMeta, template string) (sandbox.Capabilities, bool) {
+	tpl := strings.TrimSpace(template)
+	defaultTpl := strings.TrimSpace(d.cfg.Template)
+	if tpl == "" || tpl == defaultTpl || (defaultTpl == "" && tpl == "base") {
+		return d.Capabilities(), true
+	}
+	key := strings.ToLower(tpl)
+	d.mu.Lock()
+	if cached, ok := d.templateCache[key]; ok && time.Since(cached.fetchedAt) < templateCacheTTL {
+		caps := d.capabilitiesForLocked(tpl, cached)
+		d.mu.Unlock()
+		return caps, true
+	}
+	d.mu.Unlock()
+
+	probe, notFound, err := d.fetchTemplateAlias(ctx, meta, tpl)
+	if err != nil {
+		return sandbox.Capabilities{}, false
+	}
+	probe.fetchedAt = time.Now()
+	d.mu.Lock()
+	if !notFound && probe.desktop != nil && *probe.desktop {
+		delete(d.unsupported, "desktop")
+	}
+	if d.templateCache == nil {
+		d.templateCache = map[string]templateProbe{}
+	}
+	d.templateCache[key] = probe
+	caps := d.capabilitiesForLocked(tpl, probe)
+	d.mu.Unlock()
+	return caps, true
 }
 
 type newSandboxReq struct {
@@ -431,10 +728,19 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 		tpl = d.cfg.Template
 	}
 	caps := d.Capabilities()
+	md := make(map[string]string, len(spec.Metadata)+1)
+	for k, v := range spec.Metadata {
+		md[k] = v
+	}
+	hostname := strings.ToLower(strings.TrimSpace(spec.Hostname))
+	if !sandbox.ValidHostname(hostname) {
+		hostname = sandbox.DefaultSandboxHostname
+	}
+	md["ton618.hostname"] = hostname
 	body := newSandboxReq{
 		TemplateID: tpl,
 		Timeout:    secondsCeil(spec.Timeout),
-		Metadata:   spec.Metadata,
+		Metadata:   md,
 		EnvVars:    spec.Env,
 	}
 	if spec.Size.Template == "" && spec.FromSnapshot == "" {
@@ -465,7 +771,8 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	if out.SandboxID == "" {
 		return sandbox.Conn{}, sandbox.Info{}, res, &sandbox.ProviderError{Op: "create sandbox", Message: "response has no sandboxID", ProviderRequestID: res.ProviderRequestID}
 	}
-	conn := sandbox.Conn{Ref: out.SandboxID, Domain: firstNonEmpty(out.Domain, ""), AccessToken: out.EnvdAccessToken}
+	conn := sandbox.Conn{Ref: out.SandboxID, Domain: firstNonEmpty(out.Domain, ""), AccessToken: out.EnvdAccessToken, TrafficAccessToken: out.TrafficAccessToken}
+	conn = d.fillMissingTokens(ctx, meta, conn)
 	info := sandbox.Info{Ref: out.SandboxID, State: sandbox.ProviderRunning, VCPU: out.CPUCount, MemoryMB: out.MemoryMB, Template: tpl, AgentVersion: out.EnvdVersion, StartedAt: time.Now()}
 	if info.VCPU == 0 {
 		info.VCPU = spec.Size.VCPU
@@ -477,6 +784,38 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	return conn, info, res, nil
 }
 
+func (d *Driver) fillMissingTokens(ctx context.Context, meta sandbox.CallMeta, conn sandbox.Conn) sandbox.Conn {
+	if conn.Ref == "" || (conn.AccessToken != "" && conn.TrafficAccessToken != "") {
+		return conn
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return conn
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		det, err := d.detail(ctx, meta, conn.Ref)
+		if err == nil {
+			if conn.AccessToken == "" {
+				conn.AccessToken = det.EnvdAccessToken
+			}
+			if conn.TrafficAccessToken == "" {
+				conn.TrafficAccessToken = det.TrafficAccessToken
+			}
+			if conn.Domain == "" {
+				conn.Domain = det.Domain
+			}
+			return conn
+		}
+		if !errors.Is(err, sandbox.ErrRetryable) {
+			return conn
+		}
+	}
+	return conn
+}
+
 // Connect implements sandbox.Driver (resumes a paused sandbox; only extends the TTL).
 func (d *Driver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
 	var out wireSandbox
@@ -485,17 +824,10 @@ func (d *Driver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string,
 	if err != nil {
 		return sandbox.Conn{}, sandbox.Info{}, res, err
 	}
-	conn := sandbox.Conn{Ref: firstNonEmpty(out.SandboxID, ref), Domain: out.Domain, AccessToken: out.EnvdAccessToken}
+	conn := sandbox.Conn{Ref: firstNonEmpty(out.SandboxID, ref), Domain: out.Domain, AccessToken: out.EnvdAccessToken, TrafficAccessToken: out.TrafficAccessToken}
 	info := sandbox.Info{Ref: conn.Ref, State: sandbox.ProviderRunning, VCPU: out.CPUCount, MemoryMB: out.MemoryMB, AgentVersion: out.EnvdVersion}
-	if conn.AccessToken == "" {
-		// Older endpoints omit the token on connect; read it from the detail.
-		if det, err := d.detail(ctx, meta, conn.Ref); err == nil {
-			conn.AccessToken = det.EnvdAccessToken
-			if conn.Domain == "" {
-				conn.Domain = det.Domain
-			}
-		}
-	}
+	// Older endpoints omit tokens on connect; read what we can from the detail (retrying once on retryable errors).
+	conn = d.fillMissingTokens(ctx, meta, conn)
 	return conn, info, res, nil
 }
 
@@ -804,9 +1136,72 @@ func firstNonEmpty(v ...string) string {
 	return ""
 }
 
+// PortTarget implements sandbox.PortRouter: resolves the URL and headers to reach an arbitrary
+// port inside a sandbox, supporting both single-endpoint SandboxURL header routing
+// (E2b-Sandbox-Id + E2b-Sandbox-Port) and host-based routing (<port>-<id>.<domain>).
+// When the sandbox requires private traffic auth (allowPublicTraffic: false), it attaches
+// e2b-traffic-access-token so the browser never sees or handles provider tokens.
+func (d *Driver) PortTarget(c sandbox.Conn, meta sandbox.CallMeta, port int, path string, websocket bool) (sandbox.PortTarget, error) {
+	if strings.TrimSpace(c.Ref) == "" {
+		return sandbox.PortTarget{}, errors.New("port route: empty sandbox ref")
+	}
+	if port <= 0 || port > 65535 {
+		return sandbox.PortTarget{}, fmt.Errorf("port route: invalid port %d", port)
+	}
+	if port == EnvdPort {
+		return sandbox.PortTarget{}, fmt.Errorf("port route: %w", sandbox.ErrReservedPort)
+	}
+	if path == "" {
+		path = "/"
+	} else if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	var base string
+	if d.sandbox != "" {
+		base = d.sandbox
+	} else {
+		domain := firstNonEmpty(c.Domain, d.domain)
+		base = fmt.Sprintf("https://%d-%s.%s", port, c.Ref, domain)
+	}
+	if websocket {
+		switch {
+		case strings.HasPrefix(base, "https://"):
+			base = "wss://" + strings.TrimPrefix(base, "https://")
+		case strings.HasPrefix(base, "http://"):
+			base = "ws://" + strings.TrimPrefix(base, "http://")
+		}
+	}
+	hdr := http.Header{}
+	hdr.Set("E2b-Sandbox-Id", c.Ref)
+	hdr.Set("E2b-Sandbox-Port", strconv.Itoa(port))
+	if c.TrafficAccessToken != "" {
+		hdr.Set("e2b-traffic-access-token", c.TrafficAccessToken)
+	}
+	if meta.RequestID != "" {
+		hdr.Set("X-Request-Id", meta.RequestID)
+	}
+	if d.cfg.UserAgent != "" {
+		hdr.Set("User-Agent", d.cfg.UserAgent)
+	}
+	var tlsCfg *tls.Config
+	if d.tlsConfig != nil {
+		tlsCfg = d.tlsConfig.Clone()
+	}
+	return sandbox.PortTarget{
+		URL:       strings.TrimRight(base, "/") + path,
+		Headers:   hdr,
+		TLSConfig: tlsCfg,
+	}, nil
+}
+
 var (
-	_ sandbox.Driver        = (*Driver)(nil)
-	_ sandbox.Snapshotter   = (*Driver)(nil)
-	_ sandbox.MetricsReader = (*Driver)(nil)
-	_ sandbox.LogReader     = (*Driver)(nil)
+	_ sandbox.Driver                       = (*Driver)(nil)
+	_ sandbox.Snapshotter                  = (*Driver)(nil)
+	_ sandbox.MetricsReader                = (*Driver)(nil)
+	_ sandbox.LogReader                    = (*Driver)(nil)
+	_ sandbox.PTYRunner                    = (*Driver)(nil)
+	_ sandbox.PortRouter                   = (*Driver)(nil)
+	_ sandbox.TemplateCapabilitiesProvider = (*Driver)(nil)
+	_ sandbox.CapabilityHintStore          = (*Driver)(nil)
+	_ sandbox.CapabilityDisabler           = (*Driver)(nil)
 )

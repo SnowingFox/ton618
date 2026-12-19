@@ -333,14 +333,17 @@ func TestRuntimeSwitchMovesTheNativeSessionFile(t *testing.T) {
 	if got.ProviderSessionID != "claude-sess-1" || got.Prompt != "在新机器上继续" {
 		t.Fatalf("expected a native resume of the moved session, got session %q prompt %.80q", got.ProviderSessionID, got.Prompt)
 	}
-	if string(box.files["claude-sess-1"]) != string(session) {
-		t.Fatal("the session file must be written on the new machine byte for byte")
-	}
+	box.mu.Lock()
+	movedBytes := string(box.files["claude-sess-1"])
 	var wrote string
 	for _, r := range box.reqs {
 		if strings.Contains(r.Command, "base64 -d") {
 			wrote = r.Command
 		}
+	}
+	box.mu.Unlock()
+	if movedBytes != string(session) {
+		t.Fatal("the session file must be written on the new machine byte for byte")
 	}
 	if !strings.Contains(wrote, "/projects/'-work-repo'/'claude-sess-1.jsonl'") {
 		t.Fatalf("claude session must land under the destination cwd's project dir: %s", wrote)
@@ -349,7 +352,8 @@ func TestRuntimeSwitchMovesTheNativeSessionFile(t *testing.T) {
 	if !ok || blk.Input["mode"] != protocol.CarryoverModeSessionMoved || blk.Input["from"] != "MacBook" {
 		t.Fatalf("expected a 'Moved session from MacBook' line, got %+v", blk.Input)
 	}
-	if store.threads["th-move"].HarnessSessionID != "claude-sess-1" {
+	movedThread, err := store.GetThread(context.Background(), "th-move")
+	if err != nil || movedThread.HarnessSessionID != "claude-sess-1" {
 		t.Fatal("the thread keeps the moved session id")
 	}
 	if o := store.origins["th-move"]; o.TargetID != "box" || o.LastTurnID != rec.ID {

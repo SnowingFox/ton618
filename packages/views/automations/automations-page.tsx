@@ -28,6 +28,7 @@ import {
   type Automation,
 } from "@ton618/core";
 import {
+  Button,
   Collapse,
   DropdownMenu,
   DropdownMenuContent,
@@ -41,6 +42,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   FilterChip,
+  IconButton,
+  Input,
   GitHubLogo,
   LarkLogo,
   Skeleton,
@@ -226,8 +229,8 @@ function AutomationRow({
         selected && "bg-secondary",
       )}
     >
-      <button
-        type="button"
+      <IconButton
+        type="button" label={`Select ${a.name}`} size="icon-xs"
         role="checkbox"
         aria-checked={selected}
         aria-label={`Select ${a.name}`}
@@ -239,7 +242,7 @@ function AutomationRow({
         )}
       >
         {selected && <Check className="size-3" strokeWidth={2.5} />}
-      </button>
+      </IconButton>
       <AppLink to={`/automations/${a.id}`} className="flex min-w-0 flex-1 items-center gap-2.5 outline-none">
         <TriggerGlyph a={a} />
         <PersonAvatar url={avatarUrl} size={16} />
@@ -300,9 +303,9 @@ function GroupHeader({
     onToggle ? "cursor-pointer pr-3 pl-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/25" : "px-3",
   );
   return onToggle ? (
-    <button type="button" aria-expanded={open} onClick={onToggle} className={cls} data-slot="automations-group-header">
+    <Button type="button" variant="ghost" shape="square" aria-expanded={open} onClick={onToggle} className={cls} data-slot="automations-group-header">
       {inner}
-    </button>
+    </Button>
   ) : (
     <div className={cls} data-slot="automations-group-header">
       {inner}
@@ -442,8 +445,7 @@ export function AutomationsBoard({
     <div data-slot="automations-board" className="flex min-w-0 flex-col">
       {/* Row 2: views + filter / display */}
       <div className="flex min-h-11 items-center gap-2 px-2">
-        <ViewTabs
-          label="Automation views"
+        <ViewTabs label="Automation views"
           items={AUTOMATIONS_VIEWS.map((v) => ({ ...v, count: listQuery.data ? counts[v.id] : undefined }))}
           value={view}
           onValueChange={(v) => go(v, v === "mine" ? { ...filters, creator: undefined } : filters)}
@@ -451,7 +453,7 @@ export function AutomationsBoard({
         />
         <div className="flex shrink-0 items-center gap-1.5">
           <DropdownMenu>
-            <DropdownMenuTrigger render={<button type="button" aria-label="Filter" className={ICON_BTN} data-slot="automations-filter" />}>
+            <DropdownMenuTrigger render={<IconButton type="button" label="Filter" size="icon-sm" className={ICON_BTN} data-slot="automations-filter" />}>
               <Filter aria-hidden />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
@@ -501,7 +503,7 @@ export function AutomationsBoard({
             </DropdownMenuContent>
           </DropdownMenu>
           <DropdownMenu>
-            <DropdownMenuTrigger render={<button type="button" aria-label="Display options" className={ICON_BTN} data-slot="automations-display" />}>
+            <DropdownMenuTrigger render={<IconButton type="button" label="Display options" size="icon-sm" className={ICON_BTN} data-slot="automations-display" />}>
               <SlidersHorizontal aria-hidden />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
@@ -527,23 +529,22 @@ export function AutomationsBoard({
       {selected.size > 0 ? (
         <div className="flex h-8 items-center gap-1.5 px-2 pb-2 text-caption" data-slot="automations-bulk">
           <span className="mr-1 text-muted-foreground-1 tabular-nums">{selected.size} selected</span>
-          <button type="button" className={cn(ICON_BTN, "w-auto px-2 text-caption")} onClick={() => bulk("on")}>
+          <Button type="button" variant="secondary" size="xs" className={cn(ICON_BTN, "w-auto px-2 text-caption")} onClick={() => bulk("on")}>
             Turn on
-          </button>
-          <button type="button" className={cn(ICON_BTN, "w-auto px-2 text-caption")} onClick={() => bulk("off")}>
+          </Button>
+          <Button type="button" variant="secondary" size="xs" className={cn(ICON_BTN, "w-auto px-2 text-caption")} onClick={() => bulk("off")}>
             Turn off
-          </button>
-          <button type="button" className={cn(ICON_BTN, "w-auto px-2 text-caption text-destructive hover:text-destructive")} onClick={() => bulk("delete")}>
+          </Button>
+          <Button type="button" variant="destructive" size="xs" className={cn(ICON_BTN, "w-auto px-2 text-caption text-destructive hover:text-destructive")} onClick={() => bulk("delete")}>
             Delete
-          </button>
-          <button
-            type="button"
-            aria-label="Clear selection"
+          </Button>
+          <IconButton
+            type="button" label="Clear selection" size="icon-xs"
             className="ml-1 inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
             onClick={() => setSelected(new Set())}
           >
             <X className="size-3" />
-          </button>
+          </IconButton>
         </div>
       ) : chips.length > 0 ? (
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-2 pb-2" data-slot="automations-chips">
@@ -651,8 +652,7 @@ export function AutomationsPage({ newFromTemplate = false }: { newFromTemplate?:
         title="Automations"
         actions={
           <>
-            <HeaderIconButton
-              label="Search"
+            <HeaderIconButton label="Search"
               pressed={searching}
               onClick={() => {
                 if (searching) {
@@ -677,7 +677,7 @@ export function AutomationsPage({ newFromTemplate = false }: { newFromTemplate?:
         <Collapse open={searching}>
           <label className="mx-2 mt-1.5 flex h-8 items-center gap-2 border-b-[0.5px] border-border-1 px-2 text-caption">
             <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
-            <input
+            <Input
               ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}

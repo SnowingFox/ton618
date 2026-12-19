@@ -86,7 +86,7 @@ export function NewOutcomeDialog({
         <DialogHeader>
           <DialogTitle>New outcome</DialogTitle>
           <DialogDescription>
-            Say what to move. The captain proposes a metric and baseline in its chat.
+            Say what to move. The captain researches it, fixes the measuring method, and proposes a goal and budget in its chat.
           </DialogDescription>
         </DialogHeader>
         <Textarea
@@ -148,7 +148,7 @@ function CaptainChoice({
   onSelect: () => void;
 }): React.JSX.Element {
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       role="radio"
       aria-checked={selected}
@@ -174,6 +174,6 @@ function CaptainChoice({
       >
         {selected && !busy && <span className="size-1.5 rounded-full bg-card" />}
       </span>
-    </button>
+    </Button>
   );
 }

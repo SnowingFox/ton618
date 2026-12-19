@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -120,8 +121,9 @@ func inferAttachmentKind(requestedKind, mimeType string, sizeBytes int64) (strin
 	return "file", nil
 }
 
-// handleUploadAttachment streams a multipart file upload directly to blobstore (zero full-file
-// RAM buffering, zero Base64) and records workspace/user ownership in uploaded_attachments.
+// handleUploadAttachment streams a multipart file upload to a constant-RAM spool, validates size
+// and MIME before touching remote storage, deduplicates under a workspace-scoped content-addressed
+// sha256 key with immutable cache headers, and records ownership in uploaded_attachments.
 //
 // Route: POST /api/attachments/upload
 // Limit: MaxUploadedAttachmentBytes (95 MiB per file; 10 MiB for images).
@@ -153,14 +155,21 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		requestedKind string
 		declaredName  string
 		declaredMIME  string
-		stored        bool
-		attID         = "att-" + uuid.NewString()
-		blobKey       = fmt.Sprintf("attachments/%s/%s", wsID, attID)
-		finalName     string
-		finalMIME     string
+		partFileName  string
+		partHeaderCT  string
+		sniffedMIME   string
+		spoolFile     *os.File
 		writtenBytes  int64
 		digestHex     string
+		attID         = "att-" + uuid.NewString()
 	)
+	defer func() {
+		if spoolFile != nil {
+			name := spoolFile.Name()
+			_ = spoolFile.Close()
+			_ = os.Remove(name)
+		}
+	}()
 
 	for {
 		part, err := mr.NextPart()
@@ -170,20 +179,11 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			var maxErr *http.MaxBytesError
 			if errors.As(err, &maxErr) {
-				if stored {
-					_ = s.blobs.Delete(context.Background(), blobKey)
-				}
 				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 95 MB upload limit")
 				return
 			}
 			if r.Context().Err() != nil {
-				if stored {
-					_ = s.blobs.Delete(context.Background(), blobKey)
-				}
 				return
-			}
-			if stored {
-				_ = s.blobs.Delete(context.Background(), blobKey)
 			}
 			writeError(w, http.StatusBadRequest, "invalid_multipart", "could not read upload stream")
 			return
@@ -205,7 +205,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 
-		if stored {
+		if spoolFile != nil {
 			_ = part.Close()
 			continue
 		}
@@ -229,64 +229,103 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		}
 		head = head[:headN]
 
-		sniffedMIME := ""
 		if len(head) > 0 {
 			sniffedMIME = http.DetectContentType(head)
 		}
-		partMIME := part.Header.Get("Content-Type")
-		if declaredMIME != "" {
-			partMIME = declaredMIME
-		}
-		finalMIME = normalizeUploadMIME(partMIME, sniffedMIME)
+		partHeaderCT = part.Header.Get("Content-Type")
+		partFileName = part.FileName()
 
-		rawName := declaredName
-		if rawName == "" {
-			rawName = part.FileName()
+		tmp, tmpErr := os.CreateTemp("", "ton618-upload-*")
+		if tmpErr != nil {
+			_ = part.Close()
+			writeError(w, http.StatusInternalServerError, "blob_store_failed", "failed to prepare upload buffer")
+			return
 		}
-		finalName = sanitizeAttachmentFilename(rawName)
+		spoolFile = tmp
 
 		hasher := sha256.New()
-		stream := io.TeeReader(io.MultiReader(bytes.NewReader(head), limited), hasher)
-		n, putErr := s.blobs.Put(r.Context(), blobKey, stream)
+		n, copyErr := io.Copy(io.MultiWriter(tmp, hasher), io.MultiReader(bytes.NewReader(head), limited))
 		_ = part.Close()
 
-		if putErr != nil {
-			_ = s.blobs.Delete(context.Background(), blobKey)
+		if copyErr != nil {
 			var maxErr *http.MaxBytesError
-			if errors.As(putErr, &maxErr) {
+			if errors.As(copyErr, &maxErr) {
 				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 95 MB upload limit")
 				return
 			}
 			if r.Context().Err() != nil {
 				return
 			}
-			writeError(w, http.StatusInternalServerError, "blob_store_failed", "failed to store uploaded file")
+			writeError(w, http.StatusBadRequest, "upload_read_failed", "could not read uploaded file")
 			return
 		}
 		if n > MaxUploadedAttachmentBytes {
-			_ = s.blobs.Delete(context.Background(), blobKey)
 			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 95 MB upload limit")
 			return
 		}
 
-		stored = true
 		writtenBytes = n
 		digestHex = hex.EncodeToString(hasher.Sum(nil))
 	}
 
-	if !stored {
+	if spoolFile == nil {
 		writeError(w, http.StatusBadRequest, "missing_file", "multipart field \"file\" is required")
 		return
 	}
 
+	partMIME := partHeaderCT
+	if declaredMIME != "" {
+		partMIME = declaredMIME
+	}
+	finalMIME := normalizeUploadMIME(partMIME, sniffedMIME)
+
+	rawName := declaredName
+	if rawName == "" {
+		rawName = partFileName
+	}
+	finalName := sanitizeAttachmentFilename(rawName)
+
 	kind, kindErr := inferAttachmentKind(requestedKind, finalMIME, writtenBytes)
 	if kindErr != nil {
-		_ = s.blobs.Delete(context.Background(), blobKey)
 		writeError(w, http.StatusBadRequest, "invalid_attachment", kindErr.Error())
 		return
 	}
 
-	rec, err := s.db.CreateUploadedAttachment(r.Context(), protocol.UploadedAttachment{
+	// Content-addressed workspace-scoped key: deduplicates repeated uploads within the workspace
+	// (0 Class A PUTs when already stored) and attaches immutable Cache-Control on S3/R2.
+	blobKey := blobstore.ContentKey("attachments/"+wsID, digestHex)
+	putBlob := func(ctx context.Context) error {
+		if _, err := spoolFile.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		_, err := s.blobs.Put(ctx, blobKey, spoolFile,
+			blobstore.WithContentType(finalMIME),
+			blobstore.WithCacheControl(blobstore.ImmutableCacheControl),
+			blobstore.WithContentLength(writtenBytes),
+			blobstore.WithSHA256(digestHex),
+		)
+		return err
+	}
+
+	// Upload outside the DB lock when absent so large uploads never hold DB connections.
+	uploadedBlob := false
+	existed, existsErr := s.blobs.Exists(r.Context(), blobKey)
+	if existsErr != nil || !existed {
+		if err := putBlob(r.Context()); err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "blob_store_failed", "failed to store uploaded file")
+			return
+		}
+		uploadedBlob = true
+	}
+
+	// Serialize metadata insert against concurrent draft/orphan deletions on the same blobKey via
+	// a per-key PostgreSQL advisory lock. If no other DB row currently pins blobKey, re-verify the
+	// blob still exists (re-uploading from the spool file if a concurrent deletion just removed it).
+	var blobPutErr error
+	rec, err := s.db.CreateUploadedAttachmentWithBlobLock(r.Context(), protocol.UploadedAttachment{
 		ID:          attID,
 		WorkspaceID: wsID,
 		UserID:      callerUserID,
@@ -295,9 +334,36 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		MimeType:    finalMIME,
 		SizeBytes:   writtenBytes,
 		SHA256:      digestHex,
+	}, func(lockCtx context.Context, existingRefs int64) error {
+		if existingRefs > 0 {
+			return nil
+		}
+		if ok, err := s.blobs.Exists(lockCtx, blobKey); err == nil && ok {
+			return nil
+		}
+		if err := putBlob(lockCtx); err != nil {
+			blobPutErr = err
+			return err
+		}
+		uploadedBlob = true
+		return nil
 	})
 	if err != nil {
-		_ = s.blobs.Delete(context.Background(), blobKey)
+		if blobPutErr != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "blob_store_failed", "failed to store uploaded file")
+			return
+		}
+		if uploadedBlob {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			s.deleteBlobIfUnreferenced(cleanupCtx, blobKey)
+			cancel()
+		}
+		if r.Context().Err() != nil {
+			return
+		}
 		handleDBError(w, err, "failed to record uploaded attachment")
 		return
 	}
@@ -314,13 +380,30 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// deleteBlobIfUnreferenced is a best-effort cleanup helper used only when an upload's DB insert
+// fails before any row was committed. It holds the per-blob advisory lock across the reference
+// count check and storage delete so it can never remove bytes claimed by a concurrent upload.
+func (s *Server) deleteBlobIfUnreferenced(ctx context.Context, blobKey string) {
+	if s.blobs == nil || s.db == nil || strings.TrimSpace(blobKey) == "" {
+		return
+	}
+	_, _ = s.db.DeleteUnreferencedAttachmentBlobWithLock(ctx, blobKey, func(lockCtx context.Context) error {
+		if err := s.blobs.Delete(lockCtx, blobKey); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
+			return err
+		}
+		return nil
+	})
+}
+
 // streamUploadedAttachment streams a stored blob to w with XSS-safe headers.
 // Safe raster images are served inline; all other types (including SVG/HTML/DMG/PDF)
 // are forced to Content-Disposition: attachment with application/octet-stream + sandbox CSP.
 //
-// Caching (TON-93): an upload never changes under its id, so the browser keeps it for a year
-// (private: per-user, never in a shared cache). The strong ETag is the content sha256; a forced
-// reload that sends it gets a 304 before the blob is even opened.
+// Caching (TON-93 / TON-221): an upload never changes under its id, so the browser keeps it for a
+// year (private: per-user, never in a shared cache). The strong ETag is the content sha256; a
+// forced reload that sends it gets a 304 before the storage backend is even touched (0 S3 ops).
+// On S3/R2, Range requests are served via Store.GetRange (206/416), and downloads can opt into
+// short-lived presigned GET redirects (TON618_STORAGE_PRESIGN_REDIRECT=1 or ?presign=1).
 func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request, row protocol.UploadedAttachment) {
 	if s.blobs == nil {
 		writeError(w, http.StatusServiceUnavailable, "blobstore_unavailable", "attachment storage is not configured")
@@ -332,17 +415,22 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 		mediaType = strings.ToLower(parsed)
 	}
 
+	isInlineImage := allowedAttachmentImageMIME[mediaType]
+	downloadDisposition := ""
+	servedContentType := mediaType
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if allowedAttachmentImageMIME[mediaType] {
+	if isInlineImage {
 		w.Header().Set("Content-Type", mediaType)
 	} else {
-		w.Header().Set("Content-Type", "application/octet-stream")
+		servedContentType = "application/octet-stream"
+		w.Header().Set("Content-Type", servedContentType)
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": sanitizeAttachmentFilename(row.Filename)}); cd != "" {
-			w.Header().Set("Content-Disposition", cd)
+			downloadDisposition = cd
 		} else {
-			w.Header().Set("Content-Disposition", "attachment")
+			downloadDisposition = "attachment"
 		}
+		w.Header().Set("Content-Disposition", downloadDisposition)
 	}
 	etag, modtime := uploadedAttachmentValidators(row)
 	setCacheHeaders(w, cacheImmutablePrivate, etag, modtime)
@@ -351,8 +439,109 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// Optional short-lived presigned GET redirect for S3/R2 downloads. Only honored when the
+	// server operator explicitly enables TON618_STORAGE_PRESIGN_REDIRECT=true so callers cannot
+	// otherwise mint external bearer URLs or discover the storage endpoint/bucket.
+	// Inline images stay streamed via 'self' by default (CSP img-src) unless ?presign=1 is also passed.
+	wantPresign := r.Method == http.MethodGet &&
+		s.cfg.Storage.PresignRedirect &&
+		s.blobs.Info().Presignable &&
+		(!isInlineImage || r.URL.Query().Get("presign") == "1")
+	if wantPresign {
+		signedURL, err := s.blobs.PresignGet(r.Context(), row.BlobKey, blobstore.PresignOptions{
+			TTL:                s.cfg.Storage.PresignTTL,
+			ContentType:        servedContentType,
+			ContentDisposition: downloadDisposition,
+			CacheControl:       cacheImmutablePrivate,
+		})
+		if err == nil && signedURL != "" {
+			// Never cache a 302 containing an expiring presigned signature.
+			forbidCaching(w.Header())
+			w.Header().Del("Content-Disposition")
+			w.Header().Del("Content-Security-Policy")
+			http.Redirect(w, r, signedURL, http.StatusFound)
+			return
+		}
+	}
+
+	// HEAD requests check metadata without transferring object bytes.
+	if r.Method == http.MethodHead {
+		meta, err := s.blobs.Head(r.Context(), row.BlobKey)
+		if err != nil {
+			forbidCaching(w.Header())
+			if errors.Is(err, blobstore.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "not_found", "attachment not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to stat attachment")
+			return
+		}
+		w.Header().Set("Accept-Ranges", "bytes")
+		if meta.Size >= 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
+		}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// Byte-range downloads on non-seekable remote stores (S3/R2) use Store.GetRange directly.
+	// Honor If-Range (RFC 9110 §13.1.5): if present and not matching our strong ETag or
+	// Last-Modified validator, ignore Range and fall through to serve the full 200 OK body.
+	if rngHdr := strings.TrimSpace(r.Header.Get("Range")); rngHdr != "" && s.blobs.Kind() != blobstore.DriverLocal {
+		if requestIfRangeMatches(r, etag, modtime) {
+			if rng, ok := blobstore.ParseHTTPRange(rngHdr); ok {
+				ro, err := s.blobs.GetRange(r.Context(), row.BlobKey, rng)
+				if err != nil {
+					forbidCaching(w.Header())
+					if errors.Is(err, blobstore.ErrNotFound) {
+						writeError(w, http.StatusNotFound, "not_found", "attachment not found")
+						return
+					}
+					if errors.Is(err, blobstore.ErrInvalidRange) {
+						w.Header().Del("Content-Disposition")
+						if row.SizeBytes >= 0 {
+							w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", row.SizeBytes))
+						}
+						w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+						return
+					}
+					writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read attachment range")
+					return
+				}
+				if hasValidatedPartialRange(ro, rng) {
+					defer ro.Body.Close()
+					w.Header().Set("Accept-Ranges", "bytes")
+					w.Header().Set("Content-Range", ro.ContentRange)
+					if ro.Length >= 0 {
+						w.Header().Set("Content-Length", strconv.FormatInt(ro.Length, 10))
+					}
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = io.Copy(w, ro.Body)
+					return
+				}
+				// Upstream returned 200 OK (non-partial) instead of 206 Partial Content:
+				// stream the full representation as 200 OK without Content-Range.
+				if ro.ContentRange == "" {
+					defer ro.Body.Close()
+					w.Header().Set("Accept-Ranges", "bytes")
+					if ro.Length >= 0 {
+						w.Header().Set("Content-Length", strconv.FormatInt(ro.Length, 10))
+					} else if row.SizeBytes >= 0 {
+						w.Header().Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
+					}
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.Copy(w, ro.Body)
+					return
+				}
+				// Non-empty but unvalidated Content-Range: discard and fall through to full 200 OK.
+				_ = ro.Body.Close()
+			}
+		}
+	}
+
 	rc, err := s.blobs.Get(r.Context(), row.BlobKey)
 	if err != nil {
+		forbidCaching(w.Header())
 		if errors.Is(err, blobstore.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "attachment not found")
 			return
@@ -368,11 +557,75 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 		http.ServeContent(noStoreOnError{w}, r, "", modtime, rs)
 		return
 	}
+	w.Header().Set("Accept-Ranges", "bytes")
 	if row.SizeBytes >= 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, rc)
+}
+
+// requestIfRangeMatches evaluates HTTP If-Range per RFC 9110 §13.1.5.
+// Returns true when If-Range is absent or strongly matches etag or modtime; returns false when
+// Range must be ignored and the full 200 OK response served instead.
+func requestIfRangeMatches(r *http.Request, etag string, modtime time.Time) bool {
+	vals := r.Header.Values("If-Range")
+	if len(vals) == 0 {
+		return true
+	}
+	if len(vals) > 1 {
+		return false
+	}
+	ir := strings.TrimSpace(vals[0])
+	if ir == "" {
+		return true
+	}
+	if r.Method != http.MethodGet {
+		return false
+	}
+	// Entity-tag form: RFC 9110 §13.1.5 requires strong comparison (weak ETags never match).
+	if strings.HasPrefix(ir, `"`) || strings.HasPrefix(ir, "W/") || strings.HasPrefix(ir, "w/") {
+		if strings.HasPrefix(ir, "W/") || strings.HasPrefix(ir, "w/") {
+			return false
+		}
+		if len(ir) < 2 || !strings.HasSuffix(ir, `"`) {
+			return false
+		}
+		et := strings.TrimSpace(etag)
+		if et == "" || strings.HasPrefix(et, "W/") || strings.HasPrefix(et, "w/") ||
+			len(et) < 2 || !strings.HasPrefix(et, `"`) || !strings.HasSuffix(et, `"`) {
+			return false
+		}
+		return ir == et
+	}
+	// HTTP-date form: exact second match against Last-Modified (RFC 9110 §13.1.5).
+	if modtime.IsZero() || modtime.Unix() <= 0 {
+		return false
+	}
+	t, err := http.ParseTime(ir)
+	if err != nil {
+		return false
+	}
+	return modtime.UTC().Truncate(time.Second).Equal(t.UTC().Truncate(time.Second))
+}
+
+func hasValidatedPartialRange(ro *blobstore.RangeObject, rng blobstore.ByteRange) bool {
+	if ro == nil || strings.TrimSpace(ro.ContentRange) == "" {
+		return false
+	}
+	start, end, total, ok := blobstore.ParseContentRange(ro.ContentRange)
+	if !ok {
+		return false
+	}
+	wantStart, wantEnd, err := blobstore.ResolveRange(rng, total)
+	if err != nil || start != wantStart || end != wantEnd {
+		return false
+	}
+	expectedLen := end - start + 1
+	if ro.Length >= 0 && ro.Length != expectedLen {
+		return false
+	}
+	return true
 }
 
 // uploadedAttachmentValidators returns the strong ETag (content sha256, or a digest of the
@@ -460,13 +713,27 @@ func (s *Server) handleDeleteUploadedAttachment(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusConflict, "attachment_in_use", "attached files cannot be deleted directly")
 		return
 	}
-	if err := s.blobs.Delete(r.Context(), row.BlobKey); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
-		writeError(w, http.StatusInternalServerError, "blob_delete_failed", "failed to delete attachment blob")
-		return
-	}
-	if err := s.db.DeleteUploadedAttachment(r.Context(), row.ID); err != nil && !errors.Is(err, db.ErrNotFound) {
-		handleDBError(w, err, "attachment not found")
-		return
+	var blobDelErr error
+	err = s.db.DeleteUnattachedUploadedAttachmentWithBlobLock(r.Context(), row.ID, row.BlobKey, func(lockCtx context.Context) error {
+		if delErr := s.blobs.Delete(lockCtx, row.BlobKey); delErr != nil && !errors.Is(delErr, blobstore.ErrNotFound) {
+			blobDelErr = delErr
+			return delErr
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, db.ErrAttachmentInUse) {
+			writeError(w, http.StatusConflict, "attachment_in_use", "attached files cannot be deleted directly")
+			return
+		}
+		if blobDelErr != nil {
+			writeError(w, http.StatusInternalServerError, "blob_delete_failed", "failed to delete attachment blob")
+			return
+		}
+		if !errors.Is(err, db.ErrNotFound) {
+			handleDBError(w, err, "attachment not found")
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -695,10 +962,16 @@ func (s *Server) CleanupOrphanAttachments(ctx context.Context, ttl time.Duration
 			if ctx.Err() != nil {
 				return total, ctx.Err()
 			}
-			if err := s.blobs.Delete(ctx, row.BlobKey); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
-				continue
-			}
-			if err := s.db.DeleteUploadedAttachment(ctx, row.ID); err != nil && !errors.Is(err, db.ErrNotFound) {
+			err := s.db.DeleteUnattachedUploadedAttachmentWithBlobLock(ctx, row.ID, row.BlobKey, func(lockCtx context.Context) error {
+				if delErr := s.blobs.Delete(lockCtx, row.BlobKey); delErr != nil && !errors.Is(delErr, blobstore.ErrNotFound) {
+					return delErr
+				}
+				return nil
+			})
+			if err != nil && !errors.Is(err, db.ErrNotFound) {
+				if !errors.Is(err, db.ErrAttachmentInUse) {
+					log.Printf("attachments: orphan cleanup deferred for %s: %v", row.ID, err)
+				}
 				continue
 			}
 			total++

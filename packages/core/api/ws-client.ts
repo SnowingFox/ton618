@@ -85,6 +85,8 @@ const workspaceEventEnvelopeSchema = z.object({
     "outcome.created",
     "outcome.updated",
     "outcome.deleted",
+    // Captain Drive (Overview card, Drive tab) (TON-222).
+    "drive.updated",
     // Keepalive reply to our ping, not a workspace event (see the pong deadline below).
     "pong",
   ]),
@@ -128,6 +130,62 @@ export function withWsWorkspace(
   if (!workspaceId) return url;
   const sep = url.includes("?") ? "&" : "?";
   return `${url}${sep}workspaceId=${encodeURIComponent(workspaceId)}`;
+}
+
+export interface CloudSandboxWsOptions {
+  params?: Record<string, string | number | undefined>;
+  getAuthToken?: () => string | null | undefined;
+  getWorkspaceId?: () => string | null | undefined;
+}
+
+/**
+ * Build the authenticated WebSocket URL for an interactive cloud sandbox session
+ * (`/ws/cloud/sandboxes/{id}/shell` or `/ws/cloud/sandboxes/{id}/desktop`).
+ */
+export function buildCloudSandboxWsUrl(
+  wsBaseUrl: string,
+  sandboxId: string,
+  kind: "shell" | "desktop",
+  opts?: CloudSandboxWsOptions,
+): string;
+export function buildCloudSandboxWsUrl(
+  wsBaseUrl: string,
+  sandboxId: string,
+  kind: "shell" | "desktop",
+  params?: Record<string, string | number | undefined>,
+  getAuthToken?: () => string | null | undefined,
+  getWorkspaceId?: () => string | null | undefined,
+): string;
+export function buildCloudSandboxWsUrl(
+  wsBaseUrl: string,
+  sandboxId: string,
+  kind: "shell" | "desktop",
+  paramsOrOpts?: Record<string, string | number | undefined> | CloudSandboxWsOptions,
+  getAuthTokenArg?: () => string | null | undefined,
+  getWorkspaceIdArg?: () => string | null | undefined,
+): string {
+  const isOpts =
+    paramsOrOpts !== undefined &&
+    getAuthTokenArg === undefined &&
+    getWorkspaceIdArg === undefined &&
+    ("getAuthToken" in paramsOrOpts || "getWorkspaceId" in paramsOrOpts || "params" in paramsOrOpts);
+  const opts = isOpts ? (paramsOrOpts as CloudSandboxWsOptions) : undefined;
+  const params = isOpts ? opts?.params : (paramsOrOpts as Record<string, string | number | undefined> | undefined);
+  const getAuthToken = isOpts ? opts?.getAuthToken : getAuthTokenArg;
+  const getWorkspaceId = (isOpts ? opts?.getWorkspaceId : getWorkspaceIdArg) ?? getActiveWorkspaceId;
+
+  const base = normalizeWsBaseUrl(wsBaseUrl);
+  const qs = new URLSearchParams();
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && String(v).trim() !== "") {
+        qs.set(k, String(v));
+      }
+    }
+  }
+  const query = qs.toString();
+  const path = `${base}/ws/cloud/sandboxes/${encodeURIComponent(sandboxId)}/${kind}${query ? `?${query}` : ""}`;
+  return withWsWorkspace(withWsToken(path, getAuthToken), getWorkspaceId);
 }
 
 export function computeBackoffDelayMs(

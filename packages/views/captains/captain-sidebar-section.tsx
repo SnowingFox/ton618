@@ -7,6 +7,8 @@ import {
 } from "@ton618/core";
 import {
   DotGridLoader,
+  IconButton,
+  RowButton,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -187,16 +189,15 @@ export function CaptainRow({
         {/* Hover actions */}
         <div className="absolute top-1.5 right-2 flex w-[44px] items-center justify-end gap-0.5 pointer-events-none opacity-0 transition-opacity duration-100 group-hover/captain:pointer-events-auto group-hover/captain:opacity-100 group-has-[:focus-visible]/captain:pointer-events-auto group-has-[:focus-visible]/captain:opacity-100">
           {canExpand && (
-            <button
-              type="button"
+            <IconButton
+              type="button" label={expanded ? "Hide crew threads" : "Show crew threads"} size="icon-xs"
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 onToggleExpanded();
               }}
               aria-expanded={expanded}
-              aria-label={expanded ? "Hide crew threads" : "Show crew threads"}
-              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
+              className="size-5 rounded-sm px-0 text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
             >
               <ChevronRight
                 className={cn(
@@ -204,20 +205,19 @@ export function CaptainRow({
                   expanded && "rotate-90",
                 )}
               />
-            </button>
+            </IconButton>
           )}
-          <button
-            type="button"
+          <IconButton
+            type="button" label="Edit Captain" size="icon-xs"
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
               openEditCaptainDialog(captain.id);
             }}
-            aria-label="Edit Captain"
-            className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
+            className="size-5 rounded-sm px-0 text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
           >
             <Pencil className="size-3" />
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -348,7 +348,8 @@ export function SidebarCaptainsSection({
   }, [threads]);
 
   const captains = React.useMemo(() => {
-    const list = (captainsQuery.data ?? []).filter((c) => !c.archived);
+    // Workstreams (team captains) live in their own section below (TON-228).
+    const list = (captainsQuery.data ?? []).filter((c) => !c.archived && c.captainKind !== "workstream");
     // Prefer the live thread row (ws-updated) for status/title.
     return list
       .map((c) => {
@@ -396,11 +397,10 @@ export function SidebarCaptainsSection({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  type="button"
+                <IconButton
+                  type="button" label="New Captain" tooltip="New Captain" size="icon-xs"
                   onClick={openNewCaptainDialog}
-                  aria-label="New Captain"
-                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                  className="size-5 rounded-sm px-0 text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                 />
               }
             >
@@ -411,10 +411,9 @@ export function SidebarCaptainsSection({
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <button
-                  type="button"
-                  aria-label="Captain options"
-                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                <IconButton
+                  type="button" label="Captain options" size="icon-xs"
+                  className="size-5 rounded-sm px-0 text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                 />
               }
             >
@@ -455,10 +454,10 @@ export function SidebarCaptainsSection({
           ))}
         </div>
       ) : captains.length === 0 ? (
-        <button
+        <RowButton
           type="button"
           onClick={openNewCaptainDialog}
-          className="group/new flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 pl-1.5 text-left transition-colors hover:bg-secondary"
+          className="group/new min-h-0 h-auto rounded-md py-1.5 pr-2 pl-1.5 text-left hover:bg-secondary [&>span]:contents"
         >
           <span className="grid size-7 shrink-0 place-items-center rounded-[7px] border border-dashed border-border-3 text-muted-foreground-2 transition-colors group-hover/new:text-foreground">
             <Plus className="size-3.5" />
@@ -469,7 +468,7 @@ export function SidebarCaptainsSection({
               Coordinates crew, keeps its own notes
             </span>
           </span>
-        </button>
+        </RowButton>
       ) : (
         captains.map((captain) => (
           <CaptainRow

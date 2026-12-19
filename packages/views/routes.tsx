@@ -16,6 +16,7 @@ import { SettingsLayout } from "./settings/settings-layout";
 import { ThreadPage } from "./thread/thread-page";
 import { ThreadsListPage } from "./threads/threads-page";
 import { CaptainsPage } from "./outcomes/captains-page";
+import { WorkstreamsPage } from "./workstreams/workstreams-page";
 
 /** A bot (captain) IS a thread; opening one through /threads/:id lands on its bot view. */
 function ThreadRoute(): React.JSX.Element {
@@ -75,6 +76,7 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/captains/automations" element={<CaptainsPage tab="automations" automationsBoard={<AutomationsBoard showTemplates />} />} />
       <Route path="/captains/:threadId" element={<CaptainRedirect />} />
       <Route path="/fleet" element={<FleetPage />} />
+      <Route path="/workstreams" element={<WorkstreamsPage />} />
       <Route path="/issues" element={<IssuesPage />} />
       <Route path="/projects" element={<ProjectsPage />} />
       <Route path="/projects/:projectId" element={<ProjectDetailPage />} />

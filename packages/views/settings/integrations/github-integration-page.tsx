@@ -24,7 +24,7 @@ import {
   type GitHubIntegrationInstallation,
   type GitHubIntegrationRepo,
 } from "@ton618/core";
-import {
+import { IconButton,  Input,
   Button,
   Collapsible,
   CollapsibleContent,
@@ -334,7 +334,7 @@ function InstallationRow({
       )}
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${inst.account}`} />}
+          render={<IconButton type="button" variant="ghost" size="icon-xs" label={`Actions for ${inst.account}`} />}
         >
           <MoreHorizontal className="size-3.5 text-muted-foreground-2" />
         </DropdownMenuTrigger>
@@ -387,7 +387,7 @@ function RepositoriesSection({ data }: { data: GitHubIntegration }): React.JSX.E
       <SettingsCard>
         <div className="flex h-10 items-center gap-2 px-3">
           <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
-          <input
+          <Input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -449,15 +449,15 @@ function RepoRow({ repo }: { repo: GitHubIntegrationRepo }): React.JSX.Element {
         </span>
       )}
       {href && (
-        <Button
+        <IconButton
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={`Open ${repo.fullName} on GitHub`}
+          label={`Open ${repo.fullName} on GitHub`}
           onClick={() => void platform.openExternal(href)}
         >
           <ExternalLink className="size-3.5 text-muted-foreground-2" />
-        </Button>
+        </IconButton>
       )}
     </div>
   );
@@ -515,7 +515,7 @@ function SelfHostAppDisclosure(): React.JSX.Element {
       <SettingsCard>
         <CollapsibleTrigger
           render={
-            <button
+            <Button variant="ghost"
               type="button"
               className="flex h-11 w-full items-center gap-2 px-4 text-left text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
             />
@@ -533,7 +533,7 @@ function SelfHostAppDisclosure(): React.JSX.Element {
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-2 text-micro text-muted-foreground-2">
                 <span className="shrink-0">Organization (optional)</span>
-                <input
+                <Input
                   value={org}
                   onChange={(e) => setOrg(e.target.value)}
                   placeholder="personal account"

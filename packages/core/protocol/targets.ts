@@ -1,3 +1,4 @@
+import type { CaptainKind, QueuedMessage } from "./workstreams";
 import type { ThreadWaiting } from "./automations";
 import type { BotConfig, BtwAnswer, CaptainAvatar } from "./fleet";
 import type {
@@ -594,6 +595,11 @@ export interface Thread {
   unread?: boolean;
   /** Captain (bot mode) thread that supervises a crew of other threads. */
   isCaptain?: boolean;
+  /**
+   * "workstream" for a team captain (TON-228): its creator and editors are its members, every
+   * member's message makes it answer, and it runs only on Cloud machines. Absent otherwise.
+   */
+  captainKind?: CaptainKind;
   /** Set on crew threads: the Captain that recruited this thread. */
   captainId?: string;
   /** True when `captainId` names a captain (bot): the thread is that captain's crew. */
@@ -807,6 +813,10 @@ export interface MessageSource {
   authorKind?: string;
   /** connector: lark | github */
   via?: string;
+  /** connector: external conversation id that originated this message (TON-229). */
+  conversationId?: string;
+  /** connector: specific external message id to reply to (TON-229 queued workstream turns). */
+  externalMessageId?: string;
   /** crew_update: one per crew thread. */
   items?: MessageSourceItem[];
   /** automation / outcome: the automation that fired (outcome checks run through one too). */
@@ -834,6 +844,8 @@ export interface TurnRecord {
   id: string;
   threadId: string;
   turnIndex?: number;
+  /** The member who sent the message (workstreams only, TON-228). */
+  senderUserId?: string;
   userMessage: string;
   attachments?: TurnAttachment[];
   /** Set when an agent or integration sent this message; absent when the owner typed it. */
@@ -922,6 +934,8 @@ export interface ThreadDetail {
   hasMoreTurns?: boolean;
   oldestTurnIndex?: number;
   usageTotals?: ThreadUsageSummary;
+  /** Members' messages waiting for another member's turn to end (workstreams, TON-228). */
+  queuedMessages?: QueuedMessage[];
 }
 
 export interface ThreadHistoryPage {

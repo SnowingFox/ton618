@@ -380,6 +380,8 @@ type StreamEvent struct {
 	Source *MessageSource `json:"source,omitempty"`
 	// Intent (turn_started / turn_steered): the message was sent as a command (TON-176).
 	Intent TurnIntent `json:"intent,omitempty"`
+	// SenderUserID (turn_started, workstreams only): the member who sent the message (TON-228).
+	SenderUserID string `json:"senderUserId,omitempty"`
 
 	// text_delta / thinking_delta / thinking_done
 	Delta      string `json:"delta,omitempty"`
@@ -571,6 +573,8 @@ type WorkspaceEvent struct {
 	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed" | "git.changed" | "projects.updated" | "browser.tabs"
 	Thread     *Thread          `json:"thread,omitempty"`
 	ThreadID   string           `json:"threadId,omitempty"`
+	TurnID     string           `json:"turnId,omitempty"`
+	Reaction   any              `json:"reaction,omitempty"`
 	TargetID   string           `json:"targetId,omitempty"`
 	Status     string           `json:"status,omitempty"`
 	Target     *ExecutionTarget `json:"target,omitempty"`
@@ -606,6 +610,8 @@ type WorkspaceEvent struct {
 	AutomationRun *AutomationRun `json:"automationRun,omitempty"`
 	// wakeup.changed: a thread's pending wake-ups changed (set, cancelled, fired).
 	Wakeup *ThreadWakeup `json:"wakeup,omitempty"`
+	// thread.queue: ThreadID's queued messages changed (TON-228); Queue is the whole list.
+	Queue []QueuedMessage `json:"queue,omitempty"`
 	// outcome.created | outcome.updated | outcome.deleted
 	OutcomeID string   `json:"outcomeId,omitempty"`
 	Outcome   *Outcome `json:"outcome,omitempty"`
@@ -1478,9 +1484,13 @@ type Thread struct {
 	Archived     bool                `json:"archived,omitempty"`
 	// Unread: the caller marked this thread unread (TON-170, per person, thread_reads). Filled
 	// on list and detail reads for the requesting user only; never broadcast.
-	Unread    bool   `json:"unread,omitempty"`
-	IsCaptain bool   `json:"isCaptain,omitempty"`
-	CaptainID string `json:"captainId,omitempty"`
+	Unread    bool `json:"unread,omitempty"`
+	IsCaptain bool `json:"isCaptain,omitempty"`
+	// CaptainKind is "workstream" for a team captain (TON-228): several members chat with it
+	// (members = its creator and EditorUserIDs), every message makes it answer, and it runs only
+	// on the workspace cloud target. Empty for a personal captain and every other thread.
+	CaptainKind string `json:"captainKind,omitempty"`
+	CaptainID   string `json:"captainId,omitempty"`
 	// CrewOfCaptain is set when CaptainID names a captain (bot) thread: the thread is that
 	// captain's crew and is managed by it. A helper thread spawned by an ordinary thread has a
 	// CaptainID (its parent may drive it) but is not crew.
@@ -1591,10 +1601,15 @@ const (
 
 // TurnRecord matches @ton618/core/protocol TurnRecord.
 type TurnRecord struct {
-	ID                        string           `json:"id"`
-	ThreadID                  string           `json:"threadId"`
-	UserID                    string           `json:"-"`
-	TurnIndex                 int              `json:"turnIndex,omitempty"`
+	ID        string `json:"id"`
+	ThreadID  string `json:"threadId"`
+	UserID    string `json:"-"`
+	TurnIndex int    `json:"turnIndex,omitempty"`
+	// SenderUserID is the person who sent the turn's message (turns.user_id), shown on
+	// workstream chats as their avatar and name (TON-228). Empty for system turns (crew updates,
+	// wakes) and in single-user local mode. Only set on workstream threads (see
+	// ThreadDetail filling); other threads keep the person out of the payload.
+	SenderUserID              string           `json:"senderUserId,omitempty"`
 	UserMessage               string           `json:"userMessage"`
 	Attachments               []TurnAttachment `json:"attachments,omitempty"`
 	Source                    *MessageSource   `json:"source,omitempty"`
@@ -1668,6 +1683,9 @@ type ThreadDetail struct {
 	HasMoreTurns    bool                `json:"hasMoreTurns,omitempty"`
 	OldestTurnIndex int                 `json:"oldestTurnIndex,omitempty"`
 	UsageTotals     *ThreadUsageSummary `json:"usageTotals,omitempty"`
+	// QueuedMessages: what members sent while another member's turn ran (workstreams, TON-228),
+	// oldest first. They are sent when the turn ends.
+	QueuedMessages []QueuedMessage `json:"queuedMessages,omitempty"`
 }
 
 // ThreadHistoryPage is an older window of turns and blocks returned by GET /api/threads/{id}/history.

@@ -2,6 +2,7 @@ import * as React from "react";
 import { ChevronDown } from "lucide-react";
 import { useSetCloudDefaultSize, type CloudConfig } from "@ton618/core";
 import {
+  Button,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -33,7 +34,7 @@ export function CloudSizePicker({ config }: { config: CloudConfig }): React.JSX.
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button
+          <Button variant="ghost"
             type="button"
             data-slot="cloud-size-picker"
             aria-label={`Default cloud size: ${label}`}

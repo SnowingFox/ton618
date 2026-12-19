@@ -37,6 +37,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -180,7 +181,7 @@ export function ThreadTopBarActions({
         <Tooltip>
           <TooltipTrigger
             render={
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={onToggleWorkspacePanel}
                 aria-pressed={workspacePanelOpen}
@@ -303,7 +304,7 @@ function ThreadOverflowMenu({
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
         render={
-          <button
+          <Button variant="ghost"
             type="button"
             aria-label="Thread actions"
             data-slot="thread-actions-trigger"

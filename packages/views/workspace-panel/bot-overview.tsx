@@ -20,7 +20,7 @@ import {
   useAutomations,
   type Automation,
 } from "@ton618/core";
-import {
+import { Button,
   DotGridLoader,
   DurationRoll,
   Skeleton,
@@ -72,6 +72,7 @@ import { FlowsSummaryRow } from "./flows-summary";
 import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { IntegrationsSummarySection } from "./integrations-summary";
+import { DriveOverviewCard } from "../drive";
 import { useBotIdentity } from "./issues-tab";
 import type { IssueTabRef } from "./workspace-panel-store";
 import {
@@ -91,12 +92,22 @@ export interface BotOverviewProps {
   onOpenSubagent: (taskId: string) => void;
   onNavigateThread?: (threadId: string) => void;
   /** Opens a panel tab (the Integrations summary links to the Integrations view). */
-  onOpenTab?: (tab: "integrations" | "flows") => void;
+  onOpenTab?: (tab: "integrations" | "flows" | "drive") => void;
   /** Opens the Flows tab on one request (and step). */
   onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
   onOpenOutcome?: (outcomeRef?: string) => void;
+  /** Opens the Drive tab (optionally straight to one artifact's preview). */
+  onOpenDrive?: (path?: string) => void;
   /** Scrolls to the owner's message a flow answers. */
   onJumpToRequest?: (flow: Flow) => void;
+  /** Cards shown above the work (a workstream's Goal, People, Drive, TON-228). */
+  header?: React.ReactNode;
+  /** Workstreams have no outcomes (TON-228): drop the Outcome summary row. */
+  hideOutcomes?: boolean;
+  /** Workstreams render their Drive card inside WorkstreamOverviewHeader (TON-228): avoid duplicating it below. */
+  hideDrive?: boolean;
+  /** Workstreams bind one Lark group in their Overview Chat group card (TON-229): drop the multi-conversation Integrations row. */
+  hideIntegrations?: boolean;
   className?: string;
 }
 
@@ -512,7 +523,7 @@ function OverviewSubagentRow({
     getSubagentStatusText(status);
 
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       onClick={() => onOpenSubagent(entry.task.taskId)}
       className="flex w-full cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
@@ -544,7 +555,7 @@ function OverviewSubagentRow({
           {formatDuration(duration)}
         </span>
       )}
-    </button>
+    </Button>
   );
 }
 
@@ -559,7 +570,12 @@ export function BotOverview({
   onOpenTab,
   onOpenFlow,
   onOpenOutcome,
+  onOpenDrive,
   onJumpToRequest,
+  header,
+  hideOutcomes = false,
+  hideDrive = false,
+  hideIntegrations = false,
   className,
 }: BotOverviewProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
@@ -595,10 +611,16 @@ export function BotOverview({
   const cloudTargetIds = React.useMemo(() => {
     const set = new Set<string>();
     for (const t of targetsQuery.data ?? []) {
-      if (t.machineId || t.kind === "docker") set.add(t.id);
+      if (t.machineId || t.kind === "docker" || t.kind === "cloud") set.add(t.id);
     }
     return set;
   }, [targetsQuery.data]);
+  // A crew thread runs on Cloud when it is in a cloud sandbox (`runOn`, whose target GET /targets
+  // hides) or on a cloud machine: it shows the cloud glyph, never a laptop (TON-228 review).
+  const runsOnCloud = React.useCallback(
+    (t: Thread) => t.runOn === "cloud" || cloudTargetIds.has(t.targetId),
+    [cloudTargetIds],
+  );
 
   const issues = React.useMemo(() => issuesQuery.data ?? [], [issuesQuery.data]);
   const sections = React.useMemo(() => botOverviewSections(issues, crewList), [issues, crewList]);
@@ -682,8 +704,9 @@ export function BotOverview({
 
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
+      {header}
       {/* Outcome: the captain's open measurable goal, one line */}
-      <OutcomesSummaryRow captainId={botId} onOpen={(ref) => onOpenOutcome?.(ref)} />
+      {!hideOutcomes && <OutcomesSummaryRow captainId={botId} onOpen={(ref) => onOpenOutcome?.(ref)} />}
 
       {/* Flows: every request as a small card and a window onto the selected plan */}
       <FlowsSummaryRow
@@ -728,7 +751,7 @@ export function BotOverview({
                 <NeedsYouThreadRow
                   key={member.id}
                   member={member}
-                  isCloud={cloudTargetIds.has(member.targetId)}
+                  isCloud={runsOnCloud(member)}
                   onNavigate={onNavigateThread}
                   onPrefetch={prefetchThread}
                 />
@@ -761,13 +784,13 @@ export function BotOverview({
                 ))}
                 {(progressHidden > 0 || showAllProgress) &&
                   sections.inProgress.length > IN_PROGRESS_LIMIT && (
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => setShowAllProgress((v) => !v)}
                       className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-caption font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
                     >
                       {showAllProgress ? "Show less" : `Show ${progressHidden} more`}
-                    </button>
+                    </Button>
                   )}
               </>
             )}
@@ -809,7 +832,7 @@ export function BotOverview({
                     key={member.id}
                     member={member}
                     usage={crewUsage.get(member.id)}
-                    isCloud={cloudTargetIds.has(member.targetId)}
+                    isCloud={runsOnCloud(member)}
                     prs={prsByThread.get(member.id) ?? []}
                     onNavigate={onNavigateThread}
                     onPrefetch={prefetchThread}
@@ -821,7 +844,7 @@ export function BotOverview({
                     key={member.id}
                     member={member}
                     usage={crewUsage.get(member.id)}
-                    isCloud={cloudTargetIds.has(member.targetId)}
+                    isCloud={runsOnCloud(member)}
                     prs={prsByThread.get(member.id) ?? []}
                     onNavigate={onNavigateThread}
                     onPrefetch={prefetchThread}
@@ -830,7 +853,7 @@ export function BotOverview({
 
                 {(hiddenCompletedThreads > 0 || showAllCompletedThreads) &&
                   partitionedThreads.completed.length > COMPLETED_TAIL_LIMIT && (
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => setShowAllCompletedThreads((v) => !v)}
                       className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
@@ -838,7 +861,7 @@ export function BotOverview({
                       {showAllCompletedThreads
                         ? "Show less"
                         : `Show ${hiddenCompletedThreads} more`}
-                    </button>
+                    </Button>
                   )}
               </>
             )}
@@ -914,7 +937,7 @@ export function BotOverview({
                   ))}
                   {(hiddenCompletedSubagents > 0 || showAllCompletedSubagents) &&
                     subagentEntries.completed.length > COMPLETED_TAIL_LIMIT && (
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => setShowAllCompletedSubagents((v) => !v)}
                         className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
@@ -922,7 +945,7 @@ export function BotOverview({
                         {showAllCompletedSubagents
                           ? "Show less"
                           : `Show ${hiddenCompletedSubagents} more`}
-                      </button>
+                      </Button>
                     )}
                 </>
               )}
@@ -931,8 +954,19 @@ export function BotOverview({
         </section>
       )}
 
+      {/* Captain Drive: shared artifacts (renders, reports) that survive cloud sandbox reclaim (TON-222). */}
+      {!hideDrive && (
+        <DriveOverviewCard
+          captainId={botId}
+          onOpenDrive={() => (onOpenDrive ? onOpenDrive() : onOpenTab?.("drive"))}
+          onOpenFile={(path) => (onOpenDrive ? onOpenDrive(path) : onOpenTab?.("drive"))}
+        />
+      )}
+
       {/* A single way into conversations, regardless of the number of connections. */}
-      <IntegrationsSummarySection botId={botId} onOpen={() => onOpenTab?.("integrations")} />
+      {!hideIntegrations && (
+        <IntegrationsSummarySection botId={botId} onOpen={() => onOpenTab?.("integrations")} />
+      )}
 
       {/* Stack — crew branches stacked on each other (git layers); last, so loading never shifts sections above */}
       {stackLayerCount > 0 && (

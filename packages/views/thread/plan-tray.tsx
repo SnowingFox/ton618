@@ -37,7 +37,6 @@ import {
   Textarea,
   cn,
   toast,
-  buttonVariants,
 } from "@ton618/ui";
 import { showPlanDecisionError } from "./plan-decision";
 
@@ -214,7 +213,7 @@ export function PlanTray({
             <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
               {plan.title || "Implementation Plan"}
             </h3>
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={() => onMinimizedChange(true)}
               aria-label="Hide plan"
@@ -222,7 +221,7 @@ export function PlanTray({
               className="-mr-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
             >
               <X className="size-3.5" />
-            </button>
+            </Button>
           </div>
 
           {/* Overview excerpt */}
@@ -232,39 +231,51 @@ export function PlanTray({
 
           {/* Footer actions */}
           <div className="flex items-center justify-end gap-1.5">
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={() => openViewer("read", true)}
-              className="inline-flex h-6 cursor-pointer items-center rounded-md px-2 text-[12px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
             >
               Request changes
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="outline"
+              size="xs"
               onClick={() => openViewer("read")}
-              className="inline-flex h-6 cursor-pointer items-center rounded-md border-[0.5px] border-border-2 px-2 text-[12px] font-medium text-foreground outline-none transition-colors hover:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40"
             >
               View plan
-            </button>
+            </Button>
 
-            <div className="inline-flex h-6 items-center overflow-hidden rounded-md border-[0.5px] border-border-3 text-foreground">
-              <button
+            <div
+              data-slot="split-button"
+              data-variant="primary"
+              className={cn(
+                "inline-flex h-[var(--button-height-xs)] items-center rounded-[4px] border-[0.5px] border-primary-border bg-primary bg-clip-padding text-primary-foreground shadow-[var(--sh-plate)] transition-[background-color,border-color,box-shadow,opacity,filter] duration-100 ease-out motion-reduce:transition-none has-[button:active:not([aria-haspopup])]:shadow-none has-[button:active:not([aria-haspopup])]:brightness-97 has-[button:active:not([aria-haspopup])]:[&_button]:shadow-none",
+                decidePlan.isPending && "pointer-events-none opacity-55",
+              )}
+            >
+              <Button
                 type="button"
+                data-slot="button"
+                data-variant="primary"
                 disabled={decidePlan.isPending}
                 onClick={() => handleBuild()}
-                className="inline-flex h-full cursor-pointer items-center px-2.5 text-[12px] font-medium outline-none transition-colors duration-100 hover:bg-secondary disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring/40"
+                className="relative inline-flex h-full cursor-pointer items-center rounded-l-[3.5px] border-r-[0.5px] border-primary-foreground/20 bg-primary px-2.5 text-caption font-medium shadow-[inset_0_1px_0_var(--primary-highlight)] outline-none transition-[background-color,box-shadow] duration-100 ease-out motion-reduce:transition-none hover:bg-primary-hover focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-offset-1 focus-visible:ring-offset-background pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2"
               >
                 Build
-              </button>
-              <span className="h-3.5 w-[0.5px] bg-border-3" aria-hidden="true" />
+              </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <button
+                    <Button
                       type="button"
+                      data-slot="button"
+                      data-variant="primary"
                       disabled={decidePlan.isPending}
                       aria-label="More build options"
-                      className="inline-flex h-full cursor-pointer items-center px-1.5 text-muted-foreground-1 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring/40"
+                      className="relative inline-flex h-full cursor-pointer items-center rounded-r-[3.5px] bg-primary px-1.5 text-primary-foreground/80 shadow-[inset_0_1px_0_var(--primary-highlight)] outline-none transition-[color,background-color,box-shadow] duration-100 ease-out motion-reduce:transition-none hover:bg-primary-hover hover:text-primary-foreground aria-expanded:bg-primary-hover aria-expanded:text-primary-foreground focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-offset-1 focus-visible:ring-offset-background pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2"
                     />
                   }
                 >
@@ -389,15 +400,16 @@ export function PlanTray({
               >
                 Close
               </Button>
-              <button
+              <Button
                 type="button"
+                variant="primary"
+                size="sm"
                 disabled={decidePlan.isPending}
                 onClick={() => handleBuild()}
-                className={buttonVariants({ variant: "plate", size: "sm" })}
               >
                 <Check className="size-3.5" />
                 <span>{hasEdits ? "Save & Build" : "Build"}</span>
-              </button>
+              </Button>
             </div>
           </div>
         </DialogContent>

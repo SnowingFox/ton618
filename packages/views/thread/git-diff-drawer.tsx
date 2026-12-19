@@ -29,6 +29,8 @@ import {
 } from "@ton618/core";
 import {
   Button,
+  IconButton,
+  RowButton,
   DiffCodeLine,
   NumberRoll,
   SideSheet,
@@ -511,11 +513,11 @@ function FileDiffCard({
     >
       {/* Sticky file header */}
       <div className="sticky top-0 z-[2] flex h-9 items-center justify-between gap-2 border-b-[0.5px] border-border-1 bg-card/95 px-2.5 backdrop-blur-xs">
-        <button
-          type="button"
+        <Button
+          type="button" variant="ghost" size="sm"
           onClick={onToggleCollapse}
           aria-expanded={!collapsed}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
+          className="min-h-0 h-auto min-w-0 flex-1 justify-start gap-1.5 rounded-none px-0 text-left hover:bg-transparent"
         >
           {collapsed ? (
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
@@ -531,7 +533,7 @@ function FileDiffCard({
             {dir && <span className="text-muted-foreground-2">{dir}</span>}
             <span className="font-semibold text-foreground">{name}</span>
           </span>
-        </button>
+        </Button>
 
         <div className="flex shrink-0 items-center gap-2">
           {/* +add -del ~mod stats */}
@@ -562,11 +564,10 @@ function FileDiffCard({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  type="button"
+                <IconButton
+                  type="button" label="Copy file path" tooltip="Copy path" size="icon-xs"
                   onClick={handleCopyPath}
-                  aria-label="Copy file path"
-                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
+                  className="size-6 rounded px-0 text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
                 />
               }
             >
@@ -583,16 +584,15 @@ function FileDiffCard({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  type="button"
+                <IconButton
+                  type="button" label={reviewed ? "Mark unreviewed" : "Mark reviewed"} tooltip={reviewed ? "Reviewed (click to unmark)" : "Mark as reviewed"} size="icon-xs"
+                  pressed={reviewed}
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleReviewed();
                   }}
-                  aria-pressed={reviewed}
-                  aria-label={reviewed ? "Mark unreviewed" : "Mark reviewed"}
                   className={cn(
-                    "inline-flex size-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-secondary",
+                    "size-6 rounded px-0 hover:bg-secondary",
                     reviewed
                       ? "text-success"
                       : "text-muted-foreground-3 hover:text-foreground",
@@ -757,9 +757,9 @@ export function GitDiffDrawer({
           {hasStaged && hasUnstaged && (
             <div className="ml-1 hidden items-center rounded-md border border-border-1 bg-section/60 p-0.5 text-[11px] sm:inline-flex">
               {(["all", "unstaged", "staged"] as const).map((s) => (
-                <button
+                <Button
                   key={s}
-                  type="button"
+                  type="button" variant="ghost" size="xs"
                   onClick={() => setScope(s)}
                   className={cn(
                     "cursor-pointer rounded px-2 py-0.5 capitalize transition-colors",
@@ -769,7 +769,7 @@ export function GitDiffDrawer({
                   )}
                 >
                   {s}
-                </button>
+                </Button>
               ))}
             </div>
           )}
@@ -778,12 +778,12 @@ export function GitDiffDrawer({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
-                    type="button"
+                  <Button
+                    type="button" variant="ghost" size="xs"
                     onClick={() => setShowFileRail((v) => !v)}
                     aria-pressed={showFileRail}
                     className={cn(
-                      "ml-1 inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro transition-colors",
+                      "ml-1 h-6 rounded-md px-1.5 text-micro",
                       showFileRail
                         ? "bg-secondary text-foreground"
                         : "text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
@@ -827,12 +827,12 @@ export function GitDiffDrawer({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   onClick={toggleDiffMode}
-                  aria-label="Toggle unified or split diff"
+                  label="Toggle unified or split diff"
                 />
               }
             >
@@ -850,13 +850,13 @@ export function GitDiffDrawer({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   onClick={() => setWrap((w) => !w)}
                   aria-pressed={wrap}
-                  aria-label="Toggle word wrap"
+                  label="Toggle word wrap"
                   className={wrap ? "bg-secondary/70 text-foreground" : undefined}
                 />
               }
@@ -872,12 +872,12 @@ export function GitDiffDrawer({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button"
                     variant="ghost"
                     size="icon-xs"
                     onClick={toggleAllCollapsed}
-                    aria-label={
+                    label={
                       allCollapsed ? "Expand all files" : "Collapse all files"
                     }
                   />
@@ -898,12 +898,12 @@ export function GitDiffDrawer({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   onClick={() => void gitQuery.refetch()}
-                  aria-label="Refresh git diff"
+                  label="Refresh git diff"
                 />
               }
             >
@@ -921,12 +921,12 @@ export function GitDiffDrawer({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
+                  <IconButton
                     type="button"
                     variant="ghost"
                     size="icon-xs"
                     onClick={onToggleExpanded}
-                    aria-label={
+                    label={
                       expanded
                         ? "Dock changes beside thread"
                         : "Expand changes full width"
@@ -946,18 +946,18 @@ export function GitDiffDrawer({
             </Tooltip>
           )}
 
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-xs"
             onClick={onClose}
-            aria-label="Close changes review"
+            label="Close changes review"
             className={
               !expanded && presentation === "fullscreen" ? "hidden" : undefined
             }
           >
             <X className="size-3.5" />
-          </Button>
+          </IconButton>
         </div>
       </div>
 
@@ -998,13 +998,13 @@ export function GitDiffDrawer({
                   const isReviewed = Boolean(reviewedMap[item.path]);
                   const isActive = activePath === item.path;
                   return (
-                    <button
+                    <RowButton
                       key={item.path}
                       type="button"
-                      title={item.path}
+                      aria-label={item.path}
                       onClick={() => scrollToFile(item.path)}
                       className={cn(
-                        "flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-[12px] transition-colors",
+                        "min-h-0 h-auto rounded-md px-2 py-1 text-left text-[12px] [&>span]:contents",
                         isActive
                           ? "bg-row-active text-foreground"
                           : "text-foreground/85 hover:bg-row-hover",
@@ -1038,7 +1038,7 @@ export function GitDiffDrawer({
                           )}
                         </span>
                       )}
-                    </button>
+                    </RowButton>
                   );
                 })}
               </div>

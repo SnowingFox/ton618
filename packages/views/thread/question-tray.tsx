@@ -6,7 +6,7 @@ import {
   type QuestionAnswers,
   type QuestionBlock,
 } from "@ton618/core";
-import { CollapsibleStep, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
+import { Input, Button, CollapsibleStep, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
 import {
   EMPTY_DRAFT,
   allowsOther,
@@ -440,7 +440,7 @@ export function QuestionTray({
               const current = !review && index === step;
               const reachable = index <= flow.reached;
               return (
-                <button
+                <Button variant="ghost"
                   key={q.id}
                   type="button"
                   role="tab"
@@ -460,10 +460,10 @@ export function QuestionTray({
                 >
                   {done && <Check className="size-3 shrink-0" />}
                   <span className="truncate">{q.header?.trim() || `Question ${index + 1}`}</span>
-                </button>
+                </Button>
               );
             })}
-            <button
+            <Button variant="ghost"
               type="button"
               role="tab"
               aria-selected={review}
@@ -479,7 +479,7 @@ export function QuestionTray({
               )}
             >
               Submit
-            </button>
+            </Button>
           </div>
         </>
       ) : (
@@ -488,7 +488,7 @@ export function QuestionTray({
         </span>
       )}
       {onMinimizedChange && (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => onMinimizedChange(true)}
           aria-label="Minimize question"
@@ -496,7 +496,7 @@ export function QuestionTray({
           className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
         >
           <Minus className="size-3.5" />
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -557,7 +557,7 @@ export function QuestionTray({
                   </span>
                 )}
                 {open && (
-                  <input
+                  <Input
                     ref={otherInputRef}
                     type={question.secret ? "password" : "text"}
                     autoComplete={question.secret ? "off" : undefined}
@@ -677,7 +677,7 @@ export function QuestionTray({
       {questions.map((q, index) => {
         const answer = draftAnswer(q, flow.drafts[q.id], harness);
         return (
-          <button
+          <Button variant="ghost"
             key={q.id}
             type="button"
             onClick={() => commitFlow(goToStep(flow, questions, index))}
@@ -692,7 +692,7 @@ export function QuestionTray({
             >
               {answer === undefined ? "Skipped" : formatAnswer(q, answer)}
             </span>
-          </button>
+          </Button>
         );
       })}
     </div>
@@ -742,39 +742,43 @@ export function QuestionTray({
   const footer = (
     <div className="mt-2.5 flex items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           disabled={pending}
           onClick={handleSkip}
-          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40 disabled:opacity-50"
         >
           <span>Skip</span>
           <Kbd className="hidden sm:inline-flex">Esc</Kbd>
-        </button>
+        </Button>
         <span className="hidden truncate text-[11.5px] text-muted-foreground-3 md:inline">{hint}</span>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {multi && step > 0 && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             disabled={pending}
             onClick={() => commitFlow(goToStep(flow, questions, step - 1))}
-            className="inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-[12.5px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40 disabled:opacity-50"
           >
             Back
-          </button>
+          </Button>
         )}
         {showPrimary && (
-          <button
+          <Button
             type="button"
+            variant="primary"
+            size="sm"
             data-slot="question-primary"
+            className="px-3 md:px-3"
             disabled={primaryDisabled}
             onClick={handlePrimary}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] border-border-3 px-3 text-[12.5px] font-medium text-foreground outline-none transition-colors duration-100 hover:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-45"
           >
             <span>{primaryLabel}</span>
             <CornerDownLeft className="size-3 opacity-70" />
-          </button>
+          </Button>
         )}
       </div>
     </div>

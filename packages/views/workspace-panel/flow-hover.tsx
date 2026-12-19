@@ -9,7 +9,8 @@ import {
   type PullRequestInfo,
   type ThreadStatus,
 } from "@ton618/core";
-import { DotGridLoader, DurationRoll, cn } from "@ton618/ui";
+import {
+  Button, DotGridLoader, DurationRoll, cn } from "@ton618/ui";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { IssueStatusGlyph, ThreadEntityChip } from "../entities";
 import { prChecksMeta, prStateMeta } from "../git/pr-badge";
@@ -111,7 +112,7 @@ function StepIssueRow({
     );
   }
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       data-slot="step-issue"
       title={`Open ${issue.code}`}
@@ -123,7 +124,7 @@ function StepIssueRow({
       className={cn(LINK_ROW, "w-full cursor-pointer hover:bg-secondary/70 focus-visible:bg-secondary")}
     >
       {body}
-    </button>
+    </Button>
   );
 }
 

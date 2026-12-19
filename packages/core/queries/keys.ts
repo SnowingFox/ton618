@@ -15,6 +15,7 @@ import type { WorkspaceEvent } from "../protocol/events";
 import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
+import type { DriveListParams } from "../protocol/drive";
 import type { ListAutomationsParams } from "../protocol/automations";
 import type { ListOutcomesParams, Outcome } from "../protocol/outcomes";
 import type {
@@ -118,6 +119,17 @@ export const queryKeys = {
     list: (params?: ListFlowsParams) => ["flows", "list", params ?? {}] as const,
     detail: (idOrCode: string) => ["flows", "detail", idOrCode] as const,
   },
+  drive: {
+    all: ["drive"] as const,
+    captain: (captainId: string) => ["drive", captainId] as const,
+    summary: (captainId: string) => ["drive", captainId, "summary"] as const,
+    entries: (captainId: string, params?: DriveListParams) =>
+      ["drive", captainId, "entries", params ?? {}] as const,
+    stat: (captainId: string, path: string) => ["drive", captainId, "stat", path] as const,
+    versions: (captainId: string, path: string) => ["drive", captainId, "versions", path] as const,
+    text: (captainId: string, path: string, version?: number) =>
+      ["drive", captainId, "text", path, version ?? 0] as const,
+  },
   outcomes: {
     all: ["outcomes"] as const,
     list: (params?: ListOutcomesParams) => ["outcomes", "list", params ?? {}] as const,
@@ -133,6 +145,9 @@ export const queryKeys = {
     git: (id: string) => ["threads", "git", id] as const,
     prs: (id: string) => ["threads", "prs", id] as const,
     sideThreads: (id: string) => ["threads", "side", id] as const,
+  },
+  reactions: {
+    turn: (threadId: string, turnId: string) => ["turn-reactions", threadId, turnId] as const,
   },
   models: {
     all: ["models"] as const,
@@ -170,6 +185,10 @@ export const queryKeys = {
         q.harness ?? "all",
         q.limit ?? 0,
       ] as const,
+  },
+  workstreams: {
+    all: ["workstreams"] as const,
+    detail: (id: string) => ["workstreams", id] as const,
   },
   captains: {
     all: ["captains"] as const,
@@ -285,6 +304,7 @@ export const queryKeys = {
       ["admin", "gateway", q.apiKeyId ?? "", q.limit ?? 0] as const,
     audit: (q: AuditLogQuery) =>
       ["admin", "audit", q.action ?? "", q.limit ?? 0] as const,
+    storage: () => ["admin", "storage"] as const,
   },
   bots: {
     soul: (botId: string) => ["bots", botId, "soul"] as const,
@@ -532,7 +552,27 @@ export function applyWorkspaceEventToQueryClient(
         );
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      if (event.thread?.captainKind === "workstream" || event.thread?.isCaptain) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
+      }
       invalidateFlowsShowing(queryClient, { threadId: event.threadId, threadStatus: event.thread?.status });
+      break;
+    }
+
+    case "thread.queue": {
+      // A workstream's queued member messages (TON-228): the whole list, patched in place.
+      const queuedMessages = event.queue ?? [];
+      queryClient.setQueryData<ThreadDetail>(
+        queryKeys.threads.detail(event.threadId),
+        (prev) => (prev ? { ...prev, queuedMessages } : prev),
+      );
+      break;
+    }
+
+    case "turn.reaction": {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.reactions.turn(event.threadId, event.turnId),
+      });
       break;
     }
 
@@ -930,6 +970,15 @@ export function applyWorkspaceEventToQueryClient(
       break;
     }
 
+    case "drive.updated": {
+      if (event.threadId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.drive.captain(event.threadId) });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.drive.all });
+      }
+      break;
+    }
+
     case "flow.deleted": {
       const id = event.flowId ?? event.flow?.id;
       if (id) {
@@ -992,6 +1041,8 @@ export function applyWorkspaceEventToQueryClient(
               }
             : prev,
         );
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.admin() });
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
       break;

@@ -72,6 +72,30 @@ export interface OutcomeBudget {
   pendingRequest?: OutcomeBudgetRequest;
 }
 
+export interface OutcomeBudgetTier {
+  oneTimeUsd: number;
+  recurringUsd?: number;
+  recurringPeriod?: OutcomeBudgetPeriod;
+  label: string;
+  suggested?: boolean;
+}
+
+export interface OutcomeApprovalRequest {
+  id: string;
+  tiers: OutcomeBudgetTier[];
+  recurringUsd?: number;
+  recurringPeriod?: OutcomeBudgetPeriod;
+  summary?: string;
+  machine?: string;
+  machineLabel?: string;
+  models?: string;
+  proof?: string;
+  requestedByName?: string;
+  requestedAt: string;
+  threadId?: string;
+  turnId?: string;
+}
+
 export interface OutcomeBudgetRequest {
   id: string;
   oneTimeUsd: number;
@@ -184,6 +208,16 @@ export interface Outcome {
   /** Recent readings, oldest first (the card chart). */
   readings: OutcomeReading[];
   links: OutcomeLink[];
+  /** How success is measured: measuring method, window, sample size (TON-226). */
+  proof?: string;
+  /** Execution machine spec ("cloud:medium", "local", …). */
+  machine?: string;
+  /** Human-readable machine label ("Cloud · Medium (4 vCPU, 8 GB)"). */
+  machineLabel?: string;
+  /** Models used ("Recommended" or comma-separated list). */
+  models?: string;
+  /** Unified goal + budget approval card waiting on the owner (TON-226). */
+  pendingApproval?: OutcomeApprovalRequest | null;
   /** Plan change waiting for approval (the running plan keeps going). */
   pendingPlan?: { summary: string; requestedAt: string } | null;
   report?: OutcomeReport | null;
@@ -299,6 +333,24 @@ export interface OutcomeProposalInput {
   budgetOneTimeUsd?: number;
   budgetRecurringUsd?: number;
   budgetRecurringPeriod?: OutcomeBudgetPeriod;
+  budgetTiers?: OutcomeBudgetTier[];
+  machine?: string;
+  machineLabel?: string;
+  models?: string;
+  proof?: string;
+  summary?: string;
+}
+
+export interface ApproveOutcomeInput {
+  requestId?: string;
+  oneTimeUsd?: number;
+  recurringUsd?: number;
+  recurringPeriod?: OutcomeBudgetPeriod;
+  tierIndex?: number;
+  machine?: string;
+  machineLabel?: string;
+  models?: string;
+  note?: string;
 }
 
 export interface CreateOutcomeInput extends OutcomeProposalInput {
@@ -316,6 +368,10 @@ export interface UpdateOutcomeInput {
   target?: number | null;
   cadence?: OutcomeCadence;
   goal?: string;
+  proof?: string;
+  machine?: string;
+  machineLabel?: string;
+  models?: string;
   /** Plan change summary (needs approval once running). */
   planChange?: string;
 }
@@ -339,6 +395,7 @@ export interface RequestOutcomeBudgetInput {
 }
 
 export interface DecideOutcomeBudgetInput {
+  requestId?: string;
   approve: boolean;
   /** Approve a different amount than asked (lifetime / recurring). */
   oneTimeUsd?: number;
@@ -362,7 +419,7 @@ export interface LinkOutcomeInput {
 export interface OutcomeRequestView {
   id: string;
   outcomeId: string;
-  /** track | budget | complete */
+  /** approve | track | budget | complete */
   kind: string;
   /** pending | accepted | declined */
   state: string;

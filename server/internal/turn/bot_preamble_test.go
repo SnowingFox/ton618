@@ -106,10 +106,12 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 			t.Errorf("connector preamble missing %s", want)
 		}
 	}
-	// 8000: wake-ups and automations (TON-168) and outcomes (TON-169) each add one tool line
-	// and one rule.
-	if len(got) > 8000 {
+	// 8250: wake-ups/automations (TON-168), outcomes (TON-169) and Drive (TON-222) each add one tool line.
+	if len(got) > 8250 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
+	}
+	if !strings.Contains(got, BotDriveTool) {
+		t.Errorf("preamble missing Drive tool guidance")
 	}
 	if !strings.Contains(got, "`crew-9` \"Fix flake\" [running, codex, crew:yours]") {
 		t.Fatalf("fleet snapshot should keep BuildCaptainSystemBrief's thread lines:\n%s", got)
@@ -600,15 +602,24 @@ func TestBuildBotPreambleOutcomeSection(t *testing.T) {
 		Outcomes: []protocol.Outcome{{
 			Code: "OC-3", Title: "Keep required CI under 5 minutes", Metric: "PR required-CI p90", Unit: "min", Kind: protocol.OutcomeKindOngoing,
 			Direction: "lower", Baseline: &base, Target: &target, Current: &cur, Status: protocol.OutcomePausedBudget,
-			Cadence: "daily", Budget: protocol.OutcomeBudget{Approved: true, TotalUSD: 248, SpentUSD: 248, LeftUSD: 0},
+			Cadence: "daily", Proof: "p90 of required MR CI over last 14d (n>=30)", Machine: "cloud:medium", MachineLabel: "Cloud · Medium",
+			Budget: protocol.OutcomeBudget{Approved: true, TotalUSD: 248, SpentUSD: 248, LeftUSD: 0},
 		}},
 	})
 	for _, want := range []string{
 		"`ton outcomes propose --metric",
 		"--kind one-time|ongoing",
+		"--budget-tiers",
+		"--machine cloud|local",
+		"--proof",
+		"--summary '<plain sentence: what approving starts, no jargon>'",
+		"research & fix the method first",
+		"AI picks tiers & machine; owner approves",
 		"mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel",
 		"## Your outcome",
 		"OC-3 \"Keep required CI under 5 minutes\" [ongoing, paused_budget]: PR required-CI p90 now 6.4 min, baseline 7.9 min, target 5 min",
+		"proof: p90 of required MR CI over last 14d (n>=30)",
+		"machine: Cloud · Medium",
 		"spent $248.00 of $248.00",
 		"PAUSED: no new crew work until the owner adds budget",
 		"ongoing: once the target is met, hold it and act when it drifts",

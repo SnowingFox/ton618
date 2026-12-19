@@ -503,3 +503,107 @@ func TestLiveE2B(t *testing.T) {
 	}
 	e.mu.Unlock()
 }
+
+// TestLiveE2BPTY verifies envd PTY Start / SendInput / Update (resize) / Connect / SendSignal
+// against a real E2B-compatible endpoint (TON618_E2B_LIVE=1).
+func TestLiveE2BPTY(t *testing.T) {
+	e := newLiveEnv(t)
+	defer e.cleanup()
+
+	conn, _ := e.create(t, "pty", "", 2*time.Minute, sandbox.OnTimeoutKill)
+	// Ensure /workspace exists on bare templates.
+	_ = e.exec(t, conn, sandbox.ExecSpec{Cmd: sh(`mkdir -p /workspace && chown user:user /workspace`), User: "root", Cwd: "/"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	sess, err := e.d.StartPTY(ctx, e.meta(), conn, sandbox.PTYSpec{
+		Cwd:  "/workspace",
+		Cols: 90,
+		Rows: 28,
+	})
+	if err != nil {
+		t.Fatalf("StartPTY: %v", err)
+	}
+	pid := sess.PID()
+	t.Logf("StartPTY ok: pid=%d", pid)
+
+	waitText := func(ch <-chan sandbox.PTYEvent, want string) string {
+		t.Helper()
+		var b strings.Builder
+		dl := time.After(15 * time.Second)
+		for {
+			select {
+			case ev, ok := <-ch:
+				if !ok {
+					t.Fatalf("stream closed waiting for %q (got %q)", want, b.String())
+				}
+				if len(ev.Data) > 0 {
+					b.Write(ev.Data)
+					if strings.Contains(b.String(), want) {
+						return b.String()
+					}
+				}
+				if ev.Exited {
+					t.Fatalf("process exited (code=%d) waiting for %q (got %q)", ev.ExitCode, want, b.String())
+				}
+			case <-dl:
+				t.Fatalf("timeout waiting for %q (got %q)", want, b.String())
+			}
+		}
+	}
+
+	if err := sess.Write(ctx, []byte("pwd && echo PTY_OK_1\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	out := waitText(sess.Events(), "PTY_OK_1")
+	if !strings.Contains(out, "/workspace") {
+		t.Fatalf("expected /workspace in PTY output, got %q", out)
+	}
+
+	// Resize PTY and verify via stty size inside the real bash session!
+	if err := sess.Resize(ctx, 120, 40); err != nil {
+		t.Fatalf("Resize: %v", err)
+	}
+	if err := sess.Write(ctx, []byte("stty size\n")); err != nil {
+		t.Fatalf("Write stty: %v", err)
+	}
+	waitText(sess.Events(), "40 120")
+	t.Logf("Resize verified via stty size = 40 120")
+
+	// Detach & reattach via ConnectPTY!
+	_ = sess.Close()
+	re, err := e.d.ConnectPTY(ctx, e.meta(), conn, pid, "")
+	if err != nil {
+		t.Fatalf("ConnectPTY: %v", err)
+	}
+	defer re.Close()
+	if err := re.Write(ctx, []byte("echo REATTACH_OK\n")); err != nil {
+		t.Fatalf("Write after ConnectPTY: %v", err)
+	}
+	waitText(re.Events(), "REATTACH_OK")
+	t.Logf("ConnectPTY reattach verified")
+
+	// Exit cleanly.
+	if err := re.Write(ctx, []byte("exit 0\n")); err != nil {
+		t.Fatalf("Write exit: %v", err)
+	}
+	dl := time.After(10 * time.Second)
+	for {
+		select {
+		case ev, ok := <-re.Events():
+			if !ok {
+				return
+			}
+			if ev.Exited {
+				t.Logf("PTY exited cleanly: code=%d status=%q", ev.ExitCode, ev.Status)
+				if ev.ExitCode != 0 {
+					t.Fatalf("exit code = %d, want 0", ev.ExitCode)
+				}
+				return
+			}
+		case <-dl:
+			t.Fatal("timeout waiting for PTY exit")
+		}
+	}
+}

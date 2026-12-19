@@ -45,6 +45,11 @@ type BotConfig struct {
 	PRDefaultDraft     *bool             `json:"prDefaultDraft,omitempty"`
 	AutoWakeOnCrewDone *bool             `json:"autoWakeOnCrewDone,omitempty"`
 	EnvVars            map[string]string `json:"envVars,omitempty"`
+	// ChatLayout is how the captain's conversation is drawn: "" (transcript) or "chat"
+	// (avatars, steps folded after the answer). Workstreams default to chat (TON-228).
+	ChatLayout string `json:"chatLayout,omitempty"`
+	// Workstream holds a workstream's goal and template (TON-228); nil for personal captains.
+	Workstream *WorkstreamConfig `json:"workstream,omitempty"`
 }
 
 // BotFileCategory classifies a workspace file in a bot's home folder.

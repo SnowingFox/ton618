@@ -10,9 +10,11 @@ import {
   X,
 } from "lucide-react";
 import {
+  useApi,
   useComposerStore,
   useEditTurn,
   usePlatform,
+  useShellStore,
   useThread,
   useRewindTurn,
   type RewindTurnResult,
@@ -23,21 +25,27 @@ import {
 } from "@ton618/core";
 import {
   AgentTranscriptEnter,
+  Button,
   Dialog,
   DialogContent,
   DialogTitle,
   EndOfTurnSummary,
+  IconButton,
+  Input,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Skeleton,
   StreamingMarkdown,
   TextShimmer,
+  Textarea,
   WorkGroup,
   buildStepGroupSummary,
   cn,
   computeExplorationCounts,
   copyText,
+  isServerAssetSrc,
+  parseDriveFileHref,
   toast,
   type ChangedFileSummary,
   type WorkGroupAggregateSummary,
@@ -58,6 +66,7 @@ import {
   tokenizeComposerText,
 } from "../composer/composer-logic";
 import { isFileCardAttachment } from "../composer/mention-tokens";
+import { getWorkspacePanelStore } from "../workspace-panel/workspace-panel-store";
 import { MentionChip } from "../composer/mention-chip";
 import {
   BypassPermissionNotice,
@@ -78,6 +87,20 @@ import type { SetupEnvironmentView } from "./setup-environment-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { ActionCardRow } from "./action-card-row";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
+import {
+  ChatCaptainColumn,
+  ChatHumanMessage,
+  chatBubbleClass,
+  useChatRoom,
+} from "../workstreams/chat-presentation";
+import { ChatMessageActions } from "./chat-message-actions";
+import { MaybeAnswerBubble } from "./chat-answer-bubble";
+import {
+  messageOrigin,
+  resolveChatPerson,
+  stripConnectorMetadata,
+  turnSenderId,
+} from "../workstreams/workstream-model";
 import {
   OutcomeCommandStatus,
   OutcomeCommandToken,
@@ -275,8 +298,8 @@ export function AttachmentThumbnailImage({
   }, [src]);
 
   return (
-    <button
-      type="button"
+    <Button
+      type="button" variant="ghost" shape="square"
       onClick={onOpen}
       aria-label={`Open ${alt}`}
       data-slot="attachment-thumbnail"
@@ -305,7 +328,7 @@ export function AttachmentThumbnailImage({
           loaded ? "opacity-100" : "opacity-0",
         )}
       />
-    </button>
+    </Button>
   );
 }
 
@@ -410,10 +433,9 @@ function RewindAction({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button
+          <IconButton
             type="button"
-            disabled={disabled}
-            aria-label="Rewind to here"
+            disabled={disabled} label="Rewind to here" size="icon-sm"
             title={disabled ? "Stop the agent to rewind" : "Rewind to here"}
             data-slot="user-message-rewind"
             className={MESSAGE_ACTION_CLASS}
@@ -426,17 +448,17 @@ function RewindAction({
         <p className="px-2 pt-1 pb-1.5 text-[12px] leading-snug text-muted-foreground-2">
           Remove this message and everything after it, then edit and resend.
         </p>
-        <button
-          type="button"
+        <Button
+          type="button" variant="ghost" shape="square"
           disabled={rewind.isPending}
           onClick={() => run(false)}
           className="flex w-full cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:opacity-50"
         >
           <span className="text-[13px] font-medium text-foreground">Rewind conversation</span>
           <span className="text-[11.5px] text-muted-foreground-3">Files stay as they are</span>
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          type="button" variant="ghost" shape="square"
           disabled={rewind.isPending}
           onClick={() => run(true)}
           className="flex w-full cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:opacity-50"
@@ -447,7 +469,7 @@ function RewindAction({
           <span className="text-[11.5px] text-muted-foreground-3">
             Undo file changes made since this message
           </span>
-        </button>
+        </Button>
       </PopoverContent>
     </Popover>
   );
@@ -559,6 +581,32 @@ function CheckoutFailedLine({
   );
 }
 
+/** The final answer, as a chat bubble when the turn is drawn as a chat (TON-228). */
+/**
+ * The captain's side of a turn. In transcript presentation it is the plain stream column; in
+ * chat presentation it gets the captain's avatar and name, and once the turn has answered its
+ * steps fold behind one quiet "Show steps" row.
+ */
+function ChatCaptainFrame({
+  room,
+  working,
+  children,
+}: {
+  room: ReturnType<typeof useChatRoom>;
+  working: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  if (!room) {
+    return <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">{children}</div>;
+  }
+  return (
+    <ChatCaptainColumn room={room} working={working}>
+
+      {children}
+    </ChatCaptainColumn>
+  );
+}
+
 export const TurnView = React.memo(function TurnView({
   threadId,
   targetId,
@@ -589,18 +637,36 @@ export const TurnView = React.memo(function TurnView({
         ? outcomeCommandGoal(turn.userMessage)
         : turn.planMode
           ? turn.userMessage.replace(PLAN_PREFIX_RE, "")
-          : turn.userMessage,
-    [outcomeCommand, turn.planMode, turn.userMessage],
+          : turn.source?.kind === "connector"
+            ? stripConnectorMetadata(turn.userMessage)
+            : turn.userMessage,
+    [outcomeCommand, turn.planMode, turn.userMessage, turn.source?.kind],
   );
   // The captain's name for the command's status line (the page already holds this thread).
   const captainTitle = useThread(threadId, { enabled: false }).data?.thread.title;
 
+  /**
+   * Chat presentation (TON-228): a workstream (or a captain set to chat) draws every human
+   * message with its sender and folds the captain's steps away once it has answered.
+   */
+  const room = useChatRoom();
+  const chatOrigin = room ? messageOrigin(turn.source) : undefined;
+  // A person writing from a chat app (Lark) is still a person in the room: drawn as their
+  // message with a small "from Lark" mark, not as an integration card.
+  const chatPersonFromConnector = Boolean(room && chatOrigin?.via && turn.senderUserId);
   /** Non-null when an agent or integration (not the owner) sent this turn's message. */
+  const hasFileAttachments = Boolean(turn.attachments?.some((a) => a.kind === "file"));
   const inboundMessage = React.useMemo(
-    () => resolveInboundMessage(turn.userMessage, turn.source),
-    [turn.userMessage, turn.source],
+    () =>
+      chatPersonFromConnector
+        ? null
+        : resolveInboundMessage(turn.userMessage, turn.source, hasFileAttachments),
+    [turn.userMessage, turn.source, chatPersonFromConnector, hasFileAttachments],
   );
-
+  const chatSender = React.useMemo(
+    () => (room ? resolveChatPerson(turnSenderId(turn, room.viewerId), room.members, room.viewerId) : null),
+    [room, turn],
+  );
   const [copiedUser, setCopiedUser] = React.useState(false);
   const [copiedAssistant, setCopiedAssistant] = React.useState(false);
   const [editingUser, setEditingUser] = React.useState(false);
@@ -771,22 +837,44 @@ export const TurnView = React.memo(function TurnView({
     }
   };
 
+  const api = useApi();
   const handleUrlClick = React.useCallback(
     (url: string) => {
-      void platform.openExternal(url);
+      const driveRef = parseDriveFileHref(url);
+      // Open unversioned same-captain Drive links inside the Drive panel; preserve pinned
+      // historical revisions (`?v=N`), download links, and other captains' links by opening
+      // the exact URL directly so `?v=N` is never dropped.
+      if (
+        driveRef &&
+        driveRef.captainId === threadId &&
+        driveRef.version === undefined &&
+        !driveRef.download
+      ) {
+        getWorkspacePanelStore().openDriveFile(threadId, driveRef.path, { isBot: true });
+        useShellStore.getState().setBotWorkspacePanelOpen(threadId, true);
+        return;
+      }
+      const resolved = isServerAssetSrc(url)
+        ? `${api.baseUrl.replace(/\/+$/, "")}${url}`
+        : url;
+      void platform.openExternal(resolved);
     },
-    [platform],
+    [api.baseUrl, platform, threadId],
   );
 
   const handleFileClick = React.useCallback(
     (path: string, opts?: { isDir?: boolean }) => {
+      if (parseDriveFileHref(path) !== null || isServerAssetSrc(path)) {
+        handleUrlClick(path);
+        return;
+      }
       if (onOpenFile) {
         onOpenFile(path, opts);
       } else {
         onOpenDiff?.(path);
       }
     },
-    [onOpenFile, onOpenDiff],
+    [handleUrlClick, onOpenFile, onOpenDiff],
   );
 
   // 1. De-duplicate background work (task blocks win over their tool calls) and
@@ -975,6 +1063,12 @@ export const TurnView = React.memo(function TurnView({
     (turn.status === "completed" || turn.status === "cancelled");
   const settledAbnormally =
     !isActiveTurn && (turn.status === "cancelled" || turn.status === "failed");
+  // Chat presentation: once the captain has answered, its steps fold behind "Show steps" and
+  // the answer reads as a chat bubble (TON-228). A failed or cancelled turn stays unfolded.
+  const chatHasAnswer = segments.some(
+    (seg) => (seg.finalTextBlock?.content.trim().length ?? 0) > 0 || seg.pureTextBlocks.length > 0,
+  );
+  const chatFolded = Boolean(room && isSettled && turn.status === "completed" && chatHasAnswer);
   const timestampLabel = formatRelativeTimeAgo(
     turn.completedAt ?? turn.startedAt,
   );
@@ -983,6 +1077,7 @@ export const TurnView = React.memo(function TurnView({
     <article
       data-slot="turn-view"
       data-turn-id={turn.id}
+      id={`turn-${turn.id}`}
       className="flex flex-col gap-2.5 py-3"
     >
       {/* Message from an agent or integration: one sender line; the text opens on hover */}
@@ -1005,13 +1100,13 @@ export const TurnView = React.memo(function TurnView({
       {/* Human prompt bubble with inline editing */}
       {!inboundMessage &&
         (turn.userMessage || (turn.attachments && turn.attachments.length > 0)) && (
-        <div className="group/prompt flex justify-end">
+        <div className={cn("group/prompt flex", chatSender ? "min-w-0 flex-col" : "justify-end")}>
           {editingUser ? (
             <div
               data-slot="user-message-editor"
               className={cn("flex w-full max-w-[85%] flex-col gap-2 rounded-2xl border-[0.5px] border-border-2 bg-card px-3.5 py-2.5", fieldFocusWithin)}
             >
-              <input
+              <Input
                 ref={editFileInputRef}
                 type="file"
                 multiple
@@ -1038,9 +1133,8 @@ export const TurnView = React.memo(function TurnView({
                           alt={image.name}
                           className="block size-full object-cover"
                         />
-                        <button
-                          type="button"
-                          aria-label={`Remove ${image.name}`}
+                        <IconButton
+                          type="button" label={`Remove ${image.name}`} size="icon-xs"
                           onClick={() =>
                             setEditAttachments((prev) =>
                               prev.filter((item) => item.id !== image.id),
@@ -1049,7 +1143,7 @@ export const TurnView = React.memo(function TurnView({
                           className="absolute top-0.5 right-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-full bg-background/85 text-foreground shadow-xs opacity-0 transition-opacity group-hover/eimg:opacity-100 focus-visible:opacity-100"
                         >
                           <X className="size-2.5" />
-                        </button>
+                        </IconButton>
                       </div>
                     ))}
                   {editAttachments
@@ -1061,9 +1155,8 @@ export const TurnView = React.memo(function TurnView({
                       >
                         <FileCode2 className="size-3 shrink-0" />
                         <span className="max-w-[160px] truncate">{att.name}</span>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${att.name}`}
+                        <IconButton
+                          type="button" label={`Remove ${att.name}`} size="icon-xs"
                           onClick={() =>
                             setEditAttachments((prev) =>
                               prev.filter((item) => item.id !== att.id),
@@ -1072,12 +1165,12 @@ export const TurnView = React.memo(function TurnView({
                           className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                         >
                           <X className="size-2.5" />
-                        </button>
+                        </IconButton>
                       </span>
                     ))}
                 </div>
               )}
-              <textarea
+              <Textarea
                 ref={editTextareaRef}
                 rows={1}
                 value={editDraft}
@@ -1095,26 +1188,25 @@ export const TurnView = React.memo(function TurnView({
                 className="max-h-[260px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-foreground outline-none"
               />
               <div className="flex items-center justify-between gap-1.5">
-                <button
+                <IconButton
                   type="button"
                   onClick={() => editFileInputRef.current?.click()}
-                  title="Attach image or file"
-                  aria-label="Attach image or file"
+                  title="Attach image or file" label="Attach image or file" size="icon-sm"
                   className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
                   <ImagePlus className="size-3.5" />
-                </button>
+                </IconButton>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
+                  <Button
+                    type="button" variant="ghost" size="xs"
                     onClick={cancelEditingUser}
                     className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
                   >
                     <span>Cancel</span>
                     <span className="text-[10.5px] text-muted-foreground-3">Esc</span>
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    type="button" variant="ghost" size="xs"
                     disabled={
                       (!editDraft.trim() &&
                         editAttachments.every((a) => a.kind === "skill")) ||
@@ -1125,10 +1217,77 @@ export const TurnView = React.memo(function TurnView({
                   >
                     <span>{editTurn.isPending ? "Saving…" : "Save & Send"}</span>
                     <span className="text-[10.5px] opacity-80">⌘⏎</span>
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
+          ) : chatSender ? (
+            // Chat presentation (TON-228): avatar + name, others left and you right. Only your
+            // own message can be edited or rewound here: the history is the whole team's.
+            <ChatHumanMessage
+              person={chatSender}
+              origin={chatOrigin}
+              timestamp={timestampLabel || undefined}
+              actions={
+
+                <div
+                  data-slot="user-message-actions"
+                  className={cn(
+                    "mt-0.5 flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-within:opacity-100",
+                    chatSender.isYou ? "flex-row-reverse" : "flex-row",
+                  )}
+                >
+                  <IconButton
+                    type="button"
+                    onClick={handleCopyPrompt} label="Copy message" size="icon-xs"
+                    title="Copy message"
+                    className={MESSAGE_ACTION_CLASS}
+                  >
+                    {copiedUser ? <Check className="size-[13px]" /> : <Copy className="size-[13px]" />}
+                  </IconButton>
+                  {!readOnly && chatSender.isYou && !chatOrigin?.via && (
+                    <IconButton
+                      type="button"
+                      onClick={startEditingUser} label="Edit message" size="icon-xs"
+                      title="Edit message"
+                      className={MESSAGE_ACTION_CLASS}
+                    >
+                      <Pencil className="size-[13px]" />
+                    </IconButton>
+                  )}
+                </div>
+
+              }
+            >
+              <div
+                data-slot="user-message"
+                onDoubleClick={readOnly || !chatSender.isYou || chatOrigin?.via ? undefined : startEditingUser}
+                className={chatBubbleClass(chatSender.isYou)}
+              >
+                {turn.attachments && turn.attachments.length > 0 && (
+                  <AttachmentThumbnails attachments={turn.attachments} />
+                )}
+                {(turn.planMode || outcomeCommand || userMessageText) && (
+                  <CollapsibleMessageText>
+                    <p className="whitespace-pre-wrap break-words">
+                      {outcomeCommand ? <OutcomeCommandToken /> : turn.planMode && <PlanToken />}
+                      {userMessageText && (
+                        <InlineHighlightedText text={userMessageText} attachments={turn.attachments} />
+                      )}
+                    </p>
+                  </CollapsibleMessageText>
+                )}
+              </div>
+              {outcomeCommand && (
+                <OutcomeCommandStatus
+                  className="mt-1"
+                  captainId={threadId}
+                  captainName={captainTitle}
+                  turnId={turn.id}
+                  ended={turn.status === "failed" || turn.status === "cancelled"}
+                />
+              )}
+            </ChatHumanMessage>
           ) : (
             <div className="flex max-w-[85%] min-w-0 flex-col items-end">
               <div
@@ -1175,20 +1334,18 @@ export const TurnView = React.memo(function TurnView({
                   </span>
                 )}
                 {!readOnly && (
-                  <button
+                  <IconButton
                     type="button"
-                    onClick={startEditingUser}
-                    aria-label="Edit message"
+                    onClick={startEditingUser} label="Edit message" size="icon-xs"
                     title="Edit message"
                     className={MESSAGE_ACTION_CLASS}
                   >
                     <Pencil className="size-[13px]" />
-                  </button>
+                  </IconButton>
                 )}
-                <button
+                <IconButton
                   type="button"
-                  onClick={handleCopyPrompt}
-                  aria-label="Copy message"
+                  onClick={handleCopyPrompt} label="Copy message" size="icon-xs"
                   title="Copy message"
                   className={MESSAGE_ACTION_CLASS}
                 >
@@ -1197,7 +1354,7 @@ export const TurnView = React.memo(function TurnView({
                   ) : (
                     <Copy className="size-[13px]" />
                   )}
-                </button>
+                </IconButton>
                 {!readOnly && (
                   <RewindAction
                     threadId={threadId}
@@ -1212,7 +1369,10 @@ export const TurnView = React.memo(function TurnView({
       )}
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
-      <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">
+      <ChatCaptainFrame
+        room={room}
+        working={Boolean(isActiveTurn || turn.status === "running" || turn.status === "queued")}
+      >
         {machineStatus && <MachineStatusLine status={machineStatus} />}
         {sandboxStatus && <SandboxStatusLine status={sandboxStatus} />}
         {(setupRunning || setupFailedLive) && setupView && (
@@ -1284,6 +1444,7 @@ export const TurnView = React.memo(function TurnView({
             <React.Fragment key={seg.id}>
               {/* Chronological work & subagent waves in true creation order */}
               {seg.chunks.map((chunk, chunkIdx) => {
+                if (chatFolded) return null;
                 if (chunk.kind === "subagents") {
                   return (
                     <SubagentGroup
@@ -1357,6 +1518,8 @@ export const TurnView = React.memo(function TurnView({
                 return (
                   <WorkGroup
                     key={chunk.id}
+                    // Chat presentation: "Show steps" opens straight onto the steps.
+                    defaultOpen={chatFolded ? true : undefined}
                     isActive={chunkIsActive}
                     startedAtMs={chunkStartedAtMs}
                     durationMs={chunkDurationMs}
@@ -1428,14 +1591,24 @@ export const TurnView = React.memo(function TurnView({
                   key={block.id}
                   animate={segIsActive && !blockKeysAtMount.has(block.id)}
                 >
-                  <StreamingMarkdown
-                    content={block.content}
-                    isStreaming={Boolean(block.streaming)}
-                    mode="full"
-                    onUrlClick={handleUrlClick}
-                    onFileClick={handleFileClick}
-                    className="text-[13.5px] leading-[1.65] text-foreground"
-                  />
+                  <MaybeAnswerBubble
+                    bubble={chatFolded}
+                    text={block.content}
+                    threadId={threadId}
+                    turnId={turn.id}
+                    blocks={blocks}
+                    captainName={captainTitle}
+                    timestamp={timestampLabel || undefined}
+                  >
+                    <StreamingMarkdown
+                      content={block.content}
+                      isStreaming={Boolean(block.streaming)}
+                      mode="full"
+                      onUrlClick={handleUrlClick}
+                      onFileClick={handleFileClick}
+                      className="text-[13.5px] leading-[1.65] text-foreground"
+                    />
+                  </MaybeAnswerBubble>
                 </AgentTranscriptEnter>
               ))}
 
@@ -1461,14 +1634,24 @@ export const TurnView = React.memo(function TurnView({
                     segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)
                   }
                 >
-                  <StreamingMarkdown
-                    content={seg.finalTextBlock.content}
-                    isStreaming={Boolean(seg.finalTextBlock.streaming)}
-                    mode="full"
-                    onUrlClick={handleUrlClick}
-                    onFileClick={handleFileClick}
-                    className="text-[13.5px] leading-[1.65] text-foreground"
-                  />
+                  <MaybeAnswerBubble
+                    bubble={chatFolded}
+                    text={seg.finalTextBlock.content}
+                    threadId={threadId}
+                    turnId={turn.id}
+                    blocks={blocks}
+                    captainName={captainTitle}
+                    timestamp={timestampLabel || undefined}
+                  >
+                    <StreamingMarkdown
+                      content={seg.finalTextBlock.content}
+                      isStreaming={Boolean(seg.finalTextBlock.streaming)}
+                      mode="full"
+                      onUrlClick={handleUrlClick}
+                      onFileClick={handleFileClick}
+                      className="text-[13.5px] leading-[1.65] text-foreground"
+                    />
+                  </MaybeAnswerBubble>
                 </AgentTranscriptEnter>
               )}
 
@@ -1580,6 +1763,7 @@ export const TurnView = React.memo(function TurnView({
                   const inboundSteer = resolveInboundMessage(
                     steerText,
                     seg.steerAfter.source,
+                    steerAttachments.some((a) => a.kind === "file"),
                   );
                   if (inboundSteer) {
                     return (
@@ -1722,8 +1906,8 @@ export const TurnView = React.memo(function TurnView({
             data-slot="turn-retry"
             className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3"
           >
-            <button
-              type="button"
+            <Button
+              type="button" variant="ghost" size="xs"
               onClick={retryTurn}
               disabled={editTurn.isPending}
               aria-label="Retry this message"
@@ -1738,7 +1922,7 @@ export const TurnView = React.memo(function TurnView({
               ) : (
                 <span>Retry</span>
               )}
-            </button>
+            </Button>
             {interruptedByServer && <span>{SERVER_RESTARTED_LABEL}</span>}
             {timestampLabel && <span>{timestampLabel}</span>}
           </div>
@@ -1748,10 +1932,9 @@ export const TurnView = React.memo(function TurnView({
         {isSettled && (fullAssistantText || timestampLabel) && (
           <div className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3">
             {fullAssistantText && (
-              <button
+              <IconButton
                 type="button"
-                onClick={handleCopyAssistant}
-                aria-label="Copy response"
+                onClick={handleCopyAssistant} label="Copy response" size="icon-xs"
                 title="Copy response"
                 className="inline-flex size-6 -ml-1 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
               >
@@ -1760,7 +1943,7 @@ export const TurnView = React.memo(function TurnView({
                 ) : (
                   <Copy className="size-3.5" />
                 )}
-              </button>
+              </IconButton>
             )}
             {/* The Retry row above already carries the time and the interruption note. */}
             {timestampLabel && !canRetry && <span>{timestampLabel}</span>}
@@ -1795,7 +1978,7 @@ export const TurnView = React.memo(function TurnView({
             </div>
           </div>
         )}
-      </div>
+      </ChatCaptainFrame>
     </article>
   );
 });

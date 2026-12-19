@@ -52,15 +52,25 @@ func cloudDriverFactories(cfg sandbox.Config, fakeRoot string) map[sandbox.Provi
 				return nil, fmt.Errorf("no API key")
 			}
 			ec := e2b.Config{APIKey: row.APIKey, APIURL: c.APIURL, SandboxURL: c.SandboxURL, Domain: c.Domain,
-				MemorySnapshots: c.MemorySnapshots, CAPEM: c.CAPEM, Template: firstNonEmptyStr(c.Template, cfg.Template),
-				UserAgent: "ton618/" + api.ServerVersion}
+				MemorySnapshots: c.MemorySnapshots, Desktop: firstNonEmptyStr(c.Desktop, cfg.EnvE2B.Desktop), DesktopPort: c.DesktopPort, CAPEM: c.CAPEM,
+				Template: firstNonEmptyStr(c.Template, cfg.Template), UserAgent: "ton618/" + api.ServerVersion}
 			if row.Source == "env" {
 				ec.CAFile = cfg.EnvE2B.CAFile
 			}
-			return e2b.New(ec)
+			d, err := e2b.New(ec)
+			if err != nil {
+				return nil, err
+			}
+			return d, nil
 		},
 		sandbox.ProviderFake: func(db.CloudServiceRow) (sandbox.Driver, error) {
-			return fake.New(fake.Options{Root: fakeRoot, Path: strings.TrimSpace(os.Getenv("TON618_FAKE_SANDBOX_PATH"))}), nil
+			desktopOn := isEnvTruthy(os.Getenv("TON618_FAKE_SANDBOX_DESKTOP"))
+			return fake.New(fake.Options{
+				Root:    fakeRoot,
+				Path:    strings.TrimSpace(os.Getenv("TON618_FAKE_SANDBOX_PATH")),
+				Desktop: desktopOn,
+				Ports:   desktopOn,
+			}), nil
 		},
 	}
 }
@@ -72,6 +82,14 @@ func firstNonEmptyStr(v ...string) string {
 		}
 	}
 	return ""
+}
+
+func isEnvTruthy(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // newCloudService builds the sandbox service from config, or nil when Cloud can't run here.

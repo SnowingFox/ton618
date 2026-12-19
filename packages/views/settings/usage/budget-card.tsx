@@ -48,14 +48,14 @@ export function BudgetCard({ harness }: { harness: string }): React.JSX.Element 
       title="Monthly budget"
       aside={
         !editing && (
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={startEdit}
             className="inline-flex cursor-pointer items-center gap-1 text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
           >
             <Pencil className="size-3" />
             {budget ? "Edit" : "Set budget"}
-          </button>
+          </Button>
         )
       }
     >

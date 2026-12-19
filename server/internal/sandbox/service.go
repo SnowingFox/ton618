@@ -345,6 +345,15 @@ func (s *Service) dropConn(id string) {
 	s.mu.Unlock()
 }
 
+// InvalidateConn drops any cached in-memory provider connection for sandboxID so the next
+// operation refreshes tokens (such as TrafficAccessToken) via Connect.
+func (s *Service) InvalidateConn(sandboxID string) {
+	if s == nil || strings.TrimSpace(sandboxID) == "" {
+		return
+	}
+	s.dropConn(sandboxID)
+}
+
 // Start runs the policy/reconcile, health and expiry loops until Stop.
 func (s *Service) Start() {
 	s.wg.Add(2)

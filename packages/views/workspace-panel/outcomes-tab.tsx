@@ -129,14 +129,14 @@ function PanelOutcomeDetail({
   const { onAction, pending, dialogs } = useOutcomeActionHandler(detail.data?.outcome);
   const [range, setRange] = useOutcomeRange();
   const back = (
-    <button
+    <Button variant="ghost"
       type="button"
       onClick={onBack}
       className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-md py-0.5 pr-1.5 text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
     >
       <ChevronLeft className="size-3.5" />
       Outcomes
-    </button>
+    </Button>
   );
   if (!detail.data) {
     return (
@@ -169,7 +169,7 @@ function PanelOutcomeDetail({
 function OutcomeRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void }): React.JSX.Element {
   const status = outcomeStatusMeta(outcome.status);
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       onClick={onOpen}
       className="flex min-w-0 cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-card-hover"
@@ -180,7 +180,7 @@ function OutcomeRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void 
         {formatMetricValue(outcome.current, outcome.unit)}
       </span>
       <span className="shrink-0 text-micro text-muted-foreground-3">{status.label}</span>
-    </button>
+    </Button>
   );
 }
 
@@ -216,7 +216,7 @@ export function OutcomesSummaryRow({
   const plan = o ? planProgress(o.tasks) : null;
   return (
     <section data-slot="outcomes-overview" className="flex flex-col gap-0.5">
-      <button
+      <Button variant="ghost"
         type="button"
         onClick={() => onOpen()}
         className="group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-secondary/65 pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/90"
@@ -224,14 +224,14 @@ export function OutcomesSummaryRow({
         <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
         Outcome
         <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground-2" />
-      </button>
+      </Button>
       {query.isLoading || !o ? (
         <div className="flex h-[52px] items-center gap-3 px-2.5" aria-hidden="true">
           <Skeleton className="h-4 w-40 rounded-[3px]" />
           <Skeleton className="ml-auto h-4 w-16 rounded-[3px]" />
         </div>
       ) : (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => onOpen(o.code || o.id)}
           data-outcome={o.code}
@@ -268,7 +268,7 @@ export function OutcomesSummaryRow({
               <span className="ml-auto shrink-0">{formatBudgetSpent(o.budget).text}</span>
             )}
           </span>
-        </button>
+        </Button>
       )}
     </section>
   );
@@ -278,7 +278,7 @@ export interface OutcomeDecision {
   key: string;
   code: string;
   title: string;
-  kind: "track" | "budget" | "paused" | "complete";
+  kind: "approve" | "track" | "budget" | "paused" | "complete";
   /** The decision's card in the captain's chat, when known (Needs you scrolls to it). */
   card?: { threadId: string; turnId: string };
 }
@@ -286,7 +286,7 @@ export interface OutcomeDecision {
 /** Decisions the owner owes on this captain's open outcome (BotOverview "Needs you"). */
 export function useOutcomeDecisions(captainId: string): OutcomeDecision[] {
   // status=all (everything but dismissed): `open` leaves out `proposed`, and a proposal is
-  // exactly what the owner must answer (Track goal / Dismiss).
+  // exactly what the owner must answer (Approve goal / Dismiss).
   const query = useOutcomes({ captainId, status: "all" }, { enabled: Boolean(captainId) });
   return React.useMemo(() => outcomeDecisions(query.data ?? []), [query.data]);
 }
@@ -296,12 +296,23 @@ export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
   const out: OutcomeDecision[] = [];
   for (const o of list) {
     if (o.canManage === false) continue;
-    if (o.status === "proposed") out.push({ key: `${o.id}:track`, code: o.code, title: `Track ${o.metric}?`, kind: "track" });
+    const approval = o.pendingApproval;
+    if (approval || o.status === "proposed") {
+      const cardThread = approval?.threadId || o.proposedThreadId;
+      const cardTurn = approval?.turnId || o.proposedTurnId;
+      out.push({
+        key: `${o.id}:approve`,
+        code: o.code,
+        title: `Approve goal: ${o.title || o.metric}`,
+        kind: "approve",
+        card: cardThread && cardTurn ? { threadId: cardThread, turnId: cardTurn } : undefined,
+      });
+    }
     const req = o.budget.pendingRequest;
     const card = req?.threadId && req.turnId ? { threadId: req.threadId, turnId: req.turnId } : undefined;
     if (o.status === "paused_budget") {
       out.push({ key: `${o.id}:paused`, code: o.code, title: `${o.metric}: paused, budget used up`, kind: "paused", card });
-    } else if (req) {
+    } else if (req && !approval) {
       out.push({ key: `${o.id}:budget`, code: o.code, title: `${o.metric}: approve ${formatUsd(req.oneTimeUsd)} budget`, kind: "budget", card });
     }
     if (o.pendingCompletion) out.push({ key: `${o.id}:complete`, code: o.code, title: `${o.metric}: ready to complete`, kind: "complete" });
@@ -311,7 +322,7 @@ export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
 
 export function OutcomeNeedsYouRow({ decision, onOpen }: { decision: OutcomeDecision; onOpen: () => void }): React.JSX.Element {
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       onClick={onOpen}
       data-slot="outcome-needs-you"
@@ -320,6 +331,6 @@ export function OutcomeNeedsYouRow({ decision, onOpen }: { decision: OutcomeDeci
       <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
       <span className="min-w-0 flex-1 truncate text-label text-foreground">{decision.title}</span>
       <span className="shrink-0 font-mono text-micro text-muted-foreground-3">{decision.code}</span>
-    </button>
+    </Button>
   );
 }

@@ -199,6 +199,17 @@ export const formatCloudConfigText = (cfg: CloudConfig, colorize: boolean): stri
   lines.push(`  idle:       ${idle}`);
   lines.push(`  longest run: ${formatSecondsShort(l.maxRunSeconds)}`);
   if (cfg.provider) {
+    if (cfg.provider.template || cfg.provider.os) {
+      const tpl = [cfg.provider.template, cfg.provider.os ? `(${cfg.provider.os})` : ''].filter(Boolean).join(' ');
+      lines.push(`  template:   ${tpl}`);
+    }
+    const features: string[] = [];
+    if (cfg.provider.pty) features.push('pty');
+    if (cfg.provider.desktop) features.push(cfg.provider.desktopPort ? `desktop (:${cfg.provider.desktopPort})` : 'desktop');
+    if (cfg.provider.ports) features.push('ports');
+    if (features.length > 0) {
+      lines.push(`  features:   ${features.join(' · ')}`);
+    }
     lines.push(
       `  snapshots:  ${cfg.provider.snapshots ? `yes, deleted after ${formatSecondsShort(l.snapshotExpireAfterSeconds)} unused` : 'no'}`
     );

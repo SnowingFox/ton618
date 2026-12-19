@@ -48,6 +48,9 @@ export interface AutomationRun {
   threadTitle?: string;
   turnId?: string;
   costUsd: number;
+  /** When a quota/429 failure will automatically retry (RFC3339). */
+  retryAt?: string;
+  retryCount?: number;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;

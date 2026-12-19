@@ -50,6 +50,8 @@ export interface TurnStartedEvent {
   source?: MessageSource;
   /** The message was sent as a command (TON-176). */
   intent?: TurnIntent;
+  /** Workstreams (TON-228): the member who sent the message. */
+  senderUserId?: string;
   startedAt?: string;
 }
 
@@ -604,6 +606,28 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
+      /** A workstream's queued member messages changed (TON-228): the whole list, oldest first. */
+      type: "thread.queue";
+      threadId: string;
+      queue?: import("./workstreams").QueuedMessage[];
+      ts?: string;
+    }
+  | {
+      /** A persisted turn reaction changed, scoped to viewers of the thread. */
+      type: "turn.reaction";
+      threadId: string;
+      turnId: string;
+      reaction?: {
+        turnId: string;
+        threadId: string;
+        userId: string;
+        emoji: string;
+        createdAt: string;
+        updatedAt: string;
+      };
+      ts?: string;
+    }
+  | {
       /** A thread's project checkout moved on (cloning → preparing → ready | error), or cleared on cancel. */
       type: "thread.checkout";
       threadId: string;
@@ -661,6 +685,12 @@ export type WorkspaceEvent =
       projectIds?: string[];
       /** True when the snapshot expired or was removed. */
       deleted?: boolean;
+      ts?: string;
+    }
+  | {
+      /** A captain's Drive changed (upload, folder, move, restore, delete, or sandbox sync) (TON-222). */
+      type: "drive.updated";
+      threadId?: string;
       ts?: string;
     }
   | {

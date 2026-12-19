@@ -12,7 +12,7 @@ import {
   type MessageSourceKind,
   type Thread,
 } from "@ton618/core";
-import {
+import { Button,
   GitHubLogo,
   LarkLogo,
   PreviewCard,
@@ -135,7 +135,7 @@ export function parseCrewUpdateLine(line: string): MessageSourceItem | null {
   return item;
 }
 
-function parseLegacy(text: string): InboundMessage | null {
+function parseLegacy(text: string, hasFileAttachments = false): InboundMessage | null {
   const trimmed = text.replace(/^\s+/, "");
   if (!trimmed.startsWith("[")) return null;
   const { header, body } = splitHeader(trimmed);
@@ -211,7 +211,7 @@ function parseLegacy(text: string): InboundMessage | null {
   if (connector) {
     return {
       kind: "connector",
-      body: body.trim(),
+      body: stripConnectorPromptMetadata(body, hasFileAttachments),
       items: [],
       via: connector[1]!.trim(),
       author: connector[2]!.trim() || undefined,
@@ -229,13 +229,17 @@ function parseLegacy(text: string): InboundMessage | null {
 export function resolveInboundMessage(
   text: string,
   source?: MessageSource | null,
+  hasFileAttachments = false,
 ): InboundMessage | null {
-  const legacy = parseLegacy(text ?? "");
+  const legacy = parseLegacy(text ?? "", hasFileAttachments);
   if (!source) return legacy;
 
   const base: InboundMessage = {
     kind: source.kind,
-    body: legacy?.kind === source.kind ? legacy.body : stripAnyHeader(text ?? "", source.kind),
+    body:
+      legacy?.kind === source.kind
+        ? legacy.body
+        : stripAnyHeader(text ?? "", source.kind, hasFileAttachments),
     items:
       source.items && source.items.length > 0
         ? source.items
@@ -263,11 +267,53 @@ export function resolveInboundMessage(
   return base;
 }
 
-function stripAnyHeader(text: string, kind: MessageSourceKind): string {
+const CONNECTOR_VIA_LINE_RE = /^\[via [^\]]*\]$/;
+const CONNECTOR_CONTEXT_START_RE = /^\[recent group messages[^\]]*\]$/;
+const CONNECTOR_CONTEXT_END_RE = /^\[end of context\]$/;
+const CONNECTOR_IDS_LINE_RE = /^\[[a-z0-9_-]+ ids:[^\]]*\]$/i;
+const CONNECTOR_LEGACY_LINE_RE = /^\[ton618: this conversation used to run[^\]]*\]$/;
+const CONNECTOR_FILE_LINE_RE = /^\[file "[^"]*" key=[^\]]*\]$/;
+
+/**
+ * Strips agent-only connector metadata blocks (`[via ...]`, `[recent group messages ...]...[end of context]`,
+ * `[<provider> ids: ...]`, `[ton618: ...]`, and duplicate `[file "..." key=...]` hints when attachments carry
+ * them) across all lines (including merged queued messages) so human-facing chat bubbles display only what the
+ * person wrote in Lark/Slack.
+ */
+export function stripConnectorPromptMetadata(body: string, hasFileAttachments = false): string {
+  const lines = (body ?? "").split("\n");
+  const out: string[] = [];
+  let inContext = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (inContext) {
+      if (CONNECTOR_CONTEXT_END_RE.test(t)) inContext = false;
+      continue;
+    }
+    if (CONNECTOR_CONTEXT_START_RE.test(t)) {
+      inContext = true;
+      continue;
+    }
+    if (
+      CONNECTOR_VIA_LINE_RE.test(t) ||
+      CONNECTOR_IDS_LINE_RE.test(t) ||
+      CONNECTOR_LEGACY_LINE_RE.test(t) ||
+      (hasFileAttachments && CONNECTOR_FILE_LINE_RE.test(t))
+    ) {
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function stripAnyHeader(text: string, kind: MessageSourceKind, hasFileAttachments = false): string {
   const trimmed = text.replace(/^\s+/, "");
   if (!trimmed.startsWith("[")) return text.trim();
   const { body } = splitHeader(trimmed);
-  return kind === "issue_comment" ? body.replace(ISSUE_REPLY_HINT_RE, "").trim() : body.trim();
+  if (kind === "issue_comment") return body.replace(ISSUE_REPLY_HINT_RE, "").trim();
+  if (kind === "connector") return stripConnectorPromptMetadata(body, hasFileAttachments);
+  return body.trim();
 }
 
 /** Short label for a crew/turn status word. */
@@ -673,24 +719,24 @@ export function WakeMessageSection({
           )}
         </div>
         {trimmed && (
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={() => void copy()}
             aria-label={copied ? "Copied" : "Copy message"}
             className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-3 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
           >
             {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-          </button>
+          </Button>
         )}
       </div>
       {overflows && (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => setOpen((o) => !o)}
           className="mt-1 cursor-pointer text-caption text-muted-foreground-2 outline-none transition-colors duration-100 hover:text-foreground focus-visible:underline"
         >
           {open ? "Show less" : "Show more"}
-        </button>
+        </Button>
       )}
     </div>
   );

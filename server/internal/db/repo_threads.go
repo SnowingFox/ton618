@@ -66,7 +66,7 @@ const threadSelectCols = `id, code, workspace_id, project_id, target_id, created
 	is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 	last_activity_at, created_at, updated_at,
 	COALESCE((SELECT c.is_captain FROM threads c WHERE c.id = threads.captain_id), FALSE) AS crew_of_captain,
-	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids, parent_thread_id, automation_id,
+	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids, parent_thread_id, automation_id, captain_kind,
 	(SELECT json_build_object('id', w.id, 'fireAt', w.fire_at, 'source', w.source, 'metric', w.metric,
 		'automationId', COALESCE(w.automation_id, ''), 'automationName', COALESCE(a.name, ''))
 		FROM thread_wakeups w LEFT JOIN automations a ON a.id = w.automation_id
@@ -86,7 +86,7 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
 		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome, &rawBotConfig,
 		&lastActivityAt, &createdAt, &updatedAt, &t.CrewOfCaptain,
-		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs, &parentThreadID, &automationID, &rawWaiting,
+		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs, &parentThreadID, &automationID, &t.CaptainKind, &rawWaiting,
 	)
 	if err != nil {
 		return protocol.Thread{}, err
@@ -193,7 +193,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id, editor_user_ids,
-			parent_thread_id, automation_id, automation_run
+			parent_thread_id, automation_id, automation_run, captain_kind
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $31,
@@ -202,7 +202,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			0, NULL, 0, 0, $22, $23,
 			$24, $25, $26, $27, $28, $29,
 			$30, $30, $30, $32, $33, $34,
-			$35, $36, $37
+			$35, $36, $37, $38
 		)
 		RETURNING `+threadSelectCols+`
 	`, t.ID, t.Code, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
@@ -211,7 +211,8 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON, t.BotHome, botConfigJSON,
 		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID),
-		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID), nullableString(t.ParentThreadID), nullableString(t.AutomationID), strings.TrimSpace(t.AutomationID) != ""))
+		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID), nullableString(t.ParentThreadID), nullableString(t.AutomationID), strings.TrimSpace(t.AutomationID) != "",
+		normalizeCaptainKind(t.IsCaptain, t.CaptainKind)))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
 	}
@@ -1023,14 +1024,55 @@ func (d *DB) UpdateThreadStatus(ctx context.Context, threadID string, status pro
 }
 
 func (d *DB) DeleteThread(ctx context.Context, id string) error {
-	ct, err := d.pool.Exec(ctx, `DELETE FROM threads WHERE id = $1`, id)
+	_, err := d.DeleteThreadReturningDriveBlobs(ctx, id)
+	return err
+}
+
+// DeleteThreadReturningDriveBlobs deletes thread id in a transaction and returns the distinct
+// Drive blob keys that belonged to it before ON DELETE CASCADE removes its drive_entries and
+// drive_entry_versions rows, so callers can GC unreferenced blobs after commit.
+func (d *DB) DeleteThreadReturningDriveBlobs(ctx context.Context, id string) ([]string, error) {
+	tx, err := d.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("delete thread: %w", err)
+		return nil, fmt.Errorf("begin delete thread tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT blob_key FROM (
+			SELECT blob_key FROM drive_entry_versions WHERE captain_id = $1 AND blob_key <> ''
+			UNION
+			SELECT blob_key FROM drive_entries WHERE captain_id = $1 AND blob_key <> ''
+		) keys
+	`, id)
+	if err != nil {
+		return nil, fmt.Errorf("list captain drive blobs before delete: %w", err)
+	}
+	var blobKeys []string
+	for rows.Next() {
+		var k string
+		if scanErr := rows.Scan(&k); scanErr != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan captain drive blob key: %w", scanErr)
+		}
+		blobKeys = append(blobKeys, k)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate captain drive blob keys: %w", err)
+	}
+
+	ct, err := tx.Exec(ctx, `DELETE FROM threads WHERE id = $1`, id)
+	if err != nil {
+		return nil, fmt.Errorf("delete thread: %w", err)
 	}
 	if ct.RowsAffected() == 0 {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
-	return nil
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit delete thread tx: %w", err)
+	}
+	return blobKeys, nil
 }
 
 func hydrateThread(

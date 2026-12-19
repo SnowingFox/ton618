@@ -155,6 +155,7 @@ export * from "./github";
 export * from "./auth";
 export * from "./issues";
 export * from "./flows";
+export * from "./drive";
 export * from "./automations";
 export * from "./thread-waiting";
 export * from "./outcomes";
@@ -168,6 +169,7 @@ export * from "./hover-intent";
 export * from "./thread-snapshots";
 export * from "./rewind";
 export * from "./thread-access";
+export * from "./workstreams";
 
 type QueryOptionOverrides<
   TData,
@@ -204,6 +206,17 @@ export function useHealth(
     queryKey: queryKeys.health(),
     queryFn: ({ signal }) => api.health(signal),
   });
+}
+
+export function useRefreshHealth() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return () =>
+    queryClient.fetchQuery({
+      queryKey: queryKeys.health(),
+      queryFn: ({ signal }) => api.health(signal),
+      staleTime: 0,
+    });
 }
 
 export function useBootstrap(

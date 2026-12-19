@@ -11,11 +11,23 @@ package sandbox
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base32"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
+)
+
+const (
+	// DefaultDesktopPort is the sandbox port websockify listens on for VNC-over-WebSocket traffic.
+	DefaultDesktopPort = 6080
+	// EnvdPort is the reserved envd control-plane port inside every sandbox; never routed as user/desktop traffic.
+	EnvdPort = 49983
+	// DesktopCommand is the on-demand launcher script installed in desktop-capable sandbox templates.
+	DesktopCommand = "/usr/local/bin/ton618-desktop"
+	// DefaultDesktopWSPath is the canonical WebSocket path on the sandbox's websockify port.
+	DefaultDesktopWSPath = "/websockify"
 )
 
 // ProviderID names a provider type.
@@ -46,7 +58,27 @@ type Size struct {
 	Template string `json:"template,omitempty"`
 }
 
-// Capabilities tell the service which lifecycle strategy to use.
+// DefaultSandboxHostname is the neutral container/VM hostname set on cloud machines at create
+// time so interactive prompts (user@cloud) never leak the underlying provider name.
+const DefaultSandboxHostname = "cloud"
+
+// ValidHostname reports whether s is a single lowercase RFC 1123 hostname label (1..63 chars,
+// [a-z0-9-], starting and ending with an ASCII letter or digit).
+func ValidHostname(s string) bool {
+	if len(s) == 0 || len(s) > 63 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && i > 0 && i < len(s)-1)
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// Capabilities tell the service which lifecycle strategy and interactive features a provider supports.
 type Capabilities struct {
 	Pause           bool
 	MemoryPause     bool          // pause keeps RAM + processes
@@ -58,6 +90,16 @@ type Capabilities struct {
 	MemorySnapshot  bool
 	Metrics         bool
 	Logs            bool
+	// Interactive & template capabilities (TON-223/224/225):
+	// PTY: interactive terminal sessions via envd (gates the Shell tab).
+	// Desktop: template ships an on-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab).
+	// Ports: provider routes HTTP/WebSocket traffic to exposed sandbox ports (<port>-<id>.<domain> or E2b-Sandbox-Port).
+	PTY         bool
+	Desktop     bool
+	Ports       bool
+	DesktopPort int    // WebSocket VNC port inside the sandbox when Desktop is true (default DefaultDesktopPort)
+	Template    string // base template alias/id when known
+	OS          string // base template OS slug when reported (e.g. "ubuntu-24.04")
 }
 
 // TimeoutAction is what the provider does at a sandbox's TTL.
@@ -84,6 +126,7 @@ type CreateSpec struct {
 	Key             string // cloud_sandboxes.id
 	Template        string
 	FromSnapshot    string // start from this snapshot instead of Template ("" = template)
+	Hostname        string // neutral hostname set at create time ("" = DefaultSandboxHostname)
 	Size            Size
 	Timeout         time.Duration
 	OnTimeout       TimeoutAction
@@ -120,9 +163,10 @@ type Info struct {
 
 // Conn is how the service reaches a sandbox after Create/Connect.
 type Conn struct {
-	Ref         string
-	Domain      string
-	AccessToken string // never sent to browsers; sealed at rest
+	Ref                string
+	Domain             string
+	AccessToken        string // envd token; never sent to browsers; sealed at rest
+	TrafficAccessToken string // non-envd port routing token (e2b-traffic-access-token); never sent to browsers
 }
 
 // ExecSpec runs a command in a sandbox.
@@ -338,4 +382,122 @@ func NewServiceID() string { return randomID("svc_", 16) }
 // Bootstrap uses it to put the agent in a template that has none.
 type FileWriter interface {
 	WriteFile(ctx context.Context, meta CallMeta, c Conn, path string, data []byte, user string) error
+}
+
+// PTYSpec starts an interactive PTY process in a sandbox.
+type PTYSpec struct {
+	Cmd  []string          // default ["/bin/bash", "-l"]
+	Env  map[string]string // TERM, COLORTERM, etc.; never logged
+	Cwd  string            // default "/workspace"
+	User string            // default "user"
+	Cols uint32            // default 80
+	Rows uint32            // default 24
+	Tag  string            // optional process tag for reconnect
+}
+
+// PTYEvent is one event from a live PTY stream.
+type PTYEvent struct {
+	PID      uint32
+	Data     []byte
+	Exited   bool
+	ExitCode int
+	Status   string
+	Error    string
+}
+
+// PTYSession is a live interactive PTY stream inside a sandbox.
+type PTYSession interface {
+	// PID returns the remote process id once started.
+	PID() uint32
+	// Events yields output and lifecycle events until the stream ends or Close is called.
+	Events() <-chan PTYEvent
+	// Err returns any stream error after Events closes (nil on clean process exit).
+	Err() error
+	// Write sends raw terminal input bytes to the PTY in order.
+	Write(ctx context.Context, data []byte) error
+	// Resize updates the PTY terminal dimensions (cols x rows).
+	Resize(ctx context.Context, cols, rows uint32) error
+	// Signal delivers a POSIX signal ("SIGTERM" or "SIGKILL") to the PTY process.
+	Signal(ctx context.Context, sig string) error
+	// Close detaches from the PTY output stream (without killing the remote process so ConnectPTY
+	// can reattach after a transient disconnect; call Signal to terminate).
+	Close() error
+}
+
+// PTYRunner is implemented by drivers with Capabilities.PTY.
+type PTYRunner interface {
+	// StartPTY starts a new PTY process and returns its live session.
+	StartPTY(ctx context.Context, meta CallMeta, c Conn, spec PTYSpec) (PTYSession, error)
+	// ConnectPTY reattaches to an existing PTY process by PID or tag.
+	ConnectPTY(ctx context.Context, meta CallMeta, c Conn, pid uint32, tag string) (PTYSession, error)
+}
+
+// PortTarget describes how the server dials an exposed port inside a sandbox (HTTP or WebSocket).
+type PortTarget struct {
+	URL       string      // http(s)://... or ws(s)://...
+	Headers   http.Header // provider routing & traffic auth headers
+	TLSConfig *tls.Config // custom CA trust when configured on the provider
+}
+
+// PortRouter is implemented by drivers with Capabilities.Ports: resolves how the server reaches
+// a port listening inside a sandbox (e.g. E2B <port>-<id>.<domain> or SandboxURL header routing).
+type PortRouter interface {
+	PortTarget(c Conn, meta CallMeta, port int, path string, websocket bool) (PortTarget, error)
+}
+
+// DesktopStatus describes an on-demand remote desktop session inside a sandbox.
+type DesktopStatus struct {
+	Running bool   `json:"running"`
+	Display string `json:"display,omitempty"`
+	VNCPort int    `json:"vncPort,omitempty"`
+	WSPort  int    `json:"wsPort"`
+	WSPath  string `json:"wsPath"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
+}
+
+// DesktopStarter is an optional interface for drivers (such as the local fake provider) that manage
+// a desktop stack directly rather than invoking DesktopCommand via Exec.
+type DesktopStarter interface {
+	StartDesktop(ctx context.Context, meta CallMeta, c Conn, width, height int) (DesktopStatus, error)
+	DesktopStatus(ctx context.Context, meta CallMeta, c Conn) (DesktopStatus, error)
+}
+
+// DesktopResizer is an optional interface for drivers that handle remote desktop resize directly.
+type DesktopResizer interface {
+	ResizeDesktop(ctx context.Context, meta CallMeta, c Conn, width, height int) (DesktopStatus, error)
+}
+
+// CapabilityDisabler is implemented by drivers that can disable a capability at runtime when a
+// live operation reveals the endpoint doesn't support it (e.g. a proxy stripping WebSocket
+// upgrades and returning 404/426).
+type CapabilityDisabler interface {
+	MarkCapabilityUnsupported(capability string)
+}
+
+// TemplateCapabilitiesProvider is an optional Driver interface for resolving effective capabilities
+// for a specific sandbox template (such as a per-size Size.Template override or a legacy template
+// that differs from the service's current default). Returns (caps, true) when template-specific
+// capabilities are known, or (_, false) to fall back to Driver.Capabilities().
+type TemplateCapabilitiesProvider interface {
+	TemplateCapabilities(ctx context.Context, meta CallMeta, template string) (Capabilities, bool)
+}
+
+// CapabilityHints carries runtime-detected capability hints persisted in cloud_services.capabilities
+// together with the config fingerprint that produced them, so restarts or API-key rotations only
+// restore hints when the endpoint, template, and capability modes still match.
+type CapabilityHints struct {
+	ConfigFingerprint string `json:"configFingerprint,omitempty"`
+	Template          string `json:"template,omitempty"`
+	OS                string `json:"os,omitempty"`
+	Desktop           bool   `json:"desktop,omitempty"`
+	DesktopPort       int    `json:"desktopPort,omitempty"`
+	DetectedFSOnly    bool   `json:"detectedFSOnly,omitempty"`
+}
+
+// CapabilityHintStore is an optional Driver interface for saving and restoring runtime-detected
+// capability hints across restarts without conflating explicit config flags with runtime detection.
+type CapabilityHintStore interface {
+	ExportCapabilityHints() CapabilityHints
+	SeedCapabilities(hints CapabilityHints)
 }

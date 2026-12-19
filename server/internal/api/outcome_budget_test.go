@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 
@@ -163,6 +165,7 @@ func TestOutcomeTurnMayWrite(t *testing.T) {
 		}
 	}
 	refused := []struct{ method, path string }{
+		{"POST", "/api/outcomes/OC-1/approve"},
 		{"POST", "/api/outcomes/OC-1/track"},
 		{"POST", "/api/outcomes/OC-1/dismiss"},
 		{"POST", "/api/outcomes/OC-1/pause"},
@@ -175,5 +178,113 @@ func TestOutcomeTurnMayWrite(t *testing.T) {
 		if TurnTokenMayCall(c.method, c.path, sc) {
 			t.Errorf("%s %s must be refused for turn tokens (decisions are people's)", c.method, c.path)
 		}
+	}
+}
+
+// Finding 46: Generated default budget tiers must stay within MaxOutcomeBudgetUSD and deduplicate
+// tiers that collapse to the same amounts at the boundary.
+func TestDefaultOutcomeBudgetTiersRespectApprovalLimit(t *testing.T) {
+	tiers := protocol.DefaultOutcomeBudgetTiers(800_000, 0, "")
+	if len(tiers) != 3 || tiers[0].OneTimeUSD != 280_000 || tiers[1].OneTimeUSD != 800_000 || tiers[2].OneTimeUSD != protocol.MaxOutcomeBudgetUSD {
+		t.Fatalf("800k tiers = %+v", tiers)
+	}
+
+	maxTiers := protocol.DefaultOutcomeBudgetTiers(protocol.MaxOutcomeBudgetUSD, 0, "")
+	if len(maxTiers) != 2 || maxTiers[0].OneTimeUSD != 350_000 || maxTiers[1].OneTimeUSD != protocol.MaxOutcomeBudgetUSD || !maxTiers[1].Suggested {
+		t.Fatalf("1M tiers should dedupe to 2, got %+v", maxTiers)
+	}
+
+	recLarge := protocol.DefaultOutcomeBudgetTiers(0, 700_000, "monthly")
+	if len(recLarge) != 3 || recLarge[2].RecurringUSD != protocol.MaxOutcomeBudgetUSD {
+		t.Fatalf("700k/mo tiers = %+v", recLarge)
+	}
+
+	recMax := protocol.DefaultOutcomeBudgetTiers(0, protocol.MaxOutcomeBudgetUSD, "weekly")
+	if len(recMax) != 2 || recMax[0].RecurringUSD != 500_000 || recMax[1].RecurringUSD != protocol.MaxOutcomeBudgetUSD || !recMax[1].Suggested {
+		t.Fatalf("1M/wk tiers should dedupe to 2, got %+v", recMax)
+	}
+
+	tiny := protocol.DefaultOutcomeBudgetTiers(1, 0, "")
+	if len(tiny) != 2 || tiny[0].OneTimeUSD != 1 || !tiny[0].Suggested || tiny[1].OneTimeUSD <= 1 {
+		t.Fatalf("$1 tiers should not duplicate Pilot=$1, got %+v", tiny)
+	}
+}
+
+// Finding 12: DecideOutcomeBudget enforces requestId matching and refuses stale approvals when
+// a budget request was dismissed, already decided, or replaced with a different recurring schedule.
+func TestDecideOutcomeBudgetStaleRequestAndRecurringValidation(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	ws := f.teamWS.ID
+	captain := f.thread("workspace", true)
+	capTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, "tu-db-"+randomHex(3), "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(raw []byte) protocol.Outcome {
+		t.Helper()
+		var o protocol.Outcome
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatalf("decode outcome: %v (%s)", err, raw)
+		}
+		return o
+	}
+
+	base, target := 10.0, 5.0
+	o := decode(f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
+		Metric: "Latency", Unit: "ms", Direction: "lower", Baseline: &base, Target: &target, BudgetOneTimeUSD: 40,
+	}).Body.Bytes())
+	o = decode(f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/approve", protocol.ApproveOutcomeRequest{
+		RequestID: o.PendingApproval.ID,
+	}).Body.Bytes())
+
+	// Top-up request r1: $50 one-time only.
+	o = decode(f.do(capTok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/request", protocol.RequestOutcomeBudgetRequest{
+		OneTimeUSD: 50, Reason: "Need more",
+	}).Body.Bytes())
+	r1ID := o.Budget.PendingRequest.ID
+
+	// Unsolicited recurringUsd on a one-time-only request must 400.
+	badRec := 100.0
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/decide", protocol.DecideOutcomeBudgetRequest{
+		RequestID: r1ID, Approve: true, RecurringUSD: &badRec,
+	}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unsolicited recurring: %d %s, want 400", rec.Code, rec.Body)
+	}
+
+	// Captain replaces r1 with r2: $50 + $800/wk.
+	o = decode(f.do(capTok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/request", protocol.RequestOutcomeBudgetRequest{
+		OneTimeUSD: 50, RecurringUSD: 800, RecurringPeriod: "weekly", Reason: "Weekly runs",
+	}).Body.Bytes())
+	r2ID := o.Budget.PendingRequest.ID
+	if r2ID == r1ID {
+		t.Fatal("expected replacement request to get a new id")
+	}
+
+	// Stale approval referencing r1ID must 409 Conflict!
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/decide", protocol.DecideOutcomeBudgetRequest{
+		RequestID: r1ID, Approve: true,
+	}); rec.Code != http.StatusConflict {
+		t.Fatalf("stale requestId decide: %d %s, want 409", rec.Code, rec.Body)
+	}
+
+	// Stale override omitting recurringUsd against r2 ($50 + $800/wk) must 409 Conflict!
+	fifty := 50.0
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/decide", protocol.DecideOutcomeBudgetRequest{
+		Approve: true, OneTimeUSD: &fifty,
+	}); rec.Code != http.StatusConflict {
+		t.Fatalf("override omitting recurring against recurring request: %d %s, want 409", rec.Code, rec.Body)
+	}
+
+	// Decline r2 cleanly, then ensure approving r2 again returns 409 Conflict!
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/decide", protocol.DecideOutcomeBudgetRequest{
+		RequestID: r2ID, Approve: false,
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("decline r2: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/decide", protocol.DecideOutcomeBudgetRequest{
+		RequestID: r2ID, Approve: true,
+	}); rec.Code != http.StatusConflict {
+		t.Fatalf("approve already-declined r2: %d %s, want 409", rec.Code, rec.Body)
 	}
 }

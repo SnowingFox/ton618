@@ -11,20 +11,29 @@ import {
   GitFork,
   GitPullRequest,
   Globe,
+  HardDrive,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
+  Monitor,
   PanelRightClose,
   Play,
   Plug,
   Plus,
   Settings2,
+  SquareTerminal,
   Target,
   Workflow,
   X,
 } from "lucide-react";
 import {
+  isWorkstream,
   WORKSPACE_PANEL_WIDTH_DEFAULT,
+  isCloudSandboxTerminal,
   useBotIntegrations,
   useBotPRs,
+  useCloudConfig,
+  useCloudSandbox,
   useFlow,
   useIssue,
   useIssues,
@@ -37,6 +46,7 @@ import {
   useThreadAccess,
   useThreadLiveStatus,
   useThreadPRs,
+  useThreadSandbox,
   useWakeMachine,
   type Flow,
   type PullRequestInfo,
@@ -46,6 +56,8 @@ import {
 } from "@ton618/core";
 import {
   SlideIndicator,
+  Button,
+  IconButton,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -74,12 +86,15 @@ import {
 } from "../machines/machine-model";
 import { handleTabArrowKey } from "../common/tab-keys";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
+import { CaptainDriveTab } from "../drive";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
 import { SubagentSideView } from "../thread/subagent-side-view";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import { collectThreadTasks } from "../thread/transcript-model";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
+import { DesktopTab } from "./desktop-tab";
+import { isDesktopMenuAvailable } from "./desktop-tab-model";
 import { FilesTab } from "./files-tab";
 import { useWorkingSteps } from "./flow-live";
 import { FlowsTab } from "./flows-tab";
@@ -96,20 +111,28 @@ import { compactLastResidentTab } from "./tab-strip-fit";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
+import { canOpenCloudShell, deriveShellTabLabel } from "./shell-model";
+import { ShellTab } from "./shell-tab";
 import { isLegacySideChatId, useSideChat } from "./side-chat-store";
 import { SideChatTab } from "./side-chat-tab";
 import { SideThreadView } from "./side-thread-view";
+import { useThreadReadOnly } from "../thread/thread-read-only";
 import {
   isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
+  isDesktopTabId,
   isFlowTabId,
   isIssueTabId,
+  isShellTabId,
   isSideTabId,
+  parseDesktopTabId,
   parseFlowTabId,
   parseIssueTabId,
+  parseShellTabId,
   parseSideTabId,
   useThreadWorkspacePanelState,
   type IssueTabRef,
+  type ShellTabId,
   useWorkspacePanelStore,
   type WorkspacePanelTab,
   type WorkspacePanelTabId,
@@ -280,6 +303,7 @@ const TAB_META: Record<
   flows: { label: "Flows", Icon: Workflow },
   outcomes: { label: "Outcomes", Icon: Target },
   issues: { label: "Issues", Icon: CircleDot },
+  drive: { label: "Drive", Icon: HardDrive },
   integrations: { label: "Integrations", Icon: Plug },
   automations: { label: "Automations", Icon: CalendarClock },
   files: { label: "Files", Icon: FolderTree },
@@ -290,9 +314,21 @@ const TAB_META: Record<
 };
 
 const BROWSER_MENU_META = { label: "Browser", Icon: Globe };
+const SHELL_MENU_META = { label: "Shell", Icon: SquareTerminal };
+const DESKTOP_MENU_META = { label: "Desktop", Icon: Monitor };
+
+/** Remote desktop tab label (TON-225): monitor glyph + "Desktop". */
+function DesktopTabLabel(): React.JSX.Element {
+  return (
+    <span className="flex items-center gap-1.5">
+      <Monitor className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+      <span className="whitespace-nowrap">Desktop</span>
+    </span>
+  );
+}
 
 /** Tabs never closed from the strip: the resident ones (plus Issues, resident when shown). */
-const NON_CLOSABLE_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "integrations"];
+const NON_CLOSABLE_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
 
 /** Space kept beside a tab scrolled into view, so it clears the strip's edge fade. */
 const TAB_SCROLL_MARGIN = 24;
@@ -336,6 +372,8 @@ export function WorkspacePanel({
   const closeTab = useWorkspacePanelStore((s) => s.closeTab);
   const openBotFile = useWorkspacePanelStore((s) => s.openBotFile);
   const setFocusedBotFile = useWorkspacePanelStore((s) => s.setFocusedBotFile);
+  const openDriveFile = useWorkspacePanelStore((s) => s.openDriveFile);
+  const setFocusedDrivePath = useWorkspacePanelStore((s) => s.setFocusedDrivePath);
   const openIssueTab = useWorkspacePanelStore((s) => s.openIssueTab);
   const replaceIssueTab = useWorkspacePanelStore((s) => s.replaceIssueTab);
   const closeIssueTab = useWorkspacePanelStore((s) => s.closeIssueTab);
@@ -344,8 +382,22 @@ export function WorkspacePanel({
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
   const openFlowTab = useWorkspacePanelStore((s) => s.openFlowTab);
   const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
+  const openShellTab = useWorkspacePanelStore((s) => s.openShellTab);
+  const replaceShellTab = useWorkspacePanelStore((s) => s.replaceShellTab);
+  const closeShellTab = useWorkspacePanelStore((s) => s.closeShellTab);
+  const openDesktopTab = useWorkspacePanelStore((s) => s.openDesktopTab);
+  const replaceDesktopTab = useWorkspacePanelStore((s) => s.replaceDesktopTab);
+  const closeDesktopTab = useWorkspacePanelStore((s) => s.closeDesktopTab);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
+  /** Expand the panel to fullscreen when viewing a remote desktop from a docked layout. */
+  const [desktopExpanded, setDesktopExpanded] = React.useState(false);
+  /** Live cwd tooltips reported by Shell tabs ("Shell · /workspace"), keyed by `${threadId}:${tabId}`. */
+  const [shellTooltips, setShellTooltips] = React.useState<Record<string, string>>({});
+  /** Shell tabs activated at least once (`${threadId}:${tabId}`): inactive persisted tabs never wake sleeping sandboxes in the background. */
+  const [activatedShellKeys, setActivatedShellKeys] = React.useState<Record<string, true>>({});
+  /** Explicit terminate hooks invoked only when the user closes a Shell tab with X, keyed by `${threadId}:${tabId}`. */
+  const shellTerminateRef = React.useRef<Map<string, () => void>>(new Map());
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   const stripRef = React.useRef<HTMLDivElement>(null);
@@ -424,7 +476,71 @@ export function WorkspacePanel({
   });
   const changedCount = gitQuery.data?.files.length ?? 0;
   const hasCheckout = gitQuery.data?.isRepo === true;
-  const access = useThreadAccess(isBot ? thread : undefined);
+  const access = useThreadAccess(thread);
+  const threadReadOnly = useThreadReadOnly();
+  const shellReadOnly = threadReadOnly || !access.canEdit;
+
+  // Cloud sandbox + provider capabilities for Shell (TON-224) and Desktop (TON-225) tab gating.
+  const isCloudThread = Boolean(isCloud || thread?.runOn === "cloud");
+  const cloudConfigQuery = useCloudConfig({ enabled: mounted && isCloudThread });
+  const threadSandboxQuery = useThreadSandbox(isCloudThread ? threadId : undefined, {
+    enabled: mounted && isCloudThread,
+  });
+  const liveSandbox = threadSandboxQuery.data ?? null;
+  const sandboxDetailQuery = useCloudSandbox(liveSandbox?.id, {
+    enabled: mounted && isCloudThread && Boolean(liveSandbox?.id),
+  });
+  const shellAvailable = canOpenCloudShell({
+    isCloud: isCloudThread,
+    cloudConfig: cloudConfigQuery.data,
+    sandboxProvider: sandboxDetailQuery.data?.provider,
+    liveSandbox,
+  });
+  const desktopAvailable = isDesktopMenuAvailable({
+    isCloud: isCloudThread,
+    cloudConfig: cloudConfigQuery.data,
+    sandboxProvider: sandboxDetailQuery.data?.provider,
+    liveSandbox,
+    canEdit: access.canEdit,
+  });
+
+  const handleOpenShell = React.useCallback(() => {
+    const live = threadSandboxQuery.data;
+    const liveId = live && !isCloudSandboxTerminal(live.state) ? live.id : null;
+    openShellTab(threadId, liveId, defaults);
+  }, [threadSandboxQuery.data, openShellTab, threadId, defaults]);
+
+  const handleShellSandboxResolved = React.useCallback(
+    (fromTab: ShellTabId, sandboxId: string) => {
+      replaceShellTab(threadId, fromTab, sandboxId, defaults);
+    },
+    [replaceShellTab, threadId, defaults],
+  );
+
+  const handleShellTooltipChange = React.useCallback(
+    (tabId: ShellTabId, tooltip: string) => {
+      const k = `${threadId}:${tabId}`;
+      setShellTooltips((prev) => (prev[k] === tooltip ? prev : { ...prev, [k]: tooltip }));
+    },
+    [threadId],
+  );
+
+  const handleRegisterShellTerminate = React.useCallback(
+    (tabId: ShellTabId, fn: (() => void) | null) => {
+      const k = `${threadId}:${tabId}`;
+      if (fn) shellTerminateRef.current.set(k, fn);
+      else shellTerminateRef.current.delete(k);
+    },
+    [threadId],
+  );
+
+  // Mark a shell tab as activated only once the user selects it (prevents hidden persisted tabs
+  // from waking sleeping sandboxes on reload).
+  React.useEffect(() => {
+    if (!mounted || !isShellTabId(panelState.activeTab)) return;
+    const k = `${threadId}:${panelState.activeTab}`;
+    setActivatedShellKeys((prev) => (prev[k] ? prev : { ...prev, [k]: true }));
+  }, [mounted, threadId, panelState.activeTab]);
 
   // Same count the Overview's Subagents section shows (lineages collapsed).
   const subagentCount = React.useMemo(
@@ -502,9 +618,11 @@ export function WorkspacePanel({
   if (!mounted) return null;
 
   // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
-  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot);
+  const teamCaptain = isWorkstream(thread);
+  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot, teamCaptain);
   const activeTab: WorkspacePanelTabId =
-    isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot
+    (isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot) ||
+    (teamCaptain && panelState.activeTab === "outcomes")
       ? "overview"
       : panelState.activeTab;
   // Roving tabindex: the selected tab is the tablist's one Tab stop (the first tab if none is).
@@ -512,6 +630,12 @@ export function WorkspacePanel({
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
+  const openShellTabs = visibleTabs.filter(isShellTabId);
+  const activeDesktopId = isDesktopTabId(activeTab) ? parseDesktopTabId(activeTab) : null;
+  const effectivePresentation: SideSheetPresentation =
+    activeDesktopId && desktopExpanded && presentation === "docked"
+      ? "fullscreen"
+      : presentation;
   const menuEntries = panelAddMenuEntries({
     isBot,
     visibleTabs,
@@ -520,10 +644,14 @@ export function WorkspacePanel({
     changedCount,
     hasCheckout,
     browserAvailable: browserAvailable && Boolean(onOpenBrowser),
+    shellAvailable,
+    desktopAvailable,
   });
   const openMenuPage = (id: (typeof menuEntries)[number]["id"]) => {
     setMenuOpen(false);
     if (id === "browser") onOpenBrowser?.();
+    else if (id === "shell") handleOpenShell();
+    else if (id === "desktop") openDesktopTab(threadId, liveSandbox?.id ?? null, defaults);
     else openTab(threadId, id, defaults);
   };
 
@@ -538,16 +666,23 @@ export function WorkspacePanel({
     }
   };
 
-  const isFullscreen = presentation === "fullscreen";
+  const isFullscreen = effectivePresentation === "fullscreen";
   const leaving = presence.leaving;
 
   return (
     <SideSheet
-      onClose={onClose}
-      presentation={presentation}
+      onClose={() => {
+        if (desktopExpanded && activeDesktopId && presentation === "docked") {
+          setDesktopExpanded(false);
+          return;
+        }
+        onClose();
+      }}
+      presentation={effectivePresentation}
       width={workspacePanelWidth}
       defaultWidth={WORKSPACE_PANEL_WIDTH_DEFAULT}
       onWidthChange={setWorkspacePanelWidth}
+      closeOnEscape={!activeDesktopId}
       exiting={leaving}
       label={isBot ? "Captain workspace panel" : "Workspace panel"}
       data-slot="workspace-panel"
@@ -559,14 +694,9 @@ export function WorkspacePanel({
         className="@container/wtabs flex h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2"
       >
         {isFullscreen && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Back to thread"
-            className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground"
-          >
+          <IconButton type="button" label="Back to thread" size="icon-sm" onClick={onClose} className="rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground">
             <ChevronLeft className="size-4" />
-          </button>
+          </IconButton>
         )}
 
         <div ref={stripWrapRef} className="flex min-w-0 flex-1 items-center gap-1">
@@ -586,10 +716,22 @@ export function WorkspacePanel({
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
             const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
             const flowRef = isFlowTabId(tab) ? parseFlowTabId(tab) : null;
+            const shellRef = isShellTabId(tab) ? parseShellTabId(tab) : null;
+            const desktopRef = isDesktopTabId(tab) ? parseDesktopTabId(tab) : null;
             const meta =
-              issueRef || sideRef || flowRef ? null : TAB_META[tab as WorkspacePanelTab];
-            if (!issueRef && !sideRef && !flowRef && !meta) return null;
-            const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side thread" : "Tab");
+              issueRef || sideRef || flowRef || shellRef || desktopRef
+                ? null
+                : TAB_META[tab as WorkspacePanelTab];
+            if (!issueRef && !sideRef && !flowRef && !shellRef && !desktopRef && !meta) return null;
+            const shellKey = `${threadId}:${tab}`;
+            const shellLabel = shellRef ? deriveShellTabLabel(shellRef.instance) : null;
+            const shellTooltip = shellRef ? (shellTooltips[shellKey] ?? shellLabel ?? "Shell") : null;
+            const label =
+              meta?.label ??
+              issueRef ??
+              flowRef ??
+              shellLabel ??
+              (desktopRef ? "Desktop" : sideRef ? "Side thread" : "Tab");
             const selected = activeTab === tab;
             const closeable = !NON_CLOSABLE_TABS.includes(tab);
             const showIssueCount = tab === "issues" && openIssueCount > 0;
@@ -614,8 +756,8 @@ export function WorkspacePanel({
                     : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
                 )}
               >
-                <button
-                  type="button"
+                <Button
+                  type="button" variant="ghost" size="sm"
                   role="tab"
                   aria-selected={selected}
                   tabIndex={tab === rovingTab ? 0 : -1}
@@ -629,6 +771,13 @@ export function WorkspacePanel({
                     <SideTabLabel threadId={threadId} sideId={sideRef} />
                   ) : flowRef ? (
                     <FlowTabLabel flowIdOrCode={flowRef} />
+                  ) : shellRef ? (
+                    <span className="flex max-w-[140px] items-center gap-1.5" title={shellTooltip ?? "Shell"}>
+                      <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+                      <span className="truncate whitespace-nowrap">{shellLabel}</span>
+                    </span>
+                  ) : desktopRef ? (
+                    <DesktopTabLabel />
                   ) : (
                     <>
                       {compact && meta && <meta.Icon className="size-(--icon-sm) shrink-0" aria-hidden />}
@@ -647,17 +796,34 @@ export function WorkspacePanel({
                       {integrationAttention}
                     </span>
                   )}
-                </button>
+                </Button>
                 {closeable && (
-                  <button
-                    type="button"
-                    aria-label={`Close ${label} tab`}
+                  <IconButton
+                    type="button" label={`Close ${label} tab`} size="icon-xs"
                     onClick={(e) => {
                       e.stopPropagation();
                       if (issueRef) closeIssueTab(threadId, issueRef, defaults);
                       else if (sideRef) closeSideTab(threadId, sideRef, defaults);
                       else if (flowRef) closeFlowTab(threadId, flowRef, defaults);
-                      else closeTab(threadId, tab, defaults);
+                      else if (shellRef && isShellTabId(tab)) {
+                        const k = `${threadId}:${tab}`;
+                        shellTerminateRef.current.get(k)?.();
+                        shellTerminateRef.current.delete(k);
+                        setShellTooltips((prev) => {
+                          if (!(k in prev)) return prev;
+                          const { [k]: _removed, ...rest } = prev;
+                          return rest;
+                        });
+                        setActivatedShellKeys((prev) => {
+                          if (!(k in prev)) return prev;
+                          const { [k]: _removed, ...rest } = prev;
+                          return rest;
+                        });
+                        closeShellTab(threadId, tab, defaults);
+                      } else if (desktopRef) {
+                        setDesktopExpanded(false);
+                        closeDesktopTab(threadId, desktopRef, defaults);
+                      } else closeTab(threadId, tab, defaults);
                     }}
                     className={cn(
                       "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary-hover hover:text-foreground",
@@ -667,7 +833,7 @@ export function WorkspacePanel({
                     )}
                   >
                     <X className="size-2.5" />
-                  </button>
+                  </IconButton>
                 )}
               </div>
             );
@@ -679,12 +845,10 @@ export function WorkspacePanel({
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger
               render={
-                <button
-                  type="button"
-                  aria-label="Open panel view"
-                  title="Open view"
+                <IconButton
+                  type="button" label="Open panel view" tooltip="Open view" size="icon-sm"
                   data-slot="workspace-panel-add"
-                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/60 hover:text-foreground"
+                  className="rounded-md text-muted-foreground-2 hover:bg-secondary/60 hover:text-foreground"
                 />
               }
             >
@@ -707,7 +871,14 @@ export function WorkspacePanel({
                 </>
               )}
               {menuEntries.map((entry) => {
-                const meta = entry.id === "browser" ? BROWSER_MENU_META : TAB_META[entry.id];
+                const meta =
+                  entry.id === "browser"
+                    ? BROWSER_MENU_META
+                    : entry.id === "shell"
+                      ? SHELL_MENU_META
+                      : entry.id === "desktop"
+                        ? DESKTOP_MENU_META
+                        : TAB_META[entry.id];
                 const Icon = meta.Icon;
                 return (
                   <DropdownMenuItem key={entry.id} data-page={entry.id} onClick={() => openMenuPage(entry.id)}>
@@ -728,8 +899,8 @@ export function WorkspacePanel({
                     <Cloud aria-hidden />
                     <span className="min-w-0 flex-1 truncate">{boundMachine.name}</span>
                     {(isMachineAsleep(boundMachineStatus) || boundMachineStatus === "error") ? (
-                      <button
-                        type="button"
+                      <Button
+                        type="button" variant="ghost" size="xs"
                         disabled={wakeMachine.isPending}
                         onClick={() => {
                           wakeMachine.mutate(boundMachine.id, {
@@ -741,7 +912,7 @@ export function WorkspacePanel({
                       >
                         <Play className="size-2.5 fill-current" />
                         Wake
-                      </button>
+                      </Button>
                     ) : (
                       <DropdownMenuHint className="flex items-center gap-1.5">
                         {boundMachineStatus === "waking" || boundMachineStatus === "starting" ? (
@@ -759,16 +930,34 @@ export function WorkspacePanel({
           </DropdownMenu>
         </div>
 
+        {/* Expand/restore button for Desktop tab when docked */}
+        {activeDesktopId && presentation === "docked" && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <IconButton
+                  type="button" label={desktopExpanded ? "Restore panel width" : "Expand desktop"} size="icon-sm"
+                  data-slot="workspace-panel-expand"
+                  onClick={() => setDesktopExpanded((v) => !v)}
+                  className="rounded-md text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
+                />
+              }
+            >
+              {desktopExpanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{desktopExpanded ? "Exit full screen" : "Full screen"}</TooltipContent>
+          </Tooltip>
+        )}
+
         {/* Collapse button */}
         <Tooltip>
           <TooltipTrigger
             render={
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Hide workspace panel"
+              <IconButton
+                type="button" label="Hide workspace panel" size="icon-sm"
                 data-slot="workspace-panel-collapse"
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
+                onClick={onClose}
+                className="rounded-md text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
               />
             }
           >
@@ -778,7 +967,48 @@ export function WorkspacePanel({
         </Tooltip>
       </div>
 
+      {/* Live Shell tabs stay mounted once activated so scrollback and PTY sessions survive tab switches,
+          without waking sleeping sandboxes in the background for inactive persisted tabs. */}
+      {openShellTabs.map((tab) => {
+        const parsed = parseShellTabId(tab);
+        if (!parsed) return null;
+        const isCurrent = activeTab === tab;
+        const shellKey = `${threadId}:${tab}`;
+        if (!isCurrent && !activatedShellKeys[shellKey]) return null;
+        return (
+          <div
+            key={shellKey}
+            className={cn(
+              "min-h-0 flex-1 flex-col overflow-hidden",
+              isCurrent ? "ton-tab-enter flex" : "hidden",
+            )}
+          >
+            <ErrorBoundary
+              resetKeys={[threadId, tab]}
+              title="Couldn't render shell"
+              description="Something went wrong displaying this terminal."
+            >
+              <ShellTab
+                tabId={tab}
+                threadId={threadId}
+                sandboxId={parsed.pending ? null : parsed.sandboxId}
+                sandbox={liveSandbox}
+                sandboxLoaded={!threadSandboxQuery.isLoading}
+                instance={parsed.instance}
+                active={isCurrent}
+                readOnly={shellReadOnly}
+                onSandboxResolved={handleShellSandboxResolved}
+                onTooltipChange={handleShellTooltipChange}
+                onNewShell={shellAvailable && !shellReadOnly ? handleOpenShell : undefined}
+                onRegisterTerminate={handleRegisterShellTerminate}
+              />
+            </ErrorBoundary>
+          </div>
+        );
+      })}
+
       {/* Tab Body */}
+      {!isShellTabId(activeTab) && (
       <ErrorBoundary
         resetKeys={[threadId, activeTab]}
         title="Couldn't render panel view"
@@ -811,6 +1041,10 @@ export function WorkspacePanel({
                 onOpenOutcome={(ref) => {
                   setOutcomeFocus(ref ?? null);
                   openTab(threadId, "outcomes", defaults);
+                }}
+                onOpenDrive={(path) => {
+                  if (path) openDriveFile(threadId, path, defaults);
+                  else openTab(threadId, "drive", defaults);
                 }}
                 onJumpToRequest={handleJumpToRequest}
               />
@@ -852,7 +1086,7 @@ export function WorkspacePanel({
             />
           )}
 
-          {activeTab === "outcomes" && isBot && (
+          {activeTab === "outcomes" && isBot && !teamCaptain && (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <OutcomesTab
                 captainId={threadId}
@@ -862,6 +1096,15 @@ export function WorkspacePanel({
                 onOpenIssue={handleOpenIssue}
               />
             </div>
+          )}
+
+          {activeTab === "drive" && isBot && (
+            <CaptainDriveTab
+              captainId={threadId}
+              initialPath={panelState.focusedDrivePath}
+              onInitialPathHandled={() => setFocusedDrivePath(threadId, null, defaults)}
+              canEdit={access.canEdit}
+            />
           )}
 
           {activeTab === "automations" && isBot && (
@@ -968,6 +1211,24 @@ export function WorkspacePanel({
               />
             ))}
 
+          {activeDesktopId && (
+            <ErrorBoundary resetKeys={[threadId]} title="Couldn't show desktop">
+              <DesktopTab
+                key={`${threadId}:desktop`}
+                threadId={threadId}
+                sandboxId={activeDesktopId}
+                sandbox={liveSandbox}
+                sandboxLoaded={!threadSandboxQuery.isLoading}
+                canEdit={access.canEdit}
+                onSandboxResolved={(id) => replaceDesktopTab(threadId, activeDesktopId, id, defaults)}
+                expanded={desktopExpanded}
+                onToggleExpand={
+                  presentation === "docked" ? () => setDesktopExpanded((v) => !v) : undefined
+                }
+              />
+            </ErrorBoundary>
+          )}
+
           {activeTab === "subagent" &&
             (renderSubagent ? (
               renderSubagent(panelState.activeSubagentTaskId ?? null)
@@ -994,6 +1255,7 @@ export function WorkspacePanel({
             ))}
         </div>
       </ErrorBoundary>
+      )}
     </SideSheet>
   );
 }

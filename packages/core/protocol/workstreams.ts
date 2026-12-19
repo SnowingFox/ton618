@@ -1,0 +1,113 @@
+import type { CaptainCard } from "./fleet";
+import type { MessageSource, TurnAttachment, TurnIntent } from "./targets";
+
+/**
+ * Workstreams (TON-228): a workstream is a team captain. It is a captain thread with
+ * `captainKind: "workstream"`; its creator and editors are its members, every member's message
+ * makes it answer, and it runs on the selected Cloud or device runtime.
+ */
+export type CaptainKind = "" | "workstream";
+
+/** How a captain's conversation is drawn: transcript (default) or chat (workstreams). */
+export type ChatLayout = "" | "chat";
+
+export interface WorkstreamConfig {
+  /** What the workstream is for; also the creator's first message. */
+  goal?: string;
+  /** The template it was created from ("custom" for now). */
+  template?: string;
+  /** Selected runtime for new workstreams. Empty keeps legacy Cloud behavior. */
+  runOn?: "cloud" | "target";
+}
+
+/** A member's message waiting for another member's turn to end. */
+export interface QueuedMessage {
+  id: string;
+  threadId: string;
+  senderUserId: string;
+  message: string;
+  attachments?: TurnAttachment[];
+  source?: MessageSource;
+  intent?: TurnIntent;
+  createdAt: string;
+}
+
+export interface WorkstreamMember {
+  userId: string;
+  name: string;
+  email?: string;
+  avatarUrl?: string;
+  /** The workstream's creator. */
+  owner?: boolean;
+  /** When they last sent it a message (RFC 3339). */
+  lastMessageAt?: string;
+}
+
+export interface WorkstreamCard extends CaptainCard {
+  members: WorkstreamMember[];
+}
+
+/** The one chat group bound to a workstream (TON-229 fills it). */
+export interface WorkstreamChatBinding {
+  /** This server can bind a chat group. */
+  available: boolean;
+  provider?: "lark" | "slack" | string;
+  name?: string;
+  connectorId?: string;
+  externalChatId?: string;
+  botName?: string;
+  status?: string;
+}
+
+export interface PutWorkstreamChatBindingInput {
+  connectorId?: string;
+  externalChatId: string;
+  externalChatName?: string;
+}
+
+export interface WorkstreamDetail extends WorkstreamCard {
+  goal?: string;
+  /** The caller may invite and remove members (owner, workspace owners/admins). */
+  canManageMembers?: boolean;
+  /** Cloud is on, when the workstream is configured for Cloud. */
+  cloudAvailable: boolean;
+  chat?: WorkstreamChatBinding;
+  /** Create only: the goal's first turn couldn't start (the workstream exists; fix and resend). */
+  startError?: string;
+}
+
+export interface CreateWorkstreamInput {
+  name: string;
+  avatar?: import("./fleet").CaptainAvatar;
+  goal: string;
+  template?: "custom";
+  memberUserIds?: string[];
+  projectId?: string;
+  harness?: import("./blocks").HarnessId;
+  modelKey?: string;
+  routeId?: string;
+  effort?: string;
+  /** The crew's model; omitted = the same as the orchestrator. */
+  agentModel?: {
+    harness?: import("./blocks").HarnessId;
+    modelKey?: string;
+    routeId?: string;
+    effort?: string;
+  };
+  targetId?: string;
+  machineId?: string;
+  runOn?: "cloud" | "target";
+}
+
+/** A send to a workstream while another member's turn runs: it waits (202 `{queued}`). */
+export interface QueuedSendResponse {
+  queued: QueuedMessage;
+}
+
+export function isWorkstream(thread: { isCaptain?: boolean; captainKind?: string } | null | undefined): boolean {
+  return Boolean(thread?.isCaptain && thread.captainKind === "workstream");
+}
+
+/** Error codes of the workstream rules. */
+export const WORKSTREAM_CLOUD_ONLY = "workstream_cloud_only";
+

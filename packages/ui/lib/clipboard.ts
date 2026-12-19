@@ -41,3 +41,18 @@ export async function copyText(text: string): Promise<boolean> {
     previouslyFocused?.focus()
   }
 }
+
+/**
+ * Read plain text from the clipboard when available (returns null on plain-HTTP origins or
+ * denied permissions instead of throwing).
+ */
+export async function readClipboardText(): Promise<string | null> {
+  if (typeof navigator === "undefined" || !navigator.clipboard?.readText) {
+    return null
+  }
+  try {
+    return await navigator.clipboard.readText()
+  } catch {
+    return null
+  }
+}

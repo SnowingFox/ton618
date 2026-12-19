@@ -183,6 +183,12 @@ func (d *DB) UpsertCloudService(ctx context.Context, s CloudServiceRow, keepKey 
 			name = EXCLUDED.name, provider = EXCLUDED.provider, enabled = EXCLUDED.enabled,
 			priority = EXCLUDED.priority, max_running = EXCLUDED.max_running, source = EXCLUDED.source,
 			config = EXCLUDED.config, sizes = EXCLUDED.sizes,
+			capabilities = CASE
+				WHEN cloud_services.provider IS DISTINCT FROM EXCLUDED.provider
+					OR cloud_services.config IS DISTINCT FROM EXCLUDED.config
+				THEN '{}'::jsonb
+				ELSE cloud_services.capabilities
+			END,
 			api_key = CASE WHEN $13 THEN EXCLUDED.api_key ELSE cloud_services.api_key END,
 			api_key_enc = CASE WHEN $13 THEN EXCLUDED.api_key_enc ELSE cloud_services.api_key_enc END,
 			api_key_hint = CASE WHEN $13 THEN EXCLUDED.api_key_hint ELSE cloud_services.api_key_hint END,

@@ -123,13 +123,13 @@ export function CloudSnapshotsList({
                   ))}
                 </div>
               </Collapse>
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => setShowAll((v) => !v)}
                 className="flex h-9 w-full cursor-pointer items-center border-t-[0.5px] border-border-1 px-4 text-left text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-row-hover hover:text-foreground focus-visible:bg-row-active"
               >
                 {showAll ? "Show less" : `Show all ${ordered.length}`}
-              </button>
+              </Button>
             </>
           )}
         </>

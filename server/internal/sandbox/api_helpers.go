@@ -19,14 +19,91 @@ func (s *Service) ProviderInfoFor(serviceID string) *protocol.CloudProviderInfo 
 		return nil
 	}
 	ci := capsInfo(e.row, e.driver.Capabilities(), s.reachable(e, s.now()), "")
+	if ci.Template == "" {
+		ci.Template = s.serviceTemplate(e)
+	}
 	return &ci
 }
 
-// ErrNoMetrics / ErrNoLogs: the sandbox's service has no such reader.
+// ErrNoMetrics / ErrNoLogs / ErrNoPTY: the sandbox's service has no such capability.
 var (
 	ErrNoMetrics = errors.New("this sandbox's service has no metrics")
 	ErrNoLogs    = errors.New("this sandbox's service has no logs")
+	ErrNoPTY     = errors.New("this sandbox's service does not support interactive shell (PTY)")
 )
+
+// CanPTY reports whether the named service (or primary enabled service when empty) supports PTY.
+func (s *Service) CanPTY(serviceID string) bool {
+	if s == nil {
+		return false
+	}
+	if strings.TrimSpace(serviceID) != "" {
+		e := s.entry(serviceID)
+		if e == nil || e.driver == nil {
+			return false
+		}
+		_, ok := e.driver.(PTYRunner)
+		return ok && e.driver.Capabilities().PTY
+	}
+	info := s.PrimaryProviderInfo()
+	return info != nil && info.PTY
+}
+
+func (s *Service) ensureConn(ctx context.Context, r db.CloudSandboxRow) (Conn, *svcEntry, error) {
+	e := s.entry(r.ServiceID)
+	if e == nil || e.driver == nil {
+		return Conn{}, nil, errors.New(s.serviceProblem(e))
+	}
+	c := s.conn(r)
+	if c.Ref == "" {
+		c.Ref = r.ProviderRef
+	}
+	if c.AccessToken == "" && c.Ref != "" {
+		ttl := s.cfg.IdleAfter + s.idleGrace()
+		if r.ExpiresAt != nil {
+			if rem := r.ExpiresAt.Sub(s.now()); rem > 0 {
+				if extended := rem + s.idleGrace(); extended > ttl {
+					ttl = extended
+				}
+			}
+		}
+		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		conn, _, _, err := e.driver.Connect(cctx, CallMeta{RequestID: r.RequestID}, c.Ref, ttl)
+		cancel()
+		if err != nil {
+			return Conn{}, e, err
+		}
+		c = conn
+		s.setConn(r.ID, c)
+	}
+	return c, e, nil
+}
+
+// StartPTY starts a new interactive PTY process inside a running sandbox.
+func (s *Service) StartPTY(ctx context.Context, r db.CloudSandboxRow, spec PTYSpec) (PTYSession, error) {
+	c, e, err := s.ensureConn(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	pr, ok := e.driver.(PTYRunner)
+	if !ok || !e.driver.Capabilities().PTY {
+		return nil, ErrNoPTY
+	}
+	return pr.StartPTY(ctx, CallMeta{RequestID: NewRequestID()}, c, spec)
+}
+
+// ConnectPTY reattaches to an existing PTY process inside a running sandbox by PID or tag.
+func (s *Service) ConnectPTY(ctx context.Context, r db.CloudSandboxRow, pid uint32, tag string) (PTYSession, error) {
+	c, e, err := s.ensureConn(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	pr, ok := e.driver.(PTYRunner)
+	if !ok || !e.driver.Capabilities().PTY {
+		return nil, ErrNoPTY
+	}
+	return pr.ConnectPTY(ctx, CallMeta{RequestID: NewRequestID()}, c, pid, tag)
+}
 
 // Metrics reads a sandbox's resource samples over the last rng.
 func (s *Service) Metrics(ctx context.Context, r db.CloudSandboxRow, rng time.Duration) ([]protocol.CloudSandboxMetric, error) {
@@ -90,7 +167,7 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 			MaxRunSeconds: int64(cfg.MaxRun / time.Second), SnapshotExpireAfterSeconds: int64(cfg.SnapshotExpireAfter / time.Second)}}
 	out.RatesSet = cfg.RatesSet
 	for _, sz := range cfg.Sizes {
-		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB}
+		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template}
 		if cfg.RatesSet {
 			v.RatePerHourMicros = cfg.RatePerHourMicros(sz)
 		}
@@ -155,12 +232,35 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		row.MaxRunning = *in.MaxRunning
 	}
 	if in.E2B != nil {
-		for name, raw := range map[string]string{"apiUrl": in.E2B.APIURL, "sandboxUrl": in.E2B.SandboxURL} {
-			if v := strings.TrimSpace(raw); v != "" && !strings.HasPrefix(v, "https://") && !strings.HasPrefix(v, "http://") {
+		e2bCfg := *in.E2B
+		e2bCfg.APIURL = strings.TrimSpace(e2bCfg.APIURL)
+		e2bCfg.SandboxURL = strings.TrimSpace(e2bCfg.SandboxURL)
+		e2bCfg.Domain = strings.TrimSpace(e2bCfg.Domain)
+		e2bCfg.Template = strings.TrimSpace(e2bCfg.Template)
+		e2bCfg.MemorySnapshots = strings.ToLower(strings.TrimSpace(e2bCfg.MemorySnapshots))
+		e2bCfg.Desktop = strings.ToLower(strings.TrimSpace(e2bCfg.Desktop))
+		for name, raw := range map[string]string{"apiUrl": e2bCfg.APIURL, "sandboxUrl": e2bCfg.SandboxURL} {
+			if raw != "" && !strings.HasPrefix(raw, "https://") && !strings.HasPrefix(raw, "http://") {
 				return protocol.CloudService{}, fmt.Errorf("%s must be an http(s) URL", name)
 			}
 		}
-		b, _ := json.Marshal(in.E2B)
+		switch e2bCfg.MemorySnapshots {
+		case "", "auto", "true", "false":
+		default:
+			return protocol.CloudService{}, errors.New("memorySnapshots must be auto, true or false")
+		}
+		switch e2bCfg.Desktop {
+		case "", "auto", "true", "false":
+		default:
+			return protocol.CloudService{}, errors.New("desktop must be auto, true or false")
+		}
+		if e2bCfg.DesktopPort < 0 || e2bCfg.DesktopPort > 65535 {
+			return protocol.CloudService{}, errors.New("desktopPort must be between 1 and 65535")
+		}
+		if e2bCfg.DesktopPort == EnvdPort {
+			return protocol.CloudService{}, fmt.Errorf("desktopPort cannot use reserved envd port %d", EnvdPort)
+		}
+		b, _ := json.Marshal(e2bCfg)
 		row.Config = b
 	}
 	if k := strings.TrimSpace(in.APIKey); k != "" {
@@ -173,16 +273,26 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		return protocol.CloudService{}, errors.New("apiKey is required")
 	}
 	if in.Sizes != nil {
+		normalized := make([]protocol.CloudSize, 0, len(*in.Sizes))
 		var sizes []Size
 		for _, sz := range *in.Sizes {
-			sizes = append(sizes, Size{ID: sz.ID, Label: sz.Label, VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template})
+			ns := protocol.CloudSize{
+				ID:       strings.TrimSpace(sz.ID),
+				Label:    strings.TrimSpace(sz.Label),
+				VCPU:     sz.VCPU,
+				MemoryMB: sz.MemoryMB,
+				DiskMB:   sz.DiskMB,
+				Template: strings.TrimSpace(sz.Template),
+			}
+			normalized = append(normalized, ns)
+			sizes = append(sizes, Size{ID: ns.ID, Label: ns.Label, VCPU: ns.VCPU, MemoryMB: ns.MemoryMB, DiskMB: ns.DiskMB, Template: ns.Template})
 		}
 		if len(sizes) > 0 {
 			if err := ValidateSizes(sizes); err != nil {
 				return protocol.CloudService{}, err
 			}
 		}
-		row.Sizes = *in.Sizes
+		row.Sizes = normalized
 	}
 	saved, err := s.db.UpsertCloudService(ctx, row, keepKey)
 	if err != nil {
@@ -222,13 +332,27 @@ func (s *Service) ReorderServices(ctx context.Context, ids []string) ([]protocol
 	return s.ServiceViews(ctx)
 }
 
-// AdminOverview groups services by provider type.
+// AdminOverview groups services by provider type and includes deployment template/size defaults.
 func (s *Service) AdminOverview(ctx context.Context) (protocol.CloudAdminOverview, error) {
 	views, err := s.ServiceViews(ctx)
 	if err != nil {
 		return protocol.CloudAdminOverview{}, err
 	}
-	out := protocol.CloudAdminOverview{Providers: []protocol.CloudAdminProvider{}, EnvSeeded: s.cfg.EnvE2B.APIKey != ""}
+	sizes := make([]protocol.CloudSize, 0, len(s.cfg.Sizes))
+	for _, sz := range s.cfg.Sizes {
+		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template}
+		if s.cfg.RatesSet {
+			v.RatePerHourMicros = s.cfg.RatePerHourMicros(sz)
+		}
+		sizes = append(sizes, v)
+	}
+	out := protocol.CloudAdminOverview{
+		Providers:       []protocol.CloudAdminProvider{},
+		EnvSeeded:       s.cfg.EnvE2B.APIKey != "",
+		DefaultTemplate: s.cfg.Template,
+		DefaultSize:     s.cfg.DefaultSize,
+		Sizes:           sizes,
+	}
 	byID := map[string]int{}
 	for _, v := range views {
 		i, ok := byID[v.Provider]

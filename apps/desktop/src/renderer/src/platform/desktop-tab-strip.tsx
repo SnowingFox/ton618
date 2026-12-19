@@ -8,7 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { usePlatform, useThreads, type Thread } from "@ton618/core";
-import { HarnessLogo, Ton618Mark, cn } from "@ton618/ui";
+import { HarnessLogo, IconButton, Ton618Mark, cn } from "@ton618/ui";
 import { useTabStore, type DesktopTab } from "./tab-store";
 
 function extractThreadId(path: string): string | null {
@@ -98,9 +98,9 @@ function TabPill({
 
       <span className="min-w-0 flex-1 truncate">{resolvedTitle}</span>
 
-      <button
-        type="button"
-        aria-label={`Close ${resolvedTitle}`}
+      <IconButton
+        size="icon-xs"
+        label={`Close ${resolvedTitle}`}
         onClick={(event) => {
           event.stopPropagation();
           onClose(tab.id);
@@ -113,7 +113,7 @@ function TabPill({
         )}
       >
         <X className="size-3" />
-      </button>
+      </IconButton>
     </div>
   );
 }
@@ -212,15 +212,15 @@ export function DesktopTabStrip(): React.JSX.Element | null {
       </div>
 
       {/* Outside the scroller so it never scrolls out of reach */}
-      <button
-        type="button"
+      <IconButton
+        size="icon-sm"
+        label="New tab"
         onClick={() => openTab("/new")}
-        aria-label="New tab"
         title={isMac ? "New tab (⌘T)" : "New tab (Ctrl+T)"}
         className="desktop-no-drag inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-button)] text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
       >
         <Plus className="size-3.5" />
-      </button>
+      </IconButton>
     </div>
   );
 }

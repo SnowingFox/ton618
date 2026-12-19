@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { panelAddMenuEntries, type PanelAddMenuInput } from "./panel-add-menu-model";
 
-const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "integrations"];
+const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
 
 function input(over: Partial<PanelAddMenuInput>): PanelAddMenuInput {
   return {
@@ -47,5 +47,35 @@ describe("panel + menu (TON-176)", () => {
   test("a plain thread without Issues in its strip keeps a way to it", () => {
     const ids = panelAddMenuEntries(input({ isBot: false, visibleTabs: ["overview"] })).map((e) => e.id);
     expect(ids).toEqual(["issues", "files", "prs"]);
+  });
+
+  test("Shell appears in + menu only when provider supports PTY (TON-224)", () => {
+    const plainWithShell = panelAddMenuEntries(
+      input({ isBot: false, visibleTabs: ["overview", "issues"], shellAvailable: true }),
+    ).map((e) => e.id);
+    expect(plainWithShell).toEqual(["files", "prs", "shell"]);
+
+    const plainWithoutShell = panelAddMenuEntries(
+      input({ isBot: false, visibleTabs: ["overview", "issues"], shellAvailable: false }),
+    ).map((e) => e.id);
+    expect(plainWithoutShell).not.toContain("shell");
+
+    const captainWithShell = panelAddMenuEntries(input({ shellAvailable: true })).map((e) => e.id);
+    expect(captainWithShell).toEqual(["automations", "prs", "files", "shell", "setup"]);
+  });
+
+  test("Desktop is provider-gated: shown only when desktopAvailable is true (TON-225)", () => {
+    const plain = panelAddMenuEntries(
+      input({ isBot: false, visibleTabs: ["overview", "issues"], desktopAvailable: true }),
+    ).map((e) => e.id);
+    expect(plain).toContain("desktop");
+
+    const plainOff = panelAddMenuEntries(
+      input({ isBot: false, visibleTabs: ["overview", "issues"], desktopAvailable: false }),
+    ).map((e) => e.id);
+    expect(plainOff).not.toContain("desktop");
+
+    const captain = panelAddMenuEntries(input({ desktopAvailable: true })).map((e) => e.id);
+    expect(captain).toContain("desktop");
   });
 });
