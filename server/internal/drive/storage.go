@@ -87,7 +87,7 @@ func spoolUpload(r io.Reader, maxBytes int64) (*spooledUpload, error) {
 
 // storeSpooled writes a spooled upload into the content-addressed storage provider unless
 // an object with the same key already exists (0-PUT dedupe for R2/S3 and LocalFS).
-func storeSpooled(ctx context.Context, blobs blobstore.Store, key string, sp *spooledUpload) (bool, error) {
+func storeSpooled(ctx context.Context, blobs blobstore.Store, key, mimeType string, sp *spooledUpload) (bool, error) {
 	if blobs == nil {
 		return false, ErrStorageUnavailable
 	}
@@ -99,7 +99,15 @@ func storeSpooled(ctx context.Context, blobs blobstore.Store, key string, sp *sp
 		return false, err
 	}
 	defer f.Close()
-	if _, err := blobs.Put(ctx, key, f); err != nil {
+	if _, err := blobs.Put(
+		ctx,
+		key,
+		f,
+		blobstore.WithContentType(mimeType),
+		blobstore.WithCacheControl(blobstore.ImmutableCacheControl),
+		blobstore.WithContentLength(sp.size),
+		blobstore.WithSHA256(sp.sha256),
+	); err != nil {
 		return false, err
 	}
 	return false, nil

@@ -167,7 +167,7 @@ func (s *Service) PutFile(ctx context.Context, in PutFileInput) (protocol.DriveE
 
 	blobKey := DriveBlobKey(in.WorkspaceID, sp.sha256)
 	unlockBlob := s.lockBlobKey(blobKey)
-	if _, err := storeSpooled(ctx, s.blobs, blobKey, sp); err != nil {
+	if _, err := storeSpooled(ctx, s.blobs, blobKey, mimeType, sp); err != nil {
 		unlockBlob()
 		return protocol.DriveEntry{}, false, fmt.Errorf("store drive blob: %w", err)
 	}
@@ -418,6 +418,38 @@ func (s *Service) OpenBlob(ctx context.Context, blobKey string) (io.ReadCloser, 
 		return nil, ErrStorageUnavailable
 	}
 	return s.blobs.Get(ctx, blobKey)
+}
+
+// HeadBlob returns object metadata from the storage provider without transferring bytes.
+func (s *Service) HeadBlob(ctx context.Context, blobKey string) (blobstore.ObjectMeta, error) {
+	if !s.Ready() {
+		return blobstore.ObjectMeta{}, ErrStorageUnavailable
+	}
+	return s.blobs.Head(ctx, blobKey)
+}
+
+// OpenBlobRange reads a byte range of blobKey from the storage provider (used on S3/R2).
+func (s *Service) OpenBlobRange(ctx context.Context, blobKey string, rng blobstore.ByteRange) (*blobstore.RangeObject, error) {
+	if !s.Ready() {
+		return nil, ErrStorageUnavailable
+	}
+	return s.blobs.GetRange(ctx, blobKey, rng)
+}
+
+// PresignBlob returns a short-lived presigned GET URL when supported by the storage driver.
+func (s *Service) PresignBlob(ctx context.Context, blobKey string, opts blobstore.PresignOptions) (string, error) {
+	if !s.Ready() {
+		return "", ErrStorageUnavailable
+	}
+	return s.blobs.PresignGet(ctx, blobKey, opts)
+}
+
+// StorageInfo returns secret-free metadata about the active storage provider.
+func (s *Service) StorageInfo() blobstore.ProviderInfo {
+	if !s.Ready() {
+		return blobstore.ProviderInfo{}
+	}
+	return s.blobs.Info()
 }
 
 // Move renames or moves a Drive file or folder (with all descendants).

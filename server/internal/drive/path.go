@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
 )
 
 const (
@@ -104,17 +106,13 @@ func SanitizeFilename(raw string) string {
 }
 
 // DriveBlobKey returns the content-addressed storage key for a workspace's Drive blob:
-// "drive/<workspaceID>/sha256/<ab>/<rest>", matching blobstore.ContentKey("drive/"+wsID, h).
+// "drive/<workspaceID>/sha256/<ab>/<rest>".
 func DriveBlobKey(workspaceID, sha256Hex string) string {
 	ws := strings.Trim(strings.TrimSpace(workspaceID), "/")
 	if ws == "" {
 		ws = "default"
 	}
-	h := strings.ToLower(strings.TrimSpace(sha256Hex))
-	if len(h) < 3 {
-		return "drive/" + ws + "/sha256/" + h
-	}
-	return "drive/" + ws + "/sha256/" + h[:2] + "/" + h[2:]
+	return blobstore.ContentKey("drive/"+ws, sha256Hex)
 }
 
 // ContentURL returns the canonical API URL for a Drive file:

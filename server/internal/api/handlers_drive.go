@@ -313,38 +313,50 @@ func (s *Server) streamDriveFileMeta(w http.ResponseWriter, r *http.Request, met
 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	safeName := drive.SanitizeFilename(meta.Name)
+	servedContentType := "application/octet-stream"
+	servedDisposition := ""
+	isAttachment := false
 	switch {
 	case download:
-		w.Header().Set("Content-Type", "application/octet-stream")
+		isAttachment = true
+		w.Header().Set("Content-Type", servedContentType)
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": safeName}); cd != "" {
-			w.Header().Set("Content-Disposition", cd)
+			servedDisposition = cd
 		} else {
-			w.Header().Set("Content-Disposition", "attachment")
+			servedDisposition = "attachment"
 		}
+		w.Header().Set("Content-Disposition", servedDisposition)
 	case drive.SafeRasterImageMIMEs[mediaType]:
+		servedContentType = mediaType
 		w.Header().Set("Content-Type", mediaType)
 	case mediaType == "image/svg+xml":
-		w.Header().Set("Content-Type", "image/svg+xml")
+		servedContentType = "image/svg+xml"
+		w.Header().Set("Content-Type", servedContentType)
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	case mediaType == "application/pdf":
-		w.Header().Set("Content-Type", "application/pdf")
+		servedContentType = "application/pdf"
+		w.Header().Set("Content-Type", servedContentType)
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; object-src 'self'")
 		if cd := mime.FormatMediaType("inline", map[string]string{"filename": safeName}); cd != "" {
+			servedDisposition = cd
 			w.Header().Set("Content-Disposition", cd)
 		}
 	case drive.IsPreviewableTextMIME(mediaType):
 		// Never serve HTML or active script types inline as text/html.
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		servedContentType = "text/plain; charset=utf-8"
+		w.Header().Set("Content-Type", servedContentType)
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	default:
-		w.Header().Set("Content-Type", "application/octet-stream")
+		isAttachment = true
+		w.Header().Set("Content-Type", servedContentType)
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": safeName}); cd != "" {
-			w.Header().Set("Content-Disposition", cd)
+			servedDisposition = cd
 		} else {
-			w.Header().Set("Content-Disposition", "attachment")
+			servedDisposition = "attachment"
 		}
+		w.Header().Set("Content-Disposition", servedDisposition)
 	}
 
 	etag := ""
@@ -361,6 +373,75 @@ func (s *Server) streamDriveFileMeta(w http.ResponseWriter, r *http.Request, met
 		return
 	}
 
+	// Optional operator-enabled short-lived presigned GET redirect for S3/R2 downloads (TON-221).
+	// Inline previews stay served via 'self' (CSP img-src / fetch) unless ?presign=1 is also passed.
+	wantPresign := r.Method == http.MethodGet &&
+		s.cfg.Storage.PresignRedirect &&
+		s.drive.StorageInfo().Presignable &&
+		(isAttachment || r.URL.Query().Get("presign") == "1")
+	if wantPresign {
+		signedURL, err := s.drive.PresignBlob(r.Context(), meta.BlobKey, blobstore.PresignOptions{
+			TTL:                s.cfg.Storage.PresignTTL,
+			ContentType:        servedContentType,
+			ContentDisposition: servedDisposition,
+			CacheControl:       cc,
+		})
+		if err == nil && signedURL != "" {
+			forbidCaching(w.Header())
+			w.Header().Del("Content-Disposition")
+			w.Header().Del("Content-Security-Policy")
+			http.Redirect(w, r, signedURL, http.StatusFound)
+			return
+		}
+	}
+
+	// HEAD requests verify presence without transferring object bytes from S3/R2.
+	if r.Method == http.MethodHead {
+		objMeta, err := s.drive.HeadBlob(r.Context(), meta.BlobKey)
+		if err != nil {
+			forbidCaching(w.Header())
+			writeDriveError(w, err)
+			return
+		}
+		w.Header().Set("Accept-Ranges", "bytes")
+		if objMeta.Size >= 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(objMeta.Size, 10))
+		}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// Byte-range reads on non-seekable remote stores (S3/R2) use Store.GetRange directly.
+	if rngHdr := strings.TrimSpace(r.Header.Get("Range")); rngHdr != "" && s.drive.StorageKind() != blobstore.DriverLocal {
+		if rng, ok := blobstore.ParseHTTPRange(rngHdr); ok {
+			ro, err := s.drive.OpenBlobRange(r.Context(), meta.BlobKey, rng)
+			if err != nil {
+				forbidCaching(w.Header())
+				if errors.Is(err, blobstore.ErrInvalidRange) {
+					w.Header().Del("Content-Disposition")
+					if meta.SizeBytes >= 0 {
+						w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", meta.SizeBytes))
+					}
+					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+					return
+				}
+				writeDriveError(w, err)
+				return
+			}
+			defer ro.Body.Close()
+			w.Header().Set("Accept-Ranges", "bytes")
+			if ro.ContentRange != "" {
+				w.Header().Set("Content-Range", ro.ContentRange)
+			}
+			if ro.Length >= 0 {
+				w.Header().Set("Content-Length", strconv.FormatInt(ro.Length, 10))
+			}
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.Copy(w, ro.Body)
+			return
+		}
+	}
+
 	rc, err := s.drive.OpenBlob(r.Context(), meta.BlobKey)
 	if err != nil {
 		forbidCaching(w.Header())
@@ -373,13 +454,12 @@ func (s *Server) streamDriveFileMeta(w http.ResponseWriter, r *http.Request, met
 		http.ServeContent(noStoreOnError{w}, r, "", meta.ModTime, rs)
 		return
 	}
+	w.Header().Set("Accept-Ranges", "bytes")
 	if meta.SizeBytes >= 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
 	}
 	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, rc)
-	}
+	_, _ = io.Copy(w, rc)
 }
 
 // handleUploadDriveFile streams a multipart file upload into a captain's Drive (up to 100 MiB).

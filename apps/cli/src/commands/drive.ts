@@ -24,8 +24,8 @@ export type DriveCommandOptions = GlobalCliOptions & {
   r?: boolean;
   query?: string;
   q?: string;
-  output?: string;
-  o?: string;
+  output?: string | boolean;
+  o?: string | boolean;
   note?: string;
   mime?: string;
   rev?: string | number;
@@ -249,7 +249,8 @@ export const runDriveCommand = async (
       const version = parsePositiveIntOption(options.rev, '--rev');
       const { bytes, contentType } = await client.fetchDriveFileBytes(captainId, drivePath, { version });
       const outArg = options.output ?? options.o ?? (rest[1] ? String(rest[1]) : undefined);
-      if (outArg === '-') {
+      // cac/mri parses `-o -` as boolean `true` (bare `-` after a flag); treat both `-` and `true` as stdout.
+      if (outArg === '-' || outArg === true) {
         if (runtime.stdoutBytes) {
           runtime.stdoutBytes(bytes);
         } else {
@@ -428,7 +429,7 @@ export const registerDriveCommand = (cli: CAC, runtime: TonCommandRuntime): void
     .option('--bot <id>', 'Captain ID or code (default: $TON618_CAPTAIN_ID / $TON618_BOT_ID)')
     .option('-r, --recursive', 'List or remove folders recursively')
     .option('-q, --query <text>', 'Filter entries by name or path (ls)')
-    .option('-o, --output <path>', 'Local output path, or - for stdout (get)')
+    .option('-o, --output [path]', 'Local output path, or - for stdout (get)')
     .option('--note <text>', 'Version note (put)')
     .option('--mime <type>', 'Override MIME type (put)')
     .option('--rev <n>', 'Historical version number (get, link, restore)')
