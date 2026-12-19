@@ -229,6 +229,15 @@ describe('thread codes in every thread verb', () => {
     );
     expect(await meCaptain.exit).toBe(0);
     expect(JSON.parse(meCaptain.ctx.output.stdout).thread.id).toBe(CAPTAIN_ID);
+
+    const meNonBot = run(['threads', 'show', 'me', '--captain', 'TH-2660'], fixture, {});
+    expect(await meNonBot.exit).toBe(1);
+    expect(meNonBot.ctx.output.stderr).toContain('Bot TH-2660 not found');
+
+    const selfByCode = run(['threads', 'tell', 'TH-2660', 'hi'], fixture, { TON618_THREAD_ID: 'th-2660' });
+    expect(await selfByCode.exit).toBe(1);
+    expect(selfByCode.ctx.output.stderr).toContain('own thread');
+    expect(selfByCode.ctx.requests.every((r) => r.method === 'GET')).toBe(true);
   });
 
   test('--captain fallback resolves bot name and prefix; exact ID beats earlier duplicate titles', async () => {

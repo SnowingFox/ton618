@@ -116,7 +116,11 @@ func (s *Server) turnRouteShapeMayMatch(ctx context.Context, method, escapedPath
 		OwnsIssue: func(string) bool { return true },
 	}
 	if rawSegs[0] == "bots" || rawSegs[0] == "captains" {
-		permissive.ThreadID = rawSegs[1]
+		if _, isCode := threadCodeSegValue(rawSegs[1]); isCode {
+			permissive.ThreadID = rawSegs[1]
+		} else {
+			permissive.ThreadID = p.ThreadID
+		}
 	}
 	return TurnTokenMayCall(method, escapedPath, permissive)
 }
@@ -177,9 +181,14 @@ func (s *Server) resolveThreadCodeRoute(w http.ResponseWriter, r *http.Request, 
 	out := r.WithContext(r.Context())
 	out.URL = &u
 	// Under r.Route("/api", ...) chi has already set the sub-router's RoutePath from the
-	// original URL; keep it aligned with the rewritten escaped path relative to /api.
+	// original URL (RawPath when set, else unescaped Path); keep it aligned so URLParam on
+	// subsequent segments still receives unescaped values.
 	if rctx := chi.RouteContext(r.Context()); rctx != nil && rctx.RoutePath != "" {
-		rctx.RoutePath = strings.TrimPrefix(newEscaped, "/api")
+		routePath := u.Path
+		if u.RawPath != "" {
+			routePath = u.RawPath
+		}
+		rctx.RoutePath = strings.TrimPrefix(routePath, "/api")
 	}
 	return out, true
 }

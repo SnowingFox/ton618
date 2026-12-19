@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/automations"
 	"github.com/SnowingFox/ton618/server/internal/config"
@@ -256,6 +258,7 @@ func TestThreadRoutesAcceptCodes(t *testing.T) {
 	if _, err := f.store.GetThread(f.ctx, bot.ID); err != nil {
 		t.Fatalf("bot must still exist after encoded-slash attempt: %v", err)
 	}
+	otherBot := f.thread("workspace", true)
 	for _, tc := range []struct {
 		name, tok, method, path string
 		body                    any
@@ -263,13 +266,16 @@ func TestThreadRoutesAcceptCodes(t *testing.T) {
 		{"crew delete unknown code", crewTok, "DELETE", "/api/threads/TH-99999999", nil},
 		{"crew approve private code", crewTok, "POST", "/api/threads/" + private.Code + "/approvals/a1/decide", map[string]any{"decision": "approve"}},
 		{"crew release by code", crewTok, "DELETE", "/api/bots/" + bot.Code + "/crew/" + sibling.Code, nil},
+		{"bot release on another bot UUID with unknown crew code", botTok, "DELETE", "/api/bots/" + otherBot.ID + "/crew/TH-99999999", nil},
+		{"bot release on another bot UUID with private crew code", botTok, "DELETE", "/api/bots/" + otherBot.ID + "/crew/" + private.Code, nil},
 	} {
 		if rec := f.do(tc.tok, "", tc.method, tc.path, tc.body); rec.Code != http.StatusForbidden {
 			t.Fatalf("%s: %d %s, want 403", tc.name, rec.Code, rec.Body)
 		}
 	}
 
-	// Private thread cannot be probed through GET /api/issues?mentions= or ?assignee=.
+	// Private thread cannot be probed through GET /api/issues?mentions=, ?assignee=, or ?threadId=
+	// by either its code or its UUID.
 	secretIss, err := f.store.CreateIssue(f.ctx, protocol.Issue{
 		WorkspaceID: f.teamWS.ID, Title: "Mentions secret title", Description: "cc @editor's private",
 		AssignedThreadID: private.ID, Status: protocol.IssueStatusTodo, Priority: protocol.IssuePriorityNormal,
@@ -277,7 +283,18 @@ func TestThreadRoutesAcceptCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, query := range []string{"mentions=" + private.Code, "assignee=" + private.Code} {
+	if _, err := f.store.AddIssueLink(f.ctx, protocol.IssueLink{
+		IssueID: secretIss.ID, Kind: protocol.IssueLinkThread, ThreadID: private.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		"mentions=" + private.Code,
+		"assignee=" + private.Code,
+		"assignee=" + private.ID,
+		"threadId=" + private.Code,
+		"threadId=" + private.ID,
+	} {
 		rec = f.do(f.viewerTok, f.teamWS.ID, "GET", "/api/issues?"+query, nil)
 		var leaked []protocol.Issue
 		_ = json.Unmarshal(rec.Body.Bytes(), &leaked)
@@ -285,6 +302,23 @@ func TestThreadRoutesAcceptCodes(t *testing.T) {
 			if item.ID == secretIss.ID {
 				t.Fatalf("viewer probed private thread via /api/issues?%s: got %+v", query, leaked)
 			}
+		}
+	}
+
+	// Subroute params after a rewritten TH-n code still arrive unescaped in chi's RoutePath.
+	{
+		req := httptest.NewRequest(http.MethodGet, "/api/threads/"+crew.Code+"/attachments/my%20file.png", nil)
+		rctx := chi.NewRouteContext()
+		rctx.RoutePath = "/threads/" + crew.Code + "/attachments/my%20file.png"
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		p := auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: f.teamWS.ID, UserID: f.creator.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}}
+		rec := httptest.NewRecorder()
+		rewritten, ok := f.srv.resolveThreadCodeRoute(rec, req, p)
+		if !ok {
+			t.Fatalf("resolveThreadCodeRoute failed: %d %s", rec.Code, rec.Body)
+		}
+		if want := "/threads/" + crew.ID + "/attachments/my file.png"; rctx.RoutePath != want {
+			t.Fatalf("rctx.RoutePath = %q, want %q (u.Path=%q, u.RawPath=%q)", rctx.RoutePath, want, rewritten.URL.Path, rewritten.URL.RawPath)
 		}
 	}
 

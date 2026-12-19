@@ -217,10 +217,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	// Load owning bot for crew inheritance when spawning under a bot/captain.
 	var owningBot *protocol.Thread
+	actor := s.integrationActor(r)
 	botLookupID := strings.TrimSpace(in.CaptainID)
 	if threadCodeRe.MatchString(botLookupID) {
 		th, ok := s.lookupThreadCode(ctx, auth.FromContext(ctx), botLookupID)
-		if !ok || !th.IsCaptain {
+		if !ok || (!th.IsCaptain && (actor.ID == "" || th.ID != actor.ID)) {
 			threadCodeNotFound(w, botLookupID)
 			return
 		}
@@ -230,7 +231,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	// An integration thread (TON-75) acts as its captain: crew it starts are the captain's crew,
 	// with the integration thread recorded as their origin so updates go back there.
 	originThreadID := ""
-	if actor := s.integrationActor(r); actor.ID != "" {
+	if actor.ID != "" {
 		if botLookupID == "" || botLookupID == actor.ID || botLookupID == actor.IntegrationBotID {
 			if !in.IsCaptain {
 				botLookupID = actor.IntegrationBotID

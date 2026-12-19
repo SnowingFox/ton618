@@ -80,7 +80,8 @@ export const runThreadsTellCommand = async (
 
   const client = runtime.createClient(options);
   const threadId = await resolveThreadId(client, rawId, runtime, options);
-  if (threadId === selfId) {
+  const canonicalSelfId = await resolveThreadId(client, selfId, runtime, options);
+  if (threadId === canonicalSelfId) {
     throw new SilentError('Cannot tell your own thread; pass another thread id.');
   }
   const res = await client.tellThread(threadId, { message });

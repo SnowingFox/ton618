@@ -458,7 +458,7 @@ export const resolveThreadRef = async (
       );
     }
     if (UUID_RE.test(capId)) return capId;
-    if (isThreadCode(capId)) return capId.toUpperCase();
+    if (isThreadCode(capId)) return resolveThreadCode(client, capId, true);
     const fromFlag = options?.captain?.trim();
     if (fromFlag && fromFlag.toLowerCase() !== 'me') {
       return resolveCaptainFromList(client, capId, true);
