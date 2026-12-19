@@ -144,7 +144,7 @@ export function GitSettings(): React.JSX.Element {
             control={
               <div className="inline-flex rounded-md bg-secondary p-0.5">
                 {(["unified", "split"] as const).map((opt) => (
-                  <button
+                  <Button variant="ghost"
                     key={opt}
                     type="button"
                     onClick={() => {
@@ -159,7 +159,7 @@ export function GitSettings(): React.JSX.Element {
                     )}
                   >
                     {opt}
-                  </button>
+                  </Button>
                 ))}
               </div>
             }
@@ -176,7 +176,7 @@ export function GitSettings(): React.JSX.Element {
                     { id: "blue-orange", label: "Blue / Orange" },
                   ] as const
                 ).map((opt) => (
-                  <button
+                  <Button variant="ghost"
                     key={opt.id}
                     type="button"
                     onClick={() => {
@@ -191,7 +191,7 @@ export function GitSettings(): React.JSX.Element {
                     )}
                   >
                     {opt.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             }

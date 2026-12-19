@@ -84,7 +84,7 @@ export function CaptainLarkPane({
 
   let body: React.ReactNode;
   if (connectorsQuery.error && !connectorsQuery.data) {
-    return <p role="alert" className="text-caption text-muted-foreground-2">Couldn’t load connections. <button type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void connectorsQuery.refetch()}>Retry</button></p>;
+    return <p role="alert" className="text-caption text-muted-foreground-2">Couldn’t load connections. <Button variant="ghost" type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void connectorsQuery.refetch()}>Retry</Button></p>;
   }
   if (connectorsQuery.isLoading) {
     body = <BotCardSkeleton />;
@@ -134,13 +134,13 @@ export function CaptainLarkPane({
                 <LarkLogo size={14} />
                 Connect {larkRegionLabel(region)}
               </Button>
-              <button
+              <Button variant="ghost"
                 type="button"
                 className="rounded-md px-1 text-caption text-muted-foreground-2 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/25"
                 onClick={() => setManualOpen(true)}
               >
                 Use an existing app
-              </button>
+              </Button>
             </div>
           }
         />
@@ -441,7 +441,7 @@ function LinkedAccounts({ connectorId, canManage }: { connectorId: string; canMa
       {q.isLoading ? (
         <Skeleton className="h-4 w-40 rounded-[3px]" />
       ) : q.error ? (
-        <button className="text-left text-caption" onClick={() => void q.refetch()}>Couldn’t load accounts. Retry</button>
+        <Button variant="ghost" className="text-left text-caption" onClick={() => void q.refetch()}>Couldn’t load accounts. Retry</Button>
       ) : list.length === 0 ? (
         <span className="text-caption text-muted-foreground-3">Nobody yet. People link on their first message.</span>
       ) : (

@@ -399,7 +399,7 @@ export function WorkstreamLarkCard({
           <Skeleton className="h-3.5 w-28 rounded-[3px]" />
         </div>
       ) : (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={openManage}
           aria-label={
@@ -436,7 +436,7 @@ export function WorkstreamLarkCard({
             )}
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
           </span>
-        </button>
+        </Button>
       )}
     </section>
   );
@@ -499,7 +499,7 @@ export function WorkstreamLarkOverviewCard({
           <Skeleton className="h-3.5 w-32 rounded-[3px]" />
         </div>
       ) : (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => openCaptainSettings(workstream.id, "integrations")}
           aria-label={label ? `Lark group: ${label}. Manage` : `Lark group: ${actionLabel}`}
@@ -526,7 +526,7 @@ export function WorkstreamLarkOverviewCard({
             ) : null}
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
           </span>
-        </button>
+        </Button>
       )}
       <p className="text-micro text-muted-foreground-3">
         {boundId

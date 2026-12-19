@@ -249,14 +249,14 @@ function Token({
     >
       <span className="truncate">{label}</span>
       {!disabled && (
-        <button
+        <Button variant="ghost"
           type="button"
           aria-label={`Remove ${label}`}
           onClick={onRemove}
           className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 outline-none hover:bg-secondary-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-border-3"
         >
           <X className="size-3" />
-        </button>
+        </Button>
       )}
     </span>
   );

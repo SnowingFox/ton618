@@ -579,7 +579,7 @@ export function McpSettings(): React.JSX.Element {
                     ).map((opt) => {
                       const off = opt.id === "workspace" && !canShare;
                       return (
-                        <button
+                        <Button variant="ghost"
                           key={opt.id}
                           type="button"
                           disabled={off}
@@ -593,27 +593,27 @@ export function McpSettings(): React.JSX.Element {
                           )}
                         >
                           {opt.label}
-                        </button>
+                        </Button>
                       );
                     })}
                   </div>
 
                   <div className="flex items-center gap-2 text-micro">
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => setAllSelected(true)}
                       className="cursor-pointer font-medium text-muted-foreground-1 hover:text-foreground"
                     >
                       Select all
-                    </button>
+                    </Button>
                     <span className="text-border-3">·</span>
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => setAllSelected(false)}
                       className="cursor-pointer font-medium text-muted-foreground-1 hover:text-foreground"
                     >
                       None
-                    </button>
+                    </Button>
                     <Button
                       type="button"
                       variant="ghost"
@@ -645,7 +645,7 @@ export function McpSettings(): React.JSX.Element {
                               key={`sk-${key}`}
                               className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 hover:bg-section/50"
                             >
-                              <input
+                              <Input
                                 type="checkbox"
                                 checked={Boolean(selectedSkills[key])}
                                 onChange={(e) =>
@@ -689,7 +689,7 @@ export function McpSettings(): React.JSX.Element {
                               key={`mcp-${key}`}
                               className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 hover:bg-section/50"
                             >
-                              <input
+                              <Input
                                 type="checkbox"
                                 checked={Boolean(selectedMcps[key])}
                                 onChange={(e) =>

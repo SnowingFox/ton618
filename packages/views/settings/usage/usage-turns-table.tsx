@@ -61,7 +61,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
       )}
     >
       {key ? (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => {
             setSort(key);
@@ -74,7 +74,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
         >
           {label}
           {sort === key && <ArrowDown className="size-3" />}
-        </button>
+        </Button>
       ) : (
         label
       )}
@@ -102,7 +102,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
           <div className="flex items-center gap-1 border-b-[0.5px] border-border-1 px-3 py-1.5 text-micro text-muted-foreground-2">
             <span className="mr-1">Sort</span>
             {(["time", "tokens", "cost"] as const).map((key) => (
-              <button
+              <Button variant="ghost"
                 key={key}
                 type="button"
                 aria-pressed={sort === key}
@@ -116,7 +116,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
                 )}
               >
                 {key}
-              </button>
+              </Button>
             ))}
           </div>
           {rows.map(({ turn, index }) => (

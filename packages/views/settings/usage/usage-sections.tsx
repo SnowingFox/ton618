@@ -8,6 +8,7 @@ import type {
   UsageTotals,
 } from "@ton618/core";
 import {
+  Button,
   HarnessLogo,
   ModelLogo,
   Skeleton,
@@ -346,7 +347,7 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
                 { id: "cloud", label: "Cloud" },
               ] as const
             ).map((tab) => (
-              <button
+              <Button variant="ghost"
                 key={tab.id}
                 type="button"
                 role="tab"
@@ -363,7 +364,7 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
                 )}
               >
                 {tab.label}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -529,13 +530,13 @@ export const BreakdownCard = React.memo(function BreakdownCard({
             );
           })}
           {rows.length > 6 && (
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={() => setShowAll((v) => !v)}
               className="w-fit cursor-pointer text-caption text-muted-foreground-2 hover:text-foreground"
             >
               {showAll ? "Show less" : `Show ${rows.length - 6} more`}
-            </button>
+            </Button>
           )}
         </div>
       )}

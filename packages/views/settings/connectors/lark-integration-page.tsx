@@ -251,7 +251,7 @@ function LarkBotRow({
   const captainName = captain?.title || c.botName || c.botId.slice(0, 8);
   const botName = c.lark?.botName || c.name;
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       data-slot="lark-bot-row"
       onClick={() => openCaptainSettings(c.botId, "integrations")}
@@ -287,7 +287,7 @@ function LarkBotRow({
         </span>
       </span>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground-1" />
-    </button>
+    </Button>
   );
 }
 
@@ -338,9 +338,9 @@ function YourLinkedAccounts(): React.JSX.Element {
         ) : q.error ? (
           <div className="px-4 py-3 text-caption text-muted-foreground-2">
             Couldn’t load linked accounts.{" "}
-            <button type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void q.refetch()}>
+            <Button variant="ghost" type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void q.refetch()}>
               Retry
-            </button>
+            </Button>
           </div>
         ) : list.length === 0 ? (
           <div className="px-4 py-3 text-caption text-muted-foreground-2">None. Message a captain’s bot in Feishu to link yours.</div>

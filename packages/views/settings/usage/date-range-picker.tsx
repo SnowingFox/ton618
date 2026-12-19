@@ -147,7 +147,7 @@ export function DateRangePicker({
                     )}
                   />
                 )}
-                <button
+                <Button variant="ghost"
                   type="button"
                   disabled={future}
                   aria-pressed={isEdge}
@@ -171,7 +171,7 @@ export function DateRangePicker({
                   )}
                 >
                   {Number(cell.iso.slice(8))}
-                </button>
+                </Button>
               </div>
             );
           })}
@@ -209,9 +209,9 @@ export function DateRangePicker({
   if (isPhone) {
     return (
       <>
-        <button type="button" className={triggerClass} onClick={() => setOpen(true)} aria-label="Custom range">
+        <Button variant="ghost" type="button" className={triggerClass} onClick={() => setOpen(true)} aria-label="Custom range">
           {triggerContent}
-        </button>
+        </Button>
         <PhoneSheet open={open} onOpenChange={setOpen} title="Custom range">
           <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 pt-2">{calendar}</div>
         </PhoneSheet>
@@ -221,7 +221,7 @@ export function DateRangePicker({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<button type="button" className={triggerClass} />}>
+      <PopoverTrigger render={<Button variant="ghost" type="button" className={triggerClass} />}>
         {triggerContent}
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64 gap-1 p-2">

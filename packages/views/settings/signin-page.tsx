@@ -502,7 +502,7 @@ export function SignInPage(): React.JSX.Element {
                 <form onSubmit={(e) => void handleVerifyCode(e)} className="flex flex-col gap-4">
                   <div className="flex items-center justify-between gap-2 rounded-md bg-section px-3 py-2 text-caption">
                     <span className="truncate font-medium text-foreground">{email}</span>
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => {
                         setStep("email");
@@ -513,7 +513,7 @@ export function SignInPage(): React.JSX.Element {
                     >
                       <ArrowLeft className="size-3" />
                       <span>Change</span>
-                    </button>
+                    </Button>
                   </div>
 
                   <div className="flex flex-col gap-1.5">
@@ -563,14 +563,14 @@ export function SignInPage(): React.JSX.Element {
                         Resend in {String(cooldown).padStart(2, "0")}s
                       </span>
                     ) : (
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         disabled={startOtp.isPending}
                         onClick={handleResendCode}
                         className="cursor-pointer font-medium text-foreground underline-offset-4 hover:underline disabled:opacity-50"
                       >
                         {startOtp.isPending ? "Sending…" : "Resend code"}
-                      </button>
+                      </Button>
                     )}
                   </div>
 

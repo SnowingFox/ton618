@@ -186,13 +186,13 @@ export function UpdatesSettings(): React.JSX.Element {
                         ? `Version v${status.version} is available.`
                         : `Version v${status.version} is available and downloading…`}
                     </span>
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => void platform.openExternal(releaseUrl)}
                       className="cursor-pointer underline underline-offset-2 text-muted-foreground-1 hover:text-foreground"
                     >
                       Release notes
-                    </button>
+                    </Button>
                   </div>
                 )}
 
@@ -229,13 +229,13 @@ export function UpdatesSettings(): React.JSX.Element {
                         ? `Restarting to install v${status.version}…`
                         : `Version v${status.version} is ready to install.`}
                     </span>
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => void platform.openExternal(releaseUrl)}
                       className="cursor-pointer underline underline-offset-2 text-muted-foreground-1 hover:text-foreground"
                     >
                       Release notes
-                    </button>
+                    </Button>
                   </div>
                 )}
 
