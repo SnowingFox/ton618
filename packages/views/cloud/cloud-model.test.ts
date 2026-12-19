@@ -4,7 +4,6 @@ import {
   runtimeSwitchError,
   cloudDevicesRow,
   cloudEndReasonLabel,
-  cloudFooterState,
   cloudRunMs,
   cloudServiceLabel,
   cloudStateMeta,
@@ -41,18 +40,24 @@ function ev(id: number, type: string, at: string, extra: Partial<CloudSandboxEve
 }
 
 describe("cloudStateMeta", () => {
-  test("running + busy reads Working with a loader", () => {
-    const meta = cloudStateMeta(sandbox({ busy: true }));
-    expect(meta.label).toBe("Working");
-    expect(meta.live).toBe(true);
+  test("distinguishes a busy turn from idle compute", () => {
+    expect(cloudStateMeta(sandbox({ busy: true })).label).toBe("Running");
+    expect(cloudStateMeta(sandbox()).label).toBe("Idle");
   });
-  test("an unreachable service never reads Failed", () => {
-    expect(cloudStateMeta(sandbox({ display: "paused", unavailable: true })).label).toBe("Unavailable");
-    expect(cloudStateMeta(sandbox({ display: "ended", unavailable: true })).label).toBe("Ended");
+  test("paused, gone, failed and unreachable all sleep until another message", () => {
+    for (const display of ["paused", "ended", "failed", "unavailable"] as const) {
+      expect(cloudStateMeta(sandbox({ display })).label).toBe("Sleeping");
+    }
+    expect(cloudStateMeta(sandbox({ unavailable: true })).label).toBe("Sleeping");
+    expect(cloudStateMeta(null).label).toBe("Sleeping");
   });
-  test("starting is live, paused is not", () => {
-    expect(cloudStateMeta(sandbox({ display: "starting" })).live).toBe(true);
-    expect(cloudStateMeta(sandbox({ display: "paused" })).live).toBe(false);
+  test("the active turn bridges startup, failover, and the ready event before a sandbox refresh", () => {
+    expect(cloudStateMeta(sandbox({ display: "starting" })).label).toBe("Waking");
+    for (const stage of ["requesting", "starting", "resuming", "connecting", "unavailable"] as const) {
+      expect(cloudStateMeta(sandbox({ display: "paused" }), stage).label).toBe("Waking");
+    }
+    expect(cloudStateMeta(null, "ready").label).toBe("Running");
+    expect(cloudStateMeta(null, "failed").label).toBe("Sleeping");
   });
 });
 
@@ -195,13 +200,6 @@ describe("devices row and footer", () => {
     expect(cloudDevicesRow(config({ running: 2 })).summary).toBe("E2B · 2 running");
     expect(cloudDevicesRow(config({ enabled: false })).summary).toBe("Not set up");
   });
-  test("footer state follows the turn stage first", () => {
-    expect(cloudFooterState(null, "requesting")?.label).toBe("Starting…");
-    expect(cloudFooterState(sandbox({ state: "paused", display: "paused" }), "resuming")?.label).toBe("Resuming…");
-    expect(cloudFooterState(sandbox({ state: "paused", display: "paused" }))?.label).toBe("Paused");
-    expect(cloudFooterState(sandbox({ state: "killed", display: "ended" }))).toBeNull();
-    expect(cloudFooterState(null)).toBeNull();
-  });
 });
 
 describe("review nits (captain)", () => {
@@ -229,12 +227,6 @@ describe("review nits (captain)", () => {
     ]);
     expect(rows[0]).toMatchObject({ label: "Saved work", detail: "ton/fix-login @ 5d1e9a0" });
     expect(rows[1]).toMatchObject({ label: "Ended", detail: "Idle timeout · ran 47m 50s" });
-  });
-  test("state dots use muted tones", () => {
-    for (const display of ["failed", "unavailable", "running"] as const) {
-      const meta = cloudStateMeta(sandbox({ display, unavailable: display === "unavailable" }));
-      expect(meta.dotClass).toMatch(/\/\d{2}$/);
-    }
   });
 });
 

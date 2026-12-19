@@ -119,7 +119,6 @@ export function TargetFooterPopover(props: TargetFooterPopoverProps): React.JSX.
       <CloudTargetFooter
         thread={thread}
         branch={props.branch}
-        branchPr={props.branchPr}
         isStreaming={props.isStreaming}
         sandboxStatus={props.sandboxStatus}
       />

@@ -10,6 +10,7 @@ import {
   Laptop,
   MoreHorizontal,
   Pause,
+  Play,
   Server,
   Square,
   TimerReset,
@@ -20,6 +21,7 @@ import {
   useExtendCloudSandbox,
   useKillCloudSandbox,
   usePauseCloudSandbox,
+  useResumeCloudSandbox,
   useProjects,
   useTargets,
   useThreadCloudUsage,
@@ -28,9 +30,7 @@ import {
   useWhoAmI,
   type CloudConfig,
   type CloudSandbox,
-  type CloudThreadUsage,
   type ExecutionTarget,
-  type PullRequestInfo,
   type Thread,
   type TurnRecord,
 } from "@ton618/core";
@@ -42,7 +42,6 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  DurationRoll,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -51,40 +50,20 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
-import {
-  cloudFooterRows,
-  cloudFooterState,
-  cloudServiceLabel,
-  cloudStateMeta,
-  formatCloudSize,
-  isCloudSandboxLive,
-  runtimeSwitchError,
-  isCloudSandboxTicking,
-  shortRequestId,
-} from "../cloud/cloud-model";
-import { CopyableId } from "../cloud/cloud-state";
+import { cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, type CloudStateMeta } from "../cloud/cloud-model";
 import { CloudStateMark } from "../cloud/cloud-state";
-import { PullRequestBadge } from "../git/pr-badge";
 import { useNavigation } from "../navigation";
-import { useNow } from "../machines/use-live-ui";
 import { useThreadReadOnly } from "./thread-read-only";
 
-/**
- * The composer footer for a thread in the cloud (TON-204, design §8.1): "☁ Cloud · Running ˄"
- * with the sandbox's live state, and an upward popover with what it runs on, how long it ran,
- * when it pauses, and the owner's ⋯ (Extend, Pause now, End sandbox). Size has no picker here;
- * it comes from the project's setup.
- */
+/** The footer and its popover share one status. Details live in Cloud history. */
 export function CloudTargetFooter({
   thread,
   branch,
-  branchPr,
   isStreaming = false,
   sandboxStatus,
 }: {
   thread: Thread;
   branch?: string;
-  branchPr?: PullRequestInfo;
   isStreaming?: boolean;
   /** The live turn's sandbox stage (sandbox_status), until ready. */
   sandboxStatus?: TurnRecord["sandboxStatus"];
@@ -93,15 +72,10 @@ export function CloudTargetFooter({
   const [view, setView] = React.useState<"summary" | "runtime">("summary");
   const sandboxQuery = useThreadSandbox(thread.id);
   const configQuery = useCloudConfig();
-  // The thread's sandboxes (count, cost) and its newest one, live or ended: refetched while the
-  // popover is open so it follows a sandbox that ended or a new one that started (TON-209).
-  const usageQuery = useThreadCloudUsage(thread.id, { enabled: open, refetchInterval: open ? 15_000 : false });
   const sandbox = sandboxQuery.data ?? null;
-  const state = cloudFooterState(sandbox, sandboxStatus?.stage);
-  const failedStage = sandboxStatus?.stage === "failed";
-  const ticking = Boolean(sandbox && isCloudSandboxTicking(sandbox));
-  // Ticks while open: "Running for" counts up and "Ends in" counts down between server updates.
-  const now = useNow(1000, open && (ticking || Boolean(sandbox?.expiresAt)));
+  const state = cloudStateMeta(sandbox, sandboxStatus?.stage);
+  // Only need the last record for the history link after the live sandbox has gone away.
+  const usageQuery = useThreadCloudUsage(thread.id, { enabled: open && !sandbox });
   const { refetch: refetchSandbox } = sandboxQuery;
   // A sandbox that started or ended while the popover was closed: refresh on open.
   React.useEffect(() => {
@@ -109,8 +83,6 @@ export function CloudTargetFooter({
   }, [open, refetchSandbox]);
 
   if (sandboxQuery.isLoading && !sandboxStatus) return <CloudFooterSkeleton />;
-
-  const effectiveBranch = branch || thread.branch;
 
   return (
     <Popover
@@ -125,53 +97,26 @@ export function CloudTargetFooter({
           <button
             type="button"
             data-slot="composer-target-footer"
-            data-cloud-state={state?.label ?? "none"}
+            data-cloud-state={state.label}
             className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground"
           />
         }
       >
         <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
         <span className="font-medium text-foreground/85">Cloud</span>
-        {(state || failedStage) && (
-          <>
-            <span className="text-muted-foreground-3" aria-hidden="true">
-              ·
-            </span>
-            {state?.live ? (
-              <TextShimmer data-slot="footer-cloud-state" tone="secondary" className="shrink-0">
-                {state.label}
-              </TextShimmer>
-            ) : (
-              <span data-slot="footer-cloud-state" className="shrink-0 text-muted-foreground-1">
-                {failedStage ? "Couldn't start" : state?.label}
-              </span>
-            )}
-          </>
+        <span className="text-muted-foreground-3" aria-hidden="true">·</span>
+        {state.tone === "waking" ? (
+          <TextShimmer data-slot="footer-cloud-state" tone="secondary" className="shrink-0">
+            {state.label}
+          </TextShimmer>
+        ) : (
+          <span data-slot="footer-cloud-state" className="shrink-0 text-muted-foreground-1">{state.label}</span>
         )}
-        {effectiveBranch && (
-          <>
-            <span className="text-muted-foreground-3" aria-hidden="true">
-              ·
-            </span>
-            <span className="inline-flex max-w-[160px] items-center gap-0.5 truncate font-mono text-micro text-muted-foreground-1">
-              <GitBranch className="size-3 shrink-0 text-muted-foreground-3" />
-              <span className="truncate">{effectiveBranch}</span>
-            </span>
-          </>
+        {(state.tone === "running" || state.tone === "waking") && (
+          <span aria-hidden="true" className="inline-flex size-3 shrink-0 items-center justify-center">
+            <CloudStateMark meta={state} size={9} />
+          </span>
         )}
-        <span className="inline-flex size-3 shrink-0 items-center justify-center">
-          {state?.live ? (
-            <DotGridLoader size={9} label={state.label} className="text-muted-foreground-1" />
-          ) : (
-            <span
-              aria-label={state?.label ?? "Cloud"}
-              className={cn(
-                "size-1.5 rounded-full",
-                failedStage ? "bg-destructive/60" : (state?.dotClass ?? "bg-muted-foreground-3"),
-              )}
-            />
-          )}
-        </span>
         <ChevronUp
           className={cn(
             "size-3 shrink-0 text-muted-foreground-3 transition-transform duration-150 motion-reduce:transition-none",
@@ -202,12 +147,10 @@ export function CloudTargetFooter({
           <CloudFooterSummary
             thread={thread}
             sandbox={sandbox}
-            usage={usageQuery.data}
+            state={state}
+            historyId={sandboxStatus?.sandboxId ?? sandbox?.id ?? usageQuery.data?.latest?.id}
             config={configQuery.data}
-            sandboxStatus={sandboxStatus}
-            branch={effectiveBranch}
-            branchPr={branchPr}
-            now={now}
+            branch={branch}
             onSwitch={() => setView("runtime")}
             onClose={() => setOpen(false)}
           />
@@ -227,8 +170,7 @@ export function CloudFooterSkeleton(): React.JSX.Element {
     >
       <Cloud className="size-3.5 text-muted-foreground-3" />
       <Skeleton className="h-3 w-24 rounded-[3px]" />
-      <Skeleton className="h-3 w-20 rounded-[3px]" />
-      <Skeleton className="size-1.5 rounded-full" />
+      <Skeleton className="size-3 rounded-[3px]" />
     </div>
   );
 }
@@ -236,72 +178,25 @@ export function CloudFooterSkeleton(): React.JSX.Element {
 export function CloudFooterSummary({
   thread,
   sandbox,
-  usage,
+  state,
+  historyId,
   config,
-  sandboxStatus,
-  branch,
-  branchPr,
-  now,
+  branch = thread.branch,
   onSwitch,
   onClose,
 }: {
   thread: Thread;
   sandbox: CloudSandbox | null;
-  usage?: CloudThreadUsage;
+  state: CloudStateMeta;
+  historyId?: string;
   config: CloudConfig | undefined;
-  sandboxStatus?: TurnRecord["sandboxStatus"];
   branch?: string;
-  branchPr?: PullRequestInfo;
-  now: number;
   onSwitch: () => void;
   onClose: () => void;
 }): React.JSX.Element {
   const nav = useNavigation();
   const readOnly = useThreadReadOnly();
   const live = sandbox && isCloudSandboxLive(sandbox) ? sandbox : null;
-  const meta = live ? cloudStateMeta(live) : null;
-  const sizes = config?.sizes ?? [];
-  const sizeText = live
-    ? formatCloudSize(live, sizes)
-    : formatCloudSize({ size: config?.defaultSize }, sizes);
-  const provider = live ? cloudServiceLabel(live) : config?.provider?.label;
-  const starting = sandboxStatus && sandboxStatus.stage !== "ready" && sandboxStatus.stage !== "failed";
-  const latest = usage?.latest ?? null;
-  const ended = !live && latest && !isCloudSandboxLive(latest) && !starting ? latest : null;
-
-  let badge: React.ReactNode;
-  if (starting) {
-    badge = (
-      <span className="inline-flex items-center gap-1.5">
-        <DotGridLoader size={9} label="Starting" className="text-muted-foreground-1" />
-        <span>{sandboxStatus?.stage === "resuming" ? "Resuming" : "Starting"}</span>
-      </span>
-    );
-  } else if (meta) {
-    badge = (
-      <span className="inline-flex items-center gap-1.5">
-        <CloudStateMark meta={meta} size={9} />
-        <span>{meta.label}</span>
-      </span>
-    );
-  } else if (ended) {
-    badge = <span className="text-muted-foreground-2">Ended</span>;
-  } else {
-    badge = <span className="text-muted-foreground-2">Not started</span>;
-  }
-
-  const rows = cloudFooterRows({
-    live,
-    latest,
-    usage,
-    idleAction: config?.limits.idleAction,
-    idleAfterSeconds: config?.limits.idleAfterSeconds,
-    pausedRetentionSeconds: config?.limits.pausedRetentionSeconds,
-    starting: Boolean(starting),
-    now,
-  });
-  // The sandbox the rows describe (its id and request id, for debugging).
-  const shown = live ?? ended;
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -312,65 +207,24 @@ export function CloudFooterSummary({
             Cloud
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-foreground/85">
-            {badge}
+            {state.label}
             {live && !readOnly && <CloudOwnerMenu sandbox={live} config={config} />}
           </span>
         </div>
-        {(provider || sizeText) && (
-          <span className="truncate text-caption text-muted-foreground-2 tabular-nums">
-            {[provider, sizeText].filter(Boolean).join(" · ")}
-          </span>
-        )}
-        {(branch || branchPr) && (
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground-3">
-            {branch && (
-              <span className="inline-flex items-center gap-1 font-mono text-muted-foreground-2">
-                <GitBranch className="size-3" />
-                <span>{branch}</span>
-              </span>
-            )}
-            {branchPr && (
-              <>
-                {branch && <span aria-hidden="true">·</span>}
-                <PullRequestBadge pr={branchPr} />
-              </>
-            )}
+        {branch && (
+          <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground-2">
+            <GitBranch className="size-3 shrink-0" />
+            <span className="truncate" title={branch}>{branch}</span>
           </span>
         )}
       </div>
-
-      {rows.length > 0 && (
-        <dl
-          data-slot="footer-cloud-rows"
-          data-sandbox-id={shown?.id ?? ""}
-          className="flex flex-col gap-1 border-b-[0.5px] border-border-1 px-3.5 py-2.5 text-caption"
-        >
-          {rows.map((r) => (
-            <div key={r.key} data-row={r.key} className="flex items-baseline justify-between gap-3">
-              <dt className="shrink-0 text-muted-foreground-2">{r.label}</dt>
-              <dd className="min-w-0 truncate text-right text-foreground/85 tabular-nums">
-                {r.kind === "duration" ? <DurationRoll ms={r.ms ?? 0} /> : r.text}
-              </dd>
-            </div>
-          ))}
-          {shown?.requestId && (
-            <div data-row="request" className="flex items-baseline justify-between gap-3">
-              <dt className="shrink-0 text-muted-foreground-2">Request</dt>
-              <dd className="min-w-0 text-right text-muted-foreground-1">
-                <CopyableId value={shown.requestId} display={shortRequestId(shown.requestId)} label="Request ID" className="text-[12px]" />
-              </dd>
-            </div>
-          )}
-        </dl>
-      )}
-
       <div className="flex flex-col p-1.5">
         <button
           type="button"
           data-slot="footer-cloud-history"
           onClick={() => {
             onClose();
-            nav.push(shown ? `/devices/cloud/${encodeURIComponent(shown.id)}` : `/devices/cloud`);
+            nav.push(historyId ? `/devices/cloud/${encodeURIComponent(historyId)}` : "/devices/cloud");
           }}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
         >
@@ -391,14 +245,11 @@ export function CloudFooterSummary({
           </button>
         )}
       </div>
-      {thread.runOn === "cloud" && !live && sandboxStatus?.requestId && (
-        <span className="sr-only">Request {sandboxStatus.requestId}</span>
-      )}
     </div>
   );
 }
 
-/** ⋯ in the popover header for the sandbox owner (or an admin): Extend, Pause now, End. */
+/** ⋯ in the popover header for the sandbox owner (or an admin): Wake or keep awake, pause, end. */
 function CloudOwnerMenu({
   sandbox,
   config,
@@ -408,6 +259,7 @@ function CloudOwnerMenu({
 }): React.JSX.Element | null {
   const whoami = useWhoAmI();
   const pause = usePauseCloudSandbox();
+  const resume = useResumeCloudSandbox();
   const extend = useExtendCloudSandbox();
   const kill = useKillCloudSandbox();
   const [confirmEnd, setConfirmEnd] = React.useState(false);
@@ -436,6 +288,15 @@ function CloudOwnerMenu({
         <MoreHorizontal className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side="top" className="w-52 flat-overlay">
+        {sandbox.state === "paused" && (
+          <DropdownMenuItem
+            disabled={resume.isPending || sandbox.unavailable}
+            onClick={() => resume.mutate({ id: sandbox.id }, { onError: onErr })}
+          >
+            <Play className="size-3.5" />
+            Wake
+          </DropdownMenuItem>
+        )}
         {running && (
           <DropdownMenuItem
             disabled={extend.isPending}
@@ -444,7 +305,7 @@ function CloudOwnerMenu({
             }
           >
             <TimerReset className="size-3.5" />
-            <span className="flex-1">Extend 1 hour</span>
+            <span className="flex-1">Keep awake for 1 hour</span>
           </DropdownMenuItem>
         )}
         {running && (
@@ -457,7 +318,7 @@ function CloudOwnerMenu({
             {sandbox.busy && <span className="text-micro text-muted-foreground-3">after the turn</span>}
           </DropdownMenuItem>
         )}
-        {running && <DropdownMenuSeparator />}
+        {(running || sandbox.state === "paused") && <DropdownMenuSeparator />}
         {confirmEnd ? (
           <DropdownMenuItem
             closeOnClick

@@ -13,12 +13,8 @@ import {
   type Thread,
 } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
-import { cloudFooterRows } from "../cloud/cloud-model";
-import { CloudFooterSummary } from "./cloud-footer";
-
-// TON-209 (owner: 「这个我发现重新激活 sandbox 这里并不好更新哎」): the Cloud popover follows the
-// thread's current sandbox from cloud_sandbox.updated events, ticks, says when a sandbox ended
-// and switches to the next one without a reload.
+import { cloudStateMeta } from "../cloud/cloud-model";
+import { CloudFooterSummary, CloudTargetFooter } from "./cloud-footer";
 
 const PLATFORM: PlatformAdapter = {
   isDesktop: false,
@@ -82,7 +78,7 @@ function event(sb: CloudSandbox) {
 }
 
 /** Render the open popover's summary from the query cache, the way CloudTargetFooter does. */
-function renderOpen(qc: ReturnType<typeof createDefaultQueryClient>, now: number): string {
+function renderOpen(qc: ReturnType<typeof createDefaultQueryClient>): string {
   const sb = qc.getQueryData<CloudSandbox | null>(queryKeys.cloud.thread("th1")) ?? null;
   const usage = qc.getQueryData<CloudThreadUsage>(queryKeys.cloud.threadUsage("th1"));
   return renderToStaticMarkup(
@@ -91,10 +87,10 @@ function renderOpen(qc: ReturnType<typeof createDefaultQueryClient>, now: number
         <CloudFooterSummary
           thread={THREAD}
           sandbox={sb}
-          usage={usage}
+          state={cloudStateMeta(sb)}
+          historyId={sb?.id ?? usage?.latest?.id}
           config={CONFIG}
           branch={THREAD.branch}
-          now={now}
           onSwitch={() => undefined}
           onClose={() => undefined}
         />
@@ -103,53 +99,46 @@ function renderOpen(qc: ReturnType<typeof createDefaultQueryClient>, now: number
   );
 }
 
-function rowsOf(html: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const m of html.matchAll(/data-row="([a-z]+)"[^>]*><dt[^>]*>([^<]*)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)) {
-    out[m[1]!] = m[3]!.replace(/<[^>]+>/g, "").trim();
-  }
-  return out;
-}
-
-describe("Cloud popover follows the thread's current sandbox (TON-209)", () => {
-  test("switches sandboxes under an open popover without a reload", () => {
+describe("Cloud footer and popover", () => {
+  test("the summary follows the current sandbox without leaking diagnostics", () => {
     const qc = createDefaultQueryClient();
     const first = sandbox("sbx_a");
     qc.setQueryData(queryKeys.cloud.thread("th1"), first);
-    qc.setQueryData<CloudThreadUsage>(queryKeys.cloud.threadUsage("th1"), {
-      sandboxes: 1, runs: 1, runSeconds: 334, costMicros: 30_000, showsCost: true, latest: first,
-    });
-    let html = renderOpen(qc, NOW);
-    expect(html).toContain('data-sandbox-id="sbx_a"');
-    expect(rowsOf(html).ends).toBe("in 3m");
-
-    // The keep-alive moves the deadline: "Ends" follows the event.
-    applyWorkspaceEventToQueryClient(qc, event({ ...first, expiresAt: iso(290_000) }));
-    expect(rowsOf(renderOpen(qc, NOW)).ends).toBe("in 5m");
-
-    // Idle kill: "Ended · idle timeout", the next message starts a new one.
-    const killed = { ...first, state: "killed", display: "ended", endReason: "idle", endedAt: iso(-1_000), expiresAt: undefined } as CloudSandbox;
+    const html = renderOpen(qc);
+    expect(html).toContain("Idle");
+    expect(html).toContain(THREAD.branch!);
+    expect(html).toContain("Open in Cloud history");
+    expect(html).toContain("Continue on a device…");
+    for (const text of ["req_", "Request", "Running for", "This sandbox", "This thread", "E2B", "vCPU", "$0.03", "Ends"]) {
+      expect(html).not.toContain(text);
+    }
+    applyWorkspaceEventToQueryClient(qc, event({ ...first, busy: true }));
+    expect(renderOpen(qc)).toContain("Running");
+    const killed = sandbox("sbx_a", { state: "killed", display: "ended" });
     applyWorkspaceEventToQueryClient(qc, event(killed));
-    expect(qc.getQueryData(queryKeys.cloud.thread("th1"))).toBeNull();
-    html = renderOpen(qc, NOW);
-    const ended = rowsOf(html);
-    expect(ended.ended).toContain("idle timeout");
-    expect(ended.next).toBe("starts a new one");
-    expect(html).toContain('data-sandbox-id="sbx_a"');
+    expect(renderOpen(qc)).toContain("Sleeping");
+    applyWorkspaceEventToQueryClient(qc, event(sandbox("sbx_b", { state: "creating", display: "starting" })));
+    applyWorkspaceEventToQueryClient(qc, event(killed));
+    expect(renderOpen(qc)).toContain("Waking");
+  });
 
-    // The next message starts a new sandbox: the popover switches to it (id, request, 1 run).
-    const second = sandbox("sbx_b", { requestedAt: iso(-5_000), startedAt: iso(-4_000), lastRunningAt: iso(-4_000), meteredAt: iso(-4_000), runSeconds: 0, costMicros: 0, expiresAt: iso(300_000) });
-    applyWorkspaceEventToQueryClient(qc, event(second));
-    html = renderOpen(qc, NOW);
-    expect(html).toContain('data-sandbox-id="sbx_b"');
-    expect(html).toContain("req_sbx_b".slice(0, 8));
-    const rows = rowsOf(html);
-    expect(rows.running).toBeDefined();
-    expect(rows.ended).toBeUndefined();
-
-    // A late event about the old sandbox never overwrites the new one.
-    applyWorkspaceEventToQueryClient(qc, event({ ...killed, costMicros: 31_000 }));
-    expect((qc.getQueryData(queryKeys.cloud.thread("th1")) as CloudSandbox).id).toBe("sbx_b");
+  test("the chip shows the state, never the branch, with a dot or loader only for activity", () => {
+    for (const [label, sb] of [
+      ["Idle", sandbox("a")], ["Running", sandbox("a", { busy: true })],
+      ["Sleeping", null], ["Waking", sandbox("a", { display: "starting", state: "creating" })],
+    ] as const) {
+      const qc = createDefaultQueryClient();
+      qc.setQueryData(queryKeys.cloud.thread("th1"), sb);
+      const html = renderToStaticMarkup(
+        <CoreProvider platform={PLATFORM} queryClient={qc} autoConnectWorkspaceEvents={false}>
+          <CloudTargetFooter thread={THREAD} />
+        </CoreProvider>,
+      );
+      expect(html).toContain(`data-cloud-state="${label}"`);
+      expect(html).not.toContain(THREAD.branch!);
+      expect(html.includes('data-tone="running"')).toBe(label === "Running");
+      expect(html.includes('data-slot="dot-grid-loader"')).toBe(label === "Waking");
+    }
   });
 
   test("a new live sandbox replaces a cached one whose end was missed", () => {
@@ -158,22 +147,5 @@ describe("Cloud popover follows the thread's current sandbox (TON-209)", () => {
     // The kill of sbx_a never arrived (reconnect); the next message started sbx_b.
     applyWorkspaceEventToQueryClient(qc, event(sandbox("sbx_b", { requestedAt: iso(-5_000) })));
     expect((qc.getQueryData(queryKeys.cloud.thread("th1")) as CloudSandbox).id).toBe("sbx_b");
-  });
-
-  test("Running for ticks and This thread sums every sandbox", () => {
-    const live = sandbox("sbx_c");
-    const rowsAt = (now: number) =>
-      cloudFooterRows({ live, usage: { sandboxes: 3, costMicros: 90_000, showsCost: true }, idleAction: "kill", idleAfterSeconds: 300, now });
-    const a = rowsAt(NOW).find((r) => r.key === "running")!.ms!;
-    const b = rowsAt(NOW + 5_000).find((r) => r.key === "running")!.ms!;
-    expect(b - a).toBe(5_000);
-    const thread = rowsAt(NOW).find((r) => r.key === "thread")!;
-    expect(thread.text).toBe("3 sandboxes · $0.09");
-    // Busy (a turn holds it): the idle clock starts after the turn.
-    const busy = cloudFooterRows({ live: { ...live, busy: true }, idleAction: "kill", idleAfterSeconds: 300, now: NOW });
-    expect(busy.find((r) => r.key === "ends")!.text).toBe("5m idle after this turn");
-    // Viewers: no cost on the thread row.
-    const viewer = cloudFooterRows({ live, usage: { sandboxes: 2, costMicros: 0, showsCost: false }, now: NOW });
-    expect(viewer.find((r) => r.key === "thread")!.text).toBe("2 sandboxes");
   });
 });

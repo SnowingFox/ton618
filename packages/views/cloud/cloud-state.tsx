@@ -4,12 +4,7 @@ import type { CloudSandbox } from "@ton618/core";
 import { DotGridLoader, cn, copyText, toast } from "@ton618/ui";
 import { cloudStateMeta, type CloudStateMeta } from "./cloud-model";
 
-/**
- * Small shared Cloud pieces: the state mark (pixel loader while live, a muted dot otherwise) and
- * the copyable mono id (request id, sandbox id) the owner quotes when debugging.
- */
-
-/** The state's mark: DotGridLoader while starting or working, else a muted 6px dot. */
+/** History uses a muted mark for inactive states. Only Waking animates. */
 export function CloudStateMark({
   meta,
   size = 10,
@@ -19,7 +14,7 @@ export function CloudStateMark({
   size?: number;
   className?: string;
 }): React.JSX.Element {
-  if (meta.live) {
+  if (meta.tone === "waking") {
     return (
       <DotGridLoader
         size={size}
@@ -32,7 +27,7 @@ export function CloudStateMark({
     <span
       aria-hidden="true"
       data-tone={meta.tone}
-      className={cn("inline-block size-1.5 shrink-0 rounded-full", meta.dotClass, className)}
+      className={cn("inline-block size-1.5 shrink-0 rounded-full", meta.tone === "running" ? "bg-success/70" : "bg-muted-foreground-3", className)}
     />
   );
 }
@@ -55,7 +50,7 @@ export function CloudStateLabel({
       <span className="inline-flex size-3 shrink-0 items-center justify-center">
         <CloudStateMark meta={meta} />
       </span>
-      <span className={cn("truncate", meta.tone === "ended" ? "text-muted-foreground-1" : "text-foreground")}>
+      <span className={cn("truncate", meta.tone === "sleeping" ? "text-muted-foreground-1" : "text-foreground")}>
         {meta.label}
       </span>
     </span>

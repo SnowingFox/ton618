@@ -1,11 +1,10 @@
 import type {
   CloudConfig,
   CloudSandbox,
-  CloudSandboxDisplay,
+  SandboxStatusStage,
   CloudSandboxEvent,
   CloudSandboxStateFilter,
   CloudSize,
-  CloudThreadUsage,
   CloudUsage,
 } from "@ton618/core";
 import { formatDuration } from "@ton618/ui";
@@ -20,39 +19,26 @@ import { formatDuration } from "@ton618/ui";
 // State
 // ---------------------------------------------------------------------------
 
-/** What a row or chip says: the display group, plus "working" while a turn holds it. */
-export type CloudStateTone = "working" | CloudSandboxDisplay;
+/** The status shown on the thread, history rows and detail. Keep lifecycle details in history. */
+export const CLOUD_STATES = {
+  running: { tone: "running", label: "Running" },
+  idle: { tone: "idle", label: "Idle" },
+  sleeping: { tone: "sleeping", label: "Sleeping" },
+  waking: { tone: "waking", label: "Waking" },
+} as const;
+export type CloudStateMeta = (typeof CLOUD_STATES)[keyof typeof CLOUD_STATES];
 
-export interface CloudStateMeta {
-  tone: CloudStateTone;
-  label: string;
-  /** Pixel loader instead of a dot (starting, working). */
-  live: boolean;
-  /** Dot colour (muted; never saturated). */
-  dotClass: string;
-}
-
-const STATE_META: Record<CloudStateTone, Omit<CloudStateMeta, "tone">> = {
-  starting: { label: "Starting", live: true, dotClass: "bg-muted-foreground-2" },
-  working: { label: "Working", live: true, dotClass: "bg-success/70" },
-  running: { label: "Running", live: false, dotClass: "bg-success/70" },
-  paused: { label: "Paused", live: false, dotClass: "bg-muted-foreground-2" },
-  unavailable: { label: "Unavailable", live: false, dotClass: "bg-warning-fg/60" },
-  ended: { label: "Ended", live: false, dotClass: "bg-muted-foreground-3" },
-  failed: { label: "Failed", live: false, dotClass: "bg-destructive/60" },
-};
-
-/** The sandbox's chip: Starting · Working · Running · Paused · Unavailable · Ended · Failed. */
 export function cloudStateMeta(
-  sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable"> & { state?: CloudSandbox["state"] },
+  sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable"> | null,
+  stage?: SandboxStatusStage,
 ): CloudStateMeta {
-  let tone: CloudStateTone = sandbox.display;
-  if (sandbox.unavailable && tone !== "ended" && tone !== "failed") tone = "unavailable";
-  else if (tone === "running" && sandbox.busy) tone = "working";
-  const meta = { tone, ...STATE_META[tone] };
-  // Same group, more exact word for a paused sandbox coming back.
-  if (tone === "starting" && sandbox.state === "resuming") meta.label = "Resuming";
-  return meta;
+  // The active turn's stage can arrive before the new sandbox (including a service failover).
+  if (stage === "ready") return CLOUD_STATES.running;
+  if (stage && stage !== "failed") return CLOUD_STATES.waking;
+  if (!sandbox || sandbox.unavailable) return CLOUD_STATES.sleeping;
+  if (sandbox.display === "starting") return CLOUD_STATES.waking;
+  if (sandbox.display === "running") return sandbox.busy ? CLOUD_STATES.running : CLOUD_STATES.idle;
+  return CLOUD_STATES.sleeping;
 }
 
 /** A sandbox still holds (or is about to hold) provider resources. */
@@ -226,14 +212,6 @@ export function formatUntil(iso: string | undefined, now: number): string {
           ? `${Math.round(mins / 60)}h`
           : `${Math.round(mins / 1440)}d`;
   return diff >= 0 ? `in ${text}` : `${text} ago`;
-}
-
-/** "5m idle", "1h idle" from seconds. */
-export function formatIdleAfter(seconds: number | undefined): string {
-  if (!seconds || seconds <= 0) return "";
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m idle`;
-  const h = seconds / 3600;
-  return `${Number.isInteger(h) ? h : h.toFixed(1)}h idle`;
 }
 
 /** "7 days" from seconds. */
@@ -762,27 +740,6 @@ export function shortSandboxId(id: string): string {
   return id.length > 12 ? `${id.slice(0, 10)}…` : id;
 }
 
-/**
- * The composer footer chip after "Cloud": Starting… / Working / Running / Paused / Unavailable;
- * nothing when the thread has no live sandbox (the next message starts one).
- */
-export function cloudFooterState(
-  sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable" | "state"> | null | undefined,
-  turnStage?: string,
-): { label: string; live: boolean; dotClass: string } | null {
-  if (turnStage === "requesting" || turnStage === "starting" || turnStage === "connecting") {
-    return { label: "Starting…", live: true, dotClass: STATE_META.starting.dotClass };
-  }
-  if (turnStage === "resuming") return { label: "Resuming…", live: true, dotClass: STATE_META.starting.dotClass };
-  if (!sandbox || !isCloudSandboxLive(sandbox)) return null;
-  const meta = cloudStateMeta(sandbox);
-  if (meta.tone === "starting") {
-    return { label: sandbox.state === "resuming" ? "Resuming…" : "Starting…", live: true, dotClass: meta.dotClass };
-  }
-  if (meta.tone === "ended" || meta.tone === "failed") return null;
-  return { label: meta.label, live: false, dotClass: meta.dotClass };
-}
-
 // ---------------------------------------------------------------------------
 // Usage
 // ---------------------------------------------------------------------------
@@ -840,88 +797,4 @@ export function runtimeSwitchError(err: unknown): { quiet: boolean; message: str
   }
   if (e?.status === 403) return { quiet: true, message: "Only people who can edit this thread can move it." };
   return { quiet: false, message: e?.message || "Couldn't switch where this thread runs." };
-}
-
-// ---------------------------------------------------------------------------
-// Composer footer popover (TON-209: it follows the thread's current sandbox)
-// ---------------------------------------------------------------------------
-
-export interface CloudFooterRow {
-  key: string;
-  label: string;
-  /** "duration" rows render a ticking DurationRoll of `ms`; the rest are text. */
-  kind: "text" | "duration";
-  text?: string;
-  ms?: number;
-}
-
-/**
- * The popover's rows for the thread's current sandbox (live) or, after it ended, its newest one:
- * "Running for" (ticking), "Ends in" (moves with the keep-alive), "Ended · idle timeout · the next
- * message starts a new one", "This sandbox · 1 run · $0.03" and "This thread · 3 sandboxes ·
- * $0.09" (TON-209: the popover used to keep showing a cached first sandbox).
- */
-export function cloudFooterRows(input: {
-  live: CloudSandbox | null;
-  latest?: CloudSandbox | null;
-  usage?: Pick<CloudThreadUsage, "sandboxes" | "costMicros" | "showsCost"> | null;
-  idleAction?: "pause" | "kill";
-  idleAfterSeconds?: number;
-  pausedRetentionSeconds?: number;
-  starting?: boolean;
-  now: number;
-}): CloudFooterRow[] {
-  const { live, latest, usage, now } = input;
-  const pauses = input.idleAction === "pause";
-  const idle = formatIdleAfter(input.idleAfterSeconds);
-  const retention = formatRetention(input.pausedRetentionSeconds);
-  const rows: CloudFooterRow[] = [];
-  const text = (key: string, label: string, value: string) => {
-    if (value) rows.push({ key, label, kind: "text", text: value });
-  };
-  if (live && isCloudSandboxTicking(live)) {
-    rows.push({ key: "running", label: "Running for", kind: "duration", ms: cloudRunMs(live, now) });
-    if (live.busy) text("ends", pauses ? "Pauses" : "Ends", idle ? `${idle} after this turn` : "after this turn");
-    else if (live.expiresAt) text("ends", pauses ? "Pauses" : "Ends", formatUntil(live.expiresAt, now));
-    else if (idle) text("ends", pauses ? "Pauses after" : "Ends after", idle);
-  } else if (live && live.display === "paused") {
-    text("resumes", "Resumes", "on your next message");
-    if (live.expiresAt) text("deleted", "Deleted", formatUntil(live.expiresAt, now));
-  } else if (live?.unavailable) {
-    text("service", "Service", live.serviceProblem || "unreachable");
-  } else if (live && live.display === "starting") {
-    text("starting", "Starting", live.state === "resuming" ? "resuming the sandbox" : "a new sandbox");
-  } else if (!live && !input.starting) {
-    const ended = latest && !isCloudSandboxLive(latest) ? latest : null;
-    if (ended) {
-      const why = cloudEndReasonLabel(ended.endReason).toLowerCase();
-      const at = ended.endedAt ? formatUntil(ended.endedAt, now) : "";
-      text("ended", "Ended", [why, at].filter(Boolean).join(" · "));
-      text("next", "Next message", "starts a new one");
-    } else {
-      text("next", "Next message", "starts a sandbox");
-      if (idle) text("ends", pauses ? "Pauses after" : "Ends after", idle);
-    }
-  }
-  const sb = live ?? (latest && !isCloudSandboxLive(latest) ? latest : null);
-  if (sb && (sb.runs > 0 || sb.costMicros > 0)) {
-    text(
-      "sandbox",
-      "This sandbox",
-      [sb.runs > 0 ? `${sb.runs} ${sb.runs === 1 ? "run" : "runs"}` : "", sb.costMicros > 0 ? formatCloudCost(sb.costMicros) : ""]
-        .filter(Boolean)
-        .join(" · "),
-    );
-  }
-  if (usage && usage.sandboxes > 1) {
-    text(
-      "thread",
-      "This thread",
-      [`${usage.sandboxes} sandboxes`, usage.showsCost && usage.costMicros > 0 ? formatCloudCost(usage.costMicros) : ""]
-        .filter(Boolean)
-        .join(" · "),
-    );
-  }
-  if (!live && pauses && retention && !rows.some((r) => r.key === "ended")) text("kept", "Kept paused", retention);
-  return rows;
 }
