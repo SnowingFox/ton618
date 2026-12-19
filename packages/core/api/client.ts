@@ -45,6 +45,8 @@ import type {
   ChatGroup,
   Connector,
   ConnectorIdentity,
+  PutWorkstreamChatBindingInput,
+  WorkstreamChatBinding,
   ConnectorReplyFile,
   ConnectorReplyResult,
   ConversationFile,
@@ -4421,6 +4423,29 @@ export class Ton618ApiClient {
   async listConnectorGroups(connectorId: string, signal?: AbortSignal): Promise<ChatGroup[]> {
     const data = await this.request<unknown>(`/api/connectors/${enc(connectorId)}/groups`, { signal });
     return asArray<ChatGroup>(data);
+  }
+
+  /** Gets the single external chat group bound to a Workstream. */
+  getWorkstreamChatBinding(workstreamId: string, signal?: AbortSignal): Promise<WorkstreamChatBinding> {
+    return this.request<WorkstreamChatBinding>(`/api/workstreams/${enc(workstreamId)}/chat-binding`, { signal });
+  }
+
+  /** Binds a Workstream to one external chat group (Lark oc_…). */
+  putWorkstreamChatBinding(
+    workstreamId: string,
+    input: PutWorkstreamChatBindingInput,
+  ): Promise<WorkstreamChatBinding> {
+    return this.request<WorkstreamChatBinding>(`/api/workstreams/${enc(workstreamId)}/chat-binding`, {
+      method: "PUT",
+      body: input,
+    });
+  }
+
+  /** Unbinds a Workstream's external chat group. */
+  deleteWorkstreamChatBinding(workstreamId: string): Promise<void> {
+    return this.request<void>(`/api/workstreams/${enc(workstreamId)}/chat-binding`, {
+      method: "DELETE",
+    });
   }
 
   unlinkConnectorIdentity(connectorId: string, identityId: string): Promise<void> {

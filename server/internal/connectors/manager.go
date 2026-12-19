@@ -102,6 +102,19 @@ type Sender interface {
 	SendOrSteer(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.SendResult, error)
 }
 
+// QueueSender delivers a message into a Workstream thread, steering if the live turn belongs to
+// the same sender or queueing server-side when another member's turn is running (satisfied by
+// *turn.Coordinator, TON-228).
+type QueueSender interface {
+	SendOrQueue(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.QueueResult, error)
+}
+
+// ChatBindingStore reads persisted Workstream-to-chat-group bindings (satisfied by *db.DB).
+type ChatBindingStore interface {
+	GetChatBindingByConnector(ctx context.Context, connectorID string) (protocol.ChatBinding, error)
+	GetChatBindingByThread(ctx context.Context, threadID string) (protocol.ChatBinding, error)
+}
+
 // IdleWaiter waits until a thread has no live turn (optional on a Sender; the coordinator
 // implements it).
 type IdleWaiter interface {
@@ -610,7 +623,8 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	meta.LastMessageText = truncateRunes(firstNonEmpty(in.preview, in.text), 280)
 	meta.LastMessageAt = time.Now().UTC().Format(time.RFC3339Nano)
 	boundGroupID, boundGroupName := m.boundGroup(ctx, c)
-	directToBot := boundGroupID != ""
+	_, isWorkstream := m.isWorkstreamBot(ctx, c.BotID)
+	directToBot := boundGroupID != "" || isWorkstream
 	integration := !directToBot && m.integrationsEnabled(ctx, c)
 	threadID := c.BotID
 	if integration {
@@ -701,21 +715,41 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	if directToBot {
 		sourceTitle = oneLine(firstNonEmpty(convDisplayName, in.where), "")
 	}
+	startInput := turn.StartTurnInput{
+		Message:     msg,
+		Attachments: in.attachments,
+		UserID:      userID,
+		Source: &protocol.MessageSource{
+			Kind:              protocol.MessageSourceConnector,
+			Via:               string(c.Kind),
+			ConversationID:    conv.ID,
+			ExternalMessageID: in.meta.ReplyToMessageID,
+			Author:            oneLine(firstNonEmpty(in.senderName, in.sender), ""),
+			Title:             sourceTitle,
+		},
+	}
+	// Workstream threads queue messages server-side when another member's turn is running
+	// (TON-228 SendOrQueue), so no WaitThreadIdle loop is needed.
+	if isWorkstream {
+		if qs, ok := m.deps.Sender.(QueueSender); ok {
+			qres, qerr := qs.SendOrQueue(ctx, threadID, startInput)
+			if qerr != nil {
+				return conv.ID, fmt.Errorf("deliver to workstream %s: %w", c.BotID, qerr)
+			}
+			// Only update the conversation's active ReplyToMessageID when this message started or
+			// steered the live turn; if it was queued behind another member's turn, keep the
+			// running turn's reply target intact (the queued message carries its own ExternalMessageID).
+			if deferredUpsert && qres.Queued == nil {
+				if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
+					m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
+				}
+			}
+			return conv.ID, nil
+		}
+	}
 	waiter, canWait := m.deps.Sender.(IdleWaiter)
 	for attempt := 0; ; attempt++ {
-		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, turn.StartTurnInput{
-			Message:     msg,
-			Attachments: in.attachments,
-			UserID:      userID,
-			Source: &protocol.MessageSource{
-				Kind:              protocol.MessageSourceConnector,
-				Via:               string(c.Kind),
-				ConversationID:    conv.ID,
-				ExternalMessageID: in.meta.ReplyToMessageID,
-				Author:            oneLine(firstNonEmpty(in.senderName, in.sender), ""),
-				Title:             sourceTitle,
-			},
-		})
+		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, startInput)
 		if err == nil {
 			if deferredUpsert {
 				if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {

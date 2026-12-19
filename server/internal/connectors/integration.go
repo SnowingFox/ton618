@@ -94,8 +94,11 @@ func (l *conversationLocks) lock(id string) func() {
 }
 
 // integrationsEnabled reports whether this manager routes c's conversations to integration threads.
-// Bound-group (Workstream) connectors always route directly to their bot thread, never integration threads.
+// Bound-group and Workstream connectors always route directly to their bot thread, never integration threads.
 func (m *Manager) integrationsEnabled(ctx context.Context, c protocol.Connector) bool {
+	if _, isWS := m.isWorkstreamBot(ctx, c.BotID); isWS {
+		return false
+	}
 	if boundID, _ := m.boundGroup(ctx, c); boundID != "" {
 		return false
 	}

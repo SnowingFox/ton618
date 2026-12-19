@@ -236,7 +236,31 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 // queuedRunInput merges a queued run (one sender's consecutive messages) into one turn input.
 func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
 	head := run[0]
-	in := StartTurnInput{UserID: head.SenderUserID, Source: head.Source, Intent: head.Intent}
+	var src *protocol.MessageSource
+	if head.Source != nil {
+		cp := *head.Source
+		if cp.Kind == protocol.MessageSourceConnector && len(run) > 1 {
+			var ids []string
+			seen := make(map[string]bool, len(run))
+			for _, q := range run {
+				if q.Source == nil {
+					continue
+				}
+				if mid := strings.TrimSpace(q.Source.ExternalMessageID); mid != "" && !seen[mid] {
+					seen[mid] = true
+					ids = append(ids, mid)
+				}
+			}
+			if len(ids) > 0 {
+				cp.ExternalMessageID = ids[len(ids)-1]
+				if len(ids) > 1 {
+					cp.MergedMessageIDs = ids[:len(ids)-1]
+				}
+			}
+		}
+		src = &cp
+	}
+	in := StartTurnInput{UserID: head.SenderUserID, Source: src, Intent: head.Intent}
 	parts := make([]string, 0, len(run))
 	for _, q := range run {
 		if t := strings.TrimSpace(q.Message); t != "" {

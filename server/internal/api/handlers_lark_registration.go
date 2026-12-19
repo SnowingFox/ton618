@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -73,6 +74,14 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if !s.requireConnectorManager(w, r, botID) {
+		return
+	}
+	if err := s.checkWorkstreamSingleLarkConnector(r.Context(), workspaceID, botID, ""); err != nil {
+		if errors.Is(err, errWorkstreamSingleLark) {
+			writeError(w, http.StatusConflict, "workstream_single_lark_group", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 	name := strings.TrimSpace(in.Name)
@@ -192,6 +201,9 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		return updated.ID, nil
 	}
 
+	if err := s.checkWorkstreamSingleLarkConnector(ctx, workspaceID, botID, ""); err != nil {
+		return "", err
+	}
 	allowed := []string{}
 	enabled := true
 	connName := firstNonBlank(name, res.BotName)

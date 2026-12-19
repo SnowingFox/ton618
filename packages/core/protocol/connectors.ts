@@ -46,6 +46,23 @@ export interface ChatGroup {
   description?: string;
 }
 
+/** The single external chat group bound to a Workstream (TON-229). */
+export interface WorkstreamChatBinding {
+  available: boolean;
+  provider?: ConnectorKind | string;
+  name?: string;
+  connectorId?: string;
+  externalChatId?: string;
+  botName?: string;
+  status?: ConnectorStatus | string;
+}
+
+export interface PutWorkstreamChatBindingInput {
+  connectorId?: string;
+  externalChatId: string;
+  externalChatName?: string;
+}
+
 /** Who may use a Lark bot: every linked workspace member, or only listed people and groups. */
 export type LarkAccessMode = "members" | "allowlist";
 

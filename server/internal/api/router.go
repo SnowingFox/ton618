@@ -293,6 +293,9 @@ func NewServer(deps Dependencies) *Server {
 	if deps.Config.Stripe.Enabled() {
 		s.stripe = billing.NewStripeClient(deps.Config.Stripe, deps.DB)
 	}
+	if s.connectors != nil && s.db != nil {
+		s.SetWorkstreamChat(s.workstreamChatBinding)
+	}
 	if s.browserHost != nil {
 		// TON-135: a browser host belongs to the person who connected it.
 		s.browserHost.SetAuthorizer(s.authorizeBrowserHost)
@@ -844,6 +847,9 @@ func (s *Server) Router() http.Handler {
 		api.Patch("/workstreams/{id}", s.handleUpdateWorkstream)
 		api.Put("/workstreams/{id}/members", s.handleSetWorkstreamMembers)
 		api.Delete("/workstreams/{id}/members/me", s.handleLeaveWorkstream)
+		api.Get("/workstreams/{id}/chat-binding", s.handleGetWorkstreamChatBinding)
+		api.Put("/workstreams/{id}/chat-binding", s.handlePutWorkstreamChatBinding)
+		api.Delete("/workstreams/{id}/chat-binding", s.handleDeleteWorkstreamChatBinding)
 		api.Delete("/threads/{id}/queue/{queuedId}", s.handleWithdrawQueued)
 		api.Get("/captains", s.handleListCaptains)
 		api.Post("/captains", s.handleCreateCaptain)

@@ -54,6 +54,19 @@ type ChatGroup struct {
 	Description string `json:"description,omitempty"`
 }
 
+// ChatBinding binds one Workstream thread to exactly one external chat group (TON-229).
+type ChatBinding struct {
+	ID               string        `json:"id"`
+	WorkspaceID      string        `json:"workspaceId"`
+	ThreadID         string        `json:"threadId"`
+	ConnectorID      string        `json:"connectorId"`
+	Provider         ConnectorKind `json:"provider"`
+	ExternalChatID   string        `json:"externalChatId"`
+	ExternalChatName string        `json:"externalChatName,omitempty"`
+	CreatedAt        string        `json:"createdAt"`
+	UpdatedAt        string        `json:"updatedAt"`
+}
+
 // Who may use a Lark bot (LarkAccessPolicy.Mode).
 const (
 	// LarkAccessMembers: any sender linked to a ton618 account that is a member of the bot's

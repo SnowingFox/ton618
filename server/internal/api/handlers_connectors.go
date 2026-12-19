@@ -377,8 +377,27 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 	if !s.requireConnectorManager(w, r, c.BotID) {
 		return
 	}
+	if c.Kind == protocol.ConnectorKindLark {
+		if err := s.checkWorkstreamSingleLarkConnector(r.Context(), c.WorkspaceID, c.BotID, ""); err != nil {
+			if errors.Is(err, errWorkstreamSingleLark) {
+				writeError(w, http.StatusConflict, "workstream_single_lark_group", err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+	}
 	created, err := s.db.CreateConnector(r.Context(), c)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	if err := s.syncWorkstreamChatBinding(r.Context(), created); err != nil {
+		_ = s.db.DeleteConnector(r.Context(), created.ID)
+		if errors.Is(err, db.ErrChatGroupAlreadyBound) {
+			writeError(w, http.StatusConflict, "chat_group_already_bound", err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
@@ -393,6 +412,7 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "connector not found")
 		return
 	}
+	prevBotID := cur.BotID
 	if !s.requireConnectorManager(w, r, cur.BotID) {
 		return
 	}
@@ -419,6 +439,27 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		if !s.requireConnectorManager(w, r, cur.BotID) {
 			return
 		}
+		if cur.Kind == protocol.ConnectorKindLark {
+			if err := s.checkWorkstreamSingleLarkConnector(r.Context(), cur.WorkspaceID, cur.BotID, cur.ID); err != nil {
+				if errors.Is(err, errWorkstreamSingleLark) {
+					writeError(w, http.StatusConflict, "workstream_single_lark_group", err.Error())
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+				return
+			}
+		}
+	}
+	if prevBotID != cur.BotID {
+		_ = s.db.DeleteChatBindingByConnector(r.Context(), cur.ID)
+	}
+	if err := s.syncWorkstreamChatBinding(r.Context(), cur); err != nil {
+		if errors.Is(err, db.ErrChatGroupAlreadyBound) {
+			writeError(w, http.StatusConflict, "chat_group_already_bound", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
 	}
 	updated, err := s.db.UpdateConnector(r.Context(), cur)
 	if err != nil {

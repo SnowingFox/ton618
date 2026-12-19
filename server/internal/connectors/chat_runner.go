@@ -163,7 +163,13 @@ func (r *chatRunner) handle(ctx context.Context, msg ChatMessage) error {
 func (r *chatRunner) identify(ctx context.Context, msg ChatMessage) (string, bool, error) {
 	// Single bound group (Workstreams): enforce before linking so DMs and other groups never
 	// receive bind links or wake the workstream.
-	if boundID, _ := r.m.boundGroup(ctx, r.conn); boundID != "" {
+	wsThread, isWorkstream := r.m.isWorkstreamBot(ctx, r.conn.BotID)
+	boundID, _ := r.m.boundGroup(ctx, r.conn)
+	if isWorkstream && boundID == "" {
+		r.replyNotice(ctx, msg, "This workstream hasn't bound a "+r.provider.Label(r.conn)+" group yet. Bind one in ton618 first.")
+		return "", false, nil
+	}
+	if boundID != "" {
 		if msg.ChatKind == ChatKindDM {
 			r.replyNotice(ctx, msg, "This bot is bound to a single group and only answers @-mentions there.")
 			return "", false, nil
@@ -197,6 +203,10 @@ func (r *chatRunner) identify(ctx context.Context, msg ChatMessage) (string, boo
 	}
 	if !member {
 		r.replyNotice(ctx, msg, "Sorry, your ton618 account is no longer a member of the workspace this bot belongs to, so it can't take requests from you. Ask a workspace admin to invite you again.")
+		return "", false, nil
+	}
+	if isWorkstream && !protocol.IsWorkstreamMember(wsThread, userID) {
+		r.replyNotice(ctx, msg, "Sorry, you're not a member of this workstream. Ask its owner to invite you in ton618.")
 		return "", false, nil
 	}
 	if checker, ok := r.provider.(ChatAccessChecker); ok {
@@ -784,8 +794,18 @@ func (m *Manager) DeliverLinkedChat(ctx context.Context, connectorID string, msg
 		msg.Provider = p.Kind()
 	}
 	r := &chatRunner{m: m, provider: p, conn: c, rep: &reporter{m: m, id: c.ID}}
-	if boundID, _ := m.boundGroup(ctx, c); boundID != "" && (msg.ChatKind == ChatKindDM || msg.ChatID != boundID) {
+	wsThread, isWorkstream := m.isWorkstreamBot(ctx, c.BotID)
+	boundID, _ := m.boundGroup(ctx, c)
+	if isWorkstream && boundID == "" {
+		r.replyNotice(ctx, msg, "You're linked, but this workstream hasn't bound a "+p.Label(c)+" group yet. Bind one in ton618 first.")
+		return nil
+	}
+	if boundID != "" && (msg.ChatKind == ChatKindDM || msg.ChatID != boundID) {
 		r.replyNotice(ctx, msg, "You're linked, but this bot is bound to a single group and only answers @-mentions there.")
+		return nil
+	}
+	if isWorkstream && !protocol.IsWorkstreamMember(wsThread, userID) {
+		r.replyNotice(ctx, msg, "You're linked, but you're not a member of this workstream. Ask its owner to invite you in ton618.")
 		return nil
 	}
 	if checker, ok := p.(ChatAccessChecker); ok {
@@ -894,7 +914,32 @@ func (m *Manager) ListGroups(ctx context.Context, connectorID string) ([]ChatGro
 	return lister.ListGroups(ctx, c)
 }
 
+func (m *Manager) isWorkstreamBot(ctx context.Context, botID string) (protocol.Thread, bool) {
+	if strings.TrimSpace(botID) == "" {
+		return protocol.Thread{}, false
+	}
+	tg, ok := m.deps.Store.(ThreadGetter)
+	if !ok {
+		return protocol.Thread{}, false
+	}
+	th, err := tg.GetThread(ctx, botID)
+	if err != nil {
+		return protocol.Thread{}, false
+	}
+	return th, protocol.IsWorkstream(th)
+}
+
 func (m *Manager) boundGroup(ctx context.Context, c protocol.Connector) (chatID, groupName string) {
+	if bs, ok := m.deps.Store.(ChatBindingStore); ok {
+		if b, err := bs.GetChatBindingByConnector(ctx, c.ID); err == nil && strings.TrimSpace(b.ExternalChatID) != "" {
+			return strings.TrimSpace(b.ExternalChatID), strings.TrimSpace(b.ExternalChatName)
+		}
+		if c.BotID != "" {
+			if b, err := bs.GetChatBindingByThread(ctx, c.BotID); err == nil && b.ConnectorID == c.ID && strings.TrimSpace(b.ExternalChatID) != "" {
+				return strings.TrimSpace(b.ExternalChatID), strings.TrimSpace(b.ExternalChatName)
+			}
+		}
+	}
 	p, ok := m.provider(c.Kind)
 	if !ok {
 		return "", ""
@@ -991,18 +1036,22 @@ func (m *Manager) NotifyTurnCompleted(th protocol.Thread, tr protocol.TurnRecord
 		if a := strings.TrimSpace(src.Author); a != "" {
 			entry.author = a
 		}
-		if mid := strings.TrimSpace(src.ExternalMessageID); mid != "" {
-			dup := false
+		addMsgID := func(raw string) {
+			mid := strings.TrimSpace(raw)
+			if mid == "" {
+				return
+			}
 			for _, existing := range entry.msgIDs {
 				if existing == mid {
-					dup = true
-					break
+					return
 				}
 			}
-			if !dup {
-				entry.msgIDs = append(entry.msgIDs, mid)
-			}
+			entry.msgIDs = append(entry.msgIDs, mid)
 		}
+		for _, mid := range src.MergedMessageIDs {
+			addMsgID(mid)
+		}
+		addMsgID(src.ExternalMessageID)
 	}
 	collect(tr.Source)
 	for _, src := range steerSources {

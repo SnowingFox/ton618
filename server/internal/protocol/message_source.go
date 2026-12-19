@@ -62,9 +62,10 @@ type MessageSource struct {
 	AuthorKind  string `json:"authorKind,omitempty"`
 
 	// connector
-	Via               string `json:"via,omitempty"`
-	ConversationID    string `json:"conversationId,omitempty"`
-	ExternalMessageID string `json:"externalMessageId,omitempty"`
+	Via               string   `json:"via,omitempty"`
+	ConversationID    string   `json:"conversationId,omitempty"`
+	ExternalMessageID string   `json:"externalMessageId,omitempty"`
+	MergedMessageIDs  []string `json:"mergedMessageIds,omitempty"`
 
 	// crew_update
 	Items []MessageSourceItem `json:"items,omitempty"`

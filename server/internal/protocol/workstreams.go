@@ -117,6 +117,14 @@ type WorkstreamChatBinding struct {
 	Provider string `json:"provider,omitempty"`
 	// Name is the bound group's name.
 	Name string `json:"name,omitempty"`
+	// ConnectorID is the workstream's chat connector id when connected.
+	ConnectorID string `json:"connectorId,omitempty"`
+	// ExternalChatID is the bound group's platform chat id (e.g. Lark "oc_...").
+	ExternalChatID string `json:"externalChatId,omitempty"`
+	// BotName is the connected bot's display name on the chat platform.
+	BotName string `json:"botName,omitempty"`
+	// Status is the connector's status (running | starting | error | disabled | stopped).
+	Status string `json:"status,omitempty"`
 }
 
 // Error codes of the workstream rules.
