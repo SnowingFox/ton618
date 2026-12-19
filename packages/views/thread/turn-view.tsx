@@ -597,6 +597,8 @@ function ChatCaptainFrame({
   stepCount,
   durationMs,
   turnId,
+  threadId,
+  blocks,
   children,
 }: {
   room: ReturnType<typeof useChatRoom>;
@@ -605,6 +607,8 @@ function ChatCaptainFrame({
   stepCount: number;
   durationMs?: number;
   turnId: string;
+  threadId: string;
+  blocks: readonly ChatBlock[];
   children: React.ReactNode;
 }): React.JSX.Element {
   if (!room) {
@@ -613,7 +617,13 @@ function ChatCaptainFrame({
   return (
     <ChatCaptainColumn room={room} working={working}>
       {folded && stepCount > 0 && (
-        <ChatTraceDialog turnId={turnId} stepCount={stepCount} durationMs={durationMs} />
+        <ChatTraceDialog
+          turnId={turnId}
+          threadId={threadId}
+          blocks={blocks}
+          stepCount={stepCount}
+          durationMs={durationMs}
+        />
       )}
       {children}
     </ChatCaptainColumn>
@@ -1252,6 +1262,7 @@ export const TurnView = React.memo(function TurnView({
                   isMine={chatSender.isYou}
                   readOnly={readOnly || Boolean(chatOrigin?.via)}
                   onEdit={startEditingUser}
+                  blocks={blocks}
                 />
               }
             >
@@ -1374,6 +1385,8 @@ export const TurnView = React.memo(function TurnView({
         stepCount={chatStepCount}
         durationMs={durationMs}
         turnId={turn.id}
+        threadId={threadId}
+        blocks={blocks}
       >
         {machineStatus && <MachineStatusLine status={machineStatus} />}
         {sandboxStatus && <SandboxStatusLine status={sandboxStatus} />}

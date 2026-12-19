@@ -1,13 +1,16 @@
 import * as React from "react";
 import { Activity, Clock3 } from "lucide-react";
-import { useAdminTrace } from "@ton618/core";
+import { useAdminTrace, type ChatBlock } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, cn } from "@ton618/ui";
 import { formatDurationMs } from "../common/format";
+import { CompactToolStepRow } from "./transcript-steps";
 
 export interface ChatTraceDialogProps {
   turnId: string;
   stepCount?: number;
   durationMs?: number;
+  blocks?: readonly ChatBlock[];
+  threadId?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
@@ -17,6 +20,8 @@ export function ChatTraceDialog({
   turnId,
   stepCount,
   durationMs,
+  blocks,
+  threadId,
   open,
   onOpenChange,
 }: ChatTraceDialogProps): React.JSX.Element {
@@ -26,6 +31,10 @@ export function ChatTraceDialog({
   const setOpen = onOpenChange ?? setInternalOpen;
   const trace = useAdminTrace(isOpen ? turnId : null);
   const spans = trace.data?.spans ?? [];
+  const toolBlocks = React.useMemo(
+    () => (blocks ?? []).filter((block) => block.kind === "tool_call"),
+    [blocks],
+  );
 
   return (
     <Dialog open={isOpen} onOpenChange={setOpen}>
@@ -59,7 +68,13 @@ export function ChatTraceDialog({
           </DialogDescription>
         </div>
         <div className="min-h-0 overflow-auto px-4 pb-4">
-          {trace.isLoading ? (
+          {toolBlocks.length > 0 ? (
+            <div className="flex flex-col gap-1 py-1">
+              {toolBlocks.map((block) => (
+                <CompactToolStepRow key={block.id} block={block} threadId={threadId} />
+              ))}
+            </div>
+          ) : trace.isLoading ? (
             <p className="py-8 text-center text-caption text-muted-foreground-2">Loading trace…</p>
           ) : trace.isError ? (
             <p className="py-8 text-center text-caption text-muted-foreground-2">Trace is unavailable.</p>

@@ -8,7 +8,7 @@ import {
   Pencil,
   SmilePlus,
 } from "lucide-react";
-import { useComposerStore } from "@ton618/core";
+import { useComposerStore, type ChatBlock } from "@ton618/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,6 +32,7 @@ export interface ChatMessageActionsProps {
   isMine?: boolean;
   readOnly?: boolean;
   onEdit?: () => void;
+  blocks?: readonly ChatBlock[];
 }
 
 /** Capy-style hover actions shared by human chat bubbles. */
@@ -42,6 +43,7 @@ export function ChatMessageActions({
   isMine = false,
   readOnly = false,
   onEdit,
+  blocks,
 }: ChatMessageActionsProps): React.JSX.Element {
   const restoreDraft = useComposerStore((state) => state.restoreDraft);
   const [copied, setCopied] = React.useState(false);
@@ -129,7 +131,13 @@ export function ChatMessageActions({
           </MenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <ChatTraceDialog turnId={turnId} open={traceOpen} onOpenChange={setTraceOpen} />
+      <ChatTraceDialog
+        turnId={turnId}
+        threadId={threadId}
+        blocks={blocks}
+        open={traceOpen}
+        onOpenChange={setTraceOpen}
+      />
     </div>
   );
 }
