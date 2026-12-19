@@ -68,6 +68,7 @@ import {
   DialogHeader,
   DialogTitle,
   DropdownMenuTrigger,
+  IconButton,
   Input,
   DotGridLoader,
   HarnessLogo,
@@ -233,14 +234,13 @@ function SidebarThreadRow({
 
         {/* Hover / keyboard focus only: occupies its own flex slot so it never overlaps the title */}
         <div className="flex w-0 items-center gap-0.5 overflow-hidden opacity-0 group-hover/thread-row:w-auto group-hover/thread-row:overflow-visible group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:w-auto group-has-[:focus-visible]/thread-row:overflow-visible group-has-[:focus-visible]/thread-row:opacity-100">
-          <button
+          <IconButton
             type="button"
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
               onPinToggle(thread);
-            }}
-            aria-label={thread.pinned ? "Unpin thread" : "Pin thread"}
+            }} label={thread.pinned ? "Unpin thread" : "Pin thread"} size="icon-xs"
             className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
           >
             {thread.pinned ? (
@@ -248,19 +248,18 @@ function SidebarThreadRow({
             ) : (
               <Pin className="size-3" />
             )}
-          </button>
-          <button
+          </IconButton>
+          <IconButton
             type="button"
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
               onDelete(thread);
-            }}
-            aria-label="Delete thread"
+            }} label="Delete thread" size="icon-xs"
             className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-destructive-soft hover:text-destructive"
           >
             <Trash2 className="size-3" />
-          </button>
+          </IconButton>
         </div>
       </div>
     </div>
@@ -455,8 +454,8 @@ function SidebarBranchSection({
   return (
     <div data-slot="sidebar-branch-group" data-branch={name} className="flex flex-col gap-0.5">
       <div className="group/branch-header relative flex h-6 min-w-0 items-center gap-1 rounded-md pr-1 pl-2 transition-colors hover:bg-row-hover">
-        <button
-          type="button"
+        <Button
+          type="button" variant="ghost" shape="square"
           onClick={onToggleCollapse}
           aria-expanded={!collapsed}
           aria-controls={panelId}
@@ -481,7 +480,7 @@ function SidebarBranchSection({
           >
             {name}
           </span>
-        </button>
+        </Button>
 
         <div className="flex h-4 shrink-0 items-center justify-end gap-1 group-has-[:focus-visible]/branch-header:hidden group-hover/branch-header:hidden">
           {branchPr && (
@@ -510,20 +509,18 @@ function SidebarBranchSection({
         {/* Hover actions in flex flow so they never overlap long branch names */}
         <div className="flex w-0 shrink-0 items-center gap-0.5 overflow-hidden opacity-0 group-has-[:focus-visible]/branch-header:w-auto group-has-[:focus-visible]/branch-header:overflow-visible group-has-[:focus-visible]/branch-header:opacity-100 group-hover/branch-header:w-auto group-hover/branch-header:overflow-visible group-hover/branch-header:opacity-100">
           {onNewThreadOnBranch && (
-            <button
-              type="button"
-              aria-label={`New thread on ${name}`}
+            <IconButton
+              type="button" label={`New thread on ${name}`} size="icon-xs"
               title={`New thread on ${name}`}
               onClick={() => onNewThreadOnBranch(name)}
               className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
             >
               <Plus className="size-3" />
-            </button>
+            </IconButton>
           )}
           {onRemoveWorktree && !isDefaultBranch && (
-            <button
-              type="button"
-              aria-label={worktreePath ? `Remove worktree ${name}` : `Delete branch ${name}`}
+            <IconButton
+              type="button" label={worktreePath ? `Remove worktree ${name}` : `Delete branch ${name}`} size="icon-xs"
               title={worktreePath ? `Remove worktree ${name}` : `Delete branch ${name}`}
               onClick={() =>
                 onRemoveWorktree(
@@ -536,7 +533,7 @@ function SidebarBranchSection({
               className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-destructive/10 hover:text-destructive"
             >
               <Trash2 className="size-3" />
-            </button>
+            </IconButton>
           )}
           <span
             aria-hidden="true"
@@ -649,8 +646,7 @@ function SidebarProjectGroupSection({
   } else if (group.workingCount > 0) {
     collapsedStatusGlyph = (
       <DotGridLoader
-        size={8}
-        label={`${group.workingCount} working`}
+        size={8} label={`${group.workingCount} working`}
         className="text-foreground/70"
       />
     );
@@ -664,8 +660,8 @@ function SidebarProjectGroupSection({
   }
 
   const headerButton = (
-    <button
-      type="button"
+    <Button
+      type="button" variant="ghost" shape="square"
       onClick={onToggleCollapse}
       aria-expanded={!collapsed}
       aria-controls={panelId}
@@ -697,7 +693,7 @@ function SidebarProjectGroupSection({
           />
         </span>
       </span>
-    </button>
+    </Button>
   );
 
   return (
@@ -731,9 +727,8 @@ function SidebarProjectGroupSection({
             <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <DropdownMenuTrigger
                 render={
-                  <button
-                    type="button"
-                    aria-label={`${group.label} actions`}
+                  <IconButton
+                    type="button" label={`${group.label} actions`} size="icon-xs"
                     className="pointer-events-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary"
                   />
                 }
@@ -775,14 +770,13 @@ function SidebarProjectGroupSection({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <IconButton
                   type="button"
-                  onClick={() => onNewThread(group.project)}
-                  aria-label={
+                  onClick={() => onNewThread(group.project)} label={
                     group.project
                       ? `New thread in ${group.label}`
                       : "New thread without project"
-                  }
+                  } size="icon-xs"
                   className="pointer-events-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
                 />
               }
@@ -1151,10 +1145,9 @@ export function MainSidebar({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <IconButton
                   type="button"
-                  onClick={() => setCommandMenuOpen(true)}
-                  aria-label="Search or run command"
+                  onClick={() => setCommandMenuOpen(true)} label="Search or run command" size="icon-sm"
                   className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
                 />
               }
@@ -1167,15 +1160,14 @@ export function MainSidebar({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <IconButton
                   type="button"
                   onClick={() => {
                     // In the mobile drawer this only closes the drawer; it must
                     // not flip the persisted desktop sidebar state.
                     if (onCloseMobile) onCloseMobile();
                     else toggleSidebar();
-                  }}
-                  aria-label={onCloseMobile ? "Close menu" : "Collapse sidebar"}
+                  }} label={onCloseMobile ? "Close menu" : "Collapse sidebar"} size="icon-sm"
                   className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
                 />
               }
@@ -1397,8 +1389,7 @@ export function MainSidebar({
             />
             <DialogFooter className="gap-2">
               <Button
-                type="button"
-                variant="ghost"
+                type="button" variant="ghost"
                 size="sm"
                 onClick={() => setNewWorktreeProject(null)}
                 disabled={createWorktree.isPending}
@@ -1480,8 +1471,8 @@ function SidebarWorkspaceBrand({
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <button
-              type="button"
+            <Button
+              type="button" variant="ghost" shape="square"
               aria-label="Switch workspace"
               className="desktop-no-drag flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left text-label font-semibold tracking-[-0.02em] text-foreground transition-colors outline-none hover:bg-secondary aria-expanded:bg-secondary"
             />
