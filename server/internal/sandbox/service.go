@@ -160,14 +160,16 @@ type Service struct {
 	noPrepare        bool
 	agentBinary      func(arch string) ([]byte, error)
 
-	mu       sync.Mutex
-	services map[string]*svcEntry
-	order    []string
-	conns    map[string]Conn // sandbox id → live connection (access token in memory)
-	leases   map[string]*lease
-	building map[string]bool // snapshot ids being built in this process
-	setup    SetupRunner
-	saver    WorkSaver
+	mu            sync.Mutex
+	services      map[string]*svcEntry
+	order         []string
+	conns         map[string]Conn // sandbox id → live connection (access token in memory)
+	leases        map[string]*lease
+	building      map[string]bool // snapshot ids being built in this process
+	deletingSnaps bool            // background released-snapshot delete worker is active
+	deleteDirty   bool            // another release arrived while the delete worker ran
+	setup         SetupRunner
+	saver         WorkSaver
 
 	stop chan struct{}
 	wg   sync.WaitGroup

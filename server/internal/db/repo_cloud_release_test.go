@@ -223,6 +223,18 @@ func TestRebuiltRefIsNoLongerOwedADelete(t *testing.T) {
 	if used, _, err := store.CloudSnapshotRefUsage(ctx, svc, "sandbox/back:main"); err != nil || !used {
 		t.Fatalf("ref in use: %v %v", used, err)
 	}
+	// Ref usage normalizes whitespace, case, and implicit :default tags.
+	readySnapshot(t, store, ws, repo, "default-check", svc, "sandbox/norm:default", "")
+	for _, probe := range []string{"sandbox/norm", "  Sandbox/Norm ", "SANDBOX/NORM:DEFAULT", "sandbox/norm:"} {
+		owned, shared, err := store.CloudSnapshotRefUsage(ctx, svc, probe)
+		if err != nil || !owned || !shared {
+			t.Fatalf("CloudSnapshotRefUsage(%q) = (%v, %v, %v), want (true, true, nil)", probe, owned, shared, err)
+		}
+	}
+	owned, shared, err := store.CloudSnapshotRefUsage(ctx, svc, "SANDBOX/NORM:other")
+	if err != nil || owned || !shared {
+		t.Fatalf("sibling tag usage = (%v, %v, %v), want (false, true, nil)", owned, shared, err)
+	}
 }
 
 func TestConcurrentLastProjectDeletesReleaseOnce(t *testing.T) {

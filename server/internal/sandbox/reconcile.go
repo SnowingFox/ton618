@@ -340,7 +340,9 @@ func (s *Service) deleteOrphanSnapshots(ctx context.Context) {
 
 // DeleteReleasedSnapshots makes a first attempt at the queued snapshot deletes now, in the
 // background, instead of waiting for the next reconcile pass (a project was just deleted or moved
-// to another repository, TON-212). Best effort: whatever fails stays queued for the reconciler.
+// to another repository, TON-212). Concurrent triggers coalesce into one worker that re-checks
+// the queue if another release arrives mid-pass. Best effort: whatever fails stays queued for
+// the reconciler.
 func (s *Service) DeleteReleasedSnapshots() {
 	if s == nil || s.db == nil {
 		return
@@ -353,27 +355,75 @@ func (s *Service) DeleteReleasedSnapshots() {
 		return
 	default:
 	}
+	s.deleteDirty = true
+	if s.deletingSnaps {
+		return
+	}
+	s.deletingSnaps = true
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		go func() {
+		for {
+			s.mu.Lock()
+			if !s.deleteDirty {
+				s.deletingSnaps = false
+				s.mu.Unlock()
+				return
+			}
+			s.deleteDirty = false
+			s.mu.Unlock()
 			select {
 			case <-s.stop:
-				cancel()
-			case <-ctx.Done():
+				s.mu.Lock()
+				s.deletingSnaps = false
+				s.mu.Unlock()
+				return
+			default:
 			}
-		}()
-		// One pass at a time across servers: the reconcile lock (always runs without one, in tests).
-		if l, ok := s.db.(ReconcileLocker); ok {
-			if _, err := l.WithCloudReconcileLock(ctx, s.deleteOrphanSnapshots); err != nil && ctx.Err() == nil {
+			s.runReleasedSnapshotDeletes()
+		}
+	}()
+}
+
+func (s *Service) runReleasedSnapshotDeletes() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-s.stop:
+			cancel()
+		case <-done:
+		}
+	}()
+	// One pass at a time across servers: the reconcile lock (always runs without one, in tests).
+	// If another pass currently holds the lock, wait briefly for it rather than dropping the kick.
+	l, ok := s.db.(ReconcileLocker)
+	if !ok {
+		s.deleteOrphanSnapshots(ctx)
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		ran, err := l.WithCloudReconcileLock(ctx, s.deleteOrphanSnapshots)
+		if err != nil {
+			if ctx.Err() == nil {
 				s.logf("cloud: snapshot deletes: %v", err)
 			}
 			return
 		}
-		s.deleteOrphanSnapshots(ctx)
-	}()
+		if ran || time.Now().After(deadline) {
+			return
+		}
+		t := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
 }
 
 func firstTime(ts ...*time.Time) *time.Time {

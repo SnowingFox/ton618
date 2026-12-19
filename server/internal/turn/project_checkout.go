@@ -38,8 +38,9 @@ var checkoutRetryBackoff = 2 * time.Second
 // dropped the connection, timed out, or answered 5xx. Auth, client 4xx, host-key and
 // missing-repository errors never retry (transientGitError checks them first).
 var (
-	reTransientGit = regexp.MustCompile(`(?i)remote end hung up|early eof|unexpected eof|unexpected disconnect|connection reset|reset by peer|broken pipe|timed out|deadline exceeded|transfer closed|recv failure|empty reply from server|http/2 stream .* not closed cleanly|gnutls recv error|openssl ssl_read|(?:returned error:|http)\s+5\d\d\b`)
-	reClientHTTP   = regexp.MustCompile(`(?i)(?:returned error:|http)\s+4\d\d\b`)
+	reTransientGit = regexp.MustCompile(`(?i)remote end hung up|early eof|unexpected eof|unexpected disconnect|connection reset|reset by peer|broken pipe|timed out|deadline exceeded|transfer closed|recv failure|empty reply from server|http/2 stream .* not closed cleanly|gnutls recv error|openssl ssl_read|(?:returned error:|http(?:/[0-9.]+)?)\s+5\d\d\b`)
+	reClientHTTP   = regexp.MustCompile(`(?i)(?:returned error:|http(?:/[0-9.]+)?)\s+4\d\d\b`)
+	reRepoNotFound = regexp.MustCompile(`(?i)repository not found|repository .* not found|does not appear to be a git repository|not found in upstream|returned error:\s*404\b`)
 	reHostKey      = regexp.MustCompile(`(?i)host key verification failed`)
 )
 
@@ -64,7 +65,7 @@ func transientGitError(err error) bool {
 	if errors.As(err, &fe) && fe.full != "" {
 		msg = fe.full
 	}
-	if reAuthFailed.MatchString(msg) || reHostKey.MatchString(msg) || reClientHTTP.MatchString(msg) || reNotFound.MatchString(msg) || reDiskFull.MatchString(msg) {
+	if reAuthFailed.MatchString(msg) || reHostKey.MatchString(msg) || reClientHTTP.MatchString(msg) || reRepoNotFound.MatchString(msg) || reDiskFull.MatchString(msg) {
 		return false
 	}
 	return reTransientGit.MatchString(msg)
@@ -585,18 +586,19 @@ func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string) err
 		Timeout: checkoutFetchTimeout,
 	})
 	switch {
+	case err == nil && res != nil && res.ExitCode == 0:
+		return nil
 	case fctx.Err() != nil && ctx.Err() == nil:
 		return fmt.Errorf("git fetch timed out after %s", checkoutFetchTimeout)
 	case err != nil:
 		return err
-	case res == nil || res.ExitCode != 0:
+	default:
 		full := ""
 		if res != nil {
 			full = strings.TrimSpace(res.Stderr)
 		}
 		return &fetchExecError{full: full, summary: execFailure(res)}
 	}
-	return nil
 }
 
 // cloneCheckout clones repoURL into dest. With retry, a transient network failure is tried once

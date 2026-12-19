@@ -691,7 +691,12 @@ func (d *Driver) deleteTag(ctx context.Context, meta sandbox.CallMeta, name, tag
 }
 
 func (d *Driver) deleteTemplate(ctx context.Context, meta sandbox.CallMeta, ref string) error {
-	_, _, err := d.do(ctx, meta, "delete snapshot", http.MethodDelete, "/templates/"+url.PathEscape(ref), nil, nil, "", nil)
+	// DELETE /templates/{templateID} takes the template id or alias without :tag.
+	target := strings.TrimSpace(ref)
+	if name, _, found := strings.Cut(target, ":"); found && name != "" {
+		target = name
+	}
+	_, _, err := d.do(ctx, meta, "delete snapshot", http.MethodDelete, "/templates/"+url.PathEscape(target), nil, nil, "", nil)
 	if errors.Is(err, sandbox.ErrNotFound) {
 		return nil
 	}

@@ -250,3 +250,80 @@ func TestCloneRepoWithProgressBufferedTimeoutReturnsErrCloneTimeout(t *testing.T
 		t.Fatalf("err = %v, want ErrCloneTimeout", err)
 	}
 }
+
+type targetTimeoutBuffered struct{ ExecutionTarget }
+
+func (targetTimeoutBuffered) ExecStream(context.Context, ExecRequest) (*StreamProcess, error) {
+	return nil, errors.New("streaming unsupported")
+}
+
+func (targetTimeoutBuffered) ExecOnce(context.Context, ExecRequest) (*ExecResult, error) {
+	return nil, fmt.Errorf("remote exec failed: %w", context.DeadlineExceeded)
+}
+
+func TestCloneRepoWithProgressTargetDeadlineReturnsErrCloneTimeout(t *testing.T) {
+	_, err := CloneRepoWithProgress(context.Background(), targetTimeoutBuffered{}, CloneRequest{
+		RepoURL: "https://github.com/acme/web.git",
+		Dest:    "/workspace/web",
+		Timeout: time.Minute,
+	}, nil)
+	if !errors.Is(err, ErrCloneTimeout) {
+		t.Fatalf("err = %v, want ErrCloneTimeout", err)
+	}
+}
+
+func TestCloneRepoWithProgressConcurrentClonesNeverNest(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	root := t.TempDir()
+	remote := filepath.Join(root, "remote.git")
+	seed := filepath.Join(root, "seed")
+	run := func(dir string, args ...string) {
+		cmd := exec.Command(realGit, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run(root, "init", "--bare", "--initial-branch=main", remote)
+	run(root, "clone", remote, seed)
+	if err := os.WriteFile(filepath.Join(seed, "a.txt"), []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(seed, "add", ".")
+	run(seed, "commit", "-m", "init")
+	run(seed, "push", "origin", "HEAD:main")
+
+	home := t.TempDir()
+	tgt := streamTarget{home: home}
+	dest := filepath.Join(home, "acme", "web")
+
+	start := make(chan struct{})
+	errs := make(chan error, 4)
+	for range 4 {
+		go func() {
+			<-start
+			_, cerr := CloneRepoWithProgress(context.Background(), tgt, CloneRequest{RepoURL: "file://" + remote, Dest: dest, Branch: "main"}, nil)
+			errs <- cerr
+		}()
+	}
+	close(start)
+	for range 4 {
+		if cerr := <-errs; cerr != nil {
+			t.Fatalf("concurrent clone error: %v", cerr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dest, "repo")); !os.IsNotExist(err) {
+		t.Fatalf("concurrent clone nested a duplicate repo at %s/repo", dest)
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, "acme", "*.ton618-lock")); len(left) != 0 {
+		t.Fatalf("lock directories left behind: %v", left)
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, "acme", ".ton618-clone-*")); len(left) != 0 {
+		t.Fatalf("staging directories left behind: %v", left)
+	}
+}

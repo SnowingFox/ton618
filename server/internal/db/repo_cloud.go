@@ -1285,7 +1285,7 @@ func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r 
 			other = []byte("{}")
 		}
 		// A provider may return a previously used ref. Cancel any old queued delete.
-		if _, err := tx.Exec(ctx, `DELETE FROM cloud_snapshot_deletes WHERE service_id = $1 AND ref = $2`, r.ServiceID, r.SnapshotRef); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM cloud_snapshot_deletes WHERE service_id = $1 AND `+sqlCanonicalSnapshotRef("ref")+` = `+sqlCanonicalSnapshotRef("$2"), r.ServiceID, r.SnapshotRef); err != nil {
 			return "", err
 		}
 		_, err = tx.Exec(ctx, `UPDATE cloud_snapshots SET status = $2, provider = $3, service_id = $4, size = $5,
@@ -1371,11 +1371,12 @@ func snapshotRefs(row CloudSnapshotRow) []CloudSnapshotDelete {
 // queueSnapshotDeletesTx records refs owed a provider delete after their row goes.
 func queueSnapshotDeletesTx(ctx context.Context, tx pgx.Tx, workspaceID string, refs []CloudSnapshotDelete) error {
 	for _, r := range refs {
-		if r.Ref == "" {
+		ref := strings.TrimSpace(r.Ref)
+		if ref == "" {
 			continue
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref, attempts, last_error)
-			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_id, ref) DO UPDATE SET id = EXCLUDED.id, attempts = EXCLUDED.attempts, last_error = EXCLUDED.last_error`, workspaceID, r.ServiceID, r.Ref, r.Attempts, r.LastError); err != nil {
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_id, ref) DO UPDATE SET id = EXCLUDED.id, attempts = EXCLUDED.attempts, last_error = EXCLUDED.last_error`, workspaceID, r.ServiceID, ref, r.Attempts, r.LastError); err != nil {
 			return err
 		}
 	}
@@ -1424,7 +1425,8 @@ func releaseCloudSnapshotsTx(ctx context.Context, tx pgx.Tx, workspaceID, oldURL
 // QueueOrphanSnapshotDelete records one provider snapshot owed a delete whose row is already gone
 // (a build that finished after its project was deleted).
 func (d *DB) QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, serviceID, ref string) error {
-	if strings.TrimSpace(ref) == "" {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
 		return nil
 	}
 	// A worker acknowledging a previous obligation must not consume this one.
@@ -1433,13 +1435,27 @@ func (d *DB) QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, service
 	return err
 }
 
+// sqlCanonicalSnapshotRef normalizes a provider snapshot ref in SQL: trimmed, lowercased, and
+// with an omitted or empty tag treated as ":default" (matching E2B ref normalization).
+func sqlCanonicalSnapshotRef(expr string) string {
+	return `CASE WHEN strpos(btrim(` + expr + `), ':') > 0 AND split_part(btrim(` + expr + `), ':', 2) <> '' ` +
+		`THEN lower(btrim(` + expr + `)) ` +
+		`ELSE lower(btrim(split_part(btrim(` + expr + `), ':', 1))) || ':default' END`
+}
+
 // CloudSnapshotRefUsage checks all branches before deleting a provider ref. With legacy E2B
 // names, different tags share the same template; deleting the template removes every tag.
+// Refs are normalized (trimmed, lowercased, implicit ":default" tag) so spelling differences
+// never destroy a live snapshot.
 func (d *DB) CloudSnapshotRefUsage(ctx context.Context, serviceID, ref string) (owned, shared bool, err error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false, false, nil
+	}
 	err = d.pool.QueryRow(ctx, `SELECT
-		COALESCE(bool_or(snapshot_ref = $2), false), count(*) > 0
-		FROM cloud_snapshots WHERE service_id = $1 AND snapshot_ref <> ''
-		AND split_part(snapshot_ref, ':', 1) = split_part($2, ':', 1)`, serviceID, ref).Scan(&owned, &shared)
+		COALESCE(bool_or(`+sqlCanonicalSnapshotRef("snapshot_ref")+` = `+sqlCanonicalSnapshotRef("$2")+`), false), count(*) > 0
+		FROM cloud_snapshots WHERE service_id = $1 AND btrim(snapshot_ref) <> ''
+		AND split_part(lower(btrim(snapshot_ref)), ':', 1) = split_part(lower(btrim($2)), ':', 1)`, serviceID, ref).Scan(&owned, &shared)
 	return
 }
 

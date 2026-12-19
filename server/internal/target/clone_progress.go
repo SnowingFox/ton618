@@ -120,12 +120,32 @@ fi
 parent=$(dirname -- "$dest")
 mkdir -p -- "$parent" || exit 1
 tmp=$(mktemp -d "${parent%%/}/.ton618-clone-XXXXXX") || exit 1
-cleanup() { chmod -R u+w -- "$tmp" 2>/dev/null || true; rm -rf -- "$tmp" 2>/dev/null || true; }
+lock=""
+cleanup() {
+  [ -n "$lock" ] && rmdir -- "$lock" 2>/dev/null || true
+  chmod -R u+w -- "$tmp" 2>/dev/null || true
+  rm -rf -- "$tmp" 2>/dev/null || true
+}
 trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 trap 'cleanup; exit 129' HUP
 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$tmp/repo" >/dev/null || exit $?
+lk="${dest}.ton618-lock"
+i=0
+while ! mkdir -- "$lk" 2>/dev/null; do
+  if [ -e "$dest/.git" ]; then
+    cd -- "$dest" && pwd -P
+    exit 0
+  fi
+  i=$((i + 1))
+  if [ "$i" -ge 50 ]; then
+    echo "timed out waiting to publish clone at $dest" >&2
+    exit 2
+  fi
+  sleep 0.1 2>/dev/null || sleep 1
+done
+lock="$lk"
 if [ -e "$dest/.git" ]; then
   cd -- "$dest" && pwd -P
   exit 0
@@ -135,6 +155,8 @@ if [ -e "$dest" ]; then
   exit 2
 fi
 mv -- "$tmp/repo" "$dest" || exit $?
+rmdir -- "$lock" 2>/dev/null || true
+lock=""
 cd -- "$dest" && pwd -P
 `, read, shellExprForPath(dest), GitAllowProtocol, auth, flags, ShellQuote(repoURL)), nil
 }
@@ -169,7 +191,10 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 	if err != nil || proc == nil {
 		// No streaming on this target: one buffered exec, no progress.
 		res, err := t.ExecOnce(cctx, ExecRequest{Command: script, Shell: true, Stdin: stdin, Timeout: req.Timeout})
-		if cctx.Err() != nil && ctx.Err() == nil {
+		if err == nil && res != nil && res.ExitCode == 0 {
+			return cloneResult(res, nil, "", req.Dest)
+		}
+		if ctx.Err() == nil && (cctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)) {
 			return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
 		}
 		return cloneResult(res, err, "", req.Dest)
@@ -218,17 +243,17 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 	}()
 	wg.Wait()
 	waitErr := proc.Wait()
-	if cctx.Err() != nil && ctx.Err() == nil {
+	if waitErr == nil {
+		return cloneResult(&ExecResult{Stdout: stdout.String()}, nil, "", req.Dest)
+	}
+	if ctx.Err() == nil && (cctx.Err() != nil || errors.Is(waitErr, context.DeadlineExceeded)) {
 		return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
 	}
-	if waitErr != nil {
-		msg := strings.TrimSpace(strings.Join(tail, "\n"))
-		if msg == "" {
-			msg = waitErr.Error()
-		}
-		return "", errors.New(msg)
+	msg := strings.TrimSpace(strings.Join(tail, "\n"))
+	if msg == "" {
+		msg = waitErr.Error()
 	}
-	return cloneResult(&ExecResult{Stdout: stdout.String()}, nil, "", req.Dest)
+	return "", errors.New(msg)
 }
 
 func cloneResult(res *ExecResult, err error, _ string, dest string) (string, error) {
