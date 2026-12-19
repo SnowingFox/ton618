@@ -1,7 +1,8 @@
 /**
- * "Finish setting up" (TON-196, Capy ref-2): a hairline card above the sidebar's bottom bar while
- * steps remain. Title and ×, a thin progress bar with "n of N", the steps with dashed-circle
- * glyphs that turn into checks, and one outline action for the next undone step.
+ * "Finish setting up" (TON-196, Capy ref-2; TON-227 primary CTA): a hairline card above the
+ * sidebar's bottom bar while steps remain. Title and ×, a thin progress bar with "n of N", the
+ * steps with dashed-circle glyphs that turn into checks, and one solid primary action for the next
+ * undone step.
  *
  * Steps come from real state (setup-progress.ts). × closes it for this person (stored on the
  * server); the avatar menu's "Finish setting up" opens the same steps again. It goes away by
@@ -88,7 +89,7 @@ export function SetupChecklist({
         ))}
       </ul>
       {progress.next && (
-        <Button type="button" variant="outline" size="sm" className="mt-0.5 w-full" onClick={() => onAction(progress.next!.id)}>
+        <Button type="button" variant="primary" size="sm" className="mt-0.5 w-full" onClick={() => onAction(progress.next!.id)}>
           {progress.next.action}
         </Button>
       )}

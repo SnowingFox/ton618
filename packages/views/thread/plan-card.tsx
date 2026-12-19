@@ -83,15 +83,18 @@ export function PlanCard({
   const [showFeedback, setShowFeedback] = React.useState(false);
   const [feedback, setFeedback] = React.useState("");
 
+  const isProposed = block.status === "proposed";
+
   React.useEffect(() => {
     setEditedMarkdown(block.markdown);
-  }, [block.markdown]);
+    if (!isProposed) setEditing(false);
+  }, [block.planId, block.markdown, isProposed]);
 
-  const isProposed = block.status === "proposed";
+  const hasEdits = isProposed && editedMarkdown.trim() !== block.markdown.trim();
   const statusBadge = getPlanStatusBadge(block.status);
 
   const handleApprove = () => {
-    const wasEdited = editing && editedMarkdown.trim() !== block.markdown.trim();
+    const wasEdited = hasEdits;
     const composer = useComposerStore.getState();
     composer.setPlanMode(false);
     composer.setPermissionMode("bypassPermissions");
@@ -146,6 +149,8 @@ export function PlanCard({
       },
       {
         onSuccess: () => {
+          setEditing(false);
+          setEditedMarkdown(block.markdown);
           setShowFeedback(false);
           setFeedback("");
           toast.success("Requested changes to plan");
@@ -202,7 +207,7 @@ export function PlanCard({
 
       {/* Body */}
       <div className="px-4 py-3">
-        {editing ? (
+        {isProposed && editing ? (
           <Textarea
             value={editedMarkdown}
             onChange={(e) => setEditedMarkdown(e.target.value)}
@@ -211,7 +216,7 @@ export function PlanCard({
           />
         ) : (
           <div className="max-h-[480px] overflow-y-auto pr-1 text-[13.5px]">
-            <Markdown mode="full">{block.markdown}</Markdown>
+            <Markdown mode="full">{isProposed ? editedMarkdown : block.markdown}</Markdown>
           </div>
         )}
 
@@ -271,14 +276,14 @@ export function PlanCard({
 
             <Button
               type="button"
-              variant="outline"
+              variant="primary"
               size="sm"
               disabled={decidePlan.isPending}
               onClick={handleApprove}
             >
               <CheckCircle2 className="size-3.5" />
               <span>
-                {editing ? "Save & Approve Plan" : "Approve & Implement"}
+                {hasEdits ? "Save & Approve Plan" : "Approve & Implement"}
               </span>
             </Button>
           </div>

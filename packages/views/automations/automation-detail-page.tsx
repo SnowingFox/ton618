@@ -864,15 +864,22 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
               <div data-slot="automation-approval" className="-my-3 flex min-h-8 flex-wrap items-center gap-2 text-caption text-muted-foreground-1">
                 <ShieldCheck className="size-(--icon-sm) shrink-0 text-muted-foreground-2" aria-hidden />
                 <span className="min-w-0 flex-1">
-                  {automation.captainTitle || "The captain"} drafted this · it stays off and runs as you once approved
+                  {automation.captainTitle || "The captain"} drafted this ·{" "}
+                  {automation.canEdit
+                    ? "it stays off and runs as you once approved"
+                    : "it stays off until its owner or an admin approves it"}
                 </span>
-                <Button variant="ghost" size="sm" disabled={decide.isPending} onClick={() => decide.mutate({ id: automation.id, approve: false }, { onError: (e) => toast.error(e.message) })}>
-                  Decline
-                </Button>
-                <Button variant="outline" size="sm" disabled={decide.isPending} onClick={() => decide.mutate({ id: automation.id, approve: true }, { onError: (e) => toast.error(e.message) })} data-slot="automation-approve">
-                  <Check aria-hidden />
-                  Approve
-                </Button>
+                {automation.canEdit && (
+                  <>
+                    <Button variant="ghost" size="sm" disabled={decide.isPending} onClick={() => decide.mutate({ id: automation.id, approve: false }, { onError: (e) => toast.error(e.message) })}>
+                      Decline
+                    </Button>
+                    <Button variant="primary" size="sm" disabled={decide.isPending} onClick={() => decide.mutate({ id: automation.id, approve: true }, { onError: (e) => toast.error(e.message) })} data-slot="automation-approve">
+                      <Check aria-hidden />
+                      Approve
+                    </Button>
+                  </>
+                )}
               </div>
             )}
 
