@@ -10,6 +10,7 @@ import {
   type ToolCallBlock,
 } from "@ton618/core";
 import {
+  Button,
   SubagentStatsInline,
   SubagentStatusIndicator,
   SubagentTaskCard,
@@ -264,7 +265,7 @@ export function SubagentResumeAction({
   const label = status === "error" ? "Retry" : "Resume";
   if (readOnly) return null;
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       data-slot="subagent-resume-inline"
       disabled={resumeTask.isPending}
@@ -281,7 +282,7 @@ export function SubagentResumeAction({
     >
       <RotateCcw className="size-3" />
       <span>{resumeTask.isPending ? `${label}…` : label}</span>
-    </button>
+    </Button>
   );
 }
 
@@ -347,7 +348,7 @@ export function SubagentGroup({
 
   return (
     <div data-slot="subagent-group" className="flex flex-col">
-      <button
+      <Button variant="ghost"
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
@@ -375,7 +376,7 @@ export function SubagentGroup({
           aria-hidden="true"
           className="glass-collapsible-chevron size-3.5 shrink-0 text-muted-foreground-2"
         />
-      </button>
+      </Button>
 
       <div
         className={cn(

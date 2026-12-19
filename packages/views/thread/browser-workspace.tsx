@@ -18,6 +18,7 @@ import {
   type PlatformBrowserBridge,
 } from "@ton618/core";
 import {
+  Input,
   Button,
   DotGridLoader,
   Skeleton,
@@ -327,7 +328,7 @@ function BrowserToolbar({ tab, workspace }: BrowserToolbarProps): React.JSX.Elem
           ) : (
             <Globe className="size-3 shrink-0 text-muted-foreground-3" />
           )}
-          <input
+          <Input
             ref={inputRef}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}

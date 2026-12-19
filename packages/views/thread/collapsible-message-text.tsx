@@ -1,7 +1,8 @@
 import * as React from "react";
 import { flushSync } from "react-dom";
 import { ChevronDown } from "lucide-react";
-import { cn } from "@ton618/ui";
+import {
+  Button, cn } from "@ton618/ui";
 
 /** Collapsed height of a long chat bubble (~15 lines at 13.5px / 1.58). */
 const COLLAPSED_MESSAGE_PX = 320;
@@ -62,7 +63,7 @@ export function CollapsibleMessageText({
         <div ref={innerRef}>{children}</div>
       </div>
       {overflows && (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={(e) => {
             e.stopPropagation();
@@ -79,7 +80,7 @@ export function CollapsibleMessageText({
               expanded && "rotate-180",
             )}
           />
-        </button>
+        </Button>
       )}
     </>
   );

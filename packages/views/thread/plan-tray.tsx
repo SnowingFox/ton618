@@ -213,7 +213,7 @@ export function PlanTray({
             <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
               {plan.title || "Implementation Plan"}
             </h3>
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={() => onMinimizedChange(true)}
               aria-label="Hide plan"
@@ -221,7 +221,7 @@ export function PlanTray({
               className="-mr-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
             >
               <X className="size-3.5" />
-            </button>
+            </Button>
           </div>
 
           {/* Overview excerpt */}
@@ -256,7 +256,7 @@ export function PlanTray({
                 decidePlan.isPending && "pointer-events-none opacity-55",
               )}
             >
-              <button
+              <Button
                 type="button"
                 data-slot="button"
                 data-variant="primary"
@@ -265,11 +265,11 @@ export function PlanTray({
                 className="relative inline-flex h-full cursor-pointer items-center rounded-l-[3.5px] border-r-[0.5px] border-primary-foreground/20 bg-primary px-2.5 text-caption font-medium shadow-[inset_0_1px_0_var(--primary-highlight)] outline-none transition-[background-color,box-shadow] duration-100 ease-out motion-reduce:transition-none hover:bg-primary-hover focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-offset-1 focus-visible:ring-offset-background pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2"
               >
                 Build
-              </button>
+              </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <button
+                    <Button
                       type="button"
                       data-slot="button"
                       data-variant="primary"

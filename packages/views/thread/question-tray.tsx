@@ -6,7 +6,7 @@ import {
   type QuestionAnswers,
   type QuestionBlock,
 } from "@ton618/core";
-import { Button, CollapsibleStep, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
+import { Input, Button, CollapsibleStep, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
 import {
   EMPTY_DRAFT,
   allowsOther,
@@ -440,7 +440,7 @@ export function QuestionTray({
               const current = !review && index === step;
               const reachable = index <= flow.reached;
               return (
-                <button
+                <Button variant="ghost"
                   key={q.id}
                   type="button"
                   role="tab"
@@ -460,10 +460,10 @@ export function QuestionTray({
                 >
                   {done && <Check className="size-3 shrink-0" />}
                   <span className="truncate">{q.header?.trim() || `Question ${index + 1}`}</span>
-                </button>
+                </Button>
               );
             })}
-            <button
+            <Button variant="ghost"
               type="button"
               role="tab"
               aria-selected={review}
@@ -479,7 +479,7 @@ export function QuestionTray({
               )}
             >
               Submit
-            </button>
+            </Button>
           </div>
         </>
       ) : (
@@ -488,7 +488,7 @@ export function QuestionTray({
         </span>
       )}
       {onMinimizedChange && (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => onMinimizedChange(true)}
           aria-label="Minimize question"
@@ -496,7 +496,7 @@ export function QuestionTray({
           className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
         >
           <Minus className="size-3.5" />
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -557,7 +557,7 @@ export function QuestionTray({
                   </span>
                 )}
                 {open && (
-                  <input
+                  <Input
                     ref={otherInputRef}
                     type={question.secret ? "password" : "text"}
                     autoComplete={question.secret ? "off" : undefined}
@@ -677,7 +677,7 @@ export function QuestionTray({
       {questions.map((q, index) => {
         const answer = draftAnswer(q, flow.drafts[q.id], harness);
         return (
-          <button
+          <Button variant="ghost"
             key={q.id}
             type="button"
             onClick={() => commitFlow(goToStep(flow, questions, index))}
@@ -692,7 +692,7 @@ export function QuestionTray({
             >
               {answer === undefined ? "Skipped" : formatAnswer(q, answer)}
             </span>
-          </button>
+          </Button>
         );
       })}
     </div>

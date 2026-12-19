@@ -8,7 +8,8 @@ import {
   useUpdateThread,
   type Thread,
 } from "@ton618/core";
-import { CollapsibleStep, NumberRoll, ShellToolView, cn, toast } from "@ton618/ui";
+import {
+  Button, CollapsibleStep, NumberRoll, ShellToolView, cn, toast } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import { CopyableId } from "../cloud/cloud-state";
 import { runtimeSwitchError, shortRequestId } from "../cloud/cloud-model";
@@ -467,7 +468,7 @@ function SetupFixAction({
   pending?: boolean;
 }): React.JSX.Element {
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       data-slot="setup-fix-action"
       onClick={onClick}
@@ -475,7 +476,7 @@ function SetupFixAction({
       className="shrink-0 cursor-pointer rounded-sm text-muted-foreground-1 underline decoration-muted-foreground-3/60 underline-offset-[3px] outline-none transition-colors hover:text-foreground hover:decoration-current focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-50"
     >
       {label}
-    </button>
+    </Button>
   );
 }
 
