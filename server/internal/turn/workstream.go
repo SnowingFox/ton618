@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
@@ -215,6 +216,7 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 		_, err = c.StartTurn(ctx, threadID, input)
 		switch {
 		case err == nil:
+			queuedRetries.Delete(run[0].ID)
 			c.broadcastQueue(ctx, thread)
 			return
 		case queuedRunUnsendable(err):
@@ -223,8 +225,17 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 			log.Printf("workstream %s: queued message from %s dropped: %v", threadID, input.UserID, err)
 			c.broadcastQueue(ctx, thread)
 		default:
-			// A turn started meanwhile, or something transient (database, cloud, route lookup):
-			// put the run back at the head. The running turn's end, or the sweeper, sends it.
+			// A turn started meanwhile, or something that may pass (database, cloud, route lookup):
+			// put the run back at the head. The running turn's end, or the sweeper, sends it. A run
+			// that keeps failing is dropped after maxQueuedRunRetries so it can't block the queue.
+			if !errors.Is(err, ErrTurnAlreadyActive) {
+				if n := noteQueuedRetry(run[0].ID); n > maxQueuedRunRetries {
+					log.Printf("workstream %s: queued message from %s dropped after %d failed starts: %v", threadID, input.UserID, n-1, err)
+					queuedRetries.Delete(run[0].ID)
+					c.broadcastQueue(ctx, thread)
+					continue
+				}
+			}
 			if rqErr := qs.RequeueThreadMessages(context.WithoutCancel(ctx), thread.WorkspaceID, run); rqErr != nil {
 				log.Printf("workstream %s: requeue failed: %v", threadID, rqErr)
 			} else if !errors.Is(err, ErrTurnAlreadyActive) {
@@ -317,19 +328,39 @@ func (c *Coordinator) snapshotCloudBotHome(thread protocol.Thread, files bothome
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := ss.SaveBotHomeSnapshot(ctx, thread.ID, db.BotHomeSnapshot{
-		Soul: files.Soul, Memory: files.Memory, CrewRules: files.CrewRules, Notes: files.Notes,
-	}); err != nil {
+	next := db.BotHomeSnapshot{Soul: files.Soul, Memory: files.Memory, CrewRules: files.CrewRules, Notes: files.Notes}
+	// A file still at its starter text whose saved copy has real content was not restored (a
+	// failed restore, a home another path created): keep the saved text, never the starter.
+	if prev, found, err := ss.GetBotHomeSnapshot(ctx, thread.ID); err == nil && found {
+		tmp := files
+		for _, f := range homeFileSlots(&tmp, prev, thread) {
+			if f.starter && strings.TrimSpace(f.saved) != "" {
+				switch f.name {
+				case bothome.SoulFile:
+					next.Soul = f.saved
+				case bothome.MemoryFile:
+					next.Memory = f.saved
+				case bothome.CrewRulesFile:
+					next.CrewRules = f.saved
+				case bothome.NotesFile:
+					next.Notes = f.saved
+				}
+			}
+		}
+	}
+	if err := ss.SaveBotHomeSnapshot(ctx, thread.ID, next); err != nil {
 		log.Printf("bot home snapshot for %s: %v", thread.ID, err)
 	}
 }
 
-// ensureBotHome is bothome.Ensure, then (a cloud captain in a fresh sandbox) the saved home
-// snapshot restored over the starter files Ensure just created. Snapshot text goes over stdin
-// (WriteFile), never into the Ensure script, so a large MEMORY.md can't exceed argv limits.
+// ensureBotHome is bothome.Ensure, then (a cloud captain) the saved home snapshot restored into
+// any file that still holds its starter text: a fresh sandbox, or a home another path created
+// first (an integration turn, the files API). Snapshot text goes over stdin (WriteFile), never
+// into the Ensure script, so a large MEMORY.md can't exceed argv limits. Restoring is idempotent:
+// a file the captain already changed is never overwritten.
 func (c *Coordinator) ensureBotHome(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, spec bothome.Spec) (bothome.Files, error) {
 	files, err := bothome.Ensure(ctx, execTarget, spec)
-	if err != nil || !files.Created || !thread.IsCaptain || !db.IsCloudTargetID(thread.TargetID) {
+	if err != nil || !thread.IsCaptain || !db.IsCloudTargetID(thread.TargetID) {
 		return files, err
 	}
 	ss, ok := c.store.(BotHomeSnapshotStore)
@@ -340,27 +371,38 @@ func (c *Coordinator) ensureBotHome(ctx context.Context, thread protocol.Thread,
 	if serr != nil || !found {
 		return files, nil
 	}
-	restore := []struct {
-		name string
-		text string
-		dst  *string
-	}{
-		{bothome.SoulFile, snap.Soul, &files.Soul},
-		{bothome.MemoryFile, snap.Memory, &files.Memory},
-		{bothome.CrewRulesFile, snap.CrewRules, &files.CrewRules},
-		{bothome.NotesFile, snap.Notes, &files.Notes},
-	}
-	for _, f := range restore {
-		if strings.TrimSpace(f.text) == "" {
+	for _, f := range homeFileSlots(&files, snap, thread) {
+		if strings.TrimSpace(f.saved) == "" || !f.starter || f.saved == *f.dst {
 			continue
 		}
-		if werr := bothome.WriteFile(ctx, execTarget, files.Dir, f.name, f.text); werr != nil {
+		if werr := bothome.WriteFile(ctx, execTarget, files.Dir, f.name, f.saved); werr != nil {
 			log.Printf("bot home restore for %s: %s: %v", thread.ID, f.name, werr)
 			continue
 		}
-		*f.dst = f.text
+		*f.dst = f.saved
 	}
 	return files, nil
+}
+
+// homeFileSlot is one home file: its current text, whether that is still the starter seed, and
+// the snapshot's text for it.
+type homeFileSlot struct {
+	name    string
+	dst     *string
+	starter bool
+	saved   string
+}
+
+func homeFileSlots(files *bothome.Files, snap db.BotHomeSnapshot, thread protocol.Thread) []homeFileSlot {
+	isStarter := func(cur, seed string) bool {
+		return strings.TrimSpace(cur) == "" || strings.TrimSpace(cur) == strings.TrimSpace(seed)
+	}
+	return []homeFileSlot{
+		{bothome.SoulFile, &files.Soul, isStarter(files.Soul, bothome.StarterSoul(thread.Title, thread.CaptainDescription)), snap.Soul},
+		{bothome.MemoryFile, &files.Memory, isStarter(files.Memory, bothome.MemorySeed), snap.Memory},
+		{bothome.CrewRulesFile, &files.CrewRules, isStarter(files.CrewRules, bothome.CrewRulesSeed), snap.CrewRules},
+		{bothome.NotesFile, &files.Notes, isStarter(files.Notes, bothome.NotesSeed), snap.Notes},
+	}
 }
 
 // workstreamSender is the sender shown on a live turn drawn as a chat ("" elsewhere: other
@@ -523,13 +565,29 @@ func (c *Coordinator) checkWorkstreamRewrite(ctx context.Context, thread protoco
 }
 
 // queuedRunUnsendable reports whether a queued run can never start as sent, so retrying it would
-// only wedge the queue: validation errors and the workstream membership rules.
+// only wedge the queue: invalid input, the workstream membership rules, a device the thread may
+// not use. Typed errors only: a transient failure that mentions an attachment stays retryable.
 func queuedRunUnsendable(err error) bool {
 	switch {
-	case errors.Is(err, ErrWorkstreamNotMember), errors.Is(err, ErrWorkstreamNoSender),
-		errors.Is(err, ErrSenderNotDeviceOwner), errors.Is(err, ErrSideThreadHarnessLocked):
+	case errors.Is(err, ErrMessageRequired), errors.Is(err, ErrInvalidInput),
+		errors.Is(err, ErrWorkstreamNotMember), errors.Is(err, ErrWorkstreamNoSender),
+		errors.Is(err, ErrWorkstreamCloudOnly), errors.Is(err, ErrSenderNotDeviceOwner),
+		errors.Is(err, ErrSideThreadHarnessLocked), errors.Is(err, ErrParentThreadUnavailable):
 		return true
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "message is required") || strings.Contains(msg, "attachment")
+	return false
+}
+
+// maxQueuedRunRetries bounds how often one queued run is put back after a start error that
+// looked transient; past it the run is dropped, so a permanent failure (Cloud turned off, the
+// target removed) never wedges everyone behind it.
+const maxQueuedRunRetries = 5
+
+// queuedRetries counts start failures per queued message (head of a run), in memory: a restart
+// gives a run a fresh allowance, which is fine (the sweeper is slow).
+var queuedRetries sync.Map // queued message id -> *atomic.Int32
+
+func noteQueuedRetry(id string) int32 {
+	v, _ := queuedRetries.LoadOrStore(id, new(atomic.Int32))
+	return v.(*atomic.Int32).Add(1)
 }

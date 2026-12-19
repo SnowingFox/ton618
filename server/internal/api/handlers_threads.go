@@ -1030,6 +1030,19 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// TON-228: a workstream stays a workstream, and its people change through
+	// PUT /api/workstreams/{id}/members (which also hands over crew and drops queued messages).
+	if protocol.IsWorkstream(existing) {
+		if (in.IsCaptain != nil && !*in.IsCaptain) || (in.CaptainID != nil && strings.TrimSpace(*in.CaptainID) != "") {
+			writeError(w, http.StatusBadRequest, "validation_error", "a workstream is always a team captain; archive it instead")
+			return
+		}
+		if in.Visibility != nil || in.EditorUserIDs != nil {
+			writeError(w, http.StatusBadRequest, "workstream_members", "change a workstream's people with Invite / Remove (PUT /api/workstreams/{id}/members)")
+			return
+		}
+	}
+
 	// TON-163: a side thread keeps its parent's harness, machine, working directory and sharing.
 	// Model, effort and title stay changeable like on any thread.
 	if strings.TrimSpace(existing.ParentThreadID) != "" {
@@ -1945,6 +1958,10 @@ func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r)})
 	if err != nil {
+		if errors.Is(err, turn.ErrWorkstreamHistoryShared) || errors.Is(err, turn.ErrWorkstreamNotMember) {
+			writeError(w, http.StatusConflict, "workstream_retry_refused", err.Error())
+			return
+		}
 		if errors.Is(err, turn.ErrNothingToRetry) {
 			writeError(w, http.StatusConflict, "nothing_to_retry", err.Error())
 			return

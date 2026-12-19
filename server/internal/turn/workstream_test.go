@@ -481,3 +481,50 @@ func TestWorkstreamQueueKeepsRunOnTransientFailure(t *testing.T) {
 		t.Fatalf("queue after a transient failure = %+v", q)
 	}
 }
+
+func TestWorkstreamQueueDropsRunAfterRepeatedFailures(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	ctx := context.Background()
+	// The target is gone for good: every drain fails to start Bob's run.
+	if _, err := e.store.EnqueueThreadMessage(ctx, protocol.QueuedMessage{ThreadID: wsThreadID, SenderUserID: "u-bob", Message: "stuck"}, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.EnqueueThreadMessage(ctx, protocol.QueuedMessage{ThreadID: wsThreadID, SenderUserID: "u-cat", Message: "after"}, "default"); err != nil {
+		t.Fatal(err)
+	}
+	e.store.mu.Lock()
+	th := e.store.threads[wsThreadID]
+	th.TargetID = db.CloudTargetID("gone")
+	e.store.threads[wsThreadID] = th
+	e.store.mu.Unlock()
+	for i := 0; i < 8; i++ {
+		e.coord.DrainThreadQueue(ctx, wsThreadID)
+	}
+	q := e.coord.QueuedMessages(ctx, wsThreadID)
+	for _, m := range q {
+		if m.SenderUserID == "u-bob" {
+			t.Fatalf("bob's failing run never left the head: %+v", q)
+		}
+	}
+}
+
+// A cloud captain's saved memory survives a turn on a home that came back with starter files.
+func TestCloudCaptainHomeRestoreIsIdempotent(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	ctx := context.Background()
+	if err := e.store.SaveBotHomeSnapshot(ctx, wsThreadID, db.BotHomeSnapshot{Memory: "# Memory\n\n- finance wants larger discount wins"}); err != nil {
+		t.Fatal(err)
+	}
+	// A turn on a fresh home (stubTarget reports no files): the run still works, the saved
+	// memory is not lost when absorb saves the snapshot again.
+	if _, err := e.coord.StartTurn(ctx, wsThreadID, turn.StartTurnInput{Message: "go", UserID: "u-alice"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted(t)
+	e.release <- struct{}{}
+	_ = e.coord.WaitThreadIdle(ctx, wsThreadID)
+	snap, found, _ := e.store.GetBotHomeSnapshot(ctx, wsThreadID)
+	if !found || !strings.Contains(snap.Memory, "larger discount wins") {
+		t.Fatalf("saved memory lost: %+v", snap)
+	}
+}

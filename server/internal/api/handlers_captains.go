@@ -850,7 +850,13 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", "captain cannot recruit itself")
 		return
 	}
-	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
+	recruit, ok := s.loadWritableThread(w, r, threadID)
+	if !ok {
+		return
+	}
+	// A workstream's crew run only on Cloud and are shared with its members (TON-228).
+	if protocol.IsWorkstream(captain) && !isCloudTargetID(recruit.TargetID) {
+		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
 		return
 	}
 
@@ -858,6 +864,11 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		handleDBError(w, err, "thread not found")
 		return
+	}
+	if protocol.IsWorkstream(captain) {
+		if shared, err := s.db.SetThreadEditors(r.Context(), updated.ID, crewEditorsAfter(updated, captain, nil)); err == nil {
+			updated = shared
+		}
 	}
 	if s.realtimeHub != nil {
 		cp := updated
