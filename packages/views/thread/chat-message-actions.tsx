@@ -8,7 +8,7 @@ import {
   Pencil,
   SmilePlus,
 } from "lucide-react";
-import { useApi, useComposerStore, type ChatBlock } from "@ton618/core";
+import { useComposerStore, useSetTurnReaction, useTurnReactions, type ChatBlock } from "@ton618/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,32 +50,17 @@ export function ChatMessageActions({
   timestamp,
 }: ChatMessageActionsProps): React.JSX.Element {
   const restoreDraft = useComposerStore((state) => state.restoreDraft);
-  const api = useApi();
+  const reactionsQuery = useTurnReactions(threadId, turnId);
+  const reactionMutation = useSetTurnReaction();
   const [copied, setCopied] = React.useState(false);
-  const [reaction, setReaction] = React.useState<string | null>(null);
   const [traceOpen, setTraceOpen] = React.useState(false);
   const canViewTrace = Boolean(blocks?.some((block) => block.kind === "tool_call"));
-
-  React.useEffect(() => {
-    let cancelled = false;
-    void api.listTurnReactions(threadId, turnId).then((data) => {
-      if (!cancelled) setReaction(data.viewerEmoji ?? null);
-    }).catch(() => {
-      // Reactions are supplementary. A failed read should not affect message actions.
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, threadId, turnId]);
+  const reaction = reactionsQuery.data?.viewerEmoji ?? null;
 
   const toggleReaction = (emoji: string) => {
     const next = reaction === emoji ? null : emoji;
-    setReaction(next);
-    void api.setTurnReaction(threadId, turnId, next).then((data) => {
-      setReaction(data.viewerEmoji ?? null);
-    }).catch(() => {
-      setReaction(reaction);
-      toast.error("Could not save reaction");
+    reactionMutation.mutate({ threadId, turnId, emoji: next }, {
+      onError: () => toast.error("Could not save reaction"),
     });
   };
 
