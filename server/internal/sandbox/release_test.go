@@ -3,6 +3,8 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +12,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b/e2btest"
 )
 
 // TON-212: deleting a project deletes its repository's snapshots at their service, best effort
@@ -77,6 +81,12 @@ func TestDeletedProjectSnapshotsAreDeletedAtTheService(t *testing.T) {
 	if _, err := e.store.GetCloudSnapshot(ctx, mainRow.ID); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("the row must go with the project: %v", err)
 	}
+	// A failed service load must not acknowledge either provider delete.
+	unloaded := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg})
+	unloaded.Reconcile(ctx)
+	if n := len(allSnapshots(e)); n != 2 {
+		t.Fatalf("unloaded service lost snapshots: %d", n)
+	}
 	e.svc.Reconcile(ctx)
 	if n := len(allSnapshots(e)); n != 1 {
 		t.Fatalf("after a failed attempt: %d snapshots left, want 1 (the other was deleted)", n)
@@ -88,7 +98,7 @@ func TestDeletedProjectSnapshotsAreDeletedAtTheService(t *testing.T) {
 			pending = append(pending, d)
 		}
 	}
-	if len(pending) != 1 || pending[0].Attempts != 1 || pending[0].LastError == "" {
+	if len(pending) != 1 || pending[0].Attempts != 2 || pending[0].LastError == "" {
 		t.Fatalf("the failed delete must stay queued with its attempt: %+v", pending)
 	}
 	// ...and the next pass finishes it.
@@ -119,6 +129,7 @@ func TestDeleteReleasedSnapshotsRunsAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What the API calls after the delete: no reconcile pass needed.
+	t.Cleanup(e.svc.Stop)
 	e.svc.DeleteReleasedSnapshots()
 	waitNoSnapshots(t, e, 5*time.Second)
 }
@@ -142,6 +153,9 @@ func TestBuildFinishingAfterItsProjectWasDeletedLeavesNoSnapshot(t *testing.T) {
 	ctx := context.Background()
 	g := &gatedRunner{started: make(chan struct{}), release: make(chan struct{})}
 	e.svc.SetSetupRunner(g)
+	t.Cleanup(e.svc.Stop)
+	unblock := sync.OnceFunc(func() { close(g.release) })
+	t.Cleanup(unblock)
 	repo := "github.com/acme/late-" + e.thread.ID[:6]
 	proj := repoProject(t, e, "https://"+repo)
 	row, err := e.svc.RebuildSnapshot(ctx, proj.ID, e.ws, sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}, "")
@@ -157,7 +171,7 @@ func TestBuildFinishingAfterItsProjectWasDeletedLeavesNoSnapshot(t *testing.T) {
 	if err := e.store.DeleteProject(ctx, proj.ID); err != nil {
 		t.Fatal(err)
 	}
-	close(g.release)
+	unblock()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		dels, _ := e.store.ListOrphanSnapshotDeletes(ctx, 1000)
@@ -179,5 +193,80 @@ func TestBuildFinishingAfterItsProjectWasDeletedLeavesNoSnapshot(t *testing.T) {
 	}
 	if _, err := e.store.GetCloudSnapshot(ctx, row.ID); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("the late build must not bring the row back: %v", err)
+	}
+}
+
+// Exercise the real driver against an endpoint that can only delete whole templates. New builds
+// must be independently deletable, even across a delete/re-add or similarly named branches.
+func TestReleasedE2BTemplatesDoNotDeleteReplacementsOrSiblings(t *testing.T) {
+	e := newEnv(t, func(c *sandbox.Config) { c.SnapshotExpireAfter = time.Hour }, "a")
+	ctx := context.Background()
+	srv := e2btest.New(e2btest.Options{APIKey: "k", NoTagDelete: true, Exec: e2btest.ExecRecord})
+	t.Cleanup(srv.Close)
+	driver, err := e2b.New(e2b.Config{APIURL: srv.URL, SandboxURL: srv.URL, APIKey: "k", Template: "base"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc = sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Nodes: &nodes{up: map[string]bool{"*": true}},
+		Tokens: tokens{}, Scope: "test-" + e.ws, ServerWSURL: "ws://test/ws/nodes", NoPrepare: true,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+			if e.drivers[r.ID] == nil {
+				return nil, errors.New("unrelated service")
+			}
+			return driver, nil
+		}}})
+	t.Cleanup(e.svc.Stop)
+	if err := e.svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.SetSetupRunner(&stepRunner{})
+	info := sandbox.RepoInfo{Repo: "github.com/acme/recreate", DefaultBranch: "main", Enabled: true}
+	p := repoProject(t, e, "https://"+info.Repo)
+	build := func(branch string) db.CloudSnapshotRow {
+		row, err := e.svc.RebuildSnapshot(ctx, p.ID, e.ws, info, branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return waitSnapshot(t, e, row.ID, "ready")
+	}
+	old := build("main")
+	if err := e.store.DeleteProject(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	p = repoProject(t, e, "https://"+info.Repo)
+	current, sibling := build("main"), build("feature")
+	if old.SnapshotRef == current.SnapshotRef {
+		t.Fatal("a delayed delete of the old generation could destroy its replacement")
+	}
+	// A stale duplicate receipt for a currently owned ref is harmless.
+	if err := e.store.QueueOrphanSnapshotDelete(ctx, e.ws, current.ServiceID, sibling.SnapshotRef); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Reconcile(ctx)
+	if len(srv.Snapshots()) != 2 {
+		t.Fatalf("expected only replacement and sibling: %v", srv.Snapshots())
+	}
+	if _, err := e.store.ExpireCloudSnapshot(ctx, sibling.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Reconcile(ctx)
+	if left := srv.Snapshots(); len(left) != 1 || left[0] != current.SnapshotRef {
+		t.Fatalf("deleting a sibling took the new main snapshot: %v", left)
+	}
+	if err := e.store.SetProjectRepoURL(ctx, p.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Reconcile(ctx)
+	if len(srv.Snapshots()) != 0 {
+		t.Fatalf("provider still holds %v", srv.Snapshots())
+	}
+	var deletes int
+	for _, req := range srv.Requests() {
+		if req.Method == http.MethodDelete && strings.HasPrefix(req.Path, "/templates/") {
+			deletes++
+		}
+	}
+	if deletes != 3 {
+		t.Fatalf("got %d template deletes, want one per generation", deletes)
 	}
 }

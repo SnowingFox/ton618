@@ -346,7 +346,7 @@ func (d *DB) DeleteProject(ctx context.Context, id string) error {
 		}
 		return fmt.Errorf("delete project: %w", err)
 	}
-	if _, err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, repoURL); err != nil {
+	if err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, repoURL, ""); err != nil {
 		return fmt.Errorf("delete project: release cloud snapshots: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

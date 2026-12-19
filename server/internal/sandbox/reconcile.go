@@ -293,7 +293,7 @@ func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
 				}
 			}
 			if len(keep) != len(c.PendingDeletes) || len(keep) > 0 {
-				_ = s.db.SetCloudSnapshotPendingDeletes(ctx, c.ID, keep)
+				_ = s.db.SetCloudSnapshotPendingDeletes(ctx, c.ID, c.PendingDeletes, keep)
 			}
 		}
 	}
@@ -327,11 +327,8 @@ func (s *Service) deleteOrphanSnapshots(ctx context.Context) {
 		return
 	}
 	for _, d := range dels {
-		if used, err := s.db.CloudSnapshotRefInUse(ctx, d.ServiceID, d.Ref); err != nil || used {
-			if used {
-				_ = s.db.ResolveOrphanSnapshotDelete(ctx, d.ID, true, "")
-			}
-			continue
+		if ctx.Err() != nil {
+			return
 		}
 		err := s.deleteSnapshotAt(ctx, d.ServiceID, d.Ref)
 		if err != nil {
@@ -348,6 +345,9 @@ func (s *Service) DeleteReleasedSnapshots() {
 	if s == nil || s.db == nil {
 		return
 	}
+	// Stop takes mu before waiting; never register work after that point.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	select {
 	case <-s.stop:
 		return
@@ -392,24 +392,34 @@ func errString(err error) string {
 	return err.Error()
 }
 
-// deleteSnapshotAt deletes a provider snapshot on its service (nil when the service is gone:
-// nothing left to delete there).
+// A missing service or driver is not a confirmed provider delete. Keep the obligation until
+// the service recovers. A ref still owned by any branch is not ours to delete.
 func (s *Service) deleteSnapshotAt(ctx context.Context, serviceID, ref string) error {
 	if ref == "" {
 		return nil
 	}
+	owned, shared, err := s.db.CloudSnapshotRefUsage(ctx, serviceID, ref)
+	if err != nil || owned {
+		return err
+	}
 	e := s.entry(serviceID)
 	if e == nil {
-		return nil
+		return errors.New("snapshot service unavailable")
 	}
 	if e.driver == nil || !s.reachable(e, s.now()) {
 		return errors.New(s.serviceProblem(e))
 	}
 	sn, ok := e.driver.(Snapshotter)
 	if !ok {
-		return nil
+		return ErrUnsupported
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return sn.DeleteSnapshot(cctx, CallMeta{RequestID: NewRequestID()}, ref)
+	meta := CallMeta{RequestID: NewRequestID()}
+	if templates, ok := sn.(interface {
+		DeleteReleasedSnapshot(context.Context, CallMeta, string, bool) error
+	}); ok {
+		return templates.DeleteReleasedSnapshot(cctx, meta, ref, shared)
+	}
+	return sn.DeleteSnapshot(cctx, meta, ref)
 }

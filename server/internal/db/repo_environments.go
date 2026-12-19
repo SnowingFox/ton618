@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/SnowingFox/ton618/server/internal/machines"
-	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // ErrConflict is returned when a write races a concurrent one (unique index, stale version).
@@ -63,22 +62,10 @@ func (d *DB) SetProjectRepoURL(ctx context.Context, projectID, repoURL string) e
 	if _, err := tx.Exec(ctx, `UPDATE projects SET repo_url = $2 WHERE id = $1`, projectID, strings.TrimSpace(repoURL)); err != nil {
 		return fmt.Errorf("set project repo url: %w", err)
 	}
-	if repoChanged(old, repoURL) {
-		if _, err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, old); err != nil {
-			return fmt.Errorf("set project repo url: release cloud snapshots: %w", err)
-		}
+	if err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, old, repoURL); err != nil {
+		return fmt.Errorf("set project repo url: release cloud snapshots: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("set project repo url: %w", err)
-	}
-	return nil
-}
-
-// repoChanged reports whether a project's repository moved to another one (spelling changes of
-// the same remote, such as ssh vs https, don't count).
-func repoChanged(old, next string) bool {
-	o := protocol.NormalizeRepoRemote(old)
-	return o != "" && o != protocol.NormalizeRepoRemote(next)
+	return tx.Commit(ctx)
 }
 
 const environmentCols = `e.id, e.workspace_id, COALESCE(e.project_id, ''), e.name, e.current_version,

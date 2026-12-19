@@ -634,7 +634,7 @@ type CloudSnapshot struct {
 	Error           string `json:"error,omitempty"`
 	// HasSnapshot: a usable snapshot exists (it may predate a failed or running build).
 	HasSnapshot bool `json:"hasSnapshot"`
-	// Name is the provider snapshot name ("ton618-<repo>-<hash>:<branch>").
+	// Name is the stable snapshot display name ("ton618-<repo>-<hash>:<branch>").
 	Name string `json:"name,omitempty"`
 	// BuildSteps are the last (or running) build's steps (TON-209): start_sandbox, clone,
 	// initialize, scrub, snapshot, saved; each with status, duration and detail (commit, bytes,

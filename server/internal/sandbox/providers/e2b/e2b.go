@@ -650,41 +650,47 @@ func (d *Driver) CreateSnapshot(ctx context.Context, meta sandbox.CallMeta, c sa
 	return sandbox.SnapshotRef{Ref: ref, CreatedAt: time.Now()}, res, nil
 }
 
-// DeleteSnapshot implements sandbox.Snapshotter; 404 = already gone.
-//
-// A named snapshot ref is "[namespace/]name:tag", and ton618 keys snapshots as <repo>:<branch>,
-// so one repository's branches are tags of one name. DELETE /templates/{id} removes the name
-// with every tag (E2B semantics), which would take the other branches' snapshots with it. A
-// tagged ref therefore deletes only its tag (DELETE /templates/tags {name, tags}); an untagged
-// ref (or the "default" tag) deletes the template. An endpoint without the tags route falls
-// back to deleting the template.
+// DeleteSnapshot is the standalone, single-ref operation. Prefer removing only the named tag
+// when the caller has no inventory of sibling tags.
 func (d *Driver) DeleteSnapshot(ctx context.Context, meta sandbox.CallMeta, ref string) error {
-	if name, tag, ok := splitSnapshotTag(ref); ok {
-		_, _, err := d.do(ctx, meta, "delete snapshot tag", http.MethodDelete, "/templates/tags", nil,
-			map[string]any{"name": name, "tags": []string{tag}}, "", nil)
-		switch {
-		case err == nil, errors.Is(err, sandbox.ErrNotFound) && !isRouteMissing(err, name):
-			return nil
-		case !errors.Is(err, sandbox.ErrUnsupported) && !isRouteMissing(err, name):
+	name, tag, _ := strings.Cut(ref, ":")
+	if tag != "" && !strings.EqualFold(tag, "default") {
+		err := d.deleteTag(ctx, meta, name, tag)
+		if !errors.Is(err, sandbox.ErrUnsupported) && !isRouteMissing(err, name) {
 			return err
 		}
-		// No tags route on this endpoint: delete the template (all of its tags).
 	}
-	_, _, err := d.do(ctx, meta, "delete snapshot", http.MethodDelete, "/templates/"+url.PathEscape(ref), nil, nil, "", nil)
-	if errors.Is(err, sandbox.ErrNotFound) {
+	return d.deleteTemplate(ctx, meta, ref)
+}
+
+// DeleteReleasedSnapshot uses the reconciler's inventory. When a legacy sibling still uses
+// this template, even an endpoint without tag deletion must never fall back to deleting it.
+func (d *Driver) DeleteReleasedSnapshot(ctx context.Context, meta sandbox.CallMeta, ref string, shared bool) error {
+	if !shared {
+		return d.deleteTemplate(ctx, meta, ref)
+	}
+	name, tag, _ := strings.Cut(ref, ":")
+	if tag == "" {
+		tag = "default"
+	}
+	return d.deleteTag(ctx, meta, name, tag)
+}
+
+func (d *Driver) deleteTag(ctx context.Context, meta sandbox.CallMeta, name, tag string) error {
+	_, _, err := d.do(ctx, meta, "delete snapshot tag", http.MethodDelete, "/templates/tags", nil,
+		map[string]any{"name": name, "tags": []string{tag}}, "", nil)
+	if errors.Is(err, sandbox.ErrNotFound) && !isRouteMissing(err, name) {
 		return nil
 	}
 	return err
 }
 
-// splitSnapshotTag splits "[namespace/]name:tag" into "[namespace/]name" and tag. ok is false
-// for an untagged ref or the "default" tag (those delete the whole template).
-func splitSnapshotTag(ref string) (name, tag string, ok bool) {
-	name, tag, found := strings.Cut(strings.TrimSpace(ref), ":")
-	if !found || name == "" || tag == "" || strings.EqualFold(tag, "default") {
-		return "", "", false
+func (d *Driver) deleteTemplate(ctx context.Context, meta sandbox.CallMeta, ref string) error {
+	_, _, err := d.do(ctx, meta, "delete snapshot", http.MethodDelete, "/templates/"+url.PathEscape(ref), nil, nil, "", nil)
+	if errors.Is(err, sandbox.ErrNotFound) {
+		return nil
 	}
-	return name, tag, true
+	return err
 }
 
 // isRouteMissing reports a 404 for the route itself (an endpoint without it) rather than for

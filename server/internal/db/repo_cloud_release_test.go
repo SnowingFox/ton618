@@ -103,7 +103,7 @@ func TestDeletingTheLastProjectReleasesItsCloudSnapshots(t *testing.T) {
 	// Two projects on the same repository (different spellings of the remote), one on another.
 	a := newRepoProject(t, store, ws, "web-a", "https://github.com/acme/web-"+suffix+".git")
 	b := newRepoProject(t, store, ws, "web-b", "git@github.com:acme/web-"+suffix+".git")
-	c := newRepoProject(t, store, ws, "api", "https://github.com/acme/api-"+suffix)
+	newRepoProject(t, store, ws, "api", "https://github.com/acme/api-"+suffix)
 	mainRow := readySnapshot(t, store, ws, repo, "main", svc, "sandbox/web:main", "sandbox/web:main-old")
 	brRow := readySnapshot(t, store, ws, repo, "feature", svc, "sandbox/web:feature", "")
 	apiRow := readySnapshot(t, store, ws, other, "main", svc, "sandbox/api:main", "")
@@ -144,7 +144,6 @@ func TestDeletingTheLastProjectReleasesItsCloudSnapshots(t *testing.T) {
 	if err := store.DeleteProject(ctx, b.ID); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("second delete: %v", err)
 	}
-	_ = c
 }
 
 func TestChangingAProjectRepositoryReleasesTheOldSnapshots(t *testing.T) {
@@ -169,6 +168,9 @@ func TestChangingAProjectRepositoryReleasesTheOldSnapshots(t *testing.T) {
 	}
 	if _, err := store.GetCloudSnapshot(ctx, row.ID); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("the old repository's snapshot must go: %v", err)
+	}
+	if _, err := store.EnsureProjectCloudSnapshot(ctx, "snp_stale_"+suffix, ws, p.ID, oldRepo, "late", false); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("a delayed planner recreated an old branch after a repo change: %v", err)
 	}
 	if !orphanRefs(t, store, svc)["sandbox/old:main"] {
 		t.Fatal("the old ref must be queued for deletion")
@@ -218,7 +220,74 @@ func TestRebuiltRefIsNoLongerOwedADelete(t *testing.T) {
 	if orphanRefs(t, store, svc)["sandbox/back:main"] {
 		t.Fatal("the rebuilt ref must not stay queued for deletion")
 	}
-	if used, err := store.CloudSnapshotRefInUse(ctx, svc, "sandbox/back:main"); err != nil || !used {
+	if used, _, err := store.CloudSnapshotRefUsage(ctx, svc, "sandbox/back:main"); err != nil || !used {
 		t.Fatalf("ref in use: %v %v", used, err)
+	}
+}
+
+func TestConcurrentLastProjectDeletesReleaseOnce(t *testing.T) {
+	store := openIssuesTestStore(t)
+	ctx := context.Background()
+	ws, svc := newSnapshotWorkspace(t, store)
+	const repo = "github.com/acme/shared"
+	a := newRepoProject(t, store, ws, "first", "https://"+repo)
+	b := newRepoProject(t, store, ws, "last", "git@github.com:acme/shared.git")
+	row := readySnapshot(t, store, ws, repo, "main", svc, "shared:main", "")
+	start, done := make(chan struct{}), make(chan error, 2)
+	for _, id := range []string{a.ID, b.ID} {
+		go func() { <-start; done <- store.DeleteProject(ctx, id) }()
+	}
+	close(start)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.GetCloudSnapshot(ctx, row.ID); !errors.Is(err, db.ErrNotFound) || !orphanRefs(t, store, svc)["shared:main"] {
+		t.Fatalf("concurrent removals left snapshot behind: %v", err)
+	}
+	if _, err := store.EnsureProjectCloudSnapshot(ctx, row.ID, ws, a.ID, repo, "late", false); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("a delayed planner recreated a deleted project's snapshot: %v", err)
+	}
+}
+
+func TestOrphanDeleteReceiptsAndFairRetries(t *testing.T) {
+	store := openIssuesTestStore(t)
+	ctx := context.Background()
+	ws, svc := newSnapshotWorkspace(t, store)
+	queue := func(ref string) {
+		if err := store.QueueOrphanSnapshotDelete(ctx, ws, svc, ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := func() db.OrphanSnapshotDelete {
+		rows, err := store.ListOrphanSnapshotDeletes(ctx, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range rows {
+			if d.ServiceID == svc {
+				return d
+			}
+		}
+		t.Fatal("no queued delete")
+		return db.OrphanSnapshotDelete{}
+	}
+	queue("unreachable")
+	old := first()
+	queue(old.Ref) // another build completed after a worker read the previous delete
+	if err := store.ResolveOrphanSnapshotDelete(ctx, old.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	next := first()
+	if next.ID == old.ID || next.Ref != old.Ref {
+		t.Fatal("old receipt consumed new obligation")
+	}
+	queue("healthy")
+	if err := store.ResolveOrphanSnapshotDelete(ctx, next.ID, false, "service offline"); err != nil {
+		t.Fatal(err)
+	}
+	if first().Ref != "healthy" {
+		t.Fatal("failed refs must not starve newer work")
 	}
 }

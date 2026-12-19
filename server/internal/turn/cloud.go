@@ -935,6 +935,10 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	if err != nil {
 		return sandbox.SetupResult{}, fmt.Errorf("project: %w", err)
 	}
+	// Another project can still own this row after the requesting project changed repos.
+	if job.Repo != "" && protocol.NormalizeRepoRemote(proj.RepoURL) != job.Repo {
+		return sandbox.SetupResult{}, errors.New("the project's repository changed")
+	}
 	rt, ok := c.resolveNode(st.NodeID)
 	if !ok {
 		return sandbox.SetupResult{}, errors.New("the prebuild sandbox's agent is not connected")

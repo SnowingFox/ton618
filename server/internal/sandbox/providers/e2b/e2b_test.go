@@ -293,6 +293,9 @@ func TestE2BNamedSnapshotTags(t *testing.T) {
 	d2 := newDriver(t, srv2, "false")
 	c2, _, _, _ := d2.Create(ctx, sandbox.CallMeta{}, sandbox.CreateSpec{Key: "o", Timeout: time.Minute})
 	s2, _, _ := d2.CreateSnapshot(ctx, sandbox.CallMeta{}, c2, sandbox.SnapshotSpec{Name: "ton618-api-def456:main"})
+	if err := d2.DeleteReleasedSnapshot(ctx, sandbox.CallMeta{}, s2.Ref, true); err == nil || len(srv2.Snapshots()) != 1 {
+		t.Fatalf("an unavailable tags route must not delete a shared template: %v %v", err, srv2.Snapshots())
+	}
 	if err := d2.DeleteSnapshot(ctx, sandbox.CallMeta{}, s2.Ref); err != nil || len(srv2.Snapshots()) != 0 {
 		t.Fatalf("fallback delete: %v %v", err, srv2.Snapshots())
 	}

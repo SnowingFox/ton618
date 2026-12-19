@@ -1112,11 +1112,38 @@ func (d *DB) ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([
 
 // EnsureCloudSnapshot returns the row for a key, creating it (status none) when missing.
 func (d *DB) EnsureCloudSnapshot(ctx context.Context, id, workspaceID, repo, branch string, isDefault bool) (CloudSnapshotRow, error) {
-	_, err := d.pool.Exec(ctx, `INSERT INTO cloud_snapshots (id, workspace_id, repo, branch, is_default_branch)
+	return d.EnsureProjectCloudSnapshot(ctx, id, workspaceID, "", repo, branch, isDefault)
+}
+
+// EnsureProjectCloudSnapshot fences asynchronous planning against project deletion and repo
+// changes. FOR SHARE holds the requesting project's URL stable until the snapshot row exists;
+// a later project mutation will see the row. Projectless callers only supply the git key.
+func (d *DB) EnsureProjectCloudSnapshot(ctx context.Context, id, workspaceID, projectID, repo, branch string, isDefault bool) (CloudSnapshotRow, error) {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return CloudSnapshotRow{}, err
+	}
+	defer tx.Rollback(ctx)
+	if projectID != "" {
+		var remote string
+		if err := tx.QueryRow(ctx, `SELECT repo_url FROM projects WHERE workspace_id = $1 AND id = $2 FOR SHARE`, workspaceID, projectID).Scan(&remote); err != nil {
+			return CloudSnapshotRow{}, mapNotFound(err)
+		}
+		if protocol.NormalizeRepoRemote(remote) != repo {
+			return CloudSnapshotRow{}, ErrNotFound
+		}
+	}
+	if err := lockSnapshotRepo(ctx, tx, workspaceID, repo); err != nil {
+		return CloudSnapshotRow{}, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO cloud_snapshots (id, workspace_id, repo, branch, is_default_branch)
 		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id, repo, branch) DO UPDATE SET is_default_branch = EXCLUDED.is_default_branch
 		WHERE cloud_snapshots.is_default_branch <> EXCLUDED.is_default_branch`, id, workspaceID, repo, branch, isDefault)
 	if err != nil {
 		return CloudSnapshotRow{}, fmt.Errorf("ensure cloud snapshot: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return CloudSnapshotRow{}, err
 	}
 	return d.GetCloudSnapshotByKey(ctx, workspaceID, repo, branch)
 }
@@ -1257,9 +1284,7 @@ func (d *DB) FinishCloudSnapshotBuild(ctx context.Context, snapshotID string, r 
 		if r.OtherRepoCommits == nil {
 			other = []byte("{}")
 		}
-		// Named snapshots reuse "<name>:<tag>" per (workspace, repo, branch): a project deleted
-		// and added back rebuilds the very ref its released row queued for deletion (TON-212).
-		// The new build owns that ref now, so the queued delete must not take it.
+		// A provider may return a previously used ref. Cancel any old queued delete.
 		if _, err := tx.Exec(ctx, `DELETE FROM cloud_snapshot_deletes WHERE service_id = $1 AND ref = $2`, r.ServiceID, r.SnapshotRef); err != nil {
 			return "", err
 		}
@@ -1306,9 +1331,10 @@ func (d *DB) MarkCloudSnapshotMissing(ctx context.Context, snapshotID, reason st
 	return err
 }
 
-// SetCloudSnapshotPendingDeletes replaces the pending delete list (after a retry pass).
-func (d *DB) SetCloudSnapshotPendingDeletes(ctx context.Context, snapshotID string, pend []CloudSnapshotDelete) error {
-	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET pending_deletes = $2 WHERE id = $1`, snapshotID, marshalDeletes(pend))
+// SetCloudSnapshotPendingDeletes only replaces the list we actually processed. A concurrent
+// rebuild may have appended another ref; leave the whole list for the next idempotent pass.
+func (d *DB) SetCloudSnapshotPendingDeletes(ctx context.Context, snapshotID string, before, pend []CloudSnapshotDelete) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET pending_deletes = $2 WHERE id = $1 AND pending_deletes = $3`, snapshotID, marshalDeletes(pend), marshalDeletes(before))
 	return err
 }
 
@@ -1349,69 +1375,49 @@ func queueSnapshotDeletesTx(ctx context.Context, tx pgx.Tx, workspaceID string, 
 			continue
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref, attempts, last_error)
-			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_id, ref) DO NOTHING`, workspaceID, r.ServiceID, r.Ref, r.Attempts, r.LastError); err != nil {
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_id, ref) DO UPDATE SET id = EXCLUDED.id`, workspaceID, r.ServiceID, r.Ref, r.Attempts, r.LastError); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// releaseCloudSnapshotsTx removes a repository's snapshot rows once no project of the workspace
-// uses it anymore (TON-212: its last project was deleted, or moved to another repository), and
-// queues their refs in cloud_snapshot_deletes; the reconciler deletes them at their services,
-// retrying until they are gone. Snapshots are keyed by repository and shared by every project on
-// it, so they stay while another project still uses the repository. Runs after the project
-// change, in its transaction. Returns how many rows went.
-func releaseCloudSnapshotsTx(ctx context.Context, tx pgx.Tx, workspaceID, repoURL string) (int, error) {
-	repo := protocol.NormalizeRepoRemote(repoURL)
-	if repo == "" || workspaceID == "" {
-		return 0, nil
+// Always take the project row lock first, then the lock for its snapshot keys.
+func lockSnapshotRepo(ctx context.Context, tx pgx.Tx, workspaceID, repo string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, "snapshot:"+workspaceID, repo)
+	return err
+}
+
+// releaseCloudSnapshotsTx runs after a project leaves its primary repo. Serialize the last-owner
+// check so concurrent removals cannot both see the other project and keep the snapshots.
+func releaseCloudSnapshotsTx(ctx context.Context, tx pgx.Tx, workspaceID, oldURL, newURL string) error {
+	repo := protocol.NormalizeRepoRemote(oldURL)
+	if repo == "" || repo == protocol.NormalizeRepoRemote(newURL) {
+		return nil
 	}
-	urls, err := tx.Query(ctx, `SELECT repo_url FROM projects WHERE workspace_id = $1 AND repo_url <> ''`, workspaceID)
+	if err := lockSnapshotRepo(ctx, tx, workspaceID, repo); err != nil {
+		return err
+	}
+	owners, err := projectIDsForRepo(ctx, tx, workspaceID, repo)
+	if err != nil || len(owners) != 0 {
+		return err
+	}
+	// Return exactly the refs removed, including any undispatched deletes from prior builds.
+	rows, err := tx.Query(ctx, `DELETE FROM cloud_snapshots WHERE workspace_id = $1 AND repo = $2
+		RETURNING service_id, snapshot_ref, pending_deletes`, workspaceID, repo)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	used := false
-	for urls.Next() {
-		var u string
-		if err := urls.Scan(&u); err != nil {
-			urls.Close()
-			return 0, err
-		}
-		if protocol.NormalizeRepoRemote(u) == repo {
-			used = true
-		}
-	}
-	urls.Close()
-	if err := urls.Err(); err != nil || used {
-		return 0, err
-	}
-	rows, err := tx.Query(ctx, `SELECT `+cloudSnapshotCols+cloudSnapshotFrom+` WHERE c.workspace_id = $1 AND c.repo = $2 FOR UPDATE OF c`, workspaceID, repo)
-	if err != nil {
-		return 0, err
-	}
+	var row CloudSnapshotRow
 	var refs []CloudSnapshotDelete
-	n := 0
-	for rows.Next() {
-		row, err := scanCloudSnapshot(rows)
-		if err != nil {
-			rows.Close()
-			return 0, err
-		}
+	_, err = pgx.ForEachRow(rows, []any{&row.ServiceID, &row.SnapshotRef, &row.PendingDeletes}, func() error {
 		refs = append(refs, snapshotRefs(row)...)
-		n++
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil || n == 0 {
-		return 0, err
-	}
-	if err := queueSnapshotDeletesTx(ctx, tx, workspaceID, refs); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM cloud_snapshots WHERE workspace_id = $1 AND repo = $2`, workspaceID, repo); err != nil {
-		return 0, err
-	}
-	return n, nil
+	return queueSnapshotDeletesTx(ctx, tx, workspaceID, refs)
 }
 
 // QueueOrphanSnapshotDelete records one provider snapshot owed a delete whose row is already gone
@@ -1420,17 +1426,20 @@ func (d *DB) QueueOrphanSnapshotDelete(ctx context.Context, workspaceID, service
 	if strings.TrimSpace(ref) == "" {
 		return nil
 	}
+	// A worker acknowledging a previous obligation must not consume this one.
 	_, err := d.pool.Exec(ctx, `INSERT INTO cloud_snapshot_deletes (workspace_id, service_id, ref)
-		VALUES ($1, $2, $3) ON CONFLICT (service_id, ref) DO NOTHING`, workspaceID, serviceID, ref)
+		VALUES ($1, $2, $3) ON CONFLICT (service_id, ref) DO UPDATE SET id = EXCLUDED.id`, workspaceID, serviceID, ref)
 	return err
 }
 
-// CloudSnapshotRefInUse reports whether a live snapshot row holds ref on serviceID (a queued
-// delete of it must wait: the key was rebuilt under the same name).
-func (d *DB) CloudSnapshotRefInUse(ctx context.Context, serviceID, ref string) (bool, error) {
-	var used bool
-	err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cloud_snapshots WHERE service_id = $1 AND snapshot_ref = $2)`, serviceID, ref).Scan(&used)
-	return used, err
+// CloudSnapshotRefUsage checks all branches before deleting a provider ref. With legacy E2B
+// names, different tags share the same template; deleting the template removes every tag.
+func (d *DB) CloudSnapshotRefUsage(ctx context.Context, serviceID, ref string) (owned, shared bool, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT
+		COALESCE(bool_or(snapshot_ref = $2), false), count(*) > 0
+		FROM cloud_snapshots WHERE service_id = $1 AND snapshot_ref <> ''
+		AND split_part(snapshot_ref, ':', 1) = split_part($2, ':', 1)`, serviceID, ref).Scan(&owned, &shared)
+	return
 }
 
 // OrphanSnapshotDelete is a provider snapshot owed a delete after its row was removed.
@@ -1462,13 +1471,14 @@ func (d *DB) ListOrphanSnapshotDeletes(ctx context.Context, limit int) ([]Orphan
 	return out, rows.Err()
 }
 
-// ResolveOrphanSnapshotDelete removes a done delete, or records a failed attempt.
+// ResolveOrphanSnapshotDelete removes a done delete or rotates a failure to the back of the
+// queue. The sequence id doubles as a receipt: stale workers cannot clear newer obligations.
 func (d *DB) ResolveOrphanSnapshotDelete(ctx context.Context, id int64, done bool, lastErr string) error {
 	if done {
 		_, err := d.pool.Exec(ctx, `DELETE FROM cloud_snapshot_deletes WHERE id = $1`, id)
 		return err
 	}
-	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshot_deletes SET attempts = attempts + 1, last_error = $2 WHERE id = $1`, id, lastErr)
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshot_deletes SET id = DEFAULT, attempts = attempts + 1, last_error = $2 WHERE id = $1`, id, lastErr)
 	return err
 }
 
@@ -1506,7 +1516,13 @@ func (d *DB) FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Ti
 
 // ProjectIDsForRepo returns the projects of a workspace whose primary repo normalizes to repo.
 func (d *DB) ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, repo_url FROM projects WHERE workspace_id = $1 AND repo_url <> ''`, workspaceID)
+	return projectIDsForRepo(ctx, d.pool, workspaceID, repo)
+}
+
+func projectIDsForRepo(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, workspaceID, repo string) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT id, repo_url FROM projects WHERE workspace_id = $1 AND repo_url <> ''`, workspaceID)
 	if err != nil {
 		return nil, err
 	}

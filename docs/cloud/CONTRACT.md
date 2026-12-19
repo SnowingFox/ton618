@@ -29,12 +29,11 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
     - The default-branch snapshot is built on first use, on a setup or config change, on a lockfile change, or by a manual Rebuild.
     - A branch snapshot is built only on the first cloud use of a non-default branch whose lockfile or setup inputs differ from the default branch's. Otherwise the default-branch snapshot is reused.
   - **Expiry**: `lastUsedAt` is set whenever a sandbox starts from the snapshot. A snapshot unused for `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` (default 168h, i.e. 7 days) is deleted at its service and its row removed. The reconciler runs expiry with retries.
-  - **Released with the last project** (TON-212): when the workspace's last project on a repo is deleted, or moves to another repo (its repo URL changes, or another folder becomes its primary), the repo's snapshot rows are removed in the same transaction. Their refs (current and still-pending) go to `cloud_snapshot_deletes`. The server tries the deletes at once, and the reconciler retries the rest every pass until the service confirms. While another project still uses the repo, its snapshots stay. A build that finishes after its row went queues its new snapshot for deletion too. A queued ref that a rebuilt row holds again (the project was added back) is dropped from the queue, not deleted.
-  - **E2B named snapshots**: the name comes from the repo and the tag from the branch, giving `ton618-<repo-slug>:<branch-slug>` (sanitized, with a hash suffix when truncated).
+  - **Released with the last project** (TON-212): when the workspace's last project on a repo is deleted, or moves to another repo (its repo URL changes, or another folder becomes its primary), the repo's snapshot rows are removed in the same transaction. Their refs (current and still-pending) go to `cloud_snapshot_deletes`. Project deletion and primary-folder changes trigger an immediate attempt. The reconciler drains the queue in batches, retrying failures until the service confirms. While another project still uses the repo, its snapshots stay. A build that finishes after its row went queues its new snapshot for deletion too. A queued ref that a rebuilt row holds again (the project was added back) is dropped from the queue, not deleted.
+  - **E2B named snapshots**: the stable display name is `ton618-<repo-slug>-<hash>:<branch-slug>`. Each build gets a distinct provider template (`ton618-<repo-slug>-<generation>:<branch-slug>`) so a late build or delayed delete cannot overwrite or delete a replacement.
     - Create with `POST /sandboxes/{id}/snapshots {name}`.
     - Start a sandbox with `templateID` = the snapshot id.
-    - Delete with `DELETE /templates/{id}`.
-    - A rebuild takes a new snapshot under the same name, then deletes the old build.
+    - Delete with `DELETE /templates/{id}`. For a legacy template still used by another branch, delete only the released tag (`DELETE /templates/tags`), never the whole template.
   - **Evicted by the service**: lookups fall back, the row is marked `missing`, and a rebuild is queued only for the default branch.
 
 ## The sandbox is stateless
