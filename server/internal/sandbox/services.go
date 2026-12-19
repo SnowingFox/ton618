@@ -93,7 +93,7 @@ func (s *Service) seedEnvService(ctx context.Context) error {
 		return err
 	case s.cfg.EnvE2B.APIKey != "":
 		cfg, _ := json.Marshal(protocol.CloudServiceE2BConfig{APIURL: s.cfg.EnvE2B.APIURL, SandboxURL: s.cfg.EnvE2B.SandboxURL,
-			Domain: s.cfg.EnvE2B.Domain, MemorySnapshots: s.cfg.EnvE2B.MemorySnapshots})
+			Domain: s.cfg.EnvE2B.Domain, MemorySnapshots: s.cfg.EnvE2B.MemorySnapshots, Desktop: s.cfg.EnvE2B.Desktop})
 		existing, err := s.db.GetCloudService(ctx, EnvServiceID)
 		enabled, priority, maxRunning := true, -1, 0
 		if err == nil {
@@ -328,7 +328,8 @@ func (s *Service) TestService(ctx context.Context, id string) (protocol.CloudSer
 func capsInfo(row db.CloudServiceRow, c Capabilities, available bool, problem string) protocol.CloudProviderInfo {
 	return protocol.CloudProviderInfo{ID: row.Provider, Label: ProviderLabel(row.Provider), Available: available, Problem: problem,
 		Isolation: string(c.Isolation), Pause: c.Pause, MemoryPause: c.MemoryPause, Snapshots: c.Snapshots,
-		MemorySnapshot: c.MemorySnapshot, Metrics: c.Metrics, Logs: c.Logs}
+		MemorySnapshot: c.MemorySnapshot, Metrics: c.Metrics, Logs: c.Logs,
+		PTY: c.PTY, Desktop: c.Desktop, Ports: c.Ports, DesktopPort: c.DesktopPort}
 }
 
 // ServiceViews returns every service for the admin page (keys masked).

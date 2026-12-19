@@ -12,6 +12,9 @@ import {
   GitPullRequest,
   Globe,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
+  Monitor,
   PanelRightClose,
   Play,
   Plug,
@@ -25,6 +28,8 @@ import {
   WORKSPACE_PANEL_WIDTH_DEFAULT,
   useBotIntegrations,
   useBotPRs,
+  useCloudConfig,
+  useCloudSandbox,
   useFlow,
   useIssue,
   useIssues,
@@ -37,6 +42,7 @@ import {
   useThreadAccess,
   useThreadLiveStatus,
   useThreadPRs,
+  useThreadSandbox,
   useWakeMachine,
   type Flow,
   type PullRequestInfo,
@@ -80,6 +86,8 @@ import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import { collectThreadTasks } from "../thread/transcript-model";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
+import { DesktopTab } from "./desktop-tab";
+import { isDesktopMenuAvailable } from "./desktop-tab-model";
 import { FilesTab } from "./files-tab";
 import { useWorkingSteps } from "./flow-live";
 import { FlowsTab } from "./flows-tab";
@@ -102,9 +110,11 @@ import { SideThreadView } from "./side-thread-view";
 import {
   isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
+  isDesktopTabId,
   isFlowTabId,
   isIssueTabId,
   isSideTabId,
+  parseDesktopTabId,
   parseFlowTabId,
   parseIssueTabId,
   parseSideTabId,
@@ -290,6 +300,17 @@ const TAB_META: Record<
 };
 
 const BROWSER_MENU_META = { label: "Browser", Icon: Globe };
+const DESKTOP_MENU_META = { label: "Desktop", Icon: Monitor };
+
+/** Remote desktop tab label (TON-225): monitor glyph + "Desktop". */
+function DesktopTabLabel(): React.JSX.Element {
+  return (
+    <span className="flex items-center gap-1.5">
+      <Monitor className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+      <span className="whitespace-nowrap">Desktop</span>
+    </span>
+  );
+}
 
 /** Tabs never closed from the strip: the resident ones (plus Issues, resident when shown). */
 const NON_CLOSABLE_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "integrations"];
@@ -344,8 +365,13 @@ export function WorkspacePanel({
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
   const openFlowTab = useWorkspacePanelStore((s) => s.openFlowTab);
   const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
+  const openDesktopTab = useWorkspacePanelStore((s) => s.openDesktopTab);
+  const replaceDesktopTab = useWorkspacePanelStore((s) => s.replaceDesktopTab);
+  const closeDesktopTab = useWorkspacePanelStore((s) => s.closeDesktopTab);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
+  /** Expand the panel to fullscreen when viewing a remote desktop from a docked layout. */
+  const [desktopExpanded, setDesktopExpanded] = React.useState(false);
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   const stripRef = React.useRef<HTMLDivElement>(null);
@@ -424,7 +450,24 @@ export function WorkspacePanel({
   });
   const changedCount = gitQuery.data?.files.length ?? 0;
   const hasCheckout = gitQuery.data?.isRepo === true;
-  const access = useThreadAccess(isBot ? thread : undefined);
+  const access = useThreadAccess(thread);
+
+  // Cloud sandbox + provider capabilities for Desktop tab gating (TON-225).
+  const cloudConfigQuery = useCloudConfig({ enabled: mounted && isCloud });
+  const threadSandboxQuery = useThreadSandbox(isCloud ? threadId : undefined, {
+    enabled: mounted && isCloud,
+  });
+  const liveSandbox = threadSandboxQuery.data ?? null;
+  const sandboxDetailQuery = useCloudSandbox(liveSandbox?.id, {
+    enabled: mounted && isCloud && Boolean(liveSandbox?.id),
+  });
+  const desktopAvailable = isDesktopMenuAvailable({
+    isCloud,
+    cloudConfig: cloudConfigQuery.data,
+    sandboxProvider: sandboxDetailQuery.data?.provider,
+    liveSandbox,
+    canEdit: access.canEdit,
+  });
 
   // Same count the Overview's Subagents section shows (lineages collapsed).
   const subagentCount = React.useMemo(
@@ -512,6 +555,11 @@ export function WorkspacePanel({
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
+  const activeDesktopId = isDesktopTabId(activeTab) ? parseDesktopTabId(activeTab) : null;
+  const effectivePresentation: SideSheetPresentation =
+    activeDesktopId && desktopExpanded && presentation === "docked"
+      ? "fullscreen"
+      : presentation;
   const menuEntries = panelAddMenuEntries({
     isBot,
     visibleTabs,
@@ -520,10 +568,12 @@ export function WorkspacePanel({
     changedCount,
     hasCheckout,
     browserAvailable: browserAvailable && Boolean(onOpenBrowser),
+    desktopAvailable,
   });
   const openMenuPage = (id: (typeof menuEntries)[number]["id"]) => {
     setMenuOpen(false);
     if (id === "browser") onOpenBrowser?.();
+    else if (id === "desktop") openDesktopTab(threadId, liveSandbox?.id ?? null, defaults);
     else openTab(threadId, id, defaults);
   };
 
@@ -538,16 +588,23 @@ export function WorkspacePanel({
     }
   };
 
-  const isFullscreen = presentation === "fullscreen";
+  const isFullscreen = effectivePresentation === "fullscreen";
   const leaving = presence.leaving;
 
   return (
     <SideSheet
-      onClose={onClose}
-      presentation={presentation}
+      onClose={() => {
+        if (desktopExpanded && activeDesktopId && presentation === "docked") {
+          setDesktopExpanded(false);
+          return;
+        }
+        onClose();
+      }}
+      presentation={effectivePresentation}
       width={workspacePanelWidth}
       defaultWidth={WORKSPACE_PANEL_WIDTH_DEFAULT}
       onWidthChange={setWorkspacePanelWidth}
+      closeOnEscape={!activeDesktopId}
       exiting={leaving}
       label={isBot ? "Captain workspace panel" : "Workspace panel"}
       data-slot="workspace-panel"
@@ -586,10 +643,15 @@ export function WorkspacePanel({
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
             const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
             const flowRef = isFlowTabId(tab) ? parseFlowTabId(tab) : null;
+            const desktopRef = isDesktopTabId(tab) ? parseDesktopTabId(tab) : null;
             const meta =
-              issueRef || sideRef || flowRef ? null : TAB_META[tab as WorkspacePanelTab];
-            if (!issueRef && !sideRef && !flowRef && !meta) return null;
-            const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side thread" : "Tab");
+              issueRef || sideRef || flowRef || desktopRef ? null : TAB_META[tab as WorkspacePanelTab];
+            if (!issueRef && !sideRef && !flowRef && !desktopRef && !meta) return null;
+            const label =
+              meta?.label ??
+              issueRef ??
+              flowRef ??
+              (desktopRef ? "Desktop" : sideRef ? "Side thread" : "Tab");
             const selected = activeTab === tab;
             const closeable = !NON_CLOSABLE_TABS.includes(tab);
             const showIssueCount = tab === "issues" && openIssueCount > 0;
@@ -629,6 +691,8 @@ export function WorkspacePanel({
                     <SideTabLabel threadId={threadId} sideId={sideRef} />
                   ) : flowRef ? (
                     <FlowTabLabel flowIdOrCode={flowRef} />
+                  ) : desktopRef ? (
+                    <DesktopTabLabel />
                   ) : (
                     <>
                       {compact && meta && <meta.Icon className="size-(--icon-sm) shrink-0" aria-hidden />}
@@ -657,7 +721,10 @@ export function WorkspacePanel({
                       if (issueRef) closeIssueTab(threadId, issueRef, defaults);
                       else if (sideRef) closeSideTab(threadId, sideRef, defaults);
                       else if (flowRef) closeFlowTab(threadId, flowRef, defaults);
-                      else closeTab(threadId, tab, defaults);
+                      else if (desktopRef) {
+                        setDesktopExpanded(false);
+                        closeDesktopTab(threadId, desktopRef, defaults);
+                      } else closeTab(threadId, tab, defaults);
                     }}
                     className={cn(
                       "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary-hover hover:text-foreground",
@@ -707,7 +774,12 @@ export function WorkspacePanel({
                 </>
               )}
               {menuEntries.map((entry) => {
-                const meta = entry.id === "browser" ? BROWSER_MENU_META : TAB_META[entry.id];
+                const meta =
+                  entry.id === "browser"
+                    ? BROWSER_MENU_META
+                    : entry.id === "desktop"
+                      ? DESKTOP_MENU_META
+                      : TAB_META[entry.id];
                 const Icon = meta.Icon;
                 return (
                   <DropdownMenuItem key={entry.id} data-page={entry.id} onClick={() => openMenuPage(entry.id)}>
@@ -758,6 +830,26 @@ export function WorkspacePanel({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+
+        {/* Expand/restore button for Desktop tab when docked */}
+        {activeDesktopId && presentation === "docked" && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => setDesktopExpanded((v) => !v)}
+                  aria-label={desktopExpanded ? "Restore panel width" : "Expand desktop"}
+                  data-slot="workspace-panel-expand"
+                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
+                />
+              }
+            >
+              {desktopExpanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{desktopExpanded ? "Exit full screen" : "Full screen"}</TooltipContent>
+          </Tooltip>
+        )}
 
         {/* Collapse button */}
         <Tooltip>
@@ -967,6 +1059,24 @@ export function WorkspacePanel({
                 onClose={() => closeTab(threadId, "changes", defaults)}
               />
             ))}
+
+          {activeDesktopId && (
+            <ErrorBoundary resetKeys={[threadId]} title="Couldn't show sandbox desktop">
+              <DesktopTab
+                key={`${threadId}:desktop`}
+                threadId={threadId}
+                sandboxId={activeDesktopId}
+                sandbox={liveSandbox}
+                sandboxLoaded={!threadSandboxQuery.isLoading}
+                canEdit={access.canEdit}
+                onSandboxResolved={(id) => replaceDesktopTab(threadId, activeDesktopId, id, defaults)}
+                expanded={desktopExpanded}
+                onToggleExpand={
+                  presentation === "docked" ? () => setDesktopExpanded((v) => !v) : undefined
+                }
+              />
+            </ErrorBoundary>
+          )}
 
           {activeTab === "subagent" &&
             (renderSubagent ? (

@@ -48,4 +48,19 @@ describe("panel + menu (TON-176)", () => {
     const ids = panelAddMenuEntries(input({ isBot: false, visibleTabs: ["overview"] })).map((e) => e.id);
     expect(ids).toEqual(["issues", "files", "prs"]);
   });
+
+  test("Desktop is provider-gated: shown only when desktopAvailable is true", () => {
+    const plain = panelAddMenuEntries(
+      input({ isBot: false, visibleTabs: ["overview", "issues"], desktopAvailable: true }),
+    ).map((e) => e.id);
+    expect(plain).toContain("desktop");
+
+    const plainOff = panelAddMenuEntries(
+      input({ isBot: false, visibleTabs: ["overview", "issues"], desktopAvailable: false }),
+    ).map((e) => e.id);
+    expect(plainOff).not.toContain("desktop");
+
+    const captain = panelAddMenuEntries(input({ desktopAvailable: true })).map((e) => e.id);
+    expect(captain).toContain("desktop");
+  });
 });

@@ -129,6 +129,7 @@ func (s *Server) closeCredentialSockets(credential string) {
 	if s.realtimeHub != nil {
 		s.realtimeHub.DisconnectCredential(credential)
 	}
+	s.cloudWS.disconnectCredential(credential)
 }
 
 // sessionChain names a sign-in session across rotations: its sid, else its id.

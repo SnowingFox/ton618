@@ -193,6 +193,11 @@ const (
 	// came back. The sandbox keeps its state; the UI shows "Unavailable".
 	CloudEventUnavailable = "service_unavailable"
 	CloudEventAvailable   = "service_available"
+	// Interactive Shell / Desktop audit events (TON-224 / TON-225).
+	CloudEventShellOpened   = "shell_opened"
+	CloudEventShellClosed   = "shell_closed"
+	CloudEventDesktopOpened = "desktop_opened"
+	CloudEventDesktopClosed = "desktop_closed"
 )
 
 // Actor kinds on events.
@@ -227,13 +232,30 @@ type CloudProviderInfo struct {
 	// "Public URL not set"); empty when available.
 	Problem   string `json:"problem,omitempty"`
 	Isolation string `json:"isolation"` // microvm | gvisor | container | none
-	// Capability flags the UI reads (pause, snapshots, metrics, logs).
-	Pause          bool `json:"pause"`
-	MemoryPause    bool `json:"memoryPause"`
-	Snapshots      bool `json:"snapshots"`
-	MemorySnapshot bool `json:"memorySnapshot"`
-	Metrics        bool `json:"metrics"`
-	Logs           bool `json:"logs"`
+	// Capability flags the UI reads (pause, snapshots, metrics, logs, interactive tools).
+	Pause          bool   `json:"pause"`
+	MemoryPause    bool   `json:"memoryPause"`
+	Snapshots      bool   `json:"snapshots"`
+	MemorySnapshot bool   `json:"memorySnapshot"`
+	Metrics        bool   `json:"metrics"`
+	Logs           bool   `json:"logs"`
+	PTY            bool   `json:"pty"`
+	Desktop        bool   `json:"desktop"`
+	Ports          bool   `json:"ports"`
+	DesktopPort    int    `json:"desktopPort,omitempty"`
+	Template       string `json:"template,omitempty"`
+	OS             string `json:"os,omitempty"`
+}
+
+// CloudDesktopSession is POST /api/cloud/sandboxes/{id}/desktop/start (TON-225).
+type CloudDesktopSession struct {
+	Ready    bool   `json:"ready"`
+	Port     int    `json:"port"`
+	WSPath   string `json:"wsPath"`
+	Display  string `json:"display,omitempty"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	ViewOnly bool   `json:"viewOnly"`
 }
 
 // CloudServiceHealth is a service's last health check.
@@ -259,6 +281,8 @@ type CloudServiceE2BConfig struct {
 	CAPEM string `json:"caPem,omitempty"`
 	// Template overrides the base template name for this service ("" = server default).
 	Template string `json:"template,omitempty"`
+	// Desktop: "auto" (detect from template alias) | "true" | "false" (TON-223 / TON-225).
+	Desktop string `json:"desktop,omitempty"`
 }
 
 // CloudService is one configured endpoint of a provider (operator-only; design §3.5). A

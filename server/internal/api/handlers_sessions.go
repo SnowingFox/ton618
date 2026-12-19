@@ -118,10 +118,12 @@ func (s *Server) handleRevokeOtherSessions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.auditSession(r, p, "auth.sessions_revoked", map[string]any{"revoked": n})
+	keepCred := realtime.SessionCredential(sessionChain(p.SessionSID, p.SessionID))
 	if s.realtimeHub != nil {
 		// TON-124: the ended sessions' open sockets close too; this one's stay.
-		s.realtimeHub.DisconnectUserSessions(p.UserID, realtime.SessionCredential(sessionChain(p.SessionSID, p.SessionID)))
+		s.realtimeHub.DisconnectUserSessions(p.UserID, keepCred)
 	}
+	s.cloudWS.disconnectUserSessions(p.UserID, keepCred)
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
 }
 

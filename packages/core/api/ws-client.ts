@@ -130,6 +130,27 @@ export function withWsWorkspace(
   return `${url}${sep}workspaceId=${encodeURIComponent(workspaceId)}`;
 }
 
+/**
+ * Build the authenticated WebSocket URL for an interactive cloud sandbox session
+ * (`/ws/cloud/sandboxes/{id}/desktop` or `/ws/cloud/sandboxes/{id}/shell`).
+ */
+export function buildCloudSandboxWsUrl(
+  wsBaseUrl: string,
+  sandboxId: string,
+  kind: "desktop" | "shell",
+  opts?: {
+    getAuthToken?: () => string | null | undefined;
+    getWorkspaceId?: () => string | null | undefined;
+  },
+): string {
+  const base = normalizeWsBaseUrl(wsBaseUrl);
+  const raw = `${base}/ws/cloud/sandboxes/${encodeURIComponent(sandboxId)}/${kind}`;
+  return withWsWorkspace(
+    withWsToken(raw, opts?.getAuthToken),
+    opts?.getWorkspaceId ?? getActiveWorkspaceId,
+  );
+}
+
 export function computeBackoffDelayMs(
   attempt: number,
   initialMs = DEFAULT_INITIAL_RECONNECT_MS,

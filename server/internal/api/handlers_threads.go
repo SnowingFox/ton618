@@ -1223,6 +1223,11 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if changesSharing {
+		// TON-224/225: immediately disconnect interactive cloud sockets whose thread read/write
+		// access was just revoked or downgraded from editor to viewer.
+		s.cloudWS.recheckThread(r.Context(), updated.ID)
+	}
 	if in.Archived != nil && *in.Archived && !before.Archived && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndRequest) // archived: nothing will run there
 	}

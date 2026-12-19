@@ -2,6 +2,7 @@ import type { DesktopDownloadInfo } from "../platform/desktop-download";
 import type {
   CloudAdminOverview,
   CloudConfig,
+  CloudDesktopSession,
   CloudThreadUsage,
   CloudMetricsRange,
   CloudService,
@@ -3509,6 +3510,22 @@ export class Ton618ApiClient {
   async getThreadSandbox(threadId: string, signal?: AbortSignal): Promise<CloudSandbox | null> {
     const data = await this.request<CloudSandbox | null | undefined>(`/api/threads/${enc(threadId)}/sandbox`, { signal });
     return data && typeof data === "object" && "id" in data ? data : null;
+  }
+
+  /** Wake a paused sandbox or start a fresh cloud sandbox for an interactive tab (TON-224/225). */
+  wakeThreadSandbox(threadId: string): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/threads/${enc(threadId)}/sandbox/wake`, { method: "POST", body: {} });
+  }
+
+  /** Start (or attach read-only to) the sandbox's on-demand XFCE/VNC desktop stack (TON-225). */
+  startCloudSandboxDesktop(
+    id: string,
+    opts?: { width?: number; height?: number },
+  ): Promise<CloudDesktopSession> {
+    return this.request<CloudDesktopSession>(`/api/cloud/sandboxes/${enc(id)}/desktop/start`, {
+      method: "POST",
+      body: opts ?? {},
+    });
   }
 
   getProjectCloudSnapshots(projectId: string, signal?: AbortSignal): Promise<CloudProjectSnapshots> {

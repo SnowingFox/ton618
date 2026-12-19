@@ -79,7 +79,12 @@ export type CloudSandboxEventType =
   | "create_attempt_failed"
   /** The service the sandbox lives on went down / came back. */
   | "service_unavailable"
-  | "service_available";
+  | "service_available"
+  /** Interactive Shell / Desktop sessions (TON-224 / TON-225). */
+  | "shell_opened"
+  | "shell_closed"
+  | "desktop_opened"
+  | "desktop_closed";
 
 export type CloudActorKind = "user" | "system" | "policy" | "provider" | "turn";
 
@@ -112,6 +117,26 @@ export interface CloudProviderInfo {
   memorySnapshot: boolean;
   metrics: boolean;
   logs: boolean;
+  /** Interactive terminal over envd PTY (TON-224). */
+  pty?: boolean;
+  /** On-demand remote desktop (XFCE + VNC over websocket, TON-225). */
+  desktop?: boolean;
+  /** HTTP/WebSocket port routing into sandboxes (TON-223/225). */
+  ports?: boolean;
+  desktopPort?: number;
+  template?: string;
+  os?: string;
+}
+
+/** POST /api/cloud/sandboxes/{id}/desktop/start (TON-225). */
+export interface CloudDesktopSession {
+  ready: boolean;
+  port: number;
+  wsPath: string;
+  display?: string;
+  width?: number;
+  height?: number;
+  viewOnly: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -136,6 +161,8 @@ export interface CloudServiceE2BConfig {
   caPem?: string;
   /** Base template override for this service. */
   template?: string;
+  /** "auto" (detect from template alias) | "true" | "false" (TON-223/225). */
+  desktop?: "auto" | "true" | "false";
 }
 
 /** One configured provider endpoint (operator-only). */

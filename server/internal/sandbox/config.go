@@ -66,6 +66,7 @@ type EnvE2B struct {
 	SandboxURL      string
 	Domain          string
 	MemorySnapshots string // auto | true | false
+	Desktop         string // auto | true | false
 	CAFile          string
 }
 
@@ -158,6 +159,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			SandboxURL:      get("E2B_SANDBOX_URL"),
 			Domain:          get("E2B_DOMAIN"),
 			MemorySnapshots: strings.ToLower(firstNonEmpty(get("E2B_MEMORY_SNAPSHOTS"), "auto")),
+			Desktop:         strings.ToLower(firstNonEmpty(get("TON618_E2B_DESKTOP"), "auto")),
 			CAFile:          get("TON618_E2B_CA_FILE"),
 		},
 	}
@@ -208,6 +210,12 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	default:
 		errs = append(errs, "E2B_MEMORY_SNAPSHOTS must be auto, true or false")
 		c.EnvE2B.MemorySnapshots = "auto"
+	}
+	switch c.EnvE2B.Desktop {
+	case "auto", "true", "false":
+	default:
+		errs = append(errs, "TON618_E2B_DESKTOP must be auto, true or false")
+		c.EnvE2B.Desktop = "auto"
 	}
 	if len(errs) > 0 {
 		return c, fmt.Errorf("cloud config: %s", strings.Join(errs, "; "))

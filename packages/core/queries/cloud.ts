@@ -12,6 +12,7 @@ import { useApi } from "../platform/context";
 import type {
   CloudAdminOverview,
   CloudConfig,
+  CloudDesktopSession,
   CloudMetricsRange,
   CloudProjectSnapshots,
   CloudSnapshot,
@@ -210,6 +211,28 @@ export function useExtendCloudSandbox() {
       writeCloudSandbox(queryClient, sb);
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
     },
+  });
+}
+
+/** Wake a paused sandbox or start a fresh cloud sandbox for an interactive tab (TON-224/225). */
+export function useWakeThreadSandbox() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CloudSandbox, Error, { threadId: string }>({
+    mutationFn: ({ threadId }) => api.wakeThreadSandbox(threadId),
+    onSuccess: (sb) => {
+      writeCloudSandbox(queryClient, sb);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
+    },
+  });
+}
+
+/** Start (or attach read-only to) the sandbox's on-demand XFCE/VNC desktop stack (TON-225). */
+export function useStartCloudDesktop() {
+  const api = useApi();
+  return useMutation<CloudDesktopSession, Error, { id: string; width?: number; height?: number }>({
+    mutationFn: ({ id, width, height }) => api.startCloudSandboxDesktop(id, { width, height }),
   });
 }
 

@@ -41,6 +41,8 @@ type Config struct {
 	Domain string
 	// MemorySnapshots: auto | true | false (filesystem-only endpoint).
 	MemorySnapshots string
+	// Desktop: auto | true | false (auto detects capabilities.desktop from template alias).
+	Desktop string
 	// CAPEM / CAFile add a private CA.
 	CAPEM  string
 	CAFile string
@@ -54,16 +56,19 @@ type Config struct {
 
 // Driver talks to one E2B-compatible endpoint.
 type Driver struct {
-	cfg     Config
-	api     string
-	sandbox string // "" = host routing
-	domain  string
-	client  *http.Client
+	cfg       Config
+	api       string
+	sandbox   string // "" = host routing
+	domain    string
+	client    *http.Client
+	tlsConfig *tls.Config
 
 	mu   sync.Mutex
 	caps sandbox.Capabilities
 	// detectedFSOnly: a pause/resume showed the endpoint keeps no memory.
 	detectedFSOnly bool
+	// detectedDesktop: non-nil once Check probed the template alias in auto mode.
+	detectedDesktop *bool
 	// unsupported marks optional routes the endpoint answered 404/501 on.
 	unsupported map[string]bool
 }
@@ -108,8 +113,11 @@ func New(cfg Config) (*Driver, error) {
 				return nil, errors.New("CA bundle has no usable PEM certificates")
 			}
 			tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+			d.tlsConfig = tr.TLSClientConfig
 		}
 		client = &http.Client{Transport: tr}
+	} else if tr, ok := client.Transport.(*http.Transport); ok && tr.TLSClientConfig != nil {
+		d.tlsConfig = tr.TLSClientConfig
 	}
 	d.client = client
 	d.caps = sandbox.Capabilities{
@@ -122,6 +130,10 @@ func New(cfg Config) (*Driver, error) {
 		MemorySnapshot:  true,
 		Metrics:         true,
 		Logs:            true,
+		PTY:             true,
+		Desktop:         strings.EqualFold(strings.TrimSpace(cfg.Desktop), "true"),
+		Ports:           true,
+		DesktopPort:     sandbox.DefaultDesktopPort,
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.MemorySnapshots)) {
 	case "false":
@@ -157,6 +169,9 @@ func (d *Driver) Capabilities() sandbox.Capabilities {
 	if d.detectedFSOnly {
 		c.MemoryPause, c.MemorySnapshot = false, false
 	}
+	if d.detectedDesktop != nil {
+		c.Desktop = *d.detectedDesktop
+	}
 	if d.unsupported["pause"] {
 		c.Pause, c.MemoryPause, c.TimeoutAction = false, false, false
 	}
@@ -169,7 +184,15 @@ func (d *Driver) Capabilities() sandbox.Capabilities {
 	if d.unsupported["logs"] {
 		c.Logs = false
 	}
+	if d.unsupported["desktop"] {
+		c.Desktop = false
+	}
 	return c
+}
+
+// MarkCapabilityUnsupported implements sandbox.CapabilityDisabler.
+func (d *Driver) MarkCapabilityUnsupported(capability string) {
+	d.markUnsupported(capability)
 }
 
 func (d *Driver) markUnsupported(route string) {
@@ -300,31 +323,33 @@ func transportMessage(err error) string {
 // ---------------------------------------------------------------------------
 
 type wireSandbox struct {
-	TemplateID      string `json:"templateID"`
-	SandboxID       string `json:"sandboxID"`
-	Alias           string `json:"alias,omitempty"`
-	EnvdVersion     string `json:"envdVersion"`
-	EnvdAccessToken string `json:"envdAccessToken,omitempty"`
-	Domain          string `json:"domain,omitempty"`
-	CPUCount        int    `json:"cpuCount,omitempty"`
-	MemoryMB        int    `json:"memoryMB,omitempty"`
+	TemplateID         string `json:"templateID"`
+	SandboxID          string `json:"sandboxID"`
+	Alias              string `json:"alias,omitempty"`
+	EnvdVersion        string `json:"envdVersion"`
+	EnvdAccessToken    string `json:"envdAccessToken,omitempty"`
+	TrafficAccessToken string `json:"trafficAccessToken,omitempty"`
+	Domain             string `json:"domain,omitempty"`
+	CPUCount           int    `json:"cpuCount,omitempty"`
+	MemoryMB           int    `json:"memoryMB,omitempty"`
 }
 
 type wireDetail struct {
-	TemplateID      string            `json:"templateID"`
-	Alias           string            `json:"alias,omitempty"`
-	SandboxID       string            `json:"sandboxID"`
-	StartedAt       time.Time         `json:"startedAt"`
-	EndAt           time.Time         `json:"endAt"`
-	EnvdVersion     string            `json:"envdVersion"`
-	EnvdAccessToken string            `json:"envdAccessToken,omitempty"`
-	Domain          string            `json:"domain,omitempty"`
-	CPUCount        int               `json:"cpuCount"`
-	MemoryMB        int               `json:"memoryMB"`
-	DiskSizeMB      int               `json:"diskSizeMB"`
-	Metadata        map[string]string `json:"metadata,omitempty"`
-	State           string            `json:"state"`
-	PauseMode       string            `json:"pauseMode,omitempty"`
+	TemplateID         string            `json:"templateID"`
+	Alias              string            `json:"alias,omitempty"`
+	SandboxID          string            `json:"sandboxID"`
+	StartedAt          time.Time         `json:"startedAt"`
+	EndAt              time.Time         `json:"endAt"`
+	EnvdVersion        string            `json:"envdVersion"`
+	EnvdAccessToken    string            `json:"envdAccessToken,omitempty"`
+	TrafficAccessToken string            `json:"trafficAccessToken,omitempty"`
+	Domain             string            `json:"domain,omitempty"`
+	CPUCount           int               `json:"cpuCount"`
+	MemoryMB           int               `json:"memoryMB"`
+	DiskSizeMB         int               `json:"diskSizeMB"`
+	Metadata           map[string]string `json:"metadata,omitempty"`
+	State              string            `json:"state"`
+	PauseMode          string            `json:"pauseMode,omitempty"`
 }
 
 func (w wireDetail) info() sandbox.Info {
@@ -392,11 +417,43 @@ func (d *Driver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.Check
 			return err
 		})
 	}
+	if ok && (strings.TrimSpace(d.cfg.Desktop) == "" || strings.EqualFold(strings.TrimSpace(d.cfg.Desktop), "auto")) {
+		d.probeTemplateCapabilities(ctx, meta)
+	}
 	res.OK = ok
 	res.LatencyMS = time.Since(t0).Milliseconds()
 	caps := d.Capabilities()
 	res.Caps = &caps
 	return res
+}
+
+// probeTemplateCapabilities asks GET /templates/aliases/{template} whether the template supports
+// an on-demand desktop stack (TON-223 / TON-225). Unknown routes or missing metadata leave
+// Desktop disabled in auto mode rather than failing the health check.
+func (d *Driver) probeTemplateCapabilities(ctx context.Context, meta sandbox.CallMeta) {
+	tpl := strings.TrimSpace(d.cfg.Template)
+	if tpl == "" {
+		return
+	}
+	var out struct {
+		Capabilities *struct {
+			Desktop     *bool `json:"desktop,omitempty"`
+			DesktopPort int   `json:"desktopPort,omitempty"`
+		} `json:"capabilities,omitempty"`
+	}
+	_, _, err := d.do(ctx, meta, "GET /templates/aliases", http.MethodGet, "/templates/aliases/"+url.PathEscape(tpl), nil, nil, "", &out)
+	if err != nil || out.Capabilities == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if out.Capabilities.Desktop != nil {
+		v := *out.Capabilities.Desktop
+		d.detectedDesktop = &v
+	}
+	if out.Capabilities.DesktopPort > 0 && out.Capabilities.DesktopPort < 65536 {
+		d.caps.DesktopPort = out.Capabilities.DesktopPort
+	}
 }
 
 type newSandboxReq struct {
@@ -465,7 +522,7 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	if out.SandboxID == "" {
 		return sandbox.Conn{}, sandbox.Info{}, res, &sandbox.ProviderError{Op: "create sandbox", Message: "response has no sandboxID", ProviderRequestID: res.ProviderRequestID}
 	}
-	conn := sandbox.Conn{Ref: out.SandboxID, Domain: firstNonEmpty(out.Domain, ""), AccessToken: out.EnvdAccessToken}
+	conn := sandbox.Conn{Ref: out.SandboxID, Domain: firstNonEmpty(out.Domain, ""), AccessToken: out.EnvdAccessToken, TrafficAccessToken: out.TrafficAccessToken}
 	info := sandbox.Info{Ref: out.SandboxID, State: sandbox.ProviderRunning, VCPU: out.CPUCount, MemoryMB: out.MemoryMB, Template: tpl, AgentVersion: out.EnvdVersion, StartedAt: time.Now()}
 	if info.VCPU == 0 {
 		info.VCPU = spec.Size.VCPU
@@ -485,12 +542,17 @@ func (d *Driver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string,
 	if err != nil {
 		return sandbox.Conn{}, sandbox.Info{}, res, err
 	}
-	conn := sandbox.Conn{Ref: firstNonEmpty(out.SandboxID, ref), Domain: out.Domain, AccessToken: out.EnvdAccessToken}
+	conn := sandbox.Conn{Ref: firstNonEmpty(out.SandboxID, ref), Domain: out.Domain, AccessToken: out.EnvdAccessToken, TrafficAccessToken: out.TrafficAccessToken}
 	info := sandbox.Info{Ref: conn.Ref, State: sandbox.ProviderRunning, VCPU: out.CPUCount, MemoryMB: out.MemoryMB, AgentVersion: out.EnvdVersion}
-	if conn.AccessToken == "" {
-		// Older endpoints omit the token on connect; read it from the detail.
+	if conn.AccessToken == "" || conn.TrafficAccessToken == "" {
+		// Older endpoints omit tokens on connect; read what we can from the detail.
 		if det, err := d.detail(ctx, meta, conn.Ref); err == nil {
-			conn.AccessToken = det.EnvdAccessToken
+			if conn.AccessToken == "" {
+				conn.AccessToken = det.EnvdAccessToken
+			}
+			if conn.TrafficAccessToken == "" {
+				conn.TrafficAccessToken = det.TrafficAccessToken
+			}
 			if conn.Domain == "" {
 				conn.Domain = det.Domain
 			}
@@ -774,9 +836,65 @@ func firstNonEmpty(v ...string) string {
 	return ""
 }
 
+// PortTarget implements sandbox.PortRouter: resolves the URL and headers to reach an arbitrary
+// port inside a sandbox, supporting both single-endpoint SandboxURL header routing
+// (E2b-Sandbox-Id + E2b-Sandbox-Port) and host-based routing (<port>-<id>.<domain>).
+// When the sandbox requires private traffic auth (allowPublicTraffic: false), it attaches
+// e2b-traffic-access-token so the browser never sees or handles provider tokens.
+func (d *Driver) PortTarget(c sandbox.Conn, meta sandbox.CallMeta, port int, path string, websocket bool) (sandbox.PortTarget, error) {
+	if strings.TrimSpace(c.Ref) == "" {
+		return sandbox.PortTarget{}, errors.New("port route: empty sandbox ref")
+	}
+	if port <= 0 || port > 65535 {
+		return sandbox.PortTarget{}, fmt.Errorf("port route: invalid port %d", port)
+	}
+	if path == "" {
+		path = "/"
+	} else if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	var base string
+	if d.sandbox != "" {
+		base = d.sandbox
+	} else {
+		domain := firstNonEmpty(c.Domain, d.domain)
+		base = fmt.Sprintf("https://%d-%s.%s", port, c.Ref, domain)
+	}
+	if websocket {
+		switch {
+		case strings.HasPrefix(base, "https://"):
+			base = "wss://" + strings.TrimPrefix(base, "https://")
+		case strings.HasPrefix(base, "http://"):
+			base = "ws://" + strings.TrimPrefix(base, "http://")
+		}
+	}
+	hdr := http.Header{}
+	hdr.Set("E2b-Sandbox-Id", c.Ref)
+	hdr.Set("E2b-Sandbox-Port", strconv.Itoa(port))
+	if c.TrafficAccessToken != "" {
+		hdr.Set("e2b-traffic-access-token", c.TrafficAccessToken)
+	}
+	if meta.RequestID != "" {
+		hdr.Set("X-Request-Id", meta.RequestID)
+	}
+	if d.cfg.UserAgent != "" {
+		hdr.Set("User-Agent", d.cfg.UserAgent)
+	}
+	var tlsCfg *tls.Config
+	if d.tlsConfig != nil {
+		tlsCfg = d.tlsConfig.Clone()
+	}
+	return sandbox.PortTarget{
+		URL:       strings.TrimRight(base, "/") + path,
+		Headers:   hdr,
+		TLSConfig: tlsCfg,
+	}, nil
+}
+
 var (
 	_ sandbox.Driver        = (*Driver)(nil)
 	_ sandbox.Snapshotter   = (*Driver)(nil)
 	_ sandbox.MetricsReader = (*Driver)(nil)
 	_ sandbox.LogReader     = (*Driver)(nil)
+	_ sandbox.PortRouter    = (*Driver)(nil)
 )

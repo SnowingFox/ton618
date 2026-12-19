@@ -106,6 +106,8 @@ type Server struct {
 	machines *lifecycle.Controller
 	// TON-203: cloud sandboxes (nil = Cloud off). SetCloud.
 	cloud *sandbox.Service
+	// TON-224/225: active interactive cloud WS sessions (tracked for immediate revoke/removal disconnect).
+	cloudWS cloudWSRegistry
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
@@ -648,6 +650,12 @@ func (s *Server) Router() http.Handler {
 			s.realtimeHub.Mount(ws)
 		})
 	}
+	// Interactive cloud sandbox WebSockets (TON-224 Shell, TON-225 Desktop), authenticated
+	// through wsAuthMiddleware with Origin checks and periodic credential revalidation.
+	r.Group(func(ws chi.Router) {
+		ws.Use(s.wsAuthMiddleware)
+		ws.Get("/ws/cloud/sandboxes/{id}/desktop", s.handleCloudDesktopWS)
+	})
 
 	// W4: metered model gateway (`/gateway/official/*`, `/gateway/r/{routeId}/*`), next to
 	// the relay (more specific routes win in chi).

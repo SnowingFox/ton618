@@ -121,9 +121,11 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, _ := s.authSvc.RevokeOtherSessions(r.Context(), p.UserID, p.SessionID)
+	keepCred := realtime.SessionCredential(sessionChain(p.SessionSID, p.SessionID))
 	if s.realtimeHub != nil {
-		s.realtimeHub.DisconnectUserSessions(p.UserID, realtime.SessionCredential(sessionChain(p.SessionSID, p.SessionID)))
+		s.realtimeHub.DisconnectUserSessions(p.UserID, keepCred)
 	}
+	s.cloudWS.disconnectUserSessions(p.UserID, keepCred)
 	s.auditSession(r, p, "auth.password_changed", map[string]any{"revokedSessions": n, "at": time.Now().UTC().Format(time.RFC3339)})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revokedSessions": n})
 }

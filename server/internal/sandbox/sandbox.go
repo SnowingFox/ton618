@@ -11,11 +11,21 @@ package sandbox
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base32"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
+)
+
+const (
+	// DefaultDesktopPort is the sandbox port websockify listens on for VNC-over-WebSocket traffic.
+	DefaultDesktopPort = 6080
+	// DesktopCommand is the on-demand launcher script installed in desktop-capable sandbox templates.
+	DesktopCommand = "/usr/local/bin/ton618-desktop"
+	// DefaultDesktopWSPath is the canonical WebSocket path on the sandbox's websockify port.
+	DefaultDesktopWSPath = "/websockify"
 )
 
 // ProviderID names a provider type.
@@ -46,7 +56,7 @@ type Size struct {
 	Template string `json:"template,omitempty"`
 }
 
-// Capabilities tell the service which lifecycle strategy to use.
+// Capabilities tell the service which lifecycle strategy and interactive features a provider supports.
 type Capabilities struct {
 	Pause           bool
 	MemoryPause     bool          // pause keeps RAM + processes
@@ -58,6 +68,10 @@ type Capabilities struct {
 	MemorySnapshot  bool
 	Metrics         bool
 	Logs            bool
+	PTY             bool // interactive terminal over envd PTY
+	Desktop         bool // on-demand remote desktop (XFCE + VNC over websocket)
+	Ports           bool // HTTP/WebSocket port routing into sandboxes
+	DesktopPort     int  // sandbox port serving the desktop websocket (0 = DefaultDesktopPort)
 }
 
 // TimeoutAction is what the provider does at a sandbox's TTL.
@@ -120,9 +134,10 @@ type Info struct {
 
 // Conn is how the service reaches a sandbox after Create/Connect.
 type Conn struct {
-	Ref         string
-	Domain      string
-	AccessToken string // never sent to browsers; sealed at rest
+	Ref                string
+	Domain             string
+	AccessToken        string // envd token; never sent to browsers; sealed at rest
+	TrafficAccessToken string // non-envd port routing token (e2b-traffic-access-token); never sent to browsers
 }
 
 // ExecSpec runs a command in a sandbox.
@@ -338,4 +353,42 @@ func NewServiceID() string { return randomID("svc_", 16) }
 // Bootstrap uses it to put the agent in a template that has none.
 type FileWriter interface {
 	WriteFile(ctx context.Context, meta CallMeta, c Conn, path string, data []byte, user string) error
+}
+
+// PortTarget describes how the server dials an exposed port inside a sandbox (HTTP or WebSocket).
+type PortTarget struct {
+	URL       string      // http(s)://... or ws(s)://...
+	Headers   http.Header // provider routing & traffic auth headers
+	TLSConfig *tls.Config // custom CA trust when configured on the provider
+}
+
+// PortRouter is implemented by drivers with Capabilities.Ports: resolves how the server reaches
+// a port listening inside a sandbox (e.g. E2B <port>-<id>.<domain> or SandboxURL header routing).
+type PortRouter interface {
+	PortTarget(c Conn, meta CallMeta, port int, path string, websocket bool) (PortTarget, error)
+}
+
+// DesktopStatus describes an on-demand remote desktop session inside a sandbox.
+type DesktopStatus struct {
+	Running bool   `json:"running"`
+	Display string `json:"display,omitempty"`
+	VNCPort int    `json:"vncPort,omitempty"`
+	WSPort  int    `json:"wsPort"`
+	WSPath  string `json:"wsPath"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
+}
+
+// DesktopStarter is an optional interface for drivers (such as the local fake provider) that manage
+// a desktop stack directly rather than invoking DesktopCommand via Exec.
+type DesktopStarter interface {
+	StartDesktop(ctx context.Context, meta CallMeta, c Conn, width, height int) (DesktopStatus, error)
+	DesktopStatus(ctx context.Context, meta CallMeta, c Conn) (DesktopStatus, error)
+}
+
+// CapabilityDisabler is implemented by drivers that can disable a capability at runtime when a
+// live operation reveals the endpoint doesn't support it (e.g. a proxy stripping WebSocket
+// upgrades and returning 404/426).
+type CapabilityDisabler interface {
+	MarkCapabilityUnsupported(capability string)
 }

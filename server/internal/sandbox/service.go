@@ -158,14 +158,15 @@ type Service struct {
 	noPrepare        bool
 	agentBinary      func(arch string) ([]byte, error)
 
-	mu       sync.Mutex
-	services map[string]*svcEntry
-	order    []string
-	conns    map[string]Conn // sandbox id → live connection (access token in memory)
-	leases   map[string]*lease
-	building map[string]bool // snapshot ids being built in this process
-	setup    SetupRunner
-	saver    WorkSaver
+	mu          sync.Mutex
+	services    map[string]*svcEntry
+	order       []string
+	conns       map[string]Conn // sandbox id → live connection (access token in memory)
+	leases      map[string]*lease
+	building    map[string]bool // snapshot ids being built in this process
+	threadLocks map[string]*sync.Mutex
+	setup       SetupRunner
+	saver       WorkSaver
 
 	stop chan struct{}
 	wg   sync.WaitGroup
@@ -187,7 +188,7 @@ func New(o Options) *Service {
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
 		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary,
 		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*lease{}, building: map[string]bool{},
-		stop: make(chan struct{})}
+		threadLocks: map[string]*sync.Mutex{}, stop: make(chan struct{})}
 }
 
 func (s *Service) now() time.Time { return s.clock() }
