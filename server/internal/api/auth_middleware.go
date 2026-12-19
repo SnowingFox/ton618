@@ -97,6 +97,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
 		}
+		if r, ok = s.resolveThreadCodeRoute(w, r, p); !ok {
+			return
+		}
 		if p, ok = s.authorizeAPI(w, r, p); !ok {
 			return
 		}

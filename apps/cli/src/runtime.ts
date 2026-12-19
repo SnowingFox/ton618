@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Ton618ApiClient } from '@ton618/core/api';
+import { Ton618ApiClient, Ton618ApiError } from '@ton618/core/api';
 import { defaultConfirm } from './cli/confirm';
 import { SilentError } from './errors';
 
@@ -435,9 +435,16 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Resolve a thread ID or unambiguous short hex prefix (e.g. `abe88bb5`) to a full thread ID.
- * Special token `me` resolves to the calling thread (`$TON618_THREAD_ID`), falling back to
- * the active captain (`--captain` or `$TON618_CAPTAIN_ID`) when run outside a thread.
+ * Resolve any thread reference to a full thread ID; every `ton threads` verb and every other
+ * command that takes a thread goes through here (TON-211):
+ * - `me`: the calling thread (`$TON618_THREAD_ID`), else the active captain (`--captain` or
+ *   `$TON618_CAPTAIN_ID`) when run outside a thread;
+ * - a full UUID: returned as-is;
+ * - a thread code, any case (`TH-74`, `th-74`): looked up in the thread list, else a clear
+ *   "Thread TH-74 not found" (unknown, another workspace's and private codes read the same);
+ * - an unambiguous short hex prefix (`abe88bb5`), else an exact case-insensitive title.
+ * Bare numbers (`74`) are read as id prefixes, not codes: `ton threads show 2026` must not
+ * become TH-2026.
  */
 export const resolveThreadId = async (
   client: Ton618ApiClient,
@@ -461,6 +468,9 @@ export const resolveThreadId = async (
   }
   if (UUID_RE.test(trimmed)) {
     return trimmed;
+  }
+  if (isThreadCode(trimmed)) {
+    return resolveThreadCode(client, trimmed);
   }
 
   const threads = await client.listThreads({ archived: true, limit: 500 });
@@ -499,10 +509,34 @@ export const resolveThreadId = async (
   return trimmed;
 };
 
-const THREAD_CODE_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+// Thread codes are `TH-<n>` (server CreateThread). Only that shape: a broader `<word>-<n>` would
+// also take partial UUIDs (`abe88bb5-1234`) and titles (`deploy-2`) for codes.
+const THREAD_CODE_RE = /^th-\d+$/i;
 
-/** True when `input` looks like a thread short code such as `TH-12`. */
+/** True when `input` is a thread short code such as `TH-12` (any case). */
 export const isThreadCode = (input: string): boolean => THREAD_CODE_RE.test(input.trim());
+
+/**
+ * A thread code (`TH-12`, any case) to the thread's id. The server's `q` filter matches codes
+ * as substrings (TH-12 also finds TH-120), so the hit is the exact code. Lists leave out side
+ * threads, so a miss asks the activity endpoint (it takes codes) before giving up. Throws a
+ * {@link SilentError} naming the code when the caller can't see such a thread.
+ */
+const resolveThreadCode = async (client: Ton618ApiClient, input: string): Promise<string> => {
+  const code = input.trim().toUpperCase();
+  const threads = await client.listThreads({ archived: true, automations: 'shown', q: code, limit: 500 });
+  const hit = threads.find((t) => t.code?.toUpperCase() === code);
+  if (hit) return hit.id;
+  try {
+    const act = await client.getThreadActivity(code);
+    if (act.threadId && act.code?.toUpperCase() === code) return act.threadId;
+  } catch (error) {
+    if (!(error instanceof Ton618ApiError) || error.status !== 404) throw error;
+  }
+  throw new SilentError(
+    `Thread ${code} not found (no thread with that code in this workspace that you can see). Run \`ton threads list\` to see thread codes.`
+  );
+};
 
 /**
  * Resolve a thread reference for endpoints that accept a thread id or code: codes (`TH-12`)

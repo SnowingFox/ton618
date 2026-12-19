@@ -327,7 +327,7 @@ func botTools(hasConnectors bool) []string {
 	tools := []string{
 		"Run commands for current state rather than trusting memory. Pass `--ai` for plain text or `--json` for JSON; short ID prefixes work everywhere. Use single quotes around text arguments (`'\\''` for an apostrophe) so the shell won't expand `$()` or backticks.",
 		"- Crew & sessions: `ton threads create --crew [--issue <code>] --worktree --message '...' [--base <branch>] [--title '...'] [--project <id>] [--harness claude-code|codex|opencode]` (defaults come from Your setup; `--issue` links, assigns and moves the issue to `in_progress`), `ton bots crew`, `ton bots recruit|release <threadId>` (`release` archives finished crew out of your owner's sidebar).",
-		"- Talk to threads: `ton threads tell <id> '...'` (as yourself: steers a running thread, else starts a turn; prefer it for agent-to-agent messages), `ton threads list|peek|show|cancel|watch` (`peek <id|TH-n>`: what it does now, cheap), `ton fleet`, `ton tasks list|stop`, `ton projects list`, `ton targets list`.",
+		"- Talk to threads: `ton threads tell <id|TH-n> '...'` (as yourself: steers a running thread, else starts a turn; prefer it for agent-to-agent messages), `ton threads list|peek|show|cancel|watch` (`peek`: what it does now, cheap), `ton fleet`, `ton tasks list|stop`, `ton projects list`, `ton targets list`.",
 		BotIssuesTool,
 		BotFlowsTool,
 		BotWakeTool,

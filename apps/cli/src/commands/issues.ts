@@ -594,8 +594,6 @@ const currentBotId = (runtime: TonCommandRuntime): string | undefined => {
   return captainId && captainId === threadId ? captainId : undefined;
 };
 
-const THREAD_CODE_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
-
 /**
  * Resolve a thread filter (`--assignee`, `--mentions`): `me` is the calling thread (a bot's own
  * id inside a bot); full ids pass through; short id prefixes and titles resolve via the thread
@@ -611,12 +609,7 @@ const resolveThreadFilter = async (
 ): Promise<string> => {
   const trimmed = raw.trim();
   if (isFullId(trimmed)) return trimmed;
-  if (THREAD_CODE_RE.test(trimmed)) {
-    const code = trimmed.toUpperCase();
-    if (codes === 'pass') return code;
-    const threads = await client.listThreads({ archived: true, limit: 500 });
-    return threads.find((t) => t.code?.toUpperCase() === code)?.id ?? code;
-  }
+  if (codes === 'pass' && isThreadCode(trimmed)) return trimmed.toUpperCase();
   return resolveThreadId(client, trimmed, runtime, options);
 };
 

@@ -83,7 +83,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['ton threads list --status running', 'Show all currently running threads.'],
         ['ton threads related', 'Inside a thread: who else is on your issue, branch or crew, and what they are doing.'],
         ['ton threads peek TH-12', 'Cheap look at what TH-12 is doing right now before you touch the same files.'],
-        ['ton threads show abe88bb5', 'Inspect a thread by short UUID prefix.'],
+        ['ton threads show TH-12', 'Inspect a thread by its code (or a short ID prefix like abe88bb5).'],
         ['ton threads show 2e12067d --blocks --tail 20', 'See recent tool calls and pending questions.'],
         ['ton threads whoami', 'Inside an agent thread: print your own id, role, cwd, branch, and worktree.'],
         ['ton threads git me', 'Git state of your own thread (branch, worktree, dirty, ahead/behind).'],
@@ -113,7 +113,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
   options: [],
   notes: [
     'Aliases: "thread", "th" (e.g. `ton th show 2e12067d`).',
-    'Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID); `peek` also takes codes like TH-12.',
+    'Every thread argument takes its code (TH-12, any case), a full ID or an unambiguous short hex prefix (e.g. first 8 chars), "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID), or an exact title.',
     'Before starting work or touching shared files, check peers: `ton threads related`, then `ton threads peek TH-n` for any that overlap.',
     '`peek` reads only the latest turn (no tool outputs), so it is cheap to run often; use `show` for the full transcript.',
     'Git worktrees and branch moves live under `ton worktree` (alias `wt`).',

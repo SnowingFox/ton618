@@ -17,10 +17,9 @@ import { writeJson, writeLine } from '../cli/ai-output';
 import { withApiHints } from '../cli/api-errors';
 import { oneOf, optInt, optList, optString } from '../cli/args';
 import { confirmDestructive } from '../cli/confirm';
-import { isFullId, matchByPrefix } from '../cli/resolve';
+import { matchByPrefix } from '../cli/resolve';
 import { SilentError } from '../errors';
 import {
-  isThreadCode,
   resolveCurrentThreadId,
   resolveProjectId,
   resolveThreadId,
@@ -444,24 +443,6 @@ export const parseSince = (raw: string, now: Date): string => {
   return new Date(now.getTime() - n * sec * 1000).toISOString();
 };
 
-/** A thread ref (`TH-12`, `me`, id, prefix, title) to a thread id; codes are looked up. */
-const resolveThreadIdForCloud = async (
-  client: Client,
-  raw: string,
-  runtime: TonCommandRuntime,
-  options: CloudCommandOptions
-): Promise<string> => {
-  const trimmed = raw.trim();
-  if (isFullId(trimmed)) return trimmed;
-  if (isThreadCode(trimmed)) {
-    const code = trimmed.toUpperCase();
-    const threads = await client.listThreads({ archived: true, limit: 500 });
-    const hit = threads.find((t) => t.code?.toUpperCase() === code);
-    if (!hit) throw new SilentError(`No thread ${code}. Run \`ton threads list\` to see thread codes.`);
-    return hit.id;
-  }
-  return resolveThreadId(client, trimmed, runtime, options);
-};
 
 const listSome = async (client: Client, pages = 5): Promise<CloudSandbox[]> => {
   const out: CloudSandbox[] = [];
@@ -515,7 +496,7 @@ export const resolveSandboxRef = async (
       `No sandbox of yours has request id "${ref}". Request ids of single calls (a pause, a kill) appear in \`ton cloud show <sandbox>\`; operators can search every workspace from the admin Cloud page.`
     );
   }
-  const threadId = await resolveThreadIdForCloud(client, ref, runtime, options);
+  const threadId = await resolveThreadId(client, ref, runtime, options);
   const current = await client.getThreadSandbox(threadId);
   if (current) return current.id;
   if (live) throw new SilentError(`${ref} has no live cloud sandbox.`);
@@ -604,7 +585,7 @@ export const runCloudCommand = async (
         const limit = optInt(options.limit, '--limit', 1, 200) ?? 50;
         const page = await client.listCloudSandboxes({
           state: states.length ? states : undefined,
-          threadId: threadRef ? await resolveThreadIdForCloud(client, threadRef, runtime, options) : undefined,
+          threadId: threadRef ? await resolveThreadId(client, threadRef, runtime, options) : undefined,
           projectId: project ? await resolveProjectId(client, project) : undefined,
           from: since ? parseSince(since, now) : undefined,
           kind,

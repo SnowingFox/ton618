@@ -789,6 +789,14 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", "threadId is required")
 		return
 	}
+	if threadCodeRe.MatchString(threadID) {
+		th, ok := s.lookupThreadCode(r.Context(), auth.FromContext(r.Context()), threadID)
+		if !ok {
+			threadCodeNotFound(w, threadID)
+			return
+		}
+		threadID = th.ID
+	}
 	if threadID == captainID {
 		writeError(w, http.StatusBadRequest, "validation_error", "captain cannot recruit itself")
 		return
