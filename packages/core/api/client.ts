@@ -266,10 +266,17 @@ import type {
 import type {
   ConnectGitHubIntegrationInput,
   ConnectGitHubIntegrationResult,
+  CreateGitHostPullInput,
+  CreateGitHostPullResult,
+  GitHostDetectResult,
+  GitHostToken,
   GitHubIntegration,
   GitHubIntegrationRepo,
   IntegrationSummary,
+  SaveGitHostTokenInput,
+  SaveGitHostTokenResult,
   SyncGitHubIntegrationResult,
+  TestGitHostTokenResult,
 } from "../protocol/integrations";
 import { getActiveWorkspaceId, getCsrfToken, useWorkspaceStore } from "../stores/workspace-store";
 import { notifyApiRequestListeners } from "./request-listeners";
@@ -1626,6 +1633,32 @@ export class Ton618ApiClient {
   /** Opens a pull request server-side through the ton618 GitHub App (no gh CLI). */
   createGitHubPull(input: CreateGitHubPullInput): Promise<CreateGitHubPullResult> {
     return this.request<CreateGitHubPullResult>("/api/github/pulls", { method: "POST", body: input });
+  }
+
+  /** Opens a PR (GitHub) or MR (GitLab / self-hosted GitLab-compatible) through the git host registry. */
+  createGitHostPull(input: CreateGitHostPullInput): Promise<CreateGitHostPullResult> {
+    return this.request<CreateGitHostPullResult>("/api/git-hosts/pulls", { method: "POST", body: input });
+  }
+
+  async listGitHostTokens(signal?: AbortSignal): Promise<GitHostToken[]> {
+    const data = await this.request<unknown>("/api/git-hosts/tokens", { signal });
+    return asArray<GitHostToken>(data);
+  }
+
+  saveGitHostToken(input: SaveGitHostTokenInput): Promise<SaveGitHostTokenResult> {
+    return this.request<SaveGitHostTokenResult>("/api/git-hosts/tokens", { method: "POST", body: input });
+  }
+
+  deleteGitHostToken(id: string): Promise<void> {
+    return this.request<void>(`/api/git-hosts/tokens/${enc(id)}`, { method: "DELETE" });
+  }
+
+  testGitHostToken(id: string): Promise<TestGitHostTokenResult> {
+    return this.request<TestGitHostTokenResult>(`/api/git-hosts/tokens/${enc(id)}/test`, { method: "POST", body: {} });
+  }
+
+  detectGitHost(input: { repoUrl: string; probe?: boolean }): Promise<GitHostDetectResult> {
+    return this.request<GitHostDetectResult>("/api/git-hosts/detect", { method: "POST", body: input });
   }
 
   mergeGitHubPull(

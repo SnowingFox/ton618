@@ -315,6 +315,9 @@ export interface PullRequestInfo {
   number: number;
   repo?: string;
   fullRepo?: string;
+  hostKind?: "github" | "gitlab" | (string & {});
+  host?: string;
+  kind?: "pr" | "mr" | (string & {});
   title?: string;
   url: string;
   state: PullRequestState;
@@ -407,6 +410,8 @@ export interface Project {
   updatedAt: string;
   /** Repository the project was created from (projects.repo_url). */
   repoUrl?: string;
+  /** User who created the project (used to resolve creator tokens on non-GitHub hosts). */
+  createdByUserId?: string;
   /** Where the server checks the project out on a cloud machine (e.g. `/workspace/skills`). */
   machineCheckoutPath?: string;
   /**

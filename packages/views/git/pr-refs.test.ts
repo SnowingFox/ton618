@@ -33,6 +33,45 @@ describe("pr-refs", () => {
     ]);
   });
 
+  test("extracts GitLab and self-hosted MR URLs including nested subgroups", () => {
+    const text = [
+      "Opened https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/merge_requests/19/diffs",
+      "And https://code.example.org/team/sub/app/-/merge_requests/7",
+    ].join("\n");
+    expect(extractPullRequestRefsFromText(text)).toEqual([
+      {
+        owner: "gitlab-org/editor-extensions",
+        repo: "gitlab-lsp",
+        fullRepo: "gitlab-org/editor-extensions/gitlab-lsp",
+        number: 19,
+        url: "https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/merge_requests/19",
+      },
+      {
+        owner: "team/sub",
+        repo: "app",
+        fullRepo: "team/sub/app",
+        number: 7,
+        url: "https://code.example.org/team/sub/app/-/merge_requests/7",
+      },
+    ]);
+    expect(
+      formatPRLabel({
+        number: 19,
+        repo: "gitlab-lsp",
+        hostKind: "gitlab",
+        kind: "mr",
+        url: "https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/merge_requests/19",
+        state: "open",
+      }),
+    ).toBe("gitlab-lsp!19");
+
+    // Same owner/repo and number on GitHub vs GitLab must not collide.
+    const both = extractPullRequestRefsFromText(
+      "https://github.com/acme/api/pull/1 and https://gitlab.com/acme/api/-/merge_requests/1",
+    );
+    expect(both).toHaveLength(2);
+  });
+
   test("extracts PR URLs from subagent steps and enriches with live PR metadata", () => {
     const task: BackgroundTask = {
       taskId: "t1",

@@ -15,10 +15,22 @@ export interface ExtractedPullRequestRef {
 }
 
 const GITHUB_PR_URL_RE =
-  /https?:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/(\d+)(?:[/?#][^\s)"'<>`\]}]*)?/gi;
+  /https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/(\d+)(?:[/?#][^\s)"'<>`\]}]*)?/gi;
+const GITLAB_MR_URL_RE =
+  /https?:\/\/([A-Za-z0-9._-]+(?::\d+)?)\/([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+)\/-\/merge_requests\/(\d+)(?:[/?#][^\s)"'<>`\]}]*)?/gi;
 
-function prKey(fullRepo: string, number: number): string {
-  return `${fullRepo.toLowerCase()}#${number}`;
+function hostFromUrl(url: string | undefined): string {
+  if (!url) return "github.com";
+  const m = /^https?:\/\/([^/\s]+)/i.exec(url.trim());
+  const h = (m?.[1] ?? "github.com").toLowerCase();
+  return h === "www.github.com" ? "github.com" : h;
+}
+
+function prKey(fullRepo: string, number: number, hostOrUrl?: string): string {
+  const host = hostOrUrl?.includes("://")
+    ? hostFromUrl(hostOrUrl)
+    : (hostOrUrl?.toLowerCase() || "github.com");
+  return `${host}/${fullRepo.toLowerCase()}#${number}`;
 }
 
 function prStateRank(state: PullRequestState): number {
@@ -36,31 +48,57 @@ function prStateRank(state: PullRequestState): number {
   }
 }
 
-/** Extract unique GitHub PR URLs from arbitrary text (tool output, markdown, etc.). */
+/** Extract unique GitHub PR and GitLab MR URLs from arbitrary text (tool output, markdown, etc.). */
 export function extractPullRequestRefsFromText(
   text: string | undefined,
 ): ExtractedPullRequestRef[] {
-  if (!text || !text.includes("github.com/")) return [];
+  if (!text || (!text.includes("github.com/") && !text.includes("/-/merge_requests/"))) return [];
   const seen = new Set<string>();
   const out: ExtractedPullRequestRef[] = [];
-  GITHUB_PR_URL_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = GITHUB_PR_URL_RE.exec(text)) !== null) {
-    const owner = match[1];
-    const repo = match[2];
-    const num = Number.parseInt(match[3] ?? "", 10);
-    if (!owner || !repo || !Number.isFinite(num) || num <= 0) continue;
-    const fullRepo = `${owner}/${repo}`;
-    const key = prKey(fullRepo, num);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      owner,
-      repo,
-      fullRepo,
-      number: num,
-      url: `https://github.com/${owner}/${repo}/pull/${num}`,
-    });
+  if (text.includes("github.com/")) {
+    GITHUB_PR_URL_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = GITHUB_PR_URL_RE.exec(text)) !== null) {
+      const owner = match[1];
+      const repo = match[2];
+      const num = Number.parseInt(match[3] ?? "", 10);
+      if (!owner || !repo || !Number.isFinite(num) || num <= 0) continue;
+      const fullRepo = `${owner}/${repo}`;
+      const key = prKey(fullRepo, num, "github.com");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        owner,
+        repo,
+        fullRepo,
+        number: num,
+        url: `https://github.com/${owner}/${repo}/pull/${num}`,
+      });
+    }
+  }
+  if (text.includes("/-/merge_requests/")) {
+    GITLAB_MR_URL_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = GITLAB_MR_URL_RE.exec(text)) !== null) {
+      const host = match[1]?.toLowerCase();
+      const fullRepo = match[2];
+      const num = Number.parseInt(match[3] ?? "", 10);
+      if (!host || host === "github.com" || !fullRepo || !Number.isFinite(num) || num <= 0) continue;
+      const parts = fullRepo.split("/");
+      const repo = parts[parts.length - 1];
+      const owner = parts.slice(0, -1).join("/");
+      if (!owner || !repo) continue;
+      const key = prKey(fullRepo, num, host);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        owner,
+        repo,
+        fullRepo,
+        number: num,
+        url: `https://${host}/${fullRepo}/-/merge_requests/${num}`,
+      });
+    }
   }
   return out;
 }
@@ -72,7 +110,7 @@ function collectFromStrings(
   const out: ExtractedPullRequestRef[] = [];
   for (const src of sources) {
     for (const ref of extractPullRequestRefsFromText(src)) {
-      const key = prKey(ref.fullRepo, ref.number);
+      const key = prKey(ref.fullRepo, ref.number, ref.url);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(ref);
@@ -136,7 +174,7 @@ export function extractPullRequestRefsFromBlocks(
   const out: ExtractedPullRequestRef[] = [];
   for (const blk of blocks) {
     for (const ref of extractPullRequestRefsFromSingleBlock(blk)) {
-      const key = prKey(ref.fullRepo, ref.number);
+      const key = prKey(ref.fullRepo, ref.number, ref.url);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(ref);
@@ -197,7 +235,7 @@ export function extractCreatedPullRequestRefsFromBlocks(
   const out: ExtractedPullRequestRef[] = [];
   for (const blk of blocks) {
     for (const ref of extractCreatedPullRequestRefsFromBlock(blk)) {
-      const key = prKey(ref.fullRepo, ref.number);
+      const key = prKey(ref.fullRepo, ref.number, ref.url);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(ref);
@@ -218,11 +256,11 @@ export function resolvePullRequestRefs(
   const byKey = new Map<string, PullRequestInfo>();
   for (const pr of repoPRs ?? []) {
     if (pr.fullRepo && pr.number) {
-      byKey.set(prKey(pr.fullRepo, pr.number), pr);
+      byKey.set(prKey(pr.fullRepo, pr.number, pr.host || pr.url), pr);
     }
   }
   return refs.map((ref) => {
-    const live = byKey.get(prKey(ref.fullRepo, ref.number));
+    const live = byKey.get(prKey(ref.fullRepo, ref.number, ref.url));
     if (live) return live;
     return {
       number: ref.number,
@@ -262,8 +300,9 @@ export function findPRForBranch(
   return best;
 }
 
-/** Format a PR label (`repo#137`, or `#137` in compact spaces). */
+/** Format a PR/MR label (`repo#137` for PRs, `repo!19` for GitLab MRs; `#137` / `!19` when compact). */
 export function formatPRLabel(pr: PullRequestInfo, compact = false): string {
-  if (compact || !pr.repo) return `#${pr.number}`;
-  return `${pr.repo}#${pr.number}`;
+  const sigil = pr.kind === "mr" || pr.hostKind === "gitlab" ? "!" : "#";
+  if (compact || !pr.repo) return `${sigil}${pr.number}`;
+  return `${pr.repo}${sigil}${pr.number}`;
 }

@@ -1094,11 +1094,14 @@ const (
 	PullRequestClosed PullRequestState = "closed"
 )
 
-// PullRequestInfo describes a GitHub Pull Request associated with a repo or branch.
+// PullRequestInfo describes a GitHub Pull Request or GitLab Merge Request associated with a repo or branch.
 type PullRequestInfo struct {
 	Number         int              `json:"number"`
 	Repo           string           `json:"repo,omitempty"`
 	FullRepo       string           `json:"fullRepo,omitempty"`
+	HostKind       string           `json:"hostKind,omitempty"` // github | gitlab
+	Host           string           `json:"host,omitempty"`     // e.g. github.com, gitlab.com, git.example.com
+	Kind           string           `json:"kind,omitempty"`     // pr | mr
 	Title          string           `json:"title,omitempty"`
 	URL            string           `json:"url"`
 	State          PullRequestState `json:"state"`
@@ -1191,6 +1194,10 @@ type Project struct {
 	// RepoURL is the repository the project was created from or discovered at (projects.repo_url).
 	// Targets other than the project's own check it out at ProjectCheckoutPath.
 	RepoURL string `json:"repoUrl,omitempty"`
+	// CreatedByUserID records who added the project (projects.created_by_user_id). Non-GitHub
+	// git hosts (GitLab.com, self-hosted GitLab-compatible hosts) resolve the project creator's
+	// sealed token for project-scoped git and MR operations.
+	CreatedByUserID string `json:"createdByUserId,omitempty"`
 	// MachineCheckoutPath is where the project is checked out on a cloud machine
 	// (MachineCheckoutPathFor); set on every read so the UI uses the server's path.
 	MachineCheckoutPath string    `json:"machineCheckoutPath,omitempty"`

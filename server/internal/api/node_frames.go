@@ -298,7 +298,9 @@ func (s *Server) credentialThread(ctx context.Context, id node.NodeIdentity, wor
 func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialRequestPayload) (node.CredentialResultPayload, error) {
 	host := strings.ToLower(strings.TrimSpace(req.Host))
 	if host != "github.com" && host != "www.github.com" {
-		return node.CredentialResultPayload{}, fmt.Errorf("no connector for %s", req.Host)
+		// TON-230: GitLab.com and self-hosted GitLab-compatible hosts use the project creator's
+		// sealed token, strictly pinned to the requesting sandbox/machine thread's project repo.
+		return s.brokerNonGitHubCredential(id, req)
 	}
 	if p := strings.TrimSpace(req.Protocol); p != "" && p != "https" {
 		return node.CredentialResultPayload{}, fmt.Errorf("unsupported protocol %q", req.Protocol)

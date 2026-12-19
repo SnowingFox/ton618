@@ -62,6 +62,7 @@ import { gitHubPickerState, parseRepoInput } from "./github-repo-picker";
 import {
   asDir,
   basenameOfPath,
+  detectGitHostFromUrl,
   emptyProjectDir,
   filterByLabel,
   filterFolders,
@@ -460,7 +461,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
       case "git-url": {
         const name = repoNameFromUrl(draft.gitUrl ?? "");
         const owner = repoOwnerFromUrl(draft.gitUrl ?? "");
-        setDraft((d) => ({ ...withName(d, name), targetId, path: defaultCloneDir(t, { owner, name }) }));
+        setDraft((d) => ({ ...withName(d, name), targetId, path: t ? defaultCloneDir(t, { owner, name }) : undefined }));
         go({ kind: "create" });
         return;
       }
@@ -573,7 +574,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
           machines={machines}
           loading={targetsQuery.isPending}
           purpose={step.purpose}
-          cloud={step.purpose === "location" && cloudEnabled}
+          cloud={(step.purpose === "location" || step.purpose === "git-url") && cloudEnabled}
           selectedId={draft.targetId}
           title={
             step.purpose === "add-location" && addLocationFor
@@ -1081,6 +1082,9 @@ function GitUrlStep({
   onBack: () => void;
 }): React.JSX.Element {
   const valid = validateGitUrl(value);
+  const detected = valid ? detectGitHostFromUrl(valid) : null;
+  const hostBadge =
+    detected?.kind === "github" ? "GitHub" : detected?.kind === "gitlab" ? "GitLab" : detected ? "Git" : null;
   const [tried, setTried] = React.useState(false);
   const next = () => {
     setTried(true);
@@ -1098,7 +1102,7 @@ function GitUrlStep({
             next();
           }
         }}
-        placeholder="https://… or git@host:owner/repo.git"
+        placeholder="https://gitlab.com/group/repo.git or git@host:owner/repo.git"
         aria-label="Git URL"
         className="font-mono text-label"
       />
@@ -1107,10 +1111,15 @@ function GitUrlStep({
           <>
             <FolderGit2 className="size-4 shrink-0 text-muted-foreground-1" />
             <span className="min-w-0 flex-1 truncate text-foreground">{shortRemote(valid)}</span>
-            <span className="shrink-0">Next: pick a machine</span>
+            {hostBadge && (
+              <span className="shrink-0 rounded-full border-[0.5px] border-border-2 px-2 py-0.5 text-micro text-foreground">
+                {hostBadge}
+              </span>
+            )}
+            <span className="shrink-0">Next: pick destination</span>
           </>
         ) : (
-          <span>{tried && value.trim() ? "That doesn’t look like a git URL." : "Paste a clone URL."}</span>
+          <span>{tried && value.trim() ? "That doesn’t look like a git URL." : "Paste a GitHub, GitLab, or self-hosted Git URL."}</span>
         )}
       </div>
       <PaletteFooter

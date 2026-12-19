@@ -20,23 +20,24 @@ var ErrConflict = errors.New("conflicting concurrent update")
 
 // ProjectRepoInfo is the machines-round view of a project: its repository URL and environment.
 type ProjectRepoInfo struct {
-	ProjectID     string
-	WorkspaceID   string
-	TargetID      string
-	Name          string
-	Cwd           string
-	DefaultBranch string
-	RepoURL       string
-	EnvironmentID string
+	ProjectID       string
+	WorkspaceID     string
+	TargetID        string
+	Name            string
+	Cwd             string
+	DefaultBranch   string
+	RepoURL         string
+	EnvironmentID   string
+	CreatedByUserID string
 }
 
 // GetProjectRepoInfo reads a project's repo URL, default branch and environment id.
 func (d *DB) GetProjectRepoInfo(ctx context.Context, projectID string) (ProjectRepoInfo, error) {
 	var p ProjectRepoInfo
 	err := d.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, COALESCE(target_id, ''), name, cwd, default_branch, repo_url, environment_id
+		SELECT id, workspace_id, COALESCE(target_id, ''), name, cwd, default_branch, repo_url, environment_id, created_by_user_id
 		FROM projects WHERE id = $1
-	`, projectID).Scan(&p.ProjectID, &p.WorkspaceID, &p.TargetID, &p.Name, &p.Cwd, &p.DefaultBranch, &p.RepoURL, &p.EnvironmentID)
+	`, projectID).Scan(&p.ProjectID, &p.WorkspaceID, &p.TargetID, &p.Name, &p.Cwd, &p.DefaultBranch, &p.RepoURL, &p.EnvironmentID, &p.CreatedByUserID)
 	if err != nil {
 		return ProjectRepoInfo{}, mapNotFound(err)
 	}

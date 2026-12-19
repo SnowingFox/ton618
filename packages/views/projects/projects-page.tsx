@@ -263,7 +263,7 @@ function SourceCell({ project }: { project: Project }): React.JSX.Element {
   const icon =
     src.kind === "github" ? (
       <GitHubLogo size={12} className="shrink-0" />
-    ) : src.kind === "git" ? (
+    ) : src.kind === "gitlab" || src.kind === "git" ? (
       <Link2 className="size-3 shrink-0" />
     ) : (
       <Folder className="size-3 shrink-0" />
