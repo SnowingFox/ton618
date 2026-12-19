@@ -5,6 +5,8 @@ import {
   ChevronRight,
   ChevronUp,
   Cloud,
+  Download,
+  FileDiff,
   GitBranch,
   History,
   Laptop,
@@ -17,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   isAdminPrincipal,
+  useApi,
   useCloudConfig,
   useExtendCloudSandbox,
   useKillCloudSandbox,
@@ -24,6 +27,7 @@ import {
   useResumeCloudSandbox,
   useProjects,
   useTargets,
+  useThreadCloudChanges,
   useThreadCloudUsage,
   useThreadSandbox,
   useUpdateThread,
@@ -197,6 +201,9 @@ export function CloudFooterSummary({
   const nav = useNavigation();
   const readOnly = useThreadReadOnly();
   const live = sandbox && isCloudSandboxLive(sandbox) ? sandbox : null;
+  const changesQuery = useThreadCloudChanges(thread.id);
+  const canDownload = Boolean(changesQuery.data?.downloadable);
+  const showMenu = Boolean((live && !readOnly) || canDownload);
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -208,7 +215,15 @@ export function CloudFooterSummary({
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-foreground/85">
             {state.label}
-            {live && !readOnly && <CloudOwnerMenu sandbox={live} config={config} />}
+            {showMenu && (
+              <CloudOwnerMenu
+                threadId={thread.id}
+                sandbox={live}
+                config={config}
+                canDownload={canDownload}
+                readOnly={readOnly}
+              />
+            )}
           </span>
         </div>
         {branch && (
@@ -249,26 +264,63 @@ export function CloudFooterSummary({
   );
 }
 
-/** ⋯ in the popover header for the sandbox owner (or an admin): Wake or keep awake, pause, end. */
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** ⋯ in the popover header: sandbox controls for owners/admins + Download changes (works offline). */
 function CloudOwnerMenu({
+  threadId,
   sandbox,
   config,
+  canDownload = false,
+  readOnly = false,
 }: {
-  sandbox: CloudSandbox;
+  threadId?: string;
+  sandbox: CloudSandbox | null;
   config: CloudConfig | undefined;
+  canDownload?: boolean;
+  readOnly?: boolean;
 }): React.JSX.Element | null {
+  const api = useApi();
   const whoami = useWhoAmI();
   const pause = usePauseCloudSandbox();
   const resume = useResumeCloudSandbox();
   const extend = useExtendCloudSandbox();
   const kill = useKillCloudSandbox();
   const [confirmEnd, setConfirmEnd] = React.useState(false);
+  const [downloading, setDownloading] = React.useState<"zip" | "patch" | null>(null);
   const canManage =
-    isAdminPrincipal(whoami.data) || (whoami.data?.userId && whoami.data.userId === sandbox.ownerUserId);
-  if (!canManage || sandbox.state === "killing") return null;
-  const running = sandbox.state === "running";
-  const canPause = running && !sandbox.busy && config?.provider?.pause !== false;
+    !readOnly &&
+    Boolean(sandbox) &&
+    sandbox!.state !== "killing" &&
+    (isAdminPrincipal(whoami.data) || Boolean(whoami.data?.userId && whoami.data.userId === sandbox!.ownerUserId));
+  const showDownload = Boolean(canDownload && threadId);
+  if (!canManage && !showDownload) return null;
+  const running = canManage && sandbox!.state === "running";
+  const paused = canManage && sandbox!.state === "paused";
+  const unavailable = Boolean(sandbox?.unavailable);
+  const canPause = running && !sandbox!.busy && !unavailable && config?.provider?.pause !== false;
   const onErr = (e: Error) => toast.error(e.message);
+  const download = async (format: "zip" | "patch") => {
+    if (!threadId || downloading) return;
+    setDownloading(format);
+    try {
+      const { blob, filename } = await api.downloadThreadCloudChanges(threadId, format);
+      triggerBlobDownload(blob, filename);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't download changes");
+    } finally {
+      setDownloading(null);
+    }
+  };
   return (
     <DropdownMenu
       onOpenChange={(o) => {
@@ -288,18 +340,41 @@ function CloudOwnerMenu({
         <MoreHorizontal className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side="top" className="w-52 flat-overlay">
-        {sandbox.state === "paused" && (
+        {showDownload && (
+          <>
+            <DropdownMenuItem
+              data-slot="footer-download-changes"
+              disabled={downloading !== null}
+              onClick={() => void download("zip")}
+            >
+              <Download className="size-3.5" />
+              <span className="flex-1">Download changes</span>
+              <span className="text-micro text-muted-foreground-3">.zip</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-slot="footer-download-patch"
+              disabled={downloading !== null}
+              onClick={() => void download("patch")}
+            >
+              <FileDiff className="size-3.5" />
+              <span className="flex-1">Download patch</span>
+              <span className="text-micro text-muted-foreground-3">.patch</span>
+            </DropdownMenuItem>
+            {canManage && <DropdownMenuSeparator />}
+          </>
+        )}
+        {paused && sandbox && (
           <DropdownMenuItem
-            disabled={resume.isPending || sandbox.unavailable}
+            disabled={resume.isPending || unavailable}
             onClick={() => resume.mutate({ id: sandbox.id }, { onError: onErr })}
           >
             <Play className="size-3.5" />
             Wake
           </DropdownMenuItem>
         )}
-        {running && (
+        {running && sandbox && (
           <DropdownMenuItem
-            disabled={extend.isPending}
+            disabled={extend.isPending || unavailable}
             onClick={() =>
               extend.mutate({ id: sandbox.id, minutes: 60 }, { onSuccess: () => toast.success("Extended by 1 hour"), onError: onErr })
             }
@@ -308,7 +383,7 @@ function CloudOwnerMenu({
             <span className="flex-1">Keep awake for 1 hour</span>
           </DropdownMenuItem>
         )}
-        {running && (
+        {running && sandbox && (
           <DropdownMenuItem
             disabled={!canPause || pause.isPending}
             onClick={() => pause.mutate({ id: sandbox.id }, { onSuccess: () => toast.success("Pausing sandbox"), onError: onErr })}
@@ -318,8 +393,8 @@ function CloudOwnerMenu({
             {sandbox.busy && <span className="text-micro text-muted-foreground-3">after the turn</span>}
           </DropdownMenuItem>
         )}
-        {(running || sandbox.state === "paused") && <DropdownMenuSeparator />}
-        {confirmEnd ? (
+        {(running || paused) && <DropdownMenuSeparator />}
+        {canManage && sandbox && (confirmEnd ? (
           <DropdownMenuItem
             closeOnClick
             disabled={kill.isPending}
@@ -338,8 +413,8 @@ function CloudOwnerMenu({
             <Square className="size-3.5" />
             <span className="flex-1">End sandbox</span>
           </DropdownMenuItem>
-        )}
-        {confirmEnd && (
+        ))}
+        {canManage && confirmEnd && (
           <p className="px-2 pt-0.5 pb-1.5 text-micro text-muted-foreground-2">
             Its disk is deleted; pushed work is safe. The next message starts a fresh sandbox.
           </p>
@@ -362,8 +437,11 @@ function MoveToDeviceView({
   onDone: () => void;
 }): React.JSX.Element {
   const targetsQuery = useTargets();
+  const projectsQuery = useProjects();
   const updateThread = useUpdateThread();
   const [note, setNote] = React.useState<string | null>(null);
+  const project = thread.projectId ? projectsQuery.data?.find((p) => p.id === thread.projectId) : undefined;
+  const isFolderProject = Boolean(project && !project.repoUrl?.trim());
   const devices = (targetsQuery.data ?? []).filter(
     (t) => !t.machineId && (t.kind === "local" || t.kind === "ssh"),
   );
@@ -394,7 +472,9 @@ function MoveToDeviceView({
         </p>
       )}
       <p className="px-3.5 pt-2.5 pb-1 text-caption text-muted-foreground-2">
-        The next message runs on the device. Uncommitted work is saved as a WIP commit on the thread's branch, then the sandbox ends.
+        {isFolderProject
+          ? "The next message runs on the device. Cloud changes apply back to your folder (conflicts are saved as .cloud files), then the sandbox ends."
+          : "The next message runs on the device. Uncommitted work is saved before the sandbox ends."}
       </p>
       <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1.5">
         {targetsQuery.isLoading ? (
@@ -515,7 +595,7 @@ export function ContinueInCloudPanel({
     if (isStreaming || updateThread.isPending) return;
     setNote(null);
     updateThread.mutate(
-      { id: thread.id, patch: { runOn: "cloud" } },
+      { id: thread.id, patch: { runOn: "cloud", carryLocal: true } },
       {
         onSuccess: () => {
           toast.success("The next message runs in the cloud");
@@ -538,11 +618,11 @@ export function ContinueInCloudPanel({
             {" "}on <span className="font-mono text-[11.5px] text-foreground/85">{branch}</span>
           </>
         ) : null}
-        .{dirty ? ` Uncommitted changes stay on ${targetName || "this device"}.` : ""}
+        .{!noRemote && dirty ? ` Unpushed commits and local changes on ${targetName || "this device"} carry over.` : ""}
       </p>
       {noRemote && (
         <p data-slot="continue-in-cloud-no-remote" className="text-caption leading-[18px] text-muted-foreground-2">
-          No git remote: the cloud starts empty.
+          Copies the folder from {targetName || "this device"} (up to 20,000 files / 250 MB; ignored files and secrets stay behind).
         </p>
       )}
       {note && (

@@ -586,3 +586,54 @@ export interface CloudUsage {
   includedSeconds: number;
   includedRemaining: number;
 }
+
+/** TON-213: summary of a folder upload, git bundle overlay, or sandbox change set. */
+export interface CloudSyncSummary {
+  files: number;
+  commits?: number;
+  secrets?: number;
+  bytes: number;
+  skipped?: string[];
+  over?: string;
+}
+
+/** TON-213: outcome of applying a cloud change set back to a device folder. */
+export interface CloudApplyResult {
+  files: number;
+  conflicts?: string[];
+  targetId?: string;
+  targetName?: string;
+  appliedAt?: string;
+}
+
+/** GET /api/threads/{id}/cloud-changes (TON-213). */
+export interface ThreadCloudChanges {
+  threadId: string;
+  mode?: "" | "folder" | "git_overlay";
+  hasChanges: boolean;
+  downloadable: boolean;
+  pendingApply?: boolean;
+  pendingReturnTargetId?: string;
+  folderName?: string;
+  sourceDeviceName?: string;
+  baseUploadedAt?: string;
+  changesetAt?: string;
+  changesetBytes?: number;
+  summary?: CloudSyncSummary;
+  lastApply?: CloudApplyResult;
+  expiresAt?: string;
+}
+
+/** GET /api/projects/{id}/cloud-folder-copy (TON-213). */
+export interface CloudFolderCopyInfo {
+  id: string;
+  projectId: string;
+  folderKey: string;
+  folderName: string;
+  sourceDeviceName?: string;
+  archiveBytes: number;
+  summary?: CloudSyncSummary;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+}

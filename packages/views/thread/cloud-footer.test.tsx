@@ -148,4 +148,31 @@ describe("Cloud footer and popover", () => {
     applyWorkspaceEventToQueryClient(qc, event(sandbox("sbx_b", { requestedAt: iso(-5_000) })));
     expect((qc.getQueryData(queryKeys.cloud.thread("th1")) as CloudSandbox).id).toBe("sbx_b");
   });
+
+  test("shows the ⋯ menu when downloadable cloud changes exist even after the sandbox ended (offline)", () => {
+    const qc = createDefaultQueryClient();
+    qc.setQueryData(queryKeys.cloud.thread("th1"), null);
+    qc.setQueryData(queryKeys.cloud.threadChanges("th1"), {
+      threadId: "th1",
+      mode: "folder",
+      hasChanges: true,
+      downloadable: true,
+    });
+    const html = renderOpen(qc);
+    expect(html).toContain("Sleeping");
+    expect(html).toContain('data-slot="footer-cloud-menu"');
+  });
+
+  test("hides the ⋯ menu when sleeping and no cloud changes exist", () => {
+    const qc = createDefaultQueryClient();
+    qc.setQueryData(queryKeys.cloud.thread("th1"), null);
+    qc.setQueryData(queryKeys.cloud.threadChanges("th1"), {
+      threadId: "th1",
+      hasChanges: false,
+      downloadable: false,
+    });
+    const html = renderOpen(qc);
+    expect(html).toContain("Sleeping");
+    expect(html).not.toContain('data-slot="footer-cloud-menu"');
+  });
 });

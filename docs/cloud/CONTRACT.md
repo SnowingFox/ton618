@@ -51,8 +51,9 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every ste
 | # | Step id | Label | What happens |
 |---|---|---|---|
 | 1 | `agent_bootstrap` | Bootstrap agent | Start `ton618-daemon sandbox` with a scoped `sandbox` node token and `TON618_NODE_ID=sandbox-<id>`, and wait for it to register |
-| 2 | `git_fetch` | Fetch \<repo\> | Clone (from template) or `git fetch` (from snapshot). Credentials come from the `node.credential` helper; no token on disk |
+| 2 | `git_fetch` / `folder_sync` | Fetch \<repo\> / Upload folder | Clone (from template) or `git fetch` (from snapshot); for non-git folder projects on explicit Continue in cloud, uploads a capped `tar.zst` in 16 MB resumable parts and unpacks under `/workspace/<folder>` with a sandbox-only git baseline (or uses a ≤7d server copy when the device is offline) |
 | 3 | `git_checkout` | Switch to \<branch\> | Check out the thread's branch, creating it from the default branch when it is new (detail "new from main") |
+| 3b | `local_changes` | Apply local changes | On explicit Continue in cloud for a git project, applies the device's git bundle overlay (unpushed commits + staged/unstaged/untracked ≤2 MB; never pushes temp branches to the user's remote) |
 | 4 | `env_inject` | Write project secrets | Project env vars and secrets go into a protected file outside the repos (`0600`, sourced by shells). Values are never shown. They are scrubbed before every snapshot, and a prebuild fails if the scrub can't be verified |
 | 5 | `harness_config` | Configure harness | Thread harness config, MCP and instructions (detail "MCP · instructions") |
 | 6 | `refresh` | Run refresh / Run setup | `initialize` from the template. From a snapshot, `refresh` runs only if the setup or lockfile inputs differ from the snapshot's (detail "skipped: inputs unchanged") |
@@ -108,6 +109,10 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `POST /cloud/sandboxes/{id}/timeout {minutes}` (1..240) | owner / admin | **no** | `CloudSandbox` |
 | `GET /threads/{id}/sandbox` | thread readers | own thread | `CloudSandbox` or 204 |
 | `GET /threads/{id}/cloud-usage` | thread readers | own thread | `CloudThreadUsage` (sandbox count, runs, time, cost, newest sandbox live or ended; costs only for full viewers) |
+| `GET /threads/{id}/cloud-changes` | thread readers | own thread only | `ThreadCloudChanges` (whether a downloadable change set exists, works offline) |
+| `GET /threads/{id}/cloud-changes/download?format=zip\|patch` | thread readers | own thread only | ZIP (`files/`, `deleted.txt`, `changes.patch`) or unified `.patch`, works while device is offline |
+| `POST /threads/{id}/cloud-changes/apply` | thread editors + device owner | **no** | `{applied, result?}` (applies pending folder change set back to device, conflicts as `<name>.cloud`) |
+| `GET /projects/{id}/cloud-folder-copy` | project readers (own copies) | own thread's project only | `{copies: CloudFolderCopyInfo[]}` (≤7d retained folder copies) |
 | `PATCH /cloud/default-size {size}` | workspace owners and admins | **no** | `CloudConfig` (422 `unknown_size` off the ladder; `""` = deployment default) |
 | `GET /projects/{id}/cloud-snapshots` | project readers | read | `CloudProjectSnapshots` (the primary repo's snapshots, default branch first) |
 | `GET /projects/{id}/cloud-snapshots/{snapshotId}/log` | project readers | read | `{log}` |
@@ -182,6 +187,9 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | `TON618_CLOUD_MAX_RUN` | `24h` |
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
 | `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |
+| `TON618_CLOUD_FOLDER_MAX_FILES` | `20000` (non-git folder upload file count cap after ignores) |
+| `TON618_CLOUD_FOLDER_MAX_BYTES` | `262144000` (250 MB uncompressed total cap after ignores) |
+| `TON618_CLOUD_FOLDER_MAX_FILE_BYTES` | `26214400` (25 MB per file; larger files skipped and listed) |
 | `TON618_CLOUD_RATE_VCPU_SECOND_MICROS` | E2B public rate (0.014 µ$ per vCPU-second, stored as nano-USD internally) |
 | `TON618_CLOUD_RATE_GIB_SECOND_MICROS` | E2B public rate (0.0045 µ$ per GiB-second) |
 
