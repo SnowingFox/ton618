@@ -1,9 +1,11 @@
 import * as React from "react";
 import { RefreshCw } from "lucide-react";
 import {
+  useAdminStorage,
   useBootstrap,
   useHealth,
   usePlatform,
+  useRefreshHealth,
   useWorkspaceWsStatus,
   type PlatformDaemonStatus,
 } from "@ton618/core";
@@ -13,14 +15,18 @@ import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
+  Skeleton,
   cn,
   toast,
 } from "@ton618/ui";
+import { resolveStorageDisplay } from "../common/storage-format";
 import { SettingsPageHeader } from "./settings-page-header";
 
 export function DiagnosticsSettings(): React.JSX.Element {
   const platform = usePlatform();
   const healthQuery = useHealth();
+  const refreshHealth = useRefreshHealth();
+  const adminStorageQuery = useAdminStorage({ retry: false });
   const bootstrapQuery = useBootstrap();
   const wsStatus = useWorkspaceWsStatus();
 
@@ -44,24 +50,27 @@ export function DiagnosticsSettings(): React.JSX.Element {
   }, [platform.daemon]);
 
   const health = healthQuery.data;
+  const storageLoading = healthQuery.isLoading && !health?.storage && !adminStorageQuery.data;
+  const storage = resolveStorageDisplay(adminStorageQuery.data, health?.storage);
 
   return (
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Diagnostics"
-        description="Control-plane connectivity, WebSocket health, and desktop daemon status."
+        description="Control-plane connectivity, WebSocket health, storage provider, and desktop daemon status."
         actions={
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => {
-              void healthQuery.refetch();
+              void refreshHealth();
+              void adminStorageQuery.refetch();
               void bootstrapQuery.refetch();
               toast.success("Re-checked server health");
             }}
           >
-            <RefreshCw className={cn(healthQuery.isFetching && "animate-spin")} />
+            <RefreshCw className={cn(healthQuery.isFetching && "motion-safe:animate-spin")} />
             <span>Recheck</span>
           </Button>
         }
@@ -108,6 +117,59 @@ export function DiagnosticsSettings(): React.JSX.Element {
               >
                 {wsStatus}
               </Badge>
+            }
+          />
+
+          <SettingsRow
+            title="Object Storage"
+            description={
+              storageLoading ? (
+                <Skeleton className="h-3.5 w-44" />
+              ) : (
+                <span className="flex min-w-0 flex-col sm:flex-row sm:items-center sm:gap-1.5">
+                  <span className="shrink-0">{storage.providerLabel}</span>
+                  {storage.target ? (
+                    <>
+                      <span className="hidden text-muted-foreground-3 sm:inline" aria-hidden="true">
+                        ·
+                      </span>
+                      <span
+                        className="min-w-0 truncate font-mono text-micro text-muted-foreground-2"
+                        title={storage.target}
+                      >
+                        {storage.target}
+                      </span>
+                    </>
+                  ) : null}
+                  {storage.known && storage.error ? (
+                    <span className="text-micro text-destructive">{storage.error}</span>
+                  ) : null}
+                </span>
+              )
+            }
+            control={
+              storageLoading ? (
+                <Skeleton className="h-5 w-16 rounded-md" />
+              ) : (
+                <Badge
+                  variant="secondary"
+                  className={
+                    !storage.known
+                      ? "bg-secondary text-muted-foreground-2"
+                      : storage.ok
+                        ? "bg-success/15 text-success tabular-nums"
+                        : "bg-destructive-soft text-destructive"
+                  }
+                >
+                  {!storage.known
+                    ? "Unconfigured"
+                    : storage.ok
+                      ? typeof storage.latencyMs === "number"
+                        ? `Healthy · ${storage.latencyMs}ms`
+                        : "Healthy"
+                      : "Degraded"}
+                </Badge>
+              )
             }
           />
 

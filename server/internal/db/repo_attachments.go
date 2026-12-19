@@ -214,6 +214,21 @@ func (d *DB) DeleteUploadedAttachment(ctx context.Context, id string) error {
 	return nil
 }
 
+// CountUploadedAttachmentsByBlobKey returns how many uploaded_attachments rows reference blobKey.
+// Used before deleting a content-addressed blob from storage so deduplicated attachments keep
+// their shared bytes intact while any row still references the key.
+func (d *DB) CountUploadedAttachmentsByBlobKey(ctx context.Context, blobKey string) (int64, error) {
+	blobKey = strings.TrimSpace(blobKey)
+	if blobKey == "" {
+		return 0, nil
+	}
+	var count int64
+	if err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM uploaded_attachments WHERE blob_key = $1`, blobKey).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count uploaded attachments by blob key: %w", err)
+	}
+	return count, nil
+}
+
 // ListOrphanUploadedAttachments returns unattached uploads created before olderThan, oldest first.
 func (d *DB) ListOrphanUploadedAttachments(ctx context.Context, olderThan time.Time, limit int) ([]protocol.UploadedAttachment, error) {
 	if limit <= 0 {

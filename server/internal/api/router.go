@@ -56,6 +56,9 @@ type Server struct {
 	cfg         config.Config
 	db          *db.DB
 	blobs       blobstore.Store
+	storageMu   sync.Mutex
+	storageLast blobstore.HealthResult
+	storageAt   time.Time
 	nodeHub     *node.NodeHub
 	aggregator  *provider.Aggregator
 	realtimeHub *realtime.Hub
@@ -867,6 +870,7 @@ func (s *Server) Router() http.Handler {
 		// Composer Attachment Uploads (blobstore-backed streaming uploads up to 100 MB)
 		api.Post("/attachments/upload", s.handleUploadAttachment)
 		api.Get("/attachments/{id}", s.handleGetUploadedAttachment)
+		api.Head("/attachments/{id}", s.handleGetUploadedAttachment)
 		api.Delete("/attachments/{id}", s.handleDeleteUploadedAttachment)
 
 		// Threads & Turns
@@ -875,6 +879,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/threads/{id}", s.handleGetThread)
 		api.Get("/threads/{id}/history", s.handleGetThreadHistory)
 		api.Get("/threads/{id}/attachments/{attachmentId}", s.handleGetThreadAttachment)
+		api.Head("/threads/{id}/attachments/{attachmentId}", s.handleGetThreadAttachment)
 		api.Get("/threads/{id}/context", s.handleGetThreadContext)
 		api.Get("/threads/{id}/activity", s.handleGetThreadActivity)
 		api.Get("/threads/{id}/related", s.handleGetRelatedThreads)

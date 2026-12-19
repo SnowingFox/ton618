@@ -20,7 +20,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/automations"
 	"github.com/SnowingFox/ton618/server/internal/billing"
-	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/browserhost"
 	"github.com/SnowingFox/ton618/server/internal/checkpoint"
 	"github.com/SnowingFox/ton618/server/internal/config"
@@ -62,6 +61,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "password-user" {
 		os.Exit(runPasswordUserCommand(os.Args[2:], cfg, os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "storage" {
+		os.Exit(runStorageCommand(os.Args[2:], cfg, os.Stdout, os.Stderr))
 	}
 	// Developer mock sign-in (TON618_DEV_AUTH=1, `make dev-mock`): refuse to start rather than
 	// run it anywhere but a loopback jwt server on a throwaway database.
@@ -553,16 +555,13 @@ func main() {
 		logger.Printf("machine provider cloudflare: worker %s (image %q)", cfg.Cloudflare.WorkerURL, cfg.Cloudflare.Image)
 	}
 
-	// W3: blob store (portable checkpoints, local FS at TON618_BLOB_DIR), dev environments +
-	// prebuild builder (docker provider snapshots, hourly input check) and the checkpoint
-	// service. W2's controller consumes both through its deps:
-	//   machines.Deps{Checkpoints: checkpointService, Env: envService}
-	// (checkpointService implements machines.CheckpointService, envService
-	// machines.EnvironmentService).
-	blobStore, err := blobstore.NewLocalFS(cfg.BlobDir)
+	// W3 / TON-221: unified storage provider (local | s3 covering Cloudflare R2 & AWS S3) used by
+	// attachments, portable checkpoints, and Captain Drive.
+	blobStore, err := openStorageProvider(cfg.Storage)
 	if err != nil {
-		logger.Fatalf("failed to open blob store %s: %v", cfg.BlobDir, err)
+		logger.Fatalf("failed to configure storage provider (%s): %v", cfg.Storage.Driver, err)
 	}
+	logStorageProvider(logger, blobStore)
 	machineExec := machineexec.New(nodeHub)
 	// Machine prebuilds are retired with the docker provider (TON-207): Cloud snapshots replace
 	// them. Environments stay (they drive cloud setup).

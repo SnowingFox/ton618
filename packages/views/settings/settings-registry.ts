@@ -230,6 +230,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     rows: [
       { title: "Server health", keywords: ["api", "status", "version", "backend"] },
       { title: "WebSocket stream", keywords: ["ws", "realtime", "events"] },
+      { title: "Object storage", keywords: ["storage", "blob", "r2", "s3", "cloudflare", "aws", "local", "attachments", "drive"] },
       { title: "Local daemon bridge", keywords: ["electron", "desktop", "pid", "restart"] },
     ],
   },

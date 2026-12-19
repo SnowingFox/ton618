@@ -366,7 +366,7 @@ func TestLocalTargetListDirsListBranchesAndCloneRepo(t *testing.T) {
 // TON-127: every TON618_* secret of the server/daemon process stays out of target commands, not
 // only the fixed list; a turn's own TON618_TOKEN still arrives through the request's Env.
 func TestLocalTargetStripsTon618Secrets(t *testing.T) {
-	for _, k := range []string{"TON618_SECRET_KEY", "TON618_GITHUB_APP_PRIVATE_KEY", "TON618_SMTP_PASS", "TON618_SETUP_KEY", "TON618_R2_SECRET_ACCESS_KEY", "STRIPE_SECRET_KEY", "TON618_TOKEN"} {
+	for _, k := range []string{"TON618_SECRET_KEY", "TON618_GITHUB_APP_PRIVATE_KEY", "TON618_SMTP_PASS", "TON618_SETUP_KEY", "TON618_R2_SECRET_ACCESS_KEY", "TON618_STORAGE_S3_SECRET_ACCESS_KEY", "TON618_STORAGE_S3_SESSION_TOKEN", "STRIPE_SECRET_KEY", "TON618_TOKEN"} {
 		t.Setenv(k, "leak-"+k)
 	}
 	t.Setenv("TON618_API_URL", "http://keep")

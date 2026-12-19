@@ -274,11 +274,38 @@ import type {
 import { getActiveWorkspaceId, getCsrfToken, useWorkspaceStore } from "../stores/workspace-store";
 import { notifyApiRequestListeners } from "./request-listeners";
 
+export interface StorageHealthSummary {
+  ok: boolean;
+  driver: "local" | "s3" | string;
+  provider: "local" | "r2" | "s3" | "s3-compatible" | string;
+  presignable: boolean;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface AdminStorageStatus {
+  configured: boolean;
+  ok: boolean;
+  driver: "local" | "s3" | string;
+  provider: "local" | "r2" | "s3" | "s3-compatible" | string;
+  bucket?: string;
+  prefix?: string;
+  endpoint?: string;
+  region?: string;
+  root?: string;
+  presignable: boolean;
+  presignRedirect: boolean;
+  latencyMs: number;
+  error?: string;
+  checkedAt?: string;
+}
+
 export interface HealthResponse {
   ok: boolean;
   status: string;
   version?: string;
   time?: string;
+  storage?: StorageHealthSummary;
 }
 
 export interface UpdateCheckResponse {
@@ -1296,8 +1323,11 @@ export class Ton618ApiClient {
   }
 
   // Health & Bootstrap
-  health(signal?: AbortSignal): Promise<HealthResponse> {
-    return this.request<HealthResponse>("/api/health", { signal });
+  health(signal?: AbortSignal, opts?: { fresh?: boolean }): Promise<HealthResponse> {
+    return this.request<HealthResponse>("/api/health", {
+      query: opts?.fresh ? { fresh: "1" } : undefined,
+      signal,
+    });
   }
 
   bootstrap(signal?: AbortSignal): Promise<BootstrapResponse> {
@@ -4142,6 +4172,10 @@ export class Ton618ApiClient {
       query: { range },
       signal,
     });
+  }
+
+  getAdminStorage(signal?: AbortSignal): Promise<AdminStorageStatus> {
+    return this.request<AdminStorageStatus>("/api/admin/storage", { signal });
   }
 
   async listAdminEvents(

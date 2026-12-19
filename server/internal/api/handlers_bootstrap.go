@@ -18,12 +18,21 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			ok = false
 		}
 	}
+	fresh := r.URL.Query().Get("fresh") == "1"
+	storageRes, hasStorage := s.checkStorageHealth(r.Context(), fresh)
+	if hasStorage && !storageRes.OK {
+		status = "degraded"
+		ok = false
+	}
 	payload := map[string]any{
 		"ok":      ok,
 		"status":  status,
 		"version": ServerVersion,
 		"pid":     os.Getpid(),
 		"time":    time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if hasStorage {
+		payload["storage"] = sanitizePublicStorageHealth(storageRes)
 	}
 	if ServerRevision != "" {
 		payload["revision"] = ServerRevision

@@ -1,7 +1,9 @@
 import * as React from "react";
+import { RefreshCw } from "lucide-react";
 import type { AdminOverview, AdminRange, TelemetryEvent } from "@ton618/core";
-import { useAdminOverview } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { useAdminOverview, useAdminStorage } from "@ton618/core";
+import { Button, Skeleton, cn } from "@ton618/ui";
+import { resolveStorageDisplay } from "../common/storage-format";
 import {
   ADMIN_RANGES,
   countAwake,
@@ -176,9 +178,11 @@ const ERROR_COLUMNS: AdminColumn<TelemetryEvent>[] = [
 export function AdminOverviewPage(): React.JSX.Element {
   const [range, setRange] = React.useState<AdminRange>("24h");
   const query = useAdminOverview(range);
+  const storageQuery = useAdminStorage({ retry: false });
   const o = query.data;
   const loading = query.isLoading;
   const granularity = granularityForRange(range);
+  const storage = resolveStorageDisplay(storageQuery.data, null);
 
   const buckets = React.useMemo<ChartBucket[]>(
     () =>
@@ -208,6 +212,82 @@ export function AdminOverviewPage(): React.JSX.Element {
         <span>{range === "24h" ? "Last 24 hours" : range === "7d" ? "Last 7 days" : "Last 30 days"}</span>
         <span>· refreshes every 15s</span>
         {query.isError && <span className="text-destructive">· {query.error.message}</span>}
+      </div>
+
+      <div
+        data-slot="admin-storage-line"
+        className="flex min-h-9 items-center justify-between gap-3 rounded-lg border border-border-1 bg-surface-1 px-3 py-1.5 text-caption"
+      >
+        {storageQuery.isLoading ? (
+          <>
+            <Skeleton className="h-3.5 w-52" />
+            <Skeleton className="h-3.5 w-20" />
+          </>
+        ) : (
+          <>
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 shrink-0 rounded-full",
+                  !storage.known
+                    ? "bg-muted-foreground-3"
+                    : storage.ok
+                      ? "bg-success"
+                      : "bg-destructive",
+                )}
+              />
+              <span className="shrink-0 text-muted-foreground-2">Object storage</span>
+              <span className="shrink-0 font-medium text-foreground">{storage.providerLabel}</span>
+              {storage.target ? (
+                <>
+                  <span className="hidden shrink-0 text-muted-foreground-3 sm:inline" aria-hidden="true">
+                    ·
+                  </span>
+                  <span
+                    className="hidden min-w-0 truncate font-mono text-micro text-muted-foreground-2 sm:inline"
+                    title={storage.target}
+                  >
+                    {storage.target}
+                  </span>
+                </>
+              ) : null}
+              {storage.error ? (
+                <span className="min-w-0 truncate text-micro text-destructive" title={storage.error}>
+                  {storage.error}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-2 tabular-nums text-micro text-muted-foreground-2">
+              {storage.known && typeof storage.latencyMs === "number" ? (
+                <span>{storage.latencyMs}ms</span>
+              ) : null}
+              <span
+                className={cn(
+                  "font-medium",
+                  !storage.known
+                    ? "text-muted-foreground-2"
+                    : storage.ok
+                      ? "text-success"
+                      : "text-destructive",
+                )}
+              >
+                {!storage.known ? "Unconfigured" : storage.ok ? "Healthy" : "Degraded"}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="h-7 w-7 text-muted-foreground-2 hover:text-foreground"
+                aria-label="Recheck object storage"
+                onClick={() => void storageQuery.refetch()}
+              >
+                <RefreshCw
+                  className={cn("h-3.5 w-3.5", storageQuery.isFetching && "motion-safe:animate-spin")}
+                />
+              </Button>
+            </div>
+          </>
+        )}
       </div>
 
       <div className={cn("flex flex-col gap-4 transition-opacity duration-200", query.isPlaceholderData && "opacity-70")}>

@@ -206,6 +206,16 @@ export function useHealth(
   });
 }
 
+export function useRefreshHealth() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return () =>
+    queryClient.fetchQuery({
+      queryKey: queryKeys.health(),
+      queryFn: ({ signal }) => api.health(signal, { fresh: true }),
+    });
+}
+
 export function useBootstrap(
   options?: QueryOptionOverrides<
     BootstrapResponse,
