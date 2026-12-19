@@ -459,14 +459,14 @@ export function PlanAllowancesCard({
                   ) : src.total ? (
                     `${src.used} of ${src.total} used`
                   ) : canManage && onAddCredits ? (
-                    <button
-                      type="button"
+                    <Button
+                      type="button" variant="link"
                       onClick={onAddCredits}
                       className="inline-flex cursor-pointer items-center gap-1 text-foreground underline-offset-2 hover:underline"
                     >
                       <Plus className="size-3" />
                       <span>Add credits</span>
-                    </button>
+                    </Button>
                   ) : (
                     "Available balance"
                   )}
