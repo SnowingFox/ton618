@@ -1,0 +1,854 @@
+package turn
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// CloudSyncStore is the optional Store extension (implemented by *db.DB) backing TON-213
+// resumable chunked uploads, 7-day folder copies, and per-thread handoff/change-set state.
+type CloudSyncStore interface {
+	cloudsync.UploadStore
+	UpsertCloudFolderCopy(ctx context.Context, r db.CloudFolderCopyRow) (db.CloudFolderCopyRow, string, error)
+	GetCloudFolderCopy(ctx context.Context, workspaceID, projectID, folderKey, ownerUserID string) (db.CloudFolderCopyRow, error)
+	TouchCloudFolderCopy(ctx context.Context, id string, ttl time.Duration) error
+	GetCloudThreadSync(ctx context.Context, threadID string) (db.CloudThreadSyncRow, error)
+	UpsertCloudThreadSync(ctx context.Context, r db.CloudThreadSyncRow) (db.CloudThreadSyncRow, error)
+}
+
+// CloudImportedGitNote replaces CloudPushNote when local work was carried into the sandbox via
+// a git bundle overlay: ton618 saves changes back to the server instead of auto-pushing to the
+// user's remote without approval.
+const CloudImportedGitNote = "## Cloud sandbox (carried local work)\nThis thread runs in a disposable cloud sandbox seeded with local commits and edits from the user's device. Changes are saved back to ton618 at the end of each turn and before the sandbox ends; do not push temporary branches to the remote unless the user asks."
+
+func (c *Coordinator) cloudSyncReady() (CloudSyncStore, blobstore.Store, *cloudsync.Uploader, bool) {
+	ss, ok := c.store.(CloudSyncStore)
+	blobs := c.blobStore()
+	if !ok || blobs == nil {
+		return nil, nil, nil, false
+	}
+	return ss, blobs, &cloudsync.Uploader{Blobs: blobs, Store: ss}, true
+}
+
+func (c *Coordinator) resolveDeviceSyncNode(ctx context.Context, thread protocol.Thread, targetID string) (node.CloudSyncRuntime, protocol.ExecutionTarget, bool) {
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		return nil, protocol.ExecutionTarget{}, false
+	}
+	tgt, err := c.store.GetTarget(ctx, targetID)
+	if err != nil {
+		return nil, protocol.ExecutionTarget{}, false
+	}
+	// Check senderDeviceCheck if wired (TON-120 personal device guard).
+	c.cfgMu.RLock()
+	check := c.senderDeviceCheck
+	c.cfgMu.RUnlock()
+	if check != nil {
+		probeThread := thread
+		probeThread.TargetID = tgt.ID
+		actor := strings.TrimSpace(thread.CreatedByUserID)
+		if !check(ctx, probeThread, actor) {
+			return nil, tgt, false
+		}
+	}
+	rt, err := c.resolveThreadNode(ctx, thread, tgt.NodeID)
+	if err != nil {
+		return nil, tgt, false
+	}
+	cs, ok := rt.(node.CloudSyncRuntime)
+	return cs, tgt, ok
+}
+
+// resolveSandboxSyncNode returns the CloudSyncRuntime of a connected sandbox node.
+func (c *Coordinator) resolveSandboxSyncNode(ctx context.Context, thread protocol.Thread, nodeID string) (node.CloudSyncRuntime, error) {
+	rt, err := c.resolveThreadNode(ctx, thread, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	cs, ok := rt.(node.CloudSyncRuntime)
+	if !ok {
+		return nil, errors.New("sandbox daemon does not support cloud folder sync (update ton618-daemon)")
+	}
+	return cs, nil
+}
+
+func safeSandboxFolderName(proj protocol.Project, sourcePath string) string {
+	raw := db.FolderNameFromPath(sourcePath, proj.Name)
+	seg := safePathSegment(raw)
+	if seg == "" || seg == "file" {
+		seg = safePathSegment(proj.Name)
+	}
+	if seg == "" || seg == "file" {
+		return "folder"
+	}
+	return seg
+}
+
+// cloudSyncFolderStep handles StepGitFetch for a non-git folder project that has an explicit
+// user-initiated handoff or an active folder sync state. Returns handled=false when the thread
+// never opted into folder handoff (preserving TON-209 no-code behavior and ensuring zero
+// background uploads).
+func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector) (bool, error) {
+	proj := in.cl.project
+	if proj == nil || strings.TrimSpace(proj.RepoURL) != "" {
+		return false, nil
+	}
+	ss, blobs, uploader, ok := c.cloudSyncReady()
+	if !ok {
+		return false, nil
+	}
+	row, err := ss.GetCloudThreadSync(ctx, in.thread.ID)
+	if err != nil {
+		return false, nil
+	}
+	if row.Mode != "folder" && !row.HandoffPending {
+		return false, nil
+	}
+
+	rep := in.cl.rep
+	sandboxRoot := sandboxWorkspaceRoot(ctx, in.cl.exec)
+	if sandboxRoot == "" {
+		sandboxRoot = protocol.MachineWorkspaceRoot
+	}
+	sourcePath := firstNonEmptyStr(row.HandoffSourcePath, row.BaseSourcePath, proj.Cwd)
+	folderName := safeSandboxFolderName(*proj, firstNonEmptyStr(row.FolderName, sourcePath))
+	sandboxDir := strings.TrimRight(sandboxRoot, "/") + "/" + folderName
+	deviceName := firstNonEmptyStr(row.HandoffSourceDeviceName, row.BaseSourceDeviceName, c.projectDeviceName(ctx, *proj, in.thread), "your device")
+	sourceTargetID := firstNonEmptyStr(row.HandoffSourceTargetID, row.BaseSourceTargetID, proj.TargetID)
+	actingUser := TurnActingUser(*in.thread, in.l.turnRecord.UserID)
+	if row.HandoffRequestedBy != "" && actingUser != "" && actingUser != row.HandoffRequestedBy {
+		// Another user's turn on a shared thread must never read from the initiator's personal device.
+		sourceTargetID = ""
+	}
+	const folderKey = "primary"
+
+	// Reused or resumed sandbox: keep the unpacked folder already inside the sandbox.
+	if (in.cl.reused || in.cl.started.Resumed) && !row.HandoffPending {
+		checkRes, cerr := in.cl.exec.ExecOnce(ctx, target.ExecRequest{
+			Command: `test -d ` + target.ShellQuote(sandboxDir),
+			Shell:   true,
+			Timeout: 15 * time.Second,
+		})
+		if cerr == nil && checkRes.ExitCode == 0 {
+			rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepSkipped, "skipped: folder already in sandbox", "", "")
+			in.repoPath = sandboxDir
+			in.folderMode = true
+			in.codeNote = ""
+			in.folderBrief = buildFolderBrief(sandboxDir, proj.Name, deviceName, row.BaseSummary, row.BaseUploadedAt, false)
+			return true, nil
+		}
+	}
+
+	now := time.Now().UTC()
+	var (
+		baseKey         string
+		changesKey      string
+		stepDetail      string
+		summary         cloudsync.Summary
+		uploadedAt      *time.Time
+		usedOfflineCopy bool
+	)
+
+	if row.HandoffPending {
+		// Verify sender owns the source personal device before reading anything from it.
+		authThread := *in.thread
+		authThread.CreatedByUserID = actingUser
+		devSync, tgt, online := c.resolveDeviceSyncNode(ctx, authThread, sourceTargetID)
+		if online && tgt.Name != "" {
+			deviceName = strings.TrimSpace(tgt.Name)
+		}
+		if online && strings.TrimSpace(sourcePath) != "" {
+			rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepRunning, "Packing from "+deviceName, "", "Uploading folder from "+deviceName)
+			pull, perr := cloudsync.PullFromNode(ctx, devSync.CloudSync, uploader, cloudsync.PullRequest{
+				WorkspaceID: in.thread.WorkspaceID,
+				ProjectID:   proj.ID,
+				ThreadID:    in.thread.ID,
+				UserID:      actingUser,
+				FolderKey:   folderKey,
+				NodeReq: cloudsync.Request{
+					Kind:   cloudsync.Folder,
+					Dir:    sourcePath,
+					Limits: cloudsync.Policy(),
+				},
+				ReuseExisting: func(mh string) (string, string, bool) {
+					cp, cerr := ss.GetCloudFolderCopy(ctx, in.thread.WorkspaceID, proj.ID, folderKey, actingUser)
+					if cerr != nil || cp.ManifestHash != mh || cp.BlobKey == "" {
+						return "", "", false
+					}
+					if ok, err := blobs.Exists(ctx, cp.BlobKey); err == nil && ok {
+						_ = ss.TouchCloudFolderCopy(ctx, cp.ID, db.DefaultCloudSyncRetention)
+						return cp.BlobKey, cp.ArchiveSHA256, true
+					}
+					return "", "", false
+				},
+				OnProgress: func(pct int) {
+					rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+						for i := range st.Steps {
+							if st.Steps[i].ID == protocol.CheckoutStepFolderSync && st.Steps[i].Status == protocol.CheckoutStepRunning {
+								v := pct
+								st.Steps[i].Percent = &v
+							}
+						}
+					})
+				},
+			})
+			if perr != nil {
+				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, perr.Error(), "", "")
+				return true, perr
+			}
+			if pull.OverCap {
+				// Nothing was uploaded; explain why and what to do in the Setup block & agent brief.
+				row.HandoffPending = false
+				_, _ = ss.UpsertCloudThreadSync(ctx, row)
+				over := pull.Summary.Over
+				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepSkipped, over, "", "")
+				in.root = sandboxRoot
+				in.codeNote = over + " Nothing was uploaded to the cloud sandbox; let the user know."
+				rep.setNoCode(over)
+				return true, nil
+			}
+			exp := now.Add(db.DefaultCloudSyncRetention)
+			savedCopy, _, cerr := ss.UpsertCloudFolderCopy(ctx, db.CloudFolderCopyRow{
+				WorkspaceID:      in.thread.WorkspaceID,
+				ProjectID:        proj.ID,
+				FolderKey:        folderKey,
+				FolderName:       folderName,
+				OwnerUserID:      actingUser,
+				ThreadID:         in.thread.ID,
+				SourceTargetID:   sourceTargetID,
+				SourceDeviceName: deviceName,
+				SourcePath:       sourcePath,
+				ManifestHash:     pull.Summary.ManifestHash,
+				BlobKey:          pull.BlobKey,
+				ArchiveSHA256:    pull.ArchiveSHA256,
+				ArchiveBytes:     pull.ArchiveBytes,
+				Summary:          pull.Summary,
+				CreatedAt:        now,
+				LastUsedAt:       now,
+				ExpiresAt:        exp,
+			})
+			if cerr != nil {
+				log.Printf("cloud sync: upsert folder copy for project %s: %v", proj.ID, cerr)
+			}
+			row.Mode = "folder"
+			row.ProjectID = proj.ID
+			row.HandoffPending = false
+			row.FolderCopyID = savedCopy.ID
+			row.FolderName = folderName
+			row.BaseBlobKey = pull.BlobKey
+			row.BaseSHA256 = pull.ArchiveSHA256
+			row.BaseSummary = pull.Summary
+			row.BaseUploadedAt = &now
+			row.BaseSourceTargetID = sourceTargetID
+			row.BaseSourceDeviceName = deviceName
+			row.BaseSourcePath = sourcePath
+			// New baseline supersedes any old change set from a prior handoff.
+			row.ChangesetBlobKey = ""
+			row.ChangesetSHA256 = ""
+			row.ChangesetBytes = 0
+			row.ChangesetSummary = cloudsync.Summary{}
+			row.ChangesetAt = nil
+			row.ChangesetAppliedAt = nil
+			row.ExpiresAt = &exp
+			if _, serr := ss.UpsertCloudThreadSync(ctx, row); serr != nil {
+				return true, serr
+			}
+			baseKey = pull.BlobKey
+			summary = pull.Summary
+			uploadedAt = &now
+			stepDetail = formatFolderStepDetail(pull.Summary, deviceName, pull.Reused)
+		} else {
+			// Device is offline: fall back to the server's latest copy (< 7 days) if one exists.
+			cp, cerr := ss.GetCloudFolderCopy(ctx, in.thread.WorkspaceID, proj.ID, folderKey, actingUser)
+			if cerr == nil && cp.BlobKey != "" {
+				if exists, _ := blobs.Exists(ctx, cp.BlobKey); exists {
+					_ = ss.TouchCloudFolderCopy(ctx, cp.ID, db.DefaultCloudSyncRetention)
+					exp := now.Add(db.DefaultCloudSyncRetention)
+					usedOfflineCopy = true
+					baseKey = cp.BlobKey
+					summary = cp.Summary
+					tCopy := cp.CreatedAt
+					uploadedAt = &tCopy
+					if cp.SourceDeviceName != "" {
+						deviceName = cp.SourceDeviceName
+					}
+					if cp.FolderName != "" {
+						folderName = safePathSegment(cp.FolderName)
+						sandboxDir = strings.TrimRight(sandboxRoot, "/") + "/" + folderName
+					}
+					row.Mode = "folder"
+					row.ProjectID = proj.ID
+					row.HandoffPending = false
+					row.FolderCopyID = cp.ID
+					row.FolderName = folderName
+					row.BaseBlobKey = cp.BlobKey
+					row.BaseSHA256 = cp.ArchiveSHA256
+					row.BaseSummary = cp.Summary
+					row.BaseUploadedAt = uploadedAt
+					row.BaseSourceTargetID = firstNonEmptyStr(cp.SourceTargetID, sourceTargetID)
+					row.BaseSourceDeviceName = deviceName
+					row.BaseSourcePath = firstNonEmptyStr(cp.SourcePath, sourcePath)
+					row.ExpiresAt = &exp
+					_, _ = ss.UpsertCloudThreadSync(ctx, row)
+					stepDetail = fmt.Sprintf("Folder copy from %s ago (device offline)", formatAge(time.Since(cp.CreatedAt)))
+				}
+			}
+			if baseKey == "" {
+				row.HandoffPending = false
+				_, _ = ss.UpsertCloudThreadSync(ctx, row)
+				reason := fmt.Sprintf("%s is offline and has no saved folder copy", deviceName)
+				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepSkipped, "skipped: "+reason, "", "")
+				in.root = sandboxRoot
+				in.codeNote = fmt.Sprintf("%s has no git remote; %s. Bring %s online and Continue in cloud, or add a git remote.", proj.Name, reason, deviceName)
+				rep.setNoCode(reason)
+				return true, nil
+			}
+		}
+	} else {
+		// Follow-up turn on a fresh sandbox (e.g. after idle kill): restore base + latest changeset!
+		if row.BaseBlobKey != "" {
+			if ok, _ := blobs.Exists(ctx, row.BaseBlobKey); ok {
+				baseKey = row.BaseBlobKey
+				summary = row.BaseSummary
+				uploadedAt = row.BaseUploadedAt
+			}
+		}
+		if baseKey == "" {
+			if cp, cerr := ss.GetCloudFolderCopy(ctx, in.thread.WorkspaceID, proj.ID, folderKey, actingUser); cerr == nil && cp.BlobKey != "" {
+				if ok, _ := blobs.Exists(ctx, cp.BlobKey); ok {
+					baseKey = cp.BlobKey
+					summary = cp.Summary
+					tCopy := cp.CreatedAt
+					uploadedAt = &tCopy
+				}
+			}
+		}
+		if baseKey == "" {
+			reason := fmt.Sprintf("saved folder copy expired (reconnect %s to upload again)", deviceName)
+			rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepSkipped, "skipped: "+reason, "", "")
+			in.root = sandboxRoot
+			in.codeNote = fmt.Sprintf("The saved folder copy for %s is no longer available (%s).", proj.Name, reason)
+			rep.setNoCode(reason)
+			return true, nil
+		}
+		if row.ChangesetBlobKey != "" {
+			if ok, _ := blobs.Exists(ctx, row.ChangesetBlobKey); ok {
+				changesKey = row.ChangesetBlobKey
+			}
+		}
+		// Check if source device is currently offline for accurate copy-age copy.
+		_, _, online := c.resolveDeviceSyncNode(ctx, *in.thread, sourceTargetID)
+		age := "recently"
+		if uploadedAt != nil {
+			age = formatAge(time.Since(*uploadedAt)) + " ago"
+		}
+		if !online {
+			usedOfflineCopy = true
+			stepDetail = fmt.Sprintf("Folder copy from %s (device offline)", age)
+		} else if changesKey != "" {
+			stepDetail = fmt.Sprintf("Restored folder + %s changed %s", cloudsync.FormatInt(row.ChangesetSummary.Files), plural(row.ChangesetSummary.Files, "file", "files"))
+		} else {
+			stepDetail = fmt.Sprintf("Folder copy from %s · from %s", age, deviceName)
+		}
+		exp := now.Add(db.DefaultCloudSyncRetention)
+		row.ExpiresAt = &exp
+		_, _ = ss.UpsertCloudThreadSync(ctx, row)
+	}
+
+	// Unpack base archive (+ optional latest thread change set) into /workspace/<folderName>
+	// with a sandbox-only git baseline commit.
+	sbSync, err := c.resolveSandboxSyncNode(ctx, *in.thread, in.cl.started.NodeID)
+	if err != nil {
+		rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, err.Error(), "", "")
+		return true, err
+	}
+	rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepRunning, "Unpacking into "+folderName, "", "Unpacking "+folderName)
+	if _, err := cloudsync.PushToNode(ctx, sbSync.CloudSync, blobs, baseKey, changesKey, cloudsync.Request{
+		Kind:   cloudsync.Folder,
+		Dir:    sandboxDir,
+		Limits: cloudsync.Policy(),
+	}); err != nil {
+		rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, err.Error(), "", "")
+		return true, err
+	}
+
+	rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+		for i := range st.Steps {
+			if st.Steps[i].ID == protocol.CheckoutStepFolderSync {
+				st.Steps[i].Percent = nil
+			}
+		}
+	})
+	rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepCompleted, stepDetail, "", "")
+	in.repoPath = sandboxDir
+	in.folderMode = true
+	in.codeNote = ""
+	in.folderBrief = buildFolderBrief(sandboxDir, proj.Name, deviceName, summary, uploadedAt, usedOfflineCopy)
+	return true, nil
+}
+
+// cloudApplyLocalChangesStep runs at StepLocalChanges (right after StepGitCheckout) for git
+// projects moved via Continue in cloud (or restoring saved sandbox work for git-imported threads).
+func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudInjector) error {
+	if in.folderMode || in.repoPath == "" {
+		return nil
+	}
+	ss, blobs, uploader, ok := c.cloudSyncReady()
+	if !ok {
+		return nil
+	}
+	row, err := ss.GetCloudThreadSync(ctx, in.thread.ID)
+	if err != nil {
+		return nil
+	}
+	if row.Mode != "git_overlay" && !row.HandoffPending {
+		return nil
+	}
+	rep := in.cl.rep
+	workdir := firstNonEmptyStr(in.worktree, in.repoPath)
+	branch := strings.TrimSpace(in.thread.Branch)
+	deviceName := firstNonEmptyStr(row.HandoffSourceDeviceName, "your device")
+
+	if (in.cl.reused || in.cl.started.Resumed) && !row.HandoffPending {
+		in.gitImported = row.GitImported
+		in.gitBaseSHA = firstNonEmptyStr(row.ChangesetSummary.Base, row.HandoffSummary.Base)
+		return nil
+	}
+
+	now := time.Now().UTC()
+	var (
+		bundleKey  string
+		summary    cloudsync.Summary
+		stepDetail string
+	)
+
+	if row.HandoffPending {
+		actingUser := TurnActingUser(*in.thread, in.l.turnRecord.UserID)
+		sourceTargetID := row.HandoffSourceTargetID
+		if row.HandoffRequestedBy != "" && actingUser != "" && actingUser != row.HandoffRequestedBy {
+			sourceTargetID = ""
+		}
+		authThread := *in.thread
+		authThread.CreatedByUserID = actingUser
+		devSync, tgt, online := c.resolveDeviceSyncNode(ctx, authThread, sourceTargetID)
+		if online && tgt.Name != "" {
+			deviceName = strings.TrimSpace(tgt.Name)
+		}
+		if online && strings.TrimSpace(row.HandoffSourcePath) != "" {
+			rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepRunning, "Packing from "+deviceName, "", "Packing local changes from "+deviceName)
+			pull, perr := cloudsync.PullFromNode(ctx, devSync.CloudSync, uploader, cloudsync.PullRequest{
+				WorkspaceID: in.thread.WorkspaceID,
+				ProjectID:   in.thread.ProjectID,
+				ThreadID:    in.thread.ID,
+				UserID:      actingUser,
+				FolderKey:   "git",
+				NodeReq: cloudsync.Request{
+					Kind:    cloudsync.Git,
+					Dir:     row.HandoffSourcePath,
+					Branch:  row.HandoffSourceBranch,
+					Default: in.cl.repo.DefaultBranch,
+					Limits:  cloudsync.Policy(),
+				},
+			})
+			if perr != nil {
+				row.HandoffPending = false
+				_, _ = ss.UpsertCloudThreadSync(ctx, row)
+				rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, perr.Error(), "", "")
+				return perr
+			}
+			if pull.Empty {
+				row.HandoffPending = false
+				_, _ = ss.UpsertCloudThreadSync(ctx, row)
+				detail := "skipped: no unpushed commits or local edits"
+				if note := formatSkippedNote(pull.Summary); note != "" {
+					detail += " · " + note
+				}
+				rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepSkipped, detail, "", "")
+				return nil
+			}
+			exp := now.Add(db.DefaultCloudSyncRetention)
+			bundleKey = pull.BlobKey
+			summary = pull.Summary
+			row.Mode = "git_overlay"
+			row.GitImported = true
+			row.HandoffPending = false
+			row.HandoffBlobKey = pull.BlobKey
+			row.HandoffSHA256 = pull.ArchiveSHA256
+			row.HandoffSummary = pull.Summary
+			row.HandoffAt = &now
+			row.ExpiresAt = &exp
+			_, _ = ss.UpsertCloudThreadSync(ctx, row)
+			stepDetail = formatGitOverlayDetail(pull.Summary, deviceName)
+		} else if row.HandoffBlobKey != "" {
+			if ok, _ := blobs.Exists(ctx, row.HandoffBlobKey); ok {
+				bundleKey = row.HandoffBlobKey
+				summary = row.HandoffSummary
+				age := "earlier"
+				if row.HandoffAt != nil {
+					age = formatAge(time.Since(*row.HandoffAt)) + " ago"
+				}
+				row.HandoffPending = false
+				_, _ = ss.UpsertCloudThreadSync(ctx, row)
+				stepDetail = fmt.Sprintf("from %s · %s (device offline)", deviceName, age)
+			}
+		} else {
+			row.HandoffPending = false
+			_, _ = ss.UpsertCloudThreadSync(ctx, row)
+			rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepSkipped, fmt.Sprintf("skipped: uncommitted work on %s not included (device offline)", deviceName), "", "")
+			return nil
+		}
+	} else if row.GitImported {
+		// Rebuilding a fresh sandbox for a git-imported thread after an idle kill.
+		bundleKey = firstNonEmptyStr(row.ChangesetBlobKey, row.HandoffBlobKey)
+		summary = row.ChangesetSummary
+		if row.ChangesetBlobKey == "" {
+			summary = row.HandoffSummary
+		}
+		if bundleKey != "" {
+			if ok, _ := blobs.Exists(ctx, bundleKey); !ok {
+				bundleKey = ""
+			}
+		}
+		if bundleKey == "" {
+			return nil
+		}
+		stepDetail = formatGitOverlayDetail(summary, "cloud copy")
+	}
+
+	if bundleKey == "" {
+		return nil
+	}
+
+	sbSync, err := c.resolveSandboxSyncNode(ctx, *in.thread, in.cl.started.NodeID)
+	if err != nil {
+		rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, err.Error(), "", "")
+		return err
+	}
+	if _, err := cloudsync.PushToNode(ctx, sbSync.CloudSync, blobs, bundleKey, "", cloudsync.Request{
+		Kind:   cloudsync.Git,
+		Dir:    workdir,
+		Branch: branch,
+		Limits: cloudsync.Policy(),
+	}); err != nil {
+		rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, err.Error(), "", "")
+		return err
+	}
+
+	rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepCompleted, stepDetail, "", "")
+	in.gitImported = true
+	in.gitBaseSHA = summary.Base
+	return nil
+}
+
+// CaptureCloudChanges saves a running sandbox's folder change set (or git-imported overlay)
+// back to the server blob store. Called at end-of-turn, before any kill, and before Continue on device.
+func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID string, thread protocol.Thread, workdir string) (bool, error) {
+	ss, _, uploader, ok := c.cloudSyncReady()
+	if !ok || strings.TrimSpace(workdir) == "" {
+		return false, nil
+	}
+	row, err := ss.GetCloudThreadSync(ctx, thread.ID)
+	if err != nil {
+		return false, nil
+	}
+	if row.Mode != "folder" && !row.GitImported {
+		return false, nil
+	}
+	sbSync, err := c.resolveSandboxSyncNode(ctx, thread, sandboxNodeID)
+	if err != nil {
+		return true, err
+	}
+	now := time.Now().UTC()
+	exp := now.Add(db.DefaultCloudSyncRetention)
+
+	if row.Mode == "folder" {
+		pull, perr := cloudsync.PullFromNode(ctx, sbSync.CloudSync, uploader, cloudsync.PullRequest{
+			WorkspaceID: thread.WorkspaceID,
+			ProjectID:   thread.ProjectID,
+			ThreadID:    thread.ID,
+			UserID:      thread.CreatedByUserID,
+			FolderKey:   "changes",
+			NodeReq: cloudsync.Request{
+				Kind:   cloudsync.Changes,
+				Dir:    workdir,
+				Limits: cloudsync.Policy(),
+			},
+		})
+		if perr != nil {
+			return true, perr
+		}
+		if pull.OverCap {
+			return true, errors.New(pull.Summary.Over)
+		}
+		if pull.Summary.Files == 0 {
+			// Sandbox matches baseline; clear any previous change set.
+			row.ChangesetBlobKey = ""
+			row.ChangesetSHA256 = ""
+			row.ChangesetBytes = 0
+			row.ChangesetSummary = cloudsync.Summary{}
+			row.ChangesetAt = nil
+			row.ExpiresAt = &exp
+			_, _ = ss.UpsertCloudThreadSync(ctx, row)
+			return true, nil
+		}
+		row.ChangesetBlobKey = pull.BlobKey
+		row.ChangesetSHA256 = pull.ArchiveSHA256
+		row.ChangesetBytes = pull.ArchiveBytes
+		row.ChangesetSummary = pull.Summary
+		row.ChangesetAt = &now
+		row.ChangesetAppliedAt = nil
+		row.ExpiresAt = &exp
+		_, err = ss.UpsertCloudThreadSync(ctx, row)
+		return true, err
+	}
+
+	// Git-imported thread: capture updated bundle without pushing unapproved branches to origin.
+	pull, perr := cloudsync.PullFromNode(ctx, sbSync.CloudSync, uploader, cloudsync.PullRequest{
+		WorkspaceID: thread.WorkspaceID,
+		ProjectID:   thread.ProjectID,
+		ThreadID:    thread.ID,
+		UserID:      thread.CreatedByUserID,
+		FolderKey:   "git-changes",
+		NodeReq: cloudsync.Request{
+			Kind:   cloudsync.Git,
+			Dir:    workdir,
+			Branch: strings.TrimSpace(thread.Branch),
+			Base:   firstNonEmptyStr(row.ChangesetSummary.Base, row.HandoffSummary.Base),
+			Limits: cloudsync.Policy(),
+		},
+	})
+	if perr != nil {
+		return true, perr
+	}
+	if pull.Empty {
+		return true, nil
+	}
+	row.ChangesetBlobKey = pull.BlobKey
+	row.ChangesetSHA256 = pull.ArchiveSHA256
+	row.ChangesetBytes = pull.ArchiveBytes
+	row.ChangesetSummary = pull.Summary
+	row.ChangesetAt = &now
+	row.ExpiresAt = &exp
+	_, err = ss.UpsertCloudThreadSync(ctx, row)
+	return true, err
+}
+
+// ApplyCloudChangesToDevice downloads the thread's latest folder change set and applies it
+// file-by-file onto targetID at destPath (unchanged files overwritten, conflicts written as
+// <name>.cloud). If the device is offline, queues PendingReturnTargetID so it applies later.
+func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread protocol.Thread, targetID, destPath string) (*protocol.CloudApplyResult, bool, error) {
+	ss, blobs, _, ok := c.cloudSyncReady()
+	if !ok {
+		return nil, false, nil
+	}
+	row, err := ss.GetCloudThreadSync(ctx, thread.ID)
+	if err != nil {
+		return nil, false, nil
+	}
+	if row.Mode != "folder" || row.ChangesetBlobKey == "" || row.BaseBlobKey == "" {
+		return nil, false, nil
+	}
+	if strings.TrimSpace(destPath) == "" && targetID == row.BaseSourceTargetID {
+		destPath = row.BaseSourcePath
+	}
+	if strings.TrimSpace(destPath) == "" {
+		return nil, false, errors.New("destination folder path on device is unknown")
+	}
+	devSync, tgt, online := c.resolveDeviceSyncNode(ctx, thread, targetID)
+	deviceName := firstNonEmptyStr(strings.TrimSpace(tgt.Name), row.BaseSourceDeviceName, "device")
+	if !online {
+		row.PendingReturnTargetID = targetID
+		_, _ = ss.UpsertCloudThreadSync(ctx, row)
+		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepSkipped, "Cloud changes pending", fmt.Sprintf("waiting for %s · download changes anytime", deviceName))
+		return nil, false, nil
+	}
+
+	resp, err := cloudsync.PushToNode(ctx, devSync.CloudSync, blobs, row.ChangesetBlobKey, row.BaseBlobKey, cloudsync.Request{
+		Kind:   cloudsync.Changes,
+		Dir:    destPath,
+		Limits: cloudsync.Policy(),
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	now := time.Now().UTC()
+	res := protocol.CloudApplyResult{
+		Files:      resp.Applied.Files,
+		Conflicts:  resp.Applied.Conflicts,
+		TargetID:   targetID,
+		TargetName: deviceName,
+		AppliedAt:  now.Format(time.RFC3339),
+	}
+	row.ChangesetAppliedAt = &now
+	row.ChangesetApplyResult = &res
+	row.PendingReturnTargetID = ""
+	_, _ = ss.UpsertCloudThreadSync(ctx, row)
+
+	detail := formatAppliedDetail(res.Files, res.Conflicts)
+	c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepCompleted, "Cloud changes applied", detail)
+	return &res, true, nil
+}
+
+// maybeApplyPendingCloudChanges applies a queued cloud change set when a thread starts a turn
+// back on its device after the device reconnects.
+func (c *Coordinator) maybeApplyPendingCloudChanges(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, cwd string) {
+	ss, _, _, ok := c.cloudSyncReady()
+	if !ok {
+		return
+	}
+	row, err := ss.GetCloudThreadSync(ctx, thread.ID)
+	if err != nil || row.PendingReturnTargetID == "" || row.PendingReturnTargetID != tgtCfg.ID || row.ChangesetBlobKey == "" || row.ChangesetAppliedAt != nil {
+		return
+	}
+	if _, _, err := c.ApplyCloudChangesToDevice(ctx, thread, tgtCfg.ID, cwd); err != nil {
+		log.Printf("cloud sync: deferred apply for thread %s on %s: %v", thread.ID, tgtCfg.ID, err)
+	}
+}
+
+func (c *Coordinator) publishApplyCheckoutStatus(thread protocol.Thread, tgt protocol.ExecutionTarget, stepStatus, label, detail string) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	st := &protocol.ThreadCheckoutStatus{
+		Phase:      protocol.CheckoutPhaseReady,
+		TargetID:   tgt.ID,
+		TargetName: strings.TrimSpace(tgt.Name),
+		StartedAt:  now,
+		UpdatedAt:  now,
+		Steps: []protocol.CheckoutStep{{
+			ID:          protocol.CheckoutStepApplyBack,
+			Label:       label,
+			Status:      stepStatus,
+			Detail:      detail,
+			StartedAt:   now,
+			CompletedAt: now,
+		}},
+	}
+	if setter, ok := c.store.(interface {
+		SetThreadCheckoutStatus(context.Context, string, *protocol.ThreadCheckoutStatus) error
+	}); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = setter.SetThreadCheckoutStatus(ctx, thread.ID, st)
+		cancel()
+	}
+	if c.broadcaster != nil {
+		ev := protocol.WorkspaceEvent{
+			WorkspaceID: thread.WorkspaceID,
+			Type:        "thread.checkout",
+			ThreadID:    thread.ID,
+			Checkout:    st,
+		}
+		if ev.ScopeToThread(thread) {
+			c.broadcaster.BroadcastWorkspaceEvent(ev)
+		}
+	}
+}
+
+// --- Formatting helpers ---
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+func formatSkippedNote(s cloudsync.Summary) string {
+	var parts []string
+	if s.Secrets > 0 {
+		parts = append(parts, fmt.Sprintf("%s %s skipped", cloudsync.FormatInt(s.Secrets), plural(s.Secrets, "secret file", "secret files")))
+	}
+	if len(s.Skipped) > 0 {
+		parts = append(parts, fmt.Sprintf("%s %s skipped", cloudsync.FormatInt(len(s.Skipped)), plural(len(s.Skipped), "large file", "large files")))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatFolderStepDetail(s cloudsync.Summary, deviceName string, reused bool) string {
+	parts := []string{
+		fmt.Sprintf("%s %s", cloudsync.FormatInt(s.Files), plural(s.Files, "file", "files")),
+		cloudsync.Size(s.Bytes),
+		"from " + deviceName,
+	}
+	if reused {
+		parts = append(parts, "unchanged")
+	}
+	if note := formatSkippedNote(s); note != "" {
+		parts = append(parts, note)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatGitOverlayDetail(s cloudsync.Summary, source string) string {
+	var parts []string
+	if s.Commits > 0 {
+		parts = append(parts, fmt.Sprintf("%s %s", cloudsync.FormatInt(s.Commits), plural(s.Commits, "commit", "commits")))
+	}
+	if s.Files > 0 {
+		parts = append(parts, fmt.Sprintf("%s %s from %s", cloudsync.FormatInt(s.Files), plural(s.Files, "file", "files"), source))
+	} else if len(parts) > 0 {
+		parts[len(parts)-1] += " from " + source
+	} else {
+		parts = append(parts, "from "+source)
+	}
+	if note := formatSkippedNote(s); note != "" {
+		parts = append(parts, note)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatAppliedDetail(files int, conflicts []string) string {
+	var parts []string
+	if files > 0 || len(conflicts) == 0 {
+		if files == 0 {
+			parts = append(parts, "no changes to apply")
+		} else {
+			parts = append(parts, fmt.Sprintf("%s %s", cloudsync.FormatInt(files), plural(files, "file", "files")))
+		}
+	}
+	if len(conflicts) > 0 {
+		shown := conflicts
+		extra := 0
+		if len(shown) > 3 {
+			extra = len(shown) - 3
+			shown = shown[:3]
+		}
+		list := strings.Join(shown, ", ")
+		if extra > 0 {
+			list += fmt.Sprintf(", +%d more", extra)
+		}
+		parts = append(parts, fmt.Sprintf("%d %s (%s)", len(conflicts), plural(len(conflicts), "conflict", "conflicts"), list))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func buildFolderBrief(sandboxDir, projectName, deviceName string, s cloudsync.Summary, uploadedAt *time.Time, offline bool) string {
+	var b strings.Builder
+	b.WriteString("## Cloud sandbox (local folder copy)\n")
+	b.WriteString(fmt.Sprintf("Your workspace %s contains a copy of %s from %s", sandboxDir, firstNonEmptyStr(projectName, "the folder"), deviceName))
+	if uploadedAt != nil {
+		if offline {
+			b.WriteString(fmt.Sprintf(" (uploaded %s ago; device is currently offline)", formatAge(time.Since(*uploadedAt))))
+		} else {
+			b.WriteString(fmt.Sprintf(" (uploaded %s ago)", formatAge(time.Since(*uploadedAt))))
+		}
+	}
+	b.WriteString(". The local git repository in this sandbox is a baseline commit used only to track changes and has no remote; do not try to push. Your edits are saved back to ton618 at the end of each turn and before the sandbox ends.")
+	if s.Secrets > 0 {
+		b.WriteString(fmt.Sprintf(" %d %s stayed on the device.", s.Secrets, plural(s.Secrets, "secret file", "secret files")))
+	}
+	if len(s.Skipped) > 0 {
+		limit := min(len(s.Skipped), 20)
+		b.WriteString(fmt.Sprintf(" %d %s over the per-file size cap were not copied: %s.", len(s.Skipped), plural(len(s.Skipped), "file", "files"), strings.Join(s.Skipped[:limit], ", ")))
+	}
+	return b.String()
+}

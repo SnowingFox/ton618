@@ -1373,6 +1373,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 		cl.repoPath, cl.worktree, cl.root = inj.repoPath, inj.worktree, inj.root
 		cl.codeNote = inj.codeNote
+		cl.folderMode, cl.gitImported, cl.gitBaseSHA, cl.folderBrief = inj.folderMode, inj.gitImported, inj.gitBaseSHA, inj.folderBrief
 		cl.rep.ready(cl.cwd())
 		cl.rep.saveOnTurn(l.turnRecord.ID)
 		// Persist the sandbox paths so nothing (git status, files, the next turn) reads a device
@@ -1574,6 +1575,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			if ctx.Err() == nil {
 				rep.ready(effectiveCwd)
 			}
+			c.maybeApplyPendingCloudChanges(ctx, thread, tgtCfg, effectiveCwd)
 			folders = c.projectFolders(ctx, execTarget, tgtCfg, proj, effectiveCwd)
 		}
 	}
@@ -1925,7 +1927,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	} else {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
 		if cloud != nil {
-			systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CloudPushNote)
+			switch {
+			case cloud.folderMode && cloud.folderBrief != "":
+				systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + cloud.folderBrief)
+			case cloud.gitImported:
+				systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CloudImportedGitNote)
+			default:
+				systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CloudPushNote)
+			}
 			if cloud.codeNote != "" {
 				// No code in the sandbox: say why, once, so the agent tells the user instead of
 				// guessing (TON-209).

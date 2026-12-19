@@ -753,6 +753,9 @@ func (s *Service) Kill(ctx context.Context, id string, actor Actor, reason strin
 	if r.State.Terminal() {
 		return r, nil
 	}
+	if reason != protocol.CloudEndThreadDeleted && r.State == protocol.CloudSandboxRunning && actor.Kind == protocol.CloudActorUser {
+		s.saveWorkBeforeKill(ctx, r)
+	}
 	reqID := r.RequestID
 	if actor.Kind == protocol.CloudActorUser {
 		reqID = NewRequestID()
