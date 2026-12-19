@@ -95,7 +95,8 @@ func (l *conversationLocks) lock(id string) func() {
 
 // integrationsEnabled reports whether this manager routes c's conversations to integration threads.
 func (m *Manager) integrationsEnabled(c protocol.Connector) bool {
-	if c.Kind != protocol.ConnectorKindLark {
+	p, ok := m.provider(c.Kind)
+	if !ok || !p.Capabilities().SupportsIntegrationThreads {
 		return false
 	}
 	_, okC := m.deps.Store.(ThreadCreator)
@@ -106,13 +107,26 @@ func (m *Manager) integrationsEnabled(c protocol.Connector) bool {
 
 // IntegrationThreadTitle is the title of a conversation's integration thread.
 func IntegrationThreadTitle(c protocol.Connector, conv protocol.ExternalConversation) string {
-	cloud := "Lark"
-	if c.Lark != nil && c.Lark.Domain != "lark" {
-		cloud = "Feishu"
+	var cloud string
+	if c.Kind == protocol.ConnectorKindLark {
+		cloud = "Lark"
+		if c.Lark != nil && c.Lark.Domain != "lark" {
+			cloud = "Feishu"
+		}
+	} else {
+		raw := strings.TrimSpace(string(c.Kind))
+		if raw == "" {
+			cloud = "Chat"
+		} else {
+			cloud = strings.ToUpper(raw[:1]) + raw[1:]
+		}
 	}
-	name := CleanLarkDisplayName(conv.DisplayName)
+	name := strings.TrimSpace(conv.DisplayName)
+	if c.Kind == protocol.ConnectorKindLark {
+		name = CleanLarkDisplayName(name)
+	}
 	if name == "" {
-		switch LarkConversationKind(conv.Meta, conv.ExternalKey) {
+		switch integrationConversationKind(c.Kind, conv) {
 		case protocol.IntegrationKindDM:
 			name = "Direct message"
 		case protocol.IntegrationKindTopic:
@@ -122,6 +136,20 @@ func IntegrationThreadTitle(c protocol.Connector, conv protocol.ExternalConversa
 		}
 	}
 	return cloud + " · " + name
+}
+
+func integrationConversationKind(kind protocol.ConnectorKind, conv protocol.ExternalConversation) string {
+	if kind == protocol.ConnectorKindLark {
+		return LarkConversationKind(conv.Meta, conv.ExternalKey)
+	}
+	switch {
+	case conv.Meta.ChatType == "p2p" || conv.Meta.ChatType == "im" || conv.Meta.ChatType == "dm":
+		return protocol.IntegrationKindDM
+	case strings.Contains(conv.ExternalKey, ":topic:") || strings.Contains(conv.ExternalKey, ":thread:") || strings.TrimSpace(conv.Meta.ThreadID) != "":
+		return protocol.IntegrationKindTopic
+	default:
+		return protocol.IntegrationKindGroup
+	}
 }
 
 // conversationThread returns the integration thread of conv, creating it on first use. created
@@ -357,6 +385,10 @@ const (
 )
 
 func (c *larkProfileCache) get(key string, fetch func() LarkProfile) LarkProfile {
+	return c.getWithCleaner(key, CleanLarkDisplayName, fetch)
+}
+
+func (c *larkProfileCache) getWithCleaner(key string, clean func(string) string, fetch func() ChatProfile) ChatProfile {
 	c.mu.Lock()
 	if c.profiles == nil {
 		c.profiles = make(map[string]cachedProfile)
@@ -373,7 +405,11 @@ func (c *larkProfileCache) get(key string, fetch func() LarkProfile) LarkProfile
 	}
 	c.mu.Unlock()
 	p := fetch()
-	p.Name = CleanLarkDisplayName(p.Name)
+	if clean != nil {
+		p.Name = clean(p.Name)
+	} else {
+		p.Name = strings.TrimSpace(p.Name)
+	}
 	p.AvatarURL = strings.TrimSpace(p.AvatarURL)
 	c.mu.Lock()
 	// Bound the process cache even for busy workspaces with many one-off senders.
@@ -405,59 +441,6 @@ func (m *Manager) ton618UserProfile(ctx context.Context, userID string) LarkProf
 		}
 	}
 	return LarkProfile{}
-}
-
-func mergeProfiles(primary, fallback LarkProfile) LarkProfile {
-	return LarkProfile{
-		Name:      firstNonEmpty(CleanLarkDisplayName(primary.Name), CleanLarkDisplayName(fallback.Name)),
-		AvatarURL: firstNonEmpty(strings.TrimSpace(primary.AvatarURL), strings.TrimSpace(fallback.AvatarURL)),
-	}
-}
-
-// larkSenderProfile resolves a sender's Lark name and avatar (contact API, cached). It never
-// falls back to the linked ton618 user: a conversation is named after the person in Lark, and
-// the linked account is only a hint (larkLinkedName). A missing contact scope is remembered so
-// the owner can be told how to add it.
-func (m *Manager) larkSenderProfile(ctx context.Context, c protocol.Connector, api LarkAPI, openID string) LarkProfile {
-	if openID == "" || api == nil {
-		return LarkProfile{}
-	}
-	return m.profiles.get(c.ID+"|u|"+openID, func() LarkProfile {
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if p, ok := api.(LarkProfiler); ok {
-			v, err := p.UserProfile(cctx, openID)
-			m.noteProfileScope(c.ID, err, v.Name != "")
-			if err == nil {
-				return v
-			}
-			return LarkProfile{}
-		}
-		if n, ok := api.(LarkNamer); ok {
-			if v, err := n.UserName(cctx, openID); err == nil {
-				return LarkProfile{Name: v}
-			}
-		}
-		return LarkProfile{}
-	})
-}
-
-// larkLinkedName is the name of the ton618 account a Lark sender is linked to (or the
-// connector owner, for the person who created the bot by QR): a hint, never the chat's name.
-func (m *Manager) larkLinkedName(ctx context.Context, c protocol.Connector, openID, userID string) string {
-	uid := strings.TrimSpace(userID)
-	if uid == "" && openID != "" && m.deps.Identities != nil {
-		if linked, err := m.deps.Identities.LinkedUser(ctx, c.ID, openID); err == nil && linked != "" {
-			uid = linked
-		}
-	}
-	if uid == "" && openID != "" && c.Lark != nil && c.Lark.InstallerOpenID == openID {
-		uid = m.connectorOwner(ctx, c)
-	}
-	if uid == "" {
-		return ""
-	}
-	return m.ton618UserProfile(ctx, uid).Name
 }
 
 // noteProfileScope records whether a connector's app may read names: a scope error marks it
@@ -502,29 +485,41 @@ func (f *scopeFlags) get(id string) bool {
 	return f.missing[id]
 }
 
-// larkChatProfile resolves a group chat's name and avatar URL.
-func (m *Manager) larkChatProfile(ctx context.Context, c protocol.Connector, api LarkAPI, chatID string) LarkProfile {
-	if chatID == "" {
-		return LarkProfile{}
+// ResolveConversationProfile lazily resolves the display name and avatar URL for an existing
+// chat conversation (DM user profile or group chat profile) through its registered ChatProvider.
+func (m *Manager) ResolveConversationProfile(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation) ChatProfile {
+	p, ok := m.provider(c.Kind)
+	if !ok || !c.Enabled {
+		return ChatProfile{}
 	}
-	return m.profiles.get(c.ID+"|c|"+chatID, func() LarkProfile {
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if p, ok := api.(LarkProfiler); ok {
-			v, err := p.ChatProfile(cctx, chatID)
-			m.noteProfileScope(c.ID, err, v.Name != "")
-			if err == nil {
-				return v
-			}
-			return LarkProfile{}
-		}
-		if n, ok := api.(LarkNamer); ok {
-			if v, err := n.ChatName(cctx, chatID); err == nil {
-				return LarkProfile{Name: v}
+	kind := p.ConversationKind(conv)
+	if kind == protocol.IntegrationKindDM {
+		extID := strings.TrimSpace(conv.Meta.SenderOpenID)
+		if extID == "" && c.Kind == protocol.ConnectorKindLark {
+			if LooksLikeLarkRawID(conv.Meta.Sender) {
+				extID = strings.TrimSpace(conv.Meta.Sender)
+			} else if idx := strings.LastIndex(conv.Meta.Sender, " ("); idx > 0 && strings.HasSuffix(conv.Meta.Sender, ")") {
+				cand := strings.TrimSpace(conv.Meta.Sender[idx+2 : len(conv.Meta.Sender)-1])
+				if LooksLikeLarkRawID(cand) {
+					extID = cand
+				}
 			}
 		}
-		return LarkProfile{}
-	})
+		return m.chatSenderProfile(ctx, p, c, extID)
+	}
+	chatID := strings.TrimSpace(conv.Meta.ChatID)
+	if chatID == "" {
+		prefix := string(c.Kind) + ":"
+		if strings.HasPrefix(conv.ExternalKey, prefix) {
+			rest := strings.TrimPrefix(conv.ExternalKey, prefix)
+			if base, _, hasMore := strings.Cut(rest, ":"); hasMore {
+				chatID = base
+			} else {
+				chatID = rest
+			}
+		}
+	}
+	return m.chatGroupProfile(ctx, p, c, chatID)
 }
 
 // ResolveLarkConversationProfile lazily resolves the display name and avatar URL for an existing
@@ -533,84 +528,7 @@ func (m *Manager) ResolveLarkConversationProfile(ctx context.Context, c protocol
 	if c.Kind != protocol.ConnectorKindLark {
 		return LarkProfile{}
 	}
-	var api LarkAPI
-	if c.Enabled {
-		api = m.larkAPI(c)
-	}
-	kind := LarkConversationKind(conv.Meta, conv.ExternalKey)
-	if kind == protocol.IntegrationKindDM {
-		openID := strings.TrimSpace(conv.Meta.SenderOpenID)
-		if openID == "" && LooksLikeLarkRawID(conv.Meta.Sender) {
-			openID = strings.TrimSpace(conv.Meta.Sender)
-		}
-		if openID == "" {
-			if idx := strings.LastIndex(conv.Meta.Sender, " ("); idx > 0 && strings.HasSuffix(conv.Meta.Sender, ")") {
-				cand := strings.TrimSpace(conv.Meta.Sender[idx+2 : len(conv.Meta.Sender)-1])
-				if LooksLikeLarkRawID(cand) {
-					openID = cand
-				}
-			}
-		}
-		return m.larkSenderProfile(ctx, c, api, openID)
-	}
-	if api == nil {
-		return LarkProfile{}
-	}
-	chatID := strings.TrimSpace(conv.Meta.ChatID)
-	if chatID == "" && strings.HasPrefix(conv.ExternalKey, "lark:") {
-		rest := strings.TrimPrefix(conv.ExternalKey, "lark:")
-		if base, _, ok := strings.Cut(rest, ":"); ok {
-			chatID = base
-		} else {
-			chatID = rest
-		}
-	}
-	return m.larkChatProfile(ctx, c, api, chatID)
-}
-
-// commandConversation upserts the conversation a chat command (/issue) came from and logs the
-// command, without waking the captain. It returns the conversation id ("" on failure).
-func (m *Manager) commandConversation(ctx context.Context, c protocol.Connector, msg LarkMessage, userID string) string {
-	in := larkInbound(msg)
-	api := m.larkAPI(c)
-	senderProf := m.larkSenderProfile(ctx, c, api, msg.SenderOpen)
-	in.senderName = firstNonEmpty(senderProf.Name, m.larkLinkedName(ctx, c, msg.SenderOpen, userID))
-	in.metaSender = firstNonEmpty(msg.SenderOpen, "unknown")
-	if senderProf.Name != "" {
-		in.metaSender = senderProf.Name + " (" + in.metaSender + ")"
-	}
-	if msg.ChatType == "p2p" {
-		in.displayName = senderProf.Name
-		in.avatarURL = senderProf.AvatarURL
-	} else {
-		chatProf := m.larkChatProfile(ctx, c, api, msg.ChatID)
-		in.displayName = chatProf.Name
-		in.avatarURL = chatProf.AvatarURL
-	}
-	meta := in.meta
-	meta.Sender = in.metaSender
-	meta.Where = in.where
-	if prev, ok := m.findConversation(ctx, c.ID, in.externalKey); ok {
-		// Keep the reply target and last message of the ongoing conversation.
-		meta = prev.Meta
-	}
-	threadID := c.BotID
-	if m.integrationsEnabled(c) {
-		threadID = ""
-	}
-	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
-		ConnectorID: c.ID, ExternalKey: in.externalKey, ThreadID: threadID, Meta: meta,
-		DisplayName: in.displayName, AvatarURL: in.avatarURL,
-	})
-	if err != nil {
-		m.log.Printf("connector %s: command conversation: %v", c.ID, err)
-		return ""
-	}
-	m.logMessage(ctx, protocol.ConversationMessage{
-		ConversationID: conv.ID, Direction: "in", SenderKind: "external",
-		SenderID: msg.SenderOpen, SenderName: in.senderName, Text: msg.Text, ExternalID: in.externalID,
-	})
-	return conv.ID
+	return m.ResolveConversationProfile(ctx, c, conv)
 }
 
 // ConversationByThread finds the conversation an integration thread answers (satisfied by *db.DB).
@@ -618,10 +536,8 @@ type ConversationByThread interface {
 	GetConversationByThread(ctx context.Context, threadID string) (protocol.ExternalConversation, error)
 }
 
-// larkTurnFailedText is what a chat sees when the turn its message started could not run. The
-// reason (a model the person can't use, an offline machine, a checkout error) only goes to the
-// connector notice, which the captain's managers see in ton618 (TON-133 L10).
-const larkTurnFailedText = "Sorry, I couldn't start on that. Whoever manages this bot in ton618 can see why."
+// larkTurnFailedText is kept for backward compatibility with existing tests.
+const larkTurnFailedText = chatTurnFailedText
 
 // NotifyTurnLaunchFailed tells the chat behind an integration thread that the turn its message
 // started failed before it ran, and records the reason in the connector notice. Wire it to
@@ -641,18 +557,23 @@ func (m *Manager) NotifyTurnLaunchFailed(th protocol.Thread, tr protocol.TurnRec
 		return
 	}
 	c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
-	if err != nil || c.Kind != protocol.ConnectorKindLark || !c.Enabled {
+	if err != nil || !c.Enabled {
+		return
+	}
+	p, ok := m.provider(c.Kind)
+	if !ok {
 		return
 	}
 	reason := code
 	if launchErr != nil {
 		reason = launchErr.Error()
 	}
-	m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(CleanLarkDisplayName(tr.Source.Author), "a chat")+" could not start a turn: "+reason)
-	if _, err := m.replyLark(ctx, c, conv, ReplyInput{Text: larkTurnFailedText}); err != nil {
+	author := cleanProviderName(p, tr.Source.Author)
+	m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "a chat")+" could not start a turn: "+reason)
+	if _, err := m.replyChat(ctx, p, c, conv, ReplyInput{Text: chatTurnFailedText}); err != nil {
 		m.log.Printf("connector %s: tell chat its turn failed: %v", c.ID, err)
 		return
 	}
-	m.logMessage(ctx, protocol.ConversationMessage{ConversationID: conv.ID, Direction: "out", SenderKind: "connector", Text: larkTurnFailedText})
+	m.logMessage(ctx, protocol.ConversationMessage{ConversationID: conv.ID, Direction: "out", SenderKind: "connector", Text: chatTurnFailedText})
 	m.broadcast(c.ID, "")
 }

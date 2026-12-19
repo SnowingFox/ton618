@@ -128,13 +128,16 @@ type Deps struct {
 	Logger      *log.Logger
 	WorkspaceID string
 
-	// Identities links Lark senders to ton618 users (account binding). Nil keeps the legacy
-	// allow-list only.
-	Identities LarkIdentityStore
+	// Identities links external chat senders to ton618 users (account binding).
+	Identities IdentityStore
 	// Issues files ton618 issues for the /issue chat command (nil: /issue is unavailable).
 	Issues IssueCreator
 	// PublicURL is the browser-facing base URL used in account binding links.
 	PublicURL string
+
+	// Providers registers additional or custom ChatProvider implementations (e.g. a stub "slack"
+	// provider in tests). The built-in Lark provider is registered automatically unless overridden.
+	Providers []ChatProvider
 
 	// NewLarkAPI and NewLarkStream build Lark clients (default: the official SDK). Tests pass fakes.
 	NewLarkAPI    func(cfg protocol.LarkConnectorConfig) LarkAPI
@@ -159,13 +162,14 @@ type Manager struct {
 	runners  map[string]*runnerHandle
 	statuses map[string]statusEntry
 	// workspaces maps connector id to its workspace, so connectors.updated reaches that
-	// workspace\'s clients (an untagged event only reaches the default workspace).
+	// workspace's clients (an untagged event only reaches the default workspace).
 	workspaces map[string]string
+	providers  map[protocol.ConnectorKind]ChatProvider
 	larkAPIs   map[string]cachedLarkAPI
 	closed     bool
 	// convLocks serializes integration-thread creation per conversation.
 	convLocks conversationLocks
-	// profiles caches Lark display names and avatars (people and chats) for conversation titles.
+	// profiles caches chat display names and avatars (people and chats) for conversation titles.
 	profiles larkProfileCache
 	// scopes remembers connectors whose app lacks the scopes for names (TON-90).
 	scopes scopeFlags
@@ -215,7 +219,7 @@ func NewManager(deps Deps) *Manager {
 		deps.SendRetryDelay = 3 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{
+	m := &Manager{
 		deps:       deps,
 		log:        deps.Logger,
 		baseCtx:    ctx,
@@ -223,8 +227,45 @@ func NewManager(deps Deps) *Manager {
 		runners:    make(map[string]*runnerHandle),
 		statuses:   make(map[string]statusEntry),
 		workspaces: make(map[string]string),
+		providers:  make(map[protocol.ConnectorKind]ChatProvider),
 		larkAPIs:   make(map[string]cachedLarkAPI),
 	}
+	m.providers[protocol.ConnectorKindLark] = &larkProvider{m: m}
+	for _, p := range deps.Providers {
+		if p != nil && p.Kind() != "" {
+			m.providers[p.Kind()] = p
+		}
+	}
+	return m
+}
+
+// RegisterProvider registers (or replaces) a ChatProvider for its ConnectorKind.
+func (m *Manager) RegisterProvider(p ChatProvider) {
+	if p == nil || p.Kind() == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.providers[p.Kind()] = p
+}
+
+// Provider returns the registered ChatProvider for kind, if any.
+func (m *Manager) Provider(kind protocol.ConnectorKind) (ChatProvider, bool) {
+	return m.provider(kind)
+}
+
+func (m *Manager) provider(kind protocol.ConnectorKind) (ChatProvider, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.providers[kind]
+	return p, ok
+}
+
+func (m *Manager) cleanName(kind protocol.ConnectorKind, name string) string {
+	if p, ok := m.provider(kind); ok {
+		return cleanProviderName(p, name)
+	}
+	return strings.TrimSpace(name)
 }
 
 // Start launches a runner for every enabled connector and marks disabled ones.
@@ -420,12 +461,13 @@ func runSafely(ctx context.Context, r runner, rep *reporter) (err error) {
 }
 
 func (m *Manager) newRunner(c protocol.Connector) (runner, error) {
-	switch c.Kind {
-	case protocol.ConnectorKindLark:
-		if c.Lark == nil {
-			return nil, errors.New("lark config is missing")
+	if p, ok := m.provider(c.Kind); ok {
+		if err := p.ValidateConfig(c); err != nil {
+			return nil, err
 		}
-		return &larkRunner{m: m, conn: c, cfg: *c.Lark}, nil
+		return &chatRunner{m: m, provider: p, conn: c}, nil
+	}
+	switch c.Kind {
 	case protocol.ConnectorKindGitHub:
 		if c.GitHub == nil {
 			return nil, errors.New("github config is missing")
@@ -565,7 +607,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		ExternalKey: in.externalKey,
 		ThreadID:    threadID,
 		Meta:        meta,
-		DisplayName: CleanLarkDisplayName(in.displayName),
+		DisplayName: m.cleanName(c.Kind, in.displayName),
 		AvatarURL:   strings.TrimSpace(in.avatarURL),
 	})
 	if err != nil {
@@ -576,7 +618,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		Direction:      "in",
 		SenderKind:     "external",
 		SenderID:       meta.SenderOpenID,
-		SenderName:     CleanLarkDisplayName(firstNonEmpty(in.senderName, in.sender)),
+		SenderName:     m.cleanName(c.Kind, firstNonEmpty(in.senderName, in.sender)),
 		Text:           firstNonEmpty(in.preview, in.text),
 		ExternalID:     in.externalID,
 	})
@@ -670,9 +712,10 @@ func (m *Manager) Test(ctx context.Context, id string) (protocol.ConnectorTestRe
 	if err != nil {
 		return protocol.ConnectorTestResult{}, err
 	}
+	if p, ok := m.provider(c.Kind); ok {
+		return p.Test(ctx, c, m.runnerStatus(c.ID)), nil
+	}
 	switch c.Kind {
-	case protocol.ConnectorKindLark:
-		return m.testLark(ctx, c), nil
 	case protocol.ConnectorKindGitHub:
 		return m.testGitHub(ctx, c), nil
 	default:
@@ -685,7 +728,7 @@ func (m *Manager) Reply(ctx context.Context, conversationID, text string) (proto
 	return m.ReplyWith(ctx, conversationID, ReplyInput{Text: text})
 }
 
-// ReplyWith sends text and files (images and files; Lark only) to an external conversation.
+// ReplyWith sends text and files (images and files; supported by chat providers) to an external conversation.
 func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in ReplyInput) (protocol.ConnectorReplyResult, error) {
 	text := strings.TrimSpace(in.Text)
 	in.Text = text
@@ -704,15 +747,14 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 		return protocol.ConnectorReplyResult{}, ErrConnectorDisabled
 	}
 	var res protocol.ConnectorReplyResult
-	switch c.Kind {
-	case protocol.ConnectorKindLark:
-		res, err = m.replyLark(ctx, c, conv, in)
-	case protocol.ConnectorKindGitHub:
+	if p, ok := m.provider(c.Kind); ok {
+		res, err = m.replyChat(ctx, p, c, conv, in)
+	} else if c.Kind == protocol.ConnectorKindGitHub {
 		if len(in.Files) > 0 {
 			return protocol.ConnectorReplyResult{}, errors.New("GitHub replies can't carry files; link to them in the text")
 		}
 		res, err = m.replyGitHub(ctx, c, conv, text)
-	default:
+	} else {
 		err = fmt.Errorf("unknown connector kind %q", c.Kind)
 	}
 	if err != nil {
