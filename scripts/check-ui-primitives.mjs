@@ -6,7 +6,7 @@ const allowlistPath = path.resolve("config/ui-primitives-allowlist.txt")
 const rawControlPattern = /<(button|input|select|textarea)\b/g
 
 function maskSource(source) {
-  const chars = [...source]
+  const chars = source.split("")
   let i = 0
   while (i < source.length) {
     if (source.startsWith("//", i)) {
