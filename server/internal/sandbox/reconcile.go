@@ -135,7 +135,7 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		// starts at its own pause, which may be earlier than when we recorded it).
 		if r.State == protocol.CloudSandboxPaused && (caps.PausedRetention || (r.ExpiresAt != nil && !now.Before(*r.ExpiresAt))) {
 			reason = protocol.CloudEndRetention
-		} else if r.State == protocol.CloudSandboxRunning && r.BusyHolder == "" && r.ExpiresAt != nil && !now.Before(*r.ExpiresAt) {
+		} else if r.State == protocol.CloudSandboxRunning && r.BusyHolder == "" && !s.Busy(r.ID) && r.ExpiresAt != nil && !now.Before(*r.ExpiresAt) {
 			reason = protocol.CloudEndIdle // the provider ended it at its timeout (onTimeout kill)
 		}
 		_, _ = s.markKilled(ctx, r.ID, reason, Actor{Kind: protocol.CloudActorProvider}, r.RequestID, "")
@@ -154,7 +154,7 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 
 	switch r.State {
 	case protocol.CloudSandboxRunning:
-		busy := r.BusyHolder != ""
+		busy := r.BusyHolder != "" || s.Busy(r.ID)
 		// Longest continuous run.
 		if s.cfg.MaxRun > 0 && r.LastRunningAt != nil && now.Sub(*r.LastRunningAt) >= s.cfg.MaxRun {
 			if caps.Pause && s.cfg.IdleAction == OnTimeoutPause {
@@ -171,7 +171,26 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		// ExpiresAt itself, with time to save work first.
 		if !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt) {
 			if s.cfg.IdleAction == OnTimeoutKill || !caps.Pause {
+				// Serialize with Ensure via lockThread so a turn cannot attach and race on the
+				// git working tree while saveWorkBeforeKill runs WIPScript. Back off immediately
+				// if a turn is currently starting on this thread.
+				unlockThread := func() {}
+				if r.ThreadID != "" && r.Kind == string(protocol.CloudSandboxKindThread) {
+					tryCtx, tryCancel := context.WithTimeout(ctx, 100*time.Millisecond)
+					u, lerr := s.lockThread(tryCtx, r.ThreadID)
+					tryCancel()
+					if lerr != nil {
+						return
+					}
+					unlockThread = u
+				}
+				defer unlockThread()
+				if s.Busy(r.ID) {
+					return
+				}
 				s.saveWorkBeforeKill(ctx, r)
+				// Kill re-checks s.Busy(r.ID) under lockSandboxOp for CloudEndIdle so a turn
+				// starting during saveWorkBeforeKill cannot be killed mid-turn.
 				_, _ = s.Kill(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle)
 			} else {
 				_, _ = s.Pause(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, "idle")

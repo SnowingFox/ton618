@@ -452,6 +452,18 @@ func (s *Server) threadGitContext(ctx context.Context, threadID string) (protoco
 	if err != nil {
 		return thread, tgtCfg, nil, "", err
 	}
+	if isCloudTargetID(thread.TargetID) {
+		cwd := firstNonEmptyString(strings.TrimSpace(thread.WorktreePath), strings.TrimSpace(thread.Cwd))
+		if strings.TrimSpace(thread.ParentThreadID) != "" {
+			if parent, ok := s.sideThreadParent(ctx, thread); ok {
+				cwd = firstNonEmptyString(strings.TrimSpace(parent.WorktreePath), strings.TrimSpace(parent.Cwd), cwd)
+			}
+		}
+		if cwd == "" {
+			cwd = protocol.MachineWorkspaceRoot
+		}
+		return thread, tgtCfg, target.Git(execTarget), cwd, nil
+	}
 	fallback := ""
 	if thread.ProjectID != "" {
 		if proj, perr := s.db.GetProject(ctx, thread.ProjectID); perr == nil {
@@ -511,7 +523,12 @@ func (s *Server) handleGetThreadGit(w http.ResponseWriter, r *http.Request) {
 // by switching its current checkout in place, and persists cwd/branch/worktreePath.
 func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadWritableRunnableThread(w, r, id); !ok {
+	existing, ok := s.loadWritableRunnableThread(w, r, id)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(existing.ParentThreadID) != "" {
+		writeError(w, http.StatusBadRequest, "side_thread_locked", "a side thread runs where its parent thread runs")
 		return
 	}
 	var in struct {
@@ -548,12 +565,16 @@ func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request)
 		writeTargetResolveError(w, err)
 		return
 	}
+	if strings.TrimSpace(thread.ParentThreadID) != "" {
+		writeError(w, http.StatusBadRequest, "side_thread_locked", "a side thread runs where its parent thread runs")
+		return
+	}
 	if cwd == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "thread has no working directory")
 		return
 	}
-	if mode == "checkout" && s.coordinator != nil && s.coordinator.IsTurnActive(thread.ID) {
-		// Switching the checkout under a running agent would change files mid-turn.
+	if mode == "checkout" && s.hasActiveTurnOrSideTurn(ctx, thread) {
+		// Switching the checkout under a running agent (main or side) would change files mid-turn.
 		writeError(w, http.StatusConflict, "thread_running", "thread is running; switch branches after the turn ends (or use a new worktree)")
 		return
 	}

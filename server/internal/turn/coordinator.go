@@ -41,6 +41,8 @@ var (
 	ErrTurnNotFound = errors.New("turn not found")
 	// ErrSideThreadHarnessLocked: a side thread (TON-163) runs its parent's harness only.
 	ErrSideThreadHarnessLocked = errors.New("a side thread uses its parent thread's agent")
+	// ErrParentThreadUnavailable: a side thread's parent thread is missing, deleted, or invalid (TON-217).
+	ErrParentThreadUnavailable = errors.New("parent thread is no longer available")
 	// ErrTaskNotFound is returned when a requested background task does not exist on the thread.
 	ErrTaskNotFound = errors.New("task not found")
 )
@@ -393,6 +395,11 @@ type Coordinator struct {
 	// planDecideLocks serializes plan decisions per thread (threadID -> *sync.Mutex), so a
 	// double click on Build sees the first decision instead of racing it.
 	planDecideLocks sync.Map
+
+	// cloudSetupLocks serializes cold-start / initial checkout setup per owner thread ID so main
+	// and side threads starting at the same moment share one sandbox without racing (TON-217).
+	cloudSetupMu    sync.Mutex
+	cloudSetupLocks map[string]*cloudSetupLock
 }
 
 // SetUserRouteResolver wires a user-aware model route resolver (personal BYOK / Magpie).
@@ -987,27 +994,32 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		input.Harness = ""
 		input.PlanMode = nil
 		thread.PlanMode = false
-		// It runs where its parent runs now (the parent may have moved to a worktree or another
-		// machine since): same target, project, working directory, branch and worktree. A
-		// branch the parent has no worktree for yet is not created here.
-		if parent, pErr := c.store.GetThread(ctx, thread.ParentThreadID); pErr == nil && parent.WorkspaceID == thread.WorkspaceID {
-			branch := parent.Branch
-			if strings.TrimSpace(parent.WorktreePath) == "" {
-				branch = ""
+		// It runs where its parent runs now (the parent may have moved to a worktree, Cloud, or
+		// another machine since): same target, project, working directory, branch and worktree.
+		// On a device, a branch the parent has no worktree for yet is not created here; in the
+		// cloud, the branch is kept so a cold-start uses the parent's branch.
+		parent, _, pErr := c.cloudSandboxOwner(ctx, thread)
+		if pErr != nil {
+			return protocol.TurnRecord{}, pErr
+		}
+		branch := parent.Branch
+		if !isCloudThreadTarget(parent) && strings.TrimSpace(parent.WorktreePath) == "" {
+			branch = ""
+		}
+		targetChanged := thread.TargetID != parent.TargetID
+		if targetChanged || thread.ProjectID != parent.ProjectID || thread.Cwd != parent.Cwd ||
+			thread.WorktreePath != parent.WorktreePath || thread.Branch != branch || thread.Harness != parent.Harness {
+			thread.TargetID, thread.ProjectID, thread.Cwd = parent.TargetID, parent.ProjectID, parent.Cwd
+			thread.WorktreePath, thread.Branch = parent.WorktreePath, branch
+			if targetChanged || thread.Harness != parent.Harness {
+				thread.Harness = parent.Harness
+				thread.HarnessSessionID = ""
+				thread.ResumeSessionAt = ""
 			}
-			if thread.TargetID != parent.TargetID || thread.ProjectID != parent.ProjectID || thread.Cwd != parent.Cwd ||
-				thread.WorktreePath != parent.WorktreePath || thread.Branch != branch || thread.Harness != parent.Harness {
-				thread.TargetID, thread.ProjectID, thread.Cwd = parent.TargetID, parent.ProjectID, parent.Cwd
-				thread.WorktreePath, thread.Branch = parent.WorktreePath, branch
-				if thread.Harness != parent.Harness {
-					thread.Harness = parent.Harness
-					thread.HarnessSessionID = ""
-				}
-				threadDirty = true
-				// The parent moved: its new device must be usable by the sender too (TON-120).
-				if err := c.checkSenderDevice(ctx, thread, input); err != nil {
-					return protocol.TurnRecord{}, err
-				}
+			threadDirty = true
+			// The parent moved: its new device must be usable by the sender too (TON-120).
+			if err := c.checkSenderDevice(ctx, thread, input); err != nil {
+				return protocol.TurnRecord{}, err
 			}
 		}
 	}
@@ -1315,7 +1327,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (zero elsewhere).
 	var machineCLI machineCLIPath
 
-	// Cloud sandbox (TON-203): resume or start the thread's sandbox, inject, hold it for the turn.
+	// Cloud sandbox (TON-203 / TON-217): resolve ownership to the main/root thread, serialize
+	// cold-start/attach setup per owner thread, resume or start the owner's sandbox, inject
+	// (or attach directly when a side thread joins an already-running main sandbox), and hold
+	// a refcounted lease for the turn.
 	var cloud *cloudLaunch
 	if isCloudTarget(tgtCfg) {
 		// The route first (TON-209): a turn that can't run in a sandbox fails before one starts
@@ -1337,7 +1352,41 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 				return
 			}
 		}
-		cl, ok := c.openCloud(ctx, l, thread, tgtCfg, res)
+		owner, isSide, oerr := c.cloudSandboxOwner(ctx, thread)
+		if oerr != nil {
+			c.failLaunch(l, protocol.CloudErrUnavailable, oerr)
+			return
+		}
+		unlockCloudSetup, lerr := c.lockCloudSetup(ctx, owner.ID)
+		if lerr != nil {
+			c.failLaunch(l, "", nil)
+			return
+		}
+		unlockedCloudSetup := false
+		releaseCloudSetup := func() {
+			if !unlockedCloudSetup {
+				unlockedCloudSetup = true
+				unlockCloudSetup()
+			}
+		}
+		defer releaseCloudSetup()
+		// Reload owner under the setup lock so a side turn sees Cwd/WorktreePath/TargetID
+		// persisted by a concurrent main cold start (or detects that the parent left Cloud).
+		if isSide {
+			owner, _, oerr = c.cloudSandboxOwner(ctx, thread)
+			if oerr != nil {
+				c.failLaunch(l, protocol.CloudErrUnavailable, oerr)
+				return
+			}
+			if !isCloudThreadTarget(owner) {
+				c.failLaunch(l, protocol.CloudErrUnavailable, errors.New("the parent thread no longer runs in the cloud"))
+				return
+			}
+		} else if latest, err := c.store.GetThread(ctx, owner.ID); err == nil {
+			owner = latest
+			thread = latest
+		}
+		cl, ok := c.openCloud(ctx, l, thread, owner, isSide, tgtCfg, res)
 		if !ok {
 			return
 		}
@@ -1350,43 +1399,115 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		c.mu.Lock()
 		l.m.runNode = cl.tgtCfg.NodeID
 		c.mu.Unlock()
-		inj := &cloudInjector{c: c, cl: cl, thread: &thread, l: l, res: res}
-		injStart := time.Now()
-		ierr := c.cloudServiceMust().Inject(ctx, inj, &sandbox.InjectContext{Started: cl.started, ThreadID: thread.ID, TurnID: l.turnRecord.ID, Snapshot: cl.started.Snapshot})
-		res.addSpan("cloud.inject", injStart, ierr, map[string]any{"sandboxId": cl.started.Row.ID, "requestId": cl.started.Row.RequestID})
-		if ierr != nil {
-			if ctx.Err() != nil {
-				cl.rep.cancelled()
-				c.failLaunch(l, "", nil)
+		if isSide && cloudSideCanAttach(ctx, cl, owner) {
+			// Main sandbox is already running with its workspace ready: attach directly in the
+			// parent's live cwd without re-running git fetch/checkout/env/setup/startup or mutating
+			// the parent thread.
+			attachStart := time.Now()
+			aerr := c.attachCloudSide(ctx, cl, thread, owner, res)
+			res.addSpan("cloud.attach", attachStart, aerr, map[string]any{"sandboxId": cl.started.Row.ID, "requestId": cl.started.Row.RequestID})
+			if aerr != nil {
+				if ctx.Err() != nil {
+					cl.rep.cancelled()
+					c.failLaunch(l, "", nil)
+					return
+				}
+				line := aerr.Error()
+				code := ErrorCodeCheckoutFailed
+				var he *cloudHarnessError
+				if errors.As(aerr, &he) {
+					line, code = he.line, protocol.CloudErrHarnessMissing
+				}
+				cl.rep.fail(line+" · Request ID "+cl.started.Row.RequestID, "")
+				cl.rep.saveOnTurn(l.turnRecord.ID)
+				c.failLaunch(l, code, errors.New(line))
 				return
 			}
-			line := ierr.Error()
-			code := ErrorCodeCheckoutFailed
-			var he *cloudHarnessError
-			if errors.As(ierr, &he) {
-				line, code = he.line, protocol.CloudErrHarnessMissing
-			}
-			cl.rep.fail(line+" · Request ID "+cl.started.Row.RequestID, "")
+			cl.rep.ready(cl.cwd())
 			cl.rep.saveOnTurn(l.turnRecord.ID)
-			c.failLaunch(l, code, errors.New(line))
-			return
-		}
-		cl.repoPath, cl.worktree, cl.root = inj.repoPath, inj.worktree, inj.root
-		cl.codeNote = inj.codeNote
-		cl.rep.ready(cl.cwd())
-		cl.rep.saveOnTurn(l.turnRecord.ID)
-		// Persist the sandbox paths so nothing (git status, files, the next turn) reads a device
-		// path for a cloud thread: Cwd is the checkout root (or the empty workspace), the
-		// worktree stays in WorktreePath only (a linked worktree keeps Cwd at the repo root).
-		root := firstNonEmptyStr(strings.TrimSpace(cl.repoPath), strings.TrimSpace(cl.root), protocol.MachineWorkspaceRoot)
-		if strings.TrimSpace(thread.Cwd) != root || (inj.worktree == "" && strings.TrimSpace(thread.WorktreePath) != "") {
-			if latest, err := c.store.GetThread(ctx, thread.ID); err == nil {
-				latest.Cwd = root
-				if inj.worktree == "" {
-					latest.WorktreePath = ""
+			// Sync only the side thread's own sandbox paths so aux lookups match; never touch owner.
+			sideRoot := firstNonEmptyStr(strings.TrimSpace(cl.repoPath), strings.TrimSpace(cl.root), protocol.MachineWorkspaceRoot)
+			sideWT := strings.TrimSpace(cl.worktree)
+			if strings.TrimSpace(thread.Cwd) != sideRoot || strings.TrimSpace(thread.WorktreePath) != sideWT {
+				if latest, err := c.store.GetThread(ctx, thread.ID); err == nil {
+					latest.Cwd = sideRoot
+					latest.WorktreePath = sideWT
+					if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
+						thread = updated
+					}
 				}
-				if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
-					thread = updated
+			}
+		} else {
+			fallbackInject := false
+			if isSide && cl.reused {
+				fallbackInject = true
+				// Falling back from attach to injection because the repo checkout wasn't on disk yet:
+				// clear SharedAttached and update the reuse step detail so it doesn't claim "attached".
+				cl.rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+					if st.Sandbox != nil {
+						st.Sandbox.SharedAttached = false
+					}
+					for i := range st.Steps {
+						if st.Steps[i].ID == protocol.CheckoutStepSandboxReuse {
+							st.Steps[i].Detail = shortSandboxID(cl.started.Row.ID)
+						}
+					}
+				})
+			}
+			ownerPtr := &owner
+			if !isSide {
+				ownerPtr = &thread
+			}
+			inj := &cloudInjector{c: c, cl: cl, thread: &thread, owner: ownerPtr, isSide: isSide, freshCheckout: fallbackInject, l: l, res: res}
+			injStart := time.Now()
+			ierr := c.cloudServiceMust().Inject(ctx, inj, &sandbox.InjectContext{Started: cl.started, ThreadID: owner.ID, TurnID: l.turnRecord.ID, Snapshot: cl.started.Snapshot})
+			res.addSpan("cloud.inject", injStart, ierr, map[string]any{"sandboxId": cl.started.Row.ID, "requestId": cl.started.Row.RequestID})
+			if ierr != nil {
+				if ctx.Err() != nil {
+					cl.rep.cancelled()
+					c.failLaunch(l, "", nil)
+					return
+				}
+				line := ierr.Error()
+				code := ErrorCodeCheckoutFailed
+				var he *cloudHarnessError
+				if errors.As(ierr, &he) {
+					line, code = he.line, protocol.CloudErrHarnessMissing
+				}
+				cl.rep.fail(line+" · Request ID "+cl.started.Row.RequestID, "")
+				cl.rep.saveOnTurn(l.turnRecord.ID)
+				c.failLaunch(l, code, errors.New(line))
+				return
+			}
+			cl.repoPath, cl.worktree, cl.root = inj.repoPath, inj.worktree, inj.root
+			cl.codeNote = inj.codeNote
+			cl.rep.ready(cl.cwd())
+			cl.rep.saveOnTurn(l.turnRecord.ID)
+			// Persist the sandbox paths on the sandbox owner so nothing (git status, files, the
+			// next turn) reads a device path for a cloud thread: Cwd is the checkout root (or
+			// the empty workspace), the worktree stays in WorktreePath only (a linked worktree
+			// keeps Cwd at the repo root).
+			root := firstNonEmptyStr(strings.TrimSpace(cl.repoPath), strings.TrimSpace(cl.root), protocol.MachineWorkspaceRoot)
+			if strings.TrimSpace(ownerPtr.Cwd) != root || (inj.worktree == "" && strings.TrimSpace(ownerPtr.WorktreePath) != "") {
+				if latest, err := c.store.GetThread(ctx, ownerPtr.ID); err == nil {
+					latest.Cwd = root
+					if inj.worktree == "" {
+						latest.WorktreePath = ""
+					}
+					if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
+						*ownerPtr = updated
+					}
+				}
+			}
+			if isSide {
+				if strings.TrimSpace(thread.Cwd) != root || strings.TrimSpace(thread.WorktreePath) != strings.TrimSpace(inj.worktree) {
+					if latest, err := c.store.GetThread(ctx, thread.ID); err == nil {
+						latest.Cwd = root
+						latest.WorktreePath = strings.TrimSpace(inj.worktree)
+						if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
+							thread = updated
+						}
+					}
 				}
 			}
 		}
@@ -1394,6 +1515,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		cliPath, cliErr := c.syncCLIToMachine(ctx, cl.exec, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))
 		res.addSpan("cloud.cli_sync", cliStart, cliErr, map[string]any{"sandboxId": cl.started.Row.ID})
 		machineCLI = cliPath
+		// Setup is done: release the per-owner setup lock before the harness turn starts so
+		// main and side turns execute concurrently in the shared sandbox.
+		releaseCloudSetup()
 	}
 
 	// Managed cloud machine: wake it (admission, scheduling, restore) and hold a run lease for
@@ -1922,6 +2046,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	if readOnly {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + harness.ReadOnlySideThreadNote)
+		if cloud != nil {
+			systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CloudSideThreadNote)
+			if cloud.codeNote != "" {
+				systemInstructions = strings.TrimSpace(systemInstructions + "\n" + cloud.codeNote)
+			}
+		}
 	} else {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
 		if cloud != nil {
@@ -2080,10 +2210,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		go c.autoTitleAsync(thread, execTarget, turnReq, active, input.Message)
 	}
 
-	if cloud != nil {
+	if cloud != nil && !readOnly {
 		// Nothing may live only in a sandbox: push the thread's branch when the turn ends, while
 		// the sandbox is still held (finishTurn runs it before releasing resources, on its own
-		// timeout; the shared release context is short).
+		// timeout; the shared release context is short). Side threads are read-only and never push.
 		pushThread, pushCwd := thread, effectiveCwd
 		l.m.beforeRelease = func() { c.pushCloudBranch(cloud, pushThread, pushCwd) }
 	}
@@ -3401,9 +3531,15 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	if err != nil {
 		return nil, "", harness.TurnRequest{}
 	}
+	var owner protocol.Thread
 	if isCloudTarget(tgtCfg) {
-		// A cloud thread's out-of-band work runs in its running sandbox (never resumes one).
-		node := c.runningSandboxNode(ctx, thread.ID)
+		// A cloud thread's out-of-band work runs in its (or its parent's) running sandbox (never resumes one).
+		var oerr error
+		owner, _, oerr = c.cloudSandboxOwner(ctx, thread)
+		if oerr != nil {
+			return nil, "", harness.TurnRequest{}
+		}
+		node := c.runningSandboxNode(ctx, owner.ID)
 		if node == "" {
 			return nil, "", harness.TurnRequest{}
 		}
@@ -3422,6 +3558,13 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	effectiveCwd := strings.TrimSpace(thread.WorktreePath)
 	if effectiveCwd == "" {
 		effectiveCwd = strings.TrimSpace(thread.Cwd)
+	}
+	if owner.ID != "" && owner.ID != thread.ID {
+		// For a cloud side thread, prefer the parent's live sandbox worktree/cwd so stale side
+		// paths never shadow a parent worktree created or updated since the side thread opened.
+		if parentCwd := firstNonEmptyStr(strings.TrimSpace(owner.WorktreePath), strings.TrimSpace(owner.Cwd)); parentCwd != "" {
+			effectiveCwd = parentCwd
+		}
 	}
 	if effectiveCwd == "" && thread.ProjectID != "" {
 		if proj, pErr := c.store.GetProject(ctx, thread.ProjectID); pErr == nil {

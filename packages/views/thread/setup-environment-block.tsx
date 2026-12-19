@@ -215,8 +215,9 @@ function SetupErrorLineForView({
   // A failing step that ran a command keeps its command row (output + `exit N`) below the line.
   const failedCommand = view.steps.find((s) => s.status === "error" && s.command);
   const readOnly = useThreadReadOnly();
-  // The harness CLI couldn't run in the sandbox (TON-209): the fix is another harness.
-  const harnessFailed = view.steps.some((s) => s.id === "harness_config" && s.status === "error");
+  // The harness CLI couldn't run in the sandbox (TON-209): the fix is another harness (except
+  // on a side thread, whose harness is locked to its parent — fall back to Retry there).
+  const harnessFailed = !view.isSideThread && view.steps.some((s) => s.id === "harness_config" && s.status === "error");
   const action = harnessFailed && !readOnly ? (
     <SetupFixAction label="Switch harness" onClick={() => openModelPicker()} />
   ) : view.fix && !readOnly ? (

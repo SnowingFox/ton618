@@ -96,6 +96,25 @@ type WorkSaver interface {
 	SaveWork(ctx context.Context, st *Started, threadID string) (branch, commit string, err error)
 }
 
+type checkoutHintKey struct{}
+
+// WithCheckoutHint carries the pre-move sandbox checkout path into EndThread / WorkSaver so
+// moving a cloud thread or captain off Cloud still commits and pushes uncommitted sandbox work
+// after UpdateThread clears Cwd and WorktreePath.
+func WithCheckoutHint(ctx context.Context, cwd string) context.Context {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, checkoutHintKey{}, cwd)
+}
+
+// CheckoutHint returns the checkout path attached via WithCheckoutHint ("" if none).
+func CheckoutHint(ctx context.Context) string {
+	v, _ := ctx.Value(checkoutHintKey{}).(string)
+	return strings.TrimSpace(v)
+}
+
 // SetWorkSaver wires the WIP saver used before timeout/idle kills.
 func (s *Service) SetWorkSaver(w WorkSaver) {
 	s.mu.Lock()

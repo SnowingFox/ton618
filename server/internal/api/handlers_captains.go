@@ -502,7 +502,6 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := existing.ID
 
 	var in struct {
 		Title              *string                 `json:"title"`
@@ -553,10 +552,13 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	beforeTargetID := existing.TargetID
+	beforeArchived := existing.Archived
+	beforeSandboxCwd := firstNonEmptyString(strings.TrimSpace(existing.WorktreePath), strings.TrimSpace(existing.Cwd))
 	var switchedRuntime bool
 	var nextMachineID string
 	if in.TargetID != nil || in.MachineID != nil {
-		if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
+		if s.hasActiveTurnOrSideTurn(ctx, existing) {
 			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before switching runtime")
 			return
 		}
@@ -591,6 +593,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		if newTargetID != "" && newTargetID != existing.TargetID {
 			switchedRuntime = true
 			existing.TargetID = newTargetID
+			existing.Cwd = ""
 			existing.WorktreePath = ""
 			existing.HarnessSessionID = ""
 			existing.ResumeSessionAt = ""
@@ -669,6 +672,10 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		demoted = true
 	}
 	if in.Archived != nil {
+		if *in.Archived && !beforeArchived && isCloudTargetID(existing.TargetID) && s.hasActiveTurnOrSideTurn(ctx, existing) {
+			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before archiving")
+			return
+		}
 		existing.Archived = *in.Archived
 		if *in.Archived {
 			existing.Status = protocol.ThreadStatusArchived
@@ -682,6 +689,9 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "captain not found")
 		return
 	}
+	if in.Archived != nil && *in.Archived && !beforeArchived && isCloudTargetID(updated.TargetID) {
+		s.endCloudSandbox(ctx, updated.ID, protocol.CloudEndRequest)
+	}
 	if switchedRuntime {
 		if err := s.db.SetThreadMachineID(ctx, updated.ID, nextMachineID); err != nil {
 			handleDBError(w, err, "bind bot to runtime failed")
@@ -689,6 +699,25 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = s.db.SetThreadBotHome(ctx, updated.ID, "")
 		updated.BotHome = ""
+		if isCloudTargetID(beforeTargetID) && !isCloudTargetID(updated.TargetID) {
+			s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, beforeSandboxCwd)
+		}
+		if sides, err := s.db.SyncSideThreadRuntime(ctx, updated, nextMachineID); err != nil {
+			log.Printf("captain %s: sync side thread runtime: %v", updated.ID, err)
+		} else if s.realtimeHub != nil {
+			for i := range sides {
+				cp := sides[i]
+				ev := protocol.WorkspaceEvent{
+					WorkspaceID: cp.WorkspaceID,
+					Type:        "thread.updated",
+					ThreadID:    cp.ID,
+					Thread:      &cp,
+				}
+				if ev.ScopeToThread(cp) {
+					s.realtimeHub.BroadcastWorkspaceEvent(ev)
+				}
+			}
+		}
 	}
 	if demoted {
 		s.releaseBotCrew(ctx, updated.WorkspaceID, updated.ID)

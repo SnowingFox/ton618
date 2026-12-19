@@ -245,9 +245,14 @@ type CheckoutSandboxInfo struct {
 	// NoCodeReason is the one-line why the Setup block and the agent brief both say.
 	NoCode        bool   `json:"noCode,omitempty"`
 	NoCodeReason  string `json:"noCodeReason,omitempty"`
-	ProviderLabel string `json:"providerLabel,omitempty"`
-	ServiceName   string `json:"serviceName,omitempty"`
-	Size          string `json:"size,omitempty"`
+	// SharedWithCode / SharedAttached (TON-217): a side thread shares its parent thread's
+	// sandbox. SharedWithCode is the parent's code ("TH-7"); SharedAttached is true when the
+	// parent's sandbox was already running and the side turn attached directly without setup.
+	SharedWithCode string `json:"sharedWithCode,omitempty"`
+	SharedAttached bool   `json:"sharedAttached,omitempty"`
+	ProviderLabel  string `json:"providerLabel,omitempty"`
+	ServiceName    string `json:"serviceName,omitempty"`
+	Size           string `json:"size,omitempty"`
 }
 
 // Stable ids of the sandbox steps at the head of ThreadCheckoutStatus.Steps.

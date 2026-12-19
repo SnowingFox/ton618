@@ -91,11 +91,14 @@ export function CloudTargetFooter({
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<"summary" | "runtime">("summary");
-  const sandboxQuery = useThreadSandbox(thread.id);
+  // Side threads share their parent thread's sandbox (TON-217); keying the queries on the owner
+  // thread keeps both API fetches and cloud_sandbox.updated WS patches live in sync.
+  const sandboxOwnerId = thread.parentThreadId || thread.id;
+  const sandboxQuery = useThreadSandbox(sandboxOwnerId);
   const configQuery = useCloudConfig();
   // The thread's sandboxes (count, cost) and its newest one, live or ended: refetched while the
   // popover is open so it follows a sandbox that ended or a new one that started (TON-209).
-  const usageQuery = useThreadCloudUsage(thread.id, { enabled: open, refetchInterval: open ? 15_000 : false });
+  const usageQuery = useThreadCloudUsage(sandboxOwnerId, { enabled: open, refetchInterval: open ? 15_000 : false });
   const sandbox = sandboxQuery.data ?? null;
   const state = cloudFooterState(sandbox, sandboxStatus?.stage);
   const failedStage = sandboxStatus?.stage === "failed";
@@ -378,7 +381,7 @@ export function CloudFooterSummary({
           <span className="min-w-0 flex-1 truncate">Open in Cloud history</span>
           <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
         </button>
-        {!readOnly && (
+        {!readOnly && !thread.parentThreadId && (
           <button
             type="button"
             data-slot="footer-switch-runtime"
