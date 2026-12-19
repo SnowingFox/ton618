@@ -10,7 +10,7 @@ import {
   type IssueLink,
   type Thread,
 } from "@ton618/core";
-import { DotGridLoader, Markdown, Skeleton, TextShimmer, cn } from "@ton618/ui";
+import { Button, DotGridLoader, Markdown, Skeleton, TextShimmer, cn } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import { ThreadEntityChip } from "../../entities";
 import {
@@ -295,7 +295,7 @@ export function EventsRow({
   return (
     <li data-slot="activity-event-group" className="flex flex-col">
       <div className="group/ev flex h-6 w-full min-w-0 items-center rounded-md pr-1 pl-0 text-caption leading-4 text-muted-foreground-2 transition-colors hover:bg-secondary/50">
-        <button
+        <Button variant="ghost"
           type="button"
           aria-expanded={open}
           aria-controls={panelId}
@@ -310,7 +310,7 @@ export function EventsRow({
               <ChevronsUpDown className="size-[11px]" />
             )}
           </span>
-        </button>
+        </Button>
         <ActorAvatar
           kind={entry.actor.kind}
           name={who.name}
@@ -325,7 +325,7 @@ export function EventsRow({
           className="ml-1.5 flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap"
         >
           <ActorName who={who} />
-          <button
+          <Button variant="ghost"
             type="button"
             aria-expanded={open}
             aria-controls={panelId}
@@ -342,7 +342,7 @@ export function EventsRow({
             >
               {relativeTime}
             </span>
-          </button>
+          </Button>
         </div>
       </div>
       <CollapsibleGroup open={open}>
@@ -605,7 +605,7 @@ export function IssueActivity({
         data-slot="issue-activity-header"
         className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
       >
-        <button
+        <Button variant="ghost"
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
@@ -619,7 +619,7 @@ export function IssueActivity({
               !open && "-rotate-90",
             )}
           />
-        </button>
+        </Button>
 
         <div
           role="tablist"
@@ -630,7 +630,7 @@ export function IssueActivity({
           {FILTERS.map((f) => {
             const active = filter === f.id;
             return (
-              <button
+              <Button variant="ghost"
                 key={f.id}
                 type="button"
                 role="tab"
@@ -644,7 +644,7 @@ export function IssueActivity({
                 )}
               >
                 {f.label}
-              </button>
+              </Button>
             );
           })}
         </div>

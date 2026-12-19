@@ -1,3 +1,5 @@
+import {
+  Input, Button } from "@ton618/ui";
 import * as React from "react";
 import { Check, Search } from "lucide-react";
 import type { WorkspaceMember } from "@ton618/core";
@@ -27,7 +29,7 @@ export function MemberSearchList({
     <div className="flex flex-col gap-1">
       <div className="flex h-8 items-center gap-1.5 rounded-md px-2">
         <Search className="size-3.5 text-muted-foreground-3" aria-hidden="true" />
-        <input
+        <Input
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -41,7 +43,7 @@ export function MemberSearchList({
           <p className="px-2 py-3 text-micro text-muted-foreground-3">{members.length === 0 ? emptyHint : "No one matches."}</p>
         ) : (
           matches.map((m) => (
-            <button
+            <Button variant="ghost"
               key={m.userId}
               type="button"
               role="menuitemcheckbox"
@@ -55,7 +57,7 @@ export function MemberSearchList({
                 <span className="truncate text-[11px] text-muted-foreground-3">{m.email}</span>
               </span>
               {picked.has(m.userId) && <Check className="size-3.5 text-foreground" aria-hidden="true" />}
-            </button>
+            </Button>
           ))
         )}
       </div>

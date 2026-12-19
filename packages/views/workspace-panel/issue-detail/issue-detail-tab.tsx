@@ -19,6 +19,8 @@ import {
   type Issue,
 } from "@ton618/core";
 import {
+  Textarea,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -69,7 +71,7 @@ function TitleEditor({ issue }: { issue: Issue }) {
 
   if (editing) {
     return (
-      <textarea
+      <Textarea
         autoFocus
         value={draft}
         rows={1}
@@ -145,13 +147,13 @@ export function IssueDetailTab({
         <p className="text-micro text-muted-foreground-2">
           {detailQuery.error.message || "The issue may have been deleted."}
         </p>
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={onClose}
           className="mt-1 inline-flex h-6 cursor-pointer items-center rounded-md px-1.5 text-micro font-medium text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
         >
           Close tab
-        </button>
+        </Button>
       </div>
     );
   }
@@ -193,7 +195,7 @@ export function IssueDetailTab({
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <button
+                  <Button variant="ghost"
                     type="button"
                     aria-label="Owning captain"
                     title="Owning captain"

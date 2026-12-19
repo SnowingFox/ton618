@@ -10,6 +10,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import {
+  Textarea,
   Button,
   Input,
   Popover,
@@ -68,7 +69,7 @@ export function RecruitPopover({
   const trigger = iconOnly ? (
     <PanelIconButton aria-label="Recruit a thread" title="Recruit a thread" />
   ) : (
-    <button type="button" className={TEXT_TRIGGER_CLASS} />
+    <Button variant="ghost" type="button" className={TEXT_TRIGGER_CLASS} />
   );
 
   return (
@@ -80,7 +81,7 @@ export function RecruitPopover({
       <PopoverContent align="end" className="w-[min(18rem,calc(100vw-1.5rem))] gap-0 p-0 flat-overlay">
         <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2.5">
           <Search className="size-3.5 text-muted-foreground-2" />
-          <input
+          <Input
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -99,7 +100,7 @@ export function RecruitPopover({
             <div className="px-2 py-3 text-micro text-muted-foreground-3">No threads to recruit</div>
           ) : (
             candidates.map((t) => (
-              <button
+              <Button variant="ghost"
                 key={t.id}
                 type="button"
                 disabled={recruit.isPending}
@@ -130,7 +131,7 @@ export function RecruitPopover({
                 <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
                   {t.captainId ? "Other crew" : formatRelativeTime(t.lastActivityAt)}
                 </span>
-              </button>
+              </Button>
             ))
           )}
         </div>
@@ -218,7 +219,7 @@ export function SpawnCrewPopover({
   const trigger = iconOnly ? (
     <PanelIconButton aria-label="Spawn crew thread" title="Spawn crew thread" />
   ) : (
-    <button
+    <Button variant="ghost"
       type="button"
       className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-button px-1.5 text-micro font-medium text-foreground shadow-plate transition-colors hover:bg-button-hover"
     />
@@ -302,7 +303,7 @@ export function SpawnCrewPopover({
             )}
           </div>
 
-          <textarea
+          <Textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             rows={2}

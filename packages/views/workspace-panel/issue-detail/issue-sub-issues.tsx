@@ -2,7 +2,8 @@ import { ThreadEntityChip } from "../../entities";
 import * as React from "react";
 import { Plus } from "lucide-react";
 import { usePrefetchIssue, type Issue, type Thread } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import {
+  Button, cn } from "@ton618/ui";
 import { InlineIssueComposer } from "../issue-composer";
 import { isIssueAssignedToCrew, isIssueClosed } from "../issue-model";
 import {
@@ -71,7 +72,7 @@ export function IssueSubIssues({
             const botAssigned = Boolean(bot && sub.assignedThreadId === bot.id);
             return (
               <div key={sub.id} className="flex items-center gap-2 rounded-md hover:bg-secondary/50">
-                <button
+                <Button variant="ghost"
                   type="button"
                   onMouseEnter={() => prefetchIssue(sub.id)}
                   onFocus={() => prefetchIssue(sub.id)}
@@ -90,7 +91,7 @@ export function IssueSubIssues({
                   >
                     {sub.title}
                   </span>
-                </button>
+                </Button>
                 {crewAssigned && sub.assignedThreadId ? (
                   <ThreadEntityChip variant="reference" thread={member ?? { id: sub.assignedThreadId }} className="max-w-[40%] text-caption" />
                 ) : botAssigned && bot ? (
@@ -107,13 +108,13 @@ export function IssueSubIssues({
             );
           })}
           {subIssues.length === 0 && !adding && (
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={() => onAddingChange(true)}
               className="w-fit cursor-pointer px-1.5 py-1 text-caption text-muted-foreground-3 transition-colors hover:text-muted-foreground-1"
             >
               Add a sub-issue…
-            </button>
+            </Button>
           )}
           {adding && (
             <div className="pt-1">

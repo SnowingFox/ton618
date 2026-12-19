@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { useApi, usePlatform, type TurnAttachment } from "@ton618/core";
 import {
+  Textarea,
+  Button,
   DotGridLoader,
   Markdown,
   TextShimmer,
@@ -50,7 +52,7 @@ export interface SideChatTabProps {
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = React.useState(false);
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       aria-label="Copy answer"
       title="Copy answer"
@@ -65,7 +67,7 @@ function CopyButton({ text }: { text: string }) {
       className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 transition-opacity group-hover/smsg:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
     >
       {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-    </button>
+    </Button>
   );
 }
 
@@ -119,14 +121,14 @@ export function SideMessageItem({
             {message.error || "Couldn't answer side question."}
           </span>
           {onRetry && (
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={onRetry}
               className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-destructive/30 bg-panel/80 px-2 text-micro font-medium text-destructive transition-colors hover:bg-panel"
             >
               <RotateCcw className="size-3" />
               Retry
-            </button>
+            </Button>
           )}
         </div>
       ) : (
@@ -345,7 +347,7 @@ export function SideChatTab({
             className="px-2.5 pt-2.5"
           />
           <div className="flex items-end gap-1.5 px-1.5 py-1.5">
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={intake.openFilePicker}
               aria-label="Attach images or files"
@@ -354,8 +356,8 @@ export function SideChatTab({
               className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
             >
               <Plus className="size-3.5" />
-            </button>
-            <textarea
+            </Button>
+            <Textarea
               ref={textareaRef}
               autoFocus={messages.length === 0}
               value={draft}
@@ -381,7 +383,7 @@ export function SideChatTab({
               }}
               className="max-h-36 min-h-6 flex-1 resize-none bg-transparent py-0.5 text-label text-foreground outline-none placeholder:text-muted-foreground-3"
             />
-            <button
+            <Button variant="ghost"
               type="submit"
               disabled={!canSend && !intake.isWaitingToSend}
               aria-label={
@@ -408,7 +410,7 @@ export function SideChatTab({
               ) : (
                 <ArrowUp className="size-3.5" />
               )}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

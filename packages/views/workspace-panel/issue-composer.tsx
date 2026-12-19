@@ -9,6 +9,7 @@ import {
   type IssueStatus,
 } from "@ton618/core";
 import {
+  Textarea,
   Button,
   Input,
   Popover,
@@ -127,7 +128,7 @@ export function InlineIssueComposer({
         className="h-8 text-caption"
       />
       {!compact && (
-        <textarea
+        <Textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={2}
@@ -222,7 +223,7 @@ export function GitHubImportPopover({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button
+          <Button variant="ghost"
             type="button"
             title="Import GitHub issues"
             aria-label="Import GitHub issues"
@@ -267,7 +268,7 @@ export function GitHubImportPopover({
             items.map((gh) => {
               const checked = selected.has(gh.number);
               return (
-                <button
+                <Button variant="ghost"
                   key={gh.number}
                   type="button"
                   onClick={() => toggleNumber(gh.number)}
@@ -308,7 +309,7 @@ export function GitHubImportPopover({
                       </span>
                     )}
                   </span>
-                </button>
+                </Button>
               );
             })
           )}

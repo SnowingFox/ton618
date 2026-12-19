@@ -1,6 +1,7 @@
 import { ThreadEntityChip } from "../../entities";
 import * as React from "react";
-import { PROPERTY_CHIP } from "@ton618/ui";
+import {
+  Button, PROPERTY_CHIP } from "@ton618/ui";
 import {
   CalendarDays,
   CircleDashed,
@@ -188,7 +189,7 @@ export function IssueProperties({
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <button
+            <Button variant="ghost"
               type="button"
               aria-label="Add to issue"
               title="Add sub-issue, PR or thread"
@@ -310,13 +311,13 @@ function LinkPopover({
                 placeholder="https://github.com/org/repo/pull/42"
                 className="h-8 font-mono text-micro"
               />
-              <button
+              <Button variant="ghost"
                 type="submit"
                 disabled={!value.trim() || addLink.isPending}
                 className={buttonVariants({ variant: "outline", size: "sm" })}
               >
                 {addLink.isPending ? "Linking…" : "Link"}
-              </button>
+              </Button>
             </form>
           ) : (
             <div className="flex flex-col gap-1.5">
@@ -333,7 +334,7 @@ function LinkPopover({
                   <p className="px-1.5 py-2 text-micro text-muted-foreground-3">No crew threads to link</p>
                 ) : (
                   threadOptions.map((t) => (
-                    <button
+                    <Button variant="ghost"
                       key={t.id}
                       type="button"
                       disabled={addLink.isPending}
@@ -342,7 +343,7 @@ function LinkPopover({
                     >
                       <ThreadChip id={t.id} status={t.status} code={t.code} title={t.title} size={14} />
                       <span className="min-w-0 flex-1 truncate">{threadOptionLabel(t)}</span>
-                    </button>
+                    </Button>
                   ))
                 )}
               </div>
