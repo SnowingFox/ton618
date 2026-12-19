@@ -305,4 +305,29 @@ describe("connector metadata stripping (TON-229)", () => {
     expect(resolved?.body).not.toContain("ton connectors file");
     expect(stripConnectorPromptMetadata(resolved!.body, true)).toBe("Please check the attached spec.");
   });
+
+  test("strips metadata blocks from merged consecutive queued connector messages", () => {
+    const merged = [
+      "[via lark · conversation c1 · from Ada (ou_ada) · group chat oc_bound]",
+      "[lark ids: chat_id=oc_bound chat_type=group message_id=om_1 sender_open_id=ou_ada]",
+      "",
+      "First question",
+      "",
+      "[via lark · conversation c1 · from Ada (ou_ada) · group chat oc_bound]",
+      "[recent group messages, for context only, oldest first]",
+      "10:02 ou_ada: First question",
+      "[end of context]",
+      "",
+      "[lark ids: chat_id=oc_bound chat_type=group message_id=om_2 sender_open_id=ou_ada]",
+      "",
+      "Second question",
+    ].join("\n");
+    const resolved = resolveInboundMessage(merged, {
+      kind: "connector",
+      via: "lark",
+      author: "Ada",
+      title: "Payments",
+    });
+    expect(resolved?.body).toBe("First question\n\nSecond question");
+  });
 });

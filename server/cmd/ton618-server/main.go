@@ -780,6 +780,9 @@ func main() {
 	coordinator.SetOnTurnCompleted(func(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource) {
 		go connectorManager.NotifyTurnCompleted(th, tr, status, finalText, steerSources...)
 	})
+	coordinator.SetOnMessagesDropped(func(th protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string) {
+		go connectorManager.NotifyMessagesDropped(th, sources, notifyFailure, reason)
+	})
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
 	// telemetry, node.credential → grants broker).
 	nodeHub.SetFrameHandler(apiServer.HandleNodeFrame)

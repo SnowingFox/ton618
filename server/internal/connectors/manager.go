@@ -652,7 +652,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	var err error
 	deferredUpsert := false
 	if directToBot {
-		if existing, ok := m.findConversation(ctx, c.ID, in.externalKey); ok {
+		if existing, ok := m.findConversation(ctx, c.ID, in.externalKey); ok && existing.ThreadID == threadID {
 			conv = existing
 			deferredUpsert = true
 		}

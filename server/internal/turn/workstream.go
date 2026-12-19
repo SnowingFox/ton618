@@ -121,11 +121,23 @@ func (c *Coordinator) WithdrawQueued(ctx context.Context, threadID, queuedID, se
 	if !ok {
 		return false, ErrQueueUnavailable
 	}
+	var withdrawnSource *protocol.MessageSource
+	if list, lerr := qs.ListThreadQueuedMessages(ctx, threadID); lerr == nil {
+		for _, q := range list {
+			if q.ID == queuedID {
+				withdrawnSource = q.Source
+				break
+			}
+		}
+	}
 	removed, err := qs.DeleteThreadQueuedMessage(ctx, threadID, queuedID, senderUserID)
 	if err != nil || !removed {
 		return removed, err
 	}
 	if thread, err := c.store.GetThread(ctx, threadID); err == nil {
+		if withdrawnSource != nil {
+			c.notifyMessagesDropped(thread, []*protocol.MessageSource{withdrawnSource}, false, "")
+		}
 		c.broadcastQueue(ctx, thread)
 	}
 	return true, nil
@@ -209,6 +221,9 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 			thread = fresh
 		}
 		if !protocol.IsWorkstreamMember(thread, input.UserID) {
+			if input.Source != nil {
+				c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, false, "")
+			}
 			c.broadcastQueue(ctx, thread)
 			continue
 		}
@@ -226,8 +241,11 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 			return
 		default:
 			// It can never start as sent (validation, a device rule): drop it, say so in the log,
-			// and try the next run.
+			// clear any chat typing reaction / notify chat, and try the next run.
 			log.Printf("workstream %s: queued message from %s dropped: %v", threadID, input.UserID, err)
+			if input.Source != nil {
+				c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, true, err.Error())
+			}
 			c.broadcastQueue(ctx, thread)
 		}
 	}

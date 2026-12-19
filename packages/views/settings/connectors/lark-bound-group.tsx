@@ -461,9 +461,15 @@ export function WorkstreamLarkOverviewCard({
   const view = summary.phase ? larkConnectionView(summary.phase) : undefined;
   const busy = summary.phase === "waiting" || summary.phase === "connecting";
 
-  const boundId = summary.boundGroupId || workstream.chat?.externalChatId?.trim() || "";
-  const boundName = summary.boundGroupName || workstream.chat?.name?.trim() || "";
-  const hasBot = Boolean(summary.connector || workstream.chat?.connectorId);
+  const hasConnectors = connectorsQuery.data !== undefined;
+  const boundId = hasConnectors
+    ? summary.boundGroupId || ""
+    : workstream.chat?.externalChatId?.trim() || "";
+  const boundName = hasConnectors
+    ? summary.boundGroupName ||
+      (boundId && workstream.chat?.externalChatId === boundId ? workstream.chat?.name?.trim() || "" : "")
+    : workstream.chat?.name?.trim() || "";
+  const hasBot = hasConnectors ? Boolean(summary.connector) : Boolean(workstream.chat?.connectorId);
   const label = boundName || boundId;
   const actionLabel = boundId ? "Manage" : hasBot ? "Pick group" : "Bind";
 

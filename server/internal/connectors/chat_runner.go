@@ -528,8 +528,12 @@ func (m *Manager) deliverChat(ctx context.Context, p ChatProvider, c protocol.Co
 		}
 	}
 
-	if _, err := m.deliver(ctx, c, in); err != nil {
+	if convID, err := m.deliver(ctx, c, in); err != nil {
 		if typing.ReactionID != "" {
+			if convID != "" {
+				_, _ = m.takeTyping(convID, typing.MessageID)
+				_ = m.deps.Store.ClearConversationTyping(context.WithoutCancel(ctx), convID, typing.MessageID, typing.ReactionID)
+			}
 			if tp, ok := p.(ChatTypingProvider); ok {
 				_ = tp.ClearTyping(context.WithoutCancel(ctx), c, typing)
 			}
@@ -1005,7 +1009,7 @@ func (m *Manager) hasOutboundReplySince(ctx context.Context, conversationID, sta
 		return false
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Direction != "out" || msgs[i].SenderKind == "owner" {
+		if msgs[i].Direction != "out" || msgs[i].SenderKind != "bot" {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(msgs[i].CreatedAt)); err == nil && !t.Before(startTime) {
@@ -1110,7 +1114,7 @@ func (m *Manager) NotifyTurnCompleted(th protocol.Thread, tr protocol.TurnRecord
 				break
 			}
 		}
-		if !alreadyReplied && m.hasOutboundReplySince(ctx, conv.ID, tr.StartedAt) {
+		if !alreadyReplied && !hasExplicitIDs && m.hasOutboundReplySince(ctx, conv.ID, tr.StartedAt) {
 			alreadyReplied = true
 		}
 		if alreadyReplied {
@@ -1147,5 +1151,58 @@ func (m *Manager) NotifyTurnCompleted(th protocol.Thread, tr protocol.TurnRecord
 		case protocol.TurnStatusCancelled:
 			m.clearChatTypingForMessage(ctx, p, c, conv, targetMsgID)
 		}
+	}
+}
+
+// NotifyMessagesDropped clears typing reactions left on queued or setup-buffered connector
+// messages that were withdrawn, dropped (e.g. removed Workstream member or synchronous StartTurn
+// failure), or cancelled before launch. When notifyFailure is true on a still-bound Workstream
+// group, it also posts the generic failure notice and records reason in the connector notice.
+func (m *Manager) NotifyMessagesDropped(th protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string) {
+	if len(sources) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(m.baseCtx, 30*time.Second)
+	defer cancel()
+	for _, src := range sources {
+		if src == nil || src.Kind != protocol.MessageSourceConnector {
+			continue
+		}
+		convID := strings.TrimSpace(src.ConversationID)
+		if convID == "" {
+			continue
+		}
+		conv, err := m.deps.Store.GetExternalConversation(ctx, convID)
+		if err != nil {
+			continue
+		}
+		c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
+		if err != nil || !c.Enabled {
+			continue
+		}
+		p, ok := m.provider(c.Kind)
+		if !ok {
+			continue
+		}
+		targetMsgID := firstNonEmpty(strings.TrimSpace(src.ExternalMessageID), conv.Meta.ReplyToMessageID)
+		for _, mid := range src.MergedMessageIDs {
+			if trimmed := strings.TrimSpace(mid); trimmed != "" && trimmed != targetMsgID {
+				m.clearChatTypingForMessage(ctx, p, c, conv, trimmed)
+			}
+		}
+		boundID, _ := m.boundGroup(ctx, c)
+		if notifyFailure && boundID != "" && strings.TrimSpace(conv.Meta.ChatID) == boundID && conv.ThreadID == th.ID {
+			if reason != "" {
+				author := cleanProviderName(p, src.Author)
+				m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "the group")+" could not start a turn: "+reason)
+			}
+			if _, rerr := m.replyChat(ctx, p, c, conv, ReplyInput{Text: chatTurnFailedText, ReplyToMessageID: targetMsgID}); rerr == nil {
+				m.markConversationReplied(conv.ID, targetMsgID)
+				m.logMessage(ctx, protocol.ConversationMessage{ConversationID: conv.ID, Direction: "out", SenderKind: "connector", Text: chatTurnFailedText})
+				m.broadcast(c.ID, "")
+			}
+			continue
+		}
+		m.clearChatTypingForMessage(ctx, p, c, conv, targetMsgID)
 	}
 }

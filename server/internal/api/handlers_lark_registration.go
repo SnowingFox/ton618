@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -185,6 +186,9 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 			continue
 		}
 		prevBotID := c.BotID
+		if prevBotID != botID && !s.userCanManageBot(ctx, workspaceID, userID, prevBotID) {
+			return "", errors.New("this Lark app is already connected to another captain or workstream you don't manage")
+		}
 		if err := s.checkWorkstreamSingleLarkConnector(ctx, workspaceID, botID, c.ID); err != nil {
 			return "", err
 		}
@@ -235,6 +239,21 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 	linkInstaller(created.ID)
 	s.reloadConnector(created.ID)
 	return created.ID, nil
+}
+
+func (s *Server) userCanManageBot(ctx context.Context, workspaceID, userID, botID string) bool {
+	if s.cfg.AuthMode != "jwt" {
+		return true
+	}
+	uid := strings.TrimSpace(userID)
+	if uid == "" || strings.TrimSpace(botID) == "" {
+		return false
+	}
+	if role, err := s.db.GetWorkspaceMemberRole(ctx, workspaceID, uid); err == nil && auth.Role(role).AtLeast(auth.RoleAdmin) {
+		return true
+	}
+	bot, err := s.db.GetThread(ctx, botID)
+	return err == nil && bot.CreatedByUserID != "" && bot.CreatedByUserID == uid
 }
 
 func firstNonBlank(vals ...string) string {

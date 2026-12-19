@@ -448,6 +448,15 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 				return
 			}
+			// Reassigning a Lark connector to a different captain/workstream drops any previous
+			// workstream's single-group binding unless explicitly re-bound for a destination workstream.
+			if prevBotID != cur.BotID && cur.Lark != nil {
+				destThread, derr := s.db.GetThread(r.Context(), cur.BotID)
+				if derr != nil || !protocol.IsWorkstream(destThread) || in.Lark == nil || in.Lark.BoundGroupID == nil {
+					cur.Lark.BoundGroupID = ""
+					cur.Lark.BoundGroupName = ""
+				}
+			}
 		}
 	}
 	deleteOld, bind, err := s.desiredWorkstreamChatBinding(r.Context(), prevBotID, cur)

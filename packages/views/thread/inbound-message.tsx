@@ -267,36 +267,44 @@ export function resolveInboundMessage(
   return base;
 }
 
-const CONNECTOR_CONTEXT_RE = /^\[recent group messages, for context only, oldest first\][\s\S]*?\[end of context\]\s*/;
-const CONNECTOR_IDS_RE = /^\[[a-z0-9_-]+ ids:[^\]]*\]\s*/;
-const CONNECTOR_LEGACY_NOTE_RE = /^\[ton618: this conversation used to run[^\]]*\]\s*/;
+const CONNECTOR_VIA_LINE_RE = /^\[via [^\]]*\]$/;
+const CONNECTOR_CONTEXT_START_RE = /^\[recent group messages[^\]]*\]$/;
+const CONNECTOR_CONTEXT_END_RE = /^\[end of context\]$/;
+const CONNECTOR_IDS_LINE_RE = /^\[[a-z0-9_-]+ ids:[^\]]*\]$/i;
+const CONNECTOR_LEGACY_LINE_RE = /^\[ton618: this conversation used to run[^\]]*\]$/;
 const CONNECTOR_FILE_LINE_RE = /^\[file "[^"]*" key=[^\]]*\]$/;
 
 /**
- * Strips agent-only connector metadata blocks (`[recent group messages ...]`, `[lark ids: ...]`,
- * `[ton618: ...]`, and duplicate `[file "..." key=...]` hints when attachments carry them) so
- * human-facing chat bubbles display only what the person wrote in Lark/Slack.
+ * Strips agent-only connector metadata blocks (`[via ...]`, `[recent group messages ...]...[end of context]`,
+ * `[<provider> ids: ...]`, `[ton618: ...]`, and duplicate `[file "..." key=...]` hints when attachments carry
+ * them) across all lines (including merged queued messages) so human-facing chat bubbles display only what the
+ * person wrote in Lark/Slack.
  */
 export function stripConnectorPromptMetadata(body: string, hasFileAttachments = false): string {
-  let out = body.trim();
-  // Strip leading metadata blocks in any order.
-  for (let i = 0; i < 4; i++) {
-    const next = out
-      .replace(CONNECTOR_LEGACY_NOTE_RE, "")
-      .replace(CONNECTOR_CONTEXT_RE, "")
-      .replace(CONNECTOR_IDS_RE, "")
-      .trimStart();
-    if (next === out) break;
-    out = next;
+  const lines = (body ?? "").split("\n");
+  const out: string[] = [];
+  let inContext = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (inContext) {
+      if (CONNECTOR_CONTEXT_END_RE.test(t)) inContext = false;
+      continue;
+    }
+    if (CONNECTOR_CONTEXT_START_RE.test(t)) {
+      inContext = true;
+      continue;
+    }
+    if (
+      CONNECTOR_VIA_LINE_RE.test(t) ||
+      CONNECTOR_IDS_LINE_RE.test(t) ||
+      CONNECTOR_LEGACY_LINE_RE.test(t) ||
+      (hasFileAttachments && CONNECTOR_FILE_LINE_RE.test(t))
+    ) {
+      continue;
+    }
+    out.push(line);
   }
-  if (hasFileAttachments) {
-    out = out
-      .split("\n")
-      .filter((line) => !CONNECTOR_FILE_LINE_RE.test(line.trim()))
-      .join("\n")
-      .trim();
-  }
-  return out;
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function stripAnyHeader(text: string, kind: MessageSourceKind, hasFileAttachments = false): string {

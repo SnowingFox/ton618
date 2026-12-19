@@ -247,4 +247,16 @@ func TestWorkstreamChatBindingOverridesDisabledGroupSwitchAndClearsMergedLaunchF
 	if h.api.liveReactions() != 0 {
 		t.Fatalf("expected all merged typing reactions cleared on launch failure, got %d", h.api.liveReactions())
 	}
+
+	// Dropped queued message clears typing reaction and posts failure notice when requested.
+	stream.push(t, larkEvent("ev-3", "om_3", "oc_team", "group", "ou_owner", "text", `{"text":"@_user_1 dropped msg"}`, botMentionJSON))
+	got3 := qs.wait(t)
+	beforeDrop := h.api.replyCount()
+	h.m.NotifyMessagesDropped(wsThread, []*protocol.MessageSource{got3.input.Source}, true, "validation error")
+	if h.api.liveReactions() != 0 {
+		t.Fatalf("expected dropped message typing reaction cleared, got %d", h.api.liveReactions())
+	}
+	if h.api.replyCount() != beforeDrop+1 || !strings.Contains(h.api.lastReply(t).content, chatTurnFailedText) {
+		t.Fatalf("expected generic failure notice on dropped turn, got %+v", h.api.lastReply(t))
+	}
 }

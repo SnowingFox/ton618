@@ -311,7 +311,11 @@ func (p *larkProvider) CheckAccess(ctx context.Context, c protocol.Connector, us
 		if msg.ChatKind == ChatKindDM || msg.ChatID != boundID {
 			return false, "This bot is bound to a single group and only answers @-mentions there."
 		}
-		return true, ""
+		// Workstreams enforce IsWorkstreamMember in chatRunner.identify/DeliverLinkedChat;
+		// non-Workstream captains still apply their configured LarkAccessPolicy below.
+		if _, isWS, err := p.m.isWorkstreamBot(ctx, c.BotID); err == nil && isWS {
+			return true, ""
+		}
 	}
 	cfg := protocol.LarkConnectorConfig{}
 	if c.Lark != nil {

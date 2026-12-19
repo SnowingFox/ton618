@@ -279,6 +279,26 @@ func (m *managedTurn) rememberSteerSource(steerID string, src *protocol.MessageS
 	m.steerMu.Unlock()
 }
 
+// forgetSteerSource removes a recorded steer source when steering failed before the harness
+// accepted the steer (so a closing turn never claims a message that fell through to a new turn).
+func (m *managedTurn) forgetSteerSource(steerID string, src *protocol.MessageSource) {
+	if m == nil {
+		return
+	}
+	m.steerMu.Lock()
+	delete(m.steerSources, steerID)
+	delete(m.steerIntents, steerID)
+	if src != nil {
+		for i, existing := range m.steerSourceOrder {
+			if existing == src {
+				m.steerSourceOrder = append(m.steerSourceOrder[:i], m.steerSourceOrder[i+1:]...)
+				break
+			}
+		}
+	}
+	m.steerMu.Unlock()
+}
+
 // allSteerSources returns every steer source recorded on this turn in arrival order.
 func (m *managedTurn) allSteerSources() []*protocol.MessageSource {
 	if m == nil {
@@ -396,6 +416,7 @@ type Coordinator struct {
 	onTurnFinished      func(threadID string)
 	onTurnCompleted     func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource)
 	onLaunchFailed      func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
+	onMessagesDropped   func(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string)
 	peers               PeerProxy
 	tonProbe            tonCLIProbe
 	cliBundle           cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
@@ -713,6 +734,27 @@ func (c *Coordinator) SetOnTurnCompleted(fn func(thread protocol.Thread, turn pr
 	c.cfgMu.Lock()
 	c.onTurnCompleted = fn
 	c.cfgMu.Unlock()
+}
+
+// SetOnMessagesDropped registers a callback invoked when queued or setup-buffered messages are
+// withdrawn, dropped (e.g. removed member or synchronous StartTurn failure), or cancelled before
+// launch, so chat connectors can clear typing reactions and notify chat when appropriate.
+func (c *Coordinator) SetOnMessagesDropped(fn func(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string)) {
+	c.cfgMu.Lock()
+	c.onMessagesDropped = fn
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) notifyMessagesDropped(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string) {
+	if len(sources) == 0 {
+		return
+	}
+	c.cfgMu.RLock()
+	fn := c.onMessagesDropped
+	c.cfgMu.RUnlock()
+	if fn != nil {
+		fn(thread, sources, notifyFailure, reason)
+	}
 }
 
 // SetPeerProxy installs a draining-peer proxy used after hot reload to keep routing controls
@@ -1300,8 +1342,9 @@ func (c *Coordinator) releaseSlot(m *managedTurn) {
 func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	ctx := context.Background()
 	l.m.cancelCtx()
-	// Messages queued during setup were never run: the composer takes them back.
-	_ = l.m.drainPending()
+	// Messages queued during setup were never run: the composer takes them back, and chat
+	// connectors clear any typing reactions left on them (plus on a cancelled turn itself).
+	pendingDropped := l.m.drainPending()
 	if code == "" {
 		l.m.res.release("cancelled", "")
 	} else {
@@ -1344,6 +1387,18 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	}
 	if onFail != nil && code != "" && !l.m.shutdown.Load() {
 		onFail(l.thread, l.turnRecord, code, launchErr)
+	}
+	if !l.m.shutdown.Load() {
+		var droppedSources []*protocol.MessageSource
+		if code == "" && l.turnRecord.Source != nil {
+			droppedSources = append(droppedSources, l.turnRecord.Source)
+		}
+		for _, p := range pendingDropped {
+			if p.source != nil {
+				droppedSources = append(droppedSources, p.source)
+			}
+		}
+		c.notifyMessagesDropped(l.thread, droppedSources, false, "")
 	}
 	if !l.m.shutdown.Load() {
 		c.afterWorkstreamTurn(l.thread)
@@ -3062,9 +3117,15 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 
 	steerID := uuid.NewString()
 	// Record before handing it to the harness: it may consume the steer and emit turn_steered
-	// before SteerWithOptions returns.
+	// before SteerWithOptions returns. Roll back if steering fails before the harness accepts it.
 	m.rememberSteerSource(steerID, source)
 	m.rememberSteerIntent(steerID, intent)
+	steerAccepted := false
+	defer func() {
+		if !steerAccepted {
+			m.forgetSteerSource(steerID, source)
+		}
+	}()
 	if steerable, ok := active.(harness.SteerableTurn); ok {
 		harnessAtts := attachments
 		if len(attachments) > 0 {
@@ -3089,6 +3150,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			}
 			return protocol.SteerReceipt{}, err
 		}
+		steerAccepted = true
 		status := receipt.Status
 		if status == "" {
 			status = "queued"
@@ -3114,6 +3176,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		}
 		return protocol.SteerReceipt{}, err
 	}
+	steerAccepted = true
 	if m.normalizer != nil {
 		_, _ = m.normalizer.Emit(context.Background(), protocol.StreamEvent{
 			Type:        "turn_steered",
