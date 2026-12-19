@@ -147,6 +147,8 @@ export function CloudTargetFooter({
           <CloudFooterSummary
             thread={thread}
             sandbox={sandbox}
+            latestSandbox={usageQuery.data?.latest}
+            activeSandboxId={sandboxStatus?.sandboxId}
             state={state}
             historyId={sandboxStatus?.sandboxId ?? sandbox?.id ?? usageQuery.data?.latest?.id}
             config={configQuery.data}
@@ -179,6 +181,8 @@ export function CloudFooterSkeleton(): React.JSX.Element {
 export function CloudFooterSummary({
   thread,
   sandbox,
+  latestSandbox,
+  activeSandboxId,
   state,
   historyId,
   config,
@@ -189,6 +193,8 @@ export function CloudFooterSummary({
 }: {
   thread: Thread;
   sandbox: CloudSandbox | null;
+  latestSandbox?: CloudSandbox | null;
+  activeSandboxId?: string;
   state: CloudStateMeta;
   historyId?: string;
   config: CloudConfig | undefined;
@@ -199,10 +205,20 @@ export function CloudFooterSummary({
 }): React.JSX.Element {
   const nav = useNavigation();
   const readOnly = useThreadReadOnly();
+  const whoami = useWhoAmI();
   const live = sandbox && isCloudSandboxLive(sandbox) ? sandbox : null;
-  const hardware = cloudPopoverHardware(live, config);
-  const awake = Boolean(live) && (state.tone === "running" || state.tone === "idle");
-  const showMetrics = awake && config?.provider?.metrics !== false;
+  const hardware = cloudPopoverHardware(live ?? sandbox ?? latestSandbox ?? null, config);
+  const canViewMetrics =
+    Boolean(live) &&
+    (isAdminPrincipal(whoami.data) ||
+      Boolean(whoami.data?.userId && whoami.data.userId === live?.ownerUserId));
+  const awake =
+    Boolean(live) &&
+    live?.state === "running" &&
+    !live.unavailable &&
+    (!activeSandboxId || activeSandboxId === live.id) &&
+    (state.tone === "running" || state.tone === "idle");
+  const showMetrics = awake && canViewMetrics && Boolean(config) && config?.provider?.metrics !== false;
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -224,11 +240,13 @@ export function CloudFooterSummary({
             {live && !readOnly && <CloudOwnerMenu sandbox={live} config={config} />}
           </span>
         </div>
-        {hardware.spec && (
+        {hardware.spec ? (
           <span className="truncate text-caption text-muted-foreground-2 tabular-nums">
             {hardware.spec}
           </span>
-        )}
+        ) : config === undefined ? (
+          <Skeleton aria-hidden="true" className="mt-0.5 h-4 w-36 rounded-[3px]" />
+        ) : null}
         {branch && (
           <span className="mt-0.5 flex min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground-3">
             <GitBranch className="size-3 shrink-0" />
@@ -237,7 +255,7 @@ export function CloudFooterSummary({
         )}
       </div>
       {showMetrics && live && (
-        <CloudMetricsPanel sandboxId={live.id} hardware={hardware} enabled={open} />
+        <CloudMetricsPanel key={live.id} sandboxId={live.id} hardware={hardware} enabled={open} />
       )}
       <div className="flex flex-col p-1.5">
         {!readOnly && (

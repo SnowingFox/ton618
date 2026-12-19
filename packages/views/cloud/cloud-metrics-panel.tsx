@@ -22,12 +22,19 @@ const SPARK_W = 268;
 const SPARK_H = 30;
 const MAX_BUFFERED_SANDBOXES = 20;
 const MAX_BUFFERED_POINTS = 60;
+const METRICS_WINDOW_MS = 15 * 60_000;
+
+interface BufferedMetrics {
+  savedAt: number;
+  samples: CloudSandboxMetric[];
+}
 
 /**
  * Per-sandbox in-memory metrics buffer so providers that return only 1 sample per poll
- * still build a smooth sparkline while the popover stays open.
+ * still build a smooth sparkline while the popover stays open. Entries expire after 15m
+ * so reopening a popover later never displays stale readings as live.
  */
-const metricsBuffer = new Map<string, CloudSandboxMetric[]>();
+const metricsBuffer = new Map<string, BufferedMetrics>();
 
 export function clearCloudMetricsBuffer(): void {
   metricsBuffer.clear();
@@ -75,6 +82,7 @@ export function cloudPopoverHardware(
 
 function formatGbNumber(gb: number): string {
   if (!Number.isFinite(gb) || gb <= 0) return "0";
+  if (gb < 0.01) return "<0.01";
   if (gb < 0.1) return gb.toFixed(2);
   const rounded = Math.round(gb * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
@@ -91,12 +99,14 @@ export function formatGiBOf(usedBytes: number, totalBytes: number): string {
 
 /**
  * Merge buffered metrics with an incoming poll, sorted ascending by timestamp, deduplicated
- * per second (latest sample wins), and capped to `maxPoints` (default 60).
+ * per second (latest sample wins), pruned to the newest `windowMs` window (default 15m),
+ * and capped to `maxPoints` (default 60).
  */
 export function mergeCloudMetrics(
   prev: readonly CloudSandboxMetric[],
   incoming: readonly CloudSandboxMetric[] | undefined,
   maxPoints = MAX_BUFFERED_POINTS,
+  windowMs = METRICS_WINDOW_MS,
 ): CloudSandboxMetric[] {
   const combined: { ms: number; sample: CloudSandboxMetric }[] = [];
   for (const list of [prev, incoming]) {
@@ -109,9 +119,12 @@ export function mergeCloudMetrics(
   }
   if (combined.length === 0) return [];
   combined.sort((a, b) => a.ms - b.ms);
+  const newestMs = combined[combined.length - 1]!.ms;
+  const cutoff = newestMs - windowMs;
   const deduped: CloudSandboxMetric[] = [];
   let lastSec = Number.NaN;
   for (const { ms, sample } of combined) {
+    if (ms < cutoff) continue;
     const sec = Math.floor(ms / 1000);
     if (sec === lastSec) {
       deduped[deduped.length - 1] = sample;
@@ -123,12 +136,29 @@ export function mergeCloudMetrics(
   return deduped.length > maxPoints ? deduped.slice(-maxPoints) : deduped;
 }
 
+function readFreshBuffer(sandboxId: string): CloudSandboxMetric[] {
+  const entry = metricsBuffer.get(sandboxId);
+  if (!entry) return [];
+  if (Date.now() - entry.savedAt > METRICS_WINDOW_MS) return [];
+  return entry.samples;
+}
+
+function isNonRetryableClientError(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  return typeof status === "number" && status >= 400 && status < 500;
+}
+
 function useAccumulatedCloudMetrics(sandboxId: string, enabled: boolean) {
   const query = useCloudSandboxMetrics(sandboxId, "15m", {
     enabled,
-    refetchInterval: enabled ? 5000 : false,
+    retry: (count, error) => !isNonRetryableClientError(error) && count < 2,
+    refetchInterval: (q) => {
+      if (!enabled) return false;
+      if (isNonRetryableClientError(q.state.error)) return false;
+      return 5000;
+    },
   });
-  const buffered = metricsBuffer.get(sandboxId) ?? [];
+  const buffered = readFreshBuffer(sandboxId);
   const samples = React.useMemo(
     () => mergeCloudMetrics(buffered, query.data),
     [buffered, query.data],
@@ -136,9 +166,10 @@ function useAccumulatedCloudMetrics(sandboxId: string, enabled: boolean) {
 
   React.useEffect(() => {
     if (!query.data || query.data.length === 0) return;
-    const next = mergeCloudMetrics(metricsBuffer.get(sandboxId) ?? [], query.data);
+    const prev = readFreshBuffer(sandboxId);
+    const next = mergeCloudMetrics(prev, query.data);
     metricsBuffer.delete(sandboxId);
-    metricsBuffer.set(sandboxId, next);
+    metricsBuffer.set(sandboxId, { savedAt: Date.now(), samples: next });
     if (metricsBuffer.size > MAX_BUFFERED_SANDBOXES) {
       const oldest = metricsBuffer.keys().next().value;
       if (oldest !== undefined) metricsBuffer.delete(oldest);
@@ -150,7 +181,7 @@ function useAccumulatedCloudMetrics(sandboxId: string, enabled: boolean) {
 
 /**
  * Airy live telemetry sparkline for CPU / Memory: calm `--chart-1` stroke over a subtle dotted
- * baseline with a light area wash and a snapping hover crosshair that updates the value in place.
+ * baseline with a light area wash and a snapping hover crosshair pinned by sample timestamp.
  */
 function MiniMetricSparkline({
   label,
@@ -158,6 +189,7 @@ function MiniMetricSparkline({
   values,
   times,
   yMax,
+  valueSlotClass,
   formatValue,
 }: {
   label: string;
@@ -165,9 +197,10 @@ function MiniMetricSparkline({
   values: readonly number[];
   times: readonly string[];
   yMax: number;
+  valueSlotClass: string;
   formatValue: (value: number) => string;
 }): React.JSX.Element {
-  const [hoverIdx, setHoverIdx] = React.useState<number | null>(null);
+  const [hoverAt, setHoverAt] = React.useState<string | null>(null);
   const boxRef = React.useRef<HTMLDivElement>(null);
 
   const safeYMax = yMax > 0 ? yMax : 1;
@@ -208,8 +241,8 @@ function MiniMetricSparkline({
     };
   }, [values, safeYMax, xs]);
 
-  const activeIdx =
-    hoverIdx !== null && hoverIdx >= 0 && hoverIdx < values.length ? hoverIdx : null;
+  const matchedIdx = hoverAt !== null ? times.indexOf(hoverAt) : -1;
+  const activeIdx = matchedIdx >= 0 && matchedIdx < values.length ? matchedIdx : null;
   const activePoint = activeIdx !== null ? points[activeIdx] : null;
   const headerValue = activeIdx !== null ? formatValue(values[activeIdx]!) : currentText;
   const hoverTime = activeIdx !== null && times[activeIdx] ? formatClock(times[activeIdx]) : "";
@@ -219,22 +252,25 @@ function MiniMetricSparkline({
     const rect = boxRef.current.getBoundingClientRect();
     if (rect.width <= 0) return;
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    setHoverIdx(nearestIndex(frac, xs));
+    const idx = nearestIndex(frac, xs);
+    setHoverAt(times[idx] ?? null);
   };
 
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-2 text-caption">
         <span className="text-muted-foreground-2">{label}</span>
-        <span className="inline-flex items-baseline gap-1.5 text-muted-foreground-1 tabular-nums">
+        <span className="inline-flex items-baseline justify-end gap-1.5 text-muted-foreground-1 tabular-nums">
           {hoverTime && <span className="text-micro text-muted-foreground-3">{hoverTime}</span>}
-          <span className={activeIdx !== null ? "text-foreground" : undefined}>{headerValue}</span>
+          <span className={cn("text-right", valueSlotClass, activeIdx !== null && "text-foreground")}>
+            {headerValue}
+          </span>
         </span>
       </div>
       <div
         ref={boxRef}
         onMouseMove={handleMouseMove}
-        onMouseLeave={() => setHoverIdx(null)}
+        onMouseLeave={() => setHoverAt(null)}
         className="relative h-[30px] w-full cursor-crosshair select-none"
       >
         <svg
@@ -317,22 +353,22 @@ export function CloudMetricsPanel({
       >
         <div className="flex flex-col gap-1.5">
           <div className="flex justify-between">
-            <Skeleton className="h-3.5 w-8 rounded-[3px]" />
-            <Skeleton className="h-3.5 w-8 rounded-[3px]" />
+            <Skeleton className="h-4 w-8 rounded-[3px]" />
+            <Skeleton className="h-4 w-8 rounded-[3px]" />
           </div>
           <Skeleton className="h-[30px] w-full rounded-[3px]" />
         </div>
         <div className="flex flex-col gap-1.5">
           <div className="flex justify-between">
-            <Skeleton className="h-3.5 w-12 rounded-[3px]" />
-            <Skeleton className="h-3.5 w-20 rounded-[3px]" />
+            <Skeleton className="h-4 w-12 rounded-[3px]" />
+            <Skeleton className="h-4 w-20 rounded-[3px]" />
           </div>
           <Skeleton className="h-[30px] w-full rounded-[3px]" />
         </div>
         <div className="flex flex-col gap-1.5">
           <div className="flex justify-between">
-            <Skeleton className="h-3.5 w-8 rounded-[3px]" />
-            <Skeleton className="h-3.5 w-20 rounded-[3px]" />
+            <Skeleton className="h-4 w-8 rounded-[3px]" />
+            <Skeleton className="h-4 w-20 rounded-[3px]" />
           </div>
           <Skeleton className="h-1.5 w-full rounded-full" />
         </div>
@@ -360,6 +396,7 @@ export function CloudMetricsPanel({
         values={cpuValues}
         times={times}
         yMax={100}
+        valueSlotClass="min-w-[4ch]"
         formatValue={(v) => `${Math.round(v)}%`}
       />
       <MiniMetricSparkline
@@ -368,6 +405,7 @@ export function CloudMetricsPanel({
         values={memValues}
         times={times}
         yMax={memYMax}
+        valueSlotClass="min-w-[12ch]"
         formatValue={(v) => formatGiBOf(v, memTotal)}
       />
       {showDisk && (
@@ -378,22 +416,24 @@ export function CloudMetricsPanel({
               {formatGiBOf(latest.diskUsed, diskTotal)}
             </span>
           </div>
-          <div
-            role="meter"
-            aria-label="Disk usage"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(diskPct)}
-            className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
-          >
+          {diskTotal > 0 && (
             <div
-              className={cn(
-                "h-full rounded-full transition-[width] duration-300 ease-out motion-reduce:transition-none",
-                diskPct >= 90 ? "bg-destructive/80" : "bg-[var(--chart-1)]",
-              )}
-              style={{ width: `${diskPct > 0 ? Math.max(2, diskPct) : 0}%` }}
-            />
-          </div>
+              role="meter"
+              aria-label="Disk usage"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(diskPct)}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+            >
+              <div
+                className={cn(
+                  "h-full rounded-full transition-[width] duration-300 ease-out motion-reduce:transition-none",
+                  diskPct >= 90 ? "bg-destructive/80" : "bg-[var(--chart-1)]",
+                )}
+                style={{ width: `${diskPct > 0 ? Math.max(2, diskPct) : 0}%` }}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>

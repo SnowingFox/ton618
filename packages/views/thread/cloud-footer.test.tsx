@@ -122,19 +122,26 @@ function event(sb: CloudSandbox) {
 /** Render the open popover's summary from the query cache, the way CloudTargetFooter does. */
 function renderOpen(
   qc: ReturnType<typeof createDefaultQueryClient>,
-  config: CloudConfig | undefined = CONFIG,
+  opts: {
+    config?: CloudConfig | undefined;
+    activeSandboxId?: string;
+    stage?: Parameters<typeof cloudStateMeta>[1];
+  } = {},
 ): string {
   const sb = qc.getQueryData<CloudSandbox | null>(queryKeys.cloud.thread("th1")) ?? null;
   const usage = qc.getQueryData<CloudThreadUsage>(queryKeys.cloud.threadUsage("th1"));
+  const cfg = "config" in opts ? opts.config : CONFIG;
   return renderToStaticMarkup(
     <CoreProvider platform={PLATFORM} queryClient={qc} autoConnectWorkspaceEvents={false}>
       <NavigationProvider adapter={NAV}>
         <CloudFooterSummary
           thread={THREAD}
           sandbox={sb}
-          state={cloudStateMeta(sb)}
-          historyId={sb?.id ?? usage?.latest?.id}
-          config={config}
+          latestSandbox={usage?.latest}
+          activeSandboxId={opts.activeSandboxId}
+          state={cloudStateMeta(sb, opts.stage)}
+          historyId={opts.activeSandboxId ?? sb?.id ?? usage?.latest?.id}
+          config={cfg}
           branch={THREAD.branch}
           onSwitch={() => undefined}
           onClose={() => undefined}
@@ -201,34 +208,66 @@ describe("Cloud footer and popover", () => {
     expect(wakeHtml).not.toContain('data-slot="footer-cloud-metrics-skeleton"');
   });
 
-  test("omits metrics when provider disables them or when the metrics endpoint returns empty", () => {
+  test("omits metrics for non-owner viewers, when provider disables them, during sandbox switch, or when empty", () => {
     const qc = createDefaultQueryClient();
     const live = sandbox("sbx_nom", { busy: false });
     qc.setQueryData(queryKeys.cloud.thread("th1"), live);
     qc.setQueryData(queryKeys.cloud.metrics("sbx_nom", "15m"), [sample(-5_000, 1)]);
 
+    // Non-owner member on a shared thread cannot fetch metrics (server returns 404).
+    qc.setQueryData(queryKeys.auth.whoami(), { kind: "user", userId: "u_other", workspaceId: "ws", role: "member" } satisfies WhoAmI);
+    const viewerHtml = renderOpen(qc);
+    expect(viewerHtml).toContain("Idle");
+    expect(viewerHtml).not.toContain('data-slot="footer-cloud-metrics"');
+    expect(viewerHtml).not.toContain('data-slot="footer-cloud-metrics-skeleton"');
+
+    // Owner sees metrics unless provider disables them, config hasn't loaded, or a newer sandbox superseded live.
+    qc.setQueryData(queryKeys.auth.whoami(), OWNER);
     const disabledCfg: CloudConfig = {
       ...CONFIG,
       provider: { ...CONFIG.provider!, metrics: false },
     };
-    const disabledHtml = renderOpen(qc, disabledCfg);
-    expect(disabledHtml).toContain("Idle");
-    expect(disabledHtml).not.toContain('data-slot="footer-cloud-metrics"');
-    expect(disabledHtml).not.toContain('data-slot="footer-cloud-metrics-skeleton"');
+    expect(renderOpen(qc, { config: disabledCfg })).not.toContain('data-slot="footer-cloud-metrics"');
+    expect(renderOpen(qc, { config: undefined })).not.toContain('data-slot="footer-cloud-metrics"');
+    expect(renderOpen(qc, { activeSandboxId: "sbx_new", stage: "ready" })).not.toContain('data-slot="footer-cloud-metrics"');
 
     // Empty array after load quietly hides the section with no error text.
     qc.setQueryData(queryKeys.cloud.metrics("sbx_nom", "15m"), []);
-    const emptyHtml = renderOpen(qc, CONFIG);
+    const emptyHtml = renderOpen(qc);
     expect(emptyHtml).not.toContain('data-slot="footer-cloud-metrics"');
     expect(emptyHtml).not.toContain('data-slot="footer-cloud-metrics-skeleton"');
     expect(emptyHtml.toLowerCase()).not.toContain("error");
   });
 
-  test("shows a same-height telemetry skeleton while the first metrics sample is loading", () => {
+  test("shows a same-height telemetry skeleton for the owner while the first metrics sample is loading", () => {
     const qc = createDefaultQueryClient();
+    qc.setQueryData(queryKeys.auth.whoami(), OWNER);
     qc.setQueryData(queryKeys.cloud.thread("th1"), sandbox("sbx_load", { busy: true }));
     const html = renderOpen(qc);
     expect(html).toContain('data-slot="footer-cloud-metrics-skeleton"');
+  });
+
+  test("omits disk progress bar when total disk capacity is unknown, and preserves custom sandbox size when sleeping", () => {
+    const qc = createDefaultQueryClient();
+    qc.setQueryData(queryKeys.auth.whoami(), OWNER);
+    qc.setQueryData(queryKeys.cloud.thread("th1"), sandbox("sbx_nodisk", { size: "custom", vcpu: 2, memoryMb: 4096, diskMb: 0 }));
+    qc.setQueryData(queryKeys.cloud.metrics("sbx_nodisk", "15m"), [
+      { at: iso(-5_000), cpuCount: 2, cpuUsedPct: 8, memUsed: 0.5 * GIB, memTotal: 4 * GIB, diskUsed: 7.8 * GIB, diskTotal: 0 },
+    ]);
+    const html = renderOpen(qc);
+    expect(html).toContain("7.8 GB");
+    expect(html).not.toContain('role="meter"');
+
+    // Sleeping thread with an XL latest sandbox keeps XL specs rather than falling back to workspace default Large.
+    const qcSleep = createDefaultQueryClient();
+    const xlEnded = sandbox("sbx_xl", { state: "killed", display: "ended", size: "xlarge", vcpu: 8, memoryMb: 16384, diskMb: 81920 });
+    qcSleep.setQueryData(queryKeys.cloud.thread("th1"), null);
+    qcSleep.setQueryData<CloudThreadUsage>(queryKeys.cloud.threadUsage("th1"), {
+      sandboxes: 1, runs: 1, runSeconds: 60, costMicros: 0, showsCost: true, latest: xlEnded,
+    });
+    const sleepHtml = renderOpen(qcSleep);
+    expect(sleepHtml).toContain("XL");
+    expect(sleepHtml).toContain("8 vCPU · 16 GB · 80 GB disk");
   });
 
   test("falls back to Cloud title when size is unknown", () => {
@@ -246,8 +285,9 @@ describe("Cloud footer and popover", () => {
     });
   });
 
-  test("accumulates single-sample polls chronologically, deduplicates per second, and caps at 60 points", () => {
+  test("accumulates single-sample polls chronologically, prunes >15m stale points, deduplicates per second, and caps at 60", () => {
     let acc: CloudSandboxMetric[] = [];
+    acc = mergeCloudMetrics(acc, [sample(-20 * 60_000, 99)]); // older than 15m once newer points arrive
     acc = mergeCloudMetrics(acc, [sample(-20_000, 5)]);
     acc = mergeCloudMetrics(acc, [sample(-15_000, 14)]);
     acc = mergeCloudMetrics(acc, [sample(-15_000, 18)]); // same second updates in place
@@ -261,10 +301,11 @@ describe("Cloud footer and popover", () => {
     expect(capped[59]!.cpuUsedPct).toBe(74);
   });
 
-  test("formats GiB usage pairs cleanly", () => {
+  test("formats GiB usage pairs cleanly, including tiny non-zero usage", () => {
     expect(formatGiBOf(0.5 * GIB, 8 * GIB)).toBe("0.5 of 8 GB");
     expect(formatGiBOf(0.5 * GIB, 15.6 * GIB)).toBe("0.5 of 15.6 GB");
     expect(formatGiBOf(7.8 * GIB, 40 * GIB)).toBe("7.8 of 40 GB");
+    expect(formatGiBOf(2 * 1024 ** 2, 8 * GIB)).toBe("<0.01 of 8 GB");
   });
 
   test("the chip shows the state, never the branch, with a dot or loader only for activity", () => {
