@@ -1,156 +1,96 @@
 ---
 title: Outcomes
-description: A measurable goal a captain owns, with a target, a budget, a plan and scheduled checks.
+description: A measurable goal with one approval card, an AI-proposed budget, machine, models and proof.
 icon: Target
 ---
 
-New to outcomes? Follow the [walkthrough](/docs/agent/outcomes-walkthrough): one outcome from start to finish, with a screenshot for each step.
+An **outcome** is a measurable goal a [captain](/docs/agent/bots) owns. It has a metric, baseline, target, fixed measuring method, proof and a budget for the work. The captain researches first, then proposes the complete plan on **one approval card**. People approve the budget. Nothing is spent and no outcome crew starts before that approval.
 
-An **outcome** is a measurable goal that a [captain](/docs/agent/bots) owns: "cut required CI to 5 minutes", "get flaky tests under 5", "keep the open bug backlog under 80". It is a number to move, not a task list. The captain measures it, plans the work and runs crew against a budget you approve. A **one-time** outcome is done when the target is reached; an **ongoing** one is reached and then held.
+<Screenshot src="outcomes-light.webp" alt="A one-card outcome approval in a captain chat with three budget tiers, a cloud machine, models and proof" caption="One approval card contains the goal, tiers, machine, models and proof." />
 
-<Screenshot src="outcomes.webp" alt="The Outcomes board: four outcome cards, each with its metric, change over 30 days, a chart against a dashed target line, budget left and status" />
+<Screenshot src="outcomes-dark.webp" alt="The same one-card outcome approval in dark mode" caption="The approval card in dark mode." />
 
-| Part | What it is |
-| --- | --- |
-| **Metric** | A name and a unit, such as `PR required-CI p90` in `min`, or `Flaky tests on main` as a count |
-| **Direction** | Lower is better, or higher is better |
-| **Kind** | **One-time** (reach the target, then complete it) or **Ongoing** (reach it, then hold it). See [One-time and ongoing](#one-time-and-ongoing) |
-| **Baseline** | The value the captain measured before tracking started |
-| **Target** | The value to reach (and, for an ongoing outcome, to hold) |
-| **Readings** | Every value the captain records, with when and how it measured it. The captain measures each one the same way as the earlier ones (same window, statistic and population) and notes the window and sample size, so the numbers compare |
-| **Budget** | A lifetime (one-time) amount plus an optional weekly or monthly recurring amount, in USD of estimated cost |
-| **Plan** | The tasks the captain intends to run, each with its expected effect and cost, kept as a [flow](/docs/cli/flows) |
-| **Checks** | How often the captain measures: hourly, daily or weekly |
-| **Status** | Where it is in its lifecycle (below) |
+## The approval card
 
-A captain has one open outcome at a time. Use one captain per goal.
+The card is titled **Approve goal: _title_** and includes:
+
+- the metric, baseline and target, with the direction of improvement;
+- a short summary of what approval starts;
+- three AI-proposed budget tiers plus **Custom**;
+- the proposed execution machine, such as `Cloud · Large` or `Local`;
+- the models the captain plans to use;
+- the proof method, window and sample size;
+- **Nothing is spent until you approve**, **Dismiss** and one **Approve $X** action.
+
+The AI chooses tiers and the execution machine after researching the work. The owner can select another tier, enter a custom amount or change the machine before approving. Humans only approve the budget decision. A proposal is not a second Track goal card followed by a separate budget card.
 
 ## Start an outcome
 
-You say what to move; the captain proposes the metric. There are three ways to start:
+State a measurable goal in a captain chat, use **New outcome** on the Outcomes tab, or start with `/outcomes new <goal>`. The captain measures the baseline using a comparable method, records the window and sample, and posts the approval card.
 
-- **New outcome** on the Captains page's **Outcomes** tab (`/captains/outcomes`), or **Track a goal** in a captain's **Outcomes** tab. Describe the goal, pick a captain under **Assign to** and press **Continue in chat**. Captains that already have an open outcome show *Already working on an outcome* and can't be picked.
-- **`/outcomes new <goal>`** in a captain's chat. `/outcomes` on its own opens the captain's **Outcomes** tab. See [Slash commands](/docs/agent/slash-commands).
-- **State a measurable goal** in the chat ("main-to-production lead time keeps creeping up; I want it under 2 hours and to stay there"). The captain recognizes it and offers to track it.
+```bash
+# Captain proposal. The three tiers are AI-proposed in one call.
+ton outcomes propose \
+  --title 'Keep required CI under five minutes' \
+  --metric 'PR required-CI p90' --unit min --direction lower \
+  --baseline 7.9 --target 5 --kind ongoing --cadence daily \
+  --budget-tiers '20:Pilot,60:Full:suggested,150:Extended' \
+  --machine cloud:medium \
+  --models 'Opus 5.5, Sonnet 5.5' \
+  --proof 'p90 of required CI over 14 days, n>=30'
 
-In each case the captain measures the current value first, then posts a **Track outcome** card in its chat with the baseline, a suggested target, a suggested budget, how often it will check, and a **One-time** or **Ongoing** chip. Press **Track goal** to start tracking, or **Dismiss**. Nothing is tracked and nothing is spent before you press Track goal.
+# Owner decision. Pick a tier or supply a custom amount.
+ton outcomes approve OC-1 --tier 2
+# The same decision can set the execution machine.
+ton outcomes approve OC-1 --amount 75 --machine cloud:large
+```
 
-## One-time and ongoing
+Use `ton outcomes dismiss OC-1` to decline a proposal. Dismissal keeps the conversation and lets the captain research again. Approval starts the outcome and permits the captain to create crew for its plan.
 
-The captain picks the kind from your words, and the card shows it as a chip:
+## Plan, proof and readings
 
-| Kind | Your words sound like | At the target |
-| --- | --- | --- |
-| **One-time** | "Cut flaky failures in half", "get CI under 5 minutes" | A **Target met · ready to complete** card appears in the captain's chat, and the captain writes its acceptance report into it. You confirm **Complete**. |
-| **Ongoing** | "Keep the flaky rate below 2%", "keep it under 2 hours" | It stays **Target met** and checks keep running. When the value drifts, it goes back to **Running** and the captain acts. |
+After approval, the captain writes a plan with `ton outcomes set-tasks` and starts crew on its steps. Every reading must use the proof method from the card. Record the method in the note so future checks stay comparable:
 
-New outcomes are one-time unless the captain proposes ongoing. Change the kind with **Adjust** on the outcome page, or ask the captain. If you choose **Keep monitoring** on a one-time outcome's card, it stays at **Target met** and is still checked. No new card appears when it meets the target again; complete it whenever you like.
+```bash
+ton outcomes set-tasks OC-1 \
+  --task 'cache-deps:Cache dependencies:-1.5 min:30' \
+  --task 'drop-checks:Remove redundant checks:-0.8 min:20'
+ton outcomes measure OC-1 6.4 \
+  --note 'p90 over the last 14 days, 42 required runs'
+```
 
-The captain owns how it gets there. The check cadence, a recurring budget period or a date are limits, not a schedule: if the target can be reached in one go, the captain does it in one go, and it doesn't wait for the next check when it already knows the next step.
-
-<Screenshot src="outcome-proposal.webp" alt="A captain's reply with a Track outcome card: baseline 6.5 h, target 2 h, suggested budget $180 + $15/mo, checks daily, and Track goal and Dismiss buttons" />
+The outcome page shows readings, the target line, plan progress, budget spend, crew threads and activity. Use [`ton outcomes`](/docs/cli/outcomes) for `list`, `show`, `readings`, `link`, `update` and `events`.
 
 ## Lifecycle
 
-The [walkthrough](/docs/agent/outcomes-walkthrough) shows one outcome going through these stages, with a screenshot for each.
-
-| Status | What happens |
+| Status | Meaning |
 | --- | --- |
-| **Proposed** | The Track outcome card waits for you. Nothing exists yet besides the card. |
-| **Scoping** | You pressed Track goal. The captain sets the target, writes the plan and sends a **Goal and budget** card. It measures and plans, but starts no crew work. |
-| **Awaiting approval** | The Goal and budget card waits for you. If you decline it, the outcome goes back to Scoping. |
-| **Running** | The budget is approved. The captain starts crew on the plan and records a reading on every check. |
-| **Target met** | The latest reading meets the target. A one-time outcome gets its **Target met · ready to complete** card; an ongoing one is held. Checks keep running either way, and if the value slips back it returns to Running. |
-| **Paused · budget** | The budget is used up. New crew work stops until more budget is approved or a new cycle starts. |
-| **Paused** | You paused it. Only you resume it. |
-| **Completed** | You confirmed it done, with an acceptance report. |
-| **Stopped** | You stopped tracking it. The history stays, read-only. |
+| **Proposed** | The one approval card is waiting for a person. |
+| **Running** | The budget is approved and the captain can start plan work. |
+| **Target met** | The latest reading reached the target. A one-time outcome waits for completion, while an ongoing outcome keeps checking. |
+| **Paused · budget** | The budget is exhausted. Crew work pauses until a person approves more. |
+| **Paused** | A person paused the outcome. |
+| **Completed** | A person confirmed the captain's acceptance report for a one-time outcome. |
+| **Stopped** | Tracking ended and the history remains readable. |
 
-The Outcomes board filters by the four main stages, **Scoping**, **Awaiting approval**, **Running** and **Completed**; paused and target-met outcomes count as Running, and stopped ones as Completed. It splits cards into *Started by you* and *Started by others*, and the range control (**7D**, **30D**, **90D**, **All**) sets how much history each chart shows.
+A one-time outcome posts a **Target met · ready to complete** card with the acceptance report and evidence. An ongoing outcome stays under checks until a person completes or stops it.
 
-## Budget and approval
+## Budget behaviour
 
-Tracking a goal and paying for the work are two separate decisions. After Track goal, the captain proposes a budget on a **Goal and budget** card: the target, a lifetime amount and, optionally, a recurring amount per week or month.
+The selected tier is a limit. Spend is the estimated cost of turns in threads attached to the outcome. At 80% the outcome shows a quiet warning. At 100% it pauses and asks for more. The captain cannot start new outcome crew while approval is pending.
 
-| Amount | What it is |
-| --- | --- |
-| **Lifetime** | A one-time amount for the whole outcome. It never resets. Approving more budget later adds to it. |
-| **Recurring** | An amount per week or month. It resets every cycle, and the cycle starts at the first approval (it is not your billing cycle). Unused money doesn't roll over. |
-
-The card shows the target and the amounts the captain asked for. Press **Approve** to approve them as they are. The **⋯** next to it holds the alternatives:
-
-- **Change amount**: the amounts on the card become editable in place. Type the lifetime and monthly amounts you want, and the button reads **Approve $40 + $5/mo**.
-- **Decline**: the button becomes **Decline**.
-
-While changing or declining, **Add a note** adds one optional line for the captain. The captain reads it when it is woken ("approved $40 of the $80 asked. Their note: …"). The note also shows in the outcome's Activity and on the decided card. The outcome page shows the same decision as one row: **Paused · budget used up**, the spend, and **Add $20** with the same **⋯**.
-
-- **What counts.** The estimated cost of the turns in the threads working for the outcome: the crew on its plan and any thread linked to it. Turns on a subscription count at their estimated list price, even though they don't cost you extra. The captain's own chat doesn't count, so measuring and planning are free.
-- **Nothing before approval.** Until a budget is approved, ton618 refuses crew on the outcome's plan. The captain can still measure and plan.
-- **Recurring cycles.** A recurring amount resets every cycle, counted from the first approval. Unused money doesn't roll over. Spend beyond a cycle's recurring amount draws down the lifetime amount. Cards show the current cycle: *$156 / $248 left*. A budget is a limit, not something to use up: an outcome that reaches its target early simply spends less.
-- **80%.** A quiet *80% of the budget spent* line in the outcome's activity, and the budget ring turns to its low state. Nothing stops.
-- **100%.** The outcome moves to **Paused · budget** and shows as needing you. A *Paused · budget used up* row on the outcome offers **Add** for the amount the captain asked for (or a suggested top-up), with **⋯** for Change amount and Decline, and the captain is told to stop starting crew work for it. Approving more budget, or the start of a new recurring cycle, resumes it.
-
-<Screenshot src="outcome-paused.webp" alt="An outcome paused on budget: the Paused: budget used up row with Decline and Approve buttons under the outcome's title and property chips" />
-
-To add money yourself, use **Request budget** on the outcome page. If you can approve, the dialog reads **Add budget** and approves in one step; otherwise it sends a request.
-
-### Who decides
-
-Track goal, Dismiss, budget approvals, pause, resume, complete and stop are decisions for people: the captain's owner, people it is shared with as editors, and workspace admins. Agents can't make them, including the captain itself. Everyone else who can see the captain sees the cards with *Waiting for the captain's owner* instead of buttons.
-
-## The plan and the work behind it
-
-The plan is a [flow](/docs/cli/flows): one step per task, each with its expected effect ("-1.5 min") and a cost estimate. The captain marks only real dependencies ("shard the e2e job after caching dependencies"); tasks without one are independent and can run in parallel. A plan without dependencies shows as a checklist in the **Flows** tab; one with dependencies shows as a graph. The captain's **Overview** doesn't repeat the plan under Flows: the **Outcome** row shows its progress instead (*4/5 plan · 1 needs you*). Crew the captain starts on a plan step are linked to the step and to the outcome, so you can see which threads and issues each task produced.
-
-When the captain wants to change the plan, a **Plan change** row appears on the outcome with **Approve** and **Keep current**. The current plan keeps running until you decide.
-
-The outcome page lists the **Threads and issues** behind it, with each thread's cost so far. Crew the captain starts while the outcome runs are linked automatically; the captain links other work with `ton outcomes link`.
+Automated outcome checks use the same retry rule as other automations. If a model or provider returns a quota error with a reset time, the run waits until that time and retries. The failed attempt remains visible in run history. A transient `429` does not silently turn off the automation.
 
 ## Scheduled checks
 
-Each tracked outcome gets one [automation](/docs/agent/automations) on its captain, named **Outcome check · *metric***. It wakes the captain to record a reading and then decide what, if anything, to do next. The captain doesn't wait for a check to keep working; checks make sure the number is looked at even when nothing else is happening.
+Every tracked outcome has one automation that wakes the captain on its cadence. The captain records a reading with the fixed proof method and decides whether to continue, pause or report progress. Run the check manually from Automations when you need an immediate reading. Checks continue while an ongoing outcome is at its target, and stop when an outcome is completed or stopped.
 
-| Checks | When (UTC) |
-| --- | --- |
-| Hourly | Every hour, on the hour |
-| Daily | Every day at 09:00 |
-| Weekly | Mondays at 09:00 |
+## Who decides
 
-Each check shows in the captain's chat as a quiet wake row, **Outcome check · PR required-CI p90**, above the turn it started. The automation is listed with your other automations and under **Captain settings → Automations**; press **Run now** on its page to check right away. Change the cadence with **Adjust** on the outcome page. Checks keep running while an outcome is paused or its target is met, and the automation is removed when the outcome is completed or stopped.
+The captain can research, propose, measure and plan. The captain cannot approve, dismiss, pause, resume, complete or stop an outcome. Those actions belong to the captain's owner, editors who can make decisions and workspace admins.
 
-## The outcome page
+## Related pages
 
-Open a card on the board, or the outcome in the captain's **Outcomes** tab.
-
-<Screenshot src="outcome-detail.webp" alt="An outcome page: the title and property chips, the metric chart with its target line and range control, baseline, target and progress, the budget, the plan, and the threads and issues behind it" />
-
-- **Header.** The title, its `OC-n` code, who started it and since when it is tracked, and chips for status, captain, kind, check cadence, budget left and target. **Edit in chat** opens the captain's chat with a draft that names the outcome, so you can ask for a change in your own words; **Adjust** changes the title, target, kind and check cadence; **⋯** holds **Pause** or **Resume**, **Complete…** and **Stop tracking…**.
-- **Metric.** The current value, a chart of the readings against the target line, and the baseline, target and progress toward it. Pick the range with **7D**, **30D**, **90D** or **All**; **Since start** appears when tracking began between one week and 30 days ago. The choice is remembered.
-- **Budget.** What is left of the current cycle (or the lifetime budget without a recurring amount) and what was spent.
-- **Plan**, and **Threads and issues**: the tasks, and the work behind them.
-- **Activity.** The run history in the selected range: *Started from chat* (opens the message that started it), scheduled checks, readings, crew started and finished, budget approvals and warnings, plan changes and every decision, with who made it. **View threads** opens the crew behind it.
-
-In a captain's thread, the **Outcomes** tab in its panel shows the same card, and opens the same page inside the panel. The captain's **Overview** tab shows its open outcome as one line, and any decision it waits on under *Needs you*.
-
-<Screenshot src="outcome-panel.webp" alt="A captain thread with an Outcome check wake row above its reading, and the Outcomes tab in its panel showing the outcome card" />
-
-## Complete an outcome
-
-A **one-time** outcome is ready to complete as soon as a reading meets the target. ton618 posts a **Target met · ready to complete** card in the captain's chat and wakes the captain, which writes its **acceptance report** into the card: what changed, how it measured it, and evidence such as CI runs, dashboards or screenshots. The card shows the baseline, the current value, how far toward the target it got, the report and the evidence. Press **Complete** to close it, or **Keep monitoring** to leave it running.
-
-An **ongoing** outcome has no completion card. Complete it when you no longer need the number held; the captain can also propose completing it with a report.
-
-You can also complete it yourself with **⋯ → Complete…**. Checks stop, and the outcome closes with its report; the history stays. **Stop tracking…** ends it without a report: checks and crew work for it stop, and the readings and activity stay, read-only.
-
-## Access
-
-An outcome follows its captain's sharing. Whoever can see the captain sees its outcomes on the board, in its panel and in its chat. Decisions follow the [who decides](#who-decides) rule above.
-
-## Good to know
-
-- Write the goal as a number with a direction: "under 5 minutes", "fewer than 5 flaky tests". The captain still proposes the exact metric and baseline for you to confirm.
-- The captain measures with whatever it can reach: `gh`, CI logs, a script in the repo, an API. Ask it to note how it measured; the note is kept with each reading.
-- Checks continue after the target is met, for both kinds. A one-time outcome asks to be completed; an ongoing one is held until you complete or stop it.
-- A captain can work on other requests while it has an open outcome. Only crew on the outcome's plan wait for its budget.
-- Stop keeps the history: readings, activity and the report stay readable.
-- Captains drive outcomes with [`ton outcomes`](/docs/cli/outcomes): `propose`, `measure`, `set-tasks`, `propose-budget`, `complete` and more.
+- [`ton outcomes`](/docs/cli/outcomes) for every command and flag.
+- [Automations and wake-ups](/docs/agent/automations) for scheduled checks and quota retries.
+- [Captain Drive](/docs/workspace/drive) for shared artifacts and evidence.

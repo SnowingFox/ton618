@@ -77,3 +77,7 @@ Waiting dot grid. When it fires, the transcript shows a quiet wake row (**Remind
 2h ago**, **Scheduled · Daily PR sweep**, **Outcome check · PR required-CI p90**) above the turn it started.
 
 See the [CLI reference](/docs/cli/automations) for every flag.
+
+## Quota and rate-limit retries
+
+A run that receives a quota or rate-limit response is kept in **retrying** state when the response includes a reset time. The scheduler parses messages such as `reset after 15m` and `available again at 09:30`, waits until the provider says capacity returns, then retries the same run. The run history keeps the original error and each retry. A quota response does not disable the automation by itself.

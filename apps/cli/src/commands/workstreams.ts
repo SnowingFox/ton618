@@ -27,8 +27,8 @@ export type WorkstreamsCommandOptions = GlobalCliOptions & {
 const USAGE = `workstreams <command> [options]
 
 A workstream is a team captain: several people chat with it, every message gets an answer,
-and it (and its crew) run only on Cloud machines. Its members are its creator and the people
-invited to it.
+and it (and its crew) run on a selected Cloud machine or device. Its members are its creator
+and the people invited to it.
 
 Commands:
   list                                     Workstreams you are in
@@ -250,7 +250,7 @@ export const runWorkstreamsCommand = async (
 
 export const registerWorkstreamsCommand = (cli: CAC, runtime: TonCommandRuntime): void => {
   cli
-    .command('workstreams [...args]', 'Workstreams: team captains several people chat with (Cloud only)')
+    .command('workstreams [...args]', 'Workstreams: team captains several people chat with (Cloud or device)')
     .alias('workstream')
     .alias('ws')
     .usage(USAGE)

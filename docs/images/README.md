@@ -8,7 +8,7 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 
 - **Size:** desktop shots are 1440×900 at 2×, cropped to the subject and saved at most 1920 px wide (the `outcome-step-*` walkthrough set is cropped tight to the dialog, card or panel it shows); phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82, under 300 KB each.
 - **Theme:** light, except `diff-dark`.
-- **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, seeded through the API: one person (Alex Kim) in the workspace Acme, a device `demo-mac`, captains with crew, issues, flows, outcomes and automations, and a small demo repository. There are no real personal names, accounts, hosts or keys.
+- **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, seeded through the API: a small mock team, a device `demo-mac`, captains with crew, issues, flows, outcomes and automations, and a demo repository. There are no real personal names, accounts, hosts or keys.
 - **Build:** the web app from this branch. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`.
 
 ## The set
@@ -72,6 +72,10 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `github.webp` | Settings › Integrations › GitHub | Docs GitHub |
 | `browser.webp` | The desktop app's built-in browser with a tab an agent opened | Docs Browser |
 | `phone-fleet.webp` | The Fleet board at phone width | Docs Install |
+| `workstreams.webp` | A Workstream room with six mock people and a running Cloud crew | README, docs Workstreams |
+| `drive.webp` | A captain Overview with the Drive card, previews and quota | README, docs Captain Drive |
+| `shell.webp` | A live Shell tab in an Ubuntu Cloud sandbox | README, docs Machines |
+| `storage.webp` | Admin Overview with a healthy local storage provider | README, docs Storage |
 
 ## Recapturing
 
