@@ -694,8 +694,30 @@ func TestDefaultPlanOnFirstUse(t *testing.T) {
 	if _, err := l.ChangePlan(ctx, ws, billing.PlanFree, billing.Actor{Kind: "user", ID: "admin"}); err != nil {
 		t.Fatal(err)
 	}
-	if a := account(t, newLedger(store, opts), ws); a.PlanID != billing.PlanFree || len(ledger(t, l, ws)) != 3 {
-		t.Fatalf("explicit downgrade reverted on restart: %+v", a)
+	downgraded := account(t, newLedger(store, opts), ws)
+	if downgraded.PlanID != billing.PlanFree || len(ledger(t, l, ws)) != 3 {
+		t.Fatalf("explicit downgrade reverted on restart: %+v", downgraded)
+	}
+	// Subsequent reads on a downgraded Free workspace must stay on the read-only fast path
+	// without rewriting billing_accounts.updated_at.
+	later := newClock(downgraded.UpdatedAt.Add(time.Minute))
+	laterOpts := opts
+	laterOpts.Now = later.Now
+	if again := account(t, newLedger(store, laterOpts), ws); again.PlanID != billing.PlanFree || !again.UpdatedAt.Equal(downgraded.UpdatedAt) {
+		t.Fatalf("read rewrote downgraded Free account: got %v, want %v", again.UpdatedAt, downgraded.UpdatedAt)
+	}
+
+	// Explicit SeedDefaultPlan honors its own planID (case-insensitively) even when Options.DefaultPlan is set.
+	wsSeed := newWorkspace(t, store)
+	lLite := newLedger(store, billing.Options{DefaultPlan: billing.PlanLite})
+	if err := lLite.SeedDefaultPlan(ctx, wsSeed, "PRO"); err != nil {
+		t.Fatalf("explicit SeedDefaultPlan(PRO): %v", err)
+	}
+	if a := account(t, lLite, wsSeed); a.PlanID != billing.PlanPro {
+		t.Fatalf("explicit SeedDefaultPlan got %s, want pro", a.PlanID)
+	}
+	if err := lLite.SeedDefaultPlan(ctx, newWorkspace(t, store), "invalid"); err == nil {
+		t.Fatal("explicit SeedDefaultPlan with invalid plan should fail even when Options.DefaultPlan is set")
 	}
 
 	// A missing account is created lazily on the first debit. Bill against Max, not Free.

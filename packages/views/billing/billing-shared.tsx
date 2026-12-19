@@ -687,6 +687,7 @@ export function PlanComparisonGrid({
             ))
           : orderedPlans.map((plan) => {
               const isCurrent = currentPlanId === plan.id;
+              const isIncludedTier = included && plan.sortOrder <= currentSort;
               const isPending = pendingPlanId === plan.id && checkoutPlan.isPending;
               const isUpgrade = plan.sortOrder > currentSort;
               const isPrimary = canManage && !included && checkoutAvailable && plan.id === nextUpgradeId;
@@ -717,13 +718,13 @@ export function PlanComparisonGrid({
 
                     <div className="flex items-baseline gap-1 tabular-nums">
                       <span className="text-display-sm font-semibold tracking-[-0.03em] text-foreground">
-                        {included
+                        {isIncludedTier
                           ? "Included"
                           : plan.monthlyPriceMicros === 0
                             ? "$0"
                             : formatMicrosShort(monthlyMicros)}
                       </span>
-                      {!included && <span className="text-caption text-muted-foreground-2">/ mo</span>}
+                      {!isIncludedTier && <span className="text-caption text-muted-foreground-2">/ mo</span>}
                       {showOriginal && (
                         <span className="ml-auto text-caption text-muted-foreground-3 line-through">
                           {formatMicrosShort(plan.monthlyPriceMicros)}
@@ -732,7 +733,7 @@ export function PlanComparisonGrid({
                     </div>
 
                     <dl className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3 text-caption">
-                      {planSpecs(plan, official, included).map((spec) => (
+                      {planSpecs(plan, official, isIncludedTier).map((spec) => (
                         <div
                           key={spec.label}
                           className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5"

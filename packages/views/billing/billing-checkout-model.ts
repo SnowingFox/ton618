@@ -1,8 +1,19 @@
 import type { AuthProviders, BillingAccount } from "@ton618/core";
 
-/** A non-Free default is bundled only on servers that explicitly turn off enforcement. */
-export function hasIncludedPlan(account: Pick<BillingAccount, "defaultPlan" | "billingEnforced"> | undefined): boolean {
-  return account?.billingEnforced === false && Boolean(account.defaultPlan && account.defaultPlan !== "free");
+/**
+ * A non-Free default is bundled only on servers that turn off credit enforcement and have no
+ * active self-serve checkout, and only while the workspace is not explicitly downgraded to Free.
+ */
+export function hasIncludedPlan(
+  account:
+    | Pick<BillingAccount, "defaultPlan" | "billingEnforced" | "planId" | "checkout" | "stripeConfigured">
+    | undefined,
+): boolean {
+  if (!account || account.billingEnforced !== false) return false;
+  if (billingCheckoutAvailable(account)) return false;
+  if (!account.defaultPlan || account.defaultPlan === "free") return false;
+  if (account.planId === "free") return false;
+  return true;
 }
 
 /**

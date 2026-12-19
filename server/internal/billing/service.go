@@ -339,6 +339,10 @@ type lockedFn func(tx *db.BillingTx, acct *db.BillingAccount, plan *db.BillingPl
 // withAccount runs fn under the workspace account lock after rolling the period over, then
 // saves the account. The account is created on first use.
 func (l *Ledger) withAccount(ctx context.Context, workspaceID string, fn lockedFn) error {
+	return l.withAccountOpts(ctx, workspaceID, true, true, fn)
+}
+
+func (l *Ledger) withAccountOpts(ctx context.Context, workspaceID string, autoSeed, alwaysSave bool, fn lockedFn) error {
 	locked := false
 	run := func() error {
 		return l.store.WithBillingAccountLock(ctx, workspaceID, func(tx *db.BillingTx, acct db.BillingAccount) error {
@@ -348,19 +352,30 @@ func (l *Ledger) withAccount(ctx context.Context, workspaceID string, fn lockedF
 				return fmt.Errorf("billing plan %q: %w", acct.PlanID, err)
 			}
 			now := l.now().UTC()
+			dirty := alwaysSave
 			// Most sign-ups already have a Free row. Seed under its lock before the first
 			// read or debit, including rows lazily created by EnsureBillingAccount below.
-			if l.defaultPlan != "" && acct.PlanID == PlanFree {
-				if err := l.seedPlanLocked(ctx, tx, &acct, &plan, l.defaultPlan, now); err != nil {
+			if autoSeed && l.defaultPlan != "" && acct.PlanID == PlanFree {
+				seeded, err := l.seedPlanLocked(ctx, tx, &acct, &plan, l.defaultPlan, now)
+				if err != nil {
 					return err
 				}
+				dirty = dirty || seeded
 			}
-			if err := l.rollover(ctx, tx, &acct, plan, now); err != nil {
-				return err
+			if !now.Before(acct.PeriodEnd) {
+				if err := l.rollover(ctx, tx, &acct, plan, now); err != nil {
+					return err
+				}
+				dirty = true
 			}
-			acct.UpdatedAt = now
+			if dirty {
+				acct.UpdatedAt = now
+			}
 			if err := fn(tx, &acct, &plan, now); err != nil {
 				return err
+			}
+			if !dirty {
+				return nil
 			}
 			return tx.SaveAccount(ctx, acct)
 		})
@@ -430,19 +445,29 @@ func (l *Ledger) insertPlanGrant(ctx context.Context, tx *db.BillingTx, workspac
 // it has ended, the account doesn't exist yet or a server default may apply.
 func (l *Ledger) current(ctx context.Context, workspaceID string) (db.BillingAccount, db.BillingPlan, error) {
 	acct, err := l.store.GetBillingAccount(ctx, workspaceID)
-	if err == nil && l.now().Before(acct.PeriodEnd) && !(l.defaultPlan != "" && acct.PlanID == PlanFree) {
-		plan, perr := l.store.GetBillingPlan(ctx, acct.PlanID)
-		if perr != nil {
-			return db.BillingAccount{}, db.BillingPlan{}, fmt.Errorf("billing plan %q: %w", acct.PlanID, perr)
+	if err == nil && l.now().Before(acct.PeriodEnd) {
+		needsSeed := false
+		if l.defaultPlan != "" && acct.PlanID == PlanFree {
+			hasHistory, herr := l.store.BillingLedgerHasEntryTypes(ctx, workspaceID, EntryPlanChange, EntryPlanGrant)
+			if herr != nil {
+				return db.BillingAccount{}, db.BillingPlan{}, herr
+			}
+			needsSeed = !hasHistory
 		}
-		return acct, plan, nil
+		if !needsSeed {
+			plan, perr := l.store.GetBillingPlan(ctx, acct.PlanID)
+			if perr != nil {
+				return db.BillingAccount{}, db.BillingPlan{}, fmt.Errorf("billing plan %q: %w", acct.PlanID, perr)
+			}
+			return acct, plan, nil
+		}
 	}
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return db.BillingAccount{}, db.BillingPlan{}, err
 	}
 	var outAcct db.BillingAccount
 	var outPlan db.BillingPlan
-	err = l.withAccount(ctx, workspaceID, func(_ *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, _ time.Time) error {
+	err = l.withAccountOpts(ctx, workspaceID, true, false, func(_ *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, _ time.Time) error {
 		outAcct, outPlan = *a, *p
 		return nil
 	})
@@ -1140,37 +1165,42 @@ func (l *Ledger) applyPlan(ctx context.Context, tx *db.BillingTx, a *db.BillingA
 // out of the box). A workspace an admin has moved, including back to free, is left alone.
 // An empty planID or "free" does nothing.
 func (l *Ledger) SeedDefaultPlan(ctx context.Context, workspaceID, planID string) error {
-	planID = strings.TrimSpace(planID)
+	planID = strings.ToLower(strings.TrimSpace(planID))
 	if planID == "" || planID == PlanFree {
 		return nil
 	}
-	return l.withAccount(ctx, workspaceID, func(tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, now time.Time) error {
-		return l.seedPlanLocked(ctx, tx, a, p, planID, now)
+	return l.withAccountOpts(ctx, workspaceID, false, false, func(tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, now time.Time) error {
+		seeded, err := l.seedPlanLocked(ctx, tx, a, p, planID, now)
+		if err != nil || !seeded {
+			return err
+		}
+		a.UpdatedAt = now
+		return tx.SaveAccount(ctx, *a)
 	})
 }
 
 // Never replace a previous grant or an explicit downgrade, including on restart.
-func (l *Ledger) seedPlanLocked(ctx context.Context, tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, planID string, now time.Time) error {
+func (l *Ledger) seedPlanLocked(ctx context.Context, tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, planID string, now time.Time) (bool, error) {
 	if a.PlanID != PlanFree {
-		return nil
+		return false, nil
 	}
 	for _, kind := range []string{EntryPlanChange, EntryPlanGrant} {
 		if changed, err := tx.LedgerHasEntryType(ctx, kind); err != nil || changed {
-			return err
+			return false, err
 		}
 	}
 	newPlan, err := tx.Plan(ctx, planID)
 	if errors.Is(err, db.ErrNotFound) {
-		return fmt.Errorf("%w: %q", ErrUnknownPlan, planID)
+		return false, fmt.Errorf("%w: %q", ErrUnknownPlan, planID)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := l.applyPlan(ctx, tx, a, *p, newPlan, Actor{Kind: "system"}, "Default plan: "+newPlan.Name, now); err != nil {
-		return err
+		return false, err
 	}
 	*p = newPlan
-	return nil
+	return true, nil
 }
 
 // ListLedger returns ledger entries newest first; before pages below an entry id.

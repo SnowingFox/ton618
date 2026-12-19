@@ -130,6 +130,13 @@ export function CloudDevicesRow(): React.JSX.Element {
       ) : config?.enabled ? (
         <>
           <CloudSizePicker config={config} />
+          {config.provider && !config.provider.available && (
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
+              <span aria-hidden className="text-muted-foreground-3">·</span>
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning-fg/60" />
+              <span className="truncate">{config.provider.problem || "Unavailable"}</span>
+            </span>
+          )}
           <AppLink
             to="/devices/cloud"
             className="ml-auto inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md px-1 text-caption text-muted-foreground-2 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"

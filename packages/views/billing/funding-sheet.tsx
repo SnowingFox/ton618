@@ -164,6 +164,10 @@ export function FundingSheet({
   }, [open, accountQuery.data?.billingInterval]);
 
   const account = accountQuery.data;
+  const included = hasIncludedPlan(account);
+  React.useEffect(() => {
+    if (open && included) onOpenChange(false);
+  }, [open, included, onOpenChange]);
   const canManage = canManageBilling(
     meQuery.data,
     bootstrapQuery.data?.workspace,
@@ -262,7 +266,7 @@ export function FundingSheet({
     );
   };
 
-  if (hasIncludedPlan(account)) return null;
+  if (included || (open && accountQuery.isLoading)) return null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

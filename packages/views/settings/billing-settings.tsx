@@ -194,11 +194,11 @@ export function BillingSettings(): React.JSX.Element {
         returnUrl="/settings/billing"
       />
 
-      {!included && (
+      {!accountQuery.isLoading && !included && (
         <BillingPolicyCard
           account={account}
           workspace={workspace}
-          loading={accountQuery.isLoading}
+          loading={false}
           canManage={canManage}
         />
       )}

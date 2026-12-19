@@ -267,7 +267,7 @@ function CloudOwnerMenu({
     isAdminPrincipal(whoami.data) || (whoami.data?.userId && whoami.data.userId === sandbox.ownerUserId);
   if (!canManage || sandbox.state === "killing") return null;
   const running = sandbox.state === "running";
-  const canPause = running && !sandbox.busy && config?.provider?.pause !== false;
+  const canPause = running && !sandbox.busy && !sandbox.unavailable && config?.provider?.pause !== false;
   const onErr = (e: Error) => toast.error(e.message);
   return (
     <DropdownMenu
@@ -299,7 +299,7 @@ function CloudOwnerMenu({
         )}
         {running && (
           <DropdownMenuItem
-            disabled={extend.isPending}
+            disabled={extend.isPending || sandbox.unavailable}
             onClick={() =>
               extend.mutate({ id: sandbox.id, minutes: 60 }, { onSuccess: () => toast.success("Extended by 1 hour"), onError: onErr })
             }

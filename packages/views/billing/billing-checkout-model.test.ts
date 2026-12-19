@@ -29,14 +29,17 @@ describe("billing checkout availability (TON-106)", () => {
 });
 
 describe("hasIncludedPlan (TON-214)", () => {
-  test("only true when billing is not enforced and defaultPlan is a paid tier", () => {
-    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "max" })).toBe(true);
-    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "lite" })).toBe(true);
-    expect(hasIncludedPlan({ billingEnforced: true, defaultPlan: "max" })).toBe(false);
-    expect(hasIncludedPlan({ billingEnforced: true, defaultPlan: "" })).toBe(false);
-    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "free" })).toBe(false);
-    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "" })).toBe(false);
-    expect(hasIncludedPlan({})).toBe(false);
+  test("only true when billing is not enforced, checkout is unavailable, defaultPlan is paid, and workspace is not Free", () => {
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "max", planId: "max", checkout: "unavailable" })).toBe(true);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "lite", planId: "lite", checkout: "unavailable" })).toBe(true);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "max", planId: "free", checkout: "unavailable" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "lite", planId: "lite", checkout: "instant" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "max", planId: "max", stripeConfigured: true })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: true, defaultPlan: "max", planId: "max" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: true, defaultPlan: "", planId: "free" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "free", planId: "free" })).toBe(false);
+    expect(hasIncludedPlan({ billingEnforced: false, defaultPlan: "", planId: "free" })).toBe(false);
+    expect(hasIncludedPlan({ planId: "free" })).toBe(false);
     expect(hasIncludedPlan(undefined)).toBe(false);
   });
 });

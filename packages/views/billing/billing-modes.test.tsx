@@ -216,6 +216,26 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(usageHtml.toLowerCase()).not.toContain("cloud hours");
   });
 
+  test("local-mode included Lite plan marks only Free and Lite as Included, not Pro or Max", () => {
+    const litePlan = PLANS.find((p) => p.id === "lite")!;
+    const account = makeAccount({
+      planId: "lite",
+      plan: litePlan,
+      machineMinutesIncluded: 30_000,
+      modelMicrosIncluded: 20_000_000,
+      billingEnforced: false,
+      defaultPlan: "lite",
+      officialRoutes: true,
+      outOfCredits: false,
+    });
+    const qc = seedClient(account);
+    const billingHtml = renderWithClient(qc, <BillingSettings />);
+    expect(billingHtml).toContain("Included");
+    expect(billingHtml).toContain("$100");
+    expect(billingHtml).toContain("$200");
+    expect(billingHtml).not.toContain("Switch to Free");
+  });
+
   test("CloudUsageCard reports remaining allowance in machine minutes", () => {
     const cloud: CloudUsage = {
       seconds: 3600,
