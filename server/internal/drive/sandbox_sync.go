@@ -619,21 +619,6 @@ func clearSandboxDrive(ctx context.Context, execTarget target.ExecutionTarget, d
 	return nil
 }
 
-// RetireSandboxDrive flushes any unsaved local artifacts in driveDir to prevCaptainID (when set)
-// and clears the mirror so reassigning or detaching a thread can never publish stale files to a
-// different captain.
-func (s *Service) RetireSandboxDrive(ctx context.Context, execTarget target.ExecutionTarget, driveDir, workspaceID, prevCaptainID, threadID, authorName string) error {
-	if execTarget == nil || strings.TrimSpace(driveDir) == "" {
-		return nil
-	}
-	if s.Ready() && strings.TrimSpace(prevCaptainID) != "" {
-		if _, err := s.SyncSandboxPush(ctx, execTarget, driveDir, workspaceID, prevCaptainID, threadID, authorName); err != nil {
-			log.Printf("drive sync retire %s: flush to previous captain %s: %v", threadID, prevCaptainID, err)
-		}
-	}
-	return clearSandboxDrive(ctx, execTarget, driveDir)
-}
-
 // SyncSandboxPull copies files from Captain Drive into the sandbox's driveDir (e.g. /workspace/.drive).
 // Existing local files modified since the last sync are never clobbered; clean local files that were
 // deleted or renamed remotely are removed and empty subdirectories pruned.
@@ -654,10 +639,13 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 	}
 
 	manifestChanged := false
-	// If the mirror belonged to a different captain, clear it cleanly and reset the manifest so
-	// files from the previous captain never bleed into this captain's mirror.
+	// If the mirror belonged to a different captain, refuse to wipe unsaved local artifacts belonging
+	// to the previous captain; only reset cleanly once all previous files were flushed.
 	if scan.Manifest.CaptainID != "" && scan.Manifest.CaptainID != captainID {
-		log.Printf("drive sync pull %s: mirror belonged to captain %s; resetting mirror before pulling %s", captainID, scan.Manifest.CaptainID, captainID)
+		if hasUnsavedSandboxDriveFiles(scan) {
+			return 0, fmt.Errorf("sandbox drive mirror has unsaved files for captain %s; flush before pulling %s", scan.Manifest.CaptainID, captainID)
+		}
+		log.Printf("drive sync pull %s: mirror belonged to captain %s; resetting clean mirror before pulling %s", captainID, scan.Manifest.CaptainID, captainID)
 		if err := clearSandboxDrive(ctx, execTarget, driveDir); err != nil {
 			return 0, err
 		}
@@ -794,19 +782,24 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 
 	pushed := 0
 	manifestChanged := false
+	var pushErrs []error
 	if scan.Manifest.CaptainID != captainID {
 		scan.Manifest.CaptainID = captainID
 		manifestChanged = true
 	}
 	for rel, local := range scan.Files {
 		if ctx.Err() != nil {
-			return pushed, ctx.Err()
-		}
-		if local.Size > MaxFileBytes {
-			continue
+			if manifestChanged {
+				_ = writeSandboxManifest(context.Background(), execTarget, driveDir, scan.Manifest)
+			}
+			pushErrs = append(pushErrs, ctx.Err())
+			return pushed, errors.Join(pushErrs...)
 		}
 		remote, hasRemote := remoteByPath[rel]
 		if hasRemote && remote.Kind == protocol.DriveEntryKindFolder {
+			if scan.Manifest.Files[rel] != local.SHA256 {
+				pushErrs = append(pushErrs, fmt.Errorf("%s: path conflicts with remote folder", rel))
+			}
 			continue
 		}
 		if hasRemote && remote.SHA256 == local.SHA256 {
@@ -821,6 +814,10 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 		if scan.Manifest.Files[rel] == local.SHA256 {
 			continue
 		}
+		if local.Size > MaxFileBytes {
+			pushErrs = append(pushErrs, fmt.Errorf("%s: %w (%d bytes)", rel, ErrTooLarge, local.Size))
+			continue
+		}
 
 		proc, err := execTarget.ExecStream(ctx, target.ExecRequest{
 			Command: "python3",
@@ -829,6 +826,7 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 		})
 		if err != nil {
 			log.Printf("drive sync push %s/%s: open sandbox file: %v", captainID, rel, err)
+			pushErrs = append(pushErrs, fmt.Errorf("%s: open sandbox file: %w", rel, err))
 			continue
 		}
 		if proc.Stdin != nil {
@@ -868,6 +866,7 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 		<-doneErr
 		if putErr != nil || waitErr != nil {
 			log.Printf("drive sync push %s/%s: put=%v wait=%v", captainID, rel, putErr, waitErr)
+			pushErrs = append(pushErrs, fmt.Errorf("%s: %w", rel, errors.Join(putErr, waitErr)))
 			continue
 		}
 		scan.Manifest.Files[rel] = saved.SHA256
@@ -877,9 +876,10 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 	if manifestChanged {
 		if err := writeSandboxManifest(ctx, execTarget, driveDir, scan.Manifest); err != nil {
 			log.Printf("drive sync push %s: write manifest: %v", captainID, err)
+			pushErrs = append(pushErrs, fmt.Errorf("write sync manifest: %w", err))
 		}
 	}
-	return pushed, nil
+	return pushed, errors.Join(pushErrs...)
 }
 
 // SyncSandboxBidirectional pushes new/modified local files from driveDir to Captain Drive,

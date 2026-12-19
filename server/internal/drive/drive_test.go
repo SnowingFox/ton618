@@ -672,15 +672,13 @@ func TestDriveSandboxCaptainBindingAndRetire(t *testing.T) {
 		t.Fatalf("expected manifest bound to capB (%s), got %+v err=%v", capB.ID, m, err)
 	}
 
-	// Also verify SyncSandboxPull resets an un-retired mirror whose manifest belongs to capA.
-	if err := os.WriteFile(filepath.Join(driveDir, "stale-b.txt"), []byte("stale"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// SyncSandboxPull resets a clean (already-synced) mirror whose manifest belongs to capB,
+	// removing Captain B's synced files so they never bleed into Captain A's mirror.
 	if _, err := svc.SyncSandboxPull(ctx, execTarget, driveDir, ws.ID, capA.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(driveDir, "stale-b.txt")); !os.IsNotExist(err) {
-		t.Fatalf("expected Pull on captain mismatch to clear stale files from previous captain")
+	if _, err := os.Stat(filepath.Join(driveDir, "hello-b.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected Pull on clean captain mismatch to clear synced files from previous captain")
 	}
 }
 
@@ -935,3 +933,4 @@ func TestDriveMoveFolderRejectsOverlongDescendantPaths(t *testing.T) {
 		t.Fatalf("expected rolled-back destination %q not to exist, got err=%v", longDest, err)
 	}
 }
+

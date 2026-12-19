@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"path"
 	"strings"
 	"time"
 
@@ -17,7 +16,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
-	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -816,82 +814,6 @@ func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, crew)
 }
 
-func threadEffectiveDriveCaptain(t protocol.Thread) string {
-	switch {
-	case t.IsCaptain:
-		return t.ID
-	case strings.TrimSpace(t.IntegrationBotID) != "":
-		return strings.TrimSpace(t.IntegrationBotID)
-	case strings.TrimSpace(t.CaptainID) != "":
-		return strings.TrimSpace(t.CaptainID)
-	default:
-		return ""
-	}
-}
-
-// flushAndRetireThreadDriveMirror flushes `/workspace/.drive` in a running cloud sandbox to the
-// thread's PREVIOUS captain (when permitted) and clears the mirror before reassigning or detaching
-// the thread so stale files can never be published to the wrong captain.
-func (s *Server) flushAndRetireThreadDriveMirror(ctx context.Context, before protocol.Thread, nextCaptainID string) {
-	prevCap := threadEffectiveDriveCaptain(before)
-	nextCap := strings.TrimSpace(nextCaptainID)
-	if prevCap == nextCap {
-		return
-	}
-	if s.drive == nil || !s.drive.Ready() || s.db == nil || !isCloudTargetID(before.TargetID) {
-		return
-	}
-	tgtCfg, err := s.db.GetTarget(ctx, before.TargetID)
-	if err != nil {
-		return
-	}
-	_, execTarget, err := s.cloudExecTarget(ctx, tgtCfg, before.ID)
-	if err != nil || execTarget == nil {
-		return
-	}
-	flushCap := ""
-	if prevCap != "" {
-		if prevBot, bErr := s.db.GetThread(ctx, prevCap); bErr == nil && prevBot.IsCaptain && drive.CanShareCaptainDrive(before, prevBot) {
-			flushCap = prevCap
-		}
-	}
-	driveDir := s.resolveLiveCloudDriveDir(ctx, execTarget, before)
-	authorLabel := strings.TrimSpace(before.Code)
-	if authorLabel == "" {
-		authorLabel = strings.TrimSpace(before.Title)
-	}
-	if authorLabel == "" {
-		authorLabel = before.ID
-	}
-	flushCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if err := s.drive.RetireSandboxDrive(flushCtx, execTarget, driveDir, before.WorkspaceID, flushCap, before.ID, authorLabel); err != nil {
-		log.Printf("drive: retire sandbox mirror for thread %s (prev=%s next=%s): %v", before.ID, prevCap, nextCap, err)
-	}
-}
-
-func (s *Server) resolveLiveCloudDriveDir(ctx context.Context, execTarget target.ExecutionTarget, t protocol.Thread) string {
-	qRoot := target.ShellQuote(protocol.MachineWorkspaceRoot)
-	cwdHint := strings.TrimSpace(t.WorktreePath)
-	if cwdHint == "" {
-		cwdHint = strings.TrimSpace(t.Cwd)
-	}
-	qCwd := target.ShellQuote(cwdHint)
-	script := `if [ -d ` + qRoot + ` ] && [ -w ` + qRoot + ` ]; then cd ` + qRoot + ` && pwd -P; elif [ -n ` + qCwd + ` ] && [ -d ` + qCwd + ` ]; then cd ` + qCwd + ` && pwd -P; else cd "$HOME" && pwd -P; fi`
-	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
-		Command: script,
-		Shell:   true,
-		Timeout: 10 * time.Second,
-	})
-	root := protocol.MachineWorkspaceRoot
-	if err == nil && res != nil && res.ExitCode == 0 {
-		if out := strings.TrimSpace(res.Stdout); out != "" {
-			root = out
-		}
-	}
-	return path.Join(root, drive.SandboxDriveDirName)
-}
-
 // handleRecruitCaptainCrew puts an existing thread in a captain's crew. The captain's agent then
 // drives that thread, so the caller needs write access to both (TON-116).
 func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request) {
@@ -942,8 +864,8 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, "visibility_mismatch", "cannot recruit a thread shared more widely than a private captain; restrict the thread's sharing first")
 		return
 	}
-	if existing.CaptainID != captainID {
-		s.flushAndRetireThreadDriveMirror(r.Context(), existing, captainID)
+	if existing.CaptainID != captainID && !s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID) {
+		return
 	}
 
 	updated, err := s.db.SetThreadCaptain(r.Context(), threadID, captainID)
@@ -991,7 +913,9 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 		existing.Archived = true
 		updated, err = s.db.UpdateThread(r.Context(), existing)
 	} else {
-		s.flushAndRetireThreadDriveMirror(r.Context(), existing, "")
+		if !s.requireRetireThreadDriveMirror(w, r.Context(), existing, "") {
+			return
+		}
 		updated, err = s.db.SetThreadCaptain(r.Context(), threadID, "")
 	}
 	if err != nil {

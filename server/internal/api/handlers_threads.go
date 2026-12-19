@@ -1333,7 +1333,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		if existing.IsCaptain {
 			nextCap = existing.ID
 		}
-		s.flushAndRetireThreadDriveMirror(r.Context(), before, nextCap)
+		if !s.requireRetireThreadDriveMirror(w, r.Context(), before, nextCap) {
+			return
+		}
 	}
 
 	updated, err := s.db.UpdateThread(r.Context(), existing)
