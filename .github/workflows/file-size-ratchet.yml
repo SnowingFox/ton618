@@ -1,0 +1,30 @@
+name: file-size-ratchet
+
+# TON-234: Enforces the 600-line source / 1000-line test non-blank, non-comment file budget
+# and ensures config/file-size-baseline.txt only shrinks (no new entries, no raised counts).
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+      - name: Run file-size checker unit tests
+        run: bun test scripts/check-file-size.test.mjs
+      - name: Check file-size budget and shrink-only ratchet
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ]; then
+            bun scripts/check-file-size.mjs --base "$BASE"
+          else
+            bun scripts/check-file-size.mjs
+          fi
