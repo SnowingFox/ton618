@@ -104,6 +104,8 @@ func (s *Server) handleCreateSideThread(w http.ResponseWriter, r *http.Request) 
 			switch {
 			case errors.Is(err, turn.ErrSenderNotDeviceOwner):
 				writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+			case errors.Is(err, turn.ErrParentThreadUnavailable):
+				writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
 			default:
 				writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
 			}

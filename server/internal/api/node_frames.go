@@ -265,8 +265,9 @@ func (s *Server) credentialFramesAllowed(id node.NodeIdentity) error {
 
 // credentialThread returns the thread id a machine's credential request may act for: the one
 // the daemon names only when the server knows that thread runs on this very machine (its
-// workspace, and its target is the machine's target). Anything else is dropped, so a
-// credential is never minted for a thread the requesting machine does not run (TON-123).
+// workspace, and its target is the machine's target). For a cloud sandbox, both the owning main
+// thread and its read-only side threads (TON-217) resolve to the main thread; anything else is
+// dropped, so a credential is never minted for a thread the requesting machine does not run (TON-123).
 func (s *Server) credentialThread(ctx context.Context, id node.NodeIdentity, workspaceID, threadID string) string {
 	threadID = strings.TrimSpace(threadID)
 	if threadID == "" || s.db == nil || strings.TrimSpace(id.MachineID) == "" {
@@ -277,12 +278,20 @@ func (s *Server) credentialThread(ctx context.Context, id node.NodeIdentity, wor
 		return ""
 	}
 	if id.Kind == "sandbox" {
-		// A cloud sandbox acts only for the thread it serves (its live row's thread).
+		// A cloud sandbox acts only for the main thread it serves and that main thread's side threads.
 		sb, err := s.db.GetCloudSandbox(ctx, id.MachineID)
-		if err != nil || sb.WorkspaceID != workspaceID || sb.ThreadID == "" || sb.ThreadID != th.ID || sb.State.Terminal() {
+		if err != nil || sb.WorkspaceID != workspaceID || sb.ThreadID == "" || sb.State.Terminal() {
 			return ""
 		}
-		return th.ID
+		if sb.ThreadID == th.ID {
+			return th.ID
+		}
+		if strings.TrimSpace(th.ParentThreadID) != "" {
+			if parent, ok := s.sideThreadParent(ctx, th); ok && parent.ID == sb.ThreadID {
+				return parent.ID
+			}
+		}
+		return ""
 	}
 	m, err := s.db.GetMachine(ctx, id.MachineID)
 	if err != nil || m.WorkspaceID != workspaceID || strings.TrimSpace(m.TargetID) == "" || th.TargetID != m.TargetID {
@@ -291,10 +300,23 @@ func (s *Server) credentialThread(ctx context.Context, id node.NodeIdentity, wor
 	return th.ID
 }
 
+// isSideThreadRequest reports whether threadID names a side thread (strictly read-only, TON-163/TON-217).
+func (s *Server) isSideThreadRequest(ctx context.Context, workspaceID, threadID string) bool {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" || s.db == nil {
+		return false
+	}
+	th, err := s.db.GetThread(ctx, threadID)
+	if err != nil || th.WorkspaceID != workspaceID {
+		return false
+	}
+	return strings.TrimSpace(th.ParentThreadID) != ""
+}
+
 // brokerCredential maps a git credential request from a machine onto the grants broker:
 // connector github, resource repo:<owner>/<name>, action write (git push), principals the
 // requesting thread (only one the server knows runs on this machine), the machine and the
-// workspace.
+// workspace. Side threads are strictly read-only and never receive write/push credentials.
 func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialRequestPayload) (node.CredentialResultPayload, error) {
 	host := strings.ToLower(strings.TrimSpace(req.Host))
 	if host != "github.com" && host != "www.github.com" {
@@ -314,9 +336,15 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	sideThread := s.isSideThreadRequest(ctx, workspaceID, req.ThreadID)
+	if sideThread && strings.EqualFold(strings.TrimSpace(req.Action), string(grants.ActionWrite)) {
+		return node.CredentialResultPayload{}, errors.New("side threads are read-only and cannot receive write credentials")
+	}
 	var principals []grants.PrincipalRef
 	if t := s.credentialThread(ctx, id, workspaceID, req.ThreadID); t != "" {
 		principals = append(principals, grants.PrincipalRef{Type: "thread", ID: t})
+	} else if sideThread {
+		return node.CredentialResultPayload{}, errors.New("side thread does not belong to this node")
 	}
 	if id.MachineID != "" && id.Kind == "machine" {
 		principals = append(principals, grants.PrincipalRef{Type: "machine", ID: id.MachineID})
@@ -335,7 +363,7 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 		Principals:  principals,
 		Purpose:     purpose,
 	}
-	if strings.TrimSpace(req.Action) == string(grants.ActionRead) {
+	if sideThread || strings.EqualFold(strings.TrimSpace(req.Action), string(grants.ActionRead)) {
 		breq.Action = grants.ActionRead
 	}
 	cred, err := s.grants.Credential(ctx, breq)

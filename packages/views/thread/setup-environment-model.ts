@@ -68,6 +68,8 @@ export interface SetupEnvironmentView {
   errorReason?: string;
   /** Single inline fix action when phase === "error". */
   fix?: { kind: CheckoutFix; label: string };
+  /** True when rendering a side thread whose harness & runtime are locked to its parent (TON-217). */
+  isSideThread?: boolean;
   /**
    * phase === "error" only: the turn ran anyway without the checkout (a captain in its home,
    * TON-140), so the line is a quiet note on that turn and never stands in for its work.
@@ -86,6 +88,8 @@ export interface SetupEnvironmentView {
 export interface SetupEnvironmentOptions {
   /** Thread runs in the cloud (the "Continue in cloud" fix is replaced by "Retry"). */
   isCloud?: boolean;
+  /** Thread is a side thread (runtime is locked to parent, so "Continue in cloud" becomes "Retry"). */
+  isSideThread?: boolean;
   /** Thread branch name (used for worktree step detail when synthesizing fallback steps). */
   branch?: string;
   /** Project setup script (previews a pending "Run setup" step when applicable). */
@@ -314,6 +318,7 @@ function resolveElapsedMs(status: ThreadCheckoutStatus): number | undefined {
  */
 export function sandboxSetupNote(sandbox: ThreadCheckoutStatus["sandbox"]): string | undefined {
   if (!sandbox) return undefined;
+  if (sandbox.sharedAttached) return "attached";
   if (sandbox.noCode) return "no project code in the sandbox";
   if (sandbox.snapshotUnavailable) return "Project snapshot unavailable · setting up from scratch";
   if (sandbox.resumed) return "resumed sandbox";
@@ -397,12 +402,20 @@ export function setupEnvironmentView(
     // ("Cloud changes applied · 5 files · 1 conflict (README.md.cloud)").
     const soleApply =
       resolvedSteps.length === 1 && resolvedSteps[0]?.id === "cloud_changes_applied" ? resolvedSteps[0] : undefined;
+    const sharedCode = status.sandbox?.sharedWithCode?.trim();
+    const readyTitle = soleApply
+      ? soleApply.label
+      : sharedCode
+        ? `Shared sandbox with ${sharedCode}`
+        : status.sandbox?.sharedAttached
+          ? "Shared sandbox"
+          : "Set up environment";
     return {
       phase: "ready",
       rawPhase: "ready",
       repo,
       targetName,
-      title: soleApply ? soleApply.label : "Set up environment",
+      title: readyTitle,
       ...cloudExtras,
       ...(soleApply?.detail ? { sandboxNote: soleApply.detail } : {}),
       path: compactCheckoutPath(status.path),
@@ -415,7 +428,7 @@ export function setupEnvironmentView(
 
   if (status.phase === "error") {
     let fix = status.fix;
-    if (fix === "use_cloud" && opts.isCloud) fix = "retry";
+    if (fix === "use_cloud" && (opts.isCloud || opts.isSideThread)) fix = "retry";
     const kind = fix ?? "retry";
     const serverSteps =
       status.steps && status.steps.length > 0 ? normalizeServerSteps(status.steps, "error") : [];
@@ -435,6 +448,7 @@ export function setupEnvironmentView(
       error,
       errorReason: reason,
       fix: { kind, label: FIX_LABELS[kind] },
+      ...(opts.isSideThread ? { isSideThread: true } : {}),
       ...cloudExtras,
       ...(status.continued ? { continued: true } : {}),
       startedAt: status.startedAt,

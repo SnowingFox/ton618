@@ -74,12 +74,15 @@ export function CloudTargetFooter({
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<"summary" | "runtime">("summary");
-  const sandboxQuery = useThreadSandbox(thread.id);
+  // Side threads share their parent thread's sandbox (TON-217); keying the queries on the owner
+  // thread keeps both API fetches and cloud_sandbox.updated WS patches live in sync.
+  const sandboxOwnerId = thread.parentThreadId || thread.id;
+  const sandboxQuery = useThreadSandbox(sandboxOwnerId);
   const configQuery = useCloudConfig();
   const sandbox = sandboxQuery.data ?? null;
   const state = cloudStateMeta(sandbox, sandboxStatus?.stage);
   // Only need the last record for the history link after the live sandbox has gone away.
-  const usageQuery = useThreadCloudUsage(thread.id, { enabled: open && !sandbox });
+  const usageQuery = useThreadCloudUsage(sandboxOwnerId, { enabled: open && !sandbox });
   const { refetch: refetchSandbox } = sandboxQuery;
   // A sandbox that started or ended while the popover was closed: refresh on open.
   React.useEffect(() => {
@@ -273,7 +276,7 @@ export function CloudFooterSummary({
         <CloudMetricsPanel key={live.id} sandboxId={live.id} hardware={hardware} enabled={open} />
       )}
       <div className="flex flex-col p-1.5">
-        {!readOnly && (
+        {!readOnly && !thread.parentThreadId && (
           <button
             type="button"
             data-slot="footer-switch-runtime"

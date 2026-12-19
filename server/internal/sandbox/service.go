@@ -160,16 +160,19 @@ type Service struct {
 	noPrepare        bool
 	agentBinary      func(arch string) ([]byte, error)
 
-	mu            sync.Mutex
-	services      map[string]*svcEntry
-	order         []string
-	conns         map[string]Conn // sandbox id → live connection (access token in memory)
-	leases        map[string]*lease
-	building      map[string]bool // snapshot ids being built in this process
-	deletingSnaps bool            // background released-snapshot delete worker is active
-	deleteDirty   bool            // another release arrived while the delete worker ran
-	setup         SetupRunner
-	saver         WorkSaver
+	mu             sync.Mutex
+	services       map[string]*svcEntry
+	order          []string
+	conns          map[string]Conn // sandbox id → live connection (access token in memory)
+	leases         map[string]*sandboxLease
+	leaseSeq       uint64
+	threadLocks    map[string]*threadLock // owner thread id → context-cancellable Ensure lock
+	sandboxOpLocks map[string]*opLock     // sandbox id → lease transition serialization lock
+	building       map[string]bool        // snapshot ids being built in this process
+	deletingSnaps  bool                   // background released-snapshot delete worker is active
+	deleteDirty    bool                   // another release arrived while the delete worker ran
+	setup          SetupRunner
+	saver          WorkSaver
 
 	stop chan struct{}
 	wg   sync.WaitGroup
@@ -190,7 +193,8 @@ func New(o Options) *Service {
 		scope: o.Scope, serverWS: o.ServerWSURL, publicURLMissing: o.PublicURLMissing, onSandbox: o.OnSandbox, onSnapshot: o.OnSnapshot,
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
 		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary,
-		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*lease{}, building: map[string]bool{},
+		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{},
+		threadLocks: map[string]*threadLock{}, sandboxOpLocks: map[string]*opLock{}, building: map[string]bool{},
 		stop: make(chan struct{})}
 }
 
@@ -252,7 +256,7 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		ThreadID: r.ThreadID, ProjectID: r.ProjectID, ProjectName: r.ProjectName, Provider: r.Provider, ProviderLabel: ProviderLabel(r.Provider),
 		ServiceID: r.ServiceID, ServiceName: r.ServiceName, RequestID: r.RequestID, ProviderRef: r.ProviderRef, Region: r.Region,
 		Template: r.Template, StartedFrom: r.StartedFrom, Size: r.Size, VCPU: r.VCPU, MemoryMB: r.MemoryMB, DiskMB: r.DiskMB,
-		State: r.State, StateReason: r.StateReason, Busy: r.BusyHolder != "", PauseMode: r.PauseMode,
+		State: r.State, StateReason: r.StateReason, Busy: r.State == protocol.CloudSandboxRunning && (r.BusyHolder != "" || s.Busy(r.ID)), PauseMode: r.PauseMode,
 		AgentConnected: r.AgentConnectedAt != nil, RequestedAt: rfc(r.RequestedAt), StartedAt: rfcPtr(r.StartedAt),
 		LastRunningAt: rfcPtr(r.LastRunningAt), LastActiveAt: rfcPtr(r.LastActiveAt), ExpiresAt: rfcPtr(r.ExpiresAt),
 		PausedAt: rfcPtr(r.PausedAt), EndedAt: rfcPtr(r.EndedAt), EndReason: r.EndReason, RunSeconds: r.RunSeconds,

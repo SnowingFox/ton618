@@ -122,7 +122,8 @@ func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request,
 	if capturedSync && s.cloud != nil {
 		go s.cloud.EndThreadNoSave(context.WithoutCancel(ctx), updated.ID, protocol.CloudEndMoved)
 	} else {
-		s.endCloudSandbox(ctx, updated.ID, protocol.CloudEndMoved)
+		preMoveCwd := firstNonEmptyString(strings.TrimSpace(before.WorktreePath), strings.TrimSpace(before.Cwd))
+		s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, preMoveCwd)
 	}
 	if s.coordinator != nil {
 		actx, cancel := context.WithTimeout(ctx, 30*time.Second)

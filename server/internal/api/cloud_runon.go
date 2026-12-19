@@ -57,12 +57,19 @@ func (s *Server) turnMayUseCloud(ctx context.Context, p auth.Principal) bool {
 
 // endCloudSandbox ends a thread's live sandbox (it moved to a device, was archived or deleted).
 func (s *Server) endCloudSandbox(ctx context.Context, threadID, reason string) {
+	s.endCloudSandboxWithCwd(ctx, threadID, reason, "")
+}
+
+// endCloudSandboxWithCwd ends a thread's live sandbox, carrying a pre-move sandbox checkout hint
+// so pre-kill WIP commit/push can still run after UpdateThread cleared Cwd/WorktreePath.
+func (s *Server) endCloudSandboxWithCwd(ctx context.Context, threadID, reason, checkoutHint string) {
 	if s.cloud == nil {
 		return
 	}
+	endCtx := sandbox.WithCheckoutHint(context.WithoutCancel(ctx), checkoutHint)
 	// In the background: a moved or archived thread's work is saved (commit + push) first, and
 	// the request that ended it doesn't wait on that.
-	go s.cloud.EndThread(context.WithoutCancel(ctx), threadID, reason)
+	go s.cloud.EndThread(endCtx, threadID, reason)
 }
 
 // errSandboxNotRunning: a cloud thread's sandbox is paused, ended or not started; target routes
@@ -94,14 +101,23 @@ func (s *Server) cloudExecTarget(ctx context.Context, tgtCfg protocol.ExecutionT
 	return cfg, et, nil
 }
 
-// execTargetForThread is execTargetFor for a thread: a cloud thread resolves to its sandbox.
+// execTargetForThread is execTargetFor for a thread: a cloud thread (or its side thread) resolves
+// to the owner thread's sandbox.
 func (s *Server) execTargetForThread(ctx context.Context, t protocol.Thread) (protocol.ExecutionTarget, target.ExecutionTarget, error) {
 	if isCloudTargetID(t.TargetID) {
 		tgtCfg, err := s.db.GetTarget(ctx, t.TargetID)
 		if err != nil {
 			return protocol.ExecutionTarget{}, nil, err
 		}
-		return s.cloudExecTarget(ctx, tgtCfg, t.ID)
+		ownerID := t.ID
+		if strings.TrimSpace(t.ParentThreadID) != "" {
+			parent, ok := s.sideThreadParent(ctx, t)
+			if !ok {
+				return tgtCfg, nil, errSandboxNotRunning
+			}
+			ownerID = parent.ID
+		}
+		return s.cloudExecTarget(ctx, tgtCfg, ownerID)
 	}
 	return s.execTargetFor(ctx, t.TargetID)
 }
@@ -136,7 +152,19 @@ func (s *Server) withCloudThread(r *http.Request) context.Context {
 	}
 	if tid := strings.TrimSpace(r.URL.Query().Get("threadId")); tid != "" {
 		if th, err := s.db.GetThread(ctx, tid); err == nil && allowed(th) {
-			return context.WithValue(ctx, cloudThreadKey{}, th.ID)
+			ownerID := th.ID
+			if strings.TrimSpace(th.ParentThreadID) != "" {
+				// Side threads are strictly read-only: never route mutating target requests via a side thread.
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					return ctx
+				}
+				parent, ok := s.sideThreadParent(ctx, th)
+				if !ok {
+					return ctx
+				}
+				ownerID = parent.ID
+			}
+			return context.WithValue(ctx, cloudThreadKey{}, ownerID)
 		}
 		return ctx
 	}

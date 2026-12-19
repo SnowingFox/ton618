@@ -447,6 +447,7 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 	if s.coordinator != nil && s.coordinator.IsTurnActive(bot.ID) {
 		_ = s.coordinator.CancelTurn(ctx, bot.ID)
 	}
+	s.cancelSideTurns(ctx, bot.WorkspaceID, bot.ID)
 	if err := s.archiveBotCrew(ctx, bot.WorkspaceID, bot.ID); err != nil {
 		handleDBError(w, err, "archive crew failed")
 		return
@@ -455,6 +456,7 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "bot not found")
 		return
 	}
+	s.endCloudSandbox(ctx, bot.ID, protocol.CloudEndThreadDeleted)
 	if s.realtimeHub != nil {
 		ev := protocol.WorkspaceEvent{
 			WorkspaceID: bot.WorkspaceID,

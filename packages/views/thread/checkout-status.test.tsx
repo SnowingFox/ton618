@@ -463,6 +463,33 @@ describe("SetupEnvironmentLine", () => {
     expect(expanded).toContain("0.6s");
   });
 
+  test("shared cloud sandbox attach renders quiet 'Shared sandbox with TH-7 · attached' (not setting up from scratch)", () => {
+    const view = setupEnvironmentView(
+      {
+        phase: "ready",
+        repo: "ton618",
+        path: "/workspace",
+        elapsedMs: 120,
+        sandbox: {
+          sandboxId: "sbx_shared",
+          requestId: "req_shared",
+          startedFrom: "template",
+          sharedWithCode: "TH-7",
+          sharedAttached: true,
+        },
+        steps: [
+          { id: "sandbox_reuse", label: "Shared sandbox with TH-7", status: "completed", detail: "attached · sbx_shared" },
+          { id: "harness_config", label: "Configure harness", status: "completed", detail: "claude · read-only" },
+        ],
+      },
+      { now, isCloud: true },
+    )!;
+    const collapsed = renderToStaticMarkup(<SetupEnvironmentLine view={view} />);
+    expect(collapsed).toContain("Shared sandbox with TH-7");
+    expect(collapsed).toContain("attached");
+    expect(collapsed).not.toContain("setting up from scratch");
+  });
+
   test("error: a status line with a hint of the error tone and exactly one quiet inline fix", () => {
     const view = setupEnvironmentView({
       phase: "error",
