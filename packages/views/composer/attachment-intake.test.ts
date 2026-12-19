@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Ton618ApiClient, type TurnAttachment } from "@ton618/core";
+import { Ton618ApiClient, type ClipboardPaste, type TurnAttachment } from "@ton618/core";
 import {
   createAttachmentIntake,
   mergeComposerAttachmentItems,
@@ -722,3 +722,106 @@ describe("createAttachmentIntake", () => {
     expect(intake.getPending()[0]?.retryable).toBe(true);
   });
 });
+
+describe("createAttachmentIntake large-text paste collapse (TON-220)", () => {
+  test("short plain-text paste stays inline; >= 5 lines and >= 500-char 1-line pastes collapse", () => {
+    const added: TurnAttachment[] = [];
+    const pastes: ClipboardPaste[] = [];
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onLargeTextPaste: (paste) => pastes.push(paste),
+    });
+
+    const shortEv = pasteEvent([], "one\ntwo\nthree\nfour");
+    expect(intake.paste(shortEv)).toBeNull();
+    expect(shortEv.prevented).toBe(false);
+    expect(pastes).toHaveLength(0);
+
+    const fiveLineText = "line1\nline2\nline3\nline4\nline5";
+    const multiEv = pasteEvent([], fiveLineText);
+    expect(intake.paste(multiEv)).toBeNull();
+    expect(multiEv.prevented).toBe(true);
+    expect(pastes).toHaveLength(1);
+    expect(pastes[0]?.lineCount).toBe(5);
+    expect(pastes[0]?.text).toBe(fiveLineText);
+
+    const oneBigLine = `{"json":"${"k".repeat(600)}"}`;
+    const oneLineEv = pasteEvent([], oneBigLine);
+    expect(intake.paste(oneLineEv)).toBeNull();
+    expect(oneLineEv.prevented).toBe(true);
+    expect(pastes).toHaveLength(2);
+    expect(pastes[1]?.lineCount).toBe(1);
+    expect(pastes[1]?.text).toBe(oneBigLine);
+  });
+
+  test("raw-paste bypass lets large text paste inline once and resets for the next paste", () => {
+    const pastes: ClipboardPaste[] = [];
+    let bypass = true;
+    const intake = createAttachmentIntake({
+      getCount: () => 0,
+      onLargeTextPaste: (paste) => pastes.push(paste),
+      shouldBypassLargeTextPaste: () => {
+        const res = bypass;
+        bypass = false;
+        return res;
+      },
+    });
+
+    const bigText = "1\n2\n3\n4\n5\n6";
+    const bypassedEv = pasteEvent([], bigText);
+    intake.paste(bypassedEv);
+    expect(bypassedEv.prevented).toBe(false);
+    expect(pastes).toHaveLength(0);
+
+    const normalEv = pasteEvent([], bigText);
+    intake.paste(normalEv);
+    expect(normalEv.prevented).toBe(true);
+    expect(pastes).toHaveLength(1);
+  });
+
+  test("image/file paste regression: files without large text attach normally, OS filename lists do not spawn chips", async () => {
+    const added: TurnAttachment[] = [];
+    const pastes: ClipboardPaste[] = [];
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onLargeTextPaste: (paste) => pastes.push(paste),
+    });
+
+    // Image only -> attaches image, no clipboard chip.
+    const imgEv = pasteEvent([png("screen.png")]);
+    await intake.paste(imgEv);
+    expect(imgEv.prevented).toBe(true);
+    expect(added).toHaveLength(1);
+    expect(pastes).toHaveLength(0);
+
+    // 5 files copied from Finder whose text/plain is only their 5 filenames -> attaches files, no bogus chip.
+    const finderFiles = [1, 2, 3, 4, 5].map((n) => textFile(`doc-${n}.txt`, `body-${n}`));
+    const finderEv = pasteEvent(finderFiles, finderFiles.map((f) => f.name).join("\n"));
+    await intake.paste(finderEv);
+    expect(finderEv.prevented).toBe(true);
+    expect(added).toHaveLength(6);
+    expect(pastes).toHaveLength(0);
+
+    // Rich paste carrying both an image and genuine multi-line text -> attaches image AND collapses text.
+    const richText = "a\nb\nc\nd\ne\nf";
+    const richEv = pasteEvent([png("rich.png")], richText);
+    await intake.paste(richEv);
+    expect(richEv.prevented).toBe(true);
+    expect(added).toHaveLength(7);
+    expect(pastes).toHaveLength(1);
+    expect(pastes[0]?.text).toBe(richText);
+
+    // Even when file uploads are disabled (no onAdd), pasting 5 files with OS filenames does not create a bogus chip.
+    const textOnlyPastes: ClipboardPaste[] = [];
+    const textOnlyIntake = createAttachmentIntake({
+      getCount: () => 0,
+      onLargeTextPaste: (paste) => textOnlyPastes.push(paste),
+    });
+    const textOnlyFinderEv = pasteEvent(finderFiles, finderFiles.map((f) => `/tmp/${f.name}`).join("\n"));
+    expect(textOnlyIntake.paste(textOnlyFinderEv)).toBeNull();
+    expect(textOnlyPastes).toHaveLength(0);
+  });
+});
+

@@ -36,7 +36,7 @@ export interface SideThreadViewProps {
   /** Jump back to the parent thread's conversation. */
   onOpenParent?: () => void;
   /** `/side` typed inside the side thread opens a sibling side thread. */
-  onNewSideThread?: (question: string) => void;
+  onNewSideThread?: (question: string) => boolean | void;
   className?: string;
 }
 

@@ -8,6 +8,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import { Skeleton, cn } from "@ton618/ui";
+import { isModifiedLinkClick, useThreadNavigation } from "../entities";
 import { AppLink } from "../navigation";
 import { ISSUE_STATUS_LABEL, issueNeedsYou, isIssueClosed } from "./issue-model";
 import { BotAvatar, IssueStatusIcon, type BotIdentity } from "./issue-primitives";
@@ -35,12 +36,18 @@ function ContextRowSkeleton({ label, avatar }: { label: string; avatar?: boolean
 
 function CaptainRow({ captain }: { captain: BotIdentity & { code?: string } }) {
   const prefetchThread = usePrefetchThread();
+  const openThreadInPane = useThreadNavigation();
   return (
     <AppLink
       to={`/bots/${captain.id}`}
       data-slot="thread-context-captain"
       onMouseEnter={() => prefetchThread(captain.id)}
       onFocus={() => prefetchThread(captain.id)}
+      onClick={(e) => {
+        if (!openThreadInPane || isModifiedLinkClick(e)) return;
+        e.preventDefault();
+        openThreadInPane(captain.id, true);
+      }}
       title={`Open captain ${captain.name}`}
       className={ROW}
     >

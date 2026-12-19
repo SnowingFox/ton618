@@ -487,16 +487,20 @@ export function resolveComposerPrimaryControl(params: {
   isStreaming: boolean;
   value: string;
   hasAttachments: boolean;
+  hasClipboardPastes?: boolean;
 }): ComposerPrimaryControl {
   const trimmed = params.value.trim();
+  const hasPastes = Boolean(params.hasClipboardPastes);
   let hasInput = false;
   if (hasLeadingSideToken(trimmed)) {
-    hasInput = stripLeadingSideToken(trimmed).trim().length > 0;
+    hasInput = stripLeadingSideToken(trimmed).trim().length > 0 || hasPastes;
   } else if (hasLeadingPlanToken(trimmed)) {
     hasInput =
-      stripLeadingPlanToken(trimmed).trim().length > 0 || params.hasAttachments;
+      stripLeadingPlanToken(trimmed).trim().length > 0 ||
+      params.hasAttachments ||
+      hasPastes;
   } else {
-    hasInput = trimmed.length > 0 || params.hasAttachments;
+    hasInput = trimmed.length > 0 || params.hasAttachments || hasPastes;
   }
   return params.isStreaming && !hasInput ? "stop" : "send";
 }
@@ -525,14 +529,16 @@ export function resolveComposerSubmitAction(params: {
   value: string;
   isStreaming: boolean;
   hasAttachments: boolean;
+  hasClipboardPastes?: boolean;
   availableSkills?: readonly SkillEntry[];
 }): ComposerSubmitAction {
   const trimmed = params.value.trim();
+  const hasPastes = Boolean(params.hasClipboardPastes);
   const availableSkills = params.availableSkills ?? [];
 
   if (hasLeadingSideToken(trimmed)) {
     const question = stripLeadingSideToken(trimmed).trim();
-    if (!question) return { type: "none" };
+    if (!question && !hasPastes) return { type: "none" };
     return { type: "side", question };
   }
 
@@ -540,13 +546,13 @@ export function resolveComposerSubmitAction(params: {
   if (outcomes) {
     const rest = (outcomes[1] ?? "").trim();
     // `/outcomes new <goal>` (or `/outcomes <goal>`) goes to the captain as a message: it runs
-    // the guided creation. `/outcomes` alone (or `list`) opens the Outcomes tab.
+    // the guided creation. `/outcomes` alone (or `list`) always opens the Outcomes tab.
     if (!rest || /^(list|ls)$/i.test(rest)) return { type: "outcomes", goal: "" };
-    const goal = rest.replace(/^new\s+/i, "").trim();
-    if (!goal) return { type: "outcomes", goal: "" };
+    const goal = rest.replace(/^new(?:\s+|$)/i, "").trim();
+    if (!goal && !hasPastes) return { type: "outcomes", goal: "" };
     // Marked as a command (TON-176): the transcript shows the `/outcomes new` token, the
     // captain still reads the plain "New outcome: <goal>" text.
-    const text = outcomeKickoffText(goal);
+    const text = goal ? outcomeKickoffText(goal) : "";
     const intent = "outcome_new" as const;
     if (params.isStreaming) return { type: "steer", text, planMode: false, skills: [], intent };
     return { type: "submit", text, planMode: false, skills: [], intent };
@@ -554,7 +560,7 @@ export function resolveComposerSubmitAction(params: {
 
   if (hasLeadingPlanToken(trimmed)) {
     const rest = stripLeadingPlanToken(trimmed).trim();
-    if (!rest && !params.hasAttachments) {
+    if (!rest && !params.hasAttachments && !hasPastes) {
       return { type: "none" };
     }
     const skills = extractSkillMentions(rest, availableSkills);
@@ -576,7 +582,7 @@ export function resolveComposerSubmitAction(params: {
     }
   }
 
-  if (!trimmed && !params.hasAttachments) {
+  if (!trimmed && !params.hasAttachments && !hasPastes) {
     return { type: "none" };
   }
 

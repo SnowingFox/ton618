@@ -82,7 +82,7 @@ import {
   stripLeadingPlanToken,
   type ComposerSubmitMeta,
 } from "../composer/composer-logic";
-import { ThreadEntityResolverProvider } from "../entities";
+import { ThreadEntityResolverProvider, ThreadNavigationProvider } from "../entities";
 import {
   extractPullRequestRefsFromBlocks,
   resolvePullRequestRefs,
@@ -97,6 +97,7 @@ import {
   type PendingNeedsYou,
 } from "../workspace-panel";
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
+import { usePaneUrlSync } from "../workspace-panel/use-pane-url-sync";
 import { useDraftParam } from "./use-draft-param";
 import {
   ActivityPanel,
@@ -520,7 +521,7 @@ function ThreadPageContent({
     if (hasLeadingPlanToken(currentDraft)) {
       const stripped = stripLeadingPlanToken(currentDraft);
       if (stripped.trim()) composer.setDraft(targetThreadId, stripped);
-      else composer.clearDraft(targetThreadId);
+      else composer.clearDraft(targetThreadId, { keepClipboardPastes: true });
     }
   }, []);
 
@@ -544,7 +545,7 @@ function ThreadPageContent({
           hasLeadingPlanToken(currentDraft) &&
           stripLeadingPlanToken(currentDraft).trim() === ""
         ) {
-          composer.clearDraft(thread.id);
+          composer.clearDraft(thread.id, { keepClipboardPastes: true });
         }
       }
       return;
@@ -804,11 +805,11 @@ function ThreadPageContent({
 
   const enqueueLocalPending = React.useCallback(
     (targetThreadId: string, text: string, attachments?: TurnAttachment[]) => {
-      const trimmed = text.trim();
-      if (!trimmed && (!attachments || attachments.length === 0)) return;
+      const hasText = text.trim().length > 0;
+      if (!hasText && (!attachments || attachments.length === 0)) return;
       useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
         id: newId(),
-        text: trimmed,
+        text: hasText ? text : "",
         attachments: attachments && attachments.length > 0 ? [...attachments] : undefined,
         turnId: activeTurnId,
         baseline: 0,
@@ -918,6 +919,7 @@ function ThreadPageContent({
               }
               // The server routed the message into the live turn: show it pending → delivered.
               const trimmed = text.trim();
+              const messageText = trimmed ? text : "";
               if (outgoingAttachments.length > 0) {
                 useThreadStreamStore
                   .getState()
@@ -932,7 +934,7 @@ function ThreadPageContent({
                   ?.steers ?? [];
               useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
                 id: newId(),
-                text: trimmed,
+                text: messageText,
                 attachments:
                   outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
                 turnId: res.turnId,
@@ -968,6 +970,7 @@ function ThreadPageContent({
             // auto-merge & send as soon as the slot frees — never toast 409!
             if (errorCode(err) === "turn_already_active") {
               const trimmed = text.trim();
+              const messageText = trimmed ? text : "";
               const queueId = newId();
               const turnId = activeTurnId;
               const baseline = turnId
@@ -985,7 +988,7 @@ function ThreadPageContent({
               }
               useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
                 id: queueId,
-                text: trimmed,
+                text: messageText,
                 attachments: att,
                 turnId,
                 baseline,
@@ -993,7 +996,7 @@ function ThreadPageContent({
                 createdAt: Date.now(),
               });
               steerTurn.mutate(
-                { threadId: targetThreadId, text: trimmed, attachments: att },
+                { threadId: targetThreadId, text: messageText, attachments: att },
                 {
                   onSuccess: (receipt) => {
                     if (att && receipt?.steerId) {
@@ -1096,6 +1099,7 @@ function ThreadPageContent({
     if (!threadId) return;
     const targetThreadId = threadId;
     const trimmed = text.trim();
+    const messageText = trimmed ? text : "";
     const fromComposer = options?.fromComposer ?? true;
     const composer = useComposerStore.getState();
     const baseAttachments = fromComposer
@@ -1117,7 +1121,7 @@ function ThreadPageContent({
       fromComposer &&
       trimmed &&
       questionRouting.answerAsOther &&
-      questionRouting.submitText(trimmed)
+      questionRouting.submitText(messageText)
     ) {
       clearDraft(targetThreadId);
       return;
@@ -1134,7 +1138,7 @@ function ThreadPageContent({
       useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? []
     ).some((q) => q.localOnly && q.acknowledgedAt === undefined);
     if (existingLocal) {
-      enqueueLocalPending(targetThreadId, trimmed, steerAttachments);
+      enqueueLocalPending(targetThreadId, messageText, steerAttachments);
       return;
     }
 
@@ -1156,7 +1160,7 @@ function ThreadPageContent({
     }
     useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
       id,
-      text: trimmed,
+      text: messageText,
       attachments: steerAttachments,
       turnId,
       baseline,
@@ -1164,7 +1168,7 @@ function ThreadPageContent({
       createdAt: Date.now(),
     });
     steerTurn.mutate(
-      { threadId: targetThreadId, text: trimmed, attachments: steerAttachments, intent: meta?.intent },
+      { threadId: targetThreadId, text: messageText, attachments: steerAttachments, intent: meta?.intent },
       {
         onSuccess: (receipt) => {
           if (steerAttachments && receipt?.steerId) {
@@ -1209,7 +1213,7 @@ function ThreadPageContent({
             return;
           }
           useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
-          restoreToComposer(trimmed, steerAttachments);
+          restoreToComposer(messageText, steerAttachments);
           toast.error(err.message);
         },
       },
@@ -1272,6 +1276,7 @@ function ThreadPageContent({
               const primaryId = pending[0]!.id;
               const extraIds = new Set(pending.slice(1).map((p) => p.id));
               const trimmed = merged.text.trim();
+              const messageText = trimmed ? merged.text : "";
               if (merged.attachments && merged.attachments.length > 0) {
                 useThreadStreamStore
                   .getState()
@@ -1291,7 +1296,7 @@ function ThreadPageContent({
                     q.id === primaryId
                       ? {
                           ...q,
-                          text: trimmed,
+                          text: messageText,
                           attachments: merged.attachments,
                           turnId: res.turnId,
                           baseline: turnSteers.filter((s) => s.trim() === trimmed).length,
@@ -1590,13 +1595,14 @@ function ThreadPageContent({
   // composer also lands here, so `/side` inside one opens a sibling.
   const creatingSideRef = React.useRef(false);
   const handleSide = React.useCallback(
-    (question?: string, fromMainComposer = true) => {
-      if (!threadId || creatingSideRef.current) return;
-      const trimmed = (question ?? "").trim();
+    (question?: string, fromMainComposer = true): boolean => {
+      if (!threadId || creatingSideRef.current) return false;
+      const hasQuestion = (question ?? "").trim().length > 0;
+      const sideText = hasQuestion ? (question ?? "") : "";
       // Images pasted into the main composer go with the side question, not the next turn.
-      const sideAttachments = fromMainComposer && trimmed ? sideChatUploadAttachments(attachments) : [];
+      const sideAttachments = fromMainComposer && hasQuestion ? sideChatUploadAttachments(attachments) : [];
       creatingSideRef.current = true;
-      if (fromMainComposer && trimmed) {
+      if (fromMainComposer && hasQuestion) {
         clearDraft(threadId);
         for (const att of sideAttachments) removeAttachment(att.id, threadId);
       }
@@ -1605,19 +1611,19 @@ function ThreadPageContent({
         {
           threadId,
           input: {
-            message: trimmed || undefined,
+            message: sideText || undefined,
             attachments: sideAttachments.length > 0 ? sideAttachments : undefined,
           },
         },
         {
           onSuccess: (side) => {
             creatingSideRef.current = false;
-            if (trimmed || sideAttachments.length > 0) {
+            if (hasQuestion || sideAttachments.length > 0) {
               // The question shows at once while the detail loads (optimistic, CLAUDE.md).
               useThreadStreamStore.getState().addOptimisticTurn(side.id, {
                 id: `optimistic-${newId()}`,
                 threadId: side.id,
-                userMessage: trimmed,
+                userMessage: sideText,
                 attachments: sideAttachments.length > 0 ? sideAttachments : undefined,
                 harness: side.harness,
                 modelKey: side.modelKey,
@@ -1632,13 +1638,14 @@ function ThreadPageContent({
           },
           onError: (err) => {
             creatingSideRef.current = false;
-            if (fromMainComposer && trimmed) {
-              restoreToComposer(`/side ${trimmed}`, sideAttachments.length > 0 ? sideAttachments : undefined);
+            if (fromMainComposer && hasQuestion) {
+              restoreToComposer(`/side ${sideText}`, sideAttachments.length > 0 ? sideAttachments : undefined);
             }
             toast.error(`Couldn't open a side thread: ${err.message}`);
           },
         },
       );
+      return true;
     },
     [threadId, panelDefaults, openWorkspacePanel, clearDraft, attachments, removeAttachment, createSideThread, restoreToComposer],
   );
@@ -1682,6 +1689,25 @@ function ThreadPageContent({
     [threadId, panelDefaults, openWorkspacePanel],
   );
 
+  // Clicking another thread reference from inside this thread opens it as an interactive tab
+  // in the right workspace pane (TON-219). Guards against self-nesting the current thread.
+  const handleOpenThreadInPane = React.useCallback(
+    (targetThreadId: string) => {
+      const clean = targetThreadId.trim();
+      if (!threadId || !clean) return;
+      if (clean === threadId) {
+        if (threadLayout.mode !== "docked") closeWorkspacePanel();
+        scrollToBottomRef.current?.("smooth");
+        return;
+      }
+      getWorkspacePanelStore().openThreadTab(threadId, clean, panelDefaults);
+      openWorkspacePanel();
+    },
+    [threadId, panelDefaults, openWorkspacePanel, closeWorkspacePanel, threadLayout.mode],
+  );
+
+  const activeWorkspacePanelTab = useThreadWorkspacePanelState(threadId, panelDefaults).activeTab;
+
   // Deep link: /bots/:id?issue=TON-3 (the issue tab's "Copy link") opens that issue tab once.
   // The code is resolved to the issue id first so the tab dedupes with list clicks (which
   // open `issue:<id>`); if the lookup fails the tab opens by the raw code. The param is
@@ -1689,6 +1715,20 @@ function ThreadPageContent({
   // aborts an in-flight lookup (also on thread switch, so no tab opens on the wrong bot).
   const [searchParams, setSearchParams] = useSearchParams();
   const issueParam = searchParams.get("issue");
+
+  // Sync `?pane=thread:<id>` / `?pane=side:<id>` with the right workspace pane (reload/back/forward/resize).
+  usePaneUrlSync({
+    threadId,
+    closeOnBack: !isBot || threadLayout.mode !== "docked",
+    layoutMode: threadLayout.mode,
+    panelDefaults,
+    panelOpen: effectiveWorkspacePanelOpen,
+    activeTab: activeWorkspacePanelTab,
+    openPanel: openWorkspacePanel,
+    closePanel: closeWorkspacePanel,
+    searchParams,
+    setSearchParams,
+  });
 
   // `?draft=<text>` (e.g. an outcome's "Edit in chat") seeds this thread's composer once.
   useDraftParam(threadId, searchParams, setSearchParams);
@@ -2020,7 +2060,7 @@ function ThreadPageContent({
   const openIntegrationNotice = () => {
     if (!threadId || !integrationNotice) return;
     if (integrationNotice.threadId) {
-      nav.push(`/threads/${integrationNotice.threadId}`);
+      handleOpenThreadInPane(integrationNotice.threadId);
       return;
     }
     getWorkspacePanelStore().openTab(threadId, "integrations", panelDefaults);
@@ -2028,8 +2068,7 @@ function ThreadPageContent({
   };
   // Captain chat with the Overview out of view (panel closed or on another tab): one pill says
   // how many crew are working and opens the Overview.
-  const panelTab = useThreadWorkspacePanelState(isBot ? threadId : undefined, panelDefaults).activeTab;
-  const overviewInView = effectiveWorkspacePanelOpen && panelTab === "overview";
+  const overviewInView = effectiveWorkspacePanelOpen && activeWorkspacePanelTab === "overview";
   const workingCrew = useWorkingThreadCount(isBot ? crewQuery.data : undefined);
   const crewPillPresence = usePresence(
     isBot && !overviewInView && workingCrew > 0 && !switchingThread ? workingCrew : null,
@@ -2088,12 +2127,14 @@ function ThreadPageContent({
 
   return (
     <ThreadReadOnlyContext.Provider value={readOnly}>
+    <ThreadNavigationProvider onOpenThread={handleOpenThreadInPane}>
     <ThreadEntityResolverProvider
       projectId={thread?.projectId}
       captainId={isBot ? threadId : thread?.captainId}
       threadId={threadId}
       repoPRs={entityPRs}
       onSelectIssue={handleSelectIssue}
+      onNavigateThread={handleOpenThreadInPane}
     >
     <div
       ref={threadLayout.containerRef}
@@ -3034,7 +3075,7 @@ function ThreadPageContent({
           onOpenWorkspaceFile={(p) => openFileTab(threadId, p)}
           onOpenWorkspaceChanges={() => handleOpenDiff()}
           isCloud={onCloud}
-          onNavigateThread={(id) => nav.push(`/threads/${id}`)}
+          onNavigateThread={handleOpenThreadInPane}
           onOpenEditBotDialog={
             isBot ? () => openEditCaptainDialog(threadId) : undefined
           }
@@ -3056,6 +3097,7 @@ function ThreadPageContent({
       />
     </div>
     </ThreadEntityResolverProvider>
+    </ThreadNavigationProvider>
     </ThreadReadOnlyContext.Provider>
   );
 }

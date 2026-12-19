@@ -15,6 +15,7 @@ import {
   usePlatform,
   useThread,
   useRewindTurn,
+  type ClipboardPaste,
   type RewindTurnResult,
   type TurnAttachment,
   type ChatBlock,
@@ -59,6 +60,16 @@ import {
 } from "../composer/composer-logic";
 import { isFileCardAttachment } from "../composer/mention-tokens";
 import { MentionChip } from "../composer/mention-chip";
+import { ClipboardPasteStrip } from "../composer/clipboard-paste-chip";
+import {
+  RAW_PASTE_SHORTCUT_WINDOW_MS,
+  createClipboardPaste,
+  expandClipboardPasteIntoText,
+  isOnlyPastedFileNames,
+  isRawPasteShortcut,
+  serializeComposerTextWithPastes,
+  shouldCollapsePastedText,
+} from "../composer/clipboard-pastes";
 import {
   BypassPermissionNotice,
   isBypassPermissionError,
@@ -605,7 +616,12 @@ export const TurnView = React.memo(function TurnView({
   const [copiedAssistant, setCopiedAssistant] = React.useState(false);
   const [editingUser, setEditingUser] = React.useState(false);
   const [editDraft, setEditDraft] = React.useState(userMessageText);
+  const editDraftRef = React.useRef(editDraft);
+  editDraftRef.current = editDraft;
   const [editAttachments, setEditAttachments] = React.useState<TurnAttachment[]>([]);
+  const [editClipboardPastes, setEditClipboardPastes] = React.useState<ClipboardPaste[]>([]);
+  const editRawPasteUntilRef = React.useRef(0);
+  const editSelectionRef = React.useRef<{ start: number; end: number } | undefined>(undefined);
   const originalAttachmentIdsRef = React.useRef<Set<string>>(new Set());
   const editTextareaRef = React.useRef<HTMLTextAreaElement>(null);
   const editFileInputRef = React.useRef<HTMLInputElement>(null);
@@ -628,13 +644,16 @@ export const TurnView = React.memo(function TurnView({
     const existing = turn.attachments ?? [];
     originalAttachmentIdsRef.current = new Set(existing.map((a) => a.id));
     setEditAttachments(existing);
+    setEditClipboardPastes([]);
     setEditDraft(userMessageText);
+    editSelectionRef.current = undefined;
     setEditingUser(true);
     window.requestAnimationFrame(() => {
       const el = editTextareaRef.current;
       if (el) {
         el.focus();
         el.setSelectionRange(el.value.length, el.value.length);
+        editSelectionRef.current = { start: el.value.length, end: el.value.length };
       }
     });
   };
@@ -643,6 +662,7 @@ export const TurnView = React.memo(function TurnView({
     setEditingUser(false);
     setEditDraft(userMessageText);
     setEditAttachments([]);
+    setEditClipboardPastes([]);
   };
 
   const addEditFiles = async (files: readonly File[]) => {
@@ -657,11 +677,40 @@ export const TurnView = React.memo(function TurnView({
 
   const handleEditPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const files = extractClipboardFiles(event.clipboardData);
+    const plainText = event.clipboardData?.getData("text/plain") ?? "";
+    const bypassRaw =
+      editRawPasteUntilRef.current > 0 && Date.now() <= editRawPasteUntilRef.current;
+    editRawPasteUntilRef.current = 0;
+
+    if (!bypassRaw && !isOnlyPastedFileNames(plainText, files) && shouldCollapsePastedText(plainText)) {
+      event.preventDefault();
+      setEditClipboardPastes((prev) => [...prev, createClipboardPaste(plainText)]);
+    }
     if (files.length === 0) return;
-    const hasText = Boolean(event.clipboardData?.getData("text/plain"));
-    if (!hasText) event.preventDefault();
+    if (!plainText || isOnlyPastedFileNames(plainText, files)) event.preventDefault();
     void addEditFiles(files);
   };
+
+  const handleExpandEditPaste = React.useCallback((paste: ClipboardPaste) => {
+    const { nextValue, nextCaret } = expandClipboardPasteIntoText(
+      editDraftRef.current,
+      paste.text,
+      editSelectionRef.current,
+    );
+    setEditClipboardPastes((prev) => prev.filter((p) => p.id !== paste.id));
+    setEditDraft(nextValue);
+    editSelectionRef.current = { start: nextCaret, end: nextCaret };
+    window.requestAnimationFrame(() => {
+      const node = editTextareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(nextCaret, nextCaret);
+    });
+  }, []);
+
+  const handleRemoveEditPaste = React.useCallback((id: string) => {
+    setEditClipboardPastes((prev) => prev.filter((p) => p.id !== id));
+  }, []);
 
   const handleEditFilePick = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files ? Array.from(event.target.files) : [];
@@ -674,9 +723,9 @@ export const TurnView = React.memo(function TurnView({
     // Read at submit time: subscribing re-rendered every mounted turn on each composer change.
     const { harness, modelKey, routeId, effort, fastMode, planMode, permissionMode } =
       useComposerStore.getState();
-    const trimmed = editDraft.trim();
+    const trimmed = serializeComposerTextWithPastes(editDraft.trim(), editClipboardPastes);
     const visibleEditAttachments = editAttachments.filter((a) => a.kind !== "skill");
-    if ((!trimmed && visibleEditAttachments.length === 0) || editTurn.isPending) return;
+    if ((!trimmed.trim() && visibleEditAttachments.length === 0) || editTurn.isPending) return;
     // Reuse already-stored images/files by ID (and blobId for uploads) without re-sending their
     // bytes; only newly pasted/picked attachments carry `dataUrl`. The stored compact URL is a
     // reference, never re-sent as image data (TON-87).
@@ -719,6 +768,7 @@ export const TurnView = React.memo(function TurnView({
         onSuccess: () => {
           setEditingUser(false);
           setEditAttachments([]);
+          setEditClipboardPastes([]);
         },
         onError: (err) => toast.error(err.message),
       },
@@ -1070,13 +1120,32 @@ export const TurnView = React.memo(function TurnView({
                     ))}
                 </div>
               )}
+              <ClipboardPasteStrip
+                pastes={editClipboardPastes}
+                onExpand={handleExpandEditPaste}
+                onRemove={handleRemoveEditPaste}
+                slotPrefix="edit-message"
+                className="p-0"
+              />
               <textarea
                 ref={editTextareaRef}
                 rows={1}
                 value={editDraft}
-                onChange={(e) => setEditDraft(e.target.value)}
+                onChange={(e) => {
+                  const pos = e.target.selectionStart ?? e.target.value.length;
+                  editSelectionRef.current = { start: pos, end: e.target.selectionEnd ?? pos };
+                  setEditDraft(e.target.value);
+                }}
+                onSelect={(e) => {
+                  const pos = e.currentTarget.selectionStart ?? 0;
+                  editSelectionRef.current = { start: pos, end: e.currentTarget.selectionEnd ?? pos };
+                }}
                 onPaste={handleEditPaste}
                 onKeyDown={(e) => {
+                  if (isRawPasteShortcut(e)) {
+                    editRawPasteUntilRef.current = Date.now() + RAW_PASTE_SHORTCUT_WINDOW_MS;
+                    return;
+                  }
                   if (e.key === "Escape") {
                     e.preventDefault();
                     cancelEditingUser();
@@ -1110,6 +1179,7 @@ export const TurnView = React.memo(function TurnView({
                     type="button"
                     disabled={
                       (!editDraft.trim() &&
+                        editClipboardPastes.length === 0 &&
                         editAttachments.every((a) => a.kind === "skill")) ||
                       editTurn.isPending
                     }
@@ -1127,14 +1197,14 @@ export const TurnView = React.memo(function TurnView({
               <div
                 data-slot="user-message"
                 onDoubleClick={readOnly ? undefined : startEditingUser}
-                className="max-w-full rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
+                className="max-w-full min-w-0 rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
               >
                 {turn.attachments && turn.attachments.length > 0 && (
                   <AttachmentThumbnails attachments={turn.attachments} />
                 )}
                 {(turn.planMode || outcomeCommand || userMessageText) && (
                   <CollapsibleMessageText>
-                    <p className="whitespace-pre-wrap break-words">
+                    <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                       {outcomeCommand ? <OutcomeCommandToken /> : turn.planMode && <PlanToken />}
                       {userMessageText && (
                         <InlineHighlightedText
@@ -1605,7 +1675,7 @@ export const TurnView = React.memo(function TurnView({
                         )}
                         {steerText && (
                           <CollapsibleMessageText>
-                            <p className="whitespace-pre-wrap break-words">
+                            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                               {steerCommand && <OutcomeCommandToken />}
                               <InlineHighlightedText
                                 text={steerCommand ? outcomeCommandGoal(steerText) : steerText}
@@ -1656,7 +1726,7 @@ export const TurnView = React.memo(function TurnView({
                     className="max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
                   >
                     <CollapsibleMessageText>
-                      <p className="whitespace-pre-wrap break-words">{steerText}</p>
+                      <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{steerText}</p>
                     </CollapsibleMessageText>
                   </div>
                 );

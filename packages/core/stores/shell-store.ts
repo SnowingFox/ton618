@@ -120,6 +120,8 @@ export interface ShellState {
   /** Per-bot workspace panel open state (absent = `workspacePanelOpenByKind.bot`). */
   workspacePanelOpenByBot: Record<string, boolean>;
   workspacePanelWidth: number;
+  /** Whether the right workspace panel is temporarily expanded to a wider split. */
+  workspacePanelExpanded: boolean;
   commandMenuOpen: boolean;
   welcomeDismissed: boolean;
 }
@@ -138,6 +140,8 @@ export interface ShellActions {
   setBotWorkspacePanelOpen: (botId: string, open: boolean) => void;
   toggleBotWorkspacePanel: (botId: string) => void;
   setWorkspacePanelWidth: (width: number) => void;
+  setWorkspacePanelExpanded: (expanded: boolean) => void;
+  toggleWorkspacePanelExpanded: () => void;
   setCommandMenuOpen: (open: boolean) => void;
   toggleCommandMenu: () => void;
   setWelcomeDismissed: (dismissed: boolean) => void;
@@ -155,6 +159,7 @@ export const DEFAULT_SHELL_STATE: ShellState = {
   workspacePanelOpenByKind: { bot: DEFAULT_BOT_WORKSPACE_PANEL_OPEN, thread: false },
   workspacePanelOpenByBot: {},
   workspacePanelWidth: WORKSPACE_PANEL_WIDTH_DEFAULT,
+  workspacePanelExpanded: false,
   commandMenuOpen: false,
   welcomeDismissed: false,
 };
@@ -228,6 +233,14 @@ export const useShellStore = create<ShellStore>()(
 
       setWorkspacePanelWidth: (width) =>
         set({ workspacePanelWidth: clampWorkspacePanelWidth(width) }),
+
+      setWorkspacePanelExpanded: (workspacePanelExpanded) =>
+        set({ workspacePanelExpanded }),
+
+      toggleWorkspacePanelExpanded: () =>
+        set((state) => ({
+          workspacePanelExpanded: !state.workspacePanelExpanded,
+        })),
 
       setCommandMenuOpen: (commandMenuOpen) => set({ commandMenuOpen }),
 

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useApi, type TurnAttachment } from "@ton618/core";
+import { useApi, type ClipboardPaste, type TurnAttachment } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import {
   createPreviewObjectUrl,
@@ -17,6 +17,11 @@ import {
   type ProcessFilesResult,
   type ProcessSingleAttachmentOptions,
 } from "./attachments";
+import {
+  createClipboardPaste,
+  isOnlyPastedFileNames,
+  shouldCollapsePastedText,
+} from "./clipboard-pastes";
 
 /** The parts of a React/DOM paste event the intake reads. */
 export interface PasteEventLike {
@@ -56,6 +61,10 @@ export interface AttachmentIntakeOptions {
   getCount: () => number;
   /** Receives each accepted attachment once processing completes. Without it the intake ignores every event. */
   onAdd?: (attachment: TurnAttachment) => void;
+  /** Receives collapsed large plain-text pastes (`>= 5` lines or `>= 500` chars). */
+  onLargeTextPaste?: (paste: ClipboardPaste) => void;
+  /** Return true to keep the next large text paste inline (e.g. `Cmd/Ctrl+Shift+V`). */
+  shouldBypassLargeTextPaste?: () => boolean;
   /** Receives validation or processing errors. Defaults to an error toast. */
   onError?: (message: string) => void;
   /** Called when the drag-over state flips, for the drop overlay. */
@@ -471,11 +480,27 @@ export function createAttachmentIntake(options: AttachmentIntakeOptions): Attach
   return {
     addFiles,
     paste(event) {
-      if (!options.onAdd) return null;
+      // Always inspect clipboard files first so OS-synthesized filename lists never turn into
+      // bogus Clipboard chips even in composers that disable file attachments.
       const files = extractClipboardFiles(event.clipboardData);
-      if (files.length === 0) return null;
-      // Keep the text when the clipboard carries both (e.g. copied from a web page).
-      if (!event.clipboardData?.getData("text/plain")) event.preventDefault();
+      const plainText = event.clipboardData?.getData("text/plain") ?? "";
+      const onlyFileNames = isOnlyPastedFileNames(plainText, files);
+      const bypassText = options.onLargeTextPaste
+        ? Boolean(options.shouldBypassLargeTextPaste?.())
+        : false;
+      const collapseText =
+        Boolean(options.onLargeTextPaste) &&
+        !bypassText &&
+        !onlyFileNames &&
+        shouldCollapsePastedText(plainText);
+      if (collapseText) {
+        event.preventDefault();
+        options.onLargeTextPaste?.(createClipboardPaste(plainText));
+      }
+      if (!options.onAdd || files.length === 0) return null;
+      // Keep the text when the clipboard carries both (e.g. copied from a web page),
+      // unless it was only OS-generated filenames or already collapsed above.
+      if (!plainText || onlyFileNames) event.preventDefault();
       return addFiles(files);
     },
     dragEnter(event) {
@@ -523,6 +548,10 @@ export interface UseAttachmentIntakeOptions {
   attachments: readonly TurnAttachment[];
   onAdd?: (attachment: TurnAttachment) => void;
   onRemove?: (id: string) => void;
+  /** Receives collapsed large plain-text pastes (`>= 5` lines or `>= 500` chars). */
+  onLargeTextPaste?: (paste: ClipboardPaste) => void;
+  /** Return true to keep the next large text paste inline (e.g. `Cmd/Ctrl+Shift+V`). */
+  shouldBypassLargeTextPaste?: () => boolean;
   /** Invoked automatically once all processing attachments finish after `queueSend()`. */
   onDeferredSend?: () => void;
   /** Return focus to the text box after a drop or a pick. */
@@ -548,6 +577,8 @@ export function useAttachmentIntake({
   attachments,
   onAdd,
   onRemove,
+  onLargeTextPaste,
+  shouldBypassLargeTextPaste,
   onDeferredSend,
   focusInput,
   scopeKey,
@@ -577,6 +608,8 @@ export function useAttachmentIntake({
     hasProcessing: false,
     onAdd,
     onRemove,
+    onLargeTextPaste,
+    shouldBypassLargeTextPaste,
     onDeferredSend,
     focusInput,
     deleteUploadedBlob: deleteUploadedBlobProp,
@@ -588,21 +621,34 @@ export function useAttachmentIntake({
     hasProcessing: latest.current.hasProcessing,
     onAdd,
     onRemove,
+    onLargeTextPaste,
+    shouldBypassLargeTextPaste,
     onDeferredSend,
     focusInput,
     deleteUploadedBlob: deleteUploadedBlobProp,
     api,
   };
 
+  const enabled = Boolean(onAdd);
+  const hasLargeTextPaste = Boolean(onLargeTextPaste);
+
   const intake = React.useMemo(
     () =>
       createAttachmentIntake({
         getCount: () => latest.current.count,
-        onAdd: (att) => {
-          handoffRef.current.set(att.id, att);
-          setHandoffVersion((v) => v + 1);
-          latest.current.onAdd?.(att);
-        },
+        onAdd: enabled
+          ? (att) => {
+              handoffRef.current.set(att.id, att);
+              setHandoffVersion((v) => v + 1);
+              latest.current.onAdd?.(att);
+            }
+          : undefined,
+        onLargeTextPaste: hasLargeTextPaste
+          ? (paste) => latest.current.onLargeTextPaste?.(paste)
+          : undefined,
+        shouldBypassLargeTextPaste: hasLargeTextPaste
+          ? () => Boolean(latest.current.shouldBypassLargeTextPaste?.())
+          : undefined,
         onDraggingChange: setIsDraggingFiles,
         onStateChange: (next) => setPendingRecords(next),
         onWaitingToSendChange: setIsWaitingToSend,
@@ -612,7 +658,7 @@ export function useAttachmentIntake({
         createPreviewUrl,
         revokePreviewUrl,
       }),
-    [processFile, uploadBlob, createPreviewUrl, revokePreviewUrl],
+    [enabled, hasLargeTextPaste, processFile, uploadBlob, createPreviewUrl, revokePreviewUrl],
   );
 
   // Reset in-flight jobs and revoke object URLs on unmount or thread/side-chat switch.
@@ -700,8 +746,6 @@ export function useAttachmentIntake({
     });
   }, [attachments, pendingRecords, handoffVersion, intake]);
 
-  const enabled = Boolean(onAdd);
-
   const remove = React.useCallback(
     (id: string) => {
       const handoffAtt = handoffRef.current.get(id);
@@ -776,7 +820,7 @@ export function useAttachmentIntake({
     queueSend,
     cancelQueuedSend,
     onPaste: (event: React.ClipboardEvent<HTMLElement>) => {
-      if (enabled) void intake.paste(event);
+      if (enabled || hasLargeTextPaste) void intake.paste(event);
     },
     onFileInputChange: (event: React.ChangeEvent<HTMLInputElement>) => {
       const files = event.target.files ? Array.from(event.target.files) : [];

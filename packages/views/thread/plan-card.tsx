@@ -99,7 +99,7 @@ export function PlanCard({
     if (hasLeadingPlanToken(currentDraft)) {
       const stripped = stripLeadingPlanToken(currentDraft);
       if (stripped.trim()) composer.setDraft(threadId, stripped);
-      else composer.clearDraft(threadId);
+      else composer.clearDraft(threadId, { keepClipboardPastes: true });
     }
     decidePlan.mutate(
       {

@@ -39,9 +39,95 @@ export function mergeRestoredDraft(text: string, current: string | undefined): s
 
 export const EMPTY_ATTACHMENTS: TurnAttachment[] = [];
 
+/** A collapsed large plain-text paste stored as a compact chip in the composer (TON-220). */
+export interface ClipboardPaste {
+  id: string;
+  /** Full normalized pasted text (CRLF → LF), preserved verbatim for serialization. */
+  text: string;
+  /** Number of content lines (at least 1; a single trailing newline does not add an extra line). */
+  lineCount: number;
+  /** Character length of `text`. */
+  charCount: number;
+  /** UTF-8 byte size of `text`. */
+  byteSize: number;
+}
+
+export const EMPTY_CLIPBOARD_PASTES: ClipboardPaste[] = [];
+
+const MAX_PERSISTED_CLIPBOARD_PASTE_BYTES = 128 * 1024;
+const MAX_PERSISTED_CLIPBOARD_TOTAL_BYTES = 512 * 1024;
+
+function isValidClipboardPaste(item: unknown): item is ClipboardPaste {
+  if (!item || typeof item !== "object") return false;
+  const p = item as Partial<ClipboardPaste>;
+  return (
+    typeof p.id === "string" &&
+    p.id.length > 0 &&
+    typeof p.text === "string" &&
+    typeof p.lineCount === "number" &&
+    Number.isFinite(p.lineCount) &&
+    p.lineCount >= 1 &&
+    typeof p.charCount === "number" &&
+    Number.isFinite(p.charCount) &&
+    p.charCount >= 0 &&
+    typeof p.byteSize === "number" &&
+    Number.isFinite(p.byteSize) &&
+    p.byteSize >= 0
+  );
+}
+
+function normalizeClipboardPastesMap(
+  byThread: unknown,
+): Record<string, ClipboardPaste[]> {
+  if (!byThread || typeof byThread !== "object" || Array.isArray(byThread)) {
+    return {};
+  }
+  const out: Record<string, ClipboardPaste[]> = {};
+  for (const [key, value] of Object.entries(byThread as Record<string, unknown>)) {
+    if (!Array.isArray(value)) continue;
+    const valid = value.filter(isValidClipboardPaste);
+    if (valid.length > 0) out[key] = valid;
+  }
+  return out;
+}
+
+function pruneClipboardPastesForStorage(
+  byThread: Record<string, ClipboardPaste[]> | null | undefined,
+): Record<string, ClipboardPaste[]> {
+  const safeMap = normalizeClipboardPastesMap(byThread);
+  // Prioritize the most recently updated threads and their newest pastes first; once the total
+  // localStorage budget is full, stop admitting older threads so stale pastes never displace
+  // newer active ones.
+  const keptEntries: Array<[string, ClipboardPaste[]]> = [];
+  let totalBytes = 0;
+  let budgetExhausted = false;
+  for (const [key, list] of Object.entries(safeMap).reverse()) {
+    if (budgetExhausted) break;
+    const keptReversed: ClipboardPaste[] = [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const item = list[i]!;
+      const bytes = item.byteSize > 0 ? item.byteSize : item.text.length;
+      if (bytes > MAX_PERSISTED_CLIPBOARD_PASTE_BYTES) continue;
+      if (totalBytes + bytes > MAX_PERSISTED_CLIPBOARD_TOTAL_BYTES) {
+        budgetExhausted = true;
+        break;
+      }
+      totalBytes += bytes;
+      keptReversed.push(item);
+    }
+    if (keptReversed.length > 0) keptEntries.push([key, keptReversed.reverse()]);
+  }
+  const out: Record<string, ClipboardPaste[]> = {};
+  for (const [key, list] of keptEntries.reverse()) {
+    out[key] = list;
+  }
+  return out;
+}
+
 export interface ComposerState {
   draftsByThread: Record<string, string>;
   attachmentsByThread: Record<string, TurnAttachment[]>;
+  clipboardPastesByThread: Record<string, ClipboardPaste[]>;
   harness: HarnessId;
   modelKey: string;
   routeId: string;
@@ -60,7 +146,7 @@ export interface ComposerState {
 
 export interface ComposerActions {
   setDraft: (threadId: string, text: string) => void;
-  clearDraft: (threadId: string) => void;
+  clearDraft: (threadId: string, options?: { keepClipboardPastes?: boolean }) => void;
   /**
    * Put a message back in a thread's composer (rewind, an unsent queued message, a failed
    * send): its text goes before the current draft and its attachments before the current
@@ -89,6 +175,10 @@ export interface ComposerActions {
   removeAttachment: (attachmentId: string, threadId?: string) => void;
   setAttachments: (attachments: TurnAttachment[], threadId?: string) => void;
   clearAttachments: (threadId?: string) => void;
+  addClipboardPaste: (paste: ClipboardPaste, threadId?: string) => void;
+  removeClipboardPaste: (pasteId: string, threadId?: string) => void;
+  setClipboardPastes: (pastes: ClipboardPaste[], threadId?: string) => void;
+  clearClipboardPastes: (threadId?: string) => void;
   setSelectedProjectId: (projectId: string | null) => void;
   setSelectedTargetId: (targetId: string | null) => void;
   setSelectedBranch: (branch: string | null) => void;
@@ -116,6 +206,7 @@ export type ComposerStore = ComposerState & ComposerActions;
 export const DEFAULT_COMPOSER_STATE: ComposerState = {
   draftsByThread: {},
   attachmentsByThread: {},
+  clipboardPastesByThread: {},
   harness: "claude-code",
   modelKey: "",
   routeId: "",
@@ -148,13 +239,25 @@ export const useComposerStore = create<ComposerStore>()(
           },
         })),
 
-      clearDraft: (threadId) =>
+      clearDraft: (threadId, options) =>
         set((state) => {
           const key = threadId || NEW_THREAD_DRAFT_KEY;
-          if (!(key in state.draftsByThread)) return state;
-          const next = { ...state.draftsByThread };
-          delete next[key];
-          return { draftsByThread: next };
+          const pastesMap = normalizeClipboardPastesMap(state.clipboardPastesByThread);
+          const hasDraft = key in state.draftsByThread;
+          const clearPastes = !options?.keepClipboardPastes && key in pastesMap;
+          if (!hasDraft && !clearPastes) return state;
+          const patch: Partial<ComposerState> = {};
+          if (hasDraft) {
+            const next = { ...state.draftsByThread };
+            delete next[key];
+            patch.draftsByThread = next;
+          }
+          if (clearPastes) {
+            const nextPastes = { ...pastesMap };
+            delete nextPastes[key];
+            patch.clipboardPastesByThread = nextPastes;
+          }
+          return patch;
         }),
 
       restoreDraft: (threadId, text, attachments) =>
@@ -180,12 +283,26 @@ export const useComposerStore = create<ComposerStore>()(
       claimLegacyNewThreadDraft: (key) =>
         set((state) => {
           if (key === NEW_THREAD_DRAFT_KEY) return state;
+          const pastesMap = normalizeClipboardPastesMap(state.clipboardPastesByThread);
           const legacy = state.draftsByThread[NEW_THREAD_DRAFT_KEY];
-          if (legacy === undefined) return state;
-          const next = { ...state.draftsByThread };
-          delete next[NEW_THREAD_DRAFT_KEY];
-          if (!(next[key] ?? "").trim() && legacy.trim()) next[key] = legacy;
-          return { draftsByThread: next };
+          const legacyPastes = pastesMap[NEW_THREAD_DRAFT_KEY];
+          if (legacy === undefined && legacyPastes === undefined) return state;
+          const patch: Partial<ComposerState> = {};
+          if (legacy !== undefined) {
+            const next = { ...state.draftsByThread };
+            delete next[NEW_THREAD_DRAFT_KEY];
+            if (!(next[key] ?? "").trim() && legacy.trim()) next[key] = legacy;
+            patch.draftsByThread = next;
+          }
+          if (legacyPastes !== undefined) {
+            const nextPastes = { ...pastesMap };
+            delete nextPastes[NEW_THREAD_DRAFT_KEY];
+            if ((nextPastes[key]?.length ?? 0) === 0 && legacyPastes.length > 0) {
+              nextPastes[key] = legacyPastes;
+            }
+            patch.clipboardPastesByThread = nextPastes;
+          }
+          return patch;
         }),
 
       setHarness: (harness) => set({ harness }),
@@ -285,6 +402,54 @@ export const useComposerStore = create<ComposerStore>()(
           };
         }),
 
+      addClipboardPaste: (paste, threadId) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          const pastesMap = normalizeClipboardPastesMap(state.clipboardPastesByThread);
+          const prev = pastesMap[key] ?? [];
+          const nextList = [
+            ...prev.filter((item) => item.id !== paste.id),
+            paste,
+          ];
+          // Re-insert `key` at the end so object key order tracks most-recent activity.
+          const nextMap = { ...pastesMap };
+          delete nextMap[key];
+          nextMap[key] = nextList;
+          return { clipboardPastesByThread: nextMap };
+        }),
+
+      removeClipboardPaste: (pasteId, threadId) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          const pastesMap = normalizeClipboardPastesMap(state.clipboardPastesByThread);
+          const prev = pastesMap[key];
+          if (!prev) return state;
+          const nextList = prev.filter((item) => item.id !== pasteId);
+          const nextMap = { ...pastesMap };
+          delete nextMap[key];
+          if (nextList.length > 0) nextMap[key] = nextList;
+          return { clipboardPastesByThread: nextMap };
+        }),
+
+      setClipboardPastes: (pastes, threadId) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          const nextMap = { ...normalizeClipboardPastesMap(state.clipboardPastesByThread) };
+          delete nextMap[key];
+          if (pastes.length > 0) nextMap[key] = pastes;
+          return { clipboardPastesByThread: nextMap };
+        }),
+
+      clearClipboardPastes: (threadId) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          const pastesMap = normalizeClipboardPastesMap(state.clipboardPastesByThread);
+          if (!(key in pastesMap)) return state;
+          const nextMap = { ...pastesMap };
+          delete nextMap[key];
+          return { clipboardPastesByThread: nextMap };
+        }),
+
       setSelectedProjectId: (selectedProjectId) => set({ selectedProjectId }),
 
       setSelectedTargetId: (selectedTargetId) => set({ selectedTargetId }),
@@ -326,14 +491,34 @@ export const useComposerStore = create<ComposerStore>()(
       // v4: permission picker removed from the composer toolbar; always default to Skip permissions.
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<ComposerState>;
+        const clipboardPastesByThread = normalizeClipboardPastesMap(
+          state.clipboardPastesByThread,
+        );
         if (version < 4) {
-          return { ...state, permissionMode: DEFAULT_PERMISSION_MODE };
+          return {
+            ...state,
+            clipboardPastesByThread,
+            permissionMode: DEFAULT_PERMISSION_MODE,
+          };
         }
-        return state;
+        return { ...state, clipboardPastesByThread };
+      },
+      merge: (persistedState, currentState) => {
+        const incoming = (persistedState ?? {}) as Partial<ComposerState>;
+        return {
+          ...currentState,
+          ...incoming,
+          clipboardPastesByThread: normalizeClipboardPastesMap(
+            incoming.clipboardPastesByThread,
+          ),
+        };
       },
       storage: createJSONStorage(() => createCoreZustandStorage()),
       partialize: (state) => ({
         draftsByThread: state.draftsByThread,
+        clipboardPastesByThread: pruneClipboardPastesForStorage(
+          state.clipboardPastesByThread,
+        ),
         harness: state.harness,
         modelKey: state.modelKey,
         routeId: state.routeId,

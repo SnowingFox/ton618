@@ -176,6 +176,7 @@ export {
   SideSheetBack,
   useSideSheetPresentation,
   clampSideSheetWidth,
+  computeExpandedSideSheetWidth,
   SIDE_SHEET_DEFAULT_WIDTH,
   SIDE_SHEET_MIN_WIDTH,
   SIDE_SHEET_MAX_WIDTH,

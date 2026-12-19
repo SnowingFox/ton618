@@ -43,7 +43,7 @@ export function mergeQueuedSteers(
   items: readonly Pick<QueuedSteer, "text" | "attachments">[],
 ): { text: string; attachments?: TurnAttachment[] } {
   const texts = items
-    .map((item) => item.text.trim())
+    .map((item) => (item.text.trim().length > 0 ? item.text : ""))
     .filter((t) => t.length > 0);
   const attachments: TurnAttachment[] = [];
   for (const item of items) {

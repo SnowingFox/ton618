@@ -41,9 +41,13 @@ export function useWorkspacePanelOpenState({
 
   const [narrowPanelOpen, setNarrowPanelOpen] = React.useState(false);
 
-  // Reset narrow overlay/fullscreen sheet when changing threads or growing to docked width
+  // Reset narrow overlay/fullscreen sheet when switching to a different thread or growing to docked width
+  const prevThreadForNarrowRef = React.useRef(threadId);
   React.useEffect(() => {
-    setNarrowPanelOpen(false);
+    if (prevThreadForNarrowRef.current !== threadId) {
+      prevThreadForNarrowRef.current = threadId;
+      setNarrowPanelOpen(false);
+    }
   }, [threadId]);
   React.useEffect(() => {
     if (layoutMode === "docked") setNarrowPanelOpen(false);

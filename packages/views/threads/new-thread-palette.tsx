@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronDown, ChevronRight, Cloud, GitBranch, Laptop } from "lucide-react";
 import {
+  EMPTY_CLIPBOARD_PASTES,
   newThreadDraftKey,
   useBootstrap,
   useCloudConfig,
@@ -10,6 +11,7 @@ import {
   useProjects,
   useTargets,
   useWorkspaceStore,
+  type ClipboardPaste,
   type ExecutionTarget,
   type Project,
 } from "@ton618/core";
@@ -31,6 +33,17 @@ import {
   toast,
 } from "@ton618/ui";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
+import { extractClipboardFiles } from "../composer/attachments";
+import { ClipboardPasteStrip } from "../composer/clipboard-paste-chip";
+import {
+  RAW_PASTE_SHORTCUT_WINDOW_MS,
+  createClipboardPaste,
+  expandClipboardPasteIntoText,
+  isOnlyPastedFileNames,
+  isRawPasteShortcut,
+  serializeComposerTextWithPastes,
+  shouldCollapsePastedText,
+} from "../composer/clipboard-pastes";
 import { getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
 import { findModelEntry, isModelSelectable, pickCompatibleModel } from "../model-picker/model-compat";
 import { useNavigation } from "../navigation";
@@ -116,6 +129,17 @@ function NewThreadPaletteBody({
   const draft = useComposerStore((s) => s.draftsByThread[draftKey] ?? "");
   const setDraft = useComposerStore((s) => s.setDraft);
   const clearDraft = useComposerStore((s) => s.clearDraft);
+  const clipboardPastes = useComposerStore(
+    (s) => s.clipboardPastesByThread?.[draftKey] ?? EMPTY_CLIPBOARD_PASTES,
+  );
+  const addClipboardPaste = useComposerStore((s) => s.addClipboardPaste);
+  const removeClipboardPaste = useComposerStore((s) => s.removeClipboardPaste);
+  const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const rawPasteUntilRef = React.useRef(0);
+  const lastSelectionRef = React.useRef<{ start: number; end: number } | undefined>(undefined);
+  React.useEffect(() => {
+    lastSelectionRef.current = undefined;
+  }, [draftKey]);
   const harness = useComposerStore((s) => s.harness);
   const modelKey = useComposerStore((s) => s.modelKey);
   const routeId = useComposerStore((s) => s.routeId);
@@ -176,9 +200,47 @@ function NewThreadPaletteBody({
     setSelectedTargetId(next === "cloud" ? CLOUD_AUTO_TARGET_ID : next.id);
   };
 
+  const handlePalettePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = extractClipboardFiles(event.clipboardData);
+    const plainText = event.clipboardData?.getData("text/plain") ?? "";
+    const bypassRaw =
+      rawPasteUntilRef.current > 0 && Date.now() <= rawPasteUntilRef.current;
+    rawPasteUntilRef.current = 0;
+    if (!bypassRaw && !isOnlyPastedFileNames(plainText, files) && shouldCollapsePastedText(plainText)) {
+      event.preventDefault();
+      addClipboardPaste(createClipboardPaste(plainText), draftKey);
+    }
+  };
+
+  const handleExpandPaste = React.useCallback(
+    (paste: ClipboardPaste) => {
+      const currentDraft = useComposerStore.getState().draftsByThread[draftKey] ?? "";
+      const { nextValue, nextCaret } = expandClipboardPasteIntoText(
+        currentDraft,
+        paste.text,
+        lastSelectionRef.current,
+      );
+      removeClipboardPaste(paste.id, draftKey);
+      setDraft(draftKey, nextValue);
+      lastSelectionRef.current = { start: nextCaret, end: nextCaret };
+      window.requestAnimationFrame(() => {
+        const node = textareaRef.current;
+        if (!node) return;
+        node.focus();
+        node.setSelectionRange(nextCaret, nextCaret);
+      });
+    },
+    [draftKey, removeClipboardPaste, setDraft],
+  );
+
+  const handleRemovePaste = React.useCallback(
+    (id: string) => removeClipboardPaste(id, draftKey),
+    [draftKey, removeClipboardPaste],
+  );
+
   const start = async () => {
-    const text = draft.trim();
-    if (!text || createThread.isPending || (cloudLoading && !explicitDevice)) return;
+    const text = serializeComposerTextWithPastes(draft.trim(), clipboardPastes);
+    if (!text.trim() || createThread.isPending || (cloudLoading && !explicitDevice)) return;
     const resolved = model;
     if (resolved && (resolved.key !== modelKey || resolved.routeId !== routeId)) {
       setModel(resolved.key, resolved.routeId);
@@ -240,11 +302,33 @@ function NewThreadPaletteBody({
         <span className="text-foreground">New thread</span>
       </div>
 
+      <ClipboardPasteStrip
+        pastes={clipboardPastes}
+        onExpand={handleExpandPaste}
+        onRemove={handleRemovePaste}
+        slotPrefix="palette"
+        className="px-4 pt-3"
+      />
+
       <textarea
+        ref={textareaRef}
         autoFocus
         value={draft}
-        onChange={(e) => setDraft(draftKey, e.target.value)}
+        onChange={(e) => {
+          const pos = e.target.selectionStart ?? e.target.value.length;
+          lastSelectionRef.current = { start: pos, end: e.target.selectionEnd ?? pos };
+          setDraft(draftKey, e.target.value);
+        }}
+        onSelect={(e) => {
+          const pos = e.currentTarget.selectionStart ?? 0;
+          lastSelectionRef.current = { start: pos, end: e.currentTarget.selectionEnd ?? pos };
+        }}
+        onPaste={handlePalettePaste}
         onKeyDown={(e) => {
+          if (isRawPasteShortcut(e)) {
+            rawPasteUntilRef.current = Date.now() + RAW_PASTE_SHORTCUT_WINDOW_MS;
+            return;
+          }
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void start();

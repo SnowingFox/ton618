@@ -23,6 +23,7 @@ import {
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueEntityChip, ThreadEntityChip } from "../entities/entity-chips";
+import { isModifiedLinkClick, useThreadNavigation } from "../entities/thread-navigation-context";
 import { AppLink } from "../navigation";
 
 /* -------------------------------------------------------------------------- */
@@ -466,6 +467,7 @@ function MessageFromLine({
   timestamp?: string;
 }): React.JSX.Element {
   const captain = useCaptainSender(message);
+  const openThreadInPane = useThreadNavigation();
   const thread = useResolvedThreadRef(
     message.kind === "thread" && !captain ? message.threadId : undefined,
     message.kind === "thread" && !captain ? message.threadCode : undefined,
@@ -483,7 +485,15 @@ function MessageFromLine({
       if (captain) {
         icon = <CaptainAvatar avatar={captain.avatar} name={captain.name} seed={captain.id || captain.name} size={16} />;
         from = captain.id ? (
-          <AppLink to={`/bots/${captain.id}`} className={senderLink}>
+          <AppLink
+            to={`/bots/${captain.id}`}
+            onClick={(e) => {
+              if (!openThreadInPane || isModifiedLinkClick(e)) return;
+              e.preventDefault();
+              openThreadInPane(captain.id, true);
+            }}
+            className={senderLink}
+          >
             <span className="truncate">{captain.name}</span>
           </AppLink>
         ) : (
