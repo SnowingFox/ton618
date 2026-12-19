@@ -41,6 +41,10 @@ type Config struct {
 	Domain string
 	// MemorySnapshots: auto | true | false (filesystem-only endpoint).
 	MemorySnapshots string
+	// Desktop: auto (detect from template alias metadata) | true | false.
+	Desktop string
+	// DesktopPort is the VNC WebSocket port inside sandboxes (default 6080).
+	DesktopPort int
 	// CAPEM / CAFile add a private CA.
 	CAPEM  string
 	CAFile string
@@ -54,16 +58,23 @@ type Config struct {
 
 // Driver talks to one E2B-compatible endpoint.
 type Driver struct {
-	cfg     Config
-	api     string
-	sandbox string // "" = host routing
-	domain  string
-	client  *http.Client
+	cfg         Config
+	api         string
+	sandbox     string // "" = host routing
+	domain      string
+	desktopMode string // auto | true | false
+	client      *http.Client
 
 	mu   sync.Mutex
 	caps sandbox.Capabilities
 	// detectedFSOnly: a pause/resume showed the endpoint keeps no memory.
 	detectedFSOnly bool
+	// detected template metadata from GET /templates/aliases/{template}.
+	detectedPTY         *bool
+	detectedDesktop     *bool
+	detectedPorts       *bool
+	detectedDesktopPort int
+	detectedOS          string
 	// unsupported marks optional routes the endpoint answered 404/501 on.
 	unsupported map[string]bool
 }
@@ -112,6 +123,23 @@ func New(cfg Config) (*Driver, error) {
 		client = &http.Client{Transport: tr}
 	}
 	d.client = client
+	if cfg.DesktopPort < 0 || cfg.DesktopPort > 65535 {
+		return nil, fmt.Errorf("desktopPort %d must be between 1 and 65535", cfg.DesktopPort)
+	}
+	desktopMode := strings.ToLower(strings.TrimSpace(cfg.Desktop))
+	if desktopMode == "" {
+		desktopMode = "auto"
+	}
+	switch desktopMode {
+	case "auto", "true", "false":
+	default:
+		return nil, fmt.Errorf("desktop mode %q: want auto, true or false", cfg.Desktop)
+	}
+	d.desktopMode = desktopMode
+	desktopPort := cfg.DesktopPort
+	if desktopPort <= 0 {
+		desktopPort = sandbox.DefaultDesktopPort
+	}
 	d.caps = sandbox.Capabilities{
 		Pause:           true,
 		MemoryPause:     true,
@@ -122,6 +150,11 @@ func New(cfg Config) (*Driver, error) {
 		MemorySnapshot:  true,
 		Metrics:         true,
 		Logs:            true,
+		PTY:             true,
+		Desktop:         desktopMode == "true",
+		Ports:           true,
+		DesktopPort:     desktopPort,
+		Template:        strings.TrimSpace(cfg.Template),
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.MemorySnapshots)) {
 	case "false":
@@ -169,6 +202,26 @@ func (d *Driver) Capabilities() sandbox.Capabilities {
 	if d.unsupported["logs"] {
 		c.Logs = false
 	}
+	if d.detectedOS != "" {
+		c.OS = d.detectedOS
+	}
+	if d.detectedPTY != nil {
+		c.PTY = *d.detectedPTY
+	}
+	if d.detectedPorts != nil {
+		c.Ports = *d.detectedPorts
+	}
+	if d.desktopMode == "auto" && d.detectedDesktop != nil {
+		c.Desktop = *d.detectedDesktop
+	}
+	if d.cfg.DesktopPort == 0 && d.detectedDesktopPort > 0 {
+		c.DesktopPort = d.detectedDesktopPort
+	}
+	if !c.Desktop {
+		c.DesktopPort = 0
+	} else if c.DesktopPort <= 0 {
+		c.DesktopPort = sandbox.DefaultDesktopPort
+	}
 	return c
 }
 
@@ -185,6 +238,30 @@ func (d *Driver) markFSOnly() {
 	d.mu.Lock()
 	d.detectedFSOnly = true
 	d.mu.Unlock()
+}
+
+// SeedCapabilities restores previously detected runtime hints (e.g. from persisted DB state after
+// a server restart or API-key rotation) when the stored snapshot matches this driver's template.
+// Explicit config settings still take precedence in Capabilities().
+func (d *Driver) SeedCapabilities(template, osSlug string, desktop, memoryPause bool, desktopPort int) {
+	if template != "" && d.cfg.Template != "" && template != d.cfg.Template {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if osSlug != "" && d.detectedOS == "" {
+		d.detectedOS = osSlug
+	}
+	if d.desktopMode == "auto" && d.detectedDesktop == nil {
+		v := desktop
+		d.detectedDesktop = &v
+	}
+	if d.cfg.DesktopPort == 0 && d.detectedDesktopPort == 0 && desktopPort > 0 && desktopPort <= 65535 {
+		d.detectedDesktopPort = desktopPort
+	}
+	if !memoryPause && strings.EqualFold(strings.TrimSpace(d.cfg.MemorySnapshots), "auto") {
+		d.detectedFSOnly = true
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -392,11 +469,64 @@ func (d *Driver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.Check
 			return err
 		})
 	}
+	if ok {
+		if tpl := firstNonEmpty(strings.TrimSpace(d.cfg.Template), "base"); tpl != "" {
+			d.probeTemplate(ctx, meta, tpl, &res)
+		}
+	}
 	res.OK = ok
 	res.LatencyMS = time.Since(t0).Milliseconds()
 	caps := d.Capabilities()
 	res.Caps = &caps
 	return res
+}
+
+type wireTemplateAlias struct {
+	TemplateID   string `json:"templateID"`
+	OS           string `json:"os,omitempty"`
+	Capabilities *struct {
+		PTY         *bool `json:"pty,omitempty"`
+		Desktop     *bool `json:"desktop,omitempty"`
+		Ports       *bool `json:"ports,omitempty"`
+		DesktopPort int   `json:"desktopPort,omitempty"`
+	} `json:"capabilities,omitempty"`
+}
+
+// probeTemplate asks GET /templates/aliases/{tpl} for optional template metadata and capabilities
+// (pty, desktop, ports, desktopPort, os). Endpoints without alias metadata are ignored cleanly so
+// standard E2B services stay healthy without extra configuration.
+func (d *Driver) probeTemplate(ctx context.Context, meta sandbox.CallMeta, tpl string, res *sandbox.CheckResult) {
+	s := time.Now()
+	var out wireTemplateAlias
+	_, _, err := d.do(ctx, meta, "GET /templates/aliases", http.MethodGet, "/templates/aliases/"+url.PathEscape(tpl), nil, nil, "", &out)
+	if err != nil {
+		if errors.Is(err, sandbox.ErrNotFound) || errors.Is(err, sandbox.ErrUnsupported) {
+			d.mu.Lock()
+			d.detectedOS = ""
+			d.detectedPTY = nil
+			d.detectedDesktop = nil
+			d.detectedPorts = nil
+			d.detectedDesktopPort = 0
+			d.mu.Unlock()
+		}
+		return
+	}
+	d.mu.Lock()
+	d.detectedOS = strings.TrimSpace(out.OS)
+	d.detectedPTY = nil
+	d.detectedDesktop = nil
+	d.detectedPorts = nil
+	d.detectedDesktopPort = 0
+	if out.Capabilities != nil {
+		d.detectedPTY = out.Capabilities.PTY
+		d.detectedDesktop = out.Capabilities.Desktop
+		d.detectedPorts = out.Capabilities.Ports
+		if out.Capabilities.DesktopPort > 0 && out.Capabilities.DesktopPort <= 65535 {
+			d.detectedDesktopPort = out.Capabilities.DesktopPort
+		}
+	}
+	d.mu.Unlock()
+	res.Steps = append(res.Steps, sandbox.CheckStep{Name: "template", OK: true, MS: time.Since(s).Milliseconds()})
 }
 
 type newSandboxReq struct {
@@ -431,10 +561,19 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 		tpl = d.cfg.Template
 	}
 	caps := d.Capabilities()
+	md := make(map[string]string, len(spec.Metadata)+1)
+	for k, v := range spec.Metadata {
+		md[k] = v
+	}
+	hostname := strings.ToLower(strings.TrimSpace(spec.Hostname))
+	if !sandbox.ValidHostname(hostname) {
+		hostname = sandbox.DefaultSandboxHostname
+	}
+	md["ton618.hostname"] = hostname
 	body := newSandboxReq{
 		TemplateID: tpl,
 		Timeout:    secondsCeil(spec.Timeout),
-		Metadata:   spec.Metadata,
+		Metadata:   md,
 		EnvVars:    spec.Env,
 	}
 	if spec.Size.Template == "" && spec.FromSnapshot == "" {

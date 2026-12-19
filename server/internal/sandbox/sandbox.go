@@ -46,7 +46,34 @@ type Size struct {
 	Template string `json:"template,omitempty"`
 }
 
-// Capabilities tell the service which lifecycle strategy to use.
+// DefaultDesktopPort is the WebSocket VNC port (websockify/noVNC) inside desktop-capable templates.
+const DefaultDesktopPort = 6080
+
+// DesktopCommand is the on-demand desktop launcher inside desktop-capable templates
+// (subcommands: start, status, stop, resize).
+const DesktopCommand = "/usr/local/bin/ton618-desktop"
+
+// DefaultSandboxHostname is the neutral container/VM hostname set on cloud machines at create
+// time so interactive prompts (user@cloud) never leak the underlying provider name.
+const DefaultSandboxHostname = "cloud"
+
+// ValidHostname reports whether s is a single lowercase RFC 1123 hostname label (1..63 chars,
+// [a-z0-9-], starting and ending with an ASCII letter or digit).
+func ValidHostname(s string) bool {
+	if len(s) == 0 || len(s) > 63 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && i > 0 && i < len(s)-1)
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// Capabilities tell the service which lifecycle strategy and interactive features to use.
 type Capabilities struct {
 	Pause           bool
 	MemoryPause     bool          // pause keeps RAM + processes
@@ -58,6 +85,16 @@ type Capabilities struct {
 	MemorySnapshot  bool
 	Metrics         bool
 	Logs            bool
+	// Interactive & template capabilities (TON-223):
+	// PTY: interactive terminal sessions via envd (gates the Shell tab).
+	// Desktop: template ships an on-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab).
+	// Ports: provider routes HTTP/WebSocket traffic to exposed sandbox ports (<port>-<id>.<domain> or E2b-Sandbox-Port).
+	PTY         bool
+	Desktop     bool
+	Ports       bool
+	DesktopPort int    // WebSocket VNC port inside the sandbox when Desktop is true (default DefaultDesktopPort)
+	Template    string // base template alias/id when known
+	OS          string // base template OS slug when reported (e.g. "ubuntu-24.04")
 }
 
 // TimeoutAction is what the provider does at a sandbox's TTL.
@@ -84,6 +121,7 @@ type CreateSpec struct {
 	Key             string // cloud_sandboxes.id
 	Template        string
 	FromSnapshot    string // start from this snapshot instead of Template ("" = template)
+	Hostname        string // neutral hostname set at create time ("" = DefaultSandboxHostname)
 	Size            Size
 	Timeout         time.Duration
 	OnTimeout       TimeoutAction

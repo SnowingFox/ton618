@@ -227,13 +227,19 @@ type CloudProviderInfo struct {
 	// "Public URL not set"); empty when available.
 	Problem   string `json:"problem,omitempty"`
 	Isolation string `json:"isolation"` // microvm | gvisor | container | none
-	// Capability flags the UI reads (pause, snapshots, metrics, logs).
-	Pause          bool `json:"pause"`
-	MemoryPause    bool `json:"memoryPause"`
-	Snapshots      bool `json:"snapshots"`
-	MemorySnapshot bool `json:"memorySnapshot"`
-	Metrics        bool `json:"metrics"`
-	Logs           bool `json:"logs"`
+	// Capability flags the UI reads (pause, snapshots, metrics, logs, interactive features).
+	Pause          bool   `json:"pause"`
+	MemoryPause    bool   `json:"memoryPause"`
+	Snapshots      bool   `json:"snapshots"`
+	MemorySnapshot bool   `json:"memorySnapshot"`
+	Metrics        bool   `json:"metrics"`
+	Logs           bool   `json:"logs"`
+	PTY            bool   `json:"pty"`
+	Desktop        bool   `json:"desktop"`
+	Ports          bool   `json:"ports"`
+	DesktopPort    int    `json:"desktopPort,omitempty"`
+	Template       string `json:"template,omitempty"`
+	OS             string `json:"os,omitempty"`
 }
 
 // CloudServiceHealth is a service's last health check.
@@ -259,6 +265,10 @@ type CloudServiceE2BConfig struct {
 	CAPEM string `json:"caPem,omitempty"`
 	// Template overrides the base template name for this service ("" = server default).
 	Template string `json:"template,omitempty"`
+	// Desktop: "auto" (detect from template metadata) | "true" | "false".
+	Desktop string `json:"desktop,omitempty"`
+	// DesktopPort overrides the VNC WebSocket port inside sandboxes (default 6080).
+	DesktopPort int `json:"desktopPort,omitempty"`
 }
 
 // CloudService is one configured endpoint of a provider (operator-only; design §3.5). A
@@ -511,11 +521,18 @@ type CloudSandboxPage struct {
 	Next      string         `json:"next,omitempty"`
 }
 
-// CloudAdminOverview is GET /api/admin/cloud: services grouped by provider type.
+// CloudAdminOverview is GET /api/admin/cloud: services grouped by provider type, plus deployment
+// defaults (base template and size ladder).
 type CloudAdminOverview struct {
 	Providers []CloudAdminProvider `json:"providers"`
 	// EnvSeeded: E2B_* env is set; its service is the read-only "default" (source "env").
 	EnvSeeded bool `json:"envSeeded"`
+	// DefaultTemplate is TON618_E2B_TEMPLATE (default "ton618-agent").
+	DefaultTemplate string `json:"defaultTemplate,omitempty"`
+	// DefaultSize is TON618_CLOUD_DEFAULT_SIZE (default "large").
+	DefaultSize string `json:"defaultSize,omitempty"`
+	// Sizes is the deployment's size ladder (TON618_CLOUD_SIZES, else Large / XL).
+	Sizes []CloudSize `json:"sizes,omitempty"`
 }
 
 // CloudAdminProvider is one provider type with its services (priority order).

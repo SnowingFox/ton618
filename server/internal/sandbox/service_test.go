@@ -577,3 +577,202 @@ func TestReclaimMissedHeartbeatProviderKillsByDefault(t *testing.T) {
 		t.Fatalf("after restart: %s (events %v)", r.State, eventTypes(e.events(st.Row.ID)))
 	}
 }
+
+func TestAdminOverviewAndServiceCapabilitiesConfig(t *testing.T) {
+	store := openStore(t)
+	ctx := context.Background()
+	cfg, err := sandbox.LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Provider = "e2b"
+	cfg.Template = "ubuntu-24-04"
+	svc := sandbox.New(sandbox.Options{
+		Store:  store,
+		Config: cfg,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				var ec protocol.CloudServiceE2BConfig
+				_ = json.Unmarshal(row.Config, &ec)
+				tpl := ec.Template
+				if tpl == "" {
+					tpl = cfg.Template
+				}
+				return fake.New(fake.Options{
+					Record:      true,
+					PTY:         true,
+					Ports:       true,
+					Desktop:     ec.Desktop == "true",
+					DesktopPort: ec.DesktopPort,
+					Template:    tpl,
+					OS:          "ubuntu-24.04",
+				}), nil
+			},
+		},
+		Billing: NoopBillingForTest{},
+		Scope:   "test-caps",
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	name := "caps-" + uuid.NewString()[:8]
+	sizes := []protocol.CloudSize{
+		{ID: "large", Label: "Large", VCPU: 4, MemoryMB: 8192, DiskMB: 40960, Template: "ubuntu-24-04"},
+	}
+	saved, err := svc.SaveService(ctx, "", protocol.CloudServiceInput{
+		Name:     &name,
+		Provider: "e2b",
+		APIKey:   "e2b_test_secret_1234",
+		E2B: &protocol.CloudServiceE2BConfig{
+			APIURL:      "https://api.sandbox.test",
+			Template:    "ubuntu-24-04",
+			Desktop:     "true",
+			DesktopPort: 6080,
+		},
+		Sizes: &sizes,
+	})
+	if err != nil {
+		t.Fatalf("SaveService: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, saved.ID)
+	})
+	if saved.Capabilities == nil || !saved.Capabilities.PTY || !saved.Capabilities.Desktop || !saved.Capabilities.Ports || saved.Capabilities.DesktopPort != 6080 || saved.Capabilities.Template != "ubuntu-24-04" {
+		t.Fatalf("saved capabilities: %+v", saved.Capabilities)
+	}
+	if len(saved.Sizes) != 1 || saved.Sizes[0].Template != "ubuntu-24-04" {
+		t.Fatalf("saved sizes: %+v", saved.Sizes)
+	}
+
+	// AdminOverview exposes deployment defaults + service capabilities.
+	ov, err := svc.AdminOverview(ctx)
+	if err != nil {
+		t.Fatalf("AdminOverview: %v", err)
+	}
+	if ov.DefaultTemplate != "ubuntu-24-04" || ov.DefaultSize != "large" || len(ov.Sizes) < 2 {
+		t.Fatalf("overview defaults: template=%q defaultSize=%q sizes=%+v", ov.DefaultTemplate, ov.DefaultSize, ov.Sizes)
+	}
+
+	// Updating desktop=false takes effect immediately on SaveService (no stale DB capabilities),
+	// and uppercase/padded config strings are normalized before storing.
+	updated, err := svc.SaveService(ctx, saved.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{
+			APIURL:          " https://api.sandbox.test ",
+			Template:        " debian-12 ",
+			Desktop:         " FALSE ",
+			MemorySnapshots: " Auto ",
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveService patch: %v", err)
+	}
+	if updated.Capabilities == nil || updated.Capabilities.Desktop || updated.Capabilities.DesktopPort != 0 || updated.Capabilities.Template != "debian-12" {
+		t.Fatalf("patched capabilities: %+v", updated.Capabilities)
+	}
+	if updated.E2B == nil || updated.E2B.Desktop != "false" || updated.E2B.MemorySnapshots != "auto" || updated.E2B.Template != "debian-12" {
+		t.Fatalf("normalized e2b config: %+v", updated.E2B)
+	}
+
+	// Non-E2B (fake) provider must not inherit TON618_E2B_TEMPLATE.
+	fakeEnv := newEnv(t, func(c *sandbox.Config) { c.Template = "ubuntu-24-04" }, "local-fake")
+	if info := fakeEnv.svc.PrimaryProviderInfo(); info == nil || info.Template != "" {
+		t.Fatalf("fake provider must not inherit E2B default template: %+v", info)
+	}
+
+	// Env-seeded service preserves custom size overrides across LoadServices/seedEnvService,
+	// and HealthCheckAll broadcasts OnServiceChange when detected capabilities change on a healthy service.
+	cfgEnv, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfgEnv.Provider = "e2b"
+	cfgEnv.Template = "ton618-agent"
+	cfgEnv.EnvE2B.APIKey = "e2b_env_secret_1234"
+	var serviceChanges int
+	var detectDesktop bool
+	envSvc := sandbox.New(sandbox.Options{
+		Store:  store,
+		Config: cfgEnv,
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+				return &dynamicCapsDriver{
+					Driver: fake.New(fake.Options{Record: true, PTY: true, Ports: true}),
+					check: func() sandbox.Capabilities {
+						return sandbox.Capabilities{
+							Isolation: sandbox.IsolationContainer,
+							PTY:       true,
+							Ports:     true,
+							Desktop:   detectDesktop,
+							Template:  "ton618-agent",
+						}
+					},
+				}, nil
+			},
+		},
+		OnServiceChange: func() { serviceChanges++ },
+		Billing:         NoopBillingForTest{},
+		Scope:           "test-env-caps",
+	})
+	if err := envSvc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, sandbox.EnvServiceID)
+	})
+	envSizes := []protocol.CloudSize{{ID: "large", Label: "Large", VCPU: 4, MemoryMB: 8192, DiskMB: 40960, Template: "ubuntu-24-04"}}
+	savedEnv, err := envSvc.SaveService(ctx, sandbox.EnvServiceID, protocol.CloudServiceInput{Sizes: &envSizes})
+	if err != nil {
+		t.Fatalf("SaveService env sizes: %v", err)
+	}
+	if len(savedEnv.Sizes) != 1 || savedEnv.Sizes[0].Template != "ubuntu-24-04" {
+		t.Fatalf("env service sizes must survive seedEnvService reload: %+v", savedEnv.Sizes)
+	}
+	// First health check marks service healthy (desktop=false).
+	envSvc.HealthCheckAll(ctx)
+	beforeChanges := serviceChanges
+	// Second health check keeps health="healthy" but detects desktop=true -> must still notify clients.
+	detectDesktop = true
+	envSvc.HealthCheckAll(ctx)
+	if serviceChanges <= beforeChanges {
+		t.Fatalf("HealthCheckAll must trigger OnServiceChange when detected capabilities change (before=%d after=%d)", beforeChanges, serviceChanges)
+	}
+	// Reloading from Postgres JSONB and re-running HealthCheckAll with unchanged capabilities must NOT emit a spurious broadcast.
+	if err := envSvc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	afterReload := serviceChanges
+	envSvc.HealthCheckAll(ctx)
+	if serviceChanges != afterReload {
+		t.Fatalf("unchanged capabilities after JSONB reload must not emit OnServiceChange (before=%d after=%d)", afterReload, serviceChanges)
+	}
+
+	// Invalid desktop mode / port refused.
+	if _, err := svc.SaveService(ctx, saved.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{Desktop: "bogus"},
+	}); err == nil {
+		t.Fatal("invalid desktop mode must be rejected")
+	}
+	if _, err := svc.SaveService(ctx, saved.ID, protocol.CloudServiceInput{
+		E2B: &protocol.CloudServiceE2BConfig{DesktopPort: 70000},
+	}); err == nil {
+		t.Fatal("invalid desktopPort must be rejected")
+	}
+}
+
+type dynamicCapsDriver struct {
+	*fake.Driver
+	check func() sandbox.Capabilities
+}
+
+func (d *dynamicCapsDriver) Capabilities() sandbox.Capabilities { return d.check() }
+func (d *dynamicCapsDriver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.CheckResult {
+	caps := d.check()
+	return sandbox.CheckResult{OK: true, Steps: []sandbox.CheckStep{{Name: "health", OK: true}}, Caps: &caps}
+}
+
+type NoopBillingForTest struct{}
+
+func (NoopBillingForTest) AdmitSandbox(context.Context, string) (bool, string, string) {
+	return true, "", ""
+}
+func (NoopBillingForTest) RecordSandboxUsage(context.Context, sandbox.SandboxUsage) error {
+	return nil
+}

@@ -1014,6 +1014,8 @@ export function applyWorkspaceEventToQueryClient(
               }
             : prev,
         );
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.admin() });
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
       break;

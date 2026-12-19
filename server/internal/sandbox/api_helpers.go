@@ -19,6 +19,9 @@ func (s *Service) ProviderInfoFor(serviceID string) *protocol.CloudProviderInfo 
 		return nil
 	}
 	ci := capsInfo(e.row, e.driver.Capabilities(), s.reachable(e, s.now()), "")
+	if ci.Template == "" {
+		ci.Template = s.serviceTemplate(e)
+	}
 	return &ci
 }
 
@@ -90,7 +93,7 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 			MaxRunSeconds: int64(cfg.MaxRun / time.Second), SnapshotExpireAfterSeconds: int64(cfg.SnapshotExpireAfter / time.Second)}}
 	out.RatesSet = cfg.RatesSet
 	for _, sz := range cfg.Sizes {
-		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB}
+		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template}
 		if cfg.RatesSet {
 			v.RatePerHourMicros = cfg.RatePerHourMicros(sz)
 		}
@@ -155,12 +158,32 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		row.MaxRunning = *in.MaxRunning
 	}
 	if in.E2B != nil {
-		for name, raw := range map[string]string{"apiUrl": in.E2B.APIURL, "sandboxUrl": in.E2B.SandboxURL} {
-			if v := strings.TrimSpace(raw); v != "" && !strings.HasPrefix(v, "https://") && !strings.HasPrefix(v, "http://") {
+		e2bCfg := *in.E2B
+		e2bCfg.APIURL = strings.TrimSpace(e2bCfg.APIURL)
+		e2bCfg.SandboxURL = strings.TrimSpace(e2bCfg.SandboxURL)
+		e2bCfg.Domain = strings.TrimSpace(e2bCfg.Domain)
+		e2bCfg.Template = strings.TrimSpace(e2bCfg.Template)
+		e2bCfg.MemorySnapshots = strings.ToLower(strings.TrimSpace(e2bCfg.MemorySnapshots))
+		e2bCfg.Desktop = strings.ToLower(strings.TrimSpace(e2bCfg.Desktop))
+		for name, raw := range map[string]string{"apiUrl": e2bCfg.APIURL, "sandboxUrl": e2bCfg.SandboxURL} {
+			if raw != "" && !strings.HasPrefix(raw, "https://") && !strings.HasPrefix(raw, "http://") {
 				return protocol.CloudService{}, fmt.Errorf("%s must be an http(s) URL", name)
 			}
 		}
-		b, _ := json.Marshal(in.E2B)
+		switch e2bCfg.MemorySnapshots {
+		case "", "auto", "true", "false":
+		default:
+			return protocol.CloudService{}, errors.New("memorySnapshots must be auto, true or false")
+		}
+		switch e2bCfg.Desktop {
+		case "", "auto", "true", "false":
+		default:
+			return protocol.CloudService{}, errors.New("desktop must be auto, true or false")
+		}
+		if e2bCfg.DesktopPort < 0 || e2bCfg.DesktopPort > 65535 {
+			return protocol.CloudService{}, errors.New("desktopPort must be between 1 and 65535")
+		}
+		b, _ := json.Marshal(e2bCfg)
 		row.Config = b
 	}
 	if k := strings.TrimSpace(in.APIKey); k != "" {
@@ -173,16 +196,26 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		return protocol.CloudService{}, errors.New("apiKey is required")
 	}
 	if in.Sizes != nil {
+		normalized := make([]protocol.CloudSize, 0, len(*in.Sizes))
 		var sizes []Size
 		for _, sz := range *in.Sizes {
-			sizes = append(sizes, Size{ID: sz.ID, Label: sz.Label, VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template})
+			ns := protocol.CloudSize{
+				ID:       strings.TrimSpace(sz.ID),
+				Label:    strings.TrimSpace(sz.Label),
+				VCPU:     sz.VCPU,
+				MemoryMB: sz.MemoryMB,
+				DiskMB:   sz.DiskMB,
+				Template: strings.TrimSpace(sz.Template),
+			}
+			normalized = append(normalized, ns)
+			sizes = append(sizes, Size{ID: ns.ID, Label: ns.Label, VCPU: ns.VCPU, MemoryMB: ns.MemoryMB, DiskMB: ns.DiskMB, Template: ns.Template})
 		}
 		if len(sizes) > 0 {
 			if err := ValidateSizes(sizes); err != nil {
 				return protocol.CloudService{}, err
 			}
 		}
-		row.Sizes = *in.Sizes
+		row.Sizes = normalized
 	}
 	saved, err := s.db.UpsertCloudService(ctx, row, keepKey)
 	if err != nil {
@@ -222,13 +255,27 @@ func (s *Service) ReorderServices(ctx context.Context, ids []string) ([]protocol
 	return s.ServiceViews(ctx)
 }
 
-// AdminOverview groups services by provider type.
+// AdminOverview groups services by provider type and includes deployment template/size defaults.
 func (s *Service) AdminOverview(ctx context.Context) (protocol.CloudAdminOverview, error) {
 	views, err := s.ServiceViews(ctx)
 	if err != nil {
 		return protocol.CloudAdminOverview{}, err
 	}
-	out := protocol.CloudAdminOverview{Providers: []protocol.CloudAdminProvider{}, EnvSeeded: s.cfg.EnvE2B.APIKey != ""}
+	sizes := make([]protocol.CloudSize, 0, len(s.cfg.Sizes))
+	for _, sz := range s.cfg.Sizes {
+		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template}
+		if s.cfg.RatesSet {
+			v.RatePerHourMicros = s.cfg.RatePerHourMicros(sz)
+		}
+		sizes = append(sizes, v)
+	}
+	out := protocol.CloudAdminOverview{
+		Providers:       []protocol.CloudAdminProvider{},
+		EnvSeeded:       s.cfg.EnvE2B.APIKey != "",
+		DefaultTemplate: s.cfg.Template,
+		DefaultSize:     s.cfg.DefaultSize,
+		Sizes:           sizes,
+	}
 	byID := map[string]int{}
 	for _, v := range views {
 		i, ok := byID[v.Provider]

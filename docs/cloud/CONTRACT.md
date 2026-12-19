@@ -178,6 +178,24 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | `E2B_MEMORY_SNAPSHOTS` | `auto` | `false` for filesystem-only endpoints (stop/start pause, filesystem snapshots) |
 | `TON618_E2B_CA_FILE` | unset | Extra PEM CA |
 | `TON618_E2B_TEMPLATE` | `ton618-agent` | Base template. A bare template works: bootstrap creates `/workspace`, puts the agent in (uploaded from `TON618_DOWNLOADS_DIR/daemon`, else downloaded) and installs the thread's harness CLI with npm when it isn't on PATH |
+| `TON618_E2B_DESKTOP` | `auto` | Graphical desktop capability for the env-seeded service: `auto` (detect from `GET /templates/aliases/{template}`), `true`, or `false` |
+| `TON618_E2B_DESKTOP_PORT` | `6080` | WebSocket VNC port inside desktop-capable templates (websockify/noVNC) |
+
+## Capabilities and desktop contract (TON-223)
+
+Each provider driver reports `Capabilities` (exposed on `CloudProviderInfo` in `GET /api/cloud`, `GET /api/cloud/sandboxes/{id}`, and `GET /api/admin/cloud`):
+
+- `pty` — interactive PTY sessions through envd (gates the Shell tab). Default `true` for E2B, `false` for `fake`.
+- `ports` — HTTP/WebSocket port routing (`<port>-<id>.<domain>` or `E2b-Sandbox-Port` header via `SandboxURL`). Default `true` for E2B, `false` for `fake`.
+- `desktop` — on-demand XFCE + TigerVNC + websockify desktop stack inside the template (gates the Desktop tab). Default `auto` for E2B (`Check()` probes `GET /templates/aliases/{template}` for optional `{os, capabilities: {pty, desktop, ports, desktopPort}}`), overridable per service or via `TON618_E2B_DESKTOP`.
+- `desktopPort` — WebSocket VNC port inside the sandbox when `desktop` is true (default `6080`).
+- `template` / `os` — resolved base template alias and OS slug (e.g. `ubuntu-24.04`) when known.
+
+On-demand desktop stack inside desktop-capable templates (never started at container boot):
+- Launcher script: `/usr/local/bin/ton618-desktop {start|status|stop|resize}` (idempotent, flock-guarded; runs as `user`).
+- TigerVNC (`Xtigervnc`) binds `127.0.0.1:5900` (`DISPLAY=:1`, default `1440x900`, `-SecurityTypes None -AlwaysShared -AcceptSetDesktopSize=1`) with `vncconfig` clipboard sync and XFCE4 + Google Chrome.
+- `websockify` listens on `0.0.0.0:6080` (`--web=/usr/share/novnc`, canonical WebSocket path `/websockify`, `/` also accepted).
+- **Security invariant:** ton618 creates every sandbox with `network.allowPublicTraffic: false`, so the E2B endpoint requires `e2b-traffic-access-token` on every non-envd port (including `:6080`). Only the ton618 server holds that token (from Create/Connect/Detail, never sent to browsers, URLs, or logs). Browsers talk only to ton618's authenticated WebSocket proxy, which injects the header upstream. Any direct request to `:6080` without a valid traffic token gets `403`.
 
 **Policy**:
 
@@ -186,6 +204,7 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 | `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `fake` (local auth mode only) |
 | `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
 | `TON618_CLOUD_DEFAULT_SIZE` | `large` |
+| `TON618_CLOUD_HOSTNAME` | `cloud` (neutral container/VM hostname sent at create via `ton618.hostname` metadata so shell prompts show `user@cloud`, never a provider name) |
 | `TON618_CLOUD_IDLE_ACTION` | `kill` (E2B's default: disposable) or `pause` |
 | `TON618_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
 | `TON618_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |

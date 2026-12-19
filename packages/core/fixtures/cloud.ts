@@ -44,15 +44,25 @@ export const fixtureE2BCapabilities: CloudProviderInfo = {
   memorySnapshot: true,
   metrics: true,
   logs: true,
+  pty: true,
+  desktop: true,
+  ports: true,
+  desktopPort: 6080,
+  template: "ton618-agent",
+  os: "ubuntu-24.04",
 };
 
-/** A self-hosted, filesystem-only E2B-compatible endpoint. */
+/** A self-hosted, filesystem-only E2B-compatible endpoint without a desktop stack. */
 export const fixtureFsOnlyCapabilities: CloudProviderInfo = {
   ...fixtureE2BCapabilities,
   isolation: "container",
   memoryPause: false,
   memorySnapshot: false,
   metrics: false,
+  desktop: false,
+  desktopPort: undefined,
+  template: "debian-12",
+  os: "debian-12",
 };
 
 const limits = {
@@ -765,7 +775,14 @@ export const fixtureServicePrimary: CloudService = {
   priority: 0,
   maxRunning: 50,
   source: "env",
-  e2b: { apiUrl: "https://api.e2b.app", domain: "e2b.app", memorySnapshots: "auto" },
+  e2b: {
+    apiUrl: "https://api.e2b.app",
+    domain: "e2b.app",
+    memorySnapshots: "auto",
+    template: "ton618-agent",
+    desktop: "auto",
+    desktopPort: 6080,
+  },
   apiKeySet: true,
   apiKeyHint: "…3f9a",
   capabilities: fixtureE2BCapabilities,
@@ -787,7 +804,14 @@ export const fixtureServiceBackup: CloudService = {
   priority: 1,
   maxRunning: 20,
   source: "db",
-  e2b: { apiUrl: "http://10.0.0.5:3000", sandboxUrl: "http://10.0.0.5:3002", memorySnapshots: "false" },
+  e2b: {
+    apiUrl: "http://10.0.0.5:3000",
+    sandboxUrl: "http://10.0.0.5:3002",
+    memorySnapshots: "false",
+    template: "debian-12",
+    desktop: "false",
+  },
+  sizes: [{ id: "large", label: "Large", vcpu: 4, memoryMb: 8192, diskMb: 40960, template: "debian-12" }],
   apiKeySet: true,
   apiKeyHint: "…71c0",
   capabilities: fixtureFsOnlyCapabilities,
@@ -804,6 +828,9 @@ export const fixtureServiceBackup: CloudService = {
 
 export const fixtureCloudAdmin: CloudAdminOverview = {
   envSeeded: true,
+  defaultTemplate: "ton618-agent",
+  defaultSize: "large",
+  sizes: fixtureSizes,
   providers: [{ id: "e2b", label: "E2B", services: [fixtureServicePrimary, fixtureServiceBackup] }],
 };
 

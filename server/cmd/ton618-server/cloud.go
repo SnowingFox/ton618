@@ -52,8 +52,8 @@ func cloudDriverFactories(cfg sandbox.Config, fakeRoot string) map[sandbox.Provi
 				return nil, fmt.Errorf("no API key")
 			}
 			ec := e2b.Config{APIKey: row.APIKey, APIURL: c.APIURL, SandboxURL: c.SandboxURL, Domain: c.Domain,
-				MemorySnapshots: c.MemorySnapshots, CAPEM: c.CAPEM, Template: firstNonEmptyStr(c.Template, cfg.Template),
-				UserAgent: "ton618/" + api.ServerVersion}
+				MemorySnapshots: c.MemorySnapshots, Desktop: c.Desktop, DesktopPort: c.DesktopPort, CAPEM: c.CAPEM,
+				Template: firstNonEmptyStr(c.Template, cfg.Template), UserAgent: "ton618/" + api.ServerVersion}
 			if row.Source == "env" {
 				ec.CAFile = cfg.EnvE2B.CAFile
 			}
