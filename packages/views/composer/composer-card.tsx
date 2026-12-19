@@ -24,6 +24,8 @@ import {
   AutoHeight,
   DotGridLoader,
   HarnessLogo,
+  IconButton,
+  Textarea,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -1171,7 +1173,7 @@ export function ComposerCard({
           </div>
         )}
 
-        <textarea
+        <Textarea
           ref={textareaRef}
           rows={1}
           value={value}
@@ -1192,7 +1194,7 @@ export function ComposerCard({
           onKeyDown={handleKeyDown}
           placeholder={effectivePlaceholder}
           className={cn(
-            "relative z-10 block max-h-60 min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] text-foreground placeholder:truncate placeholder:text-muted-foreground-2 outline-none max-sm:max-h-36 max-sm:min-h-[38px] max-sm:px-3 max-sm:pt-2 max-sm:pb-1",
+            "relative z-10 block max-h-60 min-h-[44px] w-full resize-none rounded-none border-0 bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] text-foreground shadow-none placeholder:truncate placeholder:text-muted-foreground-2 outline-none max-sm:max-h-36 max-sm:min-h-[38px] max-sm:px-3 max-sm:pt-2 max-sm:pb-1",
             value ? "whitespace-pre-wrap break-words" : "overflow-hidden whitespace-nowrap text-ellipsis",
             hasHighlightedTokens &&
               "[-webkit-text-fill-color:transparent] caret-foreground [&::placeholder]:[-webkit-text-fill-color:var(--muted-foreground-2)]",
@@ -1210,12 +1212,11 @@ export function ComposerCard({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
-                    type="button"
+                  <IconButton
+                    type="button" label="Attach images or files" tooltip="Attach images or files" size="icon-sm"
                     onClick={intake.openFilePicker}
-                    aria-label="Attach images or files"
                     data-slot="composer-attach-button"
-                    className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+                    className="size-7 rounded-md px-0 text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                   />
                 }
               >
@@ -1229,13 +1230,12 @@ export function ComposerCard({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
-                    type="button"
+                  <IconButton
+                    type="button" label="Exit plan mode" tooltip="Plan mode · click to exit" size="icon-sm"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={exitPlanMode}
-                    aria-label="Exit plan mode"
                     data-slot="composer-plan-indicator"
-                    className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-token-plan transition-colors outline-none hover:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40"
+                    className="size-7 rounded-md px-0 text-token-plan hover:bg-secondary"
                   />
                 }
               >
@@ -1300,12 +1300,11 @@ export function ComposerCard({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
-                    type="button"
+                  <IconButton
+                    type="button" label="Stop turn" tooltip="Stop" size="icon-sm"
                     onClick={onCancel}
-                    aria-label="Stop turn"
                     data-slot="composer-stop-button"
-                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-secondary text-foreground outline-none transition-colors hover:bg-secondary-hover focus-visible:ring-1 focus-visible:ring-ring/40"
+                    className="size-7 rounded-full bg-secondary px-0 text-foreground hover:bg-secondary-hover"
                   />
                 }
               >
@@ -1317,28 +1316,18 @@ export function ComposerCard({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
+                  <IconButton
                     type="button"
+                    label={intake.isWaitingToSend ? "Preparing attachments to send" : hasSideText ? "Open side chat" : isStreaming ? "Send without interrupting" : "Send message"}
+                    size="icon-sm"
                     disabled={!canSend && !intake.isWaitingToSend}
-                    onClick={
-                      intake.isWaitingToSend ? intake.cancelQueuedSend : triggerPrimaryAction
-                    }
-                    aria-label={
-                      intake.isWaitingToSend
-                        ? "Preparing attachments to send"
-                        : hasSideText
-                          ? "Open side chat"
-                          : isStreaming
-                            ? "Send without interrupting"
-                            : "Send message"
-                    }
+                    onClick={intake.isWaitingToSend ? intake.cancelQueuedSend : triggerPrimaryAction}
                     data-slot="composer-send-button"
                     data-preparing={intake.isWaitingToSend || undefined}
                     className={cn(
-                      // TON-171: no black fill. Ready = a white plate with a hairline; idle = muted.
-                      "inline-flex size-7 items-center justify-center rounded-full border-[0.5px] transition-[color,background-color,border-color,box-shadow] duration-100 outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
+                      "size-7 rounded-full border-[0.5px] px-0",
                       canSend || intake.isWaitingToSend
-                        ? "cursor-pointer border-[0.5px] border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover"
+                        ? "cursor-pointer border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover"
                         : "cursor-not-allowed border-transparent bg-secondary text-muted-foreground-3",
                     )}
                   />
