@@ -41,7 +41,7 @@ func sandboxEntries(t *testing.T, l *billing.Ledger, ws string) []billing.Ledger
 	return out
 }
 
-// TestSandboxUsageDrawdown: included cloud minutes first (rounded up over the sandbox's whole
+// TestSandboxUsageDrawdown: included machine minutes first (rounded up over the sandbox's whole
 // life, not per window), then the window's cost from included model credits, then balance.
 func TestSandboxUsageDrawdown(t *testing.T) {
 	store := openTestDB(t)
@@ -170,7 +170,7 @@ func TestSandboxAdmissionNotEnforced(t *testing.T) {
 }
 
 // TestUsageSummaryCloudBlock: the Cloud block appears only while Cloud is on, sums seconds and
-// cost once per window, counts sandboxes started in the range and reports included hours.
+// cost once per window, counts sandboxes started in the range and reports included machine minutes.
 func TestUsageSummaryCloudBlock(t *testing.T) {
 	store := openTestDB(t)
 	ctx := context.Background()

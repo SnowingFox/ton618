@@ -743,6 +743,10 @@ export interface CheckoutSandboxInfo {
   /** The sandbox has no project code; `noCodeReason` says why (TON-209). */
   noCode?: boolean;
   noCodeReason?: string;
+  /** Side thread sharing its parent's sandbox (TON-217): parent thread code ("TH-7"). */
+  sharedWithCode?: string;
+  /** True when the side turn attached directly to an already-running parent sandbox. */
+  sharedAttached?: boolean;
   providerLabel?: string;
   serviceName?: string;
   size?: string;

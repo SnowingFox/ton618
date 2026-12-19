@@ -594,7 +594,7 @@ export const CloudUsageCard = React.memo(function CloudUsageCard({
                 />
               </div>
               <span className="text-micro text-muted-foreground-3 tabular-nums">
-                {formatAwakeSeconds(included.includedRemaining)} of included cloud hours left this period
+                {formatCount(included.includedRemaining / 60)} of {formatCount(included.includedSeconds / 60)} machine minutes left this period
               </span>
             </>
           )}

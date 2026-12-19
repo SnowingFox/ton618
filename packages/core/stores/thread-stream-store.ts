@@ -1094,25 +1094,23 @@ function reduceThreadEventInner(
       if (!existingTurn) {
         return { ...prev, lastAppliedSeq: seq };
       }
-      const { sandboxStatus: _prevSandbox, ...rest } = existingTurn;
-      const done = event.status === "ready";
+      // Keep stage="ready" on the live turn so the Cloud footer reads Running until
+      // cloud_sandbox.updated(busy: true) arrives; turn-view ignores ready/failed stages.
       return {
         ...prev,
         lastAppliedSeq: seq,
         turnsById: {
           ...prev.turnsById,
-          [event.turnId]: done
-            ? rest
-            : {
-                ...rest,
-                sandboxStatus: {
-                  stage: event.status,
-                  message: event.message,
-                  sandboxId: event.sandboxId,
-                  startedFrom: event.startedFrom,
-                  requestId: event.requestId,
-                },
-              },
+          [event.turnId]: {
+            ...existingTurn,
+            sandboxStatus: {
+              stage: event.status,
+              message: event.message,
+              sandboxId: event.sandboxId,
+              startedFrom: event.startedFrom,
+              requestId: event.requestId,
+            },
+          },
         },
       };
     }
@@ -2811,6 +2809,9 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       const existingReal = nextTurns[realTurn.id];
       nextTurns[realTurn.id] = {
         ...realTurn,
+        // The send response may not carry the sender; keep the one turn_started or the
+        // optimistic bubble already had (workstreams draw it, TON-228).
+        senderUserId: realTurn.senderUserId ?? existingReal?.senderUserId ?? opt?.senderUserId,
         attachments:
           realTurn.attachments ?? existingReal?.attachments ?? opt?.attachments,
       };

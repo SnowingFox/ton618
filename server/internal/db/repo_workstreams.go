@@ -413,3 +413,49 @@ func normalizeCaptainKind(isCaptain bool, kind string) string {
 	}
 	return ""
 }
+
+// SetWorkstreamGoal stores a workstream's goal (bot_config.workstream.goal) and its list
+// description, touching nothing else: a live turn's session id and status stay as they are.
+func (d *DB) SetWorkstreamGoal(ctx context.Context, threadID, goal, description string) (protocol.Thread, error) {
+	t, err := scanThread(d.pool.QueryRow(ctx, `
+		UPDATE threads
+		SET bot_config = jsonb_set(
+				COALESCE(bot_config, '{}'::jsonb),
+				'{workstream}',
+				COALESCE(bot_config->'workstream', '{"template":"custom"}'::jsonb) || jsonb_build_object('goal', $2::text),
+				true),
+			captain_description = $3,
+			updated_at = NOW()
+		WHERE id = $1 AND captain_kind = 'workstream'
+		RETURNING `+threadSelectCols, threadID, goal, description))
+	if err != nil {
+		return protocol.Thread{}, mapNotFound(err)
+	}
+	return t, nil
+}
+
+// ReassignCrewCreator moves the crew threads of captainID that fromUserID created to toUserID
+// (a member left a workstream). The new creator drops out of the editor list. Returns the
+// updated threads.
+func (d *DB) ReassignCrewCreator(ctx context.Context, captainID, fromUserID, toUserID string) ([]protocol.Thread, error) {
+	rows, err := d.pool.Query(ctx, `
+		UPDATE threads
+		SET created_by_user_id = $3,
+			editor_user_ids = array_remove(editor_user_ids, $3),
+			updated_at = NOW()
+		WHERE captain_id = $1 AND created_by_user_id = $2
+		RETURNING `+threadSelectCols, captainID, strings.TrimSpace(fromUserID), strings.TrimSpace(toUserID))
+	if err != nil {
+		return nil, fmt.Errorf("reassign crew: %w", err)
+	}
+	defer rows.Close()
+	var out []protocol.Thread
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}

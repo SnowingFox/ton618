@@ -246,6 +246,21 @@ func (b *BillingTx) LedgerHasEntryType(ctx context.Context, entryType string) (b
 	return exists, nil
 }
 
+// BillingLedgerHasEntryTypes reports whether the workspace ledger has any entry whose type is in
+// entryTypes, without taking a write lock on billing_accounts.
+func (d *DB) BillingLedgerHasEntryTypes(ctx context.Context, workspaceID string, entryTypes ...string) (bool, error) {
+	if len(entryTypes) == 0 {
+		return false, nil
+	}
+	var exists bool
+	if err := d.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM billing_ledger WHERE workspace_id = $1 AND entry_type = ANY($2))`,
+		workspaceID, entryTypes).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check ledger entry types: %w", err)
+	}
+	return exists, nil
+}
+
 // InsertLedger appends an entry. It returns inserted=false (and no error) when the
 // idempotency key already exists.
 func (b *BillingTx) InsertLedger(ctx context.Context, e BillingLedgerEntry) (BillingLedgerEntry, bool, error) {

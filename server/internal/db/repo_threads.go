@@ -465,6 +465,43 @@ func (d *DB) SyncSideThreadSharing(ctx context.Context, parent protocol.Thread) 
 	return nil
 }
 
+// SyncSideThreadRuntime keeps parent's side threads on the parent's runtime after the parent
+// moves between Cloud and a device (TON-217): target, machine, cwd, branch, worktree, and clears
+// target-local harness sessions that lived on the old runtime.
+func (d *DB) SyncSideThreadRuntime(ctx context.Context, parent protocol.Thread, machineID string) ([]protocol.Thread, error) {
+	now := time.Now().UTC()
+	branch := parent.Branch
+	if !IsCloudTargetID(parent.TargetID) && strings.TrimSpace(parent.WorktreePath) == "" {
+		branch = ""
+	}
+	rows, err := d.pool.Query(ctx, `
+		UPDATE threads
+		SET target_id = $2,
+		    machine_id = $3,
+		    cwd = $4,
+		    branch = $5,
+		    worktree_path = $6,
+		    harness_session_id = '',
+		    resume_session_at = '',
+		    updated_at = $7
+		WHERE parent_thread_id = $1 AND workspace_id = $8
+		RETURNING `+threadSelectCols,
+		parent.ID, parent.TargetID, machineID, parent.Cwd, branch, parent.WorktreePath, now, parent.WorkspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("sync side thread runtime: %w", err)
+	}
+	defer rows.Close()
+	var out []protocol.Thread
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan synced side thread: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // NormalizeEditorUserIDs trims, dedupes and sorts editor ids, dropping empties and the creator
 // (who always has edit access). Never nil: the column is NOT NULL.
 func NormalizeEditorUserIDs(ids []string, creatorUserID string) []string {

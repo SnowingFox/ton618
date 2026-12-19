@@ -1,4 +1,4 @@
--- 063_chat_bindings.sql (TON-229): a Workstream binds at most ONE external chat group.
+-- 064_chat_bindings.sql (TON-229): a Workstream binds at most ONE external chat group.
 --
 -- UNIQUE (thread_id) enforces the product rule at the database level: one workstream binds at
 -- most one Lark (or future Slack) group.

@@ -122,6 +122,9 @@ export function NewWorkstreamForm(): React.JSX.Element {
         onSuccess: (detail) => {
           closeNewWorkstreamDialog();
           nav.push(`/bots/${detail.id}`);
+          // Created, but the goal couldn't start (e.g. a model the cloud can't use): say why;
+          // the goal stays in the Overview to resend once fixed.
+          if (detail.startError) toast.error(`Created, but it couldn't start: ${detail.startError}`);
         },
         onError: (err) => toast.error(err.message || "Could not create the workstream"),
       },
@@ -316,12 +319,20 @@ export function NewWorkstreamForm(): React.JSX.Element {
           </div>
 
           <div className="flex shrink-0 items-center gap-3 border-t-[0.5px] border-border-1 px-5 py-3 max-sm:px-4 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-            <span data-slot="workstream-create-note" className="min-w-0 flex-1 truncate text-micro text-muted-foreground-3">
+            <span
+              data-slot="workstream-create-note"
+              className={cn(
+                "min-w-0 flex-1 text-micro text-muted-foreground-3",
+                // The Cloud-off reason always shows (it explains the disabled button); the
+                // plain hint gives way to the buttons on phones.
+                !cloudLoading && !cloudOn ? "line-clamp-2" : "truncate max-sm:hidden",
+              )}
+            >
               {!cloudLoading && !cloudOn
                 ? "Workstreams run only on Cloud machines. Ask an admin to turn Cloud on."
                 : "Your goal is its first message; it starts right away."}
             </span>
-            <Button type="button" variant="ghost" size="sm" onClick={closeNewWorkstreamDialog}>
+            <Button type="button" variant="ghost" size="sm" className="max-sm:ml-auto" onClick={closeNewWorkstreamDialog}>
               Cancel
             </Button>
             <Button type="submit" variant="primary" size="sm" disabled={!canCreate}>
@@ -384,11 +395,11 @@ function PeoplePicker({
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <PersonChip name={`${you?.name || youFallbackName || "You"} (you)`} avatarUrl={you?.avatarUrl} />
+      <PersonChip name={`${you?.name || youFallbackName || "You"} (you)`} avatarUrl={you?.avatarUrl} seed={you?.userId} />
       {chosen.map((id) => {
         const m = others.find((x) => x.userId === id);
         if (!m) return null;
-        return <PersonChip key={id} name={m.name || m.email} avatarUrl={m.avatarUrl} onRemove={() => toggle(id)} />;
+        return <PersonChip key={id} name={m.name || m.email} avatarUrl={m.avatarUrl} seed={m.userId} onRemove={() => toggle(id)} />;
       })}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
@@ -407,10 +418,10 @@ function PeoplePicker({
   );
 }
 
-function PersonChip({ name, avatarUrl, onRemove }: { name: string; avatarUrl?: string; onRemove?: () => void }) {
+function PersonChip({ name, avatarUrl, seed, onRemove }: { name: string; avatarUrl?: string; seed?: string; onRemove?: () => void }) {
   return (
     <span className="animate-rise-in inline-flex h-7 max-w-[220px] items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card pr-1 pl-1 text-caption text-foreground">
-      <PersonAvatar url={avatarUrl} size={20} />
+      <PersonAvatar url={avatarUrl} seed={seed} size={20} />
       <span className={cn("truncate", !onRemove && "pr-1.5")}>{name}</span>
       {onRemove && (
         <button
@@ -448,7 +459,7 @@ function WorkstreamPreview({
   members: readonly WorkspaceMember[];
 }) {
   const people = [
-    { id: "you", name: you?.name || youFallbackName || "You", avatarUrl: you?.avatarUrl || youFallbackAvatar },
+    { id: you?.userId || "you", name: you?.name || youFallbackName || "You", avatarUrl: you?.avatarUrl || youFallbackAvatar },
     ...members.map((m) => ({ id: m.userId, name: m.name || m.email, avatarUrl: m.avatarUrl })),
   ];
   const shown = people.slice(0, 5);
@@ -467,7 +478,7 @@ function WorkstreamPreview({
         <div className="flex items-center gap-2">
           {shown.map((p) => (
             <span key={p.id} className="animate-rise-in flex flex-col items-center gap-1">
-              <PersonAvatar url={p.avatarUrl} size={28} className="ring-2 ring-section" />
+              <PersonAvatar url={p.avatarUrl} seed={p.id} size={28} className="ring-2 ring-section" />
             </span>
           ))}
           {extra > 0 && (

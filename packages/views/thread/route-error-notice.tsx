@@ -21,6 +21,7 @@ export const ROUTE_ERROR_CODES = [
   "device_offline",
   /** A cloud turn with no model route the sandbox can use (TON-209). */
   "cloud_no_route",
+  "cloud_subscription",
 ] as const;
 export type RouteErrorCode = (typeof ROUTE_ERROR_CODES)[number];
 
@@ -110,6 +111,14 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
         title: body.split(/\.\s/)[0]?.replace(/\.$/, "") || "This model isn't available here",
         body: "Pick a model this harness can run.",
         action: { label: "Pick model", pickModel: true },
+        calm: true,
+      };
+    case "cloud_subscription":
+      // This is a target restriction, not a failed sign-in. Older turns said “not yet”.
+      return {
+        title: "Subscription sign-ins aren't supported in Cloud",
+        body: "Run on a device to use your subscription, or pick a Magpie or API key model for Cloud.",
+        action: { label: "Pick a model", pickModel: true },
         calm: true,
       };
     case "cloud_no_route":

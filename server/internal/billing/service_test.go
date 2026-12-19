@@ -660,6 +660,106 @@ func TestTopUpAndChangePlan(t *testing.T) {
 	}
 }
 
+func TestDefaultPlanOnFirstUse(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	for _, plan := range []string{"", billing.PlanFree, "platinum"} {
+		ws := newWorkspace(t, store)
+		l := newLedger(store, billing.Options{DefaultPlan: plan})
+		if a := account(t, l, ws); a.PlanID != billing.PlanFree || a.DefaultPlan != "" || !a.OfficialRoutes || !a.BillingEnforced || len(ledger(t, l, ws)) != 0 {
+			t.Fatalf("default %q: %+v", plan, a)
+		}
+	}
+
+	opts := billing.Options{DefaultPlan: billing.PlanMax, NotEnforced: true, OfficialRoutesOff: true}
+	l := newLedger(store, opts)
+	ws := newWorkspace(t, store)
+	if a, err := store.GetBillingAccount(ctx, ws); err != nil || a.PlanID != billing.PlanFree {
+		t.Fatalf("workspace creation should not grant a plan: %+v, %v", a, err)
+	}
+	// Usage may load before Billing. Both must see the grant immediately, exactly once.
+	summary, err := l.UsageSummary(ctx, ws, billing.SummaryQuery{})
+	if err != nil || summary.PlanID != billing.PlanMax || summary.Allowances[1].Remaining != 300_000 {
+		t.Fatalf("first Usage read: %s, %+v, %v", summary.PlanID, summary.Allowances, err)
+	}
+	if a := account(t, l, ws); a.PlanID != billing.PlanMax || a.Plan.ID != billing.PlanMax || a.DefaultPlan != billing.PlanMax || a.MachineMinutesIncluded != 300_000 || a.BillingEnforced || a.OfficialRoutes {
+		t.Fatalf("first Billing read: %+v", a)
+	}
+	if err := l.SeedDefaultPlan(ctx, ws, billing.PlanMax); err != nil {
+		t.Fatal(err)
+	}
+	if entries := ledger(t, l, ws); len(entries) != 2 || entries[0].EntryType != billing.EntryPlanGrant || entries[1].EntryType != billing.EntryPlanChange || entries[1].UserID != "" {
+		t.Fatalf("expected one system change and grant: %+v", entries)
+	}
+	if _, err := l.ChangePlan(ctx, ws, billing.PlanFree, billing.Actor{Kind: "user", ID: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	downgraded := account(t, newLedger(store, opts), ws)
+	if downgraded.PlanID != billing.PlanFree || len(ledger(t, l, ws)) != 3 {
+		t.Fatalf("explicit downgrade reverted on restart: %+v", downgraded)
+	}
+	// Subsequent reads on a downgraded Free workspace must stay on the read-only fast path
+	// without rewriting billing_accounts.updated_at.
+	later := newClock(downgraded.UpdatedAt.Add(time.Minute))
+	laterOpts := opts
+	laterOpts.Now = later.Now
+	if again := account(t, newLedger(store, laterOpts), ws); again.PlanID != billing.PlanFree || !again.UpdatedAt.Equal(downgraded.UpdatedAt) {
+		t.Fatalf("read rewrote downgraded Free account: got %v, want %v", again.UpdatedAt, downgraded.UpdatedAt)
+	}
+
+	// Explicit SeedDefaultPlan honors its own planID (case-insensitively) even when Options.DefaultPlan is set.
+	wsSeed := newWorkspace(t, store)
+	lLite := newLedger(store, billing.Options{DefaultPlan: billing.PlanLite})
+	if err := lLite.SeedDefaultPlan(ctx, wsSeed, "PRO"); err != nil {
+		t.Fatalf("explicit SeedDefaultPlan(PRO): %v", err)
+	}
+	if a := account(t, lLite, wsSeed); a.PlanID != billing.PlanPro {
+		t.Fatalf("explicit SeedDefaultPlan got %s, want pro", a.PlanID)
+	}
+	if err := lLite.SeedDefaultPlan(ctx, newWorkspace(t, store), "invalid"); err == nil {
+		t.Fatal("explicit SeedDefaultPlan with invalid plan should fail even when Options.DefaultPlan is set")
+	}
+
+	// A missing account is created lazily on the first debit. Bill against Max, not Free.
+	ws = newWorkspace(t, store)
+	exec(t, store, `DELETE FROM billing_accounts WHERE workspace_id = $1`, ws)
+	if err := l.RecordMachineUsage(ctx, machineUsage(ws, "first-usage", 3)); err != nil {
+		t.Fatal(err)
+	}
+	if a := account(t, l, ws); a.PlanID != billing.PlanMax || a.MachineMinutesUsed != 3 || a.BalanceMicros != 0 {
+		t.Fatalf("lazy account: %+v", a)
+	}
+}
+
+func TestDefaultPlanPreservesExistingChoices(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	l := newLedger(store, billing.Options{DefaultPlan: billing.PlanMax})
+	for _, kind := range []string{billing.EntryPlanChange, billing.EntryPlanGrant} {
+		ws := newWorkspace(t, store)
+		err := store.WithBillingAccountLock(ctx, ws, func(tx *db.BillingTx, _ db.BillingAccount) error {
+			_, _, err := tx.InsertLedger(ctx, db.BillingLedgerEntry{EntryType: kind, IdempotencyKey: ws, CreatedAt: time.Now()})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := l.SeedDefaultPlan(ctx, ws, billing.PlanMax); err != nil {
+			t.Fatal(err)
+		}
+		if a := account(t, l, ws); a.PlanID != billing.PlanFree || len(ledger(t, l, ws)) != 1 {
+			t.Fatalf("overrode %s: %+v", kind, a)
+		}
+	}
+	ws := newWorkspace(t, store)
+	if _, err := newLedger(store, billing.Options{}).ChangePlan(ctx, ws, billing.PlanPro, billing.Actor{}); err != nil {
+		t.Fatal(err)
+	}
+	if a := account(t, l, ws); a.PlanID != billing.PlanPro {
+		t.Fatalf("overrode Pro: %+v", a)
+	}
+}
+
 func TestSeedDefaultPlan(t *testing.T) {
 	store := openTestDB(t)
 	ctx := context.Background()

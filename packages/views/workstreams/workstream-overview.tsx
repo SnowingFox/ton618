@@ -196,7 +196,7 @@ function GoalCard({ ws }: { ws: WorkstreamDetail }) {
               !expanded && "line-clamp-3",
             )}
           >
-            {goal || <span className="text-muted-foreground-3">No goal yet</span>}
+            {(expanded ? goal : goal.replace(/\n{2,}/g, "\n")) || <span className="text-muted-foreground-3">No goal yet</span>}
           </p>
           {long && (
             <button
@@ -309,7 +309,7 @@ function MemberRow({
   const last = formatRelativeTimeAgo(member.lastMessageAt);
   return (
     <li className="group/member flex h-9 min-w-0 items-center gap-2 rounded-md">
-      <PersonAvatar url={member.avatarUrl} size={22} />
+      <PersonAvatar url={member.avatarUrl} seed={member.userId} size={22} />
       <span className="flex min-w-0 flex-1 flex-col leading-tight">
         <span className="truncate text-caption text-foreground">
           {member.name}

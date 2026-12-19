@@ -21,6 +21,8 @@ import {
 import { cn, toast } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
+import { isCheckoutPreparing } from "../thread/checkout-status-model";
+import { setupEnvironmentView } from "../thread/setup-environment-model";
 import { TranscriptList } from "../thread/transcript-list";
 import { TranscriptSkeleton } from "../thread/transcript-skeleton";
 import { ThreadReadOnlyContext } from "../thread/thread-read-only";
@@ -65,6 +67,16 @@ export function SideThreadView({
   const target = React.useMemo(
     () => (targetsQuery.data ?? []).find((t) => t.id === thread?.targetId),
     [targetsQuery.data, thread?.targetId],
+  );
+  const onCloud = thread?.runOn === "cloud";
+  const setupView = React.useMemo(
+    () =>
+      setupEnvironmentView(thread?.checkoutStatus, {
+        isCloud: onCloud,
+        isSideThread: true,
+        branch: thread?.branch,
+      }),
+    [thread?.checkoutStatus, onCloud, thread?.branch],
   );
   const sendTurn = useSendTurn();
   const cancelTurn = useCancelTurn();
@@ -218,7 +230,7 @@ export function SideThreadView({
             key={sideThreadId}
             threadId={sideThreadId}
             targetId={thread?.targetId}
-            isCloud={Boolean(target?.machineId)}
+            isCloud={onCloud || Boolean(target?.machineId)}
             cwd={thread?.worktreePath || thread?.cwd || target?.defaultCwd}
             stream={stream}
             activeTurnId={activeTurnId}
@@ -226,6 +238,14 @@ export function SideThreadView({
             loadingEarlier={loadingEarlier}
             totalTurns={totalTurns}
             onLoadEarlier={loadEarlier}
+            waitingForRepo={
+              isCheckoutPreparing(thread)
+                ? thread?.checkoutStatus?.repo || "the repository"
+                : undefined
+            }
+            setupView={setupView}
+            setupThread={thread}
+            waitingThread={thread}
           />
         )}
 

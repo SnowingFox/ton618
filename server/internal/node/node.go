@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -47,6 +48,12 @@ type NodeRuntime interface {
 	HTTPGetLocal(ctx context.Context, rawURL string) ([]byte, int, error)
 	ProxyHTTP(ctx context.Context, req ProxyHTTPRequest) (*ProxyHTTPResponse, error)
 	DiscoverDocker(ctx context.Context) ([]protocol.DockerContainerInfo, error)
+}
+
+// CloudSyncRuntime is an optional NodeRuntime capability (implemented by EmbeddedLocalNode and
+// RemoteDaemonNode) for TON-213 user-initiated local folder & git bundle transfers.
+type CloudSyncRuntime interface {
+	CloudSync(ctx context.Context, req cloudsync.Request) (cloudsync.Response, error)
 }
 
 func isHopByHopHeader(name string) bool {

@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
@@ -104,6 +105,8 @@ type DaemonClient struct {
 
 	drainingMu sync.Mutex
 	draining   map[*daemonSession]struct{} // sessions of a draining server generation (node.drain)
+
+	cloudSync cloudsync.Endpoint
 }
 
 // NewDaemonClient constructs a DaemonClient with safe defaults.
@@ -318,6 +321,11 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		// Reported last, after the session is torn down (streams released), as before.
 		defer func() { served <- readErr }()
 		defer c.forgetDraining(sess)
+		defer func() {
+			if !c.Connected() {
+				c.cloudSync.CloseAll()
+			}
+		}()
 		defer sessionCancel()
 		defer c.clearSession(sess)
 		defer sess.failPending()
@@ -798,6 +806,9 @@ func (s *daemonSession) dispatch(f Frame) {
 	case FrameUpdateCheck:
 		go s.handleUpdateCheck(f)
 
+	case FrameCloudSync:
+		go s.handleCloudSync(f)
+
 	case FrameCredentialResult, FrameGitIdentityResult, FrameError, FramePong:
 		s.deliver(f)
 	}
@@ -812,6 +823,25 @@ func (s *daemonSession) handleUpdateCheck(f Frame) {
 		out = fn(req)
 	}
 	resp, _ := marshalFrame(f.ID, FrameUpdateCheckResult, out, "")
+	_ = s.writeFrame(resp)
+}
+
+func (s *daemonSession) handleCloudSync(f Frame) {
+	var req cloudsync.Request
+	if err := json.Unmarshal(f.Payload, &req); err != nil {
+		s.sendError(f.ID, "invalid cloud_sync payload: "+err.Error())
+		return
+	}
+	out, err := s.client.cloudSync.Handle(s.ctx, req, s.client.cfg.Kind == "sandbox")
+	if err != nil {
+		s.sendError(f.ID, err.Error())
+		return
+	}
+	resp, mErr := marshalFrame(f.ID, FrameCloudSyncResult, out, "")
+	if mErr != nil {
+		s.sendError(f.ID, mErr.Error())
+		return
+	}
 	_ = s.writeFrame(resp)
 }
 

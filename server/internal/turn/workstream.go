@@ -232,21 +232,24 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 		case err == nil:
 			c.broadcastQueue(ctx, thread)
 			return
-		case errors.Is(err, ErrTurnAlreadyActive):
-			// Someone started a turn meanwhile: put the run back; that turn's end drains it.
-			if rqErr := qs.RequeueThreadMessages(ctx, thread.WorkspaceID, run); rqErr != nil {
-				log.Printf("workstream %s: requeue after a race failed: %v", threadID, rqErr)
-			}
-			c.broadcastQueue(ctx, thread)
-			return
-		default:
-			// It can never start as sent (validation, a device rule): drop it, say so in the log,
-			// clear any chat typing reaction / notify chat, and try the next run.
+		case queuedRunUnsendable(err):
+			// It can never start as sent (an invalid attachment, a sender who left, a device rule):
+			// drop it, say so in the log, clear any chat typing reaction / notify chat, and try the next run.
 			log.Printf("workstream %s: queued message from %s dropped: %v", threadID, input.UserID, err)
 			if input.Source != nil {
 				c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, true, err.Error())
 			}
 			c.broadcastQueue(ctx, thread)
+		default:
+			// A turn started meanwhile, or something transient (database, cloud, route lookup):
+			// put the run back at the head. The running turn's end, or the sweeper, sends it.
+			if rqErr := qs.RequeueThreadMessages(context.WithoutCancel(ctx), thread.WorkspaceID, run); rqErr != nil {
+				log.Printf("workstream %s: requeue failed: %v", threadID, rqErr)
+			} else if !errors.Is(err, ErrTurnAlreadyActive) {
+				log.Printf("workstream %s: queued message kept for a retry: %v", threadID, err)
+			}
+			c.broadcastQueue(ctx, thread)
+			return
 		}
 	}
 }
@@ -336,6 +339,10 @@ func (c *Coordinator) lastMemberSender(ctx context.Context, thread protocol.Thre
 	return ""
 }
 
+// ErrWorkstreamNotMember: someone who is not a member of the workstream tried to run a turn in
+// it (through a system path; people who aren't members can't see it at all).
+var ErrWorkstreamNotMember = errors.New("only the workstream's members can run turns in it")
+
 // ErrWorkstreamNoSender: a system wake on a workstream whose last human sender is no longer a
 // member, so there is nobody it may act as.
 var ErrWorkstreamNoSender = errors.New("workstream wake skipped: its last sender is no longer a member")
@@ -359,44 +366,49 @@ func (c *Coordinator) snapshotCloudBotHome(thread protocol.Thread, files bothome
 	}
 }
 
-// cloudBotHomeSeed is the Spec a cloud captain's home is (re)created from: the saved snapshot
-// seeds files a fresh sandbox doesn't have yet (existing files are never overwritten).
-func (c *Coordinator) cloudBotHomeSeed(ctx context.Context, thread protocol.Thread, spec bothome.Spec) bothome.Spec {
-	if !thread.IsCaptain || !db.IsCloudTargetID(thread.TargetID) {
-		return spec
+// ensureBotHome is bothome.Ensure, then (a cloud captain in a fresh sandbox) the saved home
+// snapshot restored over the starter files Ensure just created. Snapshot text goes over stdin
+// (WriteFile), never into the Ensure script, so a large MEMORY.md can't exceed argv limits.
+func (c *Coordinator) ensureBotHome(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, spec bothome.Spec) (bothome.Files, error) {
+	files, err := bothome.Ensure(ctx, execTarget, spec)
+	if err != nil || !files.Created || !thread.IsCaptain || !db.IsCloudTargetID(thread.TargetID) {
+		return files, err
 	}
 	ss, ok := c.store.(BotHomeSnapshotStore)
 	if !ok {
-		return spec
+		return files, nil
 	}
-	snap, found, err := ss.GetBotHomeSnapshot(ctx, thread.ID)
-	if err != nil || !found {
-		return spec
+	snap, found, serr := ss.GetBotHomeSnapshot(ctx, thread.ID)
+	if serr != nil || !found {
+		return files, nil
 	}
-	if strings.TrimSpace(spec.Soul) == "" {
-		spec.Soul = snap.Soul
+	restore := []struct {
+		name string
+		text string
+		dst  *string
+	}{
+		{bothome.SoulFile, snap.Soul, &files.Soul},
+		{bothome.MemoryFile, snap.Memory, &files.Memory},
+		{bothome.CrewRulesFile, snap.CrewRules, &files.CrewRules},
+		{bothome.NotesFile, snap.Notes, &files.Notes},
 	}
-	if strings.TrimSpace(spec.Memory) == "" {
-		spec.Memory = snap.Memory
+	for _, f := range restore {
+		if strings.TrimSpace(f.text) == "" {
+			continue
+		}
+		if werr := bothome.WriteFile(ctx, execTarget, files.Dir, f.name, f.text); werr != nil {
+			log.Printf("bot home restore for %s: %s: %v", thread.ID, f.name, werr)
+			continue
+		}
+		*f.dst = f.text
 	}
-	if strings.TrimSpace(spec.CrewRules) == "" {
-		spec.CrewRules = snap.CrewRules
-	}
-	if strings.TrimSpace(spec.Notes) == "" {
-		spec.Notes = snap.Notes
-	}
-	return spec
+	return files, nil
 }
 
-// ensureBotHome is bothome.Ensure with the cloud snapshot seed.
-func (c *Coordinator) ensureBotHome(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, spec bothome.Spec) (bothome.Files, error) {
-	return bothome.Ensure(ctx, execTarget, c.cloudBotHomeSeed(ctx, thread, spec))
-}
-
-// workstreamSender is the sender shown on a workstream's live turn ("" elsewhere: other threads
-// keep the person out of the stream).
+// workstreamSender is the sender shown on a live turn drawn as a chat ("" elsewhere: other
+// threads keep the person out of the stream).
 func workstreamSender(thread protocol.Thread, userID string) string {
-	if !protocol.IsWorkstream(thread) {
+	if !protocol.UsesChatLayout(thread) {
 		return ""
 	}
 	return strings.TrimSpace(userID)
@@ -513,4 +525,53 @@ func workstreamMessagePrefix(people []WorkstreamPerson, sender string) string {
 		}
 	}
 	return ""
+}
+
+// ErrWorkstreamHistoryShared: in a workstream, a person may only rewrite their own message, and
+// only when nobody else wrote after it (editing or rewinding deletes every later turn).
+var ErrWorkstreamHistoryShared = errors.New("in a workstream you can only edit or rewind your own latest messages; other members wrote after this one")
+
+// checkWorkstreamRewrite refuses an edit or rewind of turnID on a workstream unless it is the
+// sender's own message and every later turn is theirs (or the system's). The system (no sender)
+// is never refused here.
+func (c *Coordinator) checkWorkstreamRewrite(ctx context.Context, thread protocol.Thread, turnID, sender string) error {
+	if !protocol.IsWorkstream(thread) {
+		return nil
+	}
+	sender = strings.TrimSpace(sender)
+	if sender == "" {
+		return nil
+	}
+	turns, err := c.store.ListTurns(ctx, thread.ID)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, t := range turns {
+		if t.ID == turnID {
+			found = true
+			if strings.TrimSpace(t.UserID) != sender {
+				return ErrWorkstreamHistoryShared
+			}
+			continue
+		}
+		if found {
+			if u := strings.TrimSpace(t.UserID); u != "" && u != sender {
+				return ErrWorkstreamHistoryShared
+			}
+		}
+	}
+	return nil
+}
+
+// queuedRunUnsendable reports whether a queued run can never start as sent, so retrying it would
+// only wedge the queue: validation errors and the workstream membership rules.
+func queuedRunUnsendable(err error) bool {
+	switch {
+	case errors.Is(err, ErrWorkstreamNotMember), errors.Is(err, ErrWorkstreamNoSender),
+		errors.Is(err, ErrSenderNotDeviceOwner), errors.Is(err, ErrSideThreadHarnessLocked):
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "message is required") || strings.Contains(msg, "attachment")
 }

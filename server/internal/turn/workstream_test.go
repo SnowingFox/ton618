@@ -395,3 +395,89 @@ func (b *captureBroadcaster) sawWorkspaceEvent(typ string) bool {
 	}
 	return false
 }
+
+// Review fixes (TON-228): non-members never run turns; slash commands keep their slash; a
+// workstream's shared history can only be rewritten by the sender of the latest messages; a
+// queued run that hits a transient error stays queued.
+
+func TestWorkstreamRefusesExplicitNonMemberSender(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	if _, err := e.coord.StartTurn(context.Background(), wsThreadID, turn.StartTurnInput{Message: "hi", UserID: "u-outsider"}); !errors.Is(err, turn.ErrWorkstreamNotMember) {
+		t.Fatalf("outsider turn = %v", err)
+	}
+}
+
+func TestWorkstreamSlashCommandKeepsItsSlash(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	ctx := context.Background()
+	if _, err := e.coord.StartTurn(ctx, wsThreadID, turn.StartTurnInput{Message: "/compact", UserID: "u-bob"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted(t)
+	e.release <- struct{}{}
+	_ = e.coord.WaitThreadIdle(ctx, wsThreadID)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if p := e.prompts[len(e.prompts)-1]; !strings.HasPrefix(strings.TrimSpace(p), "/compact") {
+		t.Fatalf("slash command prompt = %q", p)
+	}
+}
+
+func TestWorkstreamHistoryRewriteOnlyOwnLatest(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	ctx := context.Background()
+	run := func(user, msg string) string {
+		rec, err := e.coord.StartTurn(ctx, wsThreadID, turn.StartTurnInput{Message: msg, UserID: user})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.waitStarted(t)
+		e.release <- struct{}{}
+		_ = e.coord.WaitThreadIdle(ctx, wsThreadID)
+		return rec.ID
+	}
+	aliceTurn := run("u-alice", "one")
+	bobTurn := run("u-bob", "two")
+	// Bob can't rewrite Alice's message, and Alice can't rewrite hers now that Bob wrote after.
+	if _, err := e.coord.EditTurn(ctx, wsThreadID, aliceTurn, "x", turn.StartTurnInput{UserID: "u-bob"}); !errors.Is(err, turn.ErrWorkstreamHistoryShared) {
+		t.Fatalf("bob edits alice = %v", err)
+	}
+	if _, err := e.coord.EditTurn(ctx, wsThreadID, aliceTurn, "x", turn.StartTurnInput{UserID: "u-alice"}); !errors.Is(err, turn.ErrWorkstreamHistoryShared) {
+		t.Fatalf("alice edits under bob = %v", err)
+	}
+	if _, err := e.coord.RewindTurn(turn.WithSender(ctx, "u-alice"), wsThreadID, aliceTurn, false); !errors.Is(err, turn.ErrWorkstreamHistoryShared) {
+		t.Fatalf("alice rewinds under bob = %v", err)
+	}
+	// Bob may edit his own latest message.
+	if _, err := e.coord.EditTurn(ctx, wsThreadID, bobTurn, "two, edited", turn.StartTurnInput{UserID: "u-bob"}); err != nil {
+		t.Fatalf("bob edits his own: %v", err)
+	}
+	e.waitStarted(t)
+	e.release <- struct{}{}
+	_ = e.coord.WaitThreadIdle(ctx, wsThreadID)
+}
+
+func TestWorkstreamQueueKeepsRunOnTransientFailure(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	ctx := context.Background()
+	// Bob's message waits behind Alice's turn.
+	if _, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "go", UserID: "u-alice"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted(t)
+	if r, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "bob here", UserID: "u-bob"}); err != nil || r.Queued == nil {
+		t.Fatalf("bob: %+v %v", r, err)
+	}
+	// The thread's target vanishes (a transient lookup failure) before Alice's turn ends.
+	e.store.mu.Lock()
+	th := e.store.threads[wsThreadID]
+	th.TargetID = db.CloudTargetID("gone")
+	e.store.threads[wsThreadID] = th
+	e.store.mu.Unlock()
+	e.release <- struct{}{}
+	_ = e.coord.WaitThreadIdle(ctx, wsThreadID)
+	time.Sleep(150 * time.Millisecond)
+	if q := e.coord.QueuedMessages(ctx, wsThreadID); len(q) != 1 || q[0].SenderUserID != "u-bob" {
+		t.Fatalf("queue after a transient failure = %+v", q)
+	}
+}

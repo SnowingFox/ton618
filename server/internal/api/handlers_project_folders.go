@@ -444,6 +444,9 @@ func (s *Server) handleSetPrimaryProjectFolder(w http.ResponseWriter, r *http.Re
 		handleDBError(w, err, "folder not found")
 		return
 	}
+	if s.cloud != nil {
+		s.cloud.DeleteReleasedSnapshots() // the old repository's snapshots, when it was the last user (TON-212)
+	}
 	s.detectDefaultBranch(ctx, proj.ID)
 	s.writeProject(w, r, proj.ID, http.StatusOK)
 }

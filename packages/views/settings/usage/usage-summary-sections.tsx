@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronDown, Cloud, TriangleAlert } from "lucide-react";
 import {
+  useBillingAccount,
   useUsageSummary,
   type UsageAllowanceCard,
   type UsageSummary,
@@ -63,12 +64,15 @@ export function UsageSummarySections(): React.JSX.Element {
   const range = React.useMemo(() => spendQueryRange(period), [period]);
   const query = useUsageSummary({ ...range, source, tz });
   const summary = query.data;
-  const loading = query.isLoading;
+  const account = useBillingAccount();
+  const official = account.data?.officialRoutes !== false;
+  const loading = query.isLoading || account.isLoading;
 
   return (
     <div className="flex flex-col gap-6">
-      <WhatsLeftSection summary={summary} loading={loading} error={query.error?.message} />
+      <WhatsLeftSection official={official} summary={summary} loading={loading} error={query.error?.message} />
       <SpendSection
+        official={official}
         summary={summary}
         loading={loading}
         stale={query.isPlaceholderData}
@@ -122,15 +126,17 @@ function SectionHeader({
 }
 
 function WhatsLeftSection({
+  official,
   summary,
   loading,
   error,
 }: {
+  official: boolean;
   summary: UsageSummary | undefined;
   loading: boolean;
   error?: string;
 }): React.JSX.Element {
-  const cards = summary?.allowances ?? [];
+  const cards = summary?.allowances.filter((card) => official || card.key !== "credits") ?? [];
   return (
     <section className="flex flex-col gap-2.5">
       <SectionHeader
@@ -146,11 +152,16 @@ function WhatsLeftSection({
           </AppLink>
         }
       />
-      <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
+      <div className={cn("grid grid-cols-1 gap-3", official && "@2xl:grid-cols-2")}>
         {loading || cards.length === 0
-          ? [0, 1].map((i) => <AllowanceCardView key={i} loading={!error} planName="" />)
+          ? (official ? [0, 1] : [0]).map((i) => <AllowanceCardView key={i} loading={!error} planName="" />)
           : cards.map((card) => (
-              <AllowanceCardView key={card.key} card={card} planName={summary?.planName ?? ""} />
+              <AllowanceCardView
+                key={card.key}
+                card={card}
+                planName={summary?.planName ?? ""}
+                showRunsOutFirst={cards.length > 1}
+              />
             ))}
       </div>
     </section>
@@ -161,13 +172,16 @@ function AllowanceCardView({
   card,
   loading = false,
   planName,
+  showRunsOutFirst = true,
 }: {
   card?: UsageAllowanceCard;
   loading?: boolean;
   planName: string;
+  showRunsOutFirst?: boolean;
 }): React.JSX.Element {
   const hasAllowance = (card?.total ?? 0) > 0;
   const left = card?.fractionLeft ?? 0;
+  const runsOutFirst = showRunsOutFirst && Boolean(card?.runsOutFirst);
   const footer = card ? allowanceFooter(card, planName) : "";
 
   return (
@@ -178,7 +192,7 @@ function AllowanceCardView({
         ) : (
           <span className="truncate text-label font-medium text-foreground">{card.label}</span>
         )}
-        {card?.runsOutFirst && (
+        {runsOutFirst && (
           <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border-[0.5px] border-warning-fg/25 bg-warning-subtle px-2 text-micro font-medium text-warning-fg">
             <TriangleAlert className="size-3" />
             Runs out first
@@ -207,7 +221,7 @@ function AllowanceCardView({
             "h-full rounded-full transition-[width] duration-700 ease-out",
             loading || !card || !hasAllowance
               ? "bg-transparent"
-              : card.runsOutFirst || left <= 0.1
+              : runsOutFirst || left <= 0.1
                 ? "bg-warning"
                 : "bg-foreground/75",
           )}
@@ -226,7 +240,7 @@ function allowanceFooter(card: UsageAllowanceCard, planName: string): string {
   const resets = shortDate(card.resetsAt);
   const plan = planName || "This";
   if (card.key === "machine_minutes") {
-    return card.total > 0 ? `Resets ${resets}` : `${plan} plan includes no cloud hours`;
+    return card.total > 0 ? `Resets ${resets}` : `${plan} plan includes no machine minutes`;
   }
   const balance = card.balanceMicros ?? 0;
   const included = card.total - balance;
@@ -291,7 +305,7 @@ interface StatSpec {
   title?: string;
 }
 
-function statSpecs(summary: UsageSummary | undefined): StatSpec[] {
+function statSpecs(summary: UsageSummary | undefined, official: boolean): StatSpec[] {
   const t = summary?.totals;
   const unpriced =
     t && t.unpricedTokens > 0
@@ -302,10 +316,12 @@ function statSpecs(summary: UsageSummary | undefined): StatSpec[] {
       id: "billed",
       label: "Billed by ton618",
       value: formatMicrosCompact(t?.billedMicros),
-      caption: "Paid from your workspace credits",
+      caption: official ? "Paid from your workspace credits" : "Cloud charges",
       title:
         t && t.machineBilledMicros > 0
-          ? `Models ${formatMicrosCompact(t.modelBilledMicros)} · Cloud ${formatMicrosCompact(t.machineBilledMicros)}`
+          ? official
+            ? `Models ${formatMicrosCompact(t.modelBilledMicros)} · Cloud ${formatMicrosCompact(t.machineBilledMicros)}`
+            : `Cloud ${formatMicrosCompact(t.machineBilledMicros)}`
           : undefined,
     },
     {
@@ -327,6 +343,7 @@ function statSpecs(summary: UsageSummary | undefined): StatSpec[] {
 }
 
 function SpendSection({
+  official,
   summary,
   loading,
   stale,
@@ -339,6 +356,7 @@ function SpendSection({
   split,
   onSplit,
 }: {
+  official: boolean;
   summary: UsageSummary | undefined;
   loading: boolean;
   stale: boolean;
@@ -351,7 +369,7 @@ function SpendSection({
   split: SpendSplit;
   onSplit: (s: SpendSplit) => void;
 }): React.JSX.Element {
-  const stats = React.useMemo(() => statSpecs(summary), [summary]);
+  const stats = React.useMemo(() => statSpecs(summary, official), [summary, official]);
   const chart = React.useMemo(() => {
     if (!summary) return null;
     const built = buildSpendChart(summary, metric, split);
@@ -472,7 +490,7 @@ function SpendSection({
             height={CHART_HEIGHT}
             format={format}
             loading={loading}
-            emptyLabel={emptySplitLabel(metric, split)}
+            emptyLabel={!official && metric === "billed" ? "No Cloud charges in this range." : emptySplitLabel(metric, split)}
           />
           <div className="flex min-h-4 items-center">
             {chart && !chart.empty && split !== "total" && chart.series.length > 0 && (

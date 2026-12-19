@@ -70,6 +70,8 @@ export interface WorkstreamDetail extends WorkstreamCard {
   /** Cloud is on, so the workstream can run. */
   cloudAvailable: boolean;
   chat?: WorkstreamChatBinding;
+  /** Create only: the goal's first turn couldn't start (the workstream exists; fix and resend). */
+  startError?: string;
 }
 
 export interface CreateWorkstreamInput {

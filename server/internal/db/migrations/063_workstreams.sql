@@ -1,4 +1,4 @@
--- 062_workstreams.sql (TON-228): Workstreams = team captains.
+-- 063_workstreams.sql (TON-228): Workstreams = team captains.
 --
 -- threads.captain_kind: '' for a personal captain, 'workstream' for a team captain that several
 --   members chat with (members = creator + editor_user_ids). Workstreams run only on the

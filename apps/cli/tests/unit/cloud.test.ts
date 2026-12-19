@@ -188,8 +188,8 @@ const handler: MockRouteHandler = ({ method, path, query, body }) => {
     };
   }
   if (method === 'GET' && path === `/api/threads/${THREAD}/sandbox`) return { body: running };
-  if (method === 'GET' && path === '/api/threads') {
-    return { body: [{ id: THREAD, code: 'TH-12', title: 'Fix login', targetId: 'cloud', status: 'idle' }] };
+  if (method === 'GET' && path === '/api/threads/TH-12/activity') {
+    return { body: { threadId: THREAD, code: 'TH-12' } };
   }
   if (method === 'GET' && path === '/api/projects') return { body: [project] };
   if (method === 'GET' && path === '/api/projects/proj-web') return { body: project };

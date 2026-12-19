@@ -35,7 +35,7 @@ export function useChatRoom(): ChatRoom | null {
 
 /** A person's 24px face for the chat column (picture or neutral glyph, never a letter tile). */
 export function ChatPersonAvatar({ person, size = 24, className }: { person: ChatPerson; size?: number; className?: string }) {
-  return <PersonAvatar url={person.avatarUrl} size={size} className={className} />;
+  return <PersonAvatar url={person.avatarUrl} seed={person.userId || person.name} size={size} className={className} />;
 }
 
 /** Small origin mark beside a sender's name: "from Lark · Billing v2 room" (TON-229 seam). */
