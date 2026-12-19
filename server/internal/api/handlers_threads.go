@@ -1223,6 +1223,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if updated.TargetID != before.TargetID || updated.RouteID != before.RouteID || updated.ModelKey != before.ModelKey || updated.Harness != before.Harness {
+		s.InvalidateThreadContextCache(updated.ID)
+	}
 	if in.Archived != nil && *in.Archived && !before.Archived && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndRequest) // archived: nothing will run there
 	}
@@ -1864,7 +1867,10 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	}
 	ans, err := s.coordinator.AskBtw(r.Context(), threadID, in.Question, in.Attachments)
 	if err != nil {
+		var routeErr *turn.RouteError
 		switch {
+		case errors.As(err, &routeErr):
+			writeError(w, http.StatusBadRequest, routeErr.Code, routeErr.Message)
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		default:

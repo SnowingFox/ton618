@@ -5,6 +5,19 @@ import { isRouteError, routeErrorCopy, RouteErrorNotice } from "./route-error-no
 import { isLlmGatewayError } from "./llm-error-notice";
 
 describe("routeErrorCopy", () => {
+  test("a cloud subscription refusal offers a device or another route, not a new login", () => {
+    const code = "cloud_subscription";
+    const copy = routeErrorCopy(code, "Subscription sign-ins don't run in cloud sandboxes yet");
+    expect(copy?.body).toContain("Run on a device");
+    expect(copy?.body).toContain("Magpie or API key");
+    expect(copy?.action).toEqual({ label: "Pick a model", pickModel: true });
+    expect(isLlmGatewayError(code, copy?.body)).toBe(false);
+    const html = renderToStaticMarkup(React.createElement(RouteErrorNotice, { code }));
+    expect(html).toContain('data-tone="calm"');
+    expect(html).toContain("Pick a model");
+    expect(html).not.toContain("/settings/models");
+  });
+
   test("subscription not connected links straight to that provider's connect sheet", () => {
     const codex = routeErrorCopy(
       "subscription_not_connected",

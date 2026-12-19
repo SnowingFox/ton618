@@ -1321,17 +1321,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		// The route first (TON-209): a turn that can't run in a sandbox fails before one starts
 		// (and is billed). A sandbox runs only on a gateway route of the turn's user.
 		{
-			actor := TurnActingUser(thread, input.UserID)
-			var ri RouteInfo
-			c.cfgMu.RLock()
-			urf := c.userRouteFn
-			c.cfgMu.RUnlock()
-			if urf != nil {
-				ri = urf(ctx, thread.WorkspaceID, actor, thread.RouteID, thread.ModelKey)
-			} else {
-				ri = c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
-			}
-			if rerr := cloudRouteError(thread.Harness, ri, tokens != nil); rerr != nil {
+			ri := c.resolveRouteForActor(ctx, thread, input.UserID)
+			if rerr := cloudRouteError(thread.Harness, thread.RouteID, ri, tokens != nil); rerr != nil {
 				res.addSpan("route.cloud", time.Now(), rerr, map[string]any{"routeId": thread.RouteID, "kind": string(ri.RouteKind)})
 				c.failLaunch(l, rerr.Code, rerr)
 				return
@@ -1836,8 +1827,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
 	// A subscription sign-in (Claude OAuth token, Codex auth.json) is never placed in a cloud
-	// sandbox (TON-209 guard; TON-210 proxies subscriptions through the gateway): the agent there
-	// could read it. Devices keep the web sign-in.
+	// sandbox: the agent could read it. Devices keep the web sign-in.
 	if cloud == nil && c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(subscriptionOwner, input.UserID), execTarget, extraEnv, res) {
 		c.mu.Lock()
 		l.m.webSignIn = true
@@ -1847,7 +1837,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		// In a cloud sandbox the harness runs only on the thread's ton618 route through the
 		// gateway (TON-209). Checked before the sandbox started; this is the backstop for a route
 		// whose gateway token couldn't be issued.
-		if rerr := cloudRouteError(thread.Harness, routeInfo, usedPlatformRelay); rerr != nil {
+		if rerr := cloudRouteError(thread.Harness, thread.RouteID, routeInfo, usedPlatformRelay); rerr != nil {
 			res.addSpan("route.cloud", time.Now(), rerr, map[string]any{"routeId": thread.RouteID, "kind": string(routeInfo.RouteKind)})
 			c.failLaunch(l, rerr.Code, rerr)
 			return
@@ -2339,7 +2329,7 @@ func (c *Coordinator) finishTurn(
 			// The session file is gone: carry the conversation into the fresh session
 			// (unless this turn already carried it over) (TON-141).
 			if !m.carried.Load() {
-				retryReq.Prompt = c.carryoverPrefix(ctx, thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, carryoverReasonLost, m.normalizer) + retryReq.Prompt
+				retryReq.Prompt = c.carryoverPrefix(WithSender(ctx, strings.TrimSpace(turnRecord.UserID)), thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, carryoverReasonLost, m.normalizer) + retryReq.Prompt
 			}
 			if retryActive, retryErr := runner.StartTurn(turnCtx, execTarget, retryReq, makeCallbacks(false)); retryErr == nil {
 				c.mu.Lock()
@@ -3183,7 +3173,7 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 		}
 
 	case protocol.HarnessCodex:
-		if prevTurn == nil {
+		if prevTurn == nil || execTarget == nil {
 			if c.registry != nil && c.registry.Pool() != nil && thread.HarnessSessionID != "" {
 				c.registry.Pool().Evict(harness.WarmSessionKey{
 					Harness:   protocol.HarnessCodex,
@@ -3192,7 +3182,7 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 				})
 			}
 			nextSessionID = ""
-		} else if execTarget != nil && thread.HarnessSessionID != "" {
+		} else if thread.HarnessSessionID != "" {
 			if newSID, ok := harness.RewindCodexThread(
 				rewindCtx,
 				c.registry.Pool(),
@@ -3210,7 +3200,7 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 		}
 
 	case protocol.HarnessOpenCode:
-		if prevTurn == nil {
+		if prevTurn == nil || execTarget == nil {
 			if c.registry != nil && c.registry.Pool() != nil && thread.HarnessSessionID != "" {
 				c.registry.Pool().Evict(harness.WarmSessionKey{
 					Harness:   protocol.HarnessOpenCode,
@@ -3219,7 +3209,7 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 				})
 			}
 			nextSessionID = ""
-		} else if execTarget != nil && thread.HarnessSessionID != "" {
+		} else if thread.HarnessSessionID != "" {
 			if !harness.RewindOpenCodeSession(rewindCtx, c.registry.Pool(), execTarget, turnReq) {
 				nextSessionID = ""
 			}
@@ -3309,6 +3299,22 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
 		return protocol.BtwAnswer{}, err
+	}
+
+	// Side questions can use a live turn or a draining peer without building an aux request.
+	// Validate the thread's current route before every dispatch path so a cloud subscription
+	// (explicit or resolved), missing cloud route, or foreign personal key fails closed with
+	// its classified route error.
+	ri := c.resolveRouteForActor(ctx, thread, SenderFrom(ctx))
+	if c.isCloudThread(ctx, thread) {
+		c.cfgMu.RLock()
+		hasTokens := c.turnTokens != nil
+		c.cfgMu.RUnlock()
+		if rerr := cloudRouteError(thread.Harness, thread.RouteID, ri, hasTokens); rerr != nil {
+			return protocol.BtwAnswer{}, rerr
+		}
+	} else if ri.ForeignPersonal {
+		return protocol.BtwAnswer{}, PersonalRouteNotYours()
 	}
 
 	start := time.Now()
@@ -3401,7 +3407,8 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	if err != nil {
 		return nil, "", harness.TurnRequest{}
 	}
-	if isCloudTarget(tgtCfg) {
+	cloud := isCloudTarget(tgtCfg) || isCloudThreadTarget(thread)
+	if cloud {
 		// A cloud thread's out-of-band work runs in its running sandbox (never resumes one).
 		node := c.runningSandboxNode(ctx, thread.ID)
 		if node == "" {
@@ -3437,7 +3444,10 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		effectiveCwd = strings.TrimSpace(tgtCfg.DefaultCwd)
 	}
 
-	routeInfo := c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+	routeInfo := c.resolveRouteForActor(ctx, thread, SenderFrom(ctx))
+	if routeInfo.ForeignPersonal {
+		return nil, "", harness.TurnRequest{}
+	}
 	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
 		c.cfgMu.RLock()
 		relayFn := c.relayResolver
@@ -3449,22 +3459,40 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		}
 	}
 
-	if remote := isCloudThreadTarget(thread) || tgtCfg.MachineID != ""; remote && routeInfo.RouteKind != protocol.RouteKindSubscription {
-		// Brain/hands: provider keys never enter a cloud sandbox or machine, for out-of-band work
-		// either. Proxy the route through the gateway with a short-lived turn-scoped token.
+	// A running sandbox may predate a route change. Do not start a CLI there for a
+	// context probe, summary or side question that a normal cloud turn would refuse.
+	if cloud && cloudRouteError(thread.Harness, thread.RouteID, routeInfo, true) != nil {
+		return nil, "", harness.TurnRequest{}
+	}
+	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
+	actingUserID := TurnActingUser(thread, SenderFrom(ctx))
+	viaGateway := cloud || tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial ||
+		(actingUserID != ownerUserID && ownerUserID != "" &&
+			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
+	if viaGateway && routeInfo.RouteKind != protocol.RouteKindSubscription {
+		// Brain/hands: provider keys never enter a cloud sandbox, machine, or another member's
+		// computer, for out-of-band work either. Proxy through the gateway with a short-lived token.
 		c.cfgMu.RLock()
 		tokens := c.turnTokens
 		c.cfgMu.RUnlock()
 		tok := ""
-		if tokens != nil {
+		if ui, ok := tokens.(UserTurnTokenIssuer); ok {
+			tok, _ = ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, actingUserID, thread.ID, "", routeInfo.Meta.RouteID, string(routeInfo.RouteKind), 15*time.Minute)
+		} else if tokens != nil {
 			tok, _ = tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, "", routeInfo.Meta.RouteID, string(routeInfo.RouteKind), 15*time.Minute)
 		}
 		if tok == "" {
 			return nil, "", harness.TurnRequest{}
 		}
-		base := c.machineServerBase()
-		if isCloudThreadTarget(thread) {
+		base := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
+		if cloud {
 			base = c.cloudServerBase()
+		} else if tgtCfg.MachineID != "" {
+			if live := c.machineServerBase(); live != "" {
+				base = live
+			} else {
+				base = MachineServerURL(c.serverAPIURLSnapshot(), tgtCfg)
+			}
 		}
 		routeInfo.Meta.BaseURL = MachineGatewayURL(base, routeInfo.RouteKind, routeInfo.Meta.RouteID)
 		routeInfo.Meta.APIKey = tok
@@ -3474,6 +3502,16 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	extraEnv := make(map[string]string, len(tgtCfg.Env))
 	for k, v := range tgtCfg.Env {
 		extraEnv[k] = v
+	}
+	if cloud {
+		for k, v := range cloudHarnessLock(thread.Harness, routeInfo) {
+			extraEnv[k] = v
+		}
+		if thread.Harness == protocol.HarnessOpenCode {
+			if m := cloudOpenCodeModel(routeInfo); m != "" {
+				routeInfo.Meta.ProviderModelID = m
+			}
+		}
 	}
 	if tgtCfg.MachineID != "" {
 		c.cachedMachineCLIPath(tgtCfg).apply(extraEnv)
@@ -3887,6 +3925,25 @@ func MachineGatewayURL(machineServerURL string, kind protocol.ModelRouteKind, ro
 		routeID = string(kind)
 	}
 	return strings.TrimRight(base, "/") + "/gateway/r/" + routeID
+}
+
+func (c *Coordinator) isCloudThread(ctx context.Context, thread protocol.Thread) bool {
+	if isCloudThreadTarget(thread) {
+		return true
+	}
+	tgt, err := c.store.GetTarget(ctx, thread.TargetID)
+	return err == nil && isCloudTarget(tgt)
+}
+
+func (c *Coordinator) resolveRouteForActor(ctx context.Context, thread protocol.Thread, senderUserID string) RouteInfo {
+	actor := TurnActingUser(thread, senderUserID)
+	c.cfgMu.RLock()
+	urf := c.userRouteFn
+	c.cfgMu.RUnlock()
+	if urf != nil {
+		return urf(ctx, thread.WorkspaceID, actor, thread.RouteID, thread.ModelKey)
+	}
+	return c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
 }
 
 func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, modelKey string) RouteInfo {
