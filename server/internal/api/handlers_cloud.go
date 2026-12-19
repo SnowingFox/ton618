@@ -39,6 +39,7 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Post("/cloud/sandboxes/{id}/kill", s.handleCloudSandboxAction("kill"))
 	api.Post("/cloud/sandboxes/{id}/timeout", s.handleCloudSandboxAction("timeout"))
 	api.Get("/threads/{id}/sandbox", s.handleThreadSandbox)
+	api.Post("/threads/{id}/sandbox/wake", s.handleWakeThreadSandbox)
 	api.Get("/threads/{id}/cloud-usage", s.handleThreadCloudUsage)
 	api.Get("/projects/{id}/cloud-snapshots", s.handleProjectCloudSnapshots)
 	api.Get("/projects/{id}/cloud-snapshots/{snapshotId}/log", s.handleCloudSnapshotLog)

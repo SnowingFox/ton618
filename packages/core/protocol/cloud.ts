@@ -79,7 +79,12 @@ export type CloudSandboxEventType =
   | "create_attempt_failed"
   /** The service the sandbox lives on went down / came back. */
   | "service_unavailable"
-  | "service_available";
+  | "service_available"
+  /** Interactive session audit events (TON-224 Shell, TON-225 Desktop). */
+  | "shell_opened"
+  | "shell_closed"
+  | "desktop_opened"
+  | "desktop_closed";
 
 export type CloudActorKind = "user" | "system" | "policy" | "provider" | "turn";
 
@@ -112,6 +117,16 @@ export interface CloudProviderInfo {
   memorySnapshot: boolean;
   metrics: boolean;
   logs: boolean;
+  /** Interactive PTY terminal supported (TON-224). */
+  pty?: boolean;
+  /** Remote desktop (XFCE + VNC) supported (TON-225). */
+  desktop?: boolean;
+  /** HTTP/WS sandbox port forwarding supported. */
+  ports?: boolean;
+  /** Default websockify/noVNC port when desktop is supported (default 6080). */
+  desktopPort?: number;
+  template?: string;
+  os?: string;
 }
 
 // ---------------------------------------------------------------------------

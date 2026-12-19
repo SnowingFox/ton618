@@ -105,7 +105,9 @@ type Server struct {
 	// W2: cloud machine lifecycle controller (nil = machines disabled).
 	machines *lifecycle.Controller
 	// TON-203: cloud sandboxes (nil = Cloud off). SetCloud.
-	cloud *sandbox.Service
+	cloud         *sandbox.Service
+	cloudWS       cloudWSRegistry
+	shellSessions shellSessionTracker
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
@@ -648,6 +650,10 @@ func (s *Server) Router() http.Handler {
 			s.realtimeHub.Mount(ws)
 		})
 	}
+	r.Group(func(ws chi.Router) {
+		ws.Use(s.wsAuthMiddleware)
+		s.mountCloudWSRoutes(ws)
+	})
 
 	// W4: metered model gateway (`/gateway/official/*`, `/gateway/r/{routeId}/*`), next to
 	// the relay (more specific routes win in chi).

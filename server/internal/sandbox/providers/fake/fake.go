@@ -34,6 +34,11 @@ type Options struct {
 	// The fake runs harnesses on this host: point it at stub CLIs so no real claude/codex/opencode
 	// (and no login of yours) is reachable. See docs/cloud/LOCAL.md.
 	Path string
+	// Optional capability overrides for unit/integration tests (default false / 0).
+	PTY         bool
+	Desktop     bool
+	Ports       bool
+	DesktopPort int
 }
 
 type box struct {
@@ -241,7 +246,8 @@ func (d *Driver) Provider() sandbox.ProviderID { return sandbox.ProviderFake }
 // Capabilities implements sandbox.Driver.
 func (d *Driver) Capabilities() sandbox.Capabilities {
 	return sandbox.Capabilities{Pause: true, MemoryPause: d.opts.MemoryPause, TimeoutAction: true, PausedRetention: true,
-		Isolation: sandbox.IsolationNone, Snapshots: true, MemorySnapshot: false}
+		Isolation: sandbox.IsolationNone, Snapshots: true, MemorySnapshot: false,
+		PTY: d.opts.PTY, Desktop: d.opts.Desktop, Ports: d.opts.Ports, DesktopPort: d.opts.DesktopPort}
 }
 
 // Check implements sandbox.Driver.

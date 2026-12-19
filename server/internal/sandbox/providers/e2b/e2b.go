@@ -122,6 +122,9 @@ func New(cfg Config) (*Driver, error) {
 		MemorySnapshot:  true,
 		Metrics:         true,
 		Logs:            true,
+		PTY:             true,
+		Ports:           true,
+		DesktopPort:     sandbox.DefaultDesktopPort,
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.MemorySnapshots)) {
 	case "false":
@@ -779,4 +782,5 @@ var (
 	_ sandbox.Snapshotter   = (*Driver)(nil)
 	_ sandbox.MetricsReader = (*Driver)(nil)
 	_ sandbox.LogReader     = (*Driver)(nil)
+	_ sandbox.PTYRunner     = (*Driver)(nil)
 )

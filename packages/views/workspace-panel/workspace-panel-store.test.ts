@@ -4,6 +4,7 @@ import {
   DEFAULT_WORKSPACE_PANEL_WITH_ISSUES,
   WORKSPACE_PANEL_PERSIST_MAX_ENTRIES,
   closeIssueTabState,
+  closeShellTabState,
   closeSideTabState,
   closeWorkspacePanelTabState,
   defaultWorkspacePanelState,
@@ -16,20 +17,26 @@ import {
   parseFlowTabId,
   isFlowTabId,
   isIssueTabId,
+  isShellTabId,
   isSideTabId,
   issueTabId,
+  nextShellTabId,
   openBotFilePanelState,
   openIssuePanelState,
   openIssueTabState,
+  openShellTabState,
   openSideTabState,
   openSubagentPanelState,
   openWorkspacePanelTabState,
   parseIssueTabId,
+  parseShellTabId,
   parseSideTabId,
   partializeWorkspacePanelState,
   replaceIssueTabState,
+  replaceShellTabState,
   sanitizePersistedWorkspacePanel,
   setActiveWorkspacePanelTabState,
+  shellTabId,
   sideTabId,
   subscribeWorkspacePanelStore,
   type WorkspacePanelThreadState,
@@ -385,6 +392,50 @@ describe("workspace-panel-store persistence", () => {
     expect(sanitizePersistedWorkspacePanel(null)).toEqual({});
     expect(sanitizePersistedWorkspacePanel({ byThread: [] })).toEqual({});
     expect(sanitizePersistedWorkspacePanel("junk")).toEqual({});
+  });
+
+  test("shell tabs: open several shells, re-key pending wake in place, close, and drop pending on reload", () => {
+    expect(shellTabId("sbx_1")).toBe("shell:sbx_1");
+    expect(shellTabId("sbx_1", 2)).toBe("shell:sbx_1:2");
+    expect(isShellTabId("shell:sbx_1")).toBe(true);
+    expect(parseShellTabId("shell:sbx_1")).toEqual({ sandboxId: "sbx_1", instance: 1, pending: false });
+    expect(parseShellTabId("shell:sbx_1:2")).toEqual({ sandboxId: "sbx_1", instance: 2, pending: false });
+    expect(parseShellTabId("shell:pending:1")).toEqual({ sandboxId: "", instance: 1, pending: true });
+
+    let state = DEFAULT_WORKSPACE_PANEL_MINIMAL;
+    const first = openShellTabState(state, null);
+    expect(first.tabId).toBe("shell:pending:1");
+    state = first.state;
+    expect(state.activeTab).toBe("shell:pending:1");
+
+    // Re-key pending tab in place once wake resolves sandbox id.
+    state = replaceShellTabState(state, "shell:pending:1", "sbx_abc");
+    expect(state.openTabs).toEqual(["overview", "shell:sbx_abc"]);
+    expect(state.activeTab).toBe("shell:sbx_abc");
+
+    // Opening a second shell on the same sandbox gets :2.
+    const second = openShellTabState(state, "sbx_abc");
+    expect(second.tabId).toBe("shell:sbx_abc:2");
+    expect(nextShellTabId(second.state.openTabs, "sbx_abc")).toBe("shell:sbx_abc:3");
+    state = second.state;
+    expect(state.openTabs).toEqual(["overview", "shell:sbx_abc", "shell:sbx_abc:2"]);
+
+    // Closing the second shell returns focus to the first shell.
+    state = closeShellTabState(state, "shell:sbx_abc:2");
+    expect(state.openTabs).toEqual(["overview", "shell:sbx_abc"]);
+    expect(state.activeTab).toBe("shell:sbx_abc");
+
+    // Sanitize drops ephemeral pending tabs on reload while keeping resolved shell tabs.
+    const sanitized = sanitizePersistedWorkspacePanel({
+      byThread: {
+        bot1: {
+          activeTab: "shell:pending:1",
+          openTabs: ["overview", "shell:pending:1", "shell:sbx_abc"],
+        },
+      },
+    });
+    expect(sanitized.bot1?.openTabs).toEqual(["overview", "shell:sbx_abc"]);
+    expect(sanitized.bot1?.activeTab).toBe("overview");
   });
 
   test("side chat tab helpers open, close, and survive persistence sanitization", () => {

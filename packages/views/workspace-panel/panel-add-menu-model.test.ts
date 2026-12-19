@@ -48,4 +48,19 @@ describe("panel + menu (TON-176)", () => {
     const ids = panelAddMenuEntries(input({ isBot: false, visibleTabs: ["overview"] })).map((e) => e.id);
     expect(ids).toEqual(["issues", "files", "prs"]);
   });
+
+  test("Shell appears in + menu only when provider supports PTY (TON-224)", () => {
+    const plainWithShell = panelAddMenuEntries(
+      input({ isBot: false, visibleTabs: ["overview", "issues"], shellAvailable: true }),
+    ).map((e) => e.id);
+    expect(plainWithShell).toEqual(["files", "prs", "shell"]);
+
+    const plainWithoutShell = panelAddMenuEntries(
+      input({ isBot: false, visibleTabs: ["overview", "issues"], shellAvailable: false }),
+    ).map((e) => e.id);
+    expect(plainWithoutShell).not.toContain("shell");
+
+    const captainWithShell = panelAddMenuEntries(input({ shellAvailable: true })).map((e) => e.id);
+    expect(captainWithShell).toEqual(["automations", "prs", "files", "shell", "setup"]);
+  });
 });

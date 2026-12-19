@@ -46,7 +46,10 @@ type Size struct {
 	Template string `json:"template,omitempty"`
 }
 
-// Capabilities tell the service which lifecycle strategy to use.
+// DefaultDesktopPort is the default websockify/noVNC port inside a desktop-capable sandbox.
+const DefaultDesktopPort = 6080
+
+// Capabilities tell the service which lifecycle strategy and interactive features are available.
 type Capabilities struct {
 	Pause           bool
 	MemoryPause     bool          // pause keeps RAM + processes
@@ -58,6 +61,10 @@ type Capabilities struct {
 	MemorySnapshot  bool
 	Metrics         bool
 	Logs            bool
+	PTY             bool // interactive terminal (PTY)
+	Desktop         bool // remote desktop (XFCE + VNC)
+	Ports           bool // HTTP/WS port routing
+	DesktopPort     int  // default DefaultDesktopPort (6080)
 }
 
 // TimeoutAction is what the provider does at a sandbox's TTL.
@@ -338,4 +345,52 @@ func NewServiceID() string { return randomID("svc_", 16) }
 // Bootstrap uses it to put the agent in a template that has none.
 type FileWriter interface {
 	WriteFile(ctx context.Context, meta CallMeta, c Conn, path string, data []byte, user string) error
+}
+
+// PTYSpec starts an interactive PTY process in a sandbox.
+type PTYSpec struct {
+	Cmd  []string          // default ["/bin/bash", "-l"]
+	Env  map[string]string // TERM, COLORTERM, etc.; never logged
+	Cwd  string            // default "/workspace"
+	User string            // default "user"
+	Cols uint32            // default 80
+	Rows uint32            // default 24
+	Tag  string            // optional process tag for reconnect
+}
+
+// PTYEvent is one event from a live PTY stream.
+type PTYEvent struct {
+	PID      uint32
+	Data     []byte
+	Exited   bool
+	ExitCode int
+	Status   string
+	Error    string
+}
+
+// PTYSession is a live interactive PTY stream inside a sandbox.
+type PTYSession interface {
+	// PID returns the remote process id once started.
+	PID() uint32
+	// Events yields output and lifecycle events until the stream ends or Close is called.
+	Events() <-chan PTYEvent
+	// Err returns any stream error after Events closes (nil on clean process exit).
+	Err() error
+	// Write sends raw terminal input bytes to the PTY in order.
+	Write(ctx context.Context, data []byte) error
+	// Resize updates the PTY terminal dimensions (cols x rows).
+	Resize(ctx context.Context, cols, rows uint32) error
+	// Signal delivers a POSIX signal ("SIGTERM" or "SIGKILL") to the PTY process.
+	Signal(ctx context.Context, sig string) error
+	// Close detaches from the PTY output stream (without killing the remote process so ConnectPTY
+	// can reattach after a transient disconnect; call Signal to terminate).
+	Close() error
+}
+
+// PTYRunner is implemented by drivers with Capabilities.PTY.
+type PTYRunner interface {
+	// StartPTY starts a new PTY process and returns its live session.
+	StartPTY(ctx context.Context, meta CallMeta, c Conn, spec PTYSpec) (PTYSession, error)
+	// ConnectPTY reattaches to an existing PTY process by PID or tag.
+	ConnectPTY(ctx context.Context, meta CallMeta, c Conn, pid uint32, tag string) (PTYSession, error)
 }

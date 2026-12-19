@@ -25,7 +25,10 @@ export type SideTabId = `side:${string}`;
 /** A captain flow opened as its own closable tab: `flow:<id or code>`. */
 export type FlowTabId = `flow:${string}`;
 
-export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId | FlowTabId;
+/** An interactive cloud sandbox shell tab: `shell:<sandboxId>` (or `shell:<sandboxId>:<n>` for multiple shells). */
+export type ShellTabId = `shell:${string}`;
+
+export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId | FlowTabId | ShellTabId;
 
 export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "overview",
@@ -49,6 +52,65 @@ export const WORKSPACE_PANEL_PERSIST_KEY = "ton618.workspace-panel";
 const ISSUE_TAB_PREFIX = "issue:";
 const SIDE_TAB_PREFIX = "side:";
 const FLOW_TAB_PREFIX = "flow:";
+const SHELL_TAB_PREFIX = "shell:";
+const SHELL_PENDING_PREFIX = "pending:";
+
+export interface ParsedShellTabId {
+  /** Empty while pending wake (before sandboxId is resolved). */
+  sandboxId: string;
+  /** 1-based shell instance number on this sandbox (supports several concurrent shells). */
+  instance: number;
+  /** True while waking/starting a sandbox before a sandboxId exists. */
+  pending: boolean;
+}
+
+export function shellTabId(sandboxId: string, instance = 1): ShellTabId {
+  const clean = sandboxId.trim();
+  return instance > 1 ? `${SHELL_TAB_PREFIX}${clean}:${instance}` : `${SHELL_TAB_PREFIX}${clean}`;
+}
+
+export function isShellTabId(tab: string): tab is ShellTabId {
+  return tab.startsWith(SHELL_TAB_PREFIX) && tab.length > SHELL_TAB_PREFIX.length;
+}
+
+export function parseShellTabId(tab: string): ParsedShellTabId | null {
+  if (!isShellTabId(tab)) return null;
+  const rest = tab.slice(SHELL_TAB_PREFIX.length).trim();
+  if (!rest) return null;
+  if (rest.startsWith(SHELL_PENDING_PREFIX)) {
+    const n = Number.parseInt(rest.slice(SHELL_PENDING_PREFIX.length), 10);
+    return { sandboxId: "", instance: Number.isFinite(n) && n > 0 ? n : 1, pending: true };
+  }
+  const sep = rest.lastIndexOf(":");
+  if (sep > 0) {
+    const maybeN = Number.parseInt(rest.slice(sep + 1), 10);
+    if (Number.isFinite(maybeN) && maybeN > 1 && String(maybeN) === rest.slice(sep + 1)) {
+      const id = rest.slice(0, sep).trim();
+      if (!id) return null;
+      return { sandboxId: id, instance: maybeN, pending: false };
+    }
+  }
+  return { sandboxId: rest, instance: 1, pending: false };
+}
+
+/** Pick the next unused shell tab id for a sandbox (first = `shell:<id>`, additional = `shell:<id>:2`, ...). */
+export function nextShellTabId(
+  openTabs: readonly WorkspacePanelTabId[],
+  sandboxId: string | null | undefined,
+): ShellTabId {
+  const clean = sandboxId?.trim() ?? "";
+  if (!clean) {
+    let n = 1;
+    while (openTabs.includes(`${SHELL_TAB_PREFIX}${SHELL_PENDING_PREFIX}${n}`)) n += 1;
+    return `${SHELL_TAB_PREFIX}${SHELL_PENDING_PREFIX}${n}`;
+  }
+  if (!openTabs.includes(shellTabId(clean, 1))) {
+    return shellTabId(clean, 1);
+  }
+  let n = 2;
+  while (openTabs.includes(shellTabId(clean, n))) n += 1;
+  return shellTabId(clean, n);
+}
 
 export function flowTabId(flowIdOrCode: string): FlowTabId {
   return `${FLOW_TAB_PREFIX}${flowIdOrCode.trim()}`;
@@ -105,7 +167,8 @@ function isWorkspacePanelTabId(tab: unknown): tab is WorkspacePanelTabId {
     (isWorkspacePanelTab(tab) ||
       (isIssueTabId(tab) && tab.trim() === tab) ||
       (isSideTabId(tab) && tab.trim() === tab) ||
-      (isFlowTabId(tab) && tab.trim() === tab))
+      (isFlowTabId(tab) && tab.trim() === tab) ||
+      (isShellTabId(tab) && tab.trim() === tab && parseShellTabId(tab) !== null))
   );
 }
 
@@ -361,6 +424,44 @@ export function closeFlowTabState(
   return closeWorkspacePanelTabState(prev, flowTabId(clean));
 }
 
+/** Open a new interactive shell tab (supports multiple concurrent shells on one sandbox). */
+export function openShellTabState(
+  prev: WorkspacePanelThreadState,
+  sandboxId: string | null | undefined,
+): { state: WorkspacePanelThreadState; tabId: ShellTabId } {
+  const tabId = nextShellTabId(prev.openTabs, sandboxId);
+  return { state: openWorkspacePanelTabState(prev, tabId), tabId };
+}
+
+/**
+ * Re-key a shell tab (e.g. `shell:pending:1` -> `shell:sbx_...` after wake resolves, or replacing
+ * an ended sandbox tab with a newly woken sandbox) in place while keeping its position and active state.
+ */
+export function replaceShellTabState(
+  prev: WorkspacePanelThreadState,
+  fromTab: ShellTabId,
+  nextSandboxId: string,
+): WorkspacePanelThreadState {
+  const clean = nextSandboxId.trim();
+  if (!clean) return prev;
+  const idx = prev.openTabs.indexOf(fromTab);
+  if (idx === -1) return prev;
+  const parsedFrom = parseShellTabId(fromTab);
+  if (parsedFrom && !parsedFrom.pending && parsedFrom.sandboxId === clean) return prev;
+  const others = prev.openTabs.filter((t) => t !== fromTab);
+  const toTab = nextShellTabId(others, clean);
+  const openTabs = prev.openTabs.map((t) => (t === fromTab ? toTab : t));
+  const activeTab = prev.activeTab === fromTab ? toTab : prev.activeTab;
+  return { ...prev, openTabs, activeTab };
+}
+
+export function closeShellTabState(
+  prev: WorkspacePanelThreadState,
+  tabId: ShellTabId,
+): WorkspacePanelThreadState {
+  return closeWorkspacePanelTabState(prev, tabId);
+}
+
 export function isBotOnlyWorkspacePanelTab(tab: string): boolean {
   return (BOT_ONLY_WORKSPACE_PANEL_TABS as readonly string[]).includes(tab);
 }
@@ -473,6 +574,8 @@ function sanitizePersistedEntry(value: unknown): WorkspacePanelThreadState | nul
   const tabs: WorkspacePanelTabId[] = ["overview"];
   for (const tab of raw.openTabs) {
     if (!isWorkspacePanelTabId(tab) || tabs.includes(tab)) continue;
+    // Drop ephemeral pending shell tabs on reload (the wake never completed).
+    if (isShellTabId(tab) && parseShellTabId(tab)?.pending) continue;
     tabs.push(tab);
   }
   const activeTab =
@@ -577,6 +680,22 @@ export interface WorkspacePanelStore {
     flowIdOrCode: string,
     defaults?: WorkspacePanelDefaults,
   ) => void;
+  openShellTab: (
+    threadId: string,
+    sandboxId?: string | null,
+    defaults?: WorkspacePanelDefaults,
+  ) => ShellTabId;
+  replaceShellTab: (
+    threadId: string,
+    fromTab: ShellTabId,
+    nextSandboxId: string,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
+  closeShellTab: (
+    threadId: string,
+    tabId: ShellTabId,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
   setFocusedIssue: (
     threadId: string,
     issueIdOrCode: string | null,
@@ -653,6 +772,25 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => openFlowTabState(cur, flowIdOrCode), defaults),
         closeFlowTab: (threadId, flowIdOrCode, defaults) =>
           updateThread(threadId, (cur) => closeFlowTabState(cur, flowIdOrCode), defaults),
+        openShellTab: (threadId, sandboxId, defaults) => {
+          let opened: ShellTabId = nextShellTabId([], sandboxId);
+          updateThread(
+            threadId,
+            (cur) => {
+              const res = openShellTabState(cur, sandboxId);
+              opened = res.tabId;
+              return res.state;
+            },
+            defaults,
+          );
+          return opened;
+        },
+        replaceShellTab: (threadId, fromTab, nextSandboxId, defaults) => {
+          if (!threadId || !get().byThread[threadId]) return;
+          updateThread(threadId, (cur) => replaceShellTabState(cur, fromTab, nextSandboxId), defaults);
+        },
+        closeShellTab: (threadId, tabId, defaults) =>
+          updateThread(threadId, (cur) => closeShellTabState(cur, tabId), defaults),
         setFocusedIssue: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => setFocusedIssueState(cur, issueIdOrCode), defaults),
         openBotFile: (threadId, path, defaults) =>
