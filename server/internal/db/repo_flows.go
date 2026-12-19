@@ -158,7 +158,11 @@ func (d *DB) ListFlows(ctx context.Context, filter FlowFilter) ([]protocol.Flow,
 	}
 	rows, err := d.pool.Query(ctx, `SELECT `+flowSelectCols+` `+flowFromJoin+`
 		WHERE `+strings.Join(conds, " AND ")+`
-		ORDER BY f.updated_at DESC, f.number DESC
+		ORDER BY GREATEST(
+			f.updated_at,
+			COALESCE((SELECT MAX(t.last_activity_at) FROM flow_steps s JOIN threads t ON t.id = s.thread_id WHERE s.flow_id = f.id), f.updated_at),
+			COALESCE((SELECT MAX(i.updated_at) FROM flow_steps s JOIN issues i ON i.id = s.issue_id WHERE s.flow_id = f.id), f.updated_at)
+		) DESC, f.number DESC
 		LIMIT `+addArg(limit), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list flows: %w", err)
@@ -183,6 +187,38 @@ func (d *DB) ListFlows(ctx context.Context, filter FlowFilter) ([]protocol.Flow,
 		out = []protocol.Flow{}
 	}
 	return out, nil
+}
+
+// CountFlows returns the exact number of flows matching workspace, captain and state.
+func (d *DB) CountFlows(ctx context.Context, workspaceID, captainID, state string) (int, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	args := []any{workspaceID}
+	addArg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	conds := []string{"workspace_id = $1"}
+	if c := strings.TrimSpace(captainID); c != "" {
+		conds = append(conds, "captain_id = "+addArg(c))
+	}
+	switch st := strings.ToLower(strings.TrimSpace(state)); st {
+	case "", "all":
+	case "finished", "closed":
+		conds = append(conds, "state IN ('done', 'cancelled')")
+	default:
+		norm := protocol.NormalizeFlowState(st)
+		if !protocol.IsValidFlowState(norm) {
+			return 0, flowInvalid("invalid flow state %q (active, done, cancelled, finished, all)", state)
+		}
+		conds = append(conds, "state = "+addArg(string(norm)))
+	}
+	var n int
+	if err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM flows WHERE `+strings.Join(conds, " AND "), args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count flows: %w", err)
+	}
+	return n, nil
 }
 
 // GetFlow loads one flow by id or code (FL-n), hydrated.

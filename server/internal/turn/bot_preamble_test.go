@@ -1,6 +1,7 @@
 package turn
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -525,16 +526,16 @@ func TestBuildBotPreambleSetupWithoutProject(t *testing.T) {
 }
 
 // Thin preamble gives identity, tools and light invariants without a rigid Standard flow SOP
-// or an essay promoting stacked diffs.
+// or a blanket "always stack" mandate; stacking is guided by file/dependency overlap (TON-218).
 func TestBuildBotPreambleLooseWorkflowAndOptionalStacking(t *testing.T) {
 	got := BuildBotPreamble(BotPreambleInput{Bot: setupBot(), Home: "/h"})
 	for _, banned := range []string{
 		"## Standard flow",
 		"Don't ask before starting crew.",
-		"Stack pieces that touch the same files",
 		"always stack",
 		"Always stack",
 		"must stack",
+		"only when stacking helps",
 		"ton threads send <id>",
 	} {
 		if strings.Contains(got, banned) {
@@ -545,8 +546,14 @@ func TestBuildBotPreambleLooseWorkflowAndOptionalStacking(t *testing.T) {
 		"you never edit repository code or commit changes yourself",
 		"Never edit project files or commit code yourself",
 		"run parallel crew threads instead of bundling everything into one thread",
+		"map shared files, types and migrations first",
+		"disjoint files run in parallel",
+		"dependent or overlapping pieces stack",
+		"`--base <parent>` on `ton threads create --crew --worktree`",
+		"`ton prs restack`",
+		"`ton prs land`",
+		"when in doubt on overlap, stack",
 		"`ton prs list|create|stack|restack|land|track`",
-		"use `--base <branch>` / `stack|restack|land` only when stacking helps",
 		"`ton help prs`",
 		"Never merge pull requests unless your owner explicitly said so.",
 		"maxConcurrentCrew: 3",
@@ -658,7 +665,8 @@ func TestBuildBotPreambleOutcomeExpectations(t *testing.T) {
 	}
 }
 
-// TON-205: the captain keeps every flow step's status true; the wording is pinned so a later
+// TON-205 / TON-218: the captain checks/draws/extends flows before starting crew, updates notes
+// when crew report back, and keeps every flow step's status true; the wording is pinned so a later
 // trim keeps each instruction.
 func TestBuildBotPreambleFlowStepsStayTrue(t *testing.T) {
 	got := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/dev/.ton618/bots/ops-cap1", APIURL: "http://127.0.0.1:8618"})
@@ -666,13 +674,128 @@ func TestBuildBotPreambleFlowStepsStayTrue(t *testing.T) {
 	if !strings.Contains(rules, botFlowsRule) {
 		t.Fatalf("Rules missing the flows rule:\n%s", rules)
 	}
-	want := "- Flows: draw a request with several steps or parallel crew once (`ton flows create`), link each step to its issue and crew (`ton threads create --crew --issue <code> --flow <FL-n> --step <key>`), keep its summary current (`ton flows note`); one-step asks need no flow. " +
-		"Keep step statuses true: done or cancelled once finished or dropped; needs_you only while you wait on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; stopped or set-aside work goes to cancelled or todo with a note, not left in progress; `ton flows close` when all are finished. On `[flow stale]` wakes, settle each listed step."
+	want := "- Flows: check active flows before spawning work. Draw (`ton flows create`) or extend a flow before starting crew whenever a goal has 2+ steps, parallel crew or dependencies — including when follow-ups turn a single task into a multi-step batch; pass `--flow <FL-n> --step <key>` to crew (one-step asks need no flow). " +
+		"When crew report back, update the flow (`ton flows note` / step notes) first and tell your owner only what changed, landed or needs their decision. " +
+		"Keep step statuses true: done or cancelled once finished or dropped; needs_you only while waiting on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; stopped or set-aside work goes to cancelled or todo with a note, not left in progress; `ton flows close` when all are finished. On `[flow stale]` wakes, settle each listed step."
 	if botFlowsRule != want {
 		t.Fatalf("flows rule =\n%s\nwant\n%s", botFlowsRule, want)
 	}
 	if strings.Count(got, "ton flows create") != 2 { // Tools + Rules
 		t.Errorf("`ton flows create` should appear once in Tools and once in Rules")
+	}
+}
+
+func TestBuildBotPreambleActiveFlowsSection(t *testing.T) {
+	// Omitted when there are no active flows.
+	plain := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/dev/.ton618/bots/ops-cap1"})
+	if strings.Contains(plain, "## Active flows") {
+		t.Fatal("Active flows section must be omitted when empty")
+	}
+
+	base, target, cur := 10.0, 5.0, 7.0
+	got := BuildBotPreamble(BotPreambleInput{
+		Bot:  testBot(),
+		Home: "/home/dev/.ton618/bots/ops-cap1",
+		OpenIssues: []protocol.Issue{
+			{ID: "iss-1", Code: "TON-4", Title: "Issue one", Status: protocol.IssueStatusInProgress},
+		},
+		Outcomes: []protocol.Outcome{
+			{Code: "OC-1", Title: "Faster CI", Metric: "p90", Unit: "min", Direction: "lower", Baseline: &base, Target: &target, Current: &cur, Status: protocol.OutcomeRunning},
+		},
+		ActiveFlows: []protocol.Flow{
+			{
+				Code:    "FL-17",
+				Title:   "Cloud & CLI batch",
+				Summary: "Waiting on UI polish\nand sandbox smoke",
+				Progress: protocol.FlowProgress{
+					Total:      5,
+					Done:       1,
+					Cancelled:  1,
+					InProgress: 2,
+					NeedsYou:   1,
+				},
+				Proposals: []protocol.FlowProposal{
+					{ID: "p1", State: protocol.FlowProposalPending},
+					{ID: "p2", State: protocol.FlowProposalAccepted},
+				},
+			},
+			{
+				Code:        "FL-18",
+				Title:       "CI p90 plan",
+				OutcomeCode: "OC-1",
+				Progress: protocol.FlowProgress{
+					Total:    3,
+					Done:     1,
+					InReview: 1,
+				},
+				Proposals: []protocol.FlowProposal{
+					{ID: "p3", State: protocol.FlowProposalPending},
+					{ID: "p4", State: protocol.FlowProposalPending},
+				},
+			},
+		},
+		Fleet: &protocol.FleetSummary{TotalThreads: 1},
+	})
+
+	// Order: Open issues -> Your outcome -> Active flows -> Live fleet snapshot.
+	order := []string{
+		"## Open issues",
+		"## Your outcome",
+		"## Active flows",
+		"## Live fleet snapshot",
+	}
+	last := -1
+	for _, part := range order {
+		i := strings.Index(got, part)
+		if i < 0 {
+			t.Fatalf("missing %q in preamble:\n%s", part, got)
+		}
+		if i <= last {
+			t.Fatalf("%q is out of order", part)
+		}
+		last = i
+	}
+
+	for _, want := range []string{
+		"- `FL-17` [2/5, 2 in_progress, 1 needs_you, 1 proposal] Cloud & CLI batch — Waiting on UI polish and sandbox smoke",
+		"- `FL-18` [1/3, 1 in_review, 2 proposals, outcome:OC-1] CI p90 plan",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Active flows section missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "CI p90 plan —") {
+		t.Errorf("empty summary must not append a trailing dash:\n%s", got)
+	}
+
+	// Cap at 8 shown + overflow line + long summary truncation.
+	var many []protocol.Flow
+	longSummary := strings.Repeat("x", 200)
+	for i := 1; i <= 10; i++ {
+		many = append(many, protocol.Flow{
+			Code:     fmt.Sprintf("FL-%02d", i),
+			Title:    "Flow item",
+			Summary:  longSummary,
+			Progress: protocol.FlowProgress{Total: 2, Done: 1},
+		})
+	}
+	capped := activeFlowsSection(many, 0)
+	for _, want := range []string{"`FL-01`", "`FL-08`", "- ... and 2 more active flows (run `ton flows list`)", strings.Repeat("x", 140) + "..."} {
+		if !strings.Contains(capped, want) {
+			t.Errorf("capped Active flows missing %q:\n%s", want, capped)
+		}
+	}
+	for _, hidden := range []string{"`FL-09`", "`FL-10`", strings.Repeat("x", 145)} {
+		if strings.Contains(capped, hidden) {
+			t.Errorf("capped Active flows should not contain %q:\n%s", hidden, capped)
+		}
+	}
+	// Singular overflow (9 flows -> 1 more active flow) and exact total when query was capped (10 of 12 -> 4 more).
+	if single := activeFlowsSection(many[:9], 9); !strings.Contains(single, "- ... and 1 more active flow (run `ton flows list`)") {
+		t.Errorf("singular overflow mismatch:\n%s", single)
+	}
+	if exactTotal := activeFlowsSection(many, 12); !strings.Contains(exactTotal, "- ... and 4 more active flows (run `ton flows list`)") {
+		t.Errorf("exact total overflow mismatch:\n%s", exactTotal)
 	}
 }
 
