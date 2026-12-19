@@ -5,13 +5,13 @@ import { Switch as SwitchPrimitive } from "@base-ui/react/switch"
 import { cn } from "../../lib/utils"
 
 /**
- * On/off switch. `tone="accent"` (default) fills with the one calm accent (`--switch-on`, TON-170);
- * `tone="neutral"` fills with the foreground for quiet settings rows that shouldn't carry colour.
+ * On/off switch. `tone="neutral"` (default) fills with the foreground for quiet settings rows.
+ * `tone="accent"` remains available for the few surfaces that explicitly need the calm accent.
  */
 function Switch({
   className,
   size = "default",
-  tone = "accent",
+  tone = "neutral",
   ...props
 }: SwitchPrimitive.Root.Props & {
   size?: "sm" | "default"

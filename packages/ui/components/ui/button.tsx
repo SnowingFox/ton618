@@ -11,30 +11,30 @@ import { DotGridLoader } from "../glass/dot-grid-loader"
 /**
  * The button family (TON-170, Capy study). Every variant uses a pill shape, a 0.5px border,
  * medium text, a short colour/transform transition, brightness 97% while pressed and 55% opacity
- * when disabled, plus a 44px hit area on touch. Colours come through
- * intent variables, so `intent="danger"` re-tints ghost / outline / plate in the muted
- * destructive token instead of needing more variants.
+ * when disabled, plus a 44px hit area on touch.
  *
- * - ghost: muted text, secondary wash on hover (⋯, "Edit in chat", "Test").
- * - outline: hairline border, foreground text, no fill: the main action ("Run now", "Approve").
- * - plate: white, hairline, faint plate lift ("Save").
- * - soft (alias secondary): a secondary fill.
- * - destructive: soft red wash + muted red text; destructiveGhost: muted red text only.
- * - default / brand map to outline, brandSubtle to soft.
- * - primary: a solid graphite fill (inverted to light in dark mode), with a subtle inset highlight
- *   and plate shadow for the single primary action of a surface.
+ * The visual hierarchy has four roles. `primary` is the single solid action, `secondary` is one
+ * hairline plate treatment, `ghost` is text with a quiet hover wash, and `destructive` is a muted
+ * text action with a very soft wash on hover. Legacy names remain aliases to these roles so old
+ * call sites keep their behavior while the system stays visually consistent.
  */
 const INTENT_VARS =
   "[--intent-fg:var(--fg)] [--intent-muted:var(--muted-foreground-1)] [--intent-hover:var(--secondary)] data-[intent=danger]:[--intent-fg:var(--destructive)] data-[intent=danger]:[--intent-muted:var(--destructive)] data-[intent=danger]:[--intent-hover:var(--destructive-soft)]"
 
 const OUTLINE =
-  "border-border-2 bg-transparent text-(--intent-fg) hover:bg-(--intent-hover) aria-expanded:bg-(--intent-hover)"
+  "border-border-2 bg-button text-(--intent-fg) shadow-[inset_0_1px_0_var(--highlight-top,transparent),var(--sh-plate)] hover:bg-button-hover aria-expanded:bg-button-hover"
+
+const GHOST =
+  "text-(--intent-muted) hover:bg-(--intent-hover) hover:text-(--intent-fg) aria-expanded:bg-(--intent-hover) aria-expanded:text-(--intent-fg)"
+
+const DESTRUCTIVE =
+  "text-destructive hover:bg-destructive-soft/40 hover:text-destructive focus-visible:ring-destructive/20"
 
 const buttonVariants = cva(
   [
     "ton-button group/button relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-transparent bg-clip-padding font-medium whitespace-nowrap outline-none select-none",
     "active:not-aria-[haspopup]:scale-[.97] active:not-aria-[haspopup]:brightness-97 active:shadow-none",
-    "focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-55",
+    "focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-55",
     "data-[loading=true]:cursor-wait data-[loading=true]:active:scale-100 data-[loading=true]:active:brightness-100",
     "motion-reduce:active:not-aria-[haspopup]:scale-100 motion-reduce:transition-none",
     "aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20",
@@ -46,21 +46,15 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: OUTLINE,
-        outline: OUTLINE,
-        plate:
-          "border-border-2 bg-button text-(--intent-fg) shadow-[inset_0_1px_0_var(--highlight-top,transparent),var(--sh-plate)] hover:bg-button-hover active:shadow-none aria-expanded:bg-button-hover",
+        outline: `${OUTLINE} data-[legacy-outline=true]:bg-transparent`,
         brand: OUTLINE,
-        brandSubtle:
-          "bg-secondary text-foreground hover:bg-secondary-hover aria-expanded:bg-secondary-hover",
-        soft: "bg-secondary text-(--intent-fg) hover:bg-secondary-hover aria-expanded:bg-secondary-hover",
-        secondary:
-          "bg-secondary text-(--intent-fg) hover:bg-secondary-hover aria-expanded:bg-secondary-hover",
-        ghost:
-          "text-(--intent-muted) hover:bg-(--intent-hover) hover:text-(--intent-fg) aria-expanded:bg-(--intent-hover) aria-expanded:text-(--intent-fg)",
-        destructive:
-          "bg-destructive-soft text-destructive hover:bg-destructive-soft-hover focus-visible:border-destructive/40 focus-visible:ring-destructive/20",
-        destructiveGhost:
-          "bg-transparent text-destructive hover:bg-destructive-soft focus-visible:border-destructive/40 focus-visible:ring-destructive/20",
+        brandSubtle: OUTLINE,
+        soft: OUTLINE,
+        secondary: OUTLINE,
+        ghost: GHOST,
+        destructive: DESTRUCTIVE,
+        destructiveGhost: DESTRUCTIVE,
+        plate: OUTLINE,
         link: "border-0 text-primary-ink underline-offset-4 hover:underline",
         primary:
           "border-primary-border bg-primary text-primary-foreground shadow-[inset_0_1px_0_var(--primary-highlight),var(--sh-plate)] hover:bg-primary-hover aria-expanded:bg-primary-hover active:not-aria-[haspopup]:shadow-none",
@@ -96,7 +90,7 @@ const buttonVariants = cva(
 export interface ButtonProps
   extends ButtonPrimitive.Props,
     VariantProps<typeof buttonVariants> {
-  /** Re-tints ghost / outline / plate / soft in the muted destructive token. */
+  /** Re-tints secondary and ghost aliases with the muted destructive token. */
   intent?: "default" | "danger"
   /** Replaces a leading icon with the shared dot-grid loader without changing the button width. */
   loading?: boolean

@@ -51,19 +51,11 @@ import { PropertyChip } from "./property-chip"
 import { RowButton } from "./row"
 import { Switch } from "./switch"
 
-const BUTTON_VARIANTS: readonly ButtonProps["variant"][] = [
-  "default",
-  "primary",
-  "outline",
-  "plate",
-  "soft",
-  "ghost",
-  "destructive",
-  "destructiveGhost",
-  "link",
-]
+const BUTTON_VARIANTS: readonly ButtonProps["variant"][] = ["primary", "secondary", "ghost", "destructive"]
 
-const BUTTON_SIZES: readonly ButtonProps["size"][] = ["xs", "sm", "default", "lg"]
+const BUTTON_SIZES: readonly ButtonProps["size"][] = ["xs", "sm", "default"]
+const BUTTON_STATES = ["rest", "hover", "pressed", "focus", "disabled", "loading"] as const
+type ButtonPreviewState = (typeof BUTTON_STATES)[number]
 
 function DemoSection({
   eyebrow,
@@ -91,27 +83,38 @@ function DemoSection({
 function ButtonSample({
   variant,
   size,
-  disabled = false,
-  loading = false,
-  focused = false,
+  previewState = "rest",
 }: {
   variant: ButtonProps["variant"]
   size: ButtonProps["size"]
-  disabled?: boolean
-  loading?: boolean
-  focused?: boolean
+  previewState?: ButtonPreviewState
 }): React.JSX.Element {
-  const label = variant === "destructiveGhost" ? "Delete" : variant === "default" ? "Continue" : variant
+  const label = variant === "destructive" ? "Delete" : variant
+  const stateClasses = {
+    rest: "",
+    hover:
+      variant === "primary"
+        ? "bg-primary-hover"
+        : variant === "secondary"
+          ? "bg-button-hover"
+          : variant === "destructive"
+            ? "bg-destructive-soft/40"
+            : "bg-secondary",
+    pressed: "scale-[.97] brightness-97 shadow-none",
+    focus: "ring-2 ring-ring/25 ring-offset-1 ring-offset-background",
+    disabled: "pointer-events-none opacity-55",
+    loading: "",
+  }[previewState]
   return (
     <Button
       variant={variant}
       size={size}
-      disabled={disabled}
-      loading={loading}
-      aria-label={`${variant ?? "default"} ${size ?? "default"}${loading ? " loading" : ""}`}
-      className={cn(focused && "ring-2 ring-ring/30")}
+      disabled={previewState === "disabled"}
+      loading={previewState === "loading"}
+      aria-label={`${variant ?? "default"} ${size ?? "default"} ${previewState}`}
+      className={cn("w-fit justify-self-start", stateClasses)}
     >
-      {variant === "primary" && !loading && <Sparkles />}
+      {variant === "primary" && previewState !== "loading" && <Sparkles />}
       {label}
     </Button>
   )
@@ -156,11 +159,11 @@ export function PrimitivesDemo(): React.JSX.Element {
           </Button>
         </header>
 
-        <DemoSection eyebrow="Button" title="Every intent and size">
+        <DemoSection eyebrow="Button" title="Four roles, natural proportions">
           <div className="overflow-x-auto rounded-(--radius-card) border-[0.5px] border-border-1">
-            <div className="min-w-[680px] divide-y-[0.5px] divide-border-1">
+            <div className="min-w-max divide-y-[0.5px] divide-border-1">
               {BUTTON_VARIANTS.map((variant) => (
-                <div key={variant} className="grid grid-cols-[9rem_repeat(4,minmax(0,1fr))] items-center gap-3 px-4 py-3">
+                <div key={variant} className="grid grid-cols-[9rem_repeat(3,max-content)] items-center gap-3 px-4 py-3">
                   <span className="font-mono text-caption text-muted-foreground-1">{variant}</span>
                   {BUTTON_SIZES.map((size) => (
                     <ButtonSample key={`${variant}-${size}`} variant={variant} size={size} />
@@ -169,19 +172,20 @@ export function PrimitivesDemo(): React.JSX.Element {
               ))}
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="flex flex-col gap-2 rounded-(--radius-card) bg-secondary/60 p-3">
-              <span className="text-caption font-medium text-muted-foreground-1">Focused</span>
-              <ButtonSample variant="primary" size="sm" focused />
-            </div>
-            <div className="flex flex-col gap-2 rounded-(--radius-card) bg-secondary/60 p-3">
-              <span className="text-caption font-medium text-muted-foreground-1">Disabled</span>
-              <ButtonSample variant="outline" size="sm" disabled />
-            </div>
-            <div className="flex flex-col gap-2 rounded-(--radius-card) bg-secondary/60 p-3">
-              <span className="text-caption font-medium text-muted-foreground-1">Loading · width stable</span>
-              <ButtonSample variant="primary" size="sm" loading />
-            </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {BUTTON_VARIANTS.map((variant) => (
+              <div key={`${variant}-states`} className="flex flex-col gap-2 rounded-(--radius-card) bg-secondary/60 p-3">
+                <span className="font-mono text-caption text-muted-foreground-1">{variant} states</span>
+                <div className="flex flex-wrap gap-2">
+                  {BUTTON_STATES.map((state) => (
+                    <span key={`${variant}-${state}`} className="flex flex-col items-start gap-1">
+                      <ButtonSample variant={variant} size="sm" previewState={state} />
+                      <span className="text-[10px] text-muted-foreground-3">{state}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="mr-1 text-caption text-muted-foreground-1">Icon circles</span>

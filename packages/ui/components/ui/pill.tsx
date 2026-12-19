@@ -22,8 +22,8 @@ const pillVariants = cva(
       tone: {
         neutral: "bg-secondary text-muted-foreground-1",
         outline: "border-[0.5px] border-border-2 text-muted-foreground-1",
-        success: "border-[0.5px] border-border-2 text-success",
-        danger: "bg-destructive-soft text-destructive",
+        success: "border-[0.5px] border-border-2 text-success/70",
+        danger: "border-[0.5px] border-border-2 text-destructive",
       },
       size: {
         default:
