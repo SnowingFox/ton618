@@ -33,12 +33,12 @@ export function ChatTraceDialog({
   const controlled = open !== undefined;
   const isOpen = controlled ? open : internalOpen;
   const setOpen = onOpenChange ?? setInternalOpen;
-  const trace = useAdminTrace(isOpen ? turnId : null);
-  const spans = trace.data?.spans ?? [];
   const toolBlocks = React.useMemo(
     () => (blocks ?? []).filter((block) => block.kind === "tool_call"),
     [blocks],
   );
+  const trace = useAdminTrace(isOpen && toolBlocks.length === 0 ? turnId : null);
+  const spans = trace.data?.spans ?? [];
   const visibleStepCount = stepCount ?? toolBlocks.length;
 
   return (

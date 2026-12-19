@@ -32,7 +32,8 @@ describe("Button hierarchy and solid primary texture (TON-227)", () => {
     const outline = renderToStaticMarkup(<Button variant="outline" size="sm">View plan</Button>)
     expect(outline).toContain('data-variant="outline"')
     expect(outline).toContain("border-border-2")
-    expect(outline).toContain("bg-transparent")
+    expect(outline).toContain("bg-button")
+    expect(outline).not.toContain("bg-transparent")
 
     const ghost = renderToStaticMarkup(<Button variant="ghost" size="sm">Dismiss</Button>)
     expect(ghost).toContain('data-variant="ghost"')

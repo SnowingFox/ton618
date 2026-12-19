@@ -51,8 +51,19 @@ export function ChatMessageActions({
 }: ChatMessageActionsProps): React.JSX.Element {
   const restoreDraft = useComposerStore((state) => state.restoreDraft);
   const [copied, setCopied] = React.useState(false);
-  const [reaction, setReaction] = React.useState<string | null>(null);
+  const reactionStorageKey = `ton618:chat-reaction:${threadId}:${turnId}`;
+  const [reaction, setReaction] = React.useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return window.localStorage.getItem(reactionStorageKey);
+  });
   const [traceOpen, setTraceOpen] = React.useState(false);
+  const canViewTrace = Boolean(blocks?.some((block) => block.kind === "tool_call"));
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (reaction) window.localStorage.setItem(reactionStorageKey, reaction);
+    else window.localStorage.removeItem(reactionStorageKey);
+  }, [reaction, reactionStorageKey]);
 
   const copyMessage = async () => {
     if (await copyText(text)) {
@@ -83,8 +94,8 @@ export function ChatMessageActions({
   return (
     <div
       data-slot="chat-message-actions"
-      className={`pointer-coarse:hidden absolute top-0 left-full z-10 flex items-center gap-0.5 pl-1 opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 focus-within:opacity-100 ${
-        isMine ? "flex-row-reverse" : "flex-row"
+      className={`pointer-coarse:hidden absolute top-0 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 focus-within:opacity-100 ${
+        isMine ? "right-full flex-row-reverse pr-1" : "left-full flex-row pl-1"
       }`}
     >
       <Popover>
@@ -130,9 +141,11 @@ export function ChatMessageActions({
           <MenuItem leading={<Hash className="size-3.5" />} onSelect={() => void copyId()}>
             Copy message ID
           </MenuItem>
-          <MenuItem leading={<SmilePlus className="size-3.5" />} onSelect={() => setTraceOpen(true)}>
-            View trace
-          </MenuItem>
+          {canViewTrace ? (
+            <MenuItem leading={<SmilePlus className="size-3.5" />} onSelect={() => setTraceOpen(true)}>
+              View trace
+            </MenuItem>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
       <ChatTraceDialog

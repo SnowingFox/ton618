@@ -285,22 +285,6 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A workstream's crew run only on Cloud machines (TON-228): a named device is refused, and
-	// crew placement defaults never apply.
-	if owningBot != nil && protocol.IsWorkstream(*owningBot) {
-		reqTarget, reqMachine := strings.TrimSpace(in.TargetID), strings.TrimSpace(in.MachineID)
-		if reqMachine != "" || (reqTarget != "" && !isCloudTargetID(reqTarget)) || strings.EqualFold(strings.TrimSpace(in.RunOn), "target") {
-			writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
-			return
-		}
-		if !s.cloudEnabled() {
-			writeError(w, http.StatusConflict, protocol.CloudErrUnavailable, "Cloud is off on this server, so this workstream can't start crew.")
-			return
-		}
-		targetID, machineID = "", ""
-		in.RunOn = "cloud"
-	}
-
 	if !s.projectAccessibleBy(r, in.ProjectID) {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
@@ -1111,13 +1095,6 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if toCloud && ((in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "") || (in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "")) {
 		writeError(w, http.StatusBadRequest, "validation_error", "runOn cloud takes no targetId or machineId")
-		return
-	}
-	if !toCloud && ((in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" && !isCloudTargetID(strings.TrimSpace(*in.TargetID))) ||
-		(in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "") ||
-		(in.RunOn != nil && strings.TrimSpace(*in.RunOn) == "target")) && s.cloudOnlyThread(r.Context(), existing) {
-		// A workstream and its crew never move to a device (TON-228).
-		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
 		return
 	}
 	if in.TargetID != nil || in.MachineID != nil || toCloud {

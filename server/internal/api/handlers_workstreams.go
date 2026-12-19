@@ -19,25 +19,12 @@ import (
 )
 
 // Workstreams (TON-228): team captains. A workstream is a captain thread with CaptainKind
-// "workstream" on the workspace cloud target. Its members are its creator and editors (TON-116
-// sharing), it is private to them when the workspace allows private threads, and every member's
-// message makes it answer (queued while another member's turn runs).
+// "workstream" on the selected workspace runtime. Its members are its creator and editors
+// (TON-116 sharing), it is private to them when the workspace allows private threads, and every
+// member's message makes it answer (queued while another member's turn runs).
 
 // maxWorkstreamGoal caps the goal text (it is also the first message).
 const maxWorkstreamGoal = 8000
-
-// cloudOnlyThread reports whether th must stay on Cloud machines: a workstream, or crew of one.
-func (s *Server) cloudOnlyThread(ctx context.Context, th protocol.Thread) bool {
-	if protocol.IsWorkstream(th) {
-		return true
-	}
-	if cid := strings.TrimSpace(th.CaptainID); cid != "" && s.db != nil {
-		if bot, err := s.db.GetThread(ctx, cid); err == nil && protocol.IsWorkstream(bot) {
-			return true
-		}
-	}
-	return false
-}
 
 // loadWorkstream loads workstream {id} the caller may see (404 otherwise, also for captains
 // that aren't workstreams).
@@ -157,28 +144,8 @@ type WorkstreamChatFunc func(ctx context.Context, th protocol.Thread) *protocol.
 // SetWorkstreamChat installs the chat-binding reporter (TON-229).
 func (s *Server) SetWorkstreamChat(fn WorkstreamChatFunc) { s.workstreamChat = fn }
 
-type createWorkstreamInput struct {
-	Name          string                  `json:"name"`
-	Avatar        *protocol.CaptainAvatar `json:"avatar"`
-	Goal          string                  `json:"goal"`
-	Template      string                  `json:"template"`
-	MemberUserIDs []string                `json:"memberUserIds"`
-	ProjectID     string                  `json:"projectId"`
-	Harness       protocol.HarnessID      `json:"harness"`
-	ModelKey      string                  `json:"modelKey"`
-	RouteID       string                  `json:"routeId"`
-	Effort        protocol.EffortLevel    `json:"effort"`
-	// AgentModel is the crew's model; nil = the same as the orchestrator.
-	AgentModel *struct {
-		Harness  protocol.HarnessID   `json:"harness"`
-		ModelKey string               `json:"modelKey"`
-		RouteID  string               `json:"routeId"`
-		Effort   protocol.EffortLevel `json:"effort"`
-	} `json:"agentModel"`
-}
-
-// handleCreateWorkstream: POST /api/workstreams. Creates the team captain on the workspace
-// cloud target with its members, then sends the goal as the creator's first message.
+// handleCreateWorkstream: POST /api/workstreams. Creates the team captain on the selected
+// runtime with its members, then sends the goal as the creator's first message.
 func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p := auth.FromContext(ctx)
@@ -216,8 +183,8 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", "only the custom template is available")
 		return
 	}
-	// Workstreams run only on Cloud machines: without Cloud there is nowhere to run.
-	if !s.cloudEnabled() {
+	// Cloud is the default runtime. Device and machine targets remain usable when Cloud is off.
+	if !strings.EqualFold(strings.TrimSpace(in.RunOn), "target") && !s.cloudEnabled() {
 		writeError(w, http.StatusConflict, protocol.CloudErrUnavailable, "Cloud is off on this server. Workstreams run only on Cloud machines.")
 		return
 	}
@@ -281,7 +248,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	targetID, ok := s.cloudTargetFor(ctx, w, r, wsID)
+	targetID, machineID, ok := s.workstreamTargetFor(ctx, w, r, wsID, in.RunOn, in.TargetID, in.MachineID)
 	if !ok {
 		return
 	}
@@ -302,6 +269,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
 		TargetID:           targetID,
+		RunOn:              strings.TrimSpace(in.RunOn),
 		CreatedByUserID:    uid,
 		Visibility:         visibility,
 		EditorUserIDs:      members,
@@ -323,6 +291,12 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		handleDBError(w, err, "create workstream failed")
 		return
+	}
+	if machineID != "" {
+		if err := s.db.SetThreadMachineID(ctx, created.ID, machineID); err != nil {
+			handleDBError(w, err, "bind workstream to machine failed")
+			return
+		}
 	}
 	if s.realtimeHub != nil {
 		cp := created

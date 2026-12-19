@@ -1073,6 +1073,7 @@ export const TurnView = React.memo(function TurnView({
     <article
       data-slot="turn-view"
       data-turn-id={turn.id}
+      id={`turn-${turn.id}`}
       className="flex flex-col gap-2.5 py-3"
     >
       {/* Message from an agent or integration: one sender line; the text opens on hover */}

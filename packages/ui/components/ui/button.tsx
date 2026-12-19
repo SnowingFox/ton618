@@ -46,7 +46,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: OUTLINE,
-        outline: `${OUTLINE} data-[legacy-outline=true]:bg-transparent`,
+        outline: OUTLINE,
         brand: OUTLINE,
         brandSubtle: OUTLINE,
         soft: OUTLINE,

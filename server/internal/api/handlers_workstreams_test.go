@@ -15,9 +15,9 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 )
 
-// TON-228: workstreams = team captains. Create needs Cloud (409 otherwise), lands on the cloud
-// target as a private captain with its members; only the owner/admin manage members; members
-// leave; non-members can't see it; devices are refused for it and its crew.
+// TON-228: workstreams = team captains. Create needs Cloud by default (409 otherwise), lands on
+// the selected runtime as a private captain with its members; only the owner/admin manage
+// members; members leave; non-members can't see it.
 
 func enableFakeCloud(t *testing.T, f *sharingFixture) {
 	t.Helper()
@@ -57,7 +57,7 @@ func decodeDetail(t *testing.T, body []byte) protocol.WorkstreamDetail {
 	return d
 }
 
-func TestWorkstreamCreateMembersAndCloudOnly(t *testing.T) {
+func TestWorkstreamCreateMembersAndRuntime(t *testing.T) {
 	f := newSharingFixture(t)
 	ws := f.teamWS.ID
 	create := map[string]any{"name": "Billing v2", "goal": "Move every account to Billing v2, then retire v1.", "memberUserIds": []string{f.editor.ID}}
@@ -147,23 +147,7 @@ func TestWorkstreamCreateMembersAndCloudOnly(t *testing.T) {
 		t.Fatalf("goal: %d %s", rec.Code, rec.Body)
 	}
 
-	// Cloud only: no device for the workstream, its crew placement or its crew.
-	tgt := "tgt-" + ws
-	for name, body := range map[string]map[string]any{
-		"captain target": {"targetId": tgt},
-		"crew target":    {"botConfig": map[string]any{"crewTargetId": tgt}},
-		"not a captain":  {"isCaptain": false},
-	} {
-		if rec := f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, body); rec.Code != http.StatusBadRequest {
-			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
-		}
-	}
-	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/threads/"+d.ID, map[string]any{"targetId": tgt}); rec.Code != http.StatusBadRequest || codeOf(rec) != protocol.ErrCodeWorkstreamCloudOnly {
-		t.Fatalf("thread move to device: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.do(f.creatorTok, ws, "POST", "/api/threads", map[string]any{"captainId": d.ID, "title": "crew", "targetId": tgt}); rec.Code != http.StatusBadRequest || codeOf(rec) != protocol.ErrCodeWorkstreamCloudOnly {
-		t.Fatalf("crew on a device: %d %s", rec.Code, rec.Body)
-	}
+	// A workstream's runtime may be changed through the normal thread runtime path.
 	rec = f.do(f.creatorTok, ws, "POST", "/api/threads", map[string]any{"captainId": d.ID, "title": "crew"})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("crew: %d %s", rec.Code, rec.Body)
