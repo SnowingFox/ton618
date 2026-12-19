@@ -17,8 +17,7 @@ import {
   type CloudSandboxMetric,
   type CloudSize,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -410,7 +409,7 @@ function CloudSandboxActions({
       <Popover open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon-sm" aria-label="More sandbox actions" />}
+            render={<IconButton variant="ghost" size="icon-sm" label="More sandbox actions" />}
           >
             <MoreHorizontal />
           </DropdownMenuTrigger>

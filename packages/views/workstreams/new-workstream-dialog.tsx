@@ -172,11 +172,11 @@ export function NewWorkstreamForm(): React.JSX.Element {
             </DialogTitle>
             <DialogClose
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="Close"
+                  label="Close"
                   className="-mr-1.5 text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
                 />
               }

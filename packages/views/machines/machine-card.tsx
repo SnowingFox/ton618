@@ -19,8 +19,7 @@ import {
   type MachineSize,
   type MachineView,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -224,11 +223,11 @@ export function MachineActionsMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={`More actions for ${machine.name}`}
+            label={`More actions for ${machine.name}`}
             disabled={machine.optimistic}
           />
         }

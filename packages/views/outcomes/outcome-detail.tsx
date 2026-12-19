@@ -30,8 +30,7 @@ import type {
   OutcomeThreadLink,
   ThreadStatus,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   CardEmpty,
   DotGridLoader,
   DropdownMenu,
@@ -487,7 +486,7 @@ export function OutcomeHeaderActions({
   return (
     <div data-slot="outcome-actions" className="flex items-center gap-1.5">
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More actions" />}>
+        <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label="More actions" />}>
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">

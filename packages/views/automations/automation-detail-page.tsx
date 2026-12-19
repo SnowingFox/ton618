@@ -737,7 +737,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
   const actions = automation ? (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" data-slot="automation-more" />}>
+        <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label="More" data-slot="automation-more" />}>
           <Ellipsis aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">

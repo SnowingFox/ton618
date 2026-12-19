@@ -17,8 +17,7 @@ import {
   type CloudServiceTestResult,
   type CloudSize,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -417,7 +416,7 @@ function ServiceRow({
           />
           {configurable && (
             <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${svc.name}`} />}>
+              <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label={`More for ${svc.name}`} />}>
                 <MoreHorizontal />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44 flat-overlay">
@@ -912,15 +911,15 @@ function ServiceDialog({
                       />
                     </label>
                     <div className="flex items-end pb-0.5">
-                      <Button
+                      <IconButton
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={`Remove size ${idx + 1}`}
+                        label={`Remove size ${idx + 1}`}
                         onClick={() => removeSize(idx)}
                       >
                         <X className="size-3.5" />
-                      </Button>
+                      </IconButton>
                     </div>
                     <label className="col-span-full flex flex-col gap-1">
                       <span className="text-[10px] text-muted-foreground-3">Template override (optional)</span>

@@ -829,9 +829,9 @@ export function CaptainForm({
           </DialogTitle>
           <DialogClose
             render={
-              <Button
+              <IconButton
                 type="button" variant="ghost" size="icon-sm"
-                aria-label="Close"
+                label="Close"
                 className="-mr-1.5 text-muted-foreground-2 transition-colors duration-150 hover:bg-secondary/70 hover:text-foreground"
               />
             }
@@ -1204,17 +1204,17 @@ export function CaptainForm({
                         <div className="flex min-w-0 items-center justify-end gap-1">
                           {/* Left of the picker, so the picker stays flush right like Model above. */}
                           {!crewModelInherited && crewHarness === SAME_AS_CAPTAIN && (
-                            <Button
+                            <IconButton
                               type="button" variant="ghost" size="icon-xs"
                               title="Same as captain"
-                              aria-label="Use the captain's model for crew"
+                              label="Use the captain's model for crew"
                               onClick={() => {
                                 setCrewModelKey("");
                                 setCrewRouteId("");
                               }}
                             >
                               <RotateCcw className="size-3" />
-                            </Button>
+                            </IconButton>
                           )}
                           <ModelPicker
                             harness={effectiveCrewHarness}

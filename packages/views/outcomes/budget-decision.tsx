@@ -1,8 +1,7 @@
 import * as React from "react";
 import { CircleDollarSign, MoreHorizontal, Repeat, Target } from "lucide-react";
 import { useDecideOutcomeBudget, type Outcome, type OutcomeBudgetPeriod } from "@ton618/core";
-import {
-  Input,
+import { IconButton,  Input,
   Textarea,
   Button,
   DotGridLoader,
@@ -248,7 +247,7 @@ export function DecisionActions({
       </Button>
       {d.mode === "idle" ? (
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More budget choices" disabled={d.busy} />}>
+          <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label="More budget choices" disabled={d.busy} />}>
             <MoreHorizontal />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-44">

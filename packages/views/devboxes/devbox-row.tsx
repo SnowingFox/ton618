@@ -18,8 +18,7 @@ import {
   ADMIN_ONLY_HINT,
   type ExecutionTarget,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -179,24 +178,24 @@ export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.El
         </span>
 
         <div className="flex shrink-0 items-center gap-1">
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={`Re-check ${target.name}`}
+            label={`Re-check ${target.name}`}
             disabled={isProbing}
             onClick={handleProbe}
           >
             <RefreshCw className={cn("size-3.5", isProbing && "animate-spin")} />
-          </Button>
+          </IconButton>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={`More actions for ${target.name}`}
+                  label={`More actions for ${target.name}`}
                 />
               }
             >

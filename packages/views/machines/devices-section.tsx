@@ -21,8 +21,7 @@ import {
   type PairedDevice,
   type PlatformDesktopConnection,
 } from "@ton618/core";
-import {
-  Button,
+import { IconButton, Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -677,11 +676,11 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <Button
+            <IconButton
               type="button"
               variant="ghost"
               size="icon-xs"
-              aria-label={`More actions for ${device.name}`}
+              label={`More actions for ${device.name}`}
             />
           }
         >

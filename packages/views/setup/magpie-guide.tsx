@@ -376,9 +376,9 @@ export function MagpieGuideSheet({
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b-[0.5px] border-border-1 px-5 py-3.5 max-sm:pt-[max(0.875rem,env(safe-area-inset-top))]">
           <SheetTitle className="text-label font-medium text-foreground">{MAGPIE_CARD_TITLE}</SheetTitle>
-          <Button type="button" variant="ghost" size="icon-xs" aria-label="Close" onClick={() => onOpenChange(false)}>
+          <IconButton type="button" variant="ghost" size="icon-xs" label="Close" onClick={() => onOpenChange(false)}>
             <X className="size-4" />
-          </Button>
+          </IconButton>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <div className="flex items-center gap-4">
