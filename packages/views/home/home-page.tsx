@@ -39,7 +39,7 @@ import {
   type Project,
 } from "@ton618/core";
 import {
-  DropdownMenu,
+  Button, DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -48,6 +48,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  IconButton,
   PixelStarfield,
   Popover,
   PopoverContent,
@@ -554,8 +555,8 @@ export function HomePage(): React.JSX.Element {
             <DropdownMenu open={targetMenuOpen} onOpenChange={setTargetMenuOpen}>
               <DropdownMenuTrigger
                 render={
-                  <button
-                    type="button"
+                  <Button
+                    type="button" variant="ghost" shape="square"
                     data-slot="target-select"
                     className="inline-flex h-7 max-w-[205px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption font-medium text-foreground/90 transition-colors outline-none hover:bg-secondary hover:text-foreground sm:max-w-[250px]"
                   />
@@ -705,8 +706,8 @@ export function HomePage(): React.JSX.Element {
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <button
-                        type="button"
+                      <Button
+                        type="button" variant="ghost" shape="square"
                         data-slot="thread-visibility-toggle"
                         aria-pressed={threadVisibility === "private"}
                         onClick={() =>
@@ -759,8 +760,8 @@ export function HomePage(): React.JSX.Element {
                   <Popover open={branchPickerOpen} onOpenChange={setBranchPickerOpen}>
                     <PopoverTrigger
                       render={
-                        <button
-                          type="button"
+                        <Button
+                          type="button" variant="ghost" shape="square"
                           data-slot="branch-select"
                           className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-caption font-medium text-muted-foreground-1 transition-colors outline-none hover:bg-secondary hover:text-foreground"
                         />
@@ -849,9 +850,9 @@ export function HomePage(): React.JSX.Element {
               {projects.length > 0 ? (
                 <>
                   {projects.slice(0, 4).map((project) => (
-                    <button
+                    <Button
                       key={project.id}
-                      type="button"
+                      type="button" variant="ghost" shape="square"
                       onClick={() => handleSelectProject(project)}
                       className={cn(
                         "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 text-caption shadow-plate backdrop-blur-[2px] transition-colors",
@@ -864,10 +865,10 @@ export function HomePage(): React.JSX.Element {
                       <span className="max-w-[140px] truncate">
                         {project.name}
                       </span>
-                    </button>
+                    </Button>
                   ))}
-                  <button
-                    type="button"
+                  <Button
+                    type="button" variant="ghost" shape="square"
                     onClick={() => {
                       const next = hasLeadingPlanToken(draft)
                         ? stripLeadingPlanToken(draft)
@@ -884,36 +885,36 @@ export function HomePage(): React.JSX.Element {
                   >
                     <Sparkles className="size-3" />
                     <span>Start in Plan Mode</span>
-                  </button>
+                  </Button>
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
+                  <Button
+                    type="button" variant="ghost" shape="square"
                     onClick={() => setAddProjectOpen(true)}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"
                   >
                     <Plus className="size-3" />
                     <span>Add project</span>
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    type="button" variant="ghost" shape="square"
                     onClick={() => nav.push("/devices")}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"
                   >
                     <Server className="size-3" />
                     <span>Connect SSH Devbox</span>
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    type="button" variant="ghost" shape="square"
                     onClick={() => nav.push("/settings/models")}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"
                   >
                     <Sliders className="size-3" />
                     <span>Configure Magpie / Models</span>
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    type="button" variant="ghost" shape="square"
                     onClick={() => {
                       const next = prependLeadingPlanToken(draft);
                       setDraft(draftKey, next);
@@ -923,18 +924,17 @@ export function HomePage(): React.JSX.Element {
                   >
                     <Sparkles className="size-3" />
                     <span>Start in Plan Mode</span>
-                  </button>
+                  </Button>
                 </>
               )}
 
-              <button
+              <IconButton
                 type="button"
-                onClick={() => setWelcomeDismissed(true)}
-                aria-label="Dismiss suggestions"
+                onClick={() => setWelcomeDismissed(true)} label="Dismiss suggestions" size="icon-xs"
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-muted-foreground-1"
               >
                 <X className="size-3" />
-              </button>
+              </IconButton>
             </div>
           )}
         </div>
