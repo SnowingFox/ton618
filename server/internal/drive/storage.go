@@ -87,6 +87,9 @@ func spoolUpload(r io.Reader, maxBytes int64) (*spooledUpload, error) {
 
 // storeSpooled writes a spooled upload into the content-addressed storage provider unless
 // an object with the same key already exists (0-PUT dedupe for R2/S3 and LocalFS).
+// Callers MUST invoke storeSpooled while holding the shared PostgreSQL per-blob-key advisory
+// lock through DB metadata commit so concurrent orphan GC across server replicas cannot delete
+// the object between Exists/Put and the metadata commit.
 func storeSpooled(ctx context.Context, blobs blobstore.Store, key, mimeType string, sp *spooledUpload) (bool, error) {
 	if blobs == nil {
 		return false, ErrStorageUnavailable

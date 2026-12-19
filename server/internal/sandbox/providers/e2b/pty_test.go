@@ -131,9 +131,13 @@ func TestE2BPTYStartInputResizeConnectExit(t *testing.T) {
 		t.Fatal("process should no longer be alive after exit")
 	}
 
-	// Connecting to an exited process returns ErrNotFound.
-	if _, err := d.ConnectPTY(ctx, meta, conn, pid, ""); !errors.Is(err, sandbox.ErrNotFound) {
+	// Connecting to an exited process returns untyped nil session + ErrNotFound (Finding #24).
+	goneSess, err := d.ConnectPTY(ctx, meta, conn, pid, "")
+	if !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("ConnectPTY on exited pid: want ErrNotFound, got %v", err)
+	}
+	if goneSess != nil {
+		t.Fatalf("ConnectPTY on exited pid must return untyped nil session, got %T (%v)", goneSess, goneSess)
 	}
 }
 
@@ -198,4 +202,126 @@ func TestE2BPTYEarlyCleanEndStreamDoesNotPanic(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for Events channel to close")
 	}
+}
+
+func TestE2BPTYReturnsUntypedNilOnError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/Connect") {
+			w.Header().Set("Content-Type", "application/connect+json")
+			w.WriteHeader(http.StatusOK)
+			payload := []byte(`{"error":{"code":"not_found","message":"process exited"}}`)
+			hdr := [5]byte{0x02}
+			binary.BigEndian.PutUint32(hdr[1:5], uint32(len(payload)))
+			_, _ = w.Write(hdr[:])
+			_, _ = w.Write(payload)
+			return
+		}
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer ts.Close()
+
+	d, err := e2b.New(e2b.Config{APIKey: "k", APIURL: ts.URL, SandboxURL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := sandbox.Conn{Ref: "sbx", AccessToken: "tok"}
+
+	sess, err := d.StartPTY(context.Background(), sandbox.CallMeta{RequestID: "req_err_start"}, conn, sandbox.PTYSpec{})
+	if err == nil {
+		t.Fatal("expected StartPTY error on HTTP 500")
+	}
+	if sess != nil {
+		t.Fatalf("StartPTY error must return untyped nil PTYSession, got %T (%v)", sess, sess)
+	}
+
+	sess, err = d.ConnectPTY(context.Background(), sandbox.CallMeta{RequestID: "req_err_conn"}, conn, 9999, "")
+	if !errors.Is(err, sandbox.ErrNotFound) {
+		t.Fatalf("ConnectPTY: want ErrNotFound, got %v", err)
+	}
+	if sess != nil {
+		t.Fatalf("ConnectPTY error must return untyped nil PTYSession, got %T (%v)", sess, sess)
+	}
+}
+
+func TestE2BPTYStartupTimeoutOnStallingStream(t *testing.T) {
+	orig := e2b.PTYStartupTimeout
+	e2b.PTYStartupTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { e2b.PTYStartupTimeout = orig })
+
+	release := make(chan struct{})
+	defer close(release)
+
+	// Server flushes HTTP 200 headers and stalls indefinitely before sending the first PTY envelope.
+	stallSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/connect+json")
+		w.WriteHeader(http.StatusOK)
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer stallSrv.Close()
+
+	d, err := e2b.New(e2b.Config{APIKey: "k", APIURL: stallSrv.URL, SandboxURL: stallSrv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := sandbox.Conn{Ref: "sbx", AccessToken: "tok"}
+
+	start := time.Now()
+	sess, err := d.StartPTY(context.Background(), sandbox.CallMeta{RequestID: "req_stall_start"}, conn, sandbox.PTYSpec{})
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("StartPTY stalling stream: want DeadlineExceeded, got err=%v sess=%v", err, sess)
+	}
+	if sess != nil {
+		t.Fatalf("StartPTY timeout must return nil session, got %T", sess)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("StartPTY took too long to time out: %v", elapsed)
+	}
+
+	start = time.Now()
+	sess, err = d.ConnectPTY(context.Background(), sandbox.CallMeta{RequestID: "req_stall_conn"}, conn, 42, "")
+	elapsed = time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ConnectPTY stalling stream: want DeadlineExceeded, got err=%v sess=%v", err, sess)
+	}
+	if sess != nil {
+		t.Fatalf("ConnectPTY timeout must return nil session, got %T", sess)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("ConnectPTY took too long to time out: %v", elapsed)
+	}
+
+	// Verify an already-established live session is NOT cancelled once PTYStartupTimeout elapses!
+	liveSrv := e2btest.New(e2btest.Options{APIKey: "k"})
+	defer liveSrv.Close()
+	liveDriver := newDriver(t, liveSrv, "auto")
+	liveConn, _, _, err := liveDriver.Create(context.Background(), sandbox.CallMeta{RequestID: "req_live"}, sandbox.CreateSpec{
+		Key:       "sbx_live_after_startup",
+		Size:      sandbox.Size{VCPU: 2, MemoryMB: 2048},
+		Timeout:   time.Minute,
+		OnTimeout: sandbox.OnTimeoutKill,
+		Metadata:  map[string]string{"ton618.scope": "pty-test"},
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	liveSess, err := liveDriver.StartPTY(context.Background(), sandbox.CallMeta{RequestID: "req_live_pty"}, liveConn, sandbox.PTYSpec{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatalf("StartPTY live: %v", err)
+	}
+	defer liveSess.Close()
+	readUntil(t, liveSess.Events(), "/workspace", 2*time.Second)
+
+	// Wait longer than PTYStartupTimeout (150ms) and verify the session stays alive and responsive.
+	time.Sleep(300 * time.Millisecond)
+	if err := liveSess.Write(context.Background(), []byte("echo still-alive\n")); err != nil {
+		t.Fatalf("Write after startup timeout elapsed: %v", err)
+	}
+	readUntil(t, liveSess.Events(), "still-alive", 2*time.Second)
 }

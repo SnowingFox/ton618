@@ -123,21 +123,74 @@ export interface DeleteDriveEntryInput {
   recursive?: boolean;
 }
 
-/** Build the canonical `/api/drive/<captainId>/files/<path>` URL (optionally pinned to a version or download). */
+const DRIVE_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+/**
+ * Validate a Drive `captainId` as a single safe URL path segment (rejecting empty values,
+ * dot segments `.` / `..`, slashes, backslashes, query/fragment delimiters, and control chars).
+ */
+export function validateDriveCaptainId(captainId: string): string {
+  const trimmed = captainId.trim();
+  if (
+    !trimmed ||
+    trimmed === "." ||
+    trimmed === ".." ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("?") ||
+    trimmed.includes("#") ||
+    DRIVE_CONTROL_CHAR_RE.test(trimmed)
+  ) {
+    throw new Error(`Invalid Drive captainId: "${captainId}"`);
+  }
+  return trimmed;
+}
+
+/**
+ * Validate and split a Drive relative path into safe segments.
+ * Rejects empty segments, `.`, `..`, backslashes, NUL bytes, and control characters so
+ * client-constructed Drive URLs can never traverse outside `/api/drive/<captainId>/files/`.
+ */
+export function validateDrivePathSegments(
+  filePath: string,
+  options?: { allowEmpty?: boolean },
+): string[] {
+  const raw = filePath.trim();
+  if (raw.includes("\0") || raw.includes("\\") || DRIVE_CONTROL_CHAR_RE.test(raw)) {
+    throw new Error(`Invalid Drive path: "${filePath}"`);
+  }
+  const stripped = raw.replace(/^\/+|\/+$/g, "");
+  if (!stripped) {
+    if (options?.allowEmpty) return [];
+    throw new Error(`Invalid Drive path: "${filePath}"`);
+  }
+  const rawSegments = stripped.split("/");
+  const segments: string[] = [];
+  for (const rawSeg of rawSegments) {
+    const seg = rawSeg.trim();
+    if (!seg || seg === "." || seg === "..") {
+      throw new Error(`Invalid Drive path segment "${rawSeg}" in "${filePath}"`);
+    }
+    segments.push(seg);
+  }
+  return segments;
+}
+
+/** Build the canonical `/api/drive/<captainId>/files/<path>` URL (optionally pinned to a version, digest, or download). */
 export function buildDriveFilePath(
   captainId: string,
   filePath: string,
-  options?: { version?: number; download?: boolean },
+  options?: { version?: number; sha?: string; download?: boolean },
 ): string {
-  const segs = filePath
-    .replace(/\\/g, "/")
-    .split("/")
-    .filter((s) => s.length > 0)
-    .map((s) => encodeURIComponent(s));
-  const base = `/api/drive/${encodeURIComponent(captainId)}/files/${segs.join("/")}`;
+  const safeCaptainId = validateDriveCaptainId(captainId);
+  const segs = validateDrivePathSegments(filePath).map((s) => encodeURIComponent(s));
+  const base = `/api/drive/${encodeURIComponent(safeCaptainId)}/files/${segs.join("/")}`;
   const params = new URLSearchParams();
   if (options?.version && options.version > 0) {
     params.set("v", String(options.version));
+  }
+  if (options?.sha?.trim()) {
+    params.set("sha", options.sha.trim().toLowerCase());
   }
   if (options?.download) {
     params.set("download", "1");

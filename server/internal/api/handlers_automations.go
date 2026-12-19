@@ -633,6 +633,10 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusConflict, "approval_pending", "approve this automation before turning it on")
 			return
 		}
+		if *in.Enabled && row.Approval == string(protocol.AutomationApprovalRejected) {
+			writeError(w, http.StatusConflict, "approval_rejected", "this automation was rejected")
+			return
+		}
 		row.Enabled = *in.Enabled
 		row.DisabledReason = ""
 		if row.Enabled && triggers == nil {

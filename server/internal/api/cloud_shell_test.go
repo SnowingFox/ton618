@@ -5,9 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -502,4 +507,392 @@ func TestCloudShellCapabilityGatedWhenProviderHasNoPTY(t *testing.T) {
 	} else if resp == nil || resp.StatusCode != http.StatusNotImplemented {
 		t.Fatalf("expected 501 on non-PTY provider, got %v %v", resp, err)
 	}
+}
+
+func setupShellTestEnv(t *testing.T, e2bURL string) (*sharingFixture, *httptest.Server, protocol.CloudSandbox) {
+	t.Helper()
+	f := newSharingFixture(t)
+	ctx := context.Background()
+
+	svcID := fmt.Sprintf("svc_shell_reg_%d", time.Now().UnixNano())
+	e2bCfgRaw, _ := json.Marshal(protocol.CloudServiceE2BConfig{
+		APIURL:     e2bURL,
+		SandboxURL: e2bURL,
+		Template:   "ton618-agent",
+	})
+	if _, err := f.store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID:       svcID,
+		Name:     "e2b-reg",
+		Provider: "e2b",
+		Enabled:  true,
+		Source:   "db",
+		Config:   e2bCfgRaw,
+		APIKey:   "test-e2b-key",
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	cfg.IdleAction = sandbox.OnTimeoutPause
+	svc := sandbox.New(sandbox.Options{
+		Store:  f.store,
+		Config: cfg,
+		Scope:  "shell-reg-test",
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderE2B: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+				if r.ID != svcID {
+					return nil, errors.New("not this test's service")
+				}
+				return e2b.New(e2b.Config{
+					APIKey:     r.APIKey,
+					APIURL:     e2bURL,
+					SandboxURL: e2bURL,
+					Template:   "ton618-agent",
+				})
+			},
+		},
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.SetCloud(svc)
+
+	ts := httptest.NewServer(f.srv.Router())
+	t.Cleanup(ts.Close)
+
+	th := f.thread("workspace", false)
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "PATCH", "/api/threads/"+th.ID, map[string]any{"runOn": "cloud"}); rec.Code != http.StatusOK {
+		t.Fatalf("move thread to cloud: %d %s", rec.Code, rec.Body)
+	}
+	rec := f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/threads/"+th.ID+"/sandbox/wake", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("wake: %d %s", rec.Code, rec.Body)
+	}
+	var sb protocol.CloudSandbox
+	if err := json.Unmarshal(rec.Body.Bytes(), &sb); err != nil {
+		t.Fatal(err)
+	}
+	return f, ts, sb
+}
+
+func TestCloudShellReattachExitedPIDStartsFreshPTY(t *testing.T) {
+	e2bSrv := e2btest.New(e2btest.Options{APIKey: "test-e2b-key"})
+	t.Cleanup(e2bSrv.Close)
+	f, ts, sb := setupShellTestEnv(t, e2bSrv.URL)
+
+	// Start a shell and exit it so its PID is gone.
+	conn1, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.creatorTok, f.teamWS.ID)
+	if err != nil {
+		t.Fatalf("dial 1: %v", err)
+	}
+	_, ctrls1 := readShellUntil(t, conn1, "/workspace", 5*time.Second)
+	var pid1 uint32
+	for _, m := range ctrls1 {
+		if m.Type == "ready" {
+			pid1 = m.PID
+		}
+	}
+	if pid1 == 0 {
+		t.Fatalf("expected non-zero pid1, got %+v", ctrls1)
+	}
+	if err := conn1.WriteMessage(websocket.BinaryMessage, []byte("exit 0\n")); err != nil {
+		t.Fatal(err)
+	}
+	readShellUntil(t, conn1, "", 5*time.Second)
+	_ = conn1.Close()
+	if e2bSrv.PTYAlive(sb.ProviderRef, pid1) {
+		t.Fatal("pid1 should have exited")
+	}
+
+	// Reconnecting with the exited ?pid= must NOT panic (Finding #24) and must start a fresh PTY.
+	conn2, _, err := dialShellWS(t, ts.URL, fmt.Sprintf("/ws/cloud/sandboxes/%s/shell?pid=%d", sb.ID, pid1), f.creatorTok, f.teamWS.ID)
+	if err != nil {
+		t.Fatalf("dial with exited pid: %v", err)
+	}
+	defer conn2.Close()
+
+	_, ctrls2 := readShellUntil(t, conn2, "/workspace", 5*time.Second)
+	var ready2 shellControlMsg
+	for _, m := range ctrls2 {
+		if m.Type == "ready" {
+			ready2 = m
+		}
+	}
+	if ready2.PID == 0 || ready2.PID == pid1 || ready2.Reattached {
+		t.Fatalf("expected fresh non-reattached PTY with new pid != %d, got %+v", pid1, ready2)
+	}
+	if err := conn2.WriteMessage(websocket.BinaryMessage, []byte("echo fresh-after-exit\n")); err != nil {
+		t.Fatal(err)
+	}
+	readShellUntil(t, conn2, "fresh-after-exit", 5*time.Second)
+	_ = conn2.WriteJSON(shellClientMsg{Type: "terminate"})
+}
+
+func TestCloudShellAbandonedPTYTerminatedAndSIGKILLEscalation(t *testing.T) {
+	origDetach := shellDetachGrace
+	origEsc := shellKillEscalationGrace
+	shellDetachGrace = 120 * time.Millisecond
+	shellKillEscalationGrace = 50 * time.Millisecond
+	t.Cleanup(func() {
+		shellDetachGrace = origDetach
+		shellKillEscalationGrace = origEsc
+	})
+
+	e2bSrv := e2btest.New(e2btest.Options{APIKey: "test-e2b-key"})
+	t.Cleanup(e2bSrv.Close)
+
+	// Proxy in front of e2bSrv so we can optionally simulate interactive bash ignoring SIGTERM.
+	targetURL, _ := url.Parse(e2bSrv.URL)
+	rp := httputil.NewSingleHostReverseProxy(targetURL)
+	var ignoreSIGTERM atomic.Bool
+	var sigMu sync.Mutex
+	var signalsSeen []string
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/process.Process/SendSignal" {
+			raw, _ := io.ReadAll(r.Body)
+			var req struct {
+				Signal string `json:"signal"`
+			}
+			_ = json.Unmarshal(raw, &req)
+			sigMu.Lock()
+			signalsSeen = append(signalsSeen, req.Signal)
+			sigMu.Unlock()
+			if ignoreSIGTERM.Load() && strings.Contains(strings.ToUpper(req.Signal), "TERM") {
+				// Simulate process ignoring SIGTERM: return 200 OK without killing it in e2bSrv.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
+			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+			r.ContentLength = int64(len(raw))
+		}
+		rp.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxySrv.Close)
+
+	f, ts, sb := setupShellTestEnv(t, proxySrv.URL)
+
+	// 1. Abandoned PTY (disconnect without terminate) MUST be killed when detach grace expires (Finding #26).
+	conn1, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.creatorTok, f.teamWS.ID)
+	if err != nil {
+		t.Fatalf("dial abandoned: %v", err)
+	}
+	_, ctrls1 := readShellUntil(t, conn1, "/workspace", 5*time.Second)
+	var pid1 uint32
+	for _, m := range ctrls1 {
+		if m.Type == "ready" {
+			pid1 = m.PID
+		}
+	}
+	if !e2bSrv.PTYAlive(sb.ProviderRef, pid1) {
+		t.Fatal("pid1 should be alive before disconnect")
+	}
+	_ = conn1.Close()
+
+	waitUntil := time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitUntil) && e2bSrv.PTYAlive(sb.ProviderRef, pid1) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if e2bSrv.PTYAlive(sb.ProviderRef, pid1) {
+		t.Fatalf("abandoned PTY pid=%d outlived detach grace without being terminated", pid1)
+	}
+
+	// 2. Reattaching BEFORE detach grace expires cancels termination and keeps the PTY alive.
+	conn2, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.creatorTok, f.teamWS.ID)
+	if err != nil {
+		t.Fatalf("dial reattach test: %v", err)
+	}
+	_, ctrls2 := readShellUntil(t, conn2, "/workspace", 5*time.Second)
+	var pid2 uint32
+	for _, m := range ctrls2 {
+		if m.Type == "ready" {
+			pid2 = m.PID
+		}
+	}
+	_ = conn2.Close()
+	conn2b, _, err := dialShellWS(t, ts.URL, fmt.Sprintf("/ws/cloud/sandboxes/%s/shell?pid=%d", sb.ID, pid2), f.creatorTok, f.teamWS.ID)
+	if err != nil {
+		t.Fatalf("reattach dial: %v", err)
+	}
+	readShellUntil(t, conn2b, "", 5*time.Second)
+	time.Sleep(220 * time.Millisecond) // longer than shellDetachGrace (120ms)
+	if !e2bSrv.PTYAlive(sb.ProviderRef, pid2) {
+		t.Fatalf("reattached PTY pid=%d was wrongly terminated", pid2)
+	}
+	if err := conn2b.WriteMessage(websocket.BinaryMessage, []byte("echo still-here\n")); err != nil {
+		t.Fatal(err)
+	}
+	readShellUntil(t, conn2b, "still-here", 5*time.Second)
+
+	// 3. Explicit terminate escalates SIGTERM -> SIGKILL when the process ignores SIGTERM.
+	ignoreSIGTERM.Store(true)
+	sigMu.Lock()
+	signalsSeen = nil
+	sigMu.Unlock()
+	if err := conn2b.WriteJSON(shellClientMsg{Type: "terminate"}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil = time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitUntil) && e2bSrv.PTYAlive(sb.ProviderRef, pid2) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	_ = conn2b.Close()
+	if e2bSrv.PTYAlive(sb.ProviderRef, pid2) {
+		t.Fatalf("explicit terminate did not escalate SIGTERM -> SIGKILL for pid=%d", pid2)
+	}
+	sigMu.Lock()
+	gotExplicit := append([]string(nil), signalsSeen...)
+	sigMu.Unlock()
+	if len(gotExplicit) < 2 || gotExplicit[0] != "SIGNAL_SIGTERM" || gotExplicit[1] != "SIGNAL_SIGKILL" {
+		t.Fatalf("expected [SIGNAL_SIGTERM SIGNAL_SIGKILL] on explicit terminate, got %v", gotExplicit)
+	}
+
+	// 4. Grace-timer expiry ALSO escalates SIGTERM -> SIGKILL when abandoned process ignores SIGTERM.
+	sigMu.Lock()
+	signalsSeen = nil
+	sigMu.Unlock()
+	conn3, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.creatorTok, f.teamWS.ID)
+	if err != nil {
+		t.Fatalf("dial abandoned sigkill: %v", err)
+	}
+	_, ctrls3 := readShellUntil(t, conn3, "/workspace", 5*time.Second)
+	var pid3 uint32
+	for _, m := range ctrls3 {
+		if m.Type == "ready" {
+			pid3 = m.PID
+		}
+	}
+	_ = conn3.Close()
+	waitUntil = time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitUntil) && e2bSrv.PTYAlive(sb.ProviderRef, pid3) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if e2bSrv.PTYAlive(sb.ProviderRef, pid3) {
+		t.Fatalf("abandoned PTY pid=%d ignoring SIGTERM was not killed with SIGKILL", pid3)
+	}
+	sigMu.Lock()
+	gotAbandoned := append([]string(nil), signalsSeen...)
+	sigMu.Unlock()
+	if len(gotAbandoned) < 2 || gotAbandoned[0] != "SIGNAL_SIGTERM" || gotAbandoned[1] != "SIGNAL_SIGKILL" {
+		t.Fatalf("expected [SIGNAL_SIGTERM SIGNAL_SIGKILL] on abandoned grace expiry, got %v", gotAbandoned)
+	}
+
+	// 5. Generation guard: a stale detach timer from gen1 must NEVER terminate a newer gen2 session.
+	var tracker shellSessionTracker
+	var term1Called, term2Called atomic.Bool
+	gen1 := tracker.open("sbx_gen", 77, "/workspace", "u1", "r1", func(context.Context) { term1Called.Store(true) })
+	tracker.detach("sbx_gen", 77, gen1, 80*time.Millisecond, nil)
+	tracker.finish("sbx_gen", 77, gen1)
+	gen2 := tracker.open("sbx_gen", 77, "/workspace", "u1", "r2", func(context.Context) { term2Called.Store(true) })
+	if gen2 == gen1 {
+		t.Fatalf("expected distinct session generation, got gen1=%d gen2=%d", gen1, gen2)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if term1Called.Load() || term2Called.Load() {
+		t.Fatalf("stale detach timer fired on finished/superseded session: term1=%v term2=%v", term1Called.Load(), term2Called.Load())
+	}
+	if !tracker.contains("sbx_gen", 77) {
+		t.Fatal("gen2 session should still be tracked")
+	}
+}
+
+func TestCloudShellClientDisconnectCancelsStallingStartup(t *testing.T) {
+	e2bSrv := e2btest.New(e2btest.Options{APIKey: "test-e2b-key"})
+	t.Cleanup(e2bSrv.Close)
+
+	targetURL, _ := url.Parse(e2bSrv.URL)
+	rp := httputil.NewSingleHostReverseProxy(targetURL)
+
+	startEntered := make(chan struct{})
+	startCanceled := make(chan struct{})
+	var startOnce, cancelOnce sync.Once
+	var stallStart atomic.Bool
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if stallStart.Load() && r.URL.Path == "/process.Process/Start" {
+			// Flush headers and stall before sending the first PTY envelope.
+			w.Header().Set("Content-Type", "application/connect+json")
+			w.WriteHeader(http.StatusOK)
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			startOnce.Do(func() { close(startEntered) })
+			<-r.Context().Done()
+			cancelOnce.Do(func() { close(startCanceled) })
+			return
+		}
+		rp.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxySrv.Close)
+
+	f, ts, sb := setupShellTestEnv(t, proxySrv.URL)
+	stallStart.Store(true)
+
+	conn, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.creatorTok, f.teamWS.ID)
+	if err != nil {
+		t.Fatalf("dial stalling startup: %v", err)
+	}
+
+	select {
+	case <-startEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for StartPTY request to reach provider")
+	}
+
+	// Closing the browser WebSocket mid-startup MUST immediately cancel the stalled StartPTY call (Finding #27).
+	_ = conn.Close()
+	select {
+	case <-startCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("closing browser WS during startup did not cancel stalled StartPTY request")
+	}
+}
+
+func TestCloudShellInputBufferOverflowReturnsErrorFrame(t *testing.T) {
+	origMax := shellMaxQueuedInput
+	shellMaxQueuedInput = 4096
+	t.Cleanup(func() { shellMaxQueuedInput = origMax })
+
+	e2bSrv := e2btest.New(e2btest.Options{APIKey: "test-e2b-key"})
+	t.Cleanup(e2bSrv.Close)
+	f, ts, sb := setupShellTestEnv(t, e2bSrv.URL)
+
+	conn, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.creatorTok, f.teamWS.ID)
+	if err != nil {
+		t.Fatalf("dial overflow test: %v", err)
+	}
+	defer conn.Close()
+	readShellUntil(t, conn, "/workspace", 5*time.Second)
+
+	// Send a paste frame larger than shellMaxQueuedInput (4096 bytes) -> server must emit explicit error frame (Finding #47).
+	oversized := make([]byte, 8192)
+	for i := range oversized {
+		oversized[i] = 'a'
+	}
+	if err := conn.WriteMessage(websocket.BinaryMessage, oversized); err != nil {
+		t.Fatal(err)
+	}
+
+	_, ctrls := readShellUntil(t, conn, "", 5*time.Second)
+	var sawOverflow bool
+	for _, m := range ctrls {
+		if m.Type == "error" && m.Code == "input_buffer_full" && strings.Contains(m.Message, "Terminal input buffer full") {
+			sawOverflow = true
+		}
+	}
+	if !sawOverflow {
+		t.Fatalf("expected input_buffer_full error frame on queue overflow, got %+v", ctrls)
+	}
+
+	// Session remains usable for normal input after the overflow error.
+	if err := conn.WriteMessage(websocket.BinaryMessage, []byte("echo after-overflow\n")); err != nil {
+		t.Fatal(err)
+	}
+	readShellUntil(t, conn, "after-overflow", 5*time.Second)
+	_ = conn.WriteJSON(shellClientMsg{Type: "terminate"})
 }

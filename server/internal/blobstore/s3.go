@@ -23,11 +23,11 @@ const (
 	// MinS3PartSizeBytes is the S3 / Cloudflare R2 minimum multipart part size (5 MiB).
 	MinS3PartSizeBytes int64 = 5 * 1024 * 1024
 
-	s3MaxRetries     = 3
-	s3AbortTimeout   = 15 * time.Second
-	s3MaxErrorBytes  = 16 * 1024
-	s3ListMaxKeys    = 1000
-	s3MaxMultiparts  = 10000
+	s3MaxRetries    = 3
+	s3AbortTimeout  = 15 * time.Second
+	s3MaxErrorBytes = 16 * 1024
+	s3ListMaxKeys   = 1000
+	s3MaxMultiparts = 10000
 )
 
 // S3Store implements Store against any S3-compatible object storage service
@@ -568,6 +568,10 @@ func (s *S3Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 }
 
 // GetRange fetches a byte range of key via HTTP Range header.
+// Only a 206 Partial Content response with a valid Content-Range matching rng is returned as
+// partial (non-empty ContentRange). If upstream ignores Range and responds 200 OK, GetRange
+// returns the full object stream with ContentRange == "" so callers serve 200 OK rather than
+// splicing full bytes into a 206 Partial Content response.
 func (s *S3Store) GetRange(ctx context.Context, key string, rng ByteRange) (*RangeObject, error) {
 	cleanKey, err := ValidateKey(key)
 	if err != nil {
@@ -582,57 +586,84 @@ func (s *S3Store) GetRange(ctx context.Context, key string, rng ByteRange) (*Ran
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+	if resp.StatusCode == http.StatusOK {
+		meta := metaFromHeaders(cleanKey, resp.Header, resp.ContentLength)
+		return &RangeObject{
+			Body:         resp.Body,
+			Meta:         meta,
+			ContentRange: "",
+			Length:       meta.Size,
+		}, nil
+	}
+	if resp.StatusCode != http.StatusPartialContent {
 		defer resp.Body.Close()
 		return nil, parseS3Error(resp, "get object range")
 	}
-	meta := metaFromHeaders(cleanKey, resp.Header, resp.ContentLength)
 	contentRange := strings.TrimSpace(resp.Header.Get("Content-Range"))
-	if total := totalSizeFromContentRange(contentRange); total >= 0 {
-		meta.Size = total
+	start, end, total, ok := ParseContentRange(contentRange)
+	if !ok {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("s3 get object range: invalid Content-Range %q on 206 response", contentRange)
 	}
-	length := resp.ContentLength
-	if length < 0 {
-		if rLen := lengthFromContentRange(contentRange); rLen >= 0 {
-			length = rLen
-		}
+	wantStart, wantEnd, resolveErr := ResolveRange(rng, total)
+	if resolveErr != nil || start != wantStart || end != wantEnd {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("s3 get object range: Content-Range %q does not match requested range %q", contentRange, rangeHeader)
 	}
+	expectedLen := end - start + 1
+	if resp.ContentLength >= 0 && resp.ContentLength != expectedLen {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("s3 get object range: Content-Length %d does not match Content-Range %q", resp.ContentLength, contentRange)
+	}
+	meta := metaFromHeaders(cleanKey, resp.Header, resp.ContentLength)
+	meta.Size = total
 	return &RangeObject{
 		Body:         resp.Body,
 		Meta:         meta,
-		ContentRange: contentRange,
-		Length:       length,
+		ContentRange: fmt.Sprintf("bytes %d-%d/%d", start, end, total),
+		Length:       expectedLen,
 	}, nil
 }
 
-func totalSizeFromContentRange(cr string) int64 {
-	_, totalStr, ok := strings.Cut(cr, "/")
-	if !ok || totalStr == "*" {
-		return -1
+// ParseContentRange parses a satisfied RFC 9110 §14.4 byte Content-Range header
+// ("bytes <start>-<end>/<total>") where 0 <= start <= end < total.
+func ParseContentRange(header string) (start, end, total int64, ok bool) {
+	cr := strings.TrimSpace(header)
+	if len(cr) < len("bytes ") || !strings.EqualFold(cr[:len("bytes ")], "bytes ") {
+		return 0, 0, 0, false
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(totalStr), 10, 64)
-	if err != nil {
-		return -1
+	spec := strings.TrimSpace(cr[len("bytes "):])
+	span, totalStr, hasSlash := strings.Cut(spec, "/")
+	if !hasSlash || span == "" || totalStr == "" || totalStr == "*" {
+		return 0, 0, 0, false
 	}
-	return n
+	startStr, endStr, hasDash := strings.Cut(span, "-")
+	if !hasDash || startStr == "" || endStr == "" {
+		return 0, 0, 0, false
+	}
+	start, ok1 := parseNonNegDecimal(startStr)
+	end, ok2 := parseNonNegDecimal(endStr)
+	total, ok3 := parseNonNegDecimal(totalStr)
+	if !ok1 || !ok2 || !ok3 || total <= 0 || end < start || end >= total {
+		return 0, 0, 0, false
+	}
+	return start, end, total, true
 }
 
-func lengthFromContentRange(cr string) int64 {
-	spec := strings.TrimPrefix(strings.TrimSpace(cr), "bytes ")
-	span, _, ok := strings.Cut(spec, "/")
-	if !ok {
-		return -1
+func parseNonNegDecimal(s string) (int64, bool) {
+	if s == "" {
+		return 0, false
 	}
-	startStr, endStr, ok := strings.Cut(span, "-")
-	if !ok {
-		return -1
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
 	}
-	start, err1 := strconv.ParseInt(strings.TrimSpace(startStr), 10, 64)
-	end, err2 := strconv.ParseInt(strings.TrimSpace(endStr), 10, 64)
-	if err1 != nil || err2 != nil || end < start {
-		return -1
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 {
+		return 0, false
 	}
-	return end - start + 1
+	return n, true
 }
 
 // Head retrieves object metadata without transferring the body.

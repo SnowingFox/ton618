@@ -58,8 +58,8 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
 import type { IssueTabRef } from "../workspace-panel/workspace-panel-store";
 import { StatusDot } from "./outcome-card";
-import { InlineCodeText, PendingOutcomeApprovalCard } from "./outcome-action-card";
-import { BudgetFigures, DecisionActions, DecisionNote, useBudgetDecision } from "./budget-decision";
+import { InlineCodeText, PendingOutcomeApprovalCard, useBoundBudgetDecision } from "./outcome-action-card";
+import { BudgetFigures, DecisionActions, DecisionNote } from "./budget-decision";
 import { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
 import {
   budgetLeftFraction,
@@ -685,7 +685,7 @@ export function OutcomeDecisionCards({
  * inline inputs under the row; the note appears only when asked for.
  */
 function BudgetRequestRow({ outcome, ask }: { outcome: Outcome; ask: NonNullable<Outcome["budget"]["pendingRequest"]> }): React.JSX.Element {
-  const d = useBudgetDecision(outcome.id, ask);
+  const d = useBoundBudgetDecision(outcome.id, ask.id, ask);
   const paused = outcome.status === "paused_budget";
   const shape = formatBudgetShape(ask.oneTimeUsd, ask.recurringUsd, ask.recurringPeriod);
   const who = ask.auto ? "" : ask.requestedByName || outcome.captain?.title || "The captain";

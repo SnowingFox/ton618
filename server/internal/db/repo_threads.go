@@ -1023,14 +1023,55 @@ func (d *DB) UpdateThreadStatus(ctx context.Context, threadID string, status pro
 }
 
 func (d *DB) DeleteThread(ctx context.Context, id string) error {
-	ct, err := d.pool.Exec(ctx, `DELETE FROM threads WHERE id = $1`, id)
+	_, err := d.DeleteThreadReturningDriveBlobs(ctx, id)
+	return err
+}
+
+// DeleteThreadReturningDriveBlobs deletes thread id in a transaction and returns the distinct
+// Drive blob keys that belonged to it before ON DELETE CASCADE removes its drive_entries and
+// drive_entry_versions rows, so callers can GC unreferenced blobs after commit.
+func (d *DB) DeleteThreadReturningDriveBlobs(ctx context.Context, id string) ([]string, error) {
+	tx, err := d.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("delete thread: %w", err)
+		return nil, fmt.Errorf("begin delete thread tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT blob_key FROM (
+			SELECT blob_key FROM drive_entry_versions WHERE captain_id = $1 AND blob_key <> ''
+			UNION
+			SELECT blob_key FROM drive_entries WHERE captain_id = $1 AND blob_key <> ''
+		) keys
+	`, id)
+	if err != nil {
+		return nil, fmt.Errorf("list captain drive blobs before delete: %w", err)
+	}
+	var blobKeys []string
+	for rows.Next() {
+		var k string
+		if scanErr := rows.Scan(&k); scanErr != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan captain drive blob key: %w", scanErr)
+		}
+		blobKeys = append(blobKeys, k)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate captain drive blob keys: %w", err)
+	}
+
+	ct, err := tx.Exec(ctx, `DELETE FROM threads WHERE id = $1`, id)
+	if err != nil {
+		return nil, fmt.Errorf("delete thread: %w", err)
 	}
 	if ct.RowsAffected() == 0 {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
-	return nil
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit delete thread tx: %w", err)
+	}
+	return blobKeys, nil
 }
 
 func hydrateThread(

@@ -422,20 +422,49 @@ func (s *Server) startCloudWSRevalidatorFor(ctx context.Context, r *http.Request
 	startCloudWSRevalidator(ctx, r, extra, cancel, onRevoked)
 }
 
-// startCloudWSKeepalive refreshes the sandbox's idle timer periodically while an interactive
-// Shell or Desktop WebSocket stays open, preventing idle-reclaim mid-session (still bounded by MaxRun).
+func cloudWSKeepaliveInterval(idleAfter time.Duration) time.Duration {
+	if idleAfter <= 0 {
+		return 30 * time.Second
+	}
+	interval := idleAfter / 2
+	if interval > 2*time.Minute {
+		interval = 2 * time.Minute
+	}
+	if interval < time.Second {
+		if idleAfter >= 2*time.Second {
+			interval = time.Second
+		} else if interval < 100*time.Millisecond {
+			interval = 100 * time.Millisecond
+		}
+	}
+	return interval
+}
+
+// startCloudWSKeepalive refreshes the sandbox's idle timer immediately on connect and periodically
+// while an interactive Shell or Desktop WebSocket stays open, preventing idle-reclaim mid-session
+// (still bounded by MaxRun).
 func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
 	if s.cloud == nil || strings.TrimSpace(sandboxID) == "" {
 		return
 	}
-	interval := s.cloud.Config().IdleAfter / 2
-	if interval < 30*time.Second {
-		interval = 30 * time.Second
+	interval := cloudWSKeepaliveInterval(s.cloud.Config().IdleAfter)
+	touchTimeout := 20 * time.Second
+	if interval < touchTimeout {
+		touchTimeout = interval
 	}
-	if interval > 2*time.Minute {
-		interval = 2 * time.Minute
+	if touchTimeout < time.Second {
+		touchTimeout = time.Second
+	}
+	touch := func() {
+		if ctx.Err() != nil {
+			return
+		}
+		tctx, cancel := context.WithTimeout(ctx, touchTimeout)
+		_ = s.cloud.TouchInteractive(tctx, sandboxID)
+		cancel()
 	}
 	go func() {
+		touch()
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
@@ -443,9 +472,7 @@ func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				_ = s.cloud.TouchInteractive(tctx, sandboxID)
-				cancel()
+				touch()
 			}
 		}
 	}()
@@ -453,6 +480,8 @@ func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
 
 // POST /api/threads/{id}/sandbox/wake: wakes a cloud thread's sleeping sandbox or starts a fresh
 // one for interactive Shell / Desktop use. Requires thread edit access; never allowed for turn tokens.
+// For side threads, resolves and verifies write access on the parent sandbox owner thread so a
+// side-thread wake never creates a second billed machine.
 func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request) {
 	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
 		writeError(w, http.StatusForbidden, "forbidden", "agents can't wake cloud sandboxes interactively")
@@ -462,7 +491,27 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if !isCloudTargetID(th.TargetID) && th.RunOn != "cloud" {
+	owner := th
+	if parentID := strings.TrimSpace(th.ParentThreadID); parentID != "" {
+		if parentID == th.ID {
+			writeError(w, http.StatusConflict, "parent_thread_unavailable", "side thread parent is invalid")
+			return
+		}
+		parent, ok := s.loadWritableThread(w, r, parentID)
+		if !ok {
+			return
+		}
+		if parent.WorkspaceID != th.WorkspaceID {
+			writeError(w, http.StatusNotFound, "not_found", "parent thread not found")
+			return
+		}
+		if strings.TrimSpace(parent.ParentThreadID) != "" {
+			writeError(w, http.StatusConflict, "parent_thread_unavailable", "nested side threads are not supported")
+			return
+		}
+		owner = parent
+	}
+	if !isCloudTargetID(owner.TargetID) && owner.RunOn != "cloud" {
 		writeError(w, http.StatusBadRequest, "not_cloud_thread", "this thread does not run in the cloud")
 		return
 	}
@@ -472,15 +521,15 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 	}
 	c := s.cloudCallerOf(r)
 	req := sandbox.StartRequest{
-		WorkspaceID: th.WorkspaceID,
+		WorkspaceID: owner.WorkspaceID,
 		OwnerUserID: c.userID,
-		ThreadID:    th.ID,
-		ProjectID:   th.ProjectID,
+		ThreadID:    owner.ID,
+		ProjectID:   owner.ProjectID,
 		Kind:        protocol.CloudSandboxKindThread,
-		Branch:      strings.TrimSpace(th.Branch),
+		Branch:      strings.TrimSpace(owner.Branch),
 	}
-	if th.ProjectID != "" && s.db != nil {
-		if proj, err := s.db.GetProject(r.Context(), th.ProjectID); err == nil {
+	if owner.ProjectID != "" && s.db != nil {
+		if proj, err := s.db.GetProject(r.Context(), owner.ProjectID); err == nil {
 			repo := s.CloudRepoInfo(r.Context(), proj)
 			req.Repo = repo.Repo
 			req.DefaultBranch = repo.DefaultBranch
@@ -488,12 +537,12 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 				req.NoSnapshot = true
 			}
 		}
-		if env, err := s.db.GetEnvironmentByProject(r.Context(), th.ProjectID); err == nil && strings.TrimSpace(env.Spec.Size) != "" {
+		if env, err := s.db.GetEnvironmentByProject(r.Context(), owner.ProjectID); err == nil && strings.TrimSpace(env.Spec.Size) != "" {
 			req.Size = strings.TrimSpace(env.Spec.Size)
 		}
 	}
 	if req.Size == "" {
-		req.Size = s.cloud.WorkspaceDefaultSize(r.Context(), th.WorkspaceID)
+		req.Size = s.cloud.WorkspaceDefaultSize(r.Context(), owner.WorkspaceID)
 	}
 	row, err := s.cloud.WakeForThread(r.Context(), req, sandbox.Actor{Kind: protocol.CloudActorUser, ID: c.userID})
 	if err != nil {

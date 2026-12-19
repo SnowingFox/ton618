@@ -895,8 +895,9 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 }
 
 func normalizeBudgetTiers(in []protocol.OutcomeBudgetTier, fallbackOneTime, fallbackRec float64, fallbackPeriod string) ([]protocol.OutcomeBudgetTier, error) {
-	if len(in) == 0 {
-		return protocol.DefaultOutcomeBudgetTiers(fallbackOneTime, fallbackRec, fallbackPeriod), nil
+	generated := len(in) == 0
+	if generated {
+		in = protocol.DefaultOutcomeBudgetTiers(fallbackOneTime, fallbackRec, fallbackPeriod)
 	}
 	if len(in) > 3 {
 		return nil, outcomeInvalid("at most 3 budget tiers may be proposed (Custom is always option 4)")
@@ -915,7 +916,7 @@ func normalizeBudgetTiers(in []protocol.OutcomeBudgetTier, fallbackOneTime, fall
 		if period == "invalid" {
 			return nil, outcomeInvalid("tier %d: recurring period is weekly or monthly", i+1)
 		}
-		if rec == 0 && fallbackRec > 0 {
+		if !generated && rec == 0 && fallbackRec > 0 {
 			rec = fallbackRec
 			period = fallbackPeriod
 		}
@@ -942,14 +943,22 @@ func normalizeBudgetTiers(in []protocol.OutcomeBudgetTier, fallbackOneTime, fall
 			Suggested:       isSuggested,
 		})
 	}
-	if suggestedIdx < 0 {
+	out = protocol.DedupeOutcomeBudgetTiers(out)
+	hasSuggested := false
+	for _, t := range out {
+		if t.Suggested {
+			hasSuggested = true
+			break
+		}
+	}
+	if !hasSuggested && len(out) > 0 {
 		out[len(out)/2].Suggested = true
 	}
 	return out, nil
 }
 
 func validAmount(v float64) error {
-	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 1_000_000 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > protocol.MaxOutcomeBudgetUSD {
 		return outcomeInvalid("budget amounts are between $0 and $1,000,000")
 	}
 	return nil
@@ -999,6 +1008,73 @@ func insertReadingTx(ctx context.Context, tx pgx.Tx, outcomeID string, value flo
 	return nil
 }
 
+func insertReadingWithEventTx(ctx context.Context, tx pgx.Tx, outcomeID, workspaceID string, value float64, note, source string, at time.Time, actor IssueActor) error {
+	if len(note) > 2000 {
+		note = note[:2000]
+	}
+	note = strings.TrimSpace(note)
+	source = strings.TrimSpace(source)
+	id := uuid.NewString()
+	if _, err := tx.Exec(ctx, `INSERT INTO outcome_measurements (id, outcome_id, value, note, source, measured_at,
+		recorded_by_kind, recorded_by_id, recorded_by_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		id, outcomeID, value, note, source, at, string(actor.Kind), actor.ID, actor.Name); err != nil {
+		return fmt.Errorf("insert outcome reading: %w", err)
+	}
+	raw, _ := json.Marshal(map[string]any{"value": value, "readingId": id})
+	evAt := at
+	if evAt.After(time.Now()) {
+		evAt = time.Now()
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_id,
+		actor_name, summary, data, created_at) VALUES ($1,$2,$3,'reading',$4,$5,$6,$7,$8,$9)`,
+		uuid.NewString(), outcomeID, workspaceID, string(actor.Kind), actor.ID, actor.Name, note, raw, evAt); err != nil {
+		return fmt.Errorf("insert outcome reading event: %w", err)
+	}
+	return nil
+}
+
+func firstNonEmptyOutcomeStr(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// resolveBaselineAndEvalTargetTx runs inside a transaction holding a FOR UPDATE lock on outcomes.
+// It resolves the effective current value (latest reading if one exists, otherwise inserts the
+// baseline reading when baseline != nil) and evaluates whether the target is already met.
+func resolveBaselineAndEvalTargetTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	outcomeID, workspaceID, direction string,
+	baseline, target *float64,
+	proof string,
+	actor IssueActor,
+) (met bool, err error) {
+	var latest float64
+	err = tx.QueryRow(ctx, `SELECT value FROM outcome_measurements
+		WHERE outcome_id = $1 ORDER BY measured_at DESC, created_at DESC LIMIT 1`, outcomeID).Scan(&latest)
+	var effectiveCurrent *float64
+	switch {
+	case err == nil:
+		effectiveCurrent = &latest
+	case errors.Is(err, pgx.ErrNoRows):
+		if baseline != nil {
+			baseNote := firstNonEmptyOutcomeStr(proof, "baseline")
+			if err := insertReadingWithEventTx(ctx, tx, outcomeID, workspaceID, *baseline, baseNote, "baseline", time.Now().UTC(), actor); err != nil {
+				return false, err
+			}
+			v := *baseline
+			effectiveCurrent = &v
+		}
+	default:
+		return false, err
+	}
+	return protocol.OutcomeTargetMet(direction, target, effectiveCurrent), nil
+}
+
 func emitOutcomeEventTx(ctx context.Context, tx pgx.Tx, outcomeID, workspaceID string, actor IssueActor, kind, summary string, data map[string]any) error {
 	var raw []byte
 	if len(data) > 0 {
@@ -1030,9 +1106,24 @@ func emitOutcomeEventTx(ctx context.Context, tx pgx.Tx, outcomeID, workspaceID s
 }
 
 func insertRequestTx(ctx context.Context, tx pgx.Tx, outcomeID, workspaceID, kind string, payload map[string]any, threadID, turnID string, actor IssueActor) (string, error) {
-	// A new request of the same kind replaces the pending one (the captain re-asked).
+	// For unapproved outcomes, initial approval/budget/track requests are mutually exclusive:
+	// supersede ANY competing pending initial request under the outcome row lock so a migrated or
+	// unapproved goal never ends up with two competing pending initial requests.
+	supersedeKinds := []string{kind}
+	if kind == "approve" || kind == "budget" || kind == "track" {
+		var status string
+		var budgetApprovedAt *time.Time
+		if err := tx.QueryRow(ctx, `SELECT status, budget_approved_at FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
+			Scan(&status, &budgetApprovedAt); err != nil {
+			return "", mapNotFound(err)
+		}
+		if budgetApprovedAt == nil || status == string(protocol.OutcomeProposed) ||
+			status == string(protocol.OutcomeScoping) || status == string(protocol.OutcomeAwaitingApproval) {
+			supersedeKinds = []string{"track", "budget", "approve"}
+		}
+	}
 	if _, err := tx.Exec(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = 'superseded'
-		WHERE outcome_id = $1 AND kind = $2 AND state = 'pending'`, outcomeID, kind); err != nil {
+		WHERE outcome_id = $1 AND kind = ANY($2) AND state = 'pending'`, outcomeID, supersedeKinds); err != nil {
 		return "", err
 	}
 	raw, _ := json.Marshal(payload)
@@ -1398,86 +1489,137 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 	return nil
 }
 
+// DecideOutcomeTransitionInput configures DecideOutcomeTransition.
+type DecideOutcomeTransitionInput struct {
+	OutcomeID               string
+	AllowedStatuses         []protocol.OutcomeStatus
+	RequireUnapprovedBudget bool
+	// RequestID pins the decision to a single pending request row (when non-empty).
+	RequestID             string
+	RequestKinds          []string
+	CancelKinds           []string
+	RequirePendingRequest bool
+	Accept                bool
+	Decision              map[string]any
+	Update                OutcomeUpdate
+	// EvalBaselineAndTarget resolves effective current (latest reading, else inserts baseline
+	// reading once) under the outcome row lock and sets Update.Status to met_monitoring when the
+	// target is already met (running otherwise).
+	EvalBaselineAndTarget bool
+}
+
+// DecideOutcomeTransitionResult reports the decided request id and resulting status.
+type DecideOutcomeTransitionResult struct {
+	RequestID string
+	Status    protocol.OutcomeStatus
+}
+
 // DecideOutcomeTransition atomically checks the outcome's current status (and optional unapproved
-// budget requirement) under a row lock, decides the highest-priority pending request in
-// requestKinds, supersedes any sibling pending requests in cancelKinds, and applies u in one
-// transaction. Returns (false, nil) when a concurrent writer already transitioned the outcome.
-func (d *DB) DecideOutcomeTransition(
-	ctx context.Context,
-	outcomeID string,
-	allowedStatuses []protocol.OutcomeStatus,
-	requireUnapprovedBudget bool,
-	requestKinds []string,
-	cancelKinds []string,
-	accept bool,
-	decision map[string]any,
-	u OutcomeUpdate,
-) (bool, error) {
+// budget requirement) under a row lock, decides the matching pending request (pinning to RequestID
+// when provided), supersedes sibling pending requests in CancelKinds, optionally records the
+// baseline reading & evaluates target-met, and applies Update in one transaction.
+// Returns ErrConflict when the outcome already transitioned or no matching pending request exists.
+func (d *DB) DecideOutcomeTransition(ctx context.Context, in DecideOutcomeTransitionInput) (DecideOutcomeTransitionResult, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return false, err
+		return DecideOutcomeTransitionResult{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var status string
+	var ws, status, direction, proof, goalKind string
 	var budgetApprovedAt *time.Time
-	if err := tx.QueryRow(ctx, `SELECT status, budget_approved_at FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
-		Scan(&status, &budgetApprovedAt); err != nil {
-		return false, mapNotFound(err)
+	var baseline, target *float64
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, status, budget_approved_at, direction, baseline, target, proof, goal_kind
+		FROM outcomes WHERE id = $1 FOR UPDATE`, in.OutcomeID).
+		Scan(&ws, &status, &budgetApprovedAt, &direction, &baseline, &target, &proof, &goalKind); err != nil {
+		return DecideOutcomeTransitionResult{}, mapNotFound(err)
 	}
 	allowed := false
-	for _, s := range allowedStatuses {
+	for _, s := range in.AllowedStatuses {
 		if string(s) == status {
 			allowed = true
 			break
 		}
 	}
-	if !allowed || (requireUnapprovedBudget && budgetApprovedAt != nil) {
-		return false, nil
+	if !allowed || (in.RequireUnapprovedBudget && budgetApprovedAt != nil) {
+		return DecideOutcomeTransitionResult{}, ErrConflict
 	}
 
 	actor := issueActorFromContext(ctx)
 	state := "declined"
-	if accept {
+	if in.Accept {
 		state = "accepted"
 	}
 	var raw []byte
-	if decision != nil {
-		raw, _ = json.Marshal(decision)
+	if in.Decision != nil {
+		raw, _ = json.Marshal(in.Decision)
 	}
 	decidedID := ""
-	for _, kind := range requestKinds {
-		var rid string
-		err := tx.QueryRow(ctx, `UPDATE outcome_requests SET state = $3, decision = $4, decided_by_id = $5,
-			decided_by_name = $6, decided_at = NOW()
-			WHERE id = (
-				SELECT id FROM outcome_requests
-				WHERE outcome_id = $1 AND kind = $2 AND state = 'pending'
-				ORDER BY created_at DESC LIMIT 1
-			)
-			RETURNING id`, outcomeID, kind, state, raw, actor.ID, actor.Name).Scan(&rid)
-		if err == nil {
-			decidedID = rid
-			break
+	if reqID := strings.TrimSpace(in.RequestID); reqID != "" {
+		err := tx.QueryRow(ctx, `UPDATE outcome_requests SET state = $4, decision = $5, decided_by_id = $6,
+			decided_by_name = $7, decided_at = NOW()
+			WHERE id = $1 AND outcome_id = $2 AND kind = ANY($3) AND state = 'pending'
+			RETURNING id`, reqID, in.OutcomeID, in.RequestKinds, state, raw, actor.ID, actor.Name).Scan(&decidedID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return DecideOutcomeTransitionResult{}, ErrConflict
+			}
+			return DecideOutcomeTransitionResult{}, err
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return false, err
+	} else {
+		for _, kind := range in.RequestKinds {
+			var rid string
+			err := tx.QueryRow(ctx, `UPDATE outcome_requests SET state = $3, decision = $4, decided_by_id = $5,
+				decided_by_name = $6, decided_at = NOW()
+				WHERE id = (
+					SELECT id FROM outcome_requests
+					WHERE outcome_id = $1 AND kind = $2 AND state = 'pending'
+					ORDER BY created_at DESC LIMIT 1
+				)
+				RETURNING id`, in.OutcomeID, kind, state, raw, actor.ID, actor.Name).Scan(&rid)
+			if err == nil {
+				decidedID = rid
+				break
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return DecideOutcomeTransitionResult{}, err
+			}
+		}
+		if decidedID == "" && in.RequirePendingRequest {
+			return DecideOutcomeTransitionResult{}, ErrConflict
 		}
 	}
-	if len(cancelKinds) > 0 {
+	if len(in.CancelKinds) > 0 {
 		if _, err := tx.Exec(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = 'superseded'
 			WHERE outcome_id = $1 AND state = 'pending' AND kind = ANY($2) AND id <> $3`,
-			outcomeID, cancelKinds, decidedID); err != nil {
-			return false, err
+			in.OutcomeID, in.CancelKinds, decidedID); err != nil {
+			return DecideOutcomeTransitionResult{}, err
 		}
 	}
-	if err := updateOutcomeTx(ctx, tx, outcomeID, u); err != nil {
-		return false, err
+	u := in.Update
+	if in.EvalBaselineAndTarget {
+		met, err := resolveBaselineAndEvalTargetTx(ctx, tx, in.OutcomeID, ws, direction, baseline, target, proof, actor)
+		if err != nil {
+			return DecideOutcomeTransitionResult{}, err
+		}
+		next := protocol.OutcomeRunning
+		if met {
+			next = protocol.OutcomeMetMonitoring
+			u.Events = append(u.Events, OutcomeEventInput{Kind: "met", Data: map[string]any{"kind": goalKind}})
+		}
+		u.Status = &next
+	}
+	if err := updateOutcomeTx(ctx, tx, in.OutcomeID, u); err != nil {
+		return DecideOutcomeTransitionResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return false, err
+		return DecideOutcomeTransitionResult{}, err
 	}
-	return true, nil
+	finalStatus := protocol.OutcomeStatus(status)
+	if u.Status != nil {
+		finalStatus = *u.Status
+	}
+	return DecideOutcomeTransitionResult{RequestID: decidedID, Status: finalStatus}, nil
 }
 
 // TransitionOutcome moves an outcome to `to` only while it is in one of `from` (a compare and set:
@@ -1592,15 +1734,30 @@ func (d *DB) CreateOutcomeRequest(ctx context.Context, outcomeID, kind string, p
 	return d.GetOutcomeRequest(ctx, id)
 }
 
-// DecideOutcomeRequest marks a pending request accepted or declined (with the decision payload)
-// and applies u to the outcome in the same transaction. ErrNotFound when it is not pending.
-func (d *DB) DecideOutcomeRequest(ctx context.Context, requestID string, accept bool, decision map[string]any, u OutcomeUpdate) (OutcomeRequest, error) {
+// DecideOutcomeRequest locks the outcome row, verifies that requestID is still pending with the
+// expected kind (returning ErrConflict if already decided, superseded, dismissed, or missing),
+// optionally resolves baseline & target-met when approving, and applies u in the same transaction.
+func (d *DB) DecideOutcomeRequest(
+	ctx context.Context,
+	outcomeID, requestID, expectedKind string,
+	accept bool,
+	decision map[string]any,
+	u OutcomeUpdate,
+	evalBaselineAndTarget bool,
+) (OutcomeRequest, protocol.OutcomeStatus, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return OutcomeRequest{}, err
+		return OutcomeRequest{}, "", err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var outcomeID string
+
+	var ws, status, direction, proof, goalKind string
+	var baseline, target *float64
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, status, direction, baseline, target, proof, goal_kind
+		FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
+		Scan(&ws, &status, &direction, &baseline, &target, &proof, &goalKind); err != nil {
+		return OutcomeRequest{}, "", mapNotFound(err)
+	}
 	state := "declined"
 	if accept {
 		state = "accepted"
@@ -1610,18 +1767,44 @@ func (d *DB) DecideOutcomeRequest(ctx context.Context, requestID string, accept 
 	if decision != nil {
 		raw, _ = json.Marshal(decision)
 	}
-	if err := tx.QueryRow(ctx, `UPDATE outcome_requests SET state = $2, decision = $3, decided_by_id = $4,
-		decided_by_name = $5, decided_at = NOW() WHERE id = $1 AND state = 'pending' RETURNING outcome_id`,
-		requestID, state, raw, actor.ID, actor.Name).Scan(&outcomeID); err != nil {
-		return OutcomeRequest{}, mapNotFound(err)
+	var updatedID string
+	if err := tx.QueryRow(ctx, `UPDATE outcome_requests SET state = $4, decision = $5, decided_by_id = $6,
+		decided_by_name = $7, decided_at = NOW()
+		WHERE id = $1 AND outcome_id = $2 AND ($3 = '' OR kind = $3) AND state = 'pending'
+		RETURNING id`,
+		requestID, outcomeID, expectedKind, state, raw, actor.ID, actor.Name).Scan(&updatedID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return OutcomeRequest{}, "", ErrConflict
+		}
+		return OutcomeRequest{}, "", err
+	}
+	if accept && evalBaselineAndTarget && u.Status != nil &&
+		(*u.Status == protocol.OutcomeRunning || *u.Status == protocol.OutcomeMetMonitoring) {
+		met, err := resolveBaselineAndEvalTargetTx(ctx, tx, outcomeID, ws, direction, baseline, target, proof, actor)
+		if err != nil {
+			return OutcomeRequest{}, "", err
+		}
+		next := protocol.OutcomeRunning
+		if met {
+			next = protocol.OutcomeMetMonitoring
+			if protocol.OutcomeStatus(status) != protocol.OutcomeMetMonitoring {
+				u.Events = append(u.Events, OutcomeEventInput{Kind: "met", Data: map[string]any{"kind": goalKind}})
+			}
+		}
+		u.Status = &next
 	}
 	if err := updateOutcomeTx(ctx, tx, outcomeID, u); err != nil {
-		return OutcomeRequest{}, err
+		return OutcomeRequest{}, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return OutcomeRequest{}, err
+		return OutcomeRequest{}, "", err
 	}
-	return d.GetOutcomeRequest(ctx, requestID)
+	finalStatus := protocol.OutcomeStatus(status)
+	if u.Status != nil {
+		finalStatus = *u.Status
+	}
+	rq, err := d.GetOutcomeRequest(ctx, requestID)
+	return rq, finalStatus, err
 }
 
 // FillOutcomeRequest replaces a pending request's payload (the captain writing the acceptance

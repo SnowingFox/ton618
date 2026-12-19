@@ -3,10 +3,14 @@ package e2b_test
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -148,6 +152,57 @@ func TestPortTargetAndTrafficTokenSecurity(t *testing.T) {
 	}
 	if ht.Headers.Get("e2b-traffic-access-token") != "tok99" {
 		t.Fatalf("missing traffic token on host-routed target")
+	}
+
+	// Defense-in-depth: PortTarget must reject reserved envd port 49983 on both routing modes.
+	if _, err := drv.PortTarget(conn, sandbox.CallMeta{}, e2b.EnvdPort, "/websockify", true); !errors.Is(err, sandbox.ErrReservedPort) {
+		t.Fatalf("header-routed PortTarget(49983) = %v, want ErrReservedPort", err)
+	}
+	if _, err := hostDrv.PortTarget(sandbox.Conn{Ref: "abc123", TrafficAccessToken: "tok99"}, sandbox.CallMeta{}, e2b.EnvdPort, "/websockify", true); !errors.Is(err, sandbox.ErrReservedPort) {
+		t.Fatalf("host-routed PortTarget(49983) = %v, want ErrReservedPort", err)
+	}
+}
+
+func TestConnectRecoversTrafficTokenOnTransientDetailFailure(t *testing.T) {
+	var detailCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v2/sandboxes/sbx_1/connect":
+			// Simulate older endpoint omitting trafficAccessToken on connect.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sandboxID":       "sbx_1",
+				"envdAccessToken": "envd-tok-1",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/sandboxes/sbx_1":
+			if detailCalls.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"message":"transient"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sandboxID":          "sbx_1",
+				"state":              "running",
+				"envdAccessToken":    "envd-tok-1",
+				"trafficAccessToken": "traffic-tok-recovered",
+				"domain":             "e2b.test",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	drv, err := e2b.New(e2b.Config{APIKey: "k", APIURL: srv.URL, SandboxURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _, _, err := drv.Connect(context.Background(), sandbox.CallMeta{RequestID: "req_tok"}, "sbx_1", time.Minute)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if conn.TrafficAccessToken != "traffic-tok-recovered" || conn.AccessToken != "envd-tok-1" || conn.Domain != "e2b.test" {
+		t.Fatalf("expected Connect to retry transient detail failure and recover TrafficAccessToken, got %+v (detailCalls=%d)", conn, detailCalls.Load())
 	}
 }
 

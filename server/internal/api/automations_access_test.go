@@ -11,6 +11,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/automations"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -191,6 +192,32 @@ func TestAutomationsAPIAccess(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &approved)
 	if approved.Approval != "approved" || !approved.Enabled || approved.NextRunAt == "" {
 		t.Fatalf("approved = %+v", approved)
+	}
+
+	// Finding 43: Disabling and re-enabling via PATCH clears pending retries and prevents an
+	// earlier failed run from re-arming retry_at afterwards.
+	runRow, err := f.store.CreateAutomationRun(f.ctx, db.AutomationRunRow{
+		AutomationID: approved.ID,
+		WorkspaceID:  f.teamWS.ID,
+		TriggerKind:  "schedule",
+		Status:       string(protocol.AutomationRunFailed),
+		Reason:       "HTTP 429 reset after 1h",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "PATCH", "/api/automations/"+approved.ID, map[string]any{"enabled": false}); rec.Code != http.StatusOK {
+		t.Fatalf("disable via PATCH: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "PATCH", "/api/automations/"+approved.ID, map[string]any{"enabled": true}); rec.Code != http.StatusOK {
+		t.Fatalf("re-enable via PATCH: %d %s", rec.Code, rec.Body)
+	}
+	scheduled, _, _, err := f.store.ScheduleAutomationRunRetry(f.ctx, approved.ID, runRow.ID, time.Now().Add(time.Hour), time.Now(), runRow.Reason)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scheduled {
+		t.Fatal("pre-disable run must not schedule a quota retry after PATCH disable/re-enable")
 	}
 }
 

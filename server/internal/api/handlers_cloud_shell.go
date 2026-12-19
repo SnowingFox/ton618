@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -61,11 +62,22 @@ type shellClientMsg struct {
 	Signal string `json:"signal,omitempty"`
 }
 
-const defaultShellDetachGrace = 30 * time.Second
+const (
+	defaultShellDetachGrace         = 30 * time.Second
+	defaultShellKillEscalationGrace = 1 * time.Second
+	defaultShellMaxQueuedInput      = 2 << 20
+)
+
+var (
+	shellDetachGrace         = defaultShellDetachGrace
+	shellKillEscalationGrace = defaultShellKillEscalationGrace
+	shellMaxQueuedInput      = defaultShellMaxQueuedInput
+)
 
 type shellSessionRecord struct {
 	sandboxID  string
 	pid        uint32
+	gen        uint64
 	cwd        string
 	actorID    string
 	requestID  string
@@ -74,11 +86,13 @@ type shellSessionRecord struct {
 	editorSubs int
 	closed     bool
 	closeTimer *time.Timer
+	terminate  func(context.Context)
 }
 
 type shellSessionTracker struct {
-	mu    sync.Mutex
-	byBox map[string][]*shellSessionRecord // sandboxID → active editor-started sessions (newest last)
+	mu      sync.Mutex
+	nextGen uint64
+	byBox   map[string][]*shellSessionRecord // sandboxID → active editor-started sessions (newest last)
 }
 
 func (t *shellSessionTracker) findLocked(sandboxID string, pid uint32) (*shellSessionRecord, int) {
@@ -90,69 +104,78 @@ func (t *shellSessionTracker) findLocked(sandboxID string, pid uint32) (*shellSe
 	return nil, -1
 }
 
-// open registers a brand-new editor shell session and returns its record (caller logs one shell_opened event).
-func (t *shellSessionTracker) open(sandboxID string, pid uint32, cwd, actorID, requestID string) *shellSessionRecord {
-	rec := &shellSessionRecord{
-		sandboxID:  sandboxID,
-		pid:        pid,
-		cwd:        cwd,
-		actorID:    actorID,
-		requestID:  requestID,
-		openedAt:   time.Now(),
-		editorSubs: 1,
-	}
+// open registers a brand-new editor shell session and returns its unique session generation.
+func (t *shellSessionTracker) open(sandboxID string, pid uint32, cwd, actorID, requestID string, terminate func(context.Context)) uint64 {
 	if sandboxID == "" || pid == 0 {
-		return rec
+		return 0
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.byBox == nil {
 		t.byBox = map[string][]*shellSessionRecord{}
 	}
-	if existing, _ := t.findLocked(sandboxID, pid); existing != nil {
+	if existing, _ := t.findLocked(sandboxID, pid); existing != nil && !existing.closed {
 		if existing.closeTimer != nil {
 			existing.closeTimer.Stop()
 			existing.closeTimer = nil
 		}
+		if terminate != nil {
+			existing.terminate = terminate
+		}
 		existing.editorSubs++
 		existing.reconnects++
-		return existing
+		return existing.gen
+	}
+	t.nextGen++
+	rec := &shellSessionRecord{
+		sandboxID:  sandboxID,
+		pid:        pid,
+		gen:        t.nextGen,
+		cwd:        cwd,
+		actorID:    actorID,
+		requestID:  requestID,
+		openedAt:   time.Now(),
+		editorSubs: 1,
+		terminate:  terminate,
 	}
 	t.byBox[sandboxID] = append(t.byBox[sandboxID], rec)
-	return rec
+	return rec.gen
 }
 
 // reattach binds an editor reconnect to an existing tracked shell session, cancelling any pending
 // detach grace timer and incrementing reconnects without logging a second shell_opened row.
-func (t *shellSessionTracker) reattach(sandboxID string, pid uint32) (*shellSessionRecord, bool) {
+func (t *shellSessionTracker) reattach(sandboxID string, pid uint32, terminate func(context.Context)) (uint64, bool) {
 	if sandboxID == "" || pid == 0 {
-		return nil, false
+		return 0, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	rec, _ := t.findLocked(sandboxID, pid)
 	if rec == nil || rec.closed {
-		return nil, false
+		return 0, false
 	}
 	if rec.closeTimer != nil {
 		rec.closeTimer.Stop()
 		rec.closeTimer = nil
 	}
+	if terminate != nil {
+		rec.terminate = terminate
+	}
 	rec.editorSubs++
 	rec.reconnects++
-	return rec, true
+	return rec.gen, true
 }
 
 // finish ends a shell session once (on process exit or explicit terminate) and returns a snapshot
-// for logging the single shell_closed audit row (nil if already closed).
-func (t *shellSessionTracker) finish(sandboxID string, pid uint32) *shellSessionRecord {
+// for logging the single shell_closed audit row (nil if already closed or superseded by another gen).
+func (t *shellSessionTracker) finish(sandboxID string, pid uint32, gen uint64) *shellSessionRecord {
 	if sandboxID == "" || pid == 0 {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	rec, idx := t.findLocked(sandboxID, pid)
-	if rec == nil || rec.closed {
+	if rec == nil || rec.closed || (gen != 0 && rec.gen != gen) {
 		return nil
 	}
 	if rec.closeTimer != nil {
@@ -172,15 +195,16 @@ func (t *shellSessionTracker) finish(sandboxID string, pid uint32) *shellSession
 }
 
 // detach decrements active editor connections for a running PTY after a transient WebSocket drop.
-// If no editor reconnects before grace expires, onExpire receives the closed session snapshot once.
-func (t *shellSessionTracker) detach(sandboxID string, pid uint32, grace time.Duration, onExpire func(*shellSessionRecord)) {
+// If no editor reconnects to that exact (sandboxID, pid, gen) before grace expires, it terminates
+// the abandoned PTY process and invokes onExpire once with the closed session snapshot.
+func (t *shellSessionTracker) detach(sandboxID string, pid uint32, gen uint64, grace time.Duration, onExpire func(*shellSessionRecord)) {
 	if sandboxID == "" || pid == 0 {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	rec, _ := t.findLocked(sandboxID, pid)
-	if rec == nil || rec.closed {
+	if rec == nil || rec.closed || (gen != 0 && rec.gen != gen) {
 		return
 	}
 	if rec.editorSubs > 0 {
@@ -195,10 +219,11 @@ func (t *shellSessionTracker) detach(sandboxID string, pid uint32, grace time.Du
 	if grace <= 0 {
 		grace = defaultShellDetachGrace
 	}
+	targetGen := rec.gen
 	rec.closeTimer = time.AfterFunc(grace, func() {
 		t.mu.Lock()
 		curRec, idx := t.findLocked(sandboxID, pid)
-		if curRec == nil || curRec.closed || curRec.editorSubs > 0 {
+		if curRec == nil || curRec.gen != targetGen || curRec.closed || curRec.editorSubs > 0 {
 			t.mu.Unlock()
 			return
 		}
@@ -213,10 +238,143 @@ func (t *shellSessionTracker) detach(sandboxID string, pid uint32, grace time.Du
 			t.byBox[sandboxID] = cur
 		}
 		t.mu.Unlock()
+		if cp.terminate != nil {
+			termCtx, termCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			cp.terminate(termCtx)
+			termCancel()
+		}
 		if onExpire != nil {
 			onExpire(&cp)
 		}
 	})
+}
+
+// terminatePTYProcess terminates a PTY process with SIGTERM and escalates to SIGKILL if it
+// ignores SIGTERM (e.g. interactive bash) or if SIGTERM fails to stop it within the grace window.
+// When exited/watchDone are provided (live stream), it observes fast SIGTERM exit without extra
+// RPCs; if the live watcher already stopped (e.g. browser closed right after sending "terminate")
+// or on detached grace expiry, it probes via ConnectPTY before escalating to SIGKILL.
+func terminatePTYProcess(ctx context.Context, cloud *sandbox.Service, row db.CloudSandboxRow, sess sandbox.PTYSession, pid uint32, exited <-chan struct{}, watchDone <-chan struct{}) {
+	escGrace := shellKillEscalationGrace
+	if escGrace <= 0 {
+		escGrace = defaultShellKillEscalationGrace
+	}
+	sendSig := func(target sandbox.PTYSession, sig string) error {
+		if target == nil {
+			return errors.New("nil pty session")
+		}
+		sctx, scancel := context.WithTimeout(ctx, 5*time.Second)
+		defer scancel()
+		return target.Signal(sctx, sig)
+	}
+
+	probeAndEscalate := func(alreadySentTerm bool) {
+		if cloud != nil && pid != 0 {
+			cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+			reconn, rerr := cloud.ConnectPTY(cctx, row, pid, "")
+			ccancel()
+			if errors.Is(rerr, sandbox.ErrNotFound) {
+				return
+			}
+			if rerr == nil && reconn != nil {
+				defer reconn.Close()
+				reExited := make(chan struct{})
+				go func() {
+					defer close(reExited)
+					for ev := range reconn.Events() {
+						if ev.Exited {
+							return
+						}
+					}
+				}()
+				var err error
+				if !alreadySentTerm {
+					err = sendSig(reconn, "SIGTERM")
+					if errors.Is(err, sandbox.ErrNotFound) {
+						return
+					}
+				}
+				if err == nil {
+					timer := time.NewTimer(escGrace)
+					select {
+					case <-reExited:
+						timer.Stop()
+						return
+					case <-timer.C:
+					case <-ctx.Done():
+						timer.Stop()
+						return
+					}
+				}
+				_ = sendSig(reconn, "SIGKILL")
+				return
+			}
+		}
+
+		// Fallback if ConnectPTY is unavailable: signal directly via the session handle.
+		if sess == nil {
+			return
+		}
+		var err error
+		if !alreadySentTerm {
+			err = sendSig(sess, "SIGTERM")
+			if errors.Is(err, sandbox.ErrNotFound) {
+				return
+			}
+		}
+		if err == nil {
+			timer := time.NewTimer(escGrace)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			}
+		}
+		_ = sendSig(sess, "SIGKILL")
+	}
+
+	if exited != nil {
+		err := sendSig(sess, "SIGTERM")
+		if errors.Is(err, sandbox.ErrNotFound) {
+			return
+		}
+		if err == nil {
+			timer := time.NewTimer(escGrace)
+			select {
+			case <-exited:
+				timer.Stop()
+				return
+			case <-watchDone:
+				timer.Stop()
+				// Live pump exited because browser closed right after "terminate"; check if process died.
+				select {
+				case <-exited:
+					return
+				default:
+				}
+				probeAndEscalate(true)
+				return
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			}
+		}
+		kerr := sendSig(sess, "SIGKILL")
+		if kerr != nil && !errors.Is(kerr, sandbox.ErrNotFound) && cloud != nil && pid != 0 {
+			cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+			reconn, rerr := cloud.ConnectPTY(cctx, row, pid, "")
+			ccancel()
+			if rerr == nil && reconn != nil {
+				_ = sendSig(reconn, "SIGKILL")
+				_ = reconn.Close()
+			}
+		}
+		return
+	}
+
+	probeAndEscalate(false)
 }
 
 // flushSandbox closes and returns all remaining tracked sessions for sandboxID (e.g. on kill/pause).
@@ -391,7 +549,92 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	}
 
 	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+
+	// Configure WS read limits & pong liveness immediately so browser disconnects or half-open
+	// sockets during wake/startup cancel ctx right away instead of hanging provider calls or revalidators.
+	wsConn.SetReadLimit(cloudWSReadLimit)
+	_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
+	wsConn.SetPongHandler(func(string) error {
+		_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
+		return nil
+	})
+
+	type shellWSFrame struct {
+		msgType int
+		payload []byte
+	}
+	clientFrames := make(chan shellWSFrame, 32)
+	var readyForFrames atomic.Bool
+	pingDone := make(chan struct{})
+	readDone := make(chan struct{})
+	defer func() {
+		cancel()
+		_ = wsConn.Close()
+		<-pingDone
+		<-readDone
+	}()
+
+	// Periodic WebSocket ping to detect half-open browser connections from the moment WS upgrades.
+	go func() {
+		defer close(pingDone)
+		t := time.NewTicker(cloudWSPingPeriod)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				writeMu.Lock()
+				_ = wsConn.SetWriteDeadline(time.Now().Add(cloudWSWriteDeadline))
+				err := wsConn.WriteMessage(websocket.PingMessage, nil)
+				writeMu.Unlock()
+				if err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	// Read browser frames immediately so tab closes during wake/PTY startup cancel ctx immediately.
+	go func() {
+		defer close(readDone)
+		defer close(clientFrames)
+		for {
+			msgType, payload, rerr := wsConn.ReadMessage()
+			if rerr != nil {
+				cancel()
+				return
+			}
+			_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
+			if msgType == websocket.TextMessage {
+				var peek struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(payload, &peek) == nil {
+					if peek.Type == "ping" {
+						_ = writeJSONMsg(shellControlMsg{Type: "pong"})
+						continue
+					}
+					if !readyForFrames.Load() {
+						if peek.Type == "terminate" && canEdit {
+							cancel()
+							return
+						}
+						continue
+					}
+				}
+			}
+			if !readyForFrames.Load() {
+				continue
+			}
+			select {
+			case clientFrames <- shellWSFrame{msgType: msgType, payload: payload}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 
 	onRevoked := func() {
 		writeClose(realtime.CloseAccessRevoked, "access revoked")
@@ -408,8 +651,10 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		_ = writeJSONMsg(shellControlMsg{Type: "status", Stage: "waking", Message: "Waking machine"})
 		woke, werr := s.cloud.ResumeForInteractive(ctx, row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: caller.userID})
 		if werr != nil {
-			_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "wake_failed", Message: werr.Error()})
-			writeClose(websocket.CloseNormalClosure, "wake failed")
+			if ctx.Err() == nil {
+				_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "wake_failed", Message: werr.Error()})
+				writeClose(websocket.CloseNormalClosure, "wake failed")
+			}
 			return
 		}
 		row = woke
@@ -461,30 +706,36 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		ptySess, perr = s.cloud.ConnectPTY(ctx, row, attachPID, "")
-		if perr != nil {
-			_ = writeJSONMsg(shellControlMsg{
-				Type:    "error",
-				Code:    "read_only",
-				Message: "No active shell to view. Ask a thread editor to open one.",
-			})
-			writeClose(websocket.CloseNormalClosure, "no active shell")
+		if perr != nil || ptySess == nil {
+			if ctx.Err() == nil {
+				_ = writeJSONMsg(shellControlMsg{
+					Type:    "error",
+					Code:    "read_only",
+					Message: "No active shell to view. Ask a thread editor to open one.",
+				})
+				writeClose(websocket.CloseNormalClosure, "no active shell")
+			}
 			return
 		}
 		reattached = true
 	} else {
-		// Editors: try reattaching when a PID or tag is requested, else start a new shell at /workspace.
+		// Editors: try reattaching when a PID or tag is requested; on ErrNotFound (e.g. PID
+		// already exited) fall through cleanly and start a fresh shell at cwd.
 		if reqPID != 0 || reqTag != "" {
-			ptySess, perr = s.cloud.ConnectPTY(ctx, row, reqPID, reqTag)
-			if perr == nil {
+			sess, cerr := s.cloud.ConnectPTY(ctx, row, reqPID, reqTag)
+			if cerr == nil && sess != nil {
+				ptySess = sess
 				reattached = true
-			} else if !errors.Is(perr, sandbox.ErrNotFound) {
-				_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "connect_failed", Message: perr.Error()})
-				writeClose(websocket.CloseNormalClosure, "connect failed")
+			} else if cerr != nil && !errors.Is(cerr, sandbox.ErrNotFound) {
+				if ctx.Err() == nil {
+					_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "connect_failed", Message: cerr.Error()})
+					writeClose(websocket.CloseNormalClosure, "connect failed")
+				}
 				return
 			}
 		}
-		if ptySess == nil {
-			ptySess, perr = s.cloud.StartPTY(ctx, row, sandbox.PTYSpec{
+		if !reattached {
+			sess, serr := s.cloud.StartPTY(ctx, row, sandbox.PTYSpec{
 				Cmd:  []string{"/bin/bash", "-l"},
 				Cwd:  cwd,
 				User: "user",
@@ -492,24 +743,49 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 				Rows: rows,
 				Tag:  reqTag,
 			})
-			if perr != nil {
-				_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "start_failed", Message: perr.Error()})
-				writeClose(websocket.CloseNormalClosure, "start failed")
+			if serr != nil || sess == nil {
+				if ctx.Err() == nil {
+					msg := "failed to start shell"
+					if serr != nil {
+						msg = serr.Error()
+					}
+					_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "start_failed", Message: msg})
+					writeClose(websocket.CloseNormalClosure, "start failed")
+				}
 				return
 			}
+			ptySess = sess
 		}
 	}
 	defer ptySess.Close()
 
 	pid := ptySess.PID()
 
+	// If the browser closed while a brand-new PTY was still starting, kill that unattached process
+	// immediately instead of leaving an orphan shell running in the sandbox.
+	if ctx.Err() != nil {
+		if canEdit && !reattached && pid != 0 {
+			tctx, tcancel := context.WithTimeout(context.Background(), 10*time.Second)
+			terminatePTYProcess(tctx, s.cloud, row, ptySess, pid, nil, nil)
+			tcancel()
+		}
+		return
+	}
+
+	terminateFn := func(tctx context.Context) {
+		terminatePTYProcess(tctx, s.cloud, row, ptySess, pid, nil, nil)
+	}
+
 	// Audit one lifecycle row per shell session: open once on start, close once on exit/terminate/detach expiry.
 	// Reconnects increment the session's reconnect counter without emitting duplicate timeline rows (UI-REVIEW A2).
+	var sessionGen uint64
 	if canEdit && pid != 0 {
 		if reattached {
-			if _, ok := s.shellSessions.reattach(row.ID, pid); !ok {
+			if gen, ok := s.shellSessions.reattach(row.ID, pid, terminateFn); ok {
+				sessionGen = gen
+			} else {
 				reqID := sandbox.NewRequestID()
-				s.shellSessions.open(row.ID, pid, cwd, caller.userID, reqID)
+				sessionGen = s.shellSessions.open(row.ID, pid, cwd, caller.userID, reqID, terminateFn)
 				_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{
 					SandboxID: row.ID,
 					Type:      protocol.CloudEventShellOpened,
@@ -524,7 +800,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 			}
 		} else {
 			reqID := sandbox.NewRequestID()
-			s.shellSessions.open(row.ID, pid, cwd, caller.userID, reqID)
+			sessionGen = s.shellSessions.open(row.ID, pid, cwd, caller.userID, reqID, terminateFn)
 			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{
 				SandboxID: row.ID,
 				Type:      protocol.CloudEventShellOpened,
@@ -555,14 +831,15 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		reason := closeReason
 		exitCodeMu.Unlock()
 		if termFlag || ec != nil {
-			if rec := s.shellSessions.finish(row.ID, pid); rec != nil {
+			if rec := s.shellSessions.finish(row.ID, pid, sessionGen); rec != nil {
 				s.recordShellClosed(rec, ec, reason)
 			}
 			return
 		}
 		// Transient WS disconnect (docked/fullscreen switch, reload, network blip): wait for
-		// grace window so an immediate reconnect doesn't split the session into multiple rows.
-		s.shellSessions.detach(row.ID, pid, defaultShellDetachGrace, func(rec *shellSessionRecord) {
+		// grace window so an immediate reconnect doesn't split the session into multiple rows,
+		// and terminate the abandoned PTY if nobody reattaches before grace expires.
+		s.shellSessions.detach(row.ID, pid, sessionGen, shellDetachGrace, func(rec *shellSessionRecord) {
 			s.recordShellClosed(rec, nil, "disconnected")
 		})
 	}()
@@ -572,6 +849,9 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		_ = s.cloud.TouchInteractive(ctx, row.ID)
 		s.startCloudWSKeepalive(ctx, row.ID)
 	}
+
+	// Accept interactive client frames before sending "ready" so no post-ready input is missed.
+	readyForFrames.Store(true)
 
 	if err := writeJSONMsg(shellControlMsg{
 		Type:       "ready",
@@ -585,36 +865,10 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Configure WS read limits & pong liveness.
-	wsConn.SetReadLimit(cloudWSReadLimit)
-	_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
-	wsConn.SetPongHandler(func(string) error {
-		_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
-		return nil
-	})
-
-	// Periodic WebSocket ping to detect half-open browser connections.
-	go func() {
-		t := time.NewTicker(cloudWSPingPeriod)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				writeMu.Lock()
-				_ = wsConn.SetWriteDeadline(time.Now().Add(cloudWSWriteDeadline))
-				err := wsConn.WriteMessage(websocket.PingMessage, nil)
-				writeMu.Unlock()
-				if err != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-
 	// Pump envd PTY output → browser.
+	ptyExited := make(chan struct{})
+	var ptyExitOnce sync.Once
+	markPTYExited := func() { ptyExitOnce.Do(func() { close(ptyExited) }) }
 	ptyDone := make(chan struct{})
 	go func() {
 		defer close(ptyDone)
@@ -624,11 +878,13 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 				return
 			case ev, open := <-ptySess.Events():
 				if !open {
+					markPTYExited()
 					if serr := ptySess.Err(); serr != nil && ctx.Err() == nil {
 						_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "stream_error", Message: serr.Error()})
 					}
 					writeClose(websocket.CloseNormalClosure, "pty stream ended")
 					cancel()
+					_ = wsConn.Close()
 					return
 				}
 				if len(ev.Data) > 0 {
@@ -638,10 +894,13 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 					}
 				}
 				if ev.Exited {
+					markPTYExited()
 					c := ev.ExitCode
 					exitCodeMu.Lock()
 					exitCode = &c
-					closeReason = "exited"
+					if !terminated {
+						closeReason = "exited"
+					}
 					exitCodeMu.Unlock()
 					_ = writeJSONMsg(shellControlMsg{
 						Type:     "exit",
@@ -651,6 +910,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 					})
 					writeClose(websocket.CloseNormalClosure, "process exited")
 					cancel()
+					_ = wsConn.Close()
 					return
 				}
 			}
@@ -660,11 +920,15 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	// Input coalescer: the first keystroke dispatches immediately (0ms added latency); any
 	// bytes arriving while a SendInput HTTP round-trip is in flight coalesce into the next
 	// single SendInput call in strict FIFO order without blocking WS reads.
-	const maxQueuedInput = 2 << 20
+	maxQueuedInput := shellMaxQueuedInput
+	if maxQueuedInput <= 0 {
+		maxQueuedInput = defaultShellMaxQueuedInput
+	}
 	var (
-		inMu   sync.Mutex
-		inBuf  []byte
-		inWake = make(chan struct{}, 1)
+		inMu             sync.Mutex
+		inBuf            []byte
+		overflowNotified bool
+		inWake           = make(chan struct{}, 1)
 	)
 	enqueueInput := func(b []byte) {
 		if len(b) == 0 {
@@ -672,7 +936,16 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		}
 		inMu.Lock()
 		if len(inBuf)+len(b) > maxQueuedInput {
+			notify := !overflowNotified
+			overflowNotified = true
 			inMu.Unlock()
+			if notify && ctx.Err() == nil {
+				_ = writeJSONMsg(shellControlMsg{
+					Type:    "error",
+					Code:    "input_buffer_full",
+					Message: "Terminal input buffer full — paste too large",
+				})
+			}
 			return
 		}
 		inBuf = append(inBuf, b...)
@@ -698,6 +971,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 					}
 					chunk := inBuf
 					inBuf = nil
+					overflowNotified = false
 					inMu.Unlock()
 					wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
 					err := ptySess.Write(wctx, chunk)
@@ -711,24 +985,17 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	}()
 
 	// Pump browser input / control → envd PTY.
-	for {
-		msgType, payload, rerr := wsConn.ReadMessage()
-		if rerr != nil {
-			cancel()
-			break
-		}
-		_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
-
-		switch msgType {
+	for frame := range clientFrames {
+		switch frame.msgType {
 		case websocket.BinaryMessage:
-			if !canEdit || len(payload) == 0 {
+			if !canEdit || len(frame.payload) == 0 {
 				continue
 			}
-			enqueueInput(payload)
+			enqueueInput(frame.payload)
 
 		case websocket.TextMessage:
 			var msg shellClientMsg
-			if json.Unmarshal(payload, &msg) != nil {
+			if json.Unmarshal(frame.payload, &msg) != nil {
 				continue
 			}
 			switch msg.Type {
@@ -762,16 +1029,18 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 				terminated = true
 				closeReason = "terminated"
 				exitCodeMu.Unlock()
-				sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_ = ptySess.Signal(sctx, "SIGTERM")
-				scancel()
+				tctx, tcancel := context.WithTimeout(context.Background(), 15*time.Second)
+				terminatePTYProcess(tctx, s.cloud, row, ptySess, pid, ptyExited, ptyDone)
+				tcancel()
 				cancel()
+				_ = wsConn.Close()
 				goto done
 			}
 		}
 	}
 
 done:
+	cancel()
 	<-ptyDone
 	<-inDone
 }

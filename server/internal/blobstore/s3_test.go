@@ -676,3 +676,147 @@ func TestS3StoreNoSuchBucketIsNotErrNotFound(t *testing.T) {
 		t.Fatalf("List on missing bucket = %v, want NoSuchBucket error", err)
 	}
 }
+
+func TestS3StoreGetRangeValidationAnd200NonPartial(t *testing.T) {
+	ctx := context.Background()
+	full := []byte("0123456789abcdefghijABCDEFGHIJ!") // 31 bytes
+
+	type mockResp struct {
+		status       int
+		contentRange string
+		body         []byte
+		overrideCL   string
+	}
+	var next mockResp
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if next.contentRange != "" {
+			w.Header().Set("Content-Range", next.contentRange)
+		}
+		if next.overrideCL != "" {
+			w.Header().Set("Content-Length", next.overrideCL)
+		} else {
+			w.Header().Set("Content-Length", strconv.Itoa(len(next.body)))
+		}
+		w.WriteHeader(next.status)
+		_, _ = w.Write(next.body)
+	}))
+	defer ts.Close()
+
+	store, err := NewS3Store(S3Config{
+		Endpoint:        ts.URL,
+		Region:          "auto",
+		Bucket:          "range-test",
+		AccessKeyID:     "AK",
+		SecretAccessKey: "SK",
+		ForcePathStyle:  true,
+		HTTPClient:      ts.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Upstream responds 200 OK (ignoring Range, even with stray Content-Range):
+	//    must return explicit non-partial indicator (ContentRange == "") and full body length.
+	next = mockResp{
+		status:       http.StatusOK,
+		contentRange: "bytes 6-15/31", // stray header on 200 must be ignored
+		body:         full,
+	}
+	ro, err := store.GetRange(ctx, "file.bin", ByteRange{Start: 6, End: 15})
+	if err != nil {
+		t.Fatalf("GetRange on upstream 200: %v", err)
+	}
+	got, _ := io.ReadAll(ro.Body)
+	_ = ro.Body.Close()
+	if ro.ContentRange != "" || ro.Length != int64(len(full)) || ro.Meta.Size != int64(len(full)) || !bytes.Equal(got, full) {
+		t.Fatalf("upstream 200 must be non-partial: cr=%q len=%d metaSize=%d body=%q", ro.ContentRange, ro.Length, ro.Meta.Size, got)
+	}
+
+	// 2. Valid 206 Partial Content matching inclusive, clamped, open-ended, and suffix ranges.
+	validCases := []struct {
+		name string
+		rng  ByteRange
+		cr   string
+		body []byte
+	}{
+		{name: "inclusive", rng: ByteRange{Start: 6, End: 15}, cr: "bytes 6-15/31", body: full[6:16]},
+		{name: "clamped", rng: ByteRange{Start: 25, End: 999}, cr: "bytes 25-30/31", body: full[25:31]},
+		{name: "open-ended", rng: ByteRange{Start: 20, End: -1}, cr: "bytes 20-30/31", body: full[20:31]},
+		{name: "suffix", rng: ByteRange{Start: -5, End: -1}, cr: "bytes 26-30/31", body: full[26:31]},
+	}
+	for _, tc := range validCases {
+		t.Run("valid_"+tc.name, func(t *testing.T) {
+			next = mockResp{status: http.StatusPartialContent, contentRange: tc.cr, body: tc.body}
+			ro, err := store.GetRange(ctx, "file.bin", tc.rng)
+			if err != nil {
+				t.Fatalf("GetRange(%s): %v", tc.name, err)
+			}
+			b, _ := io.ReadAll(ro.Body)
+			_ = ro.Body.Close()
+			if ro.ContentRange != tc.cr || ro.Length != int64(len(tc.body)) || ro.Meta.Size != 31 || !bytes.Equal(b, tc.body) {
+				t.Fatalf("GetRange(%s) mismatch: cr=%q len=%d meta=%+v body=%q", tc.name, ro.ContentRange, ro.Length, ro.Meta, b)
+			}
+		})
+	}
+
+	// 3. Invalid / mismatched 206 Partial Content responses MUST be rejected!
+	invalidCases := []struct {
+		name string
+		rng  ByteRange
+		resp mockResp
+	}{
+		{
+			name: "missing Content-Range",
+			rng:  ByteRange{Start: 6, End: 15},
+			resp: mockResp{status: http.StatusPartialContent, contentRange: "", body: full[6:16]},
+		},
+		{
+			name: "unsatisfied Content-Range syntax",
+			rng:  ByteRange{Start: 6, End: 15},
+			resp: mockResp{status: http.StatusPartialContent, contentRange: "bytes */31", body: full[6:16]},
+		},
+		{
+			name: "unknown total length",
+			rng:  ByteRange{Start: 6, End: 15},
+			resp: mockResp{status: http.StatusPartialContent, contentRange: "bytes 6-15/*", body: full[6:16]},
+		},
+		{
+			name: "non-bytes unit",
+			rng:  ByteRange{Start: 6, End: 15},
+			resp: mockResp{status: http.StatusPartialContent, contentRange: "items 6-15/31", body: full[6:16]},
+		},
+		{
+			name: "reversed span",
+			rng:  ByteRange{Start: 6, End: 15},
+			resp: mockResp{status: http.StatusPartialContent, contentRange: "bytes 15-6/31", body: full[6:16]},
+		},
+		{
+			name: "end out of total",
+			rng:  ByteRange{Start: 6, End: 15},
+			resp: mockResp{status: http.StatusPartialContent, contentRange: "bytes 6-31/31", body: full[6:]},
+		},
+		{
+			name: "mismatched slice range",
+			rng:  ByteRange{Start: 6, End: 15},
+			resp: mockResp{status: http.StatusPartialContent, contentRange: "bytes 0-9/31", body: full[0:10]},
+		},
+		{
+			name: "mismatched Content-Length",
+			rng:  ByteRange{Start: 6, End: 15},
+			resp: mockResp{status: http.StatusPartialContent, contentRange: "bytes 6-15/31", body: full},
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			next = tc.resp
+			ro, err := store.GetRange(ctx, "file.bin", tc.rng)
+			if err == nil {
+				if ro != nil && ro.Body != nil {
+					_ = ro.Body.Close()
+				}
+				t.Fatalf("expected error for invalid 206 (%s), got ro=%+v", tc.name, ro)
+			}
+		})
+	}
+}

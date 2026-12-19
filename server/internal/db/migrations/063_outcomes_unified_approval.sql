@@ -36,7 +36,7 @@ WITH candidates AS (
         CASE
             WHEN (r.payload->>'oneTimeUsd') ~ '^[0-9]+(\.[0-9]+)?$'
                  AND (r.payload->>'oneTimeUsd')::double precision > 0
-            THEN (r.payload->>'oneTimeUsd')::double precision
+            THEN LEAST(1000000::double precision, (r.payload->>'oneTimeUsd')::double precision)
             WHEN (r.payload->>'recurringUsd') ~ '^[0-9]+(\.[0-9]+)?$'
                  AND (r.payload->>'recurringUsd')::double precision > 0
             THEN 0::double precision
@@ -45,7 +45,7 @@ WITH candidates AS (
         CASE
             WHEN (r.payload->>'recurringUsd') ~ '^[0-9]+(\.[0-9]+)?$'
                  AND (r.payload->>'recurringUsd')::double precision > 0
-            THEN (r.payload->>'recurringUsd')::double precision
+            THEN LEAST(1000000::double precision, (r.payload->>'recurringUsd')::double precision)
             ELSE 0::double precision
         END AS rec_usd,
         COALESCE(r.payload->>'recurringPeriod', '') AS rec_period,
@@ -71,25 +71,25 @@ tiered AS (
         CASE
             WHEN c.base_usd <= 0 THEN 0::double precision
             WHEN c.base_usd = 45 THEN 15::double precision
-            WHEN c.base_usd < 10 THEN GREATEST(1::double precision, FLOOR(c.base_usd * 0.5))
+            WHEN c.base_usd < 10 THEN FLOOR(c.base_usd * 0.5)
             ELSE GREATEST(5::double precision, LEAST(c.base_usd - 1, ROUND((c.base_usd * 0.35) / 5.0) * 5.0))
         END AS pilot_usd,
         CASE
             WHEN c.base_usd <= 0 THEN 0::double precision
             WHEN c.base_usd = 45 THEN 120::double precision
-            WHEN c.base_usd < 10 THEN GREATEST(c.base_usd + 5, ROUND(c.base_usd * 2.5))
-            ELSE GREATEST(c.base_usd + 5, ROUND((c.base_usd * 2.5) / 5.0) * 5.0)
+            WHEN c.base_usd < 10 THEN LEAST(1000000::double precision, GREATEST(c.base_usd + 5, ROUND(c.base_usd * 2.5)))
+            ELSE LEAST(1000000::double precision, GREATEST(c.base_usd + 5, ROUND((c.base_usd * 2.5) / 5.0) * 5.0))
         END AS full_usd,
         CASE
             WHEN c.base_usd <= 0 AND c.rec_usd > 0 THEN
                 CASE
-                    WHEN c.rec_usd < 10 THEN GREATEST(1::double precision, FLOOR(c.rec_usd * 0.5))
+                    WHEN c.rec_usd < 10 THEN FLOOR(c.rec_usd * 0.5)
                     ELSE GREATEST(5::double precision, LEAST(c.rec_usd - 1, ROUND((c.rec_usd * 0.5) / 5.0) * 5.0))
                 END
             ELSE c.rec_usd
         END AS pilot_rec_usd,
         CASE
-            WHEN c.base_usd <= 0 AND c.rec_usd > 0 THEN GREATEST(c.rec_usd + 5, ROUND((c.rec_usd * 2.0) / 5.0) * 5.0)
+            WHEN c.base_usd <= 0 AND c.rec_usd > 0 THEN LEAST(1000000::double precision, GREATEST(c.rec_usd + 5, ROUND((c.rec_usd * 2.0) / 5.0) * 5.0))
             ELSE c.rec_usd
         END AS full_rec_usd
     FROM candidates c
@@ -116,37 +116,57 @@ SET
             THEN '{}'::jsonb
             ELSE jsonb_build_object(
                 'tiers',
-                jsonb_build_array(
-                    jsonb_strip_nulls(jsonb_build_object(
+                (CASE
+                    WHEN (t.base_usd > 0 AND t.pilot_usd > 0 AND t.pilot_usd < t.base_usd)
+                      OR (t.base_usd <= 0 AND t.pilot_rec_usd > 0 AND t.pilot_rec_usd < t.rec_usd)
+                    THEN jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
                         'oneTimeUsd', t.pilot_usd,
                         'recurringUsd', CASE WHEN t.pilot_rec_usd > 0 THEN t.pilot_rec_usd ELSE NULL END,
                         'recurringPeriod', CASE WHEN t.pilot_rec_usd > 0 AND t.rec_period <> '' THEN t.rec_period ELSE NULL END,
                         'label', 'Pilot'
-                    )),
-                    jsonb_strip_nulls(jsonb_build_object(
-                        'oneTimeUsd', t.base_usd,
-                        'recurringUsd', CASE WHEN t.rec_usd > 0 THEN t.rec_usd ELSE NULL END,
-                        'recurringPeriod', CASE WHEN t.rec_usd > 0 AND t.rec_period <> '' THEN t.rec_period ELSE NULL END,
-                        'label', 'Suggested',
-                        'suggested', true
-                    )),
-                    jsonb_strip_nulls(jsonb_build_object(
+                    )))
+                    ELSE '[]'::jsonb
+                END)
+                || jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+                    'oneTimeUsd', t.base_usd,
+                    'recurringUsd', CASE WHEN t.rec_usd > 0 THEN t.rec_usd ELSE NULL END,
+                    'recurringPeriod', CASE WHEN t.rec_usd > 0 AND t.rec_period <> '' THEN t.rec_period ELSE NULL END,
+                    'label', 'Suggested',
+                    'suggested', true
+                )))
+                || (CASE
+                    WHEN (t.base_usd > 0 AND t.full_usd > t.base_usd)
+                      OR (t.base_usd <= 0 AND t.full_rec_usd > t.rec_usd)
+                    THEN jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
                         'oneTimeUsd', t.full_usd,
                         'recurringUsd', CASE WHEN t.full_rec_usd > 0 THEN t.full_rec_usd ELSE NULL END,
                         'recurringPeriod', CASE WHEN t.full_rec_usd > 0 AND t.rec_period <> '' THEN t.rec_period ELSE NULL END,
                         'label', 'Extended'
-                    ))
-                )
+                    )))
+                    ELSE '[]'::jsonb
+                END)
             )
         END
 FROM tiered t
 WHERE r.id = t.id;
 
--- If an outcome somehow had both a pending track and a pending budget request, supersede any leftover pending track row.
+-- If an unapproved outcome somehow had both a pending approve request and a competing pending track
+-- or initial budget request, supersede the leftover competing request.
 UPDATE outcome_requests r
 SET state = 'declined', decided_at = NOW(), decided_by_name = 'superseded'
 WHERE r.state = 'pending'
-  AND r.kind = 'track'
+  AND (
+      r.kind = 'track'
+      OR (
+          r.kind = 'budget'
+          AND EXISTS (
+              SELECT 1 FROM outcomes o
+              WHERE o.id = r.outcome_id
+                AND o.budget_approved_at IS NULL
+                AND o.status IN ('proposed', 'scoping', 'awaiting_approval')
+          )
+      )
+  )
   AND EXISTS (
       SELECT 1 FROM outcome_requests r2
       WHERE r2.outcome_id = r.outcome_id

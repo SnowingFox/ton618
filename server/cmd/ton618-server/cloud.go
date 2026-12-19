@@ -57,7 +57,11 @@ func cloudDriverFactories(cfg sandbox.Config, fakeRoot string) map[sandbox.Provi
 			if row.Source == "env" {
 				ec.CAFile = cfg.EnvE2B.CAFile
 			}
-			return e2b.New(ec)
+			d, err := e2b.New(ec)
+			if err != nil {
+				return nil, err
+			}
+			return d, nil
 		},
 		sandbox.ProviderFake: func(db.CloudServiceRow) (sandbox.Driver, error) {
 			desktopOn := isEnvTruthy(os.Getenv("TON618_FAKE_SANDBOX_DESKTOP"))

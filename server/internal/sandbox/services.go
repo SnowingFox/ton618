@@ -18,10 +18,20 @@ import (
 // DriverFactory builds a driver for one service row.
 type DriverFactory func(svc db.CloudServiceRow) (Driver, error)
 
-// capabilitiesSeeder is an optional Driver interface for restoring persisted runtime capability
-// hints (such as auto-detected desktop/OS or filesystem-only mode) across restarts.
-type capabilitiesSeeder interface {
-	SeedCapabilities(template, osSlug string, desktop, memoryPause bool, desktopPort int)
+// persistedCapabilities stores protocol.CloudProviderInfo alongside runtime-detected hints and
+// their config fingerprint so restarts restore hints only for matching service configs.
+type persistedCapabilities struct {
+	protocol.CloudProviderInfo
+	Hints *CapabilityHints `json:"hints,omitempty"`
+}
+
+func marshalPersistedCapabilities(drv Driver, ci protocol.CloudProviderInfo) ([]byte, error) {
+	pc := persistedCapabilities{CloudProviderInfo: ci}
+	if hs, ok := drv.(CapabilityHintStore); ok {
+		h := hs.ExportCapabilityHints()
+		pc.Hints = &h
+	}
+	return json.Marshal(pc)
 }
 
 // svcEntry is a loaded service with its driver.
@@ -72,12 +82,20 @@ func (s *Service) LoadServices(ctx context.Context) error {
 			e.err = fmt.Errorf("provider %q is not available on this server", r.Provider)
 		} else {
 			d, err := f(r)
-			e.driver, e.err = d, err
-			if d != nil && len(r.Capabilities) > 2 {
-				if seeder, ok := d.(capabilitiesSeeder); ok {
-					var prev protocol.CloudProviderInfo
-					if json.Unmarshal(r.Capabilities, &prev) == nil && prev.ID == r.Provider {
-						seeder.SeedCapabilities(prev.Template, prev.OS, prev.Desktop, prev.MemoryPause, prev.DesktopPort)
+			if err != nil {
+				e.driver, e.err = nil, err
+			} else {
+				e.driver = d
+				if d != nil && len(r.Capabilities) > 2 {
+					if hs, ok := d.(CapabilityHintStore); ok {
+						var prev persistedCapabilities
+						if json.Unmarshal(r.Capabilities, &prev) == nil && prev.ID == r.Provider && prev.Hints != nil {
+							h := *prev.Hints
+							if h.DesktopPort == EnvdPort {
+								h.DesktopPort = 0
+							}
+							hs.SeedCapabilities(h)
+						}
 					}
 				}
 			}
@@ -243,7 +261,7 @@ func (s *Service) HealthCheckAll(ctx context.Context) {
 					ci.Template = s.serviceTemplate(e)
 				}
 				nextCaps = &ci
-				if b, err := json.Marshal(ci); err == nil {
+				if b, err := marshalPersistedCapabilities(e.driver, ci); err == nil {
 					upd.Capabilities = b
 				}
 			}
@@ -372,7 +390,7 @@ func capsInfo(row db.CloudServiceRow, c Capabilities, available bool, problem st
 	desktopPort := 0
 	if c.Desktop {
 		desktopPort = c.DesktopPort
-		if desktopPort <= 0 {
+		if desktopPort <= 0 || desktopPort > 65535 || desktopPort == EnvdPort {
 			desktopPort = DefaultDesktopPort
 		}
 	}

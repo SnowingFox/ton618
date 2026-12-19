@@ -180,3 +180,15 @@ export function shouldResizeDesktop(
     Math.abs(prev.height - next.height) >= DESKTOP_RESIZE_THRESHOLD_PX
   );
 }
+
+/**
+ * Record inbound RFB ServerCutText (`clipboard` event) in component state only.
+ * Untrusted remote sandboxes must never automatically overwrite the user's host clipboard;
+ * host copy happens only when the user explicitly clicks Copy in the Clipboard popover.
+ */
+export function handleInboundRemoteClipboard(
+  text: string | null | undefined,
+  setRemoteClipboard: (value: string) => void,
+): void {
+  setRemoteClipboard(text ?? "");
+}

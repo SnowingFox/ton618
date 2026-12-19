@@ -18,28 +18,40 @@ export function isServerAssetSrc(src: string | undefined | null): boolean {
   return SERVER_ASSET_PATH_RE.test(s)
 }
 
-/**
- * Parse a Captain Drive file link (`/api/drive/<captainId>/files/<path>[?...]`), returning the
- * decoded captainId and canonical path, or null for any other URL.
- */
-export function parseDriveFileHref(href: string | undefined | null): {
+export interface ParsedDriveFileHref {
   captainId: string
   path: string
-} | null {
+  version?: number
+  sha?: string
+  download?: boolean
+}
+
+/**
+ * Parse a Captain Drive file link (`/api/drive/<captainId>/files/<path>[?v=N&sha=...&download=1]`),
+ * returning the decoded captainId, canonical path, and optional version/digest/download parameters,
+ * or null for any other URL.
+ */
+export function parseDriveFileHref(href: string | undefined | null): ParsedDriveFileHref | null {
   const raw = (href ?? "").trim()
   if (!raw) return null
   let pathname = raw
+  let search = ""
   if (/^https?:\/\//i.test(raw)) {
     try {
-      pathname = new URL(raw).pathname
+      const parsed = new URL(raw)
+      pathname = parsed.pathname
+      search = parsed.search
     } catch {
       return null
     }
   } else {
-    const q = pathname.indexOf("?")
-    if (q >= 0) pathname = pathname.slice(0, q)
     const h = pathname.indexOf("#")
     if (h >= 0) pathname = pathname.slice(0, h)
+    const q = pathname.indexOf("?")
+    if (q >= 0) {
+      search = pathname.slice(q)
+      pathname = pathname.slice(0, q)
+    }
   }
   const m = /^\/api\/drive\/([^/]+)\/files\/(.+)$/.exec(pathname)
   if (!m) return null
@@ -51,7 +63,22 @@ export function parseDriveFileHref(href: string | undefined | null): {
       .map((s) => decodeURIComponent(s))
       .join("/")
     if (!captainId || !path) return null
-    return { captainId, path }
+    const out: ParsedDriveFileHref = { captainId, path }
+    if (search) {
+      const params = new URLSearchParams(search)
+      const rawV = params.get("v")?.trim()
+      if (rawV && /^\d+$/.test(rawV)) {
+        const v = Number.parseInt(rawV, 10)
+        if (Number.isSafeInteger(v) && v > 0) {
+          out.version = v
+        }
+      }
+      const rawSha = params.get("sha")?.trim()
+      if (rawSha) out.sha = rawSha
+      const rawDl = params.get("download")?.trim()
+      if (rawDl === "1" || rawDl === "true") out.download = true
+    }
+    return out
   } catch {
     return null
   }

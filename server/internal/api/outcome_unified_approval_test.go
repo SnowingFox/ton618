@@ -133,8 +133,9 @@ func TestOutcomeUnifiedApprovalCard(t *testing.T) {
 	}
 
 	// Third proposal: custom amount via oneTimeUsd.
+	lowBase, lowTarget := 7.9, 5.0
 	rec = f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
-		Metric: "MR CI p90", Unit: "min", Direction: "lower", Baseline: &base, Target: &target,
+		Metric: "MR CI p90", Unit: "min", Direction: "lower", Baseline: &lowBase, Target: &lowTarget,
 	})
 	o3 := decode(rec.Body.Bytes())
 	custom := 75.0
@@ -154,8 +155,8 @@ func TestOutcomeUnifiedApprovalCard(t *testing.T) {
 		Metric:    "Build p90",
 		Unit:      "s",
 		Direction: "lower",
-		Baseline:  &base,
-		Target:    &target,
+		Baseline:  &lowBase,
+		Target:    &lowTarget,
 		Summary:   longCJK,
 		BudgetTiers: []protocol.OutcomeBudgetTier{
 			{OneTimeUSD: 15, Label: "One-off pilot"},
@@ -192,5 +193,298 @@ func TestOutcomeUnifiedApprovalCard(t *testing.T) {
 	o4 = decode(rec.Body.Bytes())
 	if o4.Budget.OneTimeUSD != 15 || o4.Budget.RecurringUSD != 0 {
 		t.Fatalf("tier 0 should be one-time only ($15, $0 recurring), got %+v", o4.Budget)
+	}
+}
+
+// Finding 12: A stale approval must never reinstate a dismissed budget or silently accept a
+// newly replaced request's different recurring amount.
+func TestOutcomeStaleApprovalCannotReinstateDismissedOrReplacedBudget(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	ws := f.teamWS.ID
+	captain := f.thread("workspace", true)
+	capTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, "tu-stale-"+randomHex(3), "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(raw []byte) protocol.Outcome {
+		t.Helper()
+		var o protocol.Outcome
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatalf("decode outcome: %v (%s)", err, raw)
+		}
+		return o
+	}
+
+	// 1. Create a migrated-style unapproved awaiting_approval outcome with a pending `approve` request.
+	base, target := 8.0, 5.0
+	rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
+		Metric: "Build time", Unit: "min", Direction: "lower", Baseline: &base, Target: &target,
+		BudgetTiers: []protocol.OutcomeBudgetTier{
+			{OneTimeUSD: 15, Label: "Pilot"},
+			{OneTimeUSD: 45, Label: "Suggested", Suggested: true},
+		},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("propose: %d %s", rec.Code, rec.Body)
+	}
+	o := decode(rec.Body.Bytes())
+	r1ID := o.PendingApproval.ID
+	// Simulate migration 063 state: outcome in awaiting_approval (unapproved) with pending `approve` request.
+	if _, err := f.store.Pool().Exec(ctx, `UPDATE outcomes SET status = 'awaiting_approval' WHERE id = $1`, o.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Dismiss declines r1 back to scoping with NO pending request.
+	rec = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/dismiss", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dismiss migrated approval: %d %s", rec.Code, rec.Body)
+	}
+	o = decode(rec.Body.Bytes())
+	if o.Status != protocol.OutcomeScoping || o.Budget.Approved || o.PendingApproval != nil {
+		t.Fatalf("after dismiss: status=%s budget=%+v pending=%+v", o.Status, o.Budget, o.PendingApproval)
+	}
+	// A second dismiss must 409 (no pending request).
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/dismiss", nil); rec.Code != http.StatusConflict {
+		t.Fatalf("double dismiss: %d, want 409", rec.Code)
+	}
+	// Stale approval WITH old requestId MUST 409 and NOT reinstate the dismissed budget!
+	tierIdx := 1
+	fortyFive := 45.0
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/approve", protocol.ApproveOutcomeRequest{
+		RequestID: r1ID, TierIndex: &tierIdx, OneTimeUSD: &fortyFive,
+	}); rec.Code != http.StatusConflict {
+		t.Fatalf("stale approve with dismissed requestId: %d %s, want 409", rec.Code, rec.Body)
+	}
+	// Stale approval WITHOUT requestId (custom oneTimeUsd) MUST ALSO 409 because zero pending requests exist!
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/approve", protocol.ApproveOutcomeRequest{
+		OneTimeUSD: &fortyFive,
+	}); rec.Code != http.StatusConflict {
+		t.Fatalf("stale approve without pending request: %d %s, want 409", rec.Code, rec.Body)
+	}
+	st, err := f.store.GetOutcome(ctx, ws, o.ID)
+	if err != nil || st.Outcome.Status != protocol.OutcomeScoping || st.Outcome.Budget.Approved {
+		t.Fatalf("outcome should remain unapproved scoping, got %+v err=%v", st.Outcome, err)
+	}
+
+	// 2. Replacement request with a recurring charge: stale approval against r1 (or stale tier snapshot) must 409.
+	r2, err := f.store.CreateOutcomeRequest(ctx, o.ID, "approve", map[string]any{
+		"oneTimeUsd":      45.0,
+		"recurringUsd":    800.0,
+		"recurringPeriod": "weekly",
+		"tiers": []protocol.OutcomeBudgetTier{
+			{OneTimeUSD: 15, RecurringUSD: 400, RecurringPeriod: "weekly", Label: "Pilot"},
+			{OneTimeUSD: 45, RecurringUSD: 800, RecurringPeriod: "weekly", Label: "Suggested", Suggested: true},
+		},
+	}, captain.ID, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stale requestId (r1ID) must 409.
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/approve", protocol.ApproveOutcomeRequest{
+		RequestID: r1ID, TierIndex: &tierIdx, OneTimeUSD: &fortyFive,
+	}); rec.Code != http.StatusConflict {
+		t.Fatalf("approve with superseded requestId: %d %s, want 409", rec.Code, rec.Body)
+	}
+	// Stale tier snapshot without recurringUsd (even without requestId) must 409!
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/approve", protocol.ApproveOutcomeRequest{
+		TierIndex: &tierIdx, OneTimeUSD: &fortyFive,
+	}); rec.Code != http.StatusConflict {
+		t.Fatalf("approve tier snapshot missing recurring: %d %s, want 409", rec.Code, rec.Body)
+	}
+	// Custom oneTimeUsd without recurringUsd must NOT silently apply the $800/wk recurring default!
+	customFifty := 50.0
+	rec = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/approve", protocol.ApproveOutcomeRequest{
+		RequestID: r2.ID, OneTimeUSD: &customFifty,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("custom approve on current requestId: %d %s", rec.Code, rec.Body)
+	}
+	o = decode(rec.Body.Bytes())
+	if o.Status != protocol.OutcomeRunning || o.Budget.OneTimeUSD != 50 || o.Budget.RecurringUSD != 0 {
+		t.Fatalf("custom one-time approve silently attached recurring: %+v", o.Budget)
+	}
+}
+
+// Finding 40: Unapproved outcomes (including migrated goals) must never hold two competing
+// pending initial approval/budget requests at the same time.
+func TestOutcomeCompetingInitialRequestsSuperseded(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	ws := f.teamWS.ID
+	captain := f.thread("workspace", true)
+	capTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, "tu-comp-"+randomHex(3), "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(raw []byte) protocol.Outcome {
+		t.Helper()
+		var o protocol.Outcome
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatalf("decode outcome: %v (%s)", err, raw)
+		}
+		return o
+	}
+
+	base, target := 10.0, 4.0
+	rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
+		Metric: "Flakes", Direction: "lower", Baseline: &base, Target: &target, BudgetOneTimeUSD: 45,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("propose: %d %s", rec.Code, rec.Body)
+	}
+	o := decode(rec.Body.Bytes())
+	approveReqID := o.PendingApproval.ID
+	// Simulate migrated awaiting_approval outcome with a pending `approve` request.
+	if _, err := f.store.Pool().Exec(ctx, `UPDATE outcomes SET status = 'awaiting_approval' WHERE id = $1`, o.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Captain sends a `budget` request -> must supersede the pending `approve` request!
+	rec = f.do(capTok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/request", protocol.RequestOutcomeBudgetRequest{
+		OneTimeUSD: 80, Reason: "Revised estimate",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("budget request: %d %s", rec.Code, rec.Body)
+	}
+	o = decode(rec.Body.Bytes())
+	if o.PendingApproval != nil || o.Budget.PendingRequest == nil || o.Budget.PendingRequest.OneTimeUSD != 80 {
+		t.Fatalf("expected only budget request pending, got approve=%+v budget=%+v", o.PendingApproval, o.Budget.PendingRequest)
+	}
+	budgetReqID := o.Budget.PendingRequest.ID
+	reqs, err := f.store.ListOutcomeRequests(ctx, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingCount := 0
+	for _, rq := range reqs {
+		if rq.State == "pending" {
+			pendingCount++
+		}
+		if rq.ID == approveReqID && (rq.State != "declined" || rq.DecidedByName != "superseded") {
+			t.Fatalf("old approve request should be superseded, got %+v", rq)
+		}
+	}
+	if pendingCount != 1 {
+		t.Fatalf("pending request count = %d, want 1 (%+v)", pendingCount, reqs)
+	}
+
+	// Vice versa: a new `approve` request on the unapproved outcome supersedes the pending `budget` request!
+	if _, err := f.store.CreateOutcomeRequest(ctx, o.ID, "approve", map[string]any{
+		"oneTimeUsd": 60.0,
+		"tiers":      protocol.DefaultOutcomeBudgetTiers(60, 0, ""),
+	}, captain.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	st, err := f.store.GetOutcome(ctx, ws, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Outcome.PendingApproval == nil || st.Outcome.Budget.PendingRequest != nil {
+		t.Fatalf("expected only approve request pending, got approve=%+v budget=%+v", st.Outcome.PendingApproval, st.Outcome.Budget.PendingRequest)
+	}
+	oldBudget, err := f.store.GetOutcomeRequest(ctx, budgetReqID)
+	if err != nil || oldBudget.State != "declined" || oldBudget.DecidedByName != "superseded" {
+		t.Fatalf("old budget request should be superseded, got %+v err=%v", oldBudget, err)
+	}
+}
+
+// Finding 41: Approving a proposed one-time goal whose baseline already meets the target must
+// evaluate target-met atomically inside the approval transaction and transition straight to
+// completion-ready (`met_monitoring` + completion card) instead of starting crew work.
+func TestOutcomeAlreadyMetBaselineCompletesImmediately(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	ws := f.teamWS.ID
+	captain := f.thread("workspace", true)
+	capTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, "tu-met-"+randomHex(3), "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(raw []byte) protocol.Outcome {
+		t.Helper()
+		var o protocol.Outcome
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatalf("decode outcome: %v (%s)", err, raw)
+		}
+		return o
+	}
+
+	// Case 1: One-time goal with baseline 4 already meeting target <= 5 (no readings yet).
+	base, target := 4.0, 5.0
+	rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
+		Metric: "CI p90", Unit: "min", Direction: "lower", Kind: "one_time",
+		Baseline: &base, Target: &target, BudgetOneTimeUSD: 45, Proof: "gh run list p90",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("propose already-met: %d %s", rec.Code, rec.Body)
+	}
+	o := decode(rec.Body.Bytes())
+	rec = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/approve", protocol.ApproveOutcomeRequest{
+		RequestID: o.PendingApproval.ID,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve already-met: %d %s", rec.Code, rec.Body)
+	}
+	o = decode(rec.Body.Bytes())
+	if o.Status != protocol.OutcomeMetMonitoring {
+		t.Fatalf("already-met baseline status = %s, want met_monitoring", o.Status)
+	}
+	if o.PendingCompletion == nil {
+		t.Fatalf("expected completion card offered immediately, got nil")
+	}
+	if len(o.Readings) != 1 || o.Readings[0].Value != 4 || o.Current == nil || *o.Current != 4 {
+		t.Fatalf("baseline reading = %+v current=%v", o.Readings, o.Current)
+	}
+	_ = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/stop", nil)
+
+	// Case 2: If a reading was already recorded before approval (6.2 > 5), latest reading wins
+	// over baseline (4), so approval starts running and does NOT insert a duplicate baseline reading.
+	rec = f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
+		Metric: "CI p90 v2", Unit: "min", Direction: "lower", Kind: "one_time",
+		Baseline: &base, Target: &target, BudgetOneTimeUSD: 45,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("propose v2: %d %s", rec.Code, rec.Body)
+	}
+	o2 := decode(rec.Body.Bytes())
+	regressed := 6.2
+	if rec := f.do(capTok, ws, "POST", "/api/outcomes/"+o2.ID+"/readings", protocol.RecordOutcomeReadingRequest{Value: &regressed}); rec.Code != http.StatusCreated {
+		t.Fatalf("record reading: %d %s", rec.Code, rec.Body)
+	}
+	rec = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o2.ID+"/approve", protocol.ApproveOutcomeRequest{
+		RequestID: o2.PendingApproval.ID,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve v2: %d %s", rec.Code, rec.Body)
+	}
+	o2 = decode(rec.Body.Bytes())
+	if o2.Status != protocol.OutcomeRunning || o2.PendingCompletion != nil || len(o2.Readings) != 1 || o2.Readings[0].Value != 6.2 {
+		t.Fatalf("latest reading should win over baseline: status=%s comp=%+v readings=%+v", o2.Status, o2.PendingCompletion, o2.Readings)
+	}
+	_ = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o2.ID+"/stop", nil)
+
+	// Case 3: Proposal with budget at $1,000,000 generates capped & deduplicated tiers that can be approved!
+	rec = f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
+		Metric: "Huge goal", Direction: "lower", Baseline: &regressed, Target: &target, BudgetOneTimeUSD: protocol.MaxOutcomeBudgetUSD,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("propose max budget: %d %s", rec.Code, rec.Body)
+	}
+	o3 := decode(rec.Body.Bytes())
+	if o3.PendingApproval == nil || len(o3.PendingApproval.Tiers) != 2 {
+		t.Fatalf("max budget tiers should dedupe to 2, got %+v", o3.PendingApproval)
+	}
+	for _, tier := range o3.PendingApproval.Tiers {
+		if tier.OneTimeUSD > protocol.MaxOutcomeBudgetUSD {
+			t.Fatalf("generated tier exceeded approval limit: %+v", tier)
+		}
+	}
+	lastIdx := len(o3.PendingApproval.Tiers) - 1
+	rec = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o3.ID+"/approve", protocol.ApproveOutcomeRequest{
+		RequestID: o3.PendingApproval.ID, TierIndex: &lastIdx,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve max budget tier: %d %s", rec.Code, rec.Body)
 	}
 }

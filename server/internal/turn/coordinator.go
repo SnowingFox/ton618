@@ -2096,11 +2096,13 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 
 	if cloud != nil {
-		if dir := sandboxDriveDir(cloud); dir != "" && driveCaptainIDForThread(thread) != "" {
-			if extraEnv == nil {
-				extraEnv = map[string]string{}
+		if dir := sandboxDriveDir(cloud); dir != "" {
+			if _, ok := c.driveCaptainForSync(ctx, thread); ok {
+				if extraEnv == nil {
+					extraEnv = map[string]string{}
+				}
+				extraEnv["TON618_DRIVE_DIR"] = dir
 			}
-			extraEnv["TON618_DRIVE_DIR"] = dir
 		}
 	}
 	c.evictWarmForOtherUser(thread, actingUserID)

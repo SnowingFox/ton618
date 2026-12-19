@@ -22,6 +22,8 @@ import (
 const (
 	// DefaultDesktopPort is the sandbox port websockify listens on for VNC-over-WebSocket traffic.
 	DefaultDesktopPort = 6080
+	// EnvdPort is the reserved envd control-plane port inside every sandbox; never routed as user/desktop traffic.
+	EnvdPort = 49983
 	// DesktopCommand is the on-demand launcher script installed in desktop-capable sandbox templates.
 	DesktopCommand = "/usr/local/bin/ton618-desktop"
 	// DefaultDesktopWSPath is the canonical WebSocket path on the sandbox's websockify port.
@@ -471,4 +473,31 @@ type DesktopResizer interface {
 // upgrades and returning 404/426).
 type CapabilityDisabler interface {
 	MarkCapabilityUnsupported(capability string)
+}
+
+// TemplateCapabilitiesProvider is an optional Driver interface for resolving effective capabilities
+// for a specific sandbox template (such as a per-size Size.Template override or a legacy template
+// that differs from the service's current default). Returns (caps, true) when template-specific
+// capabilities are known, or (_, false) to fall back to Driver.Capabilities().
+type TemplateCapabilitiesProvider interface {
+	TemplateCapabilities(ctx context.Context, meta CallMeta, template string) (Capabilities, bool)
+}
+
+// CapabilityHints carries runtime-detected capability hints persisted in cloud_services.capabilities
+// together with the config fingerprint that produced them, so restarts or API-key rotations only
+// restore hints when the endpoint, template, and capability modes still match.
+type CapabilityHints struct {
+	ConfigFingerprint string `json:"configFingerprint,omitempty"`
+	Template          string `json:"template,omitempty"`
+	OS                string `json:"os,omitempty"`
+	Desktop           bool   `json:"desktop,omitempty"`
+	DesktopPort       int    `json:"desktopPort,omitempty"`
+	DetectedFSOnly    bool   `json:"detectedFSOnly,omitempty"`
+}
+
+// CapabilityHintStore is an optional Driver interface for saving and restoring runtime-detected
+// capability hints across restarts without conflating explicit config flags with runtime detection.
+type CapabilityHintStore interface {
+	ExportCapabilityHints() CapabilityHints
+	SeedCapabilities(hints CapabilityHints)
 }

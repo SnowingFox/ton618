@@ -490,6 +490,8 @@ export function WorkspacePanel({
   const shellAvailable = canOpenCloudShell({
     isCloud: isCloudThread,
     cloudConfig: cloudConfigQuery.data,
+    sandboxProvider: sandboxDetailQuery.data?.provider,
+    liveSandbox,
   });
   const desktopAvailable = isDesktopMenuAvailable({
     isCloud: isCloudThread,
@@ -995,6 +997,8 @@ export function WorkspacePanel({
                 tabId={tab}
                 threadId={threadId}
                 sandboxId={parsed.pending ? null : parsed.sandboxId}
+                sandbox={liveSandbox}
+                sandboxLoaded={!threadSandboxQuery.isLoading}
                 instance={parsed.instance}
                 active={isCurrent}
                 readOnly={shellReadOnly}

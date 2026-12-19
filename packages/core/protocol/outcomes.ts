@@ -342,6 +342,7 @@ export interface OutcomeProposalInput {
 }
 
 export interface ApproveOutcomeInput {
+  requestId?: string;
   oneTimeUsd?: number;
   recurringUsd?: number;
   recurringPeriod?: OutcomeBudgetPeriod;
@@ -394,6 +395,7 @@ export interface RequestOutcomeBudgetInput {
 }
 
 export interface DecideOutcomeBudgetInput {
+  requestId?: string;
   approve: boolean;
   /** Approve a different amount than asked (lifetime / recurring). */
   oneTimeUsd?: number;

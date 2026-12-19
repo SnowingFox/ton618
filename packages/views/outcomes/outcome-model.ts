@@ -432,6 +432,28 @@ export function formatMachineLabel(machine?: string, explicitLabel?: string): st
   return raw;
 }
 
+const MAX_OUTCOME_BUDGET_USD = 1_000_000;
+
+function dedupeBudgetTiers(tiers: OutcomeBudgetTier[]): OutcomeBudgetTier[] {
+  const out: OutcomeBudgetTier[] = [];
+  const idxByKey = new Map<string, number>();
+  for (const t of tiers) {
+    const rec = t.recurringUsd && t.recurringUsd > 0 ? t.recurringUsd : 0;
+    const period = rec > 0 ? (t.recurringPeriod ?? "") : "";
+    const key = `${t.oneTimeUsd}|${rec}|${period}`;
+    const prevIdx = idxByKey.get(key);
+    if (prevIdx !== undefined) {
+      if (t.suggested && !out[prevIdx]!.suggested) {
+        out[prevIdx] = t;
+      }
+      continue;
+    }
+    idxByKey.set(key, out.length);
+    out.push(t);
+  }
+  return out;
+}
+
 /** Parse budget tiers from a request payload (always returning 1..3 normalized tiers). */
 export function extractApprovalTiers(
   rawTiers: unknown,
@@ -444,11 +466,12 @@ export function extractApprovalTiers(
     for (const item of rawTiers.slice(0, 3)) {
       if (!item || typeof item !== "object") continue;
       const rec = item as Record<string, unknown>;
-      const oneTimeUsd = typeof rec.oneTimeUsd === "number" && Number.isFinite(rec.oneTimeUsd) ? rec.oneTimeUsd : 0;
+      const rawOneTime = typeof rec.oneTimeUsd === "number" && Number.isFinite(rec.oneTimeUsd) ? rec.oneTimeUsd : 0;
+      const oneTimeUsd = Math.min(MAX_OUTCOME_BUDGET_USD, Math.max(0, rawOneTime));
       // Preserve explicit per-tier recurringUsd (do not inject proposal-wide recurring onto a one-time-only tier).
       const recurringUsd =
         typeof rec.recurringUsd === "number" && Number.isFinite(rec.recurringUsd) && rec.recurringUsd > 0
-          ? rec.recurringUsd
+          ? Math.min(MAX_OUTCOME_BUDGET_USD, rec.recurringUsd)
           : undefined;
       const recurringPeriod =
         recurringUsd && typeof rec.recurringPeriod === "string" && rec.recurringPeriod
@@ -468,37 +491,57 @@ export function extractApprovalTiers(
     }
   }
   if (out.length === 0) {
-    const rec = fallbackRecurring && fallbackRecurring > 0 ? fallbackRecurring : undefined;
+    const rec =
+      fallbackRecurring && fallbackRecurring > 0
+        ? Math.min(MAX_OUTCOME_BUDGET_USD, fallbackRecurring)
+        : undefined;
     const period = (fallbackPeriod || (rec ? "monthly" : "")) as OutcomeBudgetTier["recurringPeriod"];
     if ((!fallbackOneTime || fallbackOneTime <= 0) && rec) {
       // Recurring-only proposal: mirror DefaultOutcomeBudgetTiers without fabricating a $45 one-time fee.
-      const pilotRec = rec < 10 ? Math.max(1, Math.floor(rec * 0.5)) : Math.max(5, Math.min(rec - 1, Math.round((rec * 0.5) / 5) * 5));
-      const fullRec = Math.max(rec + 5, Math.round((rec * 2) / 5) * 5);
-      out.push(
-        { oneTimeUsd: 0, recurringUsd: pilotRec, recurringPeriod: period, label: "Pilot" },
-        { oneTimeUsd: 0, recurringUsd: rec, recurringPeriod: period, label: "Suggested", suggested: true },
-        { oneTimeUsd: 0, recurringUsd: fullRec, recurringPeriod: period, label: "Extended" },
-      );
+      const pilotRec =
+        rec < 10 ? Math.floor(rec * 0.5) : Math.max(5, Math.min(rec - 1, Math.round((rec * 0.5) / 5) * 5));
+      const fullRec = Math.min(MAX_OUTCOME_BUDGET_USD, Math.max(rec + 5, Math.round((rec * 2) / 5) * 5));
+      if (pilotRec > 0 && pilotRec < rec) {
+        out.push({ oneTimeUsd: 0, recurringUsd: pilotRec, recurringPeriod: period, label: "Pilot" });
+      }
+      out.push({ oneTimeUsd: 0, recurringUsd: rec, recurringPeriod: period, label: "Suggested", suggested: true });
+      if (fullRec > rec) {
+        out.push({ oneTimeUsd: 0, recurringUsd: fullRec, recurringPeriod: period, label: "Extended" });
+      }
     } else {
-      const base = fallbackOneTime && fallbackOneTime > 0 ? fallbackOneTime : 45;
+      const base =
+        fallbackOneTime && fallbackOneTime > 0
+          ? Math.min(MAX_OUTCOME_BUDGET_USD, fallbackOneTime)
+          : 45;
       const pilot =
         base === 45
           ? 15
           : base < 10
-            ? Math.max(1, Math.floor(base * 0.5))
+            ? Math.floor(base * 0.5)
             : Math.max(5, Math.min(base - 1, Math.round((base * 0.35) / 5) * 5));
-      const full = base === 45 ? 120 : Math.max(base + 5, Math.round((base * 2.5) / 5) * 5);
-      out.push(
-        { oneTimeUsd: pilot, ...(rec ? { recurringUsd: rec, recurringPeriod: period } : {}), label: "Pilot" },
-        { oneTimeUsd: base, ...(rec ? { recurringUsd: rec, recurringPeriod: period } : {}), label: "Suggested", suggested: true },
-        { oneTimeUsd: full, ...(rec ? { recurringUsd: rec, recurringPeriod: period } : {}), label: "Extended" },
-      );
+      const full =
+        base === 45
+          ? 120
+          : Math.min(MAX_OUTCOME_BUDGET_USD, Math.max(base + 5, Math.round((base * 2.5) / 5) * 5));
+      if (pilot > 0 && pilot < base) {
+        out.push({ oneTimeUsd: pilot, ...(rec ? { recurringUsd: rec, recurringPeriod: period } : {}), label: "Pilot" });
+      }
+      out.push({
+        oneTimeUsd: base,
+        ...(rec ? { recurringUsd: rec, recurringPeriod: period } : {}),
+        label: "Suggested",
+        suggested: true,
+      });
+      if (full > base) {
+        out.push({ oneTimeUsd: full, ...(rec ? { recurringUsd: rec, recurringPeriod: period } : {}), label: "Extended" });
+      }
     }
   }
-  if (!out.some((t) => t.suggested)) {
-    out[Math.floor(out.length / 2)]!.suggested = true;
+  const deduped = dedupeBudgetTiers(out);
+  if (!deduped.some((t) => t.suggested) && deduped.length > 0) {
+    deduped[Math.floor(deduped.length / 2)]!.suggested = true;
   }
-  return out;
+  return deduped;
 }
 
 /** Index of the suggested tier (0..tiers.length-1). */

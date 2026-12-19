@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -157,15 +159,45 @@ func (s *Server) driveAuthorFromRequest(r *http.Request) db.DriveAuthor {
 	}
 }
 
+func (s *Server) cleanupOrphanDriveBlobs(ctx context.Context, blobKeys []string) {
+	if len(blobKeys) == 0 {
+		return
+	}
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if s.drive != nil && s.drive.Ready() {
+		s.drive.CleanupOrphanBlobs(cleanCtx, blobKeys)
+		return
+	}
+	if s.db == nil || s.blobs == nil {
+		return
+	}
+	for _, k := range blobKeys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		if _, err := s.db.DeleteOrphanDriveBlobWithLock(cleanCtx, k, func(delCtx context.Context) error {
+			err := s.blobs.Delete(delCtx, k)
+			if errors.Is(err, blobstore.ErrNotFound) {
+				return nil
+			}
+			return err
+		}); err != nil {
+			log.Printf("drive: cleanup orphan blob %s: %v", k, err)
+		}
+	}
+}
+
 func writeDriveError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, drive.ErrStorageUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "drive_unavailable", err.Error())
-	case errors.Is(err, drive.ErrInvalidPath):
+	case errors.Is(err, drive.ErrInvalidPath), errors.Is(err, db.ErrDriveInvalidPath):
 		writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
 	case errors.Is(err, drive.ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", err.Error())
-	case errors.Is(err, drive.ErrQuotaExceeded):
+	case errors.Is(err, drive.ErrQuotaExceeded), errors.Is(err, db.ErrDriveQuotaExceeded):
 		writeError(w, http.StatusRequestEntityTooLarge, "quota_exceeded", "Workspace Drive storage quota exceeded")
 	case errors.Is(err, db.ErrNotFound), errors.Is(err, blobstore.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "drive entry not found")
@@ -371,8 +403,10 @@ func (s *Server) streamDriveFileMeta(w http.ResponseWriter, r *http.Request, met
 	if isSHA256Hex(meta.SHA256) {
 		etag = strongETag(meta.SHA256)
 	}
+	// Plain ?v=N is NOT immutable across delete + recreate at the same path (version resets to 1).
+	// Only grant 1-year immutable caching when the request pins both version AND a verified sha256.
 	cc := cacheRevalidatePrivate
-	if meta.Pinned {
+	if reqSHA := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sha"))); meta.Pinned && reqSHA != "" && isSHA256Hex(meta.SHA256) && reqSHA == meta.SHA256 {
 		cc = cacheImmutablePrivate
 	}
 	setCacheHeaders(w, cc, etag, meta.ModTime)
@@ -423,7 +457,11 @@ func (s *Server) streamDriveFileMeta(w http.ResponseWriter, r *http.Request, met
 	}
 
 	// Byte-range reads on non-seekable remote stores (S3/R2) use Store.GetRange directly.
-	if rngHdr := strings.TrimSpace(r.Header.Get("Range")); rngHdr != "" && s.drive.StorageKind() != blobstore.DriverLocal {
+	// Honor If-Range (RFC 9110 §13.1.5) so a resumed download never splices two versions, and
+	// emit 206 Partial Content ONLY when upstream actually returned a validated Content-Range.
+	if rngHdr := strings.TrimSpace(r.Header.Get("Range")); rngHdr != "" &&
+		s.drive.StorageKind() != blobstore.DriverLocal &&
+		ifRangeMatches(r, etag, meta.ModTime) {
 		if rng, ok := blobstore.ParseHTTPRange(rngHdr); ok {
 			ro, err := s.drive.OpenBlobRange(r.Context(), meta.BlobKey, rng)
 			if err != nil {
@@ -443,11 +481,18 @@ func (s *Server) streamDriveFileMeta(w http.ResponseWriter, r *http.Request, met
 			w.Header().Set("Accept-Ranges", "bytes")
 			if ro.ContentRange != "" {
 				w.Header().Set("Content-Range", ro.ContentRange)
+				if ro.Length >= 0 {
+					w.Header().Set("Content-Length", strconv.FormatInt(ro.Length, 10))
+				}
+				w.WriteHeader(http.StatusPartialContent)
+			} else {
+				if ro.Length >= 0 {
+					w.Header().Set("Content-Length", strconv.FormatInt(ro.Length, 10))
+				} else if meta.SizeBytes >= 0 {
+					w.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
+				}
+				w.WriteHeader(http.StatusOK)
 			}
-			if ro.Length >= 0 {
-				w.Header().Set("Content-Length", strconv.FormatInt(ro.Length, 10))
-			}
-			w.WriteHeader(http.StatusPartialContent)
 			_, _ = io.Copy(w, ro.Body)
 			return
 		}
@@ -471,6 +516,30 @@ func (s *Server) streamDriveFileMeta(w http.ResponseWriter, r *http.Request, met
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, rc)
+}
+
+// ifRangeMatches evaluates RFC 9110 §13.1.5 If-Range. Returns true when If-Range is absent or
+// matches the current representation (strong ETag match, or exact HTTP-date match to Last-Modified).
+// When false, Range must be ignored and the full 200 OK representation served instead.
+func ifRangeMatches(r *http.Request, etag string, modtime time.Time) bool {
+	ir := strings.TrimSpace(r.Header.Get("If-Range"))
+	if ir == "" {
+		return true
+	}
+	if strings.HasPrefix(ir, `"`) || strings.HasPrefix(ir, "W/") {
+		if strings.HasPrefix(ir, "W/") || etag == "" || strings.HasPrefix(etag, "W/") {
+			return false
+		}
+		return ir == etag
+	}
+	if modtime.IsZero() || modtime.Unix() <= 0 {
+		return false
+	}
+	t, err := http.ParseTime(ir)
+	if err != nil {
+		return false
+	}
+	return modtime.UTC().Truncate(time.Second).Equal(t.UTC())
 }
 
 // handleUploadDriveFile streams a multipart file upload into a captain's Drive (up to 100 MiB).

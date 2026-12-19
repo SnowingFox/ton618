@@ -10,11 +10,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/drive"
+	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -205,9 +208,14 @@ func TestDriveAPIUploadVersioningCacheHeadersAndAuthz(t *testing.T) {
 		t.Fatalf("unexpected v2 metadata: %+v", up2.Entry)
 	}
 
+	// Plain ?v=1 revalidates (safe across delete + recreate); ?v=1&sha=<matching> is immutable.
 	recV1 := doReq("tok_creator", http.MethodGet, up1.Entry.URL+"?v=1", nil, "", nil)
-	if recV1.Code != http.StatusOK || !bytes.Equal(recV1.Body.Bytes(), png1) || recV1.Header().Get("Cache-Control") != cacheImmutablePrivate {
-		t.Fatalf("pinned v1 fetch: code=%d cc=%q len=%d", recV1.Code, recV1.Header().Get("Cache-Control"), recV1.Body.Len())
+	if recV1.Code != http.StatusOK || !bytes.Equal(recV1.Body.Bytes(), png1) || recV1.Header().Get("Cache-Control") != cacheRevalidatePrivate {
+		t.Fatalf("plain v1 fetch: code=%d cc=%q len=%d", recV1.Code, recV1.Header().Get("Cache-Control"), recV1.Body.Len())
+	}
+	recV1Pinned := doReq("tok_creator", http.MethodGet, up1.Entry.URL+"?v=1&sha="+up1.Entry.SHA256, nil, "", nil)
+	if recV1Pinned.Code != http.StatusOK || !bytes.Equal(recV1Pinned.Body.Bytes(), png1) || recV1Pinned.Header().Get("Cache-Control") != cacheImmutablePrivate {
+		t.Fatalf("digest-pinned v1 fetch: code=%d cc=%q len=%d", recV1Pinned.Code, recV1Pinned.Header().Get("Cache-Control"), recV1Pinned.Body.Len())
 	}
 
 	// 6. XSS safety: HTML files are never served as text/html; SVG carries sandbox CSP; ?download=1 forces attachment.
@@ -290,5 +298,567 @@ func TestDriveAPIUploadVersioningCacheHeadersAndAuthz(t *testing.T) {
 	recPctGet := doReq("tok_creator", http.MethodGet, "/api/drive/"+bot.ID+"/files/reports/100%25%20done.md", nil, "", nil)
 	if recPctGet.Code != http.StatusOK || recPctGet.Body.String() != "# 100% done\n" {
 		t.Fatalf("GET literal percent filename: %d %q", recPctGet.Code, recPctGet.Body.String())
+	}
+}
+
+// Finding #9: Browser cookie sessions can upload multipart files to /api/drive/{captainId}/upload
+// when carrying a valid X-Ton618-CSRF token and are rejected without it or on cross-site/traversal paths.
+func TestDriveCookieSessionMultipartUploadCSRF(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Drive CSRF WS", Slug: "drive-csrf-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := store.CreateUser(ctx, protocol.User{WorkspaceID: ws.ID, Email: "cookie@drive.test", Name: "Cookie User", Role: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddWorkspaceMember(ctx, ws.ID, user.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user.ID)
+	})
+
+	bot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID:     ws.ID,
+		TargetID:        db.DefaultLocalTargetID,
+		Title:           "Cookie Captain",
+		IsCaptain:       true,
+		CreatedByUserID: user.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Load()
+	cfg.AuthMode = "jwt"
+	kvMem := kv.NewMemory()
+	authSvc := auth.NewService(store, kvMem, cfg, auth.Options{})
+	authSvc.SetSessionStore(store)
+
+	router := NewServer(Dependencies{
+		Config:    cfg,
+		DB:        store,
+		BlobStore: blobs,
+		Auth:      authSvc,
+		KV:        kvMem,
+	}).Router()
+
+	cookieTok, sid, _, err := authSvc.CreateSessionWithKind(ctx, ws.ID, user.ID, "test", "web")
+	if err != nil {
+		t.Fatalf("CreateSessionWithKind: %v", err)
+	}
+	csrfTok := authSvc.CSRFTokenForSession(sid)
+
+	makeUpload := func(pathURL string, headers map[string]string) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("path", "docs/note.md")
+		fw, err := mw.CreateFormFile("file", "note.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fw.Write([]byte("# Cookie Upload\n"))
+		_ = mw.Close()
+
+		req := httptest.NewRequest(http.MethodPost, pathURL, &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("Origin", "http://127.0.0.1:5178")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: cookieTok})
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Without CSRF header -> 403 csrf_rejected.
+	if rec := makeUpload("/api/drive/"+bot.ID+"/upload", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("cookie upload without CSRF: got %d want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	// 2. With invalid CSRF header -> 403 csrf_rejected.
+	if rec := makeUpload("/api/drive/"+bot.ID+"/upload", map[string]string{auth.CSRFHeader: "bad-token"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("cookie upload with bad CSRF: got %d want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	// 3. With cross-site Sec-Fetch-Site even with valid CSRF -> 403 csrf_rejected.
+	if rec := makeUpload("/api/drive/"+bot.ID+"/upload", map[string]string{auth.CSRFHeader: csrfTok, "Sec-Fetch-Site": "cross-site"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site cookie upload: got %d want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	// 4. Multi-segment /api/drive/a/b/upload is NOT allowlisted -> 403 csrf_rejected.
+	if rec := makeUpload("/api/drive/"+bot.ID+"/extra/upload", map[string]string{auth.CSRFHeader: csrfTok}); rec.Code != http.StatusForbidden {
+		t.Fatalf("extra-segment multipart upload: got %d want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	// 5. Valid cookie session + valid CSRF header -> 201 Created!
+	if rec := makeUpload("/api/drive/"+bot.ID+"/upload", map[string]string{auth.CSRFHeader: csrfTok}); rec.Code != http.StatusCreated {
+		t.Fatalf("valid cookie multipart upload: got %d want 201 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// fakeRemoteBlobStore wraps a LocalFS store while presenting Kind()="s3" so handlers_drive.go
+// exercises the remote GetRange + If-Range code path.
+type fakeRemoteBlobStore struct {
+	blobstore.Store
+	omitContentRange bool
+}
+
+func (f *fakeRemoteBlobStore) Kind() string { return blobstore.DriverS3 }
+
+func (f *fakeRemoteBlobStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	rc, err := f.Store.Get(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	// Hide io.ReadSeeker just like S3Store.Get does.
+	return struct {
+		io.Reader
+		io.Closer
+	}{Reader: rc, Closer: rc}, nil
+}
+
+func (f *fakeRemoteBlobStore) GetRange(ctx context.Context, key string, rng blobstore.ByteRange) (*blobstore.RangeObject, error) {
+	ro, err := f.Store.GetRange(ctx, key, rng)
+	if err != nil {
+		return nil, err
+	}
+	if f.omitContentRange {
+		_ = ro.Body.Close()
+		rc, err := f.Get(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		meta, _ := f.Store.Head(ctx, key)
+		return &blobstore.RangeObject{
+			Body:         rc,
+			Meta:         meta,
+			Length:       meta.Size,
+			ContentRange: "",
+		}, nil
+	}
+	return ro, nil
+}
+
+// Finding #16: Remote Range requests honor If-Range (strong ETag or exact Last-Modified) and
+// only emit 206 Partial Content when GetRange returns a validated non-empty Content-Range.
+func TestDriveRemoteRangeAndIfRange(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	localBlobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteBlobs := &fakeRemoteBlobStore{Store: localBlobs}
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Drive Range WS", Slug: "drive-range-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	bot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Range Captain", IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := map[string]auth.Principal{
+		"tok_owner": {Kind: auth.PrincipalUser, WorkspaceID: ws.ID, UserID: "u-owner", Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
+	}
+	cfg := config.Load()
+	cfg.AuthMode = "jwt"
+	router := NewServer(Dependencies{
+		Config:    cfg,
+		DB:        store,
+		BlobStore: remoteBlobs,
+		Auth:      fakeResolver{tokens: tokens},
+	}).Router()
+
+	payload := []byte("0123456789abcdefghij")
+	putReq := httptest.NewRequest(http.MethodPut, "/api/drive/"+bot.ID+"/files/data.bin", bytes.NewReader(payload))
+	putReq.Header.Set("Authorization", "Bearer tok_owner")
+	putReq.Header.Set("Content-Type", "application/octet-stream")
+	putRec := httptest.NewRecorder()
+	router.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusCreated {
+		t.Fatalf("PUT data.bin: %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	// Fetch headers first to grab current strong ETag & Last-Modified.
+	getFull := func(headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/drive/"+bot.ID+"/files/data.bin", nil)
+		req.Header.Set("Authorization", "Bearer tok_owner")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	baseRec := getFull(nil)
+	etag := baseRec.Header().Get("ETag")
+	lastMod := baseRec.Header().Get("Last-Modified")
+	if etag == "" || lastMod == "" {
+		t.Fatalf("expected ETag and Last-Modified headers, got etag=%q lm=%q", etag, lastMod)
+	}
+
+	// 1. Matching strong If-Range -> 206 Partial Content with requested 5 bytes.
+	rec := getFull(map[string]string{"Range": "bytes=0-4", "If-Range": etag})
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "01234" || rec.Header().Get("Content-Range") == "" {
+		t.Fatalf("matching strong If-Range: code=%d cr=%q body=%q", rec.Code, rec.Header().Get("Content-Range"), rec.Body.String())
+	}
+
+	// 2. Stale/mismatched If-Range ETag -> 200 OK with full payload (never splices versions!).
+	rec = getFull(map[string]string{"Range": "bytes=0-4", "If-Range": `"0000000000000000000000000000000000000000000000000000000000000000"`})
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), payload) {
+		t.Fatalf("mismatched If-Range ETag: expected 200 full body, got code=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// 3. Weak If-Range ETag -> RFC 9110 §13.1.5 requires strong comparison -> 200 OK full payload.
+	rec = getFull(map[string]string{"Range": "bytes=0-4", "If-Range": "W/" + etag})
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), payload) {
+		t.Fatalf("weak If-Range ETag: expected 200 full body, got code=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// 4. Matching Last-Modified If-Range -> 206 Partial Content.
+	rec = getFull(map[string]string{"Range": "bytes=5-9", "If-Range": lastMod})
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "56789" {
+		t.Fatalf("matching date If-Range: code=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// 5. Stale HTTP-date If-Range -> 200 OK full payload.
+	staleDate := time.Now().UTC().Add(-2 * time.Hour).Format(http.TimeFormat)
+	rec = getFull(map[string]string{"Range": "bytes=5-9", "If-Range": staleDate})
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), payload) {
+		t.Fatalf("stale date If-Range: expected 200 full body, got code=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// 6. Upstream GetRange returns empty Content-Range (200 fallback) -> serve 200 OK, NEVER 206!
+	remoteBlobs.omitContentRange = true
+	rec = getFull(map[string]string{"Range": "bytes=0-4"})
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), payload) || rec.Header().Get("Content-Range") != "" {
+		t.Fatalf("empty ContentRange from upstream: expected 200 full body without Content-Range, got code=%d cr=%q body=%q", rec.Code, rec.Header().Get("Content-Range"), rec.Body.String())
+	}
+}
+
+// Finding #19: Deleting a captain (via DELETE /api/bots/{id} or DELETE /api/threads/{id})
+// garbage-collects all unique Drive blobs while preserving blobs still referenced by another captain.
+func TestDeleteCaptainCleansUpUniqueDriveBlobs(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Delete Captain WS", Slug: "drive-delcap-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := store.CreateUser(ctx, protocol.User{WorkspaceID: ws.ID, Email: "owner@delcap.test", Name: "Owner", Role: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM users WHERE id = $1`, owner.ID)
+	})
+
+	capA, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Cap A", IsCaptain: true, CreatedByUserID: owner.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capB, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Cap B", IsCaptain: true, CreatedByUserID: owner.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capC, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Cap C", IsCaptain: true, CreatedByUserID: owner.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tokens := map[string]auth.Principal{
+		"tok_owner": {Kind: auth.PrincipalUser, WorkspaceID: ws.ID, UserID: owner.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
+	}
+	cfg := config.Load()
+	cfg.AuthMode = "jwt"
+	router := NewServer(Dependencies{
+		Config:    cfg,
+		DB:        store,
+		BlobStore: blobs,
+		Auth:      fakeResolver{tokens: tokens},
+	}).Router()
+
+	putFile := func(capID, relPath string, body []byte) protocol.DriveEntry {
+		req := httptest.NewRequest(http.MethodPut, "/api/drive/"+capID+"/files/"+relPath, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok_owner")
+		req.Header.Set("Content-Type", "text/plain")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+			t.Fatalf("PUT %s/%s: %d %s", capID, relPath, rec.Code, rec.Body.String())
+		}
+		var up protocol.DriveUploadResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &up)
+		return up.Entry
+	}
+
+	sharedBytes := []byte("shared-between-A-and-B")
+	onlyAv1 := putFile(capA.ID, "unique.txt", []byte("only-in-A-v1"))
+	onlyAv2 := putFile(capA.ID, "unique.txt", []byte("only-in-A-v2"))
+	sharedA := putFile(capA.ID, "shared.txt", sharedBytes)
+	_ = putFile(capB.ID, "shared.txt", sharedBytes)
+	onlyC := putFile(capC.ID, "only-c.txt", []byte("only-in-C"))
+
+	keyAv1 := drive.DriveBlobKey(ws.ID, onlyAv1.SHA256)
+	keyAv2 := drive.DriveBlobKey(ws.ID, onlyAv2.SHA256)
+	keyShared := drive.DriveBlobKey(ws.ID, sharedA.SHA256)
+	keyC := drive.DriveBlobKey(ws.ID, onlyC.SHA256)
+	for _, k := range []string{keyAv1, keyAv2, keyShared, keyC} {
+		if exists, _ := blobs.Exists(ctx, k); !exists {
+			t.Fatalf("expected blob %s to exist before captain delete", k)
+		}
+	}
+
+	// Delete Cap A via DELETE /api/bots/{id}.
+	delA := httptest.NewRequest(http.MethodDelete, "/api/bots/"+capA.ID, nil)
+	delA.Header.Set("Authorization", "Bearer tok_owner")
+	recA := httptest.NewRecorder()
+	router.ServeHTTP(recA, delA)
+	if recA.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /api/bots/%s: %d %s", capA.ID, recA.Code, recA.Body.String())
+	}
+
+	if exists, _ := blobs.Exists(ctx, keyAv1); exists {
+		t.Fatalf("expected Cap A unique v1 blob %s to be GC'd on bot delete", keyAv1)
+	}
+	if exists, _ := blobs.Exists(ctx, keyAv2); exists {
+		t.Fatalf("expected Cap A unique v2 blob %s to be GC'd on bot delete", keyAv2)
+	}
+	if exists, _ := blobs.Exists(ctx, keyShared); !exists {
+		t.Fatalf("expected shared blob %s to remain because Cap B still references it", keyShared)
+	}
+
+	// Delete Cap C via DELETE /api/threads/{id}.
+	delC := httptest.NewRequest(http.MethodDelete, "/api/threads/"+capC.ID, nil)
+	delC.Header.Set("Authorization", "Bearer tok_owner")
+	recC := httptest.NewRecorder()
+	router.ServeHTTP(recC, delC)
+	if recC.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /api/threads/%s: %d %s", capC.ID, recC.Code, recC.Body.String())
+	}
+	if exists, _ := blobs.Exists(ctx, keyC); exists {
+		t.Fatalf("expected Cap C unique blob %s to be GC'd on thread delete", keyC)
+	}
+}
+
+// Finding #21: Delete + recreate restarts version numbering at v=1; plain ?v=1 must revalidate
+// and only ?v=N&sha=<verified-sha256> receives immutable caching.
+func TestDriveVersionCacheControlAfterDeleteRecreate(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Drive Cache WS", Slug: "drive-cache-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	bot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Cache Captain", IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := map[string]auth.Principal{
+		"tok_owner": {Kind: auth.PrincipalUser, WorkspaceID: ws.ID, UserID: "u-owner", Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
+	}
+	cfg := config.Load()
+	cfg.AuthMode = "jwt"
+	router := NewServer(Dependencies{
+		Config:    cfg,
+		DB:        store,
+		BlobStore: blobs,
+		Auth:      fakeResolver{tokens: tokens},
+	}).Router()
+
+	do := func(method, u string, body io.Reader, ct string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, u, body)
+		req.Header.Set("Authorization", "Bearer tok_owner")
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Upload initial v1.
+	rec1 := do(http.MethodPut, "/api/drive/"+bot.ID+"/files/logo.png", bytes.NewReader([]byte("\x89PNG\r\n\x1a\nfirst")), "image/png")
+	if rec1.Code != http.StatusCreated {
+		t.Fatalf("PUT v1: %d %s", rec1.Code, rec1.Body.String())
+	}
+	var up1 protocol.DriveUploadResponse
+	_ = json.Unmarshal(rec1.Body.Bytes(), &up1)
+
+	// Plain ?v=1 MUST revalidate (not 1-year immutable).
+	getPlain := do(http.MethodGet, up1.Entry.URL+"?v=1", nil, "")
+	if getPlain.Code != http.StatusOK || getPlain.Header().Get("Cache-Control") != cacheRevalidatePrivate {
+		t.Fatalf("plain ?v=1 cache-control: code=%d cc=%q", getPlain.Code, getPlain.Header().Get("Cache-Control"))
+	}
+	// ?v=1&sha=<matching> gets immutable cache control.
+	getPinned := do(http.MethodGet, up1.Entry.URL+"?v=1&sha="+up1.Entry.SHA256, nil, "")
+	if getPinned.Code != http.StatusOK || getPinned.Header().Get("Cache-Control") != cacheImmutablePrivate {
+		t.Fatalf("sha-pinned ?v=1 cache-control: code=%d cc=%q", getPinned.Code, getPinned.Header().Get("Cache-Control"))
+	}
+
+	// Delete and recreate at the same path with new bytes -> version restarts at v=1 with new SHA.
+	if delRec := do(http.MethodDelete, up1.Entry.URL, nil, ""); delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE: %d %s", delRec.Code, delRec.Body.String())
+	}
+	newBytes := []byte("\x89PNG\r\n\x1a\nsecond-recreated")
+	rec2 := do(http.MethodPut, "/api/drive/"+bot.ID+"/files/logo.png", bytes.NewReader(newBytes), "image/png")
+	if rec2.Code != http.StatusCreated {
+		t.Fatalf("recreate PUT v1: %d %s", rec2.Code, rec2.Body.String())
+	}
+	var up2 protocol.DriveUploadResponse
+	_ = json.Unmarshal(rec2.Body.Bytes(), &up2)
+
+	// Plain ?v=1 returns new bytes and revalidates; stale ?v=1&sha=<old-sha> also revalidates (never immutable).
+	getRecreated := do(http.MethodGet, up2.Entry.URL+"?v=1", nil, "")
+	if getRecreated.Code != http.StatusOK || !bytes.Equal(getRecreated.Body.Bytes(), newBytes) || getRecreated.Header().Get("Cache-Control") != cacheRevalidatePrivate {
+		t.Fatalf("recreated plain ?v=1: code=%d cc=%q body=%q", getRecreated.Code, getRecreated.Header().Get("Cache-Control"), getRecreated.Body.String())
+	}
+	getStaleSha := do(http.MethodGet, up2.Entry.URL+"?v=1&sha="+up1.Entry.SHA256, nil, "")
+	if getStaleSha.Code != http.StatusOK || getStaleSha.Header().Get("Cache-Control") != cacheRevalidatePrivate {
+		t.Fatalf("stale sha ?v=1: expected cacheRevalidatePrivate, got code=%d cc=%q", getStaleSha.Code, getStaleSha.Header().Get("Cache-Control"))
+	}
+	// Version list URL carries ?v=1&sha=<up2.Entry.SHA256>.
+	verRec := do(http.MethodGet, "/api/drive/"+bot.ID+"/versions?path=logo.png", nil, "")
+	if verRec.Code != http.StatusOK || !strings.Contains(verRec.Body.String(), "sha="+up2.Entry.SHA256) {
+		t.Fatalf("expected versions response to include verified sha token, got %d %s", verRec.Code, verRec.Body.String())
+	}
+}
+
+// Findings #6 & #23 (API guards): private captain crew visibility guards and folder move >512B 400 error.
+func TestDrivePrivateCaptainCrewGuardsAndOverlongMoveHTTP(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{
+		Name: "Vis Guard WS", Slug: "drive-vis-" + strings.ToLower(t.Name()), AllowPrivateThreads: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := store.CreateUser(ctx, protocol.User{WorkspaceID: ws.ID, Email: "owner@vis.test", Name: "Owner", Role: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.CreateUser(ctx, protocol.User{WorkspaceID: ws.ID, Email: "other@vis.test", Name: "Other", Role: "member"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddWorkspaceMember(ctx, ws.ID, owner.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddWorkspaceMember(ctx, ws.ID, other.ID, "member"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM users WHERE id = ANY($1)`, []string{owner.ID, other.ID})
+	})
+
+	privCap, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Private Cap",
+		IsCaptain: true, Visibility: "private", CreatedByUserID: owner.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Workspace Thread",
+		Visibility: "workspace", CreatedByUserID: owner.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	privCrew, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Private Crew",
+		CaptainID: privCap.ID, Visibility: "private", CreatedByUserID: owner.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tokens := map[string]auth.Principal{
+		"tok_owner": {Kind: auth.PrincipalUser, WorkspaceID: ws.ID, UserID: owner.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
+	}
+	cfg := config.Load()
+	cfg.AuthMode = "jwt"
+	router := NewServer(Dependencies{
+		Config: cfg, DB: store, BlobStore: blobs, Auth: fakeResolver{tokens: tokens},
+	}).Router()
+
+	doJSON := func(method, u, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, u, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok_owner")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Recruiting a workspace-visible thread into a private captain is rejected (409).
+	if rec := doJSON(http.MethodPost, "/api/captains/"+privCap.ID+"/crew", `{"threadId":"`+wsThread.ID+`"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("recruit workspace thread into private captain: expected 409, got %d %s", rec.Code, rec.Body.String())
+	}
+	// Widening a private captain's crew thread to workspace visibility is rejected (409).
+	if rec := doJSON(http.MethodPatch, "/api/threads/"+privCrew.ID, `{"visibility":"workspace"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("widen private crew visibility: expected 409, got %d %s", rec.Code, rec.Body.String())
+	}
+	// Adding an editor who cannot read the private captain is rejected (409).
+	if rec := doJSON(http.MethodPatch, "/api/threads/"+privCrew.ID, `{"editorUserIds":["`+other.ID+`"]}`); rec.Code != http.StatusConflict {
+		t.Fatalf("add non-captain editor to private crew: expected 409, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Finding #23: HTTP move that pushes a descendant over 512 bytes returns 400 invalid_path.
+	deepPath := "f/" + strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + ".txt"
+	putReq := httptest.NewRequest(http.MethodPut, "/api/drive/"+privCap.ID+"/files/"+deepPath, strings.NewReader("hi"))
+	putReq.Header.Set("Authorization", "Bearer tok_owner")
+	putReq.Header.Set("Content-Type", "text/plain")
+	putRec := httptest.NewRecorder()
+	router.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusCreated {
+		t.Fatalf("PUT deep path: %d %s", putRec.Code, putRec.Body.String())
+	}
+	moveRec := doJSON(http.MethodPost, "/api/drive/"+privCap.ID+"/move", `{"from":"f","to":"`+strings.Repeat("x", 150)+`"}`)
+	if moveRec.Code != http.StatusBadRequest {
+		t.Fatalf("overlong folder move: expected 400 invalid_path, got %d %s", moveRec.Code, moveRec.Body.String())
 	}
 }

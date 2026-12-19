@@ -307,6 +307,22 @@ const fmtUsd = (v: number | undefined): string => {
   return v < 10 && !Number.isInteger(v) ? `$${v.toFixed(2)}` : `$${Math.round(v)}`;
 };
 
+/** Format one-time + optional recurring amount and period ("$45 + $800/wk", "$45 + $10/mo", "$20/mo", "$45"). */
+export const fmtBudgetShape = (
+  oneTimeUsd: number | undefined,
+  recurringUsd?: number,
+  period?: string
+): string => {
+  const parts: string[] = [];
+  if (oneTimeUsd !== undefined && Number.isFinite(oneTimeUsd) && oneTimeUsd > 0) {
+    parts.push(fmtUsd(oneTimeUsd));
+  }
+  if (recurringUsd !== undefined && Number.isFinite(recurringUsd) && recurringUsd > 0) {
+    parts.push(`${fmtUsd(recurringUsd)}/${period === 'weekly' ? 'wk' : 'mo'}`);
+  }
+  return parts.length > 0 ? parts.join(' + ') : '$0';
+};
+
 const towards = (change: number, direction: string) => (direction === 'higher' ? change > 0 : change < 0);
 
 export const formatOutcomeLine = (o: Outcome, colorize: boolean): string => {
@@ -321,12 +337,22 @@ export const formatOutcomeLine = (o: Outcome, colorize: boolean): string => {
     change = ` ${towards(o.weekChange, o.direction) ? p.green(text) : p.dim(text)}`;
   }
   const suggestedTier = o.pendingApproval?.tiers.find((t) => t.suggested) ?? o.pendingApproval?.tiers[0];
+  const pendingApprovalText = suggestedTier
+    ? fmtBudgetShape(
+        suggestedTier.oneTimeUsd,
+        suggestedTier.recurringUsd,
+        suggestedTier.recurringPeriod ?? o.pendingApproval?.recurringPeriod
+      )
+    : fmtBudgetShape(0, o.pendingApproval?.recurringUsd, o.pendingApproval?.recurringPeriod);
   const budget = o.budget.approved
-    ? `spent ${fmtUsd(o.budget.spentUsd)} of ${fmtUsd(o.budget.totalUsd)}`
+    ? `spent ${fmtUsd(o.budget.spentUsd)} of ${fmtUsd(o.budget.totalUsd)}` +
+      (o.budget.recurringUsd
+        ? ` (+${fmtUsd(o.budget.recurringUsd)}/${o.budget.recurringPeriod === 'weekly' ? 'wk' : 'mo'})`
+        : '')
     : o.pendingApproval
-      ? `awaiting approval (${fmtUsd(suggestedTier?.oneTimeUsd)} suggested)`
+      ? `awaiting approval (${pendingApprovalText} suggested)`
       : o.budget.pendingRequest
-        ? `budget ${fmtUsd(o.budget.pendingRequest.oneTimeUsd)} requested`
+        ? `budget ${fmtBudgetShape(o.budget.pendingRequest.oneTimeUsd, o.budget.pendingRequest.recurringUsd, o.budget.pendingRequest.recurringPeriod)} requested`
         : 'no budget';
   const captain = o.captain?.title ? p.dim(` · ${o.captain.title}`) : '';
   return `${p.bold(o.code.padEnd(6))} ${truncate(o.metric, 34).padEnd(34)} ${value}${target}${change}  ${p.dim(status)} · ${budget}${captain}`;
@@ -392,12 +418,17 @@ export const formatOutcomeShow = (d: OutcomeDetail, now: Date, colorize: boolean
   if (o.proof) lines.push(`Proof: ${o.proof}`);
   if (o.pendingApproval) {
     const tiers = o.pendingApproval.tiers
-      .map((t) => `${fmtUsd(t.oneTimeUsd)} ${t.label}${t.suggested ? ' (suggested)' : ''}`)
+      .map(
+        (t) =>
+          `${fmtBudgetShape(t.oneTimeUsd, t.recurringUsd, t.recurringPeriod ?? o.pendingApproval?.recurringPeriod)} ${t.label}${t.suggested ? ' (suggested)' : ''}`
+      )
       .join(' · ');
     lines.push(p.yellow(`  Waiting for the owner: ${tiers}`));
   } else if (b.pendingRequest) {
     lines.push(
-      p.yellow(`  Waiting for the owner: ${fmtUsd(b.pendingRequest.oneTimeUsd)}${b.pendingRequest.recurringUsd ? ` + ${fmtUsd(b.pendingRequest.recurringUsd)}/${b.pendingRequest.recurringPeriod === 'weekly' ? 'wk' : 'mo'}` : ''}${b.pendingRequest.reason ? ` · ${b.pendingRequest.reason}` : ''}`)
+      p.yellow(
+        `  Waiting for the owner: ${fmtBudgetShape(b.pendingRequest.oneTimeUsd, b.pendingRequest.recurringUsd, b.pendingRequest.recurringPeriod)}${b.pendingRequest.reason ? ` · ${b.pendingRequest.reason}` : ''}`
+      )
     );
   }
   if (o.pendingCompletion) lines.push(p.yellow(`  Completion proposed: ${o.pendingCompletion.summary}`));
@@ -430,13 +461,14 @@ export const formatOutcomeShow = (d: OutcomeDetail, now: Date, colorize: boolean
 export const describeOutcomeEvent = (ev: OutcomeEvent, unit?: string): string => {
   const who = ev.actorName || ev.actorKind;
   const n = (k: string) => (typeof ev.data?.[k] === 'number' ? (ev.data[k] as number) : undefined);
+  const str = (k: string) => (typeof ev.data?.[k] === 'string' ? (ev.data[k] as string) : undefined);
   switch (ev.kind) {
     case 'reading':
       return `${who} recorded ${fmtValue(n('value'), unit)}${ev.summary ? ` · ${ev.summary}` : ''}`;
     case 'budget_requested':
-      return `${who} asked for ${fmtUsd(n('oneTimeUsd'))}${ev.summary ? ` · ${ev.summary}` : ''}`;
+      return `${who} asked for ${fmtBudgetShape(n('oneTimeUsd'), n('recurringUsd'), str('recurringPeriod'))}${ev.summary ? ` · ${ev.summary}` : ''}`;
     case 'budget_approved':
-      return `${who} approved ${fmtUsd(n('oneTimeUsd'))}`;
+      return `${who} approved ${fmtBudgetShape(n('oneTimeUsd'), n('recurringUsd'), str('recurringPeriod'))}`;
     case 'budget_rejected':
       return `${who} declined the budget`;
     case 'goal_set':
@@ -557,8 +589,11 @@ export const runOutcomesCommand = async (
     }
 
     case 'approve': {
-      const ref = outcomeRef(rest[0], 'approve <OC-n> [--amount N | --tier 1|2|3] [--machine <spec>] [--note ...]');
+      const ref = outcomeRef(rest[0], 'approve <OC-n> [--amount N | --tier 1|2|3] [--recurring N --period monthly|weekly] [--machine <spec>] [--note ...]');
       const amount = parseNumber(options.amount ?? options.oneTime ?? rest[1], '--amount');
+      const recurring = parseNumber(options.recurring, '--recurring');
+      const period = optString(options.period);
+      if (period && !['monthly', 'weekly'].includes(period)) throw new SilentError('--period is monthly or weekly');
       const tierRaw = optString(Array.isArray(options.tier) ? options.tier[0] : options.tier);
       let tierIndex: number | undefined;
       if (tierRaw) {
@@ -569,13 +604,22 @@ export const runOutcomesCommand = async (
       const o = await withApiHints(hints(ref), () =>
         client.approveOutcome(ref, {
           ...(amount !== undefined ? { oneTimeUsd: amount } : {}),
+          ...(recurring !== undefined ? { recurringUsd: recurring } : {}),
+          ...(period ? { recurringPeriod: period as 'weekly' | 'monthly' } : {}),
           ...(tierIndex !== undefined ? { tierIndex } : {}),
           ...(optString(options.machine) ? { machine: optString(options.machine) } : {}),
           ...(optString(options.models) ? { models: optString(options.models) } : {}),
           ...(optString(options.note) ? { note: optString(options.note) } : {}),
         })
       );
-      return print(o, 'Approved');
+      if (isJsonMode(options)) {
+        writeJson(runtime, o);
+        return 0;
+      }
+      const approvedBudget = fmtBudgetShape(o.budget.oneTimeUsd, o.budget.recurringUsd, o.budget.recurringPeriod);
+      writeLine(runtime, `Approved ${o.code} (${approvedBudget})`);
+      writeLine(runtime, formatOutcomeLine(o, colorize));
+      return 0;
     }
 
     case 'measure':

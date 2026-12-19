@@ -308,6 +308,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Upload outside the DB lock when absent so large uploads never hold DB connections.
+	uploadedBlob := false
 	existed, existsErr := s.blobs.Exists(r.Context(), blobKey)
 	if existsErr != nil || !existed {
 		if err := putBlob(r.Context()); err != nil {
@@ -317,6 +318,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusInternalServerError, "blob_store_failed", "failed to store uploaded file")
 			return
 		}
+		uploadedBlob = true
 	}
 
 	// Serialize metadata insert against concurrent draft/orphan deletions on the same blobKey via
@@ -343,6 +345,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			blobPutErr = err
 			return err
 		}
+		uploadedBlob = true
 		return nil
 	})
 	if err != nil {
@@ -353,8 +356,13 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusInternalServerError, "blob_store_failed", "failed to store uploaded file")
 			return
 		}
-		if !existed {
-			s.deleteBlobIfUnreferenced(context.Background(), blobKey)
+		if uploadedBlob {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			s.deleteBlobIfUnreferenced(cleanupCtx, blobKey)
+			cancel()
+		}
+		if r.Context().Err() != nil {
+			return
 		}
 		handleDBError(w, err, "failed to record uploaded attachment")
 		return
@@ -372,18 +380,19 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// deleteBlobIfUnreferenced is a best-effort cleanup helper used only when a brand-new upload's DB
-// insert fails before any row was committed.
+// deleteBlobIfUnreferenced is a best-effort cleanup helper used only when an upload's DB insert
+// fails before any row was committed. It holds the per-blob advisory lock across the reference
+// count check and storage delete so it can never remove bytes claimed by a concurrent upload.
 func (s *Server) deleteBlobIfUnreferenced(ctx context.Context, blobKey string) {
-	if s.blobs == nil || strings.TrimSpace(blobKey) == "" {
+	if s.blobs == nil || s.db == nil || strings.TrimSpace(blobKey) == "" {
 		return
 	}
-	if s.db != nil {
-		if refs, err := s.db.CountUploadedAttachmentsByBlobKey(ctx, blobKey); err != nil || refs > 0 {
-			return
+	_, _ = s.db.DeleteUnreferencedAttachmentBlobWithLock(ctx, blobKey, func(lockCtx context.Context) error {
+		if err := s.blobs.Delete(lockCtx, blobKey); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
+			return err
 		}
-	}
-	_ = s.blobs.Delete(ctx, blobKey)
+		return nil
+	})
 }
 
 // streamUploadedAttachment streams a stored blob to w with XSS-safe headers.
@@ -476,37 +485,57 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 	}
 
 	// Byte-range downloads on non-seekable remote stores (S3/R2) use Store.GetRange directly.
+	// Honor If-Range (RFC 9110 §13.1.5): if present and not matching our strong ETag or
+	// Last-Modified validator, ignore Range and fall through to serve the full 200 OK body.
 	if rngHdr := strings.TrimSpace(r.Header.Get("Range")); rngHdr != "" && s.blobs.Kind() != blobstore.DriverLocal {
-		if rng, ok := blobstore.ParseHTTPRange(rngHdr); ok {
-			ro, err := s.blobs.GetRange(r.Context(), row.BlobKey, rng)
-			if err != nil {
-				forbidCaching(w.Header())
-				if errors.Is(err, blobstore.ErrNotFound) {
-					writeError(w, http.StatusNotFound, "not_found", "attachment not found")
-					return
-				}
-				if errors.Is(err, blobstore.ErrInvalidRange) {
-					w.Header().Del("Content-Disposition")
-					if row.SizeBytes >= 0 {
-						w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", row.SizeBytes))
+		if requestIfRangeMatches(r, etag, modtime) {
+			if rng, ok := blobstore.ParseHTTPRange(rngHdr); ok {
+				ro, err := s.blobs.GetRange(r.Context(), row.BlobKey, rng)
+				if err != nil {
+					forbidCaching(w.Header())
+					if errors.Is(err, blobstore.ErrNotFound) {
+						writeError(w, http.StatusNotFound, "not_found", "attachment not found")
+						return
 					}
-					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+					if errors.Is(err, blobstore.ErrInvalidRange) {
+						w.Header().Del("Content-Disposition")
+						if row.SizeBytes >= 0 {
+							w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", row.SizeBytes))
+						}
+						w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+						return
+					}
+					writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read attachment range")
 					return
 				}
-				writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read attachment range")
-				return
+				if hasValidatedPartialRange(ro, rng) {
+					defer ro.Body.Close()
+					w.Header().Set("Accept-Ranges", "bytes")
+					w.Header().Set("Content-Range", ro.ContentRange)
+					if ro.Length >= 0 {
+						w.Header().Set("Content-Length", strconv.FormatInt(ro.Length, 10))
+					}
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = io.Copy(w, ro.Body)
+					return
+				}
+				// Upstream returned 200 OK (non-partial) instead of 206 Partial Content:
+				// stream the full representation as 200 OK without Content-Range.
+				if ro.ContentRange == "" {
+					defer ro.Body.Close()
+					w.Header().Set("Accept-Ranges", "bytes")
+					if ro.Length >= 0 {
+						w.Header().Set("Content-Length", strconv.FormatInt(ro.Length, 10))
+					} else if row.SizeBytes >= 0 {
+						w.Header().Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
+					}
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.Copy(w, ro.Body)
+					return
+				}
+				// Non-empty but unvalidated Content-Range: discard and fall through to full 200 OK.
+				_ = ro.Body.Close()
 			}
-			defer ro.Body.Close()
-			w.Header().Set("Accept-Ranges", "bytes")
-			if ro.ContentRange != "" {
-				w.Header().Set("Content-Range", ro.ContentRange)
-			}
-			if ro.Length >= 0 {
-				w.Header().Set("Content-Length", strconv.FormatInt(ro.Length, 10))
-			}
-			w.WriteHeader(http.StatusPartialContent)
-			_, _ = io.Copy(w, ro.Body)
-			return
 		}
 	}
 
@@ -534,6 +563,69 @@ func (s *Server) streamUploadedAttachment(w http.ResponseWriter, r *http.Request
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, rc)
+}
+
+// requestIfRangeMatches evaluates HTTP If-Range per RFC 9110 §13.1.5.
+// Returns true when If-Range is absent or strongly matches etag or modtime; returns false when
+// Range must be ignored and the full 200 OK response served instead.
+func requestIfRangeMatches(r *http.Request, etag string, modtime time.Time) bool {
+	vals := r.Header.Values("If-Range")
+	if len(vals) == 0 {
+		return true
+	}
+	if len(vals) > 1 {
+		return false
+	}
+	ir := strings.TrimSpace(vals[0])
+	if ir == "" {
+		return true
+	}
+	if r.Method != http.MethodGet {
+		return false
+	}
+	// Entity-tag form: RFC 9110 §13.1.5 requires strong comparison (weak ETags never match).
+	if strings.HasPrefix(ir, `"`) || strings.HasPrefix(ir, "W/") || strings.HasPrefix(ir, "w/") {
+		if strings.HasPrefix(ir, "W/") || strings.HasPrefix(ir, "w/") {
+			return false
+		}
+		if len(ir) < 2 || !strings.HasSuffix(ir, `"`) {
+			return false
+		}
+		et := strings.TrimSpace(etag)
+		if et == "" || strings.HasPrefix(et, "W/") || strings.HasPrefix(et, "w/") ||
+			len(et) < 2 || !strings.HasPrefix(et, `"`) || !strings.HasSuffix(et, `"`) {
+			return false
+		}
+		return ir == et
+	}
+	// HTTP-date form: exact second match against Last-Modified (RFC 9110 §13.1.5).
+	if modtime.IsZero() || modtime.Unix() <= 0 {
+		return false
+	}
+	t, err := http.ParseTime(ir)
+	if err != nil {
+		return false
+	}
+	return modtime.UTC().Truncate(time.Second).Equal(t.UTC().Truncate(time.Second))
+}
+
+func hasValidatedPartialRange(ro *blobstore.RangeObject, rng blobstore.ByteRange) bool {
+	if ro == nil || strings.TrimSpace(ro.ContentRange) == "" {
+		return false
+	}
+	start, end, total, ok := blobstore.ParseContentRange(ro.ContentRange)
+	if !ok {
+		return false
+	}
+	wantStart, wantEnd, err := blobstore.ResolveRange(rng, total)
+	if err != nil || start != wantStart || end != wantEnd {
+		return false
+	}
+	expectedLen := end - start + 1
+	if ro.Length >= 0 && ro.Length != expectedLen {
+		return false
+	}
+	return true
 }
 
 // uploadedAttachmentValidators returns the strong ETag (content sha256, or a digest of the

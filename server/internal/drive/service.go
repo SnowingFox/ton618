@@ -7,7 +7,6 @@ import (
 	"io"
 	"log"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
@@ -22,41 +21,6 @@ type Service struct {
 	blobs        blobstore.Store
 	defaultQuota int64
 	onChanged    func(workspaceID, captainID string)
-
-	// blobLocks serializes blob writes + DB commits against orphan blob GC per content key so a
-	// concurrent delete can never remove a blob out from under an in-flight PutFile.
-	blobLocksMu sync.Mutex
-	blobLocks   map[string]*blobLockEntry
-}
-
-type blobLockEntry struct {
-	mu   sync.Mutex
-	refs int
-}
-
-func (s *Service) lockBlobKey(key string) func() {
-	s.blobLocksMu.Lock()
-	if s.blobLocks == nil {
-		s.blobLocks = make(map[string]*blobLockEntry)
-	}
-	entry, ok := s.blobLocks[key]
-	if !ok {
-		entry = &blobLockEntry{}
-		s.blobLocks[key] = entry
-	}
-	entry.refs++
-	s.blobLocksMu.Unlock()
-
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
-		s.blobLocksMu.Lock()
-		entry.refs--
-		if entry.refs == 0 {
-			delete(s.blobLocks, key)
-		}
-		s.blobLocksMu.Unlock()
-	}
 }
 
 // Options configures a Drive Service.
@@ -147,7 +111,9 @@ func (s *Service) PutFile(ctx context.Context, in PutFileInput) (protocol.DriveE
 
 	mimeType := DetectMIME(cleanPath, in.DeclaredMIME, sp.head)
 
-	// Enforce workspace storage quota (deduplicated bytes already stored in the workspace cost 0).
+	// Fast pre-check before touching object storage so clearly over-quota uploads fail quickly.
+	// Authoritative serialized quota enforcement runs inside UpsertDriveFile under a per-workspace
+	// PostgreSQL advisory lock so concurrent uploads can never exceed the workspace quota.
 	quota := s.WorkspaceQuotaBytes(ctx, in.WorkspaceID)
 	if quota > 0 && sp.size > 0 {
 		alreadyHeld, err := s.db.WorkspaceHasDriveSHA256(ctx, in.WorkspaceID, sp.sha256)
@@ -166,28 +132,39 @@ func (s *Service) PutFile(ctx context.Context, in PutFileInput) (protocol.DriveE
 	}
 
 	blobKey := DriveBlobKey(in.WorkspaceID, sp.sha256)
-	unlockBlob := s.lockBlobKey(blobKey)
-	if _, err := storeSpooled(ctx, s.blobs, blobKey, mimeType, sp); err != nil {
-		unlockBlob()
-		return protocol.DriveEntry{}, false, fmt.Errorf("store drive blob: %w", err)
-	}
-
+	var blobTouched bool
 	entry, unchanged, err := s.db.UpsertDriveFile(ctx, db.DrivePutParams{
-		WorkspaceID: in.WorkspaceID,
-		Scope:       protocol.DriveScopeCaptain,
-		CaptainID:   in.CaptainID,
-		Path:        cleanPath,
-		SHA256:      sp.sha256,
-		BlobKey:     blobKey,
-		SizeBytes:   sp.size,
-		MimeType:    mimeType,
-		Author:      in.Author,
-		Note:        in.Note,
+		WorkspaceID:         in.WorkspaceID,
+		Scope:               protocol.DriveScopeCaptain,
+		CaptainID:           in.CaptainID,
+		Path:                cleanPath,
+		SHA256:              sp.sha256,
+		BlobKey:             blobKey,
+		SizeBytes:           sp.size,
+		MimeType:            mimeType,
+		Author:              in.Author,
+		Note:                in.Note,
+		WorkspaceQuotaBytes: quota,
+		EnsureBlob: func(cbCtx context.Context) error {
+			blobTouched = true
+			if _, putErr := storeSpooled(cbCtx, s.blobs, blobKey, mimeType, sp); putErr != nil {
+				return fmt.Errorf("store drive blob: %w", putErr)
+			}
+			return nil
+		},
 	})
-	unlockBlob()
 	if err != nil {
-		// Clean up newly uploaded blob if DB write failed and nothing references it.
-		s.cleanupOrphanBlobs(context.Background(), []string{blobKey})
+		// Clean up newly uploaded blob under the shared per-blob advisory lock if DB commit failed
+		// (e.g. concurrent quota rejection or path conflict) and nothing references it.
+		if blobTouched {
+			s.CleanupOrphanBlobs(context.Background(), []string{blobKey})
+		}
+		if errors.Is(err, db.ErrDriveQuotaExceeded) {
+			return protocol.DriveEntry{}, false, fmt.Errorf("%w: %v", ErrQuotaExceeded, err)
+		}
+		if errors.Is(err, db.ErrDriveInvalidPath) {
+			return protocol.DriveEntry{}, false, fmt.Errorf("%w: %v", ErrInvalidPath, err)
+		}
 		return protocol.DriveEntry{}, false, err
 	}
 	hydrateEntryURL(&entry)
@@ -317,7 +294,7 @@ func (s *Service) Stat(ctx context.Context, captainID, rawPath string) (protocol
 			return protocol.DriveStatResponse{}, err
 		}
 		for i := range versions {
-			versions[i].URL = VersionContentURL(captainID, cleanPath, versions[i].Version)
+			versions[i].URL = VersionContentURLWithSHA(captainID, cleanPath, versions[i].Version, versions[i].SHA256)
 		}
 	} else {
 		versions = []protocol.DriveEntryVersion{}
@@ -339,7 +316,7 @@ func (s *Service) ListVersions(ctx context.Context, captainID, rawPath string) (
 		return nil, err
 	}
 	for i := range versions {
-		versions[i].URL = VersionContentURL(captainID, cleanPath, versions[i].Version)
+		versions[i].URL = VersionContentURLWithSHA(captainID, cleanPath, versions[i].Version, versions[i].SHA256)
 	}
 	return versions, nil
 }
@@ -467,9 +444,12 @@ func (s *Service) Move(ctx context.Context, workspaceID, captainID, rawFrom, raw
 	}
 	moved, candidateBlobs, err := s.db.MoveDriveEntry(ctx, captainID, fromPath, toPath, overwrite, author)
 	if err != nil {
+		if errors.Is(err, db.ErrDriveInvalidPath) {
+			return protocol.DriveEntry{}, fmt.Errorf("%w: %v", ErrInvalidPath, err)
+		}
 		return protocol.DriveEntry{}, err
 	}
-	s.cleanupOrphanBlobs(ctx, candidateBlobs)
+	s.CleanupOrphanBlobs(ctx, candidateBlobs)
 	hydrateEntryURL(&moved)
 	s.notifyChanged(workspaceID, captainID)
 	return moved, nil
@@ -510,32 +490,80 @@ func (s *Service) Delete(ctx context.Context, workspaceID, captainID, rawPath st
 	if err != nil {
 		return 0, err
 	}
-	s.cleanupOrphanBlobs(ctx, candidateBlobs)
+	s.CleanupOrphanBlobs(ctx, candidateBlobs)
 	if deleted > 0 {
 		s.notifyChanged(workspaceID, captainID)
 	}
 	return deleted, nil
 }
 
-func (s *Service) cleanupOrphanBlobs(ctx context.Context, keys []string) {
+// CleanupOrphanBlobs acquires the shared per-blob-key PostgreSQL advisory lock for each candidate
+// blob key, confirms no row in uploaded_attachments, drive_entry_versions, or drive_entries still
+// references it, and deletes the blob from object storage while still holding the lock.
+func (s *Service) CleanupOrphanBlobs(ctx context.Context, keys []string) {
 	if len(keys) == 0 || !s.Ready() {
 		return
 	}
 	for _, k := range keys {
-		unlock := s.lockBlobKey(k)
-		unref, err := s.db.FindUnreferencedDriveBlobKeys(ctx, []string{k})
-		if err != nil {
-			unlock()
-			log.Printf("drive: check unreferenced blob %s: %v", k, err)
+		k = strings.TrimSpace(k)
+		if k == "" {
 			continue
 		}
-		if len(unref) > 0 {
-			if err := s.blobs.Delete(ctx, k); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
-				log.Printf("drive: delete unreferenced blob %s: %v", k, err)
+		if _, err := s.db.DeleteOrphanDriveBlobWithLock(ctx, k, func(delCtx context.Context) error {
+			err := s.blobs.Delete(delCtx, k)
+			if errors.Is(err, blobstore.ErrNotFound) {
+				return nil
 			}
+			return err
+		}); err != nil {
+			log.Printf("drive: cleanup orphan blob %s: %v", k, err)
 		}
-		unlock()
 	}
+}
+
+// CanShareCaptainDrive reports whether thread's readers are a subset of captain's readers,
+// so syncing captain's Drive into thread's sandbox cannot expose a private captain's Drive
+// to users who cannot read the captain.
+func CanShareCaptainDrive(thread, captain protocol.Thread) bool {
+	if captain.ID == "" || thread.WorkspaceID != captain.WorkspaceID {
+		return false
+	}
+	if thread.ID == captain.ID {
+		return true
+	}
+	if captain.Visibility != "private" {
+		return true
+	}
+	if strings.TrimSpace(captain.CreatedByUserID) == "" {
+		return true
+	}
+	if thread.Visibility != "private" {
+		return false
+	}
+	threadCreator := strings.TrimSpace(thread.CreatedByUserID)
+	if threadCreator == "" {
+		return false
+	}
+	allowed := make(map[string]struct{}, 1+len(captain.EditorUserIDs))
+	allowed[strings.TrimSpace(captain.CreatedByUserID)] = struct{}{}
+	for _, ed := range captain.EditorUserIDs {
+		if id := strings.TrimSpace(ed); id != "" {
+			allowed[id] = struct{}{}
+		}
+	}
+	if _, ok := allowed[threadCreator]; !ok {
+		return false
+	}
+	for _, ed := range thread.EditorUserIDs {
+		id := strings.TrimSpace(ed)
+		if id == "" {
+			continue
+		}
+		if _, ok := allowed[id]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func hydrateEntryURL(e *protocol.DriveEntry) {

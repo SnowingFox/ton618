@@ -780,7 +780,15 @@ export const TurnView = React.memo(function TurnView({
   const handleUrlClick = React.useCallback(
     (url: string) => {
       const driveRef = parseDriveFileHref(url);
-      if (driveRef && driveRef.captainId === threadId) {
+      // Open unversioned same-captain Drive links inside the Drive panel; preserve pinned
+      // historical revisions (`?v=N`), download links, and other captains' links by opening
+      // the exact URL directly so `?v=N` is never dropped.
+      if (
+        driveRef &&
+        driveRef.captainId === threadId &&
+        driveRef.version === undefined &&
+        !driveRef.download
+      ) {
         getWorkspacePanelStore().openDriveFile(threadId, driveRef.path, { isBot: true });
         useShellStore.getState().setBotWorkspacePanelOpen(threadId, true);
         return;
@@ -795,13 +803,17 @@ export const TurnView = React.memo(function TurnView({
 
   const handleFileClick = React.useCallback(
     (path: string, opts?: { isDir?: boolean }) => {
+      if (parseDriveFileHref(path) !== null || isServerAssetSrc(path)) {
+        handleUrlClick(path);
+        return;
+      }
       if (onOpenFile) {
         onOpenFile(path, opts);
       } else {
         onOpenDiff?.(path);
       }
     },
-    [onOpenFile, onOpenDiff],
+    [handleUrlClick, onOpenFile, onOpenDiff],
   );
 
   // 1. De-duplicate background work (task blocks win over their tool calls) and

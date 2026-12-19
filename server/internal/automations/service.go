@@ -203,11 +203,12 @@ func (s *Service) Tick(ctx context.Context) {
 			s.fireTrigger(ctx, t, now)
 		}
 	}
-	if retries, err := s.db.ClaimDueAutomationRetries(ctx, now, 50); err != nil {
-		s.logf("automations: claim due retries: %v", err)
+	s.resumeQueuedRetries(ctx)
+	if retries, err := s.db.ListDueAutomationRetries(ctx, now, 50); err != nil {
+		s.logf("automations: list due retries: %v", err)
 	} else {
 		for _, r := range retries {
-			s.fireRetry(ctx, r)
+			s.fireRetry(ctx, r, now)
 		}
 	}
 	if wakes, err := s.db.ClaimDueWakeups(ctx, now, 50); err != nil {
@@ -352,8 +353,15 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 	}
 	isTest := in.TriggerKind == "test"
 	isRetry := in.TriggerKind == "retry"
-	if a.MaxRunsPerDay > 0 && !isTest && !isRetry {
-		n, err := s.db.CountAutomationRunsSince(ctx, a.ID, startOfDay(now, dayZone(a)))
+	if a.MaxRunsPerDay > 0 && !isTest {
+		dayStart := startOfDay(now, dayZone(a))
+		var n int
+		var err error
+		if isRetry {
+			n, err = s.db.CountActiveOrCompletedAutomationRunsSince(ctx, a.ID, dayStart)
+		} else {
+			n, err = s.db.CountAutomationRunsSince(ctx, a.ID, dayStart)
+		}
 		if err != nil {
 			return db.AutomationRunRow{}, err
 		}
@@ -373,11 +381,17 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 	if err != nil {
 		return db.AutomationRunRow{}, err
 	}
-	run = created
+	return s.deliverRun(ctx, a, created, in)
+}
+
+// deliverRun executes a persisted `queued` automation run (re-checking run-as access, creating or
+// finding the run thread, delivering the prompt, and scheduling a quota retry on 429 failures).
+func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.AutomationRunRow, in LaunchInput) (db.AutomationRunRow, error) {
+	isTest := in.TriggerKind == "test"
 	fail := func(reason string, allowRetry bool) (db.AutomationRunRow, error) {
 		_ = s.db.UpdateAutomationRun(ctx, run.ID, string(protocol.AutomationRunFailed), reason, run.ThreadID, run.TurnID)
 		run.Status, run.Reason = string(protocol.AutomationRunFailed), reason
-		if allowRetry && s.maybeScheduleQuotaRetry(ctx, a, &run, "") {
+		if allowRetry && s.maybeScheduleQuotaRetry(ctx, a.ID, &run, "") {
 			s.broadcastRun(ctx, a, run.ID)
 			return run, nil
 		}
@@ -580,7 +594,7 @@ func (s *Service) finalizeRuns(ctx context.Context) {
 		}
 		retrying := false
 		if r.Status == string(protocol.AutomationRunFailed) && r.TurnStatus == "failed" {
-			retrying = s.maybeScheduleQuotaRetry(ctx, a, &r.AutomationRunRow, r.TurnErrorCode)
+			retrying = s.maybeScheduleQuotaRetry(ctx, a.ID, &r.AutomationRunRow, r.TurnErrorCode)
 		}
 		s.broadcastRun(ctx, a, r.ID)
 		if r.Status == string(protocol.AutomationRunFailed) && !retrying {
@@ -590,15 +604,18 @@ func (s *Service) finalizeRuns(ctx context.Context) {
 }
 
 // maybeScheduleQuotaRetry schedules an automatic retry after the quota reset time when a run
-// failed due to quota/429 and has retry budget left. Returns true when a retry was scheduled.
-func (s *Service) maybeScheduleQuotaRetry(ctx context.Context, a db.AutomationRecord, run *db.AutomationRunRow, errorCode string) bool {
-	if !a.Enabled || (a.Approval != "" && a.Approval != string(protocol.AutomationApprovalApproved)) {
-		return false
-	}
+// failed due to quota/429 and has retry budget left. It always reloads the automation from DB
+// and lets ScheduleAutomationRunRetry lock & verify enabled/approval/updated_at + coalesce
+// duplicates atomically inside Postgres. Returns true when a retry was scheduled.
+func (s *Service) maybeScheduleQuotaRetry(ctx context.Context, automationID string, run *db.AutomationRunRow, errorCode string) bool {
 	if run.TriggerKind == "test" || run.RetryCount >= MaxQuotaRetries {
 		return false
 	}
 	if !IsQuotaOrRateLimitError(errorCode, run.Reason) {
+		return false
+	}
+	a, err := s.db.GetAutomationAnyWorkspace(ctx, automationID)
+	if err != nil || !a.Enabled || (a.Approval != "" && a.Approval != string(protocol.AutomationApprovalApproved)) {
 		return false
 	}
 	now := s.now().UTC()
@@ -621,36 +638,78 @@ func (s *Service) maybeScheduleQuotaRetry(ctx context.Context, a db.AutomationRe
 			}
 		}
 	}
-	updatedReason := run.Reason
-	if updatedReason != "" && !strings.Contains(strings.ToLower(updatedReason), "retrying at") {
-		updatedReason += " · retrying at " + retryAt.UTC().Format("15:04 UTC")
-	}
-	if err := s.db.ScheduleAutomationRunRetry(ctx, run.ID, retryAt, updatedReason); err != nil {
+	scheduled, effectiveRetryAt, updatedReason, err := s.db.ScheduleAutomationRunRetry(ctx, a.ID, run.ID, retryAt, now, run.Reason)
+	if err != nil {
 		s.logf("automations: schedule quota retry for run %s: %v", run.ID, err)
 		return false
 	}
-	run.RetryAt = &retryAt
+	if !scheduled {
+		return false
+	}
+	run.RetryAt = &effectiveRetryAt
 	run.Reason = updatedReason
-	if retryAt.Sub(now) < s.tick {
+	if effectiveRetryAt.Sub(now) < s.tick {
 		s.Kick()
 	}
 	return true
 }
 
-func (s *Service) fireRetry(ctx context.Context, prev db.AutomationRunRow) {
+// resumeQueuedRetries delivers any durable replacement retry runs left in `queued` state with
+// turn_id IS NULL after a process crash or restart.
+func (s *Service) resumeQueuedRetries(ctx context.Context) {
+	queued, err := s.db.ListQueuedAutomationRetries(ctx, 50)
+	if err != nil {
+		s.logf("automations: list queued retries: %v", err)
+		return
+	}
+	for _, r := range queued {
+		a, err := s.db.GetAutomationAnyWorkspace(ctx, r.AutomationID)
+		if err != nil || !a.Enabled || (a.Approval != "" && a.Approval != string(protocol.AutomationApprovalApproved)) || a.UpdatedAt.After(r.CreatedAt) {
+			_ = s.db.UpdateAutomationRun(ctx, r.ID, string(protocol.AutomationRunSkipped), "Automation disabled", "", "")
+			continue
+		}
+		if suppressed, err := s.db.HasActiveOrSucceededAutomationRunSince(ctx, a.ID, r.CreatedAt, r.ID); err == nil && suppressed {
+			_ = s.db.UpdateAutomationRun(ctx, r.ID, string(protocol.AutomationRunSkipped), "Superseded by a newer run", "", "")
+			continue
+		}
+		if _, err := s.deliverRun(ctx, a, r, LaunchInput{
+			TriggerID:    r.TriggerID,
+			TriggerKind:  "retry",
+			ScheduledFor: r.ScheduledFor,
+			Folded:       r.Folded,
+			RetryCount:   r.RetryCount,
+		}); err != nil {
+			s.logf("automations: resume retry %s (attempt %d): %v", a.ID, r.RetryCount, err)
+		}
+	}
+}
+
+func (s *Service) fireRetry(ctx context.Context, prev db.AutomationRunRow, now time.Time) {
 	a, err := s.db.GetAutomationAnyWorkspace(ctx, prev.AutomationID)
 	if err != nil || !a.Enabled || (a.Approval != "" && a.Approval != string(protocol.AutomationApprovalApproved)) {
 		return
 	}
-	if done, err := s.db.HasSucceededAutomationRunSince(ctx, a.ID, prev.CreatedAt); err == nil && done {
+	dayStart := startOfDay(now, dayZone(a))
+	res, err := s.db.ClaimAndEnqueueAutomationRetry(ctx, a.ID, prev.ID, now, dayStart, SkipReasonCap(a.MaxRunsPerDay))
+	if err != nil {
+		s.logf("automations: claim retry %s: %v", a.ID, err)
 		return
 	}
-	if _, err := s.Launch(ctx, a, LaunchInput{
-		TriggerID:   prev.TriggerID,
-		TriggerKind: "retry",
-		RetryCount:  prev.RetryCount + 1,
-	}); err != nil && !errors.Is(err, db.ErrDuplicateRun) {
-		s.logf("automations: retry %s (attempt %d): %v", a.ID, prev.RetryCount+1, err)
+	if res.SkippedRun != nil {
+		s.broadcastRun(ctx, a, res.SkippedRun.ID)
+		return
+	}
+	if res.Run == nil {
+		return
+	}
+	if _, err := s.deliverRun(ctx, a, *res.Run, LaunchInput{
+		TriggerID:    res.Run.TriggerID,
+		TriggerKind:  "retry",
+		ScheduledFor: res.Run.ScheduledFor,
+		Folded:       res.Run.Folded,
+		RetryCount:   res.Run.RetryCount,
+	}); err != nil {
+		s.logf("automations: retry %s (attempt %d): %v", a.ID, res.Run.RetryCount, err)
 	}
 }
 

@@ -45,6 +45,7 @@ import {
   classifyDesktopError,
   desktopReconnectDelayMs,
   desktopStatusMeta,
+  handleInboundRemoteClipboard,
   shouldResizeDesktop,
   type DesktopErrorView,
   type DesktopGeometry,
@@ -502,11 +503,7 @@ export function DesktopTab({
 
         const onClipboard = (ev: CustomEvent<{ text: string }>) => {
           if (cancelled || rfbRef.current !== rfb) return;
-          const text = ev.detail?.text ?? "";
-          setRemoteClipboard(text);
-          if (text && typeof document !== "undefined" && document.hasFocus()) {
-            void copyText(text);
-          }
+          handleInboundRemoteClipboard(ev.detail?.text, setRemoteClipboard);
         };
 
         rfb.addEventListener("connect", onConnect);

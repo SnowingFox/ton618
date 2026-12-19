@@ -225,6 +225,7 @@ function VersionHistoryPopover({
               const isViewing = (activeVersion ?? entry.version) === ver.version;
               const downloadHref = api.driveFileUrl(captainId, entry.path, {
                 version: ver.version,
+                sha: ver.sha256 || undefined,
                 download: true,
               });
               return (
@@ -314,6 +315,7 @@ function VersionHistoryPopover({
 function DriveFilePreviewPane({
   captainId,
   path,
+  initialVersion,
   canEdit,
   onBack,
   onSelectPath,
@@ -322,9 +324,10 @@ function DriveFilePreviewPane({
 }: {
   captainId: string;
   path: string;
+  initialVersion?: number | null;
   canEdit: boolean;
   onBack: () => void;
-  onSelectPath: (nextPath: string) => void;
+  onSelectPath: (nextPath: string, version?: number | null) => void;
   onRequestMove: (entry: DriveEntry) => void;
   onDelete: (entry: DriveEntry) => void;
 }): React.JSX.Element {
@@ -332,16 +335,16 @@ function DriveFilePreviewPane({
   const platform = usePlatform();
   const statQuery = useDriveStat(captainId, path);
   const restoreMutation = useRestoreDriveVersion();
-  const [previewVersion, setPreviewVersion] = React.useState<number | null>(null);
+  const [previewVersion, setPreviewVersion] = React.useState<number | null>(initialVersion ?? null);
   const [mdMode, setMdMode] = React.useState<"rendered" | "raw">("rendered");
   const [copiedLink, setCopiedLink] = React.useState(false);
   const [lightboxOpen, setLightboxOpen] = React.useState(false);
 
   React.useEffect(() => {
-    setPreviewVersion(null);
+    setPreviewVersion(initialVersion ?? null);
     setMdMode("rendered");
     setLightboxOpen(false);
-  }, [path]);
+  }, [path, initialVersion]);
 
   const entry = statQuery.data?.entry;
   const versions = statQuery.data?.versions ?? [];
@@ -372,9 +375,11 @@ function DriveFilePreviewPane({
   const effectiveVersion = previewVersion ?? entry?.version;
   const fileUrl = api.driveFileUrl(captainId, path, {
     version: effectiveVersion,
+    sha: effectiveSha || undefined,
   });
   const downloadUrl = api.driveFileUrl(captainId, path, {
     version: effectiveVersion,
+    sha: effectiveSha || undefined,
     download: true,
   });
   const canonicalPathUrl = buildDriveFilePath(captainId, path, {
@@ -389,8 +394,8 @@ function DriveFilePreviewPane({
   const handlePreviewUrlClick = React.useCallback(
     (url: string) => {
       const driveRef = parseDriveFileHref(url);
-      if (driveRef && driveRef.captainId === captainId) {
-        onSelectPath(driveRef.path);
+      if (driveRef && driveRef.captainId === captainId && !driveRef.download) {
+        onSelectPath(driveRef.path, driveRef.version ?? null);
         return;
       }
       const resolved = isServerAssetSrc(url)
@@ -865,6 +870,7 @@ export function CaptainDriveTab({
   const api = useApi();
   const [currentDir, setCurrentDir] = React.useState("");
   const [selectedPath, setSelectedPath] = React.useState<string | null>(null);
+  const [selectedVersion, setSelectedVersion] = React.useState<number | null>(null);
   const [viewMode, setViewMode] = React.useState<DriveViewMode>("grid");
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
@@ -887,6 +893,7 @@ export function CaptainDriveTab({
       prevCaptainRef.current = captainId;
       setCurrentDir("");
       setSelectedPath(null);
+      setSelectedVersion(null);
       setSearchQuery("");
       setSearchOpen(false);
     }
@@ -895,6 +902,7 @@ export function CaptainDriveTab({
     if (!clean) return;
     setCurrentDir(driveParentPath(clean));
     setSelectedPath(clean);
+    setSelectedVersion(null);
     onInitialPathHandled?.();
   }, [captainId, initialPath, onInitialPathHandled]);
 
@@ -1088,11 +1096,16 @@ export function CaptainDriveTab({
         <DriveFilePreviewPane
           captainId={captainId}
           path={selectedPath}
+          initialVersion={selectedVersion}
           canEdit={canEdit}
-          onBack={() => setSelectedPath(null)}
-          onSelectPath={(nextPath) => {
+          onBack={() => {
+            setSelectedPath(null);
+            setSelectedVersion(null);
+          }}
+          onSelectPath={(nextPath, nextVersion) => {
             setCurrentDir(driveParentPath(nextPath));
             setSelectedPath(nextPath);
+            setSelectedVersion(nextVersion ?? null);
           }}
           onRequestMove={openMoveDialog}
           onDelete={handleDeleteEntry}
@@ -1351,7 +1364,10 @@ export function CaptainDriveTab({
                   const isFolder = cat === "folder";
                   const thumbSrc =
                     cat === "image"
-                      ? api.driveFileUrl(captainId, entry.path, { version: entry.version })
+                      ? api.driveFileUrl(captainId, entry.path, {
+                          version: entry.version,
+                          sha: entry.sha256 || undefined,
+                        })
                       : null;
                   return (
                     <div
@@ -1367,6 +1383,7 @@ export function CaptainDriveTab({
                             setSearchQuery("");
                           } else {
                             setSelectedPath(entry.path);
+                            setSelectedVersion(null);
                           }
                         }}
                         title={entry.path}
@@ -1443,7 +1460,10 @@ export function CaptainDriveTab({
                   const isFolder = cat === "folder";
                   const thumbSrc =
                     cat === "image"
-                      ? api.driveFileUrl(captainId, entry.path, { version: entry.version })
+                      ? api.driveFileUrl(captainId, entry.path, {
+                          version: entry.version,
+                          sha: entry.sha256 || undefined,
+                        })
                       : null;
                   return (
                     <div
@@ -1459,6 +1479,7 @@ export function CaptainDriveTab({
                             setSearchQuery("");
                           } else {
                             setSelectedPath(entry.path);
+                            setSelectedVersion(null);
                           }
                         }}
                         title={entry.path}

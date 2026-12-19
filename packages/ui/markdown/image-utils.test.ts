@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import { matchFileLink } from "./Markdown"
 import {
   isLocalImageSrc,
   isServerAssetSrc,
@@ -63,16 +64,49 @@ describe("threadImageUrl", () => {
 })
 
 describe("parseDriveFileHref", () => {
-  test("extracts captainId and decoded path from Drive links", () => {
+  test("extracts captainId, decoded path, and version/sha/download query params from Drive links", () => {
     expect(parseDriveFileHref("/api/drive/cap-1/files/renders/shot%2001.png?v=2")).toEqual({
       captainId: "cap-1",
       path: "renders/shot 01.png",
+      version: 2,
+    })
+    expect(
+      parseDriveFileHref("/api/drive/cap-1/files/reports/audit.md?v=3&sha=deadbeef&download=1"),
+    ).toEqual({
+      captainId: "cap-1",
+      path: "reports/audit.md",
+      version: 3,
+      sha: "deadbeef",
+      download: true,
     })
     expect(parseDriveFileHref("https://ton618.example/api/drive/cap-1/files/reports/audit.md")).toEqual({
       captainId: "cap-1",
       path: "reports/audit.md",
     })
+    expect(parseDriveFileHref("/api/drive/cap-1/files/reports/audit.md?v=0")).toEqual({
+      captainId: "cap-1",
+      path: "reports/audit.md",
+    })
+    expect(parseDriveFileHref("/api/drive/cap-1/files/reports/audit.md?v=abc")).toEqual({
+      captainId: "cap-1",
+      path: "reports/audit.md",
+    })
     expect(parseDriveFileHref("/api/threads/t1/image?path=a.png")).toBeNull()
+  })
+})
+
+describe("matchFileLink", () => {
+  test("does not hijack Drive or server asset links as local workspace files", () => {
+    expect(matchFileLink("/api/drive/cap-1/files/reports/audit.md")).toBeNull()
+    expect(matchFileLink("/api/drive/cap-1/files/reports/audit.md?v=1")).toBeNull()
+    expect(matchFileLink("/api/drive/cap-1/files/reports/")).toBeNull()
+    expect(matchFileLink("/api/attachments/att-1/notes.md")).toBeNull()
+  })
+
+  test("still matches ordinary workspace file and directory links", () => {
+    expect(matchFileLink("src/app.ts")).toEqual({ isDir: false })
+    expect(matchFileLink("/tmp/notes.md")).toEqual({ isDir: false })
+    expect(matchFileLink("packages/ui/")).toEqual({ isDir: true })
   })
 })
 

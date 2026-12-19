@@ -3,8 +3,13 @@ import * as React from "react";
 import { Plus, RotateCw } from "lucide-react";
 import {
   buildCloudSandboxWsUrl,
+  isCloudSandboxTerminal,
+  queryKeys,
+  useApi,
+  useCore,
   usePlatform,
   useWakeThreadSandbox,
+  type CloudSandbox,
 } from "@ton618/core";
 import {
   Button,
@@ -15,15 +20,22 @@ import {
   cn,
   copyText,
   readClipboardText,
+  toast,
 } from "@ton618/ui";
 import type { Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import { MACHINE_STATE_COPY, MachineConnectingState } from "./machine-state";
 import {
+  SHELL_WS_CLOSE_DETACH,
   buildShellTerminalTheme,
+  chunkShellInputBytes,
   classifyShellKeyEvent,
+  closeShellSocket,
   deriveShellTabTooltip,
+  encodeShellInputChunks,
   parseShellServerFrame,
+  resolveShellSandboxRecovery,
+  shouldOfferShellWake,
 } from "./shell-model";
 import type { ShellTabId } from "./workspace-panel-store";
 
@@ -83,6 +95,10 @@ export interface ShellTabProps {
   threadId: string;
   /** Null while pending initial wake for a thread without a live sandbox. */
   sandboxId: string | null;
+  /** Live sandbox record for this thread (tracks pause/eviction transitions). */
+  sandbox?: CloudSandbox | null;
+  /** True once the thread's live sandbox query has resolved. */
+  sandboxLoaded?: boolean;
   instance: number;
   /** Whether this tab is currently visible in the workspace panel. */
   active: boolean;
@@ -107,6 +123,8 @@ export function ShellTab({
   tabId,
   threadId,
   sandboxId,
+  sandbox,
+  sandboxLoaded = false,
   instance,
   active,
   readOnly = false,
@@ -116,6 +134,8 @@ export function ShellTab({
   onRegisterTerminate,
 }: ShellTabProps): React.JSX.Element {
   const platform = usePlatform();
+  const api = useApi();
+  const { queryClient } = useCore();
   const wakeSandbox = useWakeThreadSandbox();
 
   const [phase, setPhase] = React.useState<ShellPhase>(sandboxId ? "connecting" : "waking");
@@ -163,8 +183,14 @@ export function ShellTab({
   wakeMutateRef.current = wakeSandbox.mutateAsync;
   const getAuthTokenRef = React.useRef(platform.getAuthToken);
   getAuthTokenRef.current = platform.getAuthToken;
+  const apiRef = React.useRef(api);
+  apiRef.current = api;
+  const queryClientRef = React.useRef(queryClient);
+  queryClientRef.current = queryClient;
   const activeRef = React.useRef(active);
   activeRef.current = active;
+  const phaseRef = React.useRef<ShellPhase>(phase);
+  phaseRef.current = phase;
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -200,11 +226,7 @@ export function ShellTab({
           // Best-effort cleanup on close.
         }
       }
-      try {
-        ws?.close(1000, "tab closed");
-      } catch {
-        // Ignore already-closing sockets.
-      }
+      closeShellSocket(ws, SHELL_WS_CLOSE_DETACH, "tab closed");
     };
     onRegisterTerminate?.(tabId, terminate);
     return () => {
@@ -288,24 +310,27 @@ export function ShellTab({
         return true;
       });
 
-      const encoder = new TextEncoder();
       term.onData((data) => {
         if (readOnlyRef.current) return;
         const ws = wsRef.current;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(encoder.encode(data));
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        for (const chunk of encodeShellInputChunks(data)) {
+          if (ws.readyState !== WebSocket.OPEN) break;
+          ws.send(chunk);
         }
       });
 
       term.onBinary((data) => {
         if (readOnlyRef.current) return;
         const ws = wsRef.current;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          const bytes = new Uint8Array(data.length);
-          for (let i = 0; i < data.length; i += 1) {
-            bytes[i] = data.charCodeAt(i) & 0xff;
-          }
-          ws.send(bytes);
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        const bytes = new Uint8Array(data.length);
+        for (let i = 0; i < data.length; i += 1) {
+          bytes[i] = data.charCodeAt(i) & 0xff;
+        }
+        for (const chunk of chunkShellInputBytes(bytes)) {
+          if (ws.readyState !== WebSocket.OPEN) break;
+          ws.send(chunk);
         }
       });
 
@@ -445,6 +470,46 @@ export function ShellTab({
     void triggerWake();
   }, [sandboxId, triggerWake]);
 
+  // React immediately when the thread's live sandbox ends, sleeps, or disappears (e.g. idle stop
+  // or eviction pushed over cloud_sandbox.updated) instead of letting retries spin on a dead id.
+  const sandboxState = sandbox?.state;
+  const sandboxIdMatches = Boolean(sandbox && sandboxId && sandbox.id === sandboxId);
+  React.useEffect(() => {
+    if (!sandboxId || !sandboxLoaded) return;
+    const currentPhase = phaseRef.current;
+    if (currentPhase !== "connected" && currentPhase !== "reconnecting") return;
+    const ended =
+      !sandbox ||
+      (sandboxIdMatches &&
+        Boolean(sandboxState) &&
+        (isCloudSandboxTerminal(sandboxState!) || sandboxState === "killing"));
+    const sleeping =
+      sandboxIdMatches && (sandboxState === "paused" || sandboxState === "pausing");
+    if (!ended && !sleeping) return;
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    pidRef.current = null;
+    shellSessionCache.delete(sessionKey);
+    const ws = wsRef.current;
+    wsRef.current = null;
+    if (ws) {
+      ws.onclose = null;
+      closeShellSocket(ws, SHELL_WS_CLOSE_DETACH, "sandbox ended");
+    }
+    setPhase("disconnected");
+    setErrorCode(sleeping ? "sandbox_sleeping" : "sandbox_ended");
+    setErrorMessage(sleeping ? "Machine is sleeping" : "Machine ended");
+    updateTooltip(false);
+  }, [sandboxId, sandboxLoaded, sandbox, sandboxIdMatches, sandboxState, sessionKey, updateTooltip]);
+
+  const refreshSandboxRecovery = React.useCallback(async () => {
+    const latest = await apiRef.current.getThreadSandbox(threadId);
+    queryClientRef.current.setQueryData(queryKeys.cloud.thread(threadId), latest);
+    return resolveShellSandboxRecovery(sandboxId, latest);
+  }, [threadId, sandboxId]);
+
   // 2. WebSocket bridge connection: browser ⇄ server ⇄ envd.
   React.useEffect(() => {
     if (!sandboxId || !termReady) return;
@@ -564,6 +629,10 @@ export function ShellTab({
           setPhase("exited");
           break;
         case "error":
+          if (frame.code === "input_buffer_full") {
+            toast.error(frame.message || "Terminal input buffer full — paste too large");
+            break;
+          }
           terminalError = true;
           setErrorCode(frame.code ?? "shell_error");
           setErrorMessage(frame.message ?? "Shell error");
@@ -595,28 +664,58 @@ export function ShellTab({
         return;
       }
 
-      // If we never reached connected on initial dial, the machine may have ended or be unavailable.
-      if (reconnectAttemptRef.current === 0 && !pidRef.current && ev.code !== 1000) {
-        setPhase("disconnected");
-        setErrorCode("connection_closed");
-        setErrorMessage("Couldn't connect to the machine shell.");
-        return;
-      }
+      const scheduleRetryOrDisconnect = () => {
+        if (cancelled || !mountedRef.current || manualCloseRef.current) return;
+        // If we never reached connected on initial dial, the machine may have ended or be unavailable.
+        if (reconnectAttemptRef.current === 0 && !pidRef.current && ev.code !== 1000) {
+          setPhase("disconnected");
+          setErrorCode("connection_closed");
+          setErrorMessage("Couldn't connect to the machine shell.");
+          return;
+        }
+        if (reconnectAttemptRef.current < MAX_AUTO_RECONNECTS) {
+          const delayMs = 1000 * Math.pow(2, reconnectAttemptRef.current);
+          reconnectAttemptRef.current += 1;
+          setPhase("reconnecting");
+          setStatusMessage("Reconnecting…");
+          reconnectTimerRef.current = setTimeout(() => {
+            reconnectTimerRef.current = null;
+            setConnectSeq((n) => n + 1);
+          }, delayMs);
+        } else {
+          setPhase("disconnected");
+          setErrorCode("disconnected");
+          setErrorMessage("Connection lost");
+        }
+      };
 
-      if (reconnectAttemptRef.current < MAX_AUTO_RECONNECTS) {
-        const delayMs = 1000 * Math.pow(2, reconnectAttemptRef.current);
-        reconnectAttemptRef.current += 1;
-        setPhase("reconnecting");
-        setStatusMessage("Reconnecting…");
-        reconnectTimerRef.current = setTimeout(() => {
-          reconnectTimerRef.current = null;
-          setConnectSeq((n) => n + 1);
-        }, delayMs);
-      } else {
-        setPhase("disconnected");
-        setErrorCode("disconnected");
-        setErrorMessage("Connection lost");
-      }
+      // Refresh the thread's live sandbox before retrying so an evicted/replaced sandbox clears
+      // stale PIDs and transitions straight to wakeable/rebind instead of looping on a dead id (Finding #28).
+      void refreshSandboxRecovery()
+        .then((recovery) => {
+          if (cancelled || !mountedRef.current || manualCloseRef.current) return;
+          if (recovery.action === "wake_needed") {
+            pidRef.current = null;
+            shellSessionCache.delete(sessionKey);
+            reconnectAttemptRef.current = 0;
+            setPhase("disconnected");
+            setErrorCode(recovery.errorCode);
+            setErrorMessage(recovery.message);
+            updateTooltip(false);
+            return;
+          }
+          if (recovery.action === "rebind") {
+            pidRef.current = null;
+            shellSessionCache.delete(sessionKey);
+            reconnectAttemptRef.current = 0;
+            onSandboxResolvedRef.current(tabId, recovery.sandboxId);
+            return;
+          }
+          scheduleRetryOrDisconnect();
+        })
+        .catch(() => {
+          scheduleRetryOrDisconnect();
+        });
     };
 
     return () => {
@@ -633,26 +732,44 @@ export function ShellTab({
       if (wsRef.current === ws) {
         wsRef.current = null;
       }
-      try {
-        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-          ws.close(1001, "detached");
-        }
-      } catch {
-        // Ignore close errors.
-      }
+      closeShellSocket(ws, SHELL_WS_CLOSE_DETACH, "detached");
     };
-  }, [sandboxId, termReady, connectSeq, platform.wsBaseUrl, sessionKey, updateTooltip]);
+  }, [sandboxId, termReady, connectSeq, platform.wsBaseUrl, sessionKey, tabId, updateTooltip, refreshSandboxRecovery]);
 
-  const handleReconnect = React.useCallback(() => {
+  const handleReconnect = React.useCallback(async () => {
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
     reconnectAttemptRef.current = 0;
-    if (!sandboxId || errorCode === "sandbox_ended" || errorCode === "wake_failed") {
+    if (
+      !sandboxId ||
+      errorCode === "sandbox_ended" ||
+      errorCode === "sandbox_sleeping" ||
+      errorCode === "wake_failed"
+    ) {
+      pidRef.current = null;
       shellSessionCache.delete(sessionKey);
       void triggerWake();
       return;
+    }
+    try {
+      const recovery = await refreshSandboxRecovery();
+      if (!mountedRef.current) return;
+      if (recovery.action === "wake_needed") {
+        pidRef.current = null;
+        shellSessionCache.delete(sessionKey);
+        void triggerWake();
+        return;
+      }
+      if (recovery.action === "rebind") {
+        pidRef.current = null;
+        shellSessionCache.delete(sessionKey);
+        onSandboxResolvedRef.current(tabId, recovery.sandboxId);
+        return;
+      }
+    } catch {
+      // Fall through to redialing current sandbox if status lookup itself failed transiently.
     }
     if (phase === "exited") {
       pidRef.current = null;
@@ -660,7 +777,7 @@ export function ShellTab({
       termRef.current?.writeln("");
     }
     setConnectSeq((n) => n + 1);
-  }, [sandboxId, errorCode, phase, sessionKey, triggerWake]);
+  }, [sandboxId, errorCode, phase, sessionKey, tabId, triggerWake, refreshSandboxRecovery]);
 
   const showCenterOverlay =
     phase === "waking" ||
@@ -708,7 +825,7 @@ export function ShellTab({
                   Wake machine
                 </Button>
                 {sandboxId && errorCode !== "wake_failed" && (
-                  <Button variant="ghost" size="sm" onClick={handleReconnect}>
+                  <Button variant="ghost" size="sm" onClick={() => void handleReconnect()}>
                     <RotateCw className="size-3.5" />
                     Retry
                   </Button>
@@ -774,7 +891,7 @@ export function ShellTab({
                 <button
                   type="button"
                   aria-label="Reconnect shell"
-                  onClick={handleReconnect}
+                  onClick={() => void handleReconnect()}
                   className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
                 />
               }
@@ -799,15 +916,23 @@ export function ShellTab({
           </span>
           {!readOnly && (
             <div className="flex shrink-0 items-center gap-1.5">
-              {errorCode === "connection_closed" && (
-                <Button variant="ghost" size="sm" onClick={() => void triggerWake()}>
+              {errorCode === "sandbox_ended" || errorCode === "sandbox_sleeping" ? (
+                <Button variant="outline" size="sm" onClick={() => void triggerWake()}>
                   Wake machine
                 </Button>
+              ) : (
+                <>
+                  {shouldOfferShellWake(errorCode) && (
+                    <Button variant="ghost" size="sm" onClick={() => void triggerWake()}>
+                      Wake machine
+                    </Button>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => void handleReconnect()}>
+                    <RotateCw className="size-3" />
+                    Reconnect
+                  </Button>
+                </>
               )}
-              <Button variant="outline" size="sm" onClick={handleReconnect}>
-                <RotateCw className="size-3" />
-                Reconnect
-              </Button>
             </div>
           )}
         </div>

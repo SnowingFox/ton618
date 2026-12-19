@@ -18,6 +18,7 @@ var (
 	ErrDesktopUnsupported = errors.New("this sandbox provider does not support remote desktop")
 	ErrDesktopNotRunning  = errors.New("the sandbox desktop is not running yet")
 	ErrPortsUnsupported   = errors.New("this sandbox provider does not support port routing")
+	ErrReservedPort       = errors.New("port 49983 is reserved for the sandbox control daemon")
 )
 
 // waitForInFlightSandbox polls a sandbox currently in requested/creating/resuming until it
@@ -59,6 +60,8 @@ func (s *Service) AppendEvent(ctx context.Context, ev db.CloudEventRow) error {
 // port proxy rejects WebSocket upgrades (e.g. 426, or 404 on a confirmed running desktop from an
 // intermediate proxy that strips Upgrade headers) so the UI stops advertising Desktop and fails
 // calmly instead of retrying. Persists the updated capabilities snapshot to cloud_services.
+// Subsequent health checks recover Desktop automatically when a fresh trusted template probe
+// reports Desktop: true.
 func (s *Service) MarkDesktopUnavailable(ctx context.Context, serviceID string) {
 	e := s.entry(serviceID)
 	if e == nil || e.driver == nil {
@@ -67,76 +70,162 @@ func (s *Service) MarkDesktopUnavailable(ctx context.Context, serviceID string) 
 	if cd, ok := e.driver.(CapabilityDisabler); ok {
 		cd.MarkCapabilityUnsupported("desktop")
 		caps := e.driver.Capabilities()
-		if b, err := json.Marshal(capsInfo(e.row, caps, s.reachable(e, s.now()), e.row.HealthError)); err == nil {
+		now := s.now()
+		s.mu.Lock()
+		cur := s.services[e.row.ID]
+		if cur != e {
+			s.mu.Unlock()
+			return
+		}
+		rowSnap := cur.row
+		s.mu.Unlock()
+		ci := capsInfo(rowSnap, caps, s.reachable(e, now), rowSnap.HealthError)
+		if ci.Template == "" {
+			ci.Template = s.serviceTemplate(e)
+		}
+		if b, err := marshalPersistedCapabilities(e.driver, ci); err == nil {
 			s.mu.Lock()
-			if cur := s.services[e.row.ID]; cur != nil {
-				cur.row.Capabilities = b
+			stillCurrent := s.services[rowSnap.ID] == e
+			if stillCurrent {
+				s.services[rowSnap.ID].row.Capabilities = b
 			}
 			s.mu.Unlock()
-			_ = s.db.SetCloudServiceHealth(ctx, e.row.ID, db.CloudServiceHealthUpdate{
-				Health:              e.row.Health,
-				Error:               e.row.HealthError,
-				CheckedAt:           s.now(),
-				LatencyMS:           e.row.LatencyMS,
-				ConsecutiveFailures: e.row.ConsecutiveFailures,
-				CircuitOpenUntil:    e.row.CircuitOpenUntil,
-				Capabilities:        b,
-			})
+			if stillCurrent {
+				_ = s.db.SetCloudServiceHealth(ctx, rowSnap.ID, db.CloudServiceHealthUpdate{
+					Health:              rowSnap.Health,
+					Error:               rowSnap.HealthError,
+					CheckedAt:           now,
+					LatencyMS:           rowSnap.LatencyMS,
+					ConsecutiveFailures: rowSnap.ConsecutiveFailures,
+					CircuitOpenUntil:    rowSnap.CircuitOpenUntil,
+					Capabilities:        b,
+				})
+			}
 		}
 		s.serviceChanged()
 	}
 }
 
-// ensureConn returns a live Conn for a running sandbox, refreshing via Connect when this server
-// process does not yet hold the in-memory connection (e.g. after a server restart, so
-// TrafficAccessToken is recovered for non-envd port routing). Preserves any longer remaining TTL
-// from r.ExpiresAt (e.g. a manual Extend) so reconnecting never shortens the sandbox's lifetime.
+func driverNeedsTrafficToken(d Driver) bool {
+	if d == nil {
+		return false
+	}
+	if _, ok := d.(PortRouter); !ok {
+		return false
+	}
+	if t, ok := d.(interface{ UsesTrafficAccessToken() bool }); ok {
+		return t.UsesTrafficAccessToken()
+	}
+	return d.Provider() != ProviderFake
+}
+
+func (s *Service) sandboxTemplate(r db.CloudSandboxRow, e *svcEntry) string {
+	tpl := strings.TrimSpace(r.Template)
+	if r.StartedFrom == "snapshot" || (strings.TrimSpace(r.SnapshotRef) != "" && tpl == strings.TrimSpace(r.SnapshotRef)) {
+		// Snapshot refs inherit capabilities from the size's template or service default template.
+		if sz, ok := s.sizeFor(e, r.Size); ok && strings.TrimSpace(sz.Template) != "" {
+			return strings.TrimSpace(sz.Template)
+		}
+		return strings.TrimSpace(s.serviceTemplate(e))
+	}
+	return tpl
+}
+
+func (s *Service) sandboxCapabilities(ctx context.Context, r db.CloudSandboxRow, e *svcEntry) Capabilities {
+	if e == nil || e.driver == nil {
+		return Capabilities{}
+	}
+	tpl := s.sandboxTemplate(r, e)
+	if tpl != "" {
+		if tcp, ok := e.driver.(TemplateCapabilitiesProvider); ok {
+			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			caps, found := tcp.TemplateCapabilities(pctx, CallMeta{RequestID: r.RequestID}, tpl)
+			cancel()
+			if found {
+				return caps
+			}
+		}
+	}
+	return e.driver.Capabilities()
+}
+
+// ensureDesktopConn returns a live Conn for a running sandbox, refreshing via Connect when this
+// server process does not yet hold the in-memory connection (e.g. after a server restart) OR when
+// a cached connection is missing TrafficAccessToken for a private port-routed driver. Preserves
+// any longer remaining TTL from r.ExpiresAt (e.g. a manual Extend), bounded by MaxRun.
 func (s *Service) ensureDesktopConn(ctx context.Context, r db.CloudSandboxRow, e *svcEntry) (Conn, error) {
 	s.mu.Lock()
-	c, cached := s.conns[r.ID]
+	cachedConn, cached := s.conns[r.ID]
 	s.mu.Unlock()
-	if cached && c.Ref != "" {
-		return c, nil
+	var drv Driver
+	if e != nil {
+		drv = e.driver
 	}
-	c = Conn{Ref: r.ProviderRef, Domain: r.ProviderDomain, AccessToken: r.AccessToken}
-	if e == nil || e.driver == nil || r.ProviderRef == "" {
-		return c, nil
+	needsTrafficToken := driverNeedsTrafficToken(drv)
+	if cached && cachedConn.Ref != "" && (!needsTrafficToken || cachedConn.TrafficAccessToken != "") {
+		return cachedConn, nil
 	}
+	fallback := cachedConn
+	if fallback.Ref == "" {
+		fallback.Ref = r.ProviderRef
+	}
+	if fallback.Domain == "" {
+		fallback.Domain = r.ProviderDomain
+	}
+	if fallback.AccessToken == "" {
+		fallback.AccessToken = r.AccessToken
+	}
+	if drv == nil || fallback.Ref == "" {
+		return fallback, nil
+	}
+	now := s.now()
 	ttl := s.cfg.IdleAfter + s.idleGrace()
 	if r.ExpiresAt != nil {
-		if rem := r.ExpiresAt.Sub(s.now()); rem > 0 {
+		if rem := r.ExpiresAt.Sub(now); rem > 0 {
 			if extended := rem + s.idleGrace(); extended > ttl {
 				ttl = extended
 			}
 		}
 	}
-	// Refresh from provider once to obtain TrafficAccessToken (not persisted in DB).
+	if s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
+		if left := s.cfg.MaxRun - now.Sub(*r.LastRunningAt); left > 0 && ttl > left {
+			ttl = left
+		}
+	}
+	// Refresh from provider to obtain TrafficAccessToken (not persisted in DB).
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	fresh, _, _, err := e.driver.Connect(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, ttl)
+	fresh, _, _, err := drv.Connect(cctx, CallMeta{RequestID: r.RequestID}, fallback.Ref, ttl)
 	cancel()
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			s.dropConn(r.ID)
+			return Conn{}, err
+		}
 		// If we already have a stored Ref + AccessToken, fall back rather than breaking callers
 		// on a transient control-plane hiccup when traffic token isn't required.
-		if c.Ref != "" {
-			return c, nil
+		if fallback.Ref != "" {
+			return fallback, nil
 		}
 		return Conn{}, err
 	}
 	if fresh.Ref == "" {
-		fresh.Ref = r.ProviderRef
+		fresh.Ref = fallback.Ref
 	}
 	if fresh.Domain == "" {
-		fresh.Domain = r.ProviderDomain
+		fresh.Domain = fallback.Domain
 	}
 	if fresh.AccessToken == "" {
-		fresh.AccessToken = r.AccessToken
+		fresh.AccessToken = fallback.AccessToken
+	}
+	if fresh.TrafficAccessToken == "" {
+		fresh.TrafficAccessToken = fallback.TrafficAccessToken
 	}
 	s.setConn(r.ID, fresh)
 	return fresh, nil
 }
 
 func desktopPortOf(caps Capabilities) int {
-	if caps.DesktopPort > 0 && caps.DesktopPort < 65536 {
+	if caps.DesktopPort > 0 && caps.DesktopPort < 65536 && caps.DesktopPort != EnvdPort {
 		return caps.DesktopPort
 	}
 	return DefaultDesktopPort
@@ -171,7 +260,7 @@ func parseDesktopStatusJSON(stdout string, fallbackPort int) (DesktopStatus, boo
 		}
 		var st DesktopStatus
 		if err := json.Unmarshal([]byte(line), &st); err == nil {
-			if st.WSPort <= 0 {
+			if st.WSPort <= 0 || st.WSPort > 65535 || st.WSPort == EnvdPort {
 				st.WSPort = fallbackPort
 			}
 			if st.WSPath == "" {
@@ -195,7 +284,7 @@ func (s *Service) EnsureDesktop(ctx context.Context, id string, width, height in
 	if e == nil || e.driver == nil {
 		return DesktopStatus{}, errors.New(s.serviceProblem(e))
 	}
-	caps := e.driver.Capabilities()
+	caps := s.sandboxCapabilities(ctx, r, e)
 	if !caps.Desktop || !caps.Ports {
 		return DesktopStatus{}, ErrDesktopUnsupported
 	}
@@ -222,7 +311,7 @@ func (s *Service) EnsureDesktop(ctx context.Context, id string, width, height in
 		if err != nil {
 			return DesktopStatus{}, err
 		}
-		if st.WSPort <= 0 {
+		if st.WSPort <= 0 || st.WSPort > 65535 || st.WSPort == EnvdPort {
 			st.WSPort = port
 		}
 		if st.WSPath == "" {
@@ -273,7 +362,7 @@ func (s *Service) CheckDesktopStatus(ctx context.Context, id string) (DesktopSta
 	if e == nil || e.driver == nil {
 		return DesktopStatus{}, errors.New(s.serviceProblem(e))
 	}
-	caps := e.driver.Capabilities()
+	caps := s.sandboxCapabilities(ctx, r, e)
 	if !caps.Desktop || !caps.Ports {
 		return DesktopStatus{}, ErrDesktopUnsupported
 	}
@@ -293,7 +382,7 @@ func (s *Service) CheckDesktopStatus(ctx context.Context, id string) (DesktopSta
 		if !st.Running {
 			return DesktopStatus{}, ErrDesktopNotRunning
 		}
-		if st.WSPort <= 0 {
+		if st.WSPort <= 0 || st.WSPort > 65535 || st.WSPort == EnvdPort {
 			st.WSPort = port
 		}
 		if st.WSPath == "" {
@@ -339,7 +428,7 @@ func (s *Service) ResizeDesktop(ctx context.Context, id string, width, height in
 	if e == nil || e.driver == nil {
 		return DesktopStatus{}, errors.New(s.serviceProblem(e))
 	}
-	caps := e.driver.Capabilities()
+	caps := s.sandboxCapabilities(ctx, r, e)
 	if !caps.Desktop || !caps.Ports {
 		return DesktopStatus{}, ErrDesktopUnsupported
 	}
@@ -356,7 +445,7 @@ func (s *Service) ResizeDesktop(ctx context.Context, id string, width, height in
 		if rerr != nil {
 			return DesktopStatus{}, rerr
 		}
-		if st.WSPort <= 0 {
+		if st.WSPort <= 0 || st.WSPort > 65535 || st.WSPort == EnvdPort {
 			st.WSPort = port
 		}
 		if st.WSPath == "" {
@@ -393,6 +482,12 @@ func (s *Service) ResizeDesktop(ctx context.Context, id string, width, height in
 
 // PortTarget resolves how the server reaches an arbitrary port inside a running sandbox.
 func (s *Service) PortTarget(ctx context.Context, id string, port int, path string, websocket bool) (PortTarget, error) {
+	if port <= 0 || port > 65535 {
+		return PortTarget{}, fmt.Errorf("invalid port %d", port)
+	}
+	if port == EnvdPort {
+		return PortTarget{}, fmt.Errorf("%w: port %d is reserved for envd", ErrReservedPort, EnvdPort)
+	}
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	if err != nil {
 		return PortTarget{}, err
@@ -404,7 +499,7 @@ func (s *Service) PortTarget(ctx context.Context, id string, port int, path stri
 	if e == nil || e.driver == nil {
 		return PortTarget{}, errors.New(s.serviceProblem(e))
 	}
-	caps := e.driver.Capabilities()
+	caps := s.sandboxCapabilities(ctx, r, e)
 	if !caps.Ports {
 		return PortTarget{}, ErrPortsUnsupported
 	}
@@ -421,6 +516,9 @@ func (s *Service) PortTarget(ctx context.Context, id string, port int, path stri
 
 // DesktopPortTarget resolves the upstream WebSocket target for a running sandbox's VNC port.
 func (s *Service) DesktopPortTarget(ctx context.Context, id string, wsPath string, port int) (PortTarget, error) {
+	if port == EnvdPort {
+		return PortTarget{}, fmt.Errorf("%w: port %d is reserved for envd", ErrReservedPort, EnvdPort)
+	}
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	if err != nil {
 		return PortTarget{}, err
@@ -429,12 +527,15 @@ func (s *Service) DesktopPortTarget(ctx context.Context, id string, wsPath strin
 	if e == nil || e.driver == nil {
 		return PortTarget{}, errors.New(s.serviceProblem(e))
 	}
-	caps := e.driver.Capabilities()
+	caps := s.sandboxCapabilities(ctx, r, e)
 	if !caps.Desktop || !caps.Ports {
 		return PortTarget{}, ErrDesktopUnsupported
 	}
 	if port <= 0 {
 		port = desktopPortOf(caps)
+	}
+	if port == EnvdPort {
+		return PortTarget{}, fmt.Errorf("%w: port %d is reserved for envd", ErrReservedPort, EnvdPort)
 	}
 	if wsPath == "" {
 		wsPath = DefaultDesktopWSPath

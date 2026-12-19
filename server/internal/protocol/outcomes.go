@@ -171,9 +171,25 @@ type OutcomeApprovalRequest struct {
 	TurnID          string              `json:"turnId,omitempty"`
 }
 
-// DefaultOutcomeBudgetTiers builds 3 clean tiers (Pilot / Suggested / Extended) around a suggested
-// budget when the caller did not specify custom tiers.
+// MaxOutcomeBudgetUSD is the approval ceiling for any one-time or recurring outcome budget amount.
+const MaxOutcomeBudgetUSD = 1_000_000
+
+// DefaultOutcomeBudgetTiers builds up to 3 clean tiers (Pilot / Suggested / Extended) around a
+// suggested budget when the caller did not specify custom tiers. Every generated amount is capped
+// at MaxOutcomeBudgetUSD and tiers that collapse to the same amounts at the boundary are deduped.
 func DefaultOutcomeBudgetTiers(oneTime, recurring float64, period string) []OutcomeBudgetTier {
+	if math.IsNaN(oneTime) || math.IsInf(oneTime, 0) || oneTime < 0 {
+		oneTime = 0
+	}
+	if math.IsNaN(recurring) || math.IsInf(recurring, 0) || recurring < 0 {
+		recurring = 0
+	}
+	if oneTime > MaxOutcomeBudgetUSD {
+		oneTime = MaxOutcomeBudgetUSD
+	}
+	if recurring > MaxOutcomeBudgetUSD {
+		recurring = MaxOutcomeBudgetUSD
+	}
 	if oneTime <= 0 && recurring <= 0 {
 		return []OutcomeBudgetTier{
 			{OneTimeUSD: 15, Label: "Pilot"},
@@ -184,31 +200,76 @@ func DefaultOutcomeBudgetTiers(oneTime, recurring float64, period string) []Outc
 	if oneTime > 0 {
 		pilot := roundNiceBudget(oneTime * 0.35)
 		if pilot >= oneTime {
-			pilot = math.Max(1, math.Floor(oneTime*0.5))
+			pilot = math.Floor(oneTime * 0.5)
 		}
 		full := roundNiceBudget(oneTime * 2.5)
 		if full <= oneTime {
 			full = oneTime + 10
 		}
-		return []OutcomeBudgetTier{
-			{OneTimeUSD: pilot, RecurringUSD: recurring, RecurringPeriod: period, Label: "Pilot"},
-			{OneTimeUSD: oneTime, RecurringUSD: recurring, RecurringPeriod: period, Label: "Suggested", Suggested: true},
-			{OneTimeUSD: full, RecurringUSD: recurring, RecurringPeriod: period, Label: "Extended"},
+		if full > MaxOutcomeBudgetUSD {
+			full = MaxOutcomeBudgetUSD
 		}
+		tiers := make([]OutcomeBudgetTier, 0, 3)
+		if pilot > 0 && pilot < oneTime {
+			tiers = append(tiers, OutcomeBudgetTier{OneTimeUSD: pilot, RecurringUSD: recurring, RecurringPeriod: period, Label: "Pilot"})
+		}
+		tiers = append(tiers, OutcomeBudgetTier{OneTimeUSD: oneTime, RecurringUSD: recurring, RecurringPeriod: period, Label: "Suggested", Suggested: true})
+		if full > oneTime {
+			tiers = append(tiers, OutcomeBudgetTier{OneTimeUSD: full, RecurringUSD: recurring, RecurringPeriod: period, Label: "Extended"})
+		}
+		return DedupeOutcomeBudgetTiers(tiers)
 	}
 	pilotRec := roundNiceBudget(recurring * 0.5)
 	if pilotRec >= recurring {
-		pilotRec = math.Max(1, math.Floor(recurring*0.5))
+		pilotRec = math.Floor(recurring * 0.5)
 	}
 	fullRec := roundNiceBudget(recurring * 2.0)
 	if fullRec <= recurring {
 		fullRec = recurring + 5
 	}
-	return []OutcomeBudgetTier{
-		{RecurringUSD: pilotRec, RecurringPeriod: period, Label: "Pilot"},
-		{RecurringUSD: recurring, RecurringPeriod: period, Label: "Suggested", Suggested: true},
-		{RecurringUSD: fullRec, RecurringPeriod: period, Label: "Extended"},
+	if fullRec > MaxOutcomeBudgetUSD {
+		fullRec = MaxOutcomeBudgetUSD
 	}
+	tiers := make([]OutcomeBudgetTier, 0, 3)
+	if pilotRec > 0 && pilotRec < recurring {
+		tiers = append(tiers, OutcomeBudgetTier{RecurringUSD: pilotRec, RecurringPeriod: period, Label: "Pilot"})
+	}
+	tiers = append(tiers, OutcomeBudgetTier{RecurringUSD: recurring, RecurringPeriod: period, Label: "Suggested", Suggested: true})
+	if fullRec > recurring {
+		tiers = append(tiers, OutcomeBudgetTier{RecurringUSD: fullRec, RecurringPeriod: period, Label: "Extended"})
+	}
+	return DedupeOutcomeBudgetTiers(tiers)
+}
+
+// DedupeOutcomeBudgetTiers drops duplicate budget tiers that share the same
+// (OneTimeUSD, RecurringUSD, RecurringPeriod), keeping the Suggested tier when duplicates collide.
+func DedupeOutcomeBudgetTiers(tiers []OutcomeBudgetTier) []OutcomeBudgetTier {
+	if len(tiers) <= 1 {
+		return tiers
+	}
+	type key struct {
+		oneTime float64
+		rec     float64
+		period  string
+	}
+	out := make([]OutcomeBudgetTier, 0, len(tiers))
+	idxByKey := make(map[key]int, len(tiers))
+	for _, t := range tiers {
+		p := t.RecurringPeriod
+		if t.RecurringUSD <= 0 {
+			p = ""
+		}
+		k := key{oneTime: t.OneTimeUSD, rec: t.RecurringUSD, period: p}
+		if prevIdx, seen := idxByKey[k]; seen {
+			if t.Suggested && !out[prevIdx].Suggested {
+				out[prevIdx] = t
+			}
+			continue
+		}
+		idxByKey[k] = len(out)
+		out = append(out, t)
+	}
+	return out
 }
 
 func roundNiceBudget(v float64) float64 {
@@ -471,6 +532,7 @@ type CreateOutcomeRequest struct {
 
 // ApproveOutcomeRequest approves a proposed outcome and its budget in one decision (TON-226).
 type ApproveOutcomeRequest struct {
+	RequestID       string   `json:"requestId,omitempty"`
 	OneTimeUSD      *float64 `json:"oneTimeUsd,omitempty"`
 	RecurringUSD    *float64 `json:"recurringUsd,omitempty"`
 	RecurringPeriod string   `json:"recurringPeriod,omitempty"`
@@ -532,6 +594,7 @@ type RequestOutcomeBudgetRequest struct {
 // DecideOutcomeBudgetRequest approves (the full amount or a different one) or declines the
 // pending budget request, with an optional one-line note for the captain (TON-181).
 type DecideOutcomeBudgetRequest struct {
+	RequestID    string   `json:"requestId,omitempty"`
 	Approve      bool     `json:"approve"`
 	OneTimeUSD   *float64 `json:"oneTimeUsd,omitempty"`
 	RecurringUSD *float64 `json:"recurringUsd,omitempty"`

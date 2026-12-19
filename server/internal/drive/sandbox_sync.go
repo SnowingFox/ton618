@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -46,7 +45,7 @@ func (e *execCheckedReader) Read(p []byte) (int, error) {
 const (
 	// SandboxDriveDirName is the folder inside a cloud sandbox's workspace root that syncs with Captain Drive.
 	SandboxDriveDirName = ".drive"
-	// syncManifestName records last-synced sha256 per relative path inside the sandbox Drive folder.
+	// syncManifestName records the bound captainId and last-synced sha256 per relative path inside the sandbox Drive folder.
 	syncManifestName = ".ton618-sync.json"
 
 	// MaxAutoPullFileBytes caps single-file auto-pull into a sandbox (larger files stay fetchable via `ton drive get`).
@@ -55,15 +54,75 @@ const (
 	MaxAutoPullTotalBytes int64 = 200 << 20
 )
 
+type syncManifest struct {
+	CaptainID string            `json:"captainId"`
+	Files     map[string]string `json:"files"`
+}
+
+func newSyncManifest(captainID string) syncManifest {
+	return syncManifest{
+		CaptainID: strings.TrimSpace(captainID),
+		Files:     make(map[string]string),
+	}
+}
+
+func parseSyncManifest(raw string) syncManifest {
+	out := newSyncManifest("")
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "null" {
+		return out
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &top); err != nil || top == nil {
+		return out
+	}
+	_, hasCaptainKey := top["captainId"]
+	_, hasFilesKey := top["files"]
+	if hasCaptainKey || hasFilesKey {
+		if rawCap, ok := top["captainId"]; ok {
+			var capID string
+			if err := json.Unmarshal(rawCap, &capID); err == nil {
+				out.CaptainID = strings.TrimSpace(capID)
+			}
+		}
+		if rawFiles, ok := top["files"]; ok {
+			var files map[string]string
+			if err := json.Unmarshal(rawFiles, &files); err == nil && files != nil {
+				for k, v := range files {
+					clean, err := NormalizePath(k, false)
+					sha := strings.ToLower(strings.TrimSpace(v))
+					if err == nil && !shouldIgnoreSandboxPath(clean) && len(sha) == 64 {
+						out.Files[clean] = sha
+					}
+				}
+			}
+		}
+		return out
+	}
+	// Backwards compatibility for legacy flat map[path]sha256 manifests.
+	for k, rawVal := range top {
+		var v string
+		if err := json.Unmarshal(rawVal, &v); err != nil {
+			continue
+		}
+		clean, err := NormalizePath(k, false)
+		sha := strings.ToLower(strings.TrimSpace(v))
+		if err == nil && !shouldIgnoreSandboxPath(clean) && len(sha) == 64 {
+			out.Files[clean] = sha
+		}
+	}
+	return out
+}
+
 type sandboxLocalFile struct {
-	Path   string
-	SHA256 string
-	Size   int64
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
 }
 
 type sandboxScan struct {
 	Files    map[string]sandboxLocalFile
-	Manifest map[string]string
+	Manifest syncManifest
 }
 
 func shouldIgnoreSandboxPath(rel string) bool {
@@ -78,34 +137,339 @@ func shouldIgnoreSandboxPath(rel string) bool {
 	return false
 }
 
-// scanSandboxDrive ensures driveDir exists and returns every regular file's sha256 & size plus the sync manifest.
-func scanSandboxDrive(ctx context.Context, execTarget target.ExecutionTarget, driveDir string) (sandboxScan, error) {
-	qDir := target.ShellQuote(driveDir)
-	qManifest := target.ShellQuote(syncManifestName)
-	script := fmt.Sprintf(`set -eu
-dir=%s
-mkdir -p "$dir"
-if [ -f "$dir/"%s ]; then
-  echo "__TON_MANIFEST_BEGIN__"
-  cat "$dir/"%s
-  echo ""
-  echo "__TON_MANIFEST_END__"
-fi
-echo "__TON_FILES_BEGIN__"
-cd "$dir"
-find . -type f ! -name %s ! -name '.DS_Store' ! -name '.ton618-tmp-*' -print | while IFS= read -r f; do
-  rel="${f#./}"
-  [ -n "$rel" ] || continue
-  sz=$(wc -c < "$f" | tr -d ' ')
-  sum=$({ sha256sum "$f" || shasum -a 256 "$f" || openssl dgst -sha256 -r "$f"; } 2>/dev/null | awk 'NR==1{print $1}')
-  [ -n "$sum" ] || continue
-  printf '%%s\t%%s\t%%s\n' "$sum" "$sz" "$rel"
-done
-echo "__TON_FILES_END__"`, qDir, qManifest, qManifest, qManifest)
+// sandboxPyOpenRootHelper opens drive_dir using O_DIRECTORY | O_NOFOLLOW on both its parent workspace
+// root and the .drive leaf so a symlinked workspace or symlinked .drive can never escape the mirror.
+const sandboxPyOpenRootHelper = `
+import os, stat, sys
 
+def open_drive_root(drive_dir, create):
+    drive_dir = os.path.normpath(drive_dir)
+    parent, base = os.path.split(drive_dir)
+    if not parent or not base or base in (".", ".."):
+        raise OSError("invalid drive directory")
+    pfd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if create:
+            try:
+                os.mkdir(base, 0o755, dir_fd=pfd)
+            except FileExistsError:
+                pass
+        return os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=pfd)
+    finally:
+        os.close(pfd)
+
+def split_rel(rel):
+    if not rel or "\x00" in rel or "\\" in rel:
+        raise ValueError("invalid relative path")
+    parts = rel.split("/")
+    for seg in parts:
+        if not seg or seg in (".", ".."):
+            raise ValueError("invalid path segment")
+    return parts
+`
+
+const sandboxScanScript = sandboxPyOpenRootHelper + `
+import hashlib, json
+
+drive_dir = sys.argv[1]
+manifest_name = sys.argv[2]
+max_manifest = 4 * 1024 * 1024
+
+root_fd = open_drive_root(drive_dir, create=True)
+try:
+    manifest_raw = ""
+    try:
+        mst = os.lstat(manifest_name, dir_fd=root_fd)
+    except FileNotFoundError:
+        mst = None
+    if mst is not None:
+        if not stat.S_ISREG(mst.st_mode):
+            raise OSError("sync manifest is not a regular file")
+        mfd = os.open(manifest_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=root_fd)
+        try:
+            if not stat.S_ISREG(os.fstat(mfd).st_mode):
+                raise OSError("sync manifest is not a regular file")
+            chunks = []
+            total = 0
+            while total < max_manifest:
+                b = os.read(mfd, min(65536, max_manifest - total))
+                if not b:
+                    break
+                chunks.append(b)
+                total += len(b)
+            manifest_raw = b"".join(chunks).decode("utf-8", "replace")
+        finally:
+            os.close(mfd)
+
+    files = []
+    def walk(cur_fd, prefix):
+        for name in sorted(os.listdir(cur_fd)):
+            if name == manifest_name or name == ".DS_Store" or name.startswith(".ton618-tmp-"):
+                continue
+            if any(c in name for c in ("\x00", "\n", "\r", "/", "\\")):
+                continue
+            try:
+                st = os.lstat(name, dir_fd=cur_fd)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                continue
+            rel = f"{prefix}/{name}" if prefix else name
+            if stat.S_ISDIR(st.st_mode):
+                try:
+                    sub_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+                except OSError:
+                    continue
+                try:
+                    walk(sub_fd, rel)
+                finally:
+                    os.close(sub_fd)
+            elif stat.S_ISREG(st.st_mode):
+                try:
+                    ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+                except OSError:
+                    continue
+                try:
+                    if not stat.S_ISREG(os.fstat(ffd).st_mode):
+                        continue
+                    h = hashlib.sha256()
+                    sz = 0
+                    while True:
+                        buf = os.read(ffd, 65536)
+                        if not buf:
+                            break
+                        h.update(buf)
+                        sz += len(buf)
+                    files.append({"path": rel, "sha256": h.hexdigest(), "size": sz})
+                finally:
+                    os.close(ffd)
+
+    walk(root_fd, "")
+    sys.stdout.write(json.dumps({"manifestRaw": manifest_raw, "files": files}))
+finally:
+    os.close(root_fd)
+`
+
+const sandboxWriteScript = sandboxPyOpenRootHelper + `
+import secrets
+
+drive_dir = sys.argv[1]
+rel_path = sys.argv[2]
+expected_size = int(sys.argv[3])
+parts = split_rel(rel_path)
+
+cur_fd = open_drive_root(drive_dir, create=True)
+try:
+    for seg in parts[:-1]:
+        try:
+            next_fd = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+        except FileNotFoundError:
+            try:
+                os.mkdir(seg, 0o755, dir_fd=cur_fd)
+            except FileExistsError:
+                pass
+            next_fd = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+        os.close(cur_fd)
+        cur_fd = next_fd
+
+    leaf = parts[-1]
+    try:
+        lst = os.lstat(leaf, dir_fd=cur_fd)
+        if not stat.S_ISREG(lst.st_mode):
+            raise OSError(f"refusing to overwrite non-regular entry: {leaf}")
+    except FileNotFoundError:
+        pass
+
+    tmp = f".ton618-tmp-{os.getpid()}-{secrets.token_hex(6)}"
+    tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=cur_fd)
+    got = 0
+    try:
+        try:
+            while True:
+                buf = sys.stdin.buffer.read(65536)
+                if not buf:
+                    break
+                view = memoryview(buf)
+                written = 0
+                while written < len(buf):
+                    n = os.write(tfd, view[written:])
+                    if n <= 0:
+                        raise OSError("short write to temp file")
+                    written += n
+                got += len(buf)
+        finally:
+            os.close(tfd)
+        if expected_size >= 0 and got != expected_size:
+            raise OSError(f"short write: got {got} want {expected_size}")
+        try:
+            lst = os.lstat(leaf, dir_fd=cur_fd)
+            if not stat.S_ISREG(lst.st_mode):
+                raise OSError(f"refusing to overwrite non-regular entry: {leaf}")
+        except FileNotFoundError:
+            pass
+        os.replace(tmp, leaf, src_dir_fd=cur_fd, dst_dir_fd=cur_fd)
+    except Exception:
+        try:
+            os.unlink(tmp, dir_fd=cur_fd)
+        except OSError:
+            pass
+        raise
+finally:
+    os.close(cur_fd)
+`
+
+const sandboxReadScript = sandboxPyOpenRootHelper + `
+drive_dir = sys.argv[1]
+rel_path = sys.argv[2]
+parts = split_rel(rel_path)
+
+cur_fd = open_drive_root(drive_dir, create=False)
+try:
+    for seg in parts[:-1]:
+        next_fd = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+        os.close(cur_fd)
+        cur_fd = next_fd
+    ffd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(ffd).st_mode):
+            raise OSError("refusing to read non-regular file")
+        out = sys.stdout.buffer
+        while True:
+            buf = os.read(ffd, 65536)
+            if not buf:
+                break
+            out.write(buf)
+        out.flush()
+    finally:
+        os.close(ffd)
+finally:
+    os.close(cur_fd)
+`
+
+const sandboxDeleteCleanScript = sandboxPyOpenRootHelper + `
+import hashlib, json
+
+drive_dir = sys.argv[1]
+targets = json.loads(sys.argv[2])
+
+try:
+    root_fd = open_drive_root(drive_dir, create=False)
+except FileNotFoundError:
+    sys.stdout.write("[]")
+    sys.exit(0)
+
+removed = []
+try:
+    for rel, want_sha in targets.items():
+        try:
+            parts = split_rel(rel)
+        except ValueError:
+            continue
+        want_sha = str(want_sha).strip().lower()
+        stack = []
+        cur_fd = root_fd
+        missing = False
+        failed = False
+        for seg in parts[:-1]:
+            try:
+                next_fd = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            except FileNotFoundError:
+                missing = True
+                break
+            except OSError:
+                failed = True
+                break
+            stack.append((cur_fd, seg, next_fd))
+            cur_fd = next_fd
+        try:
+            if missing:
+                removed.append(rel)
+                continue
+            if failed:
+                continue
+            leaf = parts[-1]
+            try:
+                lst = os.lstat(leaf, dir_fd=cur_fd)
+            except FileNotFoundError:
+                removed.append(rel)
+                continue
+            except OSError:
+                continue
+            if not stat.S_ISREG(lst.st_mode):
+                continue
+            try:
+                ffd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            except FileNotFoundError:
+                removed.append(rel)
+                continue
+            except OSError:
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(ffd).st_mode):
+                    continue
+                h = hashlib.sha256()
+                while True:
+                    buf = os.read(ffd, 65536)
+                    if not buf:
+                        break
+                    h.update(buf)
+                actual_sha = h.hexdigest()
+            finally:
+                os.close(ffd)
+            if actual_sha != want_sha:
+                continue
+            try:
+                os.unlink(leaf, dir_fd=cur_fd)
+                removed.append(rel)
+            except FileNotFoundError:
+                removed.append(rel)
+            except OSError:
+                continue
+        finally:
+            while stack:
+                parent_fd, seg, child_fd = stack.pop()
+                os.close(child_fd)
+                try:
+                    os.rmdir(seg, dir_fd=parent_fd)
+                except OSError:
+                    pass
+    sys.stdout.write(json.dumps(removed))
+finally:
+    os.close(root_fd)
+`
+
+const sandboxClearScript = sandboxPyOpenRootHelper + `
+drive_dir = sys.argv[1]
+try:
+    root_fd = open_drive_root(drive_dir, create=False)
+except FileNotFoundError:
+    sys.exit(0)
+
+def clear_dir(cur_fd):
+    for name in os.listdir(cur_fd):
+        st = os.lstat(name, dir_fd=cur_fd)
+        if stat.S_ISDIR(st.st_mode):
+            sub_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            try:
+                clear_dir(sub_fd)
+            finally:
+                os.close(sub_fd)
+            os.rmdir(name, dir_fd=cur_fd)
+        else:
+            os.unlink(name, dir_fd=cur_fd)
+
+try:
+    clear_dir(root_fd)
+finally:
+    os.close(root_fd)
+`
+
+// scanSandboxDrive ensures driveDir exists (refusing symlinks) and returns every regular file's
+// sha256 & size plus the parsed sync manifest.
+func scanSandboxDrive(ctx context.Context, execTarget target.ExecutionTarget, driveDir string) (sandboxScan, error) {
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
-		Command: script,
-		Shell:   true,
+		Command: "python3",
+		Args:    []string{"-I", "-c", sandboxScanScript, driveDir, syncManifestName},
 		Timeout: 30 * time.Second,
 	})
 	if err != nil {
@@ -119,63 +483,36 @@ echo "__TON_FILES_END__"`, qDir, qManifest, qManifest, qManifest)
 		return sandboxScan{}, fmt.Errorf("scan sandbox drive: %s", stderr)
 	}
 
+	var payload struct {
+		ManifestRaw string             `json:"manifestRaw"`
+		Files       []sandboxLocalFile `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(res.Stdout)), &payload); err != nil {
+		return sandboxScan{}, fmt.Errorf("decode sandbox drive scan: %w", err)
+	}
+
 	out := sandboxScan{
-		Files:    make(map[string]sandboxLocalFile),
-		Manifest: make(map[string]string),
+		Files:    make(map[string]sandboxLocalFile, len(payload.Files)),
+		Manifest: parseSyncManifest(payload.ManifestRaw),
 	}
-
-	if _, rest, ok := strings.Cut(res.Stdout, "__TON_MANIFEST_BEGIN__\n"); ok {
-		if raw, _, ok := strings.Cut(rest, "\n__TON_MANIFEST_END__"); ok {
-			_ = json.Unmarshal([]byte(strings.TrimSpace(raw)), &out.Manifest)
+	for _, f := range payload.Files {
+		sha := strings.ToLower(strings.TrimSpace(f.SHA256))
+		if f.Size < 0 || len(sha) != 64 {
+			continue
 		}
-	}
-
-	if _, rest, ok := strings.Cut(res.Stdout, "__TON_FILES_BEGIN__\n"); ok {
-		body, _, _ := strings.Cut(rest, "__TON_FILES_END__")
-		for _, line := range strings.Split(body, "\n") {
-			line = strings.TrimRight(line, "\r")
-			if line == "" {
-				continue
-			}
-			parts := strings.SplitN(line, "\t", 3)
-			if len(parts) != 3 {
-				continue
-			}
-			sha := strings.ToLower(strings.TrimSpace(parts[0]))
-			sz, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
-			if err != nil || sz < 0 || len(sha) != 64 {
-				continue
-			}
-			rel, err := NormalizePath(parts[2], false)
-			if err != nil || shouldIgnoreSandboxPath(rel) {
-				continue
-			}
-			out.Files[rel] = sandboxLocalFile{Path: rel, SHA256: sha, Size: sz}
+		rel, err := NormalizePath(f.Path, false)
+		if err != nil || shouldIgnoreSandboxPath(rel) {
+			continue
 		}
+		out.Files[rel] = sandboxLocalFile{Path: rel, SHA256: sha, Size: f.Size}
 	}
 	return out, nil
 }
 
-func writeSandboxFile(ctx context.Context, execTarget target.ExecutionTarget, fullPath string, r io.Reader, expectedSize int64) error {
-	parent := path.Dir(fullPath)
-	tmpFile := path.Join(parent, ".ton618-tmp-"+strconv.FormatInt(time.Now().UnixNano(), 36))
-	// Verify byte count before atomically replacing target; clean up temp file on any mismatch or error.
-	script := `set -eu
-mkdir -p "$1"
-trap 'rm -f "$2"' EXIT
-cat > "$2"
-if [ "$4" -ge 0 ]; then
-  got=$(wc -c < "$2" | tr -d ' ')
-  if [ "$got" -ne "$4" ]; then
-    echo "short write: got $got want $4" >&2
-    exit 1
-  fi
-fi
-mv -f "$2" "$3"
-trap - EXIT`
+func writeSandboxFile(ctx context.Context, execTarget target.ExecutionTarget, driveDir, relPath string, r io.Reader, expectedSize int64) error {
 	proc, err := execTarget.ExecStream(ctx, target.ExecRequest{
-		Command: "/bin/sh",
-		Args:    []string{"-c", script, "sh", parent, tmpFile, fullPath, strconv.FormatInt(expectedSize, 10)},
+		Command: "python3",
+		Args:    []string{"-I", "-c", sandboxWriteScript, driveDir, relPath, strconv.FormatInt(expectedSize, 10)},
 		Timeout: 60 * time.Second,
 	})
 	if err != nil {
@@ -200,7 +537,7 @@ trap - EXIT`
 
 	_, copyErr := io.Copy(proc.Stdin, r)
 	if copyErr != nil {
-		// Cancel before closing stdin so `cat` cannot see a clean EOF and commit a truncated file.
+		// Cancel before closing stdin so the writer cannot see a clean EOF and commit a truncated file.
 		_ = proc.Cancel()
 	}
 	closeErr := proc.Stdin.Close()
@@ -222,16 +559,84 @@ trap - EXIT`
 	return nil
 }
 
-func writeSandboxManifest(ctx context.Context, execTarget target.ExecutionTarget, driveDir string, manifest map[string]string) error {
+func writeSandboxManifest(ctx context.Context, execTarget target.ExecutionTarget, driveDir string, manifest syncManifest) error {
+	if manifest.Files == nil {
+		manifest.Files = make(map[string]string)
+	}
 	data, err := json.Marshal(manifest)
 	if err != nil {
 		return err
 	}
-	return writeSandboxFile(ctx, execTarget, path.Join(driveDir, syncManifestName), bytes.NewReader(data), int64(len(data)))
+	return writeSandboxFile(ctx, execTarget, driveDir, syncManifestName, bytes.NewReader(data), int64(len(data)))
+}
+
+func removeCleanSandboxFiles(ctx context.Context, execTarget target.ExecutionTarget, driveDir string, targets map[string]string) ([]string, error) {
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(targets)
+	if err != nil {
+		return nil, err
+	}
+	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
+		Command: "python3",
+		Args:    []string{"-I", "-c", sandboxDeleteCleanScript, driveDir, string(raw)},
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if res == nil || res.ExitCode != 0 {
+		stderr := ""
+		if res != nil {
+			stderr = strings.TrimSpace(res.Stderr)
+		}
+		return nil, fmt.Errorf("remove stale sandbox drive files: %s", stderr)
+	}
+	var removed []string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(res.Stdout)), &removed); err != nil {
+		return nil, fmt.Errorf("decode removed sandbox drive files: %w", err)
+	}
+	return removed, nil
+}
+
+func clearSandboxDrive(ctx context.Context, execTarget target.ExecutionTarget, driveDir string) error {
+	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
+		Command: "python3",
+		Args:    []string{"-I", "-c", sandboxClearScript, driveDir},
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		return err
+	}
+	if res == nil || res.ExitCode != 0 {
+		stderr := ""
+		if res != nil {
+			stderr = strings.TrimSpace(res.Stderr)
+		}
+		return fmt.Errorf("clear sandbox drive: %s", stderr)
+	}
+	return nil
+}
+
+// RetireSandboxDrive flushes any unsaved local artifacts in driveDir to prevCaptainID (when set)
+// and clears the mirror so reassigning or detaching a thread can never publish stale files to a
+// different captain.
+func (s *Service) RetireSandboxDrive(ctx context.Context, execTarget target.ExecutionTarget, driveDir, workspaceID, prevCaptainID, threadID, authorName string) error {
+	if execTarget == nil || strings.TrimSpace(driveDir) == "" {
+		return nil
+	}
+	if s.Ready() && strings.TrimSpace(prevCaptainID) != "" {
+		if _, err := s.SyncSandboxPush(ctx, execTarget, driveDir, workspaceID, prevCaptainID, threadID, authorName); err != nil {
+			log.Printf("drive sync retire %s: flush to previous captain %s: %v", threadID, prevCaptainID, err)
+		}
+	}
+	return clearSandboxDrive(ctx, execTarget, driveDir)
 }
 
 // SyncSandboxPull copies files from Captain Drive into the sandbox's driveDir (e.g. /workspace/.drive).
-// Existing local files modified since the last sync are never clobbered.
+// Existing local files modified since the last sync are never clobbered; clean local files that were
+// deleted or renamed remotely are removed and empty subdirectories pruned.
 func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.ExecutionTarget, driveDir, workspaceID, captainID string) (int, error) {
 	if !s.Ready() || execTarget == nil || strings.TrimSpace(driveDir) == "" || strings.TrimSpace(captainID) == "" {
 		return 0, nil
@@ -244,10 +649,70 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 	if err != nil {
 		return 0, err
 	}
+	if scan.Manifest.Files == nil {
+		scan.Manifest.Files = make(map[string]string)
+	}
+
+	manifestChanged := false
+	// If the mirror belonged to a different captain, clear it cleanly and reset the manifest so
+	// files from the previous captain never bleed into this captain's mirror.
+	if scan.Manifest.CaptainID != "" && scan.Manifest.CaptainID != captainID {
+		log.Printf("drive sync pull %s: mirror belonged to captain %s; resetting mirror before pulling %s", captainID, scan.Manifest.CaptainID, captainID)
+		if err := clearSandboxDrive(ctx, execTarget, driveDir); err != nil {
+			return 0, err
+		}
+		scan.Files = make(map[string]sandboxLocalFile)
+		scan.Manifest = newSyncManifest(captainID)
+		manifestChanged = true
+	} else if scan.Manifest.CaptainID != captainID {
+		scan.Manifest.CaptainID = captainID
+		manifestChanged = true
+	}
+
+	remoteFiles := make(map[string]protocol.DriveEntry, len(entries))
+	for _, entry := range entries {
+		if entry.Kind == protocol.DriveEntryKindFile {
+			remoteFiles[entry.Path] = entry
+		}
+	}
+
+	// Reconcile remote deletions and renames: remove previously synced local files whose bytes are
+	// still unchanged from the manifest (clean), while preserving any locally modified (dirty) file.
+	staleClean := make(map[string]string)
+	for rel, syncedSHA := range scan.Manifest.Files {
+		if _, existsRemotely := remoteFiles[rel]; existsRemotely {
+			continue
+		}
+		local, hasLocal := scan.Files[rel]
+		if !hasLocal {
+			delete(scan.Manifest.Files, rel)
+			manifestChanged = true
+			continue
+		}
+		if local.SHA256 == syncedSHA {
+			staleClean[rel] = syncedSHA
+		} else {
+			// Local file was modified after its last sync: preserve local edits on disk and drop
+			// the stale manifest hash so subsequent push can preserve it.
+			delete(scan.Manifest.Files, rel)
+			manifestChanged = true
+		}
+	}
+	if len(staleClean) > 0 {
+		removed, rmErr := removeCleanSandboxFiles(ctx, execTarget, driveDir, staleClean)
+		if rmErr != nil {
+			log.Printf("drive sync pull %s: remove stale local files: %v", captainID, rmErr)
+		} else {
+			for _, rel := range removed {
+				delete(scan.Manifest.Files, rel)
+				delete(scan.Files, rel)
+				manifestChanged = true
+			}
+		}
+	}
 
 	pulled := 0
 	var totalBytes int64
-	manifestChanged := false
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return pulled, ctx.Err()
@@ -260,15 +725,15 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 		}
 		local, hasLocal := scan.Files[entry.Path]
 		if hasLocal && local.SHA256 == entry.SHA256 {
-			if scan.Manifest[entry.Path] != entry.SHA256 {
-				scan.Manifest[entry.Path] = entry.SHA256
+			if scan.Manifest.Files[entry.Path] != entry.SHA256 {
+				scan.Manifest.Files[entry.Path] = entry.SHA256
 				manifestChanged = true
 			}
 			continue
 		}
 		// Never clobber an unpushed local modification made during the turn.
 		if hasLocal {
-			lastSynced := scan.Manifest[entry.Path]
+			lastSynced := scan.Manifest.Files[entry.Path]
 			if lastSynced == "" || local.SHA256 != lastSynced {
 				continue
 			}
@@ -278,14 +743,13 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 			log.Printf("drive sync pull %s/%s: open blob: %v", captainID, entry.Path, err)
 			continue
 		}
-		fullPath := path.Join(driveDir, entry.Path)
-		wErr := writeSandboxFile(ctx, execTarget, fullPath, rc, entry.SizeBytes)
+		wErr := writeSandboxFile(ctx, execTarget, driveDir, entry.Path, rc, entry.SizeBytes)
 		_ = rc.Close()
 		if wErr != nil {
 			log.Printf("drive sync pull %s/%s: write sandbox: %v", captainID, entry.Path, wErr)
 			continue
 		}
-		scan.Manifest[entry.Path] = entry.SHA256
+		scan.Manifest.Files[entry.Path] = entry.SHA256
 		manifestChanged = true
 		totalBytes += entry.SizeBytes
 		pulled++
@@ -308,6 +772,14 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 	if err != nil {
 		return 0, err
 	}
+	if scan.Manifest.Files == nil {
+		scan.Manifest.Files = make(map[string]string)
+	}
+	// Never publish files from a mirror bound to a different captain into captainID.
+	if scan.Manifest.CaptainID != "" && scan.Manifest.CaptainID != captainID {
+		log.Printf("drive sync push %s: refusing to push mirror bound to captain %s into captain %s", threadID, scan.Manifest.CaptainID, captainID)
+		return 0, nil
+	}
 	if len(scan.Files) == 0 {
 		return 0, nil
 	}
@@ -322,6 +794,10 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 
 	pushed := 0
 	manifestChanged := false
+	if scan.Manifest.CaptainID != captainID {
+		scan.Manifest.CaptainID = captainID
+		manifestChanged = true
+	}
 	for rel, local := range scan.Files {
 		if ctx.Err() != nil {
 			return pushed, ctx.Err()
@@ -334,22 +810,21 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 			continue
 		}
 		if hasRemote && remote.SHA256 == local.SHA256 {
-			if scan.Manifest[rel] != local.SHA256 {
-				scan.Manifest[rel] = local.SHA256
+			if scan.Manifest.Files[rel] != local.SHA256 {
+				scan.Manifest.Files[rel] = local.SHA256
 				manifestChanged = true
 			}
 			continue
 		}
 		// If the local file still matches what we last synced (never modified locally), do not
 		// push it back: either remote moved ahead (Pull will update it) or it was deleted from Drive.
-		if scan.Manifest[rel] == local.SHA256 {
+		if scan.Manifest.Files[rel] == local.SHA256 {
 			continue
 		}
 
-		fullPath := path.Join(driveDir, rel)
 		proc, err := execTarget.ExecStream(ctx, target.ExecRequest{
-			Command: "cat",
-			Args:    []string{"--", fullPath},
+			Command: "python3",
+			Args:    []string{"-I", "-c", sandboxReadScript, driveDir, rel},
 			Timeout: 60 * time.Second,
 		})
 		if err != nil {
@@ -367,8 +842,8 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 			}
 		}()
 
-		// Wrap proc.Stdout so any non-zero exit from `cat` surfaces as a read error BEFORE
-		// PutFile commits a version to Postgres (preventing empty/truncated overwrites).
+		// Wrap proc.Stdout so any non-zero exit (including symlink refusal) surfaces as a read error
+		// BEFORE PutFile commits a version to Postgres.
 		checkedBody := &execCheckedReader{
 			r:    proc.Stdout,
 			wait: proc.Wait,
@@ -395,7 +870,7 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 			log.Printf("drive sync push %s/%s: put=%v wait=%v", captainID, rel, putErr, waitErr)
 			continue
 		}
-		scan.Manifest[rel] = saved.SHA256
+		scan.Manifest.Files[rel] = saved.SHA256
 		manifestChanged = true
 		pushed++
 	}

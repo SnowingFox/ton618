@@ -1,4 +1,9 @@
-import type { CloudConfig } from "@ton618/core";
+import {
+  isCloudSandboxTerminal,
+  type CloudConfig,
+  type CloudProviderInfo,
+  type CloudSandbox,
+} from "@ton618/core";
 
 export interface ShellTerminalTheme {
   background: string;
@@ -82,15 +87,133 @@ export function buildShellTerminalTheme(dark: boolean): ShellTerminalTheme {
 
 /**
  * Capability gate for `+ > Shell` (TON-224): visible only for cloud threads when Cloud is enabled
- * and the provider advertises `Capabilities.PTY` (`provider.pty === true`).
+ * and the active provider advertises `Capabilities.PTY` (`provider.pty === true`). Prefers the
+ * live sandbox's actual provider capabilities (matching failover behavior) and falls back to the
+ * workspace primary provider before allocation or after a sandbox ends.
  */
 export function canOpenCloudShell(input: {
   isCloud: boolean;
   cloudConfig?: CloudConfig | null;
+  sandboxProvider?: CloudProviderInfo | null;
+  liveSandbox?: Pick<CloudSandbox, "state"> | null;
 }): boolean {
   if (!input.isCloud) return false;
-  if (!input.cloudConfig?.enabled) return false;
-  return input.cloudConfig.provider?.pty === true;
+  if (input.cloudConfig && !input.cloudConfig.enabled) return false;
+  const liveActive =
+    input.liveSandbox === undefined
+      ? Boolean(input.sandboxProvider)
+      : Boolean(input.liveSandbox) && !isCloudSandboxTerminal(input.liveSandbox!.state);
+  const provider = (liveActive ? input.sandboxProvider : null) ?? input.cloudConfig?.provider;
+  return provider?.pty === true;
+}
+
+/** Browser WebSocket.close() only permits code 1000 or 3000–4999 (WHATWG spec; 1001 throws InvalidAccessError). */
+export const SHELL_WS_CLOSE_DETACH = 1000;
+
+export function isValidBrowserWsCloseCode(code: number): boolean {
+  return Number.isInteger(code) && (code === 1000 || (code >= 3000 && code <= 4999));
+}
+
+export function closeShellSocket(
+  ws: Pick<WebSocket, "readyState" | "close"> | null | undefined,
+  code = SHELL_WS_CLOSE_DETACH,
+  reason?: string,
+): void {
+  if (!ws) return;
+  const OPEN = typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1;
+  const CONNECTING = typeof WebSocket !== "undefined" ? WebSocket.CONNECTING : 0;
+  if (ws.readyState !== OPEN && ws.readyState !== CONNECTING) return;
+  const safeCode = isValidBrowserWsCloseCode(code) ? code : 1000;
+  try {
+    if (reason !== undefined) ws.close(safeCode, reason);
+    else ws.close(safeCode);
+  } catch {
+    try {
+      ws.close();
+    } catch {
+      // Ignore already-closing sockets.
+    }
+  }
+}
+
+/** Max raw input bytes per WebSocket frame (well under the server's 256 KiB WS frame limit). */
+export const SHELL_INPUT_CHUNK_BYTES = 32 * 1024;
+
+/** Split raw terminal input bytes into bounded frames so large pastes never trip WS frame limits. */
+export function chunkShellInputBytes(
+  bytes: Uint8Array,
+  maxBytes = SHELL_INPUT_CHUNK_BYTES,
+): Uint8Array[] {
+  if (bytes.byteLength === 0) return [];
+  const limit = Math.max(1, Math.floor(maxBytes));
+  if (bytes.byteLength <= limit) return [bytes];
+  const chunks: Uint8Array[] = [];
+  for (let offset = 0; offset < bytes.byteLength; offset += limit) {
+    chunks.push(bytes.subarray(offset, Math.min(offset + limit, bytes.byteLength)));
+  }
+  return chunks;
+}
+
+/** Encode UTF-8 terminal input into bounded byte frames (<= 32 KiB each). */
+export function encodeShellInputChunks(
+  data: string,
+  maxBytes = SHELL_INPUT_CHUNK_BYTES,
+): Uint8Array[] {
+  if (!data) return [];
+  return chunkShellInputBytes(new TextEncoder().encode(data), maxBytes);
+}
+
+export type ShellSandboxRecovery =
+  | { action: "retry_same" }
+  | { action: "rebind"; sandboxId: string }
+  | { action: "wake_needed"; errorCode: "sandbox_ended" | "sandbox_sleeping"; message: string };
+
+/**
+ * Decide how a Shell tab should recover after disconnect/reconnect based on the thread's
+ * current live sandbox record, so evicted or replaced sandboxes never keep being retried.
+ */
+export function resolveShellSandboxRecovery(
+  currentSandboxId: string | null,
+  liveSandbox: Pick<CloudSandbox, "id" | "state"> | null,
+): ShellSandboxRecovery {
+  if (!liveSandbox) {
+    return {
+      action: "wake_needed",
+      errorCode: "sandbox_ended",
+      message: "Machine ended",
+    };
+  }
+  if (isCloudSandboxTerminal(liveSandbox.state) || liveSandbox.state === "killing") {
+    return {
+      action: "wake_needed",
+      errorCode: "sandbox_ended",
+      message: "Machine ended",
+    };
+  }
+  if (liveSandbox.state === "paused" || liveSandbox.state === "pausing") {
+    return {
+      action: "wake_needed",
+      errorCode: "sandbox_sleeping",
+      message: "Machine is sleeping",
+    };
+  }
+  if (!currentSandboxId || liveSandbox.id !== currentSandboxId) {
+    return {
+      action: "rebind",
+      sandboxId: liveSandbox.id,
+    };
+  }
+  return { action: "retry_same" };
+}
+
+/** Whether the bottom status bar should offer a Wake machine action for this shell error state. */
+export function shouldOfferShellWake(errorCode: string | null): boolean {
+  return (
+    errorCode === "sandbox_ended" ||
+    errorCode === "sandbox_sleeping" ||
+    errorCode === "connection_closed" ||
+    errorCode === "wake_failed"
+  );
 }
 
 /**

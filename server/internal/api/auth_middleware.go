@@ -153,7 +153,10 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 		return true
 	}
 	reason := ""
-	isMultipartUpload := r.Method == http.MethodPost && r.URL.Path == "/api/attachments/upload" && isMultipartContentType(r.Header.Get("Content-Type"))
+	isMultipartUpload := r.Method == http.MethodPost &&
+		isMultipartUploadPath(r.URL.Path) &&
+		isMultipartUploadPath(r.URL.EscapedPath()) &&
+		isMultipartContentType(r.Header.Get("Content-Type"))
 	switch {
 	case strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site"):
 		reason = "cross-site request"
@@ -174,7 +177,7 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 		}
 	case r.Header.Get("Content-Type") != "" && !isJSONContentType(r.Header.Get("Content-Type")):
 		// text/plain, forms and multipart are what cross-site pages can send without a
-		// preflight; this API only takes JSON (except /api/attachments/upload above).
+		// preflight; this API only takes JSON (except the multipart upload routes above).
 		reason = "mutating requests must send Content-Type: application/json"
 	case r.Header.Get("Content-Type") == "" && hasBody(r) && fromBrowser(r):
 		// A typeless Blob body is a "simple" request too.
@@ -218,6 +221,24 @@ func isJSONContentType(ct string) bool {
 func isMultipartContentType(ct string) bool {
 	mt, _, err := mime.ParseMediaType(ct)
 	return err == nil && mt == "multipart/form-data"
+}
+
+// isMultipartUploadPath allowlists the exact multipart file upload endpoints:
+//   - /api/attachments/upload
+//   - /api/drive/{captainId}/upload (single safe segment for captainId, no slashes or dot segments)
+func isMultipartUploadPath(p string) bool {
+	if p == "/api/attachments/upload" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(p, "/api/drive/")
+	if !ok {
+		return false
+	}
+	captainID, ok := strings.CutSuffix(rest, "/upload")
+	if !ok || captainID == "" || captainID == "." || captainID == ".." {
+		return false
+	}
+	return !strings.ContainsAny(captainID, `/\`)
 }
 
 // authorizeAPI applies role and scope rules; it writes 403 and returns false on refusal.

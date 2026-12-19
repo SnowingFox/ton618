@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -150,6 +149,15 @@ func runStorageMigrateCommand(args []string, cfg config.Config, stdout, stderr i
 		fmt.Fprintln(stderr, "storage migrate: --from-dir is required")
 		return 2
 	}
+	if blobstore.NormalizeDriver(cfg.Storage.Driver) == blobstore.DriverLocal {
+		dstDir := config.ExpandHome(strings.TrimSpace(cfg.Storage.LocalDir))
+		if dstDir != "" {
+			if err := blobstore.ValidateLocalMigrationRoots(srcDir, dstDir); err != nil {
+				fmt.Fprintf(stderr, "storage migrate: %v (set TON618_STORAGE_DRIVER=s3 and S3/R2 env vars)\n", err)
+				return 2
+			}
+		}
+	}
 	src, err := blobstore.NewLocalFS(srcDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "storage migrate: open source %s: %v\n", srcDir, err)
@@ -162,11 +170,9 @@ func runStorageMigrateCommand(args []string, cfg config.Config, stdout, stderr i
 		return 1
 	}
 	if dst.Kind() == blobstore.DriverLocal {
-		if absSrc, err1 := filepath.Abs(src.Root()); err1 == nil {
-			if absDst, err2 := filepath.Abs(dst.Info().Root); err2 == nil && absSrc == absDst {
-				fmt.Fprintln(stderr, "storage migrate: destination is the same local directory as source (set TON618_STORAGE_DRIVER=s3 and S3/R2 env vars)")
-				return 2
-			}
+		if err := blobstore.ValidateLocalMigrationRoots(src.Root(), dst.Info().Root); err != nil {
+			fmt.Fprintf(stderr, "storage migrate: %v (set TON618_STORAGE_DRIVER=s3 and S3/R2 env vars)\n", err)
+			return 2
 		}
 	}
 

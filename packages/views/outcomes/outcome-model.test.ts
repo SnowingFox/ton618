@@ -225,6 +225,15 @@ describe("Needs you (TON-226 unified approval)", () => {
     const smallBase = extractApprovalTiers(undefined, 4);
     expect(smallBase[0]!.oneTimeUsd).toBeLessThan(smallBase[1]!.oneTimeUsd);
 
+    // Large base caps Extended at $1,000,000 and deduplicates collapsed tiers at the limit.
+    const large = extractApprovalTiers(undefined, 800_000);
+    expect(large.map((t) => t.oneTimeUsd)).toEqual([280_000, 800_000, 1_000_000]);
+    const atLimit = extractApprovalTiers(undefined, 1_000_000);
+    expect(atLimit.map((t) => t.oneTimeUsd)).toEqual([350_000, 1_000_000]);
+    expect(atLimit[1]?.suggested).toBe(true);
+    const recAtLimit = extractApprovalTiers(undefined, 0, 1_000_000, "monthly");
+    expect(recAtLimit.map((t) => t.recurringUsd)).toEqual([500_000, 1_000_000]);
+
     // Mixed tiers keep one-time-only tier free of recurringUsd.
     const mixed = extractApprovalTiers(
       [

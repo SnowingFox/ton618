@@ -4,6 +4,7 @@ import {
   useApproveOutcome,
   useCloudConfig,
   useCompleteOutcome,
+  useDecideOutcomeBudget,
   useOutcomeAction,
   useOutcomeRequest,
   useTargets,
@@ -26,7 +27,15 @@ import {
   toast,
 } from "@ton618/ui";
 import { decisionPrimary } from "./decision-primary";
-import { BudgetFigures, DecisionActions, DecisionNote, budgetDecidedLine, useBudgetDecision } from "./budget-decision";
+import {
+  BudgetFigures,
+  DecisionActions,
+  DecisionNote,
+  budgetDecidedLine,
+  useBudgetDecision,
+  type BudgetAsk,
+  type BudgetDecision,
+} from "./budget-decision";
 import {
   buildMachineOptions,
   extractApprovalTiers,
@@ -425,6 +434,7 @@ export function ApproveGoalCard({
       approve.mutateAsync({
         id: outcome.id,
         input: {
+          requestId: request.id,
           ...(selected === "custom"
             ? { oneTimeUsd: chosenOneTime ?? 0 }
             : { tierIndex: selected, oneTimeUsd: activeTier?.oneTimeUsd }),
@@ -858,6 +868,38 @@ function TrackCard({ request, outcome }: { request: OutcomeRequestView; outcome:
 /* Top-up BudgetCard & CompleteCard                                            */
 /* -------------------------------------------------------------------------- */
 
+function parseBudgetUsd(raw: string): number | null {
+  const t = raw.replace(/[$,\s]/g, "");
+  if (t === "") return 0;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? n : null;
+}
+
+/** Wraps useBudgetDecision so every submit binds the decision to this exact pending requestId. */
+export function useBoundBudgetDecision(outcomeId: string, requestId: string, ask: BudgetAsk): BudgetDecision {
+  const base = useBudgetDecision(outcomeId, ask);
+  const decide = useDecideOutcomeBudget();
+  const [busy, setBusy] = React.useState(false);
+  const submit = (approve: boolean) => {
+    if (approve && base.mode === "change" && !base.valid) return;
+    setBusy(true);
+    const trimmed = base.note.trim() || undefined;
+    const o = parseBudgetUsd(base.oneTime);
+    const r = base.hasRecurring ? parseBudgetUsd(base.recurring) : 0;
+    const input = !approve
+      ? { approve: false, requestId, note: trimmed }
+      : base.mode === "change"
+        ? { approve: true, requestId, oneTimeUsd: o!, recurringUsd: base.hasRecurring ? r! : undefined, note: trimmed }
+        : { approve: true, requestId, note: trimmed };
+    decide
+      .mutateAsync({ id: outcomeId, input })
+      .then(base.reset)
+      .catch((err: Error) => toast.error(err.message || "That didn't work"))
+      .finally(() => setBusy(false));
+  };
+  return { ...base, busy: busy || base.busy, submit };
+}
+
 function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome: Outcome }): React.JSX.Element {
   const decided = decidedState(request);
   const pending = request.state === "pending";
@@ -872,7 +914,7 @@ function BudgetCard({ request, outcome }: { request: OutcomeRequestView; outcome
   const changed =
     decided === "accepted" && (grantedOneTime !== askedOneTime || (askedRecurring ?? 0) !== (grantedRecurring ?? 0));
   const target = num(request.payload.target) ?? outcome.target ?? undefined;
-  const d = useBudgetDecision(outcome.id, ask);
+  const d = useBoundBudgetDecision(outcome.id, request.id, ask);
   return (
     <CardShell
       title={outcome.title}

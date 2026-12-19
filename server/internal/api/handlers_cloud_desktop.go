@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,6 +16,21 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+)
+
+const (
+	// 16 MiB upstream VNC message budget: fits a 4K raw framebuffer rect while bounding
+	// server memory against a malicious sandbox sending unbounded fragmented frames.
+	defaultDesktopUpstreamMaxMessageBytes int64 = 16 << 20
+	desktopClientMaxMessageBytes          int64 = 4 << 20
+	desktopCopyBufBytes                         = 64 << 10
+)
+
+var (
+	desktopUpstreamMaxMessageBytes int64 = defaultDesktopUpstreamMaxMessageBytes
+	desktopWSReadDeadline                = cloudWSReadDeadline
+	desktopWSPingPeriod                  = cloudWSPingPeriod
+	desktopWSWriteDeadline               = cloudWSWriteDeadline
 )
 
 // Remote desktop for cloud sandboxes (TON-225):
@@ -193,27 +209,21 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 	}
 	if derr != nil {
 		// Never include target.Headers (e2b-traffic-access-token) or internal details in the client error.
-		// Only mark the service's Desktop capability unavailable when the upstream proxy clearly
-		// rejected WebSocket Upgrade (426 Upgrade Required, OR 404 after confirming the sandbox's
-		// desktop stack IS actually running — preventing a per-sandbox 404 from disabling Desktop
-		// globally).
-		if upResp != nil {
-			upgradeRejected := upResp.StatusCode == http.StatusUpgradeRequired
-			if upResp.StatusCode == http.StatusNotFound {
-				if st, serr := s.cloud.CheckDesktopStatus(r.Context(), row.ID); serr == nil && st.Running {
-					upgradeRejected = true
-				}
-			}
-			if upgradeRejected {
-				s.cloud.MarkDesktopUnavailable(r.Context(), row.ServiceID)
-				writeError(w, http.StatusNotImplemented, "desktop_unsupported", "Desktop is not available on this provider (WebSocket upgrade was rejected).")
-				return
-			}
+		// Keep upstream dial failures strictly local to this request: a single sandbox controls its
+		// own port 6080 listener and must never disable Desktop globally for the service.
+		if upResp != nil && (upResp.StatusCode == http.StatusUnauthorized || upResp.StatusCode == http.StatusForbidden) {
+			// Drop cached Conn so the next connect refreshes TrafficAccessToken from the provider.
+			s.cloud.InvalidateConn(row.ID)
+		}
+		if upResp != nil && upResp.StatusCode == http.StatusUpgradeRequired {
+			writeError(w, http.StatusBadGateway, "desktop_upgrade_rejected", "couldn't upgrade connection to the sandbox desktop")
+			return
 		}
 		writeError(w, http.StatusBadGateway, "desktop_upstream_unavailable", "couldn't connect to the sandbox desktop")
 		return
 	}
 	defer upConn.Close()
+	upConn.SetReadLimit(desktopUpstreamMaxMessageBytes)
 
 	var upgrader websocket.Upgrader
 	if sp := upConn.Subprotocol(); sp != "" {
@@ -226,7 +236,16 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer clientConn.Close()
-	clientConn.SetReadLimit(4 << 20)
+	clientConn.SetReadLimit(desktopClientMaxMessageBytes)
+
+	readDeadline := desktopWSReadDeadline
+	pingPeriod := desktopWSPingPeriod
+	writeDeadline := desktopWSWriteDeadline
+	_ = clientConn.SetReadDeadline(time.Now().Add(readDeadline))
+	clientConn.SetPongHandler(func(string) error {
+		_ = clientConn.SetReadDeadline(time.Now().Add(readDeadline))
+		return nil
+	})
 
 	// Audit open + close events in the sandbox timeline.
 	openedAt := time.Now()
@@ -250,19 +269,15 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	var clientWriteMu sync.Mutex
-	writeClient := func(msgType int, data []byte) error {
-		clientWriteMu.Lock()
-		defer clientWriteMu.Unlock()
-		_ = clientConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-		return clientConn.WriteMessage(msgType, data)
-	}
+	// WriteControl is safe to call concurrently with the single data writer goroutine in
+	// gorilla/websocket, so closeClient never blocks on a stalled upstream frame read.
+	var closeOnce sync.Once
 	closeClient := func(code int, reason string) {
-		clientWriteMu.Lock()
-		_ = clientConn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(2*time.Second))
-		clientWriteMu.Unlock()
-		_ = clientConn.Close()
-		_ = upConn.Close()
+		closeOnce.Do(func() {
+			_ = clientConn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(2*time.Second))
+			_ = clientConn.Close()
+			_ = upConn.Close()
+		})
 	}
 
 	// Register socket for immediate close on API key revoke, sign-out, role change, member removal,
@@ -280,8 +295,11 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 	s.startCloudWSRevalidatorFor(ctx, r, row.ID, canEdit, cancel, func() {
 		closeClient(realtime.CloseAccessRevoked, "access revoked")
 	})
-	// Refresh sandbox idle clock while desktop stays open.
-	s.startCloudWSKeepalive(ctx, row.ID)
+	// Refresh sandbox idle clock only for editors — read-only viewers never extend billable idle time.
+	if canEdit {
+		_ = s.cloud.TouchInteractive(ctx, row.ID)
+		s.startCloudWSKeepalive(ctx, row.ID)
+	}
 
 	// Close both ends as soon as ctx is cancelled.
 	go func() {
@@ -290,57 +308,133 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 		_ = upConn.Close()
 	}()
 
-	// Pump upstream VNC -> browser.
-	errCh := make(chan error, 2)
+	// Periodic WebSocket ping to detect half-open / slept browser connections and stop keepalives.
+	pingDone := make(chan struct{})
 	go func() {
+		defer close(pingDone)
+		t := time.NewTicker(pingPeriod)
+		defer t.Stop()
 		for {
-			msgType, payload, rerr := upConn.ReadMessage()
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := clientConn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeDeadline)); err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	// Pump upstream VNC -> browser by streaming NextReader/NextWriter with a bounded 64 KiB buffer
+	// so large frames are never buffered whole in server memory.
+	errCh := make(chan error, 2)
+	upDone := make(chan struct{})
+	go func() {
+		defer close(upDone)
+		buf := make([]byte, desktopCopyBufBytes)
+		for {
+			msgType, r, rerr := upConn.NextReader()
 			if rerr != nil {
+				if errors.Is(rerr, websocket.ErrReadLimit) {
+					closeClient(websocket.CloseMessageTooBig, "upstream frame too large")
+				}
 				errCh <- rerr
 				return
 			}
-			if werr := writeClient(msgType, payload); werr != nil {
+			_ = clientConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			w, werr := clientConn.NextWriter(msgType)
+			if werr != nil {
 				errCh <- werr
+				return
+			}
+			if _, cerr := io.CopyBuffer(w, r, buf); cerr != nil {
+				if errors.Is(cerr, websocket.ErrReadLimit) {
+					closeClient(websocket.CloseMessageTooBig, "upstream frame too large")
+				}
+				errCh <- cerr
+				return
+			}
+			if cerr := w.Close(); cerr != nil {
+				errCh <- cerr
 				return
 			}
 		}
 	}()
 
-	// Pump browser -> upstream VNC (with strict server-side view-only filter for !canEdit).
+	// Pump browser -> upstream VNC (streaming for editors; strict server-side view-only filter for !canEdit).
+	clientDone := make(chan struct{})
 	go func() {
+		defer close(clientDone)
+		buf := make([]byte, desktopCopyBufBytes)
 		var filter *rfbViewOnlyFilter
 		if !canEdit {
 			filter = &rfbViewOnlyFilter{}
 		}
 		for {
-			msgType, payload, rerr := clientConn.ReadMessage()
+			msgType, r, rerr := clientConn.NextReader()
 			if rerr != nil {
 				errCh <- rerr
 				return
 			}
-			if filter != nil {
-				if msgType != websocket.BinaryMessage {
-					continue
-				}
-				filtered, ferr := filter.Feed(payload)
-				if ferr != nil {
-					closeClient(websocket.ClosePolicyViolation, "view-only session")
-					errCh <- ferr
+			_ = clientConn.SetReadDeadline(time.Now().Add(readDeadline))
+			if filter == nil {
+				_ = upConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+				w, werr := upConn.NextWriter(msgType)
+				if werr != nil {
+					errCh <- werr
 					return
 				}
-				if len(filtered) == 0 {
-					continue
+				if _, cerr := io.CopyBuffer(w, r, buf); cerr != nil {
+					errCh <- cerr
+					return
 				}
-				payload = filtered
+				if cerr := w.Close(); cerr != nil {
+					errCh <- cerr
+					return
+				}
+				continue
 			}
-			_ = upConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-			if werr := upConn.WriteMessage(msgType, payload); werr != nil {
-				errCh <- werr
-				return
+			if msgType != websocket.BinaryMessage {
+				if _, derr := io.CopyBuffer(io.Discard, r, buf); derr != nil {
+					errCh <- derr
+					return
+				}
+				continue
+			}
+			for {
+				n, readErr := r.Read(buf)
+				if n > 0 {
+					_ = clientConn.SetReadDeadline(time.Now().Add(readDeadline))
+					filtered, ferr := filter.Feed(buf[:n])
+					if ferr != nil {
+						closeClient(websocket.ClosePolicyViolation, "view-only session")
+						errCh <- ferr
+						return
+					}
+					if len(filtered) > 0 {
+						_ = upConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+						if werr := upConn.WriteMessage(websocket.BinaryMessage, filtered); werr != nil {
+							errCh <- werr
+							return
+						}
+					}
+				}
+				if readErr != nil {
+					if errors.Is(readErr, io.EOF) {
+						break
+					}
+					errCh <- readErr
+					return
+				}
 			}
 		}
 	}()
 
 	<-errCh
 	cancel()
+	<-upDone
+	<-clientDone
+	<-pingDone
 }

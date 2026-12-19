@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { basename, dirname, resolve as resolvePath } from 'node:path';
 import {
   buildDriveFilePath,
+  validateDriveCaptainId,
+  validateDrivePathSegments,
   type DriveEntry,
   type DriveEntryVersion,
   type DriveListResponse,
@@ -66,18 +68,31 @@ export function formatDriveMarkdownLink(
   return isDriveImage(name, mimeType) ? `![${label}](${url})` : `[${label}](${url})`;
 }
 
-const resolveDriveCaptainId = (
+const resolveDriveCaptainId = async (
   options: DriveCommandOptions,
   runtime: TonCommandRuntime,
 ): Promise<string> => {
   const raw = options.bot ?? options.captain;
-  return resolveCaptainRef(
+  const resolved = await resolveCaptainRef(
     runtime.createClient(options),
     raw === undefined ? undefined : String(raw),
     runtime,
     options,
   );
+  try {
+    return validateDriveCaptainId(resolved);
+  } catch (err) {
+    throw new SilentError(err instanceof Error ? err.message : `Invalid captainId: ${resolved}`);
+  }
 };
+
+function assertValidDrivePath(rawPath: string, opts?: { allowEmpty?: boolean }): string {
+  try {
+    return validateDrivePathSegments(rawPath, opts).join('/');
+  } catch (err) {
+    throw new SilentError(err instanceof Error ? err.message : `Invalid Drive path: ${rawPath}`);
+  }
+}
 
 function parsePositiveIntOption(raw: string | number | undefined, flag: string): number | undefined {
   if (raw === undefined || raw === '') return undefined;
@@ -173,8 +188,8 @@ export const runDriveCommand = async (
   const recursive = Boolean(options.recursive || options.r);
 
   if (!subcommand || subcommand === 'ls' || subcommand === 'list') {
+    const dirPath = rest[0] ? assertValidDrivePath(String(rest[0]), { allowEmpty: true }) : '';
     const captainId = await resolveDriveCaptainId(options, runtime);
-    const dirPath = rest[0] ? String(rest[0]) : '';
     const query = options.query ?? options.q;
     const limit = parsePositiveIntOption(options.limit, '--limit');
     const res = await client.listDriveEntries(captainId, {
@@ -208,8 +223,9 @@ export const runDriveCommand = async (
       }
       const fileName = basename(absLocal);
       const rawDest = rest[1] ? String(rest[1]).trim() : '';
-      const destPath =
-        !rawDest ? fileName : rawDest.endsWith('/') ? `${rawDest}${fileName}` : rawDest;
+      const destPath = assertValidDrivePath(
+        !rawDest ? fileName : rawDest.endsWith('/') ? `${rawDest}${fileName}` : rawDest,
+      );
 
       const captainId = await resolveDriveCaptainId(options, runtime);
       const rawBytes = readFileSync(absLocal);
@@ -241,10 +257,11 @@ export const runDriveCommand = async (
 
     case 'get':
     case 'download': {
-      const drivePath = rest[0] ? String(rest[0]).trim() : '';
-      if (!drivePath) {
+      const rawDrivePath = rest[0] ? String(rest[0]).trim() : '';
+      if (!rawDrivePath) {
         throw new SilentError('Usage: ton drive get <drive-path> [-o <local-path|->] [--rev <n>]');
       }
+      const drivePath = assertValidDrivePath(rawDrivePath);
       const captainId = await resolveDriveCaptainId(options, runtime);
       const version = parsePositiveIntOption(options.rev, '--rev');
       const { bytes, contentType } = await client.fetchDriveFileBytes(captainId, drivePath, { version });
@@ -260,7 +277,7 @@ export const runDriveCommand = async (
       }
       const outPath = resolvePath(
         runtime.cwd,
-        outArg ? String(outArg) : basename(drivePath.replace(/\\/g, '/')) || 'file',
+        outArg ? String(outArg) : basename(drivePath) || 'file',
       );
       mkdirSync(dirname(outPath), { recursive: true });
       writeFileSync(outPath, bytes);
@@ -280,10 +297,11 @@ export const runDriveCommand = async (
     }
 
     case 'link': {
-      const drivePath = rest[0] ? String(rest[0]).trim() : '';
-      if (!drivePath) {
+      const rawDrivePath = rest[0] ? String(rest[0]).trim() : '';
+      if (!rawDrivePath) {
         throw new SilentError('Usage: ton drive link <drive-path> [--rev <n>] [--markdown] [--alt "..."]');
       }
+      const drivePath = assertValidDrivePath(rawDrivePath);
       const captainId = await resolveDriveCaptainId(options, runtime);
       const version = parsePositiveIntOption(options.rev, '--rev');
       const stat = await client.statDriveEntry(captainId, drivePath);
@@ -310,14 +328,15 @@ export const runDriveCommand = async (
 
     case 'mv':
     case 'move': {
-      const from = rest[0] ? String(rest[0]).trim() : '';
+      const rawFrom = rest[0] ? String(rest[0]).trim() : '';
       const rawTo = rest[1] ? String(rest[1]).trim() : '';
-      if (!from || !rawTo) {
+      if (!rawFrom || !rawTo) {
         throw new SilentError('Usage: ton drive mv <from-path> <to-path> [--force]');
       }
+      const from = assertValidDrivePath(rawFrom);
+      const fromBase = from.split('/').pop() || '';
+      const to = assertValidDrivePath(rawTo.endsWith('/') && fromBase ? `${rawTo}${fromBase}` : rawTo);
       const captainId = await resolveDriveCaptainId(options, runtime);
-      const fromBase = from.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || '';
-      const to = rawTo.endsWith('/') && fromBase ? `${rawTo}${fromBase}` : rawTo;
       const moved = await client.moveDriveEntry({
         captainId,
         from,
@@ -335,10 +354,11 @@ export const runDriveCommand = async (
     case 'rm':
     case 'remove':
     case 'delete': {
-      const drivePath = rest[0] ? String(rest[0]).trim() : '';
-      if (!drivePath) {
+      const rawDrivePath = rest[0] ? String(rest[0]).trim() : '';
+      if (!rawDrivePath) {
         throw new SilentError('Usage: ton drive rm <drive-path> [-r|--recursive]');
       }
+      const drivePath = assertValidDrivePath(rawDrivePath);
       const captainId = await resolveDriveCaptainId(options, runtime);
       const res = await client.deleteDriveEntry({
         captainId,
@@ -354,10 +374,11 @@ export const runDriveCommand = async (
     }
 
     case 'mkdir': {
-      const drivePath = rest[0] ? String(rest[0]).trim() : '';
-      if (!drivePath) {
+      const rawDrivePath = rest[0] ? String(rest[0]).trim() : '';
+      if (!rawDrivePath) {
         throw new SilentError('Usage: ton drive mkdir <drive-path>');
       }
+      const drivePath = assertValidDrivePath(rawDrivePath);
       const captainId = await resolveDriveCaptainId(options, runtime);
       const folder = await client.createDriveFolder(captainId, drivePath);
       if (isJsonMode(options)) {
@@ -370,10 +391,11 @@ export const runDriveCommand = async (
 
     case 'history':
     case 'versions': {
-      const drivePath = rest[0] ? String(rest[0]).trim() : '';
-      if (!drivePath) {
+      const rawDrivePath = rest[0] ? String(rest[0]).trim() : '';
+      if (!rawDrivePath) {
         throw new SilentError('Usage: ton drive history <drive-path>');
       }
+      const drivePath = assertValidDrivePath(rawDrivePath);
       const captainId = await resolveDriveCaptainId(options, runtime);
       const res = await client.listDriveVersions(captainId, drivePath);
       if (isJsonMode(options)) {
@@ -385,10 +407,11 @@ export const runDriveCommand = async (
     }
 
     case 'stat': {
-      const drivePath = rest[0] ? String(rest[0]).trim() : '';
-      if (!drivePath) {
+      const rawDrivePath = rest[0] ? String(rest[0]).trim() : '';
+      if (!rawDrivePath) {
         throw new SilentError('Usage: ton drive stat <drive-path>');
       }
+      const drivePath = assertValidDrivePath(rawDrivePath);
       const captainId = await resolveDriveCaptainId(options, runtime);
       const res = await client.statDriveEntry(captainId, drivePath);
       if (isJsonMode(options)) {
@@ -400,11 +423,12 @@ export const runDriveCommand = async (
     }
 
     case 'restore': {
-      const drivePath = rest[0] ? String(rest[0]).trim() : '';
+      const rawDrivePath = rest[0] ? String(rest[0]).trim() : '';
       const version = parsePositiveIntOption(options.rev ?? rest[1], '--rev');
-      if (!drivePath || !version) {
+      if (!rawDrivePath || !version) {
         throw new SilentError('Usage: ton drive restore <drive-path> --rev <n>');
       }
+      const drivePath = assertValidDrivePath(rawDrivePath);
       const captainId = await resolveDriveCaptainId(options, runtime);
       const restored = await client.restoreDriveVersion({ captainId, path: drivePath, version });
       if (isJsonMode(options)) {

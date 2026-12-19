@@ -232,6 +232,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > 65535 {
 			errs = append(errs, "TON618_E2B_DESKTOP_PORT must be between 1 and 65535")
+		} else if n == EnvdPort {
+			errs = append(errs, fmt.Sprintf("TON618_E2B_DESKTOP_PORT cannot use reserved envd port %d", EnvdPort))
 		} else {
 			c.EnvE2B.DesktopPort = n
 		}

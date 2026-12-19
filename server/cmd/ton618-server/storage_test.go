@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -79,5 +80,74 @@ func TestRunStorageMigrateCommandLocalToLocal(t *testing.T) {
 	}
 	if rep2.CopiedKeys != 0 || rep2.SkippedKeys != 1 {
 		t.Fatalf("unexpected report 2: %+v", rep2)
+	}
+}
+
+func TestRunStorageMigrateRejectsSymlinkAndOverlappingLocalRoots(t *testing.T) {
+	ctx := context.Background()
+	parentDir := t.TempDir()
+	srcDir := filepath.Join(parentDir, "src")
+	src, err := blobstore.NewLocalFS(srcDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putRes, err := blobstore.PutContentAddressed(ctx, src, "attachments/ws-1", strings.NewReader("only-copy-bytes"), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Destination symlink aliasing srcDir.
+	dstSymlink := filepath.Join(parentDir, "dst-link")
+	if err := os.Symlink(srcDir, dstSymlink); err != nil {
+		t.Fatalf("symlink dst: %v", err)
+	}
+
+	// Existing nested subdir inside srcDir.
+	existingNestedDst := filepath.Join(srcDir, "nested-existing")
+	if err := os.MkdirAll(existingNestedDst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Non-existent nested subdir inside srcDir (must not even be created!).
+	nonExistentNestedDst := filepath.Join(srcDir, "nested-not-created")
+	// Subdir through symlink to srcDir.
+	nestedThroughSymlink := filepath.Join(dstSymlink, "sub-via-link")
+	// Dangling symlink pointing inside srcDir.
+	danglingNestedLink := filepath.Join(parentDir, "dangling-nested")
+	if err := os.Symlink(filepath.Join(srcDir, "dangling-target"), danglingNestedLink); err != nil {
+		t.Fatalf("dangling symlink: %v", err)
+	}
+
+	cases := []struct {
+		name    string
+		fromDir string
+		dstDir  string
+	}{
+		{name: "dst symlink to src", fromDir: srcDir, dstDir: dstSymlink},
+		{name: "src symlink to dst", fromDir: dstSymlink, dstDir: srcDir},
+		{name: "dst nested inside src (existing)", fromDir: srcDir, dstDir: existingNestedDst},
+		{name: "dst nested inside src (new)", fromDir: srcDir, dstDir: nonExistentNestedDst},
+		{name: "src nested inside dst", fromDir: srcDir, dstDir: parentDir},
+		{name: "dst nested via symlink", fromDir: srcDir, dstDir: nestedThroughSymlink},
+		{name: "dst dangling symlink into src", fromDir: srcDir, dstDir: danglingNestedLink},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Config{Storage: config.StorageConfig{Driver: "local", LocalDir: tc.dstDir}}
+			var out, errBuf bytes.Buffer
+			code := runStorageCommand([]string{"migrate", "--from-dir", tc.fromDir, "--delete-source"}, cfg, &out, &errBuf)
+			if code != 2 {
+				t.Fatalf("case %q: exit=%d want 2 (stdout=%s stderr=%s)", tc.name, code, out.String(), errBuf.String())
+			}
+			// Source object must still be intact!
+			ok, err := src.Exists(ctx, putRes.Key)
+			if err != nil || !ok {
+				t.Fatalf("case %q: source object was deleted or unreadable: ok=%v err=%v", tc.name, ok, err)
+			}
+		})
+	}
+
+	if _, err := os.Stat(nonExistentNestedDst); !os.IsNotExist(err) {
+		t.Fatalf("expected non-existent nested dst %s not to be created, stat err=%v", nonExistentNestedDst, err)
 	}
 }

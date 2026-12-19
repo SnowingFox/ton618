@@ -257,6 +257,9 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		if e2bCfg.DesktopPort < 0 || e2bCfg.DesktopPort > 65535 {
 			return protocol.CloudService{}, errors.New("desktopPort must be between 1 and 65535")
 		}
+		if e2bCfg.DesktopPort == EnvdPort {
+			return protocol.CloudService{}, fmt.Errorf("desktopPort cannot use reserved envd port %d", EnvdPort)
+		}
 		b, _ := json.Marshal(e2bCfg)
 		row.Config = b
 	}

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -239,5 +240,148 @@ func TestHandleGetThreadImageCloudSandboxAndDriveFallback(t *testing.T) {
 	router.ServeHTTP(recSurvived, httptest.NewRequest(http.MethodGet, "/api/threads/"+capThread.ID+"/image?"+url.Values{"path": {"/workspace/.drive/renders/hero.png"}}.Encode(), nil))
 	if recSurvived.Code != http.StatusOK || !bytes.Equal(recSurvived.Body.Bytes(), drivePNG) {
 		t.Fatalf("reclaimed sandbox .drive fallback: status=%d body=%s", recSurvived.Code, recSurvived.Body.String())
+	}
+}
+
+// Finding #6: Live sandbox image requests inside `.drive` enforce the captain's own visibility
+// BEFORE reading from the running sandbox (never only in offline fallback).
+func TestHandleGetThreadImagePrivateCaptainDriveBlockedOnLiveSandbox(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{
+		Name: "Img Priv WS", Slug: "img-priv-" + strings.ToLower(t.Name()), AllowPrivateThreads: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := store.CreateUser(ctx, protocol.User{WorkspaceID: ws.ID, Email: "owner@imgpriv.test", Name: "Owner", Role: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer, err := store.CreateUser(ctx, protocol.User{WorkspaceID: ws.ID, Email: "viewer@imgpriv.test", Name: "Viewer", Role: "member"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM users WHERE id = ANY($1)`, []string{owner.ID, viewer.ID})
+	})
+
+	hub := node.NewNodeHub(ws.ID, nil)
+	tokens := map[string]auth.Principal{
+		"tok_owner":  {Kind: auth.PrincipalUser, WorkspaceID: ws.ID, UserID: owner.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
+		"tok_viewer": {Kind: auth.PrincipalUser, WorkspaceID: ws.ID, UserID: viewer.ID, Role: auth.RoleMember, Scopes: []auth.Scope{auth.ScopeAll}},
+	}
+	cfg := config.Load()
+	cfg.AuthMode = "jwt"
+	srv := NewServer(Dependencies{
+		Config: cfg, DB: store, BlobStore: blobs, NodeHub: hub, Auth: fakeResolver{tokens: tokens},
+	})
+
+	svcID := fmt.Sprintf("svc_img_priv_%d", time.Now().UnixNano())
+	drv := fake.New(fake.Options{Record: true})
+	t.Cleanup(drv.Close)
+	if _, err := store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: svcID, Name: "img-priv-fake", Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+	scfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	scfg.Provider = "e2b"
+	cloudSvc := sandbox.New(sandbox.Options{
+		Store: store, Config: scfg, Scope: "img-priv-test",
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) { return drv, nil },
+		},
+		ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud.example",
+	})
+	if err := cloudSvc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetCloud(cloudSvc)
+	router := srv.Router()
+
+	cloudTgt, err := store.EnsureCloudTarget(ctx, ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sbRoot := t.TempDir()
+	driveSub := filepath.Join(sbRoot, ".drive", "renders")
+	if err := os.MkdirAll(driveSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secretPNG := []byte("\x89PNG\r\n\x1a\nprivate-captain-drive-secret")
+	publicPNG := []byte("\x89PNG\r\n\x1a\ncrew-thread-public")
+	if err := os.WriteFile(filepath.Join(driveSub, "secret.png"), secretPNG, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sbRoot, "public.png"), publicPNG, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	privCap, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: cloudTgt.ID, Title: "Private Captain",
+		IsCaptain: true, Visibility: "private", CreatedByUserID: owner.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a workspace-visible crew thread belonging to the private captain with a running sandbox.
+	sharedCrew, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: cloudTgt.ID, Title: "Shared Crew",
+		CaptainID: privCap.ID, Visibility: "workspace", CreatedByUserID: owner.ID, Cwd: sbRoot,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sbID := sandbox.NewSandboxID()
+	now := time.Now().UTC()
+	if _, err := store.CreateCloudSandbox(ctx, db.CloudSandboxRow{
+		ID: sbID, RequestID: sandbox.NewRequestID(), WorkspaceID: ws.ID,
+		Kind: string(protocol.CloudSandboxKindThread), ThreadID: sharedCrew.ID,
+		ServiceID: svcID, Provider: "fake", State: protocol.CloudSandboxRunning,
+		RequestedAt: now, StartedAt: &now,
+	}, db.CloudEventRow{Type: protocol.CloudEventCreated, ToState: string(protocol.CloudSandboxRunning), ActorKind: protocol.CloudActorSystem}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET state = 'running' WHERE id = $1`, sbID)
+	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(sandbox.NodeIDFor(sbID), ws.ID, "", ""))
+
+	getImg := func(tok, imgPath string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/threads/"+sharedCrew.ID+"/image?"+url.Values{"path": {imgPath}}.Encode(), nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Viewer cannot read the private captain, so ANY .drive path (absolute, relative, or traversal)
+	// MUST be rejected with 404 BEFORE reading live from the running sandbox!
+	for _, p := range []string{
+		filepath.Join(sbRoot, ".drive", "renders", "secret.png"),
+		".drive/renders/secret.png",
+		"sub/../.drive/renders/secret.png",
+	} {
+		if rec := getImg("tok_viewer", p); rec.Code != http.StatusNotFound {
+			t.Fatalf("viewer live sandbox .drive read (%q): expected 404, got %d body=%q", p, rec.Code, rec.Body.String())
+		}
+	}
+	// Non-.drive images on the workspace-visible crew thread remain readable by viewer.
+	if rec := getImg("tok_viewer", filepath.Join(sbRoot, "public.png")); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), publicPNG) {
+		t.Fatalf("viewer live sandbox non-.drive read: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	// Owner of the private captain CAN read the .drive image from the live sandbox.
+	if rec := getImg("tok_owner", filepath.Join(sbRoot, ".drive", "renders", "secret.png")); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), secretPNG) {
+		t.Fatalf("owner live sandbox .drive read: status=%d body=%q", rec.Code, rec.Body.String())
 	}
 }

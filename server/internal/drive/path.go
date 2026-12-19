@@ -128,11 +128,22 @@ func ContentURL(captainID, cleanPath string) string {
 	return "/api/drive/" + url.PathEscape(captainID) + "/files/" + strings.Join(escaped, "/")
 }
 
-// VersionContentURL returns the immutable API URL for a specific historical version of a Drive file.
+// VersionContentURL returns the version-pinned API URL for a specific historical version of a Drive file.
 func VersionContentURL(captainID, cleanPath string, version int) string {
+	return VersionContentURLWithSHA(captainID, cleanPath, version, "")
+}
+
+// VersionContentURLWithSHA returns the version-pinned API URL for a specific historical version,
+// including its verified sha256 token when available so clients and HTTP handlers can safely apply
+// immutable caching only when the URL binds both version and content digest.
+func VersionContentURLWithSHA(captainID, cleanPath string, version int, sha256Hex string) string {
 	base := ContentURL(captainID, cleanPath)
 	if version <= 0 {
 		return base
+	}
+	sha := strings.ToLower(strings.TrimSpace(sha256Hex))
+	if sha != "" {
+		return fmt.Sprintf("%s?v=%d&sha=%s", base, version, url.QueryEscape(sha))
 	}
 	return fmt.Sprintf("%s?v=%d", base, version)
 }

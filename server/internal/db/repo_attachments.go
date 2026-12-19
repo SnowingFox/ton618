@@ -233,6 +233,58 @@ func (d *DB) CountUploadedAttachmentsByBlobKey(ctx context.Context, blobKey stri
 	return count, nil
 }
 
+func countSharedBlobRefsTx(ctx context.Context, tx pgx.Tx, blobKey string) (attRefs, driveRefs int64, err error) {
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM uploaded_attachments WHERE blob_key = $1`, blobKey).Scan(&attRefs); err != nil {
+		return 0, 0, fmt.Errorf("count attachment blob references: %w", err)
+	}
+	var driveVersionRefs, driveEntryRefs int64
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM drive_entry_versions WHERE blob_key = $1`, blobKey).Scan(&driveVersionRefs); err != nil {
+		return 0, 0, fmt.Errorf("count drive version blob references: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM drive_entries WHERE blob_key = $1`, blobKey).Scan(&driveEntryRefs); err != nil {
+		return 0, 0, fmt.Errorf("count drive entry blob references: %w", err)
+	}
+	return attRefs, driveVersionRefs + driveEntryRefs, nil
+}
+
+// DeleteUnreferencedAttachmentBlobWithLock acquires the shared per-blob-key advisory lock,
+// verifies no row in uploaded_attachments, drive_entry_versions, or drive_entries references
+// blobKey, and invokes deleteBlob while still holding the lock. Returns deleted=true when
+// deleteBlob ran and succeeded.
+func (d *DB) DeleteUnreferencedAttachmentBlobWithLock(
+	ctx context.Context,
+	blobKey string,
+	deleteBlob func(ctx context.Context) error,
+) (bool, error) {
+	blobKey = strings.TrimSpace(blobKey)
+	if blobKey == "" || deleteBlob == nil {
+		return false, nil
+	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin orphan attachment blob gc tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	if err := lockBlobKeyTx(ctx, tx, blobKey); err != nil {
+		return false, err
+	}
+	attRefs, driveRefs, err := countSharedBlobRefsTx(ctx, tx, blobKey)
+	if err != nil {
+		return false, err
+	}
+	if attRefs > 0 || driveRefs > 0 {
+		return false, tx.Commit(ctx)
+	}
+	if err := deleteBlob(ctx); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // CreateUploadedAttachmentWithBlobLock serializes inserts and deletions per blob_key using a
 // transaction-scoped PostgreSQL advisory lock. Inside the lock it invokes ensureBlob (with the
 // current DB reference count) before inserting att, closing the race where a concurrent deletion
@@ -276,14 +328,15 @@ func (d *DB) CreateUploadedAttachmentWithBlobLock(
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:blob:' || $1))`, att.BlobKey); err != nil {
-		return protocol.UploadedAttachment{}, fmt.Errorf("lock blob key: %w", err)
+	if err := lockBlobKeyTx(ctx, tx, att.BlobKey); err != nil {
+		return protocol.UploadedAttachment{}, err
 	}
 
-	var existingRefs int64
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM uploaded_attachments WHERE blob_key = $1`, att.BlobKey).Scan(&existingRefs); err != nil {
-		return protocol.UploadedAttachment{}, fmt.Errorf("count blob references: %w", err)
+	attRefs, driveRefs, err := countSharedBlobRefsTx(ctx, tx, att.BlobKey)
+	if err != nil {
+		return protocol.UploadedAttachment{}, err
 	}
+	existingRefs := attRefs + driveRefs
 	if ensureBlob != nil {
 		if err := ensureBlob(ctx, existingRefs); err != nil {
 			return protocol.UploadedAttachment{}, err
@@ -308,8 +361,9 @@ func (d *DB) CreateUploadedAttachmentWithBlobLock(
 
 // DeleteUnattachedUploadedAttachmentWithBlobLock acquires the per-blob_key advisory lock, verifies
 // the attachment row is still unattached, deletes the underlying blob via deleteBlob BEFORE
-// removing the DB row when this row is the sole remaining reference (so transient S3/R2 errors
-// keep the DB row intact for retry instead of leaking remote blobs), and commits the row deletion.
+// removing the DB row when this row is the sole remaining reference across attachments and Drive
+// (so transient S3/R2 errors keep the DB row intact for retry instead of leaking remote blobs),
+// and commits the row deletion.
 func (d *DB) DeleteUnattachedUploadedAttachmentWithBlobLock(
 	ctx context.Context,
 	id string,
@@ -328,8 +382,8 @@ func (d *DB) DeleteUnattachedUploadedAttachmentWithBlobLock(
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:blob:' || $1))`, blobKey); err != nil {
-		return fmt.Errorf("lock blob key: %w", err)
+	if err := lockBlobKeyTx(ctx, tx, blobKey); err != nil {
+		return err
 	}
 
 	var (
@@ -349,16 +403,16 @@ func (d *DB) DeleteUnattachedUploadedAttachmentWithBlobLock(
 		return ErrAttachmentInUse
 	}
 	if actualKey != blobKey {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:blob:' || $1))`, actualKey); err != nil {
+		if err := lockBlobKeyTx(ctx, tx, actualKey); err != nil {
 			return fmt.Errorf("lock actual blob key: %w", err)
 		}
 	}
 
-	var refs int64
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM uploaded_attachments WHERE blob_key = $1`, actualKey).Scan(&refs); err != nil {
-		return fmt.Errorf("count blob references: %w", err)
+	attRefs, driveRefs, err := countSharedBlobRefsTx(ctx, tx, actualKey)
+	if err != nil {
+		return err
 	}
-	if refs <= 1 && deleteBlob != nil {
+	if attRefs <= 1 && driveRefs == 0 && deleteBlob != nil {
 		if err := deleteBlob(ctx); err != nil {
 			return err
 		}

@@ -38,16 +38,21 @@ func TestLoadConfigDesktopAndSizes(t *testing.T) {
 
 	// Independent validation errors: each invalid setting must fail on its own.
 	for name, envCase := range map[string]map[string]string{
-		"invalid desktop mode":    {"TON618_E2B_DESKTOP": "always"},
-		"desktop port too high":   {"TON618_E2B_DESKTOP_PORT": "70000"},
-		"desktop port zero":       {"TON618_E2B_DESKTOP_PORT": "0"},
-		"desktop port non-number": {"TON618_E2B_DESKTOP_PORT": "abc"},
-		"negative diskMb":         {"TON618_CLOUD_SIZES": `[{"id":"x","vcpu":2,"memoryMb":2048,"diskMb":-1}]`},
-		"invalid hostname dot":    {"TON618_CLOUD_HOSTNAME": "bad.host"},
-		"invalid hostname dash":   {"TON618_CLOUD_HOSTNAME": "-cloud"},
+		"invalid desktop mode":       {"TON618_E2B_DESKTOP": "always"},
+		"desktop port too high":      {"TON618_E2B_DESKTOP_PORT": "70000"},
+		"desktop port zero":          {"TON618_E2B_DESKTOP_PORT": "0"},
+		"desktop port non-number":    {"TON618_E2B_DESKTOP_PORT": "abc"},
+		"desktop port reserved envd": {"TON618_E2B_DESKTOP_PORT": "49983"},
+		"negative diskMb":            {"TON618_CLOUD_SIZES": `[{"id":"x","vcpu":2,"memoryMb":2048,"diskMb":-1}]`},
+		"invalid hostname dot":       {"TON618_CLOUD_HOSTNAME": "bad.host"},
+		"invalid hostname dash":      {"TON618_CLOUD_HOSTNAME": "-cloud"},
 	} {
-		if _, err := sandbox.LoadConfig(func(k string) string { return envCase[k] }); err == nil {
+		cfgErr, err := sandbox.LoadConfig(func(k string) string { return envCase[k] })
+		if err == nil {
 			t.Fatalf("%s: expected LoadConfig validation error", name)
+		}
+		if cfgErr.EnvE2B.DesktopPort == sandbox.EnvdPort {
+			t.Fatalf("%s: reserved envd port %d must not be stored", name, sandbox.EnvdPort)
 		}
 	}
 }

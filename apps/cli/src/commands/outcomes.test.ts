@@ -4,6 +4,7 @@ import { runCli } from '../cli/app';
 import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
 import {
+  fmtBudgetShape,
   fmtValue,
   formatOutcomeLine,
   formatOutcomeShow,
@@ -130,6 +131,58 @@ describe('rendering', () => {
     expect(out).toContain('● Cache dependencies  -1.5 min  ~$60  [cache-deps]');
     expect(out).toContain('TH-5 Cache dependencies in required CI idle · $48');
   });
+  test('pending approval and budget tiers always display recurring charges in list, show and approve', () => {
+    expect(fmtBudgetShape(45, 800, 'weekly')).toBe('$45 + $800/wk');
+    expect(fmtBudgetShape(45, 10, 'monthly')).toBe('$45 + $10/mo');
+    expect(fmtBudgetShape(0, 20, 'monthly')).toBe('$20/mo');
+    expect(fmtBudgetShape(45)).toBe('$45');
+
+    const proposedWeekly: Outcome = {
+      ...OUTCOME,
+      status: 'proposed',
+      budget: { oneTimeUsd: 0, totalUsd: 0, spentUsd: 0, leftUsd: 0, approved: false },
+      pendingApproval: {
+        id: 'req-wk',
+        tiers: [
+          { oneTimeUsd: 15, recurringUsd: 400, recurringPeriod: 'weekly', label: 'Pilot' },
+          { oneTimeUsd: 45, recurringUsd: 800, recurringPeriod: 'weekly', label: 'Full', suggested: true },
+          { oneTimeUsd: 120, recurringUsd: 10, recurringPeriod: 'monthly', label: 'Extended' },
+        ],
+        requestedAt: '2026-12-19T00:00:00Z',
+      },
+    };
+    const listLine = stripAnsi(formatOutcomeLine(proposedWeekly, false));
+    expect(listLine).toContain('awaiting approval ($45 + $800/wk suggested)');
+
+    const showOut = stripAnsi(
+      formatOutcomeShow({ outcome: proposedWeekly, readings: [], events: [] }, new Date('2026-12-19T10:00:00Z'), false, '30d')
+    );
+    expect(showOut).toContain('$15 + $400/wk Pilot');
+    expect(showOut).toContain('$45 + $800/wk Full (suggested)');
+    expect(showOut).toContain('$120 + $10/mo Extended');
+
+    const recurringOnly: Outcome = {
+      ...OUTCOME,
+      status: 'proposed',
+      budget: { oneTimeUsd: 0, totalUsd: 0, spentUsd: 0, leftUsd: 0, approved: false },
+      pendingApproval: {
+        id: 'req-rec',
+        tiers: [
+          { oneTimeUsd: 0, recurringUsd: 10, recurringPeriod: 'monthly', label: 'Pilot' },
+          { oneTimeUsd: 0, recurringUsd: 20, recurringPeriod: 'monthly', label: 'Suggested', suggested: true },
+          { oneTimeUsd: 0, recurringUsd: 40, recurringPeriod: 'monthly', label: 'Extended' },
+        ],
+        requestedAt: '2026-12-19T00:00:00Z',
+      },
+    };
+    expect(stripAnsi(formatOutcomeLine(recurringOnly, false))).toContain('awaiting approval ($20/mo suggested)');
+    const recShow = stripAnsi(
+      formatOutcomeShow({ outcome: recurringOnly, readings: [], events: [] }, new Date('2026-12-19T10:00:00Z'), false, '30d')
+    );
+    expect(recShow).toContain('$10/mo Pilot · $20/mo Suggested (suggested) · $40/mo Extended');
+    expect(recShow).not.toContain('$0 Pilot');
+  });
+
   test('ranges and sparkline', () => {
     const now = new Date('2026-12-16T10:00:00Z');
     expect(readingsInRange(DETAIL.readings, '7d', now).map((r) => r.id)).toEqual(['r3']);
@@ -216,6 +269,33 @@ describe('ton outcomes', () => {
       path: '/api/outcomes/OC-1/approve',
       body: { tierIndex: 1, machine: 'cloud:large' },
     });
+  });
+
+  test('approve output displays both one-time and recurring charges (including recurring-only)', async () => {
+    const approvedWeekly: Outcome = {
+      ...OUTCOME,
+      budget: { oneTimeUsd: 45, recurringUsd: 800, recurringPeriod: 'weekly', totalUsd: 845, spentUsd: 0, leftUsd: 845, approved: true },
+    };
+    const approvedRecOnly: Outcome = {
+      ...OUTCOME,
+      budget: { oneTimeUsd: 0, recurringUsd: 20, recurringPeriod: 'monthly', totalUsd: 20, spentUsd: 0, leftUsd: 20, approved: true },
+    };
+    let call = 0;
+    const { runtime, output } = createTestRuntime(({ method, path }) => {
+      if (method === 'POST' && path === '/api/outcomes/OC-1/approve') {
+        call++;
+        return { status: 200, body: call === 1 ? approvedWeekly : approvedRecOnly };
+      }
+      return { status: 404, body: { message: 'not found' } };
+    });
+    expect(await runCli(['node', 'ton', 'outcomes', 'approve', 'OC-1', '--tier', '2', '--ai'], '/repo', runtime)).toBe(0);
+    expect(stripAnsi(output.stdout)).toContain('Approved OC-1 ($45 + $800/wk)');
+    expect(stripAnsi(output.stdout)).toContain('(+$800/wk)');
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'outcomes', 'approve', 'OC-1', '--ai'], '/repo', runtime)).toBe(0);
+    expect(stripAnsi(output.stdout)).toContain('Approved OC-1 ($20/mo)');
+    expect(stripAnsi(output.stdout)).toContain('(+$20/mo)');
   });
 
   test('--kind one-time|ongoing on propose and update', async () => {

@@ -1,6 +1,8 @@
 import type { DesktopDownloadInfo } from "../platform/desktop-download";
 import {
   buildDriveFilePath,
+  validateDriveCaptainId,
+  validateDrivePathSegments,
   type DeleteDriveEntryInput,
   type DriveDeleteResponse,
   type DriveEntry,
@@ -4537,13 +4539,14 @@ export class Ton618ApiClient {
   driveFileUrl(
     captainId: string,
     filePath: string,
-    options?: { version?: number; download?: boolean },
+    options?: { version?: number; sha?: string; download?: boolean },
   ): string {
     return this.buildUrl(buildDriveFilePath(captainId, filePath, options));
   }
 
   getDriveSummary(captainId: string, signal?: AbortSignal): Promise<DriveSummary> {
-    return this.request<DriveSummary>(`/api/drive/${enc(captainId)}/summary`, { signal });
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    return this.request<DriveSummary>(`/api/drive/${enc(safeCaptainId)}/summary`, { signal });
   }
 
   async listDriveEntries(
@@ -4551,9 +4554,13 @@ export class Ton618ApiClient {
     params?: DriveListParams,
     signal?: AbortSignal,
   ): Promise<DriveListResponse> {
-    const data = await this.request<DriveListResponse>(`/api/drive/${enc(captainId)}/entries`, {
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const cleanPath = params?.path
+      ? validateDrivePathSegments(params.path, { allowEmpty: true }).join("/")
+      : undefined;
+    const data = await this.request<DriveListResponse>(`/api/drive/${enc(safeCaptainId)}/entries`, {
       query: {
-        path: params?.path || undefined,
+        path: cleanPath || undefined,
         recursive: params?.recursive ? "1" : undefined,
         q: params?.q || undefined,
         limit: params?.limit,
@@ -4564,15 +4571,19 @@ export class Ton618ApiClient {
   }
 
   statDriveEntry(captainId: string, path: string, signal?: AbortSignal): Promise<DriveStatResponse> {
-    return this.request<DriveStatResponse>(`/api/drive/${enc(captainId)}/stat`, {
-      query: { path },
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const cleanPath = validateDrivePathSegments(path).join("/");
+    return this.request<DriveStatResponse>(`/api/drive/${enc(safeCaptainId)}/stat`, {
+      query: { path: cleanPath },
       signal,
     });
   }
 
   listDriveVersions(captainId: string, path: string, signal?: AbortSignal): Promise<DriveVersionsResponse> {
-    return this.request<DriveVersionsResponse>(`/api/drive/${enc(captainId)}/versions`, {
-      query: { path },
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const cleanPath = validateDrivePathSegments(path).join("/");
+    return this.request<DriveVersionsResponse>(`/api/drive/${enc(safeCaptainId)}/versions`, {
+      query: { path: cleanPath },
       signal,
     });
   }
@@ -4581,9 +4592,9 @@ export class Ton618ApiClient {
   async fetchDriveFileBytes(
     captainId: string,
     filePath: string,
-    options?: { version?: number; signal?: AbortSignal },
+    options?: { version?: number; sha?: string; signal?: AbortSignal },
   ): Promise<{ bytes: Uint8Array; contentType: string }> {
-    const url = this.driveFileUrl(captainId, filePath, { version: options?.version });
+    const url = this.driveFileUrl(captainId, filePath, { version: options?.version, sha: options?.sha });
     const headers: Record<string, string> = {
       ...this.defaultHeaders,
     };
@@ -4623,15 +4634,19 @@ export class Ton618ApiClient {
   /** Stream a file upload into a captain's Drive (multipart/form-data, up to 100 MiB). */
   async uploadDriveFile(input: UploadDriveFileInput): Promise<DriveUploadResponse> {
     const { captainId, file, path, name, mimeType, note, onProgress, signal } = input;
-    const apiPath = `/api/drive/${enc(captainId)}/upload`;
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const normalizedPath = path
+      ? `${validateDrivePathSegments(path).join("/")}${path.trim().endsWith("/") ? "/" : ""}`
+      : undefined;
+    const apiPath = `/api/drive/${enc(safeCaptainId)}/upload`;
     const url = this.buildUrl(apiPath);
     const filename =
       name ||
       (typeof File !== "undefined" && file instanceof File ? file.name : "") ||
-      (path ? path.replace(/\/+$/, "").split("/").pop() || "file" : "file");
+      (normalizedPath ? normalizedPath.replace(/\/+$/, "").split("/").pop() || "file" : "file");
 
     const form = new FormData();
-    if (path) form.append("path", path);
+    if (normalizedPath) form.append("path", normalizedPath);
     const resolvedMime = mimeType || file.type;
     if (resolvedMime) form.append("mimeType", resolvedMime);
     if (note) form.append("note", note);
@@ -4743,23 +4758,30 @@ export class Ton618ApiClient {
   }
 
   createDriveFolder(captainId: string, path: string): Promise<DriveEntry> {
-    return this.request<DriveEntry>(`/api/drive/${enc(captainId)}/folders`, {
+    const safeCaptainId = validateDriveCaptainId(captainId);
+    const cleanPath = validateDrivePathSegments(path).join("/");
+    return this.request<DriveEntry>(`/api/drive/${enc(safeCaptainId)}/folders`, {
       method: "POST",
-      body: { path },
+      body: { path: cleanPath },
     });
   }
 
   moveDriveEntry(input: MoveDriveEntryInput): Promise<DriveEntry> {
-    return this.request<DriveEntry>(`/api/drive/${enc(input.captainId)}/move`, {
+    const safeCaptainId = validateDriveCaptainId(input.captainId);
+    const cleanFrom = validateDrivePathSegments(input.from).join("/");
+    const cleanTo = validateDrivePathSegments(input.to).join("/");
+    return this.request<DriveEntry>(`/api/drive/${enc(safeCaptainId)}/move`, {
       method: "POST",
-      body: { from: input.from, to: input.to, overwrite: input.overwrite ?? false },
+      body: { from: cleanFrom, to: cleanTo, overwrite: input.overwrite ?? false },
     });
   }
 
   restoreDriveVersion(input: RestoreDriveVersionInput): Promise<DriveEntry> {
-    return this.request<DriveEntry>(`/api/drive/${enc(input.captainId)}/restore`, {
+    const safeCaptainId = validateDriveCaptainId(input.captainId);
+    const cleanPath = validateDrivePathSegments(input.path).join("/");
+    return this.request<DriveEntry>(`/api/drive/${enc(safeCaptainId)}/restore`, {
       method: "POST",
-      body: { path: input.path, version: input.version },
+      body: { path: cleanPath, version: input.version },
     });
   }
 

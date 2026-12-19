@@ -16,8 +16,14 @@ const MaxQuotaRetries = 3
 // the provider's quota window boundary.
 const QuotaRetryBuffer = 30 * time.Second
 
-// MaxQuotaRetryDelay bounds how far into the future an automatic retry may be scheduled.
+// MaxQuotaRetryDelay bounds inferred/fallback automatic retry delays when no explicit reset time
+// was provided by the upstream error.
 const MaxQuotaRetryDelay = 24 * time.Hour
+
+// MaxExplicitQuotaRetryDelay bounds automatic retries when a provider reports an explicit reset
+// timestamp or duration (e.g. a 7-day weekly quota window), so we wait for the actual reset
+// instead of exhausting retries early while still capping absurd dates.
+const MaxExplicitQuotaRetryDelay = 14 * 24 * time.Hour
 
 // MinQuotaRetryDelay prevents tight retry loops if a provider reports 0s or a timestamp just past.
 const MinQuotaRetryDelay = 30 * time.Second
@@ -68,15 +74,19 @@ func IsQuotaOrRateLimitError(errorCode, reason string) bool {
 }
 
 var (
-	// Relative durations: "reset after 2h15m30s", "resets in 45m", "try again in 15 minutes",
-	// "retry after 120s", "Retry-After: 90", "available again in 1h 30m".
-	reRelativeCue = regexp.MustCompile(`(?i)(?:resets?\s+(?:after|in)|try\s+again\s+(?:after|in)|available\s+again\s+in|retry(?:\s*-\s*|\s+)(?:after|in)\s*:?)\s*([^.;\n,]+)`)
+	// Relative duration cue prefixes: match ONLY the cue so multiple cues on one line are all
+	// inspected and decimal points / commas inside durations ("1.5 hours", "1 hour, 30 minutes")
+	// are never truncated.
+	reRelativeCuePrefix = regexp.MustCompile(`(?i)\b(resets?\s+(?:after|in)|try\s+again\s+(?:after|in)|available\s+again\s+in|retry(?:\s*-\s*|\s+)(?:after|in)\s*[:=]?)`)
 
-	// Bare numeric seconds after Retry-After: e.g. "Retry-After: 120"
-	reBareSeconds = regexp.MustCompile(`^\s*(\d+)\s*$`)
+	// Only HTTP `Retry-After:` / `Retry-After=` headers allow bare unitless integer seconds (RFC 9110).
+	reRetryAfterHeaderCue = regexp.MustCompile(`(?i)^retry\s*-\s*after\s*[:=]$`)
+	reRetryAfterSeconds   = regexp.MustCompile(`^\s*(\d+)(?:\s*$|\s*[,;)\]]|\.(?:\s|$))`)
 
-	// Duration tokens anchored at the start of the remaining slice (with optional whitespace / "and" connector).
-	reDurationHead = regexp.MustCompile(`(?i)^\s*(?:and\s+)?(\d+(?:\.\d+)?)\s*(days?|hours?|hrs?|hr|minutes?|mins?|min|seconds?|secs?|sec|d|h|m|s)`)
+	// Contiguous duration tokens: first token allows only leading whitespace; subsequent tokens
+	// allow optional commas, spaces, and/or "and" connectors (e.g. "1 day, 2 hours, and 30 minutes").
+	reDurationFirst = regexp.MustCompile(`(?i)^\s*(\d+(?:\.\d+)?)\s*(days?|hours?|hrs?|hr|minutes?|mins?|min|seconds?|secs?|sec|d|h|m|s)`)
+	reDurationNext  = regexp.MustCompile(`(?i)^(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*)(\d+(?:\.\d+)?)\s*(days?|hours?|hrs?|hr|minutes?|mins?|min|seconds?|secs?|sec|d|h|m|s)`)
 
 	// Absolute timestamps: "available again at ...", "resets at ...", "resets 3pm (UTC)",
 	// "try again at ...", "reset at ..."
@@ -170,11 +180,16 @@ func ParseQuotaResetTime(reason string, now time.Time) (time.Time, bool) {
 	}
 	now = now.UTC()
 
-	// 1. Relative durations ("reset after 2h15m30s", "retry in 42s", "try again in 15 minutes").
-	if matches := reRelativeCue.FindAllStringSubmatch(text, -1); len(matches) > 0 {
+	// 1. Relative durations ("reset after 1.5 hours", "reset after 1 hour, 30 minutes", "Retry-After: 120").
+	if matches := reRelativeCuePrefix.FindAllStringSubmatchIndex(text, -1); len(matches) > 0 {
 		for _, m := range matches {
-			frag := strings.TrimSpace(m[1])
-			if d, ok := parseHumanDuration(frag); ok && d > 0 {
+			cue := strings.TrimSpace(text[m[2]:m[3]])
+			frag := text[m[1]:]
+			if cut := strings.IndexAny(frag, ";\n"); cut >= 0 {
+				frag = frag[:cut]
+			}
+			allowBareSeconds := reRetryAfterHeaderCue.MatchString(cue)
+			if d, ok := parseHumanDuration(frag, allowBareSeconds); ok && d > 0 {
 				return now.Add(d), true
 			}
 		}
@@ -193,24 +208,30 @@ func ParseQuotaResetTime(reason string, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func parseHumanDuration(frag string) (time.Duration, bool) {
-	if bm := reBareSeconds.FindStringSubmatch(frag); bm != nil {
-		if secs, err := strconv.Atoi(bm[1]); err == nil && secs > 0 {
-			return time.Duration(secs) * time.Second, true
-		}
-	}
-	// Consume ONLY contiguous duration tokens from the start of the fragment so trailing text
-	// like "(24h cap reached)" never inflates the parsed retry delay.
+func isASCIILetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func parseHumanDuration(frag string, allowBareSeconds bool) (time.Duration, bool) {
+	// Consume ONLY contiguous duration tokens with strictly decreasing unit rank (d > h > m > s)
+	// from the start of the fragment so trailing prose like "(24h cap reached)" or ", 24h cap"
+	// never inflates the parsed retry delay.
 	var total time.Duration
 	rest := frag
+	prevRank := 5
+	first := true
 	for len(rest) > 0 {
-		idx := reDurationHead.FindStringSubmatchIndex(rest)
+		re := reDurationNext
+		if first {
+			re = reDurationFirst
+		}
+		idx := re.FindStringSubmatchIndex(rest)
 		if idx == nil {
 			break
 		}
 		end := idx[1]
 		// Reject unit prefixes inside longer words (e.g. "2 months" matching "m", "5 ms").
-		if end < len(rest) && ((rest[end] >= 'a' && rest[end] <= 'z') || (rest[end] >= 'A' && rest[end] <= 'Z')) {
+		if end < len(rest) && isASCIILetter(rest[end]) {
 			break
 		}
 		val, err := strconv.ParseFloat(rest[idx[2]:idx[3]], 64)
@@ -218,19 +239,38 @@ func parseHumanDuration(frag string) (time.Duration, bool) {
 			break
 		}
 		unit := strings.ToLower(rest[idx[4]:idx[5]])
+		var rank int
+		var mult time.Duration
 		switch {
 		case strings.HasPrefix(unit, "d"):
-			total += time.Duration(val * float64(24*time.Hour))
+			rank, mult = 4, 24*time.Hour
 		case strings.HasPrefix(unit, "h"):
-			total += time.Duration(val * float64(time.Hour))
+			rank, mult = 3, time.Hour
 		case strings.HasPrefix(unit, "m"):
-			total += time.Duration(val * float64(time.Minute))
+			rank, mult = 2, time.Minute
 		case strings.HasPrefix(unit, "s"):
-			total += time.Duration(val * float64(time.Second))
+			rank, mult = 1, time.Second
 		}
+		if rank == 0 || rank >= prevRank {
+			break
+		}
+		prevRank = rank
+		first = false
+		total += time.Duration(val * float64(mult))
 		rest = rest[end:]
 	}
-	return total, total > 0
+	if total > 0 {
+		return total, true
+	}
+	// Bare unitless integers are ONLY interpreted as seconds for HTTP Retry-After headers.
+	if allowBareSeconds {
+		if bm := reRetryAfterSeconds.FindStringSubmatch(frag); bm != nil {
+			if secs, err := strconv.Atoi(bm[1]); err == nil && secs > 0 {
+				return time.Duration(secs) * time.Second, true
+			}
+		}
+	}
+	return 0, false
 }
 
 func parseAbsoluteTime(frag string, now time.Time) (time.Time, bool) {
@@ -336,8 +376,10 @@ func titleMonth(s string) string {
 }
 
 // ComputeQuotaRetryAt chooses when to retry a quota/429-failed automation run.
-// When the error names a reset time/duration, retries QuotaRetryBuffer after it; otherwise backs
-// off exponentially (5m, 15m, 45m). Always clamped to [MinQuotaRetryDelay, MaxQuotaRetryDelay].
+// When the error names an explicit reset time/duration, retries QuotaRetryBuffer after it (clamped
+// to [MinQuotaRetryDelay, MaxExplicitQuotaRetryDelay] so multi-day weekly resets wake right after
+// reset instead of burning retries early); otherwise backs off exponentially (5m, 15m, 45m),
+// bounded by MaxQuotaRetryDelay.
 func ComputeQuotaRetryAt(reason string, retryCount int, now time.Time) (retryAt time.Time, parsed bool) {
 	now = now.UTC()
 	if t, ok := ParseQuotaResetTime(reason, now); ok {
@@ -345,8 +387,8 @@ func ComputeQuotaRetryAt(reason string, retryCount int, now time.Time) (retryAt 
 		if delay < MinQuotaRetryDelay {
 			delay = MinQuotaRetryDelay
 		}
-		if delay > MaxQuotaRetryDelay {
-			delay = MaxQuotaRetryDelay
+		if delay > MaxExplicitQuotaRetryDelay {
+			delay = MaxExplicitQuotaRetryDelay
 		}
 		return now.Add(delay), true
 	}
@@ -358,5 +400,12 @@ func ComputeQuotaRetryAt(reason string, retryCount int, now time.Time) (retryAt 
 	if idx >= len(backoff) {
 		idx = len(backoff) - 1
 	}
-	return now.Add(backoff[idx]), false
+	delay := backoff[idx]
+	if delay < MinQuotaRetryDelay {
+		delay = MinQuotaRetryDelay
+	}
+	if delay > MaxQuotaRetryDelay {
+		delay = MaxQuotaRetryDelay
+	}
+	return now.Add(delay), false
 }

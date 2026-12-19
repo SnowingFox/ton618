@@ -1213,12 +1213,51 @@ git push -q -u origin "HEAD:refs/heads/$cur" && echo pushed`
 	}
 }
 
+// driveCaptainForSync resolves the captain whose Drive may safely sync into thread's cloud sandbox.
+// Returns ("", false) when the thread has no captain or when syncing a private captain's Drive into
+// a more widely shared crew or side thread would expose the captain's Drive to unauthorized readers.
+func (c *Coordinator) driveCaptainForSync(ctx context.Context, thread protocol.Thread) (string, bool) {
+	effective := thread
+	if parentID := strings.TrimSpace(thread.ParentThreadID); parentID != "" {
+		if c.store == nil {
+			return "", false
+		}
+		parent, err := c.store.GetThread(ctx, parentID)
+		if err != nil || parent.WorkspaceID != thread.WorkspaceID {
+			return "", false
+		}
+		effective = parent
+	}
+	captainID := driveCaptainIDForThread(effective)
+	if captainID == "" {
+		return "", false
+	}
+	if effective.IsCaptain && captainID == effective.ID {
+		return captainID, true
+	}
+	if c.store == nil {
+		return "", false
+	}
+	captain, err := c.store.GetThread(ctx, captainID)
+	if err != nil || !captain.IsCaptain || captain.WorkspaceID != effective.WorkspaceID {
+		return "", false
+	}
+	if !drive.CanShareCaptainDrive(effective, captain) {
+		log.Printf("cloud: thread %s: skipping Drive sync for private captain %s (thread is shared more widely than captain)", thread.ID, captainID)
+		return "", false
+	}
+	return captainID, true
+}
+
 // pullCloudDrive populates `/workspace/.drive` from Captain Drive before a cloud turn runs.
 // Best effort: failures are logged and never block the turn.
 func (c *Coordinator) pullCloudDrive(ctx context.Context, cl *cloudLaunch, thread protocol.Thread) error {
 	syncer := c.driveSyncer()
-	captainID := driveCaptainIDForThread(thread)
-	if syncer == nil || cl == nil || cl.exec == nil || captainID == "" {
+	if syncer == nil || cl == nil || cl.exec == nil {
+		return nil
+	}
+	captainID, ok := c.driveCaptainForSync(ctx, thread)
+	if !ok {
 		return nil
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -1234,12 +1273,21 @@ func (c *Coordinator) pullCloudDrive(ctx context.Context, cl *cloudLaunch, threa
 // syncCloudDriveTurnEnd runs two-way sync between `/workspace/.drive` and Captain Drive at turn end.
 func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thread) {
 	syncer := c.driveSyncer()
-	captainID := driveCaptainIDForThread(thread)
-	if syncer == nil || cl == nil || cl.exec == nil || captainID == "" {
+	if syncer == nil || cl == nil || cl.exec == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	// Reload latest thread metadata so mid-turn reassignment or visibility changes are respected.
+	if c.store != nil {
+		if latest, err := c.store.GetThread(ctx, thread.ID); err == nil {
+			thread = latest
+		}
+	}
+	captainID, ok := c.driveCaptainForSync(ctx, thread)
+	if !ok {
+		return
+	}
 	dir := sandboxDriveDir(cl)
 	if pushed, pulled, err := syncer.SyncSandboxBidirectional(ctx, cl.exec, dir, thread.WorkspaceID, captainID, thread.ID, driveAuthorLabel(thread)); err != nil {
 		log.Printf("cloud: thread %s: turn-end drive sync %s: %v", thread.ID, captainID, err)
@@ -1252,8 +1300,11 @@ func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thr
 // a policy kill/reclaim, even when the thread has no git checkout.
 func (c *Coordinator) saveCloudDriveBeforeKill(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread) {
 	syncer := c.driveSyncer()
-	captainID := driveCaptainIDForThread(thread)
-	if syncer == nil || tgt == nil || captainID == "" {
+	if syncer == nil || tgt == nil {
+		return
+	}
+	captainID, ok := c.driveCaptainForSync(ctx, thread)
+	if !ok {
 		return
 	}
 	root := sandboxWorkspaceRoot(ctx, tgt)

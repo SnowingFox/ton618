@@ -541,7 +541,22 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	t0 := s.now()
-	conn, info, res, err := e.driver.Connect(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, s.cfg.TurnLeaseTTL)
+	connectTTL := s.cfg.TurnLeaseTTL
+	if !wasPaused {
+		if r.ExpiresAt != nil {
+			if rem := r.ExpiresAt.Sub(t0); rem > 0 {
+				if candidate := rem + s.idleGrace(); candidate > connectTTL {
+					connectTTL = candidate
+				}
+			}
+		}
+		if s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
+			if left := s.cfg.MaxRun - t0.Sub(*r.LastRunningAt); left > 0 && connectTTL > left {
+				connectTTL = left
+			}
+		}
+	}
+	conn, info, res, err := e.driver.Connect(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, connectTTL)
 	cancel()
 	if err != nil {
 		s.recordCallFailure(ctx, e, err)
@@ -563,11 +578,17 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	}
 	now = s.now()
 	expires := now.Add(s.cfg.TurnLeaseTTL)
-	patch := db.CloudSandboxPatch{AccessToken: strp(conn.AccessToken), ExpiresAt: timepp(&expires), PausedAt: nilTime(), Unavailable: boolp(false)}
+	if !wasPaused && s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
+		if maxExp := r.LastRunningAt.Add(s.cfg.MaxRun); maxExp.After(now) && maxExp.Before(expires) {
+			expires = maxExp
+		}
+	}
+	patch := db.CloudSandboxPatch{AccessToken: strp(conn.AccessToken), PausedAt: nilTime(), Unavailable: boolp(false)}
 	if conn.Domain != "" {
 		patch.ProviderDomain = strp(conn.Domain)
 	}
 	if wasPaused {
+		patch.ExpiresAt = timepp(&expires)
 		patch.BumpExecution = true
 		patch.LastRunningAt = &now
 		mode := "restore"
@@ -581,10 +602,29 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		}
 	} else {
 		// Retry CAS while still running so a concurrent meter or heartbeat version bump does not
-		// look like an unusable sandbox.
+		// look like an unusable sandbox. Never shorten an existing valid time extension.
 		cur := r
 		for attempt := 0; attempt < 3; attempt++ {
-			r, err = s.transition(ctx, cur, "", patch, nil)
+			p := patch
+			exp := expires
+			keepExisting := false
+			if cur.ExpiresAt != nil && cur.ExpiresAt.After(exp) {
+				if s.cfg.MaxRun > 0 && cur.LastRunningAt != nil {
+					if maxExp := cur.LastRunningAt.Add(s.cfg.MaxRun); cur.ExpiresAt.After(maxExp) {
+						if maxExp.After(exp) {
+							exp = maxExp
+						}
+					} else {
+						keepExisting = true
+					}
+				} else {
+					keepExisting = true
+				}
+			}
+			if !keepExisting {
+				p.ExpiresAt = timepp(&exp)
+			}
+			r, err = s.transition(ctx, cur, "", p, nil)
 			if !errors.Is(err, db.ErrCloudStateConflict) {
 				break
 			}
@@ -1378,13 +1418,15 @@ func (s *Service) startIdleClock(ctx context.Context, r db.CloudSandboxRow) (db.
 		return r, nil
 	}
 	now := s.now()
-	if r.BusyHolder != "" {
+	if r.BusyHolder != "" || s.Busy(r.ID) {
 		// Active turn lease owns ExpiresAt and provider TTL; only record activity.
 		return s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LastActiveAt: &now}, nil)
 	}
 	d := s.cfg.IdleAfter
+	var maxDeadline time.Time
 	if s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
-		left := s.cfg.MaxRun - now.Sub(*r.LastRunningAt)
+		maxDeadline = r.LastRunningAt.Add(s.cfg.MaxRun)
+		left := maxDeadline.Sub(now)
 		if left <= 0 {
 			return r, nil
 		}
@@ -1393,7 +1435,7 @@ func (s *Service) startIdleClock(ctx context.Context, r db.CloudSandboxRow) (db.
 		}
 	}
 	exp := now.Add(d)
-	if r.ExpiresAt != nil && r.ExpiresAt.After(exp) {
+	if r.ExpiresAt != nil && r.ExpiresAt.After(exp) && (maxDeadline.IsZero() || !r.ExpiresAt.After(maxDeadline)) {
 		// Respect a longer user-extended deadline (e.g. +1h); only bump LastActiveAt.
 		return s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LastActiveAt: &now}, nil)
 	}

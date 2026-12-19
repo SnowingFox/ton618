@@ -3,11 +3,15 @@ package drive
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
@@ -328,5 +332,606 @@ func TestDriveSandboxBidirectionalSync(t *testing.T) {
 	}
 	if _, err := svc.LookupFileMeta(ctx, capThread.ID, "specs/owner.md", 0); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("deleted file was resurrected! err=%v", err)
+	}
+}
+
+// Finding #4: Cross-replica deduplication and orphan GC serialize via PostgreSQL per-blob advisory locks.
+func TestDriveCrossReplicaDedupeAndDeleteSerialization(t *testing.T) {
+	store := openDriveTestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalFS: %v", err)
+	}
+	// Two independent Service instances sharing Postgres + blobs (simulating two server replicas).
+	svcA := NewService(store, blobs, Options{})
+	svcB := NewService(store, blobs, Options{})
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Replica WS", Slug: "drive-replica-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	capThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID,
+		TargetID:    db.DefaultLocalTargetID,
+		Title:       "Replica Captain",
+		IsCaptain:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sharedPayload := []byte("shared-content-across-replicas-finding-4")
+	author := db.DriveAuthor{Kind: "user", ID: "u1", Name: "Owner"}
+
+	// Seed keeper on replica A, then hammer concurrent Put (replica A) and Put+Delete (replica B)
+	// on the exact same content-addressed blob key.
+	keeper, _, err := svcA.PutFile(ctx, PutFileInput{
+		WorkspaceID: ws.ID,
+		CaptainID:   capThread.ID,
+		Path:        "keeper.txt",
+		Author:      author,
+		Body:        bytes.NewReader(sharedPayload),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p := fmt.Sprintf("ephemeral-%d.txt", i)
+			if _, _, err := svcB.PutFile(ctx, PutFileInput{
+				WorkspaceID: ws.ID,
+				CaptainID:   capThread.ID,
+				Path:        p,
+				Author:      author,
+				Body:        bytes.NewReader(sharedPayload),
+			}); err != nil {
+				t.Errorf("replica B PutFile(%s): %v", p, err)
+				return
+			}
+			if _, err := svcB.Delete(ctx, ws.ID, capThread.ID, p, false); err != nil {
+				t.Errorf("replica B Delete(%s): %v", p, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Keeper's blob MUST still exist and be readable.
+	rc, err := svcA.OpenBlob(ctx, keeper.BlobKey)
+	if err != nil {
+		t.Fatalf("keeper blob vanished under concurrent replica GC: %v", err)
+	}
+	got, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if !bytes.Equal(got, sharedPayload) {
+		t.Fatalf("keeper payload corrupted: got %q", got)
+	}
+
+	// Deleting keeper leaves zero references; orphan GC removes the blob cleanly.
+	if _, err := svcA.Delete(ctx, ws.ID, capThread.ID, "keeper.txt", false); err != nil {
+		t.Fatal(err)
+	}
+	if exists, _ := blobs.Exists(ctx, keeper.BlobKey); exists {
+		t.Fatalf("expected unreferenced blob %s to be deleted after final reference removed", keeper.BlobKey)
+	}
+}
+
+// Finding #18: Concurrent uploads serialize workspace quota accounting in Postgres and clean up rejected blobs.
+func TestDriveConcurrentUploadsRespectWorkspaceQuota(t *testing.T) {
+	store := openDriveTestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Quota allows at most 3 distinct 300-byte files (900 <= 1000 < 1200).
+	svc := NewService(store, blobs, Options{DefaultWorkspaceQuotaBytes: 1000})
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Quota Race WS", Slug: "drive-quota-race-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	capThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID,
+		TargetID:    db.DefaultLocalTargetID,
+		Title:       "Quota Captain",
+		IsCaptain:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 10
+	start := make(chan struct{})
+	var succeeded atomic.Int32
+	var quotaErrors atomic.Int32
+	var otherErrs sync.Map
+
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			payload := bytes.Repeat([]byte{byte('a' + i)}, 300)
+			<-start
+			_, _, err := svc.PutFile(ctx, PutFileInput{
+				WorkspaceID: ws.ID,
+				CaptainID:   capThread.ID,
+				Path:        fmt.Sprintf("concurrent-%d.bin", i),
+				Author:      db.DriveAuthor{Kind: "user", ID: "u1", Name: "Owner"},
+				Body:        bytes.NewReader(payload),
+			})
+			switch {
+			case err == nil:
+				succeeded.Add(1)
+			case errors.Is(err, ErrQuotaExceeded):
+				quotaErrors.Add(1)
+			default:
+				otherErrs.Store(i, err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	otherErrs.Range(func(k, v any) bool {
+		t.Fatalf("unexpected non-quota error on worker %v: %v", k, v)
+		return false
+	})
+	if got := succeeded.Load(); got != 3 {
+		t.Fatalf("expected exactly 3 uploads to fit inside 1000 B quota, got %d succeeded (quotaErrors=%d)", got, quotaErrors.Load())
+	}
+	used, err := store.WorkspaceDriveUsedBytes(ctx, ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used > 1000 {
+		t.Fatalf("workspace quota exceeded: used=%d > 1000", used)
+	}
+	// Rejected uploads must not leave orphan blobs behind on object storage.
+	keys, err := blobs.List(ctx, "drive/"+ws.ID+"/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 3 {
+		t.Fatalf("expected exactly 3 stored blobs (no leaked orphans from rejected uploads), got %d: %v", len(keys), keys)
+	}
+}
+
+// Finding #5: Null or malformed `.ton618-sync.json` never panics on pull or push.
+func TestDriveSandboxMalformedManifestNeverPanics(t *testing.T) {
+	store := openDriveTestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, blobs, Options{})
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Null Manifest WS", Slug: "drive-null-manifest-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	capThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID,
+		TargetID:    db.DefaultLocalTargetID,
+		Title:       "Manifest Captain",
+		IsCaptain:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.PutFile(ctx, PutFileInput{
+		WorkspaceID: ws.ID,
+		CaptainID:   capThread.ID,
+		Path:        "seed.txt",
+		Author:      db.DriveAuthor{Kind: "user", ID: "u1", Name: "Owner"},
+		Body:        strings.NewReader("seed-data"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	malformedPayloads := []string{
+		"null",
+		`{"files":null}`,
+		`{"captainId":"` + capThread.ID + `","files":null}`,
+		`[]`,
+		`"not-an-object"`,
+		`{invalid-json`,
+	}
+	for idx, raw := range malformedPayloads {
+		sandboxRoot := t.TempDir()
+		driveDir := filepath.Join(sandboxRoot, SandboxDriveDirName)
+		if err := os.MkdirAll(driveDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(driveDir, syncManifestName), []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(driveDir, fmt.Sprintf("local-%d.txt", idx)), []byte("hello"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		execTarget := target.NewLocalTarget(sandboxRoot, "", nil)
+
+		if _, err := svc.SyncSandboxPush(ctx, execTarget, driveDir, ws.ID, capThread.ID, "th-1", "TH-1"); err != nil {
+			t.Fatalf("case %d (%q) SyncSandboxPush err: %v", idx, raw, err)
+		}
+		// Rewrite malformed manifest again before pull as well.
+		if err := os.WriteFile(filepath.Join(driveDir, syncManifestName), []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.SyncSandboxPull(ctx, execTarget, driveDir, ws.ID, capThread.ID); err != nil {
+			t.Fatalf("case %d (%q) SyncSandboxPull err: %v", idx, raw, err)
+		}
+	}
+}
+
+// Finding #7: Manifest is bound to CaptainID; reassigning refuses to push Captain A's files into Captain B.
+func TestDriveSandboxCaptainBindingAndRetire(t *testing.T) {
+	store := openDriveTestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, blobs, Options{})
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Reassign WS", Slug: "drive-reassign-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	capA, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Captain A", IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capB, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Captain B", IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	author := db.DriveAuthor{Kind: "user", ID: "u1", Name: "Owner"}
+	if _, _, err := svc.PutFile(ctx, PutFileInput{
+		WorkspaceID: ws.ID, CaptainID: capA.ID, Path: "secret-a.txt", Author: author, Body: strings.NewReader("from-A"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.PutFile(ctx, PutFileInput{
+		WorkspaceID: ws.ID, CaptainID: capB.ID, Path: "hello-b.txt", Author: author, Body: strings.NewReader("from-B"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sandboxRoot := t.TempDir()
+	driveDir := filepath.Join(sandboxRoot, SandboxDriveDirName)
+	execTarget := target.NewLocalTarget(sandboxRoot, "", nil)
+
+	// Pull Captain A -> writes manifest bound to capA.
+	if _, err := svc.SyncSandboxPull(ctx, execTarget, driveDir, ws.ID, capA.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Agent writes a new local file belonging to Captain A's turn.
+	if err := os.WriteFile(filepath.Join(driveDir, "unsaved-a.txt"), []byte("unsaved-for-A"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// If Push is mistakenly called with capB before retiring, it MUST refuse to upload A's files to B.
+	pushed, err := svc.SyncSandboxPush(ctx, execTarget, driveDir, ws.ID, capB.ID, "crew-1", "TH-1")
+	if err != nil || pushed != 0 {
+		t.Fatalf("expected Push into wrong captain B to refuse (pushed=0), got pushed=%d err=%v", pushed, err)
+	}
+	if _, err := svc.LookupFileMeta(ctx, capB.ID, "unsaved-a.txt", 0); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("Captain A's file leaked into Captain B's Drive! err=%v", err)
+	}
+
+	// RetireSandboxDrive flushes unsaved-a.txt to Captain A and clears the mirror.
+	if err := svc.RetireSandboxDrive(ctx, execTarget, driveDir, ws.ID, capA.ID, "crew-1", "TH-1"); err != nil {
+		t.Fatalf("RetireSandboxDrive: %v", err)
+	}
+	if _, err := svc.LookupFileMeta(ctx, capA.ID, "unsaved-a.txt", 0); err != nil {
+		t.Fatalf("expected RetireSandboxDrive to flush unsaved-a.txt to Captain A: %v", err)
+	}
+	if entries, err := os.ReadDir(driveDir); err != nil || len(entries) != 0 {
+		t.Fatalf("expected retired .drive mirror to be empty, got %d entries err=%v", len(entries), err)
+	}
+
+	// Now pulling Captain B populates ONLY Captain B's files and binds the manifest to capB.
+	pulled, err := svc.SyncSandboxPull(ctx, execTarget, driveDir, ws.ID, capB.ID)
+	if err != nil || pulled != 1 {
+		t.Fatalf("pull Captain B: pulled=%d err=%v", pulled, err)
+	}
+	if _, err := os.Stat(filepath.Join(driveDir, "secret-a.txt")); !os.IsNotExist(err) {
+		t.Fatalf("Captain A's file should not exist in Captain B's mirror")
+	}
+	rawManifest, err := os.ReadFile(filepath.Join(driveDir, syncManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m syncManifest
+	if err := json.Unmarshal(rawManifest, &m); err != nil || m.CaptainID != capB.ID {
+		t.Fatalf("expected manifest bound to capB (%s), got %+v err=%v", capB.ID, m, err)
+	}
+
+	// Also verify SyncSandboxPull resets an un-retired mirror whose manifest belongs to capA.
+	if err := os.WriteFile(filepath.Join(driveDir, "stale-b.txt"), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SyncSandboxPull(ctx, execTarget, driveDir, ws.ID, capA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(driveDir, "stale-b.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected Pull on captain mismatch to clear stale files from previous captain")
+	}
+}
+
+// Finding #8: Symlinked .drive root, symlinked subdirs, symlinked files, and symlinked manifests are refused.
+func TestDriveSandboxSymlinkSafety(t *testing.T) {
+	store := openDriveTestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, blobs, Options{})
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Symlink WS", Slug: "drive-symlink-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	capThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Symlink Captain", IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	author := db.DriveAuthor{Kind: "user", ID: "u1", Name: "Owner"}
+	if _, _, err := svc.PutFile(ctx, PutFileInput{
+		WorkspaceID: ws.ID, CaptainID: capThread.ID, Path: "escaped/pwn.txt", Author: author, Body: strings.NewReader("overwrite-attempt"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.PutFile(ctx, PutFileInput{
+		WorkspaceID: ws.ID, CaptainID: capThread.ID, Path: "target.txt", Author: author, Body: strings.NewReader("overwrite-file-attempt"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: .drive itself is a symlink to an outside directory -> pull and push both fail and touch nothing outside.
+	outsideDir := t.TempDir()
+	outsideSecret := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideSecret, []byte("TOP-SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sb1 := t.TempDir()
+	driveLink := filepath.Join(sb1, SandboxDriveDirName)
+	if err := os.Symlink(outsideDir, driveLink); err != nil {
+		t.Fatal(err)
+	}
+	exec1 := target.NewLocalTarget(sb1, "", nil)
+	if _, err := svc.SyncSandboxPull(ctx, exec1, driveLink, ws.ID, capThread.ID); err == nil {
+		t.Fatalf("expected SyncSandboxPull to refuse symlinked .drive root")
+	}
+	if _, err := svc.SyncSandboxPush(ctx, exec1, driveLink, ws.ID, capThread.ID, "th-1", "TH-1"); err == nil {
+		t.Fatalf("expected SyncSandboxPush to refuse symlinked .drive root")
+	}
+	if _, err := os.Stat(filepath.Join(outsideDir, "target.txt")); !os.IsNotExist(err) {
+		t.Fatalf("pull wrote outside .drive through symlink root!")
+	}
+
+	// Case 2: Symlinked file & symlinked subdir inside a real .drive directory.
+	sb2 := t.TempDir()
+	driveDir2 := filepath.Join(sb2, SandboxDriveDirName)
+	if err := os.MkdirAll(driveDir2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideSecret, filepath.Join(driveDir2, "leak.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideSecret, filepath.Join(driveDir2, "target.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(driveDir2, "escaped")); err != nil {
+		t.Fatal(err)
+	}
+	exec2 := target.NewLocalTarget(sb2, "", nil)
+
+	// Push must ignore symlinked file and symlinked subdir (never upload outsideSecret).
+	pushed, err := svc.SyncSandboxPush(ctx, exec2, driveDir2, ws.ID, capThread.ID, "th-1", "TH-1")
+	if err != nil {
+		t.Fatalf("SyncSandboxPush on real .drive with symlink entries: %v", err)
+	}
+	if pushed != 0 {
+		t.Fatalf("expected 0 pushed files (symlinks ignored), got %d", pushed)
+	}
+	if _, err := svc.LookupFileMeta(ctx, capThread.ID, "leak.txt", 0); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("symlink leak.txt was uploaded to Drive!")
+	}
+	if _, err := svc.LookupFileMeta(ctx, capThread.ID, "escaped/secret.txt", 0); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("symlink subdir entry escaped/secret.txt was uploaded to Drive!")
+	}
+
+	// Pull must NOT overwrite outsideSecret through target.txt or write into outsideDir through escaped/.
+	if _, err := svc.SyncSandboxPull(ctx, exec2, driveDir2, ws.ID, capThread.ID); err != nil {
+		t.Fatalf("SyncSandboxPull: %v", err)
+	}
+	gotSecret, err := os.ReadFile(outsideSecret)
+	if err != nil || string(gotSecret) != "TOP-SECRET" {
+		t.Fatalf("outside secret was clobbered via symlink! got=%q err=%v", gotSecret, err)
+	}
+	if _, err := os.Stat(filepath.Join(outsideDir, "pwn.txt")); !os.IsNotExist(err) {
+		t.Fatalf("pull wrote pwn.txt through symlinked subdir into outsideDir!")
+	}
+
+	// Case 3: Symlinked sync manifest is refused.
+	sb3 := t.TempDir()
+	driveDir3 := filepath.Join(sb3, SandboxDriveDirName)
+	if err := os.MkdirAll(driveDir3, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideSecret, filepath.Join(driveDir3, syncManifestName)); err != nil {
+		t.Fatal(err)
+	}
+	exec3 := target.NewLocalTarget(sb3, "", nil)
+	if _, err := svc.SyncSandboxPull(ctx, exec3, driveDir3, ws.ID, capThread.ID); err == nil {
+		t.Fatalf("expected SyncSandboxPull to refuse symlinked sync manifest")
+	}
+}
+
+// Finding #20: Deleted and renamed files are removed from live mirrors when clean, while dirty local edits are preserved.
+func TestDriveSandboxPullReconcilesDeletesAndRenamesPreservingDirty(t *testing.T) {
+	store := openDriveTestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, blobs, Options{})
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Reconcile WS", Slug: "drive-reconcile-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	capThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Reconcile Captain", IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	author := db.DriveAuthor{Kind: "user", ID: "u1", Name: "Owner"}
+	for p, body := range map[string]string{
+		"clean-del.md":      "delete-me-cleanly",
+		"dirty-del.md":      "original-content",
+		"olddir/renamed.md": "renamed-content",
+	} {
+		if _, _, err := svc.PutFile(ctx, PutFileInput{
+			WorkspaceID: ws.ID, CaptainID: capThread.ID, Path: p, Author: author, Body: strings.NewReader(body),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sandboxRoot := t.TempDir()
+	driveDir := filepath.Join(sandboxRoot, SandboxDriveDirName)
+	execTarget := target.NewLocalTarget(sandboxRoot, "", nil)
+
+	// Initial pull mirrors all 3 files.
+	pulled, err := svc.SyncSandboxPull(ctx, execTarget, driveDir, ws.ID, capThread.ID)
+	if err != nil || pulled != 3 {
+		t.Fatalf("initial pull: pulled=%d err=%v", pulled, err)
+	}
+
+	// Modify dirty-del.md locally; leave clean-del.md and olddir/renamed.md untouched.
+	if err := os.WriteFile(filepath.Join(driveDir, "dirty-del.md"), []byte("local-unsaved-edits"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remotely delete clean-del.md and dirty-del.md, and rename olddir/renamed.md -> newdir/final.md.
+	if _, err := svc.Delete(ctx, ws.ID, capThread.ID, "clean-del.md", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Delete(ctx, ws.ID, capThread.ID, "dirty-del.md", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Move(ctx, ws.ID, capThread.ID, "olddir/renamed.md", "newdir/final.md", false, author); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reconcile pull: pulls newdir/final.md, deletes clean stale files, prunes empty olddir/, preserves dirty-del.md.
+	pulled2, err := svc.SyncSandboxPull(ctx, execTarget, driveDir, ws.ID, capThread.ID)
+	if err != nil || pulled2 != 1 {
+		t.Fatalf("reconcile pull: pulled=%d err=%v", pulled2, err)
+	}
+	if _, err := os.Stat(filepath.Join(driveDir, "clean-del.md")); !os.IsNotExist(err) {
+		t.Fatalf("expected clean deleted file clean-del.md to be removed from mirror")
+	}
+	if _, err := os.Stat(filepath.Join(driveDir, "olddir", "renamed.md")); !os.IsNotExist(err) {
+		t.Fatalf("expected clean renamed file olddir/renamed.md to be removed from mirror")
+	}
+	if _, err := os.Stat(filepath.Join(driveDir, "olddir")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty parent directory olddir/ to be pruned")
+	}
+	gotNew, err := os.ReadFile(filepath.Join(driveDir, "newdir", "final.md"))
+	if err != nil || string(gotNew) != "renamed-content" {
+		t.Fatalf("expected renamed file at newdir/final.md: err=%v got=%q", err, gotNew)
+	}
+	gotDirty, err := os.ReadFile(filepath.Join(driveDir, "dirty-del.md"))
+	if err != nil || string(gotDirty) != "local-unsaved-edits" {
+		t.Fatalf("expected dirty local file dirty-del.md to be preserved: err=%v got=%q", err, gotDirty)
+	}
+}
+
+// Finding #23: Moving a folder rolls back cleanly if any rewritten descendant path would exceed 512 bytes.
+func TestDriveMoveFolderRejectsOverlongDescendantPaths(t *testing.T) {
+	store := openDriveTestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, blobs, Options{})
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Move Len WS", Slug: "drive-movelen-" + strings.ToLower(t.Name())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	capThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Move Captain", IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	author := db.DriveAuthor{Kind: "user", ID: "u1", Name: "Owner"}
+
+	childRel := "src/" + strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + ".txt"
+	if _, _, err := svc.PutFile(ctx, PutFileInput{
+		WorkspaceID: ws.ID, CaptainID: capThread.ID, Path: childRel, Author: author, Body: strings.NewReader("nested"),
+	}); err != nil {
+		t.Fatalf("PutFile nested: %v", err)
+	}
+
+	// Moving "src" to a 150-byte folder name pushes the child path over 512 bytes.
+	longDest := strings.Repeat("d", 150)
+	if _, err := svc.Move(ctx, ws.ID, capThread.ID, "src", longDest, false, author); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("expected ErrInvalidPath when moving folder pushes descendant over 512 bytes, got %v", err)
+	}
+
+	// Entire move must have rolled back: both "src" and its nested child remain at original paths.
+	if _, err := svc.Stat(ctx, capThread.ID, "src"); err != nil {
+		t.Fatalf("expected original folder 'src' to remain intact after rollback: %v", err)
+	}
+	if _, err := svc.Stat(ctx, capThread.ID, childRel); err != nil {
+		t.Fatalf("expected nested child to remain intact at original path after rollback: %v", err)
+	}
+	if _, err := svc.Stat(ctx, capThread.ID, longDest); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("expected rolled-back destination %q not to exist, got err=%v", longDest, err)
 	}
 }

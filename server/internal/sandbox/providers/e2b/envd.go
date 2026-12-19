@@ -35,6 +35,10 @@ const (
 	maxPTYInputChunk       = 4096
 )
 
+// PTYStartupTimeout bounds initial HTTP dial, response headers, and waiting for the first
+// PTY envelope in StartPTY/ConnectPTY without affecting an already-established live session.
+var PTYStartupTimeout = 15 * time.Second
+
 type ptySize struct {
 	Cols uint32 `json:"cols"`
 	Rows uint32 `json:"rows"`
@@ -563,28 +567,77 @@ func (d *Driver) openPTYStream(ctx context.Context, meta sandbox.CallMeta, c san
 	req.Header.Set("Content-Type", connectContentType)
 	req.Header.Set("Connect-Protocol-Version", "1")
 
-	// Bound the initial HTTP dial + response headers + first envelope by caller's ctx.
-	done := make(chan struct{})
-	var stopCancelWatch sync.Once
-	finishInit := func() { stopCancelWatch.Do(func() { close(done) }) }
-	go func() {
-		select {
-		case <-ctx.Done():
+	// Bound the initial HTTP dial + response headers + first PTY envelope by both caller's ctx
+	// and PTYStartupTimeout without cancelling the live stream once startup completes.
+	initTimeout := PTYStartupTimeout
+	if initTimeout <= 0 {
+		initTimeout = 15 * time.Second
+	}
+	initCtx, initCancel := context.WithTimeout(ctx, initTimeout)
+	var (
+		initMu       sync.Mutex
+		initDone     bool
+		initTimedOut bool
+		initBody     io.Closer
+	)
+	stopWatch := context.AfterFunc(initCtx, func() {
+		initMu.Lock()
+		if !initDone {
+			initTimedOut = true
 			cancel()
-		case <-done:
+			if initBody != nil {
+				_ = initBody.Close()
+			}
 		}
-	}()
+		initMu.Unlock()
+	})
+	finishInit := func() bool {
+		initMu.Lock()
+		timedOut := initTimedOut
+		initDone = true
+		initMu.Unlock()
+		stopWatch()
+		initCancel()
+		return !timedOut
+	}
+	startupErr := func(fallback error) error {
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s: %w", op, ctx.Err())
+		}
+		if initCtx.Err() != nil {
+			return fmt.Errorf("%s: %w", op, initCtx.Err())
+		}
+		return fallback
+	}
+
 	resp, err := d.client.Do(req)
 	if err != nil {
 		finishInit()
 		cancel()
+		if ctx.Err() != nil || initCtx.Err() != nil {
+			return nil, startupErr(err)
+		}
 		return nil, &sandbox.ProviderError{Op: op, Message: transportMessage(err), Kind: sandbox.ErrRetryable}
 	}
+	initMu.Lock()
+	if initTimedOut {
+		initMu.Unlock()
+		_ = resp.Body.Close()
+		finishInit()
+		cancel()
+		return nil, startupErr(context.DeadlineExceeded)
+	}
+	initBody = resp.Body
+	initMu.Unlock()
+
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 		finishInit()
 		cancel()
+		if ctx.Err() != nil || initCtx.Err() != nil {
+			return nil, startupErr(context.DeadlineExceeded)
+		}
 		return nil, &sandbox.ProviderError{
 			Op:                op,
 			Status:            resp.StatusCode,
@@ -619,10 +672,7 @@ func (d *Driver) openPTYStream(ctx context.Context, meta sandbox.CallMeta, c san
 			_ = resp.Body.Close()
 			finishInit()
 			cancel()
-			if ctx.Err() != nil {
-				return nil, fmt.Errorf("%s: %w", op, ctx.Err())
-			}
-			return nil, fmt.Errorf("%s: %w", op, rerr)
+			return nil, startupErr(fmt.Errorf("%s: %w", op, rerr))
 		}
 		if flags&envelopeEndStream != 0 {
 			var eos endOfStream
@@ -669,7 +719,11 @@ func (d *Driver) openPTYStream(ctx context.Context, meta sandbox.CallMeta, c san
 			}
 		}
 	}
-	finishInit()
+	if !finishInit() {
+		_ = resp.Body.Close()
+		cancel()
+		return nil, startupErr(context.DeadlineExceeded)
+	}
 
 	// Pump remaining events until stream closes or Close() is called.
 	go func() {
@@ -790,7 +844,11 @@ func (d *Driver) StartPTY(ctx context.Context, meta sandbox.CallMeta, c sandbox.
 		PTY: &ptySpec{Size: ptySize{Cols: cols, Rows: rows}},
 		Tag: spec.Tag,
 	}
-	return d.openPTYStream(ctx, meta, c, "start pty", "/process.Process/Start", req, user, 0, spec.Tag)
+	sess, err := d.openPTYStream(ctx, meta, c, "start pty", "/process.Process/Start", req, user, 0, spec.Tag)
+	if err != nil {
+		return nil, err
+	}
+	return sess, nil
 }
 
 // ConnectPTY implements sandbox.PTYRunner: attaches to an existing PTY process via envd
@@ -800,5 +858,9 @@ func (d *Driver) ConnectPTY(ctx context.Context, meta sandbox.CallMeta, c sandbo
 		return nil, errors.New("connect pty: pid or tag is required")
 	}
 	req := connectRequest{Process: processSelector{PID: pid, Tag: strings.TrimSpace(tag)}}
-	return d.openPTYStream(ctx, meta, c, "connect pty", "/process.Process/Connect", req, "user", pid, strings.TrimSpace(tag))
+	sess, err := d.openPTYStream(ctx, meta, c, "connect pty", "/process.Process/Connect", req, "user", pid, strings.TrimSpace(tag))
+	if err != nil {
+		return nil, err
+	}
+	return sess, nil
 }

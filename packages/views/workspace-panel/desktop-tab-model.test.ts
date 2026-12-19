@@ -5,6 +5,7 @@ import {
   classifyDesktopError,
   desktopReconnectDelayMs,
   desktopStatusMeta,
+  handleInboundRemoteClipboard,
   isDesktopMenuAvailable,
   shouldResizeDesktop,
 } from "./desktop-tab-model";
@@ -192,5 +193,41 @@ describe("buildCloudSandboxWsUrl", () => {
         getWorkspaceId: () => null,
       }),
     ).toBe("ws://127.0.0.1:8618/ws/cloud/sandboxes/sbx_456/shell");
+  });
+});
+
+describe("handleInboundRemoteClipboard (Finding #35)", () => {
+  test("stores remote clipboard text in state without overwriting host clipboard", () => {
+    let hostWrites = 0;
+    const origNav = globalThis.navigator;
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        clipboard: {
+          writeText: async () => {
+            hostWrites += 1;
+          },
+        },
+      },
+    });
+    try {
+      let stored = "";
+      handleInboundRemoteClipboard("untrusted sandbox clipboard text", (v) => {
+        stored = v;
+      });
+      expect(stored).toBe("untrusted sandbox clipboard text");
+      expect(hostWrites).toBe(0);
+
+      handleInboundRemoteClipboard(undefined, (v) => {
+        stored = v;
+      });
+      expect(stored).toBe("");
+      expect(hostWrites).toBe(0);
+    } finally {
+      Object.defineProperty(globalThis, "navigator", {
+        configurable: true,
+        value: origNav,
+      });
+    }
   });
 });

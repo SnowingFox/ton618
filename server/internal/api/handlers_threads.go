@@ -20,6 +20,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
@@ -552,6 +553,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		editors = append([]string{owningBot.CreatedByUserID}, owningBot.EditorUserIDs...)
 		if visibility == "" {
 			visibility = owningBot.Visibility
+		} else if owningBot.Visibility == "private" && visibility == "workspace" {
+			if ws, err := s.db.GetWorkspace(ctx, wsID); err != nil || ws.AllowPrivateThreads {
+				writeError(w, http.StatusConflict, "visibility_mismatch", "cannot create a workspace-visible crew thread under a private captain")
+				return
+			}
 		}
 	}
 	if visibility != "private" && visibility != "workspace" {
@@ -1254,6 +1260,26 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		existing.Status = protocol.ThreadStatusRunning
 	}
 
+	if (in.Visibility != nil || in.EditorUserIDs != nil || in.CaptainID != nil) && strings.TrimSpace(existing.CaptainID) != "" {
+		if capThread, cErr := s.db.GetThread(r.Context(), strings.TrimSpace(existing.CaptainID)); cErr == nil && capThread.IsCaptain && capThread.Visibility == "private" {
+			candidate := existing
+			if in.EditorUserIDs != nil {
+				candidate.EditorUserIDs = nextEditors
+			}
+			if !drive.CanShareCaptainDrive(candidate, capThread) {
+				writeError(w, http.StatusConflict, "visibility_mismatch", "cannot share a crew thread more widely than its private captain")
+				return
+			}
+		}
+	}
+	if existing.CaptainID != before.CaptainID || (before.IsCaptain && !existing.IsCaptain) {
+		nextCap := existing.CaptainID
+		if existing.IsCaptain {
+			nextCap = existing.ID
+		}
+		s.flushAndRetireThreadDriveMirror(r.Context(), before, nextCap)
+	}
+
 	updated, err := s.db.UpdateThread(r.Context(), existing)
 	if err != nil {
 		handleDBError(w, err, "thread not found")
@@ -1473,10 +1499,12 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.db.DeleteThread(r.Context(), id); err != nil {
+	driveBlobKeys, err := s.db.DeleteThreadReturningDriveBlobs(r.Context(), id)
+	if err != nil {
 		handleDBError(w, err, "thread not found")
 		return
 	}
+	s.cleanupOrphanDriveBlobs(r.Context(), driveBlobKeys)
 	// Its cloud sandbox ends with it (the row stays as history). Deleting a side thread never
 	// ends its parent's shared sandbox (TON-217). Triggered after DB deletion succeeds so a failed
 	// DELETE never destroys the live sandbox.

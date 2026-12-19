@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -461,17 +462,26 @@ func TestCloudDesktopCapabilityGating(t *testing.T) {
 	}
 }
 
-func TestCloudDesktopUpgradeRejectedMarksCapabilityUnavailable(t *testing.T) {
+func TestCloudDesktopUpgradeRejectedDoesNotDisableService(t *testing.T) {
 	for _, rejectStatus := range []int{http.StatusNotFound, http.StatusUpgradeRequired} {
 		t.Run(fmt.Sprintf("upstream_%d", rejectStatus), func(t *testing.T) {
 			f := newSharingFixture(t)
 			ctx := context.Background()
 
+			vnc := fake.NewFakeVNCServer(640, 480)
+			defer vnc.Close()
+			var rejectOnce atomic.Bool
+			rejectOnce.Store(true)
+
 			e2bSrv := e2btest.New(e2btest.Options{
 				APIKey:  "e2b_reject_ws",
 				Desktop: true,
 				PortHandler: func(w http.ResponseWriter, r *http.Request, sb *e2btest.Sandbox, port int) {
-					http.Error(w, "upgrade stripped", rejectStatus)
+					if rejectOnce.Load() {
+						http.Error(w, "upgrade stripped", rejectStatus)
+						return
+					}
+					vnc.ServeHTTP(w, r)
 				},
 			})
 			defer e2bSrv.Close()
@@ -533,43 +543,327 @@ func TestCloudDesktopUpgradeRejectedMarksCapabilityUnavailable(t *testing.T) {
 			var sb protocol.CloudSandbox
 			_ = json.Unmarshal(rec.Body.Bytes(), &sb)
 
-			// Before desktop is started, an upstream 404 must NOT permanently disable Desktop on the service.
-			if rejectStatus == http.StatusNotFound {
-				wsURLPre := fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?token=%s&workspaceId=%s", wsBase, sb.ID, f.creatorTok, f.teamWS.ID)
-				_, preResp, _ := websocket.DefaultDialer.Dial(wsURLPre, nil)
-				if preResp == nil || preResp.StatusCode != http.StatusBadGateway {
-					t.Fatalf("expected 502 (not 501) on 404 when desktop is stopped, got %v", preResp)
-				}
-				recPre := f.do(f.creatorTok, f.teamWS.ID, "GET", "/api/cloud", nil)
-				var cfgPre protocol.CloudConfig
-				_ = json.Unmarshal(recPre.Body.Bytes(), &cfgPre)
-				if cfgPre.Provider == nil || !cfgPre.Provider.Desktop {
-					t.Fatalf("stopped-desktop 404 must not disable service capability, got %+v", cfgPre.Provider)
-				}
-			}
-
 			if rec := f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/start", map[string]any{}); rec.Code != http.StatusOK {
 				t.Fatalf("desktop start: %d %s", rec.Code, rec.Body)
 			}
 
-			// Dial desktop WS -> upstream returns 404 (with running desktop) or 426 -> proxy returns 501 and marks Desktop capability unavailable.
+			// A single sandbox returning 404/426 on port 6080 must fail locally (502) and NEVER disable
+			// Desktop globally for the service (Finding #33).
 			wsURL := fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?token=%s&workspaceId=%s", wsBase, sb.ID, f.creatorTok, f.teamWS.ID)
 			_, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil)
-			if err == nil || wsResp == nil || wsResp.StatusCode != http.StatusNotImplemented {
-				t.Fatalf("expected 501 on upstream %d, got err=%v resp=%v", rejectStatus, err, wsResp)
+			if err == nil || wsResp == nil || wsResp.StatusCode != http.StatusBadGateway {
+				t.Fatalf("expected 502 on upstream %d, got err=%v resp=%v", rejectStatus, err, wsResp)
 			}
 
-			// Provider now reports desktop:false and subsequent desktop/start fails fast with 501.
+			// Provider STILL reports desktop:true and subsequent desktop/start + WS still work.
 			rec = f.do(f.creatorTok, f.teamWS.ID, "GET", "/api/cloud", nil)
 			var cloudCfg protocol.CloudConfig
 			_ = json.Unmarshal(rec.Body.Bytes(), &cloudCfg)
-			if cloudCfg.Provider == nil || cloudCfg.Provider.Desktop {
-				t.Fatalf("expected desktop capability marked false after upgrade %d, got %+v", rejectStatus, cloudCfg.Provider)
+			if cloudCfg.Provider == nil || !cloudCfg.Provider.Desktop {
+				t.Fatalf("single sandbox upstream %d must NOT disable service Desktop capability, got %+v", rejectStatus, cloudCfg.Provider)
 			}
 			rec = f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/start", map[string]any{})
-			if rec.Code != http.StatusNotImplemented || codeOf(rec) != "desktop_unsupported" {
-				t.Fatalf("expected 501 desktop_unsupported after mark, got %d %s", rec.Code, rec.Body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected desktop/start 200 after single sandbox %d, got %d %s", rejectStatus, rec.Code, rec.Body)
 			}
+
+			// Once a healthy sandbox answers on port 6080, Desktop connects cleanly on the same service.
+			rejectOnce.Store(false)
+			edDialer := websocket.Dialer{Subprotocols: []string{"binary"}}
+			okConn, okResp, err := edDialer.Dial(wsURL, nil)
+			if err != nil {
+				t.Fatalf("healthy desktop WS dial after %d failed (resp=%v): %v", rejectStatus, okResp, err)
+			}
+			doRFBHandshakeAndRequestFrame(t, okConn)
+			_ = okConn.Close()
 		})
 	}
+}
+
+func TestCloudDesktopRejectsOversizedUpstreamMessage(t *testing.T) {
+	if desktopUpstreamMaxMessageBytes != 16<<20 {
+		t.Fatalf("default desktopUpstreamMaxMessageBytes = %d, want 16 MiB", desktopUpstreamMaxMessageBytes)
+	}
+	origLimit := desktopUpstreamMaxMessageBytes
+	desktopUpstreamMaxMessageBytes = 64 << 10 // 64 KiB cap for fast regression test
+	t.Cleanup(func() { desktopUpstreamMaxMessageBytes = origLimit })
+
+	f := newSharingFixture(t)
+	ctx := context.Background()
+
+	upstreamClosed := make(chan struct{})
+	upgrader := websocket.Upgrader{
+		Subprotocols: []string{"binary"},
+		CheckOrigin:  func(*http.Request) bool { return true },
+	}
+	e2bSrv := e2btest.New(e2btest.Options{
+		APIKey:  "e2b_oversize",
+		Desktop: true,
+		PortHandler: func(w http.ResponseWriter, r *http.Request, sb *e2btest.Sandbox, port int) {
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() {
+				_ = conn.Close()
+				select {
+				case <-upstreamClosed:
+				default:
+					close(upstreamClosed)
+				}
+			}()
+			// Stream an oversized fragmented binary message (96 KiB > 64 KiB limit).
+			writer, err := conn.NextWriter(websocket.BinaryMessage)
+			if err != nil {
+				return
+			}
+			chunk := make([]byte, 8<<10)
+			for i := 0; i < 12; i++ {
+				if _, werr := writer.Write(chunk); werr != nil {
+					return
+				}
+			}
+			_ = writer.Close()
+			// Wait until the proxy tears down our upstream socket.
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			_, _, _ = conn.ReadMessage()
+		},
+	})
+	defer e2bSrv.Close()
+
+	svcID := fmt.Sprintf("svc_big_%d", time.Now().UnixNano())
+	drv, err := e2b.New(e2b.Config{
+		APIKey:     "e2b_oversize",
+		APIURL:     e2bSrv.URL,
+		SandboxURL: e2bSrv.URL,
+		Template:   "ton618-agent",
+		Desktop:    "true",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: svcID, Name: "e2b-oversize", Provider: "e2b", Enabled: true, Source: "db",
+		Config: json.RawMessage(`{}`), APIKey: "e2b_oversize",
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	svc := sandbox.New(sandbox.Options{
+		Store: f.store, Config: cfg, Scope: "oversize-test",
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderE2B: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+				if r.ID != svcID {
+					return nil, errors.New("other service")
+				}
+				return drv, nil
+			},
+		},
+		ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud.example",
+		NoPrepare: true,
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.SetCloud(svc)
+
+	httpSrv := httptest.NewServer(f.srv.Router())
+	defer httpSrv.Close()
+	wsBase := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
+
+	th := f.thread("workspace", false)
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "PATCH", "/api/threads/"+th.ID, map[string]any{"runOn": "cloud"}); rec.Code != http.StatusOK {
+		t.Fatalf("runOn cloud: %d %s", rec.Code, rec.Body)
+	}
+	rec := f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/threads/"+th.ID+"/sandbox/wake", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("wake: %d %s", rec.Code, rec.Body)
+	}
+	var sb protocol.CloudSandbox
+	_ = json.Unmarshal(rec.Body.Bytes(), &sb)
+
+	dialer := websocket.Dialer{Subprotocols: []string{"binary"}}
+	wsURL := fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?token=%s&workspaceId=%s", wsBase, sb.ID, f.creatorTok, f.teamWS.ID)
+	conn, resp, err := dialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial failed (resp=%v): %v", resp, err)
+	}
+	defer conn.Close()
+
+	// Client must see the bridge terminate cleanly without receiving an unbounded message.
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, _, readErr := conn.ReadMessage()
+	if readErr == nil {
+		t.Fatal("expected bridge to reject oversized upstream message and close client socket")
+	}
+	select {
+	case <-upstreamClosed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected proxy to close upstream VNC connection after oversized message")
+	}
+}
+
+func TestCloudDesktopHeartbeatAndViewerKeepalive(t *testing.T) {
+	origPing := desktopWSPingPeriod
+	origRead := desktopWSReadDeadline
+	origWrite := desktopWSWriteDeadline
+	desktopWSPingPeriod = 50 * time.Millisecond
+	desktopWSReadDeadline = 160 * time.Millisecond
+	desktopWSWriteDeadline = 1 * time.Second
+	t.Cleanup(func() {
+		desktopWSPingPeriod = origPing
+		desktopWSReadDeadline = origRead
+		desktopWSWriteDeadline = origWrite
+	})
+
+	f := newSharingFixture(t)
+	ctx := context.Background()
+
+	vnc := fake.NewFakeVNCServer(640, 480)
+	defer vnc.Close()
+
+	e2bSrv := e2btest.New(e2btest.Options{
+		APIKey:  "e2b_hb_test",
+		Desktop: true,
+		PortHandler: func(w http.ResponseWriter, r *http.Request, sb *e2btest.Sandbox, port int) {
+			vnc.ServeHTTP(w, r)
+		},
+	})
+	defer e2bSrv.Close()
+
+	svcID := fmt.Sprintf("svc_hb_%d", time.Now().UnixNano())
+	drv, err := e2b.New(e2b.Config{
+		APIKey:     "e2b_hb_test",
+		APIURL:     e2bSrv.URL,
+		SandboxURL: e2bSrv.URL,
+		Template:   "ton618-agent",
+		Desktop:    "true",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: svcID, Name: "e2b-hb", Provider: "e2b", Enabled: true, Source: "db",
+		Config: json.RawMessage(`{}`), APIKey: "e2b_hb_test",
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	cfg.IdleAfter = 5 * time.Minute
+	svc := sandbox.New(sandbox.Options{
+		Store: f.store, Config: cfg, Scope: "hb-test",
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderE2B: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+				if r.ID != svcID {
+					return nil, errors.New("other service")
+				}
+				return drv, nil
+			},
+		},
+		ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud.example",
+		NoPrepare: true,
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.SetCloud(svc)
+
+	httpSrv := httptest.NewServer(f.srv.Router())
+	defer httpSrv.Close()
+	wsBase := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
+
+	th := f.thread("workspace", false)
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "PATCH", "/api/threads/"+th.ID, map[string]any{"runOn": "cloud"}); rec.Code != http.StatusOK {
+		t.Fatalf("runOn cloud: %d %s", rec.Code, rec.Body)
+	}
+	rec := f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/threads/"+th.ID+"/sandbox/wake", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("wake: %d %s", rec.Code, rec.Body)
+	}
+	var sb protocol.CloudSandbox
+	_ = json.Unmarshal(rec.Body.Bytes(), &sb)
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/start", map[string]any{}); rec.Code != http.StatusOK {
+		t.Fatalf("desktop start: %d %s", rec.Code, rec.Body)
+	}
+
+	// 1. Read-only viewer connecting to Desktop must NOT extend the sandbox idle deadline (Finding #32).
+	shortExp := time.Now().Add(45 * time.Second).UTC().Truncate(time.Second)
+	if _, err := f.store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET expires_at = $1 WHERE id = $2`, shortExp, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	dialer := websocket.Dialer{Subprotocols: []string{"binary"}}
+	vwURL := fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?token=%s&workspaceId=%s", wsBase, sb.ID, f.viewerTok, f.teamWS.ID)
+	vwConn, _, err := dialer.Dial(vwURL, nil)
+	if err != nil {
+		t.Fatalf("viewer dial: %v", err)
+	}
+	doRFBHandshakeAndRequestFrame(t, vwConn)
+	_ = vwConn.Close()
+	waitDesktopFor(t, 2*time.Second, func() bool {
+		events, _ := f.store.ListCloudSandboxEvents(ctx, sb.ID, 0, 20)
+		for _, ev := range events {
+			if ev.Type == protocol.CloudEventDesktopClosed {
+				return true
+			}
+		}
+		return false
+	})
+	rowAfterViewer, err := svc.SandboxRow(ctx, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rowAfterViewer.ExpiresAt == nil || !rowAfterViewer.ExpiresAt.Equal(shortExp) {
+		t.Fatalf("viewer Desktop session must NOT extend sandbox idle deadline: want %v, got %v", shortExp, rowAfterViewer.ExpiresAt)
+	}
+
+	// 2. Editor Desktop session DOES refresh idle deadline AND stays alive while answering pings,
+	//    then gets closed automatically when the client stops replying to pings (Finding #32).
+	edURL := fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?token=%s&workspaceId=%s", wsBase, sb.ID, f.creatorTok, f.teamWS.ID)
+	edConn, _, err := dialer.Dial(edURL, nil)
+	if err != nil {
+		t.Fatalf("editor dial: %v", err)
+	}
+	defer edConn.Close()
+	doRFBHandshakeAndRequestFrame(t, edConn)
+
+	rowAfterEditor, err := svc.SandboxRow(ctx, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rowAfterEditor.ExpiresAt == nil || !rowAfterEditor.ExpiresAt.After(shortExp.Add(2*time.Minute)) {
+		t.Fatalf("editor Desktop session should refresh idle deadline beyond %v, got %v", shortExp, rowAfterEditor.ExpiresAt)
+	}
+
+	// Stop answering pings (simulates a slept laptop / half-open TCP socket).
+	edConn.SetPingHandler(func(string) error { return nil })
+	_ = edConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	for {
+		if _, _, rerr := edConn.ReadMessage(); rerr != nil {
+			break
+		}
+	}
+
+	// Confirm the handler exited and recorded the second desktop_closed event promptly.
+	waitDesktopFor(t, 2*time.Second, func() bool {
+		events, _ := f.store.ListCloudSandboxEvents(ctx, sb.ID, 0, 20)
+		closed := 0
+		for _, ev := range events {
+			if ev.Type == protocol.CloudEventDesktopClosed {
+				closed++
+			}
+		}
+		return closed >= 2
+	})
 }

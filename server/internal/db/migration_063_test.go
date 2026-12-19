@@ -81,20 +81,29 @@ func TestMigration063UnifiedApprovalAndAutomationRetry(t *testing.T) {
 	// o4: running with pending top-up budget ($50, already approved -> stays budget!)
 	// o5: running with historical accepted track -> stays track!
 	// o6: awaiting_approval with recurring-only budget ($0 one-time + $20/mo -> must NOT fabricate $45!)
+	// o7: awaiting_approval with large budget ($800,000 -> Extended must cap at $1,000,000!)
+	// o8: awaiting_approval at the approval limit ($1,000,000 -> Extended collapses & deduplicates to 2 tiers!)
+	// o9: awaiting_approval with recurring-only at the limit ($0 + $1,000,000/mo -> deduplicates to 2 tiers!)
 	exec(`INSERT INTO outcomes (id, metric, unit, direction, goal_kind, baseline, target, status, cadence, goal, budget_approved_at) VALUES
 		('o1', 'CI p90', 'min', 'lower', 'ongoing', 7.9, 5.0, 'proposed', 'daily', 'Cut CI time', NULL),
 		('o2', 'Flaky rate', '%', 'lower', 'one_time', 6.0, 2.0, 'proposed', 'weekly', 'Fix flakes', NULL),
 		('o3', 'Untested pkgs', '', 'higher', 'one_time', 42, 48, 'awaiting_approval', 'daily', 'Cover 6 pkgs', NULL),
 		('o4', 'Latency p95', 'ms', 'lower', 'ongoing', 300, 150, 'running', 'daily', 'Keep fast', NOW()),
 		('o5', 'Old goal', '', 'lower', 'one_time', 10, 2, 'running', 'daily', 'Old', NOW()),
-		('o6', 'Error budget', '%', 'lower', 'ongoing', 1.2, 0.5, 'awaiting_approval', 'daily', 'Hold SLO', NULL)`)
+		('o6', 'Error budget', '%', 'lower', 'ongoing', 1.2, 0.5, 'awaiting_approval', 'daily', 'Hold SLO', NULL),
+		('o7', 'Large migration', '', 'lower', 'one_time', 100, 0, 'awaiting_approval', 'daily', 'Big goal', NULL),
+		('o8', 'Max budget goal', '', 'lower', 'one_time', 100, 0, 'awaiting_approval', 'daily', 'Max goal', NULL),
+		('o9', 'Max recurring goal', '', 'lower', 'ongoing', 100, 0, 'awaiting_approval', 'daily', 'Max rec', NULL)`)
 	exec(`INSERT INTO outcome_requests (id, outcome_id, kind, state, payload) VALUES
 		('r1', 'o1', 'track', 'pending', '{"oneTimeUsd":240,"recurringUsd":8,"recurringPeriod":"monthly"}'),
 		('r2', 'o2', 'track', 'pending', '{}'),
 		('r3', 'o3', 'budget', 'pending', '{"oneTimeUsd":80,"reason":"Six packages"}'),
 		('r4', 'o4', 'budget', 'pending', '{"oneTimeUsd":50,"reason":"Top up"}'),
 		('r5', 'o5', 'track', 'accepted', '{"oneTimeUsd":40}'),
-		('r6', 'o6', 'budget', 'pending', '{"oneTimeUsd":0,"recurringUsd":20,"recurringPeriod":"monthly"}')`)
+		('r6', 'o6', 'budget', 'pending', '{"oneTimeUsd":0,"recurringUsd":20,"recurringPeriod":"monthly"}'),
+		('r7', 'o7', 'budget', 'pending', '{"oneTimeUsd":800000}'),
+		('r8', 'o8', 'budget', 'pending', '{"oneTimeUsd":1000000}'),
+		('r9', 'o9', 'budget', 'pending', '{"oneTimeUsd":0,"recurringUsd":1000000,"recurringPeriod":"monthly"}')`)
 
 	sqlBytes, err := os.ReadFile("migrations/063_outcomes_unified_approval.sql")
 	if err != nil {
@@ -154,6 +163,33 @@ func TestMigration063UnifiedApprovalAndAutomationRetry(t *testing.T) {
 		tiers6[1].(map[string]any)["oneTimeUsd"] != float64(0) || tiers6[1].(map[string]any)["recurringUsd"] != float64(20) ||
 		tiers6[2].(map[string]any)["oneTimeUsd"] != float64(0) || tiers6[2].(map[string]any)["recurringUsd"] != float64(40) {
 		t.Fatalf("r6 recurring-only tiers fabricated oneTimeUsd: %+v", tiers6)
+	}
+
+	// Large budget ($800,000) must cap Extended tier at the $1,000,000 approval limit.
+	p7 := checkReq("r7", "approve", "pending")
+	tiers7 := p7["tiers"].([]any)
+	if len(tiers7) != 3 || tiers7[0].(map[string]any)["oneTimeUsd"] != float64(280000) ||
+		tiers7[1].(map[string]any)["oneTimeUsd"] != float64(800000) ||
+		tiers7[2].(map[string]any)["oneTimeUsd"] != float64(1000000) {
+		t.Fatalf("r7 large budget tiers exceeded cap: %+v", tiers7)
+	}
+
+	// Max budget ($1,000,000) must deduplicate the collapsed Extended tier (2 tiers, all <= $1,000,000).
+	p8 := checkReq("r8", "approve", "pending")
+	tiers8 := p8["tiers"].([]any)
+	if len(tiers8) != 2 || tiers8[0].(map[string]any)["oneTimeUsd"] != float64(350000) ||
+		tiers8[1].(map[string]any)["oneTimeUsd"] != float64(1000000) ||
+		tiers8[1].(map[string]any)["suggested"] != true {
+		t.Fatalf("r8 max budget tiers not deduplicated: %+v", tiers8)
+	}
+
+	// Max recurring-only ($1,000,000/mo) must also cap & deduplicate to 2 tiers.
+	p9 := checkReq("r9", "approve", "pending")
+	tiers9 := p9["tiers"].([]any)
+	if len(tiers9) != 2 || tiers9[0].(map[string]any)["recurringUsd"] != float64(500000) ||
+		tiers9[1].(map[string]any)["recurringUsd"] != float64(1000000) ||
+		tiers9[1].(map[string]any)["suggested"] != true {
+		t.Fatalf("r9 max recurring tiers not deduplicated: %+v", tiers9)
 	}
 
 	// Columns exist with defaults.
