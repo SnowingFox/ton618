@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useApi, usePlatform, type TurnAttachment } from "@ton618/core";
+import { useApi, usePlatform, type ClipboardPaste, type TurnAttachment } from "@ton618/core";
 import {
   DotGridLoader,
   Markdown,
@@ -22,12 +22,20 @@ import {
 } from "@ton618/ui";
 import type { ComposerAttachmentItem } from "../composer/attachments";
 import { useAttachmentIntake } from "../composer/attachment-intake";
+import { ClipboardPasteStrip } from "../composer/clipboard-paste-chip";
+import {
+  RAW_PASTE_SHORTCUT_WINDOW_MS,
+  expandClipboardPasteIntoText,
+  isRawPasteShortcut,
+  serializeComposerTextWithPastes,
+} from "../composer/clipboard-pastes";
 import {
   AttachmentDropOverlay,
   AttachmentFileInput,
   AttachmentLightbox,
   ComposerAttachmentStrip,
 } from "../composer/composer-attachments";
+import { CollapsibleMessageText } from "../thread/collapsible-message-text";
 import { AttachmentThumbnails, InlineHighlightedText } from "../thread/turn-view";
 import { shortModelLabel } from "./issue-model";
 import { PanelIconButton } from "./issue-primitives";
@@ -91,8 +99,12 @@ export function SideMessageItem({
           </div>
         )}
         {message.content && (
-          <div className="max-w-[88%] rounded-lg border-[0.5px] border-border-1 bg-secondary/75 px-3 py-2 text-label leading-[1.5] whitespace-pre-wrap break-words text-foreground">
-            <InlineHighlightedText text={message.content} attachments={attachments} />
+          <div className="max-w-[88%] min-w-0 rounded-lg border-[0.5px] border-border-1 bg-secondary/75 px-3 py-2 text-label leading-[1.5] text-foreground">
+            <CollapsibleMessageText>
+              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                <InlineHighlightedText text={message.content} attachments={attachments} />
+              </p>
+            </CollapsibleMessageText>
           </div>
         )}
       </div>
@@ -171,6 +183,7 @@ export function SideChatTab({
   const readOnly = useThreadReadOnly();
   const [draft, setDraft] = React.useState("");
   const [attachments, setAttachments] = React.useState<TurnAttachment[]>([]);
+  const [clipboardPastes, setClipboardPastes] = React.useState<ClipboardPaste[]>([]);
   const [lightboxId, setLightboxId] = React.useState<string | null>(null);
   const openLightbox = React.useCallback(
     (item: ComposerAttachmentItem) => setLightboxId(item.id),
@@ -179,6 +192,11 @@ export function SideChatTab({
   const closeLightbox = React.useCallback(() => setLightboxId(null), []);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const sendNowRef = React.useRef<() => void>(() => undefined);
+  const rawPasteUntilRef = React.useRef(0);
+  const cancelQueuedSendRef = React.useRef<() => void>(() => undefined);
+  const draftRef = React.useRef(draft);
+  draftRef.current = draft;
+  const lastSelectionRef = React.useRef<{ start: number; end: number } | undefined>(undefined);
   const addAttachment = React.useCallback(
     (att: TurnAttachment) => setAttachments((prev) => [...prev, att]),
     [],
@@ -187,14 +205,54 @@ export function SideChatTab({
     (id: string) => setAttachments((prev) => prev.filter((a) => a.id !== id)),
     [],
   );
+  const addClipboardPaste = React.useCallback((paste: ClipboardPaste) => {
+    cancelQueuedSendRef.current();
+    setClipboardPastes((prev) => [...prev, paste]);
+  }, []);
+  const removeClipboardPaste = React.useCallback((id: string) => {
+    cancelQueuedSendRef.current();
+    setClipboardPastes((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+  const shouldBypassLargeTextPaste = React.useCallback(() => {
+    const until = rawPasteUntilRef.current;
+    rawPasteUntilRef.current = 0;
+    return until > 0 && Date.now() <= until;
+  }, []);
   const intake = useAttachmentIntake({
     attachments,
     onAdd: addAttachment,
     onRemove: removeAttachment,
+    onLargeTextPaste: addClipboardPaste,
+    shouldBypassLargeTextPaste,
     onDeferredSend: () => sendNowRef.current(),
     focusInput: () => textareaRef.current?.focus(),
     scopeKey: `${threadId}:${sideId}`,
   });
+  cancelQueuedSendRef.current = () => {
+    if (intake.isWaitingToSend) intake.cancelQueuedSend();
+  };
+  React.useEffect(() => {
+    setClipboardPastes([]);
+    lastSelectionRef.current = undefined;
+  }, [threadId, sideId]);
+
+  const handleExpandClipboardPaste = React.useCallback((paste: ClipboardPaste) => {
+    const { nextValue, nextCaret } = expandClipboardPasteIntoText(
+      draftRef.current,
+      paste.text,
+      lastSelectionRef.current,
+    );
+    cancelQueuedSendRef.current();
+    setClipboardPastes((prev) => prev.filter((p) => p.id !== paste.id));
+    setDraft(nextValue);
+    lastSelectionRef.current = { start: nextCaret, end: nextCaret };
+    window.requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(nextCaret, nextCaret);
+    });
+  }, []);
   const lightboxItem = React.useMemo(
     () => (lightboxId ? (intake.items.find((item) => item.id === lightboxId) ?? null) : null),
     [lightboxId, intake.items],
@@ -218,11 +276,12 @@ export function SideChatTab({
   }, [messages.length, hasPending]);
 
   const sendNow = () => {
-    const text = draft.trim();
-    if ((!text && attachments.length === 0) || hasPending) return;
+    const text = serializeComposerTextWithPastes(draft.trim(), clipboardPastes);
+    if ((!text.trim() && attachments.length === 0) || hasPending) return;
     const outgoing = attachments;
     setDraft("");
     setAttachments([]);
+    setClipboardPastes([]);
     void sendSideChatQuestion(api, threadId, sideId, text, outgoing);
   };
   sendNowRef.current = sendNow;
@@ -230,7 +289,7 @@ export function SideChatTab({
   const submit = () => {
     if (hasPending) return;
     const text = draft.trim();
-    if (!text && attachments.length === 0 && !intake.hasProcessing) return;
+    if (!text && clipboardPastes.length === 0 && attachments.length === 0 && !intake.hasProcessing) return;
     if (intake.hasProcessing) {
       intake.queueSend();
       return;
@@ -246,7 +305,11 @@ export function SideChatTab({
   };
 
   const canSend =
-    (Boolean(draft.trim()) || attachments.length > 0 || intake.hasProcessing) && !hasPending;
+    (Boolean(draft.trim()) ||
+      clipboardPastes.length > 0 ||
+      attachments.length > 0 ||
+      intake.hasProcessing) &&
+    !hasPending;
 
   return (
     <div
@@ -344,6 +407,13 @@ export function SideChatTab({
             slotPrefix="side-chat"
             className="px-2.5 pt-2.5"
           />
+          <ClipboardPasteStrip
+            pastes={clipboardPastes}
+            onExpand={handleExpandClipboardPaste}
+            onRemove={removeClipboardPaste}
+            slotPrefix="side-chat"
+            className="px-2.5 pt-2"
+          />
           <div className="flex items-end gap-1.5 px-1.5 py-1.5">
             <button
               type="button"
@@ -361,7 +431,13 @@ export function SideChatTab({
               value={draft}
               onChange={(e) => {
                 if (intake.isWaitingToSend) intake.cancelQueuedSend();
+                const pos = e.target.selectionStart ?? e.target.value.length;
+                lastSelectionRef.current = { start: pos, end: e.target.selectionEnd ?? pos };
                 setDraft(e.target.value);
+              }}
+              onSelect={(e) => {
+                const pos = e.currentTarget.selectionStart ?? 0;
+                lastSelectionRef.current = { start: pos, end: e.currentTarget.selectionEnd ?? pos };
               }}
               onPaste={intake.onPaste}
               rows={1}
@@ -369,6 +445,10 @@ export function SideChatTab({
               aria-label="Side chat question"
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (isRawPasteShortcut(e)) {
+                  rawPasteUntilRef.current = Date.now() + RAW_PASTE_SHORTCUT_WINDOW_MS;
+                  return;
+                }
                 if (e.key === "Escape" && intake.isWaitingToSend) {
                   e.preventDefault();
                   intake.cancelQueuedSend();

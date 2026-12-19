@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import type { TurnAttachment } from "../protocol/targets";
 import {
+  EMPTY_CLIPBOARD_PASTES,
   NEW_THREAD_DRAFT_KEY,
   mergeRestoredDraft,
   newThreadDraftKey,
   useComposerStore,
+  type ClipboardPaste,
 } from "./composer-store";
 
 function makeAttachment(id: string): TurnAttachment {
@@ -122,3 +124,71 @@ describe("restoreDraft", () => {
     assert.equal(mergeRestoredDraft("", "kept"), "kept");
   });
 });
+
+function makePaste(id: string, text = "a\nb\nc\nd\ne"): ClipboardPaste {
+  return {
+    id,
+    text,
+    lineCount: text.split("\n").length,
+    charCount: text.length,
+    byteSize: text.length,
+  };
+}
+
+describe("useComposerStore clipboard pastes (TON-220)", () => {
+  beforeEach(() => {
+    useComposerStore.getState().reset();
+  });
+
+  it("scopes clipboard pastes per thread and clears them with clearDraft unless keepClipboardPastes is set", () => {
+    const store = useComposerStore.getState();
+    const pA = makePaste("clip-a", "1\n2\n3\n4\n5");
+    const pB = makePaste("clip-b", "x".repeat(600));
+
+    store.setDraft("thread-a", "/plan ");
+    store.addClipboardPaste(pA, "thread-a");
+    store.addClipboardPaste(pB, "thread-b");
+
+    assert.deepEqual(useComposerStore.getState().clipboardPastesByThread["thread-a"], [pA]);
+    assert.deepEqual(useComposerStore.getState().clipboardPastesByThread["thread-b"], [pB]);
+
+    // Stripping a bare `/plan ` keeps clipboard pastes intact.
+    store.clearDraft("thread-a", { keepClipboardPastes: true });
+    assert.equal(useComposerStore.getState().draftsByThread["thread-a"], undefined);
+    assert.deepEqual(useComposerStore.getState().clipboardPastesByThread["thread-a"], [pA]);
+
+    // Full clearDraft clears both draft text and clipboard pastes for thread-a, leaving thread-b intact.
+    store.clearDraft("thread-a");
+    assert.equal(useComposerStore.getState().clipboardPastesByThread["thread-a"], undefined);
+    assert.deepEqual(useComposerStore.getState().clipboardPastesByThread["thread-b"], [pB]);
+
+    store.removeClipboardPaste("clip-b", "thread-b");
+    assert.equal(useComposerStore.getState().clipboardPastesByThread["thread-b"], undefined);
+    assert.deepEqual(EMPTY_CLIPBOARD_PASTES, []);
+  });
+
+  it("migrates legacy global clipboard pastes in claimLegacyNewThreadDraft", () => {
+    const store = useComposerStore.getState();
+    const legacyPaste = makePaste("clip-legacy");
+    store.addClipboardPaste(legacyPaste, NEW_THREAD_DRAFT_KEY);
+    store.claimLegacyNewThreadDraft(newThreadDraftKey("ws-1"));
+
+    assert.equal(useComposerStore.getState().clipboardPastesByThread[NEW_THREAD_DRAFT_KEY], undefined);
+    assert.deepEqual(
+      useComposerStore.getState().clipboardPastesByThread[newThreadDraftKey("ws-1")],
+      [legacyPaste],
+    );
+  });
+
+  it("keeps the most recently updated thread keys last for bounded persistence priority", () => {
+    const store = useComposerStore.getState();
+    store.addClipboardPaste(makePaste("p1"), "thread-old");
+    store.addClipboardPaste(makePaste("p2"), "thread-mid");
+    store.addClipboardPaste(makePaste("p3"), "thread-old");
+    assert.deepEqual(
+      Object.keys(useComposerStore.getState().clipboardPastesByThread),
+      ["thread-mid", "thread-old"],
+    );
+  });
+});
+

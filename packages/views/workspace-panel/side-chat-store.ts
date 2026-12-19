@@ -537,17 +537,18 @@ export async function sendSideChatQuestion(
   question: string,
   attachments?: readonly TurnAttachment[],
 ): Promise<void> {
-  const trimmed = question.trim();
+  const hasQuestion = question.trim().length > 0;
+  const content = hasQuestion ? question : "";
   const uploads = sideChatUploadAttachments(attachments);
-  if (!trimmed && uploads.length === 0) return;
+  if (!hasQuestion && uploads.length === 0) return;
   const store = getSideChatStore();
   const existing = store.byThread[threadId]?.find((c) => c.id === sideId);
   const priorMessages = existing ? [...existing.messages] : [];
-  const input = buildSideChatRequest(priorMessages, trimmed, uploads);
+  const input = buildSideChatRequest(priorMessages, content, uploads);
 
   store.appendMessage(threadId, sideId, {
     role: "user",
-    content: trimmed,
+    content,
     attachments: uploads,
     status: "done",
   });

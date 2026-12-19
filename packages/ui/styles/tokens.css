@@ -188,6 +188,8 @@
   --token-skill: oklch(58% 0.155 78);
   --token-plan: var(--token-skill);
   --token-btw: var(--token-skill);
+  /* Collapsed large-paste chip (TON-220): clean restrained blue matching link/chip ink */
+  --token-clipboard: oklch(50% 0.165 255);
 
   /* Diff colors */
   --diff-add: oklch(53% 0.16 145);
@@ -320,6 +322,7 @@
   --token-skill: oklch(83% 0.15 84);
   --token-plan: var(--token-skill);
   --token-btw: var(--token-skill);
+  --token-clipboard: oklch(74% 0.14 250);
 
   --diff-add: oklch(69% 0.15 145);
   --diff-del: oklch(67% 0.15 25);

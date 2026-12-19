@@ -434,12 +434,13 @@ export function HomePage(): React.JSX.Element {
       ];
 
       const initialMessage =
-        text.trim() ||
-        (attachments.some((a) => a.kind === "image")
-          ? "See attached image."
-          : attachments.length > 0
-            ? "See attached file."
-            : "");
+        text.trim()
+          ? text
+          : attachments.some((a) => a.kind === "image")
+            ? "See attached image."
+            : attachments.length > 0
+              ? "See attached file."
+              : "";
 
       const effectivePlanMode = meta?.planMode ?? false;
 
@@ -814,6 +815,7 @@ export function HomePage(): React.JSX.Element {
 
           {/* Shared Composer Card */}
           <ComposerCard
+            draftKey={draftKey}
             value={draft}
             onChange={(val) => setDraft(draftKey, val)}
             onSubmit={handleSubmit}

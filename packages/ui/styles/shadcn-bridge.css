@@ -59,6 +59,7 @@
   --color-token-plan: var(--token-plan);
   --color-token-btw: var(--token-btw);
   --color-token-skill: var(--token-skill);
+  --color-token-clipboard: var(--token-clipboard);
 
   /* Diff colors */
   --color-diff-add: var(--diff-add);

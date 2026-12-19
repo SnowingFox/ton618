@@ -8,10 +8,12 @@ import {
   Square,
 } from "lucide-react";
 import {
+  EMPTY_CLIPBOARD_PASTES,
   useComposerStore,
   useModels,
   useTargetSkills,
   useThemeStore,
+  type ClipboardPaste,
   type EffortLevel,
   type ExecutionTarget,
   type HarnessId,
@@ -19,6 +21,7 @@ import {
   type PermissionMode,
   type SkillEntry,
   type TurnAttachment,
+  type TurnIntent,
 } from "@ton618/core";
 import {
   AutoHeight,
@@ -55,6 +58,7 @@ import {
   getActiveSlashToken,
   hasLeadingPlanToken,
   hasLeadingSideToken,
+  outcomeKickoffText,
   prependLeadingPlanToken,
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
@@ -89,6 +93,13 @@ import { ComposerMentionChip } from "./mention-chip";
 import { loadRecentMentions, rememberMention } from "./recent-mentions";
 import { isMentionAttachmentKind, toDisplayText, toWireText } from "./mention-tokens";
 import { useMentionEntities } from "./use-mention-entities";
+import { ClipboardPasteStrip } from "./clipboard-paste-chip";
+import {
+  RAW_PASTE_SHORTCUT_WINDOW_MS,
+  expandClipboardPasteIntoText,
+  isRawPasteShortcut,
+  serializeComposerTextWithPastes,
+} from "./clipboard-pastes";
 
 export interface ComposerCardProps {
   /** Controlled text. Omit it and pass `draftKey` to let the card own its draft. */
@@ -104,8 +115,8 @@ export interface ComposerCardProps {
   onCancel?: () => void;
   /** While streaming, Enter / the send arrow call `onSteer ?? onSubmit`. */
   onSteer?: (text: string, meta?: ComposerSubmitMeta) => void;
-  /** Open a side chat via `/side <question>` (or `/btw`) without interrupting the main turn. */
-  onSide?: (question: string) => void;
+  /** Open a side chat via `/side <question>` (or `/btw`) without interrupting the main turn. Return `false` if ignored (e.g. creation already in flight) to preserve the draft. */
+  onSide?: (question: string) => boolean | void;
   /** `/outcomes` alone: open this captain's Outcomes (the panel tab). */
   onOpenOutcomes?: () => void;
   onCompact?: () => void;
@@ -135,6 +146,10 @@ export interface ComposerCardProps {
   attachments?: TurnAttachment[];
   onAddAttachment?: (attachment: TurnAttachment) => void;
   onRemoveAttachment?: (id: string) => void;
+  /** Optional controlled large-paste chips (otherwise stored per `draftKey` or local state). */
+  clipboardPastes?: ClipboardPaste[];
+  onAddClipboardPaste?: (paste: ClipboardPaste) => void;
+  onRemoveClipboardPaste?: (id: string) => void;
   autoFocus?: boolean;
   /**
    * A side thread's composer (TON-163): the harness is its parent's and can't change, the turn
@@ -197,6 +212,9 @@ export function ComposerCard({
   attachments = [],
   onAddAttachment,
   onRemoveAttachment,
+  clipboardPastes: clipboardPastesProp,
+  onAddClipboardPaste,
+  onRemoveClipboardPaste,
   autoFocus = false,
   sideThread = false,
   className,
@@ -210,6 +228,37 @@ export function ComposerCard({
     draftKey ? (s.draftsByThread[draftKey] ?? "") : "",
   );
   const setStoreDraft = useComposerStore((s) => s.setDraft);
+  const clearStoreDraft = useComposerStore((s) => s.clearDraft);
+  const storeClipboardPastes = useComposerStore((s) =>
+    draftKey ? (s.clipboardPastesByThread?.[draftKey] ?? EMPTY_CLIPBOARD_PASTES) : EMPTY_CLIPBOARD_PASTES,
+  );
+  const addStoreClipboardPaste = useComposerStore((s) => s.addClipboardPaste);
+  const removeStoreClipboardPaste = useComposerStore((s) => s.removeClipboardPaste);
+  const clearStoreClipboardPastes = useComposerStore((s) => s.clearClipboardPastes);
+  const [localClipboardPastes, setLocalClipboardPastes] = React.useState<ClipboardPaste[]>([]);
+  const isControlledPastes = clipboardPastesProp !== undefined;
+  const isStorePastes = !isControlledPastes && draftKey !== undefined;
+  const clipboardPastes = isControlledPastes
+    ? clipboardPastesProp
+    : isStorePastes
+      ? storeClipboardPastes
+      : localClipboardPastes;
+  const hasClipboardPastes = clipboardPastes.length > 0;
+  const canAcceptLargePaste = isControlledPastes
+    ? Boolean(onAddClipboardPaste)
+    : !isStorePastes || Boolean(draftKey);
+  const canRemoveClipboardPastes = !isControlledPastes || Boolean(onRemoveClipboardPaste);
+  const rawPasteUntilRef = React.useRef(0);
+  const cancelQueuedSendRef = React.useRef<() => void>(() => undefined);
+  const lastSelectionRef = React.useRef<{ start: number; end: number } | undefined>(undefined);
+
+  // Local fallback pastes and saved caret must not leak across threads when switching.
+  React.useEffect(() => {
+    lastSelectionRef.current = undefined;
+    if (!isControlledPastes && !isStorePastes) {
+      setLocalClipboardPastes([]);
+    }
+  }, [resolvedThreadId, draftKey, isControlledPastes, isStorePastes]);
   const value = valueProp ?? storeDraft;
   /** The last text this card wrote: any other value came from outside (a rewind, a restore). */
   const ownValueRef = React.useRef<string | undefined>(undefined);
@@ -244,15 +293,68 @@ export function ComposerCard({
   const closeLightbox = React.useCallback(() => setLightboxId(null), []);
   const deferredSendRef = React.useRef<() => void>(() => undefined);
 
-  // ---- File / Image Attachments (shared optimistic parallel pipeline) -----
+  const handleAddClipboardPaste = React.useCallback(
+    (paste: ClipboardPaste) => {
+      cancelQueuedSendRef.current();
+      if (isControlledPastes) {
+        onAddClipboardPaste?.(paste);
+      } else if (isStorePastes) {
+        if (draftKey) addStoreClipboardPaste(paste, draftKey);
+      } else {
+        setLocalClipboardPastes((prev) => [...prev, paste]);
+      }
+    },
+    [isControlledPastes, onAddClipboardPaste, isStorePastes, draftKey, addStoreClipboardPaste],
+  );
+
+  const handleRemoveClipboardPaste = React.useCallback(
+    (id: string) => {
+      cancelQueuedSendRef.current();
+      if (isControlledPastes) {
+        onRemoveClipboardPaste?.(id);
+      } else if (isStorePastes) {
+        if (draftKey) removeStoreClipboardPaste(id, draftKey);
+      } else {
+        setLocalClipboardPastes((prev) => prev.filter((p) => p.id !== id));
+      }
+    },
+    [isControlledPastes, onRemoveClipboardPaste, isStorePastes, draftKey, removeStoreClipboardPaste],
+  );
+
+  const clearComposerClipboardPastes = useStableCallback(() => {
+    if (isControlledPastes) {
+      if (onRemoveClipboardPaste) {
+        for (const p of clipboardPastes) onRemoveClipboardPaste(p.id);
+      }
+      return;
+    }
+    if (isStorePastes) {
+      if (draftKey) clearStoreClipboardPastes(draftKey);
+    } else {
+      setLocalClipboardPastes([]);
+    }
+  });
+
+  const shouldBypassLargeTextPaste = React.useCallback(() => {
+    const until = rawPasteUntilRef.current;
+    rawPasteUntilRef.current = 0;
+    return until > 0 && Date.now() <= until;
+  }, []);
+
+  // ---- File / Image Attachments & Large Paste Intake ----------------------
   const intake = useAttachmentIntake({
     attachments,
     onAdd: onAddAttachment,
     onRemove: onRemoveAttachment,
+    onLargeTextPaste: canAcceptLargePaste ? handleAddClipboardPaste : undefined,
+    shouldBypassLargeTextPaste: canAcceptLargePaste ? shouldBypassLargeTextPaste : undefined,
     onDeferredSend: () => deferredSendRef.current(),
     focusInput: () => textareaRef.current?.focus(),
     scopeKey: resolvedThreadId ?? draftKey ?? "__default__",
   });
+  cancelQueuedSendRef.current = () => {
+    if (intake.isWaitingToSend) intake.cancelQueuedSend();
+  };
   const lightboxItem = React.useMemo(
     () => (lightboxId ? (intake.items.find((item) => item.id === lightboxId) ?? null) : null),
     [lightboxId, intake.items],
@@ -464,6 +566,7 @@ export function ComposerCard({
   }, [models, harness, modelKey, routeId, favorites, applyModel, resolvedThreadId]);
 
   const focusInputAt = React.useCallback((pos: number) => {
+    lastSelectionRef.current = { start: pos, end: pos };
     window.requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
@@ -616,6 +719,22 @@ export function ComposerCard({
     focusInputAt(before.length + inserted.length);
   };
 
+  const handleExpandClipboardPaste = useStableCallback((paste: ClipboardPaste) => {
+    if (!canRemoveClipboardPastes) return;
+    const { nextValue, nextCaret } = expandClipboardPasteIntoText(
+      value,
+      paste.text,
+      lastSelectionRef.current,
+    );
+    if (intake.isWaitingToSend) intake.cancelQueuedSend();
+    if (mentionTokens.size > 0) pruneMentions(nextValue);
+    handleRemoveClipboardPaste(paste.id);
+    setMenuDismissed(true);
+    onChange(nextValue);
+    syncPlanModeFromText(nextValue);
+    focusInputAt(nextCaret);
+  });
+
   const executeSlash = (cmd: SlashCommandItem) => {
     setMenuDismissed(false);
     switch (cmd.id) {
@@ -637,6 +756,7 @@ export function ComposerCard({
         return;
       case "clear":
         intake.clear();
+        clearComposerClipboardPastes();
         onChange("");
         syncPlanModeFromText("");
         onClear?.();
@@ -793,6 +913,7 @@ export function ComposerCard({
   React.useEffect(() => {
     if (value === ownValueRef.current) return;
     ownValueRef.current = value;
+    lastSelectionRef.current = undefined;
     if (!value.includes("@") || mentionTokens.size === 0) return;
     const display = toDisplayText(value, attachments);
     if (display !== value) onChange(display);
@@ -813,6 +934,7 @@ export function ComposerCard({
     window.clearTimeout(mentionHoverTimer.current);
     setMentionHover(null);
     const caret = event.target.selectionStart ?? next.length;
+    lastSelectionRef.current = { start: caret, end: event.target.selectionEnd ?? caret };
     onChange(next);
     syncPlanModeFromText(next);
     setCaretPos(caret);
@@ -825,9 +947,10 @@ export function ComposerCard({
         value,
         isStreaming,
         hasAttachments: hasUploadAttachments,
+        hasClipboardPastes,
         availableSkills,
       }),
-    [value, isStreaming, hasUploadAttachments, availableSkills],
+    [value, isStreaming, hasUploadAttachments, hasClipboardPastes, availableSkills],
   );
 
   const hasValidModel = React.useMemo(() => {
@@ -847,6 +970,14 @@ export function ComposerCard({
         !isSubmitting &&
         (!requiresModel || hasValidModel);
 
+  const serializeSubmitText = (rawText: string, intent?: TurnIntent): string => {
+    const wireTyped = toWireText(rawText, attachments);
+    if (intent === "outcome_new" && !wireTyped && clipboardPastes.length > 0) {
+      return outcomeKickoffText(serializeComposerTextWithPastes("", clipboardPastes));
+    }
+    return serializeComposerTextWithPastes(wireTyped, clipboardPastes);
+  };
+
   const executePrimaryAction = () => {
     switch (submitAction.type) {
       case "none":
@@ -854,14 +985,27 @@ export function ComposerCard({
       case "slash":
         executeSlash(submitAction.command);
         return;
-      case "side":
-        onChange("");
+      case "side": {
+        const sideQuestion = serializeSubmitText(submitAction.question);
         if (onSide) {
-          onSide(toWireText(submitAction.question, attachments));
+          const accepted = onSide(sideQuestion);
+          if (accepted !== false) {
+            if (onChangeProp) {
+              onChange("");
+              clearComposerClipboardPastes();
+            } else if (draftKey) {
+              ownValueRef.current = "";
+              clearStoreDraft(draftKey);
+            } else {
+              clearComposerClipboardPastes();
+            }
+          }
         } else {
+          onChange("");
           toast.info("Open a thread to start a /side chat.");
         }
         return;
+      }
       case "outcomes":
         onChange("");
         if (onOpenOutcomes) {
@@ -870,25 +1014,32 @@ export function ComposerCard({
           nav.push("/captains/outcomes");
         }
         return;
-      case "steer":
-        // The message carries `@captain:ton618`, not the chip's display text (TON-186).
-        (onSteer ?? onSubmit)(toWireText(submitAction.text, attachments), {
+      case "steer": {
+        // The message carries `@captain:ton618`, not the chip's display text (TON-186),
+        // followed by any collapsed clipboard snippets verbatim (TON-220).
+        const fullText = serializeSubmitText(submitAction.text, submitAction.intent);
+        (onSteer ?? onSubmit)(fullText, {
           planMode: submitAction.planMode,
           skills: submitAction.skills,
           intent: submitAction.intent,
         });
+        if (!isControlledPastes && !isStorePastes) setLocalClipboardPastes([]);
         return;
-      case "submit":
+      }
+      case "submit": {
         if (!hasValidModel) {
           toast.error("Select a model before sending.");
           return;
         }
-        onSubmit(toWireText(submitAction.text, attachments), {
+        const fullText = serializeSubmitText(submitAction.text, submitAction.intent);
+        onSubmit(fullText, {
           planMode: submitAction.planMode,
           skills: submitAction.skills,
           intent: submitAction.intent,
         });
+        if (!isControlledPastes && !isStorePastes) setLocalClipboardPastes([]);
         return;
+      }
     }
   };
   deferredSendRef.current = executePrimaryAction;
@@ -913,6 +1064,12 @@ export function ComposerCard({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // IME composition guard
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return;
+    }
+
+    // Cmd/Ctrl+Shift+V bypasses large-paste collapse so the user can paste raw text inline.
+    if (isRawPasteShortcut(event)) {
+      rawPasteUntilRef.current = Date.now() + RAW_PASTE_SHORTCUT_WINDOW_MS;
       return;
     }
 
@@ -1034,11 +1191,19 @@ export function ComposerCard({
     isStreaming,
     value,
     hasAttachments: hasUploadAttachments,
+    hasClipboardPastes,
   });
   const showRunningIndicator = shouldShowComposerRunningIndicator({
     isStreaming,
     primaryControl,
   });
+  const hasVisibleAttachmentCards = React.useMemo(
+    () =>
+      intake.items.some(
+        (item) => item.kind !== "skill" && !isMentionAttachmentKind(item.kind),
+      ),
+    [intake.items],
+  );
 
   return (
     <div
@@ -1121,6 +1286,14 @@ export function ComposerCard({
         onPreview={openLightbox}
       />
 
+      {/* Collapsed large plain-text pastes: compact Clipboard (N lines) chips */}
+      <ClipboardPasteStrip
+        pastes={clipboardPastes}
+        onExpand={canRemoveClipboardPastes ? handleExpandClipboardPaste : undefined}
+        onRemove={canRemoveClipboardPastes ? handleRemoveClipboardPaste : undefined}
+        className={hasVisibleAttachmentCards ? "px-3.5 pt-2" : "px-3.5 pt-2.5"}
+      />
+
       {/* Editable textarea with pixel-aligned inline color/underline syntax highlight. The box
           eases to the textarea's new height as lines are added or cleared (TON-161). */}
       <AutoHeight innerClassName="relative">
@@ -1187,7 +1360,12 @@ export function ComposerCard({
             }, 160);
           }}
           onSelect={(e) => {
-            setCaretPos(snapCaretOutOfChip(e.currentTarget));
+            const pos = snapCaretOutOfChip(e.currentTarget);
+            setCaretPos(pos);
+            lastSelectionRef.current = {
+              start: e.currentTarget.selectionStart ?? pos,
+              end: e.currentTarget.selectionEnd ?? pos,
+            };
           }}
           onKeyDown={handleKeyDown}
           placeholder={effectivePlaceholder}

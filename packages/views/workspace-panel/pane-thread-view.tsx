@@ -250,7 +250,7 @@ function PaneThreadViewInner({
     if (hasLeadingPlanToken(currentDraft)) {
       const stripped = stripLeadingPlanToken(currentDraft);
       if (stripped.trim()) composer.setDraft(targetId, stripped);
-      else composer.clearDraft(targetId);
+      else composer.clearDraft(targetId, { keepClipboardPastes: true });
     }
   }, []);
 
@@ -541,6 +541,7 @@ function PaneThreadViewInner({
                 .getState()
                 .removeOptimisticTurn(targetThreadId, tempId, res.turnId);
               const trimmed = text.trim();
+              const messageText = trimmed ? text : "";
               if (outgoing.length > 0) {
                 useThreadStreamStore
                   .getState()
@@ -555,7 +556,7 @@ function PaneThreadViewInner({
                   ?.steers ?? [];
               useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
                 id: newId(),
-                text: trimmed,
+                text: messageText,
                 attachments: outgoing.length > 0 ? [...outgoing] : undefined,
                 turnId: res.turnId,
                 baseline: turnSteers.filter((s) => s.trim() === trimmed).length,
@@ -625,6 +626,7 @@ function PaneThreadViewInner({
   ) => {
     if (!thread) return;
     const trimmed = text.trim();
+    const messageText = trimmed ? text : "";
     const fromComposer = options?.fromComposer ?? true;
     const composer = useComposerStore.getState();
     const uploads = fromComposer
@@ -641,7 +643,7 @@ function PaneThreadViewInner({
     const combined = [...uploads, ...skills];
     const steerAttachments = combined.length > 0 ? combined : undefined;
     if (!trimmed && !steerAttachments) return;
-    if (fromComposer && trimmed && questionRouting.answerAsOther && questionRouting.submitText(trimmed)) {
+    if (fromComposer && trimmed && questionRouting.answerAsOther && questionRouting.submitText(messageText)) {
       clearDraft(paneThreadId);
       return;
     }
@@ -665,7 +667,7 @@ function PaneThreadViewInner({
     }
     useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
       id: queueId,
-      text: trimmed,
+      text: messageText,
       attachments: steerAttachments,
       turnId,
       baseline,
@@ -677,7 +679,7 @@ function PaneThreadViewInner({
     void steerTurn
       .mutateAsync({
         threadId: targetThreadId,
-        text: trimmed,
+        text: messageText,
         attachments: steerAttachments,
         intent: meta?.intent,
       })
