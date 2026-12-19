@@ -16,7 +16,7 @@ import { cn } from "../../lib/utils"
  * - `danger`   destructive wash; only for errors / "Out of credits"
  */
 const pillVariants = cva(
-  "inline-flex w-fit shrink-0 items-center gap-1 rounded-full font-medium whitespace-nowrap select-none [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "inline-flex w-fit shrink-0 items-center gap-1 rounded-full font-medium whitespace-nowrap select-none transition-[color,background-color,border-color] duration-[120ms] [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       tone: {

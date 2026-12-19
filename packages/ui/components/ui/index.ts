@@ -1,4 +1,5 @@
 export { Button, buttonVariants, type ButtonProps } from "./button"
+export { PrimitivesDemo } from "./primitives-demo"
 export { Badge, badgeVariants, type BadgeProps } from "./badge"
 export {
   Card,
@@ -82,6 +83,8 @@ export {
   type ErrorBoundaryProps,
 } from "./error-boundary"
 export { Input } from "./input"
+export { IconButton, type IconButtonProps, type IconButtonSize } from "./icon-button"
+export { MenuItem, type MenuItemProps } from "./menu-item"
 export { Kbd, KbdGroup } from "./kbd"
 export { Label } from "./label"
 export {
@@ -184,3 +187,4 @@ export {
   type SideSheetPresentation,
 } from "./side-sheet"
 export { PropertyChip, MetaLine, PROPERTY_CHIP, PROPERTY_CHIP_STATIC, SEGMENT_CHIP, FIELD_CHIP } from "./property-chip"
+export { ListRow, Row, RowButton, type RowButtonProps } from "./row"

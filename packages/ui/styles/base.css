@@ -31,6 +31,28 @@
   box-shadow: var(--sh-overlay);
 }
 
+/* Shared button clock. Colour settles in 100ms on hover while press and spring-back
+ * keep the slightly longer 160ms transform curve. */
+.ton-button {
+  transition:
+    color 100ms ease-out,
+    background-color 100ms ease-out,
+    border-color 100ms ease-out,
+    box-shadow 160ms var(--ease-out-quint),
+    transform 160ms var(--ease-out-quint),
+    filter 120ms var(--ease-out-quint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ton-button {
+    transition:
+      color 100ms ease-out,
+      background-color 100ms ease-out,
+      border-color 100ms ease-out,
+      box-shadow 100ms ease-out;
+  }
+}
+
 /* Skeleton: 200ms hold to prevent flicker on fast cache hits, then pulse */
 @keyframes skeleton-hold {
   from,
