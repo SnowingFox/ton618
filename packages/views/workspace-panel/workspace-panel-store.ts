@@ -8,6 +8,7 @@ export type WorkspacePanelTab =
   | "flows"
   | "outcomes"
   | "issues"
+  | "drive"
   | "integrations"
   | "automations"
   | "files"
@@ -32,6 +33,7 @@ export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "flows",
   "outcomes",
   "issues",
+  "drive",
   "integrations",
   "automations",
   "files",
@@ -120,6 +122,7 @@ export interface WorkspacePanelThreadState {
   activeSubagentTaskId?: string | null;
   focusedIssueId?: string | null;
   focusedBotFilePath?: string | null;
+  focusedDrivePath?: string | null;
   focusedWorkspaceDir?: string | null;
   /** Set for bot pages; only bot entries are persisted. */
   isBot?: boolean;
@@ -185,7 +188,7 @@ export function closeWorkspacePanelTabState(
   prev: WorkspacePanelThreadState,
   tab: WorkspacePanelTabId,
 ): WorkspacePanelThreadState {
-  if (tab === "overview" || tab === "integrations" || tab === "flows" || tab === "outcomes") return prev;
+  if (tab === "overview" || tab === "integrations" || tab === "flows" || tab === "outcomes" || tab === "drive") return prev;
   const idx = prev.openTabs.indexOf(tab);
   if (idx === -1) return prev;
   const nextTabs = prev.openTabs.filter((item) => item !== tab);
@@ -323,13 +326,14 @@ export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "integrations",
   "flows",
   "outcomes",
+  "drive",
   "automations",
 ];
 
 /**
  * Resident tabs are always first, even for saved layouts predating them: Overview, Flows,
- * Outcomes, Issues, then an open Subagent tab (it ranks above Integrations), then Integrations
- * (TON-176: Outcomes is resident whether or not the captain has an outcome yet).
+ * Outcomes, Issues, Drive, then an open Subagent tab (it ranks above Integrations), then Integrations
+ * (TON-176: Outcomes is resident; TON-222: Drive is resident on captains).
  */
 export function visiblePanelTabs(
   tabs: readonly WorkspacePanelTabId[],
@@ -337,8 +341,8 @@ export function visiblePanelTabs(
 ): WorkspacePanelTabId[] {
   if (!isBot) return tabs.filter((tab) => !isBotOnlyWorkspacePanelTab(tab));
   const resident: WorkspacePanelTabId[] = tabs.includes("subagent")
-    ? ["overview", "flows", "outcomes", "issues", "subagent", "integrations"]
-    : ["overview", "flows", "outcomes", "issues", "integrations"];
+    ? ["overview", "flows", "outcomes", "issues", "drive", "subagent", "integrations"]
+    : ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
   return [...resident, ...tabs.filter((tab) => !resident.includes(tab))];
 }
 
@@ -402,6 +406,28 @@ export function setFocusedBotFileState(
   const clean = path?.trim().replace(/\\/g, "/").replace(/^\.\/+/, "") || null;
   if (prev.focusedBotFilePath === clean) return prev;
   return { ...prev, focusedBotFilePath: clean };
+}
+
+export function openDriveFilePanelState(
+  prev: WorkspacePanelThreadState,
+  path: string | null,
+): WorkspacePanelThreadState {
+  const clean = path?.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") || null;
+  const next = openWorkspacePanelTabState(prev, "drive");
+  if (next === prev && prev.focusedDrivePath === clean) return prev;
+  return {
+    ...next,
+    focusedDrivePath: clean,
+  };
+}
+
+export function setFocusedDrivePathState(
+  prev: WorkspacePanelThreadState,
+  path: string | null,
+): WorkspacePanelThreadState {
+  const clean = path?.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") || null;
+  if (prev.focusedDrivePath === clean) return prev;
+  return { ...prev, focusedDrivePath: clean };
 }
 
 export function openSubagentPanelState(
@@ -592,6 +618,16 @@ export interface WorkspacePanelStore {
     path: string | null,
     defaults?: WorkspacePanelDefaults,
   ) => void;
+  openDriveFile: (
+    threadId: string,
+    path: string | null,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
+  setFocusedDrivePath: (
+    threadId: string,
+    path: string | null,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
   openSubagent: (
     threadId: string,
     taskId: string | null,
@@ -659,6 +695,10 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => openBotFilePanelState(cur, path), defaults),
         setFocusedBotFile: (threadId, path, defaults) =>
           updateThread(threadId, (cur) => setFocusedBotFileState(cur, path), defaults),
+        openDriveFile: (threadId, path, defaults) =>
+          updateThread(threadId, (cur) => openDriveFilePanelState(cur, path), defaults),
+        setFocusedDrivePath: (threadId, path, defaults) =>
+          updateThread(threadId, (cur) => setFocusedDrivePathState(cur, path), defaults),
         openSubagent: (threadId, taskId, defaults) =>
           updateThread(threadId, (cur) => openSubagentPanelState(cur, taskId), defaults),
         setFocusedWorkspaceDir: (threadId, dir, defaults) =>

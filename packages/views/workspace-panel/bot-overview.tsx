@@ -72,6 +72,7 @@ import { FlowsSummaryRow } from "./flows-summary";
 import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { IntegrationsSummarySection } from "./integrations-summary";
+import { DriveOverviewCard } from "../drive";
 import { useBotIdentity } from "./issues-tab";
 import type { IssueTabRef } from "./workspace-panel-store";
 import {
@@ -91,10 +92,12 @@ export interface BotOverviewProps {
   onOpenSubagent: (taskId: string) => void;
   onNavigateThread?: (threadId: string) => void;
   /** Opens a panel tab (the Integrations summary links to the Integrations view). */
-  onOpenTab?: (tab: "integrations" | "flows") => void;
+  onOpenTab?: (tab: "integrations" | "flows" | "drive") => void;
   /** Opens the Flows tab on one request (and step). */
   onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
   onOpenOutcome?: (outcomeRef?: string) => void;
+  /** Opens the Drive tab (optionally straight to one artifact's preview). */
+  onOpenDrive?: (path?: string) => void;
   /** Scrolls to the owner's message a flow answers. */
   onJumpToRequest?: (flow: Flow) => void;
   className?: string;
@@ -559,6 +562,7 @@ export function BotOverview({
   onOpenTab,
   onOpenFlow,
   onOpenOutcome,
+  onOpenDrive,
   onJumpToRequest,
   className,
 }: BotOverviewProps): React.JSX.Element {
@@ -930,6 +934,13 @@ export function BotOverview({
           </CollapsibleGroup>
         </section>
       )}
+
+      {/* Captain Drive: shared artifacts (renders, reports) that survive cloud sandbox reclaim (TON-222). */}
+      <DriveOverviewCard
+        captainId={botId}
+        onOpenDrive={() => (onOpenDrive ? onOpenDrive() : onOpenTab?.("drive"))}
+        onOpenFile={(path) => (onOpenDrive ? onOpenDrive(path) : onOpenTab?.("drive"))}
+      />
 
       {/* A single way into conversations, regardless of the number of connections. */}
       <IntegrationsSummarySection botId={botId} onOpen={() => onOpenTab?.("integrations")} />

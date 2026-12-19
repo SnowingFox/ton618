@@ -47,6 +47,7 @@ export const DETAILED_HELP: [command: string, description: string][] = [
   ['ton help outcomes', "Show outcomes: a captain's measurable goal with readings, budget and plan"],
   ['ton help prs', 'Show pull requests, stacked diffs, PR creation, and restacking'],
   ['ton help bots', 'Show bot, workspace files (soul/memory/crew-rules/notes), and crew commands'],
+  ['ton help drive', "Show Captain Drive: shared versioned artifacts that survive sandbox reclaim"],
   ['ton help tasks', 'Show background subagent/shell tasks and server jobs'],
   ['ton help targets', 'Show execution targets, git inspection, and projects'],
   ['ton help models', 'Show models, providers, quotas, usage, and gateway commands'],

@@ -1,7 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,11 +13,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 )
 
 func TestSanitizeThreadImagePath(t *testing.T) {
@@ -116,5 +125,119 @@ func TestHandleGetThreadImageEndpoint(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/threads/00000000-0000-0000-0000-000000000000/image?path=/tmp/a.png", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown thread: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleGetThreadImageCloudSandboxAndDriveFallback(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
+	srv := NewServer(Dependencies{Config: config.Load(), DB: store, BlobStore: blobs, NodeHub: hub})
+
+	svcID := fmt.Sprintf("svc_img_%d", time.Now().UnixNano())
+	drv := fake.New(fake.Options{Record: true})
+	t.Cleanup(drv.Close)
+	if _, err := store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: svcID, Name: "img-fake", Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+	scfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	scfg.Provider = "e2b"
+	cloudSvc := sandbox.New(sandbox.Options{
+		Store: store, Config: scfg, Scope: "img-test",
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
+			sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+				if r.ID != svcID {
+					return nil, errors.New("wrong service")
+				}
+				return drv, nil
+			},
+		},
+		ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud.example",
+	})
+	if err := cloudSvc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetCloud(cloudSvc)
+	router := srv.Router()
+
+	cloudTgt, err := store.EnsureCloudTarget(ctx, db.DefaultWorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    cloudTgt.ID,
+		Title:       "Cloud Captain",
+		IsCaptain:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), capThread.ID) })
+
+	sbDir := t.TempDir()
+	livePNG := []byte("\x89PNG\r\n\x1a\nlive-sandbox-shot")
+	if err := os.WriteFile(filepath.Join(sbDir, "live.png"), livePNG, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a live running cloud sandbox row and register its embedded sandbox node.
+	sbID := sandbox.NewSandboxID()
+	now := time.Now().UTC()
+	_, err = store.CreateCloudSandbox(ctx, db.CloudSandboxRow{
+		ID: sbID, RequestID: sandbox.NewRequestID(), WorkspaceID: db.DefaultWorkspaceID,
+		Kind: string(protocol.CloudSandboxKindThread), ThreadID: capThread.ID,
+		ServiceID: svcID, Provider: "fake", State: protocol.CloudSandboxRunning,
+		RequestedAt: now, StartedAt: &now,
+	}, db.CloudEventRow{Type: protocol.CloudEventCreated, ToState: string(protocol.CloudSandboxRunning), ActorKind: protocol.CloudActorSystem})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Transition explicitly to running in case CreateCloudSandbox defaults state to requested.
+	_, _ = store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET state = 'running' WHERE id = $1`, sbID)
+
+	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(sandbox.NodeIDFor(sbID), db.DefaultWorkspaceID, "", ""))
+
+	// 1. Running cloud sandbox serves inline image (200 OK instead of the old 503 node_offline bug!).
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/threads/"+capThread.ID+"/image?"+url.Values{"path": {filepath.Join(sbDir, "live.png")}}.Encode(), nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), livePNG) {
+		t.Fatalf("running cloud sandbox image: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 2. After idle reclaim (sandbox killed), ordinary sandbox paths return 409 sandbox_not_running (not 503),
+	//    while /workspace/.drive/... paths fall back cleanly to Captain Drive (200 OK)!
+	drivePNG := []byte("\x89PNG\r\n\x1a\nsurvived-reclaim-via-drive")
+	if _, _, err := srv.drive.PutFile(ctx, drive.PutFileInput{
+		WorkspaceID: db.DefaultWorkspaceID,
+		CaptainID:   capThread.ID,
+		Path:        "renders/hero.png",
+		Author:      db.DriveAuthor{Kind: "agent", ID: capThread.ID, Name: "TH-1", ThreadID: capThread.ID},
+		Body:        bytes.NewReader(drivePNG),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET state = 'killed', ended_at = NOW() WHERE id = $1`, sbID)
+
+	recGone := httptest.NewRecorder()
+	router.ServeHTTP(recGone, httptest.NewRequest(http.MethodGet, "/api/threads/"+capThread.ID+"/image?"+url.Values{"path": {filepath.Join(sbDir, "live.png")}}.Encode(), nil))
+	if recGone.Code != http.StatusConflict {
+		t.Fatalf("reclaimed sandbox ordinary image: expected 409, got %d %s", recGone.Code, recGone.Body.String())
+	}
+
+	recSurvived := httptest.NewRecorder()
+	router.ServeHTTP(recSurvived, httptest.NewRequest(http.MethodGet, "/api/threads/"+capThread.ID+"/image?"+url.Values{"path": {"/workspace/.drive/renders/hero.png"}}.Encode(), nil))
+	if recSurvived.Code != http.StatusOK || !bytes.Equal(recSurvived.Body.Bytes(), drivePNG) {
+		t.Fatalf("reclaimed sandbox .drive fallback: status=%d body=%s", recSurvived.Code, recSurvived.Body.String())
 	}
 }

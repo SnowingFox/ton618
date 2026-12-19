@@ -76,6 +76,8 @@ export interface OverviewTabProps {
   onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
   /** Open the Outcomes tab (optionally on one outcome). */
   onOpenOutcome?: (outcomeRef?: string) => void;
+  /** Open the Drive tab (optionally on one file's preview). */
+  onOpenDrive?: (path?: string) => void;
   onJumpToRequest?: (flow: Flow) => void;
   className?: string;
 }
@@ -125,6 +127,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenTab={props.onOpenTab}
         onOpenFlow={props.onOpenFlow}
         onOpenOutcome={props.onOpenOutcome}
+        onOpenDrive={props.onOpenDrive}
         onJumpToRequest={props.onJumpToRequest}
         className={props.className}
       />

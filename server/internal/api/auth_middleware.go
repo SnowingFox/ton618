@@ -346,6 +346,24 @@ func (s *Server) turnScope(ctx context.Context, p auth.Principal) TurnScope {
 		th, err := s.db.GetThread(ctx, threadID)
 		return err == nil && th.WorkspaceID == self.WorkspaceID && th.CaptainID == self.CaptainID
 	}
+	sc.DriveAccess = func(captainRef string) bool {
+		self, ok := load()
+		if !ok {
+			return false
+		}
+		captainID := strings.TrimSpace(captainRef)
+		if captainID == "" {
+			return false
+		}
+		if self.ID == captainID || self.CaptainID == captainID || self.IntegrationBotID == captainID {
+			return true
+		}
+		bot, err := s.db.GetThreadByIDOrCode(ctx, self.WorkspaceID, captainID)
+		if err != nil || !bot.IsCaptain || bot.WorkspaceID != self.WorkspaceID {
+			return false
+		}
+		return self.ID == bot.ID || self.CaptainID == bot.ID || self.IntegrationBotID == bot.ID
+	}
 	return sc
 }
 
@@ -403,7 +421,7 @@ func RequiredAccess(method, path string) Access {
 	}
 	switch {
 	case hasSegmentPrefix(p, "/threads"), hasSegmentPrefix(p, "/captains"), hasSegmentPrefix(p, "/bots"),
-		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/flows"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"),
+		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/flows"), hasSegmentPrefix(p, "/drive"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"),
 		hasSegmentPrefix(p, "/attachments"), hasSegmentPrefix(p, "/automations"), hasSegmentPrefix(p, "/wakeups"):
 		return Access{Scope: auth.ScopeThreads}
 	case hasSegmentPrefix(p, "/machines"), hasSegmentPrefix(p, "/devices"), hasSegmentPrefix(p, "/environments"),
@@ -451,6 +469,9 @@ type TurnScope struct {
 	// OwnsIssue reports whether the issue (id or code) belongs to the token's captain
 	// (issue.captainId), so a captain may delete what it tracks and nothing else.
 	OwnsIssue func(issueRef string) bool
+	// DriveAccess reports whether the token's thread belongs to captainRef's Drive (the captain
+	// itself, its integration thread, or one of its crew threads) (TON-222).
+	DriveAccess func(captainRef string) bool
 }
 
 func (sc TurnScope) captain() bool {
@@ -459,6 +480,16 @@ func (sc TurnScope) captain() bool {
 
 func (sc TurnScope) ownsIssue(ref string) bool {
 	return ref != "" && sc.OwnsIssue != nil && sc.OwnsIssue(ref)
+}
+
+func (sc TurnScope) driveAccess(captainRef string) bool {
+	if captainRef == "" {
+		return false
+	}
+	if captainRef == sc.ThreadID {
+		return true
+	}
+	return sc.DriveAccess != nil && sc.DriveAccess(captainRef)
 }
 
 func (sc TurnScope) target() string {
@@ -582,6 +613,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true
 		case seg[0] == "bots" && len(seg) >= 2 && seg[1] != "":
 			return true // bot detail, crew, soul, memory, files, file, prs
+		case seg[0] == "drive" && len(seg) >= 3 && seg[1] != "":
+			return true // `ton drive ls|get|stat|history|link`: handler enforces workspace & visibility
 		case seg[0] == "connectors" && len(seg) == 5 && seg[1] == "conversations" && seg[3] == "files":
 			return true // `ton connectors file`: the handler allows only the token's own conversation
 		}
@@ -613,6 +646,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		return method == http.MethodPut || method == http.MethodPost
 	case seg[0] == "bots" && len(seg) == 3 && seg[2] == "file" && sc.controls(seg[1]):
 		return method == http.MethodPut
+	case seg[0] == "drive" && len(seg) >= 3 && seg[1] != "" && sc.driveAccess(seg[1]):
+		return method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete
 	case seg[0] == "browser" && len(seg) >= 2 && seg[1] == "tabs":
 		return method == http.MethodPost || method == http.MethodDelete
 	case seg[0] == "connectors" && len(seg) == 4 && seg[1] == "conversations" && seg[3] == "reply":

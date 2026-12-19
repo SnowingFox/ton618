@@ -6,6 +6,7 @@ import { registerBillingCommand } from './billing';
 import { registerCaptainsCommand } from './captains';
 import { registerCloudCommand } from './cloud';
 import { registerDevicesCommand } from './devices';
+import { registerDriveCommand } from './drive';
 import { registerEnvCommand } from './env';
 import { registerAgentContextCommand } from './agent-context';
 import { registerAutomationsCommands } from './automations';
@@ -51,6 +52,7 @@ export const registerCoreCommands = (
   registerPRsCommand(cli, runtime);
   registerCaptainsCommand(cli, runtime);
   registerBotCommand(cli, runtime);
+  registerDriveCommand(cli, runtime);
   registerTasksCommand(cli, runtime);
   registerJobsCommand(cli, runtime);
   registerTargetsCommand(cli, runtime);

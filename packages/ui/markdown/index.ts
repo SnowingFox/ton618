@@ -77,8 +77,10 @@ export {
 } from "./MarkdownImage"
 export {
   isLocalImageSrc,
+  isServerAssetSrc,
   localImagePath,
   markdownUrlTransform,
+  parseDriveFileHref,
   threadImageUrl,
   type MarkdownImageResolver,
 } from "./image-utils"

@@ -106,10 +106,12 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 			t.Errorf("connector preamble missing %s", want)
 		}
 	}
-	// 8000: wake-ups and automations (TON-168) and outcomes (TON-169) each add one tool line
-	// and one rule.
-	if len(got) > 8000 {
+	// 8250: wake-ups/automations (TON-168), outcomes (TON-169) and Drive (TON-222) each add one tool line.
+	if len(got) > 8250 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
+	}
+	if !strings.Contains(got, BotDriveTool) {
+		t.Errorf("preamble missing Drive tool guidance")
 	}
 	if !strings.Contains(got, "`crew-9` \"Fix flake\" [running, codex, crew:yours]") {
 		t.Fatalf("fleet snapshot should keep BuildCaptainSystemBrief's thread lines:\n%s", got)

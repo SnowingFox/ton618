@@ -388,6 +388,7 @@ type Coordinator struct {
 	senderDeviceCheck   SenderDeviceCheck // SetSenderDeviceCheck (TON-120)
 	skillsStore         SkillsStore
 	blobs               blobstore.Store
+	driveSync           DriveSyncer       // SetDriveSyncer: Captain Drive bidirectional sandbox sync (TON-222)
 	contextSummarizer   ContextSummarizer // SetContextSummarizer (tests); nil = the thread's harness
 
 	mu     sync.RWMutex
@@ -1519,6 +1520,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		cliPath, cliErr := c.syncCLIToMachine(ctx, cl.exec, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))
 		res.addSpan("cloud.cli_sync", cliStart, cliErr, map[string]any{"sandboxId": cl.started.Row.ID})
 		machineCLI = cliPath
+		if !isSide || !cl.reused {
+			driveStart := time.Now()
+			driveErr := c.pullCloudDrive(ctx, cl, thread)
+			res.addSpan("cloud.drive_pull", driveStart, driveErr, map[string]any{"sandboxId": cl.started.Row.ID})
+		}
 		// Setup is done: release the per-owner setup lock before the harness turn starts so
 		// main and side turns execute concurrently in the shared sandbox.
 		releaseCloudSetup()
@@ -2089,6 +2095,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	if cloud != nil {
+		if dir := sandboxDriveDir(cloud); dir != "" && driveCaptainIDForThread(thread) != "" {
+			if extraEnv == nil {
+				extraEnv = map[string]string{}
+			}
+			extraEnv["TON618_DRIVE_DIR"] = dir
+		}
+	}
 	c.evictWarmForOtherUser(thread, actingUserID)
 	turnReq := harness.TurnRequest{
 		ThreadID:           thread.ID,
@@ -2225,11 +2239,15 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 
 	if cloud != nil && !readOnly {
-		// Nothing may live only in a sandbox: push the thread's branch when the turn ends, while
-		// the sandbox is still held (finishTurn runs it before releasing resources, on its own
-		// timeout; the shared release context is short). Side threads are read-only and never push.
+		// Nothing may live only in a sandbox: sync Captain Drive artifacts and push the thread's
+		// branch when the turn ends, while the sandbox is still held (finishTurn runs it before
+		// releasing resources, on its own timeout; the shared release context is short). Side
+		// threads are read-only and never sync or push.
 		pushThread, pushCwd := thread, effectiveCwd
-		l.m.beforeRelease = func() { c.pushCloudBranch(cloud, pushThread, pushCwd) }
+		l.m.beforeRelease = func() {
+			c.syncCloudDriveTurnEnd(cloud, pushThread)
+			c.pushCloudBranch(cloud, pushThread, pushCwd)
+		}
 	}
 	c.finishTurn(ctx, l.m, l.runner, makeCallbacks, thread, turnRecord, execTarget, effectiveCwd, turnReq)
 }
