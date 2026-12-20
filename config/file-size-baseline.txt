@@ -44,7 +44,6 @@ packages/views/composer/attachments.ts 690
 packages/views/composer/composer-attachments.tsx 666
 packages/views/composer/composer-card.tsx 1227
 packages/views/drive/captain-drive-tab.tsx 1134
-packages/views/entities/entity-chips.tsx 1431
 packages/views/home/home-page.tsx 904
 packages/views/issues/issues-page.tsx 772
 packages/views/machines/devices-section.tsx 1001
