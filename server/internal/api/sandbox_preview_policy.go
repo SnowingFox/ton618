@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bufio"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -21,26 +23,26 @@ const (
 	PreviewMaxTitleRunes = 160
 	// PreviewTokenLength gives ~190.5 bits of cryptographic entropy (62^32).
 	PreviewTokenLength = 32
-	// PreviewSandboxCSP enforces opaque-origin isolation on every proxied or static preview
-	// response. Crucially, `allow-same-origin` and `allow-top-navigation` are OMITTED so
-	// untrusted preview HTML/JS executes in a unique `null` origin and cannot read ton618
-	// cookies, localStorage, sessionStorage, or call `/api/*` with credentials.
+	// PreviewSandboxCSP enforces opaque-origin isolation on EVERY response served under
+	// `/sandbox-preview/*` (awake, asleep redirects, 401/404/429/502/503 errors, static HTML,
+	// proxied assets). Crucially, `allow-same-origin` and `allow-top-navigation` are OMITTED so
+	// no document under `/sandbox-preview/*` can ever execute on the ton618 app origin.
 	PreviewSandboxCSP = "sandbox allow-scripts allow-forms allow-popups allow-downloads allow-modals allow-pointer-lock; frame-ancestors 'self'"
 )
 
 const previewTokenAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
-// forbiddenPreviewPorts are internal infrastructure / daemon / desktop / host-relay ports that
-// agents must NEVER be allowed to expose via sandbox previews (defense-in-depth at both creation
-// and proxy time).
-var forbiddenPreviewPorts = map[int]string{
-	22:               "SSH",
-	sandbox.EnvdPort: "sandbox envd control plane",
-	5900:             "VNC desktop",
-	6080:             "desktop websockify",
-	18618:            "host API relay",
-	18873:            "host rsync relay",
-	18443:            "host TLS relay",
+// forbiddenPreviewPorts lists internal/reserved ports that agents must NEVER expose
+// (22 SSH, 5900 VNC, 6080 desktop websockify, 18443/18618/18873 host relays, 49983 control plane).
+// Client-facing errors use a generic "reserved system port" message (L-1).
+var forbiddenPreviewPorts = map[int]bool{
+	22:               true,
+	sandbox.EnvdPort: true,
+	5900:             true,
+	6080:             true,
+	18618:            true,
+	18873:            true,
+	18443:            true,
 }
 
 // GeneratePreviewToken returns a cryptographically random 32-character base62 token (~190.5 bits)
@@ -84,16 +86,16 @@ func ValidatePreviewToken(tok string) bool {
 }
 
 // ValidatePreviewPort validates a sandbox HTTP service port for exposure or proxying.
-// Allows port 80 and unprivileged ports 1024..65535 except the hard-denied internal ports.
+// Allows port 80 and unprivileged ports 1024..65535 except the hard-denied reserved system ports.
 func ValidatePreviewPort(port int) error {
 	if port <= 0 || port > 65535 {
 		return fmt.Errorf("port must be 80 or between 1024 and 65535 (got %d)", port)
 	}
-	if reason, denied := forbiddenPreviewPorts[port]; denied {
-		return fmt.Errorf("port %d is reserved (%s) and cannot be exposed", port, reason)
+	if forbiddenPreviewPorts[port] {
+		return fmt.Errorf("port %d is a reserved system port and cannot be exposed", port)
 	}
 	if port != 80 && port < 1024 {
-		return fmt.Errorf("privileged port %d cannot be exposed; use port 80 or 1024-65535", port)
+		return fmt.Errorf("port %d is a reserved system port; use port 80 or 1024-65535", port)
 	}
 	return nil
 }
@@ -116,7 +118,6 @@ func ValidatePreviewFilePath(raw string) (string, error) {
 			return "", errors.New("filePath contains invalid control characters")
 		}
 	}
-	// Reject explicit traversal segments before path.Clean collapses them.
 	for _, seg := range strings.Split(s, "/") {
 		if seg == ".." {
 			return "", errors.New("filePath cannot contain '..' segments")
@@ -199,7 +200,7 @@ func cleanPreviewUpstreamPath(reqPath, token string) (suffix string, hasTrailing
 
 // sensitivePreviewInboundHeaders are stripped from every browser request before forwarding to an
 // untrusted sandbox service so app cookies, session/API/turn tokens, CSRF tokens, and spoofed
-// E2B routing headers can never reach sandbox code.
+// routing headers can never reach sandbox code.
 var sensitivePreviewInboundHeaders = []string{
 	"Cookie",
 	"Authorization",
@@ -230,14 +231,12 @@ var hopByHopHeaders = []string{
 	"Upgrade",
 }
 
-// stripPreviewRequestHeaders deletes sensitive app/auth/routing headers from h.
 func stripPreviewRequestHeaders(h http.Header) {
 	for _, k := range sensitivePreviewInboundHeaders {
 		h.Del(k)
 	}
 }
 
-// stripHopByHopHeaders removes RFC 7230 hop-by-hop headers and any header listed in Connection.
 func stripHopByHopHeaders(h http.Header) {
 	if conn := h.Get("Connection"); conn != "" {
 		for _, tok := range strings.Split(conn, ",") {
@@ -251,36 +250,96 @@ func stripHopByHopHeaders(h http.Header) {
 	}
 }
 
-// sensitivePreviewOutboundHeaders are stripped from sandbox responses so untrusted preview servers
-// can never set cookies on the ton618 domain, clear app storage, claim credentials-allowed CORS,
-// relax CSP/framing, register root-scoped Service Workers, or echo internal E2B routing tokens.
-var sensitivePreviewOutboundHeaders = []string{
+// safePreviewOutboundHeaders is an explicit ALLOWLIST (M-3) of benign upstream response headers
+// permitted to pass from a sandbox HTTP server to browsers. Every other header — including
+// Set-Cookie, Set-Cookie2, Link, Refresh, Clear-Site-Data, Access-Control-*, Service-Worker-Allowed,
+// upstream CSP/XFO/HSTS, Report-To, NEL, and internal routing tokens — is dropped by default.
+var safePreviewOutboundHeaders = map[string]bool{
+	"Accept-Ranges":       true,
+	"Content-Disposition": true,
+	"Content-Encoding":    true,
+	"Content-Language":    true,
+	"Content-Length":      true,
+	"Content-Range":       true,
+	"Content-Type":        true,
+	"Etag":                true,
+	"Last-Modified":       true,
+	"Vary":                true,
+	"X-Request-Id":        true,
+}
+
+// copySafePreviewResponseHeaders copies ONLY allowlisted benign headers from src to dst.
+func copySafePreviewResponseHeaders(dst, src http.Header) {
+	for k, vals := range src {
+		canon := http.CanonicalHeaderKey(k)
+		if !safePreviewOutboundHeaders[canon] {
+			continue
+		}
+		for _, v := range vals {
+			if strings.ContainsAny(v, "\r\n") {
+				continue
+			}
+			dst.Add(canon, v)
+		}
+	}
+}
+
+// mandatoryForbiddenOutboundHeaders are ALWAYS stripped by previewHeaderWriter as defense-in-depth
+// on every response emitted under `/sandbox-preview/*` (even non-proxied errors/redirects).
+var mandatoryForbiddenOutboundHeaders = []string{
 	"Set-Cookie",
+	"Set-Cookie2",
+	"Link",
+	"Refresh",
 	"Clear-Site-Data",
 	"Access-Control-Allow-Credentials",
-	"Access-Control-Allow-Origin",
-	"Access-Control-Allow-Headers",
-	"Access-Control-Allow-Methods",
-	"Access-Control-Expose-Headers",
-	"Content-Security-Policy",
 	"Content-Security-Policy-Report-Only",
-	"X-Frame-Options",
-	"X-Powered-By",
-	"Server",
+	"Service-Worker-Allowed",
 	"E2b-Traffic-Access-Token",
 	"E2b-Sandbox-Id",
 	"E2b-Sandbox-Port",
-	"Report-To",
-	"Nel",
-	"Service-Worker-Allowed",
 }
 
-// sanitizePreviewResponseHeaders removes unsafe upstream headers and applies mandatory
-// opaque-origin CSP sandbox isolation and no-cache/no-index headers.
-// allowCORS should be true ONLY for visibility == "link" previews so the sandboxed (Origin: null)
-// page can fetch() its own relative sub-paths under /sandbox-preview/<token>/* without credentials.
-func sanitizePreviewResponseHeaders(h http.Header, allowCORS bool) {
-	for _, k := range sensitivePreviewOutboundHeaders {
+// enforcePreviewSecurityHeaders stamps mandatory opaque-origin CSP sandbox isolation and
+// no-cache/no-index headers on h. allowCORS should be true ONLY for visibility == "link" previews.
+func enforcePreviewSecurityHeaders(h http.Header, allowCORS bool) {
+	for _, k := range mandatoryForbiddenOutboundHeaders {
+		h.Del(k)
+	}
+	h.Del("Access-Control-Allow-Origin")
+	h.Set("Content-Security-Policy", PreviewSandboxCSP)
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Robots-Tag", "noindex, nofollow")
+	h.Set("Cache-Control", "private, no-store")
+	if allowCORS {
+		h.Set("Access-Control-Allow-Origin", "*")
+	}
+}
+
+// previewSandboxHeadersMiddleware guarantees EVERY non-WebSocket-upgrade response emitted under
+// `/sandbox-preview/*` (200 awake, 302 asleep redirect, 401/403/404/429/502/503 errors) carries
+// PreviewSandboxCSP (opaque null origin without allow-same-origin), Cache-Control: private, no-store,
+// and zero cookie/Link/CORS-credentials headers (M-1).
+func previewSandboxHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(&previewHeaderWriter{ResponseWriter: w}, r)
+	})
+}
+
+type previewHeaderWriter struct {
+	http.ResponseWriter
+	done bool
+}
+
+func (w *previewHeaderWriter) apply() {
+	if w.done {
+		return
+	}
+	w.done = true
+	h := w.ResponseWriter.Header()
+	for _, k := range mandatoryForbiddenOutboundHeaders {
 		h.Del(k)
 	}
 	h.Set("Content-Security-Policy", PreviewSandboxCSP)
@@ -289,53 +348,123 @@ func sanitizePreviewResponseHeaders(h http.Header, allowCORS bool) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Robots-Tag", "noindex, nofollow")
 	h.Set("Cache-Control", "private, no-store")
-	if allowCORS {
-		// Strictly wildcard without Access-Control-Allow-Credentials so browsers never attach
-		// credentials while allowing sandboxed opaque-origin documents to fetch their own assets/APIs.
-		h.Set("Access-Control-Allow-Origin", "*")
+}
+
+func (w *previewHeaderWriter) WriteHeader(code int) {
+	w.apply()
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *previewHeaderWriter) Write(b []byte) (int, error) {
+	if !w.done {
+		w.apply()
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *previewHeaderWriter) Flush() {
+	w.apply()
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
 	}
 }
 
-// rewritePreviewRedirect rewrites root-relative or sandbox-local Location headers so redirects
-// stay scoped inside /sandbox-preview/<token> instead of escaping onto the ton618 app origin.
-func rewritePreviewRedirect(loc, token, upstreamHost string, port int) string {
+func (w *previewHeaderWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("preview headers: response does not support hijacking")
+	}
+	w.done = true
+	return h.Hijack()
+}
+
+func (w *previewHeaderWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// validateAndRewritePreviewRedirect enforces strict redirect safety (M-2):
+//   - Permits ONLY relative paths (never protocol-relative `//...`, never `..` escape) and
+//     absolute HTTP(S) URLs whose host matches the validated upstream sandbox endpoint.
+//   - Rejects external URLs (`https://evil.example/`), protocol-relative (`//evil.example/`),
+//     backslashes, control chars, and non-HTTP schemes (`javascript:`, `data:`, `blob:`, `file:`)
+//     by returning ("", false) so the proxy replies with a local sandboxed 502 instead of an open redirect.
+func validateAndRewritePreviewRedirect(loc, token, upstreamHost string, port int) (string, bool) {
 	loc = strings.TrimSpace(loc)
 	if loc == "" {
-		return ""
+		return "", true
 	}
+	for _, r := range loc {
+		if r < 0x20 || r == 0x7f {
+			return "", false
+		}
+	}
+	if strings.ContainsRune(loc, '\\') || strings.HasPrefix(loc, "//") {
+		return "", false
+	}
+
 	prefix := "/sandbox-preview/" + token
-	if strings.HasPrefix(loc, prefix+"/") || loc == prefix {
-		return loc
-	}
-	// Root-relative path (`/dashboard`, `/app?x=1`), but never protocol-relative (`//evil.com`).
-	if strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
-		return prefix + loc
-	}
 	u, err := url.Parse(loc)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return loc
+	if err != nil {
+		return "", false
 	}
-	host := strings.ToLower(u.Host)
-	portStr := strconv.Itoa(port)
-	isLocalUpstream := host == "localhost:"+portStr ||
-		host == "127.0.0.1:"+portStr ||
-		host == "[::1]:"+portStr ||
-		host == "0.0.0.0:"+portStr ||
-		(port == 80 && (host == "localhost" || host == "127.0.0.1")) ||
-		(upstreamHost != "" && strings.EqualFold(host, upstreamHost))
-	if !isLocalUpstream {
-		return loc
+
+	// Absolute URL with scheme: allow ONLY http/https matching the validated upstream sandbox host.
+	if u.Scheme != "" {
+		scheme := strings.ToLower(u.Scheme)
+		if (scheme != "http" && scheme != "https") || u.Host == "" || u.User != nil {
+			return "", false
+		}
+		host := strings.ToLower(u.Host)
+		portStr := strconv.Itoa(port)
+		isLocalUpstream := host == "localhost:"+portStr ||
+			host == "127.0.0.1:"+portStr ||
+			host == "[::1]:"+portStr ||
+			host == "0.0.0.0:"+portStr ||
+			(port == 80 && (host == "localhost" || host == "127.0.0.1")) ||
+			(upstreamHost != "" && strings.EqualFold(host, upstreamHost))
+		if !isLocalUpstream {
+			return "", false
+		}
+		p := u.EscapedPath()
+		if p == "" {
+			p = "/"
+		}
+		if hasDotDotSegment(p) {
+			return "", false
+		}
+		rewritten := prefix + p
+		if u.RawQuery != "" {
+			rewritten += "?" + u.RawQuery
+		}
+		if u.Fragment != "" {
+			rewritten += "#" + u.Fragment
+		}
+		return rewritten, true
 	}
-	p := u.EscapedPath()
-	if p == "" {
-		p = "/"
+
+	// Scheme-less URL with a host (e.g. `//host`) is already rejected above, double-check u.Host.
+	if u.Host != "" {
+		return "", false
 	}
-	rewritten := prefix + p
-	if u.RawQuery != "" {
-		rewritten += "?" + u.RawQuery
+	if hasDotDotSegment(u.Path) {
+		return "", false
 	}
-	if u.Fragment != "" {
-		rewritten += "#" + u.Fragment
+
+	// Root-relative path (`/dashboard?x=1`): scope strictly under `/sandbox-preview/<token>`.
+	if strings.HasPrefix(loc, "/") {
+		if loc == prefix || strings.HasPrefix(loc, prefix+"/") || strings.HasPrefix(loc, prefix+"?") || strings.HasPrefix(loc, prefix+"#") {
+			return loc, true
+		}
+		return prefix + loc, true
 	}
-	return rewritten
+
+	// Safe relative path (`next`, `./done`, `?tab=2`, `#section`) stays under current preview path.
+	return loc, true
+}
+
+func hasDotDotSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }

@@ -19,10 +19,14 @@ func (s *Server) mountSandboxPreviewAPIRoutes(api chi.Router) {
 }
 
 // mountSandboxPreviewPublicRoutes mounts `/sandbox-preview/{id}` and `/sandbox-preview/{id}/*`
-// on the root router (outside /api and bypassing CORSHandler).
+// on the root router (outside /api, bypassing CORSHandler) wrapped in previewSandboxHeadersMiddleware
+// so EVERY non-101 response unconditionally carries PreviewSandboxCSP (M-1).
 func (s *Server) mountSandboxPreviewPublicRoutes(r chi.Router) {
-	r.HandleFunc("/sandbox-preview/{id}", s.handleSandboxPreview)
-	r.HandleFunc("/sandbox-preview/{id}/*", s.handleSandboxPreview)
+	handler := previewSandboxHeadersMiddleware(http.HandlerFunc(s.handleSandboxPreview))
+	r.Handle("/sandbox-preview", handler)
+	r.Handle("/sandbox-preview/", handler)
+	r.Handle("/sandbox-preview/{id}", handler)
+	r.Handle("/sandbox-preview/{id}/*", handler)
 }
 
 // isPublicPreviewStatusPath reports whether method+path is GET /api/previews/{id}/status (safe

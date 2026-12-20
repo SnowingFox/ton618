@@ -66,14 +66,21 @@ describe('ton preview', () => {
     );
   });
 
-  test('expose --port rejects forbidden ports locally', async () => {
+  test('expose --port rejects reserved ports with generic message (L-1)', async () => {
     const { runtime } = createTestRuntime(() => ({ status: 500, body: {} }));
     for (const port of [22, 443, 5900, 6080, 18618, 49983]) {
-      await expect(runPreviewCommand(['expose'], { port }, runtime)).rejects.toThrow();
+      let msg = '';
+      try {
+        await runPreviewCommand(['expose'], { port }, runtime);
+      } catch (err) {
+        msg = err instanceof Error ? err.message : String(err);
+      }
+      expect(msg).toMatch(/reserved system port/i);
+      expect(msg).not.toMatch(/envd|vnc|ssh|relay|websockify/i);
     }
   });
 
-  test('resolveSafePreviewHtmlFile rejects symlink escape and non-HTML files', () => {
+  test('resolveSafePreviewHtmlFile rejects symlink escape, filesystem roots, and non-HTML files (M-5)', () => {
     const work = makeTmp('ton-prev-work-');
     const outside = makeTmp('ton-prev-out-');
     writeFileSync(path.join(outside, 'secret.html'), '<h1>secret</h1>');
@@ -90,6 +97,16 @@ describe('ton preview', () => {
     expect(() => resolveSafePreviewHtmlFile('./escape.html', runtime)).toThrow(/escapes/);
     expect(() => resolveSafePreviewHtmlFile('../outside.html', runtime)).toThrow();
     expect(() => resolveSafePreviewHtmlFile('./.env', runtime)).toThrow(/\.html/);
+
+    // Filesystem root `/` or system dir `/etc` must NEVER be accepted as trusted workspace roots.
+    const rootRuntime = createTonCommandRuntime('/', {
+      env: { TON618_PROJECT_DIR: '/', TON618_DRIVE_DIR: '/etc' },
+      isTTY: false,
+      readConfig: () => ({}),
+    });
+    expect(() => resolveSafePreviewHtmlFile(path.join(outside, 'secret.html'), rootRuntime)).toThrow(
+      /trusted workspace|escapes/i
+    );
   });
 
   test('expose --file uploads multipart FormData', async () => {

@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -30,9 +32,10 @@ type createPreviewJSONRequest struct {
 
 // POST /api/previews — AGENT-ONLY creation/exposure of a sandbox preview.
 //
-// Strictly accepts ONLY agent turn tokens (`auth.PrincipalTurn`). Rejects normal user sessions,
-// local owner, API keys, and node tokens with `403 agent_only`. Always pins `thread_id` and
-// `workspace_id` to the turn token (never trusts client-supplied thread/workspace/sandbox IDs).
+// Strictly accepts ONLY non-side-thread agent turn tokens (`auth.PrincipalTurn`). Rejects normal
+// user sessions, local owner, API keys, node tokens (`403 agent_only`), and read-only side threads
+// (`403 side_thread_read_only`, H-2). Always pins `thread_id` and `workspace_id` to the turn token
+// and enforces per-thread/workspace preview count, byte, and rate quotas (M-6).
 func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	if p.Kind != auth.PrincipalTurn || strings.TrimSpace(p.ThreadID) == "" {
@@ -54,13 +57,42 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "turn token workspace mismatch")
 		return
 	}
-
-	ownerThread := th
-	if ot, ok := s.cloudSandboxOwnerThread(r.Context(), p, th); ok {
-		ownerThread = ot
+	// H-2: Read-only side threads MUST NOT expose or publish previews for themselves or their parent.
+	if strings.TrimSpace(th.ParentThreadID) != "" {
+		s.auditDenied(r, p, "side-thread turn token attempted POST /api/previews")
+		writeError(w, http.StatusForbidden, "side_thread_read_only", "read-only side threads cannot expose previews")
+		return
 	}
+
+	// M-6: Enforce creation rate limit and active preview count quotas BEFORE reading/storing blobs.
+	limiter := s.previewLimit()
+	if ok, retryAfter := limiter.AllowCreate(th.WorkspaceID, time.Now()); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeError(w, http.StatusTooManyRequests, "preview_rate_limited", "too many previews created recently; try again shortly")
+		return
+	}
+	threadCount, err := s.db.CountActiveSandboxPreviewsByThread(r.Context(), th.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to check thread preview quota")
+		return
+	}
+	if limiter.quotas.MaxActivePerThread > 0 && threadCount >= limiter.quotas.MaxActivePerThread {
+		writeError(w, http.StatusTooManyRequests, "preview_quota_exceeded",
+			fmt.Sprintf("thread reached the maximum of %d active previews; revoke an older preview with `ton preview rm <id>`", limiter.quotas.MaxActivePerThread))
+		return
+	}
+	wsCount, wsBytes, err := s.db.GetWorkspaceSandboxPreviewUsage(r.Context(), th.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to check workspace preview quota")
+		return
+	}
+	if limiter.quotas.MaxActivePerWorkspace > 0 && wsCount >= limiter.quotas.MaxActivePerWorkspace {
+		writeError(w, http.StatusTooManyRequests, "preview_quota_exceeded",
+			fmt.Sprintf("workspace reached the maximum of %d active previews; revoke older previews first", limiter.quotas.MaxActivePerWorkspace))
+		return
+	}
+
 	ownerUserID := firstNonEmptyStr(
-		strings.TrimSpace(ownerThread.CreatedByUserID),
 		strings.TrimSpace(th.CreatedByUserID),
 		strings.TrimSpace(p.UserID),
 		db.DefaultUserID,
@@ -72,6 +104,7 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 		filePath   string
 		titleRaw   string
 		visRaw     string
+		htmlBytes  []byte
 		htmlReader io.Reader
 	)
 
@@ -83,7 +116,6 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var (
-			spooled *bytes.Buffer
 			partErr error
 			rawKind string
 		)
@@ -124,7 +156,7 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 					writeError(w, http.StatusRequestEntityTooLarge, "preview_too_large", "HTML preview exceeds 20 MiB limit")
 					return
 				}
-				spooled = bytes.NewBuffer(data)
+				htmlBytes = data
 			}
 			_ = part.Close()
 			if partErr != nil {
@@ -145,11 +177,11 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		kind = protocol.SandboxPreviewKindHTML
-		if spooled == nil || spooled.Len() == 0 {
+		if len(htmlBytes) == 0 {
 			writeError(w, http.StatusBadRequest, "empty_html", "HTML file content is required")
 			return
 		}
-		htmlReader = spooled
+		htmlReader = bytes.NewReader(htmlBytes)
 	} else {
 		r.Body = http.MaxBytesReader(w, r.Body, PreviewMaxHTMLBytes+(1<<20))
 		var in createPreviewJSONRequest
@@ -177,7 +209,8 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusRequestEntityTooLarge, "preview_too_large", "HTML preview exceeds 20 MiB limit")
 				return
 			}
-			htmlReader = strings.NewReader(in.HTML)
+			htmlBytes = []byte(in.HTML)
+			htmlReader = bytes.NewReader(htmlBytes)
 		default:
 			writeError(w, http.StatusBadRequest, "invalid_kind", "kind must be 'port' or 'html'")
 			return
@@ -204,11 +237,11 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid_port", err.Error())
 			return
 		}
-		if !isCloudTargetID(ownerThread.TargetID) && ownerThread.RunOn != "cloud" {
+		if !isCloudTargetID(th.TargetID) && th.RunOn != "cloud" {
 			writeError(w, http.StatusBadRequest, "not_cloud_sandbox", "port previews require a Cloud sandbox; use --file <path> to expose a static HTML preview")
 			return
 		}
-		if row, err := s.db.GetLiveThreadSandbox(r.Context(), ownerThread.ID); err == nil {
+		if row, err := s.db.GetLiveThreadSandbox(r.Context(), th.ID); err == nil {
 			sandboxID = row.ID
 		} else if !errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusInternalServerError, "db_error", "failed to inspect thread sandbox")
@@ -219,6 +252,12 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 		cleanPath, err := ValidatePreviewFilePath(filePath)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_file_path", err.Error())
+			return
+		}
+		// M-6: Enforce aggregate workspace HTML snapshot storage budget BEFORE writing blob.
+		if limiter.quotas.MaxWorkspaceHTMLBytes > 0 && wsBytes+int64(len(htmlBytes)) > limiter.quotas.MaxWorkspaceHTMLBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, "preview_storage_quota_exceeded",
+				"workspace HTML preview storage quota exceeded; revoke older previews first")
 			return
 		}
 		if s.blobs == nil {
@@ -272,6 +311,7 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 	view := s.sandboxPreviewView(r.Context(), p, created)
 	s.emitPreviewActionCard(r.Context(), th.ID, view)
 	s.broadcastPreviewUpdated(r.Context(), th)
+	s.purgeExpiredSandboxPreviews(r.Context())
 	writeJSON(w, http.StatusCreated, view)
 }
 
@@ -349,7 +389,7 @@ func (s *Server) handleGetPreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.sandboxPreviewView(r.Context(), p, row))
 }
 
-// GET /api/previews/{id}/status — lightweight status endpoint polled by the standalone asleep page.
+// GET /api/previews/{id}/status — lightweight status endpoint polled by `/previews/:id`.
 func (s *Server) handlePreviewStatus(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if !ValidatePreviewToken(id) || s.db == nil {
@@ -461,13 +501,24 @@ func (s *Server) handleWakePreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.sandboxPreviewView(r.Context(), p, preview))
 }
 
-// DELETE /api/previews/{id} — revokes a preview immediately so `/sandbox-preview/{id}` returns 404.
+// DELETE /api/previews/{id} — revokes a preview immediately so `/sandbox-preview/{id}` returns 404,
+// and GCs orphaned HTML snapshot blobs under the DB blob lock (M-6). Rejects read-only side-thread
+// turn tokens with 403 side_thread_read_only (H-2).
 func (s *Server) handleRevokePreview(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if !ValidatePreviewToken(id) || s.db == nil {
 		writeError(w, http.StatusNotFound, "not_found", "preview not found")
 		return
+	}
+	// H-2: Read-only side-thread turn tokens cannot revoke previews.
+	if p.Kind == auth.PrincipalTurn {
+		self, err := s.db.GetThread(r.Context(), p.ThreadID)
+		if err != nil || strings.TrimSpace(self.ParentThreadID) != "" {
+			s.auditDenied(r, p, "side-thread turn token attempted DELETE /api/previews/{id}")
+			writeError(w, http.StatusForbidden, "side_thread_read_only", "read-only side threads cannot modify previews")
+			return
+		}
 	}
 	preview, err := s.db.GetSandboxPreview(r.Context(), id)
 	if err != nil {
@@ -492,6 +543,9 @@ func (s *Server) handleRevokePreview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db_error", "failed to revoke preview")
 		return
+	}
+	if revoked.BlobKey != "" {
+		s.gcOrphanPreviewBlob(r.Context(), revoked.BlobKey)
 	}
 	if th, err := s.db.GetThread(r.Context(), preview.ThreadID); err == nil {
 		s.broadcastPreviewUpdated(r.Context(), th)

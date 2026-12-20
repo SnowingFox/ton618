@@ -1,4 +1,13 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import type { CAC } from 'cac';
 import type { SandboxPreview, SandboxPreviewVisibility } from '@ton618/core';
@@ -12,28 +21,49 @@ import { formatBytes, renderTable } from '../ui/format';
 
 const MAX_HTML_PREVIEW_BYTES = 20 * 1024 * 1024; // 20 MiB
 
-const FORBIDDEN_PREVIEW_PORTS: Readonly<Record<number, string>> = {
-  22: 'SSH',
-  5900: 'VNC desktop',
-  6080: 'desktop websockify',
-  18443: 'host TLS relay',
-  18618: 'host API relay',
-  18873: 'host rsync relay',
-  49983: 'sandbox envd control plane',
-};
+// Reserved system ports rejected before sending a request (L-1: generic client message).
+const RESERVED_PREVIEW_PORTS = new Set<number>([22, 5900, 6080, 18443, 18618, 18873, 49983]);
 
 const VALID_VISIBILITIES = new Set<SandboxPreviewVisibility>(['link', 'workspace', 'private']);
+
+// Top-level system or multi-user directories that must NEVER be treated as a trusted workspace root (M-5).
+const FORBIDDEN_ROOTS = new Set<string>([
+  '/',
+  '/bin',
+  '/dev',
+  '/etc',
+  '/home',
+  '/lib',
+  '/lib64',
+  '/opt',
+  '/private',
+  '/private/etc',
+  '/private/tmp',
+  '/private/var',
+  '/proc',
+  '/root',
+  '/run',
+  '/sbin',
+  '/srv',
+  '/sys',
+  '/tmp',
+  '/usr',
+  '/var',
+  '/Applications',
+  '/Library',
+  '/System',
+  '/Users',
+  '/Volumes',
+]);
+
+const FORBIDDEN_SYSTEM_PREFIXES = ['/etc/', '/proc/', '/sys/', '/dev/', '/private/etc/', '/System/', '/Library/'];
 
 function validateCliPort(port: number): void {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new SilentError(`Invalid port ${port}: must be 80 or between 1024 and 65535.`);
   }
-  const blocked = FORBIDDEN_PREVIEW_PORTS[port];
-  if (blocked) {
-    throw new SilentError(`Port ${port} is reserved (${blocked}) and cannot be exposed.`);
-  }
-  if (port !== 80 && port < 1024) {
-    throw new SilentError(`Privileged port ${port} cannot be exposed; use port 80 or 1024-65535.`);
+  if (RESERVED_PREVIEW_PORTS.has(port) || (port !== 80 && port < 1024)) {
+    throw new SilentError(`Port ${port} is a reserved system port and cannot be exposed.`);
   }
 }
 
@@ -46,24 +76,50 @@ function parseVisibility(raw: string | undefined): SandboxPreviewVisibility | un
   return v;
 }
 
+/**
+ * Returns true iff realDir is a concrete workspace/Drive directory and NOT the filesystem root,
+ * user home root, or a sensitive OS/system directory (M-5).
+ */
+export function isSafeWorkspaceRoot(realDir: string): boolean {
+  const normalized = path.resolve(realDir);
+  if (normalized === path.parse(normalized).root) return false;
+  if (FORBIDDEN_ROOTS.has(normalized)) return false;
+  for (const prefix of FORBIDDEN_SYSTEM_PREFIXES) {
+    if (normalized.startsWith(prefix)) return false;
+  }
+  try {
+    const realHome = realpathSync(homedir());
+    if (normalized === realHome) return false;
+  } catch {
+    if (normalized === path.resolve(homedir())) return false;
+  }
+  // Allow dedicated sandbox mount `/workspace` (depth 1); require depth >= 2 elsewhere.
+  if (normalized === '/workspace') return true;
+  const segments = normalized.split(path.sep).filter(Boolean);
+  return segments.length >= 2;
+}
+
 function resolveAllowedRoots(runtime: TonCommandRuntime): string[] {
-  const candidates = [
-    runtime.cwd,
+  // Prefer runtime-declared workspace/Drive roots; validate EVERY root through isSafeWorkspaceRoot
+  // so `/` or system dirs from cwd or env overrides are never trusted (M-5).
+  const explicit = [
     runtime.env.TON618_WORKTREE_PATH,
     runtime.env.TON618_PROJECT_DIR,
     runtime.env.TON618_DRIVE_DIR,
     '/workspace',
   ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
 
+  const candidates = [...explicit, runtime.cwd];
   const roots: string[] = [];
   for (const dir of candidates) {
     try {
-      if (existsSync(dir)) {
-        const real = realpathSync(dir);
-        if (!roots.includes(real)) roots.push(real);
+      if (!existsSync(dir)) continue;
+      const real = realpathSync(dir);
+      if (isSafeWorkspaceRoot(real) && !roots.includes(real)) {
+        roots.push(real);
       }
     } catch {
-      // ignore inaccessible optional roots
+      // ignore inaccessible candidate root
     }
   }
   return roots;
@@ -76,16 +132,23 @@ function isWithinRoot(realTarget: string, realRoot: string): boolean {
 }
 
 /**
- * Resolves and validates a local HTML file for `ton preview expose --file <path>`.
- * Rejects path traversal and symlinks that escape the thread's workspace or Captain Drive.
+ * Resolves, validates, opens with O_NOFOLLOW, fstat-checks, and reads a local HTML file for
+ * `ton preview expose --file <path>` (M-5). Fails closed on filesystem roots, symlink escapes,
+ * non-regular files, non-HTML extensions, and files exceeding 20 MiB.
  */
-export function resolveSafePreviewHtmlFile(
+export function readSafePreviewHtmlFile(
   rawFile: string,
   runtime: TonCommandRuntime
-): { realPath: string; displayPath: string; sizeBytes: number } {
+): { realPath: string; displayPath: string; sizeBytes: number; bytes: Uint8Array<ArrayBuffer> } {
   const trimmed = rawFile.trim();
   if (!trimmed) {
     throw new SilentError('Provide a path to an HTML file with --file <path>.');
+  }
+  const roots = resolveAllowedRoots(runtime);
+  if (roots.length === 0) {
+    throw new SilentError(
+      'Refusing to expose file: current directory is not inside a trusted workspace or Drive root.'
+    );
   }
   const abs = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(runtime.cwd, trimmed);
   if (!existsSync(abs)) {
@@ -98,34 +161,82 @@ export function resolveSafePreviewHtmlFile(
     throw new SilentError(`Could not resolve file path: ${trimmed}`);
   }
 
-  const roots = resolveAllowedRoots(runtime);
   const matchingRoot = roots.find((r) => isWithinRoot(realPath, r));
   if (!matchingRoot) {
     throw new SilentError(
-      `Refusing to expose "${trimmed}": resolved path escapes the workspace/Drive root.`
+      `Refusing to expose "${trimmed}": resolved path escapes the trusted workspace/Drive root.`
     );
   }
 
-  const st = statSync(realPath);
-  if (!st.isFile()) {
-    throw new SilentError(`"${trimmed}" is not a regular file.`);
-  }
   const ext = path.extname(realPath).toLowerCase();
   if (ext !== '.html' && ext !== '.htm') {
-    throw new SilentError(`HTML preview file must have a .html or .htm extension (got "${ext || 'none'}").`);
-  }
-  if (st.size === 0) {
-    throw new SilentError(`HTML preview file "${trimmed}" is empty.`);
-  }
-  if (st.size > MAX_HTML_PREVIEW_BYTES) {
     throw new SilentError(
-      `HTML preview file "${trimmed}" (${formatBytes(st.size)}) exceeds the 20 MiB limit.`
+      `HTML preview file must have a .html or .htm extension (got "${ext || 'none'}").`
     );
   }
 
-  const rel = path.relative(matchingRoot, realPath).split(path.sep).join('/');
-  const displayPath = rel && !rel.startsWith('..') ? rel : path.basename(realPath);
-  return { realPath, displayPath, sizeBytes: st.size };
+  // Open the validated real path with O_NOFOLLOW and verify regular file + size via fstat on the fd.
+  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  let fd: number;
+  try {
+    fd = openSync(realPath, openFlags);
+  } catch {
+    throw new SilentError(`Could not safely open "${trimmed}" (symlink or unreadable file).`);
+  }
+
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      throw new SilentError(`"${trimmed}" is not a regular file.`);
+    }
+    if (st.size === 0) {
+      throw new SilentError(`HTML preview file "${trimmed}" is empty.`);
+    }
+    if (st.size > MAX_HTML_PREVIEW_BYTES) {
+      throw new SilentError(
+        `HTML preview file "${trimmed}" (${formatBytes(st.size)}) exceeds the 20 MiB limit.`
+      );
+    }
+
+    const chunks: Buffer[] = [];
+    const scratch = Buffer.allocUnsafe(64 * 1024);
+    let total = 0;
+    for (;;) {
+      const n = readSync(fd, scratch, 0, scratch.length, null);
+      if (n <= 0) break;
+      total += n;
+      if (total > MAX_HTML_PREVIEW_BYTES) {
+        throw new SilentError(`HTML preview file "${trimmed}" exceeds the 20 MiB limit.`);
+      }
+      chunks.push(Buffer.from(scratch.subarray(0, n)));
+    }
+    if (total === 0) {
+      throw new SilentError(`HTML preview file "${trimmed}" is empty.`);
+    }
+
+    const rel = path.relative(matchingRoot, realPath).split(path.sep).join('/');
+    const displayPath = rel && !rel.startsWith('..') ? rel : path.basename(realPath);
+    const joined = Buffer.concat(chunks, total);
+    const bytes = new Uint8Array(new ArrayBuffer(joined.byteLength));
+    bytes.set(joined);
+    return {
+      realPath,
+      displayPath,
+      sizeBytes: total,
+      bytes,
+    };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Convenience alias preserving metadata inspection in tests. */
+export function resolveSafePreviewHtmlFile(
+  rawFile: string,
+  runtime: TonCommandRuntime
+): { realPath: string; displayPath: string; sizeBytes: number } {
+  const { realPath, displayPath, sizeBytes } = readSafePreviewHtmlFile(rawFile, runtime);
+  return { realPath, displayPath, sizeBytes };
 }
 
 function previewUrlForOutput(preview: SandboxPreview, apiUrl: string): string {
@@ -174,9 +285,8 @@ export async function runPreviewCommand(
       validateCliPort(port);
       preview = await client.previews.exposePort({ port, title, visibility });
     } else {
-      const resolved = resolveSafePreviewHtmlFile(file!, runtime);
-      const bytes = readFileSync(resolved.realPath);
-      const blob = new Blob([bytes], { type: 'text/html; charset=utf-8' });
+      const resolved = readSafePreviewHtmlFile(file!, runtime);
+      const blob = new Blob([resolved.bytes], { type: 'text/html; charset=utf-8' });
       preview = await client.previews.exposeHtml({
         file: blob,
         filePath: resolved.displayPath,

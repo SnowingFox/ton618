@@ -90,6 +90,9 @@ type Server struct {
 	ctxCacheMu sync.RWMutex
 	ctxCache   map[string]contextCacheEntry
 
+	previewLimitsOnce sync.Once
+	previewLimits     *previewLimiter
+
 	// W1: device pairing, node frames (metrics/events/credentials).
 	auth      auth.Authenticator
 	telemetry telemetry.Sink

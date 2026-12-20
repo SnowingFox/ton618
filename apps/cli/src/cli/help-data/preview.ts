@@ -15,7 +15,7 @@ export const PREVIEW_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Exposing previews',
       options: [
-        ['--port <n>', 'HTTP port inside the Cloud sandbox (80 or 1024-65535; envd/VNC/SSH/relays blocked)'],
+        ['--port <n>', 'HTTP port inside the Cloud sandbox (80 or 1024-65535; reserved system ports blocked)'],
         ['--file <path>', 'Path to a local .html or .htm file inside the workspace or Drive (max 20 MiB)'],
         ['--title <text>', 'Short human-readable title shown in the transcript card and right-pane tab'],
         ['--visibility <level>', 'link (default), workspace, or private'],

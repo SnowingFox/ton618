@@ -6,7 +6,11 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
-import type { SandboxPreview, SandboxPreviewListResponse } from "../protocol/previews";
+import type {
+  SandboxPreview,
+  SandboxPreviewListResponse,
+  SandboxPreviewStatus,
+} from "../protocol/previews";
 import { queryKeys } from "./keys";
 import { previewQueryKeys } from "./preview-keys";
 
@@ -42,6 +46,23 @@ export function useSandboxPreview(
     ...options,
     queryKey: previewQueryKeys.detail(id),
     queryFn: ({ signal }) => api.previews.get(id, signal),
+    enabled: Boolean(id) && (options?.enabled ?? true),
+  });
+}
+
+export function useSandboxPreviewStatus(
+  previewId: string | null | undefined,
+  options?: QueryOptionOverrides<
+    SandboxPreviewStatus,
+    readonly ["previews", "standalone-status", string]
+  >,
+) {
+  const api = useApi();
+  const id = previewId?.trim() ?? "";
+  return useQuery({
+    ...options,
+    queryKey: ["previews", "standalone-status", id] as const,
+    queryFn: ({ signal }) => api.previews.status(id, signal),
     enabled: Boolean(id) && (options?.enabled ?? true),
   });
 }

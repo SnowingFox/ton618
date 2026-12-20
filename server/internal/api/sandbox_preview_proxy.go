@@ -50,10 +50,14 @@ func isSandboxPreviewPath(p string) bool {
 }
 
 // handleSandboxPreview serves `/sandbox-preview/{id}` and `/sandbox-preview/{id}/*`:
+//   - Wrapped by previewSandboxHeadersMiddleware so EVERY non-101 response unconditionally
+//     carries PreviewSandboxCSP (opaque null origin, NO allow-same-origin) and no-store (M-1).
 //   - Static HTML snapshots (`kind == "html"`) from blobstore, even when the sandbox is asleep.
 //   - Live Cloud sandbox HTTP & WebSocket services (`kind == "port"`), strictly pinned to the DB
-//     row's `(sandbox_id, port)`, with opaque-origin CSP sandbox isolation and zero header leakage.
-//   - Clean "Preview is asleep" interstitial with owner-only Wake button when the sandbox sleeps.
+//     row's `(sandbox_id, port)`, with safe response-header allowlisting (M-3), strict redirect
+//     validation (M-2), and concurrent stream caps (M-6).
+//   - Sleeping port previews: top-level HTML navigations redirect (302 with PreviewSandboxCSP) to
+//     the authenticated app route `/previews/{id}` where ONLY the owner can wake the machine.
 func (s *Server) handleSandboxPreview(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimSpace(chi.URLParam(r, "id"))
 	if !ValidatePreviewToken(token) || s.db == nil {
@@ -72,17 +76,16 @@ func (s *Server) handleSandboxPreview(w http.ResponseWriter, r *http.Request) {
 		p = auth.Principal{Kind: auth.PrincipalAnonymous}
 	}
 
-	// Visibility gate (default "link" permits anyone with the 190-bit unguessable token to view
-	// while awake; "workspace" and "private" require authenticated thread read access).
+	// Visibility gate (runs BEFORE HTTP serving and BEFORE WebSocket upgrade — M-4).
 	if preview.Visibility != protocol.SandboxPreviewVisibilityLink {
 		if p.Kind == auth.PrincipalAnonymous {
-			if requestAcceptsHTML(r) {
-				signInURL := "/signin?next=" + url.QueryEscape("/sandbox-preview/"+token)
+			if requestAcceptsHTML(r) && !isWebSocketUpgrade(r) {
+				signInURL := "/signin?return=" + url.QueryEscape("/sandbox-preview/"+token)
 				writePreviewNoticePage(w, http.StatusUnauthorized, "Sign in to view this preview",
 					"This preview is restricted to workspace members.", signInURL, "Sign in")
 				return
 			}
-			sanitizePreviewResponseHeaders(w.Header(), false)
+			enforcePreviewSecurityHeaders(w.Header(), false)
 			writeError(w, http.StatusUnauthorized, "unauthorized", "sign in required to view this preview")
 			return
 		}
@@ -96,16 +99,16 @@ func (s *Server) handleSandboxPreview(w http.ResponseWriter, r *http.Request) {
 		s.serveStaticHTMLPreview(w, r, preview)
 		return
 	}
-	s.servePortPreview(w, r, preview, p)
+	s.servePortPreview(w, r, preview)
 }
 
 func (s *Server) writePreviewNotFound(w http.ResponseWriter, r *http.Request) {
-	if requestAcceptsHTML(r) {
+	if requestAcceptsHTML(r) && !isWebSocketUpgrade(r) {
 		writePreviewNoticePage(w, http.StatusNotFound, "Preview not found",
 			"This preview link is invalid or has been revoked.", "", "")
 		return
 	}
-	sanitizePreviewResponseHeaders(w.Header(), false)
+	enforcePreviewSecurityHeaders(w.Header(), false)
 	writeError(w, http.StatusNotFound, "not_found", "preview not found")
 }
 
@@ -116,7 +119,7 @@ func (s *Server) serveStaticHTMLPreview(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		sanitizePreviewResponseHeaders(w.Header(), allowCORS)
+		enforcePreviewSecurityHeaders(w.Header(), allowCORS)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
@@ -136,7 +139,7 @@ func (s *Server) serveStaticHTMLPreview(w http.ResponseWriter, r *http.Request, 
 	}
 	defer rc.Close()
 
-	sanitizePreviewResponseHeaders(w.Header(), allowCORS)
+	enforcePreviewSecurityHeaders(w.Header(), allowCORS)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if preview.SizeBytes > 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(preview.SizeBytes, 10))
@@ -148,10 +151,10 @@ func (s *Server) serveStaticHTMLPreview(w http.ResponseWriter, r *http.Request, 
 	_, _ = io.Copy(w, io.LimitReader(rc, PreviewMaxHTMLBytes+1))
 }
 
-func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, preview db.SandboxPreviewRow, p auth.Principal) {
+func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, preview db.SandboxPreviewRow) {
 	allowCORS := preview.Visibility == protocol.SandboxPreviewVisibilityLink
 	if err := ValidatePreviewPort(preview.Port); err != nil {
-		sanitizePreviewResponseHeaders(w.Header(), false)
+		enforcePreviewSecurityHeaders(w.Header(), false)
 		writeError(w, http.StatusForbidden, "forbidden_port", "preview port is not allowed")
 		return
 	}
@@ -164,7 +167,7 @@ func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, previe
 
 	row := s.resolvePreviewSandbox(r.Context(), preview)
 	if row == nil || row.State != protocol.CloudSandboxRunning || !s.cloudEnabled() {
-		s.serveAsleepPreview(w, r, preview, row, p, upstreamPath)
+		s.serveAsleepPreview(w, r, preview, upstreamPath)
 		return
 	}
 
@@ -175,7 +178,7 @@ func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, previe
 		if r.URL.RawQuery != "" {
 			dest += "?" + r.URL.RawQuery
 		}
-		sanitizePreviewResponseHeaders(w.Header(), allowCORS)
+		enforcePreviewSecurityHeaders(w.Header(), allowCORS)
 		w.Header().Set("Location", dest)
 		w.WriteHeader(http.StatusTemporaryRedirect)
 		return
@@ -186,51 +189,50 @@ func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, previe
 		return
 	}
 
-	if isWebSocketUpgrade(r) {
+	isWS := isWebSocketUpgrade(r)
+	release, ok := s.previewLimit().AcquireStream(preview.WorkspaceID, preview.ID, isWS)
+	if !ok {
+		enforcePreviewSecurityHeaders(w.Header(), allowCORS)
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusTooManyRequests, "preview_concurrency_limit", "too many concurrent connections to this preview")
+		return
+	}
+	defer release()
+
+	if isWS {
 		s.proxySandboxPreviewWS(w, r, preview, *row, upstreamPath)
 		return
 	}
 	s.proxySandboxPreviewHTTP(w, r, preview, *row, upstreamPath, allowCORS)
 }
 
-func (s *Server) serveAsleepPreview(w http.ResponseWriter, r *http.Request, preview db.SandboxPreviewRow, row *db.CloudSandboxRow, p auth.Principal, upstreamPath string) {
-	if upstreamPath != "/" || !requestAcceptsHTML(r) || isWebSocketUpgrade(r) {
-		sanitizePreviewResponseHeaders(w.Header(), preview.Visibility == protocol.SandboxPreviewVisibilityLink)
-		writeError(w, http.StatusServiceUnavailable, "preview_asleep", "the machine behind this preview is asleep")
+// serveAsleepPreview handles requests while the backing Cloud sandbox is asleep:
+//   - Top-level browser document navigation redirects (302 with PreviewSandboxCSP) to the
+//     authenticated app route `/previews/{id}` where owner-only Wake lives with full CSRF (M-1).
+//   - Embedded iframe, subresource, API, and WebSocket requests receive a sandboxed 503 response.
+func (s *Server) serveAsleepPreview(w http.ResponseWriter, r *http.Request, preview db.SandboxPreviewRow, upstreamPath string) {
+	isIframe := strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")), "iframe")
+	if upstreamPath == "/" && requestAcceptsHTML(r) && !isWebSocketUpgrade(r) && !isIframe {
+		enforcePreviewSecurityHeaders(w.Header(), false)
+		w.Header().Set("Location", "/previews/"+preview.ID)
+		w.WriteHeader(http.StatusFound)
 		return
 	}
-	isOwner := s.isPreviewOwner(r.Context(), p, preview)
-	signedIn := p.Kind == auth.PrincipalLocalOwner || p.Kind == auth.PrincipalUser
-	waking := row != nil && (row.State == protocol.CloudSandboxRequested || row.State == protocol.CloudSandboxCreating || row.State == protocol.CloudSandboxResuming)
-	csrfToken := ""
-	if isOwner && p.SessionSID != "" && s.authSvc != nil {
-		csrfToken = s.authSvc.CSRFTokenForSession(p.SessionSID)
+	if requestAcceptsHTML(r) && !isWebSocketUpgrade(r) {
+		writePreviewNoticePage(w, http.StatusServiceUnavailable, "Preview is asleep",
+			"The machine behind this preview is asleep. Only the owner can wake it.", "", "")
+		return
 	}
-	writePreviewAsleepPage(w, previewAsleepPageData{
-		Token:     preview.ID,
-		Title:     preview.Title,
-		Port:      preview.Port,
-		PathLabel: "/sandbox-preview/" + preview.ID,
-		IsOwner:   isOwner,
-		SignedIn:  signedIn,
-		Waking:    waking,
-		CSRFToken: csrfToken,
-		SignInURL: "/signin?next=" + url.QueryEscape("/sandbox-preview/"+preview.ID),
-	})
+	enforcePreviewSecurityHeaders(w.Header(), preview.Visibility == protocol.SandboxPreviewVisibilityLink)
+	writeError(w, http.StatusServiceUnavailable, "preview_asleep", "the machine behind this preview is asleep")
 }
 
 func writePreviewCORSPreflight(w http.ResponseWriter) {
+	enforcePreviewSecurityHeaders(w.Header(), true)
 	h := w.Header()
-	h.Del("Access-Control-Allow-Credentials")
-	h.Set("Access-Control-Allow-Origin", "*")
 	h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS")
 	h.Set("Access-Control-Allow-Headers", "*")
 	h.Set("Access-Control-Max-Age", "300")
-	h.Set("Content-Security-Policy", PreviewSandboxCSP)
-	h.Set("X-Frame-Options", "SAMEORIGIN")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Robots-Tag", "noindex, nofollow")
-	h.Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -251,7 +253,6 @@ func (s *Server) proxySandboxPreviewHTTP(w http.ResponseWriter, r *http.Request,
 			body = io.LimitReader(r.Body, previewMaxUpstreamBodyRead)
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), previewProxyTimeout)
-		// Cancel after response body finishes copying; caller closes resp.Body.
 		upReq, err := http.NewRequestWithContext(ctx, r.Method, targetURL.String(), body)
 		if err != nil {
 			cancel()
@@ -301,14 +302,13 @@ func (s *Server) proxySandboxPreviewHTTP(w http.ResponseWriter, r *http.Request,
 	resp, upstreamHost, err := doAttempt()
 	if err == nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) &&
 		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		// Refresh cached E2B TrafficAccessToken once on 401/403 (matches desktop proxy behavior).
 		_ = resp.Body.Close()
 		s.cloud.InvalidateConn(row.ID)
 		resp, upstreamHost, err = doAttempt()
 	}
 	if err != nil {
 		if errors.Is(err, db.ErrConflict) {
-			s.serveAsleepPreview(w, r, preview, &row, auth.Principal{Kind: auth.PrincipalAnonymous}, upstreamPath)
+			s.serveAsleepPreview(w, r, preview, upstreamPath)
 			return
 		}
 		s.writePreviewUpstreamError(w, r, preview.Port, allowCORS)
@@ -316,18 +316,30 @@ func (s *Server) proxySandboxPreviewHTTP(w http.ResponseWriter, r *http.Request,
 	}
 	defer resp.Body.Close()
 
-	// Copy safe upstream headers, rewrite redirects, and stamp mandatory sandbox CSP isolation.
-	dst := w.Header()
-	stripHopByHopHeaders(resp.Header)
-	for k, vals := range resp.Header {
-		for _, v := range vals {
-			dst.Add(k, v)
+	// Validate upstream Location BEFORE writing headers: block open redirects & non-HTTP schemes (M-2).
+	var rewrittenLoc string
+	if rawLoc := resp.Header.Get("Location"); rawLoc != "" {
+		safeLoc, ok := validateAndRewritePreviewRedirect(rawLoc, preview.ID, upstreamHost, preview.Port)
+		if !ok {
+			if requestAcceptsHTML(r) {
+				writePreviewNoticePage(w, http.StatusBadGateway, "Redirect blocked",
+					"The preview service attempted to redirect outside its sandbox boundary.", "", "")
+				return
+			}
+			enforcePreviewSecurityHeaders(w.Header(), allowCORS)
+			writeError(w, http.StatusBadGateway, "preview_redirect_blocked", "preview service redirect target is not allowed")
+			return
 		}
+		rewrittenLoc = safeLoc
 	}
-	if loc := dst.Get("Location"); loc != "" {
-		dst.Set("Location", rewritePreviewRedirect(loc, preview.ID, upstreamHost, preview.Port))
+
+	// Copy ONLY allowlisted safe headers (M-3), then enforce mandatory sandbox CSP last.
+	dst := w.Header()
+	copySafePreviewResponseHeaders(dst, resp.Header)
+	if rewrittenLoc != "" {
+		dst.Set("Location", rewrittenLoc)
 	}
-	sanitizePreviewResponseHeaders(dst, allowCORS)
+	enforcePreviewSecurityHeaders(dst, allowCORS)
 	w.WriteHeader(resp.StatusCode)
 	if r.Method == http.MethodHead {
 		return
@@ -343,7 +355,7 @@ func (s *Server) writePreviewUpstreamError(w http.ResponseWriter, r *http.Reques
 			"", "")
 		return
 	}
-	sanitizePreviewResponseHeaders(w.Header(), allowCORS)
+	enforcePreviewSecurityHeaders(w.Header(), allowCORS)
 	writeError(w, http.StatusBadGateway, "preview_upstream_unavailable", "couldn't reach the preview service")
 }
 
@@ -391,23 +403,22 @@ func isWebSocketUpgrade(r *http.Request) bool {
 	return upg == "websocket" && strings.Contains(conn, "upgrade")
 }
 
+// proxySandboxPreviewWS proxies WebSocket connections AFTER handleSandboxPreview has already
+// enforced preview visibility & authorization (M-4):
+//   - Permits opaque `Origin: null` (emitted by our sandboxed iframe lacking `allow-same-origin`)
+//     and app origins, while still rejecting foreign web origins (e.g. `https://evil.example`).
+//   - Never forwards browser credentials (`Cookie`, `Authorization`, CSRF, API keys) upstream.
 func (s *Server) proxySandboxPreviewWS(w http.ResponseWriter, r *http.Request, preview db.SandboxPreviewRow, row db.CloudSandboxRow, upstreamPath string) {
-	// For restricted (non-link) previews, enforce strict app Origin checks on WebSocket upgrades.
-	// For link previews, sandboxed documents have opaque Origin: null so we permit null/app origins
-	// while stripping every credential header before dialing the sandbox.
-	allowNull := preview.Visibility == protocol.SandboxPreviewVisibilityLink
+	allowCORS := preview.Visibility == protocol.SandboxPreviewVisibilityLink
 	checkOrigin := func(req *http.Request) bool {
 		origin := strings.TrimSpace(req.Header.Get("Origin"))
-		if origin == "" {
-			return true
-		}
-		if allowNull && origin == "null" {
+		if origin == "" || origin == "null" {
 			return true
 		}
 		return config.AllowedAppOrigin(origin, s.cfg.PublicURL, s.cfg.AllowedOrigins)
 	}
 	if !checkOrigin(r) {
-		sanitizePreviewResponseHeaders(w.Header(), false)
+		enforcePreviewSecurityHeaders(w.Header(), false)
 		writeError(w, http.StatusForbidden, "origin_rejected", "origin is not allowed")
 		return
 	}
@@ -451,7 +462,7 @@ func (s *Server) proxySandboxPreviewWS(w http.ResponseWriter, r *http.Request, p
 		}
 	}
 	if err != nil {
-		sanitizePreviewResponseHeaders(w.Header(), allowNull)
+		enforcePreviewSecurityHeaders(w.Header(), allowCORS)
 		writeError(w, http.StatusBadGateway, "preview_ws_unavailable", "couldn't connect to preview websocket")
 		return
 	}

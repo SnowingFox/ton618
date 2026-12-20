@@ -182,6 +182,9 @@ setup_ssh() {
     log "WARNING: public :22 stays open: add the ssh://localhost:22 ingress to cloudflared first (README: SSH)"
     return 0
   fi
+  if [ -f /etc/cloudflared/config.yml ] && ! grep -q 'sandbox-preview' /etc/cloudflared/config.yml 2>/dev/null; then
+    log "WARNING: /etc/cloudflared/config.yml lacks a /sandbox-preview ingress rule to 127.0.0.1:8000 (see deploy/lighthouse/cloudflared-ingress.example.yml)"
+  fi
   if ! cmp -s "$HERE/ssh/ton618-ssh.nft" "$ETC/ton618-ssh.nft" || ! systemctl is-active --quiet ton618-ssh-firewall; then
     log "closing public :22 (SSH only through the tunnel)"
     install -m 0600 "$HERE/ssh/ton618-ssh.nft" "$ETC/ton618-ssh.nft"
