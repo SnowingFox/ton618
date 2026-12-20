@@ -1,42 +1,16 @@
 import * as React from "react";
+import { Check, X } from "lucide-react";
+import type { HarnessId } from "@ton618/core";
 import {
-  Check,
-  ChevronRight,
-  Cloud,
-  Laptop,
-  RotateCcw,
-  Server,
-  X,
-} from "lucide-react";
-import {
-  MAX_CONCURRENT_CREW,
-  useCaptains,
-  useComposerStore,
-  useCreateCaptain,
-  useDeleteBot,
-  useMachines,
-  useModels,
-  useProjects,
-  useTargets,
-  useUpdateCaptain,
-  type BotConfig,
-  type CaptainAvatar as CaptainAvatarValue,
-  type CreateCaptainInput,
-  type EffortLevel,
-  type ExecutionTarget,
-  type HarnessId,
-  type ModelCatalogEntry,
-  type Project,
-} from "@ton618/core";
-import { Pressable,
+  Button,
   Dialog,
   DialogClose,
   DialogContent,
   DialogDescription,
   DialogTitle,
-  Button,
   HarnessLogo,
   Input,
+  Pressable,
   Select,
   SelectContent,
   SelectGroup,
@@ -44,15 +18,11 @@ import { Pressable,
   SelectLabel,
   SelectTrigger,
   SelectValue,
-  Switch,
+  Textarea,
   cn,
-  toast,
-  ModelLogo,
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
-import { machineStatusMeta } from "../machines/machine-model";
 import { ModelPicker } from "../model-picker/model-picker";
-import { useNavigation } from "../navigation";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import {
   NoProjectsHint,
@@ -61,142 +31,26 @@ import {
 } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { AvatarEditor } from "./avatar-editor";
-import { defaultCaptainAvatar } from "./captain-avatar";
+import { CaptainCrewSection } from "./captain-crew-section";
+import {
+  DESCRIPTION_MAX,
+  DialogRow,
+  FLAT_SELECT_TRIGGER,
+  NO_PROJECT,
+  TARGET_PREFIX,
+  TargetIcon,
+  buildCreateCaptainInput,
+  isHarnessInstalled,
+  projectPickPatch,
+  renderRuntimeTriggerLabel,
+} from "./captain-dialog-model";
 import {
   closeCaptainDialog,
   useCaptainDialogState,
 } from "./captain-dialog-store";
+import { useCaptainForm } from "./use-captain-form";
 
-export { AvatarEditor };
-
-const NO_PROJECT = "__none__";
-const SAME_AS_CAPTAIN = "__same__";
-const TARGET_PREFIX = "target:";
-const MACHINE_PREFIX = "machine:";
-const DESCRIPTION_MAX = 280;
-
-const FLAT_SELECT_TRIGGER =
-  "cursor-pointer justify-end gap-1.5 border-transparent bg-transparent px-2 py-0 text-caption font-medium text-foreground transition-colors duration-150 hover:bg-secondary/65 data-[popup-open]:bg-secondary/65 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/40 [&>svg:last-child]:size-3 [&>svg:last-child]:text-muted-foreground-3";
-
-export function buildCreateCaptainInput(params: {
-  name: string;
-  description: string;
-  avatar: CaptainAvatarValue;
-  projectId?: string;
-  targetId?: string;
-  machineId?: string;
-  cwd?: string;
-  harness: HarnessId;
-  modelKey: string;
-  routeId: string;
-  effort: EffortLevel;
-  fastMode: boolean;
-  permissionMode: string;
-  botConfig: BotConfig;
-}): CreateCaptainInput {
-  return {
-    name: params.name.trim(),
-    description: params.description.trim() || undefined,
-    avatar: params.avatar,
-    projectId: params.projectId,
-    targetId: params.targetId,
-    machineId: params.machineId,
-    cwd: params.projectId ? undefined : params.cwd,
-    harness: params.harness,
-    modelKey: params.modelKey || undefined,
-    routeId: params.routeId || undefined,
-    effort: params.effort,
-    fastMode: params.fastMode,
-    permissionMode: params.permissionMode,
-    soul: undefined,
-    crewRules: undefined,
-    botConfig: params.botConfig,
-  };
-}
-
-/** What picking a project changes in the form: the project, its harness, and the runtime
- * (only for a new captain whose runtime the user hasn't chosen). A project created from
- * the picker goes through the same path, so it behaves exactly like picking it. */
-export function projectPickPatch(
-  project: Pick<Project, "id" | "defaultHarness" | "targetId"> | undefined,
-  value: string,
-  opts: { isEdit: boolean; runtimeTouched: boolean },
-): { projectId: string; harness?: HarnessId; runtimeTargetId?: string } {
-  return {
-    projectId: value,
-    harness: project?.defaultHarness || undefined,
-    runtimeTargetId:
-      !opts.isEdit && !opts.runtimeTouched && project?.targetId ? project.targetId : undefined,
-  };
-}
-
-/* -------------------------------------------------------------------------- */
-/* Row primitive (hairline-divided min-h-11 rows, label left, control right)  */
-/* -------------------------------------------------------------------------- */
-
-function DialogRow({
-  label,
-  hint,
-  children,
-  align = "center",
-}: {
-  label: string;
-  hint?: React.ReactNode;
-  children: React.ReactNode;
-  align?: "center" | "start";
-}): React.JSX.Element {
-  return (
-    <div
-      className={cn(
-        "flex min-h-11 justify-between gap-4 py-1.5",
-        align === "center" ? "items-center" : "items-start",
-      )}
-    >
-      <div className={cn("flex shrink-0 flex-col", align === "start" && "pt-1.5")}>
-        <span className="text-label font-medium text-foreground">{label}</span>
-        {typeof hint === "string" ? (
-          <span className="text-micro text-muted-foreground-2">{hint}</span>
-        ) : (
-          hint
-        )}
-      </div>
-      <div className="flex min-w-0 flex-1 justify-end">{children}</div>
-    </div>
-  );
-}
-
-function TargetIcon({ kind }: { kind: ExecutionTarget["kind"] }) {
-  return kind === "local" ? (
-    <Laptop className="size-3.5 shrink-0 text-muted-foreground-1" aria-hidden="true" />
-  ) : (
-    <Server className="size-3.5 shrink-0 text-muted-foreground-1" aria-hidden="true" />
-  );
-}
-
-function isHarnessInstalled(
-  target: ExecutionTarget | undefined,
-  harness: HarnessId,
-): boolean {
-  if (!target) return true;
-  const probes = Array.isArray(target.harnesses) ? target.harnesses : [];
-  if (probes.length === 0) return true; // not probed yet — don't block
-  return probes.some((p) => p.harness === harness && p.installed);
-}
-
-function compatibleModel(
-  models: ModelCatalogEntry[],
-  harness: HarnessId,
-): ModelCatalogEntry | undefined {
-  // Prefer a model whose route can run; with none, the catalog default (it errors at run time).
-  const compatible = models.filter((m) => m.harnesses.includes(harness) && !m.signedOut);
-  const runnable = compatible.filter((m) => !m.unavailable);
-  const pool = runnable.length > 0 ? runnable : compatible;
-  return pool.find((m) => m.featured && !m.older) ?? pool.find((m) => !m.older) ?? pool[0];
-}
-
-/* -------------------------------------------------------------------------- */
-/* Dialog                                                                      */
-/* -------------------------------------------------------------------------- */
+export { AvatarEditor, buildCreateCaptainInput, projectPickPatch };
 
 /** Mounted once in the shell; opened through `openNewCaptainDialog()` / `openEditCaptainDialog()`. */
 export function CaptainDialogHost(): React.JSX.Element {
@@ -217,7 +71,10 @@ export function CaptainDialogHost(): React.JSX.Element {
     >
       <DialogContent
         showCloseButton={false}
-        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 flat-overlay sm:max-w-[440px]")}
+        className={cn(
+          PHONE_SHEET,
+          "gap-0 overflow-hidden p-0 flat-overlay sm:max-w-[440px]",
+        )}
       >
         {state.open && (
           <CaptainForm
@@ -235,464 +92,12 @@ export function CaptainForm({
 }: {
   captainId: string | null;
 }): React.JSX.Element {
-  const nav = useNavigation();
-  const isEdit = captainId !== null;
-  const crewPanelId = React.useId();
-
-  const captainsQuery = useCaptains({ enabled: isEdit });
-  const existing = React.useMemo(
-    () =>
-      isEdit
-        ? (captainsQuery.data ?? []).find((c) => c.id === captainId)
-        : undefined,
-    [captainsQuery.data, captainId, isEdit],
-  );
-
-  const projectsQuery = useProjects();
-  const targetsQuery = useTargets();
-  const machinesQuery = useMachines();
-  const modelsQuery = useModels();
-
-  const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
-  const targets = targetsQuery.data ?? [];
-  const standaloneTargets = React.useMemo(
-    () => targets.filter((t) => !t.machineId),
-    [targets],
-  );
-  const machines = React.useMemo(
-    () =>
-      (machinesQuery.data ?? []).filter(
-        (m) => m.state !== "deleted" && m.state !== "deleting",
-      ),
-    [machinesQuery.data],
-  );
-  const models = modelsQuery.data ?? [];
-
-  const composer = useComposerStore();
-
-  const createCaptain = useCreateCaptain();
-  const updateCaptain = useUpdateCaptain();
-  const deleteBot = useDeleteBot();
-
-  const resolveInitialRuntime = React.useCallback(
-    (targetIdCandidate?: string): string => {
-      if (targetIdCandidate) {
-        const t = targets.find((item) => item.id === targetIdCandidate);
-        if (t?.machineId) return `${MACHINE_PREFIX}${t.machineId}`;
-        const m = machines.find((item) => item.targetId === targetIdCandidate);
-        if (m) return `${MACHINE_PREFIX}${m.id}`;
-        return `${TARGET_PREFIX}${targetIdCandidate}`;
-      }
-      const def =
-        standaloneTargets.find((t) => t.isDefault) ??
-        standaloneTargets[0] ??
-        targets[0];
-      if (def) {
-        return def.machineId
-          ? `${MACHINE_PREFIX}${def.machineId}`
-          : `${TARGET_PREFIX}${def.id}`;
-      }
-      if (machines[0]) return `${MACHINE_PREFIX}${machines[0].id}`;
-      return "";
-    },
-    [targets, standaloneTargets, machines],
-  );
-
-  const [name, setName] = React.useState(existing?.title ?? "");
-  const [description, setDescription] = React.useState(
-    existing?.captainDescription ?? "",
-  );
-  const [avatar, setAvatar] = React.useState<CaptainAvatarValue | null>(
-    existing?.captainAvatar ?? null,
-  );
-  const [projectId, setProjectId] = React.useState<string>(
-    existing?.projectId || composer.selectedProjectId || NO_PROJECT,
-  );
-  const [runtimeValue, setRuntimeValue] = React.useState<string>(() =>
-    resolveInitialRuntime(existing?.targetId || composer.selectedTargetId || undefined),
-  );
-  const [runtimeTouched, setRuntimeTouched] = React.useState(false);
-
-  const [harness, setHarness] = React.useState<HarnessId>(
-    existing?.harness ?? composer.harness,
-  );
-  const [modelKey, setModelKey] = React.useState(
-    existing?.modelKey ?? composer.modelKey,
-  );
-  const [routeId, setRouteId] = React.useState(
-    existing?.routeId ?? composer.routeId,
-  );
-  const [effort, setEffort] = React.useState<EffortLevel>(
-    (existing?.effort as EffortLevel | undefined) ?? composer.effort,
-  );
-  const [fastMode, setFastMode] = React.useState(
-    existing?.fastMode ?? composer.fastMode,
-  );
-
-  // Edit-mode collapsible Crew & Environment section
-  const [crewSectionOpen, setCrewSectionOpen] = React.useState(false);
-  const [crewRuntime, setCrewRuntime] = React.useState<string>(() => {
-    const cfg = existing?.botConfig;
-    if (cfg?.crewMachineId) return `${MACHINE_PREFIX}${cfg.crewMachineId}`;
-    if (cfg?.crewTargetId) return `${TARGET_PREFIX}${cfg.crewTargetId}`;
-    return SAME_AS_CAPTAIN;
-  });
-  const [crewHarness, setCrewHarness] = React.useState<
-    HarnessId | typeof SAME_AS_CAPTAIN
-  >(existing?.botConfig?.crewHarness ?? SAME_AS_CAPTAIN);
-  const [crewModelKey, setCrewModelKey] = React.useState(
-    existing?.botConfig?.crewModelKey ?? "",
-  );
-  const [crewRouteId, setCrewRouteId] = React.useState(
-    existing?.botConfig?.crewRouteId ?? "",
-  );
-  const [crewEffort, setCrewEffort] = React.useState<EffortLevel>(
-    (existing?.botConfig?.crewEffort as EffortLevel | undefined) ?? "high",
-  );
-  // Crew effort is pinned independently of the crew model (empty = the captain's effort).
-  const [crewEffortPinned, setCrewEffortPinned] = React.useState<boolean>(
-    Boolean(existing?.botConfig?.crewEffort),
-  );
-  const [maxConcurrentCrew, setMaxConcurrentCrew] = React.useState<number>(
-    existing?.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW,
-  );
-  const [branchPrefix, setBranchPrefix] = React.useState<string>(
-    existing?.botConfig?.branchPrefix ?? "ton618",
-  );
-  const [prDefaultDraft, setPrDefaultDraft] = React.useState<boolean>(
-    Boolean(existing?.botConfig?.prDefaultDraft),
-  );
-  // Workstreams (TON-228) run only on Cloud: no runtime or crew placement rows, and their chat
-  // layout is fixed. Personal captains can opt into the chat layout (default off).
-  const teamCaptain = existing?.captainKind === "workstream";
-  const [chatLayout, setChatLayout] = React.useState<boolean>(existing?.botConfig?.chatLayout === "chat");
-  const [autoWakeOnCrewDone, setAutoWakeOnCrewDone] = React.useState<boolean>(
-    existing?.botConfig?.autoWakeOnCrewDone ?? true,
-  );
-  const [autoSaveUploadsToDrive, setAutoSaveUploadsToDrive] = React.useState<boolean>(
-    existing?.botConfig?.autoSaveUploadsToDrive ?? true,
-  );
-
-  // Add project sub-dialog & edit-mode delete confirmation
-  const [addProjectOpen, setAddProjectOpen] = React.useState(false);
-  const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
-  const [confirmDelete, setConfirmDelete] = React.useState(false);
-
-  // Hydrate once the edited captain loads (dialog may open before the query resolves).
-  const hydratedRef = React.useRef(Boolean(existing));
-  React.useEffect(() => {
-    if (!existing || hydratedRef.current) return;
-    hydratedRef.current = true;
-    setName(existing.title ?? "");
-    setDescription(existing.captainDescription ?? "");
-    setAvatar(existing.captainAvatar ?? null);
-    setProjectId(existing.projectId || NO_PROJECT);
-    setRuntimeValue(resolveInitialRuntime(existing.targetId));
-    setHarness(existing.harness);
-    setModelKey(existing.modelKey);
-    setRouteId(existing.routeId);
-    if (existing.effort) setEffort(existing.effort as EffortLevel);
-    setFastMode(Boolean(existing.fastMode));
-
-    const cfg = existing.botConfig;
-    if (cfg) {
-      if (cfg.crewMachineId) setCrewRuntime(`${MACHINE_PREFIX}${cfg.crewMachineId}`);
-      else if (cfg.crewTargetId) setCrewRuntime(`${TARGET_PREFIX}${cfg.crewTargetId}`);
-      else setCrewRuntime(SAME_AS_CAPTAIN);
-      setCrewHarness(cfg.crewHarness ?? SAME_AS_CAPTAIN);
-      setCrewModelKey(cfg.crewModelKey ?? "");
-      setCrewRouteId(cfg.crewRouteId ?? "");
-      if (cfg.crewEffort) setCrewEffort(cfg.crewEffort as EffortLevel);
-      setCrewEffortPinned(Boolean(cfg.crewEffort));
-      if (typeof cfg.maxConcurrentCrew === "number") {
-        setMaxConcurrentCrew(cfg.maxConcurrentCrew);
-      }
-      if (cfg.branchPrefix !== undefined) setBranchPrefix(cfg.branchPrefix);
-      setChatLayout(cfg.chatLayout === "chat");
-      setPrDefaultDraft(Boolean(cfg.prDefaultDraft));
-      setAutoWakeOnCrewDone(cfg.autoWakeOnCrewDone ?? true);
-      setAutoSaveUploadsToDrive(cfg.autoSaveUploadsToDrive ?? true);
-    }
-  }, [existing, resolveInitialRuntime]);
-
-  // Default runtime once targets / machines load, and upgrade target -> machine if bound to a cloud machine.
-  React.useEffect(() => {
-    if (targets.length === 0 && machines.length === 0) return;
-    if (!runtimeValue) {
-      setRuntimeValue(
-        resolveInitialRuntime(existing?.targetId || composer.selectedTargetId || undefined),
-      );
-      return;
-    }
-    if (!runtimeTouched && runtimeValue.startsWith(TARGET_PREFIX)) {
-      const rawTargetId = runtimeValue.slice(TARGET_PREFIX.length);
-      const t = targets.find((item) => item.id === rawTargetId);
-      const machineId =
-        t?.machineId ?? machines.find((m) => m.targetId === rawTargetId)?.id;
-      if (machineId) {
-        setRuntimeValue(`${MACHINE_PREFIX}${machineId}`);
-      }
-    }
-  }, [
-    runtimeValue,
-    runtimeTouched,
-    targets,
-    machines,
-    existing?.targetId,
-    composer.selectedTargetId,
-    resolveInitialRuntime,
-  ]);
-
-  const selectedProject = projects.find((p) => p.id === projectId);
-  // Only once the list has loaded, so the hint never flashes while projects are loading.
-  const noProjectsYet = projectsQuery.isSuccess && projects.length === 0;
-
-  const applyProject = (value: string, project?: Project) => {
-    const patch = projectPickPatch(
-      project ?? projects.find((p) => p.id === value),
-      value,
-      { isEdit, runtimeTouched },
-    );
-    setProjectId(patch.projectId);
-    if (patch.harness) setHarness(patch.harness);
-    if (patch.runtimeTargetId) setRuntimeValue(resolveInitialRuntime(patch.runtimeTargetId));
-  };
-
-  const selectedMachineId = runtimeValue.startsWith(MACHINE_PREFIX)
-    ? runtimeValue.slice(MACHINE_PREFIX.length)
-    : undefined;
-  const selectedTargetId = runtimeValue.startsWith(TARGET_PREFIX)
-    ? runtimeValue.slice(TARGET_PREFIX.length)
-    : undefined;
-  const selectedMachine = selectedMachineId
-    ? machines.find((m) => m.id === selectedMachineId)
-    : undefined;
-  const selectedTarget = selectedTargetId
-    ? targets.find((t) => t.id === selectedTargetId)
-    : selectedMachine?.targetId
-      ? targets.find((t) => t.id === selectedMachine.targetId)
-      : undefined;
-
-  // Keep the captain model compatible with the selected harness.
-  React.useEffect(() => {
-    if (models.length === 0) return;
-    const current = models.find(
-      (m) => m.key === modelKey && (!routeId || m.routeId === routeId),
-    );
-    if (current && current.harnesses.includes(harness)) return;
-    const next = compatibleModel(models, harness);
-    if (next) {
-      setModelKey(next.key);
-      setRouteId(next.routeId);
-    }
-  }, [harness, models, modelKey, routeId]);
-
-  const effectiveCrewHarness: HarnessId =
-    crewHarness === SAME_AS_CAPTAIN ? harness : crewHarness;
-
-  // Keep crew model compatible when a custom crew harness is selected.
-  React.useEffect(() => {
-    if (models.length === 0 || crewHarness === SAME_AS_CAPTAIN) return;
-    const current = models.find(
-      (m) => m.key === crewModelKey && (!crewRouteId || m.routeId === crewRouteId),
-    );
-    if (current && current.harnesses.includes(effectiveCrewHarness)) return;
-    const next = compatibleModel(models, effectiveCrewHarness);
-    if (next) {
-      setCrewModelKey(next.key);
-      setCrewRouteId(next.routeId);
-    }
-  }, [crewHarness, effectiveCrewHarness, models, crewModelKey, crewRouteId]);
-
-  // A crew model pinned while inheriting the harness must stay usable with the captain's
-  // harness; when it no longer is, fall back to inheriting the captain's model.
-  React.useEffect(() => {
-    if (models.length === 0 || crewHarness !== SAME_AS_CAPTAIN || !crewModelKey) return;
-    const current = models.find(
-      (m) => m.key === crewModelKey && (!crewRouteId || m.routeId === crewRouteId),
-    );
-    if (current && !current.harnesses.includes(harness)) {
-      setCrewModelKey("");
-      setCrewRouteId("");
-    }
-  }, [crewHarness, harness, models, crewModelKey, crewRouteId]);
-
-  // Crew model inherits the captain's model when unset (empty = inherit, server-side too).
-  const crewModelInherited = !crewModelKey;
-  const findModel = (key: string, route: string) =>
-    models.find((m) => m.key === key && (!route || m.routeId === route)) ??
-    models.find((m) => m.key === key);
-  const captainModelLabel =
-    findModel(modelKey, routeId)?.name ?? (modelKey || "the captain's model");
-  const effectiveCrewModelLabel = crewModelInherited
-    ? captainModelLabel
-    : (findModel(crewModelKey, crewRouteId)?.name ?? crewModelKey);
-  const captainRuntimeLabel =
-    selectedMachine?.name ?? selectedTarget?.name ?? "the captain's runtime";
-
-  // Project <-> runtime: a cloud machine made for another project still works; the
-  // captain's project is checked out next to it.
-  const allProjects = projectsQuery.data ?? [];
-  const machineProjectMismatch =
-    selectedMachine?.projectId && selectedProject && selectedMachine.projectId !== selectedProject.id
-      ? {
-          machineProject:
-            allProjects.find((p) => p.id === selectedMachine.projectId)?.name ?? "another project",
-          project: selectedProject.name,
-          checkoutPath:
-            selectedProject.machineCheckoutPath || `/workspace/${selectedProject.name}`,
-        }
-      : null;
-
-  const renderRuntimeTriggerLabel = (
-    value: string,
-    sameFallback?: string,
-  ): React.ReactNode => {
-    if (value === SAME_AS_CAPTAIN) return sameFallback ?? "Same as captain";
-    if (value.startsWith(MACHINE_PREFIX)) {
-      const m = machines.find((item) => item.id === value.slice(MACHINE_PREFIX.length));
-      if (!m) return "Cloud machine (no longer available)";
-      const meta = machineStatusMeta(m);
-      return (
-        <span className="flex min-w-0 items-center gap-1.5">
-          <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" aria-hidden="true" />
-          <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
-          <span className="truncate">{m.name}</span>
-        </span>
-      );
-    }
-    if (value.startsWith(TARGET_PREFIX)) {
-      const t = targets.find((item) => item.id === value.slice(TARGET_PREFIX.length));
-      if (!t) return "Select runtime";
-      return (
-        <span className="flex min-w-0 items-center gap-1.5">
-          <TargetIcon kind={t.kind} />
-          <span className="truncate">{t.name}</span>
-        </span>
-      );
-    }
-    return <span className="font-normal text-muted-foreground-2">Select runtime</span>;
-  };
-
-  const buildBotConfig = (): BotConfig => {
-    const crewTargetId = crewRuntime.startsWith(TARGET_PREFIX)
-      ? crewRuntime.slice(TARGET_PREFIX.length)
-      : undefined;
-    const crewMachineId = crewRuntime.startsWith(MACHINE_PREFIX)
-      ? crewRuntime.slice(MACHINE_PREFIX.length)
-      : undefined;
-    const clampedMax = Math.min(MAX_CONCURRENT_CREW, Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)));
-
-    return {
-      ...(existing?.botConfig?.envVars ? { envVars: existing.botConfig.envVars } : {}),
-      ...(existing?.botConfig?.workstream ? { workstream: existing.botConfig.workstream } : {}),
-      chatLayout: teamCaptain || chatLayout ? "chat" : undefined,
-      crewTargetId,
-      crewMachineId,
-      crewHarness: crewHarness === SAME_AS_CAPTAIN ? undefined : crewHarness,
-      crewModelKey:
-        crewHarness === SAME_AS_CAPTAIN && !crewModelKey
-          ? undefined
-          : crewModelKey || undefined,
-      crewRouteId:
-        crewHarness === SAME_AS_CAPTAIN && !crewRouteId
-          ? undefined
-          : crewRouteId || undefined,
-      crewEffort: crewEffortPinned ? crewEffort : undefined,
-      maxConcurrentCrew: clampedMax,
-      branchPrefix: branchPrefix.trim() || "ton618",
-      prDefaultDraft,
-      autoWakeOnCrewDone,
-      autoSaveUploadsToDrive,
-    };
-  };
-
-  // Edit mode seeds the default with the captain id, like every other avatar of this captain.
-  const previewAvatar =
-    avatar ?? defaultCaptainAvatar((isEdit && captainId) || name || "captain");
-  const trimmedName = name.trim();
-  const pending =
-    createCaptain.isPending || updateCaptain.isPending || deleteBot.isPending;
-  // Don't block cloud machines before they're awake/probed.
-  const harnessBlocked =
-    !selectedMachineId && !isHarnessInstalled(selectedTarget, harness);
-  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked;
-
-  const submit = (event?: React.FormEvent) => {
-    event?.preventDefault();
-    if (!canSubmit) return;
-
-    const botConfig = buildBotConfig();
-
-    if (isEdit && captainId) {
-      updateCaptain.mutate(
-        {
-          id: captainId,
-          patch: {
-            name: trimmedName,
-            description: description.trim(),
-            avatar: previewAvatar,
-            projectId: selectedProject?.id,
-            targetId: selectedTargetId,
-            machineId: selectedMachineId,
-            harness,
-            modelKey,
-            routeId,
-            effort,
-            botConfig,
-          },
-        },
-        {
-          onSuccess: () => {
-            toast.success("Captain updated");
-            closeCaptainDialog();
-          },
-          onError: (err) => toast.error(err.message || "Could not update Captain"),
-        },
-      );
-      return;
-    }
-
-    createCaptain.mutate(
-      buildCreateCaptainInput({
-        name: trimmedName,
-        description,
-        avatar: previewAvatar,
-        projectId: selectedProject?.id,
-        targetId: selectedTargetId,
-        machineId: selectedMachineId,
-        cwd: selectedTarget?.defaultCwd,
-        harness,
-        modelKey,
-        routeId,
-        effort,
-        fastMode,
-        permissionMode: composer.permissionMode,
-        botConfig,
-      }),
-      {
-        onSuccess: (card) => {
-          toast.success("Captain created", { description: card.title });
-          closeCaptainDialog();
-          nav.push(`/bots/${card.id}`);
-        },
-        onError: (err) => toast.error(err.message || "Could not create Captain"),
-      },
-    );
-  };
-
-  const crewSummaryHint = [
-    crewRuntime === SAME_AS_CAPTAIN ? "Same runtime" : "Custom runtime",
-    `Max ${Math.min(MAX_CONCURRENT_CREW, Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)))}`,
-    prDefaultDraft ? "Draft PRs" : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const f = useCaptainForm(captainId);
 
   return (
     <>
       <form
-        onSubmit={submit}
+        onSubmit={f.submit}
         className="flex max-h-[calc(100dvh-2rem)] flex-col max-sm:h-full max-sm:max-h-none"
       >
         {/* Modal top bar (desktop + mobile safe-area sheet) */}
@@ -701,7 +106,7 @@ export function CaptainForm({
           className="flex h-11 shrink-0 items-center justify-between gap-2 px-5 pt-2 max-sm:box-content max-sm:h-12 max-sm:border-b-[0.5px] max-sm:border-border-1 max-sm:px-4 max-sm:pt-[env(safe-area-inset-top)]"
         >
           <DialogTitle className="min-w-0 truncate text-[15px] font-medium tracking-[-0.01em] text-foreground">
-            {isEdit ? "Edit Captain" : "New Captain"}
+            {f.isEdit ? "Edit Captain" : "New Captain"}
           </DialogTitle>
           <DialogClose
             render={
@@ -719,7 +124,7 @@ export function CaptainForm({
         </div>
 
         <DialogDescription className="sr-only">
-          {isEdit
+          {f.isEdit
             ? "Update your Captain's name, description, project, runtime, harness, model, and crew settings."
             : "Create a new Captain with its name, description, project, runtime, harness, and model."}
         </DialogDescription>
@@ -731,64 +136,64 @@ export function CaptainForm({
             className="flex shrink-0 flex-col items-center gap-3 px-5 pt-3 pb-5 max-sm:px-4"
           >
             <AvatarEditor
-              avatar={previewAvatar}
-              name={trimmedName}
-              onChange={setAvatar}
+              avatar={f.previewAvatar}
+              name={f.trimmedName}
+              onChange={f.setAvatar}
             />
-            <input
-              autoFocus={!isEdit}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
+            <Input
+              autoFocus={!f.isEdit}
+              value={f.name}
+              onChange={(e) => f.setName(e.target.value)}
               placeholder="Captain"
               aria-label="Captain name"
               maxLength={60}
-              className="h-9 w-full bg-transparent text-center text-[22px] font-medium tracking-[-0.015em] text-foreground outline-none placeholder:text-muted-foreground-3"
+              className="h-9 w-full rounded-none border-0 bg-transparent px-0 py-0 text-center text-[22px] font-medium tracking-[-0.015em] text-foreground shadow-none outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 placeholder:text-muted-foreground-3"
             />
           </div>
 
           {/* Essential fields */}
           <div className="flex min-h-0 flex-col divide-y-[0.5px] divide-border-1/80 overflow-y-auto border-t-[0.5px] border-border-1/80 px-5 max-sm:overflow-visible max-sm:px-4">
             <DialogRow label="Description" hint="What it's for" align="start">
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
+              <Textarea
+                value={f.description}
+                onChange={(e) => f.setDescription(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
-                    submit();
+                    f.submit();
                   }
                 }}
                 maxLength={DESCRIPTION_MAX}
                 rows={2}
                 aria-label="Description"
                 placeholder="e.g. Keep CI green and triage flaky tests"
-                className="-mr-2 min-h-[48px] w-full resize-none rounded-md bg-transparent px-2 py-1.5 text-right text-caption leading-[18px] text-foreground transition-colors duration-150 outline-none placeholder:text-muted-foreground-3 hover:bg-secondary/45 focus:bg-secondary/55"
+                className="-mr-2 block field-sizing-fixed min-h-[48px] w-full resize-none rounded-md border-0 bg-transparent px-2 py-1.5 text-right text-caption leading-[18px] text-foreground shadow-none transition-colors duration-150 outline-none placeholder:text-muted-foreground-3 hover:bg-secondary/45 focus:bg-secondary/55 focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0"
               />
             </DialogRow>
 
             <DialogRow
               label="Project"
               hint={
-                noProjectsYet ? (
+                f.noProjectsYet ? (
                   // 14px leading keeps the row at its 44px height with the hint.
                   <NoProjectsHint
                     className="leading-[14px]"
-                    onAdd={() => setAddProjectOpen(true)}
+                    onAdd={() => f.setAddProjectOpen(true)}
                   />
                 ) : undefined
               }
             >
               <Select
-                value={projectId}
+                value={f.projectId}
                 onValueChange={(v) =>
                   routeProjectPick(v, {
-                    onPick: (value) => applyProject(value),
-                    onAdd: () => setAddProjectOpen(true),
+                    onPick: (value) => f.applyProject(value),
+                    onAdd: () => f.setAddProjectOpen(true),
                   })
                 }
               >
                 <SelectTrigger
-                  ref={projectTriggerRef}
+                  ref={f.projectTriggerRef}
                   size="sm"
                   aria-label="Project"
                   className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[230px]")}
@@ -797,16 +202,17 @@ export function CaptainForm({
                     <span
                       className={cn(
                         "truncate",
-                        !selectedProject && "font-normal text-muted-foreground-2",
+                        !f.selectedProject &&
+                          "font-normal text-muted-foreground-2",
                       )}
                     >
-                      {selectedProject ? selectedProject.name : "No project"}
+                      {f.selectedProject ? f.selectedProject.name : "No project"}
                     </span>
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent align="end" className="flat-overlay">
                   <SelectItem value={NO_PROJECT}>No project</SelectItem>
-                  {projects.map((p) => (
+                  {f.projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
                       {p.name}
                     </SelectItem>
@@ -821,11 +227,11 @@ export function CaptainForm({
               <DialogRow label="Runtime">
                 <div className="-mr-1.5 flex min-w-0 items-center justify-end gap-0.5">
                   <Select
-                    value={runtimeValue}
+                    value={f.runtimeValue}
                     onValueChange={(v) => {
                       if (!v) return;
-                      setRuntimeValue(v);
-                      setRuntimeTouched(true);
+                      f.setRuntimeValue(v);
+                      f.setRuntimeTouched(true);
                     }}
                   >
                     <SelectTrigger
@@ -834,15 +240,22 @@ export function CaptainForm({
                       className={cn(FLAT_SELECT_TRIGGER, "max-w-[205px]")}
                     >
                       <SelectValue className="min-w-0 justify-end">
-                        {renderRuntimeTriggerLabel(runtimeValue)}
+                        {renderRuntimeTriggerLabel(
+                          f.runtimeValue,
+                          f.machines,
+                          f.targets,
+                        )}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent align="end" className="flat-overlay">
-                      {standaloneTargets.length > 0 && (
+                      {f.standaloneTargets.length > 0 && (
                         <SelectGroup>
                           <SelectLabel>Local &amp; SSH</SelectLabel>
-                          {standaloneTargets.map((t) => (
-                            <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`}>
+                          {f.standaloneTargets.map((t) => (
+                            <SelectItem
+                              key={t.id}
+                              value={`${TARGET_PREFIX}${t.id}`}
+                            >
                               <span className="flex min-w-0 items-center gap-1.5">
                                 <span
                                   className={cn(
@@ -861,29 +274,30 @@ export function CaptainForm({
                           ))}
                         </SelectGroup>
                       )}
-
                     </SelectContent>
                   </Select>
                 </div>
               </DialogRow>
-              {machineProjectMismatch && (
+              {f.machineProjectMismatch && (
                 <p
                   data-slot="captain-runtime-project-warning"
-                  title={`This machine was created for ${machineProjectMismatch.machineProject}.`}
+                  title={`This machine was created for ${f.machineProjectMismatch.machineProject}.`}
                   className="mb-2.5 truncate text-micro text-muted-foreground-2"
                 >
-                  {machineProjectMismatch.project} is checked out at{" "}
-                  <span className="font-mono">{machineProjectMismatch.checkoutPath}</span> on
-                  first run.
+                  {f.machineProjectMismatch.project} is checked out at{" "}
+                  <span className="font-mono">
+                    {f.machineProjectMismatch.checkoutPath}
+                  </span>{" "}
+                  on first run.
                 </p>
               )}
             </div>
 
             <DialogRow label="Harness">
               <Select
-                value={harness}
+                value={f.harness}
                 onValueChange={(v) => {
-                  if (v) setHarness(v as HarnessId);
+                  if (v) f.setHarness(v as HarnessId);
                 }}
               >
                 <SelectTrigger
@@ -893,15 +307,18 @@ export function CaptainForm({
                 >
                   <SelectValue className="min-w-0 justify-end">
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <HarnessLogo harness={harness} size={13} />
-                      <span className="truncate">{HARNESS_META[harness]?.label ?? harness}</span>
+                      <HarnessLogo harness={f.harness} size={13} />
+                      <span className="truncate">
+                        {HARNESS_META[f.harness]?.label ?? f.harness}
+                      </span>
                     </span>
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent align="end" className="flat-overlay">
                   {HARNESS_ORDER.map((h) => {
                     const installed =
-                      Boolean(selectedMachineId) || isHarnessInstalled(selectedTarget, h);
+                      Boolean(f.selectedMachineId) ||
+                      isHarnessInstalled(f.selectedTarget, h);
                     return (
                       <SelectItem key={h} value={h} disabled={!installed}>
                         <span className="flex w-full items-center gap-1.5">
@@ -922,259 +339,75 @@ export function CaptainForm({
 
             <DialogRow label="Model">
               <ModelPicker
-                harness={harness}
-                targetId={selectedTarget?.id ?? null}
-                modelKey={modelKey}
-                routeId={routeId}
-                effort={effort}
-                fastMode={fastMode}
+                harness={f.harness}
+                targetId={f.selectedTarget?.id ?? null}
+                modelKey={f.modelKey}
+                routeId={f.routeId}
+                effort={f.effort}
+                fastMode={f.fastMode}
                 className="-mr-2 max-w-[250px] hover:bg-secondary/65"
                 onSelectModel={(entry) => {
-                  setModelKey(entry.key);
-                  setRouteId(entry.routeId);
+                  f.setModelKey(entry.key);
+                  f.setRouteId(entry.routeId);
                 }}
-                onEffortChange={setEffort}
-                onFastModeChange={setFastMode}
+                onEffortChange={f.setEffort}
+                onFastModeChange={f.setFastMode}
               />
             </DialogRow>
 
             {/* Edit-mode collapsible Crew & Environment defaults */}
-            {isEdit && (
-              <div data-slot="crew-environment-section" className="py-2">
-                <Pressable
-                  type="button"
-                  aria-expanded={crewSectionOpen}
-                  aria-controls={crewPanelId}
-                  onClick={() => setCrewSectionOpen((v) => !v)}
-                  className="-mx-2 flex w-[calc(100%+1rem)] cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-150 outline-none hover:bg-secondary/50 focus-visible:ring-1 focus-visible:ring-ring/40"
-                >
-                  <span className="flex items-center gap-1.5 text-label font-medium text-foreground">
-                    <ChevronRight
-                      aria-hidden="true"
-                      className={cn(
-                        "size-3.5 text-muted-foreground-2 transition-transform duration-150",
-                        crewSectionOpen && "rotate-90",
-                      )}
-                    />
-                    <span>Crew &amp; Environment</span>
-                  </span>
-                  <span className="truncate text-micro text-muted-foreground-3 tabular-nums">
-                    {crewSummaryHint}
-                  </span>
-                </Pressable>
-                <div
-                  id={crewPanelId}
-                  className="ton-collapse-grid"
-                  data-open={crewSectionOpen ? "true" : "false"}
-                  aria-hidden={!crewSectionOpen || undefined}
-                  inert={!crewSectionOpen || undefined}
-                >
-                  <div>
-                    <div className="mt-1.5 mb-0.5 flex flex-col divide-y-[0.5px] divide-border-1/70 rounded-lg border-[0.5px] border-border-1/80 bg-section/60 px-3 py-0.5">
-                      <div className="flex flex-col">
-                        <DialogRow label="Crew runtime">
-                          <Select
-                            value={crewRuntime}
-                            onValueChange={(v) => v && setCrewRuntime(v)}
-                          >
-                            <SelectTrigger
-                              size="sm"
-                              aria-label="Crew runtime"
-                              className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[190px]")}
-                            >
-                              <SelectValue className="min-w-0 justify-end">
-                                {renderRuntimeTriggerLabel(crewRuntime, "Same as captain")}
-                              </SelectValue>
-                            </SelectTrigger>
-                            <SelectContent align="end" className="flat-overlay">
-                              <SelectItem value={SAME_AS_CAPTAIN}>Same as captain</SelectItem>
-                              {standaloneTargets.length > 0 && (
-                                <SelectGroup>
-                                  <SelectLabel>Local &amp; SSH</SelectLabel>
-                                  {standaloneTargets.map((t) => (
-                                    <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`}>
-                                      <span className="flex min-w-0 items-center gap-1.5">
-                                        <TargetIcon kind={t.kind} />
-                                        <span className="truncate">{t.name}</span>
-                                      </span>
-                                    </SelectItem>
-                                  ))}
-                                </SelectGroup>
-                              )}
-                            </SelectContent>
-                          </Select>
-                        </DialogRow>
-                        {crewRuntime === SAME_AS_CAPTAIN && (
-                          <p
-                            data-slot="crew-inherit-hint"
-                            className="-mt-1 truncate pb-1.5 text-micro text-muted-foreground-2"
-                            title={`Crew run on ${captainRuntimeLabel} with ${effectiveCrewModelLabel}`}
-                          >
-                            Crew run on {captainRuntimeLabel} with{" "}
-                            <ModelLogo
-                              model={`${crewModelInherited ? modelKey : crewModelKey} ${effectiveCrewModelLabel}`}
-                              size={11}
-                              mono
-                              className="inline-block -translate-y-px align-middle"
-                            />{" "}
-                            {effectiveCrewModelLabel}
-                          </p>
-                        )}
-                      </div>
-
-                      <DialogRow label="Crew harness">
-                        <Select
-                          value={crewHarness}
-                          onValueChange={(v) => {
-                            if (!v) return;
-                            setCrewHarness(v as HarnessId | typeof SAME_AS_CAPTAIN);
-                            if (v === SAME_AS_CAPTAIN) {
-                              setCrewModelKey("");
-                              setCrewRouteId("");
-                            }
-                          }}
-                        >
-                          <SelectTrigger
-                            size="sm"
-                            aria-label="Crew harness"
-                            className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[190px]")}
-                          >
-                            <SelectValue className="min-w-0 justify-end">
-                              {crewHarness === SAME_AS_CAPTAIN ? (
-                                "Same as captain"
-                              ) : (
-                                <span className="flex min-w-0 items-center gap-1.5">
-                                  <HarnessLogo harness={crewHarness} size={13} />
-                                  <span className="truncate">
-                                    {HARNESS_META[crewHarness]?.label ?? crewHarness}
-                                  </span>
-                                </span>
-                              )}
-                            </SelectValue>
-                          </SelectTrigger>
-                          <SelectContent align="end" className="flat-overlay">
-                            <SelectItem value={SAME_AS_CAPTAIN}>Same as captain</SelectItem>
-                            {HARNESS_ORDER.map((h) => (
-                              <SelectItem key={h} value={h}>
-                                <span className="flex items-center gap-1.5">
-                                  <HarnessLogo harness={h} size={13} />
-                                  <span>{HARNESS_META[h].label}</span>
-                                </span>
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </DialogRow>
-
-                      <DialogRow
-                        label="Crew model"
-                        hint={crewModelInherited ? "Same as captain" : "Custom"}
-                      >
-                        <div className="flex min-w-0 items-center justify-end gap-1">
-                          {/* Left of the picker, so the picker stays flush right like Model above. */}
-                          {!crewModelInherited && crewHarness === SAME_AS_CAPTAIN && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              title="Same as captain"
-                              aria-label="Use the captain's model for crew"
-                              onClick={() => {
-                                setCrewModelKey("");
-                                setCrewRouteId("");
-                              }}
-                            >
-                              <RotateCcw className="size-3" />
-                            </Button>
-                          )}
-                          <ModelPicker
-                            harness={effectiveCrewHarness}
-                            targetId={selectedTarget?.id ?? null}
-                            modelKey={crewModelKey || modelKey}
-                            routeId={crewModelKey ? crewRouteId : routeId}
-                            effort={crewEffortPinned ? crewEffort : effort}
-                            fastMode={false}
-                            className={cn(
-                              "-mr-2 max-w-[200px] hover:bg-secondary/65",
-                              crewModelInherited && "text-muted-foreground-1",
-                            )}
-                            onSelectModel={(entry) => {
-                              // Picking a model pins the model only; effort stays as it is.
-                              setCrewModelKey(entry.key);
-                              setCrewRouteId(entry.routeId);
-                            }}
-                            onEffortChange={(next) => {
-                              // Changing effort pins effort only; the model keeps following the captain.
-                              setCrewEffort(next);
-                              setCrewEffortPinned(true);
-                            }}
-                            onFastModeChange={() => {}}
-                          />
-                        </div>
-                      </DialogRow>
-
-                      <DialogRow label="Max concurrent crew">
-                        <Input
-                          type="number"
-                          min={1}
-                          max={MAX_CONCURRENT_CREW}
-                          value={maxConcurrentCrew}
-                          onChange={(e) => {
-                            const val = Number.parseInt(e.target.value, 10);
-                            setMaxConcurrentCrew(Number.isFinite(val) ? val : 1);
-                          }}
-                          className="h-7 w-16 border-[0.5px] border-border-2/70 bg-transparent px-2 text-right font-mono text-caption tabular-nums transition-colors duration-150 hover:border-border-3 focus-visible:bg-card"
-                        />
-                      </DialogRow>
-
-                      <DialogRow label="Branch prefix">
-                        <Input
-                          value={branchPrefix}
-                          onChange={(e) => setBranchPrefix(e.target.value)}
-                          placeholder="ton618"
-                          className="h-7 w-[140px] border-[0.5px] border-border-2/70 bg-transparent px-2 text-right font-mono text-micro transition-colors duration-150 hover:border-border-3 focus-visible:bg-card"
-                        />
-                      </DialogRow>
-
-                      {!teamCaptain && (
-                        <DialogRow label="Chat layout" hint="Avatars, steps folded after each answer">
-                          <Switch size="sm" checked={chatLayout} onCheckedChange={setChatLayout} />
-                        </DialogRow>
-                      )}
-
-                      <DialogRow label="Draft PRs" hint="Open crew PRs as drafts">
-                        <Switch
-                          size="sm"
-                          checked={prDefaultDraft}
-                          onCheckedChange={setPrDefaultDraft}
-                        />
-                      </DialogRow>
-
-                      <DialogRow
-                        label="Auto-wake on crew finish"
-                        hint="Resume captain when a crew run settles"
-                      >
-                        <Switch
-                          size="sm"
-                          checked={autoWakeOnCrewDone}
-                          onCheckedChange={setAutoWakeOnCrewDone}
-                        />
-                      </DialogRow>
-
-                      <DialogRow
-                        label="Save uploads to Drive"
-                        hint="Save pasted images & files to owner/YYYY-MM-DD/"
-                      >
-                        <Switch
-                          size="sm"
-                          checked={autoSaveUploadsToDrive}
-                          onCheckedChange={setAutoSaveUploadsToDrive}
-                        />
-                      </DialogRow>
-                    </div>
-                  </div>
-                </div>
-              </div>
+            {f.isEdit && (
+              <CaptainCrewSection
+                open={f.crewSectionOpen}
+                onToggleOpen={() => f.setCrewSectionOpen((v) => !v)}
+                summaryHint={f.crewSummaryHint}
+                machines={f.machines}
+                targets={f.targets}
+                standaloneTargets={f.standaloneTargets}
+                selectedTarget={f.selectedTarget}
+                captainRuntimeLabel={f.captainRuntimeLabel}
+                modelKey={f.modelKey}
+                routeId={f.routeId}
+                effort={f.effort}
+                crewRuntime={f.crewRuntime}
+                onCrewRuntimeChange={f.setCrewRuntime}
+                crewHarness={f.crewHarness}
+                onCrewHarnessChange={f.setCrewHarness}
+                effectiveCrewHarness={f.effectiveCrewHarness}
+                crewModelKey={f.crewModelKey}
+                crewRouteId={f.crewRouteId}
+                onCrewModelSelect={(key, route) => {
+                  // Picking a model pins the model only; effort stays as it is.
+                  f.setCrewModelKey(key);
+                  f.setCrewRouteId(route);
+                }}
+                onResetCrewModel={() => {
+                  f.setCrewModelKey("");
+                  f.setCrewRouteId("");
+                }}
+                crewModelInherited={f.crewModelInherited}
+                effectiveCrewModelLabel={f.effectiveCrewModelLabel}
+                crewEffort={f.crewEffort}
+                crewEffortPinned={f.crewEffortPinned}
+                onCrewEffortChange={(next) => {
+                  // Changing effort pins effort only; the model keeps following the captain.
+                  f.setCrewEffort(next);
+                  f.setCrewEffortPinned(true);
+                }}
+                maxConcurrentCrew={f.maxConcurrentCrew}
+                onMaxConcurrentCrewChange={f.setMaxConcurrentCrew}
+                branchPrefix={f.branchPrefix}
+                onBranchPrefixChange={f.setBranchPrefix}
+                teamCaptain={f.teamCaptain}
+                chatLayout={f.chatLayout}
+                onChatLayoutChange={f.setChatLayout}
+                prDefaultDraft={f.prDefaultDraft}
+                onPrDefaultDraftChange={f.setPrDefaultDraft}
+                autoWakeOnCrewDone={f.autoWakeOnCrewDone}
+                onAutoWakeOnCrewDoneChange={f.setAutoWakeOnCrewDone}
+                autoSaveUploadsToDrive={f.autoSaveUploadsToDrive}
+                onAutoSaveUploadsToDriveChange={f.setAutoSaveUploadsToDrive}
+              />
             )}
           </div>
         </div>
@@ -1183,96 +416,61 @@ export function CaptainForm({
           data-slot="captain-dialog-footer"
           className={cn(
             "flex shrink-0 items-center gap-2 px-5 py-3.5 max-sm:border-t-[0.5px] max-sm:border-border-1/70 max-sm:px-4 max-sm:pb-[max(0.875rem,env(safe-area-inset-bottom))]",
-            isEdit && "border-t-[0.5px] border-border-1/60",
+            f.isEdit && "border-t-[0.5px] border-border-1/60",
           )}
         >
-          {harnessBlocked ? (
+          {f.harnessBlocked ? (
             <span className="min-w-0 truncate text-micro text-muted-foreground-2">
-              {HARNESS_META[harness]?.label ?? harness} isn’t installed on this runtime
+              {HARNESS_META[f.harness]?.label ?? f.harness} isn’t installed on
+              this runtime
             </span>
-          ) : isEdit && existing ? (
-            confirmDelete ? (
+          ) : f.isEdit && f.existing ? (
+            f.confirmDelete ? (
               <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
                   variant="destructive"
                   size="xs"
-                  disabled={deleteBot.isPending}
-                  onClick={() =>
-                    deleteBot.mutate(existing.id, {
-                      onSuccess: () => {
-                        toast.success("Captain deleted");
-                        closeCaptainDialog();
-                        if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
-                      },
-                      onError: (err) =>
-                        toast.error(err.message || "Could not delete Captain"),
-                    })
-                  }
+                  disabled={f.deletePending}
+                  onClick={f.deleteExisting}
                 >
-                  {deleteBot.isPending ? "Deleting…" : "Confirm delete"}
+                  {f.deletePending ? "Deleting…" : "Confirm delete"}
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   size="xs"
-                  onClick={() => setConfirmDelete(false)}
+                  onClick={() => f.setConfirmDelete(false)}
                 >
                   Cancel
                 </Button>
               </div>
             ) : (
               <div className="flex items-center gap-0.5">
-                <button
+                <Pressable
                   type="button"
-                  disabled={pending}
-                  onClick={() =>
-                    updateCaptain.mutate(
-                      { id: existing.id, patch: { isCaptain: false } },
-                      {
-                        onSuccess: () => {
-                          toast.success("Demoted to thread");
-                          closeCaptainDialog();
-                          if (nav.pathname === `/bots/${existing.id}`) {
-                            nav.push(`/threads/${existing.id}`);
-                          }
-                        },
-                        onError: (err) => toast.error(err.message),
-                      },
-                    )
-                  }
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 transition-colors duration-150 hover:bg-secondary hover:text-foreground disabled:opacity-50"
+                  disabled={f.pending}
+                  onClick={f.demoteExisting}
+                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 transition-colors duration-150 hover:bg-secondary hover:text-foreground focus-visible:ring-0 disabled:opacity-50"
                 >
                   Demote
-                </button>
-                <button
+                </Pressable>
+                <Pressable
                   type="button"
-                  disabled={pending}
-                  onClick={() =>
-                    updateCaptain.mutate(
-                      { id: existing.id, patch: { archived: true } },
-                      {
-                        onSuccess: () => {
-                          toast.success("Captain archived");
-                          closeCaptainDialog();
-                          if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
-                        },
-                        onError: (err) => toast.error(err.message),
-                      },
-                    )
-                  }
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 transition-colors duration-150 hover:bg-secondary hover:text-foreground disabled:opacity-50"
+                  disabled={f.pending}
+                  onClick={f.archiveExisting}
+                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 transition-colors duration-150 hover:bg-secondary hover:text-foreground focus-visible:ring-0 disabled:opacity-50"
                 >
                   Archive
-                </button>
-                <button
+                </Pressable>
+                <Pressable
                   type="button"
-                  disabled={pending}
-                  onClick={() => setConfirmDelete(true)}
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-destructive/85 transition-colors duration-150 hover:bg-destructive-soft/50 hover:text-destructive disabled:opacity-50"
+                  disabled={f.pending}
+                  onClick={() => f.setConfirmDelete(true)}
+                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-destructive/85 transition-colors duration-150 hover:bg-destructive-soft/50 hover:text-destructive focus-visible:ring-0 disabled:opacity-50"
                 >
                   Delete
-                </button>
+                </Pressable>
               </div>
             )
           ) : null}
@@ -1286,13 +484,17 @@ export function CaptainForm({
             >
               Cancel
             </Button>
-            <Button type="submit" size="sm" disabled={!canSubmit}>
-              {pending ? (
-                isEdit ? "Saving…" : "Creating…"
+            <Button type="submit" size="sm" disabled={!f.canSubmit}>
+              {f.pending ? (
+                f.isEdit ? (
+                  "Saving…"
+                ) : (
+                  "Creating…"
+                )
               ) : (
                 <>
                   <Check className="size-3.5" aria-hidden="true" />
-                  {isEdit ? "Save" : "Create Captain"}
+                  {f.isEdit ? "Save" : "Create Captain"}
                 </>
               )}
             </Button>
@@ -1301,11 +503,11 @@ export function CaptainForm({
       </form>
 
       <AddProjectDialog
-        open={addProjectOpen}
-        onOpenChange={setAddProjectOpen}
-        defaultTargetId={selectedTarget?.id}
-        finalFocus={projectTriggerRef}
-        onCreated={(project) => applyProject(project.id, project)}
+        open={f.addProjectOpen}
+        onOpenChange={f.setAddProjectOpen}
+        defaultTargetId={f.selectedTarget?.id}
+        finalFocus={f.projectTriggerRef}
+        onCreated={(project) => f.applyProject(project.id, project)}
       />
     </>
   );
