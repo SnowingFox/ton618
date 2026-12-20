@@ -90,7 +90,7 @@ function SelectContent({
           data-slot="select-content"
           data-align-trigger={alignItemWithTrigger}
           className={cn(
-            "relative isolate z-50 max-h-(--available-height) min-w-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-(--radius-overlay) border-[0.5px] border-border-2 bg-popover text-popover-foreground shadow-overlay outline-none transition-[opacity,scale] duration-[160ms] ease-out-quint data-[ending-style]:duration-[120ms] data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 data-[instant]:transition-none motion-reduce:data-[ending-style]:scale-100 motion-reduce:data-[starting-style]:scale-100",
+            "relative isolate z-50 max-h-(--available-height) min-w-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-(--radius-overlay) border-[0.5px] border-border-2 bg-popover text-popover-foreground shadow-overlay outline-none transition-[opacity,scale] duration-fast ease-out-quint data-[ending-style]:duration-exit data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 data-[instant]:transition-none motion-reduce:data-[ending-style]:scale-100 motion-reduce:data-[starting-style]:scale-100",
             className
           )}
           {...props}
@@ -127,7 +127,7 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex min-h-(--h-menu-row) w-full cursor-default items-center gap-2 rounded-[4px] py-1 pr-8 pl-2 text-label font-normal outline-hidden select-none transition-colors duration-[120ms] data-[highlighted]:bg-popover-hover data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-sm)",
+        "relative flex min-h-(--h-menu-row) w-full cursor-default items-center gap-2 rounded-[4px] py-1 pr-8 pl-2 text-label font-normal outline-hidden select-none transition-colors duration-100 data-[highlighted]:bg-popover-hover data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-sm)",
         className
       )}
       {...props}

@@ -9,7 +9,8 @@ import {
   type Connector,
   type WorkstreamDetail,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   DotGridLoader,
   Input,
   LarkLogo,
@@ -166,17 +167,17 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
       <div className="flex items-center justify-between gap-2 px-4 pt-3">
         <h3 className="text-micro font-medium text-muted-foreground-2">Bound group</h3>
         {canManage && c.enabled && (
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            label="Refresh groups"
+            aria-label="Refresh groups"
             disabled={groupsQuery.isFetching}
             onClick={() => void groupsQuery.refetch()}
             className="text-muted-foreground-2 hover:text-foreground"
           >
             <RefreshCw className={cn("size-3.5", groupsQuery.isFetching && "animate-spin")} />
-          </IconButton>
+          </Button>
         )}
       </div>
 
@@ -254,17 +255,17 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
                       {selected ? (
                         <span className="flex shrink-0 items-center gap-1">
                           <Check className="size-3.5 text-foreground" aria-label="Bound" />
-                          <IconButton
+                          <Button
                             type="button"
                             variant="ghost"
                             size="icon-xs"
-                            label="Unbind group"
+                            aria-label="Unbind group"
                             disabled={mutating}
                             onClick={unbindGroup}
                             className="text-muted-foreground-3 hover:text-foreground"
                           >
                             <Unlink className="size-3" />
-                          </IconButton>
+                          </Button>
                         </span>
                       ) : (
                         <Button
@@ -398,7 +399,7 @@ export function WorkstreamLarkCard({
           <Skeleton className="h-3.5 w-28 rounded-[3px]" />
         </div>
       ) : (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={openManage}
           aria-label={
@@ -435,7 +436,7 @@ export function WorkstreamLarkCard({
             )}
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
           </span>
-        </Button>
+        </button>
       )}
     </section>
   );
@@ -498,7 +499,7 @@ export function WorkstreamLarkOverviewCard({
           <Skeleton className="h-3.5 w-32 rounded-[3px]" />
         </div>
       ) : (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={() => openCaptainSettings(workstream.id, "integrations")}
           aria-label={label ? `Lark group: ${label}. Manage` : `Lark group: ${actionLabel}`}
@@ -525,7 +526,7 @@ export function WorkstreamLarkOverviewCard({
             ) : null}
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
           </span>
-        </Button>
+        </button>
       )}
       <p className="text-micro text-muted-foreground-3">
         {boundId

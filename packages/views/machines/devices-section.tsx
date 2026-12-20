@@ -21,7 +21,8 @@ import {
   type PairedDevice,
   type PlatformDesktopConnection,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -434,7 +435,7 @@ function ApprovePairingDialog({
             )}
           </div>
           <label className="flex cursor-pointer items-start gap-2 text-caption text-foreground">
-            <Input
+            <input
               type="checkbox"
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
@@ -676,11 +677,11 @@ function DeviceRow({ device }: { device: PairedDevice }): React.JSX.Element {
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="icon-xs"
-              label={`More actions for ${device.name}`}
+              aria-label={`More actions for ${device.name}`}
             />
           }
         >

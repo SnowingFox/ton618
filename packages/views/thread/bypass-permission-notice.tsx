@@ -4,8 +4,7 @@ import {
   useEnableTargetBypassPermissions,
   type EnableBypassPermissionsResult,
 } from "@ton618/core";
-import {
-  Button, toast, buttonVariants } from "@ton618/ui";
+import { toast, buttonVariants } from "@ton618/ui";
 
 const BYPASS_FAILURE_RE =
   /bypasspermissions mode is disabled|disablebypasspermissionsmode|skipdangerousmodepermissionprompt|background-bypass-unconsented|dangerously-skip-permissions.*(cannot be used|disabled|not allowed|denied|refused|prompt)|danger-full-access.*(disabled|not allowed|disallowed|denied|policy|requirements)/i;
@@ -136,7 +135,7 @@ export function BypassPermissionNotice({
             )}
             {targetId && (
               <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                <Button variant="ghost"
+                <button
                   type="button"
                   disabled={enableBypass.isPending}
                   onClick={handleEnable}
@@ -149,7 +148,7 @@ export function BypassPermissionNotice({
                       ? "Enabling…"
                       : "Enable Skip Permissions"}
                   </span>
-                </Button>
+                </button>
               </div>
             )}
           </>

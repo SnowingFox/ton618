@@ -41,8 +41,6 @@ import {
 } from "@ton618/core";
 import {
   Button,
-  IconButton,
-  RowButton,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -105,11 +103,11 @@ export function CloudTargetFooter({
     >
       <PopoverTrigger
         render={
-          <Button
-            type="button" variant="ghost" size="sm"
+          <button
+            type="button"
             data-slot="composer-target-footer"
             data-cloud-state={state.label}
-            className="h-6 max-w-full rounded-md px-1.5 text-caption text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground"
+            className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground"
           />
         }
       >
@@ -289,30 +287,30 @@ export function CloudFooterSummary({
       <div className="flex flex-col p-1.5">
         {/* A workstream (and its crew) runs only on Cloud: no way onto a device (TON-228). */}
         {!readOnly && !thread.parentThreadId && !cloudOnly && (
-          <RowButton
+          <button
             type="button"
             data-slot="footer-switch-runtime"
             onClick={onSwitch}
-            className="min-h-0 h-auto rounded-md px-2.5 py-2 text-caption text-foreground hover:bg-secondary focus-visible:bg-secondary [&>span]:contents"
+            className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
           >
             <Laptop className="size-3.5 shrink-0 text-muted-foreground-2" />
             <span className="min-w-0 flex-1 truncate">Continue on a device…</span>
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-          </RowButton>
+          </button>
         )}
-        <RowButton
+        <button
           type="button"
           data-slot="footer-cloud-history"
           onClick={() => {
             onClose();
             nav.push(historyId ? `/devices/cloud/${encodeURIComponent(historyId)}` : "/devices/cloud");
           }}
-          className="min-h-0 h-auto rounded-md px-2.5 py-2 text-caption text-muted-foreground-1 hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground [&>span]:contents"
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground"
         >
           <History className="size-3.5 shrink-0 text-muted-foreground-3" />
           <span className="min-w-0 flex-1 truncate">Open in Cloud history</span>
           <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-        </RowButton>
+        </button>
       </div>
     </div>
   );
@@ -383,10 +381,11 @@ function CloudOwnerMenu({
     >
       <DropdownMenuTrigger
         render={
-          <IconButton
-            type="button" label="Sandbox actions" size="icon-xs"
+          <button
+            type="button"
+            aria-label="Sandbox actions"
             data-slot="footer-cloud-menu"
-            className="size-6 rounded-[4px] px-0 text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
           />
         }
       >
@@ -545,9 +544,14 @@ function MoveToDeviceView({
 export function RuntimeHeader({ title, onBack }: { title: string; onBack: () => void }): React.JSX.Element {
   return (
     <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2 py-2">
-      <IconButton type="button" label="Back" size="icon-xs" onClick={onBack} className="size-6 rounded-md px-0 text-muted-foreground-2 hover:bg-secondary hover:text-foreground">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+        aria-label="Back"
+      >
         <ChevronLeft className="size-3.5" />
-      </IconButton>
+      </button>
       <span className="text-[12.5px] font-semibold text-foreground">{title}</span>
     </div>
   );
@@ -574,12 +578,12 @@ export function DeviceRow({
 }): React.JSX.Element {
   const Icon = target.kind === "ssh" ? Server : Laptop;
   return (
-    <RowButton
+    <button
       type="button"
       disabled={disabled}
       onClick={onClick}
       aria-current={current ? "true" : undefined}
-      className="min-h-0 h-auto rounded-md px-2.5 py-2 text-caption text-foreground hover:bg-secondary focus-visible:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 [&>span]:contents"
+      className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
     >
       <Icon className="size-3.5 shrink-0 text-muted-foreground-2" />
       <span className="flex min-w-0 flex-1 flex-col">
@@ -592,7 +596,7 @@ export function DeviceRow({
         className={cn("size-1.5 shrink-0 rounded-full", target.status === "online" ? "bg-success/70" : "bg-muted-foreground-3")}
       />
       {current && <span className="text-micro text-muted-foreground-3">current</span>}
-    </RowButton>
+    </button>
   );
 }
 

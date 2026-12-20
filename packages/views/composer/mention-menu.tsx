@@ -12,8 +12,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import {
-  Button, FolderTypeIcon, Skeleton, cn } from "@ton618/ui";
+import { FolderTypeIcon, Skeleton, cn } from "@ton618/ui";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { fileIconForName } from "../thread/file-workspace";
@@ -153,7 +152,7 @@ export function MentionMenu({
       className="absolute right-0 bottom-full left-0 z-30 mb-2 flex max-h-[min(420px,55vh)] flex-col overflow-hidden rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover flat-overlay sm:right-auto sm:w-[360px]"
     >
       {current && (
-        <Button variant="ghost"
+        <button
           type="button"
           onMouseDown={(e) => {
             e.preventDefault();
@@ -163,7 +162,7 @@ export function MentionMenu({
         >
           <ChevronRight className="size-3 rotate-180" />
           <span>{current.label}</span>
-        </Button>
+        </button>
       )}
       <div ref={listRef} role="listbox" className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-1">
         {rows.map((row, idx) => {
@@ -202,14 +201,14 @@ export function MentionMenu({
             return (
               <React.Fragment key={rowKey}>
               {headerNode}
-              <Button variant="ghost" {...common}>
+              <button {...common}>
                 <CategoryIcon id={row.category.id} />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-[13px] leading-[18px] text-foreground">{row.category.label}</span>
                   <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{row.category.description}</span>
                 </span>
                 <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-              </Button>
+              </button>
               </React.Fragment>
             );
           }
@@ -217,13 +216,13 @@ export function MentionMenu({
           return (
             <React.Fragment key={rowKey}>
             {headerNode}
-            <Button variant="ghost" {...common}>
+            <button {...common}>
               <EntityIcon entity={e} />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-[13px] leading-[18px] text-foreground">{e.label}</span>
                 {e.subtitle && <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{e.subtitle}</span>}
               </span>
-            </Button>
+            </button>
             </React.Fragment>
           );
         })}

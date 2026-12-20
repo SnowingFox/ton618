@@ -20,7 +20,8 @@ import {
   type Environment,
   type Project,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   Input,
   Label,
   Select,
@@ -485,16 +486,16 @@ function RemoveButton({
   hidden?: boolean;
 }): React.JSX.Element {
   return (
-    <IconButton
+    <Button
       type="button"
       size="icon-xs"
       variant="ghost"
-      label={label}
+      aria-label={label}
       onClick={onClick}
       className={cn("shrink-0 text-muted-foreground-2", hidden && "invisible")}
     >
       <Trash2 className="size-3.5" />
-    </IconButton>
+    </Button>
   );
 }
 
@@ -637,7 +638,7 @@ function ScriptField({
           <span className="ml-1.5 font-normal text-muted-foreground-3">{hint}</span>
         </Label>
         <span className="inline-flex items-center gap-1 text-micro text-muted-foreground-2">
-          <Input
+          <input
             aria-label={`${label} timeout in seconds`}
             inputMode="numeric"
             value={timeout}

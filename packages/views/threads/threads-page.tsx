@@ -57,9 +57,6 @@ import {
   FILTER_CHIP_TRIGGER_CLASS,
   FilterChip as FilterChipFrame,
   FlipGroup,
-  Button,
-  IconButton,
-  Input,
   Kbd,
   ModelName,
   Skeleton,
@@ -327,7 +324,7 @@ function FilterChip({
       onRemove={onRemove}
       renderValue={({ className, children }) => (
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="sm" className={cn(className, FILTER_CHIP_TRIGGER_CLASS)} />}>
+          <DropdownMenuTrigger render={<button type="button" className={cn(className, FILTER_CHIP_TRIGGER_CLASS)} />}>
             <AutoWidth className="max-w-[160px]" innerClassName="truncate">
               {children}
             </AutoWidth>
@@ -509,11 +506,9 @@ function RowAction({
     <Tooltip>
       <TooltipTrigger
         render={
-          <IconButton
+          <button
             type="button"
-            label={label}
-            tooltip={label}
-            size="icon-xs"
+            aria-label={label}
             tabIndex={-1}
             onClick={(e) => {
               e.preventDefault();
@@ -521,7 +516,7 @@ function RowAction({
               onClick();
             }}
             className={cn(
-              "size-6 rounded-sm px-0 text-muted-foreground-2",
+              "inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2",
               destructive
                 ? "hover:bg-destructive-soft hover:text-destructive"
                 : "hover:bg-secondary-hover hover:text-foreground",
@@ -844,12 +839,11 @@ export function ThreadsListPage(): React.JSX.Element {
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     render={
-                      <IconButton
+                      <button
                         type="button"
-                        label="Filter"
-                        size="icon-sm"
+                        aria-label="Filter"
                         data-slot="threads-filter"
-                        className="rounded-[4px] text-muted-foreground-1 hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary aria-expanded:text-foreground"
+                        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-1 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 aria-expanded:bg-secondary aria-expanded:text-foreground [&_svg]:size-(--icon-sm)"
                       />
                     }
                   >
@@ -893,7 +887,7 @@ export function ThreadsListPage(): React.JSX.Element {
           <Collapse open={searchOpen || Boolean(query)}>
             <label className="flex h-8 items-center gap-2 border-b-[0.5px] border-border-1 px-1 text-caption">
               <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
-              <Input
+              <input
                 ref={searchRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -912,18 +906,17 @@ export function ThreadsListPage(): React.JSX.Element {
                 }}
                 placeholder="Search, or status: model: project:"
                 aria-label="Search threads"
-                className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-foreground shadow-none outline-none placeholder:text-muted-foreground-2 max-sm:text-[16px]"
+                className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground-2 max-sm:text-[16px]"
               />
               {query && (
-                <IconButton
+                <button
                   type="button"
-                  label="Clear search"
-                  size="icon-xs"
+                  aria-label="Clear search"
                   onClick={() => setQuery("")}
-                  className="size-4 rounded-sm px-0 text-muted-foreground-3 hover:text-foreground"
+                  className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
                 >
                   <X className="size-3" />
-                </IconButton>
+                </button>
               )}
             </label>
           </Collapse>
@@ -961,15 +954,13 @@ export function ThreadsListPage(): React.JSX.Element {
                   : "No threads match"}
               </span>
               {(query || chips.some((k) => !(k === "participant" && view === "mine"))) && (
-                <Button
+                <button
                   type="button"
-                  variant="link"
-                  size="sm"
                   onClick={clearAll}
-                  className="h-auto min-h-0 rounded-sm px-0 text-caption font-medium text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline"
+                  className="cursor-pointer rounded-sm text-caption font-medium text-muted-foreground-1 underline-offset-2 hover:text-foreground hover:underline"
                 >
                   Clear filters
-                </Button>
+                </button>
               )}
               <span className="mt-2 flex items-center gap-3 text-micro text-muted-foreground-3 pointer-coarse:hidden">
                 <span className="flex items-center gap-1">
@@ -997,13 +988,11 @@ export function ThreadsListPage(): React.JSX.Element {
                   const collapsed = isCollapsed(group.key);
                   return (
                     <section key={group.key} data-flip-key={`group:${group.key}`} data-slot="threads-page-group">
-                      <Button
+                      <button
                         type="button"
-                        variant="ghost"
-                        size="sm"
                         onClick={() => toggle(group.key)}
                         aria-expanded={!collapsed}
-                        className="h-7 w-full justify-start gap-1.5 rounded-md px-2 text-left text-caption font-medium text-muted-foreground-1 hover:bg-row-hover"
+                        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-caption font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring/25"
                       >
                         <ChevronRight
                           className={cn(
@@ -1013,7 +1002,7 @@ export function ThreadsListPage(): React.JSX.Element {
                         />
                         <span>{THREADS_GROUP_LABEL[group.key]}</span>
                         <span className="text-micro text-muted-foreground-3 tabular-nums">{group.threads.length}</span>
-                      </Button>
+                      </button>
                       <Collapse open={!collapsed} unmountWhenClosed>
                         <div className="flex flex-col gap-px pt-0.5">
                           {group.threads.map((thread) => (

@@ -35,7 +35,7 @@ import {
   type Project,
 } from "@ton618/core";
 import {
-  AutoHeight, Button,
+  AutoHeight,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -45,8 +45,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   GitHubLogo,
-  IconButton,
-  Input,
   Kbd,
   PROPERTY_CHIP_STATIC,
   Skeleton,
@@ -722,7 +720,7 @@ export function PaletteInput({
   return (
     <div className="flex h-12 shrink-0 items-center gap-2.5 border-b-[0.5px] border-border-1 px-4 max-sm:pt-[env(safe-area-inset-top)]">
       {icon}
-      <Input
+      <input
         autoFocus
         autoComplete="off"
         autoCapitalize="none"
@@ -799,8 +797,8 @@ function PrimaryButton({
   shortcut?: string;
 }): React.JSX.Element {
   return (
-    <Button
-      type="button" variant="ghost" shape="square"
+    <button
+      type="button"
       disabled={disabled || pending}
       onClick={onClick}
       // Flat (owner follow-up 2): no filled black button; the action reads like the key hints,
@@ -810,7 +808,7 @@ function PrimaryButton({
       {pending && <SpinningLoader size={11} />}
       <span className="truncate">{children}</span>
       <Kbd className="max-sm:hidden">{shortcut}</Kbd>
-    </Button>
+    </button>
   );
 }
 
@@ -943,9 +941,9 @@ function SourceStep({
           { keys: "Esc", label: "Close" },
         ]}
         action={
-          <Button type="button" variant="secondary" shape="square" onClick={onClose} className="hidden h-10 flex-1 rounded-md border border-border-2 text-caption max-sm:inline-flex max-sm:items-center max-sm:justify-center">
+          <button type="button" onClick={onClose} className="hidden h-10 flex-1 rounded-md border border-border-2 text-caption max-sm:inline-flex max-sm:items-center max-sm:justify-center">
             Close
-          </Button>
+          </button>
         }
       />
     </>
@@ -1061,9 +1059,9 @@ function GitHubStep({
 
 function MobileBack({ onBack }: { onBack: () => void }): React.JSX.Element {
   return (
-    <Button type="button" variant="secondary" shape="square" onClick={onBack} className="hidden h-10 flex-1 rounded-md border border-border-2 text-caption max-sm:inline-flex max-sm:items-center max-sm:justify-center">
+    <button type="button" onClick={onBack} className="hidden h-10 flex-1 rounded-md border border-border-2 text-caption max-sm:inline-flex max-sm:items-center max-sm:justify-center">
       Back
-    </Button>
+    </button>
   );
 }
 
@@ -1232,10 +1230,10 @@ function MachineStep({
           </div>
         )}
         {!loading && purpose !== "location" && (
-          <Button type="button" variant="ghost" shape="square" onClick={onAddDevice} className={cn(ROW, "text-muted-foreground-1 hover:bg-popover-hover hover:text-foreground")}>
+          <button type="button" onClick={onAddDevice} className={cn(ROW, "text-muted-foreground-1 hover:bg-popover-hover hover:text-foreground")}>
             <Plus className="size-4 shrink-0" />
             <span>Add a device</span>
-          </Button>
+          </button>
         )}
       </div>
       <PaletteFooter
@@ -1481,8 +1479,8 @@ function FolderStep({
                       : remote || (row.isGitRepo ? (row.branch ? `git · ${row.branch}` : "git") : "No git remote")}
                   </span>
                   {multi && (
-                    <Button
-                      type="button" variant="ghost" shape="square"
+                    <button
+                      type="button"
                       role="checkbox"
                       aria-checked={isChecked}
                       aria-disabled={blocked || undefined}
@@ -1501,7 +1499,7 @@ function FolderStep({
                       )}
                     >
                       {isChecked && <Check className="size-3" strokeWidth={2.5} />}
-                    </Button>
+                    </button>
                   )}
                   <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 sm:hidden" />
                 </div>
@@ -1526,14 +1524,14 @@ function FolderStep({
           <>
             <MobileBack onBack={onBack} />
             {canNative && (
-              <Button
-                type="button" variant="ghost" size="sm"
+              <button
+                type="button"
                 onClick={() => void browseNative()}
                 className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption text-muted-foreground-1 transition-colors outline-none hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover max-sm:hidden"
               >
                 <FolderOpen className="size-3.5" />
                 Browse…
-              </Button>
+              </button>
             )}
             <PrimaryButton onClick={select} pending={pending} disabled={offline}>
               {selectLabel}
@@ -1611,8 +1609,9 @@ function FolderPickChips({
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <IconButton
-                      type="button" label={`More for ${basenameOfPath(p)}`} size="icon-xs"
+                    <button
+                      type="button"
+                      aria-label={`More for ${basenameOfPath(p)}`}
                       className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-muted-foreground-2 outline-none hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary"
                     />
                   }
@@ -1627,13 +1626,14 @@ function FolderPickChips({
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
-              <IconButton
-                type="button" label={`Remove ${basenameOfPath(p)}`} size="icon-xs"
+              <button
+                type="button"
+                aria-label={`Remove ${basenameOfPath(p)}`}
                 onClick={() => onRemove(p)}
                 className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-muted-foreground-2 outline-none hover:bg-secondary hover:text-foreground"
               >
                 <X className="size-3" />
-              </IconButton>
+              </button>
             )}
           </span>
         );
@@ -1685,14 +1685,14 @@ function CloneToStep({
         className="font-mono text-label"
       />
       <div className="flex flex-col p-1.5">
-        <Button type="button" variant="ghost" shape="square" onClick={onSubmit} disabled={pending || !path.trim()} className={cn(ROW, "bg-popover-hover")}>
+        <button type="button" onClick={onSubmit} disabled={pending || !path.trim()} className={cn(ROW, "bg-popover-hover")}>
           {pending ? <SpinningLoader size={14} className="shrink-0" /> : <Plus className="size-4 shrink-0 text-muted-foreground-1" />}
           <span className="min-w-0 flex-1 truncate text-foreground">Clone {projectName} here</span>
           <span className="shrink-0 truncate text-caption text-muted-foreground-2">
             {target?.name ?? "Machine"} · {compactPath(path)}
           </span>
           <Kbd>↵</Kbd>
-        </Button>
+        </button>
         <div className="px-3 py-2 text-caption text-muted-foreground-2">An existing clone at this path is reused.</div>
       </div>
       <PaletteFooter

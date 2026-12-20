@@ -1,7 +1,6 @@
 import * as React from "react";
 import type { CloudSandbox } from "@ton618/core";
 import {
-  Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -79,7 +78,7 @@ function LogsBody({ sandbox }: { sandbox: CloudSandbox }): React.JSX.Element {
       </div>
       <div className="flex shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-3 py-1.5">
         {LEVELS.map((l) => (
-          <Button variant="ghost"
+          <button
             key={l.id || "all"}
             type="button"
             aria-pressed={level === l.id}
@@ -92,7 +91,7 @@ function LogsBody({ sandbox }: { sandbox: CloudSandbox }): React.JSX.Element {
             )}
           >
             {l.label}
-          </Button>
+          </button>
         ))}
       </div>
       <div

@@ -15,7 +15,7 @@ import type {
   Thread,
 } from "@ton618/core";
 import {
-  Button, IconButton, Input, type IconButtonProps, DropdownMenu,
+  DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
@@ -24,6 +24,7 @@ import {
   PopoverTrigger,
   Skeleton,
   cn,
+  buttonVariants,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { ThreadGlyph } from "../entities/thread-glyph";
@@ -75,8 +76,8 @@ export function SectionHeader({
         className,
       )}
     >
-      <Button
-        type="button" variant="ghost" shape="square"
+      <button
+        type="button"
         aria-expanded={open}
         onClick={onToggle}
         className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg pl-2.5 text-left text-label font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
@@ -97,22 +98,24 @@ export function SectionHeader({
             !open && "-rotate-90",
           )}
         />
-      </Button>
+      </button>
       {actions && <div className="flex shrink-0 items-center gap-0.5">{actions}</div>}
     </div>
   );
 }
 
 /** Small square icon button used in section headers and toolbars. */
-export const PanelIconButton = React.forwardRef<HTMLButtonElement, Omit<IconButtonProps, "label"> & { "aria-label": string; active?: boolean }>(function PanelIconButton({ className, active, ...props }, ref) {
+export const PanelIconButton = React.forwardRef<
+  HTMLButtonElement,
+  React.ComponentProps<"button"> & { active?: boolean }
+>(function PanelIconButton({ className, active, ...props }, ref) {
   return (
-    <IconButton
+    <button
       ref={ref}
       type="button"
       {...props}
-      label={props["aria-label"]} size="icon-xs"
       className={cn(
-        "size-6 shrink-0 rounded-[4px] text-muted-foreground-2 hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-(--icon-sm)",
+        "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-(--icon-sm)",
         active && "bg-secondary text-foreground",
         className,
       )}
@@ -515,8 +518,8 @@ export function StatusPicker({
       <DropdownMenuTrigger
         disabled={disabled}
         render={
-          <Button
-            type="button" variant="ghost" shape="square"
+          <button
+            type="button"
             aria-label={ariaLabel}
             title={ariaLabel}
             onClick={(e) => e.stopPropagation()}
@@ -562,8 +565,8 @@ export function PriorityPicker({
       <DropdownMenuTrigger
         disabled={disabled}
         render={
-          <Button
-            type="button" variant="ghost" shape="square"
+          <button
+            type="button"
             aria-label={ariaLabel}
             title={ariaLabel}
             onClick={(e) => e.stopPropagation()}
@@ -647,8 +650,8 @@ export function AssigneePicker({
       <PopoverTrigger
         disabled={disabled}
         render={
-          <Button
-            type="button" variant="ghost" shape="square"
+          <button
+            type="button"
             aria-label={ariaLabel}
             title={ariaLabel}
             onClick={(e) => e.stopPropagation()}
@@ -661,7 +664,7 @@ export function AssigneePicker({
       <PopoverContent align={align} className="w-[min(17rem,calc(100vw-1.5rem))] gap-0 p-0 flat-overlay">
         <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2.5">
           <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
-          <Input
+          <input
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -672,19 +675,19 @@ export function AssigneePicker({
         </div>
         <div className="max-h-64 overflow-y-auto p-1">
           {!q && (
-            <Button type="button" variant="ghost" shape="square" onClick={() => pick(null)} className={rowClass}>
+            <button type="button" onClick={() => pick(null)} className={rowClass}>
               <span className="inline-grid size-3.5 shrink-0 place-items-center rounded-full border-[0.5px] border-dashed border-border-3" />
               <span className="flex-1 text-muted-foreground-1">No assignee</span>
               {!value && <Check className="size-3 text-muted-foreground-2" />}
-            </Button>
+            </button>
           )}
           {showBot && bot && (
-            <Button type="button" variant="ghost" shape="square" onClick={() => pick(bot.id)} className={rowClass}>
+            <button type="button" onClick={() => pick(bot.id)} className={rowClass}>
               <BotAvatar bot={bot} size={14} />
               <span className="min-w-0 flex-1 truncate">{bot.name}</span>
               <span className="shrink-0 text-micro text-muted-foreground-3">Captain</span>
               {value === bot.id && <Check className="size-3 text-muted-foreground-2" />}
-            </Button>
+            </button>
           )}
           {crewLoading ? (
             <div className="flex flex-col gap-1.5 p-1.5" aria-hidden="true">
@@ -693,7 +696,7 @@ export function AssigneePicker({
             </div>
           ) : (
             members.map((t) => (
-              <Button key={t.id} type="button" variant="ghost" shape="square" onClick={() => pick(t.id)} className={rowClass}>
+              <button key={t.id} type="button" onClick={() => pick(t.id)} className={rowClass}>
                 <ThreadChip id={t.id} status={t.status} code={t.code} title={t.title} size={14} />
                 {t.code && (
                   <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground-2 tabular-nums">
@@ -702,7 +705,7 @@ export function AssigneePicker({
                 )}
                 <span className="min-w-0 flex-1 truncate">{t.title || "Untitled thread"}</span>
                 {value === t.id && <Check className="size-3 text-muted-foreground-2" />}
-              </Button>
+              </button>
             ))
           )}
           {!crewLoading && members.length === 0 && !showBot && (
@@ -738,8 +741,8 @@ export function DuePicker({
       <PopoverTrigger
         disabled={disabled}
         render={
-          <Button
-            type="button" variant="ghost" shape="square"
+          <button
+            type="button"
             aria-label={ariaLabel}
             title={ariaLabel}
             onClick={(e) => e.stopPropagation()}
@@ -754,7 +757,7 @@ export function DuePicker({
           <CalendarDays className="size-3.5 text-muted-foreground-2" />
           Due date
         </span>
-        <Input
+        <input
           type="date"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -769,8 +772,8 @@ export function DuePicker({
           className="h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card px-2 text-caption text-foreground tabular-nums outline-none focus-visible:border-border-3"
         />
         <div className="flex items-center justify-between gap-1.5">
-          <Button
-            type="button" variant="ghost" shape="square"
+          <button
+            type="button"
             disabled={!value}
             onClick={() => {
               onChange(null);
@@ -779,18 +782,18 @@ export function DuePicker({
             className="inline-flex h-6 cursor-pointer items-center rounded-md px-1.5 text-micro text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
             Clear
-          </Button>
-          <Button
-            type="button" variant="secondary" shape="square"
+          </button>
+          <button
+            type="button"
             disabled={!draft || draft === value}
             onClick={() => {
               onChange(draft);
               setOpen(false);
             }}
-            className="h-6 px-2 text-micro"
+            className={buttonVariants({ variant: "plate", size: "xs" })}
           >
             Set date
-          </Button>
+          </button>
         </div>
       </PopoverContent>
     </Popover>
@@ -831,8 +834,8 @@ export function LabelsEditor({
       <PopoverTrigger
         disabled={disabled}
         render={
-          <Button
-            type="button" variant="ghost" shape="square"
+          <button
+            type="button"
             aria-label={ariaLabel}
             title={ariaLabel}
             onClick={(e) => e.stopPropagation()}
@@ -855,21 +858,21 @@ export function LabelsEditor({
                 className="inline-flex h-5 items-center gap-0.5 rounded-full border-[0.5px] border-border-2 bg-secondary/60 pr-0.5 pl-2 text-micro text-foreground/90"
               >
                 {label}
-                <IconButton
+                <button
                   type="button"
-                  label={`Remove ${label}`} size="icon-xs"
+                  aria-label={`Remove ${label}`}
                   onClick={() => onChange(labels.filter((l) => l !== label))}
                   className="inline-grid size-4 cursor-pointer place-items-center rounded-full text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
                 >
                   <X className="size-2.5" />
-                </IconButton>
+                </button>
               </span>
             ))}
           </div>
         ) : (
           <p className="text-micro text-muted-foreground-3">No labels yet.</p>
         )}
-        <Input
+        <input
           autoFocus
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

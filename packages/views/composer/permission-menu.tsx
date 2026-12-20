@@ -2,7 +2,6 @@ import * as React from "react";
 import { Check, ChevronDown, ShieldOff } from "lucide-react";
 import type { PermissionMode } from "@ton618/core";
 import {
-  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -82,7 +81,7 @@ export function PermissionMenu({ value, onChange }: PermissionMenuProps): React.
   if (isMobile) {
     return (
       <>
-        <Button variant="ghost"
+        <button
           type="button"
           data-slot="permission-mode-trigger"
           aria-label={`Permissions: ${label}`}
@@ -90,7 +89,7 @@ export function PermissionMenu({ value, onChange }: PermissionMenuProps): React.
           className={cn(triggerClass, sheetOpen && "bg-secondary text-foreground")}
         >
           {triggerInner}
-        </Button>
+        </button>
 
         <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
           <SheetContent
@@ -110,7 +109,7 @@ export function PermissionMenu({ value, onChange }: PermissionMenuProps): React.
                 const selected = opt.value === value;
                 const OptIcon = opt.icon;
                 return (
-                  <Button variant="ghost"
+                  <button
                     key={opt.value}
                     type="button"
                     onClick={() => {
@@ -130,7 +129,7 @@ export function PermissionMenu({ value, onChange }: PermissionMenuProps): React.
                       </span>
                     </div>
                     {selected && <Check className="mt-0.5 size-4 shrink-0 text-foreground" />}
-                  </Button>
+                  </button>
                 );
               })}
             </div>
@@ -147,7 +146,7 @@ export function PermissionMenu({ value, onChange }: PermissionMenuProps): React.
           render={
             <DropdownMenuTrigger
               render={
-                <Button variant="ghost"
+                <button
                   type="button"
                   data-slot="permission-mode-trigger"
                   aria-label={`Permissions: ${label}`}

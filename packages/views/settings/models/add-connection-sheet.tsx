@@ -32,7 +32,6 @@ import {
 import {
   Button,
   DotGridLoader,
-  IconButton,
   Input,
   Label,
   ProviderLogo,
@@ -45,6 +44,7 @@ import {
   toast,
   ModelName,
   type SetupStateKind,
+  buttonVariants,
 } from "@ton618/ui";
 import { QuotaWindows } from "../quota-windows";
 import { describeSubscription, type SubscriptionView } from "./model-catalog";
@@ -678,18 +678,21 @@ export function AddConnectionSheet({
 
   /** Paired-device CLI check: "Check connection", or "Refresh status" once a session is found. */
   const renderCliCheckButton = (primary: boolean) => (
-    <Button
+    <button
       type="button"
       disabled={subChecking}
-      onClick={() => void handleSubscriptionCheck()} variant={primary ? "outline" : "soft"}
-      size={primary ? "default" : "sm"}
-      className={primary ? "h-9 w-fit px-4" : undefined}
+      onClick={() => void handleSubscriptionCheck()}
+      className={
+        primary
+          ? cn(buttonVariants({ variant: "outline" }), "h-9 w-fit px-4")
+          : buttonVariants({ variant: "soft", size: "sm" })
+      }
     >
       {subChecking && <DotGridLoader size={11} />}
       <span>
         {subChecking ? "Checking…" : activeSubConnected ? "Refresh status" : "Check connection"}
       </span>
-    </Button>
+    </button>
   );
 
   const renderCliCheckResult = () =>
@@ -722,21 +725,22 @@ export function AddConnectionSheet({
               <SheetTitle className="text-[15px] font-semibold tracking-[-0.015em] text-foreground">
                 Add a connection
               </SheetTitle>
-              <IconButton
-                type="button" variant="ghost"
+              <Button
+                type="button"
+                variant="ghost"
                 size="icon-xs"
-                label="Close"
+                aria-label="Close"
                 onClick={() => onOpenChange(false)}
                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-4" />
-              </IconButton>
+              </Button>
             </div>
 
             <div className="shrink-0 px-6 pt-4 pb-2">
               <div className="flex h-10 items-center gap-2.5 rounded-xl bg-secondary/55 px-3.5 transition-all focus-within:bg-secondary/75 focus-within:ring-2 focus-within:ring-ring/15">
                 <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
-                <Input
+                <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -745,15 +749,14 @@ export function AddConnectionSheet({
                   className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground-2"
                 />
                 {search && (
-                  <IconButton
+                  <button
                     type="button"
-                    label="Clear search"
-                    size="icon-xs"
+                    aria-label="Clear search"
                     onClick={() => setSearch("")}
                     className="flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:text-foreground"
                   >
                     <X className="size-3" />
-                  </IconButton>
+                  </button>
                 )}
               </div>
             </div>
@@ -764,8 +767,8 @@ export function AddConnectionSheet({
                   <p className="text-[13px] text-muted-foreground-2">
                     No providers match “{search.trim()}”.
                   </p>
-                  <Button
-                    type="button" variant="secondary"
+                  <button
+                    type="button"
                     onClick={() => {
                       const customPreset = PROVIDER_PRESETS.find(
                         (p) => p.id === "custom",
@@ -775,7 +778,7 @@ export function AddConnectionSheet({
                     className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-secondary/75 px-3.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-secondary"
                   >
                     Configure custom endpoint
-                  </Button>
+                  </button>
                 </div>
               ) : (
                 <div className="flex flex-col gap-6">
@@ -840,9 +843,9 @@ export function AddConnectionSheet({
                           }
 
                           return (
-                            <Button
+                            <button
                               key={preset.id}
-                              type="button" variant="ghost"
+                              type="button"
                               onClick={() => applyPreset(preset)}
                               className="group flex cursor-pointer items-center gap-3 rounded-xl bg-secondary/40 px-3.5 py-3 text-left transition-colors hover:bg-secondary/75 focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:outline-none"
                             >
@@ -870,7 +873,7 @@ export function AddConnectionSheet({
                                   {preset.subtitle}
                                 </span>
                               </div>
-                            </Button>
+                            </button>
                           );
                         })}
                       </div>
@@ -890,15 +893,16 @@ export function AddConnectionSheet({
           <>
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-1 px-6 py-4">
               <div className="flex min-w-0 items-center gap-2.5">
-                <IconButton
-                  type="button" variant="ghost"
+                <Button
+                  type="button"
+                  variant="ghost"
                   size="icon-xs"
-                  label="Back to providers"
+                  aria-label="Back to providers"
                   onClick={() => setStep("picker")}
                   className="rounded-lg text-muted-foreground-2 hover:text-foreground"
                 >
                   <ArrowLeft className="size-4" />
-                </IconButton>
+                </Button>
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary/65 text-foreground">
                   <ProviderLogo provider={selectedPreset.logo} size={16} mono />
                 </span>
@@ -906,15 +910,16 @@ export function AddConnectionSheet({
                   {selectedPreset.name}
                 </SheetTitle>
               </div>
-              <IconButton
-                type="button" variant="ghost"
+              <Button
+                type="button"
+                variant="ghost"
                 size="icon-xs"
-                label="Close"
+                aria-label="Close"
                 onClick={() => onOpenChange(false)}
                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-4" />
-              </IconButton>
+              </Button>
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-6">
@@ -957,8 +962,8 @@ export function AddConnectionSheet({
                         </span>
                       </div>
                       {activeSubDisconnected || activeSubFound ? (
-                        <Button
-                          type="button" variant="secondary"
+                        <button
+                          type="button"
                           disabled={subReconnecting}
                           onClick={() =>
                             void handleReconnectSubscription(activeSubKey, selectedPreset.name)
@@ -967,10 +972,10 @@ export function AddConnectionSheet({
                         >
                           {subReconnecting ? <DotGridLoader size={11} /> : null}
                           <span>Connect</span>
-                        </Button>
+                        </button>
                       ) : (
-                        <Button
-                          type="button" variant="destructive"
+                        <button
+                          type="button"
                           disabled={subDisconnecting}
                           onClick={() =>
                             void handleDisconnectSubscription(activeSubKey, selectedPreset.name)
@@ -983,7 +988,7 @@ export function AddConnectionSheet({
                             <Unplug className="size-3.5" />
                           )}
                           <span>Disconnect</span>
-                        </Button>
+                        </button>
                       )}
                     </div>
                     {activeSubConnected && activeSubView && activeSubView.windows.length > 0 && (
@@ -1017,13 +1022,13 @@ export function AddConnectionSheet({
                       (isDesktop || activeSubConnected ? (
                         renderCliCheckButton(!activeSubConnected)
                       ) : (
-                        <Button
-                          type="button" variant="outline"
+                        <button
+                          type="button"
                           onClick={switchSubscriptionToApiKey}
                           className={cn(PRIMARY_BUTTON, "w-fit")}
                         >
                           Use API key
-                        </Button>
+                        </button>
                       ))}
                     {(isDesktop || activeSubConnected) && renderCliCheckResult()}
                   </>
@@ -1057,10 +1062,9 @@ export function AddConnectionSheet({
                               {selectedPreset.cliLoginCommand}
                             </code>
                           </div>
-                          <IconButton
+                          <button
                             type="button"
-                            label="Copy login command"
-                            size="icon-sm"
+                            aria-label="Copy login command"
                             onClick={() => void handleCopyCli(selectedPreset.cliLoginCommand!)}
                             className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
                           >
@@ -1069,7 +1073,7 @@ export function AddConnectionSheet({
                             ) : (
                               <Copy className="size-3.5" />
                             )}
-                          </IconButton>
+                          </button>
                         </div>
                       </OtherWayRow>
                     )}
@@ -1077,13 +1081,13 @@ export function AddConnectionSheet({
                       title="API key"
                       detail="Connect a direct endpoint instead."
                       action={
-                        <Button
-                          type="button" variant="secondary"
+                        <button
+                          type="button"
                           onClick={switchSubscriptionToApiKey}
                           className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-lg bg-secondary/75 px-3 text-[12.5px] font-medium text-foreground transition-colors hover:bg-secondary"
                         >
                           Use API key
-                        </Button>
+                        </button>
                       }
                     />
                   </div>
@@ -1099,15 +1103,16 @@ export function AddConnectionSheet({
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-1 px-6 py-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 {!initialPresetId && (
-                  <IconButton
-                    type="button" variant="ghost"
+                  <Button
+                    type="button"
+                    variant="ghost"
                     size="icon-xs"
-                    label="Back to providers"
+                    aria-label="Back to providers"
                     onClick={() => setStep("picker")}
                     className="rounded-lg text-muted-foreground-2 hover:text-foreground"
                   >
                     <ArrowLeft className="size-4" />
-                  </IconButton>
+                  </Button>
                 )}
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary/65 text-foreground">
                   <ProviderLogo provider="magpie" size={16} />
@@ -1116,15 +1121,16 @@ export function AddConnectionSheet({
                   Magpie Gateway
                 </SheetTitle>
               </div>
-              <IconButton
-                type="button" variant="ghost"
+              <Button
+                type="button"
+                variant="ghost"
                 size="icon-xs"
-                label="Close"
+                aria-label="Close"
                 onClick={() => onOpenChange(false)}
                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-4" />
-              </IconButton>
+              </Button>
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6">
@@ -1163,10 +1169,11 @@ export function AddConnectionSheet({
 
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {magpieDisconnected ? (
-                    <Button
+                    <button
                       type="button"
                       disabled={magpieReconnecting}
-                      onClick={() => void handleReconnectMagpie()} variant="outline"
+                      onClick={() => void handleReconnectMagpie()}
+                      className={buttonVariants({ variant: "outline" })}
                     >
                       {magpieReconnecting ? (
                         <DotGridLoader size={11} />
@@ -1176,13 +1183,14 @@ export function AddConnectionSheet({
                       <span>
                         {magpieReconnecting ? "Reconnecting…" : "Reconnect"}
                       </span>
-                    </Button>
+                    </button>
                   ) : (
                     <>
-                      <Button
+                      <button
                         type="button"
                         disabled={magpieRefreshing}
-                        onClick={() => void handleRefreshMagpie()} variant={magpieConnected ? "soft" : "outline"}
+                        onClick={() => void handleRefreshMagpie()}
+                        className={buttonVariants({ variant: magpieConnected ? "soft" : "outline" })}
                       >
                         <RefreshCw
                           className={cn(
@@ -1194,9 +1202,9 @@ export function AddConnectionSheet({
                         <span>
                           {magpieRefreshing ? "Refreshing…" : "Refresh models"}
                         </span>
-                      </Button>
-                      <Button
-                        type="button" variant="destructive"
+                      </button>
+                      <button
+                        type="button"
                         disabled={magpieDisconnecting}
                         onClick={() => void handleDisconnectMagpie()}
                         className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-muted-foreground-2 transition-colors hover:bg-destructive-soft/50 hover:text-destructive disabled:pointer-events-none disabled:opacity-50"
@@ -1209,7 +1217,7 @@ export function AddConnectionSheet({
                         <span>
                           {magpieDisconnecting ? "Disconnecting…" : "Disconnect"}
                         </span>
-                      </Button>
+                      </button>
                     </>
                   )}
                 </div>
@@ -1273,24 +1281,24 @@ export function AddConnectionSheet({
                     Connect a remote or non-default Magpie URL and token.
                   </span>
                 </div>
-                <Button
-                  type="button" variant="secondary"
-                              onClick={() => applyPreset(selectedPreset, true)}
+                <button
+                  type="button"
+                  onClick={() => applyPreset(selectedPreset, true)}
                   className="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-lg bg-secondary/75 px-3.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-secondary"
                 >
                   Configure URL
-                </Button>
+                </button>
               </div>
             </div>
 
             <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border-1 bg-card px-6 py-3.5">
-              <Button
-                type="button" variant="secondary"
-                          onClick={() => onOpenChange(false)}
+              <button
+                type="button"
+                onClick={() => onOpenChange(false)}
                 className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-secondary/75 px-4 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary"
               >
                 Done
-              </Button>
+              </button>
             </div>
           </>
         )}
@@ -1305,10 +1313,11 @@ export function AddConnectionSheet({
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-1 px-6 py-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 {!isEdit && (
-                  <IconButton
-                    type="button" variant="ghost"
+                  <Button
+                    type="button"
+                    variant="ghost"
                     size="icon-xs"
-                    label="Back to providers"
+                    aria-label="Back to providers"
                     onClick={() =>
                       setStep(
                         selectedPreset?.id === "magpie" ? "magpie" : "picker",
@@ -1317,7 +1326,7 @@ export function AddConnectionSheet({
                     className="rounded-lg text-muted-foreground-2 hover:text-foreground"
                   >
                     <ArrowLeft className="size-4" />
-                  </IconButton>
+                  </Button>
                 )}
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary/65 text-foreground">
                   <ProviderLogo provider={headerLogo} size={16} mono />
@@ -1326,15 +1335,16 @@ export function AddConnectionSheet({
                   {configureTitle}
                 </SheetTitle>
               </div>
-              <IconButton
-                type="button" variant="ghost"
+              <Button
+                type="button"
+                variant="ghost"
                 size="icon-xs"
-                label="Close"
+                aria-label="Close"
                 onClick={() => onOpenChange(false)}
                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-4" />
-              </IconButton>
+              </Button>
             </div>
 
             {/* Scrollable Body: the key up front, everything else under "More options". */}
@@ -1375,9 +1385,8 @@ export function AddConnectionSheet({
                       )}
                     </Label>
                     {isEdit && editingProvider?.hasApiKey && (
-                      <Button
-                        type="button" variant="link"
-                        size="xs"
+                      <button
+                        type="button"
                         onClick={() => {
                           const next = !clearApiKey;
                           setClearApiKey(next);
@@ -1386,7 +1395,7 @@ export function AddConnectionSheet({
                         className="cursor-pointer text-[11.5px] text-muted-foreground-2 transition-colors hover:text-foreground"
                       >
                         {clearApiKey ? "Keep existing key" : "Clear saved key"}
-                      </Button>
+                      </button>
                     )}
                   </div>
                   <div className="relative flex items-center">
@@ -1410,10 +1419,9 @@ export function AddConnectionSheet({
                       autoComplete="off"
                       spellCheck={false}
                     />
-                    <IconButton
+                    <button
                       type="button"
-                      label={showKey ? "Hide API key" : "Show API key"}
-                      size="icon-xs"
+                      aria-label={showKey ? "Hide API key" : "Show API key"}
                       onClick={() => setShowKey((prev) => !prev)}
                       disabled={clearApiKey}
                       className="absolute right-2 flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
@@ -1423,7 +1431,7 @@ export function AddConnectionSheet({
                       ) : (
                         <Eye className="size-3.5" />
                       )}
-                    </IconButton>
+                    </button>
                   </div>
                   {isEdit && editingProvider?.hasApiKey && !clearApiKey && !apiKey && (
                     <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground-2">
@@ -1507,9 +1515,9 @@ export function AddConnectionSheet({
                             ((opt.value === "workspace" && !canShare) ||
                               (opt.value === "personal" && editingProvider?.scope === "workspace"));
                           return (
-                            <Button
+                            <button
                               key={opt.value}
-                              type="button" variant="ghost"
+                              type="button"
                               role="radio"
                               aria-checked={active}
                               disabled={locked}
@@ -1531,7 +1539,7 @@ export function AddConnectionSheet({
                                   {opt.subtitle}
                                 </span>
                               </span>
-                            </Button>
+                            </button>
                           );
                         })}
                       </div>
@@ -1589,9 +1597,9 @@ export function AddConnectionSheet({
                         {WIRE_API_OPTIONS.map((opt) => {
                           const active = wireApi === opt.value;
                           return (
-                            <Button
+                            <button
                               key={opt.value}
-                              type="button" variant="ghost"
+                              type="button"
                               role="radio"
                               aria-checked={active}
                               onClick={() => setWireApi(opt.value)}
@@ -1603,7 +1611,7 @@ export function AddConnectionSheet({
                               )}
                             >
                               {opt.label}
-                            </Button>
+                            </button>
                           );
                         })}
                       </div>
@@ -1615,15 +1623,14 @@ export function AddConnectionSheet({
                         <span className="text-[12.5px] font-medium text-muted-foreground-1">
                           Headers
                         </span>
-                        <Button
-                          type="button" variant="ghost"
-                                              size="xs"
+                        <button
+                          type="button"
                           onClick={handleAddHeader}
                           className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-muted-foreground-1 transition-colors hover:bg-secondary/75 hover:text-foreground"
                         >
                           <Plus className="size-3" />
                           <span>Add header</span>
-                        </Button>
+                        </button>
                       </div>
                       {headers.length > 0 && (
                         <div className="flex flex-col gap-1.5">
@@ -1667,15 +1674,16 @@ export function AddConnectionSheet({
                                   spellCheck={false}
                                 />
                               )}
-                              <IconButton
-                                type="button" variant="ghost"
+                              <Button
+                                type="button"
+                                variant="ghost"
                                 size="icon-xs"
-                                label="Remove header"
+                                aria-label="Remove header"
                                 onClick={() => handleRemoveHeader(row.id)}
                                 className="rounded-lg text-muted-foreground-2 hover:text-foreground"
                               >
                                 <X className="size-3.5" />
-                              </IconButton>
+                              </Button>
                             </div>
                           ))}
                         </div>
@@ -1683,15 +1691,15 @@ export function AddConnectionSheet({
                     </div>
 
                     <div className="flex items-center gap-2.5">
-                      <Button
-                        type="button" variant="secondary"
+                      <button
+                        type="button"
                         disabled={probeProvider.isPending || !baseUrl.trim()}
                         onClick={() => void handleCheckConnection()}
                         className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50"
                       >
                         {probeProvider.isPending && <DotGridLoader size={11} />}
                         <span>{probeProvider.isPending ? "Checking…" : checkButtonLabel}</span>
-                      </Button>
+                      </button>
                       <span className="text-[12.5px] text-muted-foreground-2">
                         Also lists the models.
                       </span>
@@ -1706,24 +1714,22 @@ export function AddConnectionSheet({
                       </span>
                       {availableModels.length > 0 && (
                         <div className="flex items-center gap-3 text-[12px]">
-                          <Button
-                            type="button" variant="link"
-                            size="xs"
+                          <button
+                            type="button"
                             onClick={() =>
                               setSelectedModels([...availableModels])
                             }
                             className="cursor-pointer text-muted-foreground-2 transition-colors hover:text-foreground"
                           >
                             Select all
-                          </Button>
-                          <Button
-                            type="button" variant="link"
-                            size="xs"
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setSelectedModels([])}
                             className="cursor-pointer text-muted-foreground-2 transition-colors hover:text-foreground"
                           >
                             None
-                          </Button>
+                          </button>
                         </div>
                       )}
                     </div>
@@ -1733,7 +1739,7 @@ export function AddConnectionSheet({
                         <div className="border-b border-border-1/70 px-3 py-2">
                           <div className="flex h-7 items-center gap-1.5 rounded-lg bg-card/75 px-2.5">
                             <Search className="size-3 shrink-0 text-muted-foreground-2" />
-                            <Input
+                            <input
                               type="text"
                               value={modelFilter}
                               onChange={(e) => setModelFilter(e.target.value)}
@@ -1741,15 +1747,14 @@ export function AddConnectionSheet({
                               className="h-full min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground-3"
                             />
                             {modelFilter && (
-                              <IconButton
+                              <button
                                 type="button"
-                                label="Clear model filter"
-                                size="icon-xs"
+                                aria-label="Clear model filter"
                                 onClick={() => setModelFilter("")}
                                 className="cursor-pointer text-muted-foreground-2 hover:text-foreground"
                               >
                                 <X className="size-3" />
-                              </IconButton>
+                              </button>
                             )}
                           </div>
                         </div>
@@ -1768,9 +1773,9 @@ export function AddConnectionSheet({
                           {visibleModels.map((modelId) => {
                             const checked = selectedModels.includes(modelId);
                             return (
-                              <Button
+                              <button
                                 key={modelId}
-                                type="button" variant="ghost"
+                                type="button"
                                 role="checkbox"
                                 aria-checked={checked}
                                 onClick={() => handleToggleModel(modelId)}
@@ -1796,7 +1801,7 @@ export function AddConnectionSheet({
                                       : "text-muted-foreground-2",
                                   )}
                                 />
-                              </Button>
+                              </button>
                             );
                           })}
                         </div>
@@ -1819,15 +1824,15 @@ export function AddConnectionSheet({
                           autoComplete="off"
                           spellCheck={false}
                         />
-                        <Button
-                          type="button" variant="secondary"
+                        <button
+                          type="button"
                           disabled={!newModelInput.trim()}
                           onClick={handleAddCustomModel}
                           className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-secondary/85 px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-45"
                         >
                           <Plus className="size-3" />
                           <span>Add</span>
-                        </Button>
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -1847,16 +1852,17 @@ export function AddConnectionSheet({
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <Button
-                  type="button" variant="ghost"
-                              onClick={() => onOpenChange(false)}
+                <button
+                  type="button"
+                  onClick={() => onOpenChange(false)}
                   className="inline-flex h-8 cursor-pointer items-center rounded-lg px-3 text-[13px] font-medium text-muted-foreground-1 transition-colors hover:bg-secondary/75 hover:text-foreground"
                 >
                   Cancel
-                </Button>
-                <Button
-                  type="submit" variant="secondary"
+                </button>
+                <button
+                  type="submit"
                   disabled={!canStart}
+                  className={buttonVariants({ variant: "plate" })}
                 >
                   {(isSubmitting || isChecking) && <DotGridLoader size={11} />}
                   <span>
@@ -1870,7 +1876,7 @@ export function AddConnectionSheet({
                           ? "Save changes"
                           : primaryConfigureLabel}
                   </span>
-                </Button>
+                </button>
               </div>
             </div>
           </form>
@@ -1901,15 +1907,14 @@ function SavedSecretValue({
         {/* The last characters are the point of the mask: never truncated. */}
         <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground-3">{masked}</span>
       </span>
-      <Button
-        type="button" variant="link"
-        size="xs"
+      <button
+        type="button"
         onClick={onReplace}
         aria-label={`Replace the saved value of ${label || "this header"}`}
         className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
       >
         Replace
-      </Button>
+      </button>
     </div>
   );
 }

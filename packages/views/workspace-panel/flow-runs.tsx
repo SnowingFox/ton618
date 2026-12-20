@@ -26,7 +26,7 @@ import {
   type FlowStep,
   type PullRequestInfo,
 } from "@ton618/core";
-import { Button, DotGridLoader, DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, toast } from "@ton618/ui";
+import { DotGridLoader, DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, toast } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { IssueStatusGlyph } from "../entities";
 import { useNow } from "../machines/use-live-ui";
@@ -714,7 +714,7 @@ function ProposalRow({ flow, proposal }: { flow: Flow; proposal: FlowProposal })
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <Button variant="ghost"
+        <button
           type="button"
           disabled={decide.isPending}
           onPointerDown={(e) => e.stopPropagation()}
@@ -722,8 +722,8 @@ function ProposalRow({ flow, proposal }: { flow: Flow; proposal: FlowProposal })
           className="inline-flex h-7 items-center rounded-md px-2.5 text-caption font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
         >
           Decline
-        </Button>
-        <Button variant="ghost"
+        </button>
+        <button
           type="button"
           disabled={decide.isPending}
           onPointerDown={(e) => e.stopPropagation()}
@@ -731,7 +731,7 @@ function ProposalRow({ flow, proposal }: { flow: Flow; proposal: FlowProposal })
           className="inline-flex h-7 items-center rounded-md border-[0.5px] border-border-2 px-2.5 text-caption font-medium text-foreground outline-none transition-colors hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40"
         >
           Accept
-        </Button>
+        </button>
       </div>
     </li>
   );
@@ -809,7 +809,7 @@ function RunRow({
     >
       <div className={cn("flex gap-x-6 gap-y-3 px-3 py-5", stacked ? "flex-col" : "items-start")}>
         <div className={cn("flex min-w-0 gap-2.5", !stacked && "shrink-0")} style={stacked ? undefined : { width: INFO_W }}>
-          <Button variant="ghost"
+          <button
             type="button"
             {...handleProps}
             aria-label={`Reorder ${flow.title}`}
@@ -822,7 +822,7 @@ function RunRow({
               <IssueStatusGlyph status={status} size={14} className={quietGlyphClass(status)} />
             </span>
             {!finished && <GripVertical className="hidden size-3.5 text-muted-foreground-2 group-hover/run:block" />}
-          </Button>
+          </button>
           <PreviewCard open={hover} onOpenChange={setHover}>
             <PreviewCardTrigger delay={360} closeDelay={140} render={<div className="min-w-0 flex-1 cursor-default" />}>
               <RunHeader flow={flow} finished={finished} live={live} ms={ms} />
@@ -1001,13 +1001,13 @@ export function FlowRuns({
         </SortableContext>
         {!limit && finished.length > 0 && (
           <div className="flex flex-col gap-1 border-t-[0.5px] border-border-1 pt-2">
-            <Button variant="ghost"
+            <button
               type="button"
               onClick={() => setShowFinished((v) => !v)}
               className="self-start rounded-md px-3 py-1 text-caption text-muted-foreground-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               {showFinished ? "Hide" : "Show"} {finished.length} finished
-            </Button>
+            </button>
             {showFinished && finished.map((f) => <div key={f.id}>{row(f)}</div>)}
           </div>
         )}

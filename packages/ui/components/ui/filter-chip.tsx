@@ -65,7 +65,7 @@ function FilterChip({
           type="button"
           aria-label={removeLabel}
           onClick={onRemove}
-          className="inline-flex h-full w-6 cursor-pointer items-center justify-center text-muted-foreground-3 outline-none transition-[color,background-color,transform] duration-[120ms] hover:bg-popover-hover hover:text-foreground focus-visible:bg-popover-hover"
+          className="inline-flex h-full w-6 cursor-pointer items-center justify-center text-muted-foreground-3 outline-none transition-colors duration-100 hover:bg-popover-hover hover:text-foreground focus-visible:bg-popover-hover"
         >
           <X className="size-3" />
         </button>
@@ -76,6 +76,6 @@ function FilterChip({
 
 /** Shared className for a chip cell that is also a menu trigger (hover wash, focus ring). */
 const FILTER_CHIP_TRIGGER_CLASS =
-  "cursor-pointer outline-none transition-[color,background-color,transform] duration-[120ms] hover:bg-popover-hover focus-visible:bg-popover-hover data-[popup-open]:bg-popover-hover"
+  "cursor-pointer outline-none transition-colors duration-100 hover:bg-popover-hover focus-visible:bg-popover-hover data-[popup-open]:bg-popover-hover"
 
 export { FilterChip, FILTER_CHIP_TRIGGER_CLASS }

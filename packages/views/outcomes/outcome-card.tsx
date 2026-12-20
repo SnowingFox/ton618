@@ -1,7 +1,6 @@
 import * as React from "react";
 import type { Outcome } from "@ton618/core";
-import {
-  Button, DotGridLoader, Skeleton, cn } from "@ton618/ui";
+import { DotGridLoader, Skeleton, cn } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { BudgetRing, OutcomeChart } from "./outcome-chart";
 import { OutcomeKindChip } from "./outcome-action-card";
@@ -169,7 +168,7 @@ export function OutcomeCard({
 
   if (onOpen) {
     return (
-      <Button variant="ghost"
+      <button
         type="button"
         data-slot="outcome-card"
         data-outcome={outcome.code}
@@ -178,7 +177,7 @@ export function OutcomeCard({
         className={classes}
       >
         {content}
-      </Button>
+      </button>
     );
   }
   return (

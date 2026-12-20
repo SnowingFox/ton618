@@ -8,8 +8,7 @@ import {
   HardDrive,
 } from "lucide-react";
 import { useApi, useDriveSummary, type DriveEntry } from "@ton618/core";
-import {
-  Button, Skeleton, cn } from "@ton618/ui";
+import { Skeleton, cn } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
 import {
   classifyDriveEntry,
@@ -106,7 +105,7 @@ export function DriveOverviewCard({
 
   return (
     <section data-slot="drive-overview-card" className={cn("flex flex-col gap-1.5", className)}>
-      <Button variant="ghost"
+      <button
         type="button"
         data-slot="drive-overview-header"
         onClick={() => onOpenDrive?.()}
@@ -118,7 +117,7 @@ export function DriveOverviewCard({
           {headerMeta}
         </span>
         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      </Button>
+      </button>
 
       {hasFiles && (
         <div className="flex flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/60">
@@ -139,7 +138,7 @@ export function DriveOverviewCard({
               {images.map((img) => {
                 const src = api.driveFileUrl(captainId, img.path, { version: img.version });
                 return (
-                  <Button variant="ghost"
+                  <button
                     key={img.id}
                     type="button"
                     title={img.path}
@@ -158,7 +157,7 @@ export function DriveOverviewCard({
                           : "object-cover",
                       )}
                     />
-                  </Button>
+                  </button>
                 );
               })}
             </div>
@@ -173,7 +172,7 @@ export function DriveOverviewCard({
               )}
             >
               {rows.map((entry) => (
-                <Button variant="ghost"
+                <button
                   key={entry.id}
                   type="button"
                   title={entry.path}
@@ -195,7 +194,7 @@ export function DriveOverviewCard({
                   <span className="hidden shrink-0 text-micro text-muted-foreground-3 tabular-nums sm:inline">
                     {formatRelativeTime(entry.updatedAt)}
                   </span>
-                </Button>
+                </button>
               ))}
             </div>
           )}

@@ -9,7 +9,8 @@ import {
   type ExecutionTarget,
   type HarnessId,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   HarnessLogo,
   Skeleton,
   SpinningLoader,
@@ -275,16 +276,16 @@ const MatrixRow = React.memo(function MatrixRow({
               {target.lastProbedAt ? ` · checked ${formatRelativeTimeAgo(target.lastProbedAt)}` : " · not checked"}
             </div>
           </div>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="icon-sm"
-            label={`Re-check ${target.name}`}
+            aria-label={`Re-check ${target.name}`}
             disabled={probing}
             onClick={probe}
           >
             <RefreshCw className={cn("size-3.5", probing && "animate-spin")} />
-          </IconButton>
+          </Button>
         </div>
         <div className="flex min-w-0 flex-col px-4 pb-1.5">
           {cells.map(({ harness, state }) => (
@@ -328,11 +329,11 @@ const MatrixRow = React.memo(function MatrixRow({
               {target.lastProbedAt ? ` · checked ${formatRelativeTimeAgo(target.lastProbedAt)}` : " · not checked"}
             </div>
           </div>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            label={`Re-check ${target.name}`}
+            aria-label={`Re-check ${target.name}`}
             disabled={probing}
             className={cn(
               "opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100",
@@ -341,7 +342,7 @@ const MatrixRow = React.memo(function MatrixRow({
             onClick={probe}
           >
             <RefreshCw className={cn("size-3.5", probing && "animate-spin")} />
-          </IconButton>
+          </Button>
         </div>
         {cells.map(({ harness, state }) => (
           <HarnessCell key={harness} target={target} harness={harness} state={state} />

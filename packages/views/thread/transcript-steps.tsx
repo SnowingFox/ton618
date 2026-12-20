@@ -9,7 +9,7 @@ import {
   type TaskBlock,
   type ToolCallBlock,
 } from "@ton618/core";
-import { Button,
+import {
   CollapsibleStep,
   DotGridLoader,
   EditToolView,
@@ -561,7 +561,7 @@ export function BackgroundTaskRow({
   const statusLabel = backgroundTaskStatusLabel(task);
 
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       data-slot="background-task-row"
       data-status={task.status}
@@ -602,7 +602,7 @@ export function BackgroundTaskRow({
           ) : undefined
         }
       />
-    </Button>
+    </button>
   );
 }
 

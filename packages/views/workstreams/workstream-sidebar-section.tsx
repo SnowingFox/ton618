@@ -2,7 +2,6 @@ import * as React from "react";
 import { Plus } from "lucide-react";
 import { useWorkstreams, type Thread, type WorkstreamCard } from "@ton618/core";
 import {
-  Button,
   DotGridLoader,
   TextShimmer,
   Tooltip,
@@ -58,7 +57,7 @@ export function SidebarWorkstreamsSection({
         <Tooltip>
           <TooltipTrigger
             render={
-              <Button variant="ghost"
+              <button
                 type="button"
                 onClick={openNewWorkstreamDialog}
                 aria-label="New Workstream"
@@ -78,7 +77,7 @@ export function SidebarWorkstreamsSection({
           <CaptainRowSkeleton nameWidth="44%" previewWidth="70%" showCrew={false} />
         </div>
       ) : rows.length === 0 ? (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={openNewWorkstreamDialog}
           className="group/new flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 pl-1.5 text-left transition-colors hover:bg-secondary"
@@ -90,7 +89,7 @@ export function SidebarWorkstreamsSection({
             <span className="text-caption text-foreground/85">New Workstream</span>
             <span className="truncate text-micro text-muted-foreground-3">A captain your team chats with</span>
           </span>
-        </Button>
+        </button>
       ) : (
         rows.map((w) => (
           <WorkstreamRow key={w.id} ws={w} active={nav.pathname === `/bots/${w.id}`} onNavigate={onNavigate} />

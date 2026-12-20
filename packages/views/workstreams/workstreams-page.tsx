@@ -1,12 +1,12 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
 import { useWorkstreams, type WorkstreamCard } from "@ton618/core";
-import { DotGridLoader, IconButton, Skeleton, TextShimmer, cn } from "@ton618/ui";
+import { Button, DotGridLoader, Skeleton, TextShimmer, cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { AppLink } from "../navigation";
-import { TopBar } from "../shell/topbar";
+import { HeaderIconButton, TopBar } from "../shell/topbar";
 import { openNewWorkstreamDialog } from "./workstream-dialog-store";
 
 /** A Fleet-like top-level index of every active workstream in the workspace. */
@@ -32,9 +32,9 @@ export function WorkstreamsPage(): React.JSX.Element {
       <TopBar
         title="Workstreams"
         actions={
-          <IconButton label="New workstream" tooltip="New workstream" onClick={openNewWorkstreamDialog}>
+          <HeaderIconButton label="New workstream" onClick={openNewWorkstreamDialog}>
             <Plus aria-hidden="true" />
-          </IconButton>
+          </HeaderIconButton>
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
@@ -220,14 +220,15 @@ function EmptyWorkstreams(): React.JSX.Element {
         Give a shared captain a name, a runtime and the people who should be in
         the room.
       </p>
-      <IconButton
-        label="New workstream"
-        tooltip="New workstream"
+      <Button
+        variant="outline"
+        size="sm"
         className="mt-4"
         onClick={openNewWorkstreamDialog}
       >
         <Plus aria-hidden="true" />
-      </IconButton>
+        New workstream
+      </Button>
     </div>
   );
 }

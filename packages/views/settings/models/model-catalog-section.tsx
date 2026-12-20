@@ -2,8 +2,6 @@ import * as React from "react";
 import { Search, X } from "lucide-react";
 import { useGatewayStatus, useModels, type ModelCatalogEntry } from "@ton618/core";
 import {
-  Input,
-  Button,
   HarnessLogo,
   ProviderLogo,
   SettingsSection,
@@ -61,21 +59,21 @@ export function ModelCatalogSection(): React.JSX.Element {
         <div className="flex flex-col gap-2 border-b-[0.5px] border-border-1 p-2">
           <div className="flex h-8 items-center gap-2 rounded-md bg-section px-2.5">
             <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
-            <Input
+            <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={`Search ${models.length || ""} models`}
               className="h-full min-w-0 flex-1 bg-transparent text-caption text-foreground outline-none placeholder:text-muted-foreground-2"
             />
             {query && (
-              <Button variant="ghost"
+              <button
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setQuery("")}
                 className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-3" />
-              </Button>
+              </button>
             )}
           </div>
           <div
@@ -138,7 +136,7 @@ function RailChip({
   children: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       aria-pressed={active}
       onClick={onClick}
@@ -150,7 +148,7 @@ function RailChip({
       )}
     >
       {children}
-    </Button>
+    </button>
   );
 }
 
@@ -183,22 +181,22 @@ function RouteGroupBlock({
         ))}
       </div>
       {hidden > 0 && (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={() => setExpanded(true)}
           className="w-full cursor-pointer px-4 py-2 text-left text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
         >
           Show {hidden} more
-        </Button>
+        </button>
       )}
       {expanded && !expandAll && group.models.length > COLLAPSED_ROWS && (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={() => setExpanded(false)}
           className="w-full cursor-pointer px-4 py-2 text-left text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
         >
           Show less
-        </Button>
+        </button>
       )}
     </div>
   );

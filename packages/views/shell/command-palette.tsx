@@ -34,7 +34,8 @@ import {
   type HarnessId,
   type ThemeMode,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   Command,
   CommandDialog,
   CommandEmpty,
@@ -125,7 +126,7 @@ export function CommandPalette(): React.JSX.Element {
         <div className="box-content flex h-12 shrink-0 items-center gap-1 px-2 pt-[env(safe-area-inset-top)] sm:hidden">
           <DialogClose
             render={
-              <IconButton type="button" variant="ghost" size="icon-sm" label="Close" />
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" />
             }
           >
             <X className="size-4" />

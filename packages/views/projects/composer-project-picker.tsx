@@ -1,9 +1,7 @@
 import * as React from "react";
 import { Check, ChevronDown, Folder, FolderGit2, Plus, Search, Settings2 } from "lucide-react";
 import type { Project } from "@ton618/core";
-import {
-  Input,
-  Button, AutoHeight, Popover, PopoverContent, PopoverTrigger, cn } from "@ton618/ui";
+import { AutoHeight, Popover, PopoverContent, PopoverTrigger, cn } from "@ton618/ui";
 import { filterProjects, locationOnTarget } from "./new-project-model";
 
 /*
@@ -116,7 +114,7 @@ export function ComposerProjectPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <Button variant="ghost"
+          <button
             type="button"
             data-slot="project-select"
             className={cn(
@@ -137,7 +135,7 @@ export function ComposerProjectPicker({
       <PopoverContent data-slot="composer-project-picker" align="start" sideOffset={6} className="w-72 gap-0 overflow-hidden p-0" initialFocus={false}>
         <div className="flex h-9 items-center gap-2 border-b-[0.5px] border-border-1 px-2.5">
           <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
-          <Input
+          <input
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}

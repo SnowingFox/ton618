@@ -1,8 +1,7 @@
 import * as React from "react";
 import { PanelLeft } from "lucide-react";
 import { usePlatform, useShellStore } from "@ton618/core";
-import {
-  Button, PageTopBar, Tooltip, TooltipContent, TooltipTrigger, cn, type PageCrumb } from "@ton618/ui";
+import { PageTopBar, Tooltip, TooltipContent, TooltipTrigger, cn, type PageCrumb } from "@ton618/ui";
 import { useShellMobile } from "./mobile-context";
 
 /**
@@ -146,7 +145,7 @@ export function HeaderIconButton({
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button variant="ghost"
+          <button
             type="button"
             aria-label={label}
             aria-pressed={pressed}

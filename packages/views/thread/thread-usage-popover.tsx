@@ -1,7 +1,6 @@
 import * as React from "react";
 import { useCaptainCrewUsage, type Thread } from "@ton618/core";
 import {
-  Button,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -286,7 +285,7 @@ export function ThreadUsagePopover({
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         render={
-          <Button variant="ghost"
+          <button
             type="button"
             data-slot="thread-usage-summary"
             aria-label={
@@ -426,7 +425,7 @@ export function ThreadUsagePopover({
             aria-label="Usage breakdown views"
             className="mt-3 grid grid-cols-2 items-center gap-0.5 rounded-lg bg-secondary p-0.5"
           >
-            <Button variant="ghost"
+            <button
               type="button"
               role="tab"
               aria-selected={activeTab === "breakdown"}
@@ -439,8 +438,8 @@ export function ThreadUsagePopover({
               )}
             >
               Breakdown
-            </Button>
-            <Button variant="ghost"
+            </button>
+            <button
               type="button"
               role="tab"
               aria-selected={activeTab === "secondary"}
@@ -464,7 +463,7 @@ export function ThreadUsagePopover({
                   {subagents?.length ?? 0}
                 </span>
               )}
-            </Button>
+            </button>
           </div>
         )}
 
@@ -585,7 +584,7 @@ export function ThreadUsagePopover({
 
               if (row.navigable) {
                 return (
-                  <Button variant="ghost"
+                  <button
                     key={row.id}
                     type="button"
                     title={row.archived ? `${row.title} (archived)` : row.title}
@@ -596,7 +595,7 @@ export function ThreadUsagePopover({
                     className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors outline-none hover:bg-popover-hover focus-visible:ring-1 focus-visible:ring-ring/40"
                   >
                     {content}
-                  </Button>
+                  </button>
                 );
               }
 

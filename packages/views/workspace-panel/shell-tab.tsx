@@ -872,7 +872,7 @@ export function ShellTab({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button variant="ghost"
+                  <button
                     type="button"
                     aria-label="New shell"
                     onClick={onNewShell}
@@ -888,7 +888,7 @@ export function ShellTab({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button variant="ghost"
+                <button
                   type="button"
                   aria-label="Reconnect shell"
                   onClick={() => void handleReconnect()}

@@ -158,7 +158,7 @@ export function CloudDevicesRow(): React.JSX.Element {
  */
 export function NoDeviceRow({ onAddDevice }: { onAddDevice: () => void }): React.JSX.Element {
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       data-slot="no-device"
       onClick={onAddDevice}
@@ -166,6 +166,6 @@ export function NoDeviceRow({ onAddDevice }: { onAddDevice: () => void }): React
     >
       <Laptop className="size-3.5 shrink-0 text-muted-foreground-3" />
       <span>No devices yet. Add your computer to run threads on it.</span>
-    </Button>
+    </button>
   );
 }

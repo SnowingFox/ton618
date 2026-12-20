@@ -63,11 +63,8 @@ import {
   type TurnRecord,
 } from "@ton618/core";
 import {
-  Button,
   DotGridLoader,
   ErrorBoundary,
-  IconButton,
-  Input,
   LarkLogo,
   MarkdownImageResolverProvider,
   Skeleton,
@@ -2161,7 +2158,7 @@ function ThreadPageContent({
               }}
               className="flex items-center gap-1"
             >
-              <Input
+              <input
                 type="text"
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
@@ -2172,19 +2169,21 @@ function ThreadPageContent({
                 autoFocus
                 className="h-7 w-64 rounded-md border border-ring bg-field-bg px-2 text-label font-medium text-foreground outline-none"
               />
-              <IconButton
-                type="submit" label="Save title" size="icon-xs"
+              <button
+                type="submit"
+                aria-label="Save title"
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-success hover:bg-secondary"
               >
                 <Check className="size-3.5" />
-              </IconButton>
-              <IconButton
+              </button>
+              <button
                 type="button"
-                onClick={() => setEditingTitle(false)} label="Cancel rename" size="icon-xs"
+                onClick={() => setEditingTitle(false)}
+                aria-label="Cancel rename"
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary"
               >
                 <X className="size-3.5" />
-              </IconButton>
+              </button>
             </form>
           ) : (
             <div
@@ -2194,8 +2193,8 @@ function ThreadPageContent({
               className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-0.5"
             >
               {/* Permanent Thread tab */}
-              <Button
-                type="button" variant="ghost" shape="square"
+              <button
+                type="button"
                 role="tab"
                 aria-selected={isThreadTabActive}
                 onClick={() => {
@@ -2313,7 +2312,7 @@ function ThreadPageContent({
                     isThreadTabActive && "group-hover/title:opacity-100",
                   )}
                 />
-              </Button>
+              </button>
 
               {/* Files browser tab */}
               {workspace.filesTabOpen && threadId && (
@@ -2345,8 +2344,9 @@ function ThreadPageContent({
                 >
                   <FolderTree className="size-3.5 shrink-0 opacity-80" />
                   <span>Files</span>
-                  <IconButton
-                    type="button" label="Close Files tab" size="icon-xs"
+                  <button
+                    type="button"
+                    aria-label="Close Files tab"
                     onClick={(e) => {
                       e.stopPropagation();
                       closeWorkspaceTab(threadId, { kind: "files" });
@@ -2359,7 +2359,7 @@ function ThreadPageContent({
                     )}
                   >
                     <X className="size-3" />
-                  </IconButton>
+                  </button>
                 </div>
               )}
 
@@ -2410,8 +2410,9 @@ function ThreadPageContent({
                     >
                       {fileIconForName(fileName, "size-3.5")}
                       <span className="min-w-0 flex-1 truncate">{fileName}</span>
-                      <IconButton
-                        type="button" label={`Close ${fileName}`} size="icon-xs"
+                      <button
+                        type="button"
+                        aria-label={`Close ${fileName}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           closeWorkspaceTab(threadId, {
@@ -2427,7 +2428,7 @@ function ThreadPageContent({
                         )}
                       >
                         <X className="size-3" />
-                      </IconButton>
+                      </button>
                     </div>
                   );
                 })}
@@ -2467,8 +2468,9 @@ function ThreadPageContent({
                       {diffStats.fileCount}
                     </span>
                   )}
-                  <IconButton
-                    type="button" label="Close Changes tab" size="icon-xs"
+                  <button
+                    type="button"
+                    aria-label="Close Changes tab"
                     onClick={(e) => {
                       e.stopPropagation();
                       closeWorkspaceTab(threadId, { kind: "changes" });
@@ -2481,7 +2483,7 @@ function ThreadPageContent({
                     )}
                   >
                     <X className="size-3" />
-                  </IconButton>
+                  </button>
                 </div>
               )}
 
@@ -2534,8 +2536,9 @@ function ThreadPageContent({
                         )}
                       />
                       <span className="min-w-0 flex-1 truncate">{label}</span>
-                      <IconButton
-                        type="button" label={`Close browser tab ${label}`} size="icon-xs"
+                      <button
+                        type="button"
+                        aria-label={`Close browser tab ${label}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleCloseBrowserTab(browserTab.tabId);
@@ -2548,15 +2551,15 @@ function ThreadPageContent({
                         )}
                       >
                         <X className="size-3" />
-                      </IconButton>
+                      </button>
                     </div>
                   );
                 })}
 
               {/* `+ Browser`: open a browser tab for this thread */}
               {canOpenBrowser && (
-                <Button
-                  type="button" variant="ghost" shape="square"
+                <button
+                  type="button"
                   aria-label="New browser tab"
                   title="New browser tab"
                   data-slot="workspace-new-browser-tab"
@@ -2566,19 +2569,20 @@ function ThreadPageContent({
                   <Plus className="size-3" />
                   <Globe className="size-3.5" />
                   {!hasSecondaryTabs && <span>Browser</span>}
-                </Button>
+                </button>
               )}
 
               {/* Quick `+` tab button to browse & open another file */}
               {hasSecondaryTabs && threadId && thread?.targetId && effectiveCwd && (
-                <IconButton
-                  type="button" label="Open another file" size="icon-xs"
+                <button
+                  type="button"
+                  aria-label="Open another file"
                   title="Browse files"
                   onClick={() => openFilesTab(threadId, { focusFilter: true })}
                   className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   <Plus className="size-3.5" />
-                </IconButton>
+                </button>
               )}
             </div>
           )}
@@ -2766,8 +2770,8 @@ function ThreadPageContent({
                           )}
 
                           {activeApproval && approvalMinimized && (
-                            <Button
-                              type="button" variant="ghost" shape="square"
+                            <button
+                              type="button"
                               onClick={() => setMinimizedApprovalId(null)}
                               className={DOCK_PILL_CLASS}
                             >
@@ -2778,14 +2782,14 @@ function ThreadPageContent({
                                   ? ` (${pendingApprovals.length})`
                                   : ""}
                               </span>
-                            </Button>
+                            </button>
                           )}
 
                           {activeQuestion &&
                             (questionMinimized ||
                               activeTrayKind !== "question") && (
-                              <Button
-                                type="button" variant="ghost" shape="square"
+                              <button
+                                type="button"
                                 onClick={() => {
                                   setMinimizedQuestionId(null);
                                   if (activeApproval) {
@@ -2798,7 +2802,7 @@ function ThreadPageContent({
                               >
                                 <HelpCircle className="size-3.5 text-muted-foreground-2" />
                                 <span>Question</span>
-                              </Button>
+                              </button>
                             )}
 
                           {activePlan && planDock === "pill" && (
@@ -2806,8 +2810,8 @@ function ThreadPageContent({
                               data-slot="plan-pill"
                               className={cn(DOCK_PILL_CLASS, "group/plan-pill gap-1 pr-1")}
                             >
-                              <Button
-                                type="button" variant="ghost" shape="square"
+                              <button
+                                type="button"
                                 onClick={() => {
                                   setMinimizedPlanId(null);
                                   if (activeApproval) {
@@ -2825,21 +2829,22 @@ function ThreadPageContent({
                               >
                                 <FileText className="size-3.5 text-foreground/75" />
                                 <span>Plan</span>
-                              </Button>
-                              <IconButton
-                                type="button" label="Dismiss plan" size="icon-xs"
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Dismiss plan"
                                 title="Dismiss until the next plan"
                                 onClick={() => setDismissedPlanId(activePlan.planId)}
                                 className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 opacity-60 outline-none transition-[opacity,background-color] group-hover/plan-pill:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
                               >
                                 <X className="size-3" />
-                              </IconButton>
+                              </button>
                             </span>
                           )}
 
                           {jumpPresence.value && (
-                            <Button
-                              type="button" variant="ghost" shape="square"
+                            <button
+                              type="button"
                               onClick={() =>
                                 scrollToBottomRef.current?.("smooth")
                               }
@@ -2854,7 +2859,7 @@ function ThreadPageContent({
                             >
                               <ArrowDown className="size-3.5 shrink-0" />
                               <span>Scroll to end</span>
-                            </Button>
+                            </button>
                           )}
                         </div>
                       )}

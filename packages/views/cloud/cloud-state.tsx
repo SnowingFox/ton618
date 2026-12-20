@@ -1,8 +1,7 @@
 import * as React from "react";
 import { Check, Copy } from "lucide-react";
 import type { CloudSandbox } from "@ton618/core";
-import {
-  Button, DotGridLoader, cn, copyText, toast } from "@ton618/ui";
+import { DotGridLoader, cn, copyText, toast } from "@ton618/ui";
 import { cloudStateMeta, type CloudStateMeta } from "./cloud-model";
 
 /** History uses a muted mark for inactive states. Only Waking animates. */
@@ -85,7 +84,7 @@ export function CopyableId({
     return () => window.clearTimeout(id);
   }, [copied]);
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       data-slot="cloud-copy-id"
       aria-label={`Copy ${label} ${value}`}
@@ -114,6 +113,6 @@ export function CopyableId({
           )}
         />
       )}
-    </Button>
+    </button>
   );
 }

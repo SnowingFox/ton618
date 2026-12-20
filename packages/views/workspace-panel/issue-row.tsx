@@ -2,8 +2,7 @@ import { ThreadEntityChip } from "../entities";
 import * as React from "react";
 import { GitPullRequest } from "lucide-react";
 import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
-import {
-  Button, Skeleton, cn, toast } from "@ton618/ui";
+import { Skeleton, cn, toast } from "@ton618/ui";
 import {
   ISSUE_STATUS_LABEL,
   issueNeedsYou,
@@ -97,7 +96,7 @@ export function IssueOverviewRow({
         <StatusButton issue={issue} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <Button variant="ghost"
+        <button
           type="button"
           onFocus={warmCache}
           onClick={() => ctx.onOpenIssue(issue)}
@@ -107,15 +106,15 @@ export function IssueOverviewRow({
           )}
         >
           {issue.title}
-        </Button>
+        </button>
         <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
-          <Button variant="ghost"
+          <button
             type="button"
             className="shrink-0 cursor-pointer font-mono text-[11px] tabular-nums hover:underline"
             onClick={() => ctx.onOpenIssue(issue)}
           >
             {issue.code}
-          </Button>
+          </button>
           <span aria-hidden="true" className="shrink-0 px-0.5 text-muted-foreground-3">·</span>
           {owner.kind === "crew" ? (
             <ThreadEntityChip
@@ -268,7 +267,7 @@ export function IssueListRow({
         )}
       >
         <StatusButton issue={issue} />
-        <Button variant="ghost"
+        <button
           type="button"
           onFocus={warmCache}
           onClick={() => ctx.onOpenIssue(issue)}
@@ -292,10 +291,10 @@ export function IssueListRow({
           >
             {issue.title}
           </span>
-        </Button>
+        </button>
 
         {progress.total > 0 && (
-          <Button variant="ghost"
+          <button
             type="button"
             aria-expanded={expanded}
             aria-label={`${progress.done} of ${progress.total} sub-issues done`}
@@ -313,7 +312,7 @@ export function IssueListRow({
               {progress.done}/{progress.total}
             </span>
             <ExpandChevron open={expanded} className="size-2.5" />
-          </Button>
+          </button>
         )}
 
         {prs > 0 && (

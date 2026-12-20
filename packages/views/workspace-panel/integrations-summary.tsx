@@ -1,13 +1,12 @@
 import { ChevronRight, Plug } from "lucide-react";
 import { useBotIntegrations } from "@ton618/core";
-import {
-  Button, Skeleton } from "@ton618/ui";
+import { Skeleton } from "@ton618/ui";
 import { integrationSummaryLine } from "./integrations-model";
 
 export function IntegrationsSummarySection({ botId, onOpen }: { botId: string; onOpen: () => void }) {
   const query = useBotIntegrations(botId);
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       data-slot="integrations-summary-row"
       onClick={onOpen}
@@ -21,6 +20,6 @@ export function IntegrationsSummarySection({ botId, onOpen }: { botId: string; o
         </span>
       )}
       <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-2" />
-    </Button>
+    </button>
   );
 }

@@ -19,7 +19,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  IconButton,
   LarkLogo,
   Popover,
   PopoverContent,
@@ -249,11 +248,11 @@ function MemberRow({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <IconButton
+              <Button
                 type="button"
                 size="icon-xs"
                 variant="ghost"
-                label={`Options for ${member.name}`}
+                aria-label={`Options for ${member.name}`}
                 className="size-6 rounded-md text-muted-foreground-3 opacity-0 transition-opacity duration-150 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover/member:opacity-100 data-[popup-open]:opacity-100"
               />
             }

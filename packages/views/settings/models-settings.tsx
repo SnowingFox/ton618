@@ -6,8 +6,7 @@ import {
   useDiscoverProviders,
   useProbeQuotas,
 } from "@ton618/core";
-import {
-  Button, cn, toast } from "@ton618/ui";
+import { cn, toast } from "@ton618/ui";
 import { ConnectionsSection } from "./models/connections-section";
 import { GatewaySection } from "./models/gateway-section";
 import { ModelCatalogSection } from "./models/model-catalog-section";
@@ -69,7 +68,7 @@ export function ModelsSettings(): React.JSX.Element {
         title="Models"
         description="Manage provider connections, local relay status, and available models."
         actions={
-          <Button variant="ghost"
+          <button
             type="button"
             disabled={refreshing}
             onClick={handleRefresh}
@@ -82,7 +81,7 @@ export function ModelsSettings(): React.JSX.Element {
               )}
             />
             <span>{refreshing ? "Refreshing…" : "Refresh"}</span>
-          </Button>
+          </button>
         }
       />
       <ConnectionsSection

@@ -51,8 +51,6 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-  IconButton,
-  Input,
   CARD_CLASS,
   FIELD_CHIP,
   SEGMENT_CHIP,
@@ -62,7 +60,6 @@ import {
   SectionLabel,
   Skeleton,
   Switch,
-  Textarea,
   cn,
   toast,
 } from "@ton618/ui";
@@ -180,8 +177,8 @@ function SegmentSelect<T extends string | number>({
       <DropdownMenuTrigger
         disabled={disabled}
         render={
-          <Button
-            type="button" variant="ghost" shape="square"
+          <button
+            type="button"
             aria-label={label}
             className={cn(SEGMENT_CHIP, "cursor-pointer disabled:cursor-default")}
           />
@@ -243,7 +240,8 @@ function ScheduleTriggerRow({
         <CalendarClock className="size-(--icon-sm) text-muted-foreground-1" aria-hidden />
         On a schedule
       </span>
-      <SegmentSelect label="Repeat"
+      <SegmentSelect
+        label="Repeat"
         value={draft.preset}
         options={SCHEDULE_PRESETS}
         disabled={readOnly}
@@ -252,7 +250,8 @@ function ScheduleTriggerRow({
       {draft.preset === "weekly" && (
         <>
           <span className="text-caption text-muted-foreground-2">on</span>
-          <SegmentSelect label="Weekday"
+          <SegmentSelect
+            label="Weekday"
             value={draft.weekday}
             options={WEEKDAY_LABELS.map((l, i) => ({ id: i, label: l }))}
             disabled={readOnly}
@@ -264,7 +263,7 @@ function ScheduleTriggerRow({
         <>
           <span className="text-caption text-muted-foreground-2">at</span>
           <label className={FIELD_CHIP}>
-            <Input
+            <input
               type="time"
               aria-label="Time"
               value={draft.time}
@@ -279,7 +278,7 @@ function ScheduleTriggerRow({
       {draft.preset === "hourly" && (
         <>
           <span className="text-caption text-muted-foreground-2">at minute</span>
-          <Input
+          <input
             type="number"
             min={0}
             max={59}
@@ -292,7 +291,7 @@ function ScheduleTriggerRow({
         </>
       )}
       {draft.preset === "custom" && (
-        <Input
+        <input
           aria-label="Cron expression"
           value={draft.cron}
           disabled={readOnly}
@@ -306,7 +305,8 @@ function ScheduleTriggerRow({
         />
       )}
       {draft.preset !== "hourly" && (
-        <SegmentSelect label="Timezone"
+        <SegmentSelect
+          label="Timezone"
           value={draft.timezone}
           options={zoneOptions(draft.timezone)}
           disabled={readOnly}
@@ -320,13 +320,14 @@ function ScheduleTriggerRow({
         />
       )}
       {!readOnly && (
-        <IconButton
-          type="button" label="Remove trigger" size="icon-xs"
+        <button
+          type="button"
+          aria-label="Remove trigger"
           onClick={onRemove}
           className="ml-auto inline-flex size-7 items-center justify-center rounded-[4px] text-muted-foreground-2 transition-colors duration-100 hover:bg-secondary hover:text-foreground"
         >
           <X className="size-(--icon-sm)" aria-hidden />
-        </IconButton>
+        </button>
       )}
       {problem && <p className="basis-full pl-6 text-caption text-destructive">{problem}</p>}
     </div>
@@ -352,7 +353,7 @@ function OnceTriggerRow({
         Once
       </span>
       <span className="text-caption text-muted-foreground-2">at</span>
-      <Input
+      <input
         type="datetime-local"
         aria-label="Run at"
         value={local}
@@ -364,13 +365,14 @@ function OnceTriggerRow({
         className="h-7 rounded-[4px] border-[0.5px] border-border-2 bg-card px-2 text-caption font-medium tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
       />
       {!readOnly && (
-        <IconButton
-          type="button" label="Remove trigger" size="icon-xs"
+        <button
+          type="button"
+          aria-label="Remove trigger"
           onClick={onRemove}
           className="ml-auto inline-flex size-7 items-center justify-center rounded-[4px] text-muted-foreground-2 transition-colors duration-100 hover:bg-secondary hover:text-foreground"
         >
           <X className="size-(--icon-sm)" aria-hidden />
-        </IconButton>
+        </button>
       )}
     </div>
   );
@@ -403,7 +405,7 @@ function TriggersCard({
         action={
           !readOnly && (!hasSchedule || !hasOnce) ? (
             <DropdownMenu>
-              <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="sm" className="gap-1" data-slot="add-trigger" />}>
+              <DropdownMenuTrigger render={<button type="button" className="inline-flex items-center gap-1" data-slot="add-trigger" />}>
                 <Plus className="size-(--icon-sm)" aria-hidden />
                 Add trigger
               </DropdownMenuTrigger>
@@ -535,13 +537,13 @@ function EventsCard({ runs, automation }: { runs: AutomationRun[]; automation: A
               <RunRow key={r.id} run={r} />
             ))}
             {runs.length > visible.length && (
-              <Button
-                type="button" variant="ghost" shape="square"
+              <button
+                type="button"
                 onClick={() => setShowAll(true)}
                 className="w-full px-4 py-2 text-center text-caption text-muted-foreground-2 transition-colors duration-100 hover:text-foreground"
               >
                 Show {runs.length - visible.length} more
-              </Button>
+              </button>
             )}
           </div>
         )}
@@ -737,7 +739,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
   const actions = automation ? (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label="More" data-slot="automation-more" />}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" data-slot="automation-more" />}>
           <Ellipsis aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
@@ -782,7 +784,8 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
           {automation.canEdit && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive"
+              <DropdownMenuItem
+                variant="destructive"
                 onClick={() =>
                   del.mutate(automation.id, {
                     onSuccess: () => {
@@ -836,7 +839,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
             {/* Title + meta (the issue detail's look) */}
             <div className="flex flex-col gap-1">
-              <Input
+              <input
                 aria-label="Name"
                 value={draft.name}
                 readOnly={readOnly}
@@ -893,7 +896,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
                 {automation.enabled ? "Active" : "Off"}
               </label>
               <DropdownMenu>
-                <DropdownMenuTrigger disabled={readOnly} render={<Button type="button" variant="ghost" shape="square" className={CHIP} data-slot="automation-mode" />}>
+                <DropdownMenuTrigger disabled={readOnly} render={<button type="button" className={CHIP} data-slot="automation-mode" />}>
                   <MessageSquare aria-hidden className="text-muted-foreground-1" />
                   {threadModeLabel(draft.threadMode)}
                   {!readOnly && <ChipChevron />}
@@ -918,7 +921,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
                 {runAs?.name || automation.runAs.name || "Run as"}
               </span>
               <DropdownMenu>
-                <DropdownMenuTrigger disabled={readOnly} render={<Button type="button" variant="ghost" shape="square" className={CHIP} data-slot="automation-model" />}>
+                <DropdownMenuTrigger disabled={readOnly} render={<button type="button" className={CHIP} data-slot="automation-model" />}>
                   <MessageSquare aria-hidden className="text-muted-foreground-1" />
                   {model?.name || (draft.modelKey ? draft.modelKey : "Thread's current model")}
                   {!readOnly && <ChipChevron />}
@@ -944,7 +947,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
                 </DropdownMenuContent>
               </DropdownMenu>
               <DropdownMenu>
-                <DropdownMenuTrigger disabled={readOnly} render={<Button type="button" variant="ghost" shape="square" className={cn(CHIP, "px-2")} aria-label="More settings" data-slot="automation-more-settings" />}>
+                <DropdownMenuTrigger disabled={readOnly} render={<button type="button" className={cn(CHIP, "px-2")} aria-label="More settings" data-slot="automation-more-settings" />}>
                   {draft.maxRunsPerDay > 0 ? (
                     <span className="tabular-nums">Up to {draft.maxRunsPerDay}/day</span>
                   ) : (
@@ -983,7 +986,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
                   <span className="text-label text-muted-foreground-1">Turned off: {automation.disabledReason}</span>
                 )}
               </div>
-              <Textarea
+              <textarea
                 aria-label="Description"
                 value={draft.description}
                 readOnly={readOnly}
@@ -1000,7 +1003,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
             <section className="flex flex-col gap-2" data-slot="automation-instructions">
               <SectionLabel>Instructions</SectionLabel>
               <div className={cn(CARD_CLASS, "focus-within:ring-1 focus-within:ring-border-3")}>
-                <Textarea
+                <textarea
                   aria-label="Instructions"
                   value={draft.instructions}
                   readOnly={readOnly}
@@ -1009,7 +1012,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
                 />
                 <div className="flex items-center gap-2 border-t-[0.5px] border-border-1 px-4 py-2">
                   <span className="shrink-0 text-caption text-muted-foreground-2">Run only when</span>
-                  <Input
+                  <input
                     aria-label="Run only when"
                     value={draft.preflight}
                     readOnly={readOnly}

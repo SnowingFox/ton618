@@ -1,8 +1,7 @@
 import * as React from "react";
 import { CircleDollarSign, MoreHorizontal, Repeat, Target } from "lucide-react";
 import { useDecideOutcomeBudget, type Outcome, type OutcomeBudgetPeriod } from "@ton618/core";
-import { IconButton,  Input,
-  Textarea,
+import {
   Button,
   DotGridLoader,
   DropdownMenu,
@@ -105,7 +104,7 @@ function MoneyFigure({
   return (
     <>
       <span className={cn(NUMBER, "text-muted-foreground-2")}>$</span>
-      <Input
+      <input
         data-slot="budget-inline-input"
         aria-label={label}
         inputMode="decimal"
@@ -185,17 +184,17 @@ export function DecisionNote({ d, placeholder }: { d: BudgetDecision; placeholde
   if (d.mode === "idle") return null;
   if (!d.noteOpen) {
     return (
-      <Button variant="ghost"
+      <button
         type="button"
         onClick={() => d.setNoteOpen(true)}
         className="w-fit cursor-pointer text-caption text-muted-foreground-2 outline-none hover:text-foreground focus-visible:text-foreground"
       >
         Add a note
-      </Button>
+      </button>
     );
   }
   return (
-    <Textarea
+    <textarea
       data-slot="budget-note"
       autoFocus
       rows={1}
@@ -247,7 +246,7 @@ export function DecisionActions({
       </Button>
       {d.mode === "idle" ? (
         <DropdownMenu>
-          <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label="More budget choices" disabled={d.busy} />}>
+          <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More budget choices" disabled={d.busy} />}>
             <MoreHorizontal />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-44">

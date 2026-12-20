@@ -20,7 +20,7 @@ import {
   useAutomations,
   type Automation,
 } from "@ton618/core";
-import { Button,
+import {
   DotGridLoader,
   DurationRoll,
   Skeleton,
@@ -523,7 +523,7 @@ function OverviewSubagentRow({
     getSubagentStatusText(status);
 
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       onClick={() => onOpenSubagent(entry.task.taskId)}
       className="flex w-full cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
@@ -555,7 +555,7 @@ function OverviewSubagentRow({
           {formatDuration(duration)}
         </span>
       )}
-    </Button>
+    </button>
   );
 }
 
@@ -784,13 +784,13 @@ export function BotOverview({
                 ))}
                 {(progressHidden > 0 || showAllProgress) &&
                   sections.inProgress.length > IN_PROGRESS_LIMIT && (
-                    <Button variant="ghost"
+                    <button
                       type="button"
                       onClick={() => setShowAllProgress((v) => !v)}
                       className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-caption font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
                     >
                       {showAllProgress ? "Show less" : `Show ${progressHidden} more`}
-                    </Button>
+                    </button>
                   )}
               </>
             )}
@@ -853,7 +853,7 @@ export function BotOverview({
 
                 {(hiddenCompletedThreads > 0 || showAllCompletedThreads) &&
                   partitionedThreads.completed.length > COMPLETED_TAIL_LIMIT && (
-                    <Button variant="ghost"
+                    <button
                       type="button"
                       onClick={() => setShowAllCompletedThreads((v) => !v)}
                       className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
@@ -861,7 +861,7 @@ export function BotOverview({
                       {showAllCompletedThreads
                         ? "Show less"
                         : `Show ${hiddenCompletedThreads} more`}
-                    </Button>
+                    </button>
                   )}
               </>
             )}
@@ -937,7 +937,7 @@ export function BotOverview({
                   ))}
                   {(hiddenCompletedSubagents > 0 || showAllCompletedSubagents) &&
                     subagentEntries.completed.length > COMPLETED_TAIL_LIMIT && (
-                      <Button variant="ghost"
+                      <button
                         type="button"
                         onClick={() => setShowAllCompletedSubagents((v) => !v)}
                         className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
@@ -945,7 +945,7 @@ export function BotOverview({
                         {showAllCompletedSubagents
                           ? "Show less"
                           : `Show ${hiddenCompletedSubagents} more`}
-                      </Button>
+                      </button>
                     )}
                 </>
               )}

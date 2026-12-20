@@ -7,8 +7,7 @@ import {
   type Issue,
   type Thread,
 } from "@ton618/core";
-import {
-  Button, Skeleton, cn } from "@ton618/ui";
+import { Skeleton, cn } from "@ton618/ui";
 import { AppLink } from "../navigation";
 import { ISSUE_STATUS_LABEL, issueNeedsYou, isIssueClosed } from "./issue-model";
 import { BotAvatar, IssueStatusIcon, type BotIdentity } from "./issue-primitives";
@@ -72,7 +71,7 @@ function IssueContextRow({
   const needsYou = issueNeedsYou(issue);
   const statusLabel = needsYou ? "Needs you" : (ISSUE_STATUS_LABEL[issue.status] ?? issue.status);
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       data-slot="thread-context-issue"
       data-issue-code={issue.code}
@@ -99,7 +98,7 @@ function IssueContextRow({
       >
         {issue.title}
       </span>
-    </Button>
+    </button>
   );
 }
 
@@ -207,13 +206,13 @@ export function ThreadContextSection({
       )}
 
       {hiddenIssues > 0 && (
-        <Button variant="ghost"
+        <button
           type="button"
           onClick={onOpenIssuesTab}
           className="ml-[60px] w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
         >
           {hiddenIssues} more
-        </Button>
+        </button>
       )}
 
       {hasParentRow &&

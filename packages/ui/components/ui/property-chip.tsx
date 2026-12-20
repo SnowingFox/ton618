@@ -12,7 +12,7 @@ import { cn } from "../../lib/utils"
 const CHIP_BASE =
   "inline-flex h-7 max-w-full shrink-0 items-center gap-1.5 rounded-[4px] border-[0.5px] border-border-2 bg-button px-2 text-caption font-medium text-foreground shadow-[inset_0_1px_0_var(--highlight-top),var(--sh-plate)]"
 
-export const PROPERTY_CHIP = `${CHIP_BASE} cursor-pointer outline-none transition-[color,background-color,box-shadow,transform,filter] duration-[120ms] hover:bg-button-hover aria-expanded:bg-button-hover active:scale-[.97] active:brightness-97 focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-55`
+export const PROPERTY_CHIP = `${CHIP_BASE} cursor-pointer outline-none transition-colors duration-100 hover:bg-button-hover aria-expanded:bg-button-hover active:brightness-97 focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-55`
 
 /** A static chip (no hover, default cursor). */
 export const PROPERTY_CHIP_STATIC = CHIP_BASE
@@ -22,7 +22,7 @@ export const PROPERTY_CHIP_STATIC = CHIP_BASE
  * no border, xs control height, 12px text. Pair a muted word ("at", "in") before the value.
  */
 export const SEGMENT_CHIP =
-  "inline-flex h-(--h-control-xs) shrink-0 items-center gap-1 rounded-[4px] bg-secondary px-2 text-caption font-medium text-foreground outline-none transition-[color,background-color,transform] duration-[120ms] hover:bg-secondary-hover active:scale-[.97] focus-visible:ring-2 focus-visible:ring-ring/25"
+  "inline-flex h-(--h-control-xs) shrink-0 items-center gap-1 rounded-[4px] bg-secondary px-2 text-caption font-medium text-foreground outline-none transition-colors duration-100 hover:bg-secondary-hover focus-visible:ring-2 focus-visible:ring-ring/25"
 
 /** A small input field in a card row (time, count): input fill + 0.5px border-2. */
 export const FIELD_CHIP =

@@ -15,7 +15,7 @@ import { cn } from "../../lib/utils"
  * re-open, hover-switching between sibling menus) skip the transition.
  */
 export const OVERLAY_MENU_CLASS =
-  "z-50 max-h-[min(60dvh,var(--available-height))] min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-(--radius-overlay) border-[0.5px] border-border-2 bg-popover p-1 text-popover-foreground shadow-overlay outline-none transition-[opacity,scale] duration-[160ms] ease-out-quint data-[ending-style]:duration-[120ms] data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 data-[instant]:transition-none motion-reduce:data-[ending-style]:scale-100 motion-reduce:data-[starting-style]:scale-100"
+  "z-50 max-h-[min(60dvh,var(--available-height))] min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-(--radius-overlay) border-[0.5px] border-border-2 bg-popover p-1 text-popover-foreground shadow-overlay outline-none transition-[opacity,scale] duration-fast ease-out-quint data-[ending-style]:duration-exit data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 data-[instant]:transition-none motion-reduce:data-[ending-style]:scale-100 motion-reduce:data-[starting-style]:scale-100"
 
 /**
  * One menu row: menu-row height (single-line rows land exactly on it; two-line rows grow), 8px gap and x-padding, a 4px highlight, normal-weight
@@ -23,7 +23,7 @@ export const OVERLAY_MENU_CLASS =
  * icon with the muted destructive token and the highlight with its soft wash; never a fill.
  */
 export const MENU_ROW_CLASS =
-  "relative flex min-h-(--h-menu-row) cursor-default items-center gap-2 rounded-[4px] px-2 py-1 text-label font-normal text-foreground outline-hidden select-none transition-colors duration-[120ms] data-[highlighted]:bg-popover-hover data-[highlighted]:text-foreground data-[popup-open]:bg-popover-hover data-[inset=true]:pl-8 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&_svg:not([class*='text-'])]:text-icon-muted [&_svg:not([class*='size-'])]:size-(--icon-sm)"
+  "relative flex min-h-(--h-menu-row) cursor-default items-center gap-2 rounded-[4px] px-2 py-1 text-label font-normal text-foreground outline-hidden select-none transition-colors duration-100 data-[highlighted]:bg-popover-hover data-[highlighted]:text-foreground data-[popup-open]:bg-popover-hover data-[inset=true]:pl-8 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&_svg:not([class*='text-'])]:text-icon-muted [&_svg:not([class*='size-'])]:size-(--icon-sm)"
 
 const MENU_ROW_DANGER_CLASS =
   "data-[variant=destructive]:text-destructive data-[variant=destructive]:data-[highlighted]:bg-destructive-soft data-[variant=destructive]:data-[highlighted]:text-destructive data-[variant=destructive]:[&_svg]:text-destructive"
@@ -126,11 +126,6 @@ function DropdownMenuItem({
       {...props}
     />
   )
-}
-
-export type DropdownMenuItemProps = MenuPrimitive.Item.Props & {
-  inset?: boolean
-  variant?: "default" | "destructive"
 }
 
 function DropdownMenuSub({ ...props }: MenuPrimitive.SubmenuRoot.Props) {

@@ -12,7 +12,8 @@ import {
   type Connector,
   type ConnectorLinkedAccount,
 } from "@ton618/core";
-import { IconButton, Button,
+import {
+  Button,
   DotGridLoader,
   EmptyState,
   LarkLogo,
@@ -220,12 +221,12 @@ function RowControls({
         {/* Fixed width so "Test" → "Testing…" never shifts the row. */}
         <span className="inline-block min-w-[6ch] text-left">{a.test.isPending ? "Testing…" : "Test"}</span>
       </Button>
-      <IconButton type="button" variant="ghost" size="icon-xs" label={`Edit ${c.name}`} onClick={onEdit}>
+      <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${c.name}`} onClick={onEdit}>
         <Pencil className="size-3.5" />
-      </IconButton>
-      <IconButton type="button" variant="ghost" size="icon-xs" label={`Remove ${c.name}`} onClick={a.remove}>
+      </Button>
+      <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${c.name}`} onClick={a.remove}>
         <Trash2 className="size-3.5 text-destructive" />
-      </IconButton>
+      </Button>
       <Switch
         checked={c.enabled}
         aria-label={c.enabled ? "Disable" : "Enable"}
@@ -250,7 +251,7 @@ function LarkBotRow({
   const captainName = captain?.title || c.botName || c.botId.slice(0, 8);
   const botName = c.lark?.botName || c.name;
   return (
-    <Button variant="ghost"
+    <button
       type="button"
       data-slot="lark-bot-row"
       onClick={() => openCaptainSettings(c.botId, "integrations")}
@@ -286,7 +287,7 @@ function LarkBotRow({
         </span>
       </span>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground-1" />
-    </Button>
+    </button>
   );
 }
 
@@ -337,9 +338,9 @@ function YourLinkedAccounts(): React.JSX.Element {
         ) : q.error ? (
           <div className="px-4 py-3 text-caption text-muted-foreground-2">
             Couldn’t load linked accounts.{" "}
-            <Button variant="ghost" type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void q.refetch()}>
+            <button type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void q.refetch()}>
               Retry
-            </Button>
+            </button>
           </div>
         ) : list.length === 0 ? (
           <div className="px-4 py-3 text-caption text-muted-foreground-2">None. Message a captain’s bot in Feishu to link yours.</div>

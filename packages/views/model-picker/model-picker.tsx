@@ -15,9 +15,6 @@ import {
 } from "@ton618/core";
 import {
   AutoHeight,
-  Button,
-  IconButton,
-  Input,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -29,6 +26,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
+  buttonVariants,
 } from "@ton618/ui";
 import {
   HARNESS_META,
@@ -760,8 +758,8 @@ export function ModelPicker({
               ? "Connect a subscription or an API key that supports this harness."
               : "Connect a subscription, an API key or the Official gateway that supports this harness."}
           </span>
-          <Button
-            type="button" variant="secondary" size="xs"
+          <button
+            type="button"
             onClick={() => {
               setOpen(false);
               nav.push("/settings/models");
@@ -769,7 +767,7 @@ export function ModelPicker({
             className="mt-1 inline-flex h-7 cursor-pointer items-center rounded-md bg-secondary px-2.5 text-caption font-medium text-foreground transition-colors hover:bg-secondary-hover"
           >
             Open Settings → Models
-          </Button>
+          </button>
         </div>
       );
     }
@@ -889,9 +887,9 @@ export function ModelPicker({
   if (isMobile) {
     return (
       <>
-        <Button
+        <button
           ref={triggerRef}
-          type="button" variant="ghost" shape="square"
+          type="button"
           disabled={disabled}
           data-slot="model-picker-trigger"
           aria-label="Model"
@@ -899,7 +897,7 @@ export function ModelPicker({
           className={triggerClass}
         >
           {triggerContent}
-        </Button>
+        </button>
 
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetContent
@@ -910,30 +908,31 @@ export function ModelPicker({
           >
             {/* Full-screen header: Close / Title / Done */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-1 px-3 py-2.5">
-              <Button
-                type="button" variant="ghost" shape="square"
+              <button
+                type="button"
                 data-slot="model-picker-close"
                 onClick={() => setOpen(false)}
                 className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
               >
                 <X className="size-3.5" />
                 <span>Close</span>
-              </Button>
+              </button>
               <SheetTitle className="text-body font-medium text-foreground">
                 Select model
               </SheetTitle>
-              <Button
-                type="button" variant="secondary" size="sm"
+              <button
+                type="button"
                 data-slot="model-picker-done"
                 onClick={() => setOpen(false)}
+                className={buttonVariants({ variant: "plate" })}
               >
                 Done
-              </Button>
+              </button>
             </div>
 
             {/* Search + group-by */}
             <div className="flex shrink-0 items-center gap-1 border-b border-border-1 px-2.5 py-1.5">
-              <Input
+              <input
                 ref={searchRef}
                 type="text"
                 value={search}
@@ -947,23 +946,24 @@ export function ModelPicker({
                 className="h-9 w-full min-w-0 bg-transparent px-1.5 text-label text-foreground outline-none focus-visible:outline-none placeholder:text-muted-foreground-3"
               />
               {search && (
-                <IconButton
-                  type="button" label="Clear search" size="icon-sm"
+                <button
+                  type="button"
+                  aria-label="Clear search"
                   onClick={() => setSearch("")}
                   className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                 >
                   <X className="size-3.5" />
-                </IconButton>
+                </button>
               )}
-              <Button
-                type="button" variant="secondary" shape="square"
+              <button
+                type="button"
                 aria-label="Group by"
                 onClick={handleGroupingToggle}
                 className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-secondary px-2 text-xs font-medium whitespace-nowrap text-foreground"
               >
                 <Layers className="size-3.5 text-muted-foreground-1" />
                 {modelGrouping === "route" ? "By route" : "By provider"}
-              </Button>
+              </button>
             </div>
 
             {/* Left rail + model list */}
@@ -985,9 +985,10 @@ export function ModelPicker({
                     className="flex min-h-0 flex-1 scrollbar-hide flex-col items-center gap-0.5 overflow-y-auto px-1 py-1.5"
                   >
                     {railGroups.map((group) => (
-                      <IconButton
+                      <button
                         key={group.id}
-                        type="button" label={group.label} size="icon-sm"
+                        type="button"
+                        aria-label={group.label}
                         aria-current={activeAnchor === group.id}
                         data-mark={group.id}
                         className={cn(
@@ -998,7 +999,7 @@ export function ModelPicker({
                         )}
                       >
                         <GroupIcon group={group} className="size-4" />
-                      </IconButton>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -1041,9 +1042,9 @@ export function ModelPicker({
       <PopoverTrigger
         disabled={disabled}
         render={
-          <Button
+          <button
             ref={triggerRef}
-            type="button" variant="ghost" shape="square"
+            type="button"
             data-slot="model-picker-trigger"
             aria-label="Model"
             className={triggerClass}
@@ -1084,7 +1085,7 @@ export function ModelPicker({
               scrolled ? "border-border-1" : "border-transparent",
             )}
           >
-            <Input
+            <input
               ref={searchRef}
               type="text"
               value={search}
@@ -1100,8 +1101,8 @@ export function ModelPicker({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
-                    type="button" variant="ghost" shape="square"
+                  <button
+                    type="button"
                     tabIndex={-1}
                     aria-label="Group by"
                     onMouseDown={(e) => e.preventDefault()}
@@ -1179,9 +1180,10 @@ export function ModelPicker({
                 <Tooltip key={group.id}>
                   <TooltipTrigger
                     render={
-                      <IconButton
+                      <button
                         type="button"
-                        tabIndex={-1} label={group.label} size="icon-sm"
+                        tabIndex={-1}
+                        aria-label={group.label}
                         aria-current={activeAnchor === group.id}
                         data-mark={group.id}
                         className={cn(

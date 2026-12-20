@@ -1,7 +1,7 @@
 import * as React from "react";
 import { LogOut, Moon, Sun } from "lucide-react";
 import { resolveThemeMode, useThemeStore } from "@ton618/core";
-import { IconButton, BayerDitherCanvas, Button, Ton618Wordmark, cn } from "@ton618/ui";
+import { BayerDitherCanvas, Button, Ton618Wordmark, cn } from "@ton618/ui";
 
 /**
  * Quiet Bayer-dither backdrop for bare routes (onboarding, invitations, CLI
@@ -35,12 +35,12 @@ export function BareRouteTopBar({
     <header className="relative z-10 flex h-14 shrink-0 items-center justify-between px-4 sm:px-8">
       <Ton618Wordmark markSize={18} className="text-label" />
       <div className="flex items-center gap-1">
-        <IconButton
+        <Button
           type="button"
           variant="ghost"
           size="icon-sm"
           onClick={() => setThemeMode(resolvedTheme === "dark" ? "light" : "dark")}
-          label={
+          aria-label={
             resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"
           }
           className="text-muted-foreground-1 hover:text-foreground"
@@ -50,7 +50,7 @@ export function BareRouteTopBar({
           ) : (
             <Moon className="size-3.5" />
           )}
-        </IconButton>
+        </Button>
         {onSignOut && (
           <Button
             type="button"

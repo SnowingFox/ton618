@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Check, ChevronRight, Copy } from "lucide-react";
 import { useDevToolStore } from "@ton618/core";
-import { Button, IconButton, copyText } from "@ton618/ui";
+import { copyText } from "@ton618/ui";
 
 export function Folder({
   title,
@@ -15,9 +15,8 @@ export function Folder({
   const open = useDevToolStore((state) => !state.closedFolders.includes(title));
   return (
     <section className="tdt-folder" data-testid={`devtool-folder-${title}`}>
-      <Button
+      <button
         type="button"
-        variant="ghost"
         className="tdt-folder-title"
         aria-expanded={open}
         onClick={() => useDevToolStore.getState().toggleFolder(title)}
@@ -25,7 +24,7 @@ export function Folder({
         <ChevronRight aria-hidden="true" size={12} />
         <span>{title}</span>
         {trailing === undefined ? null : <span className="tdt-folder-trailing">{trailing}</span>}
-      </Button>
+      </button>
       {open ? <div className="tdt-folder-body">{children}</div> : null}
     </section>
   );
@@ -81,9 +80,8 @@ export function DevButton({
   testId?: string;
 }): React.JSX.Element {
   return (
-    <Button
+    <button
       type="button"
-      variant="ghost"
       className={className ? `tdt-button ${className}` : "tdt-button"}
       data-danger={danger || undefined}
       data-active={active || undefined}
@@ -94,7 +92,7 @@ export function DevButton({
       onClick={onClick}
     >
       {children}
-    </Button>
+    </button>
   );
 }
 
@@ -123,16 +121,16 @@ export function useCopied(): [boolean, (text: string) => Promise<boolean>] {
 function CopyButton({ label, text }: { label: string; text: string }): React.JSX.Element {
   const [copied, copy] = useCopied();
   return (
-    <IconButton
-      size="icon-xs"
-      label={label}
-      tooltip={label}
+    <button
+      type="button"
       className="tdt-icon-button"
       data-small=""
+      aria-label={label}
+      title={label}
       onClick={() => void copy(text)}
     >
       {copied ? <Check aria-hidden="true" size={11} /> : <Copy aria-hidden="true" size={11} />}
-    </IconButton>
+    </button>
   );
 }
 

@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import type { TurnAttachment } from "@ton618/core";
-import { Button, Dialog, DialogContent, DialogTitle, IconButton, Input, cn } from "@ton618/ui";
+import { Dialog, DialogContent, DialogTitle, cn } from "@ton618/ui";
 import {
   formatFileSize,
   formatMiddleEllipsisFilename,
@@ -31,7 +31,7 @@ import {
 } from "./attachments";
 import { isMentionAttachmentKind } from "./mention-model";
 
-/** Hidden `<Input type=file>` behind a composer's "+" attach button. */
+/** Hidden `<input type=file>` behind a composer's "+" attach button. */
 export function AttachmentFileInput({
   inputRef,
   onChange,
@@ -42,7 +42,7 @@ export function AttachmentFileInput({
   slot?: string;
 }): React.JSX.Element {
   return (
-    <Input
+    <input
       ref={inputRef}
       type="file"
       multiple
@@ -315,8 +315,8 @@ function ImageAttachmentTile({
         isError ? "border-destructive/50" : "border-border-2",
       )}
     >
-      <Button
-        type="button" variant="ghost" shape="square"
+      <button
+        type="button"
         onClick={() => {
           if (imgSrc) onPreview(item);
         }}
@@ -351,27 +351,29 @@ function ImageAttachmentTile({
                 progress={item.progress}
                 indeterminate={item.stage !== "uploading" || progressPct === 0}
                 size={15}
-                strokeWidth={1.45} label={progressLabel}
+                strokeWidth={1.45}
+                label={progressLabel}
                 slot={`${slotPrefix}-attachment-progress`}
               />
             </span>
           </span>
         )}
-      </Button>
+      </button>
 
       {canRetry ? (
-        <IconButton
+        <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             onRetry?.(item.id);
-          }} label={`Retry ${item.name}`} size="icon-xs"
+          }}
+          aria-label={`Retry ${item.name}`}
           title={item.error ? `${item.error} Click to retry.` : "Retry"}
           data-slot={`${slotPrefix}-attachment-retry`}
           className="absolute inset-0 m-auto inline-flex size-[22px] cursor-pointer items-center justify-center rounded-full border-[0.5px] border-destructive/40 bg-card/90 text-destructive transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
         >
           <RotateCcw className="size-2.5" strokeWidth={1.9} />
-        </IconButton>
+        </button>
       ) : isError && imgSrc ? (
         <span
           aria-hidden="true"
@@ -382,12 +384,13 @@ function ImageAttachmentTile({
       ) : null}
 
       {onRemove && (
-        <IconButton
+        <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             onRemove(item.id);
-          }} label={`Remove ${item.name}`} size="icon-xs"
+          }}
+          aria-label={`Remove ${item.name}`}
           data-slot={`${slotPrefix}-attachment-remove`}
           className={cn(
             "absolute top-1 right-1 inline-flex size-3.5 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-border-2 bg-card/90 text-muted-foreground-1 backdrop-blur-[2px] transition-all hover:bg-card hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
@@ -395,7 +398,7 @@ function ImageAttachmentTile({
           )}
         >
           <X className="size-2" strokeWidth={2.2} />
-        </IconButton>
+        </button>
       )}
     </div>
   );
@@ -444,7 +447,8 @@ function FileAttachmentCard({
             progress={item.progress}
             indeterminate={!isUploading || progressPct === 0}
             size={18}
-            strokeWidth={1.45} label={progressLabel}
+            strokeWidth={1.45}
+            label={progressLabel}
             slot={`${slotPrefix}-attachment-progress`}
           />
         ) : isError ? (
@@ -477,15 +481,15 @@ function FileAttachmentCard({
                 {formatConciseAttachmentError(item.error)}
               </span>
               {canRetry && (
-                <Button
-                  type="button" variant="link" size="xs"
+                <button
+                  type="button"
                   onClick={() => onRetry?.(item.id)}
                   aria-label={`Retry ${item.name}`}
                   data-slot={`${slotPrefix}-attachment-retry`}
                   className="shrink-0 cursor-pointer font-medium text-foreground/85 underline decoration-border-3 underline-offset-2 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
                   Retry
-                </Button>
+                </button>
               )}
             </>
           ) : (
@@ -496,14 +500,15 @@ function FileAttachmentCard({
 
       {/* Right quiet inline remove button */}
       {onRemove && (
-        <IconButton
+        <button
           type="button"
-          onClick={() => onRemove(item.id)} label={`Remove ${item.name}`} size="icon-xs"
+          onClick={() => onRemove(item.id)}
+          aria-label={`Remove ${item.name}`}
           data-slot={`${slotPrefix}-attachment-remove`}
           className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
         >
           <X className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
+        </button>
       )}
     </div>
   );
@@ -564,7 +569,8 @@ export const AttachmentLightbox = React.memo(function AttachmentLightbox({
                       progress={progress}
                       indeterminate={stage !== "uploading" || progressPct === 0}
                       size={12}
-                      strokeWidth={1.5} label={stage === "uploading" ? `Uploading ${progressPct}%` : "Preparing"}
+                      strokeWidth={1.5}
+                      label={stage === "uploading" ? `Uploading ${progressPct}%` : "Preparing"}
                     />
                     <span>{stage === "uploading" ? `Uploading ${progressPct}%` : "Preparing…"}</span>
                   </span>
@@ -575,8 +581,8 @@ export const AttachmentLightbox = React.memo(function AttachmentLightbox({
                   </span>
                 )}
                 {onRemove && (
-                  <Button
-                    type="button" variant="ghost" size="xs"
+                  <button
+                    type="button"
                     onClick={() => {
                       const id = attachment.id;
                       onClose();
@@ -586,7 +592,7 @@ export const AttachmentLightbox = React.memo(function AttachmentLightbox({
                   >
                     <Trash2 className="size-3" />
                     <span>Remove</span>
-                  </Button>
+                  </button>
                 )}
               </div>
             </div>

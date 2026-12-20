@@ -24,8 +24,6 @@ import {
 } from "@ton618/core";
 import {
   Button,
-  IconButton,
-  Input,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -559,7 +557,7 @@ export function IssuesPage(): React.JSX.Element {
             {searchOpen && (
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground-3" />
-                <Input
+                <input
                   autoFocus
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -571,16 +569,17 @@ export function IssuesPage(): React.JSX.Element {
                   }}
                   placeholder="Search issues by code, title, or label…"
                   aria-label="Search issues"
-                  className={cn("h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card pr-7 pl-8 text-caption text-foreground shadow-none outline-none placeholder:text-muted-foreground-3", fieldFocus)}
+                  className={cn("h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card pr-7 pl-8 text-caption text-foreground outline-none placeholder:text-muted-foreground-3", fieldFocus)}
                 />
                 {search && (
-                  <IconButton
-                    type="button" label="Clear search" size="icon-xs"
+                  <button
+                    type="button"
+                    aria-label="Clear search"
                     onClick={() => setSearch("")}
-                    className="absolute right-2 size-4 rounded-sm px-0 text-muted-foreground-3 hover:text-foreground"
+                    className="absolute right-2 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
                   >
                     <X className="size-3" />
-                  </IconButton>
+                  </button>
                 )}
               </div>
             )}
@@ -749,17 +748,21 @@ function GlobalFilterPopover({
         <div className="flex items-center justify-between px-1">
           <span className="text-caption font-medium text-foreground">Filter</span>
           {count > 0 && (
-            <Button type="button" variant="link" size="sm" onClick={() => onChange(EMPTY_FILTERS)} className="h-auto min-h-0 px-0 text-micro text-muted-foreground-2 hover:text-foreground">
+            <button
+              type="button"
+              onClick={() => onChange(EMPTY_FILTERS)}
+              className="cursor-pointer text-micro text-muted-foreground-2 hover:text-foreground"
+            >
               Clear
-            </Button>
+            </button>
           )}
         </div>
         <div className="flex flex-col">
           <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Status</span>
           {GLOBAL_ISSUE_STATUS_ORDER.map((st) => (
-            <Button
+            <button
               key={st}
-              type="button" variant="ghost" size="sm"
+              type="button"
               onClick={() =>
                 onChange({ ...filters, statuses: toggleIn(filters.statuses, st) })
               }
@@ -770,15 +773,15 @@ function GlobalFilterPopover({
               {filters.statuses.has(st) && (
                 <Check className="size-3 text-muted-foreground-1" />
               )}
-            </Button>
+            </button>
           ))}
         </div>
         <div className="flex flex-col">
           <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Priority</span>
           {ISSUE_PRIORITY_ORDER.map((p) => (
-            <Button
+            <button
               key={p}
-              type="button" variant="ghost" size="sm"
+              type="button"
               onClick={() =>
                 onChange({ ...filters, priorities: toggleIn(filters.priorities, p) })
               }
@@ -789,16 +792,16 @@ function GlobalFilterPopover({
               {filters.priorities.has(p) && (
                 <Check className="size-3 text-muted-foreground-1" />
               )}
-            </Button>
+            </button>
           ))}
         </div>
         {labelOptions.length > 0 && (
           <div className="flex flex-col">
             <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Labels</span>
             {labelOptions.map((l) => (
-              <Button
+              <button
                 key={l}
-                type="button" variant="ghost" size="sm"
+                type="button"
                 onClick={() =>
                   onChange({ ...filters, labels: toggleIn(filters.labels, l) })
                 }
@@ -809,7 +812,7 @@ function GlobalFilterPopover({
                 {filters.labels.has(l) && (
                   <Check className="size-3 text-muted-foreground-1" />
                 )}
-              </Button>
+              </button>
             ))}
           </div>
         )}

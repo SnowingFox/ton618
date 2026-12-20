@@ -28,7 +28,8 @@ import {
   type MCPServerScope,
   type MCPTransport,
 } from "@ton618/core";
-import { IconButton,  Badge,
+import {
+  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -404,11 +405,11 @@ export function McpSettings(): React.JSX.Element {
                       }}
                     />
                     {!locked && (
-                      <IconButton
+                      <Button
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        label={`Delete ${skill.name}`}
+                        aria-label={`Delete ${skill.name}`}
                         disabled={deleteSkill.isPending}
                         onClick={() =>
                           deleteSkill.mutate(skill.id, {
@@ -419,7 +420,7 @@ export function McpSettings(): React.JSX.Element {
                         }
                       >
                         <Trash2 className="size-3.5 text-destructive" />
-                      </IconButton>
+                      </Button>
                     )}
                   </div>
                 }
@@ -468,11 +469,11 @@ export function McpSettings(): React.JSX.Element {
                 }
                 control={
                   locked ? undefined : (
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      label={`Remove ${srv.name}`}
+                      aria-label={`Remove ${srv.name}`}
                       onClick={() =>
                         deleteMcp.mutate(srv.id, {
                           onSuccess: () => toast.success(`Removed "${srv.name}"`),
@@ -481,7 +482,7 @@ export function McpSettings(): React.JSX.Element {
                       }
                     >
                       <Trash2 className="size-3.5 text-destructive" />
-                    </IconButton>
+                    </Button>
                   )
                 }
               />
@@ -578,7 +579,7 @@ export function McpSettings(): React.JSX.Element {
                     ).map((opt) => {
                       const off = opt.id === "workspace" && !canShare;
                       return (
-                        <Button variant="ghost"
+                        <button
                           key={opt.id}
                           type="button"
                           disabled={off}
@@ -592,36 +593,36 @@ export function McpSettings(): React.JSX.Element {
                           )}
                         >
                           {opt.label}
-                        </Button>
+                        </button>
                       );
                     })}
                   </div>
 
                   <div className="flex items-center gap-2 text-micro">
-                    <Button variant="ghost"
+                    <button
                       type="button"
                       onClick={() => setAllSelected(true)}
                       className="cursor-pointer font-medium text-muted-foreground-1 hover:text-foreground"
                     >
                       Select all
-                    </Button>
+                    </button>
                     <span className="text-border-3">·</span>
-                    <Button variant="ghost"
+                    <button
                       type="button"
                       onClick={() => setAllSelected(false)}
                       className="cursor-pointer font-medium text-muted-foreground-1 hover:text-foreground"
                     >
                       None
-                    </Button>
-                    <IconButton
+                    </button>
+                    <Button
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      label="Rescan"
+                      aria-label="Rescan"
                       onClick={runScan}
                     >
                       <RefreshCw className="size-3" />
-                    </IconButton>
+                    </Button>
                   </div>
                 </div>
 
@@ -644,7 +645,7 @@ export function McpSettings(): React.JSX.Element {
                               key={`sk-${key}`}
                               className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 hover:bg-section/50"
                             >
-                              <Input
+                              <input
                                 type="checkbox"
                                 checked={Boolean(selectedSkills[key])}
                                 onChange={(e) =>
@@ -688,7 +689,7 @@ export function McpSettings(): React.JSX.Element {
                               key={`mcp-${key}`}
                               className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 hover:bg-section/50"
                             >
-                              <Input
+                              <input
                                 type="checkbox"
                                 checked={Boolean(selectedMcps[key])}
                                 onChange={(e) =>
