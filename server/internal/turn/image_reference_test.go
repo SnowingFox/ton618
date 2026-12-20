@@ -392,3 +392,77 @@ func TestImageReferencesHydratedOnEdit(t *testing.T) {
 	}
 	_ = rec
 }
+
+func TestHydrationRefusesForeignThreadAndOtherUserDraftBlobs(t *testing.T) {
+	ctx := context.Background()
+	store, coord, runner := newImageRefFixture(t)
+
+	// Add blobs: one bound to another thread, one unattached draft owned by bob, one draft owned by alice.
+	store.uploads["att-other-thread"] = protocol.UploadedAttachment{
+		ID: "att-other-thread", WorkspaceID: "default", UserID: "user-alice",
+		BlobKey: "attachments/default/att-blob-1", Filename: "other.png", MimeType: "image/png",
+		SizeBytes: int64(len(tinyPNG)), ThreadID: "thr-other",
+	}
+	store.uploads["att-bob-draft"] = protocol.UploadedAttachment{
+		ID: "att-bob-draft", WorkspaceID: "default", UserID: "user-bob",
+		BlobKey: "attachments/default/att-blob-1", Filename: "bob.png", MimeType: "image/png",
+		SizeBytes: int64(len(tinyPNG)),
+	}
+	store.uploads["att-bob-file"] = protocol.UploadedAttachment{
+		ID: "att-bob-file", WorkspaceID: "default", UserID: "user-bob",
+		BlobKey: "attachments/default/att-blob-1", Filename: "secret.pdf", MimeType: "application/pdf",
+		SizeBytes: int64(len(tinyPNG)),
+	}
+	store.uploads["att-alice-draft"] = protocol.UploadedAttachment{
+		ID: "att-alice-draft", WorkspaceID: "default", UserID: "user-alice",
+		BlobKey: "attachments/default/att-blob-1", Filename: "alice.png", MimeType: "image/png",
+		SizeBytes: int64(len(tinyPNG)),
+	}
+
+	sz := int64(len(tinyPNG))
+	denied := []struct {
+		name string
+		att  protocol.TurnAttachment
+	}{
+		{"other-thread image", protocol.TurnAttachment{ID: "a1", BlobID: "att-other-thread", Kind: "image", Name: "other.png", MimeType: "image/png", Size: &sz}},
+		{"bob-draft image", protocol.TurnAttachment{ID: "a2", BlobID: "att-bob-draft", Kind: "image", Name: "bob.png", MimeType: "image/png", Size: &sz}},
+		{"bob-draft file", protocol.TurnAttachment{ID: "a3", BlobID: "att-bob-file", Kind: "file", Name: "secret.pdf", MimeType: "application/pdf", Size: &sz}},
+	}
+	for _, tc := range denied {
+		rec, err := coord.StartTurn(ctx, imgThread, turn.StartTurnInput{
+			Message: "leak?", UserID: "user-alice", Attachments: []protocol.TurnAttachment{tc.att},
+		})
+		if err != nil {
+			t.Fatalf("%s StartTurn: %v", tc.name, err)
+		}
+		_ = coord.WaitThreadIdle(ctx, imgThread)
+		got, _ := store.GetTurn(ctx, rec.ID)
+		if got.Status != protocol.TurnStatusFailed || got.ErrorCode != "invalid_attachment" {
+			t.Fatalf("%s: expected failed/invalid_attachment, got status=%s code=%q msg=%q", tc.name, got.Status, got.ErrorCode, got.ErrorMessage)
+		}
+	}
+	runner.mu.Lock()
+	if len(runner.starts) != 0 {
+		t.Fatalf("denied blobs must never reach the harness, got %d starts", len(runner.starts))
+	}
+	runner.mu.Unlock()
+
+	// Alice's own draft hydrates cleanly.
+	okRec, err := coord.StartTurn(ctx, imgThread, turn.StartTurnInput{
+		Message: "own draft", UserID: "user-alice",
+		Attachments: []protocol.TurnAttachment{{ID: "a4", BlobID: "att-alice-draft", Kind: "image", Name: "alice.png", MimeType: "image/png", Size: &sz}},
+	})
+	if err != nil {
+		t.Fatalf("alice own draft StartTurn: %v", err)
+	}
+	_ = coord.WaitThreadIdle(ctx, imgThread)
+	if got, _ := store.GetTurn(ctx, okRec.ID); got.Status == protocol.TurnStatusFailed {
+		t.Fatalf("alice own draft should hydrate cleanly, failed: %s", got.ErrorMessage)
+	}
+	runner.mu.Lock()
+	if len(runner.starts) != 1 {
+		t.Fatalf("expected 1 hydrated harness start, got %d", len(runner.starts))
+	}
+	assertInline(t, "alice own draft", runner.starts[0])
+	runner.mu.Unlock()
+}

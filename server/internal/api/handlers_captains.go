@@ -424,6 +424,17 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(ctx, r, "", in.Attachments); status != 0 {
+		writeError(w, status, code, msg)
+		return
+	} else {
+		in.Attachments = resolvedAtts
+	}
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+
 	permMode := harness.NormalizePermissionMode(in.PermissionMode)
 
 	// A bot's home (SOUL.md, CREW.md, MEMORY.md, NOTES.md, memory/, reports/, renders/) lives on its
@@ -483,17 +494,17 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
-		if boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments); status == 0 {
-			in.Attachments = boundAtts
-		}
-		in.Attachments = s.saveOwnerAttachmentsToDrive(ctx, r, created, in.Attachments)
-		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
-			Message:     in.InitialMessage,
-			Attachments: in.Attachments,
-			UserID:      uid,
-		}); err == nil {
-			if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
-				created = refreshed
+		boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments)
+		if status == 0 {
+			boundAtts = s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts)
+			if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
+				Message:     in.InitialMessage,
+				Attachments: boundAtts,
+				UserID:      uid,
+			}); err == nil {
+				if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
+					created = refreshed
+				}
 			}
 		}
 	}

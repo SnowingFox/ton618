@@ -813,7 +813,7 @@ func (s *Server) resolveUploadedAttachments(
 		if row.ThreadID == "" && row.UserID != "" && callerUserID != "" && row.UserID != callerUserID {
 			return nil, http.StatusBadRequest, "invalid_attachment", "uploaded attachment not found"
 		}
-		if row.ThreadID != "" && bindThreadID != "" && row.ThreadID != bindThreadID {
+		if row.ThreadID != "" && row.ThreadID != bindThreadID {
 			return nil, http.StatusForbidden, "forbidden", "attachment belongs to another thread"
 		}
 

@@ -152,7 +152,11 @@ func (d *DB) UpsertDriveOwnerUpload(ctx context.Context, in DriveOwnerUploadPara
 	if chosenPath == "" {
 		// All deterministic candidates collided; add a short random suffix under the same folder.
 		parent, _ := driveParentAndName(in.CandidatePaths[0])
-		chosenPath = parent + "/" + uuid.NewString()[:8] + "-" + in.SHA256[:8]
+		shaPart := in.SHA256
+		if len(shaPart) > 8 {
+			shaPart = shaPart[:8]
+		}
+		chosenPath = parent + "/" + uuid.NewString()[:8] + "-" + shaPart
 		if err := validateDrivePath(chosenPath); err != nil {
 			return protocol.DriveEntry{}, false, err
 		}

@@ -683,17 +683,17 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
-		if boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments); status == 0 {
-			in.Attachments = boundAtts
-		}
-		in.Attachments = s.saveOwnerAttachmentsToDrive(ctx, r, created, in.Attachments)
-		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
-			Message:     in.InitialMessage,
-			Attachments: in.Attachments,
-			UserID:      callerUserID,
-		}); err == nil {
-			if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
-				created = refreshed
+		boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments)
+		if status == 0 {
+			boundAtts = s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts)
+			if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
+				Message:     in.InitialMessage,
+				Attachments: boundAtts,
+				UserID:      callerUserID,
+			}); err == nil {
+				if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
+					created = refreshed
+				}
 			}
 		}
 	}

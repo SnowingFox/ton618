@@ -526,6 +526,8 @@ export function SetupTab({
       : undefined;
 
     const nextConfig: BotConfig = {
+      ...(bot?.botConfig?.chatLayout ? { chatLayout: bot.botConfig.chatLayout } : {}),
+      ...(bot?.botConfig?.workstream ? { workstream: bot.botConfig.workstream } : {}),
       crewTargetId,
       crewMachineId,
       crewHarness: crewHarnessPinned ? crewHarness : undefined,

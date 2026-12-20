@@ -322,6 +322,88 @@ func TestDriveOwnerAutoSaveReuseBlobDedupeAndToggle(t *testing.T) {
 	if trAgent.Attachments[0].DrivePath != "" {
 		t.Fatalf("agent turn token should not auto-save to owner/, got %q", trAgent.Attachments[0].DrivePath)
 	}
+
+	// 9. POST /api/captains rejects another thread's bound attachment (403) and another user's draft
+	//    attachment (400) before creating the captain, with zero Drive entries and zero hydrated turns.
+	for _, tc := range []struct {
+		name     string
+		tok      string
+		att      uploadAttachmentResponse
+		wantCode int
+	}{
+		{"public-thread attachment", "tok_member", upPlain, http.StatusForbidden},
+		{"other-user draft attachment", "tok_member", uploadAtt("tok_owner", "secret-draft.png", "image/png", []byte("\x89PNG\r\n\x1a\ndraft")), http.StatusBadRequest},
+	} {
+		t.Run("create-captain/"+tc.name, func(t *testing.T) {
+			beforeReqs := len(runner.reqs)
+			var beforeThreads int
+			if err := store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM threads WHERE workspace_id = $1`, ws.ID).Scan(&beforeThreads); err != nil {
+				t.Fatal(err)
+			}
+			body, _ := json.Marshal(map[string]any{
+				"name": "Stolen Cap", "targetId": tgtID, "initialMessage": "inspect",
+				"attachments": []protocol.TurnAttachment{
+					{ID: tc.att.ID, BlobID: tc.att.BlobID, Kind: "image", Name: tc.att.Name, MimeType: "image/png", Size: &tc.att.Size},
+				},
+			})
+			rec := doReq(tc.tok, http.MethodPost, "/api/captains", bytes.NewReader(body), "application/json")
+			if rec.Code != tc.wantCode {
+				t.Fatalf("POST /api/captains (%s): got %d want %d (%s)", tc.name, rec.Code, tc.wantCode, rec.Body.String())
+			}
+			var afterThreads int
+			if err := store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM threads WHERE workspace_id = $1`, ws.ID).Scan(&afterThreads); err != nil {
+				t.Fatal(err)
+			}
+			if afterThreads != beforeThreads {
+				t.Fatalf("rejected POST /api/captains must not create a captain: before=%d after=%d", beforeThreads, afterThreads)
+			}
+			if len(runner.reqs) != beforeReqs {
+				t.Fatalf("rejected POST /api/captains must not start/hydrate a turn")
+			}
+			var leaked int
+			if err := store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM drive_entries WHERE workspace_id = $1 AND sha256 = $2`, ws.ID, tc.att.SHA256).Scan(&leaked); err != nil {
+				t.Fatal(err)
+			}
+			if leaked != 0 {
+				t.Fatalf("rejected POST /api/captains leaked %d Drive entry(s) for sha256=%s", leaked, tc.att.SHA256)
+			}
+		})
+	}
+	// A legitimate own draft attachment on POST /api/captains succeeds, saves to owner/, and hydrates to harness.
+	ownCapImg := []byte("\x89PNG\r\n\x1a\nown-create-captain-img")
+	upOwnCap := uploadAtt("tok_owner", "kickoff.png", "image/png", ownCapImg)
+	capBody, _ := json.Marshal(map[string]any{
+		"name": "Kickoff Cap", "targetId": tgtID, "initialMessage": "start",
+		"attachments": []protocol.TurnAttachment{
+			{ID: upOwnCap.ID, BlobID: upOwnCap.BlobID, Kind: "image", Name: "kickoff.png", MimeType: "image/png", Size: &upOwnCap.Size},
+		},
+	})
+	recCap := doReq("tok_owner", http.MethodPost, "/api/captains", bytes.NewReader(capBody), "application/json")
+	if recCap.Code != http.StatusCreated {
+		t.Fatalf("POST /api/captains with own draft: %d %s", recCap.Code, recCap.Body.String())
+	}
+	var newCap protocol.CaptainCard
+	if err := json.Unmarshal(recCap.Body.Bytes(), &newCap); err != nil {
+		t.Fatal(err)
+	}
+	var kickoffReq harness.TurnRequest
+	select {
+	case kickoffReq = <-runner.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for kickoff captain turn")
+	}
+	if len(kickoffReq.Attachments) != 1 {
+		t.Fatalf("expected 1 hydrated attachment on kickoff turn, got %+v", kickoffReq.Attachments)
+	}
+	if decoded, err := harness.DecodeImageAttachment(kickoffReq.Attachments[0]); err != nil || !bytes.Equal(decoded.Bytes, ownCapImg) {
+		t.Fatalf("kickoff turn attachment not hydrated with own image bytes: err=%v", err)
+	}
+	if kickoffReq.Attachments[0].DrivePath != todayPrefix+"kickoff.png" {
+		t.Fatalf("expected kickoff attachment DrivePath=%q, got %q", todayPrefix+"kickoff.png", kickoffReq.Attachments[0].DrivePath)
+	}
+	if rec := doReq("tok_owner", http.MethodGet, "/api/drive/"+newCap.ID+"/files/"+todayPrefix+"kickoff.png", nil, ""); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), ownCapImg) {
+		t.Fatalf("expected kickoff attachment auto-saved to new captain Drive, got %d", rec.Code)
+	}
 }
 
 func TestDrivePrivateCaptainCrewAPIAccessAndPrivacy(t *testing.T) {

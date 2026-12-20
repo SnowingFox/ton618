@@ -56,7 +56,10 @@ func (s *Server) saveOwnerAttachmentsToDrive(
 				log.Printf("drive: auto-save lookup attachment %s for captain %s: %v", blobID, thread.ID, err)
 				continue
 			}
-			if row.WorkspaceID != thread.WorkspaceID || strings.TrimSpace(row.BlobKey) == "" || strings.TrimSpace(row.SHA256) == "" {
+			if row.WorkspaceID != thread.WorkspaceID ||
+				row.ThreadID != thread.ID ||
+				strings.TrimSpace(row.BlobKey) == "" ||
+				strings.TrimSpace(row.SHA256) == "" {
 				continue
 			}
 			name := strings.TrimSpace(att.Name)
