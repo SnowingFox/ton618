@@ -35,6 +35,20 @@ The `open` filter means the first three plus `needs_you`. Separately from the st
 | `ton prs create` in a thread with `$TON618_ISSUE_CODE` (or `--issue`) | Links the PR; → `in_review` |
 | You comment on a `needs_you` issue | → `in_progress` (or `todo` if unassigned) |
 
+### Needs-you asks
+
+When a captain needs a decision, it can attach a structured **Needs you** ask to an issue. The ask keeps the question, optional context and up to four options together. The issue detail shows the same option card used for thread questions, with a free-text **Other** answer unless the ask disables it.
+
+```bash
+ton issues ask TON-12 \
+  --question 'Which redirect host should production use?' \
+  --option 'app.example.com' \
+  --option 'auth.example.com' \
+  --context 'Needed before registering callback URLs.'
+```
+
+Creating an ask sets the issue to `needs_you` and wakes the owner safely. Selecting an option or submitting free text answers the active ask, records the answer in the activity timeline and wakes the assigned thread. A stale answer cannot wake a different ask. Use `ton issues show` or `ton issues events` to inspect the question and answer.
+
 Moving to `done` is explicit: the captain or you run `ton issues update TON-12 --status done` once the PR merges.
 
 ## Fields
@@ -53,7 +67,7 @@ Comments come from users, threads or captains. A human comment wakes up to two t
 
 Every change is recorded: created, status, priority, assignee, title, description, due date, labels, parent, sub-issues added or removed, links and comments. The issue tab shows the newest 200 events; `ton issues events` prints them with filters.
 
-<Screenshot src="issue-detail.webp" alt="An issue open next to the board: status, priority, assignee and labels, with its activity and comments" />
+<Screenshot src="issue-detail.webp" alt="An issue open next to the Workstream chat with a structured Needs owner question and four answer choices" />
 
 ## The Issues page
 

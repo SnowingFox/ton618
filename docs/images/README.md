@@ -20,6 +20,8 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `captain.webp` | The Release captain: wake rows (crew update, Daily PR sweep, Standup summary) above its replies, the panel on Overview with needs you, in progress, crew, PRs and the stack | README hero, docs Captains |
 | `workstreams-fl20-light.webp` | A seven-person Workstream room with avatars, Lark-origin messages, crew progress and shared Drive files | README, docs Workstreams, docs Lark |
 | `workstreams-fl20-dark.webp` | The same Workstream room in dark mode | Docs Workstreams, docs Lark |
+| `workstreams-new-fl20-light.webp` | The Workstreams page with the Capy-style New Workstream dialog, runtime and people rows | Docs Workstreams |
+| `workstreams-new-fl20-dark.webp` | The New Workstream dialog in dark mode | Docs Workstreams |
 | `workstreams-fl20-mobile-light.webp` | The Workstream chat at phone width | Capture set |
 | `workstreams-fl20-mobile-dark.webp` | The Workstream chat at phone width in dark mode | Capture set |
 | `drive-fl20-light.webp` | The Workstream Drive tab with shared plans and quota | README, docs Captain Drive |
@@ -70,11 +72,11 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `side-thread.webp` | A crew thread with a read-only side thread open as a panel tab | README, docs Threads |
 | `thread.webp` | A crew thread: the agent's summary, the "2 files changed" card, the composer with model and worktree branch | README, docs Threads, Quickstart |
 | `slash.webp` | The `/` menu in a captain's composer | Docs Slash commands |
-| `issues.webp` | Issues grouped by status (Needs you, In progress, In review), with sub-issue progress and captains | README, docs Issues |
+| `issues.webp` | The Issues page with a structured Needs-you ask and answer choices | README, docs Issues |
 | `prs.webp` | Pull requests in the captain's panel: a stack of three PRs (#32 → #33 → #34) with checks | README, docs Pull requests |
 | `fleet.webp` | Fleet: tiles, captains, background tasks, threads | README, docs Fleet, Install |
 | `machines.webp` | Devices › Your devices: this computer and an SSH host | README, docs Machines |
-| `issue-detail.webp` | Issue detail next to the board: status, priority, assignee, labels, activity and comments | Docs Issues |
+| `issue-detail.webp` | Issue detail beside a Workstream chat with a Needs owner question and four answer choices | Docs Issues |
 | `diff-dark.webp` | The Changes view in dark mode | Docs Threads |
 | `plan.webp` | Plan mode: the plan tray with Request changes, View plan and Build | Docs Plan mode |
 | `subagents.webp` | Two finished Explore subagent cards with tokens and time | Docs Subagents |

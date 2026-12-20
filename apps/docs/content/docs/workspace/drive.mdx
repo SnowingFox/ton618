@@ -4,19 +4,19 @@ description: Shared, versioned artifacts for captains, Workstreams and Cloud san
 icon: HardDrive
 ---
 
-**Captain Drive** is the shared file area for a captain and its crew. It stores screenshots, reports, plans, PDFs and other artifacts behind the configured storage provider. Files are content-addressed and versioned, so a Cloud sandbox can be reclaimed without losing the work.
+**Captain Drive** is the shared context for an owner, a captain and its crew. It stores screenshots, reports, plans, PDFs and other artifacts behind the configured storage provider. Files are content-addressed and versioned, so a Cloud sandbox can be reclaimed without losing the work. Owner-pasted images and files are saved automatically under `owner/YYYY-MM-DD/`, and the transcript shows a **Saved to Drive** chip that opens the saved path.
 
 <Screenshot src="drive-fl20-light.webp" alt="The Workstream Drive tab with shared plans, a file list and quota" caption="Drive files stay visible beside the team conversation." />
 <Screenshot src="drive-fl20-dark.webp" alt="The Workstream Drive tab in dark mode with shared plans, a file list and quota" caption="The same Drive view in dark mode." />
 
 ## What Drive provides
 
-- **One workspace Drive per captain.** The captain and its crew use the same namespace. Workstreams use their captain's Drive.
+- **One workspace Drive per captain.** The owner, captain and every crew thread use the same namespace. Workstreams use their captain's Drive, so owner context and crew deliverables meet in one place.
 - **Paths and folders.** Organize files with folders, move or rename paths, and list recursively.
 - **Versions.** An overwrite creates a new version with its SHA-256, size, author, timestamp and optional note. Restore a previous revision as the latest version.
 - **Previews and links.** The Drive tab previews images, Markdown, PDF and text. `ton drive link` prints a Markdown-ready API URL.
-- **Cloud sync.** Cloud sandboxes sync `/workspace/.drive` at turn start, turn end and before idle reclaim. Keep durable artifacts there or upload them explicitly.
-- **Quota and limits.** The Overview card shows used quota. A single file is limited to 100 MiB.
+- **Cloud sync.** Cloud sandboxes sync `/workspace/.drive` at turn start, turn end and before idle reclaim. Keep durable artifacts there or upload them explicitly. The sync is shared with the captain and its crew.
+- **Quota and limits.** The Overview card shows recent thumbnails, file rows and an **Open Drive** action. The Drive tab adds the quota footer and version controls. A single file is limited to 100 MiB.
 
 ## Use the CLI
 

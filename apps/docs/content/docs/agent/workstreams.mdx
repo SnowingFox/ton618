@@ -4,21 +4,23 @@ description: A shared team captain for multi-person chat, cloud work and shared 
 icon: Users
 ---
 
-A **Workstream** is a team captain with a shared room. Invite collaborators, give the room one goal, and let every person message it. Each human message starts or steers the captain's response, so the room stays useful while a crew works in parallel.
+A **Workstream** is a team captain with a shared room. Invite collaborators, optionally add a goal, and let every person message it. Each human message starts or steers the captain's response, so the room stays useful while a crew works in parallel.
 
 <Screenshot src="workstreams-fl20-light.webp" alt="A Workstream room with a seven-person team, Lark-origin messages, crew progress and shared Drive files" caption="A large team room with Lark-origin messages and the Workstream Overview." />
 <Screenshot src="workstreams-fl20-dark.webp" alt="The same Workstream room in dark mode, with team chat, crew progress and shared Drive files" caption="The same room in dark mode." />
+<Screenshot src="workstreams-new-fl20-light.webp" alt="The Workstreams page with the Capy-style New Workstream dialog, machine, model and people rows" caption="The New Workstream dialog keeps project, runtime, model and people choices together." />
+<Screenshot src="workstreams-new-fl20-dark.webp" alt="The New Workstream dialog in dark mode" caption="The same setup dialog in dark mode." />
 
 ## Create a Workstream
 
-Open **Workstreams → New workstream**. Choose the **Custom** template, then provide:
+Open **Workstreams → New workstream**. The Capy-style dialog keeps the setup in one column. Choose a name and avatar, then set any of these rows:
 
-- a name and icon;
-- a goal written as a requirement or migration;
-- collaborators to invite;
-- the captain model and, optionally, a separate crew model.
+- a project, or **Add project** without leaving the dialog;
+- **Cloud** or a selected device as the runtime;
+- the captain model and effort;
+- collaborators to invite.
 
-Workstreams can run on a **Cloud machine or a selected device**. Choose the runtime in the creation dialog, then keep the room and its crew on that runtime. The creator is a member even when nobody else is invited, and owners or admins can invite and remove members later.
+A goal is optional. Create the room first when you want to shape the brief in chat, or add a goal that becomes the first message. The creator is a member even when nobody else is invited, and owners or admins can invite and remove members later. The selected Cloud machine or device stays the runtime for the room and its crew.
 
 ```bash
 ton workstreams create \
@@ -32,28 +34,31 @@ Use `ton workstreams list` and `ton workstreams show <id>` to inspect rooms. Sen
 
 ## Chat and crew
 
-The room shows avatars for collaborators and the captain. Human messages are attributed to the sender, and the captain's response can show a compact **Show steps** row. Expand it to inspect tool calls while the work is running. When the turn finishes, the tools fold away and the final answer remains as a normal chat bubble. Reactions, replies, copy and message actions work on room messages.
+The room header shows the captain and collaborator avatars. Human messages are attributed to the sender, and the captain's response can show a compact **Show steps** row. Expand it to inspect tool calls while the work is running. When the turn finishes, the tools fold away and the final answer remains as a normal chat bubble. Hover a message for **React**, **Reply**, **Copy** and the remaining actions. Reactions remain attached to the message.
 
 The Overview pane keeps the room legible while work runs. It shows the goal, members, in-progress crew, needs-you items, pull requests and the captain's shared Drive. Crew threads use the selected Cloud machine or device and can write files to Drive for everyone in the room.
 
 ## Shared Drive context
 
-Each Workstream has access to the captain's Drive. Put plans, screenshots and reports there with [`ton drive`](/docs/cli/drive). Files remain available after a Cloud sandbox is reclaimed, and the Drive card in Overview shows recent files and quota.
+Each Workstream has access to the captain's Drive. Owner-pasted images and files are saved under `owner/YYYY-MM-DD/` and show a **Saved to Drive** chip in the transcript. The captain and every crew thread can read and write the same namespace with [`ton drive`](/docs/cli/drive). Files remain available after a Cloud sandbox is reclaimed, and the Overview card shows recent files, thumbnails and quota.
 
 ## Connect one Lark group
 
-A Workstream can bind to exactly **one** Lark or Feishu group. In that group the captain responds only when someone @mentions it. Messages received through the binding are marked **from Lark** in the room, and the reply is sent back to the same group. A binding does not make the group a second Workstream room, and it does not change member permissions.
+Connect one user-created Lark or Feishu bot on the top-level **Workstreams** page. That workspace bot serves every Workstream. After adding the bot to an existing group, open a Workstream's header **⋯** menu and choose **Bind a Lark group**. Each Workstream binds to one group, and a group can belong to only one Workstream.
+
+In the bound group the captain responds only when someone @mentions the bot. Messages received through the binding carry the Lark mark and the **from Lark** label in the Workstream room, and replies go back to that same group. A binding does not create a second room or grant membership.
 
 ```bash
+# Connect the workspace bot from the Workstreams page, then bind an existing group.
 ton workstreams bind-lark ws_123 oc_456 --name 'Payments migration'
-# Replace the group binding when the room changes.
-ton workstreams bind-lark ws_123 oc_789 --connector lark-main
-# Remove it.
+# Replace the binding when the room changes.
+ton workstreams bind-lark ws_123 oc_789
+# Remove it while keeping the Workstream history.
 ton workstreams bind-lark ws_123 --unbind
 ```
 
-See [Lark group bindings](/docs/integrations/lark#workstream-group-bindings) for the access and mention rules.
+See [Lark group bindings](/docs/integrations/lark#workstream-group-bindings) for the bot setup, access and mention rules.
 
 ## CLI reference
 
-The complete command and flag list is in [`ton workstreams`](/docs/cli/workstreams). The key commands are `list`, `show`, `create`, `invite`, `remove`, `leave`, `goal` and `bind-lark`.
+The complete command and flag list is in [`ton workstreams`](/docs/cli/workstreams). The key commands are `list`, `show`, `create`, `invite`, `remove`, `leave`, `goal` and `bind-lark`. `--goal` is optional on `create`; use `goal` later when the brief changes.

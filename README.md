@@ -61,7 +61,7 @@ Each request you give a captain becomes a flow: its steps, what waits on what, a
 <td width="50%" valign="top">
 <img src="docs/images/issues.webp" alt="The issues board grouped by status, with linked pull requests and assignees" />
 <h3>Native issues</h3>
-A built-in tracker that captains and crew file into: sub-issues, priorities, labels, comments, and a <code>needs_you</code> status for decisions. Import from GitHub when you want to. <a href="https://docs-ton618.ai-skills.sh/docs/agent/issues">Issues →</a>
+A built-in tracker that captains and crew file into: sub-issues, priorities, labels, comments, and structured <code>Needs you</code> asks with option cards. Answers wake the assigned thread safely. Import from GitHub when you want to. <a href="https://docs-ton618.ai-skills.sh/docs/agent/issues">Issues →</a>
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/prs.webp" alt="A stack of three pull requests with checks in the captain's panel" />
@@ -99,11 +99,11 @@ Every thread grouped by what it needs: working, waiting, idle, and the ones that
 <tr>
 <td width="50%" valign="top">
 <h3>Workstreams for teams</h3>
-Invite a team to one captain-led room. Every human message gets a response, crew runs on the selected Cloud machine or device, avatars keep authors clear, and Drive gives the room shared context. Bind one Lark group when the team wants to work through @mentions. <a href="https://docs-ton618.ai-skills.sh/docs/agent/workstreams">Workstreams →</a>
+Invite a team to one captain-led room from the Capy-style New Workstream dialog. Add a project, choose Cloud or a device, leave the goal optional, and keep avatars, reactions and crew progress in one room. A workspace Lark bot can serve one bound group per Workstream for @mentions. <a href="https://docs-ton618.ai-skills.sh/docs/agent/workstreams">Workstreams →</a>
 </td>
 <td width="50%" valign="top">
 <h3>Captain Drive</h3>
-Store screenshots, reports and plans in a versioned, content-addressed Drive. Cloud sandboxes sync <code>/workspace/.drive</code>, so artifacts survive reclaim and remain linked from the transcript. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/drive">Captain Drive →</a>
+Store screenshots, reports and plans in a versioned, content-addressed Drive shared by the owner, captain and crew. Owner pastes are saved automatically, show a <strong>Saved to Drive</strong> chip, and Cloud sandboxes sync <code>/workspace/.drive</code> so artifacts survive reclaim. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/drive">Captain Drive →</a>
 </td>
 </tr>
 <tr>
@@ -123,12 +123,12 @@ Attachments, checkpoints and Drive use one provider interface. Local files are t
 <td width="50%" valign="top">
 <img src="docs/images/workstreams-fl20-light.webp" alt="A Workstream room with a seven-person team, Lark-origin messages, crew progress and shared Drive files" />
 <h3>Workstreams for teams</h3>
-One captain-led room gives a team shared chat, avatars, crew progress and Drive context. Messages from a bound Lark group stay marked <strong>from Lark</strong>. <a href="https://docs-ton618.ai-skills.sh/docs/agent/workstreams">Workstreams →</a>
+One captain-led room gives a team shared chat, header avatars, reactions, crew progress and Drive context. A workspace Lark bot serves one bound group per Workstream, and its messages stay marked <strong>from Lark</strong>. <a href="https://docs-ton618.ai-skills.sh/docs/agent/workstreams">Workstreams →</a>
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/drive-fl20-light.webp" alt="The Workstream Drive tab with shared plans, a file list and quota" />
 <h3>Captain Drive</h3>
-Versioned, content-addressed files survive Cloud sandbox reclaim. Use <code>/workspace/.drive</code> for automatic sync, or the <code>ton drive</code> CLI for uploads, history and restore. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/drive">Captain Drive →</a>
+Versioned, content-addressed files survive Cloud sandbox reclaim. Owner pastes are saved automatically, and the <code>ton drive</code> CLI handles uploads, history and restore while <code>/workspace/.drive</code> syncs in Cloud. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/drive">Captain Drive →</a>
 </td>
 </tr>
 <tr>
@@ -346,7 +346,10 @@ FL-20 commands include shared context and team rooms:
 ton drive put ./report.webp reports/report.webp
 ton drive link reports/report.webp --markdown
 ton workstreams create --name "Release room" --goal "Ship the migration safely" --member teammate@example.test
+ton workstreams create --name "Triage room"                 # goal is optional
 ton workstreams bind-lark ws_123 oc_456
+ton issues ask TON-12 --question "Which host should production use?" \
+  --option "app.example.com" --option "auth.example.com"
 ton outcomes propose --metric "PR required-CI p90" --unit min --direction lower \
   --baseline 7.9 --target 5 --budget-tiers "20:Pilot,60:Full:suggested,150:Extended" \
   --machine cloud:medium --proof "p90 over 14 days, n>=30"
