@@ -17,7 +17,7 @@ import { securityHeaders } from "@ton618/ui/lib/security-headers"
  *                      http://127.0.0.1:8618 in `next dev`; unset in production, where the
  *                      tunnel routes those paths to the Go server before they reach Next.
  */
-export const SERVER_PATHS = ["/api", "/ws", "/gateway"] as const
+export const SERVER_PATHS = ["/api", "/ws", "/gateway", "/sandbox-preview"] as const
 
 const trimSlash = (url: string) => url.trim().replace(/\/+$/, "")
 
@@ -59,11 +59,11 @@ export default function config(phase: string): NextConfig {
     async headers() {
       return [
         {
-          source: "/((?!_next/|api/|ws/|gateway/).*)",
+          source: "/((?!_next/|api/|ws/|gateway/|sandbox-preview/).*)",
           headers: [{ key: "Cache-Control", value: "no-cache" }],
         },
         {
-          source: "/:path*",
+          source: "/((?!sandbox-preview(?:/|$)).*)",
           headers: securityHeaders({ dev }),
         },
       ]

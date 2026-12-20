@@ -971,11 +971,9 @@ export function applyWorkspaceEventToQueryClient(
       break;
     }
 
-    case "drive.updated":
-    case "memory.updated": {
+    case "drive.updated": case "memory.updated": case "sandbox_preview.updated":
       invalidateSharedContextWorkspaceEvent(queryClient, event);
       break;
-    }
 
     case "flow.deleted": {
       const id = event.flowId ?? event.flow?.id;
@@ -1020,6 +1018,7 @@ export function applyWorkspaceEventToQueryClient(
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
+      invalidateSharedContextWorkspaceEvent(queryClient, { type: "sandbox_preview.updated", threadId: sb?.threadId ?? event.threadId });
       void queryClient.invalidateQueries({ queryKey: ["cloud", "admin-sandboxes"] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
       break;

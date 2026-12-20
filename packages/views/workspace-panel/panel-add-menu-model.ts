@@ -1,7 +1,7 @@
 import type { WorkspacePanelTab } from "./workspace-panel-store";
 
-/** A page the `+` menu opens: a panel tab, the thread's live browser, or an interactive cloud shell/desktop. */
-export type PanelAddMenuPage = WorkspacePanelTab | "browser" | "shell" | "desktop";
+/** A page the `+` menu opens: a panel tab, the thread's live browser, an exposed preview, or an interactive cloud shell/desktop. */
+export type PanelAddMenuPage = WorkspacePanelTab | "browser" | "preview" | "shell" | "desktop";
 
 export type PanelAddMenuGroupId = "views" | "machine";
 
@@ -31,6 +31,8 @@ export interface PanelAddMenuInput {
   shellAvailable?: boolean;
   /** Cloud thread whose provider supports on-demand remote desktop (TON-225). */
   desktopAvailable?: boolean;
+  /** Number of active agent-exposed sandbox previews on this thread (TON-253). */
+  previewCount?: number;
 }
 
 function withCount(id: PanelAddMenuPage, n: number): PanelAddMenuEntry {
@@ -71,6 +73,9 @@ export function panelAddMenuGroups(input: PanelAddMenuInput): PanelAddMenuGroup[
       ];
 
   const machine: PanelAddMenuEntry[] = [
+    ...(input.previewCount && input.previewCount > 0
+      ? [withCount("preview", input.previewCount)]
+      : []),
     ...(input.shellAvailable ? [{ id: "shell" as const }] : []),
     ...(input.desktopAvailable ? [{ id: "desktop" as const }] : []),
   ];

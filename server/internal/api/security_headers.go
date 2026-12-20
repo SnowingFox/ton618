@@ -73,7 +73,9 @@ func (w *securityHeaderWriter) apply() {
 	if h.Get("Referrer-Policy") == "" {
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	}
-	h.Set("X-Frame-Options", "DENY")
+	if h.Get("X-Frame-Options") == "" {
+		h.Set("X-Frame-Options", "DENY")
+	}
 	if h.Get("Content-Security-Policy") != "" {
 		// The handler's own policy (sandbox on user files) stays as it is; X-Frame-Options still
 		// refuses framing, and a user's file is not our document to report on.

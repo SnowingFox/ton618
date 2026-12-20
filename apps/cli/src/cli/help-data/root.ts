@@ -54,6 +54,7 @@ export const DETAILED_HELP: [command: string, description: string][] = [
   ['ton help models', 'Show models, providers, quotas, usage, and gateway commands'],
   ['ton help devices', 'Show devices: pairing, paired computers and SSH hosts'],
   ['ton help cloud', 'Show cloud sandboxes: availability, history with request ids, end, extend, logs, snapshots'],
+  ['ton help preview', 'Show sandbox previews: expose HTML snapshots or sandbox HTTP ports at /sandbox-preview/<id>'],
   ['ton help env', "Show a project's machine environment and prebuilds"],
   ['ton help billing', 'Show plan, credits, usage, ledger, and top-ups'],
   ['ton help api-keys', 'Show API keys and whoami'],

@@ -653,7 +653,7 @@ func (s *Server) Router() http.Handler {
 	// recoverer, so a panic's 500 carries them too.
 	r.Use(securityHeaders(strings.HasPrefix(strings.ToLower(s.cfg.PublicURL), "https://")))
 	r.Use(middleware.Recoverer)
-	r.Use(config.CORSHandler(s.cfg.PublicURL, s.cfg.AllowedOrigins))
+	r.Use(skipCORSForPreview(config.CORSHandler(s.cfg.PublicURL, s.cfg.AllowedOrigins)))
 
 	// WebSocket endpoints. /ws/nodes authenticates daemons on their register frame
 	// (NodeAuthenticator); the client sockets need a principal like /api (W11).
@@ -997,38 +997,14 @@ func (s *Server) Router() http.Handler {
 		api.Get("/api-keys", s.handleListAPIKeys)
 		api.Post("/api-keys", s.handleCreateAPIKey)
 		api.Delete("/api-keys/{id}", s.handleRevokeAPIKey)
-		// Connectors (Lark, GitHub) routing external conversations into bots
-		api.Get("/connectors", s.handleListConnectors)
-		api.Post("/connectors", s.handleCreateConnector)
-		api.Get("/connectors/conversations", s.handleListExternalConversations)
-		api.Post("/connectors/conversations/{id}/reply", s.handleReplyExternalConversation)
-		api.Get("/connectors/conversations/{id}/detail", s.handleGetConversationDetail)
-		api.Patch("/connectors/conversations/{id}", s.handleUpdateConversation)
-		api.Post("/connectors/lark/register", s.handleBeginLarkRegistration)
-		api.Get("/connectors/lark/register/{sessionId}", s.handleGetLarkRegistration)
-		api.Delete("/connectors/lark/register/{sessionId}", s.handleCancelLarkRegistration)
-		api.Get("/connectors/lark/bind/{token}", s.handleGetLarkBind)
-		api.Post("/connectors/lark/bind/{token}", s.handleConfirmLarkBind)
-		api.Post("/connectors/lark/bind/{token}/verify", s.handleStartLarkBindVerify)
-		api.Post("/connectors/lark/bind/{token}/verify/{id}", s.handlePollLarkBindVerify)
-		api.Post("/connectors/lark/bind/{token}/verify/{id}/confirm", s.handleConfirmLarkBindVerify)
-		api.Get("/connectors/lark/linked-accounts", s.handleListMyLinkedAccounts)
-		api.Delete("/connectors/lark/linked-accounts/{id}", s.handleUnlinkMyLinkedAccount)
-		api.Get("/connectors/conversations/{id}/files/{key}", s.handleGetConversationFile)
-		api.Get("/connectors/{id}/identities", s.handleListConnectorIdentities)
-		api.Delete("/connectors/{id}/identities/{identityId}", s.handleDeleteConnectorIdentity)
-		api.Get("/connectors/{id}/groups", s.handleListConnectorGroups)
-		api.Get("/connectors/{id}", s.handleGetConnector)
-		api.Patch("/connectors/{id}", s.handleUpdateConnector)
-		api.Delete("/connectors/{id}", s.handleDeleteConnector)
-		api.Post("/connectors/{id}/test", s.handleTestConnector)
-		// Desktop browser (runs in the ton618 desktop app; driven by `ton browser ...`)
-		api.Get("/browser/status", s.handleBrowserStatus)
-		api.Get("/browser/tabs", s.handleListBrowserTabs)
-		api.Post("/browser/tabs", s.handleOpenBrowserTab)
-		api.Post("/browser/tabs/{id}/exec", s.handleExecBrowserTab)
-		api.Delete("/browser/tabs/{id}", s.handleCloseBrowserTab)
+		// TON-253: Agent-exposed sandbox previews
+		s.mountSandboxPreviewAPIRoutes(api)
+		// Connectors (Lark, GitHub) & Desktop browser
+		s.mountConnectorAndBrowserRoutes(api)
 	})
+
+	// TON-253: Sandboxed preview proxy & static HTML previews (`/sandbox-preview/{id}[/*]`).
+	s.mountSandboxPreviewPublicRoutes(r)
 
 	// Desktop and daemon downloads of this server (TON-190).
 	r.Get("/install.sh", s.handleInstallScript)
@@ -1052,7 +1028,7 @@ func spaHandler(distDir string) http.Handler {
 	}
 	fileServer := http.FileServer(http.Dir(absDist))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/ws/") || strings.HasPrefix(r.URL.Path, "/gateway/") || r.URL.Path == "/gateway" {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/ws/") || strings.HasPrefix(r.URL.Path, "/gateway/") || r.URL.Path == "/gateway" || isSandboxPreviewPath(r.URL.Path) {
 			writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
 			return
 		}

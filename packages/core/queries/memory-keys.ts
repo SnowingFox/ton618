@@ -1,6 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ListCaptainMemoryParams } from "../protocol/memory";
 
+import { invalidatePreviewWorkspaceEvent } from "./preview-keys";
+
 export const memoryQueryKeys = {
   all: ["memory"] as const,
   captain: (captainId: string) => ["memory", captainId] as const,
@@ -10,8 +12,12 @@ export const memoryQueryKeys = {
 
 export function invalidateSharedContextWorkspaceEvent(
   queryClient: QueryClient,
-  event: { type: "drive.updated" | "memory.updated"; threadId?: string },
+  event: { type: "drive.updated" | "memory.updated" | "sandbox_preview.updated"; threadId?: string },
 ): void {
+  if (event.type === "sandbox_preview.updated") {
+    invalidatePreviewWorkspaceEvent(queryClient, event);
+    return;
+  }
   if (event.type === "drive.updated") {
     void queryClient.invalidateQueries({
       queryKey: event.threadId ? (["drive", event.threadId] as const) : (["drive"] as const),
