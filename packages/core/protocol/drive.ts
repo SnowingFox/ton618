@@ -17,6 +17,8 @@ export interface DriveEntry {
   sizeBytes: number;
   mimeType?: string;
   version: number;
+  /** Direct child entry count (set on folders by Drive listing endpoints). */
+  itemCount?: number;
   authorKind?: string;
   authorId?: string;
   authorName?: string;

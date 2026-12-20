@@ -40,6 +40,7 @@ type DriveEntry struct {
 	SizeBytes   int64          `json:"sizeBytes"`
 	MimeType    string         `json:"mimeType,omitempty"`
 	Version     int            `json:"version"`
+	ItemCount   *int           `json:"itemCount,omitempty"`
 	AuthorKind  string         `json:"authorKind,omitempty"`
 	AuthorID    string         `json:"authorId,omitempty"`
 	AuthorName  string         `json:"authorName,omitempty"`

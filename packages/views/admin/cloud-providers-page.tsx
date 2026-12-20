@@ -173,47 +173,31 @@ const HEALTH: Record<string, { label: string; dot: string }> = {
   misconfigured: { label: "Misconfigured", dot: "bg-warning-fg/60" },
 };
 
-export interface CapabilityChip {
-  key: string;
-  label: string;
-  kind: "interactive" | "lifecycle";
-  enabled: boolean;
+/** Single muted capability line for a cloud service row (UI-REVIEW B: dots are for health only). */
+export function formatCapabilitySummary(caps: CloudProviderInfo): string {
+  const items: string[] = [];
+  if (caps.pty) items.push("PTY");
+  if (caps.desktop) items.push("Desktop");
+  if (caps.ports) items.push("Ports");
+  if (caps.snapshots) items.push("Snapshots");
+  if (caps.pause) items.push("Pause");
+  if (caps.metrics) items.push("Metrics");
+  if (caps.logs) items.push("Logs");
+  return items.join(" · ");
 }
 
-/** Ordered capability tags for a cloud service row (interactive PTY/Desktop/Ports first). */
-export function buildCapabilityChips(caps: CloudProviderInfo): CapabilityChip[] {
-  const chips: CapabilityChip[] = [
-    { key: "pty", label: caps.pty ? "PTY" : "No PTY", kind: "interactive", enabled: Boolean(caps.pty) },
-    {
-      key: "desktop",
-      label: caps.desktop ? (caps.desktopPort ? `Desktop :${caps.desktopPort}` : "Desktop") : "No desktop",
-      kind: "interactive",
-      enabled: Boolean(caps.desktop),
-    },
-    { key: "ports", label: caps.ports ? "Ports" : "No ports", kind: "interactive", enabled: Boolean(caps.ports) },
-  ];
-  if (caps.snapshots) {
-    chips.push({
-      key: "snapshots",
-      label: caps.memorySnapshot ? "Snapshots (mem)" : "Snapshots",
-      kind: "lifecycle",
-      enabled: true,
-    });
-  }
-  if (caps.pause) {
-    chips.push({
-      key: "pause",
-      label: caps.memoryPause ? "Pause (mem)" : "Pause (fs)",
-      kind: "lifecycle",
-      enabled: true,
-    });
-  }
-  if (caps.metrics) chips.push({ key: "metrics", label: "Metrics", kind: "lifecycle", enabled: true });
-  if (caps.logs) chips.push({ key: "logs", label: "Logs", kind: "lifecycle", enabled: true });
-  if (caps.isolation && caps.isolation !== "none") {
-    chips.push({ key: "isolation", label: caps.isolation, kind: "lifecycle", enabled: true });
-  }
-  return chips;
+/** Detailed capability tooltip (ports, memory vs fs snapshots/pause, isolation). */
+export function formatCapabilityDetails(caps: CloudProviderInfo): string {
+  const parts: string[] = [];
+  if (caps.pty) parts.push("PTY");
+  if (caps.desktop) parts.push(caps.desktopPort ? `Desktop :${caps.desktopPort}` : "Desktop");
+  if (caps.ports) parts.push("Ports");
+  if (caps.snapshots) parts.push(caps.memorySnapshot ? "Snapshots (mem)" : "Snapshots");
+  if (caps.pause) parts.push(caps.memoryPause ? "Pause (mem)" : "Pause (fs)");
+  if (caps.metrics) parts.push("Metrics");
+  if (caps.logs) parts.push("Logs");
+  if (caps.isolation && caps.isolation !== "none") parts.push(caps.isolation);
+  return parts.join(" · ");
 }
 
 function ProviderGroup({
@@ -295,7 +279,8 @@ function ServiceRow({
     effectiveCaps?.template || svc.e2b?.template || (svc.provider === "e2b" ? defaultTemplate || "" : "");
   const templateOS = effectiveCaps?.os || "";
   const customSizes = svc.sizes ?? [];
-  const chips = effectiveCaps ? buildCapabilityChips(effectiveCaps) : [];
+  const capabilityLine = effectiveCaps ? formatCapabilitySummary(effectiveCaps) : "";
+  const capabilityTitle = effectiveCaps ? formatCapabilityDetails(effectiveCaps) : "";
   const runTest = () =>
     test.mutate(
       { id: svc.id },
@@ -313,24 +298,28 @@ function ServiceRow({
       <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:gap-3">
         <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:gap-3">
           <span className="flex flex-col items-center gap-0.5 pt-0.5">
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-xs"
               aria-label={`Move ${svc.name} up`}
               disabled={first || reordering}
               onClick={onUp}
-              className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground disabled:cursor-default disabled:opacity-30"
+              className="size-4 rounded-sm p-0 text-muted-foreground-3 hover:text-foreground [&_svg:not([class*='size-'])]:size-3"
             >
-              <ArrowUp className="size-3" />
-            </button>
-            <button
+              <ArrowUp />
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-xs"
               aria-label={`Move ${svc.name} down`}
               disabled={last || reordering}
               onClick={onDown}
-              className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground disabled:cursor-default disabled:opacity-30"
+              className="size-4 rounded-sm p-0 text-muted-foreground-3 hover:text-foreground [&_svg:not([class*='size-'])]:size-3"
             >
-              <ArrowDown className="size-3" />
-            </button>
+              <ArrowDown />
+            </Button>
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="flex min-w-0 items-center justify-between gap-2">
@@ -372,28 +361,13 @@ function ServiceRow({
                 )}
               </span>
             )}
-            {chips.length > 0 && (
-              <span data-slot="cloud-service-capabilities" className="flex flex-wrap items-center gap-1 pt-0.5">
-                {chips.map((chip) => (
-                  <span
-                    key={chip.key}
-                    data-capability={chip.key}
-                    data-enabled={chip.enabled ? "true" : "false"}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-[4px] border-[0.5px] px-1.5 py-0.5 text-[11px] leading-tight",
-                      chip.kind === "interactive" && chip.enabled
-                        ? "border-border-2 bg-section/70 text-foreground/85"
-                        : chip.kind === "interactive"
-                          ? "border-border-1 bg-transparent text-muted-foreground-3"
-                          : "border-border-1 bg-section/40 text-muted-foreground-1",
-                    )}
-                  >
-                    {chip.kind === "interactive" && chip.enabled && (
-                      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success/70" />
-                    )}
-                    {chip.label}
-                  </span>
-                ))}
+            {capabilityLine && (
+              <span
+                data-slot="cloud-service-capabilities"
+                title={capabilityTitle || capabilityLine}
+                className="truncate text-[11px] text-muted-foreground-2"
+              >
+                {capabilityLine}
               </span>
             )}
           </span>
@@ -458,19 +432,7 @@ function ServiceRow({
           {result.capabilities && (
             <span className="inline-flex items-center gap-1.5 text-muted-foreground-2">
               <span aria-hidden>·</span>
-              <span>
-                {[
-                  result.capabilities.pty ? "PTY" : null,
-                  result.capabilities.desktop
-                    ? result.capabilities.desktopPort
-                      ? `Desktop :${result.capabilities.desktopPort}`
-                      : "Desktop"
-                    : "No desktop",
-                  result.capabilities.ports ? "Ports" : null,
-                ]
-                  .filter(Boolean)
-                  .join(" / ")}
-              </span>
+              <span>{formatCapabilitySummary(result.capabilities)}</span>
             </span>
           )}
           {result.requestId && (
@@ -478,14 +440,16 @@ function ServiceRow({
               Request <CopyableId value={result.requestId} label="Request ID" iconAlways />
             </span>
           )}
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label="Hide test result"
             onClick={() => setTestState(null)}
-            className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
+            className="size-5 rounded-sm p-0 text-muted-foreground-3 hover:text-foreground [&_svg:not([class*='size-'])]:size-3"
           >
-            <X className="size-3" />
-          </button>
+            <X />
+          </Button>
         </div>
       )}
     </div>
@@ -494,17 +458,12 @@ function ServiceRow({
 
 function ServiceRowSkeleton(): React.JSX.Element {
   return (
-    <div aria-hidden className="flex min-h-[86px] items-start gap-3 px-4 py-3">
+    <div aria-hidden className="flex min-h-[82px] items-start gap-3 px-4 py-3">
       <Skeleton className="mt-0.5 h-6 w-3 rounded-[3px]" />
       <span className="flex flex-1 flex-col gap-2">
         <Skeleton className="h-3.5 w-32 rounded-[3px]" />
         <Skeleton className="h-3 w-56 rounded-[3px]" />
-        <span className="flex gap-1.5">
-          <Skeleton className="h-4 w-10 rounded-[4px]" />
-          <Skeleton className="h-4 w-20 rounded-[4px]" />
-          <Skeleton className="h-4 w-11 rounded-[4px]" />
-          <Skeleton className="h-4 w-16 rounded-[4px]" />
-        </span>
+        <Skeleton className="h-3 w-52 rounded-[3px]" />
       </span>
       <Skeleton className="h-3 w-16 rounded-[3px]" />
       <Skeleton className="h-7 w-12 rounded-[4px]" />

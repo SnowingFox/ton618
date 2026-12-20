@@ -8,11 +8,10 @@ import {
   HardDrive,
 } from "lucide-react";
 import { useApi, useDriveSummary, type DriveEntry } from "@ton618/core";
-import { Skeleton, cn } from "@ton618/ui";
+import { Button, Skeleton, cn } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
 import {
   classifyDriveEntry,
-  driveQuotaRatio,
   formatDriveBytes,
   partitionOverviewDrive,
 } from "./drive-model";
@@ -62,6 +61,7 @@ function DriveOverviewCardSkeleton({ className }: { className?: string }): React
         </div>
         <Skeleton className="h-5 w-full rounded-[4px]" />
         <Skeleton className="h-5 w-4/5 rounded-[4px]" />
+        <Skeleton className="h-5 w-3/5 rounded-[4px]" />
       </div>
     </section>
   );
@@ -69,7 +69,8 @@ function DriveOverviewCardSkeleton({ className }: { className?: string }): React
 
 /**
  * Reusable Captain Drive card for the right-pane Overview (shared by personal Captains and
- * Workstreams). Shows recent image thumbnails, recent artifact rows, and quiet storage usage.
+ * Workstreams; UI-REVIEW B): thumbnails row, max 3 recent files, and a quiet "Open Drive" action
+ * with no usage bar on Overview.
  */
 export function DriveOverviewCard({
   captainId,
@@ -82,7 +83,7 @@ export function DriveOverviewCard({
 
   const summary = query.data;
   const { images, rows } = React.useMemo(
-    () => partitionOverviewDrive(summary?.recent ?? [], 4, 4),
+    () => partitionOverviewDrive(summary?.recent ?? [], 4, 3),
     [summary?.recent],
   );
 
@@ -99,17 +100,17 @@ export function DriveOverviewCard({
     ? `${summary.fileCount} ${summary.fileCount === 1 ? "file" : "files"} · ${formatDriveBytes(summary.usedBytes)}`
     : hasFolders
       ? `${summary.folderCount} ${summary.folderCount === 1 ? "folder" : "folders"}`
-      : "Empty";
-
-  const quotaPct = Math.round(driveQuotaRatio(summary.workspaceUsedBytes, summary.quotaBytes) * 100);
+      : "Open Drive";
 
   return (
     <section data-slot="drive-overview-card" className={cn("flex flex-col gap-1.5", className)}>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
         data-slot="drive-overview-header"
         onClick={() => onOpenDrive?.()}
-        className="flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-secondary/65 px-2.5 text-left text-label font-medium text-foreground outline-none transition-colors hover:bg-secondary/90 focus-visible:ring-1 focus-visible:ring-ring/40"
+        className="h-8 w-full justify-start gap-2 rounded-lg border-0 bg-secondary/65 px-2.5 text-left text-label font-medium text-foreground hover:bg-secondary/90 active:brightness-100"
       >
         <HardDrive className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
         <span>Drive</span>
@@ -117,7 +118,7 @@ export function DriveOverviewCard({
           {headerMeta}
         </span>
         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      </button>
+      </Button>
 
       {hasFiles && (
         <div className="flex flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/60">
@@ -138,12 +139,13 @@ export function DriveOverviewCard({
               {images.map((img) => {
                 const src = api.driveFileUrl(captainId, img.path, { version: img.version });
                 return (
-                  <button
+                  <Button
                     key={img.id}
                     type="button"
+                    variant="ghost"
                     title={img.path}
                     onClick={() => (onOpenFile ? onOpenFile(img.path) : onOpenDrive?.())}
-                    className="group relative aspect-[4/3] w-full cursor-pointer overflow-hidden rounded-md border-[0.5px] border-border-1 bg-secondary/45 outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+                    className="group relative aspect-[4/3] h-auto w-full overflow-hidden rounded-md border-[0.5px] border-border-1 bg-secondary/45 p-0 hover:bg-secondary/45 active:brightness-100"
                   >
                     <img
                       src={src}
@@ -157,7 +159,7 @@ export function DriveOverviewCard({
                           : "object-cover",
                       )}
                     />
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -172,12 +174,14 @@ export function DriveOverviewCard({
               )}
             >
               {rows.map((entry) => (
-                <button
+                <Button
                   key={entry.id}
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   title={entry.path}
                   onClick={() => (onOpenFile ? onOpenFile(entry.path) : onOpenDrive?.())}
-                  className="flex h-8 w-full cursor-pointer items-center gap-2 px-2.5 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover"
+                  className="h-8 w-full justify-start gap-2 rounded-none border-0 bg-transparent px-2.5 text-left font-normal hover:bg-row-hover active:brightness-100"
                 >
                   <DriveMiniIcon entry={entry} />
                   <span className="min-w-0 flex-1 truncate text-caption text-foreground">
@@ -194,27 +198,27 @@ export function DriveOverviewCard({
                   <span className="hidden shrink-0 text-micro text-muted-foreground-3 tabular-nums sm:inline">
                     {formatRelativeTime(entry.updatedAt)}
                   </span>
-                </button>
+                </Button>
               ))}
             </div>
           )}
 
-          {summary.quotaBytes > 0 && (
-            <div
-              data-slot="drive-overview-quota"
-              className="flex items-center gap-2 border-t-[0.5px] border-border-1/80 bg-secondary/25 px-2.5 py-1.5"
+          <div
+            data-slot="drive-overview-footer"
+            className="flex items-center justify-end border-t-[0.5px] border-border-1/80 px-1.5 py-1"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-slot="drive-overview-open"
+              onClick={() => onOpenDrive?.()}
+              className="h-6 gap-1 px-1.5 text-caption text-muted-foreground-2 hover:text-foreground [&_svg:not([class*='size-'])]:size-3"
             >
-              <div className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
-                <div
-                  className="h-full rounded-full bg-foreground/35 transition-[width] duration-200 ease-out motion-reduce:transition-none"
-                  style={{ width: `${Math.max(quotaPct, summary.workspaceUsedBytes > 0 ? 2 : 0)}%` }}
-                />
-              </div>
-              <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
-                {formatDriveBytes(summary.workspaceUsedBytes)} / {formatDriveBytes(summary.quotaBytes)}
-              </span>
-            </div>
-          )}
+              Open Drive
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       )}
     </section>

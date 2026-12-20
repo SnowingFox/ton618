@@ -26,6 +26,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { BudgetTierGrid } from "./budget-tier-grid";
 import { decisionPrimary } from "./decision-primary";
 import {
   BudgetFigures,
@@ -43,7 +44,6 @@ import {
   formatMachineLabel,
   formatMetricNumber,
   formatMetricValue,
-  formatUsd,
   metricUnitSuffix,
   outcomeKindLabel,
   suggestedTierIndex,
@@ -80,9 +80,9 @@ export function OutcomeActionCard({
             <Skeleton className="h-3.5 w-48 rounded-[3px]" />
             <Skeleton className="h-8 w-full rounded-[3px]" />
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 @[720px]/approve-card:grid-cols-4">
             {Array.from({ length: 4 }, (_, i) => (
-              <Skeleton key={i} className="h-16 w-full rounded-[6px]" />
+              <Skeleton key={i} className="h-[58px] w-full rounded-[6px]" />
             ))}
           </div>
           <div className="flex flex-col gap-1.5">
@@ -160,7 +160,7 @@ function CardShell({
       data-decided={decided ?? undefined}
       className={cn(
         "flex w-full flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card px-4 py-3.5",
-        wide ? "max-w-[640px]" : "max-w-[520px]",
+        wide ? "@container/approve-card max-w-[640px]" : "max-w-[520px]",
         quiet && "opacity-60",
       )}
     >
@@ -471,7 +471,7 @@ export function ApproveGoalCard({
       data-pending={pending ? "true" : undefined}
       data-decided={decided ?? undefined}
       className={cn(
-        "flex w-full max-w-[640px] flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card px-4 py-3.5",
+        "@container/approve-card flex w-full max-w-[640px] flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card px-4 py-3.5",
         superseded && "opacity-60",
         className,
       )}
@@ -484,15 +484,17 @@ export function ApproveGoalCard({
         <div className="flex items-center gap-1.5">
           <OutcomeKindChip kind={kind} />
           {pending && canManage && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-xs"
               aria-label="Dismiss goal"
               disabled={busy !== null}
               onClick={handleDismiss}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-3 outline-none transition-colors duration-100 hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 disabled:pointer-events-none disabled:opacity-50"
+              className="size-6 text-muted-foreground-3 hover:text-foreground"
             >
               <X className="size-3.5" />
-            </button>
+            </Button>
           )}
           {decided === "accepted" && (
             <Check className="size-(--icon-sm) shrink-0 text-[var(--chart-6)]" aria-label="Approved" />
@@ -532,140 +534,19 @@ export function ApproveGoalCard({
       {pending && (
         <div className="flex flex-col gap-1.5">
           <span className="text-caption font-medium text-foreground">Budget limit</span>
-          <div
-            role="radiogroup"
-            aria-label="Budget limit"
-            className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-          >
-            {tiers.map((tier, idx) => {
-              const isSelected = selected === idx;
-              const tierAmount =
-                tier.oneTimeUsd > 0
-                  ? formatUsd(tier.oneTimeUsd)
-                  : formatBudgetShape(0, tier.recurringUsd, tier.recurringPeriod);
-              return (
-                <button
-                  key={`${idx}-${tier.oneTimeUsd}-${tier.label}`}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  disabled={!canManage || busy !== null}
-                  data-slot="budget-tier"
-                  data-tier={idx + 1}
-                  data-selected={isSelected ? "true" : undefined}
-                  onClick={() => setSelected(idx)}
-                  className={cn(
-                    "group flex min-w-0 flex-col gap-1 rounded-[6px] border-[0.5px] px-2.5 py-2 text-left outline-none transition-[border-color,background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring/25",
-                    canManage ? "cursor-pointer" : "cursor-default",
-                    isSelected
-                      ? "border-foreground/50 bg-secondary/75 ring-1 ring-foreground/12"
-                      : "border-border-2 bg-card hover:border-border-3 hover:bg-card-hover",
-                  )}
-                >
-                  <div className="flex w-full items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "inline-flex size-[18px] shrink-0 items-center justify-center rounded-[4px] border-[0.5px] text-[11px] leading-none font-medium tabular-nums transition-colors duration-100",
-                        isSelected
-                          ? "border-foreground bg-foreground text-background"
-                          : "border-border-2 bg-secondary/80 text-muted-foreground-1",
-                      )}
-                    >
-                      {idx + 1}
-                    </span>
-                    <span className="truncate text-[13px] leading-5 font-semibold tracking-[-0.01em] text-foreground tabular-nums">
-                      {tierAmount}
-                    </span>
-                    {tier.suggested && (
-                      <span className="ml-auto shrink-0 text-[11px] font-medium text-muted-foreground-2">
-                        Suggested
-                      </span>
-                    )}
-                  </div>
-                  <span className="line-clamp-2 pl-[24px] text-[11px] leading-4 text-muted-foreground-2">
-                    {tier.label}
-                  </span>
-                </button>
-              );
-            })}
-
-            {/* Option 4: Custom */}
-            <div
-              role="radio"
-              tabIndex={canManage ? 0 : -1}
-              aria-checked={selected === "custom"}
-              data-slot="budget-tier"
-              data-tier="4"
-              data-selected={selected === "custom" ? "true" : undefined}
-              onClick={() => {
-                if (!canManage || busy !== null) return;
-                setSelected("custom");
-                requestAnimationFrame(() => customInputRef.current?.focus());
-              }}
-              onKeyDown={(e) => {
-                if (!canManage || busy !== null) return;
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  setSelected("custom");
-                  requestAnimationFrame(() => customInputRef.current?.focus());
-                }
-              }}
-              className={cn(
-                "flex min-w-0 flex-col gap-1 rounded-[6px] border-[0.5px] px-2.5 py-2 text-left outline-none transition-[border-color,background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring/25",
-                canManage ? "cursor-pointer" : "cursor-default",
-                selected === "custom"
-                  ? "border-foreground/50 bg-secondary/75 ring-1 ring-foreground/12"
-                  : "border-border-2 bg-card hover:border-border-3 hover:bg-card-hover",
-              )}
-            >
-              <div className="flex w-full items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "inline-flex size-[18px] shrink-0 items-center justify-center rounded-[4px] border-[0.5px] text-[11px] leading-none font-medium tabular-nums transition-colors duration-100",
-                    selected === "custom"
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border-2 bg-secondary/80 text-muted-foreground-1",
-                  )}
-                >
-                  4
-                </span>
-                <span className="truncate text-[13px] leading-5 font-medium text-foreground">Custom</span>
-              </div>
-              <div className="pl-[24px]">
-                {selected === "custom" && canManage ? (
-                  <label className="flex items-baseline gap-0.5 text-[12px] leading-4 text-foreground tabular-nums">
-                    <span className="text-muted-foreground-2">$</span>
-                    <input
-                      ref={customInputRef}
-                      data-slot="custom-budget-input"
-                      aria-label="Custom budget limit in USD"
-                      inputMode="decimal"
-                      placeholder="0"
-                      value={customDraft}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setCustomDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && validAmount) {
-                          e.preventDefault();
-                          handleApprove();
-                        }
-                        if (e.key === "Escape") {
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      className="w-full min-w-0 border-0 bg-transparent p-0 text-[12px] leading-4 font-medium text-foreground tabular-nums outline-none placeholder:text-muted-foreground-3"
-                    />
-                  </label>
-                ) : (
-                  <span className="block truncate text-[11px] leading-4 text-muted-foreground-2 tabular-nums">
-                    {customUsd != null ? formatUsd(customUsd) : "Set your own"}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
+          <BudgetTierGrid
+            tiers={tiers}
+            selected={selected}
+            onSelect={setSelected}
+            canManage={canManage}
+            busy={busy !== null}
+            customDraft={customDraft}
+            onCustomDraftChange={setCustomDraft}
+            customUsd={customUsd}
+            customInputRef={customInputRef}
+            validAmount={validAmount}
+            onApprove={handleApprove}
+          />
           {chosenRecurring !== undefined && chosenRecurring > 0 && (
             <span className="text-micro text-muted-foreground-3 tabular-nums">
               Includes {formatBudgetShape(0, chosenRecurring, chosenPeriod)} recurring for scheduled checks
@@ -682,16 +563,18 @@ export function ApproveGoalCard({
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     data-slot="approval-machine-trigger"
                     disabled={busy !== null}
-                    className="-mx-1.5 -my-0.5 inline-flex max-w-full cursor-pointer items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-left text-caption text-foreground outline-none transition-colors duration-100 hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring/25 disabled:pointer-events-none disabled:opacity-55"
+                    className="-mx-1.5 -my-0.5 h-auto max-w-full justify-start gap-1 border-0 px-1.5 py-0.5 text-left text-caption font-normal text-foreground hover:bg-secondary/80 [&_svg:not([class*='size-'])]:size-3"
                   />
                 }
               >
                 <span className="truncate">{activeMachineLabel}</span>
-                <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+                <ChevronDown className="shrink-0 text-muted-foreground-2" aria-hidden="true" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-72">
                 {cloudOpts.length > 0 && (
@@ -757,7 +640,7 @@ export function ApproveGoalCard({
             <span className="w-full text-caption text-muted-foreground-3 sm:order-2 sm:ml-auto sm:w-auto">
               Nothing is spent until you approve
             </span>
-            <Button variant="outline" size="sm" className="sm:order-1" disabled={busy !== null} onClick={handleDismiss}>
+            <Button variant="ghost" size="sm" className="sm:order-1" disabled={busy !== null} onClick={handleDismiss}>
               {busy === "dismiss" && <DotGridLoader size={9} label="Dismissing" />}
               Dismiss
             </Button>

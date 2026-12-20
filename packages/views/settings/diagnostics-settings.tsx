@@ -20,6 +20,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { resolveStorageDisplay } from "../common/storage-format";
+import { StorageStatusIndicator } from "../common/storage-status";
 import { SettingsPageHeader } from "./settings-page-header";
 
 export function DiagnosticsSettings(): React.JSX.Element {
@@ -152,33 +153,30 @@ export function DiagnosticsSettings(): React.JSX.Element {
                     </>
                   ) : null}
                   {storage.known && storage.error ? (
-                    <span className="text-micro text-destructive">{storage.error}</span>
+                    <>
+                      <span className="hidden text-muted-foreground-3 sm:inline" aria-hidden="true">
+                        ·
+                      </span>
+                      <span
+                        className="min-w-0 truncate text-micro text-muted-foreground-2"
+                        title={storage.error}
+                      >
+                        {storage.error}
+                      </span>
+                    </>
                   ) : null}
                 </span>
               )
             }
             control={
               storageLoading ? (
-                <Skeleton className="h-5 w-16 rounded-md" />
+                <Skeleton className="h-4 w-20 rounded-[3px]" />
               ) : (
-                <Badge
-                  variant="secondary"
-                  className={
-                    !storage.known
-                      ? "bg-secondary text-muted-foreground-2"
-                      : storage.ok
-                        ? "bg-success/15 text-success tabular-nums"
-                        : "bg-destructive-soft text-destructive"
-                  }
-                >
-                  {!storage.known
-                    ? "Unconfigured"
-                    : storage.ok
-                      ? typeof storage.latencyMs === "number"
-                        ? `Healthy · ${storage.latencyMs}ms`
-                        : "Healthy"
-                      : "Degraded"}
-                </Badge>
+                <StorageStatusIndicator
+                  known={storage.known}
+                  ok={storage.ok}
+                  latencyMs={storage.latencyMs}
+                />
               )
             }
           />

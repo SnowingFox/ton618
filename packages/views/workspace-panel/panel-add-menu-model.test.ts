@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { panelAddMenuEntries, type PanelAddMenuInput } from "./panel-add-menu-model";
+import {
+  panelAddMenuEntries,
+  panelAddMenuGroups,
+  type PanelAddMenuInput,
+} from "./panel-add-menu-model";
 
 const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
 
@@ -16,66 +20,83 @@ function input(over: Partial<PanelAddMenuInput>): PanelAddMenuInput {
   };
 }
 
-describe("panel + menu (TON-176)", () => {
-  test("captains: a short page list, never a tab that is always in the strip", () => {
-    const ids = panelAddMenuEntries(input({})).map((e) => e.id);
-    expect(ids).toEqual(["automations", "prs", "files", "setup"]);
-    for (const resident of CAPTAIN_STRIP) expect(ids).not.toContain(resident);
+describe("panel + menu (UI-REVIEW B)", () => {
+  test("captains: views group leads with Issues / Files / Pull requests / Drive", () => {
+    const groups = panelAddMenuGroups(input({}));
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.id).toBe("views");
+    expect(groups[0]?.entries.map((e) => e.id)).toEqual([
+      "issues",
+      "files",
+      "prs",
+      "drive",
+      "automations",
+      "setup",
+    ]);
   });
 
-  test("captains: Subagents only when there are any, Changes only with a checkout, counts only above zero", () => {
+  test("captains: Subagents only when >0, Changes only with checkout, counts only above zero", () => {
     const entries = panelAddMenuEntries(
-      input({ subagentCount: 2, openPRCount: 3, changedCount: 0, hasCheckout: true }),
+      input({
+        openIssueCount: 4,
+        subagentCount: 2,
+        openPRCount: 3,
+        changedCount: 0,
+        hasCheckout: true,
+      }),
     );
     expect(entries).toEqual([
-      { id: "automations" },
-      { id: "prs", count: 3 },
-      { id: "subagent", count: 2 },
+      { id: "issues", count: 4 },
       { id: "files" },
+      { id: "prs", count: 3 },
+      { id: "drive" },
       { id: "changes" },
+      { id: "automations" },
+      { id: "subagent", count: 2 },
       { id: "setup" },
     ]);
   });
 
-  test("plain threads: their own set, with Browser when it can open", () => {
-    const ids = panelAddMenuEntries(
-      input({ isBot: false, visibleTabs: ["overview", "issues"], hasCheckout: true, browserAvailable: true, changedCount: 4 }),
+  test("plain threads: Issues / Files / Pull requests + Changes + Browser when available, no Drive", () => {
+    const entries = panelAddMenuEntries(
+      input({
+        isBot: false,
+        visibleTabs: ["overview", "issues"],
+        hasCheckout: true,
+        browserAvailable: true,
+        changedCount: 4,
+      }),
     );
-    expect(ids).toEqual([{ id: "files" }, { id: "changes", count: 4 }, { id: "prs" }, { id: "browser" }]);
+    expect(entries).toEqual([
+      { id: "issues" },
+      { id: "files" },
+      { id: "prs" },
+      { id: "changes", count: 4 },
+      { id: "browser" },
+    ]);
   });
 
-  test("a plain thread without Issues in its strip keeps a way to it", () => {
-    const ids = panelAddMenuEntries(input({ isBot: false, visibleTabs: ["overview"] })).map((e) => e.id);
-    expect(ids).toEqual(["issues", "files", "prs"]);
-  });
+  test("Machine group (Shell / Desktop) is separated into its own group and capability-gated", () => {
+    const withBoth = panelAddMenuGroups(
+      input({ shellAvailable: true, desktopAvailable: true }),
+    );
+    expect(withBoth.map((g) => g.id)).toEqual(["views", "machine"]);
+    expect(withBoth[1]?.entries.map((e) => e.id)).toEqual(["shell", "desktop"]);
 
-  test("Shell appears in + menu only when provider supports PTY (TON-224)", () => {
-    const plainWithShell = panelAddMenuEntries(
-      input({ isBot: false, visibleTabs: ["overview", "issues"], shellAvailable: true }),
-    ).map((e) => e.id);
-    expect(plainWithShell).toEqual(["files", "prs", "shell"]);
+    const shellOnly = panelAddMenuGroups(
+      input({ isBot: false, visibleTabs: ["overview"], shellAvailable: true, desktopAvailable: false }),
+    );
+    expect(shellOnly.map((g) => g.id)).toEqual(["views", "machine"]);
+    expect(shellOnly[1]?.entries.map((e) => e.id)).toEqual(["shell"]);
 
-    const plainWithoutShell = panelAddMenuEntries(
-      input({ isBot: false, visibleTabs: ["overview", "issues"], shellAvailable: false }),
-    ).map((e) => e.id);
-    expect(plainWithoutShell).not.toContain("shell");
+    const desktopOnly = panelAddMenuGroups(
+      input({ shellAvailable: false, desktopAvailable: true }),
+    );
+    expect(desktopOnly[1]?.entries.map((e) => e.id)).toEqual(["desktop"]);
 
-    const captainWithShell = panelAddMenuEntries(input({ shellAvailable: true })).map((e) => e.id);
-    expect(captainWithShell).toEqual(["automations", "prs", "files", "shell", "setup"]);
-  });
-
-  test("Desktop is provider-gated: shown only when desktopAvailable is true (TON-225)", () => {
-    const plain = panelAddMenuEntries(
-      input({ isBot: false, visibleTabs: ["overview", "issues"], desktopAvailable: true }),
-    ).map((e) => e.id);
-    expect(plain).toContain("desktop");
-
-    const plainOff = panelAddMenuEntries(
-      input({ isBot: false, visibleTabs: ["overview", "issues"], desktopAvailable: false }),
-    ).map((e) => e.id);
-    expect(plainOff).not.toContain("desktop");
-
-    const captain = panelAddMenuEntries(input({ desktopAvailable: true })).map((e) => e.id);
-    expect(captain).toContain("desktop");
+    const neither = panelAddMenuGroups(
+      input({ shellAvailable: false, desktopAvailable: false }),
+    );
+    expect(neither.map((g) => g.id)).toEqual(["views"]);
   });
 });
