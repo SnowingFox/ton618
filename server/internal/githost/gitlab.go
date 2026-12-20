@@ -153,12 +153,13 @@ func (g *GitLabProvider) GitCredentials(ctx context.Context, ref RepoRef, auth A
 	username := GitUsernameFor(TokenKind(row.TokenKind), row.GitUsername)
 	src := fmt.Sprintf("user_git_token:%s:%s", row.UserID, row.TokenKind)
 	return GitCredential{
-		Username:  username,
-		Secret:    row.AccessToken,
-		ExpiresAt: row.ExpiresAt,
-		Source:    src,
-		HostKind:  HostGitLab,
-		UserID:    row.UserID,
+		Username:     username,
+		Secret:       row.AccessToken,
+		ExpiresAt:    row.ExpiresAt,
+		Source:       src,
+		HostKind:     HostGitLab,
+		UserID:       row.UserID,
+		TokenVersion: fmt.Sprintf("%s:%d", row.ID, row.UpdatedAt.UnixNano()),
 	}, nil
 }
 

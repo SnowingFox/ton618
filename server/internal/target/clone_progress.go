@@ -238,12 +238,12 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 		// No streaming on this target: one buffered exec, no progress.
 		res, err := t.ExecOnce(cctx, ExecRequest{Command: script, Shell: true, Stdin: stdin, Timeout: req.Timeout})
 		if err == nil && res != nil && res.ExitCode == 0 {
-			return cloneResult(res, nil, "", req.Dest)
+			return cloneResult(res, nil, token, req.Dest)
 		}
 		if hitCloneBudget(err) {
 			return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
 		}
-		return cloneResult(res, err, "", req.Dest)
+		return cloneResult(res, err, token, req.Dest)
 	}
 	if proc.Stdin != nil {
 		if len(stdin) > 0 {
@@ -276,7 +276,7 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 				continue
 			}
 			if p, ok := ParseGitProgress(line); ok {
-				if onProgress != nil {
+				if onProgress != nil && (token == "" || isSafeGitProgressStep(p.Step)) {
 					onProgress(p)
 				}
 				continue
@@ -290,26 +290,35 @@ func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequ
 	wg.Wait()
 	waitErr := proc.Wait()
 	if waitErr == nil {
-		return cloneResult(&ExecResult{Stdout: stdout.String()}, nil, "", req.Dest)
+		return cloneResult(&ExecResult{Stdout: stdout.String()}, nil, token, req.Dest)
 	}
 	if hitCloneBudget(waitErr) {
 		return "", fmt.Errorf("%w after %s", ErrCloneTimeout, req.Timeout)
 	}
 	msg := strings.TrimSpace(strings.Join(tail, "\n"))
+	if token != "" {
+		return "", errors.New(SafeGitRemoteError(msg+"\n"+waitErr.Error(), token, 1))
+	}
 	if msg == "" {
 		msg = waitErr.Error()
 	}
 	return "", errors.New(msg)
 }
 
-func cloneResult(res *ExecResult, err error, _ string, dest string) (string, error) {
+func cloneResult(res *ExecResult, err error, token string, dest string) (string, error) {
 	if err != nil {
+		if token != "" {
+			return "", fmt.Errorf("git clone: %s", scrubCloneSecret(err.Error(), token))
+		}
 		return "", fmt.Errorf("git clone: %w", err)
 	}
 	if res == nil {
 		return "", errors.New("git clone returned empty result")
 	}
 	if res.ExitCode != 0 {
+		if token != "" {
+			return "", errors.New(SafeGitRemoteError(res.Stderr, token, res.ExitCode))
+		}
 		msg := strings.TrimSpace(res.Stderr)
 		if msg == "" {
 			msg = fmt.Sprintf("git clone failed with exit code %d", res.ExitCode)

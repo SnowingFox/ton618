@@ -48,12 +48,13 @@ func (p *GenericGitProvider) GitCredentials(ctx context.Context, ref RepoRef, au
 		}
 		username := GitUsernameFor(TokenKind(row.TokenKind), row.GitUsername)
 		return GitCredential{
-			Username:  username,
-			Secret:    row.AccessToken,
-			ExpiresAt: row.ExpiresAt,
-			Source:    fmt.Sprintf("user_git_token:%s:%s", row.UserID, row.TokenKind),
-			HostKind:  HostGeneric,
-			UserID:    row.UserID,
+			Username:     username,
+			Secret:       row.AccessToken,
+			ExpiresAt:    row.ExpiresAt,
+			Source:       fmt.Sprintf("user_git_token:%s:%s", row.UserID, row.TokenKind),
+			HostKind:     HostGeneric,
+			UserID:       row.UserID,
+			TokenVersion: fmt.Sprintf("%s:%d", row.ID, row.UpdatedAt.UnixNano()),
 		}, nil
 	}
 	return GitCredential{}, fmt.Errorf("%w: no saved git token for %s", ErrAuthRequired, ref.Host)

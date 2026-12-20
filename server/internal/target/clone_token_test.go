@@ -2,6 +2,8 @@ package target
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,5 +81,114 @@ func TestCloneRepoWithTokenRealGit(t *testing.T) {
 	cfg, _ := os.ReadFile(filepath.Join(dest, ".git", "config"))
 	if strings.Contains(string(cfg), "ghs_SECRET") {
 		t.Fatalf("token persisted in config: %s", cfg)
+	}
+}
+
+type hostileStreamTarget struct {
+	LocalTarget
+	stderr    string
+	streamErr error
+	execErr   error
+}
+
+func (h *hostileStreamTarget) ExecStream(_ context.Context, _ ExecRequest) (*StreamProcess, error) {
+	if h.streamErr != nil {
+		return nil, h.streamErr
+	}
+	return NewStreamProcess(
+		io.NopCloser(strings.NewReader("")),
+		io.NopCloser(strings.NewReader(h.stderr)),
+		nil,
+		func() error { return errors.New("exit status 128") },
+		nil,
+	), nil
+}
+
+func (h *hostileStreamTarget) ExecOnce(_ context.Context, _ ExecRequest) (*ExecResult, error) {
+	if h.execErr != nil {
+		return nil, h.execErr
+	}
+	return &ExecResult{ExitCode: 128, Stderr: h.stderr}, nil
+}
+
+// Hostile Git HTTP servers receive the supplied token as Basic auth and can echo arbitrary
+// `remote:` sideband lines on stderr. Neither buffered nor streaming credentialed clones may
+// ever expose the token (or arbitrary remote stderr text) in returned errors or progress steps.
+func TestCloneRepoWithCredentialSanitizesHostileStderrAndProgress(t *testing.T) {
+	const secret = "SecretCanaryTokenValue"
+	hostileStderr := strings.Join([]string{
+		"remote: " + secret + ": 50%",
+		"remote: HTTP Basic: Access denied for token " + secret,
+		"fatal: Authentication failed for 'https://oauth2:" + secret + "@git.example.org/org/repo.git/'",
+	}, "\n")
+
+	// 1. Buffered CloneRepoWithCredential path.
+	bufTarget := &hostileStreamTarget{stderr: hostileStderr}
+	if _, err := CloneRepoWithCredential(context.Background(), bufTarget, "https://git.example.org/org/repo.git", "~/dev/r", "main", "oauth2", secret); err == nil {
+		t.Fatal("expected buffered clone error")
+	} else if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "authentication failed") {
+		t.Fatalf("buffered clone error unsafe or misclassified: %v", err)
+	}
+
+	// 2. Streaming CloneRepoWithProgress path: neither error nor progress callbacks may leak secret.
+	var sawSteps []string
+	_, err := CloneRepoWithProgress(context.Background(), bufTarget, CloneRequest{
+		RepoURL:  "https://git.example.org/org/repo.git",
+		Dest:     "~/dev/r",
+		Branch:   "main",
+		Username: "oauth2",
+		Token:    secret,
+	}, func(p CloneProgress) {
+		sawSteps = append(sawSteps, p.Step)
+	})
+	if err == nil {
+		t.Fatal("expected streaming clone error")
+	}
+	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "authentication failed") {
+		t.Fatalf("streaming clone error unsafe or misclassified: %v", err)
+	}
+	for _, st := range sawSteps {
+		if strings.Contains(st, secret) {
+			t.Fatalf("hostile remote progress line leaked secret into progress callback: %q", st)
+		}
+	}
+
+	// 3. Buffered fallback of CloneRepoWithProgress (when ExecStream is unavailable).
+	fallbackTarget := &hostileStreamTarget{
+		streamErr: errors.New("streaming unsupported"),
+		stderr:    "remote: branch missing with secret " + secret + "\nfatal: Remote branch feat not found in upstream origin",
+	}
+	if _, err := CloneRepoWithProgress(context.Background(), fallbackTarget, CloneRequest{
+		RepoURL:  "https://git.example.org/org/repo.git",
+		Dest:     "~/dev/r",
+		Branch:   "feat",
+		Username: "oauth2",
+		Token:    secret,
+	}, nil); err == nil {
+		t.Fatal("expected buffered-fallback clone error")
+	} else if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "not found in upstream") {
+		t.Fatalf("buffered-fallback clone error unsafe or lost upstream-branch classification: %v", err)
+	}
+
+	// 4. Transport/exec error wrapping must also redact the token.
+	errTarget := &hostileStreamTarget{
+		streamErr: errors.New("streaming unsupported"),
+		execErr:   errors.New("exec failed carrying " + secret),
+	}
+	if _, err := CloneRepoWithProgress(context.Background(), errTarget, CloneRequest{
+		RepoURL:  "https://git.example.org/org/repo.git",
+		Dest:     "~/dev/r",
+		Username: "oauth2",
+		Token:    secret,
+	}, nil); err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("exec error leaked secret: %v", err)
+	}
+
+	// 5. Transient 503 / unknown hostile remote sideband preserves retryability and never leaks.
+	if got := SafeGitRemoteError("remote: "+secret+"\nfatal: unable to access 'https://git.example.org/org/repo.git/': The requested URL returned error: 503", secret, 128); strings.Contains(got, secret) || got != "connection reset by peer" {
+		t.Fatalf("503 classification unsafe or wrong: %q", got)
+	}
+	if got := SafeGitRemoteError("remote: arbitrary message echoing "+secret, secret, 128); strings.Contains(got, secret) || got != "git remote operation failed (exit code 128)" {
+		t.Fatalf("fallback classification unsafe or wrong: %q", got)
 	}
 }

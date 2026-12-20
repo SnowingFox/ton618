@@ -340,6 +340,21 @@ func (s *Server) forgetWorkspaceHostPRCache(workspaceID string) {
 	s.prCacheMu.Unlock()
 }
 
+func (s *Server) forgetUserHostPRCache(userID string) {
+	if strings.TrimSpace(userID) == "" {
+		return
+	}
+	exact := "\x00user:" + userID + "\x00"
+	versioned := "\x00user:" + userID + ":"
+	s.prCacheMu.Lock()
+	for k := range s.prCache {
+		if strings.HasPrefix(k, "host\x00") && (strings.Contains(k, exact) || strings.Contains(k, versioned)) {
+			delete(s.prCache, k)
+		}
+	}
+	s.prCacheMu.Unlock()
+}
+
 // nonGitHubProjectMRs lists Merge Requests for a GitLab / self-hosted GitLab-compatible project
 // through the githost registry. Authorization and credential ownership are resolved BEFORE
 // consulting the cache so one user's private MRs are never served to another member without
@@ -359,11 +374,15 @@ func (s *Server) nonGitHubProjectMRs(ctx context.Context, proj protocol.Project,
 	if err != nil || ref.HostKind != githost.HostGitLab {
 		return nil, "", false
 	}
-	// Resolve the effective credential owner BEFORE reading the cache to partition private
-	// entries strictly by authorized credential identity ("user:<uid>" vs "anon").
+	// Resolve the effective credential owner + version BEFORE reading the cache to partition
+	// entries strictly by authorized credential state across all workspaces.
 	cacheOwner := "anon"
 	if cred, cerr := prov.GitCredentials(ctx, ref, authCtx); cerr == nil && cred.UserID != "" {
-		cacheOwner = "user:" + cred.UserID
+		if cred.TokenVersion != "" {
+			cacheOwner = "user:" + cred.UserID + ":" + cred.TokenVersion
+		} else {
+			cacheOwner = "user:" + cred.UserID
+		}
 	}
 	cacheKey := s.hostPRCacheKey(proj.WorkspaceID, proj.ID, cacheOwner, ref)
 	if !refresh {

@@ -175,7 +175,7 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
 
       <SettingsSection
         title="Connected hosts"
-        description="Sealed per user with AES-256-GCM; resolved from the project creator."
+        description="Sealed per user with AES-256-GCM. Writes always use your own token; read-only creator fallback is opt-in per project."
       >
         <SettingsCard>
           {tokensQuery.isLoading ? (

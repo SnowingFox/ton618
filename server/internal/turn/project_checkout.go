@@ -638,10 +638,14 @@ func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string) err
 		return err
 	default:
 		full := ""
+		exitCode := 1
 		if res != nil {
 			full = strings.TrimSpace(res.Stderr)
+			if res.ExitCode > 0 {
+				exitCode = res.ExitCode
+			}
 		}
-		return &fetchExecError{full: full, summary: execFailure(res)}
+		return &fetchExecError{full: full, summary: target.SafeGitRemoteError(full, "", exitCode)}
 	}
 }
 

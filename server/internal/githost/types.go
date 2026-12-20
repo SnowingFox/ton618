@@ -71,6 +71,9 @@ type GitCredential struct {
 	HostKind HostKind `json:"hostKind,omitempty"`
 	// UserID is the ton618 user whose token was used (empty for app/public credentials).
 	UserID string `json:"userId,omitempty"`
+	// TokenVersion uniquely identifies the stored credential revision (id + updatedAt) so caches
+	// keyed by credential identity automatically miss across all workspaces on rotation or deletion.
+	TokenVersion string `json:"-"`
 }
 
 // RepoInfo is host-agnostic repository metadata.

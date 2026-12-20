@@ -450,3 +450,140 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatal("machine listener must never expose /api/git-hosts/tokens or /api/git-hosts/detect")
 	}
 }
+
+// Medium 1 regression: user_git_host_tokens is global per user across workspaces; replacing or
+// deleting a user's token in workspace A must immediately invalidate private MR cache entries
+// served to teammates in workspace B (both via token-version keying and cross-workspace sweep).
+func TestGitHostMultiWorkspaceTokenCacheInvalidation(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	box, err := grants.NewSecretBox(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetSecretSealer(box)
+
+	suffix := uuid.NewString()[:8]
+	wsA := "gh-mwa-" + suffix
+	wsB := "gh-mwb-" + suffix
+	aliceID := "alice-mw-" + suffix
+	bobID := "bob-mw-" + suffix
+	for _, ws := range []string{wsA, wsB} {
+		mustExecAPI(t, store, `INSERT INTO workspaces (id, slug, name) VALUES ($1, $1, $1)`, ws)
+	}
+	mustExecAPI(t, store, `INSERT INTO users (id, workspace_id, email, name, role) VALUES ($1, $2, $3, 'Alice', 'owner')`, aliceID, wsA, aliceID+"@example.com")
+	mustExecAPI(t, store, `INSERT INTO users (id, workspace_id, email, name, role) VALUES ($1, $2, $3, 'Bob', 'member')`, bobID, wsB, bobID+"@example.com")
+	_ = store.AddWorkspaceMember(ctx, wsA, aliceID, "owner")
+	_ = store.AddWorkspaceMember(ctx, wsB, aliceID, "owner")
+	_ = store.AddWorkspaceMember(ctx, wsB, bobID, "member")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM users WHERE id IN ($1, $2)`, aliceID, bobID)
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id IN ($1, $2)`, wsA, wsB)
+	})
+
+	const tokV1 = "test-multiws-token-v1-1111"
+	const tokV2 = "test-multiws-token-v2-2222"
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		tok := r.Header.Get("PRIVATE-TOKEN")
+		switch {
+		case r.URL.EscapedPath() == "/api/v4/user" && (tok == tokV1 || tok == tokV2):
+			_, _ = w.Write([]byte(`{"id":77,"username":"alice-gl","email":"alice@example.org"}`))
+		case r.URL.EscapedPath() == "/api/v4/projects/team%2Fmwrepo" && (tok == tokV1 || tok == tokV2):
+			_, _ = w.Write([]byte(`{"id":88,"path_with_namespace":"team/mwrepo","default_branch":"main","visibility":"private","http_url_to_repo":"https://gitlab.com/team/mwrepo.git","web_url":"https://gitlab.com/team/mwrepo"}`))
+		case r.URL.EscapedPath() == "/api/v4/projects/team%2Fmwrepo/merge_requests" && tok == tokV1:
+			_, _ = w.Write([]byte(`[{"iid":9,"title":"Old MR from v1","web_url":"https://gitlab.com/team/mwrepo/-/merge_requests/9","state":"opened","source_branch":"feat/v1","target_branch":"main"}]`))
+		case r.URL.EscapedPath() == "/api/v4/projects/team%2Fmwrepo/merge_requests" && tok == tokV2:
+			_, _ = w.Write([]byte(`[{"iid":42,"title":"New MR from v2","web_url":"https://gitlab.com/team/mwrepo/-/merge_requests/42","state":"opened","source_branch":"feat/v2","target_branch":"main"}]`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"401 Unauthorized"}`))
+		}
+	}))
+	defer gl.Close()
+
+	cfg := config.Load()
+	cfg.AuthMode = "jwt"
+	authSvc := auth.NewService(store, kv.NewMemory(), cfg, auth.Options{})
+	s := NewServer(Dependencies{Config: cfg, DB: store, Auth: authSvc, KV: kv.NewMemory()})
+	s.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{
+		Store:                 store,
+		Policy:                githost.DialPolicy{AllowAllForTests: true},
+		GitLabBaseURLOverride: func(string) string { return gl.URL },
+	}))
+	router := s.Router()
+
+	aliceSessA, _, _, err := authSvc.CreateSessionWithKind(ctx, wsA, aliceID, "test", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceSessB, _, _, err := authSvc.CreateSessionWithKind(ctx, wsB, aliceID, "test", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobSessB, _, _, err := authSvc.CreateSessionWithKind(ctx, wsB, bobID, "test", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, path, body, cookie string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Origin", "http://localhost:5178")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: cookie})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Alice saves tokV1 in wsA, then creates a shared project in wsB.
+	rec := do("POST", "/api/git-hosts/tokens", `{"host":"gitlab.com","hostKind":"gitlab","tokenKind":"pat","token":"`+tokV1+`"}`, aliceSessA)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("save tokV1: %d %s", rec.Code, rec.Body)
+	}
+	var saved struct {
+		Token gitHostTokenDTO `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &saved)
+
+	rec = do("POST", "/api/projects", `{"name":"mwrepo","targetId":"cloud","repoUrl":"https://gitlab.com/team/mwrepo.git","clone":true,"shareCreatorGitToken":true}`, aliceSessB)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create project in wsB: %d %s", rec.Code, rec.Body)
+	}
+	var proj protocol.Project
+	_ = json.Unmarshal(rec.Body.Bytes(), &proj)
+
+	// 2. Bob in wsB warms the MR cache with tokV1 -> sees MR #9.
+	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSessB)
+	var list protocol.ProjectPullRequestsResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &list)
+	if len(list.PullRequests) != 1 || list.PullRequests[0].Number != 9 {
+		t.Fatalf("expected MR #9 from tokV1, got %+v", list.PullRequests)
+	}
+
+	// 3. Alice replaces her global gitlab.com token with tokV2 while acting in wsA.
+	//    Bob in wsB (WITHOUT refresh=1) MUST immediately see MR #42, not stale cached MR #9!
+	rec = do("POST", "/api/git-hosts/tokens", `{"host":"gitlab.com","hostKind":"gitlab","tokenKind":"pat","token":"`+tokV2+`"}`, aliceSessA)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("replace with tokV2 in wsA: %d %s", rec.Code, rec.Body)
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &saved)
+	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSessB)
+	_ = json.Unmarshal(rec.Body.Bytes(), &list)
+	if len(list.PullRequests) != 1 || list.PullRequests[0].Number != 42 {
+		t.Fatalf("expected wsB cache invalidation on wsA token replace -> MR #42, got %+v", list.PullRequests)
+	}
+
+	// 4. Alice deletes her global gitlab.com token while acting in wsA.
+	//    Bob in wsB (WITHOUT refresh=1) MUST immediately see empty [], not stale cached MR #42!
+	rec = do("DELETE", "/api/git-hosts/tokens/"+saved.Token.ID, "", aliceSessA)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete token in wsA: %d %s", rec.Code, rec.Body)
+	}
+	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSessB)
+	_ = json.Unmarshal(rec.Body.Bytes(), &list)
+	if len(list.PullRequests) != 0 {
+		t.Fatalf("expected wsB cache invalidation on wsA token delete -> [], got %+v", list.PullRequests)
+	}
+}

@@ -285,7 +285,8 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	s.forgetWorkspaceHostPRCache(s.callerWorkspaceID(r))
+	// user_git_host_tokens is global per user across workspaces; invalidate every workspace cache entry owned by uid.
+	s.forgetUserHostPRCache(uid)
 	kind, actor := s.requestActor(r)
 	s.telemetry.Audit(telemetry.AuditEntry{
 		Time: time.Now().UTC(), WorkspaceID: s.callerWorkspaceID(r), ActorKind: kind, ActorID: actor,
@@ -317,7 +318,8 @@ func (s *Server) handleDeleteGitHostToken(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, "token not found")
 		return
 	}
-	s.forgetWorkspaceHostPRCache(s.callerWorkspaceID(r))
+	// user_git_host_tokens is global per user across workspaces; invalidate every workspace cache entry owned by uid.
+	s.forgetUserHostPRCache(uid)
 	kind, actor := s.requestActor(r)
 	s.telemetry.Audit(telemetry.AuditEntry{
 		Time: time.Now().UTC(), WorkspaceID: s.callerWorkspaceID(r), ActorKind: kind, ActorID: actor,
