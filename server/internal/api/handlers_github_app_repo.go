@@ -25,6 +25,16 @@ import (
 // sign-in for writes), so neither a gh CLI nor an online device is needed. The gh CLI on a
 // target stays an optional fallback for repositories no installation covers.
 
+// mountGitHubRepoRoutes registers the /api/github/* repository and pull request routes.
+func (s *Server) mountGitHubRepoRoutes(api chi.Router) {
+	api.Post("/github/pulls", s.handleCreateGitHubPull)
+	api.Post("/github/pulls/{number}/merge", s.handleMergeGitHubPull)
+	api.Patch("/github/pulls/{number}", s.handleUpdateGitHubPull)
+	api.Get("/github/status", s.handleGitHubStatus)
+	api.Get("/github/repos", s.handleListGitHubRepos)
+	api.Get("/github/repos/{owner}/{repo}/branches", s.handleListGitHubRepoBranches)
+}
+
 // errNoAppRepo means the App path doesn't apply (no app, no installation covers the repo).
 var errNoAppRepo = errors.New("no GitHub App installation covers this repository")
 

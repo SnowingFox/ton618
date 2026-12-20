@@ -9,14 +9,12 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -588,34 +586,6 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// botPRLinkKeys returns the match keys of a PR link: its normalized URL and, when known, the
-// lowercased owner/repo#number.
-func botPRLinkKeys(link db.BotLinkedPR) []string {
-	keys := make([]string, 0, 3)
-	if u := normalizePRURLKey(link.PRURL); u != "" {
-		keys = append(keys, u)
-	}
-	if repo := strings.TrimSpace(link.Repo); strings.Contains(repo, "/") && link.PRNumber > 0 {
-		keys = append(keys, prRepoNumberKey(repo, link.PRNumber))
-	}
-	if m := ghPRURLRe.FindStringSubmatch(strings.TrimSpace(link.PRURL)); len(m) >= 4 {
-		if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
-			keys = append(keys, prRepoNumberKey(m[1]+"/"+m[2], n))
-		}
-	} else if ref, ok := githost.ParseChangeRequestURL(link.PRURL); ok {
-		keys = append(keys, prRepoNumberKey(ref.RepoPath, ref.Number))
-	}
-	return keys
-}
-
-func normalizePRURLKey(u string) string {
-	return strings.ToLower(strings.TrimRight(strings.TrimSpace(u), "/"))
-}
-
-func prRepoNumberKey(fullRepo string, number int) string {
-	return strings.ToLower(strings.TrimSpace(fullRepo)) + "#" + strconv.Itoa(number)
-}
-
 // isSharedBranchName reports whether branch is a default or long-lived shared branch (develop,
 // dev, staging, release, trunk) that many people push to, so a crew thread on it says nothing
 // about who opened a PR from it.
@@ -778,12 +748,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		}
 		repo := ""
 		if info, iErr := s.db.GetProjectRepoInfo(ctx, projectID); iErr == nil {
-			repo, _ = parseGitHubRepoFromURL(info.RepoURL)
-			if repo == "" && strings.TrimSpace(info.RepoURL) != "" {
-				if ref, perr := githost.ParseURL(info.RepoURL); perr == nil {
-					repo = ref.RepoPath
-				}
-			}
+			repo = repoPathFromRemoteURL(info.RepoURL)
 		}
 		projectRepoCache[projectID] = repo
 		return repo
@@ -825,24 +790,13 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	combined := make([]protocol.PullRequestInfo, 0)
 
 	// Every GitHub project repository the bot and its crew work in, through the GitHub App first.
-	prDedupKey := func(pr protocol.PullRequestInfo) string {
-		if strings.TrimSpace(pr.FullRepo) == "" {
-			return strings.TrimSpace(pr.URL)
-		}
-		host := strings.ToLower(strings.TrimSpace(pr.Host))
-		if host == "" {
-			host = "github.com"
-		}
-		return host + "/" + strings.ToLower(strings.TrimSpace(pr.FullRepo)) + "#" + strconv.Itoa(pr.Number)
-	}
-	projectGitHubSlug := func(projectID string) string {
-		if proj, ok := getProject(projectID); ok {
-			return projectRepoSlug(proj)
-		}
-		return ""
-	}
 	appRepos := map[string]bool{}
-	addAppPRs := func(slug string) {
+	addAppPRs := func(projectID string) {
+		proj, ok := getProject(projectID)
+		if !ok {
+			return
+		}
+		slug := projectRepoSlug(proj)
 		key := strings.ToLower(slug)
 		if slug == "" || appRepos[key] {
 			return
@@ -853,44 +807,20 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, pr := range prs {
-			prKey := prDedupKey(pr)
-			if !seenPRs[prKey] {
+			if prKey := prDedupKey(pr); !seenPRs[prKey] {
 				seenPRs[prKey] = true
 				combined = append(combined, pr)
 			}
 		}
 	}
-	addAppPRs(projectGitHubSlug(bot.ProjectID))
+	projectIDs := make([]string, 0, len(crew)+1)
+	projectIDs = append(projectIDs, bot.ProjectID)
+	addAppPRs(bot.ProjectID)
 	for _, th := range crew {
-		addAppPRs(projectGitHubSlug(th.ProjectID))
+		projectIDs = append(projectIDs, th.ProjectID)
+		addAppPRs(th.ProjectID)
 	}
-	// Also fetch GitLab / self-hosted MRs for any non-GitHub projects the bot or crew work in.
-	seenHostProjects := map[string]bool{}
-	addHostProjectMRs := func(projectID string) {
-		if projectID == "" || seenHostProjects[projectID] {
-			return
-		}
-		seenHostProjects[projectID] = true
-		proj, ok := getProject(projectID)
-		if !ok {
-			return
-		}
-		prs, _, handled := s.nonGitHubProjectMRs(ctx, proj, s.callerUserID(r), refresh)
-		if !handled {
-			return
-		}
-		for _, pr := range prs {
-			prKey := prDedupKey(pr)
-			if !seenPRs[prKey] {
-				seenPRs[prKey] = true
-				combined = append(combined, pr)
-			}
-		}
-	}
-	addHostProjectMRs(bot.ProjectID)
-	for _, th := range crew {
-		addHostProjectMRs(th.ProjectID)
-	}
+	combined = s.appendBotHostMRs(ctx, s.callerUserID(r), projectIDs, getProject, refresh, seenPRs, combined)
 
 	rootRepo := make(map[string]string, len(roots))
 	for _, root := range roots {

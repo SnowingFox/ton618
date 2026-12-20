@@ -29,7 +29,7 @@ Before building the prototype, we audited every reference to `github.com`, `Repo
 
 | Layer | File | Pre-Existing Assumption | Prototype Status |
 | :--- | :--- | :--- | :--- |
-| **DB Schema** | `server/internal/db/repo_projects.go` | `projects` had no `created_by_user_id`; non-GitHub project operations had no creator to look up tokens for | **Fixed** (`063_git_host_tokens.sql` adds `projects.created_by_user_id` and `user_git_host_tokens`) |
+| **DB Schema** | `server/internal/db/repo_projects.go` | `projects` had no `created_by_user_id`; non-GitHub project operations had no creator to look up tokens for | **Fixed** (`072_git_host_tokens.sql` adds `projects.created_by_user_id` and `user_git_host_tokens`) |
 | **URL & Path Parsing** | `server/internal/protocol/project_checkout.go`, `protocol/cloud.go`, `node/credential.go` | `RepoOwnerAndName` & `RepoFromCredentialPath` kept only 2 path segments, truncating GitLab nested subgroups (`group/sub/repo`) | **Fixed** (`RepoFullPath`, `FullRepoPathFromCredentialPath`, `githost.ParseURL`) |
 | **Device Clone Helper** | `server/internal/target/clone_progress.go`, `target/dirs_branches.go` | Hardcoded `username=x-access-token` in one-shot credential helper (fails for GitLab OAuth2 tokens) | **Fixed** (`CloneRequest.Username`, `CloneRepoWithCredential`) |
 | **Turn Checkout Auth** | `server/internal/turn/project_checkout.go` | `CloneTokenSource(ctx, wsID, repoURL)` only received `repoURL` (no project creator) and returned token without username | **Fixed** (`ProjectCloneTokenSource`, `CloneAuth.Username`) |
@@ -98,7 +98,7 @@ Host classification uses a deterministic **3-layer resolution pipeline**:
 | GitLab OAuth2 Access Token | `oauth2` *(required)* | `Authorization: Bearer <token>` | `x-access-token` is rejected by GitLab for OAuth2 |
 | GitLab PAT / Project / Group Token | `oauth2` *(default)* or `git_username` | `PRIVATE-TOKEN: <token>` | `PRIVATE-TOKEN` works on all GitLab versions and GitLab-compatible forks; optional `git_username` covers custom forks that check the HTTP Basic username |
 
-### 5.2 Sealed Per-User Storage (`063_git_host_tokens.sql`)
+### 5.2 Sealed Per-User Storage (`072_git_host_tokens.sql`)
 
 - Table `user_git_host_tokens` has `UNIQUE (user_id, host)` and stores ONLY ciphertext (`access_token_enc BYTEA NOT NULL`, `refresh_token_enc BYTEA`).
 - Ciphertext is sealed using `grants.SecretBox` (AES-256-GCM) with row- and field-specific AAD:

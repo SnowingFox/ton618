@@ -76,10 +76,7 @@ func (s *Server) handleListIntegrations(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx := r.Context()
 	ws, uid := s.callerWorkspaceID(r), s.callerUserID(r)
-	out := []IntegrationSummary{
-		s.githubIntegrationSummary(ctx, ws, uid),
-		s.gitHostsIntegrationSummary(ctx, uid),
-	}
+	out := []IntegrationSummary{s.githubIntegrationSummary(ctx, ws, uid), s.gitHostsIntegrationSummary(ctx, uid)}
 
 	lark := IntegrationSummary{ID: "lark", Status: integrationNotConnected}
 	if s.db != nil {

@@ -57,10 +57,6 @@ type Config struct {
 	SecretKey              string // TON618_SECRET_KEY: AES key material for stored connector secrets (default derived + persisted)
 	SecretKeyFile          string // TON618_SECRET_KEY_FILE: generated key used when SecretKey is empty (default ~/.ton618/secret.key, 0600)
 	GitHubAllowed string // TON618_GITHUB_ALLOWED: GitHub logins and org:<name> allowed to sign in (empty: only the first user, who becomes the owner)
-	// GitHostAllowPrivateHosts (TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS): comma-separated hostnames or
-	// leading-dot suffixes (e.g. git.corp.local,.internal.example) allowed to resolve to private
-	// RFC1918/CGNAT addresses for self-hosted GitLab-compatible hosts. Empty = public internet only.
-	GitHostAllowPrivateHosts string
 	BillingDefaultPlan     string // TON618_BILLING_DEFAULT_PLAN: plan a never-changed free workspace starts on (default "lite" in local auth mode, none otherwise; "free" disables)
 	// BillingInstantTopUp (TON618_BILLING_INSTANT_TOPUP=1) lets self-serve checkout grant credits
 	// and plans without Stripe, for local development. Ignored unless BillingInstantTopUpError
@@ -559,7 +555,6 @@ func Load() Config {
 	cfg.SecretKey = strings.TrimSpace(os.Getenv("TON618_SECRET_KEY"))
 	cfg.SecretKeyFile = ExpandHome(envOr("TON618_SECRET_KEY_FILE", "~/.ton618/secret.key"))
 	cfg.GitHubAllowed = strings.TrimSpace(os.Getenv("TON618_GITHUB_ALLOWED"))
-	cfg.GitHostAllowPrivateHosts = strings.TrimSpace(os.Getenv("TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS"))
 	defaultPlan := ""
 	if cfg.AuthMode == "local" {
 		defaultPlan = "lite"

@@ -24,6 +24,13 @@ import { formatStatus, renderTable, truncate } from '../ui/format';
 import { isPathInside, normalizePath } from '../ui/git';
 import { parseGitHubPRUrl } from './issues';
 import {
+  createNonGitHubChangeRequest,
+  currentBranchOf,
+  defaultBaseOf,
+  originRemoteUrl,
+  originRepoSlug,
+} from './prs-githost';
+import {
   computeLayerRestackPlan,
   readTrunkBranch,
   executeLayerRestack,
@@ -736,33 +743,6 @@ const extractPRUrlFromGhOutput = (stdout: string): string | undefined => {
 
 type LayerView = LocalLayer | (import('@ton618/core/protocol').BotStackLayer);
 
-/** raw origin remote URL (if configured). */
-const originRemoteUrl = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
-  const res = await runtime.runGit(['remote', 'get-url', 'origin'], runtime.cwd);
-  if (res.exitCode !== 0) return undefined;
-  return res.stdout.trim() || undefined;
-};
-
-/** owner/name of the origin remote when it is on github.com. */
-const originRepoSlug = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
-  const raw = await originRemoteUrl(runtime);
-  if (!raw) return undefined;
-  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(raw);
-  return m ? `${m[1]}/${m[2]}` : undefined;
-};
-
-/** origin's default branch (origin/HEAD), when known. */
-const defaultBaseOf = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
-  const res = await runtime.runGit(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], runtime.cwd);
-  if (res.exitCode !== 0) return undefined;
-  return res.stdout.trim().replace(/^origin\//, '') || undefined;
-};
-
-const currentBranchOf = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
-  const res = await runtime.runGit(['symbolic-ref', '-q', '--short', 'HEAD'], runtime.cwd);
-  return res.exitCode === 0 ? res.stdout.trim() || undefined : undefined;
-};
-
 export const runPRsCommand = async (
   args: string[],
   options: PRsCommandOptions,
@@ -935,35 +915,12 @@ export const runPRsCommand = async (
       const repoSlug = await originRepoSlug(runtime);
       const threadId = runtime.env.TON618_THREAD_ID?.trim() || undefined;
       const isNonGitHubOrigin = Boolean(originUrl && !repoSlug);
-      let fallbackToGh = false;
+      let fallbackToGh = !isNonGitHubOrigin && (!head || (!repoSlug && !threadId));
       if (isNonGitHubOrigin) {
-        if (!head) {
-          throw new SilentError('Could not determine the current git branch for creating a merge request.');
-        }
-        try {
-          const res = await client.createGitHostPull({
-            repoUrl: originUrl,
-            threadId,
-            head,
-            base: baseBranch || (await defaultBaseOf(runtime)) || 'main',
-            title,
-            body,
-            draft: options.draft === true,
-          });
-          prUrl = res.pullRequest.htmlUrl;
-          via = res.via;
-        } catch (err) {
-          const code = (err as { code?: string }).code;
-          const details = (err as { details?: { pullRequest?: { htmlUrl?: string } } }).details;
-          if (code === 'pr_exists' && details?.pullRequest?.htmlUrl) {
-            prUrl = details.pullRequest.htmlUrl;
-            via = 'existing';
-          } else {
-            throw new SilentError(`Creating the merge request failed: ${(err as Error).message}`);
-          }
-        }
-      } else {
-        fallbackToGh = !head || (!repoSlug && !threadId);
+        ({ prUrl, via } = await createNonGitHubChangeRequest(client, {
+          repoUrl: originUrl!, threadId, head, title, body, draft: options.draft === true,
+          base: baseBranch || (await defaultBaseOf(runtime)) || 'main',
+        }));
       }
       if (!isNonGitHubOrigin && !fallbackToGh) {
         try {

@@ -280,14 +280,7 @@ func NewServer(deps Dependencies) *Server {
 	s.modelGateway = deps.ModelGateway
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP, Mailer, Stripe & WS thread isolation.
 	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
-	if s.coordinator != nil {
-		// TON-77: device and machine clones of GitHub repos use the App's one-shot tokens, and a
-		// failed clone's fix action knows whether GitHub is connected / covers the repository.
-		// TON-230: project-aware clone tokens also cover GitLab / self-hosted hosts via the
-		// project creator's sealed token.
-		s.coordinator.SetCloneTokenSource(s.cloneAuthFor)
-		s.coordinator.SetProjectCloneTokenSource(s.cloneAuthForProject)
-	}
+	s.wireCloneTokenSources()
 	if s.authSvc != nil && deps.DB != nil {
 		s.authSvc.SetSessionStore(deps.DB)
 	}
@@ -787,17 +780,8 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/devices/{nodeId}", s.handleRevokeDevice)
 		s.mountSSHHostRoutes(api)
 
-		// GitHub: the platform App first (server-side installation tokens), the `gh` CLI on a
-		// device only as a fallback.
-		api.Post("/github/pulls", s.handleCreateGitHubPull)
-		api.Post("/github/pulls/{number}/merge", s.handleMergeGitHubPull)
-		api.Patch("/github/pulls/{number}", s.handleUpdateGitHubPull)
-		api.Get("/github/status", s.handleGitHubStatus)
-		api.Get("/github/repos", s.handleListGitHubRepos)
-		api.Get("/github/repos/{owner}/{repo}/branches", s.handleListGitHubRepoBranches)
-
-		// Git host compatibility (TON-230): sealed per-user tokens & unified PR/MR endpoints for
-		// GitLab.com and self-hosted GitLab-compatible hosts alongside first-class GitHub.
+		// GitHub (first-class App) & Git host compatibility (TON-230: GitLab / self-hosted).
+		s.mountGitHubRepoRoutes(api)
 		s.mountGitHostRoutes(api)
 
 		// Projects

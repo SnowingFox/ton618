@@ -1,4 +1,5 @@
 export * from "./client";
+export * from "./git-hosts";
 export * from "./memory";
 export * from "./previews";
 export * from "./ws-client";

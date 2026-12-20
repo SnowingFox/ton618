@@ -147,7 +147,7 @@ export function useGitHostTokens(
     staleTime: 30_000,
     ...options,
     queryKey: integrationKeys.gitHostTokens(),
-    queryFn: ({ signal }) => api.listGitHostTokens(signal),
+    queryFn: ({ signal }) => api.gitHosts.listTokens(signal),
   });
 }
 
@@ -155,7 +155,7 @@ export function useSaveGitHostToken() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<SaveGitHostTokenResult, Error, SaveGitHostTokenInput>({
-    mutationFn: (input) => api.saveGitHostToken(input),
+    mutationFn: (input) => api.gitHosts.saveToken(input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: integrationKeys.gitHostTokens() });
       void queryClient.invalidateQueries({ queryKey: integrationKeys.list() });
@@ -167,7 +167,7 @@ export function useDeleteGitHostToken() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<void, Error, string>({
-    mutationFn: (id) => api.deleteGitHostToken(id),
+    mutationFn: (id) => api.gitHosts.deleteToken(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: integrationKeys.gitHostTokens() });
       void queryClient.invalidateQueries({ queryKey: integrationKeys.list() });
@@ -179,7 +179,7 @@ export function useTestGitHostToken() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<TestGitHostTokenResult, Error, string>({
-    mutationFn: (id) => api.testGitHostToken(id),
+    mutationFn: (id) => api.gitHosts.testToken(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: integrationKeys.gitHostTokens() });
     },
@@ -189,7 +189,7 @@ export function useTestGitHostToken() {
 export function useDetectGitHost() {
   const api = useApi();
   return useMutation<GitHostDetectResult, Error, { repoUrl: string; probe?: boolean }>({
-    mutationFn: (input) => api.detectGitHost(input),
+    mutationFn: (input) => api.gitHosts.detect(input),
   });
 }
 
