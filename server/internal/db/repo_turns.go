@@ -1,0 +1,504 @@
+package db
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol.TurnRecord, error) {
+	if turn.ID == "" {
+		turn.ID = uuid.NewString()
+	}
+	if turn.Status == "" {
+		turn.Status = protocol.TurnStatusQueued
+	}
+	if turn.Harness == "" {
+		turn.Harness = protocol.HarnessClaudeCode
+	}
+	attachments := turn.Attachments
+	if attachments == nil {
+		attachments = []protocol.TurnAttachment{}
+	}
+	attJSON, err := json.Marshal(attachments)
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("marshal attachments: %w", err)
+	}
+	var sourceJSON []byte
+	if turn.Source != nil && turn.Source.Kind != "" {
+		if sourceJSON, err = json.Marshal(turn.Source); err != nil {
+			return protocol.TurnRecord{}, fmt.Errorf("marshal turn source: %w", err)
+		}
+	}
+
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("begin create turn tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := time.Now().UTC()
+	var turnIdx int
+	if turn.TurnIndex > 0 {
+		turnIdx = turn.TurnIndex
+	} else {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(turn_index), 0) + 1 FROM turns WHERE thread_id = $1`, turn.ThreadID).Scan(&turnIdx); err != nil {
+			return protocol.TurnRecord{}, fmt.Errorf("next turn index: %w", err)
+		}
+	}
+
+	var userID *string
+	var rawAtt []byte
+	var rawSource []byte
+	var rawSetup []byte
+	var harness, effort, status string
+	var startedAt time.Time
+	var completedAt *time.Time
+
+	err = tx.QueryRow(ctx, `
+		INSERT INTO turns (
+			id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id, source, intent,
+			created_at, updated_at
+		)
+		VALUES (
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $9, $10, $11, $12,
+			$13, $14, $15, $16, NULL, NULL,
+			$17, $18, $19, $20,
+			$16, $16
+		)
+		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+	`, turn.ID, turn.ThreadID, nullableString(turn.UserID), turnIdx, turn.UserMessage, attJSON,
+		string(turn.Harness), turn.ModelKey, turn.RouteID, string(turn.Effort), turn.FastMode, turn.PlanMode,
+		string(turn.Status), turn.ErrorCode, turn.ErrorMessage, now,
+		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID, sourceJSON, string(turn.Intent)).Scan(
+		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
+		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
+		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
+	)
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("create turn: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE threads
+		SET last_turn_id = $2, message_count = message_count + 1, last_activity_at = $3, updated_at = $3
+		WHERE id = $1
+	`, turn.ThreadID, turn.ID, now); err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("update thread for new turn: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("commit create turn tx: %w", err)
+	}
+
+	return hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt)), nil
+}
+
+func (d *DB) GetTurn(ctx context.Context, id string) (protocol.TurnRecord, error) {
+	var turn protocol.TurnRecord
+	var userID *string
+	var rawAtt []byte
+	var rawSource []byte
+	var rawSetup []byte
+	var harness, effort, status string
+	var startedAt time.Time
+	var completedAt *time.Time
+
+	err := d.pool.QueryRow(ctx, `
+		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+		FROM turns WHERE id = $1
+	`, id).Scan(
+		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
+		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
+		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
+	)
+	if err != nil {
+		return protocol.TurnRecord{}, mapNotFound(err)
+	}
+	return hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt)), nil
+}
+
+func (d *DB) ListTurns(ctx context.Context, threadID string) ([]protocol.TurnRecord, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+		FROM turns WHERE thread_id = $1 ORDER BY turn_index ASC, created_at ASC
+	`, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("list turns: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]protocol.TurnRecord, 0)
+	for rows.Next() {
+		var turn protocol.TurnRecord
+		var userID *string
+		var rawAtt []byte
+		var rawSource []byte
+		var rawSetup []byte
+		var harness, effort, status string
+		var startedAt time.Time
+		var completedAt *time.Time
+		if err := rows.Scan(
+			&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
+			&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
+			&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
+			&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
+		); err != nil {
+			return nil, fmt.Errorf("scan turn: %w", err)
+		}
+		out = append(out, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt)))
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) UpdateTurnStatus(ctx context.Context, turnID string, status protocol.TurnStatus, errCode, errMsg string, durationMS *int64) (protocol.TurnRecord, error) {
+	now := time.Now().UTC()
+	var completedAt *time.Time
+	if status == protocol.TurnStatusCompleted || status == protocol.TurnStatusFailed || status == protocol.TurnStatusCancelled {
+		completedAt = &now
+	}
+
+	var turn protocol.TurnRecord
+	var userID *string
+	var rawAtt []byte
+	var rawSource []byte
+	var rawSetup []byte
+	var harness, effort, st string
+	var startedAt time.Time
+	var dbCompletedAt *time.Time
+
+	err := d.pool.QueryRow(ctx, `
+		UPDATE turns
+		SET status = $2,
+			error_code = $3,
+			error_message = $4,
+			completed_at = COALESCE($5, completed_at),
+			duration_ms = COALESCE($6, duration_ms),
+			updated_at = $7
+		WHERE id = $1
+		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+	`, turnID, string(status), errCode, errMsg, completedAt, durationMS, now).Scan(
+		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
+		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
+		&st, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &dbCompletedAt, &turn.DurationMS,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
+	)
+	if err != nil {
+		return protocol.TurnRecord{}, mapNotFound(err)
+	}
+	return hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, st, startedAt, dbCompletedAt)), nil
+}
+
+// UpdateTurnHarnessIDs records the harness-native user/assistant message UUIDs (or turn IDs) for rewind & file restore.
+func (d *DB) UpdateTurnHarnessIDs(ctx context.Context, turnID, userMsgID, assistantMsgID string) error {
+	if userMsgID == "" && assistantMsgID == "" {
+		return nil
+	}
+	now := time.Now().UTC()
+	_, err := d.pool.Exec(ctx, `
+		UPDATE turns
+		SET harness_user_message_id = CASE WHEN $2 <> '' THEN $2 ELSE harness_user_message_id END,
+			harness_assistant_message_id = CASE WHEN $3 <> '' THEN $3 ELSE harness_assistant_message_id END,
+			updated_at = $4
+		WHERE id = $1
+	`, turnID, userMsgID, assistantMsgID, now)
+	if err != nil {
+		return fmt.Errorf("update turn harness ids: %w", err)
+	}
+	return nil
+}
+
+// hydrateTurnSetup attaches a cloud turn's persisted Setup environment block (TON-209).
+func hydrateTurnSetup(raw []byte, turn protocol.TurnRecord) protocol.TurnRecord {
+	if len(raw) > 0 && string(raw) != "null" {
+		var st protocol.ThreadCheckoutStatus
+		if json.Unmarshal(raw, &st) == nil && st.Phase != "" {
+			turn.SetupStatus = &st
+		}
+	}
+	return turn
+}
+
+func hydrateTurn(
+	turn protocol.TurnRecord,
+	userID *string,
+	rawAtt []byte,
+	rawSource []byte,
+	harness, effort, status string,
+	startedAt time.Time,
+	completedAt *time.Time,
+) protocol.TurnRecord {
+	turn.UserID = derefString(userID)
+	turn.Harness = protocol.HarnessID(harness)
+	turn.Effort = protocol.EffortLevel(effort)
+	turn.Status = protocol.TurnStatus(status)
+	if len(rawAtt) > 0 {
+		var atts []protocol.TurnAttachment
+		if json.Unmarshal(rawAtt, &atts) == nil && len(atts) > 0 {
+			turn.Attachments = atts
+		}
+	}
+	turn.Source = nil
+	if len(rawSource) > 0 && string(rawSource) != "null" {
+		var src protocol.MessageSource
+		if json.Unmarshal(rawSource, &src) == nil && src.Kind != "" {
+			turn.Source = &src
+		}
+	}
+	turn.StartedAt = formatTS(startedAt)
+	turn.CompletedAt = formatOptionalTS(completedAt)
+	return turn
+}
+
+// DeleteTurnsFrom removes turns (along with their blocks, events, and usage rows)
+// from fromTurnIndex onward inside a single transaction and reconciles thread counters.
+func (d *DB) DeleteTurnsFrom(ctx context.Context, threadID string, fromTurnIndex int) error {
+	_, err := d.RewindTurnsFrom(ctx, threadID, fromTurnIndex, nil, nil)
+	return err
+}
+
+// RewindTurnsFrom removes turns (and their blocks, events, tasks, and usage) from fromTurnIndex onward,
+// reconciles thread counters, optionally updates harness_session_id / resume_session_at, and returns the removed turn IDs.
+func (d *DB) RewindTurnsFrom(ctx context.Context, threadID string, fromTurnIndex int, nextSessionID, nextResumeAt *string) ([]string, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("begin rewind turns tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var lockedID, curSessionID, curResumeAt string
+	if err := tx.QueryRow(ctx, `SELECT id, harness_session_id, resume_session_at FROM threads WHERE id = $1 FOR UPDATE`, threadID).Scan(&lockedID, &curSessionID, &curResumeAt); err != nil {
+		return nil, mapNotFound(err)
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT id FROM turns
+		WHERE thread_id = $1 AND turn_index >= $2
+		ORDER BY turn_index ASC, created_at ASC
+	`, threadID, fromTurnIndex)
+	if err != nil {
+		return nil, fmt.Errorf("select turns to rewind: %w", err)
+	}
+	removedIDs := make([]string, 0)
+	for rows.Next() {
+		var tid string
+		if err := rows.Scan(&tid); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan removed turn id: %w", err)
+		}
+		removedIDs = append(removedIDs, tid)
+	}
+	rows.Close()
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM thread_blocks
+		WHERE thread_id = $1
+			AND turn_id IN (SELECT id FROM turns WHERE thread_id = $1 AND turn_index >= $2)
+	`, threadID, fromTurnIndex); err != nil {
+		return nil, fmt.Errorf("delete thread blocks from turn %d: %w", fromTurnIndex, err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM thread_events
+		WHERE thread_id = $1
+			AND turn_id IN (SELECT id FROM turns WHERE thread_id = $1 AND turn_index >= $2)
+	`, threadID, fromTurnIndex); err != nil {
+		return nil, fmt.Errorf("delete thread events from turn %d: %w", fromTurnIndex, err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM turn_usage
+		WHERE thread_id = $1
+			AND turn_id IN (SELECT id FROM turns WHERE thread_id = $1 AND turn_index >= $2)
+	`, threadID, fromTurnIndex); err != nil {
+		return nil, fmt.Errorf("delete turn usage from turn %d: %w", fromTurnIndex, err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM turns
+		WHERE thread_id = $1 AND turn_index >= $2
+	`, threadID, fromTurnIndex); err != nil {
+		return nil, fmt.Errorf("delete turns from %d: %w", fromTurnIndex, err)
+	}
+
+	// Reconcile thread counters (message_count, last_turn_id, total_cost_usd, last_usage).
+	// Keep threads.last_seq monotonically increasing so live WebSocket clients never see seq rollbacks.
+	var msgCount int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM turns WHERE thread_id = $1`, threadID).Scan(&msgCount); err != nil {
+		return nil, fmt.Errorf("count remaining turns: %w", err)
+	}
+
+	var lastTurnID string
+	_ = tx.QueryRow(ctx, `
+		SELECT id FROM turns
+		WHERE thread_id = $1
+		ORDER BY turn_index DESC, created_at DESC
+		LIMIT 1
+	`, threadID).Scan(&lastTurnID)
+
+	var totalCost float64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(cost_usd), 0) FROM turn_usage WHERE thread_id = $1`, threadID).Scan(&totalCost); err != nil {
+		return nil, fmt.Errorf("sum remaining cost: %w", err)
+	}
+
+	var lastUsageBytes []byte
+	var lu protocol.TurnUsage
+	if err := tx.QueryRow(ctx, `
+		SELECT id, turn_id, thread_id, provider, model_key,
+			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+			reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_used_tokens, context_window
+		FROM turn_usage
+		WHERE thread_id = $1
+		ORDER BY created_at DESC
+		LIMIT 1
+	`, threadID).Scan(
+		&lu.ID, &lu.TurnID, &lu.ThreadID, &lu.Provider, &lu.ModelKey,
+		&lu.InputTokens, &lu.OutputTokens, &lu.CacheReadTokens, &lu.CacheWriteTokens,
+		&lu.ReasoningTokens, &lu.TotalTokens, &lu.CostUSD, &lu.ContextUsedPercent, &lu.ContextUsedTokens, &lu.ContextWindow,
+	); err == nil {
+		lastUsageBytes, _ = json.Marshal(lu)
+	}
+
+	effSessionID := curSessionID
+	if nextSessionID != nil {
+		effSessionID = *nextSessionID
+	}
+	effResumeAt := curResumeAt
+	if nextResumeAt != nil {
+		effResumeAt = *nextResumeAt
+	}
+
+	now := time.Now().UTC()
+	var lastUsageArg any
+	if len(lastUsageBytes) > 0 {
+		lastUsageArg = lastUsageBytes
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE threads
+		SET message_count = $2,
+			last_turn_id = $3,
+			total_cost_usd = $4,
+			last_usage = $5,
+			harness_session_id = $6,
+			resume_session_at = $7,
+			status = 'idle',
+			last_activity_at = $8,
+			updated_at = $8
+		WHERE id = $1
+	`, threadID, msgCount, lastTurnID, totalCost, lastUsageArg, effSessionID, effResumeAt, now); err != nil {
+		return nil, fmt.Errorf("reconcile thread after turn rewind: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit rewind turns tx: %w", err)
+	}
+	return removedIDs, nil
+}
+
+func turnIDsFromRecords(turns []protocol.TurnRecord) []string {
+	ids := make([]string, len(turns))
+	for i := range turns {
+		ids[i] = turns[i].ID
+	}
+	return ids
+}
+
+func reverseTurns(turns []protocol.TurnRecord) {
+	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
+		turns[i], turns[j] = turns[j], turns[i]
+	}
+}
+
+func scanTurnRows(rows pgx.Rows) ([]protocol.TurnRecord, error) {
+	out := make([]protocol.TurnRecord, 0)
+	for rows.Next() {
+		var turn protocol.TurnRecord
+		var userID *string
+		var rawAtt []byte
+		var rawSource []byte
+		var rawSetup []byte
+		var harness, effort, status string
+		var startedAt time.Time
+		var completedAt *time.Time
+		if err := rows.Scan(
+			&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
+			&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
+			&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
+			&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
+		); err != nil {
+			return nil, fmt.Errorf("scan turn: %w", err)
+		}
+		out = append(out, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt)))
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) listTurnsTail(ctx context.Context, threadID string, limit int) ([]protocol.TurnRecord, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+		FROM turns
+		WHERE thread_id = $1
+		ORDER BY turn_index DESC, created_at DESC
+		LIMIT $2
+	`, threadID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list turns tail: %w", err)
+	}
+	defer rows.Close()
+	turns, err := scanTurnRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	reverseTurns(turns)
+	return turns, nil
+}
+
+func (d *DB) listTurnsBefore(ctx context.Context, threadID string, beforeTurnIndex, limit int) ([]protocol.TurnRecord, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+		FROM turns
+		WHERE thread_id = $1 AND turn_index < $2
+		ORDER BY turn_index DESC, created_at DESC
+		LIMIT $3
+	`, threadID, beforeTurnIndex, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list turns before: %w", err)
+	}
+	defer rows.Close()
+	turns, err := scanTurnRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	reverseTurns(turns)
+	return turns, nil
+}
