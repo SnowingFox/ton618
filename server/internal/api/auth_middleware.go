@@ -749,7 +749,7 @@ func captainTurnMayCall(method string, seg []string, sc TurnScope) bool {
 		case len(seg) == 2 && method == http.MethodDelete:
 			return sc.ownsIssue(seg[1])
 		case len(seg) == 4 && seg[2] == "links" && method == http.MethodDelete:
-			return true
+			return sc.ownsIssue(seg[1])
 		}
 	}
 	return false

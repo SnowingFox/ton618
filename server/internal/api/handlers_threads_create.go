@@ -217,9 +217,8 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	foreignCheckout := false
 	var linkedIssue *protocol.Issue
 	if issueRef := strings.TrimSpace(in.IssueID); issueRef != "" {
-		iss, err := s.db.GetIssue(ctx, wsID, issueRef)
-		if err != nil {
-			handleDBError(w, err, "issue not found")
+		iss, ok := s.loadWritableIssue(w, r, wsID, issueRef)
+		if !ok {
 			return
 		}
 		linkedIssue = &iss

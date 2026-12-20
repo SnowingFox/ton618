@@ -269,7 +269,7 @@ func TestBuildBotPreambleIssuesPRsStackedAndVisualGuidance(t *testing.T) {
 		"## Rules",
 		"## CREW.md\n\n# Crew Rules\n\nAlways add unit tests.",
 		"## NOTES.md\n\n# Notes\n\nWave 1 in progress.",
-		"## Open issues\n\n- `TON-4` [in_progress, high, thread:crew-9, sub:1/3] Implement stacked PRs",
+		"## Open issues\n\n" + OpenIssuesDataLabel + "\n<<<\n- `TON-4` [in_progress, high, thread:crew-9, sub:1/3] Implement stacked PRs\n>>>",
 		"## Live fleet snapshot",
 	}
 	last := -1

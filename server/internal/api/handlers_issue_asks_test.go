@@ -266,12 +266,12 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 		}
 	}
 
-	// 4b. Finding 1 regression: read-only viewer commenting via POST /comments must NOT resolve
-	// the structured ask, must NOT clear needs_you, and must NOT wake any agent.
+	// 4b. Finding 1 + TON-261 regression: read-only viewer commenting via POST /comments is
+	// rejected (403), does NOT resolve the structured ask, does NOT clear needs_you, and does NOT wake any agent.
 	if rec := do(viewerTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/comments", map[string]any{
 		"body": "Viewer trying to hijack answer @" + capTh.Code,
-	}); rec.Code != http.StatusCreated {
-		t.Fatalf("viewer comment = %d %s", rec.Code, rec.Body)
+	}); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer comment = %d %s, want 403", rec.Code, rec.Body)
 	}
 	stillPending, err := store.GetIssue(ctx, wsA.ID, iss.ID)
 	if err != nil || stillPending.Status != protocol.IssueStatusNeedsYou || stillPending.ActiveAsk == nil || stillPending.ActiveAsk.ID != asked.ActiveAsk.ID {
@@ -293,7 +293,7 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
-	// Viewer commenting on a legacy needs_you issue (no structured ask) must ALSO not clear needs_you.
+	// Viewer commenting on a legacy needs_you issue (no structured ask) is also rejected (403) and cannot clear needs_you.
 	legacyIss, err := store.CreateIssue(ctx, protocol.Issue{
 		WorkspaceID: wsA.ID, ProjectID: proj.ID, CaptainID: capTh.ID, AssignedThreadID: crewTh.ID,
 		Title: "Legacy needs_you", Status: protocol.IssueStatusNeedsYou,
@@ -303,8 +303,8 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	}
 	if rec := do(viewerTok, "", http.MethodPost, "/api/issues/"+legacyIss.Code+"/comments", map[string]any{
 		"body": "Viewer comment on legacy needs_you",
-	}); rec.Code != http.StatusCreated {
-		t.Fatalf("viewer comment on legacy issue = %d %s", rec.Code, rec.Body)
+	}); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer comment on legacy issue = %d %s, want 403", rec.Code, rec.Body)
 	}
 	if got, gErr := store.GetIssue(ctx, wsA.ID, legacyIss.ID); gErr != nil || got.Status != protocol.IssueStatusNeedsYou {
 		t.Fatalf("viewer comment cleared legacy needs_you: %+v err=%v", got, gErr)

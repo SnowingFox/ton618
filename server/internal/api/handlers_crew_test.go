@@ -177,18 +177,25 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = srv.db.DeleteIssue(context.Background(), db.DefaultWorkspaceID, owned.ID) })
 
-		for _, tc := range []struct {
-			issue       protocol.Issue
-			wantCaptain string
-		}{{unowned, plainBot.ID}, {owned, cfgBot.ID}} {
-			th, rec := create(tokenFor(plainBot), "", map[string]any{"issueId": tc.issue.Code})
-			if rec.Code != http.StatusCreated {
-				t.Fatalf("crew --issue %s: %d %s", tc.issue.Code, rec.Code, rec.Body)
-			}
-			got, err := srv.db.GetIssue(ctx, db.DefaultWorkspaceID, tc.issue.ID)
-			if err != nil || got.AssignedThreadID != th.ID || got.CaptainID != tc.wantCaptain || got.Status != protocol.IssueStatusInProgress {
-				t.Fatalf("issue %s after crew link = %+v err=%v (want assignee %s captain %s in_progress)", tc.issue.Code, got, err, th.ID, tc.wantCaptain)
-			}
+		// Unowned issue adopts the spawning bot as its captain.
+		th, rec := create(tokenFor(plainBot), "", map[string]any{"issueId": unowned.Code})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("crew --issue %s: %d %s", unowned.Code, rec.Code, rec.Body)
+		}
+		if got, err := srv.db.GetIssue(ctx, db.DefaultWorkspaceID, unowned.ID); err != nil || got.AssignedThreadID != th.ID || got.CaptainID != plainBot.ID || got.Status != protocol.IssueStatusInProgress {
+			t.Fatalf("issue %s after crew link = %+v err=%v (want assignee %s captain %s in_progress)", unowned.Code, got, err, th.ID, plainBot.ID)
+		}
+		// Another captain's turn token cannot hijack cfgBot's issue (TON-261).
+		if _, rec := create(tokenFor(plainBot), "", map[string]any{"issueId": owned.Code}); rec.Code != http.StatusForbidden {
+			t.Fatalf("plainBot turn token hijacking cfgBot issue %s: got %d %s, want 403", owned.Code, rec.Code, rec.Body)
+		}
+		// The human owner (who writes both bots) keeps the issue's existing captain when linking crew.
+		th, rec = create("", "", map[string]any{"captainId": plainBot.ID, "issueId": owned.Code})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("owner crew --issue %s: %d %s", owned.Code, rec.Code, rec.Body)
+		}
+		if got, err := srv.db.GetIssue(ctx, db.DefaultWorkspaceID, owned.ID); err != nil || got.AssignedThreadID != th.ID || got.CaptainID != cfgBot.ID || got.Status != protocol.IssueStatusInProgress {
+			t.Fatalf("issue %s after owner crew link = %+v err=%v (want assignee %s captain %s in_progress)", owned.Code, got, err, th.ID, cfgBot.ID)
 		}
 	})
 

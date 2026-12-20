@@ -136,34 +136,6 @@ func parseDueAtInput(raw string) (string, error) {
 	return t.UTC().Format(time.RFC3339), nil
 }
 
-func (s *Server) broadcastIssueEvent(evType, issueID string, iss *protocol.Issue, workspaceID ...string) {
-	if s.realtimeHub == nil {
-		return
-	}
-	var cp *protocol.Issue
-	if iss != nil {
-		v := *iss
-		cp = &v
-	}
-	ws := ""
-	if iss != nil {
-		ws = iss.WorkspaceID
-	}
-	if ws == "" && len(workspaceID) > 0 {
-		ws = workspaceID[0]
-	}
-	if ws == "" {
-		// Without a workspace the hub would send the event to the default workspace's sockets.
-		return
-	}
-	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		WorkspaceID: ws,
-		Type:        evType,
-		IssueID:     issueID,
-		Issue:       cp,
-	})
-}
-
 func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 	wsID := s.callerWorkspaceID(r)
 	q := r.URL.Query()
@@ -186,7 +158,7 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 		RootOnly:    strings.EqualFold(q.Get("rootOnly"), "true") || q.Get("rootOnly") == "1",
 		Query:       strings.TrimSpace(q.Get("q")),
 	}
-	if threadCodeRe.MatchString(filter.CaptainID) {
+	if filter.CaptainID != "" {
 		id, ok := s.resolveCaptainRef(r, filter.CaptainID)
 		if !ok {
 			writeJSON(w, http.StatusOK, []protocol.Issue{})
@@ -195,14 +167,15 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 		filter.CaptainID = id
 	}
 
-	if parentRef := strings.TrimSpace(q.Get("parentIssueId")); parentRef != "" {
-		if parent, err := s.db.GetIssue(r.Context(), wsID, parentRef); err == nil {
-			filter.ParentIssueID = parent.ID
-		} else {
-			filter.ParentIssueID = parentRef
-		}
-	}
 	p := auth.FromContext(r.Context())
+	if parentRef := strings.TrimSpace(q.Get("parentIssueId")); parentRef != "" {
+		parent, err := s.db.GetIssue(r.Context(), wsID, parentRef)
+		if err != nil || !s.canAccessIssue(r.Context(), p, parent) {
+			writeJSON(w, http.StatusOK, []protocol.Issue{})
+			return
+		}
+		filter.ParentIssueID = parent.ID
+	}
 	if threadRef := strings.TrimSpace(q.Get("threadId")); threadRef != "" {
 		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, threadRef); err == nil {
 			if !s.canAccessThread(p, th) {
@@ -250,13 +223,14 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 			filter.Offset = n
 		}
 	}
+	s.issueListVisibilityFilter(r, &filter)
 
 	items, err := s.db.ListIssues(r.Context(), filter)
 	if err != nil {
 		handleDBError(w, err, "list issues failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, s.filterAccessibleIssues(r.Context(), p, items))
 }
 
 func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
@@ -307,22 +281,16 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
-	captainID, ok := s.resolveCaptainRef(r, in.CaptainID)
+	captainID, ok := s.resolveWritableCaptainRef(w, r, in.CaptainID)
 	if !ok {
-		writeError(w, http.StatusNotFound, "not_found", "captain not found")
 		return
 	}
 	parentIssueID := strings.TrimSpace(in.ParentIssueID)
 	assignedThreadID := strings.TrimSpace(in.AssignedThreadID)
 
 	if parentIssueID != "" {
-		parent, err := s.db.GetIssue(ctx, wsID, parentIssueID)
-		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				writeError(w, http.StatusBadRequest, "validation_error", "parent issue not found")
-				return
-			}
-			handleDBError(w, err, "parent issue not found")
+		parent, ok := s.loadWritableIssue(w, r, wsID, parentIssueID)
+		if !ok {
 			return
 		}
 		parentIssueID = parent.ID
@@ -331,16 +299,11 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if assignedThreadID != "" {
-		th, err := s.db.GetThreadByIDOrCode(ctx, wsID, assignedThreadID)
-		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				writeError(w, http.StatusBadRequest, "validation_error", "assigned thread not found")
-				return
-			}
-			handleDBError(w, err, "assigned thread not found")
+		tid, ok := s.resolveWritableIssueThread(w, r, wsID, assignedThreadID)
+		if !ok {
 			return
 		}
-		assignedThreadID = th.ID
+		assignedThreadID = tid
 	}
 
 	created, err := s.db.CreateIssue(ctx, protocol.Issue{
@@ -368,11 +331,24 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
-	detail, err := s.db.GetIssueDetail(r.Context(), s.callerWorkspaceID(r), strings.TrimSpace(chi.URLParam(r, "id")))
+	ctx := r.Context()
+	p := auth.FromContext(ctx)
+	detail, err := s.db.GetIssueDetail(ctx, s.callerWorkspaceID(r), strings.TrimSpace(chi.URLParam(r, "id")))
 	if err != nil {
 		handleDBError(w, err, "issue not found")
 		return
 	}
+	if !s.canAccessIssue(ctx, p, detail.Issue) {
+		writeError(w, http.StatusNotFound, "not_found", "issue not found")
+		return
+	}
+	s.redactInaccessibleIssue(ctx, p, &detail.Issue)
+	detail.Links = detail.Issue.Links
+	if detail.Links == nil {
+		detail.Links = make([]protocol.IssueLink, 0)
+	}
+	detail.SubIssues = s.filterAccessibleIssues(ctx, p, detail.SubIssues)
+	detail.Events = s.filterAccessibleIssueEvents(ctx, p, detail.Issue.WorkspaceID, detail.Events)
 	s.annotateIssueDetailPermissions(r, &detail)
 	writeJSON(w, http.StatusOK, detail)
 }
@@ -393,9 +369,8 @@ func (s *Server) handleListIssueEvents(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	iss, err := s.db.GetIssue(r.Context(), s.callerWorkspaceID(r), id)
-	if err != nil {
-		handleDBError(w, err, "issue not found")
+	iss, ok := s.loadAccessibleIssue(w, r, s.callerWorkspaceID(r), id)
+	if !ok {
 		return
 	}
 	events, err := s.db.ListIssueEvents(r.Context(), iss.ID, filter, limit)
@@ -403,7 +378,7 @@ func (s *Server) handleListIssueEvents(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list issue events failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, events)
+	writeJSON(w, http.StatusOK, s.filterAccessibleIssueEvents(r.Context(), auth.FromContext(r.Context()), iss.WorkspaceID, events))
 }
 
 func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
@@ -411,9 +386,8 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
 
-	existing, err := s.db.GetIssue(ctx, wsID, id)
-	if err != nil {
-		handleDBError(w, err, "issue not found")
+	existing, ok := s.loadWritableIssue(w, r, wsID, id)
+	if !ok {
 		return
 	}
 
@@ -466,13 +440,8 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if in.ParentIssueID.Set {
 		parentID := ""
 		if in.ParentIssueID.Value != "" {
-			parent, pErr := s.db.GetIssue(ctx, wsID, in.ParentIssueID.Value)
-			if pErr != nil {
-				if errors.Is(pErr, db.ErrNotFound) {
-					writeError(w, http.StatusBadRequest, "validation_error", "parent issue not found")
-					return
-				}
-				handleDBError(w, pErr, "parent issue not found")
+			parent, ok := s.loadWritableIssue(w, r, wsID, in.ParentIssueID.Value)
+			if !ok {
 				return
 			}
 			if parent.ID == existing.ID {
@@ -486,23 +455,21 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if in.AssignedThreadID.Set {
 		threadID := ""
 		if in.AssignedThreadID.Value != "" {
-			th, tErr := s.db.GetThreadByIDOrCode(ctx, wsID, in.AssignedThreadID.Value)
-			if tErr != nil {
-				if errors.Is(tErr, db.ErrNotFound) {
-					writeError(w, http.StatusBadRequest, "validation_error", "assigned thread not found")
-					return
-				}
-				handleDBError(w, tErr, "assigned thread not found")
+			tid, ok := s.resolveWritableIssueThread(w, r, wsID, in.AssignedThreadID.Value)
+			if !ok {
 				return
 			}
-			threadID = th.ID
+			threadID = tid
 		}
 		patch.AssignedThreadID = &threadID
 	}
 	if in.CaptainID.Set {
-		captainID, ok := s.resolveCaptainRef(r, in.CaptainID.Value)
+		captainID, ok := s.resolveWritableCaptainRef(w, r, in.CaptainID.Value)
 		if !ok {
-			writeError(w, http.StatusNotFound, "not_found", "captain not found")
+			return
+		}
+		if acting, isAgent := s.actingThread(r); isAgent && !acting.IsCaptain && acting.IntegrationBotID == "" && captainID != existing.CaptainID {
+			writeError(w, http.StatusForbidden, "forbidden", "crew threads cannot reassign an issue's captain")
 			return
 		}
 		patch.CaptainID = &captainID
@@ -534,9 +501,8 @@ func (s *Server) handleDeleteIssue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
 
-	existing, err := s.db.GetIssue(ctx, wsID, id)
-	if err != nil {
-		handleDBError(w, err, "issue not found")
+	existing, ok := s.loadWritableIssue(w, r, wsID, id)
+	if !ok {
 		return
 	}
 	if err := s.db.DeleteIssue(ctx, wsID, existing.ID); err != nil {
@@ -544,7 +510,7 @@ func (s *Server) handleDeleteIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.broadcastIssueEvent("issue.deleted", existing.ID, nil, existing.WorkspaceID)
+	s.broadcastIssueDeleted(existing)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -553,9 +519,8 @@ func (s *Server) handleAddIssueLink(w http.ResponseWriter, r *http.Request) {
 	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
 
-	iss, err := s.db.GetIssue(ctx, wsID, id)
-	if err != nil {
-		handleDBError(w, err, "issue not found")
+	iss, ok := s.loadWritableIssue(w, r, wsID, id)
+	if !ok {
 		return
 	}
 
@@ -584,12 +549,11 @@ func (s *Server) handleAddIssueLink(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", "threadId is required for thread link")
 			return
 		}
-		th, tErr := s.db.GetThreadByIDOrCode(ctx, wsID, threadRef)
-		if tErr != nil {
-			handleDBError(w, tErr, "thread not found")
+		tid, ok := s.resolveWritableIssueThread(w, r, wsID, threadRef)
+		if !ok {
 			return
 		}
-		link.ThreadID = th.ID
+		link.ThreadID = tid
 	case protocol.IssueLinkPR:
 		prURL := strings.TrimSpace(in.PRURL)
 		if prURL == "" {
@@ -634,9 +598,8 @@ func (s *Server) handleRemoveIssueLink(w http.ResponseWriter, r *http.Request) {
 	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
 
-	iss, err := s.db.GetIssue(ctx, wsID, id)
-	if err != nil {
-		handleDBError(w, err, "issue not found")
+	iss, ok := s.loadWritableIssue(w, r, wsID, id)
+	if !ok {
 		return
 	}
 	if err := s.db.RemoveIssueLink(ctx, iss.ID, linkID); err != nil {
@@ -653,9 +616,8 @@ func (s *Server) handleRemoveIssueLink(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 	actor := s.issueActor(r)
 	wsID := s.callerWorkspaceID(r)
-	iss, err := s.db.GetIssue(r.Context(), wsID, strings.TrimSpace(chi.URLParam(r, "id")))
-	if err != nil {
-		handleDBError(w, err, "issue not found")
+	iss, ok := s.loadWritableIssue(w, r, wsID, strings.TrimSpace(chi.URLParam(r, "id")))
+	if !ok {
 		return
 	}
 	ctx, canEdit := s.issueCommentContext(r, iss, actor)
@@ -994,6 +956,10 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	captainID, ok := s.resolveWritableCaptainRef(w, r, in.CaptainID)
+	if !ok {
+		return
+	}
 
 	ghIssues, err := s.fetchProjectGitHubIssues(ctx, proj, state)
 	if err != nil {
@@ -1020,11 +986,6 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	captainID, ok := s.resolveCaptainRef(r, in.CaptainID)
-	if !ok {
-		writeError(w, http.StatusNotFound, "not_found", "captain not found")
-		return
-	}
 	imported := make([]protocol.Issue, 0, len(ghIssues))
 	for _, ghIss := range ghIssues {
 		if wantNums != nil && !wantNums[ghIss.Number] {

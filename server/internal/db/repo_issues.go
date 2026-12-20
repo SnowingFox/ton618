@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -36,8 +35,13 @@ type IssueFilter struct {
 	// title and code.
 	MentionTokens []string
 	Query         string
-	Limit         int
-	Offset        int
+	// EnforceVisibility filters out issues owned by a private captain or assigned to a private
+	// thread the viewer cannot access (TON-261).
+	EnforceVisibility bool
+	ViewerUserID      string
+	ViewerThreadID    string
+	Limit             int
+	Offset            int
 }
 
 const issueSelectCols = `id, workspace_id, project_id, captain_id, code, number,
@@ -548,6 +552,7 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 			p, p, p,
 		))
 	}
+	conds = appendIssueVisibilityCond(conds, addArg, f)
 
 	limitP := addArg(limit)
 	offsetP := addArg(offset)
@@ -577,27 +582,6 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 		return nil, err
 	}
 	return out, nil
-}
-
-// issueMentionRegex builds a case-insensitive Postgres regex matching "@<token>" for any of
-// tokens, where the token is not followed by a letter, digit, '_' or '-' (so @TH-1 does not
-// match @TH-12). Returns "" when no token is usable.
-func issueMentionRegex(tokens []string) string {
-	alts := make([]string, 0, len(tokens))
-	seen := make(map[string]bool, len(tokens))
-	for _, tok := range tokens {
-		tok = strings.TrimSpace(tok)
-		key := strings.ToLower(tok)
-		if tok == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		alts = append(alts, regexp.QuoteMeta(tok))
-	}
-	if len(alts) == 0 {
-		return ""
-	}
-	return "@(" + strings.Join(alts, "|") + ")($|[^[:alnum:]_-])"
 }
 
 // hydrateIssues batch-loads links (joined with threads), direct sub-issue totals/done counts,

@@ -293,23 +293,9 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 				if primaryCode != "" {
 					extraEnv["TON618_ISSUE_CODE"] = primaryCode
 				}
-				var isb strings.Builder
-				isb.WriteString("## Assigned Issues")
-				for i, iss := range issues {
-					if i >= 10 {
-						isb.WriteString(fmt.Sprintf("\n- ... and %d more linked issues", len(issues)-i))
-						break
-					}
-					line := fmt.Sprintf("\n- `%s` [%s, %s] %s", iss.Code, iss.Status, iss.Priority, collapseCaptainPreview(iss.Title, 140))
-					if desc := collapseCaptainPreview(iss.Description, 240); desc != "" {
-						line += " — " + desc
-					}
-					isb.WriteString(line)
+				if section := AssignedIssuesSection(issues, primaryCode); section != "" {
+					crewExtras = append(crewExtras, section)
 				}
-				if workflow := CrewIssueWorkflow(primaryCode); workflow != "" {
-					isb.WriteString("\n\n" + workflow)
-				}
-				crewExtras = append(crewExtras, isb.String())
 			}
 		}
 	}
