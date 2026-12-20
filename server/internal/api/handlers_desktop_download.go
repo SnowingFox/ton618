@@ -180,12 +180,29 @@ func (s *Server) desktopDownloadInfo(r *http.Request) DesktopDownloadInfo {
 
 // GET /api/desktop/download (public): where this server's desktop app and daemon come from.
 func (s *Server) handleDesktopDownload(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "public, max-age=60")
+	s.setOriginCacheHeaders(w, "public, max-age=60")
 	writeJSON(w, http.StatusOK, s.desktopDownloadInfo(r))
+}
+
+func hasHiddenOrTraversalSegment(slashPath string) bool {
+	if strings.ContainsAny(slashPath, "\\\x00") {
+		return true
+	}
+	for _, seg := range strings.Split(slashPath, "/") {
+		if seg == "" {
+			continue
+		}
+		if seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
 }
 
 // downloadsHandler serves TON618_DOWNLOADS_DIR at /downloads/: files only (no listings except
 // a generated page for /downloads/desktop/), feeds revalidated, versioned packages cached.
+// Blocks dotdirs/dotfiles at any path depth and enforces symlink containment via EvalSymlinks
+// plus os.OpenRoot (TON-297).
 func (s *Server) downloadsHandler() http.Handler {
 	root := s.cfg.DownloadsDir
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +210,12 @@ func (s *Server) downloadsHandler() http.Handler {
 			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET only")
 			return
 		}
-		rel := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(r.URL.Path, "/downloads")), "/")
+		rawSub := strings.TrimPrefix(r.URL.Path, "/downloads")
+		if hasHiddenOrTraversalSegment(rawSub) {
+			http.NotFound(w, r)
+			return
+		}
+		rel := strings.TrimPrefix(path.Clean("/"+rawSub), "/")
 		if rel == "" || rel == "desktop" {
 			if rel == "desktop" && strings.HasSuffix(r.URL.Path, "/") {
 				s.writeDesktopDownloadsPage(w, r)
@@ -202,17 +224,44 @@ func (s *Server) downloadsHandler() http.Handler {
 			http.Redirect(w, r, "/downloads/desktop/", http.StatusFound)
 			return
 		}
-		if strings.HasPrefix(path.Base(rel), ".") {
+		if hasHiddenOrTraversalSegment(rel) {
 			http.NotFound(w, r)
 			return
 		}
-		full := filepath.Join(root, filepath.FromSlash(rel))
-		if !strings.HasPrefix(full, filepath.Clean(root)+string(os.PathSeparator)) {
+		realRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		st, err := os.Stat(full)
-		if err != nil || st.IsDir() {
+		full := filepath.Join(realRoot, filepath.FromSlash(rel))
+		realFull, err := filepath.EvalSymlinks(full)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		relReal, err := filepath.Rel(realRoot, realFull)
+		if err != nil || relReal == "." || relReal == ".." || strings.HasPrefix(relReal, ".."+string(os.PathSeparator)) {
+			http.NotFound(w, r)
+			return
+		}
+		if hasHiddenOrTraversalSegment(filepath.ToSlash(relReal)) {
+			http.NotFound(w, r)
+			return
+		}
+		rootFS, err := os.OpenRoot(realRoot)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer rootFS.Close()
+		f, err := rootFS.Open(relReal)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() {
 			http.NotFound(w, r)
 			return
 		}
@@ -226,7 +275,7 @@ func (s *Server) downloadsHandler() http.Handler {
 		if desktopArtifactRE.MatchString(name) {
 			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 		}
-		http.ServeFile(w, r, full)
+		http.ServeContent(w, r, name, st.ModTime(), f)
 	})
 }
 
@@ -257,7 +306,7 @@ func (s *Server) writeDesktopDownloadsPage(w http.ResponseWriter, r *http.Reques
 	}
 	b.WriteString(`</ul><p style="color:#777">The app is not notarized yet: the first time, right-click it in Applications and choose Open.</p></body>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", cacheRevalidate)
+	s.setOriginCacheHeaders(w, cacheRevalidate)
 	_, _ = w.Write([]byte(b.String()))
 }
 
@@ -289,6 +338,6 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	}
 	body := strings.Replace(installScript, "# @server-defaults@ (a server that serves this script sets its own defaults on this line)\n", defaults.String(), 1)
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	w.Header().Set("Cache-Control", cacheRevalidate)
+	s.setOriginCacheHeaders(w, cacheRevalidate)
 	_, _ = w.Write([]byte(body))
 }

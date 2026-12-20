@@ -18,6 +18,7 @@ import {
   updaterPreferencesPath,
 } from "./updater-preferences";
 import { DESKTOP_PROFILE, updateFeedUrl } from "../shared/profile";
+import { isPinnedGitHubReleaseAssetUrl, pinServerReleaseUrl } from "./updater-url";
 
 export const STARTUP_CHECK_DELAY_MS = 5_000;
 export const PERIODIC_CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
@@ -509,7 +510,7 @@ export async function fetchLatestGitHubRelease(
     const sumsAsset = assets.find((a) => a?.name === "SHA256SUMS.txt");
     let sumsText: string | null = null;
     const sumsUrl = sumsAsset?.browser_download_url;
-    if (sumsUrl && /^https:\/\/github\.com\//.test(sumsUrl)) {
+    if (isPinnedGitHubReleaseAssetUrl(sumsUrl, repo)) {
       try {
         const sumsRes = await fetchFn(sumsUrl, {
           headers: { "User-Agent": headers["User-Agent"]! },
@@ -576,15 +577,13 @@ export async function fetchLatestServerRelease(
     if (!res.ok) return { ok: false, error: `Update check failed (HTTP ${res.status}).` };
     const data = (await res.json()) as ServerDesktopDownload;
     const latestVersion = normalizeVersion(typeof data.version === "string" ? data.version : "");
-    const pageUrl = typeof data.pageUrl === "string" && /^https?:\/\//.test(data.pageUrl) ? data.pageUrl : `${base}/downloads/desktop/`;
-    if (!latestVersion) {
-      return { ok: true, latestVersion: normalizeVersion(currentVersion), available: false, releaseUrl: pageUrl };
-    }
+    const pageUrl = pinServerReleaseUrl(data.pageUrl, base, `${base}/downloads/desktop/`);
+    if (!latestVersion) return { ok: true, latestVersion: normalizeVersion(currentVersion), available: false, releaseUrl: pageUrl };
     return {
       ok: true,
       latestVersion,
       available: isNewerVersion(latestVersion, currentVersion),
-      releaseUrl: typeof data.notesUrl === "string" && /^https?:\/\//.test(data.notesUrl) ? data.notesUrl : pageUrl,
+      releaseUrl: pinServerReleaseUrl(data.notesUrl, base, pageUrl),
       publishedAt: typeof data.publishedAt === "string" ? data.publishedAt : undefined,
     };
   } catch (err) {

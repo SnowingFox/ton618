@@ -15,7 +15,12 @@
 set -euo pipefail
 
 NODE_VERSION="${NODE_VERSION:-v26.15.0}"
+# Official SHA-256 from https://nodejs.org/dist/v26.15.0/SHASUMS256.txt (node-v26.15.0-linux-x64.tar.xz).
+NODE_SHA256="${NODE_SHA256:-8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6}"
 BUN_VERSION="${BUN_VERSION:-bun-v1.4.2}"
+# Official SHA-256 from https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/SHASUMS256.txt.
+BUN_SHA256="${BUN_SHA256:-36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913}"
+BUN_BASELINE_SHA256="${BUN_BASELINE_SHA256:-c678040f14fe0440eb839d37cbd0ce4c051a32da72806ac97de6a6aab6bf728f}"
 ROOT=/opt/ton618
 DATA=/var/lib/ton618
 ETC=/etc/ton618
@@ -30,6 +35,70 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 STATE="$ROOT/state"
 
 log() { printf '\033[1;34m[remote]\033[0m %s\n' "$*"; }
+
+https_curl() {
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 "$@"
+}
+
+verify_sha256() {
+  local file="$1" want got
+  want="$(printf '%s' "$2" | tr 'A-Z' 'a-z')"
+  if [[ ! "$want" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: invalid expected SHA-256 '$want' for $file" >&2
+    return 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    got="$(sha256sum "$file" | awk '{ print tolower($1) }')"
+  else
+    got="$(shasum -a 256 "$file" | awk '{ print tolower($1) }')"
+  fi
+  if [ "$got" != "$want" ]; then
+    echo "ERROR: SHA-256 mismatch for $file (got $got, want $want)" >&2
+    return 1
+  fi
+}
+
+install_node() {
+  local prefix="${LOCAL_PREFIX:-/usr/local}" tmp
+  log "installing Node $NODE_VERSION"
+  tmp="$(mktemp -d)"
+  if ! https_curl "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-x64.tar.xz" -o "$tmp/node.tar.xz" ||
+    ! verify_sha256 "$tmp/node.tar.xz" "$NODE_SHA256"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  tar -xJf "$tmp/node.tar.xz" -C "$prefix" --strip-components=1 \
+    --exclude='*/CHANGELOG.md' --exclude='*/README.md' --exclude='*/LICENSE'
+  rm -rf "$tmp"
+}
+
+install_bun() {
+  local prefix="${LOCAL_PREFIX:-/usr/local}" target="${BUN_TARGET:-}" want_sha tmp
+  if [ -z "$target" ]; then
+    if [ -r /proc/cpuinfo ] && grep -qw avx2 /proc/cpuinfo; then
+      target="linux-x64"
+    else
+      target="linux-x64-baseline"
+    fi
+  fi
+  case "$target" in
+    linux-x64) want_sha="$BUN_SHA256" ;;
+    linux-x64-baseline) want_sha="$BUN_BASELINE_SHA256" ;;
+    *) echo "ERROR: unsupported Bun target '$target'" >&2; return 1 ;;
+  esac
+  log "installing Bun $BUN_VERSION ($target)"
+  tmp="$(mktemp -d)"
+  if ! https_curl "https://github.com/oven-sh/bun/releases/download/$BUN_VERSION/bun-$target.zip" -o "$tmp/bun.zip" ||
+    ! verify_sha256 "$tmp/bun.zip" "$want_sha"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  mkdir -p "$tmp/extract" "$prefix/bin"
+  unzip -oq "$tmp/bun.zip" -d "$tmp/extract"
+  install -m 0755 "$tmp/extract/bun-$target/bun" "$prefix/bin/bun"
+  ln -sfn bun "$prefix/bin/bunx"
+  rm -rf "$tmp"
+}
 
 config_sum() { cat "$@" 2>/dev/null | sha256sum | cut -d' ' -f1; }
 state_get() { cat "$STATE/$1.sum" 2>/dev/null || true; }
@@ -47,17 +116,11 @@ setup() {
   fi
 
   if [ "$(/usr/local/bin/node -v 2>/dev/null || true)" != "$NODE_VERSION" ]; then
-    log "installing Node $NODE_VERSION"
-    tmp="$(mktemp -d)"
-    curl -fsSL "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-x64.tar.xz" -o "$tmp/node.tar.xz"
-    tar -xJf "$tmp/node.tar.xz" -C /usr/local --strip-components=1 \
-      --exclude='*/CHANGELOG.md' --exclude='*/README.md' --exclude='*/LICENSE'
-    rm -rf "$tmp"
+    install_node
   fi
   if [ "bun-v$(/usr/local/bin/bun --version 2>/dev/null || true)" != "$BUN_VERSION" ]; then
-    log "installing Bun $BUN_VERSION"
     command -v unzip >/dev/null || apt-get install -y -qq unzip >/dev/null
-    curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash -s "$BUN_VERSION" >/dev/null
+    install_bun
   fi
 
   id ton618 >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin ton618
@@ -333,9 +396,12 @@ setup_supply() {
   if [ ! -x "$bin" ]; then
     log "installing magpie $MAGPIE_VERSION"
     local tmp; tmp="$(mktemp)"
-    curl -fsSL "https://usemagpie.ai/files/v$MAGPIE_VERSION/magpie-cli-linux-amd64" -o "$tmp" ||
-      curl -fsSL "https://github.com/yetone/magpie-releases/releases/download/v$MAGPIE_VERSION/magpie-cli-linux-amd64" -o "$tmp"
-    echo "$MAGPIE_SHA256  $tmp" | sha256sum -c --quiet
+    https_curl "https://usemagpie.ai/files/v$MAGPIE_VERSION/magpie-cli-linux-amd64" -o "$tmp" ||
+      https_curl "https://github.com/yetone/magpie-releases/releases/download/v$MAGPIE_VERSION/magpie-cli-linux-amd64" -o "$tmp"
+    if ! verify_sha256 "$tmp" "$MAGPIE_SHA256"; then
+      rm -f "$tmp"
+      return 1
+    fi
     install -m 0755 "$tmp" "$bin" && rm -f "$tmp"
   fi
   ln -sfn "$bin" /opt/magpie/magpie
