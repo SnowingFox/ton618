@@ -94,7 +94,7 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		bot, err := s.db.GetThread(r.Context(), botID)
-		if err != nil || bot.WorkspaceID != workspaceID {
+		if err != nil || bot.WorkspaceID != workspaceID || !s.canAccessThread(p, bot) {
 			writeError(w, http.StatusBadRequest, "validation_error", "bot "+botID+" not found")
 			return
 		}
@@ -196,9 +196,17 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 	if scope == "" {
 		scope = protocol.ConnectorScopeBot
 	}
+	if scope == protocol.ConnectorScopeWorkstreams && s.cfg.AuthMode == "jwt" {
+		if role, err := s.db.GetWorkspaceMemberRole(ctx, workspaceID, strings.TrimSpace(userID)); err != nil || !auth.Role(role).AtLeast(auth.RoleAdmin) {
+			return "", errors.New("only workspace owners and admins can manage the workspace Workstreams Lark bot")
+		}
+	}
 	if scope == protocol.ConnectorScopeBot {
 		if err := s.validateBot(ctx, workspaceID, botID); err != nil {
 			return "", err
+		}
+		if !s.userCanManageBot(ctx, workspaceID, userID, botID) {
+			return "", errors.New("you don't have permission to manage connectors for this captain")
 		}
 		if err := s.checkBotConnectorNotWorkstreamLark(ctx, botID); err != nil {
 			return "", err
@@ -278,11 +286,16 @@ func (s *Server) userCanManageBot(ctx context.Context, workspaceID, userID, botI
 	if uid == "" || strings.TrimSpace(botID) == "" {
 		return false
 	}
-	if role, err := s.db.GetWorkspaceMemberRole(ctx, workspaceID, uid); err == nil && auth.Role(role).AtLeast(auth.RoleAdmin) {
-		return true
-	}
 	bot, err := s.db.GetThread(ctx, botID)
-	return err == nil && bot.CreatedByUserID != "" && bot.CreatedByUserID == uid
+	if err != nil || (workspaceID != "" && bot.WorkspaceID != workspaceID) {
+		return false
+	}
+	role, err := s.db.GetWorkspaceMemberRole(ctx, workspaceID, uid)
+	if err != nil {
+		return false
+	}
+	p := auth.Principal{Kind: auth.PrincipalUser, UserID: uid, WorkspaceID: workspaceID, Role: auth.Role(role)}
+	return s.canManageConnectorThread(p, bot)
 }
 
 func firstNonBlank(vals ...string) string {

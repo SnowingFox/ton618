@@ -91,7 +91,7 @@ func (c *Coordinator) prepareCloudLaunch(
 		// parent's live cwd without re-running git fetch/checkout/env/setup/startup or mutating
 		// the parent thread.
 		attachStart := time.Now()
-		aerr := c.attachCloudSide(ctx, cl, *thread, owner, res)
+		aerr := c.attachCloudSide(ctx, cl, *thread, owner, TurnActingUser(*thread, input.UserID), res)
 		res.addSpan("cloud.attach", attachStart, aerr, map[string]any{"sandboxId": cl.started.Row.ID, "requestId": cl.started.Row.RequestID})
 		if aerr != nil {
 			if ctx.Err() != nil {
@@ -267,9 +267,9 @@ func (c *Coordinator) prepareMachineLaunch(
 	idStart := time.Now()
 	_, idErr := refreshMachineGitIdentity(ctx, built, thread)
 	res.addSpan("machine.git_identity", idStart, idErr, map[string]any{"machineId": tgtCfg.MachineID})
-	// Sync shared workspace + user personal SKILL.md files to the cloud machine so Claude Code,
-	// Codex and OpenCode automatically discover them inside the sandbox.
-	c.syncSkillsToMachine(ctx, built, thread)
+	// Sync shared workspace skills (and creator personal skills only on private single-owner threads)
+	// to the cloud machine so Claude Code, Codex and OpenCode automatically discover them.
+	c.syncSkillsToMachine(ctx, built, thread, TurnActingUser(thread, l.input.UserID))
 	// Keep the machine's `ton` CLI identical to the server's bundle (the image bakes an old one).
 	cliStart := time.Now()
 	cliPath, cliErr := c.syncCLIToMachine(ctx, built, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))

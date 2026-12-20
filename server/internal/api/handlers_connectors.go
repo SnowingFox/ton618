@@ -237,81 +237,6 @@ func defaultConnectorName(c protocol.Connector) string {
 	return string(c.Kind)
 }
 
-// errNotCaptain is returned when a connector would be attached to a thread that is not a
-// captain (bot). Only captains can be connected to Lark or GitHub: plain threads, crew threads
-// and subagents never receive chat-app messages directly.
-type errNotCaptain struct{ threadID string }
-
-func (e errNotCaptain) Error() string {
-	return "only captains can be connected to a chat app: thread " + e.threadID + " is not a captain (bot)"
-}
-
-// validateBot checks that botID is an existing captain (bot) thread in workspaceID.
-func (s *Server) validateBot(ctx context.Context, workspaceID, botID string) error {
-	t, err := s.db.GetThread(ctx, botID)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return errors.New("bot " + botID + " not found")
-		}
-		return err
-	}
-	if workspaceID != "" && t.WorkspaceID != workspaceID {
-		return errors.New("bot " + botID + " not found")
-	}
-	if !t.IsCaptain {
-		return errNotCaptain{threadID: botID}
-	}
-	return nil
-}
-
-// writeBotValidationError maps validateBot errors to 4xx responses.
-func writeBotValidationError(w http.ResponseWriter, err error) {
-	var nc errNotCaptain
-	if errors.As(err, &nc) {
-		writeError(w, http.StatusUnprocessableEntity, "not_a_captain", err.Error())
-		return
-	}
-	writeError(w, http.StatusBadRequest, "validation_error", err.Error())
-}
-
-// canManageConnector reports whether the caller may connect, change, pause or disconnect a
-// captain's chat-app bot (TON-90, after multica's "Manage connections"): workspace owners and
-// admins, and the captain's owner (the user who created it). Everyone else in the workspace can
-// see the connection and use the bot. Turn tokens (captains acting through ton) never manage.
-func (s *Server) canManageConnector(ctx context.Context, p auth.Principal, botID string) bool {
-	switch p.Kind {
-	case auth.PrincipalLocalOwner:
-		return true
-	case auth.PrincipalAnonymous:
-		return s.cfg.AuthMode != "jwt"
-	case auth.PrincipalUser:
-	default:
-		return false
-	}
-	if p.Role.AtLeast(auth.RoleAdmin) {
-		return true
-	}
-	uid := strings.TrimSpace(p.UserID)
-	if uid == "" || strings.TrimSpace(botID) == "" {
-		return false
-	}
-	bot, err := s.db.GetThread(ctx, botID)
-	return err == nil && bot.CreatedByUserID != "" && bot.CreatedByUserID == uid
-}
-
-// requireConnectorManager writes 403 unless the caller may manage connectors of botID.
-func (s *Server) requireConnectorManager(w http.ResponseWriter, r *http.Request, botID string) bool {
-	if s.canManageConnector(r.Context(), auth.FromContext(r.Context()), botID) {
-		return true
-	}
-	msg := "Only workspace owners and admins, or the captain's owner, can manage its chat connections"
-	if strings.TrimSpace(botID) == "" {
-		msg = "Only workspace owners and admins can manage the workspace Workstreams Lark bot"
-	}
-	writeError(w, http.StatusForbidden, "forbidden", msg)
-	return false
-}
-
 // connectorView masks a connector for the caller and says whether they may manage it.
 func (s *Server) connectorView(r *http.Request, c protocol.Connector) protocol.Connector {
 	out := c.Masked()
@@ -354,22 +279,53 @@ func (s *Server) reloadConnector(id string) {
 }
 
 func (s *Server) handleListConnectors(w http.ResponseWriter, r *http.Request) {
-	list, err := s.db.ListConnectors(r.Context(), s.callerWorkspaceID(r))
+	ctx := r.Context()
+	p := auth.FromContext(ctx)
+	list, err := s.db.ListConnectors(ctx, s.callerWorkspaceID(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
+	type botEntry struct {
+		bot protocol.Thread
+		ok  bool
+	}
+	bots := map[string]botEntry{}
 	out := make([]protocol.Connector, 0, len(list))
 	for _, c := range list {
-		out = append(out, s.connectorView(r, c))
+		if c.IsWorkstreamsScope() {
+			if !s.canAccessConnector(ctx, p, c) {
+				continue
+			}
+			v := c.Masked()
+			v.CanManage = s.canManageConnector(ctx, p, "")
+			out = append(out, v)
+			continue
+		}
+		botID := strings.TrimSpace(c.BotID)
+		if botID == "" {
+			continue
+		}
+		be, seen := bots[botID]
+		if !seen {
+			if bot, bErr := s.db.GetThread(ctx, botID); bErr == nil && bot.WorkspaceID == c.WorkspaceID {
+				be = botEntry{bot: bot, ok: s.canAccessThread(p, bot)}
+			}
+			bots[botID] = be
+		}
+		if !be.ok {
+			continue
+		}
+		v := c.Masked()
+		v.CanManage = s.canManageConnectorThread(p, be.bot)
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleGetConnector(w http.ResponseWriter, r *http.Request) {
-	c, err := s.db.GetConnector(r.Context(), chi.URLParam(r, "id"))
-	if err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+	c, ok := s.loadAccessibleConnector(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.connectorView(r, c))
@@ -412,7 +368,7 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		if err := s.validateBot(r.Context(), c.WorkspaceID, c.BotID); err != nil {
+		if err := s.validateBotForCaller(r.Context(), auth.FromContext(r.Context()), c.WorkspaceID, c.BotID); err != nil {
 			writeBotValidationError(w, err)
 			return
 		}
@@ -445,9 +401,8 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	cur, err := s.db.GetConnector(r.Context(), id)
-	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+	cur, ok := s.loadAccessibleConnector(w, r, id)
+	if !ok {
 		return
 	}
 	if !s.requireConnectorManager(w, r, cur.BotID) {
@@ -473,7 +428,7 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !cur.IsWorkstreamsScope() && in.BotID != nil {
-		if err := s.validateBot(r.Context(), cur.WorkspaceID, cur.BotID); err != nil {
+		if err := s.validateBotForCaller(r.Context(), auth.FromContext(r.Context()), cur.WorkspaceID, cur.BotID); err != nil {
 			writeBotValidationError(w, err)
 			return
 		}
@@ -502,9 +457,8 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteConnector(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	cur, err := s.db.GetConnector(r.Context(), id)
-	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+	cur, ok := s.loadAccessibleConnector(w, r, id)
+	if !ok {
 		return
 	}
 	if !s.requireConnectorManager(w, r, cur.BotID) {
@@ -524,9 +478,8 @@ func (s *Server) handleTestConnector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	cur, err := s.db.GetConnector(r.Context(), id)
-	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+	cur, ok := s.loadAccessibleConnector(w, r, id)
+	if !ok {
 		return
 	}
 	if !s.requireConnectorManager(w, r, cur.BotID) {
