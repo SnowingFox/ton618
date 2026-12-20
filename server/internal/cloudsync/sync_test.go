@@ -529,3 +529,223 @@ func TestEndpointDirectionAndPathGuards(t *testing.T) {
 		}
 	}
 }
+
+// TON-302: ZipStream spools changes.patch to disk (not RAM bytes.Buffer) and cleans up all temp files.
+func TestZipStreamSpoolsPatchAndCleansTempFiles(t *testing.T) {
+	ctx := t.Context()
+	local := t.TempDir()
+	sb := filepath.Join(t.TempDir(), "sb")
+	l := Policy()
+	put(t, local, "a.txt", "before\n")
+	put(t, local, "del.txt", "gone\n")
+
+	var orig, delta bytes.Buffer
+	if err := pack(ctx, local, nil, l, &Summary{}, &orig); err != nil {
+		t.Fatal(err)
+	}
+	if err := restore(ctx, sb, bytes.NewReader(orig.Bytes()), l); err != nil {
+		t.Fatal(err)
+	}
+	put(t, sb, "a.txt", "after\n")
+	_ = os.Remove(filepath.Join(sb, "del.txt"))
+	base, err := baseline(sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pack(ctx, sb, base, l, &Summary{}, &delta); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+
+	var out bytes.Buffer
+	if err := ZipStream(&out, bytes.NewReader(orig.Bytes()), bytes.NewReader(delta.Bytes()), l); err != nil {
+		t.Fatalf("ZipStream: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		seen[f.Name] = string(b)
+	}
+	if seen["files/a.txt"] != "after\n" || !strings.Contains(seen["deleted.txt"], "del.txt") || !strings.Contains(seen["changes.patch"], "+after") {
+		t.Fatalf("unexpected zip contents: %+v", seen)
+	}
+	leftovers, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leftovers) != 0 {
+		t.Fatalf("ZipStream leaked temp files: %d", len(leftovers))
+	}
+}
+
+// TON-302: apply() must handle local directory/symlink leaf collisions cleanly by writing
+// <path>.cloud without aborting mid-apply, AND pre-check unsafe parent collisions before
+// mutating any earlier entry so retries never create .cloud.2/.cloud.3 endlessly.
+func TestApplyHandlesDirAndSymlinkLeafCollisionsAndPrechecksUnsafeParents(t *testing.T) {
+	ctx := t.Context()
+	l := Policy()
+
+	t.Run("non-regular leaf dir and symlink collisions become .cloud conflicts", func(t *testing.T) {
+		local := t.TempDir()
+		outside := filepath.Join(t.TempDir(), "outside.txt")
+		if err := os.WriteFile(outside, []byte("secret-outside\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		sb := filepath.Join(t.TempDir(), "sb")
+		put(t, local, "a.txt", "base-a\n")
+		put(t, local, "b.txt", "base-b\n")
+		put(t, local, "c.txt", "base-c\n")
+		put(t, local, "d.txt", "base-d\n")
+		put(t, local, "e.txt", "base-e\n")
+
+		var orig, delta bytes.Buffer
+		if err := pack(ctx, local, nil, l, &Summary{}, &orig); err != nil {
+			t.Fatal(err)
+		}
+		if err := restore(ctx, sb, bytes.NewReader(orig.Bytes()), l); err != nil {
+			t.Fatal(err)
+		}
+		put(t, sb, "a.txt", "cloud-a\n")
+		put(t, sb, "b.txt", "cloud-b\n")
+		put(t, sb, "c.txt", "cloud-c\n")
+		put(t, sb, "d.txt", "cloud-d\n")
+		_ = os.Remove(filepath.Join(sb, "e.txt"))
+		base, err := baseline(sb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pack(ctx, sb, base, l, &Summary{}, &delta); err != nil {
+			t.Fatal(err)
+		}
+
+		// Locally: a.txt edited (normal conflict), b.txt replaced by directory, c.txt replaced by
+		// symlink to outside, d.txt unchanged, e.txt replaced by directory (cloud deleted e.txt).
+		put(t, local, "a.txt", "local-a\n")
+		_ = os.Remove(filepath.Join(local, "b.txt"))
+		put(t, local, "b.txt/inside.txt", "keep-dir\n")
+		_ = os.Remove(filepath.Join(local, "c.txt"))
+		if err := os.Symlink(outside, filepath.Join(local, "c.txt")); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(filepath.Join(local, "e.txt"))
+		put(t, local, "e.txt/nested.txt", "keep-deleted-dir\n")
+
+		res, err := apply(ctx, local, bytes.NewReader(delta.Bytes()), bytes.NewReader(orig.Bytes()), l)
+		if err != nil {
+			t.Fatalf("apply should not abort on non-regular leaf collisions: %v", err)
+		}
+		if res.Files != 1 {
+			t.Fatalf("applied files = %d, want 1 (d.txt); res=%+v", res.Files, res)
+		}
+		wantConflicts := "a.txt.cloud,b.txt.cloud,c.txt.cloud,e.txt.cloud"
+		if got := strings.Join(res.Conflicts, ","); got != wantConflicts {
+			t.Fatalf("conflicts = %q, want %q", got, wantConflicts)
+		}
+		if read(t, local, "a.txt") != "local-a\n" || read(t, local, "a.txt.cloud") != "cloud-a\n" {
+			t.Fatal("a.txt conflict state mismatch")
+		}
+		if read(t, local, "b.txt/inside.txt") != "keep-dir\n" || read(t, local, "b.txt.cloud") != "cloud-b\n" {
+			t.Fatal("directory leaf collision not preserved with .cloud copy")
+		}
+		if read(t, local, "c.txt.cloud") != "cloud-c\n" {
+			t.Fatal("symlink leaf collision missing .cloud copy")
+		}
+		if gotOut, _ := os.ReadFile(outside); string(gotOut) != "secret-outside\n" {
+			t.Fatalf("symlink target was clobbered: %q", string(gotOut))
+		}
+		if read(t, local, "d.txt") != "cloud-d\n" {
+			t.Fatal("clean edit d.txt not applied")
+		}
+		if read(t, local, "e.txt/nested.txt") != "keep-deleted-dir\n" || !strings.Contains(read(t, local, "e.txt.cloud"), "Cloud deleted") {
+			t.Fatal("delete collision on local dir did not preserve dir or write .cloud notice")
+		}
+	})
+
+	t.Run("unsafe parent collision aborts before mutating earlier entries", func(t *testing.T) {
+		local := t.TempDir()
+		outsideDir := t.TempDir()
+		sb := filepath.Join(t.TempDir(), "sb")
+		put(t, local, "a.txt", "base-a\n")
+
+		var orig, delta bytes.Buffer
+		if err := pack(ctx, local, nil, l, &Summary{}, &orig); err != nil {
+			t.Fatal(err)
+		}
+		if err := restore(ctx, sb, bytes.NewReader(orig.Bytes()), l); err != nil {
+			t.Fatal(err)
+		}
+		put(t, sb, "a.txt", "cloud-a\n")
+		put(t, sb, "sub/child.txt", "cloud-child\n")
+		base, err := baseline(sb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pack(ctx, sb, base, l, &Summary{}, &delta); err != nil {
+			t.Fatal(err)
+		}
+
+		// Locally: a.txt has a local edit (would create a.txt.cloud if mutated) AND sub is a symlink.
+		put(t, local, "a.txt", "local-a\n")
+		if err := os.Symlink(outsideDir, filepath.Join(local, "sub")); err != nil {
+			t.Fatal(err)
+		}
+
+		for attempt := 1; attempt <= 3; attempt++ {
+			if _, err := apply(ctx, local, bytes.NewReader(delta.Bytes()), bytes.NewReader(orig.Bytes()), l); err == nil {
+				t.Fatalf("attempt %d: expected error for symlink parent sub", attempt)
+			}
+			for _, unwanted := range []string{"a.txt.cloud", "a.txt.cloud.2", "a.txt.cloud.3"} {
+				if _, err := os.Lstat(filepath.Join(local, unwanted)); !os.IsNotExist(err) {
+					t.Fatalf("attempt %d: partial apply created %s before failing on unsafe parent", attempt, unwanted)
+				}
+			}
+		}
+	})
+
+	t.Run("local regular file blocking nested parent aborts before mutating earlier entries", func(t *testing.T) {
+		local := t.TempDir()
+		sb := filepath.Join(t.TempDir(), "sb")
+		put(t, local, "a.txt", "base-a\n")
+
+		var orig, delta bytes.Buffer
+		if err := pack(ctx, local, nil, l, &Summary{}, &orig); err != nil {
+			t.Fatal(err)
+		}
+		if err := restore(ctx, sb, bytes.NewReader(orig.Bytes()), l); err != nil {
+			t.Fatal(err)
+		}
+		put(t, sb, "a.txt", "cloud-a\n")
+		put(t, sb, "sub/child.txt", "inside-new-dir\n")
+		base, err := baseline(sb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pack(ctx, sb, base, l, &Summary{}, &delta); err != nil {
+			t.Fatal(err)
+		}
+
+		// Locally: a.txt is modified (conflict) AND user created a regular file named "sub".
+		put(t, local, "a.txt", "local-a\n")
+		put(t, local, "sub", "local-regular-file\n")
+
+		for attempt := 1; attempt <= 2; attempt++ {
+			if _, err := apply(ctx, local, bytes.NewReader(delta.Bytes()), bytes.NewReader(orig.Bytes()), l); err == nil {
+				t.Fatalf("attempt %d: expected error when regular file blocks parent dir", attempt)
+			}
+			if _, err := os.Lstat(filepath.Join(local, "a.txt.cloud")); !os.IsNotExist(err) {
+				t.Fatalf("attempt %d: partial apply leaked a.txt.cloud", attempt)
+			}
+		}
+	})
+}

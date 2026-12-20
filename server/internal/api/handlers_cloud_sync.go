@@ -2,7 +2,6 @@ package api
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -238,6 +238,28 @@ func (s *Server) handleDownloadThreadCloudChanges(w http.ResponseWriter, r *http
 		}
 	}
 
+	serveSpooled := func(contentType, ext, errCode, errPrefix string, build func(dst *os.File) error) {
+		tmp, err := os.CreateTemp("", "ton618-cloud-dl-*")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, errCode, errPrefix+": could not allocate spool file")
+			return
+		}
+		defer func() {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}()
+		if err := build(tmp); err != nil {
+			writeError(w, http.StatusInternalServerError, errCode, errPrefix+": "+err.Error())
+			return
+		}
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			writeError(w, http.StatusInternalServerError, errCode, errPrefix+": could not rewind spool file")
+			return
+		}
+		setDownloadHeaders(contentType, ext)
+		http.ServeContent(w, r, "", time.Time{}, tmp)
+	}
+
 	limits := cloudsync.Policy()
 	switch row.Mode {
 	case "folder":
@@ -266,24 +288,15 @@ func (s *Server) handleDownloadThreadCloudChanges(w http.ResponseWriter, r *http
 		}
 		defer chgRC.Close()
 
-		var buf bytes.Buffer
 		if format == "patch" {
-			if err := cloudsync.Patch(&buf, origRC, chgRC, limits); err != nil {
-				writeError(w, http.StatusInternalServerError, "patch_failed", "failed to build patch: "+err.Error())
-				return
-			}
-			setDownloadHeaders("text/x-diff; charset=utf-8", "patch")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(buf.Bytes())
+			serveSpooled("text/x-diff; charset=utf-8", "patch", "patch_failed", "failed to build patch", func(dst *os.File) error {
+				return cloudsync.Patch(dst, origRC, chgRC, limits)
+			})
 			return
 		}
-		if err := cloudsync.Zip(&buf, origRC, chgRC, limits); err != nil {
-			writeError(w, http.StatusInternalServerError, "zip_failed", "failed to build changes archive: "+err.Error())
-			return
-		}
-		setDownloadHeaders("application/zip", "zip")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(buf.Bytes())
+		serveSpooled("application/zip", "zip", "zip_failed", "failed to build changes archive", func(dst *os.File) error {
+			return cloudsync.Zip(dst, origRC, chgRC, limits)
+		})
 		return
 
 	case "git_overlay":
@@ -298,35 +311,26 @@ func (s *Server) handleDownloadThreadCloudChanges(w http.ResponseWriter, r *http
 			return
 		}
 		defer rc.Close()
-		patchBytes, err := io.ReadAll(io.LimitReader(rc, limits.WireLimit()))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read patch")
-			return
-		}
 		if format == "patch" {
-			setDownloadHeaders("text/x-diff; charset=utf-8", "patch")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(patchBytes)
+			serveSpooled("text/x-diff; charset=utf-8", "patch", "blob_read_failed", "failed to read patch", func(dst *os.File) error {
+				_, copyErr := io.Copy(dst, io.LimitReader(rc, limits.WireLimit()))
+				return copyErr
+			})
 			return
 		}
-		var zbuf bytes.Buffer
-		zw := zip.NewWriter(&zbuf)
-		f, err := zw.Create("changes.patch")
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "zip_failed", "failed to create zip")
-			return
-		}
-		if _, err := f.Write(patchBytes); err != nil {
-			writeError(w, http.StatusInternalServerError, "zip_failed", "failed to write patch")
-			return
-		}
-		if err := zw.Close(); err != nil {
-			writeError(w, http.StatusInternalServerError, "zip_failed", "failed to close zip")
-			return
-		}
-		setDownloadHeaders("application/zip", "zip")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(zbuf.Bytes())
+		serveSpooled("application/zip", "zip", "zip_failed", "failed to create zip", func(dst *os.File) error {
+			zw := zip.NewWriter(dst)
+			f, err := zw.Create("changes.patch")
+			if err != nil {
+				_ = zw.Close()
+				return err
+			}
+			if _, err := io.Copy(f, io.LimitReader(rc, limits.WireLimit())); err != nil {
+				_ = zw.Close()
+				return err
+			}
+			return zw.Close()
+		})
 		return
 
 	default:

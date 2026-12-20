@@ -314,6 +314,8 @@ func (g git) names(args ...string) ([]string, error) {
 	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), nil
 }
 
+var errNotRegular = errors.New("not a regular file")
+
 // regular verifies p is a safe regular file inside r without traversing any symlink parent.
 func regular(r *os.Root, p string) (fs.FileInfo, error) {
 	if !safe(p) {
@@ -336,7 +338,7 @@ func regular(r *os.Root, p string) (fs.FileInfo, error) {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("not a regular file: %q", p)
+		return nil, fmt.Errorf("%w: %q", errNotRegular, p)
 	}
 	return st, nil
 }

@@ -48,7 +48,7 @@ func isPinnedWorkspacePrincipal(p auth.Principal) bool {
 //   - Local owner in local mode: may also select any workspace they belong to (defaulting to s.workspaceID).
 func (s *Server) resolveCallerWorkspace(w http.ResponseWriter, r *http.Request, p auth.Principal) (auth.Principal, bool) {
 	reqWS := strings.TrimSpace(r.Header.Get(WorkspaceHeader))
-	if reqWS == "" {
+	if reqWS == "" && strings.HasPrefix(r.URL.Path, "/ws/") {
 		reqWS = strings.TrimSpace(r.URL.Query().Get("workspaceId"))
 	}
 

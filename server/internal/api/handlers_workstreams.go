@@ -396,6 +396,7 @@ func (s *Server) applyWorkstreamMembers(ctx context.Context, th protocol.Thread,
 		return protocol.Thread{}, err
 	}
 	removed := removedMembers(before, updated)
+	recheckThreads := map[string]struct{}{updated.ID: {}}
 	// Crew of the workstream share its sharing (they were created with its editors).
 	if crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: th.WorkspaceID, CaptainID: th.ID, AllVisibility: true, Limit: 500}); err == nil {
 		for _, c := range crew {
@@ -406,6 +407,7 @@ func (s *Server) applyWorkstreamMembers(ctx context.Context, th protocol.Thread,
 			if cu, err := s.db.SetThreadEditors(ctx, c.ID, next); err == nil {
 				s.notifyLostThreadAccess(c, cu)
 				s.broadcastThreadUpdated(cu)
+				recheckThreads[cu.ID] = struct{}{}
 			}
 		}
 	}
@@ -425,6 +427,7 @@ func (s *Server) applyWorkstreamMembers(ctx context.Context, th protocol.Thread,
 				if s.realtimeHub != nil {
 					go s.realtimeHub.ReauthorizeThread(c.ID)
 				}
+				recheckThreads[c.ID] = struct{}{}
 			}
 		} else {
 			log.Printf("workstream %s: hand over crew of %s: %v", th.ID, uid, err)
@@ -432,6 +435,9 @@ func (s *Server) applyWorkstreamMembers(ctx context.Context, th protocol.Thread,
 	}
 	s.broadcastThreadUpdated(updated)
 	s.notifyLostThreadAccess(before, updated)
+	for tid := range recheckThreads {
+		s.recheckCloudWSThread(tid)
+	}
 	if queueChanged && s.coordinator != nil {
 		s.coordinator.NotifyQueueChanged(ctx, th.ID)
 	}

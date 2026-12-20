@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -287,5 +288,122 @@ func TestCloudSubscriptionSideQuestion(t *testing.T) {
 	}
 	if peer.btwCalls != 1 || peer.contextCalls != 2 {
 		t.Fatalf("refused routes reached live peer: btw=%d ctx=%d", peer.btwCalls, peer.contextCalls)
+	}
+}
+
+// TON-301: GET /api/admin/cloud/sandboxes?workspaceId=<targetWS> filters by workspace for a
+// server operator who is NOT a member of <targetWS> when X-Workspace-ID is omitted (both
+// human session and pinned admin API key). Sending a foreign X-Workspace-ID header still fails
+// closed with 404/403.
+func TestAdminCloudSandboxesWorkspaceIdQueryForNonMemberOperator(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := context.Background()
+
+	// Designate f.outsider (owner of f.otherWS, NOT a member of f.teamWS) as server operator.
+	f.srv.cfg.OfficialGateway.OwnerUserID = f.outsider.ID
+
+	svcID := fmt.Sprintf("svc_op_%d", time.Now().UnixNano())
+	drv := fake.New(fake.Options{Record: true})
+	t.Cleanup(drv.Close)
+	if _, err := f.store.UpsertCloudService(ctx, db.CloudServiceRow{
+		ID: svcID, Name: svcID, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`),
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
+	})
+	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
+	cfg.Provider = "e2b"
+	svc := sandbox.New(sandbox.Options{
+		Store: f.store, Config: cfg, Scope: "op-ws-query-test",
+		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+			if r.ID != svcID {
+				return nil, errors.New("not this test's service")
+			}
+			return drv, nil
+		}},
+		ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud.example",
+	})
+	if err := svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.SetCloud(svc)
+
+	// Seed one sandbox in teamWS and one in otherWS.
+	now := time.Now().UTC()
+	teamSB, err := f.store.CreateCloudSandbox(ctx, db.CloudSandboxRow{
+		ID: "sbx_team_" + randomHex(4), RequestID: sandbox.NewRequestID(),
+		WorkspaceID: f.teamWS.ID, ServiceID: svcID, Provider: "fake", Kind: string(protocol.CloudSandboxKindThread),
+		OwnerUserID: f.creator.ID, State: protocol.CloudSandboxRunning, RequestedAt: now, StartedAt: &now,
+	}, db.CloudEventRow{Type: protocol.CloudEventCreated, ToState: string(protocol.CloudSandboxRunning), ActorKind: protocol.CloudActorSystem})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSB, err := f.store.CreateCloudSandbox(ctx, db.CloudSandboxRow{
+		ID: "sbx_other_" + randomHex(4), RequestID: sandbox.NewRequestID(),
+		WorkspaceID: f.otherWS.ID, ServiceID: svcID, Provider: "fake", Kind: string(protocol.CloudSandboxKindThread),
+		OwnerUserID: f.outsider.ID, State: protocol.CloudSandboxRunning, RequestedAt: now, StartedAt: &now,
+	}, db.CloudEventRow{Type: protocol.CloudEventCreated, ToState: string(protocol.CloudSandboxRunning), ActorKind: protocol.CloudActorSystem})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Operator session calling GET /api/admin/cloud/sandboxes?workspaceId=<teamWS> WITHOUT X-Workspace-ID.
+	rec := f.do(f.outsideTok, "", "GET", "/api/admin/cloud/sandboxes?workspaceId="+f.teamWS.ID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("operator session ?workspaceId=teamWS without X-Workspace-ID: %d %s", rec.Code, rec.Body)
+	}
+	var page protocol.CloudSandboxPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode page: %v", err)
+	}
+	if len(page.Sandboxes) != 1 || page.Sandboxes[0].ID != teamSB.ID {
+		t.Fatalf("expected only team sandbox %s, got %+v", teamSB.ID, page.Sandboxes)
+	}
+
+	// 2. Operator admin API key pinned to f.otherWS calling GET /api/admin/cloud/sandboxes?workspaceId=<teamWS>.
+	opKey, err := f.authn.CreateAPIKey(ctx, auth.Principal{
+		Kind: auth.PrincipalUser, WorkspaceID: f.otherWS.ID, UserID: f.outsider.ID,
+		Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll},
+	}, auth.CreateAPIKeyInput{Name: "op-admin", Scopes: []auth.Scope{auth.ScopeAdmin}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = f.do(opKey.Secret, "", "GET", "/api/admin/cloud/sandboxes?workspaceId="+f.teamWS.ID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("operator admin API key ?workspaceId=teamWS: %d %s", rec.Code, rec.Body)
+	}
+	page = protocol.CloudSandboxPage{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode api-key page: %v", err)
+	}
+	if len(page.Sandboxes) != 1 || page.Sandboxes[0].ID != teamSB.ID {
+		t.Fatalf("api-key expected only team sandbox %s, got %+v", teamSB.ID, page.Sandboxes)
+	}
+
+	// 3. Explicit foreign X-Workspace-ID header still fails closed (404 for session, 403 for pinned API key).
+	if rec := f.do(f.outsideTok, f.teamWS.ID, "GET", "/api/admin/cloud/sandboxes", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("foreign X-Workspace-ID session must 404: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(opKey.Secret, f.teamWS.ID, "GET", "/api/admin/cloud/sandboxes", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("foreign X-Workspace-ID pinned API key must 403: %d %s", rec.Code, rec.Body)
+	}
+
+	// 4. Querying with otherWS returns only otherSB.
+	rec = f.do(f.outsideTok, "", "GET", "/api/admin/cloud/sandboxes?workspaceId="+f.otherWS.ID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("operator ?workspaceId=otherWS: %d %s", rec.Code, rec.Body)
+	}
+	page = protocol.CloudSandboxPage{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	if len(page.Sandboxes) != 1 || page.Sandboxes[0].ID != otherSB.ID {
+		t.Fatalf("expected only other sandbox %s, got %+v", otherSB.ID, page.Sandboxes)
+	}
+
+	// 5. Non-operator workspace admin is still refused 403.
+	if rec := f.do(f.adminTok, "", "GET", "/api/admin/cloud/sandboxes?workspaceId="+f.otherWS.ID, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-operator admin must get 403, got %d %s", rec.Code, rec.Body)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 )
@@ -43,6 +44,9 @@ func isReservedSandboxSegment(seg string) bool {
 // When allowEmpty is true, "" and "/" return "", nil (representing the Drive root).
 func NormalizePath(raw string, allowEmpty bool) (string, error) {
 	s := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	if !utf8.ValidString(s) {
+		return "", fmt.Errorf("%w: path contains invalid UTF-8", ErrInvalidPath)
+	}
 	if strings.ContainsRune(s, '\x00') {
 		return "", fmt.Errorf("%w: path contains NUL byte", ErrInvalidPath)
 	}
@@ -89,7 +93,27 @@ func NormalizePath(raw string, allowEmpty bool) (string, error) {
 	return clean, nil
 }
 
-// SanitizeFilename strips path separators and control characters from an uploaded filename.
+// trimUTF8Bytes truncates s to at most maxBytes on a valid UTF-8 rune boundary.
+func trimUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	out := s[:n]
+	for len(out) > 0 && !utf8.ValidString(out) {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+// SanitizeFilename strips path separators and control characters from an uploaded filename and
+// truncates to maxDriveSegmentBytes on a valid UTF-8 rune boundary.
 func SanitizeFilename(raw string) string {
 	s := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
 	if i := strings.LastIndexByte(s, '/'); i >= 0 {
@@ -103,11 +127,21 @@ func SanitizeFilename(raw string) string {
 		b.WriteRune(r)
 	}
 	clean := strings.TrimSpace(b.String())
+	if len(clean) > maxDriveSegmentBytes {
+		ext := path.Ext(clean)
+		if ext != "" && len(ext) < len(clean) && len(ext) <= 32 {
+			stem := strings.TrimSuffix(clean, ext)
+			if trimmed := strings.TrimSpace(trimUTF8Bytes(stem, maxDriveSegmentBytes-len(ext))); trimmed != "" {
+				clean = trimmed + ext
+			} else {
+				clean = strings.TrimSpace(trimUTF8Bytes(clean, maxDriveSegmentBytes))
+			}
+		} else {
+			clean = strings.TrimSpace(trimUTF8Bytes(clean, maxDriveSegmentBytes))
+		}
+	}
 	if clean == "" || clean == "." || clean == ".." || isReservedSandboxSegment(clean) {
 		return "file"
-	}
-	if len(clean) > maxDriveSegmentBytes {
-		clean = clean[:maxDriveSegmentBytes]
 	}
 	return clean
 }

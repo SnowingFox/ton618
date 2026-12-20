@@ -116,11 +116,23 @@ func (s *Server) turnRouteShapeMayMatch(ctx context.Context, method, escapedPath
 		OwnsIssue:   func(string) bool { return true },
 		DriveAccess: func(string) bool { return true },
 	}
-	if rawSegs[0] == "bots" || rawSegs[0] == "captains" {
+	switch rawSegs[0] {
+	case "bots", "captains":
 		if _, isCode := threadCodeSegValue(rawSegs[1]); isCode {
 			permissive.ThreadID = rawSegs[1]
 		} else {
 			permissive.ThreadID = p.ThreadID
+		}
+	case "threads":
+		// Read routes like GET /threads/{code}/cloud-changes* require seg[1] == sc.ThreadID;
+		// write routes like POST /threads/{code}/messages require seg[1] != sc.ThreadID, so
+		// only populate permissive.ThreadID for GET/HEAD requests.
+		if method == http.MethodGet || method == http.MethodHead {
+			if _, isCode := threadCodeSegValue(rawSegs[1]); isCode {
+				permissive.ThreadID = rawSegs[1]
+			} else {
+				permissive.ThreadID = p.ThreadID
+			}
 		}
 	}
 	return TurnTokenMayCall(method, escapedPath, permissive)
