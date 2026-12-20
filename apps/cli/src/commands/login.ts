@@ -12,6 +12,7 @@ import { writeJson, writeLine } from '../cli/ai-output';
 import { SilentError } from '../errors';
 import {
   DEFAULT_REMOTE_API_URL,
+  sameApiUrl,
   type GlobalCliOptions,
   type TonCommandRuntime,
   type TonConfigFile,
@@ -411,16 +412,30 @@ export const runLogoutCommand = async (
   const colorize = shouldColorize(options, runtime);
   const config = runtime.readConfig();
 
-  const rawServerUrl =
+  const explicitServerUrl =
     options.server?.trim() ||
     options.apiUrl?.trim() ||
-    runtime.env.TON618_API_URL?.trim() ||
-    config.apiUrl?.trim();
+    runtime.env.TON618_API_URL?.trim();
+  const savedApiUrl = config.apiUrl?.trim();
+  const rawServerUrl = explicitServerUrl || savedApiUrl;
   const serverUrl = rawServerUrl ? normalizeServerUrl(rawServerUrl) : undefined;
-  const token =
-    options.token?.trim() ||
-    runtime.env.TON618_TOKEN?.trim() ||
-    config.token?.trim();
+
+  const savedToken = config.token?.trim() || undefined;
+  // Saved CLI tokens are scoped to config.apiUrl (TON-140 / TON-299): never send or clear
+  // config.token when targeting a different server via --server, --api-url, or $TON618_API_URL.
+  const savedMatchesServer = Boolean(
+    savedToken && serverUrl && savedApiUrl && sameApiUrl(savedApiUrl, serverUrl)
+  );
+  const clearOrphanedSaved = Boolean(savedToken && !savedApiUrl && !explicitServerUrl);
+  const explicitToken =
+    options.token?.trim() || runtime.env.TON618_TOKEN?.trim() || undefined;
+  const token = explicitToken || (savedMatchesServer ? savedToken : undefined);
+  const shouldClearSaved =
+    clearOrphanedSaved ||
+    (savedMatchesServer && (!explicitToken || explicitToken === savedToken));
+  const savedForOtherServer = Boolean(
+    savedToken && serverUrl && (!savedApiUrl || !sameApiUrl(savedApiUrl, serverUrl))
+  );
 
   // The token is revoked only when the server says so (TON-118: older servers answered 200 to a
   // bearer logout and left the session alive). `revoked: true` needs `{ "revoked": true }`.
@@ -455,31 +470,55 @@ export const runLogoutCommand = async (
     }
   }
 
-  // Local credentials are cleared either way: this computer stops using the token.
-  const nextConfig: TonConfigFile = {};
-  if (config.apiUrl?.trim()) {
-    nextConfig.apiUrl = config.apiUrl.trim();
+  // Only clear saved local credentials when logging out the server they belong to.
+  if (shouldClearSaved) {
+    const nextConfig: TonConfigFile = {};
+    if (savedApiUrl) {
+      nextConfig.apiUrl = savedApiUrl;
+    }
+    runtime.writeConfig(nextConfig);
   }
-  runtime.writeConfig(nextConfig);
+
+  const mismatchWarning =
+    !token && savedForOtherServer
+      ? `Not signed in to ${serverUrl}; saved CLI credentials${savedApiUrl ? ` belong to ${savedApiUrl} and` : ''} were left untouched.`
+      : undefined;
 
   if (json) {
+    const warning = failure
+      ? `Session not revoked: ${failure}.`
+      : mismatchWarning;
     writeJson(runtime, {
       ok: true,
       ...(serverUrl ? { apiUrl: serverUrl } : {}),
       revoked,
-      ...(failure ? { warning: `Session not revoked: ${failure}.` } : {}),
+      cleared: shouldClearSaved,
+      ...(warning ? { warning } : {}),
     });
-  } else if (!token) {
-    writeLine(runtime, 'Not signed in. Nothing to sign out of.');
+  } else if (!token && !shouldClearSaved) {
+    if (savedForOtherServer) {
+      writeLine(
+        runtime,
+        `Not signed in to ${serverUrl}. Saved CLI credentials${savedApiUrl ? ` belong to ${savedApiUrl} and` : ''} were left untouched.`
+      );
+    } else {
+      writeLine(runtime, 'Not signed in. Nothing to sign out of.');
+    }
   } else if (revoked) {
     writeLine(
       runtime,
-      `${paint('Signed out', 'good', colorize)}${serverUrl ? ` (${serverUrl})` : ''}. Session ended and saved CLI token cleared.`
+      `${paint('Signed out', 'good', colorize)}${serverUrl ? ` (${serverUrl})` : ''}. ${
+        shouldClearSaved
+          ? 'Session ended and saved CLI token cleared.'
+          : 'Session ended.'
+      }`
     );
   } else {
     writeLine(
       runtime,
-      `${paint('Saved CLI token cleared', 'warn', colorize)}, but the session may still be active: ${failure ?? 'no server to sign out of'}.`
+      shouldClearSaved
+        ? `${paint('Saved CLI token cleared', 'warn', colorize)}, but the session may still be active: ${failure ?? 'no server to sign out of'}.`
+        : `${paint('Session may still be active', 'warn', colorize)}${serverUrl ? ` (${serverUrl})` : ''}: ${failure ?? 'no server to sign out of'}.`
     );
     if (serverUrl) {
       writeLine(

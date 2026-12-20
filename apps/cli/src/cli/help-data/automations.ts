@@ -44,6 +44,7 @@ export const AUTOMATIONS_GROUP_COMMAND: HelpCommand = {
         ["--run-when '<condition>'", "Only run when this holds: the agent checks it first and answers `[skip] <reason>` otherwise"],
         ['--notify-on-failure', 'Tell the captain when a run fails'],
         ["--instructions '<text>' | --instructions-file <path|->", 'What it does each run'],
+        ['-y, --yes', 'Skip delete confirmation; required with --ai, --json, or without a TTY'],
       ],
     },
   ],

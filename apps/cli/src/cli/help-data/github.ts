@@ -80,6 +80,9 @@ export const LOGOUT_HELP_COMMAND: HelpCommand = {
   options: [
     ['--server <url>', 'Target Ton618 server URL to revoke the session on'],
   ],
+  notes: [
+    'Saved credentials in ~/.ton618/config.json are only sent to and cleared for the server they belong to.',
+  ],
 };
 
 export const GITHUB_COMMANDS: HelpCommand[] = [

@@ -14,6 +14,7 @@ import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { withApiHints } from '../cli/api-errors';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { optInt, optString } from '../cli/args';
+import { confirmDestructive } from '../cli/confirm';
 import { SilentError } from '../errors';
 import {
   resolveCaptainRef,
@@ -302,6 +303,7 @@ export type AutomationsCommandOptions = GlobalCliOptions & {
   mine?: boolean;
   limit?: number | string;
   yes?: boolean;
+  y?: boolean;
   enabled?: string;
 };
 
@@ -527,11 +529,8 @@ export const runAutomationsCommand = async (
 
     case 'delete':
     case 'rm': {
-      const id = await resolveAutomationRef(client, rest[0], 'delete <id>');
-      if (!options.yes && runtime.isTTY && !isJsonMode(options) && !options.ai) {
-        const ok = await runtime.confirm(`Delete automation ${id.slice(0, 8)} and its run history?`);
-        if (!ok) return 1;
-      }
+      const id = await resolveAutomationRef(client, rest[0], 'delete <id> [--yes]');
+      await confirmDestructive(runtime, options, `Delete automation ${id.slice(0, 8)} and its run history?`, `delete automation ${id.slice(0, 8)}`);
       await withApiHints(hints(id), () => client.deleteAutomation(id));
       if (isJsonMode(options)) writeJson(runtime, { deleted: id });
       else writeLine(runtime, `Deleted ${id.slice(0, 8)}.`);
@@ -672,7 +671,7 @@ export const registerAutomationsCommands = (cli: CAC, runtime: TonCommandRuntime
     .option('--all', 'Every automation you can see (list)')
     .option('--mine', 'Only automations you own (list)')
     .option('--limit <n>', 'Max rows (list, runs)')
-    .option('--yes', 'Skip the delete confirmation')
+    .option('-y, --yes', 'Skip delete confirmation (required with --ai or without a TTY)')
     .action((args: string[] | undefined, options: AutomationsCommandOptions) =>
       runAutomationsCommand((args ?? []).map(String), options, runtime)
     );

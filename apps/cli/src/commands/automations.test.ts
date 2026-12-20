@@ -163,6 +163,73 @@ describe('ton automations', () => {
     expect(requests.find((r) => r.method === 'PATCH')?.body).toEqual({ enabled: false });
     expect(await runCli(['node', 'ton', 'automations', 'runs', 'aa98', '--json'], '/repo', runtime)).toBe(0);
   });
+
+  test('delete refuses without --yes in --ai, --json, and non-TTY modes (TON-299)', async () => {
+    const modes: Array<{ name: string; extraArgs: string[]; isTTY: boolean }> = [
+      { name: '--ai', extraArgs: ['--ai'], isTTY: true },
+      { name: '--json', extraArgs: ['--json'], isTTY: true },
+      { name: 'non-TTY', extraArgs: [], isTTY: false },
+    ];
+    for (const mode of modes) {
+      const { runtime, output, requests } = createTestRuntime(
+        ({ method, path }) => {
+          if (method === 'DELETE' && path === `/api/automations/${AID}`) return { status: 204, body: null };
+          return { status: 404, body: { message: 'not found' } };
+        },
+        { isTTY: mode.isTTY, now: () => NOW }
+      );
+      const code = await runCli(['node', 'ton', 'automations', 'delete', AID, ...mode.extraArgs], '/repo', runtime);
+      expect(code).not.toBe(0);
+      expect(output.stderr + output.stdout).toContain('--yes');
+      expect(requests.filter((r) => r.method === 'DELETE')).toHaveLength(0);
+    }
+  });
+
+  test('delete succeeds with --yes or -y in non-interactive modes and prompts in TTY (TON-299)', async () => {
+    for (const flag of ['--yes', '-y']) {
+      const { runtime, output, requests } = createTestRuntime(
+        ({ method, path }) => {
+          if (method === 'DELETE' && path === `/api/automations/${AID}`) return { status: 204, body: null };
+          return { status: 404, body: { message: 'not found' } };
+        },
+        { isTTY: false, now: () => NOW }
+      );
+      const code = await runCli(['node', 'ton', 'automations', 'delete', AID, '--ai', flag], '/repo', runtime);
+      expect(code).toBe(0);
+      expect(requests.filter((r) => r.method === 'DELETE')).toHaveLength(1);
+      expect(stripAnsi(output.stdout)).toContain(`Deleted ${AID.slice(0, 8)}.`);
+    }
+
+    // Interactive TTY: cancel aborts without sending DELETE; confirm proceeds.
+    let prompted = '';
+    const cancelHarness = createTestRuntime(
+      ({ method, path }) => {
+        if (method === 'DELETE' && path === `/api/automations/${AID}`) return { status: 204, body: null };
+        return { status: 404, body: { message: 'not found' } };
+      },
+      {
+        isTTY: true,
+        now: () => NOW,
+        confirm: async (msg) => {
+          prompted = msg;
+          return false;
+        },
+      }
+    );
+    expect(await runCli(['node', 'ton', 'automations', 'delete', AID], '/repo', cancelHarness.runtime)).not.toBe(0);
+    expect(prompted).toContain(AID.slice(0, 8));
+    expect(cancelHarness.requests.filter((r) => r.method === 'DELETE')).toHaveLength(0);
+
+    const okHarness = createTestRuntime(
+      ({ method, path }) => {
+        if (method === 'DELETE' && path === `/api/automations/${AID}`) return { status: 204, body: null };
+        return { status: 404, body: { message: 'not found' } };
+      },
+      { isTTY: true, now: () => NOW, confirm: async () => true }
+    );
+    expect(await runCli(['node', 'ton', 'automations', 'delete', AID], '/repo', okHarness.runtime)).toBe(0);
+    expect(okHarness.requests.filter((r) => r.method === 'DELETE')).toHaveLength(1);
+  });
 });
 
 describe('ton wake', () => {
