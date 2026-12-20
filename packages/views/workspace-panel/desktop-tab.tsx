@@ -24,7 +24,7 @@ import {
   type CloudSandbox,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -649,7 +649,7 @@ export function DesktopTab({
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <button
+                  <Pressable
                     type="button"
                     aria-label="Desktop options"
                     data-slot="desktop-options-trigger"
@@ -706,14 +706,14 @@ export function DesktopTab({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-foreground">Desktop clipboard</span>
-                <button
+                <Pressable
                   type="button"
                   aria-label="Close clipboard"
                   onClick={() => setClipboardOpen(false)}
                   className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                 >
                   <X className="size-3" />
-                </button>
+                </Pressable>
               </div>
               {!effectiveViewOnly && (
                 <div className="flex flex-col gap-1.5">
@@ -740,7 +740,7 @@ export function DesktopTab({
               <div className="flex flex-col gap-1 border-t-[0.5px] border-border-1 pt-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-micro text-muted-foreground-2">From desktop</span>
-                  <button
+                  <Pressable
                     type="button"
                     disabled={!remoteClipboard}
                     onClick={() => void handleCopyRemoteClipboard()}
@@ -748,7 +748,7 @@ export function DesktopTab({
                   >
                     <Copy className="size-2.5" />
                     Copy
-                  </button>
+                  </Pressable>
                 </div>
                 <p className="max-h-16 overflow-y-auto break-words rounded-sm bg-secondary/50 px-2 py-1 font-mono text-[11px] text-muted-foreground-1">
                   {remoteClipboard || "Copy text inside the remote desktop to see it here."}

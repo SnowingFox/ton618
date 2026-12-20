@@ -2,7 +2,7 @@ import { ThreadEntityChip } from "../entities";
 import * as React from "react";
 import { GitPullRequest } from "lucide-react";
 import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
-import { Skeleton, cn, toast } from "@ton618/ui";
+import { Pressable, Skeleton, cn, toast } from "@ton618/ui";
 import {
   ISSUE_STATUS_LABEL,
   issueNeedsYou,
@@ -98,7 +98,7 @@ export function IssueOverviewRow({
         <StatusButton issue={issue} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <button
+        <Pressable
           type="button"
           onFocus={warmCache}
           onClick={() => ctx.onOpenIssue(issue)}
@@ -109,24 +109,24 @@ export function IssueOverviewRow({
           )}
         >
           {askQuestion ?? issue.title}
-        </button>
+        </Pressable>
         <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
-          <button
+          <Pressable
             type="button"
             className="shrink-0 cursor-pointer font-mono text-[11px] tabular-nums hover:underline"
             onClick={() => ctx.onOpenIssue(issue)}
           >
             {issue.code}
-          </button>
+          </Pressable>
           <span aria-hidden="true" className="shrink-0 px-0.5 text-muted-foreground-3">·</span>
           {askQuestion ? (
-            <button
+            <Pressable
               type="button"
               onClick={() => ctx.onOpenIssue(issue)}
               className="min-w-0 cursor-pointer truncate text-left hover:text-foreground"
             >
               {issue.title}
-            </button>
+            </Pressable>
           ) : owner.kind === "crew" ? (
             <ThreadEntityChip
               variant="reference"
@@ -282,7 +282,7 @@ export function IssueListRow({
         <span className={askQuestion ? "mt-px" : undefined}>
           <StatusButton issue={issue} />
         </span>
-        <button
+        <Pressable
           type="button"
           onFocus={warmCache}
           onClick={() => ctx.onOpenIssue(issue)}
@@ -329,11 +329,11 @@ export function IssueListRow({
               </span>
             </>
           )}
-        </button>
+        </Pressable>
 
         <span className={cn("flex shrink-0 items-center gap-1.5", askQuestion && "h-5")}>
           {progress.total > 0 && (
-            <button
+            <Pressable
               type="button"
               aria-expanded={expanded}
               aria-label={`${progress.done} of ${progress.total} sub-issues done`}
@@ -351,7 +351,7 @@ export function IssueListRow({
                 {progress.done}/{progress.total}
               </span>
               <ExpandChevron open={expanded} className="size-2.5" />
-            </button>
+            </Pressable>
           )}
 
           {prs > 0 && (

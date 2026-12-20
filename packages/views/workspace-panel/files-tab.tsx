@@ -20,7 +20,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   Markdown,
   Skeleton,
   Textarea,
@@ -194,14 +194,14 @@ function BotFileDetail({
   return (
     <div data-slot="bot-file-detail" className="flex flex-col gap-2.5">
       <div className="flex items-center gap-1.5">
-        <button
+        <Pressable
           type="button"
           onClick={onBack}
           className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <ArrowLeft className="size-3" />
           <span>Back</span>
-        </button>
+        </Pressable>
         <span
           title={path}
           className="min-w-0 flex-1 truncate font-mono text-micro font-medium text-foreground"
@@ -213,14 +213,14 @@ function BotFileDetail({
             {formatBytes(file.size)}
           </span>
         )}
-        <button
+        <Pressable
           type="button"
           onClick={handleCopy}
           aria-label="Copy file content"
           className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-        </button>
+        </Pressable>
       </div>
 
       {file?.editable && (
@@ -232,7 +232,7 @@ function BotFileDetail({
                 { id: "edit", label: "Edit" },
               ] as const
             ).map((item) => (
-              <button
+              <Pressable
                 key={item.id}
                 type="button"
                 aria-pressed={mode === item.id}
@@ -245,7 +245,7 @@ function BotFileDetail({
                 )}
               >
                 {item.label}
-              </button>
+              </Pressable>
             ))}
           </div>
 
@@ -424,24 +424,24 @@ function BotHomeFilesList({
             className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
           />
           {filter && (
-            <button
+            <Pressable
               type="button"
               aria-label="Clear filter"
               onClick={() => setFilter("")}
               className="absolute right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
             >
               <X className="size-3" />
-            </button>
+            </Pressable>
           )}
         </div>
-        <button
+        <Pressable
           type="button"
           aria-label="Refresh files"
           onClick={() => void filesQuery.refetch()}
           className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-[0.5px] border-border-1 bg-card/60 text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
         >
           <RefreshCw className="size-3.5" />
-        </button>
+        </Pressable>
       </div>
 
       {totalCount === 0 ? (
@@ -462,7 +462,7 @@ function BotHomeFilesList({
               </div>
               <div className="flex flex-col gap-0.5">
                 {items.map((file) => (
-                  <button
+                  <Pressable
                     key={file.path}
                     type="button"
                     onClick={() => onSelectFile(file.path)}
@@ -482,7 +482,7 @@ function BotHomeFilesList({
                     <span className="shrink-0 text-[10.5px] text-muted-foreground-3 tabular-nums">
                       {formatBytes(file.size)}
                     </span>
-                  </button>
+                  </Pressable>
                 ))}
               </div>
             </section>
@@ -538,14 +538,14 @@ function WorkspaceTargetFilesList({
     return (
       <div className="flex flex-col gap-2 px-3 py-3">
         <div className="flex items-center gap-1.5">
-          <button
+          <Pressable
             type="button"
             onClick={() => setPreviewPath(null)}
             className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro font-medium text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
           >
             <ArrowLeft className="size-3" />
             <span>Files</span>
-          </button>
+          </Pressable>
           <span
             title={previewPath}
             className="min-w-0 flex-1 truncate font-mono text-micro font-medium text-foreground"
@@ -651,7 +651,7 @@ export function FilesTab({
               { id: "project", label: "Project Files" },
             ] as const
           ).map((item) => (
-            <button
+            <Pressable
               key={item.id}
               type="button"
               aria-pressed={scope === item.id}
@@ -664,7 +664,7 @@ export function FilesTab({
               )}
             >
               {item.label}
-            </button>
+            </Pressable>
           ))}
         </div>
       )}

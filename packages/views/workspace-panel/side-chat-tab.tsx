@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useApi, usePlatform, type TurnAttachment } from "@ton618/core";
 import {
-  DotGridLoader,
+  Pressable, DotGridLoader,
   Markdown,
   TextShimmer,
   cn,
@@ -50,7 +50,7 @@ export interface SideChatTabProps {
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = React.useState(false);
   return (
-    <button
+    <Pressable
       type="button"
       aria-label="Copy answer"
       title="Copy answer"
@@ -65,7 +65,7 @@ function CopyButton({ text }: { text: string }) {
       className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 transition-opacity group-hover/smsg:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
     >
       {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-    </button>
+    </Pressable>
   );
 }
 
@@ -119,14 +119,14 @@ export function SideMessageItem({
             {message.error || "Couldn't answer side question."}
           </span>
           {onRetry && (
-            <button
+            <Pressable
               type="button"
               onClick={onRetry}
               className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-destructive/30 bg-panel/80 px-2 text-micro font-medium text-destructive transition-colors hover:bg-panel"
             >
               <RotateCcw className="size-3" />
               Retry
-            </button>
+            </Pressable>
           )}
         </div>
       ) : (

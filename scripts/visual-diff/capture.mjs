@@ -47,10 +47,8 @@ for (const viewport of [
     ]);
   }
   const page = await context.newPage();
-  await page.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
-  await page.waitForTimeout(1000);
   for (const [name, route] of routes) {
-    await page.evaluate((next) => window.history.pushState({}, "", next), route);
+    await page.goto(`${baseUrl}${route}`, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(1000);
     await page.screenshot({ path: path.join(output, `${name}-${viewport.name}.png`), fullPage: true });
     console.log(`${name}-${viewport.name}`);
