@@ -1,0 +1,7 @@
+[Unit]
+Description=Nightly backup of E2B Embed PostgreSQL, secrets, and bare-metal config
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ton618/sandbox/bare-metal/systemd/e2b-backup.sh

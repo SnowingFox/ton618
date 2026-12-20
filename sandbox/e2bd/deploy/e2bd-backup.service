@@ -1,0 +1,6 @@
+[Unit]
+Description=Back up e2bd sandbox service configuration
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/e2bd-backup.sh

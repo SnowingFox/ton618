@@ -1,0 +1,73 @@
+# Example TLS reverse proxy (nginx) in front of E2B Embed on bare metal.
+#
+# E2B Embed serves plain HTTP on :3000 (API) and :3002 (client-proxy).
+# Place nginx (or Caddy/Envoy) in front when ton618-server reaches this host
+# over an untrusted network or requires HTTPS/WSS.
+#
+# Critical requirements for ton618 Shell (Connect-RPC PTY streaming) and
+# Desktop (noVNC / websockify WebSocket on :6080):
+#   1. HTTP/1.1 + Upgrade / Connection headers (never strip WebSocket upgrades)
+#   2. proxy_buffering off + proxy_request_buffering off (interactive PTY latency)
+#   3. Long read/send timeouts (>= 3600s) so idle Shell/Desktop sessions stay open
+#   4. Pass E2b-Sandbox-Id, E2b-Sandbox-Port, X-Access-Token, e2b-traffic-access-token,
+#      and X-Request-Id headers verbatim (underscores_in_headers not needed; all use hyphens)
+
+map $http_upgrade $connection_upgrade {
+  default upgrade;
+  ''      close;
+}
+
+# Control plane: E2B_API_URL=https://api.sandbox.example.com
+server {
+  listen 443 ssl http2;
+  server_name api.sandbox.example.com;
+
+  ssl_certificate     /etc/ssl/certs/sandbox.example.com.pem;
+  ssl_certificate_key /etc/ssl/private/sandbox.example.com.key;
+  ssl_protocols       TLSv1.2 TLSv1.3;
+
+  client_max_body_size 64m;
+
+  location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_read_timeout 300s;
+  }
+}
+
+# Sandbox traffic (single-endpoint header routing AND wildcard subdomain routing):
+#   Single-endpoint mode: E2B_SANDBOX_URL=https://sandbox.example.com
+#   Subdomain mode:       E2B_DOMAIN=sandbox.example.com  (https://<port>-<id>.sandbox.example.com)
+server {
+  listen 443 ssl;
+  server_name sandbox.example.com *.sandbox.example.com;
+
+  ssl_certificate     /etc/ssl/certs/sandbox.example.com.pem;
+  ssl_certificate_key /etc/ssl/private/sandbox.example.com.key;
+  ssl_protocols       TLSv1.2 TLSv1.3;
+
+  # Allow large file uploads to envd /files and 4K VNC framebuffer frames.
+  client_max_body_size 256m;
+
+  location / {
+    proxy_pass http://127.0.0.1:3002;
+    proxy_http_version 1.1;
+
+    # Preserve Host (required for <port>-<id>.<domain> routing) and WebSocket upgrade headers.
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # Required for real-time Shell PTY streams and Desktop noVNC frames.
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+  }
+}

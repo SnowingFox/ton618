@@ -181,6 +181,8 @@ describe('exclusions and budgets', () => {
       'packages/views/__fixtures__/thread.tsx',
       'vendor/github.com/foo/bar.go',
       'third_party/lib/index.ts',
+      'sandbox/e2b-runtime/packages/api/internal/handlers/sandboxes.go',
+      'sandbox/e2b-runtime/embed/compose/scripts/node/smoke.mjs',
       'node_modules/pkg/index.ts',
       'apps/cli/dist/cli.mjs',
       'apps/docs/.next/types/routes.ts',
@@ -201,7 +203,10 @@ describe('exclusions and budgets', () => {
       'server/internal/turn/coordinator.go',
       'server/internal/db/migration_029_test.go',
       'packages/ui/styles/motion.css',
-      'scripts/check-file-size.mjs'
+      'scripts/check-file-size.mjs',
+      'sandbox/e2bd/manager.go',
+      'sandbox/bare-metal/check.mjs',
+      'sandbox/templates/ubuntu-24-04/check.ts'
     ]
     for (const p of included) {
       expect(isExcludedPath(p)).toBe(false)
@@ -357,11 +362,21 @@ describe('CLI integration (init, check, update, and --base ratchet)', () => {
     writeLines(dir, 'src/legacy.ts', 650, 'export const v__I__ = __I__')
     writeLines(dir, 'packages/core/fixtures/huge.ts', 900, 'export const f__I__ = __I__')
 
-    // Bootstrap baseline: only src/legacy.ts should appear (fixture is excluded).
+    // Bootstrap baseline: only src/legacy.ts should appear (fixture and vendored e2b-runtime are excluded).
+    writeLines(dir, 'sandbox/e2b-runtime/packages/api/huge.go', 950, 'var v__I__ = __I__')
+    writeLines(dir, 'sandbox/e2bd/ok.go', 120, 'var e__I__ = __I__')
     expect(runInit(dir, makeIo().opts)).toBe(0)
     expect(runInit(dir, makeIo().opts)).toBe(1) // refuses overwrite without --force
     const initial = parseBaseline(fs.readFileSync(path.join(dir, BASELINE_PATH), 'utf8'))
     expect([...initial.entries.entries()]).toEqual([['src/legacy.ts', 650]])
+    expect(runCheck(dir, makeIo().opts)).toBe(0)
+
+    // Oversized custom code in sandbox/e2bd/ MUST still fail the 600-line budget.
+    writeLines(dir, 'sandbox/e2bd/too-big.go', 605, 'var big__I__ = __I__')
+    const e2bdIo = makeIo()
+    expect(runCheck(dir, e2bdIo.opts)).toBe(1)
+    expect(e2bdIo.err.join('\n')).toContain('sandbox/e2bd/too-big.go')
+    fs.unlinkSync(path.join(dir, 'sandbox/e2bd/too-big.go'))
     expect(runCheck(dir, makeIo().opts)).toBe(0)
 
     // Growing a grandfathered file fails.

@@ -23,11 +23,18 @@ build/
 /server/ton618-daemon
 /deploy/machines/bin/
 /apps/desktop/release/
+/sandbox/e2bd/e2bd
+/sandbox/templates/ubuntu-24-04/envd
 
 # Environment & secrets
 .env
 .env.local
 .env.*.local
+
+# Vendored E2B runtime uses `build/` as Go package directories and ships a pinned `embed/compose/.env`
+!/sandbox/e2b-runtime/embed/compose/.env
+!/sandbox/e2b-runtime/packages/orchestrator/pkg/sandbox/build/
+!/sandbox/e2b-runtime/packages/orchestrator/pkg/template/build/
 
 # OS & editor
 .DS_Store

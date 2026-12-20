@@ -1,0 +1,310 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/attribute"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/e2b-dev/infra/packages/api/internal/api"
+	"github.com/e2b-dev/infra/packages/api/internal/clusterassign"
+	sqlcdb "github.com/e2b-dev/infra/packages/api/internal/db/client"
+	"github.com/e2b-dev/infra/packages/shared/pkg/apierrors"
+	"github.com/e2b-dev/infra/packages/shared/pkg/consts"
+	clustersgrpc "github.com/e2b-dev/infra/packages/shared/pkg/grpc/contracts/clusters/management"
+	"github.com/e2b-dev/infra/packages/shared/pkg/telemetry"
+)
+
+var (
+	errLocalClusterDeletion     = errors.New("the local cluster cannot be deleted")
+	errProtectedClusterDeletion = errors.New("the cluster has deletion protection")
+	errClusterInUse             = errors.New("a project still references the cluster")
+)
+
+func (a *APIStore) ManagementDeleteCluster(c *gin.Context, clusterID api.ClusterID) {
+	a.managementRemoveCluster(c, clusterID, false)
+}
+
+func (a *APIStore) ManagementRemoveClusterRegistration(c *gin.Context, clusterID api.ClusterID) {
+	a.managementRemoveCluster(c, clusterID, true)
+}
+
+func (a *APIStore) managementRemoveCluster(c *gin.Context, clusterID uuid.UUID, orphanProjects bool) {
+	ctx := c.Request.Context()
+	attrs := []attribute.KeyValue{telemetry.WithClusterID(clusterID)}
+
+	if !a.requireClusterService(c) {
+		return
+	}
+
+	err := a.deleteCluster(ctx, clusterID, orphanProjects)
+	switch {
+	case errors.Is(err, errLocalClusterDeletion):
+		telemetry.ReportErrorByCode(ctx, http.StatusBadRequest, "delete cluster failed", err, attrs...)
+		a.sendAPIStoreError(c, http.StatusBadRequest, "The local cluster cannot be deleted")
+	case errors.Is(err, errProtectedClusterDeletion):
+		telemetry.ReportErrorByCode(ctx, http.StatusConflict, "delete cluster failed", err, attrs...)
+		a.sendAPIStoreError(c, http.StatusConflict, "Cluster has deletion protection turned on")
+	case errors.Is(err, errClusterInUse):
+		telemetry.ReportErrorByCode(ctx, http.StatusConflict, "delete cluster failed", err, attrs...)
+		a.sendAPIStoreError(c, http.StatusConflict, "Cluster is still referenced by a project")
+	case status.Code(err) == codes.Unavailable:
+		telemetry.ReportError(ctx, "delete cluster temporarily unavailable", err, attrs...)
+		apierrors.SendAPIError(c, &apierrors.APIError{Code: http.StatusServiceUnavailable, ClientMsg: "Retry the cluster deletion", Retryable: apierrors.CanRetry})
+	case err != nil:
+		telemetry.ReportCriticalError(ctx, "delete cluster failed", err, attrs...)
+		a.sendAPIStoreError(c, http.StatusInternalServerError, "Failed to delete cluster")
+	default:
+		c.Status(http.StatusNoContent)
+	}
+}
+
+// clusterDeleteTimeout bounds a cluster delete, which runs detached from the
+// request: a caller that leaves must not end it after the cluster service has
+// removed the record but before the templates are released.
+const clusterDeleteTimeout = time.Minute
+
+// deleteCluster refuses a protected cluster. Then, in one transaction holding
+// the cluster's assignment lock, it refuses a cluster a live team uses,
+// releases the cluster's templates and has the cluster service remove the
+// record. With orphanProjects a live team does not refuse the removal: its
+// templates stay, and only a cluster no live team uses has them released. An assignment requested meanwhile waits and is then refused. An
+// absent cluster still has its templates released.
+func (a *APIStore) deleteCluster(ctx context.Context, clusterID uuid.UUID, orphanProjects bool) error {
+	// The local cluster's teams and environments store a NULL cluster_id. The
+	// queries below match by equality, which never selects NULL, and its nil ID
+	// is refused outright so a request for it never reaches them.
+	if clusterID == consts.LocalClusterID {
+		return errLocalClusterDeletion
+	}
+
+	cluster, err := a.lookUpCluster(ctx, &clusterID)
+	if err != nil {
+		return fmt.Errorf("read cluster: %w", err)
+	}
+	if cluster.GetDeletionProtection() {
+		return errProtectedClusterDeletion
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clusterDeleteTimeout)
+	defer cancel()
+	txDB, tx, err := a.sqlcDB.WithTx(ctx)
+	if err != nil {
+		return fmt.Errorf("begin cluster delete: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := clusterassign.Lock(ctx, tx, clusterID); err != nil {
+		return err
+	}
+	teamIDs, err := txDB.ListClusterTeamIDs(ctx, clusterID)
+	if err != nil {
+		return fmt.Errorf("list cluster teams: %w", err)
+	}
+	if len(teamIDs) > 0 {
+		if !orphanProjects {
+			return errClusterInUse
+		}
+
+		return a.removeCluster(ctx, clusterID, true)
+	}
+	if err := releaseClusterTemplates(ctx, txDB, clusterID); err != nil {
+		return err
+	}
+	if cluster != nil {
+		if err := a.removeCluster(ctx, clusterID, orphanProjects); err != nil {
+			return err
+		}
+		// A sandbox still running on the cluster may have recorded a template
+		// while the cluster service worked.
+		if err := releaseClusterTemplates(ctx, txDB, clusterID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit cluster delete: %w", err)
+	}
+
+	return nil
+}
+
+// removeCluster records the cluster's deletion with the cluster service before
+// having it remove the record, so a removal that fails, or that completes
+// after the caller gave up on it, still leaves every later assignment refused.
+func (a *APIStore) removeCluster(ctx context.Context, clusterID uuid.UUID, orphanProjects bool) error {
+	if err := a.recordClusterDeletion(ctx, clusterID); err != nil {
+		return err
+	}
+
+	_, err := a.clusterService.DeleteCluster(ctx, clustersgrpc.DeleteClusterRequest_builder{ClusterId: clusterID.String(), OrphanProjects: orphanProjects}.Build())
+	switch clusterErrorReason(err) {
+	case clustersgrpc.ClusterErrorReason_CLUSTER_ERROR_REASON_DELETION_PROTECTED:
+		return errProtectedClusterDeletion
+	case clustersgrpc.ClusterErrorReason_CLUSTER_ERROR_REASON_IN_USE:
+		return errClusterInUse
+	}
+	if err != nil {
+		return fmt.Errorf("delete cluster: %w", err)
+	}
+
+	return nil
+}
+
+// releaseClusterTemplates soft-deletes the cluster's live templates and clears
+// the cluster from deleted teams and templates, so no row points at it once it
+// is deleted.
+func releaseClusterTemplates(ctx context.Context, txDB *sqlcdb.Client, clusterID uuid.UUID) error {
+	envIDs, err := txDB.SoftDeleteClusterEnvironments(ctx, clusterID)
+	if err != nil {
+		return fmt.Errorf("soft delete cluster templates: %w", err)
+	}
+	if len(envIDs) > 0 {
+		if err := txDB.ReleaseEnvironmentsAliases(ctx, envIDs); err != nil {
+			return fmt.Errorf("release cluster template aliases: %w", err)
+		}
+		if err := txDB.DeleteEnvironmentsActiveBuilds(ctx, envIDs); err != nil {
+			return fmt.Errorf("delete cluster template active builds: %w", err)
+		}
+	}
+	if err := txDB.DetachDeletedTemplatesFromCluster(ctx, clusterID); err != nil {
+		return fmt.Errorf("detach deleted templates: %w", err)
+	}
+	if err := txDB.DetachDeletedTeamsFromCluster(ctx, clusterID); err != nil {
+		return fmt.Errorf("detach deleted teams: %w", err)
+	}
+
+	return nil
+}
+
+func (a *APIStore) ManagementListClusterProjects(c *gin.Context, clusterID api.ClusterID) {
+	ctx := c.Request.Context()
+
+	projectIDs, err := a.sqlcDB.ListClusterTeamIDs(ctx, clusterID)
+	if err != nil {
+		telemetry.ReportCriticalError(ctx, "list cluster projects failed", err, telemetry.WithClusterID(clusterID))
+		a.sendAPIStoreError(c, http.StatusInternalServerError, "Failed to list cluster projects")
+
+		return
+	}
+	if projectIDs == nil {
+		projectIDs = []uuid.UUID{}
+	}
+
+	c.JSON(http.StatusOK, api.ManagementClusterProjects{ProjectIds: projectIDs})
+}
+
+func (a *APIStore) ManagementRequestClusterDeletion(c *gin.Context, clusterID api.ClusterID) {
+	ctx := c.Request.Context()
+	attrs := []attribute.KeyValue{telemetry.WithClusterID(clusterID)}
+
+	if !a.requireClusterService(c) {
+		return
+	}
+
+	err := a.requestClusterDeletion(ctx, clusterID)
+	switch {
+	case errors.Is(err, errLocalClusterDeletion):
+		telemetry.ReportErrorByCode(ctx, http.StatusBadRequest, "request cluster deletion failed", err, attrs...)
+		a.sendAPIStoreError(c, http.StatusBadRequest, "The local cluster cannot be deleted")
+	case errors.Is(err, errProtectedClusterDeletion):
+		telemetry.ReportErrorByCode(ctx, http.StatusConflict, "request cluster deletion failed", err, attrs...)
+		a.sendAPIStoreError(c, http.StatusConflict, "Cluster has deletion protection turned on")
+	case status.Code(err) == codes.Unavailable:
+		telemetry.ReportError(ctx, "record cluster deletion temporarily unavailable", err, attrs...)
+		apierrors.SendAPIError(c, &apierrors.APIError{Code: http.StatusServiceUnavailable, ClientMsg: "Retry the cluster deletion", Retryable: apierrors.CanRetry})
+	case err != nil:
+		telemetry.ReportCriticalError(ctx, "request cluster deletion failed", err, attrs...)
+		a.sendAPIStoreError(c, http.StatusInternalServerError, "Failed to record cluster deletion")
+	default:
+		c.Status(http.StatusNoContent)
+	}
+}
+
+// requestClusterDeletion records that the cluster is being deleted. Once it
+// returns, no team is newly assigned to the cluster: an assignment in flight
+// has committed, and every later one is refused.
+func (a *APIStore) requestClusterDeletion(ctx context.Context, clusterID uuid.UUID) error {
+	if clusterID == consts.LocalClusterID {
+		return errLocalClusterDeletion
+	}
+	if err := a.recordClusterDeletion(ctx, clusterID); err != nil {
+		return err
+	}
+
+	return clusterassign.Settle(ctx, a.sqlcDB, clusterID)
+}
+
+// recordClusterDeletion has the cluster service record the deletion. It
+// refuses a protected cluster, and afterwards refuses turning protection on.
+// An absent cluster has nothing to record.
+func (a *APIStore) recordClusterDeletion(ctx context.Context, clusterID uuid.UUID) error {
+	_, err := a.clusterService.UpdateCluster(ctx, clustersgrpc.UpdateClusterRequest_builder{
+		ClusterId:       clusterID.String(),
+		RequestDeletion: true,
+	}.Build())
+	switch {
+	case status.Code(err) == codes.NotFound:
+		return nil
+	case clusterErrorReason(err) == clustersgrpc.ClusterErrorReason_CLUSTER_ERROR_REASON_DELETION_PROTECTED:
+		return errProtectedClusterDeletion
+	case err != nil:
+		return fmt.Errorf("record cluster deletion: %w", err)
+	}
+
+	return nil
+}
+
+func (a *APIStore) ManagementClusterDestroyReadiness(c *gin.Context, clusterID api.ClusterID) {
+	ctx := c.Request.Context()
+	attrs := []attribute.KeyValue{telemetry.WithClusterID(clusterID)}
+
+	if !a.requireClusterService(c) {
+		return
+	}
+
+	// The cluster delete refuses a protected cluster, so refuse here too, before
+	// the caller detaches teams or destroys infrastructure.
+	cluster, err := a.lookUpCluster(ctx, &clusterID)
+	if err != nil {
+		telemetry.ReportCriticalError(ctx, "check cluster deletion protection failed", err, attrs...)
+		a.sendAPIStoreError(c, http.StatusInternalServerError, "Failed to check cluster destroy readiness")
+
+		return
+	}
+	if cluster.GetDeletionProtection() {
+		a.sendAPIStoreError(c, http.StatusConflict, "Cluster has deletion protection turned on.")
+
+		return
+	}
+
+	shared, err := a.sqlcDB.ClusterUsedByMultipleTeams(ctx, clusterID)
+	if err != nil {
+		telemetry.ReportCriticalError(ctx, "check cluster destroy readiness failed", err, attrs...)
+		a.sendAPIStoreError(c, http.StatusInternalServerError, "Failed to check cluster destroy readiness")
+
+		return
+	}
+	if shared {
+		a.sendAPIStoreError(c, http.StatusConflict, "Cluster is used by more than one team and cannot be destroyed.")
+
+		return
+	}
+
+	c.Status(http.StatusNoContent)
+}
+
+// optionalOf reads an optional proto field as a pointer.
+func optionalOf(present bool, value string) *string {
+	if !present {
+		return nil
+	}
+
+	return &value
+}

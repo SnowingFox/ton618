@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Container-safe Chrome/Chromium launcher: adds --no-sandbox and --disable-dev-shm-usage
+# unless already provided, so Chrome runs smoothly in Firecracker/Docker sandboxes both
+# headless and on the XFCE desktop.
+set -euo pipefail
+
+BIN=""
+for cand in \
+  /opt/google/chrome/google-chrome \
+  /usr/bin/google-chrome-stable \
+  /usr/bin/chromium \
+  /opt/playwright/chromium-*/chrome-linux/chrome; do
+  if [ -x "$cand" ]; then
+    BIN="$cand"
+    break
+  fi
+done
+
+if [ -z "$BIN" ]; then
+  echo "google-chrome: no Chrome or Chromium binary found" >&2
+  exit 127
+fi
+
+for arg in "$@"; do
+  case "$arg" in
+    --version|--product-version|--help|-h)
+      exec "$BIN" "$@"
+      ;;
+  esac
+done
+
+EXTRA=()
+has_no_sandbox=0
+has_shm=0
+for arg in "$@"; do
+  [ "$arg" = "--no-sandbox" ] && has_no_sandbox=1
+  [ "$arg" = "--disable-dev-shm-usage" ] && has_shm=1
+done
+[ "$has_no_sandbox" -eq 0 ] && EXTRA+=(--no-sandbox)
+[ "$has_shm" -eq 0 ] && EXTRA+=(--disable-dev-shm-usage)
+
+exec "$BIN" "${EXTRA[@]}" --no-first-run --no-default-browser-check "$@"

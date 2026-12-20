@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# On-demand XFCE + TigerVNC + websockify desktop launcher for cloud sandboxes.
+# Never started at sandbox boot; ton618's Desktop tab invokes:
+#   ton618-desktop start [--geometry 1440x900] [--port 6080]
+#   ton618-desktop status [--port 6080]
+#   ton618-desktop stop
+#   ton618-desktop resize <WxH>
+set -euo pipefail
+
+# Always run the graphical session as the sandbox user (uid 1000).
+if [ "$(id -u)" -eq 0 ]; then
+  exec runuser -u user -- "$0" "$@"
+fi
+
+DISPLAY_NUM="${DESKTOP_DISPLAY:-:1}"
+VNC_PORT="${DESKTOP_VNC_PORT:-5900}"
+WS_PORT="${DESKTOP_WS_PORT:-6080}"
+GEOMETRY="${DESKTOP_GEOMETRY:-1440x900}"
+WS_PATH="/websockify"
+
+STATE_DIR="/tmp/ton618-desktop"
+LOCK_FILE="${STATE_DIR}/lock"
+VNC_PID_FILE="${STATE_DIR}/vnc.pid"
+XFCE_PID_FILE="${STATE_DIR}/xfce.pid"
+WS_PID_FILE="${STATE_DIR}/ws.pid"
+CLIP_PID_FILE="${STATE_DIR}/clip.pid"
+GEOM_FILE="${STATE_DIR}/geometry"
+
+mkdir -p "${STATE_DIR}"
+chmod 0700 "${STATE_DIR}"
+
+export HOME="/home/user"
+export USER="user"
+export SHELL="${SHELL:-/usr/bin/zsh}"
+export DISPLAY="${DISPLAY_NUM}"
+export XDG_RUNTIME_DIR="/tmp/runtime-user"
+export XDG_CONFIG_HOME="${HOME}/.config"
+export XDG_CACHE_HOME="${HOME}/.cache"
+export XDG_DATA_HOME="${HOME}/.local/share"
+export NO_AT_BRIDGE=1
+mkdir -p "${XDG_RUNTIME_DIR}" "${XDG_CONFIG_HOME}" "${XDG_CACHE_HOME}" "${XDG_DATA_HOME}"
+chmod 0700 "${XDG_RUNTIME_DIR}"
+
+port_open() {
+  timeout 1 bash -c "</dev/tcp/127.0.0.1/$1" >/dev/null 2>&1
+}
+
+wait_port() {
+  local port="$1" tries="${2:-100}"
+  local i=0
+  while [ "$i" -lt "$tries" ]; do
+    if port_open "$port"; then
+      return 0
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+current_dims() {
+  local g=""
+  if command -v xdpyinfo >/dev/null 2>&1; then
+    g=$(xdpyinfo -display "${DISPLAY_NUM}" 2>/dev/null | awk '/dimensions:/{print $2; exit}' || true)
+  fi
+  if [[ ! "$g" =~ ^[0-9]+x[0-9]+$ ]] && [ -f "${GEOM_FILE}" ]; then
+    g=$(cat "${GEOM_FILE}" 2>/dev/null || true)
+  fi
+  if [[ ! "$g" =~ ^[0-9]+x[0-9]+$ ]]; then
+    g="${GEOMETRY}"
+  fi
+  echo "$g"
+}
+
+print_status_json() {
+  local running="$1" dims w h
+  dims=$(current_dims)
+  w="${dims%x*}"
+  h="${dims#*x}"
+  printf '{"running":%s,"display":"%s","vncPort":%d,"wsPort":%d,"wsPath":"%s","width":%d,"height":%d}\n' \
+    "$running" "${DISPLAY_NUM}" "${VNC_PORT}" "${WS_PORT}" "${WS_PATH}" "${w}" "${h}"
+}
+
+kill_pidfile() {
+  local f="$1" pid=""
+  [ -f "$f" ] || return 0
+  pid=$(cat "$f" 2>/dev/null || true)
+  rm -f "$f"
+  [ -n "$pid" ] || return 0
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$pid" 2>/dev/null || return 0
+      sleep 0.1
+    done
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+}
+
+parse_flags() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --geometry)
+        shift
+        [ $# -gt 0 ] || { echo "missing value for --geometry" >&2; exit 2; }
+        [[ "$1" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || { echo "invalid geometry: $1" >&2; exit 2; }
+        GEOMETRY="$1"
+        ;;
+      --port)
+        shift
+        [ $# -gt 0 ] || { echo "missing value for --port" >&2; exit 2; }
+        [[ "$1" =~ ^[0-9]{2,5}$ ]] && [ "$1" -ge 1024 ] && [ "$1" -le 65535 ] || { echo "invalid port: $1" >&2; exit 2; }
+        WS_PORT="$1"
+        ;;
+      *)
+        echo "unknown option: $1" >&2
+        exit 2
+        ;;
+    esac
+    shift
+  done
+}
+
+cmd_start() {
+  parse_flags "$@"
+  exec 9>"${LOCK_FILE}"
+  flock -x 9
+
+  if port_open "${VNC_PORT}" && port_open "${WS_PORT}"; then
+    print_status_json true
+    return 0
+  fi
+
+  local dnum="${DISPLAY_NUM#:}"
+  if ! port_open "${VNC_PORT}"; then
+    kill_pidfile "${VNC_PID_FILE}"
+    kill_pidfile "${XFCE_PID_FILE}"
+    kill_pidfile "${CLIP_PID_FILE}"
+    rm -f "/tmp/.X${dnum}-lock" "/tmp/.X11-unix/X${dnum}"
+
+    echo "${GEOMETRY}" > "${GEOM_FILE}"
+    nohup Xtigervnc "${DISPLAY_NUM}" \
+      -interface 127.0.0.1 \
+      -rfbport "${VNC_PORT}" \
+      -geometry "${GEOMETRY}" \
+      -depth 24 \
+      -SecurityTypes None \
+      -AlwaysShared \
+      -AcceptSetDesktopSize=1 \
+      -pn \
+      -desktop "Sandbox Desktop" \
+      >"${STATE_DIR}/vnc.log" 2>&1 </dev/null 9>&- &
+    echo $! > "${VNC_PID_FILE}"
+
+    if ! wait_port "${VNC_PORT}" 100; then
+      echo "Xtigervnc failed to listen on 127.0.0.1:${VNC_PORT}" >&2
+      tail -n 20 "${STATE_DIR}/vnc.log" >&2 || true
+      exit 1
+    fi
+
+    # Disable screensaver / DPMS blanking.
+    xset -display "${DISPLAY_NUM}" s off -dpms s noblank >/dev/null 2>&1 || true
+
+    # Clipboard bridge (X11 <-> VNC client).
+    if command -v vncconfig >/dev/null 2>&1; then
+      nohup vncconfig -display "${DISPLAY_NUM}" -nowin >"${STATE_DIR}/clip.log" 2>&1 </dev/null 9>&- &
+      echo $! > "${CLIP_PID_FILE}"
+    fi
+
+    # Ensure XFCE defaults exist on first boot if /home/user/.config was wiped.
+    if [ ! -d "${XDG_CONFIG_HOME}/xfce4" ] && [ -d /etc/skel/.config/xfce4 ]; then
+      cp -a /etc/skel/.config/xfce4 "${XDG_CONFIG_HOME}/xfce4"
+    fi
+
+    nohup dbus-run-session -- startxfce4 >"${STATE_DIR}/xfce.log" 2>&1 </dev/null 9>&- &
+    echo $! > "${XFCE_PID_FILE}"
+  fi
+
+  if ! port_open "${WS_PORT}"; then
+    kill_pidfile "${WS_PID_FILE}"
+    local web_args=()
+    if [ -d /usr/share/novnc ]; then
+      web_args=(--web=/usr/share/novnc)
+    fi
+    nohup websockify --heartbeat=30 "${web_args[@]}" "0.0.0.0:${WS_PORT}" "127.0.0.1:${VNC_PORT}" \
+      >"${STATE_DIR}/ws.log" 2>&1 </dev/null 9>&- &
+    echo $! > "${WS_PID_FILE}"
+
+    if ! wait_port "${WS_PORT}" 100; then
+      echo "websockify failed to listen on 0.0.0.0:${WS_PORT}" >&2
+      tail -n 20 "${STATE_DIR}/ws.log" >&2 || true
+      exit 1
+    fi
+  fi
+
+  print_status_json true
+}
+
+cmd_status() {
+  parse_flags "$@"
+  if port_open "${VNC_PORT}" && port_open "${WS_PORT}"; then
+    print_status_json true
+    return 0
+  fi
+  print_status_json false
+  return 1
+}
+
+cmd_stop() {
+  exec 9>"${LOCK_FILE}"
+  flock -x 9
+  local dnum="${DISPLAY_NUM#:}"
+  kill_pidfile "${WS_PID_FILE}"
+  kill_pidfile "${CLIP_PID_FILE}"
+  kill_pidfile "${XFCE_PID_FILE}"
+  kill_pidfile "${VNC_PID_FILE}"
+  pkill -u user -f "Xtigervnc ${DISPLAY_NUM}" 2>/dev/null || true
+  pkill -u user -f "websockify.*:${WS_PORT}" 2>/dev/null || true
+  rm -f "/tmp/.X${dnum}-lock" "/tmp/.X11-unix/X${dnum}"
+  print_status_json false
+}
+
+cmd_resize() {
+  local target="${1:-}"
+  [[ "$target" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || { echo "usage: ton618-desktop resize <W>x<H>" >&2; exit 2; }
+  if ! port_open "${VNC_PORT}"; then
+    echo "desktop is not running" >&2
+    exit 1
+  fi
+  xrandr --display "${DISPLAY_NUM}" --fb "${target}" >/dev/null 2>&1 || true
+  echo "${target}" > "${GEOM_FILE}"
+  print_status_json true
+}
+
+CMD="${1:-status}"
+shift || true
+case "${CMD}" in
+  start)  cmd_start "$@" ;;
+  status) cmd_status "$@" ;;
+  stop)   cmd_stop "$@" ;;
+  resize) cmd_resize "$@" ;;
+  *)
+    echo "usage: ton618-desktop {start|status|stop|resize}" >&2
+    exit 2
+    ;;
+esac

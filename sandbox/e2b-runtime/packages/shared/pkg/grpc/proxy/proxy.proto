@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package proxy;
+
+import "orchestrator.proto";
+
+option go_package = "github.com/e2b-dev/infra/packages/shared/pkg/grpc/proxy;proxygrpc";
+
+// Request to resume a paused sandbox.
+message SandboxResumeRequest {
+  // Sandbox ID to resume.
+  string sandbox_id = 1;
+  reserved 2;
+  reserved "timeout_seconds";
+  // Answer with the route of a sandbox that is running, or that becomes
+  // running when the transition under way ends, and never start one: a
+  // sandbox that would need a resume answers NotFound. For requests that
+  // only ask whether the sandbox runs, such as envd's /health.
+  bool route_only = 3;
+}
+
+// Response with routing info for the resumed/running sandbox.
+message SandboxResumeResponse {
+  // Orchestrator node IP that can receive traffic for this sandbox.
+  // Empty for a full-router sandbox, whose ingress has no orchestrator route.
+  string orchestrator_ip = 1;
+  // Placement of the sandbox's current execution, the one the orchestrator
+  // returned for it. Absent for a sandbox on the legacy per-worker network,
+  // as in SandboxCreateResponse: callers then route on orchestrator_ip.
+  SandboxNetworkPlacement network_placement = 2;
+}
+
+// SandboxService is used by the client-proxy to resume sandboxes.
+service SandboxService {
+  rpc ResumeSandbox(SandboxResumeRequest) returns (SandboxResumeResponse);
+}

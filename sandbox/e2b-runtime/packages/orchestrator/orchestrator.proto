@@ -1,0 +1,407 @@
+syntax = "proto3";
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/e2b-dev/infra/packages/shared/pkg/grpc/orchestrator";
+
+message SandboxConfig {
+  // Data required for creating a new sandbox.
+  string template_id = 1;
+  string build_id = 2;
+
+  string kernel_version = 3;
+  string firecracker_version = 4;
+
+  // Deprecated: every sandbox uses huge pages and the orchestrator ignores this
+  // field. Still sent as true for orchestrators that predate ignoring it.
+  bool huge_pages = 5 [deprecated = true];
+
+  string sandbox_id = 6;
+  map<string, string> env_vars = 7;
+
+  // Metadata about the sandbox.
+  map<string, string> metadata = 8;
+  optional string alias = 9;
+  string envd_version = 10;
+
+  int64 vcpu = 11;
+  int64 ram_mb = 12;
+  // VM capacity on cold boot; 0 defaults to max(vcpu, recorded snapshot capacity).
+  // Memory resumes use recorded capacity; legacy resizes must pass the original size.
+  int64 max_vcpus = 28;
+  // Memory the sandbox runs with, in MiB: ram_mb is boot RAM and the rest is plugged
+  // into the template's hotplug region. 0 keeps the size the sandbox was paused with
+  // (boot RAM for a template). A memory resume never starts below it.
+  int64 memory_mb = 29;
+  // A smaller size, in MiB, the caller asks the start to shrink to, with memory_mb
+  // the size the sandbox paused with. A cold boot plugs it instead of memory_mb; a
+  // memory resume restores at memory_mb and then unplugs towards it, best effort,
+  // within the start. A node that predates the field, or whose shrinking is off,
+  // starts at memory_mb, so a caller may always send it. The response's memory_mb
+  // says the node honoured it, and with what result.
+  optional int64 memory_shrink_to_mb = 30;
+
+  string team_id = 13;
+  // Maximum length of the sandbox in Hours.
+  int64 max_sandbox_length = 14;
+
+  int64 total_disk_size_mb = 15;
+
+  bool snapshot = 16;
+  string base_template_id = 17;
+
+  bool auto_pause = 18;
+
+  optional string envd_access_token = 19;
+  string execution_id = 20;
+
+  // Whether the sandbox should have access to the internet.
+  // This is optional only for backwards compatibility.
+  // After migration, the optional keyword can be removed.
+  optional bool allow_internet_access = 21;
+
+  optional SandboxNetworkConfig network = 22;
+
+  repeated SandboxVolumeMount volumeMounts = 23;
+
+  // Auto-resume policy for paused sandboxes.
+  optional SandboxAutoResumeConfig auto_resume = 24;
+
+  // When true, a timeout auto-pause takes a filesystem-only snapshot (no
+  // memory) instead of a full memory snapshot. Only meaningful when auto_pause
+  // is set. Passed through so the policy survives an API re-sync from the
+  // orchestrator's sandbox list (mirrors auto_pause); the API evictor acts on
+  // it, and the orchestrator refuses a create whose guest cannot take the
+  // filesystem-only snapshot.
+  bool auto_pause_filesystem_only = 25;
+
+  // Retention of sandbox events in days
+  int64 events_ttl_days = 26;
+
+  // Sandbox workload identity configuration requested at create time. Absent on
+  // older serialized configs, which decode as no workload identity.
+  optional SandboxIam iam = 27;
+
+  // The workload the sandbox's telemetry names, set only by a trusted caller.
+  // Unrelated to iam. Each value is valid only in the form the orchestrator
+  // accepts; an invalid one is ignored. Without a valid workload_type and
+  // workload_id, the orchestrator names the sandbox itself as the workload.
+  optional string workload_id = 31;
+  optional string workload_revision = 32;
+  optional string workload_type = 33;
+}
+
+// Sandbox workload identity configuration. A non-empty tokens map defines the
+// sandbox workload identity, which the orchestrator derives from the existing
+// trusted team_id, sandbox_id, execution_id and template_id fields. No
+// credential is minted, signed, or delivered here.
+message SandboxIam {
+  // Named workload-token definitions, keyed by a caller-chosen token name.
+  map<string, SandboxIamToken> tokens = 1;
+}
+
+// A named workload-token definition. file_path is intentionally omitted: only
+// absent/null is accepted at admission, so file delivery is not represented.
+message SandboxIamToken {
+  string audience = 1;
+  string token_type = 2;
+}
+
+message SandboxAutoResumeConfig {
+  // Policy values are owned by the API layer today (e.g. "off", "any").
+  string policy = 1;
+  // Timeout requested on initial sandbox create (seconds).
+  uint64 timeout_seconds = 2;
+}
+
+message SandboxVolumeMount {
+  string id = 1;
+  string path = 2;
+  string type = 3;
+  string name = 4;
+}
+
+message SandboxNetworkConfig {
+  optional SandboxNetworkEgressConfig egress = 1;
+  optional SandboxNetworkIngressConfig ingress = 2;
+}
+
+message SandboxNetworkTransform {
+  map<string, string> headers = 1;
+}
+
+message SandboxNetworkRule {
+  optional SandboxNetworkTransform transform = 1;
+}
+
+message SandboxNetworkDomainRules {
+  repeated SandboxNetworkRule rules = 1;
+}
+
+message SandboxNetworkEgressConfig {
+  repeated string allowed_cidrs = 1;
+  repeated string denied_cidrs = 2;
+  repeated string allowed_domains = 3;
+  map<string, SandboxNetworkDomainRules> rules = 4;
+
+  // BYOP SOCKS5 egress proxy.
+  string egress_proxy_address = 5;
+  string egress_proxy_username = 6;
+  string egress_proxy_password = 7;
+  optional SandboxNetworkEgressProxyTLS egress_proxy_tls = 8;
+}
+
+// TLS for the hop to the BYOP SOCKS5 proxy. The SOCKS5 negotiation and the
+// tunneled traffic both run inside the session.
+message SandboxNetworkEgressProxyTLS {
+  bool enabled = 1;
+  // Verified against the proxy certificate and sent as SNI. Empty means the
+  // host part of egress_proxy_address.
+  string server_name = 2;
+  // PEM roots to verify the proxy against. Empty means the system trust store.
+  bytes ca_cert = 3;
+}
+
+message SandboxNetworkIngressConfig {
+  optional string traffic_access_token = 1;
+  optional string mask_request_host = 2;
+  repeated uint32 https_ports = 3;
+  // Whether envd forwards services listening only on loopback onto the
+  // sandbox's network interface. Sent to envd only at or above the version that
+  // applies it; an older envd keeps forwarding. Absent sends nothing, so envd
+  // keeps what it has.
+  optional bool expose_localhost_ports = 4;
+}
+
+message SandboxCreateRequest {
+  SandboxConfig sandbox = 1;
+
+  google.protobuf.Timestamp start_time = 2;
+  google.protobuf.Timestamp end_time = 3;
+
+  // When true, resume by cold-booting from the snapshot's rootfs even when it
+  // includes a memory snapshot. The request can only widen toward the no-memory
+  // path — it can never force a memory restore of a snapshot that has none.
+  // Absent = the snapshot's own metadata alone selects the boot path, so
+  // existing callers are unaffected. Request-scoped: nothing durable records it.
+  optional bool filesystem_boot = 4;
+}
+
+message SandboxCreateResponse {
+  string client_id = 1;
+  SchedulingMetadata scheduling_metadata = 2;
+
+  // Echoes whether the sandbox cold-booted from its rootfs (vs a memory
+  // restore). Absent from orchestrators that predate filesystem_boot, so a
+  // caller that demanded a filesystem boot can detect an unhonored demand
+  // instead of trusting deploy ordering.
+  bool filesystem_boot_applied = 3;
+
+  // The Firecracker version the sandbox actually RUNS: the request's
+  // declared version resolved through the firecracker-versions flag at
+  // start, frozen for the sandbox's lifetime. Callers gating features on the
+  // FC version must read this rather than re-deriving it — a re-resolution
+  // can disagree with the frozen value whenever the flag changes or the
+  // evaluation contexts differ. Empty from orchestrators that predate the
+  // field.
+  string resolved_firecracker_version = 4;
+
+  // The network mode the orchestrator selected for this execution and where
+  // callers must send its ingress traffic. Absent from orchestrators that
+  // predate routed networking; callers then keep using the worker endpoint
+  // they already resolve today.
+  optional SandboxNetworkPlacement network_placement = 5;
+
+  // The memory the sandbox runs with after the start, in MiB: boot RAM plus what
+  // stayed plugged. Set only when the start honoured memory_shrink_to_mb, whatever
+  // the shrink achieved, so the caller records the size kept rather than the size
+  // asked for. Absent otherwise, from orchestrators that predate it and from nodes
+  // whose shrinking is off; the caller then keeps the memory_mb it sent.
+  optional int64 memory_mb = 6;
+}
+
+// The network placement of one execution of a sandbox: its mode, the router
+// serving it and the ingress endpoint a caller must use. The execution_id pins
+// the placement to that execution, so a caller can reject a placement that
+// belongs to a predecessor.
+message SandboxNetworkPlacement {
+  string execution_id = 1;
+  string network_mode = 2;
+  string router_id = 3;
+  string ingress_address = 4;
+  uint32 ingress_port = 5;
+}
+
+message SandboxUpdateRequest {
+  string sandbox_id = 1;
+
+  // All fields are optional — only set fields are applied.
+  optional google.protobuf.Timestamp end_time = 2;
+  optional SandboxNetworkEgressConfig egress = 3;
+}
+
+message SandboxDeleteRequest {
+  string sandbox_id = 1;
+  optional string kill_reason = 2;
+}
+
+message SandboxPauseRequest {
+  string sandbox_id = 1;
+  string template_id = 2;
+  string build_id = 3;
+
+  // When true, persist only the filesystem (no memory snapshot); resuming such
+  // a snapshot cold-boots (reboots) from the rootfs. Default false = full memory
+  // snapshot, so existing callers are unaffected.
+  bool filesystem_only = 4;
+
+  // Field 5 was skip_envd_health_probe: a memory pause now proceeds past an
+  // unanswered probe by default and records it (envd_unresponsive below).
+  reserved 5;
+  reserved "skip_envd_health_probe";
+
+  // When true, a memory pause proceeds past a guest agent that does not
+  // answer its health probe and reports it in envd_unresponsive, which the
+  // caller must persist. Absent or false refuses on a miss, as a caller that
+  // predates the field expects. A filesystem-only pause is always refused on
+  // a miss, whatever this says: its capture needs the agent to quiesce the
+  // rootfs.
+  bool allow_envd_unresponsive = 6;
+}
+
+message SchedulingMetadata {
+  // memfile_base_build_id / rootfs_base_build_id are each artifact's root layer
+  // (shared across the template's sandboxes); they can differ. build_id is the
+  // final/current layer. All also appear in the lists below.
+  string memfile_base_build_id = 1;
+  string build_id = 2;
+  // Deduplicated build IDs whose data each artifact references (all ancestor
+  // layers plus the build itself). Sorted; order is not significant. When a
+  // list exceeds the cap, the lightest layers are dropped first and the count
+  // of dropped layers is reported.
+  repeated string memfile_build_ids = 3;
+  repeated string rootfs_build_ids = 4;
+  uint32 memfile_dropped_builds = 5;
+  uint32 rootfs_dropped_builds = 6;
+  // Referenced bytes per build, aligned with the *_build_ids lists. On save the
+  // new memfile layer's bytes are a pre-dedup, block-granular upper bound.
+  repeated uint64 memfile_build_bytes = 7;
+  repeated uint64 rootfs_build_bytes = 8;
+  string rootfs_base_build_id = 9;
+}
+
+message SandboxPauseResponse {
+  SchedulingMetadata scheduling_metadata = 1;
+
+  // The memory snapshot was taken while the guest agent did not answer its
+  // health probe. A memory resume of it replays the unresponsive agent; the
+  // API refuses one and asks for a resume without memory.
+  bool envd_unresponsive = 2;
+
+  // The snapshot is disk-only. True when the request asked for it, and also
+  // when the node took a full pause of a powered-off guest as disk-only.
+  bool filesystem_only = 3;
+}
+
+message SandboxCheckpointRequest {
+  string sandbox_id = 1;
+  string build_id = 3;
+  // Provenance stamped onto the snapshot's storage objects for the storage
+  // index (e.g. template_id). Opaque to the orchestrator, which just forwards
+  // it to object metadata.
+  map<string, string> metadata = 4;
+  // Persist only the filesystem: no memfile is exported and a sandbox created
+  // from the build cold-boots. The source sandbox keeps running.
+  bool filesystem_only = 5;
+}
+
+message SandboxCheckpointResponse {
+  SchedulingMetadata scheduling_metadata = 1;
+
+  // The network of the execution the checkpoint left running. A checkpoint
+  // that resumes the sandbox in a new VM places that VM again, so its
+  // placement can differ from the one Create returned. Absent from
+  // orchestrators that predate the field: callers then keep the placement
+  // they recorded.
+  optional SandboxCheckpointNetwork network = 2;
+}
+
+// The network placement of a checkpoint's running execution.
+message SandboxCheckpointNetwork {
+  // Absent when the execution uses the worker's own network, as an absent
+  // network_placement in SandboxCreateResponse means.
+  optional SandboxNetworkPlacement placement = 1;
+}
+
+message RunningSandbox {
+  // Deprecated: the API no longer rebuilds sandbox state from this list. Redis
+  // is the source of truth; List is only used to detect sandboxes running on a
+  // node that the store does not know about, so they can be killed. The fields
+  // below carry everything that decision needs. No longer populated; the API
+  // still reads it from orchestrators that predate those fields.
+  SandboxConfig config = 1 [deprecated = true];
+  string client_id = 2;
+
+  google.protobuf.Timestamp start_time = 3;
+
+  reserved 4;
+  reserved "end_time";
+
+  // Minimal set required to detect an orphaned sandbox and kill it.
+  // sandbox_id + team_id form the store key. execution_id is carried in the
+  // edge sandbox-catalog delete event, so a cluster node's routing entry is
+  // evicted too. vcpu/ram_mb feed the node's optimistic resource accounting.
+  string sandbox_id = 5;
+  string team_id = 6;
+  string execution_id = 7;
+  int64 vcpu = 8;
+  int64 ram_mb = 9;
+
+  // The sandbox ended on the node without being asked to; guest_event says
+  // what the host saw of the guest. Set only by nodes that report such ends;
+  // an API that does not act on it leaves the sandbox running in its store
+  // until its end time.
+  bool ended = 10;
+  GuestEvent guest_event = 11;
+  // The node keeps the ended sandbox, disk included, until the API ends it
+  // with its own timeout action: a kill, or a pause, which the node makes
+  // filesystem-only. Set for a guest that powered itself off.
+  bool disk_kept = 12;
+  // Memory the sandbox runs with, in MiB: ram_mb of boot RAM plus the memory
+  // it asked its hotplug region to plug, including a size kept from its
+  // snapshot. ram_mb keeps meaning boot RAM; a node that predates this field
+  // leaves it unset, and ram_mb is then the whole size.
+  optional int64 memory_mb = 13;
+}
+
+// What the host saw of a guest whose sandbox ended.
+enum GuestEvent {
+  GUEST_EVENT_UNSPECIFIED = 0;
+  // The guest powered itself off.
+  GUEST_EVENT_POWER_OFF = 1;
+  // The guest reset: a reboot or a kernel crash, which the host cannot tell
+  // apart.
+  GUEST_EVENT_REBOOT_OR_CRASH = 2;
+  // The guest ended without a reset.
+  GUEST_EVENT_CRASH_NO_RESTART = 3;
+  // An end the guest did not cause.
+  GUEST_EVENT_FAILURE = 4;
+  // An end the host could not observe.
+  GUEST_EVENT_UNKNOWN = 5;
+  // The guest reported a crash, then reset.
+  GUEST_EVENT_CRASH_WITH_RESTART = 6;
+}
+
+message SandboxListResponse {
+  repeated RunningSandbox sandboxes = 1;
+}
+
+service SandboxService {
+  rpc Create(SandboxCreateRequest) returns (SandboxCreateResponse);
+  rpc Update(SandboxUpdateRequest) returns (google.protobuf.Empty);
+  rpc List(google.protobuf.Empty) returns (SandboxListResponse);
+  rpc Delete(SandboxDeleteRequest) returns (google.protobuf.Empty);
+  rpc Pause(SandboxPauseRequest) returns (SandboxPauseResponse);
+  rpc Checkpoint(SandboxCheckpointRequest) returns (SandboxCheckpointResponse);
+}

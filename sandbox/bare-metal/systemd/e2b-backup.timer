@@ -1,0 +1,9 @@
+[Unit]
+Description=Run E2B Embed bare-metal backup nightly
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
