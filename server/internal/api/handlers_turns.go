@@ -1,0 +1,569 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	thread, ok := s.loadWritableRunnableThread(w, r, threadID)
+	if !ok {
+		return
+	}
+	var in struct {
+		Message        string                    `json:"message"`
+		Attachments    []protocol.TurnAttachment `json:"attachments"`
+		Harness        protocol.HarnessID        `json:"harness"`
+		ModelKey       string                    `json:"modelKey"`
+		RouteID        string                    `json:"routeId"`
+		Effort         protocol.EffortLevel      `json:"effort"`
+		FastMode       *bool                     `json:"fastMode"`
+		PlanMode       *bool                     `json:"planMode"`
+		PermissionMode string                    `json:"permissionMode"`
+		// Intent: the message was sent as a command (TON-176); unknown values are dropped.
+		Intent string `json:"intent"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Message) == "" && len(in.Attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
+		return
+	}
+	if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(r.Context(), r, threadID, in.Attachments); status != 0 {
+		writeError(w, status, code, msg)
+		return
+	} else {
+		in.Attachments = resolvedAtts
+	}
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+	if !s.turnKeepsPermissionMode(w, r, threadID, in.PermissionMode) {
+		return
+	}
+	// Starting a turn on an idle crew thread counts toward its captain's maxConcurrentCrew
+	// (agents could otherwise create idle crew and send to each). Steering a running one
+	// doesn't add a running crew, so the thread itself is not counted.
+	if th, err := s.db.GetThread(r.Context(), threadID); err == nil && th.CaptainID != "" && th.Status == protocol.ThreadStatusIdle {
+		if bot, err := s.db.GetThread(r.Context(), th.CaptainID); err == nil && bot.IsCaptain {
+			unlock, ok := s.crewLimitAllowsExcluding(w, r, bot, th.ID)
+			if !ok {
+				return
+			}
+			defer unlock()
+		}
+	}
+
+	// A per-send route switch must be the caller's own or shared. The thread's current route is
+	// left to the turn, which fails calmly when it is another member's personal one.
+	wsID, callerUserID := s.machineWorkspace(r)
+	if in.RouteID != thread.RouteID && !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
+		return
+	}
+	// Per-send overrides apply onto the thread: the result must still fit together (TON-144).
+	if in.Harness != "" || strings.TrimSpace(in.ModelKey) != "" || strings.TrimSpace(in.RouteID) != "" {
+		h, mk, rid := thread.Harness, thread.ModelKey, thread.RouteID
+		if in.Harness != "" {
+			h = in.Harness
+		}
+		if v := strings.TrimSpace(in.ModelKey); v != "" {
+			mk = v
+		}
+		if v := strings.TrimSpace(in.RouteID); v != "" {
+			rid = v
+		}
+		if !s.refuseIncompatibleModel(w, r, h, rid, mk) {
+			return
+		}
+	}
+	in.Attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, in.Attachments)
+	input := turn.StartTurnInput{
+		Message:        in.Message,
+		Attachments:    in.Attachments,
+		Harness:        in.Harness,
+		ModelKey:       strings.TrimSpace(in.ModelKey),
+		RouteID:        strings.TrimSpace(in.RouteID),
+		Effort:         in.Effort,
+		FastMode:       in.FastMode,
+		PlanMode:       in.PlanMode,
+		PermissionMode: strings.TrimSpace(in.PermissionMode),
+		UserID:         callerUserID,
+		Intent:         protocol.NormalizeTurnIntent(in.Intent),
+	}
+	var res turn.SendResult
+	var err error
+	if protocol.IsWorkstream(thread) {
+		// Every member's message makes a workstream answer (TON-228): while another member's
+		// turn runs it waits on the server (202 queued) and is sent when that turn ends. A
+		// queued message keeps the thread's settings: per-send overrides apply to own turns only.
+		var qr turn.QueueResult
+		qr, err = s.coordinator.SendOrQueue(r.Context(), threadID, input)
+		if err == nil && qr.Queued != nil {
+			writeJSON(w, http.StatusAccepted, struct {
+				Queued *protocol.QueuedMessage `json:"queued"`
+			}{Queued: qr.Queued})
+			return
+		}
+		res = qr.SendResult
+	} else {
+		res, err = s.coordinator.SendOrSteer(r.Context(), threadID, input)
+	}
+	if err != nil {
+		writeSendTurnError(w, err)
+		return
+	}
+	if res.Steer != nil {
+		// A live turn accepted the message as a steer: 202 with a body the client can tell apart
+		// from a TurnRecord (`steered: true`).
+		writeJSON(w, http.StatusAccepted, struct {
+			Steered bool   `json:"steered"`
+			SteerID string `json:"steerId"`
+			TurnID  string `json:"turnId"`
+			Status  string `json:"status"`
+		}{Steered: true, SteerID: res.Steer.SteerID, TurnID: res.Steer.TurnID, Status: res.Steer.Status})
+		return
+	}
+	if res.Turn != nil && protocol.UsesChatLayout(thread) {
+		res.Turn.SenderUserID = callerUserID // the chat draws who sent it (TON-228)
+	}
+	writeJSON(w, http.StatusCreated, res.Turn)
+}
+
+// agentSenderThread is the agent thread making this request: the turn token's thread, or for
+// a local-owner caller (an agent on the server's own computer) the ActingThreadHeader thread.
+// ok is false for the owner's own requests.
+func (s *Server) agentSenderThread(r *http.Request) (protocol.Thread, bool) {
+	p := auth.FromContext(r.Context())
+	threadID := ""
+	switch p.Kind {
+	case auth.PrincipalTurn:
+		threadID = strings.TrimSpace(p.ThreadID)
+	case auth.PrincipalLocalOwner:
+		threadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+	}
+	if threadID == "" || s.db == nil {
+		return protocol.Thread{}, false
+	}
+	th, err := s.db.GetThread(r.Context(), threadID)
+	if err != nil {
+		return protocol.Thread{}, false
+	}
+	return th, true
+}
+
+// threadMessageHeader is the plain-text first line the receiving agent sees; the UI draws the
+// structured Source instead.
+func threadMessageHeader(sender protocol.Thread) string {
+	ref := strings.TrimSpace(sender.Code)
+	if ref == "" {
+		ref = sender.ID
+	}
+	title := strings.Join(strings.Fields(sender.Title), " ")
+	if title == "" {
+		return "[message from " + ref + "]"
+	}
+	return fmt.Sprintf("[message from %s %q]", ref, title)
+}
+
+// handleSendThreadMessage is `ton threads tell`: an agent thread messages another thread as
+// itself. It steers the target's live turn or starts one, like POST /turns, but the turn or
+// steer records the sender so the UI does not draw it as the owner's own message.
+func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	target, ok := s.loadWritableRunnableThread(w, r, threadID)
+	if !ok {
+		return
+	}
+	sender, isAgent := s.agentSenderThread(r)
+	if !isAgent {
+		writeError(w, http.StatusBadRequest, "no_sender",
+			"only an agent thread can send a thread message; use POST /turns (ton threads send) as the owner")
+		return
+	}
+	if sender.ID == target.ID {
+		writeError(w, http.StatusBadRequest, "validation_error", "a thread cannot message itself")
+		return
+	}
+	var in struct {
+		Message     string                    `json:"message"`
+		Attachments []protocol.TurnAttachment `json:"attachments"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	body := strings.TrimSpace(in.Message)
+	if body == "" && len(in.Attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
+		return
+	}
+	if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(r.Context(), r, target.ID, in.Attachments); status != 0 {
+		writeError(w, status, code, msg)
+		return
+	} else {
+		in.Attachments = resolvedAtts
+	}
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+	// Starting a turn on an idle crew thread counts toward its captain's maxConcurrentCrew.
+	if target.CaptainID != "" && target.Status == protocol.ThreadStatusIdle {
+		if bot, err := s.db.GetThread(r.Context(), target.CaptainID); err == nil && bot.IsCaptain {
+			unlock, ok := s.crewLimitAllowsExcluding(w, r, bot, target.ID)
+			if !ok {
+				return
+			}
+			defer unlock()
+		}
+	}
+
+	message := threadMessageHeader(sender)
+	if body != "" {
+		message += "\n" + body
+	}
+	_, callerUserID := s.machineWorkspace(r)
+	res, err := s.coordinator.SendOrSteer(r.Context(), target.ID, turn.StartTurnInput{
+		Message:     message,
+		Attachments: in.Attachments,
+		UserID:      callerUserID,
+		AutoWake:    true,
+		Source: &protocol.MessageSource{
+			Kind:       protocol.MessageSourceThread,
+			ThreadID:   sender.ID,
+			ThreadCode: strings.TrimSpace(sender.Code),
+			Title:      strings.TrimSpace(sender.Title),
+			IsBot:      sender.IsCaptain,
+		},
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "thread not found")
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+		case errors.Is(err, turn.ErrParentThreadUnavailable):
+			writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeTurnBusy(w, err)
+		default:
+			writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
+		}
+		return
+	}
+	if res.Steer != nil {
+		writeJSON(w, http.StatusAccepted, struct {
+			Steered bool   `json:"steered"`
+			SteerID string `json:"steerId"`
+			TurnID  string `json:"turnId"`
+			Status  string `json:"status"`
+		}{Steered: true, SteerID: res.Steer.SteerID, TurnID: res.Steer.TurnID, Status: res.Steer.Status})
+		return
+	}
+	writeJSON(w, http.StatusCreated, res.Turn)
+}
+
+func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	thread, ok := s.loadWritableRunnableThread(w, r, threadID)
+	if !ok {
+		return
+	}
+	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
+	var in struct {
+		Message        string                     `json:"message"`
+		Attachments    *[]protocol.TurnAttachment `json:"attachments"`
+		Harness        protocol.HarnessID         `json:"harness"`
+		ModelKey       string                     `json:"modelKey"`
+		RouteID        string                     `json:"routeId"`
+		Effort         protocol.EffortLevel       `json:"effort"`
+		FastMode       *bool                      `json:"fastMode"`
+		PlanMode       *bool                      `json:"planMode"`
+		PermissionMode string                     `json:"permissionMode"`
+		Intent         string                     `json:"intent"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	var attachments []protocol.TurnAttachment
+	attachmentsProvided := in.Attachments != nil
+	if attachmentsProvided {
+		attachments = *in.Attachments
+	}
+	if strings.TrimSpace(in.Message) == "" && attachmentsProvided && len(attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
+		return
+	}
+	if attachmentsProvided && len(attachments) > 0 {
+		if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(r.Context(), r, threadID, attachments); status != 0 {
+			writeError(w, status, code, msg)
+			return
+		} else {
+			attachments = resolvedAtts
+		}
+	}
+
+	wsID, callerUserID := s.machineWorkspace(r)
+	if in.RouteID != thread.RouteID && !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
+		return
+	}
+	if attachmentsProvided && len(attachments) > 0 {
+		attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, attachments)
+	}
+	rec, err := s.coordinator.EditTurn(r.Context(), threadID, turnID, in.Message, turn.StartTurnInput{
+		Attachments:         attachments,
+		AttachmentsProvided: attachmentsProvided,
+		Harness:             in.Harness,
+		ModelKey:            strings.TrimSpace(in.ModelKey),
+		RouteID:             strings.TrimSpace(in.RouteID),
+		Effort:              in.Effort,
+		FastMode:            in.FastMode,
+		PlanMode:            in.PlanMode,
+		PermissionMode:      strings.TrimSpace(in.PermissionMode),
+		UserID:              callerUserID,
+		Intent:              protocol.NormalizeTurnIntent(in.Intent),
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, turn.ErrWorkstreamHistoryShared):
+			writeError(w, http.StatusForbidden, "workstream_history_shared", err.Error())
+		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+		case errors.Is(err, turn.ErrParentThreadUnavailable):
+			writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeTurnBusy(w, err)
+		default:
+			writeError(w, http.StatusInternalServerError, "edit_turn_failed", err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
+		return
+	}
+	if err := s.coordinator.CancelTurn(r.Context(), threadID); err != nil {
+		if errors.Is(err, turn.ErrNoActiveTurn) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "cancel_failed", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	thread, ok := s.loadWritableRunnableThread(w, r, threadID)
+	if !ok {
+		return
+	}
+	var in struct {
+		Text        string                    `json:"text"`
+		Attachments []protocol.TurnAttachment `json:"attachments"`
+		Intent      string                    `json:"intent"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" && len(in.Attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "text or attachments is required")
+		return
+	}
+	if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(r.Context(), r, threadID, in.Attachments); status != 0 {
+		writeError(w, status, code, msg)
+		return
+	} else {
+		in.Attachments = resolvedAtts
+	}
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+	in.Attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, in.Attachments)
+	steerCtx := turn.WithSteerIntent(r.Context(), protocol.NormalizeTurnIntent(in.Intent))
+	receipt, err := s.coordinator.SteerTurnWithAttachments(steerCtx, threadID, in.Text, in.Attachments)
+	if err != nil {
+		if errors.Is(err, turn.ErrTurnOwnerOnly) {
+			writeTurnBusy(w, err)
+			return
+		}
+		if errors.Is(err, turn.ErrNoActiveTurn) {
+			writeError(w, http.StatusConflict, "no_active_turn", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "steer_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, receipt)
+}
+
+// handleRetryCheckout re-runs a thread whose project checkout failed (the Retry fix action).
+func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
+		return
+	}
+	if s.coordinator.IsTurnActive(threadID) {
+		writeError(w, http.StatusConflict, "turn_already_active", "the thread is already running")
+		return
+	}
+	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r)})
+	if err != nil {
+		if errors.Is(err, turn.ErrWorkstreamHistoryShared) || errors.Is(err, turn.ErrWorkstreamNotMember) {
+			writeError(w, http.StatusConflict, "workstream_retry_refused", err.Error())
+			return
+		}
+		if errors.Is(err, turn.ErrNothingToRetry) {
+			writeError(w, http.StatusConflict, "nothing_to_retry", err.Error())
+			return
+		}
+		if errors.Is(err, turn.ErrSenderNotDeviceOwner) {
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+			return
+		}
+		if errors.Is(err, turn.ErrParentThreadUnavailable) {
+			writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "retry_failed", err.Error())
+		return
+	}
+	if rec.ID == "" {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, rec)
+}
+
+func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
+		return
+	}
+	steerID := strings.TrimSpace(chi.URLParam(r, "steerId"))
+	if steerID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "steerId is required")
+		return
+	}
+	err := s.coordinator.CancelSteer(r.Context(), threadID, steerID)
+	if err != nil {
+		switch {
+		case errors.Is(err, harness.ErrSteerAlreadyDelivered):
+			writeError(w, http.StatusConflict, "already_delivered", "steer message was already consumed by the harness")
+		case errors.Is(err, turn.ErrNoActiveTurn):
+			writeError(w, http.StatusConflict, "already_delivered", "no active turn on this thread")
+		case errors.Is(err, harness.ErrSteerNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "steer not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "cancel_steer_failed", err.Error())
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	rewound, ok := s.loadWritableRunnableThread(w, r, threadID)
+	if !ok {
+		return
+	}
+	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
+	var in struct {
+		RestoreFiles bool `json:"restoreFiles"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(rewound.ParentThreadID) != "" {
+		// A side thread never changed files; restoring would touch its parent's checkout.
+		in.RestoreFiles = false
+	}
+	res, err := s.coordinator.RewindTurn(turn.WithSender(r.Context(), s.callerUserID(r)), threadID, turnID, in.RestoreFiles)
+	if err != nil {
+		switch {
+		case errors.Is(err, turn.ErrWorkstreamHistoryShared):
+			writeError(w, http.StatusForbidden, "workstream_history_shared", err.Error())
+		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeTurnBusy(w, err)
+		default:
+			writeError(w, http.StatusInternalServerError, "rewind_failed", err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
+		return
+	}
+	if err := s.coordinator.CompactThread(r.Context(), threadID); err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "thread not found")
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeTurnBusy(w, err)
+		default:
+			writeError(w, http.StatusInternalServerError, "compact_failed", err.Error())
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeSendTurnError maps a SendOrSteer / SendOrQueue failure to its HTTP error.
+func writeSendTurnError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, db.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "thread not found")
+	case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+		writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+	case errors.Is(err, turn.ErrSideThreadHarnessLocked):
+		writeError(w, http.StatusBadRequest, "side_thread_harness_locked", err.Error())
+	case errors.Is(err, turn.ErrParentThreadUnavailable):
+		writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
+	case errors.Is(err, turn.ErrWorkstreamNotMember):
+		writeError(w, http.StatusForbidden, protocol.ErrCodeWorkstreamNotMember, err.Error())
+	case errors.Is(err, turn.ErrWorkstreamCloudOnly):
+		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
+	case errors.Is(err, db.ErrQueueFull):
+		writeError(w, http.StatusTooManyRequests, "queue_full", err.Error())
+	case errors.Is(err, turn.ErrTurnAlreadyActive):
+		writeTurnBusy(w, err)
+	default:
+		writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
+	}
+}
