@@ -6,7 +6,7 @@ import {
   type FleetBackgroundTask,
   type FleetThreadStatus,
 } from "@ton618/core";
-import {
+import { Pressable,
   Button,
   DotGridLoader,
   HarnessLogo,
@@ -149,7 +149,7 @@ export function FleetPage(): React.JSX.Element {
           {/* Captains */}
           <SettingsSection title="Captains" count={summary?.captains.length ?? 0}>
             {(summary?.captains.length ?? 0) === 0 ? (
-              <button
+              <Pressable
                 type="button"
                 onClick={openNewCaptainDialog}
                 className="flex cursor-pointer items-center gap-3 rounded-[var(--radius-card)] border border-dashed border-border-2 px-4 py-4 text-left transition-colors hover:bg-card/60"
@@ -163,7 +163,7 @@ export function FleetPage(): React.JSX.Element {
                     A captain keeps its own soul and memory, hands code to crew threads, and tells you when something needs you.
                   </span>
                 </span>
-              </button>
+              </Pressable>
             ) : (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {summary?.captains.map((c) => <CaptainCardTile key={c.id} captain={c} />)}

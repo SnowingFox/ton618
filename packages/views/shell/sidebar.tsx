@@ -52,7 +52,7 @@ import {
   type PullRequestInfo,
   type Thread,
 } from "@ton618/core";
-import {
+import { Pressable,
   Collapse,
   FlipGroup,
   DropdownMenu,
@@ -233,7 +233,7 @@ function SidebarThreadRow({
 
         {/* Hover / keyboard focus only: occupies its own flex slot so it never overlaps the title */}
         <div className="flex w-0 items-center gap-0.5 overflow-hidden opacity-0 group-hover/thread-row:w-auto group-hover/thread-row:overflow-visible group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:w-auto group-has-[:focus-visible]/thread-row:overflow-visible group-has-[:focus-visible]/thread-row:opacity-100">
-          <button
+          <Pressable
             type="button"
             onClick={(e) => {
               e.preventDefault();
@@ -248,8 +248,8 @@ function SidebarThreadRow({
             ) : (
               <Pin className="size-3" />
             )}
-          </button>
-          <button
+          </Pressable>
+          <Pressable
             type="button"
             onClick={(e) => {
               e.preventDefault();
@@ -260,7 +260,7 @@ function SidebarThreadRow({
             className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-destructive-soft hover:text-destructive"
           >
             <Trash2 className="size-3" />
-          </button>
+          </Pressable>
         </div>
       </div>
     </div>
@@ -455,7 +455,7 @@ function SidebarBranchSection({
   return (
     <div data-slot="sidebar-branch-group" data-branch={name} className="flex flex-col gap-0.5">
       <div className="group/branch-header relative flex h-6 min-w-0 items-center gap-1 rounded-md pr-1 pl-2 transition-colors hover:bg-row-hover">
-        <button
+        <Pressable
           type="button"
           onClick={onToggleCollapse}
           aria-expanded={!collapsed}
@@ -481,7 +481,7 @@ function SidebarBranchSection({
           >
             {name}
           </span>
-        </button>
+        </Pressable>
 
         <div className="flex h-4 shrink-0 items-center justify-end gap-1 group-has-[:focus-visible]/branch-header:hidden group-hover/branch-header:hidden">
           {branchPr && (
@@ -510,7 +510,7 @@ function SidebarBranchSection({
         {/* Hover actions in flex flow so they never overlap long branch names */}
         <div className="flex w-0 shrink-0 items-center gap-0.5 overflow-hidden opacity-0 group-has-[:focus-visible]/branch-header:w-auto group-has-[:focus-visible]/branch-header:overflow-visible group-has-[:focus-visible]/branch-header:opacity-100 group-hover/branch-header:w-auto group-hover/branch-header:overflow-visible group-hover/branch-header:opacity-100">
           {onNewThreadOnBranch && (
-            <button
+            <Pressable
               type="button"
               aria-label={`New thread on ${name}`}
               title={`New thread on ${name}`}
@@ -518,10 +518,10 @@ function SidebarBranchSection({
               className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
             >
               <Plus className="size-3" />
-            </button>
+            </Pressable>
           )}
           {onRemoveWorktree && !isDefaultBranch && (
-            <button
+            <Pressable
               type="button"
               aria-label={worktreePath ? `Remove worktree ${name}` : `Delete branch ${name}`}
               title={worktreePath ? `Remove worktree ${name}` : `Delete branch ${name}`}
@@ -536,7 +536,7 @@ function SidebarBranchSection({
               className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-destructive/10 hover:text-destructive"
             >
               <Trash2 className="size-3" />
-            </button>
+            </Pressable>
           )}
           <span
             aria-hidden="true"
@@ -664,7 +664,7 @@ function SidebarProjectGroupSection({
   }
 
   const headerButton = (
-    <button
+    <Pressable
       type="button"
       onClick={onToggleCollapse}
       aria-expanded={!collapsed}
@@ -697,7 +697,7 @@ function SidebarProjectGroupSection({
           />
         </span>
       </span>
-    </button>
+    </Pressable>
   );
 
   return (
@@ -731,7 +731,7 @@ function SidebarProjectGroupSection({
             <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <DropdownMenuTrigger
                 render={
-                  <button
+                  <Pressable
                     type="button"
                     aria-label={`${group.label} actions`}
                     className="pointer-events-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary"
@@ -775,7 +775,7 @@ function SidebarProjectGroupSection({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <Pressable
                   type="button"
                   onClick={() => onNewThread(group.project)}
                   aria-label={
@@ -1151,7 +1151,7 @@ export function MainSidebar({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <Pressable
                   type="button"
                   onClick={() => setCommandMenuOpen(true)}
                   aria-label="Search or run command"
@@ -1167,7 +1167,7 @@ export function MainSidebar({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <Pressable
                   type="button"
                   onClick={() => {
                     // In the mobile drawer this only closes the drawer; it must
@@ -1480,7 +1480,7 @@ function SidebarWorkspaceBrand({
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <button
+            <Pressable
               type="button"
               aria-label="Switch workspace"
               className="desktop-no-drag flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left text-label font-semibold tracking-[-0.02em] text-foreground transition-colors outline-none hover:bg-secondary aria-expanded:bg-secondary"

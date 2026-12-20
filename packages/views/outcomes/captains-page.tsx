@@ -10,7 +10,7 @@ import {
   type FleetThreadStatus,
   type Outcome,
 } from "@ton618/core";
-import { Button, DotGridLoader, Skeleton, TextShimmer, ViewTabs, cn } from "@ton618/ui";
+import { Pressable, Button, DotGridLoader, Skeleton, TextShimmer, ViewTabs, cn } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
 import { AppLink, useNavigation } from "../navigation";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
@@ -303,7 +303,7 @@ function Segmented<T extends string>({
       className="inline-flex h-(--h-control-sm) shrink-0 items-center rounded-[4px] border-[0.5px] border-border-2 bg-button p-0.5"
     >
       {choices.map((c) => (
-        <button
+        <Pressable
           key={c.id}
           type="button"
           role="radio"
@@ -315,7 +315,7 @@ function Segmented<T extends string>({
           )}
         >
           {c.label}
-        </button>
+        </Pressable>
       ))}
     </div>
   );
@@ -439,14 +439,14 @@ export function CaptainsCanvas(): React.JSX.Element {
   }
   if (captains.length === 0) {
     return (
-      <button
+      <Pressable
         type="button"
         onClick={openNewCaptainDialog}
         className="flex cursor-pointer flex-col items-center gap-2 rounded-[var(--radius-panel)] border-[0.5px] border-dashed border-border-3 bg-popover px-8 py-12 text-center transition-colors hover:bg-card-hover"
       >
         <span className="text-label font-medium text-foreground">Create a captain</span>
         <span className="text-caption text-muted-foreground-2">It keeps its own memory and hands work to crew.</span>
-      </button>
+      </Pressable>
     );
   }
   return (

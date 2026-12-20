@@ -28,7 +28,7 @@ import {
   type ModelCatalogEntry,
   type Project,
 } from "@ton618/core";
-import {
+import { Pressable,
   Dialog,
   DialogClose,
   DialogContent,
@@ -941,7 +941,7 @@ export function CaptainForm({
             {/* Edit-mode collapsible Crew & Environment defaults */}
             {isEdit && (
               <div data-slot="crew-environment-section" className="py-2">
-                <button
+                <Pressable
                   type="button"
                   aria-expanded={crewSectionOpen}
                   aria-controls={crewPanelId}
@@ -961,7 +961,7 @@ export function CaptainForm({
                   <span className="truncate text-micro text-muted-foreground-3 tabular-nums">
                     {crewSummaryHint}
                   </span>
-                </button>
+                </Pressable>
                 <div
                   id={crewPanelId}
                   className="ton-collapse-grid"
