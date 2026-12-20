@@ -43,10 +43,9 @@ func (s *Server) issueEvent(ctx context.Context, evType, issueID string, iss *pr
 		if targetID != "" {
 			th, err := s.db.GetThread(ctx, targetID)
 			if err != nil {
-				if !errors.Is(err, db.ErrNotFound) {
-					return ev, false
-				}
-			} else if !ev.ScopeToThread(th) {
+				return ev, false
+			}
+			if !ev.ScopeToThread(th) {
 				return ev, false
 			}
 		}
@@ -83,12 +82,9 @@ func (s *Server) broadcastIssueDeleted(existing protocol.Issue) {
 		if tid != "" {
 			th, err := s.db.GetThread(context.Background(), tid)
 			if err != nil {
-				if !errors.Is(err, db.ErrNotFound) {
-					return
-				}
-			} else {
-				scope = &th
+				return
 			}
+			scope = &th
 		}
 	}
 	if ev, ok := s.issueEvent(context.Background(), "issue.deleted", existing.ID, nil, scope, existing.WorkspaceID); ok {
@@ -111,7 +107,7 @@ func (s *Server) canAccessIssue(ctx context.Context, p auth.Principal, iss proto
 	if capID := strings.TrimSpace(iss.CaptainID); capID != "" {
 		capTh, err := s.db.GetThread(ctx, capID)
 		if err != nil {
-			return errors.Is(err, db.ErrNotFound)
+			return false
 		}
 		if s.canAccessThread(p, capTh) {
 			return true
@@ -121,7 +117,7 @@ func (s *Server) canAccessIssue(ctx context.Context, p auth.Principal, iss proto
 	if aid := strings.TrimSpace(iss.AssignedThreadID); aid != "" {
 		ath, err := s.db.GetThread(ctx, aid)
 		if err != nil {
-			return errors.Is(err, db.ErrNotFound)
+			return false
 		}
 		return s.canAccessThread(p, ath)
 	}
@@ -143,10 +139,7 @@ func (s *Server) canHumanEditIssue(ctx context.Context, p auth.Principal, iss pr
 	if capID := strings.TrimSpace(iss.CaptainID); capID != "" {
 		capTh, err := s.db.GetThread(ctx, capID)
 		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				return true, false
-			}
-			return false, false
+			return false, errors.Is(err, db.ErrNotFound)
 		}
 		if !s.canAccessThread(p, capTh) {
 			return false, true
@@ -164,10 +157,7 @@ func (s *Server) canHumanEditIssue(ctx context.Context, p auth.Principal, iss pr
 	if aid := strings.TrimSpace(iss.AssignedThreadID); aid != "" {
 		ath, err := s.db.GetThread(ctx, aid)
 		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				return true, false
-			}
-			return false, false
+			return false, errors.Is(err, db.ErrNotFound)
 		}
 		if !s.canAccessThread(p, ath) {
 			return false, true
@@ -206,7 +196,7 @@ func (s *Server) canWriteIssue(r *http.Request, iss protocol.Issue) (allowed boo
 			}
 			ath, err := s.db.GetThread(ctx, aid)
 			if err != nil {
-				return errors.Is(err, db.ErrNotFound), false
+				return false, errors.Is(err, db.ErrNotFound)
 			}
 			return s.canWriteThread(ctx, writerPrincipal(r), ath), false
 		}
@@ -524,7 +514,7 @@ func (s *Server) filterAccessibleIssueEvents(ctx context.Context, p auth.Princip
 		}
 		th, ok := thByID[id]
 		if !ok {
-			return true // deleted thread: no private metadata to leak
+			return false
 		}
 		return s.canAccessThread(p, th)
 	}
@@ -539,9 +529,8 @@ func (s *Server) filterAccessibleIssueEvents(ctx context.Context, p auth.Princip
 		}
 		sub, err := s.db.GetIssue(ctx, wsID, id)
 		if err != nil {
-			ok := errors.Is(err, db.ErrNotFound)
-			subOKCache[id] = ok
-			return ok
+			subOKCache[id] = false
+			return false
 		}
 		ok := s.canAccessIssue(ctx, p, sub)
 		subOKCache[id] = ok

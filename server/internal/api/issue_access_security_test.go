@@ -1,11 +1,17 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gorilla/websocket"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -362,6 +368,232 @@ func TestIssuesSecurityAccessControl(t *testing.T) {
 	if r := f.do(f.editorTok, ws, http.MethodDelete, "/api/issues/"+privCapIss.Code, nil); r.Code != http.StatusNoContent {
 		t.Fatalf("editor delete privCapIss: got %d %s, want 204", r.Code, r.Body)
 	}
+}
 
-	_ = strings.TrimSpace
+// TestIssueMissingReferencedThreadFailsClosed is the YM-226-1 regression test:
+// when an issue retains a non-empty CaptainID or AssignedThreadID whose referenced thread no
+// longer exists (db.ErrNotFound), read (GET/LIST/events), mutation (PATCH), comment, delete
+// (DELETE), and realtime broadcasts MUST fail closed (404 / suppressed) rather than failing open
+// workspace-wide, while genuinely captain-less, unassigned workspace issues continue working.
+func TestIssueMissingReferencedThreadFailsClosed(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	ws := f.teamWS.ID
+	tgt := "tgt-" + ws
+
+	proj, err := f.store.CreateProject(ctx, protocol.Project{
+		WorkspaceID: ws, TargetID: tgt, Name: "OrphanProj " + randomHex(3),
+		Cwd: t.TempDir(), IssuePrefix: "ORP",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An existing captain & turn token to also exercise agent branches in canWriteIssue.
+	liveCap, err := f.store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws, TargetID: tgt, ProjectID: proj.ID, CreatedByUserID: f.viewer.ID, Visibility: "workspace",
+		Title: "Live Captain", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveCapTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.viewer.ID, liveCap.ID, "tu-orp-"+randomHex(3), "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create two issues that will retain dangling CaptainID / AssignedThreadID references, plus one
+	// normal workspace issue with both empty.
+	danglingCapIss, err := f.store.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID: ws, ProjectID: proj.ID, Title: "Deleted Private Captain Issue",
+		Status: protocol.IssueStatusInProgress, Priority: protocol.IssuePriorityUrgent,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	danglingAssignedIss, err := f.store.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID: ws, ProjectID: proj.ID, Title: "Deleted Private Thread Issue",
+		Status: protocol.IssueStatusInProgress, Priority: protocol.IssuePriorityHigh,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsIss, err := f.store.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID: ws, ProjectID: proj.ID, Title: "Ordinary Workspace Issue",
+		Status: protocol.IssueStatusTodo, Priority: protocol.IssuePriorityNormal,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Temporarily drop the ON DELETE SET NULL FKs on the throwaway test DB so the rows can store
+	// missing thread UUIDs (simulating legacy/dangling rows or concurrent thread deletion).
+	// Restored cleanly in t.Cleanup after deleting the synthetic rows.
+	pool := f.store.Pool()
+	if _, err := pool.Exec(ctx, `
+		ALTER TABLE issues
+			DROP CONSTRAINT issues_captain_id_fkey,
+			DROP CONSTRAINT issues_assigned_thread_id_fkey
+	`); err != nil {
+		t.Fatalf("drop fk for dangling-thread test: %v", err)
+	}
+	t.Cleanup(func() {
+		c := context.Background()
+		_, _ = pool.Exec(c, `DELETE FROM issues WHERE id = ANY($1)`, []string{danglingCapIss.ID, danglingAssignedIss.ID})
+		_, _ = pool.Exec(c, `
+			ALTER TABLE issues
+				ADD CONSTRAINT issues_captain_id_fkey FOREIGN KEY (captain_id) REFERENCES threads(id) ON DELETE SET NULL,
+				ADD CONSTRAINT issues_assigned_thread_id_fkey FOREIGN KEY (assigned_thread_id) REFERENCES threads(id) ON DELETE SET NULL
+		`)
+	})
+	missingCapID := "missing-captain-" + randomHex(4)
+	missingThreadID := "missing-thread-" + randomHex(4)
+	if _, err := pool.Exec(ctx, `UPDATE issues SET captain_id = $2 WHERE id = $1`, danglingCapIss.ID, missingCapID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE issues SET assigned_thread_id = $2 WHERE id = $1`, danglingAssignedIss.ID, missingThreadID); err != nil {
+		t.Fatal(err)
+	}
+	danglingCapIss.CaptainID = missingCapID
+	danglingAssignedIss.AssignedThreadID = missingThreadID
+
+	// 1. Direct authorization helpers fail closed on missing referenced threads.
+	viewerP := auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: ws, UserID: f.viewer.ID, Role: auth.RoleMember}
+	creatorP := auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: ws, UserID: f.creator.ID, Role: auth.RoleOwner}
+	turnP := auth.Principal{Kind: auth.PrincipalTurn, WorkspaceID: ws, UserID: f.viewer.ID, ThreadID: liveCap.ID}
+	for _, iss := range []protocol.Issue{danglingCapIss, danglingAssignedIss} {
+		for _, p := range []auth.Principal{viewerP, creatorP, turnP} {
+			if f.srv.canAccessIssue(ctx, p, iss) {
+				t.Fatalf("canAccessIssue(%s, %s) = true, want false", p.Kind, iss.Code)
+			}
+			req := httptest.NewRequest(http.MethodPatch, "/api/issues/"+iss.Code, nil)
+			req = req.WithContext(auth.WithPrincipal(ctx, p))
+			if allowed, notFound := f.srv.canWriteIssue(req, iss); allowed || !notFound {
+				t.Fatalf("canWriteIssue(%s, %s) = (%v, %v), want (false, true)", p.Kind, iss.Code, allowed, notFound)
+			}
+			if p.Kind == auth.PrincipalUser {
+				if allowed, notFound := f.srv.canHumanEditIssue(ctx, p, iss); allowed || !notFound {
+					t.Fatalf("canHumanEditIssue(%s, %s) = (%v, %v), want (false, true)", p.UserID, iss.Code, allowed, notFound)
+				}
+			}
+		}
+		if _, ok := f.srv.issueEvent(ctx, "issue.updated", iss.ID, &iss, nil); ok {
+			t.Fatalf("issueEvent(%s) = ok, want suppressed", iss.Code)
+		}
+	}
+
+	// 2. HTTP endpoints fail closed (404) on read, events, list, mutation, comment, and delete.
+	for _, who := range []struct {
+		name, tok, wsHeader string
+	}{
+		{"viewer", f.viewerTok, ws},
+		{"creator", f.creatorTok, ws},
+		{"admin", f.adminTok, ws},
+		{"liveCap turn token", liveCapTok, ""},
+	} {
+		for _, iss := range []protocol.Issue{danglingCapIss, danglingAssignedIss} {
+			for _, tc := range []struct {
+				name, method, path string
+				body               any
+			}{
+				{"GET", http.MethodGet, "/api/issues/" + iss.Code, nil},
+				{"GET events", http.MethodGet, "/api/issues/" + iss.Code + "/events", nil},
+				{"PATCH", http.MethodPatch, "/api/issues/" + iss.Code, map[string]any{"title": "Hijacked"}},
+				{"POST comment", http.MethodPost, "/api/issues/" + iss.Code + "/comments", map[string]any{"body": "Probe"}},
+				{"DELETE", http.MethodDelete, "/api/issues/" + iss.Code, nil},
+			} {
+				r := f.do(who.tok, who.wsHeader, tc.method, tc.path, tc.body)
+				// Turn token DELETE hits middleware allowlist (403) before handler (404); both deny.
+				wantNotFound := tc.method != http.MethodDelete || who.tok != liveCapTok
+				if wantNotFound && r.Code != http.StatusNotFound {
+					t.Fatalf("%s %s %s: got %d %s, want 404", who.name, tc.name, iss.Code, r.Code, r.Body)
+				}
+				if !wantNotFound && r.Code != http.StatusForbidden && r.Code != http.StatusNotFound {
+					t.Fatalf("%s %s %s: got %d %s, want 403/404", who.name, tc.name, iss.Code, r.Code, r.Body)
+				}
+			}
+		}
+		// Unfiltered list hides dangling-thread issues while keeping ordinary workspace issues.
+		listRec := f.do(who.tok, who.wsHeader, http.MethodGet, "/api/issues?projectId="+proj.ID, nil)
+		if listRec.Code != http.StatusOK {
+			t.Fatalf("%s GET /api/issues: %d %s", who.name, listRec.Code, listRec.Body)
+		}
+		var items []protocol.Issue
+		_ = json.Unmarshal(listRec.Body.Bytes(), &items)
+		sawWS := false
+		for _, it := range items {
+			if it.ID == danglingCapIss.ID || it.ID == danglingAssignedIss.ID {
+				t.Fatalf("%s GET /api/issues leaked dangling-thread issue %s", who.name, it.Code)
+			}
+			if it.ID == wsIss.ID {
+				sawWS = true
+			}
+		}
+		if !sawWS {
+			t.Fatalf("%s GET /api/issues missing ordinary workspace issue %s", who.name, wsIss.Code)
+		}
+	}
+
+	// Verify dangling rows were NOT modified or deleted by any attempt above.
+	for _, id := range []string{danglingCapIss.ID, danglingAssignedIss.ID} {
+		got, err := f.store.GetIssue(ctx, ws, id)
+		if err != nil {
+			t.Fatalf("dangling issue %s unexpectedly deleted: %v", id, err)
+		}
+		if got.Title == "Hijacked" {
+			t.Fatalf("dangling issue %s was mutated!", id)
+		}
+	}
+
+	// 3. Realtime broadcast suppression: open a real /ws/events socket for viewer and assert
+	// broadcastIssueEvent + broadcastIssueDeleted emit ZERO frames for missing-thread issues,
+	// while ordinary workspace issues (empty CaptainID & AssignedThreadID) still broadcast.
+	ts := httptest.NewServer(f.router)
+	t.Cleanup(ts.Close)
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/events?workspaceId=" + ws + "&token=" + f.viewerTok
+	conn, _, err := (&websocket.Dialer{HandshakeTimeout: 5 * time.Second}).Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial /ws/events: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	barrier := func(tag string) {
+		t.Helper()
+		if err := conn.WriteJSON(map[string]string{"type": "ping", "ts": tag}); err != nil {
+			t.Fatalf("ping %s: %v", tag, err)
+		}
+		if msg := readFrame(t, conn); msg["type"] != "pong" || msg["ts"] != tag {
+			t.Fatalf("barrier %s: unexpected frame before pong: %v", tag, msg)
+		}
+	}
+	barrier("ready")
+
+	f.srv.broadcastIssueEvent("issue.updated", danglingCapIss.ID, &danglingCapIss)
+	f.srv.broadcastIssueEvent("issue.updated", danglingAssignedIss.ID, &danglingAssignedIss)
+	f.srv.broadcastIssueDeleted(danglingCapIss)
+	f.srv.broadcastIssueDeleted(danglingAssignedIss)
+	barrier("after-suppressed-broadcasts")
+
+	// 4. Ordinary workspace issue (empty CaptainID & empty AssignedThreadID) still supports
+	// GET, PATCH, POST /comments, DELETE, and broadcasts normally.
+	if r := f.do(f.viewerTok, ws, http.MethodGet, "/api/issues/"+wsIss.Code, nil); r.Code != http.StatusOK {
+		t.Fatalf("viewer GET ordinary workspace issue: %d %s", r.Code, r.Body)
+	}
+	if r := f.do(f.viewerTok, ws, http.MethodPatch, "/api/issues/"+wsIss.Code, map[string]any{"status": "in_progress"}); r.Code != http.StatusOK {
+		t.Fatalf("viewer PATCH ordinary workspace issue: %d %s", r.Code, r.Body)
+	}
+	if msg := readFrame(t, conn); msg["type"] != "issue.updated" || msg["issueId"] != wsIss.ID {
+		t.Fatalf("expected issue.updated for ordinary workspace issue, got %v", msg)
+	}
+	if r := f.do(f.viewerTok, ws, http.MethodPost, "/api/issues/"+wsIss.Code+"/comments", map[string]any{"body": "Working on it"}); r.Code != http.StatusCreated {
+		t.Fatalf("viewer comment ordinary workspace issue: %d %s", r.Code, r.Body)
+	}
+	if msg := readFrame(t, conn); msg["type"] != "issue.updated" || msg["issueId"] != wsIss.ID {
+		t.Fatalf("expected issue.updated after comment on ordinary workspace issue, got %v", msg)
+	}
+	if r := f.do(f.viewerTok, ws, http.MethodDelete, "/api/issues/"+wsIss.Code, nil); r.Code != http.StatusNoContent {
+		t.Fatalf("viewer DELETE ordinary workspace issue: %d %s", r.Code, r.Body)
+	}
+	if msg := readFrame(t, conn); msg["type"] != "issue.deleted" || msg["issueId"] != wsIss.ID {
+		t.Fatalf("expected issue.deleted for ordinary workspace issue, got %v", msg)
+	}
 }
