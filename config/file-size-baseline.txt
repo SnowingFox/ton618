@@ -97,7 +97,6 @@ server/internal/api/handlers_targets.go 668
 server/internal/api/router.go 1112
 server/internal/auth/service.go 868
 server/internal/automations/service.go 949
-server/internal/billing/service.go 1165
 server/internal/blobstore/migrate.go 694
 server/internal/blobstore/s3.go 798
 server/internal/bothome/bothome.go 681
