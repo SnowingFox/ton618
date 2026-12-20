@@ -87,12 +87,15 @@ import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
   ChatCaptainColumn,
   ChatHumanMessage,
+  ChatThinkingLine,
   chatBubbleClass,
   useChatRoom,
 } from "../workstreams/chat-presentation";
 import { ChatMessageActions } from "./chat-message-actions";
 import { MaybeAnswerBubble } from "./chat-answer-bubble";
 import {
+  formatChatTime,
+  formatChatTimeFull,
   messageOrigin,
   resolveChatPerson,
   stripConnectorMetadata,
@@ -597,17 +600,29 @@ function CheckoutFailedLine({
 function ChatCaptainFrame({
   room,
   working,
+  showInlineThinking,
+  timestamp,
+  timestampTooltip,
   children,
 }: {
   room: ReturnType<typeof useChatRoom>;
   working: boolean;
+  showInlineThinking?: boolean;
+  timestamp?: string;
+  timestampTooltip?: string;
   children: React.ReactNode;
 }): React.JSX.Element {
   if (!room) {
     return <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">{children}</div>;
   }
   return (
-    <ChatCaptainColumn room={room} working={working}>
+    <ChatCaptainColumn
+      room={room}
+      working={working}
+      showInlineThinking={showInlineThinking}
+      timestamp={timestamp}
+      timestampTooltip={timestampTooltip}
+    >
       {children}
     </ChatCaptainColumn>
   );
@@ -1083,9 +1098,23 @@ export const TurnView = React.memo(function TurnView({
     (seg) => (seg.finalTextBlock?.content.trim().length ?? 0) > 0 || seg.pureTextBlocks.length > 0,
   );
   const chatFolded = Boolean(room && isSettled && turn.status === "completed" && chatHasAnswer);
+  const captainWorking = Boolean(
+    isActiveTurn || turn.status === "running" || turn.status === "queued",
+  );
+  const showChatThinkingLine = Boolean(
+    room && captainWorking && !chatHasAnswer && !machineWaking && !retrying && !hasAnyErrorBlock,
+  );
+  const showChatInlineThinking = Boolean(
+    room && captainWorking && !showChatThinkingLine && !machineWaking && !retrying,
+  );
   const timestampLabel = formatRelativeTimeAgo(
     turn.completedAt ?? turn.startedAt,
   );
+  const chatHumanTime = room ? formatChatTime(turn.startedAt) : "";
+  const chatHumanTimeFull = room ? formatChatTimeFull(turn.startedAt) : "";
+  const chatAssistantIso = turn.completedAt ?? turn.startedAt;
+  const chatAssistantTime = room ? formatChatTime(chatAssistantIso) : "";
+  const chatAssistantTimeFull = room ? formatChatTimeFull(chatAssistantIso) : "";
 
   return (
     <article
@@ -1244,7 +1273,8 @@ export const TurnView = React.memo(function TurnView({
             <ChatHumanMessage
               person={chatSender}
               origin={chatOrigin}
-              timestamp={timestampLabel || undefined}
+              timestamp={chatHumanTime || undefined}
+              timestampTooltip={chatHumanTimeFull || undefined}
               actions={
                 <ChatMessageActions
                   threadId={threadId}
@@ -1255,7 +1285,9 @@ export const TurnView = React.memo(function TurnView({
                   onEdit={startEditingUser}
                   blocks={blocks}
                   captainName={captainTitle}
-                  timestamp={timestampLabel || undefined}
+                  timestamp={chatHumanTime || undefined}
+                  timestampTooltip={chatHumanTimeFull || undefined}
+                  showTimestamp={chatSender.isYou}
                 />
               }
             >
@@ -1379,7 +1411,10 @@ export const TurnView = React.memo(function TurnView({
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       <ChatCaptainFrame
         room={room}
-        working={Boolean(isActiveTurn || turn.status === "running" || turn.status === "queued")}
+        working={captainWorking}
+        showInlineThinking={showChatInlineThinking}
+        timestamp={chatAssistantTime || undefined}
+        timestampTooltip={chatAssistantTimeFull || undefined}
       >
         {machineStatus && <MachineStatusLine status={machineStatus} />}
         {sandboxStatus && <SandboxStatusLine status={sandboxStatus} />}
@@ -1399,6 +1434,7 @@ export const TurnView = React.memo(function TurnView({
           </div>
         )}
         {!machineWaking && retrying && <TurnRetryLine retrying={retrying} />}
+        {showChatThinkingLine && <ChatThinkingLine />}
         {segments.map((seg, segIdx) => {
           const isLastSegment = segIdx === segments.length - 1;
           const segIsActive = isActiveTurn && isLastSegment && !tailWaiting;
@@ -1419,6 +1455,7 @@ export const TurnView = React.memo(function TurnView({
             lastChunk?.kind === "subagents" &&
             lastChunk.tasks.some((t) => isTaskActive(t.task));
           const showTrailingActiveWorkGroup =
+            !room &&
             segIsActive &&
             !seg.finalTextBlock &&
             seg.pureTextBlocks.length === 0 &&
@@ -1429,7 +1466,7 @@ export const TurnView = React.memo(function TurnView({
           // the turn is still working (between an answer and its next step), so a Working
           // line sits below the message instead of the transcript looking done (TON-138).
           const showWorkingAfterText =
-            segIsActive && isLastSegment && !machineWaking && textSettledLong;
+            !room && segIsActive && isLastSegment && !machineWaking && textSettledLong;
 
           let workChunkCount = 0;
           let lastWorkChunkIdx = -1;
@@ -1453,6 +1490,7 @@ export const TurnView = React.memo(function TurnView({
               {/* Chronological work & subagent waves in true creation order */}
               {seg.chunks.map((chunk, chunkIdx) => {
                 if (chatFolded) return null;
+                if (chunk.kind === "work" && room && !settledAbnormally) return null;
                 if (chunk.kind === "subagents") {
                   return (
                     <SubagentGroup
@@ -1600,13 +1638,15 @@ export const TurnView = React.memo(function TurnView({
                   animate={segIsActive && !blockKeysAtMount.has(block.id)}
                 >
                   <MaybeAnswerBubble
-                    bubble={chatFolded}
+                    bubble={Boolean(room)}
+                    showActions={Boolean(room && !isActiveTurn)}
                     text={block.content}
                     threadId={threadId}
                     turnId={turn.id}
                     blocks={blocks}
                     captainName={captainTitle}
-                    timestamp={timestampLabel || undefined}
+                    timestamp={chatAssistantTime || undefined}
+                    timestampTooltip={chatAssistantTimeFull || undefined}
                   >
                     <StreamingMarkdown
                       content={block.content}
@@ -1623,14 +1663,26 @@ export const TurnView = React.memo(function TurnView({
               {/* Earlier messages with images: shown in full, never inside the collapsed group */}
               {seg.liftedTextBlocks.map((block) => (
                 <AgentTranscriptEnter key={block.id} animate={false}>
-                  <StreamingMarkdown
-                    content={block.content}
-                    isStreaming={false}
-                    mode="full"
-                    onUrlClick={handleUrlClick}
-                    onFileClick={handleFileClick}
-                    className="text-[13.5px] leading-[1.65] text-foreground"
-                  />
+                  <MaybeAnswerBubble
+                    bubble={Boolean(room)}
+                    showActions={Boolean(room && !isActiveTurn)}
+                    text={block.content}
+                    threadId={threadId}
+                    turnId={turn.id}
+                    blocks={blocks}
+                    captainName={captainTitle}
+                    timestamp={chatAssistantTime || undefined}
+                    timestampTooltip={chatAssistantTimeFull || undefined}
+                  >
+                    <StreamingMarkdown
+                      content={block.content}
+                      isStreaming={false}
+                      mode="full"
+                      onUrlClick={handleUrlClick}
+                      onFileClick={handleFileClick}
+                      className="text-[13.5px] leading-[1.65] text-foreground"
+                    />
+                  </MaybeAnswerBubble>
                 </AgentTranscriptEnter>
               ))}
 
@@ -1643,13 +1695,15 @@ export const TurnView = React.memo(function TurnView({
                   }
                 >
                   <MaybeAnswerBubble
-                    bubble={chatFolded}
+                    bubble={Boolean(room)}
+                    showActions={Boolean(room && !isActiveTurn)}
                     text={seg.finalTextBlock.content}
                     threadId={threadId}
                     turnId={turn.id}
                     blocks={blocks}
                     captainName={captainTitle}
-                    timestamp={timestampLabel || undefined}
+                    timestamp={chatAssistantTime || undefined}
+                    timestampTooltip={chatAssistantTimeFull || undefined}
                   >
                     <StreamingMarkdown
                       content={seg.finalTextBlock.content}
@@ -1937,8 +1991,8 @@ export const TurnView = React.memo(function TurnView({
           </div>
         )}
 
-        {/* Quiet turn footer */}
-        {isSettled && (fullAssistantText || timestampLabel) && (
+        {/* Quiet turn footer (transcript mode only; chat layout keeps copy & time hover-only) */}
+        {!room && isSettled && (fullAssistantText || timestampLabel) && (
           <div className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3">
             {fullAssistantText && (
               <button
@@ -1964,6 +2018,11 @@ export const TurnView = React.memo(function TurnView({
               ) : (
                 <span>· Cancelled</span>
               ))}
+          </div>
+        )}
+        {room && isSettled && turn.status === "cancelled" && !canRetry && (
+          <div className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3">
+            <span>{interruptedByServer ? SERVER_RESTARTED_LABEL : "Cancelled"}</span>
           </div>
         )}
 

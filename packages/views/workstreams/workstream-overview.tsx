@@ -24,6 +24,9 @@ import {
   PopoverContent,
   PopoverTrigger,
   Skeleton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   cn,
   toast,
 } from "@ton618/ui";
@@ -31,17 +34,25 @@ import { PersonAvatar } from "../automations/person-avatar";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import { MemberSearchList } from "./workstream-members";
+import { membersLabel } from "./workstream-model";
 
 /**
- * A workstream's Overview header (TON-228): the people in it and its Drive, above the
- * captain's work in progress (crew, flows, PRs) that BotOverview draws below.
+ * Workstream Overview & header people (TON-228 / TON-240):
+ * - Header: overlapping member avatar stack (up to 3 + "+N") before Share; clicking opens the
+ *   People dialog where Invite / Remove / Leave live.
+ * - Overview header: Drive (when embedded) and Chat group card (Lark seam). The big People card
+ *   no longer sits in Overview.
  */
 
 /**
  * Drive card slot (TON-222). The Drive crew's `DriveOverviewCard` registers itself here so this
  * file builds whichever lands first; with nothing registered the card is left out.
  */
-export type WorkstreamDriveCard = React.ComponentType<{ captainId: string; onOpenDrive?: () => void; className?: string }>;
+export type WorkstreamDriveCard = React.ComponentType<{
+  captainId: string;
+  onOpenDrive?: () => void;
+  className?: string;
+}>;
 let driveCard: WorkstreamDriveCard | null = null;
 export function registerWorkstreamDriveCard(card: WorkstreamDriveCard | null): void {
   driveCard = card;
@@ -51,7 +62,10 @@ export function registerWorkstreamDriveCard(card: WorkstreamDriveCard | null): v
  * Chat group slot (TON-229). The Lark crew registers its bind card here; the slot shows only when
  * the server reports chat connectors (`detail.chat.available`).
  */
-export type WorkstreamChatCard = React.ComponentType<{ workstream: WorkstreamDetail; className?: string }>;
+export type WorkstreamChatCard = React.ComponentType<{
+  workstream: WorkstreamDetail;
+  className?: string;
+}>;
 let chatCard: WorkstreamChatCard | null = null;
 export function registerWorkstreamChatCard(card: WorkstreamChatCard | null): void {
   chatCard = card;
@@ -76,44 +90,134 @@ export function WorkstreamOverviewHeader({
   workstreamId: string;
   onOpenDrive?: () => void;
   includeDrive?: boolean;
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const query = useWorkstream(workstreamId, { refetchInterval: 20_000 });
   const ws = query.data;
   if (!ws) {
     return (
       <div data-slot="workstream-overview-loading" aria-hidden="true" className="flex flex-col gap-3">
         <div className={CARD}>
-          <Skeleton className="h-3 w-12 rounded-[3px]" />
-          <Skeleton className="h-3 w-[92%] rounded-[3px]" />
-          <Skeleton className="h-3 w-[70%] rounded-[3px]" />
-        </div>
-        <div className={CARD}>
-          <Skeleton className="h-3 w-14 rounded-[3px]" />
-          <div className="flex gap-1.5">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="size-6 rounded-full" />
-            ))}
-          </div>
+          <Skeleton className="h-3 w-16 rounded-[3px]" />
+          <Skeleton className="h-3.5 w-[72%] rounded-[3px]" />
         </div>
       </div>
     );
   }
   const Drive = driveCard;
   const Chat = chatCard;
+  const showDrive = Boolean(includeDrive && Drive);
+  const showChat = Boolean(ws.chat?.available);
+  if (!showDrive && !showChat) return null;
   return (
     <div data-slot="workstream-overview" className="flex flex-col gap-3">
-      <PeopleCard ws={ws} />
-      {includeDrive && Drive && <Drive captainId={ws.id} onOpenDrive={onOpenDrive} />}
-      {ws.chat?.available && (Chat ? <Chat workstream={ws} /> : <ChatGroupPlaceholder ws={ws} />)}
+      {showDrive && Drive && <Drive captainId={ws.id} onOpenDrive={onOpenDrive} />}
+      {showChat && (Chat ? <Chat workstream={ws} /> : <ChatGroupPlaceholder ws={ws} />)}
     </div>
   );
 }
 
 /* -------------------------------------------------------------------------- */
-/* People                                                                      */
+/* Header member avatar stack + People dialog                                  */
 /* -------------------------------------------------------------------------- */
 
-function PeopleCard({ ws }: { ws: WorkstreamDetail }) {
+const MAX_HEADER_AVATARS = 3;
+
+/**
+ * Factory-style member avatar stack for the workstream header (right side, before Share):
+ * up to 3 overlapping avatars + "+N". Clicking opens the People dialog with Invite and member management.
+ */
+export function WorkstreamHeaderPeople({
+  workstreamId,
+}: {
+  workstreamId: string;
+}): React.JSX.Element | null {
+  const query = useWorkstream(workstreamId, { refetchInterval: 20_000 });
+  const me = useAuthMe({ staleTime: 60_000 });
+  const viewerId = me.data?.userId;
+  const [peopleOpen, setPeopleOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    setPeopleOpen(false);
+  }, [workstreamId]);
+
+  const ws = query.data;
+  if (!ws) {
+    if (!query.isLoading) return null;
+    return (
+      <span
+        data-slot="workstream-header-people-skeleton"
+        aria-hidden="true"
+        className="inline-flex h-7 items-center px-1"
+      >
+        <Skeleton className="size-6 rounded-full" />
+      </span>
+    );
+  }
+
+  const members = ws.members ?? [];
+  const shown = members.slice(0, MAX_HEADER_AVATARS);
+  const extra = Math.max(0, members.length - shown.length);
+  const summary = membersLabel(members, viewerId);
+  const label =
+    members.length === 1
+      ? "1 person in this workstream"
+      : `${members.length} people in this workstream`;
+
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-slot="workstream-header-people"
+              aria-label={`People: ${label}`}
+              onClick={() => setPeopleOpen(true)}
+              className="h-7 gap-0 px-1.5 hover:bg-secondary md:px-1.5"
+            />
+          }
+        >
+          <span className="flex items-center">
+            {shown.map((member, index) => (
+              <PersonAvatar
+                key={member.userId}
+                url={member.avatarUrl}
+                seed={member.userId}
+                size={24}
+                className={cn("ring-2 ring-panel", index > 0 && "-ml-2")}
+              />
+            ))}
+            {extra > 0 && (
+              <span
+                data-slot="workstream-header-people-extra"
+                className="-ml-1.5 grid size-6 place-items-center rounded-full bg-secondary text-[11px] font-medium text-muted-foreground-1 ring-2 ring-panel tabular-nums"
+              >
+                +{extra}
+              </span>
+            )}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          {summary ? `People · ${summary}` : "People"}
+        </TooltipContent>
+      </Tooltip>
+
+      <WorkstreamPeopleDialog ws={ws} open={peopleOpen} onOpenChange={setPeopleOpen} />
+    </>
+  );
+}
+
+function WorkstreamPeopleDialog({
+  ws,
+  open,
+  onOpenChange,
+}: {
+  ws: WorkstreamDetail;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const nav = useNavigation();
   const me = useAuthMe({ staleTime: 60_000 });
   const viewerId = me.data?.userId;
@@ -121,8 +225,10 @@ function PeopleCard({ ws }: { ws: WorkstreamDetail }) {
   const setMembers = useSetWorkstreamMembers();
   const leave = useLeaveWorkstream();
   const [inviteOpen, setInviteOpen] = React.useState(false);
-  const [peopleOpen, setPeopleOpen] = React.useState(false);
-  const workspaceMembers = useWorkspaceMembers(ws.canManageMembers ? ws.workspaceId : undefined, { staleTime: 60_000 });
+  const workspaceMembers = useWorkspaceMembers(
+    open && ws.canManageMembers ? ws.workspaceId : undefined,
+    { staleTime: 60_000 },
+  );
   const memberIds = React.useMemo(() => new Set(members.map((m) => m.userId)), [members]);
   const invitable = (workspaceMembers.data ?? []).filter((m) => m.userId !== ws.createdByUserId);
   const editorIds = members.filter((m) => !m.owner).map((m) => m.userId);
@@ -136,13 +242,27 @@ function PeopleCard({ ws }: { ws: WorkstreamDetail }) {
     );
 
   return (
-    <section data-section="workstream-people" className={CARD}>
-      <CardHead
-        title={members.length === 1 && amOwner ? "People · only you" : `People · ${members.length}`}
-        right={
-          ws.canManageMembers ? (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent data-slot="workstream-people-dialog" className="max-w-sm gap-3">
+        <div className="flex items-start justify-between gap-2 pr-7">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <DialogTitle>People</DialogTitle>
+            <DialogDescription>
+              {members.length} {members.length === 1 ? "person" : "people"} in this workstream
+            </DialogDescription>
+          </div>
+          {ws.canManageMembers ? (
             <Popover open={inviteOpen} onOpenChange={setInviteOpen}>
-              <PopoverTrigger render={<Button type="button" variant="ghost" size="xs" className="-mr-1 text-muted-foreground-1" />}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    data-slot="workstream-people-invite"
+                  />
+                }
+              >
                 <UserPlus aria-hidden="true" />
                 Invite
               </PopoverTrigger>
@@ -150,7 +270,9 @@ function PeopleCard({ ws }: { ws: WorkstreamDetail }) {
                 <MemberSearchList
                   members={invitable}
                   picked={memberIds}
-                  onToggle={(id) => save(memberIds.has(id) ? editorIds.filter((x) => x !== id) : [...editorIds, id])}
+                  onToggle={(id) =>
+                    save(memberIds.has(id) ? editorIds.filter((x) => x !== id) : [...editorIds, id])
+                  }
                 />
               </PopoverContent>
             </Popover>
@@ -159,13 +281,16 @@ function PeopleCard({ ws }: { ws: WorkstreamDetail }) {
               type="button"
               variant="ghost"
               size="xs"
-              className="-mr-1 text-muted-foreground-2"
+              intent="danger"
               disabled={leave.isPending}
               onClick={() =>
                 leave.mutate(
                   { id: ws.id },
                   {
-                    onSuccess: () => nav.push("/fleet"),
+                    onSuccess: () => {
+                      onOpenChange(false);
+                      nav.push("/fleet");
+                    },
                     onError: (err) => toast.error(err.message || "Could not leave"),
                   },
                 )
@@ -174,48 +299,21 @@ function PeopleCard({ ws }: { ws: WorkstreamDetail }) {
               <LogOut aria-hidden="true" />
               Leave
             </Button>
-          ) : null
-        }
-      />
-      <div className="flex items-center gap-2">
-        <div
-          className="min-w-0 flex-1 overflow-hidden"
-          style={{ maskImage: "linear-gradient(to right, black calc(100% - 3.5rem), transparent)" }}
-        >
-          <div className="flex min-w-max items-center pl-1 pr-8">
-            {members.map((member, index) => (
-              <PersonAvatar
-                key={member.userId}
-                url={member.avatarUrl}
-                seed={member.userId}
-                size={28}
-                className={cn("border-2 border-card", index > 0 && "-ml-2")}
-              />
-            ))}
-          </div>
+          ) : null}
         </div>
-        <Button variant="ghost" size="xs" className="shrink-0 px-1.5 text-muted-foreground-1" onClick={() => setPeopleOpen(true)}>
-          See all
-        </Button>
-      </div>
-      <Dialog open={peopleOpen} onOpenChange={setPeopleOpen}>
-        <DialogContent className="max-w-sm gap-3">
-          <DialogTitle>People</DialogTitle>
-          <DialogDescription>{members.length} {members.length === 1 ? "person" : "people"} in this workstream</DialogDescription>
-          <ul className="flex flex-col divide-y divide-border-1">
-            {members.map((member) => (
-              <MemberRow
-                key={member.userId}
-                member={member}
-                isYou={member.userId === viewerId}
-                canRemove={Boolean(ws.canManageMembers && !member.owner)}
-                onRemove={() => save(editorIds.filter((x) => x !== member.userId))}
-              />
-            ))}
-          </ul>
-        </DialogContent>
-      </Dialog>
-    </section>
+        <ul className="flex max-h-[50dvh] flex-col divide-y divide-border-1 overflow-y-auto">
+          {members.map((member) => (
+            <MemberRow
+              key={member.userId}
+              member={member}
+              isYou={member.userId === viewerId}
+              canRemove={Boolean(ws.canManageMembers && !member.owner)}
+              onRemove={() => save(editorIds.filter((x) => x !== member.userId))}
+            />
+          ))}
+        </ul>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -232,7 +330,7 @@ function MemberRow({
 }) {
   const last = formatRelativeTimeAgo(member.lastMessageAt);
   return (
-    <li className="group/member flex h-9 min-w-0 items-center gap-2 rounded-md">
+    <li className="group/member flex h-10 min-w-0 items-center gap-2 rounded-md">
       <PersonAvatar url={member.avatarUrl} seed={member.userId} size={22} />
       <span className="flex min-w-0 flex-1 flex-col leading-tight">
         <span className="truncate text-caption text-foreground">

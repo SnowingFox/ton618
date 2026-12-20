@@ -3,6 +3,7 @@ export { WorkstreamsPage } from "./workstreams-page";
 export { NewWorkstreamDialogHost, NewWorkstreamForm } from "./new-workstream-dialog";
 export { openNewWorkstreamDialog, closeNewWorkstreamDialog } from "./workstream-dialog-store";
 export {
+  WorkstreamHeaderPeople,
   WorkstreamOverviewHeader,
   registerWorkstreamChatCard,
   registerWorkstreamDriveCard,
@@ -11,6 +12,7 @@ export {
 } from "./workstream-overview";
 export {
   ChatRoomContext,
+  ChatThinkingLine,
   MessageOriginMark,
   QueuedMessages,
   useChatRoom,
@@ -18,6 +20,8 @@ export {
 } from "./chat-presentation";
 export { useWorkstreamChatRoom } from "./use-chat-room";
 export {
+  formatChatTime,
+  formatChatTimeFull,
   groupQueued,
   membersLabel,
   messageOrigin,

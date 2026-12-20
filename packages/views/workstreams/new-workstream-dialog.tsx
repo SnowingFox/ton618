@@ -40,6 +40,9 @@ import { AvatarEditor } from "../captains/captain-dialog";
 import { CaptainAvatar, defaultCaptainAvatar } from "../captains/captain-avatar";
 import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation } from "../navigation";
+import { decisionPrimary } from "../outcomes/decision-primary";
+import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-dialog";
+import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
 import { MemberSearchList } from "./workstream-members";
@@ -83,6 +86,9 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const [avatar, setAvatar] = React.useState<CaptainAvatarValue | null>(null);
   const [memberIds, setMemberIds] = React.useState<string[]>([]);
   const [projectId, setProjectId] = React.useState<string>(NO_PROJECT);
+  const [addProjectOpen, setAddProjectOpen] = React.useState(false);
+  const [createdProject, setCreatedProject] = React.useState<{ id: string; name: string } | null>(null);
+  const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [harness, setHarness] = React.useState<HarnessId>(composer.harness);
   const [modelKey, setModelKey] = React.useState(composer.modelKey);
@@ -98,6 +104,11 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const previewAvatar = avatar ?? defaultCaptainAvatar(trimmedName || "workstream");
   const cloudOn = cloud.data?.enabled ?? false;
   const cloudLoading = cloud.isLoading;
+  const selectedProject =
+    projectId === NO_PROJECT
+      ? undefined
+      : (projects.find((p) => p.id === projectId) ??
+        (createdProject && createdProject.id === projectId ? createdProject : undefined));
   const selectedMachine = runtime.startsWith("machine:") ? machines.find((machine) => machine.id === runtime.slice("machine:".length)) : undefined;
   const selectedTarget = runtime.startsWith("target:") ? targets.find((target) => target.id === runtime.slice("target:".length)) : selectedMachine?.targetId ? targets.find((target) => target.id === selectedMachine.targetId) : undefined;
   const canCreate = Boolean(trimmedName && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending);
@@ -146,6 +157,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
   };
 
   return (
+    <>
     <form onSubmit={submit} className="flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col max-sm:h-full max-sm:max-h-none">
       <DialogDescription className="sr-only">
         Create a workstream: a shared captain that the people you invite chat with, running on your selected runtime.
@@ -215,20 +227,40 @@ export function NewWorkstreamForm(): React.JSX.Element {
                   {targets.filter((target) => !target.machineId && target.kind !== "cloud").map((target: ExecutionTarget) => <SelectItem key={target.id} value={`target:${target.id}`}><span className="flex items-center gap-2"><Laptop className="size-3.5" />{target.name}</span></SelectItem>)}
                 </SelectContent>
               </Select>
-              {projects.length > 0 && (
-                <label className="mt-2 flex items-center gap-2 text-micro text-muted-foreground-2">
-                  <span className="shrink-0">Project</span>
-                  <Select value={projectId} onValueChange={(value) => setProjectId(value ?? NO_PROJECT)}>
-                    <SelectTrigger size="sm" aria-label="Project" className="h-7 min-w-0 flex-1 border-border-2 bg-transparent text-caption"><SelectValue placeholder="No project" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NO_PROJECT}>No project</SelectItem>
+              <div className="mt-2 flex items-center gap-2 text-micro text-muted-foreground-2">
+                <span className="shrink-0">Project</span>
+                <Select
+                  value={projectId}
+                  onValueChange={(value) =>
+                    routeProjectPick(value, {
+                      onPick: setProjectId,
+                      onAdd: () => setAddProjectOpen(true),
+                    })
+                  }
+                >
+                  <SelectTrigger
+                    ref={projectTriggerRef}
+                    size="sm"
+                    aria-label="Project"
+                    className="h-7 min-w-0 flex-1 border-border-2 bg-transparent text-caption"
+                  >
+                    <SelectValue>
+                      <span className={cn("truncate", !selectedProject && "text-muted-foreground-2")}>
+                        {selectedProject ? selectedProject.name : "No project"}
+                      </span>
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent align="start">
+                    <SelectItem value={NO_PROJECT}>No project</SelectItem>
                     {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
+                      </SelectItem>
                     ))}
-                    </SelectContent>
-                  </Select>
-                </label>
-              )}
+                    <ProjectPickerFooter />
+                  </SelectContent>
+                </Select>
+              </div>
             </Field>
 
             <Field label="People" hint={chosen.length === 0 ? "Only you, until you invite someone" : undefined}>
@@ -334,7 +366,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
             <Button type="button" variant="ghost" size="sm" className="max-sm:ml-auto" onClick={closeNewWorkstreamDialog}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="sm" disabled={!canCreate}>
+            <Button type="submit" {...decisionPrimary} size="sm" disabled={!canCreate}>
               {create.isPending ? (
                 "Starting…"
               ) : (
@@ -348,6 +380,17 @@ export function NewWorkstreamForm(): React.JSX.Element {
         </div>
       </div>
     </form>
+    <AddProjectDialog
+      open={addProjectOpen}
+      onOpenChange={setAddProjectOpen}
+      defaultTargetId={runtime === "cloud" ? CLOUD_PROJECT_TARGET : selectedTarget?.id}
+      finalFocus={projectTriggerRef}
+      onCreated={(project) => {
+        setCreatedProject({ id: project.id, name: project.name });
+        setProjectId(project.id);
+      }}
+    />
+    </>
   );
 }
 

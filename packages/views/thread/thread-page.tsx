@@ -19,6 +19,7 @@ import {
   EMPTY_STEER_QUEUE,
   isQueuedSendResponse,
   isSteeredTurnResponse,
+  isWorkstream,
   useRememberQueuedMessage,
   newId,
   useApi,
@@ -144,6 +145,7 @@ import { TargetFooterPopover } from "./target-footer-popover";
 import { SandboxIdleLine } from "./cloud-transcript-lines";
 import { useKeepUnreadWhileOpen } from "./keep-unread";
 import { ThreadTopBarActions } from "./thread-actions-menu";
+import { ThreadUsagePopover } from "./thread-usage-popover";
 import { isOfficialSelection } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { FundingSheet, useFundingGate, type FundingNeed } from "../billing/funding-sheet";
@@ -3049,15 +3051,26 @@ function ThreadPageContent({
                     />
 
                     {(wsStatus === "reconnecting" ||
-                      stream?.rateLimit?.message) && (
-                      <div className="flex min-w-0 items-center gap-2 truncate">
+                      stream?.rateLimit?.message ||
+                      isWorkstream(thread)) && (
+                      <div className="flex min-w-0 items-center gap-2">
                         {wsStatus === "reconnecting" && (
-                          <span>Reconnecting…</span>
+                          <span className="truncate">Reconnecting…</span>
                         )}
                         {stream?.rateLimit?.message && (
                           <span className="truncate text-muted-foreground-1">
                             {stream.rateLimit.message}
                           </span>
+                        )}
+                        {isWorkstream(thread) && (
+                          <ThreadUsagePopover
+                            thread={thread}
+                            usage={displayUsageTotals}
+                            ownUsage={ownUsageTotals}
+                            usageLoading={usageLoading}
+                            subagents={subagentUsage}
+                            placement="footer"
+                          />
                         )}
                       </div>
                     )}
