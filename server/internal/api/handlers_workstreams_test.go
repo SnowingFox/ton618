@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -331,5 +334,115 @@ func TestWorkstreamThreadPatchAndRecruitGuards(t *testing.T) {
 		if localWS.TargetID != devTarget || localWS.RunOn == "cloud" {
 			t.Fatalf("expected device workstream target=%q runOn!='cloud', got target=%q runOn=%q", devTarget, localWS.TargetID, localWS.RunOn)
 		}
+	}
+}
+
+// TON-301: removing a workstream member (via PUT /members or DELETE /members/me) must immediately
+// close open interactive Cloud Shell/Desktop WebSockets for the workstream and its crew threads
+// (including crew created by the removed member and workspace-visible workstreams), never waiting
+// for the 30s periodic revalidator.
+func TestWorkstreamMemberRemovalImmediatelyClosesCloudWS(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := context.Background()
+	ws := f.teamWS.ID
+	enableFakeCloud(t, f)
+
+	registerWS := func(threadID, userID string, role auth.Role, canEdit bool) (*atomic.Bool, func()) {
+		req := httptest.NewRequest(http.MethodGet, "/ws/cloud/sandboxes/sb-test/shell", nil)
+		req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{
+			Kind:        auth.PrincipalUser,
+			WorkspaceID: ws,
+			UserID:      userID,
+			Role:        role,
+		}))
+		caller := f.srv.cloudCallerOf(req)
+		recheck := f.srv.cloudWSThreadRevalidator(req, db.CloudSandboxRow{
+			ID:          "sb-test",
+			WorkspaceID: ws,
+			ThreadID:    threadID,
+		}, caller, canEdit)
+		var revoked atomic.Bool
+		unreg := f.srv.registerCloudWS(req, caller, threadID, recheck, func() {
+			revoked.Store(true)
+		})
+		t.Cleanup(unreg)
+		return &revoked, unreg
+	}
+
+	// 1. Private workstream with a shared crew thread AND a crew thread created by editor.
+	rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{
+		"name":          "WS Immediate Revoke",
+		"memberUserIds": []string{f.editor.ID},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create workstream: %d %s", rec.Code, rec.Body)
+	}
+	d := decodeDetail(t, rec.Body.Bytes())
+	t.Cleanup(func() {
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1 OR captain_id = $1`, d.ID)
+	})
+	crewShared, err := f.store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws, TargetID: db.CloudTargetID(ws), CreatedByUserID: f.creator.ID,
+		Visibility: "private", EditorUserIDs: []string{f.editor.ID}, Title: "Shared Crew",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: d.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crewOwnedByEditor, err := f.store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws, TargetID: db.CloudTargetID(ws), CreatedByUserID: f.editor.ID,
+		Visibility: "private", EditorUserIDs: []string{f.creator.ID}, Title: "Editor Crew",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: d.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	edWorkstreamWS, _ := registerWS(d.ID, f.editor.ID, auth.RoleMember, true)
+	edSharedCrewWS, _ := registerWS(crewShared.ID, f.editor.ID, auth.RoleMember, true)
+	edOwnedCrewWS, _ := registerWS(crewOwnedByEditor.ID, f.editor.ID, auth.RoleMember, true)
+	creatorWorkstreamWS, _ := registerWS(d.ID, f.creator.ID, auth.RoleOwner, true)
+
+	if rec := f.do(f.creatorTok, ws, "PUT", "/api/workstreams/"+d.ID+"/members", map[string]any{"userIds": []string{}}); rec.Code != http.StatusOK {
+		t.Fatalf("remove member: %d %s", rec.Code, rec.Body)
+	}
+	if !edWorkstreamWS.Load() {
+		t.Fatal("removed member's Cloud WS on workstream was NOT closed immediately")
+	}
+	if !edSharedCrewWS.Load() {
+		t.Fatal("removed member's Cloud WS on shared crew thread was NOT closed immediately")
+	}
+	if !edOwnedCrewWS.Load() {
+		t.Fatal("removed member's Cloud WS on reassigned crew thread was NOT closed immediately")
+	}
+	if creatorWorkstreamWS.Load() {
+		t.Fatal("creator's Cloud WS on workstream was wrongly closed")
+	}
+
+	// 2. Workspace-visible workstream (AllowPrivateThreads off): editor leaving via DELETE /members/me
+	//    loses write access (canEdit=true -> false), so their editable Cloud WS must close immediately.
+	wsVisible, err := f.store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws, TargetID: db.CloudTargetID(ws), CreatedByUserID: f.creator.ID,
+		Visibility: "workspace", EditorUserIDs: []string{f.editor.ID}, Title: "Open WS",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle,
+		IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1`, wsVisible.ID)
+	})
+	edWritableWS, _ := registerWS(wsVisible.ID, f.editor.ID, auth.RoleMember, true)
+	edReadOnlyWS, _ := registerWS(wsVisible.ID, f.editor.ID, auth.RoleMember, false)
+
+	if rec := f.do(f.editorTok, ws, "DELETE", "/api/workstreams/"+wsVisible.ID+"/members/me", nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("leave workstream: %d %s", rec.Code, rec.Body)
+	}
+	if !edWritableWS.Load() {
+		t.Fatal("departed editor's writable Cloud WS on workspace-visible workstream was NOT closed immediately")
+	}
+	if edReadOnlyWS.Load() {
+		t.Fatal("read-only viewer WS on workspace-visible workstream should remain open")
 	}
 }

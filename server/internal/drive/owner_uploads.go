@@ -10,7 +10,6 @@ import (
 	"path"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -71,15 +70,23 @@ func OwnerUploadCandidatePaths(now time.Time, rawFilename, sha256Hex string) []s
 		if suffix == "" {
 			return cleanName
 		}
-		maxStem := maxDriveSegmentBytes - len(suffix) - len(ext)
+		candExt := ext
+		maxStem := maxDriveSegmentBytes - len(suffix) - len(candExt)
 		if maxStem < 1 {
-			maxStem = 1
+			candExt = ""
+			maxStem = maxDriveSegmentBytes - len(suffix)
 		}
 		s := stem
 		if len(s) > maxStem {
-			s = trimUTF8Bytes(s, maxStem)
+			s = strings.TrimSpace(trimUTF8Bytes(s, maxStem))
 		}
-		return s + suffix + ext
+		if s == "" {
+			if len("file")+len(suffix)+len(candExt) > maxDriveSegmentBytes {
+				candExt = ""
+			}
+			s = "file"
+		}
+		return s + suffix + candExt
 	}
 
 	cands := make([]string, 0, 52)
@@ -95,20 +102,6 @@ func OwnerUploadCandidatePaths(now time.Time, rawFilename, sha256Hex string) []s
 		cands = append(cands, dateDir+"/"+buildName("-"+shaShort))
 	}
 	return cands
-}
-
-func trimUTF8Bytes(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	out := s[:maxBytes]
-	for len(out) > 0 && !utf8.ValidString(out) {
-		out = out[:len(out)-1]
-	}
-	if out == "" {
-		return "file"
-	}
-	return out
 }
 
 // SaveOwnerBlobRef registers an existing content-addressed attachment blob in a captain's Drive

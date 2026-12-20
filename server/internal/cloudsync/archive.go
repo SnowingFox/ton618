@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
@@ -322,6 +323,9 @@ func apply(ctx context.Context, dir string, in, original io.Reader, l Limits) (A
 		return out, err
 	}
 	defer root.Close()
+	if err = precheckApply(ctx, root, m); err != nil {
+		return out, err
+	}
 	for _, e := range m {
 		if err = ctx.Err(); err != nil {
 			return out, err
@@ -333,15 +337,79 @@ func apply(ctx context.Context, dir string, in, original io.Reader, l Limits) (A
 	return out, nil
 }
 
+// precheckApply verifies every manifest entry's parent chain and leaf stat before apply mutates
+// any file in root so an unsafe parent (symlink or conflicting non-directory ancestor) aborts with
+// zero side effects instead of partially applying and creating .cloud.2/.cloud.3 copies on retry.
+// Non-regular leaf collisions (e.g. a file locally replaced by a directory or symlink) are allowed
+// here because applyFile preserves them untouched and writes Cloud's copy beside them as <path>.cloud.
+func precheckApply(ctx context.Context, root *os.Root, m manifest) error {
+	willCleanDelete := make(map[string]bool)
+	for _, e := range m {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !safe(e.Path) {
+			return fmt.Errorf("unsafe file name %q", e.Path)
+		}
+		parentMissing := false
+		if dir := filepath.Dir(e.Path); dir != "." {
+			prefix := ""
+			for _, seg := range strings.Split(dir, "/") {
+				if prefix == "" {
+					prefix = seg
+				} else {
+					prefix += "/" + seg
+				}
+				st, err := root.Lstat(prefix)
+				if err != nil {
+					if errors.Is(err, fs.ErrNotExist) {
+						parentMissing = true
+						break
+					}
+					return err
+				}
+				if !st.IsDir() {
+					if willCleanDelete[prefix] {
+						parentMissing = true
+						break
+					}
+					return fmt.Errorf("unsafe parent of %q", e.Path)
+				}
+			}
+		}
+		if parentMissing {
+			continue
+		}
+		st, err := root.Lstat(e.Path)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		if st.Mode().IsRegular() && e.Hash == "" && e.Before != nil && st.Size() <= max(1<<30, e.Size) {
+			cur, cerr := copyFile(root, e.Path, st, io.Discard)
+			if cerr != nil {
+				return cerr
+			}
+			if cur == *e.Before {
+				willCleanDelete[e.Path] = true
+			}
+		}
+	}
+	return nil
+}
+
 func applyFile(root, stage *os.Root, e entry, out *Applied) error {
 	p := e.Path
 	st, err := regular(root, p)
 	missing := errors.Is(err, fs.ErrNotExist)
-	if err != nil && !missing {
+	nonRegularLeaf := errors.Is(err, errNotRegular)
+	if err != nil && !missing && !nonRegularLeaf {
 		return err
 	}
 	var cur fingerprint
-	if !missing {
+	if !missing && !nonRegularLeaf {
 		if st.Size() <= max(1<<30, e.Size) {
 			cur, err = copyFile(root, p, st, io.Discard)
 			if err != nil {
@@ -351,10 +419,10 @@ func applyFile(root, stage *os.Root, e entry, out *Applied) error {
 		if e.Hash != "" && cur == e.fingerprint {
 			return nil
 		}
-	} else if e.Hash == "" {
+	} else if missing && e.Hash == "" {
 		return nil
 	}
-	conflict := missing != (e.Before == nil) || (!missing && e.Before != nil && cur != *e.Before)
+	conflict := nonRegularLeaf || missing != (e.Before == nil) || (!missing && e.Before != nil && cur != *e.Before)
 	if conflict {
 		p += ".cloud"
 	}

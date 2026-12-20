@@ -11,24 +11,52 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 )
 
-// spooledUpload holds a streamed upload on disk until quota & dedupe checks complete.
-type spooledUpload struct {
+// SpooledUpload holds a streamed upload on disk along with its verified sha256, size, and up to
+// 512 header bytes for MIME sniffing so multipart handlers can spool once and hand the file
+// directly to Service.PutFile without double-spooling in /tmp.
+type SpooledUpload struct {
 	tmpPath string
 	sha256  string
 	size    int64
 	head    []byte
 }
 
-func (u *spooledUpload) cleanup() {
+// Cleanup removes the backing temp file (safe to call multiple times or on a nil receiver).
+func (u *SpooledUpload) Cleanup() {
 	if u != nil && u.tmpPath != "" {
 		_ = os.Remove(u.tmpPath)
 		u.tmpPath = ""
 	}
 }
 
-// spoolUpload streams r to a temporary file while hashing and capturing up to 512 header bytes
-// for MIME detection, keeping RAM constant even for 100 MiB files.
-func spoolUpload(r io.Reader, maxBytes int64) (*spooledUpload, error) {
+// Path returns the temp spool file path.
+func (u *SpooledUpload) Path() string {
+	if u == nil {
+		return ""
+	}
+	return u.tmpPath
+}
+
+// Size returns the spooled payload size in bytes.
+func (u *SpooledUpload) Size() int64 {
+	if u == nil {
+		return 0
+	}
+	return u.size
+}
+
+// SHA256 returns the lowercase hex-encoded SHA-256 digest of the spooled payload.
+func (u *SpooledUpload) SHA256() string {
+	if u == nil {
+		return ""
+	}
+	return u.sha256
+}
+
+// SpoolUpload streams r to a temporary file while hashing sha256 and capturing up to 512 header
+// bytes for MIME detection, keeping RAM constant even for 100 MiB files. Callers must call
+// Cleanup() when done.
+func SpoolUpload(r io.Reader, maxBytes int64) (*SpooledUpload, error) {
 	if maxBytes <= 0 {
 		maxBytes = MaxFileBytes
 	}
@@ -77,7 +105,7 @@ func spoolUpload(r io.Reader, maxBytes int64) (*spooledUpload, error) {
 		return nil, ErrTooLarge
 	}
 
-	return &spooledUpload{
+	return &SpooledUpload{
 		tmpPath: tmpPath,
 		sha256:  hex.EncodeToString(hasher.Sum(nil)),
 		size:    written,
@@ -88,7 +116,7 @@ func spoolUpload(r io.Reader, maxBytes int64) (*spooledUpload, error) {
 // putSpooled streams a spooled upload into the content-addressed storage provider with immutable
 // cache headers. Callers invoke ensureSpooledBlob outside DB transactions and only fall back to
 // putSpooled inside a locked transaction on the rare concurrent-GC miss (TON-266).
-func putSpooled(ctx context.Context, blobs blobstore.Store, key, mimeType string, sp *spooledUpload) error {
+func putSpooled(ctx context.Context, blobs blobstore.Store, key, mimeType string, sp *SpooledUpload) error {
 	if blobs == nil {
 		return ErrStorageUnavailable
 	}
@@ -111,7 +139,7 @@ func putSpooled(ctx context.Context, blobs blobstore.Store, key, mimeType string
 
 // ensureSpooledBlob uploads sp to the content-addressed storage provider outside any DB transaction
 // when key is absent (0-PUT dedupe on R2/S3 and LocalFS). Returns uploaded=true when Put ran.
-func ensureSpooledBlob(ctx context.Context, blobs blobstore.Store, key, mimeType string, sp *spooledUpload) (bool, error) {
+func ensureSpooledBlob(ctx context.Context, blobs blobstore.Store, key, mimeType string, sp *SpooledUpload) (bool, error) {
 	if blobs == nil {
 		return false, ErrStorageUnavailable
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -311,5 +312,167 @@ func TestCloudSyncExplicitHandoffAndPersonalDeviceGuard(t *testing.T) {
 	ts, err := f.store.GetCloudThreadSync(ctx, th3.ID)
 	if err != nil || !ts.HandoffPending || ts.Mode != "folder" || ts.HandoffSourceTargetID != personalTgt.ID || ts.HandoffRequestedBy != f.creator.ID {
 		t.Fatalf("unexpected handoff state: %+v err=%v", ts, err)
+	}
+}
+
+// TON-301: turn tokens calling GET /api/threads/TH-n/cloud-changes (and /download) for their own
+// thread must succeed (with uppercase, lowercase, and percent-encoded hyphen codes), while other
+// threads' codes remain 403 and POST /apply remains 403.
+func TestTurnTokenCloudChangesByThreadCode(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	blobs, err := blobstore.NewLocalFS(filepath.Join(t.TempDir(), "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.blobs = blobs
+	f.srv.coordinator.SetBlobStore(blobs)
+
+	proj, err := f.store.CreateProject(ctx, protocol.Project{
+		WorkspaceID: f.teamWS.ID, Name: "code-sync-proj", TargetID: "tgt-" + f.teamWS.ID, Cwd: "/tmp/code-sync",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thOwn := f.thread("workspace", false)
+	thOwn.ProjectID = proj.ID
+	if thOwn, err = f.store.UpdateThread(ctx, thOwn); err != nil {
+		t.Fatal(err)
+	}
+	thOther := f.thread("workspace", false)
+	thOther.ProjectID = proj.ID
+	if thOther, err = f.store.UpdateThread(ctx, thOther); err != nil {
+		t.Fatal(err)
+	}
+	seedFolderChangeSet(t, ctx, f.store, blobs, f.teamWS.ID, proj.ID, thOwn.ID, f.creator.ID)
+	seedFolderChangeSet(t, ctx, f.store, blobs, f.teamWS.ID, proj.ID, thOther.ID, f.creator.ID)
+
+	turnTok, err := f.authn.IssueTurnTokenForUser(ctx, f.teamWS.ID, f.creator.ID, thOwn.ID, "tu-"+randomHex(4), "", "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedOwn := strings.Replace(thOwn.Code, "-", "%2D", 1)
+	for _, code := range []string{thOwn.Code, strings.ToLower(thOwn.Code), encodedOwn} {
+		rec := f.do(turnTok, "", "GET", "/api/threads/"+code+"/cloud-changes", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("turn token GET /threads/%s/cloud-changes: %d %s", code, rec.Code, rec.Body)
+		}
+		var meta protocol.ThreadCloudChanges
+		if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil || meta.ThreadID != thOwn.ID || !meta.HasChanges {
+			t.Fatalf("unexpected meta for %s: %+v err=%v", code, meta, err)
+		}
+	}
+	if rec := f.do(turnTok, "", "GET", "/api/threads/"+thOwn.Code+"/cloud-changes/download?format=zip", nil); rec.Code != http.StatusOK {
+		t.Fatalf("turn token GET /threads/%s/cloud-changes/download?format=zip: %d %s", thOwn.Code, rec.Code, rec.Body)
+	}
+	if rec := f.do(turnTok, "", "GET", "/api/threads/"+thOwn.Code+"/cloud-changes/download?format=patch", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "+after from cloud") {
+		t.Fatalf("turn token GET /threads/%s/cloud-changes/download?format=patch: %d %s", thOwn.Code, rec.Code, rec.Body)
+	}
+	// Other thread's code must be rejected with 403, never leaked.
+	if rec := f.do(turnTok, "", "GET", "/api/threads/"+thOther.Code+"/cloud-changes", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("turn token read other thread cloud-changes by code: %d %s, want 403", rec.Code, rec.Body)
+	}
+	if rec := f.do(turnTok, "", "GET", "/api/threads/"+thOther.Code+"/cloud-changes/download", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("turn token downloaded other thread cloud-changes by code: %d %s, want 403", rec.Code, rec.Body)
+	}
+	if rec := f.do(turnTok, "", "POST", "/api/threads/"+thOwn.Code+"/cloud-changes/apply", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("turn token POST /apply by code: %d %s, want 403", rec.Code, rec.Body)
+	}
+}
+
+// TON-302: Cloud changes ZIP and patch downloads spool to temp files (not RAM bytes.Buffer),
+// stream via http.ServeContent (supporting Content-Length and Range), and clean up temp files.
+func TestCloudSyncDownloadStreamsSpooledZipAndPatch(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	blobs, err := blobstore.NewLocalFS(filepath.Join(t.TempDir(), "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.blobs = blobs
+	f.srv.coordinator.SetBlobStore(blobs)
+
+	proj, err := f.store.CreateProject(ctx, protocol.Project{
+		WorkspaceID: f.teamWS.ID, Name: "spool-dl-proj", TargetID: "tgt-" + f.teamWS.ID, Cwd: "/tmp/spool-dl",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thFolder := f.thread("workspace", false)
+	thFolder.ProjectID = proj.ID
+	thFolder, _ = f.store.UpdateThread(ctx, thFolder)
+	seedFolderChangeSet(t, ctx, f.store, blobs, f.teamWS.ID, proj.ID, thFolder.ID, f.creator.ID)
+
+	thGit := f.thread("workspace", false)
+	thGit.ProjectID = proj.ID
+	thGit, _ = f.store.UpdateThread(ctx, thGit)
+	gitPatchContent := "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new\n"
+	gitKey := "cloud-sync/git-patch-" + thGit.ID + ".patch"
+	if _, err := blobs.Put(ctx, gitKey, strings.NewReader(gitPatchContent)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	exp := now.Add(db.DefaultCloudSyncRetention)
+	if _, err := f.store.UpsertCloudThreadSync(ctx, db.CloudThreadSyncRow{
+		ThreadID: thGit.ID, WorkspaceID: f.teamWS.ID, ProjectID: proj.ID, Mode: "git_overlay",
+		FolderName: "repo", ChangesetBlobKey: gitKey, ChangesetBytes: int64(len(gitPatchContent)),
+		ChangesetAt: &now, ExpiresAt: &exp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+
+	router := f.srv.Router()
+	send := func(method, path string, extraHeaders map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+f.creatorTok)
+		req.Header.Set(WorkspaceHeader, f.teamWS.ID)
+		for k, v := range extraHeaders {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, tc := range []struct {
+		name   string
+		path   string
+		wantCT string
+	}{
+		{"folder zip", "/api/threads/" + thFolder.ID + "/cloud-changes/download?format=zip", "application/zip"},
+		{"folder patch", "/api/threads/" + thFolder.ID + "/cloud-changes/download?format=patch", "text/x-diff; charset=utf-8"},
+		{"git zip", "/api/threads/" + thGit.ID + "/cloud-changes/download?format=zip", "application/zip"},
+		{"git patch", "/api/threads/" + thGit.ID + "/cloud-changes/download?format=patch", "text/x-diff; charset=utf-8"},
+	} {
+		full := send(http.MethodGet, tc.path, nil)
+		if full.Code != http.StatusOK {
+			t.Fatalf("%s GET: %d %s", tc.name, full.Code, full.Body)
+		}
+		if got := full.Header().Get("Content-Type"); got != tc.wantCT {
+			t.Fatalf("%s Content-Type = %q, want %q", tc.name, got, tc.wantCT)
+		}
+		if full.Header().Get("Content-Length") == "" {
+			t.Fatalf("%s missing Content-Length header (expected http.ServeContent)", tc.name)
+		}
+		// Byte-range request verifies seekable spooled file via http.ServeContent.
+		rng := send(http.MethodGet, tc.path, map[string]string{"Range": "bytes=0-15"})
+		if rng.Code != http.StatusPartialContent || rng.Body.Len() != 16 || !bytes.Equal(rng.Body.Bytes(), full.Body.Bytes()[:16]) {
+			t.Fatalf("%s Range request: code=%d len=%d (expected 206 with first 16 bytes)", tc.name, rng.Code, rng.Body.Len())
+		}
+		// Verify no leaked spool files remain in TMPDIR after response completes.
+		leftovers, err := os.ReadDir(tmpDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(leftovers) != 0 {
+			var names []string
+			for _, e := range leftovers {
+				names = append(names, e.Name())
+			}
+			t.Fatalf("%s leaked temp files in TMPDIR: %v", tc.name, names)
+		}
 	}
 }

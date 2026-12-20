@@ -581,17 +581,16 @@ func (s *Server) handleUploadDriveFile(w http.ResponseWriter, r *http.Request) {
 		note         = strings.TrimSpace(r.URL.Query().Get("note"))
 		partFileName string
 		partHeaderCT string
-		spoolPath    string
+		spooled      *drive.SpooledUpload
 	)
 	defer func() {
-		if spoolPath != "" {
-			_ = os.Remove(spoolPath)
-		}
+		spooled.Cleanup()
 	}()
 	author := s.driveAuthorFromRequest(r)
 
 	// Read every multipart part in any order (RFC 7578 allows trailing `path`/`note` fields after `file`).
-	// The file payload is spooled to disk (constant RAM, capped at MaxFileBytes) and committed once all fields are known.
+	// The file payload is spooled, sha256-hashed, and header-sniffed once to disk (constant RAM, capped
+	// at MaxFileBytes) and handed directly to PutFile once all fields are known.
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -626,7 +625,7 @@ func (s *Server) handleUploadDriveFile(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		if spoolPath != "" {
+		if spooled != nil {
 			_ = part.Close()
 			continue
 		}
@@ -634,39 +633,29 @@ func (s *Server) handleUploadDriveFile(w http.ResponseWriter, r *http.Request) {
 		partFileName = drive.SanitizeFilename(part.FileName())
 		partHeaderCT = strings.TrimSpace(part.Header.Get("Content-Type"))
 
-		tmp, err := os.CreateTemp("", "ton618-drive-mp-*")
-		if err != nil {
-			_ = part.Close()
-			writeError(w, http.StatusInternalServerError, "drive_error", "could not spool upload")
-			return
-		}
-		spoolPath = tmp.Name()
-		n, copyErr := io.Copy(tmp, io.LimitReader(part, drive.MaxFileBytes+1))
-		closeErr := tmp.Close()
+		sp, spoolErr := drive.SpoolUpload(part, drive.MaxFileBytes)
 		_ = part.Close()
-		if copyErr != nil {
+		if spoolErr != nil {
 			var maxErr *http.MaxBytesError
-			if errors.As(copyErr, &maxErr) {
+			if errors.Is(spoolErr, drive.ErrTooLarge) || errors.As(spoolErr, &maxErr) {
 				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", drive.ErrTooLarge.Error())
 				return
 			}
 			if r.Context().Err() != nil {
 				return
 			}
+			var pathErr *os.PathError
+			if errors.As(spoolErr, &pathErr) {
+				writeError(w, http.StatusInternalServerError, "drive_error", "could not spool upload")
+				return
+			}
 			writeError(w, http.StatusBadRequest, "invalid_multipart", "could not read uploaded file")
 			return
 		}
-		if closeErr != nil {
-			writeError(w, http.StatusInternalServerError, "drive_error", "failed to finish upload spool")
-			return
-		}
-		if n > drive.MaxFileBytes {
-			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", drive.ErrTooLarge.Error())
-			return
-		}
+		spooled = sp
 	}
 
-	if spoolPath == "" {
+	if spooled == nil {
 		writeError(w, http.StatusBadRequest, "missing_file", "multipart field \"file\" is required")
 		return
 	}
@@ -682,13 +671,6 @@ func (s *Server) handleUploadDriveFile(w http.ResponseWriter, r *http.Request) {
 		partMIME = partHeaderCT
 	}
 
-	f, err := os.Open(spoolPath)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "drive_error", "could not open spooled upload")
-		return
-	}
-	defer f.Close()
-
 	entry, unchanged, putErr := s.drive.PutFile(r.Context(), drive.PutFileInput{
 		WorkspaceID:  bot.WorkspaceID,
 		CaptainID:    bot.ID,
@@ -696,7 +678,7 @@ func (s *Server) handleUploadDriveFile(w http.ResponseWriter, r *http.Request) {
 		DeclaredMIME: partMIME,
 		Author:       author,
 		Note:         note,
-		Body:         f,
+		Spooled:      spooled,
 	})
 	if putErr != nil {
 		if r.Context().Err() != nil {

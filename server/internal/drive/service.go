@@ -81,12 +81,14 @@ type PutFileInput struct {
 	DeclaredMIME   string
 	Author         db.DriveAuthor
 	Note           string
-	ExpectedSHA256 string // optional: abort before commit if streamed bytes don't match
-	Body           io.Reader
+	ExpectedSHA256 string         // optional: abort before commit if streamed bytes don't match
+	Body           io.Reader      // streamed & spooled unless Spooled is provided
+	Spooled        *SpooledUpload // optional pre-spooled file from SpoolUpload (avoids double-spooling)
 }
 
-// PutFile streams Body to a temp spool, enforces the 100 MiB file limit and workspace quota,
-// deduplicates content-addressed blobs on the storage provider, and appends a new version in Postgres.
+// PutFile streams Body to a temp spool (or reuses a pre-spooled upload), enforces the 100 MiB file
+// limit and workspace quota, deduplicates content-addressed blobs on the storage provider, and
+// appends a new version in Postgres.
 func (s *Service) PutFile(ctx context.Context, in PutFileInput) (protocol.DriveEntry, bool, error) {
 	if !s.Ready() {
 		return protocol.DriveEntry{}, false, ErrStorageUnavailable
@@ -95,15 +97,25 @@ func (s *Service) PutFile(ctx context.Context, in PutFileInput) (protocol.DriveE
 	if err != nil {
 		return protocol.DriveEntry{}, false, err
 	}
-	if in.Body == nil {
+	if in.Spooled == nil && in.Body == nil {
 		return protocol.DriveEntry{}, false, fmt.Errorf("%w: file body is required", ErrInvalidPath)
 	}
 
-	sp, err := spoolUpload(in.Body, MaxFileBytes)
-	if err != nil {
-		return protocol.DriveEntry{}, false, err
+	sp := in.Spooled
+	if sp == nil {
+		sp, err = SpoolUpload(in.Body, MaxFileBytes)
+		if err != nil {
+			return protocol.DriveEntry{}, false, err
+		}
+		defer sp.Cleanup()
+	} else {
+		if sp.tmpPath == "" || sp.sha256 == "" {
+			return protocol.DriveEntry{}, false, fmt.Errorf("%w: invalid spooled upload", ErrInvalidPath)
+		}
+		if sp.size > MaxFileBytes {
+			return protocol.DriveEntry{}, false, ErrTooLarge
+		}
 	}
-	defer sp.cleanup()
 
 	if want := strings.ToLower(strings.TrimSpace(in.ExpectedSHA256)); want != "" && sp.sha256 != want {
 		return protocol.DriveEntry{}, false, fmt.Errorf("drive upload checksum mismatch: got %s want %s", sp.sha256, want)

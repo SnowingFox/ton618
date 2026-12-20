@@ -177,16 +177,37 @@ func ZipStream(w io.Writer, original, changes io.Reader, l Limits) error {
 	}
 	if _, err := origRS.Seek(0, io.SeekStart); err == nil {
 		if _, err := chgRS.Seek(0, io.SeekStart); err == nil {
-			var patchBuf bytes.Buffer
-			if perr := Patch(&patchBuf, origRS, chgRS, l); perr == nil && patchBuf.Len() > 0 {
-				f, err := zw.Create("changes.patch")
-				if err != nil {
+			pf, err := os.CreateTemp("", "cloud-zip-patch-*")
+			if err != nil {
+				return err
+			}
+			cleanupPatch := func() {
+				_ = pf.Close()
+				_ = os.Remove(pf.Name())
+			}
+			perr := Patch(pf, origRS, chgRS, l)
+			var pSize int64
+			if perr == nil {
+				if st, serr := pf.Stat(); serr == nil {
+					pSize = st.Size()
+				}
+			}
+			if perr == nil && pSize > 0 {
+				if _, err := pf.Seek(0, io.SeekStart); err != nil {
+					cleanupPatch()
 					return err
 				}
-				if _, err = io.Copy(f, &patchBuf); err != nil {
+				f, err := zw.Create("changes.patch")
+				if err != nil {
+					cleanupPatch()
+					return err
+				}
+				if _, err = io.Copy(f, pf); err != nil {
+					cleanupPatch()
 					return err
 				}
 			}
+			cleanupPatch()
 		}
 	}
 	return zw.Close()
