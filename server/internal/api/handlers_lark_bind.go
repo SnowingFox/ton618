@@ -355,9 +355,8 @@ type ConnectorIdentityView struct {
 
 // GET /api/connectors/{id}/identities
 func (s *Server) handleListConnectorIdentities(w http.ResponseWriter, r *http.Request) {
-	c, err := s.db.GetConnector(r.Context(), chi.URLParam(r, "id"))
-	if err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+	c, ok := s.loadAccessibleConnector(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
 	list, err := s.db.ListConnectorIdentities(r.Context(), c.ID)
@@ -381,9 +380,8 @@ func (s *Server) handleListConnectorIdentities(w http.ResponseWriter, r *http.Re
 
 // DELETE /api/connectors/{id}/identities/{identityId}
 func (s *Server) handleDeleteConnectorIdentity(w http.ResponseWriter, r *http.Request) {
-	c, err := s.db.GetConnector(r.Context(), chi.URLParam(r, "id"))
-	if err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+	c, ok := s.loadAccessibleConnector(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
 	identityID := chi.URLParam(r, "identityId")

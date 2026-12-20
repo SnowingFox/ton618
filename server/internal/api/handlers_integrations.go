@@ -83,7 +83,7 @@ func (s *Server) handleListIntegrations(w http.ResponseWriter, r *http.Request) 
 		if list, err := s.db.ListConnectors(ctx, ws); err == nil {
 			n, failing := 0, 0
 			for _, c := range list {
-				if c.Kind != protocol.ConnectorKindLark || !c.Enabled {
+				if c.Kind != protocol.ConnectorKindLark || !c.Enabled || !s.canAccessConnector(ctx, auth.FromContext(ctx), c) {
 					continue
 				}
 				n++

@@ -98,6 +98,19 @@ func (s *Server) targetOwnedBy(ctx context.Context, p auth.Principal, tgt protoc
 	return false
 }
 
+// isPersonalDeviceTarget reports whether tgt belongs to one person's personal device (or personal
+// SSH host), as opposed to a shared workspace target usable by teammates.
+func (s *Server) isPersonalDeviceTarget(ctx context.Context, tgt protocol.ExecutionTarget) bool {
+	if s.db == nil || tgt.MachineID != "" || tgt.Kind == protocol.TargetKindCloud {
+		return false
+	}
+	if tgt.ID == db.DeviceTargetID(tgt.NodeID) || (tgt.Kind == protocol.TargetKindSSH && tgt.NodeID == db.SSHNodeID(tgt.ID)) {
+		n, err := s.db.GetPairedDevice(ctx, tgt.NodeID)
+		return err == nil && personalDevice(n)
+	}
+	return false
+}
+
 // callerMayChangeTarget writes 403 unless the caller may change tgt's execution settings or
 // remove it: their own device or machine target, or any target for owners and admins.
 func (s *Server) callerMayChangeTarget(w http.ResponseWriter, r *http.Request, tgt protocol.ExecutionTarget) bool {

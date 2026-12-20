@@ -167,6 +167,9 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
+	if !s.callerMayChangeTarget(w, r, tgtCfg) {
+		return
+	}
 	if tgtCfg.MachineID != "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "cloud machines check projects out per thread; pick one of your devices")
 		return
@@ -280,6 +283,9 @@ func (s *Server) handleRemoveProjectLocation(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
+	if !s.callerMayChangeTarget(w, r, tgtCfg) {
+		return
+	}
 
 	if targetID != strings.TrimSpace(proj.TargetID) {
 		if _, _, err := s.db.GetProjectCheckoutPath(ctx, proj.ID, targetID); err != nil {
@@ -291,13 +297,34 @@ func (s *Server) handleRemoveProjectLocation(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	} else {
-		// The project's home: promote another location the caller may use.
+		// Removing or replacing a project's home target on a shared target affects every teammate
+		// in the workspace: require a workspace admin even when the caller added that shared device
+		// (TON-298).
+		isPersonal := s.isPersonalDeviceTarget(ctx, tgtCfg)
+		if !isPersonal && !s.requireWorkspaceConfigAdmin(w, r) {
+			return
+		}
+		// The project's home: promote another location the caller may use. When replacing a shared
+		// home target, prefer another shared target if one exists so teammates keep shared access.
 		withLocs := s.withProjectLocationsOne(r, proj)
 		var next *protocol.ProjectLocation
-		for i := range withLocs.Locations {
-			if !withLocs.Locations[i].Primary {
-				next = &withLocs.Locations[i]
-				break
+		if !isPersonal {
+			for i := range withLocs.Locations {
+				if withLocs.Locations[i].Primary {
+					continue
+				}
+				if cand, cErr := s.db.GetTarget(ctx, withLocs.Locations[i].TargetID); cErr == nil && !s.isPersonalDeviceTarget(ctx, cand) {
+					next = &withLocs.Locations[i]
+					break
+				}
+			}
+		}
+		if next == nil {
+			for i := range withLocs.Locations {
+				if !withLocs.Locations[i].Primary {
+					next = &withLocs.Locations[i]
+					break
+				}
 			}
 		}
 		if next == nil {

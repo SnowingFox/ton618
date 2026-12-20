@@ -79,7 +79,6 @@ server/internal/api/handlers_automations.go 956
 server/internal/api/handlers_captains.go 886
 server/internal/api/handlers_cloud.go 847
 server/internal/api/handlers_cloud_shell.go 736
-server/internal/api/handlers_connectors.go 631
 server/internal/api/handlers_devices.go 925
 server/internal/api/handlers_drive.go 775
 server/internal/api/handlers_git.go 673

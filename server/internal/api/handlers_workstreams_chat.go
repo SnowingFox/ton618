@@ -305,9 +305,8 @@ func (s *Server) handleListConnectorGroups(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	id := chi.URLParam(r, "id")
-	cur, err := s.db.GetConnector(r.Context(), id)
-	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+	cur, ok := s.loadAccessibleConnector(w, r, id)
+	if !ok {
 		return
 	}
 	p := auth.FromContext(r.Context())

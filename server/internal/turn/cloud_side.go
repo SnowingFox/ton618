@@ -118,8 +118,10 @@ func (c *Coordinator) cloudSideCanAttach(ctx context.Context, cl *cloudLaunch, o
 
 // attachCloudSide attaches a side thread directly to its parent's already-running cloud sandbox
 // (TON-217): resolves the parent's live cwd without re-running git fetch/checkout/env/setup/startup
-// and without mutating the parent's Cwd, WorktreePath, git identity, skills, or session.
-func (c *Coordinator) attachCloudSide(ctx context.Context, cl *cloudLaunch, thread, owner protocol.Thread, res *turnResources) error {
+// and without mutating the parent's Cwd, WorktreePath, git identity, or session. If the parent is
+// shared (or the acting user differs from its creator), any stale personal skills on disk are
+// reconciled out so a newly shared sandbox cannot leak the creator's personal skills (TON-289).
+func (c *Coordinator) attachCloudSide(ctx context.Context, cl *cloudLaunch, thread, owner protocol.Thread, actingUser string, res *turnResources) error {
 	folderDir, folderBrief, isFolder, onDisk := c.cloudOwnerFolderMode(ctx, cl, owner)
 	if isFolder && onDisk {
 		cl.codeNote = ""
@@ -161,6 +163,12 @@ func (c *Coordinator) attachCloudSide(ctx context.Context, cl *cloudLaunch, thre
 			detail = hres.Binary + " installed · " + detail
 		} else if hres.Binary != "" {
 			detail = hres.Binary + " · " + detail
+		}
+	}
+	if c.personalSkillsUserForThread(ctx, owner, actingUser) == "" {
+		if serr := c.syncSkillsToMachine(ctx, cl.exec, owner, actingUser); serr != nil {
+			cl.rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepError, "couldn't sync skills", "", "")
+			return serr
 		}
 	}
 	cl.rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, detail, "", "")

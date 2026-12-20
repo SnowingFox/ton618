@@ -233,8 +233,12 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			_, idErr := refreshMachineGitIdentity(ctx, cl.exec, *owner)
 			in.res.addSpan("cloud.git_identity", t0, idErr, nil)
 		}
-		if !in.isSide || !cl.reused {
-			c.syncSkillsToMachine(ctx, cl.exec, *owner)
+		actingUser := TurnActingUser(*in.thread, in.l.input.UserID)
+		if !in.isSide || !cl.reused || c.personalSkillsUserForThread(ctx, *owner, actingUser) == "" {
+			if serr := c.syncSkillsToMachine(ctx, cl.exec, *owner, actingUser); serr != nil {
+				rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepError, "couldn't sync skills", "", "")
+				return serr
+			}
 		}
 		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, detail, "", "")
 		return nil
