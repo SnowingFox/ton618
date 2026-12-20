@@ -112,7 +112,6 @@ server/internal/connectors/manager.go 746
 server/internal/db/repo_connectors.go 718
 server/internal/db/repo_drive.go 857
 server/internal/db/repo_github.go 602
-server/internal/db/repo_issues.go 1215
 server/internal/db/repo_quotas.go 788
 server/internal/db/repo_workspaces.go 736
 server/internal/drive/sandbox_sync.go 810
