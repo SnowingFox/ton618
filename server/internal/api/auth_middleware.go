@@ -667,8 +667,7 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 	case seg[0] == "threads" && len(seg) >= 3:
 		return turnThreadActions[fmt.Sprintf("%s %s/%d", method, seg[2], len(seg))] && sc.controls(seg[1])
 	case seg[0] == "issues":
-		// Agents may create/update/comment/link/import issues, never delete issues.
-		return method == http.MethodPost || method == http.MethodPatch
+		return issueTurnMayWrite(method, seg)
 	case seg[0] == "flows":
 		// Agents may draw and reshape their captain's flows (the handler checks the captain);
 		// they may remove steps but never delete a flow.

@@ -278,7 +278,7 @@ export function IssuesPage(): React.JSX.Element {
     const q = search.trim().toLowerCase();
     const matches = (i: Issue): boolean => {
       if (q) {
-        const hay = `${i.code} ${i.title} ${(i.labels ?? []).join(" ")}`.toLowerCase();
+        const hay = `${i.code} ${i.title} ${(i.labels ?? []).join(" ")} ${i.activeAsk?.question ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (filters.statuses.size > 0 && !filters.statuses.has(issueGroupStatus(i))) {

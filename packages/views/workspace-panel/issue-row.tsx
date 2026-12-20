@@ -23,6 +23,7 @@ import {
   StatusPicker,
   type BotIdentity,
 } from "./issue-primitives";
+import { issueNeedsYouQuestion } from "./issue-detail/issue-ask-model";
 
 export interface IssueRowContext {
   /** The captain that owns the panel (or null on the global Issues page). */
@@ -83,6 +84,7 @@ export function IssueOverviewRow({
     botName: bot?.name ?? "Captain",
     crew: ctx.crew,
   });
+  const askQuestion = issueNeedsYouQuestion(issue);
   const warmCache = () => {
     prefetchIssue(ctx.prefetchByCode ? issue.code : issue.id);
   };
@@ -100,12 +102,13 @@ export function IssueOverviewRow({
           type="button"
           onFocus={warmCache}
           onClick={() => ctx.onOpenIssue(issue)}
+          title={askQuestion ? `${issue.code} ${issue.title} — ${askQuestion}` : `${issue.code} ${issue.title}`}
           className={cn(
             "cursor-pointer truncate text-left text-label text-foreground/90 group-hover/iss:text-foreground",
             issueNeedsYou(issue) && "font-semibold text-foreground",
           )}
         >
-          {issue.title}
+          {askQuestion ?? issue.title}
         </button>
         <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
           <button
@@ -116,7 +119,15 @@ export function IssueOverviewRow({
             {issue.code}
           </button>
           <span aria-hidden="true" className="shrink-0 px-0.5 text-muted-foreground-3">·</span>
-          {owner.kind === "crew" ? (
+          {askQuestion ? (
+            <button
+              type="button"
+              onClick={() => ctx.onOpenIssue(issue)}
+              className="min-w-0 cursor-pointer truncate text-left hover:text-foreground"
+            >
+              {issue.title}
+            </button>
+          ) : owner.kind === "crew" ? (
             <ThreadEntityChip
               variant="reference"
               thread={{ id: owner.threadId, code: owner.threadCode, title: owner.threadTitle }}
@@ -233,6 +244,7 @@ export function IssueListRow({
     : undefined;
   const closed = isIssueClosed(issue);
   const needsYou = issueNeedsYou(issue);
+  const askQuestion = issueNeedsYouQuestion(issue);
   const selected = Boolean(
     ctx.selectedIssueKey &&
       (ctx.selectedIssueKey === issue.id ||
@@ -262,87 +274,115 @@ export function IssueListRow({
         className={cn(
           // Selection is a quiet background, like other lists; no border (TON-90). Keyboard focus
           // inside the row gets the same tint, only while it is focus-visible.
-          "group/iss flex h-8 items-center gap-1.5 rounded-md px-1.5 transition-colors has-[:focus-visible]:bg-secondary/60",
+          "group/iss flex gap-1.5 rounded-md px-1.5 transition-colors has-[:focus-visible]:bg-secondary/60",
+          askQuestion ? "items-start py-1.5" : "h-8 items-center",
           selected ? "bg-secondary/70" : "hover:bg-secondary/50",
         )}
       >
-        <StatusButton issue={issue} />
+        <span className={askQuestion ? "mt-px" : undefined}>
+          <StatusButton issue={issue} />
+        </span>
         <button
           type="button"
           onFocus={warmCache}
           onClick={() => ctx.onOpenIssue(issue)}
-          title={`${issue.code} ${issue.title}`}
-          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
-        >
-          {showCode && (
-            <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">
-              {issue.code}
-            </span>
+          title={askQuestion ? `${issue.code} ${issue.title} — ${askQuestion}` : `${issue.code} ${issue.title}`}
+          className={cn(
+            "flex min-w-0 flex-1 cursor-pointer text-left outline-none",
+            askQuestion ? "flex-col gap-0.5" : "h-full items-center gap-1.5",
           )}
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate text-label",
-              needsYou
-                ? "font-semibold text-foreground"
-                : closed
-                  ? "text-muted-foreground-2"
-                  : "text-foreground/90 group-hover/iss:text-foreground",
-            )}
-          >
-            {issue.title}
-          </span>
+        >
+          {askQuestion ? (
+            <>
+              <span className="flex min-w-0 items-center gap-1.5">
+                {showCode && (
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">
+                    {issue.code}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-label font-semibold text-foreground">
+                  {askQuestion}
+                </span>
+              </span>
+              <span className="truncate text-caption text-muted-foreground-2">
+                {showCode ? issue.title : `${issue.code} · ${issue.title}`}
+              </span>
+            </>
+          ) : (
+            <>
+              {showCode && (
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">
+                  {issue.code}
+                </span>
+              )}
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate text-label",
+                  needsYou
+                    ? "font-semibold text-foreground"
+                    : closed
+                      ? "text-muted-foreground-2"
+                      : "text-foreground/90 group-hover/iss:text-foreground",
+                )}
+              >
+                {issue.title}
+              </span>
+            </>
+          )}
         </button>
 
-        {progress.total > 0 && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-label={`${progress.done} of ${progress.total} sub-issues done`}
-            onClick={toggleExpand}
-            className={cn(
-              PILL,
-              "cursor-pointer pr-1 transition-colors hover:border-border-3 hover:text-foreground",
-              expanded && "border-border-3 bg-secondary/60 text-foreground",
+        <span className={cn("flex shrink-0 items-center gap-1.5", askQuestion && "h-5")}>
+          {progress.total > 0 && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={`${progress.done} of ${progress.total} sub-issues done`}
+              onClick={toggleExpand}
+              className={cn(
+                PILL,
+                "cursor-pointer pr-1 transition-colors hover:border-border-3 hover:text-foreground",
+                expanded && "border-border-3 bg-secondary/60 text-foreground",
+              )}
+            >
+              <svg viewBox="0 0 12 12" className="size-3 shrink-0" aria-hidden="true">
+                <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2 1.6" />
+              </svg>
+              <span>
+                {progress.done}/{progress.total}
+              </span>
+              <ExpandChevron open={expanded} className="size-2.5" />
+            </button>
+          )}
+
+          {prs > 0 && (
+            <span className={PILL} title={`${prs} pull request${prs === 1 ? "" : "s"}`}>
+              <GitPullRequest className="size-3 text-purple" aria-hidden="true" />
+              <span>{prs}</span>
+            </span>
+          )}
+
+          <PriorityBars priority={issue.priority} className="mx-0.5" />
+
+          <span className="flex w-[36px] shrink-0 items-center justify-end gap-1">
+            {crewAssigned && issue.assignedThreadId && (
+              <ThreadEntityChip
+                variant="icon"
+                thread={crewMember ?? {
+                  id: issue.assignedThreadId, code: crewLink?.threadCode, title: crewLink?.threadTitle,
+                }}
+                issues={[issue]}
+                onSelectIssue={ctx.onOpenIssue}
+              />
             )}
-          >
-            <svg viewBox="0 0 12 12" className="size-3 shrink-0" aria-hidden="true">
-              <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2 1.6" />
-            </svg>
-            <span>
-              {progress.done}/{progress.total}
-            </span>
-            <ExpandChevron open={expanded} className="size-2.5" />
-          </button>
-        )}
-
-        {prs > 0 && (
-          <span className={PILL} title={`${prs} pull request${prs === 1 ? "" : "s"}`}>
-            <GitPullRequest className="size-3 text-purple" aria-hidden="true" />
-            <span>{prs}</span>
+            {bot && (
+              <span className="inline-flex shrink-0 items-center" title={bot.name}>
+                <BotAvatar bot={bot} size={16} />
+              </span>
+            )}
           </span>
-        )}
 
-        <PriorityBars priority={issue.priority} className="mx-0.5" />
-
-        <span className="flex w-[36px] shrink-0 items-center justify-end gap-1">
-          {crewAssigned && issue.assignedThreadId && (
-            <ThreadEntityChip
-              variant="icon"
-              thread={crewMember ?? {
-                id: issue.assignedThreadId, code: crewLink?.threadCode, title: crewLink?.threadTitle,
-              }}
-              issues={[issue]}
-              onSelectIssue={ctx.onOpenIssue}
-            />
-          )}
-          {bot && (
-            <span className="inline-flex shrink-0 items-center" title={bot.name}>
-              <BotAvatar bot={bot} size={16} />
-            </span>
-          )}
+          <AgeLabel iso={issue.updatedAt || issue.createdAt} className="w-[3.5ch]" />
         </span>
-
-        <AgeLabel iso={issue.updatedAt || issue.createdAt} className="w-[3.5ch]" />
       </div>
 
       {progress.total > 0 && (

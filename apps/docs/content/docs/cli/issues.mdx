@@ -11,10 +11,10 @@ For concepts and workflows, see [Issues](/docs/agent/issues).
 
 Issues are your native ton618 work tracker (not GitHub Issues). Bots file each piece of work as an issue and assign it to the crew thread doing it.
 
-Workflow: `ton issues create --title "..."` -\> `ton threads create --crew --issue <code> --worktree --message "..."` (assigns it, in_progress) -\> the crew thread comments progress and sets needs_you when blocked on the owner -\> `ton prs create` (links the PR, in_review) -\> `ton issues update <code> --status done`.
+Workflow: `ton issues create --title "..."` -\> `ton threads create --crew --issue <code> --worktree --message "..."` (assigns it, in_progress) -\> when blocked on the owner, use `ton issues ask <code> --question "..." [--option "..."]...` (sets needs_you) -\> `ton prs create` (links the PR, in_review) -\> `ton issues update <code> --status done`.
 
 ```bash
-ton issues <list|show|children|events|create|update|status|assign|delete|link|unlink|comment|import-github> [...args] [options]
+ton issues <list|show|children|events|create|update|status|assign|ask|delete|link|unlink|comment|import-github> [...args] [options]
 ```
 
 Aliases: `issue`, `iss`.
@@ -24,13 +24,14 @@ Aliases: `issue`, `iss`.
 | Usage | Description |
 | --- | --- |
 | `ton issues list [options]` | List issues (inside a bot: that bot's issues; --all for every issue) |
-| `ton issues show <code\|id>` | Show an issue: status, due date, needs-you, sub-issues, links, comments, recent activity |
+| `ton issues show <code\|id>` | Show an issue: status, due date, needs-you ask, sub-issues, links, comments, recent activity |
 | `ton issues children <code\|id> [--status <s\|open>]` | List the sub-issues of an issue with a done count |
-| `ton issues events <code\|id> [--filter all\|comments\|agents]` | Print the issue activity timeline (status changes, comments, links) |
+| `ton issues events <code\|id> [--filter all\|comments\|agents]` | Print the issue activity timeline (status changes, asks, answers, comments, links) |
 | `ton issues create --title "..." [--parent <code>] [options]` | Create a new issue, or a sub-issue with --parent (defaults project/bot from env) |
 | `ton issues update <code\|id> [options]` | Update title, description, status, priority, parent, assignee, due date, or labels |
 | `ton issues status <code\|id> <status>` | Set the status: needs_you \| todo \| in_progress \| in_review \| done \| cancelled |
 | `ton issues assign <code\|id> <TH-n\|threadId\|me\|none>` | Assign the issue to a thread (also links it), or clear the assignee with none |
+| `ton issues ask <code\|id> --question "..." [--option "..."]... [--context "..."]` | Ask the owner a structured question with 1-4 options (or free-text) and set needs_you |
 | `ton issues delete <code\|id>` | Delete an issue |
 | `ton issues link <code\|id> (--thread <TH-n\|me> \| --pr <url>)` | Link a thread or pull request (--pr, or --repo + --pr-number) |
 | `ton issues unlink <code\|id> (<linkId> \| --thread <TH-n\|me> \| --pr <url\|#n>)` | Remove a thread or PR link from an issue |
@@ -61,6 +62,12 @@ Aliases: `issue`, `iss`.
 | `--pr <url>` | GitHub PR URL to link (link), or URL/#number to unlink (unlink) |
 | `--repo <owner/repo>` | GitHub repository owner/repo for PR link (link) |
 | `--pr-number <n>` | GitHub PR number for PR link (link) |
+| `--question <text>` | One-sentence question for the owner (ask) |
+| `--option <choice>` | Selectable option, repeat up to 4 times (ask) |
+| `--context <text>` | Optional short context for the question (ask) |
+| `--for <who>` | Who the question is directed at (ask) |
+| `--confirm` | Add a single "Done" confirmation option when no --option is passed (ask) |
+| `--no-other` | Disable custom free-text "Other" answer alongside options (ask) |
 | `--state <state>` | GitHub issue state: open\|closed\|all (import-github) |
 | `--numbers <list>` | Comma-separated GitHub issue numbers to import (import-github) |
 
@@ -73,8 +80,8 @@ ton issues create --title "Add OAuth PKCE" --priority high --due 2026-12-20
 # Start a crew thread for it: links and assigns TON-12 and moves it to in_progress.
 ton threads create --crew --issue TON-12 --worktree --message "Implement TON-12"
 
-# Blocked on the owner: say exactly what you need.
-ton issues update TON-12 --status needs_you && ton issues comment TON-12 "Need the prod OAuth client id"
+# Blocked on the owner: ask one plain question with concrete options (sets needs_you).
+ton issues ask TON-12 --question "Which OAuth redirect host should prod use?" --option "app.example.com" --option "auth.example.com" --context "Needed before registering callback URLs."
 
 # Read what happened: status changes, comments, linked PRs.
 ton issues events TON-12

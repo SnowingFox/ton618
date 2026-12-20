@@ -29,6 +29,49 @@ export interface IssueLink {
   createdAt: string;
 }
 
+export interface IssueAskOption {
+  label: string;
+  description?: string;
+}
+
+export type IssueAskStatus = "pending" | "answered" | "superseded" | "dismissed";
+
+export interface IssueAsk {
+  id?: string;
+  issueId: string;
+  question: string;
+  context?: string;
+  options?: IssueAskOption[];
+  allowOther: boolean;
+  for?: string;
+  status: IssueAskStatus;
+  previousStatus?: IssueStatus;
+  askedByKind?: IssueActorKind | string;
+  askedById?: string;
+  askedByName?: string;
+  answer?: string;
+  answeredById?: string;
+  answeredByName?: string;
+  answeredAt?: string;
+  /** True when synthesized from the latest captain/crew comment on a legacy needs_you issue. */
+  legacy?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AskIssueInput {
+  question: string;
+  context?: string;
+  options?: Array<IssueAskOption | string>;
+  allowOther?: boolean;
+  for?: string;
+}
+
+export interface AnswerIssueAskInput {
+  askId?: string;
+  answer: string;
+}
+
 export interface Issue {
   id: string;
   workspaceId?: string;
@@ -51,6 +94,8 @@ export interface Issue {
   subIssueDoneCount?: number;
   /** Derived: status is needs_you, or the assigned thread is waiting on the owner. */
   needsYou?: boolean;
+  /** Pending structured "Needs you" ask (or legacy comment fallback). */
+  activeAsk?: IssueAsk;
   /** Number of pull request links. */
   prCount?: number;
   links?: IssueLink[];
@@ -72,7 +117,9 @@ export type IssueEventKind =
   | "sub_issue_removed"
   | "linked"
   | "unlinked"
-  | "commented";
+  | "commented"
+  | "asked"
+  | "answered";
 
 export type IssueActorKind = "user" | "thread" | "bot" | "system";
 
@@ -114,6 +161,8 @@ export interface IssueDetail {
   subIssues: Issue[];
   /** Activity timeline, oldest first (newest 200). */
   events?: IssueEvent[];
+  /** Whether the authenticated caller may answer a pending ask on this issue. */
+  canAnswer?: boolean;
 }
 
 export interface GitHubIssueSummary {

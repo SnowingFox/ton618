@@ -668,6 +668,10 @@ func (d *DB) hydrateIssues(ctx context.Context, issues []protocol.Issue) error {
 		return fmt.Errorf("iterate sub-issue counts: %w", err)
 	}
 
+	if err := d.hydrateIssueAsks(ctx, issues, ids, idxByID); err != nil {
+		return err
+	}
+
 	assigned := make([]string, 0, len(issues))
 	for i := range issues {
 		iss := &issues[i]
@@ -899,6 +903,11 @@ func (d *DB) updateIssueLocked(ctx context.Context, lock func(pgx.Tx) (protocol.
 		return protocol.Issue{}, mapNotFound(err)
 	}
 
+	if before.Status == protocol.IssueStatusNeedsYou && updated.Status != protocol.IssueStatusNeedsYou {
+		if err := dismissPendingIssueAskTx(ctx, tx, updated.ID, now); err != nil {
+			return protocol.Issue{}, err
+		}
+	}
 	if err := upsertAssignedThreadLinkTx(ctx, tx, updated.ID, updated.AssignedThreadID, now); err != nil {
 		return protocol.Issue{}, err
 	}
@@ -1099,18 +1108,12 @@ func (d *DB) AddIssueComment(ctx context.Context, comment protocol.IssueComment)
 	// An owner comment locks the issue row first, so two concurrent owner comments on a
 	// needs_you issue reopen it once (the second re-reads the already reopened status).
 	var reopenFrom, reopenTo protocol.IssueStatus
+	var pendingAskID string
 	if comment.AuthorKind == string(protocol.IssueActorUser) {
-		var status string
-		var assigned *string
-		if err := tx.QueryRow(ctx, `SELECT status, assigned_thread_id FROM issues WHERE id = $1 FOR NO KEY UPDATE`,
-			comment.IssueID).Scan(&status, &assigned); err != nil {
-			return protocol.IssueComment{}, mapNotFound(err)
-		}
-		if protocol.IssueStatus(status) == protocol.IssueStatusNeedsYou {
-			reopenFrom, reopenTo = protocol.IssueStatusNeedsYou, protocol.IssueStatusTodo
-			if strings.TrimSpace(derefString(assigned)) != "" {
-				reopenTo = protocol.IssueStatusInProgress
-			}
+		var rErr error
+		reopenFrom, reopenTo, pendingAskID, rErr = reopenNeedsYouOnUserCommentTx(ctx, tx, comment.IssueID)
+		if rErr != nil {
+			return protocol.IssueComment{}, rErr
 		}
 	}
 
@@ -1133,18 +1136,8 @@ func (d *DB) AddIssueComment(ctx context.Context, comment protocol.IssueComment)
 	}); err != nil {
 		return protocol.IssueComment{}, err
 	}
-	if reopenTo != "" {
-		if _, err := tx.Exec(ctx, `UPDATE issues SET status = $2, updated_at = $3 WHERE id = $1`,
-			created.IssueID, string(reopenTo), now); err != nil {
-			return protocol.IssueComment{}, fmt.Errorf("reopen needs_you issue: %w", err)
-		}
-		if err := w.emit(ctx, created.IssueID, issueEventRec{
-			Kind: protocol.IssueEventStatusChanged,
-			From: string(reopenFrom),
-			To:   string(reopenTo),
-		}); err != nil {
-			return protocol.IssueComment{}, err
-		}
+	if err := finishReopenNeedsYouOnUserCommentTx(ctx, tx, w, created.IssueID, pendingAskID, created.Body, author, reopenFrom, reopenTo, now); err != nil {
+		return protocol.IssueComment{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return protocol.IssueComment{}, fmt.Errorf("commit add issue comment tx: %w", err)

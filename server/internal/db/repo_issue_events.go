@@ -47,7 +47,7 @@ func IsValidIssueEventKind(k protocol.IssueEventKind) bool {
 		protocol.IssueEventAssigneeChanged, protocol.IssueEventTitleChanged, protocol.IssueEventDescriptionEdited,
 		protocol.IssueEventDueChanged, protocol.IssueEventLabelsChanged, protocol.IssueEventParentSet,
 		protocol.IssueEventSubIssueAdded, protocol.IssueEventSubIssueRemoved, protocol.IssueEventLinked,
-		protocol.IssueEventUnlinked, protocol.IssueEventCommented:
+		protocol.IssueEventUnlinked, protocol.IssueEventCommented, protocol.IssueEventAsked, protocol.IssueEventAnswered:
 		return true
 	default:
 		return false
@@ -393,7 +393,7 @@ func (d *DB) ListIssueEvents(ctx context.Context, issueID, filter string, limit 
 	cond := ""
 	switch f {
 	case IssueEventFilterComments:
-		cond = " AND e.kind = 'commented'"
+		cond = " AND e.kind IN ('commented', 'answered')"
 	case IssueEventFilterAgents:
 		cond = " AND e.actor_kind IN ('thread', 'bot', 'system')"
 	}

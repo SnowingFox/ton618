@@ -29,6 +29,8 @@ export type QuestionOptionLike = QuestionOption & {
 export type QuestionLike = Omit<QuestionItem, "options"> & {
   /** Collect the answer with a password field (never echoed back). */
   secret?: boolean;
+  /** Optional short background shown quietly beneath the prompt. */
+  context?: string;
   /** Markdown preview for the question (fallback when options have none). */
   preview?: string;
   options: QuestionOptionLike[];
