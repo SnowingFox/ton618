@@ -33,16 +33,22 @@ const (
 	daemonReleaseErrorTTL = 5 * time.Minute
 )
 
+type daemonReleaseFlight struct {
+	done chan struct{}
+	rel  selfupdate.GitHubRelease
+	err  error
+}
+
 // daemonReleases caches the latest GitHub release for the daemon (one request per TTL for all
 // devices of this server, whatever their OS).
 type daemonReleases struct {
-	mu         sync.Mutex
-	rel        selfupdate.GitHubRelease
-	err        error
-	fetched    time.Time
-	refreshing bool
-	github     selfupdate.GitHub
-	now        func() time.Time
+	mu      sync.Mutex
+	rel     selfupdate.GitHubRelease
+	err     error
+	fetched time.Time
+	flight  *daemonReleaseFlight
+	github  selfupdate.GitHub
+	now     func() time.Time
 }
 
 func newDaemonReleases() *daemonReleases {
@@ -58,53 +64,104 @@ func newDaemonReleases() *daemonReleases {
 	}
 }
 
+func (d *daemonReleases) nowTimeLocked() time.Time {
+	if d.now != nil {
+		return d.now()
+	}
+	return time.Now()
+}
+
+func (d *daemonReleases) isFreshLocked() bool {
+	if d.fetched.IsZero() {
+		return false
+	}
+	ttl := daemonReleaseTTL
+	if d.err != nil {
+		ttl = daemonReleaseErrorTTL
+	}
+	return d.nowTimeLocked().Sub(d.fetched) < ttl
+}
+
+// startRefreshLocked launches one outbound GitHub fetch without holding d.mu across network I/O.
+// Caller must hold d.mu and have verified d.flight == nil.
+func (d *daemonReleases) startRefreshLocked() *daemonReleaseFlight {
+	fl := &daemonReleaseFlight{done: make(chan struct{})}
+	d.flight = fl
+	gh := d.github
+	go d.runRefresh(fl, gh)
+	return fl
+}
+
+func (d *daemonReleases) runRefresh(fl *daemonReleaseFlight, gh selfupdate.GitHub) {
+	completed := false
+	defer func() {
+		if !completed {
+			d.mu.Lock()
+			if d.flight == fl {
+				d.flight = nil
+			}
+			d.mu.Unlock()
+			fl.err = errors.New("daemon release refresh aborted")
+		}
+		close(fl.done)
+	}()
+
+	fetchCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	rel, err := gh.LatestRelease(fetchCtx)
+
+	d.mu.Lock()
+	now := d.nowTimeLocked()
+	if err != nil && !d.fetched.IsZero() && d.err == nil {
+		// Keep the last good answer through a GitHub hiccup; try again sooner.
+		d.fetched = now.Add(daemonReleaseErrorTTL - daemonReleaseTTL)
+		fl.rel, fl.err = d.rel, nil
+	} else {
+		d.rel, d.err, d.fetched = rel, err, now
+		fl.rel, fl.err = rel, err
+	}
+	if d.flight == fl {
+		d.flight = nil
+	}
+	completed = true
+	d.mu.Unlock()
+}
+
 // cached is the last good answer without waiting; a stale or missing one starts a refresh in
 // the background (device lists never wait on GitHub).
 func (d *daemonReleases) cached() (selfupdate.GitHubRelease, bool) {
 	d.mu.Lock()
 	rel, err, fetched := d.rel, d.err, d.fetched
-	stale := fetched.IsZero() || d.now().Sub(fetched) >= daemonReleaseTTL || (err != nil && d.now().Sub(fetched) >= daemonReleaseErrorTTL)
-	refreshing := d.refreshing
-	if stale && !refreshing {
-		d.refreshing = true
+	if !d.isFreshLocked() && d.flight == nil {
+		d.startRefreshLocked()
 	}
 	d.mu.Unlock()
-	if stale && !refreshing {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			_, _ = d.latest(ctx)
-			d.mu.Lock()
-			d.refreshing = false
-			d.mu.Unlock()
-		}()
-	}
 	return rel, !fetched.IsZero() && err == nil && rel.TagName != ""
 }
 
 func (d *daemonReleases) latest(ctx context.Context) (selfupdate.GitHubRelease, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	ttl := daemonReleaseTTL
-	if d.err != nil {
-		ttl = daemonReleaseErrorTTL
+	if d.isFreshLocked() {
+		rel, err := d.rel, d.err
+		d.mu.Unlock()
+		return rel, err
 	}
-	if !d.fetched.IsZero() && d.now().Sub(d.fetched) < ttl {
-		return d.rel, d.err
+	if ctx.Err() != nil {
+		d.mu.Unlock()
+		return selfupdate.GitHubRelease{}, ctx.Err()
 	}
-	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	rel, err := d.github.LatestRelease(fetchCtx)
-	if err != nil && ctx.Err() != nil {
-		return selfupdate.GitHubRelease{}, err // the caller gave up (a device list's short wait): don't cache that
+	fl := d.flight
+	if fl == nil {
+		fl = d.startRefreshLocked()
 	}
-	if err != nil && !d.fetched.IsZero() && d.err == nil {
-		// Keep the last good answer through a GitHub hiccup; try again sooner.
-		d.fetched = d.now().Add(daemonReleaseErrorTTL - daemonReleaseTTL)
-		return d.rel, nil
+	d.mu.Unlock()
+
+	select {
+	case <-fl.done:
+		return fl.rel, fl.err
+	case <-ctx.Done():
+		return selfupdate.GitHubRelease{}, ctx.Err()
 	}
-	d.rel, d.err, d.fetched = rel, err, d.now()
-	return rel, err
 }
 
 // daemonRelease is this server's answer for one OS and CPU.
@@ -117,8 +174,9 @@ func (s *Server) daemonRelease(ctx context.Context, base, goos, goarch string) (
 	if s.daemonReleases == nil {
 		return selfupdate.Release{}, errors.New("release checks are off")
 	}
-	// The server's own context: a caller that hangs up doesn't cancel (and uncache) the fetch.
-	gh, err := s.daemonReleases.latest(context.WithoutCancel(ctx))
+	// The singleflight refresh runs on context.Background(), so a caller that hangs up returns
+	// promptly without cancelling (or uncaching) the GitHub fetch.
+	gh, err := s.daemonReleases.latest(ctx)
 	if err != nil {
 		return selfupdate.Release{}, err
 	}

@@ -24,10 +24,11 @@ type launchRouteContext struct {
 	issueTurnTok      func(routeID, routeKind string) (string, error)
 }
 
-// launchPromptAndEnv holds the assembled prompt, system instructions, environment variables,
-// and mode flags handed to the harness TurnRequest.
+// launchPromptAndEnv holds the assembled prompt prefixes, system instructions, environment
+// variables, and mode flags handed to the harness TurnRequest.
 type launchPromptAndEnv struct {
-	prompt             string
+	workstreamPrefix   string
+	botPromptPrefix    string
 	systemInstructions string
 	extraEnv           map[string]string
 	mode               string
@@ -163,8 +164,9 @@ func (c *Coordinator) resolveLaunchRoute(
 	}, true
 }
 
-// assembleLaunchPromptAndEnv folds any pending setup messages into *input, builds agent env vars
-// and credentials, and assembles captain/integration/crew/cloud system instructions.
+// assembleLaunchPromptAndEnv builds agent env vars, credentials, prompt prefixes, and
+// captain/integration/crew/cloud system instructions. Pending setup messages are drained later in
+// launchTurn (after prepareCarryover) so slow carry-over never triggers liveTurn's launchWait.
 func (c *Coordinator) assembleLaunchPromptAndEnv(
 	ctx context.Context,
 	l turnLaunch,
@@ -192,24 +194,10 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 		mode = "normal"
 	}
 
-	// Messages sent while the repository was being prepared run with this turn.
-	if pending := l.m.drainPending(); len(pending) > 0 {
-		for _, p := range pending {
-			l.m.rememberSteerSource(p.steerID, p.source)
-		}
-		foldPending(context.Background(), l.norm, l.turnRecord.ID, input, pending)
-	}
-	prompt := input.Message
-	// A workstream hears who wrote each message (TON-228): "[from Alice]" before it. Never in
-	// front of a slash command (`/compact`): the harness must still see it as a command. The
-	// preamble names the sender either way.
+	// A workstream hears who wrote each message (TON-228): "[from Alice]" before it (applied in
+	// launchTurn once pending messages are folded, never in front of a slash command).
 	wsPeople, wsSenderName := c.workstreamPeopleFor(ctx, thread, input.UserID)
-	if input.Source == nil && !strings.HasPrefix(strings.TrimSpace(prompt), "/") {
-		prompt = workstreamMessagePrefix(wsPeople, input.UserID) + prompt
-	}
-	if input.PromptPrefix != "" {
-		prompt = input.PromptPrefix + prompt
-	}
+	workstreamPrefix := workstreamMessagePrefix(wsPeople, input.UserID)
 	extraEnv := make(map[string]string, len(tgtCfg.Env)+4)
 	for k, v := range tgtCfg.Env {
 		extraEnv[k] = v
@@ -368,6 +356,7 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 
 	// Inject concise workspace CLI brief into non-Captain threads, and full Captain supervision brief into Captains.
 	var brief string
+	var botPromptPrefix string
 	persona, isIntegration := c.integrationPersona(ctx, thread)
 	if thread.IsCaptain || isIntegration {
 		var fleetSnap *protocol.FleetSummary
@@ -385,7 +374,7 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 			bot = c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, input.Message, ws.botCheckout, wsPeople, wsSenderName)
 		}
 		brief = bot.brief
-		prompt = bot.promptPrefix + prompt
+		botPromptPrefix = bot.promptPrefix
 	} else {
 		briefOpts := WorkspaceBriefOptions{}
 		if strings.TrimSpace(thread.CaptainID) != "" && strings.TrimSpace(thread.WorktreePath) != "" && strings.TrimSpace(thread.Branch) != "" {
@@ -436,7 +425,8 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 	}
 
 	return launchPromptAndEnv{
-		prompt:             prompt,
+		workstreamPrefix:   workstreamPrefix,
+		botPromptPrefix:    botPromptPrefix,
 		systemInstructions: systemInstructions,
 		extraEnv:           extraEnv,
 		mode:               mode,

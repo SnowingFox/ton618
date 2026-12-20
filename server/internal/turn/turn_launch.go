@@ -93,14 +93,6 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	turnRecord := l.turnRecord
 	norm := l.norm
 
-	harnessAttachments, cleanupAttachments, hydErr := c.hydrateAttachmentsForHarness(ctx, thread, rc.actingUserID, execTarget, input.Attachments)
-	if hydErr != nil {
-		cleanupAttachments(context.Background())
-		c.failLaunch(l, "invalid_attachment", hydErr)
-		return
-	}
-	res.addCleanup(cleanupAttachments)
-
 	extraEnv := assembled.extraEnv
 	if cloud != nil {
 		if dir := sandboxDriveDir(cloud); dir != "" {
@@ -117,8 +109,6 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		ThreadID:           thread.ID,
 		TurnID:             turnRecord.ID,
 		TargetID:           thread.TargetID,
-		Prompt:             assembled.prompt,
-		Attachments:        harnessAttachments,
 		Mode:               assembled.mode,
 		ReadOnly:           assembled.readOnly,
 		AutoProceedPlans:   autoProceedPlans(thread),
@@ -143,19 +133,48 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// conversation; prefer it. When the thread moved to another machine on the same harness,
 	// move its session file over so the harness resumes natively. When there is no session to
 	// resume (another agent or model, a lost file), carry the transcript into the new session.
+	// Keep pending queueing open while carry-over runs (summarization / session move can take
+	// 90-150s) so follow-up steers queue immediately instead of hitting liveTurn's 30s launchWait.
 	carry := c.prepareCarryover(ctx, &thread, execTarget, &turnReq, turnRecord, norm)
 	// A side thread's first turn starts with its parent's conversation (TON-163).
 	if assembled.readOnly && carry.prefix == "" && strings.TrimSpace(thread.HarnessSessionID) == "" {
 		carry.prefix = c.parentCarryoverPrefix(ctx, thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, norm)
 	}
-	turnReq.Prompt = carry.prefix + turnReq.Prompt
-	turnReq.ResumeFallback = carry.fallback
-	l.m.carried.Store(carry.carried)
-
 	if ctx.Err() != nil {
 		c.failLaunch(l, "", nil)
 		return
 	}
+
+	// Messages sent while setup or carry-over ran are folded into this turn's prompt and
+	// attachments right before the harness starts.
+	if pending := l.m.drainPending(); len(pending) > 0 {
+		for _, p := range pending {
+			l.m.rememberSteerSource(p.steerID, p.source)
+		}
+		foldPending(context.Background(), norm, turnRecord.ID, &input, pending)
+	}
+
+	harnessAttachments, cleanupAttachments, hydErr := c.hydrateAttachmentsForHarness(ctx, thread, rc.actingUserID, execTarget, input.Attachments)
+	if hydErr != nil {
+		cleanupAttachments(context.Background())
+		c.failLaunch(l, "invalid_attachment", hydErr)
+		return
+	}
+	res.addCleanup(cleanupAttachments)
+
+	prompt := input.Message
+	if input.Source == nil && !strings.HasPrefix(strings.TrimSpace(prompt), "/") {
+		prompt = assembled.workstreamPrefix + prompt
+	}
+	if input.PromptPrefix != "" {
+		prompt = input.PromptPrefix + prompt
+	}
+	prompt = assembled.botPromptPrefix + prompt
+
+	turnReq.Prompt = carry.prefix + prompt
+	turnReq.Attachments = harnessAttachments
+	turnReq.ResumeFallback = carry.fallback
+	l.m.carried.Store(carry.carried)
 	makeCallbacks := c.buildTurnCallbacksFactory(thread, turnRecord, turnReq, l.m, norm, assembled.readOnly)
 	harnessStart := time.Now()
 	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != ""))

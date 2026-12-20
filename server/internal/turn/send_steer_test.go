@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -320,5 +321,109 @@ func TestCoordinatorSteerSucceedsDuringWaitingAfterResumeReplay(t *testing.T) {
 	store.mu.Unlock()
 	if !sawSteered {
 		t.Fatal("expected turn_steered event to be emitted and persisted")
+	}
+}
+
+// TON-305(4b): launchTurn must NOT call drainPending() before slow prepareCarryover (90-150s),
+// otherwise messages sent during carryover miss queueWhilePreparing, wait in liveTurn's launchWait,
+// and fail with spurious 409 ErrTurnAlreadyActive.
+func TestSendOrSteerQueuesWhilePrepareCarryoverRuns(t *testing.T) {
+	store := newMemStore()
+	threadID := "thr-carry-queue"
+	store.threads[threadID] = protocol.Thread{
+		ID:          threadID,
+		WorkspaceID: "default",
+		TargetID:    "local-target",
+		Cwd:         "/repo",
+		Title:       "Carryover",
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		ModelKey:    "claude-haiku-5-5",
+		RouteID:     "default",
+		Status:      protocol.ThreadStatusIdle,
+	}
+	// Seed enough prior turns to exceed the verbatim carryover budget so ContextSummarizer runs.
+	seedChineseHistory(store, threadID, 150, protocol.HarnessClaudeCode)
+
+	carryStarted := make(chan struct{})
+	carryRelease := make(chan struct{})
+	var gotReq harness.TurnRequest
+	var reqMu sync.Mutex
+
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+			reqMu.Lock()
+			gotReq = req
+			reqMu.Unlock()
+			return &harness.TurnOutcome{FinalText: "ok"}, nil
+		},
+	})
+
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	coord.SetContextSummarizer(func(_ context.Context, _ protocol.Thread, _ string) (string, error) {
+		close(carryStarted)
+		<-carryRelease
+		return "Summary of earlier turns.", nil
+	})
+
+	rec, err := coord.StartTurn(context.Background(), threadID, turn.StartTurnInput{Message: "initial message"})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+
+	// Wait until launchTurn is actively inside prepareCarryover (after assembleLaunchPromptAndEnv).
+	select {
+	case <-carryStarted:
+	case <-time.After(3 * time.Second):
+		close(carryRelease)
+		t.Fatal("timed out waiting for prepareCarryover to start")
+	}
+
+	// Send a follow-up with a short context (simulating launchWait=30s expiring during 90-150s
+	// carryover). Because pendOpen must still be true, SendOrSteer queues immediately without waiting.
+	sendCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	res, err := coord.SendOrSteer(sendCtx, threadID, turn.StartTurnInput{
+		Message: "follow-up during carryover",
+		Intent:  protocol.TurnIntentOutcomeNew,
+	})
+	elapsed := time.Since(start)
+	close(carryRelease)
+	if err != nil {
+		t.Fatalf("SendOrSteer during prepareCarryover failed after %s: %v", elapsed, err)
+	}
+	if res.Steer == nil || res.Steer.TurnID != rec.ID || res.Steer.Status != "queued" {
+		t.Fatalf("expected queued steer receipt during prepareCarryover, got %+v", res)
+	}
+	if elapsed > 150*time.Millisecond {
+		t.Fatalf("SendOrSteer blocked for %s instead of queueing immediately", elapsed)
+	}
+
+	if err := coord.WaitThreadIdle(context.Background(), threadID); err != nil {
+		t.Fatalf("WaitThreadIdle: %v", err)
+	}
+
+	reqMu.Lock()
+	prompt := gotReq.Prompt
+	reqMu.Unlock()
+	if !strings.Contains(prompt, "Summary of earlier turns.") {
+		t.Fatalf("carryover summary missing from prompt:\n%.300s", prompt)
+	}
+	if !strings.Contains(prompt, "initial message\n\nfollow-up during carryover") {
+		t.Fatalf("folded follow-up missing from prompt:\n%s", prompt)
+	}
+	store.mu.Lock()
+	var sawSteered bool
+	for _, ev := range store.events[threadID] {
+		if ev.Type == "turn_steered" && ev.Event.Text == "follow-up during carryover" && ev.Event.Intent == protocol.TurnIntentOutcomeNew {
+			sawSteered = true
+		}
+	}
+	store.mu.Unlock()
+	if !sawSteered {
+		t.Fatal("expected turn_steered event for follow-up queued during prepareCarryover")
 	}
 }

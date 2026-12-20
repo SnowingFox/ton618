@@ -375,7 +375,7 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 			t.noteContextUsage(*p.Update.Used, int(*p.Update.Size))
 		}
 		if p.Update.Usage != nil {
-			u := &protocol.TurnUsage{
+			step := &protocol.TurnUsage{
 				InputTokens:      p.Update.Usage.InputTokens,
 				OutputTokens:     p.Update.Usage.OutputTokens,
 				CacheReadTokens:  p.Update.Usage.CacheReadTokens,
@@ -384,15 +384,18 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 				TotalTokens:      p.Update.Usage.TotalTokens,
 				CostUSD:          p.Update.Usage.CostUSD,
 			}
-			if u.TotalTokens == 0 {
-				u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheWriteTokens + u.ReasoningTokens
+			if step.TotalTokens == 0 {
+				step.TotalTokens = step.InputTokens + step.OutputTokens + step.CacheReadTokens + step.CacheWriteTokens + step.ReasoningTokens
 			}
-			applyListPricing(u, t.req.RouteMeta.Pricing)
+			applyListPricing(step, t.req.RouteMeta.Pricing)
 			t.mu.Lock()
-			t.withContextLocked(u)
-			t.usage = u
+			t.currentPromptUsage = step
+			combined := addTurnUsage(t.completedPromptUsage, *step)
+			t.withContextLocked(&combined)
+			t.usage = &combined
+			cp := combined
 			t.mu.Unlock()
-			t.emitUsage(u)
+			t.emitUsage(&cp)
 		}
 	}
 }

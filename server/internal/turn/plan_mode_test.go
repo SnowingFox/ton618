@@ -3,7 +3,9 @@ package turn_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -84,5 +86,109 @@ func TestImplicitPlanCapture(t *testing.T) {
 				t.Fatalf("thread must not await a plan that was never proposed")
 			}
 		})
+	}
+}
+
+type gatedCreateTurnStore struct {
+	*memStore
+	onCreate func()
+}
+
+func (s *gatedCreateTurnStore) CreateTurn(ctx context.Context, rec protocol.TurnRecord) (protocol.TurnRecord, error) {
+	if s.onCreate != nil {
+		s.onCreate()
+	}
+	return s.memStore.CreateTurn(ctx, rec)
+}
+
+// TON-305(3a): endPlanningTurn and EmitActionCard must read managedTurn fields under c.mu.RLock
+// so concurrent calls while StartTurn populates the placeholder slot never data-race under -race.
+func TestEndPlanningTurnAndEmitActionCardRaceWithStartTurn(t *testing.T) {
+	for iter := 0; iter < 10; iter++ {
+		enteredCreate := make(chan struct{}, 1)
+		releaseCreate := make(chan struct{})
+
+		base := newMemStore()
+		threadID := "thr-race-mt"
+		base.threads[threadID] = protocol.Thread{
+			ID:          threadID,
+			WorkspaceID: "default",
+			TargetID:    "local-target",
+			Cwd:         "/tmp/repo",
+			Harness:     protocol.HarnessClaudeCode,
+			ModelKey:    "m",
+			PlanMode:    true,
+			Status:      protocol.ThreadStatusIdle,
+		}
+		base.blocks[threadID] = map[string]protocol.ChatBlock{
+			"plan-1": {
+				ID:       "plan-1",
+				ThreadID: threadID,
+				TurnID:   "turn-old",
+				Kind:     protocol.BlockKindPlan,
+				PlanID:   "plan-1",
+				Status:   string(protocol.PlanProposed),
+				Markdown: "# Plan\n- Step 1",
+			},
+		}
+		store := &gatedCreateTurnStore{
+			memStore: base,
+			onCreate: func() {
+				select {
+				case enteredCreate <- struct{}{}:
+				default:
+				}
+				<-releaseCreate
+			},
+		}
+
+		reg := harness.NewRegistry(nil)
+		reg.Register(&fakeRunner{
+			id: protocol.HarnessClaudeCode,
+			run: func(_ context.Context, _ harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+				return &harness.TurnOutcome{}, nil
+			},
+		})
+		coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+
+		startDone := make(chan error, 1)
+		go func() {
+			_, err := coord.StartTurn(context.Background(), threadID, turn.StartTurnInput{Message: "start"})
+			startDone <- err
+		}()
+
+		<-enteredCreate
+
+		// Hammer EmitActionCard and DecidePlan (which calls endPlanningTurn) right as StartTurn
+		// finishes CreateTurn and writes placeholder.turnID / planMode / normalizer under c.mu.
+		var wg sync.WaitGroup
+		stop := make(chan struct{})
+		for g := 0; g < 2; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+						_ = coord.EmitActionCard(context.Background(), threadID, map[string]any{"requestId": "req-1"})
+						_ = coord.DecidePlan(context.Background(), threadID, "plan-1", protocol.PlanDecisionApprove, "", "")
+					}
+				}
+			}()
+		}
+
+		time.Sleep(2 * time.Millisecond)
+		close(releaseCreate)
+		if err := <-startDone; err != nil {
+			close(stop)
+			wg.Wait()
+			t.Fatalf("StartTurn: %v", err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		close(stop)
+		wg.Wait()
+		_ = coord.WaitThreadIdle(context.Background(), threadID)
 	}
 }
