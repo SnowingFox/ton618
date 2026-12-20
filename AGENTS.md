@@ -2,6 +2,13 @@
 
 Read [CLAUDE.md](CLAUDE.md) first; it holds the project conventions for every agent (Claude, Codex, others).
 
+## UI primitives (`@ton618/ui`) — no raw controls in new or modified UI
+
+- **Legacy stays untouched (存量不动):** do not mass-sweep untouched legacy view files.
+- **New components & any UI file you modify:** MUST use `@ton618/ui` primitives (`Button` for action/icon buttons, `Pressable` for unstyled clickable rows/cards/tabs/disclosures, `Input`, `Select`, `Textarea`, `Dialog`, `DropdownMenu`, `Popover`, `Switch`, `Tooltip`, etc.). Never hand-roll raw `<button>`, `<input>`, `<select>`, or `<textarea>` in `packages/views/` or `apps/`.
+- **Layout safety:** NEVER wrap multi-line rows, cards, or section headers in `<Button>` — use `<Pressable>` so `Button`'s centering/nowrap/height styles never break layouts.
+- **Shrink-only ratchet:** `config/ui-primitives-baseline.txt` freezes existing per-file raw control counts and may only shrink, enforced by `bun run check:ui-primitives` (`bun run check` / `make check`) and the `ui-primitives-ratchet` CI workflow (same model as `scripts/check-file-size.mjs`). When migrating or removing raw controls, tighten the baseline with `bun run check:ui-primitives -- --update --write`.
+
 ## Go tests and the live database
 
 The local server's database (`ton618` on 127.0.0.1:5438) is the owner's live data. Go tests read only `TON618_TEST_DATABASE_URL`, skip without it, and refuse the live `ton618` database, `config.DefaultDatabaseURL`, and any database name without `test`.

@@ -16,7 +16,7 @@ help:
 	@echo "  make release-daemon  Build ton618-daemon for darwin/linux x arm64/amd64 + checksums + install.sh (dist/daemon)"
 	@echo "  make link-cli     Build and link 'ton' into ~/.local/bin/ton"
 	@echo "  make build        Build Go binaries + ton CLI + Web SPA + Desktop app"
-	@echo "  make check        Run repo hygiene checks (600-line file-size ratchet)"
+	@echo "  make check        Run repo hygiene checks (600-line file-size & @ton618/ui primitives ratchets)"
 	@echo "  make test         Run Go (-race) + Bun unit tests + repo checks (Go uses a throwaway ton618_test_* database)"
 	@echo "  make test-go      Run only the Go tests on a throwaway database (GO_TEST_ARGS='./internal/db/ -run X')"
 	@echo "  make typecheck    Run TypeScript checks across workspace"

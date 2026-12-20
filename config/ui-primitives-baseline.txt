@@ -1,0 +1,125 @@
+# UI-primitives baseline for scripts/check-ui-primitives.mjs (shrink-only ratchet, TON-252).
+# Scope: packages/views/ and apps/{web,desktop,site} (.tsx/.jsx), excluding tests/stories/fixtures.
+# Counted raw HTML controls: <button>, <input>, <select>, <textarea>.
+# Exempt native controls: NATIVE_CONTROL_ALLOWLIST in scripts/ui-primitives-baseline.mjs
+#   (e.g. hidden <input type="file" className="hidden|sr-only">).
+# Format: <repo-relative-path> <max-raw-controls>
+#
+# Legacy stays untouched; new components and any UI file you modify must use @ton618/ui.
+# This list may ONLY SHRINK: files may not exceed their baseline, new files must have 0 raw
+# controls, stale entries (dropped count or deleted file) must be tightened, and entries may
+# never be added or raised.
+# Inspect shrinkable entries: bun run check:ui-primitives -- --update
+# Apply shrinks to baseline:  bun run check:ui-primitives -- --update --write
+apps/desktop/src/renderer/src/platform/desktop-tab-strip.tsx 2
+apps/site/components/site/open-source.tsx 1
+apps/site/components/site/theme-toggle.tsx 1
+packages/views/admin/billing-page.tsx 3
+packages/views/admin/charts.tsx 1
+packages/views/admin/cloud-providers-page.tsx 2
+packages/views/admin/gateway-page.tsx 1
+packages/views/admin/permissions-page.tsx 1
+packages/views/automations/automation-detail-page.tsx 16
+packages/views/automations/automations-page.tsx 9
+packages/views/automations/captain-automations-pane.tsx 1
+packages/views/automations/new-automation-dialog.tsx 3
+packages/views/billing/billing-shared.tsx 1
+packages/views/captains/bot-soul-panel.tsx 1
+packages/views/captains/captain-dialog.tsx 5
+packages/views/cloud/cloud-history-page.tsx 5
+packages/views/cloud/cloud-logs-sheet.tsx 1
+packages/views/cloud/cloud-sandbox-detail.tsx 1
+packages/views/cloud/cloud-size-picker.tsx 1
+packages/views/cloud/cloud-state.tsx 1
+packages/views/composer/composer-attachments.tsx 6
+packages/views/composer/composer-card.tsx 5
+packages/views/composer/context-usage-popover.tsx 3
+packages/views/composer/harness-menu.tsx 4
+packages/views/composer/mention-hover-card.tsx 1
+packages/views/composer/mention-menu.tsx 3
+packages/views/composer/permission-menu.tsx 3
+packages/views/composer/slash-menu.tsx 5
+packages/views/devboxes/job-progress.tsx 1
+packages/views/devtool/controls.tsx 3
+packages/views/devtool/devtool.tsx 2
+packages/views/devtool/folders.tsx 4
+packages/views/devtool/mock-signin-panel.tsx 1
+packages/views/drive/captain-drive-tab.tsx 1
+packages/views/entities/entity-chips.tsx 4
+packages/views/git/branch-picker.tsx 7
+packages/views/home/home-page.tsx 10
+packages/views/issues/issues-page.tsx 6
+packages/views/jobs/jobs-indicator.tsx 5
+packages/views/machines/add-device-picker.tsx 6
+packages/views/machines/devices-section.tsx 1
+packages/views/machines/machine-card.tsx 1
+packages/views/machines/machines-page.tsx 1
+packages/views/machines/new-machine-dialog.tsx 2
+packages/views/model-picker/model-detail-card.tsx 2
+packages/views/model-picker/model-picker.tsx 12
+packages/views/onboarding/onboarding-device-step.tsx 2
+packages/views/onboarding/onboarding-page.tsx 5
+packages/views/outcomes/budget-decision.tsx 3
+packages/views/outcomes/budget-tier-grid.tsx 1
+packages/views/outcomes/captains-page.tsx 1
+packages/views/outcomes/outcome-detail.tsx 1
+packages/views/projects/branch-combobox.tsx 1
+packages/views/projects/cloud-snapshots-list.tsx 1
+packages/views/projects/combobox.tsx 1
+packages/views/projects/composer-project-picker.tsx 2
+packages/views/projects/github-repo-picker.tsx 2
+packages/views/projects/new-project-dialog.tsx 10
+packages/views/projects/path-combobox.tsx 2
+packages/views/projects/project-detail-page.tsx 6
+packages/views/projects/project-environment-tab.tsx 1
+packages/views/projects/project-folders-card.tsx 3
+packages/views/projects/project-hover-card.tsx 3
+packages/views/projects/project-picker.tsx 1
+packages/views/projects/projects-page.tsx 5
+packages/views/settings/api-keys-settings.tsx 1
+packages/views/settings/connectors/captain-lark-pane.tsx 3
+packages/views/settings/connectors/lark-connect-dialog.tsx 1
+packages/views/settings/connectors/lark-integration-page.tsx 1
+packages/views/settings/integrations/github-integration-page.tsx 2
+packages/views/settings/local-dev-skip.tsx 1
+packages/views/settings/mcp-settings.tsx 4
+packages/views/settings/models-settings.tsx 1
+packages/views/settings/models/add-connection-sheet.tsx 18
+packages/views/settings/models/connections-section.tsx 2
+packages/views/settings/models/gateway-section.tsx 3
+packages/views/settings/models/model-catalog-section.tsx 1
+packages/views/settings/models/web-sign-in.tsx 8
+packages/views/settings/settings-layout.tsx 1
+packages/views/settings/signin-page.tsx 2
+packages/views/settings/updates-settings.tsx 2
+packages/views/settings/usage/budget-card.tsx 1
+packages/views/setup/magpie-guide.tsx 4
+packages/views/setup/setup-checklist.tsx 1
+packages/views/shell/route-error-boundary.tsx 1
+packages/views/thread/browser-workspace.tsx 1
+packages/views/thread/changes-pill.tsx 1
+packages/views/thread/cloud-footer.tsx 1
+packages/views/thread/file-workspace.tsx 6
+packages/views/thread/plan-tray.tsx 2
+packages/views/thread/question-tray.tsx 1
+packages/views/thread/subagent-side-view.tsx 2
+packages/views/thread/target-footer-popover.tsx 1
+packages/views/thread/thread-page.tsx 1
+packages/views/thread/turn-view.tsx 6
+packages/views/threads/new-thread-palette.tsx 3
+packages/views/threads/threads-page.tsx 7
+packages/views/updates/update-notification.tsx 6
+packages/views/workspace-panel/crew-popovers.tsx 2
+packages/views/workspace-panel/desktop-tab.tsx 1
+packages/views/workspace-panel/files-tab.tsx 1
+packages/views/workspace-panel/flow-runs.tsx 3
+packages/views/workspace-panel/issue-composer.tsx 3
+packages/views/workspace-panel/issue-detail/issue-comment-composer.tsx 3
+packages/views/workspace-panel/issue-detail/issue-description.tsx 3
+packages/views/workspace-panel/issue-detail/issue-detail-tab.tsx 1
+packages/views/workspace-panel/issue-primitives.tsx 3
+packages/views/workspace-panel/issues-tab.tsx 1
+packages/views/workspace-panel/pr-stacks-section.tsx 1
+packages/views/workspace-panel/shell-tab.tsx 2
+packages/views/workspace-panel/side-chat-tab.tsx 3
+packages/views/workstreams/new-workstream-dialog.tsx 1
