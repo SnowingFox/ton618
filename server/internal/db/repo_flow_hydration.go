@@ -1,0 +1,390 @@
+package db
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// hydrateFlows batch-loads steps, edges, linked issues (with their PR links) and threads, then
+// derives every step's status and the flow rollups.
+func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
+	if len(flows) == 0 {
+		return nil
+	}
+	ids := make([]string, len(flows))
+	idx := make(map[string]int, len(flows))
+	for i := range flows {
+		ids[i] = flows[i].ID
+		idx[flows[i].ID] = i
+	}
+	type stepRow struct {
+		flowID, issueID, threadID string
+		step                      protocol.FlowStep
+		updated                   time.Time
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT s.id, s.flow_id, s.key, s.title, s.position, COALESCE(s.status_override, ''), s.note,
+			COALESCE(s.issue_id, ''), COALESCE(s.thread_id, ''), s.started_at, s.finished_at, s.updated_at
+		FROM flow_steps s
+		WHERE s.flow_id = ANY($1)
+		ORDER BY s.position ASC, s.key ASC`, ids)
+	if err != nil {
+		return fmt.Errorf("load flow steps: %w", err)
+	}
+	var steps []stepRow
+	stepKeyByID := make(map[string]string)
+	for rows.Next() {
+		var r stepRow
+		var override string
+		var startedAt, finishedAt *time.Time
+		var updatedAt time.Time
+		if err := rows.Scan(&r.step.ID, &r.flowID, &r.step.Key, &r.step.Title, &r.step.Position, &override,
+			&r.step.Note, &r.issueID, &r.threadID, &startedAt, &finishedAt, &updatedAt); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan flow step: %w", err)
+		}
+		r.step.Override = protocol.NormalizeFlowStepStatus(override) // folds pre-036 values (blocked, working, …)
+		if startedAt != nil {
+			r.step.StartedAt = formatTS(*startedAt)
+		}
+		if finishedAt != nil {
+			r.step.FinishedAt = formatTS(*finishedAt)
+		}
+		r.step.UpdatedAt = formatTS(updatedAt)
+		r.updated = updatedAt
+		r.step.After = []string{}
+		stepKeyByID[r.step.ID] = r.step.Key
+		steps = append(steps, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate flow steps: %w", err)
+	}
+
+	afterByStep := make(map[string][]string)
+	edgeRows, err := d.pool.Query(ctx, `SELECT from_step_id, to_step_id FROM flow_edges WHERE flow_id = ANY($1)`, ids)
+	if err != nil {
+		return fmt.Errorf("load flow edges: %w", err)
+	}
+	for edgeRows.Next() {
+		var from, to string
+		if err := edgeRows.Scan(&from, &to); err != nil {
+			edgeRows.Close()
+			return fmt.Errorf("scan flow edge: %w", err)
+		}
+		if k, ok := stepKeyByID[from]; ok {
+			afterByStep[to] = append(afterByStep[to], k)
+		}
+	}
+	edgeRows.Close()
+	if err := edgeRows.Err(); err != nil {
+		return fmt.Errorf("iterate flow edges: %w", err)
+	}
+
+	var issueIDs, threadIDs []string
+	for _, r := range steps {
+		if r.issueID != "" {
+			issueIDs = append(issueIDs, r.issueID)
+		}
+		if r.threadID != "" {
+			threadIDs = append(threadIDs, r.threadID)
+		}
+	}
+	issues := make(map[string]protocol.Issue)
+	if len(issueIDs) > 0 {
+		irows, err := d.pool.Query(ctx, `SELECT `+issueSelectCols+` FROM issues WHERE id = ANY($1)`, issueIDs)
+		if err != nil {
+			return fmt.Errorf("load flow issues: %w", err)
+		}
+		var list []protocol.Issue
+		for irows.Next() {
+			iss, err := scanIssue(irows)
+			if err != nil {
+				irows.Close()
+				return fmt.Errorf("scan flow issue: %w", err)
+			}
+			list = append(list, iss)
+		}
+		irows.Close()
+		if err := irows.Err(); err != nil {
+			return fmt.Errorf("iterate flow issues: %w", err)
+		}
+		if err := d.hydrateIssues(ctx, list); err != nil {
+			return err
+		}
+		for _, iss := range list {
+			issues[iss.ID] = iss
+			// The issue's assignee rides along with the step threads (one query for both).
+			if iss.AssignedThreadID != "" {
+				threadIDs = append(threadIDs, iss.AssignedThreadID)
+			}
+		}
+	}
+	issueActivity, err := d.issueLastEventAt(ctx, issueIDs)
+	if err != nil {
+		return err
+	}
+	threads := make(map[string]protocol.FlowStepThreadRef)
+	threadActivity := make(map[string]time.Time)
+	if len(threadIDs) > 0 {
+		trows, err := d.pool.Query(ctx, `
+			SELECT id, code, title, status, model_key, archived, last_activity_at
+			FROM threads WHERE id = ANY($1)`, threadIDs)
+		if err != nil {
+			return fmt.Errorf("load flow threads: %w", err)
+		}
+		for trows.Next() {
+			var t protocol.FlowStepThreadRef
+			var status string
+			var last time.Time
+			if err := trows.Scan(&t.ID, &t.Code, &t.Title, &status, &t.ModelKey, &t.Archived, &last); err != nil {
+				trows.Close()
+				return fmt.Errorf("scan flow thread: %w", err)
+			}
+			t.Status = protocol.ThreadStatus(status)
+			t.LastActivityAt = formatTS(last)
+			threads[t.ID] = t
+			threadActivity[t.ID] = last
+		}
+		trows.Close()
+		if err := trows.Err(); err != nil {
+			return fmt.Errorf("iterate flow threads: %w", err)
+		}
+	}
+
+	lastActivity := make(map[string]time.Time)
+	stepActivity := make(map[string]flowStepActivity, len(steps))
+	for _, r := range steps {
+		st := r.step
+		captainID := ""
+		if i, ok := idx[r.flowID]; ok {
+			captainID = flows[i].CaptainID
+		}
+		stepActivity[st.ID] = stepActivityOf(r.updated, issues[r.issueID], issueActivity[r.issueID], r.threadID, captainID, threads, threadActivity)
+		if a := afterByStep[st.ID]; len(a) > 0 {
+			sort.Strings(a)
+			st.After = a
+		}
+		if iss, ok := issues[r.issueID]; ok {
+			st.Issue = &protocol.FlowStepIssueRef{
+				ID: iss.ID, Code: iss.Code, Title: iss.Title, Status: iss.Status, NeedsYou: iss.NeedsYou,
+				SubIssueCount: iss.SubIssueCount, SubIssueDoneCount: iss.SubIssueDoneCount, PRCount: iss.PRCount,
+			}
+			if th, ok := threads[iss.AssignedThreadID]; ok {
+				cp := th
+				st.Issue.Assignee = &cp
+			}
+			for _, l := range iss.Links {
+				if l.Kind == protocol.IssueLinkPR && l.PRURL != "" {
+					st.PRs = append(st.PRs, protocol.FlowStepPR{Repo: l.Repo, Number: l.PRNumber, URL: l.PRURL})
+				}
+			}
+		}
+		if th, ok := threads[r.threadID]; ok {
+			cp := th
+			st.Thread = &cp
+			if t := threadActivity[r.threadID]; t.After(lastActivity[r.flowID]) {
+				lastActivity[r.flowID] = t
+			}
+		}
+		if i, ok := idx[r.flowID]; ok {
+			flows[i].Steps = append(flows[i].Steps, st)
+		}
+	}
+	if err := d.hydrateFlowProposals(ctx, flows, ids, idx); err != nil {
+		return err
+	}
+	now, idleAfter := time.Now(), d.FlowIdleAfter()
+	for i := range flows {
+		deriveFlowStatuses(&flows[i])
+		for j := range flows[i].Steps {
+			st := &flows[i].Steps[j]
+			st.Idle = deriveStepIdle(flows[i].State, *st, stepActivity[st.ID], now, idleAfter)
+		}
+		if t, ok := lastActivity[flows[i].ID]; ok {
+			if t.UTC().Format(time.RFC3339Nano) > flows[i].UpdatedAt {
+				flows[i].LastActivityAt = formatTS(t)
+			}
+		}
+	}
+	return nil
+}
+
+// stepActivityOf gathers what decides whether a step sits idle (TON-205): its own last change,
+// its issue's (fields, plus comments, links and status changes through issue events), and its
+// crew threads' activity and liveness. The captain is never crew: its turns say nothing about
+// this step.
+func stepActivityOf(stepUpdated time.Time, iss protocol.Issue, issueEvent time.Time, threadID, captainID string,
+	threads map[string]protocol.FlowStepThreadRef, threadActivity map[string]time.Time) flowStepActivity {
+	act := flowStepActivity{Last: stepUpdated}
+	bump := func(t time.Time) {
+		if t.After(act.Last) {
+			act.Last = t
+		}
+	}
+	if iss.ID != "" {
+		if t, err := time.Parse(time.RFC3339Nano, iss.UpdatedAt); err == nil {
+			bump(t)
+		}
+		bump(issueEvent)
+	}
+	crew, released := 0, 0
+	for i, tid := range []string{threadID, iss.AssignedThreadID} {
+		if tid == "" || tid == captainID || (i == 1 && tid == threadID) {
+			continue
+		}
+		th, ok := threads[tid]
+		if !ok {
+			continue
+		}
+		crew++
+		bump(threadActivity[tid])
+		switch {
+		case th.Archived:
+			released++
+		case isLiveCrewStatus(th.Status):
+			act.Live = true
+		}
+	}
+	act.Released = crew > 0 && released == crew
+	return act
+}
+
+// issueLastEventAt returns each issue's latest issue event (comments, links, status changes).
+func (d *DB) issueLastEventAt(ctx context.Context, issueIDs []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(issueIDs))
+	if len(issueIDs) == 0 {
+		return out, nil
+	}
+	rows, err := d.pool.Query(ctx, `SELECT issue_id, MAX(created_at) FROM issue_events WHERE issue_id = ANY($1) GROUP BY issue_id`, issueIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load flow issue activity: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, fmt.Errorf("scan flow issue activity: %w", err)
+		}
+		out[id] = at
+	}
+	return out, rows.Err()
+}
+
+// flowEventWriter appends flow_events rows inside the write's transaction.
+type flowEventWriter struct {
+	tx          pgx.Tx
+	flowID      string
+	workspaceID string
+	actor       IssueActor
+	now         time.Time
+	seq         int
+}
+
+func (w *flowEventWriter) emit(ctx context.Context, kind protocol.FlowEventKind, stepKey, from, to string) error {
+	at := w.now.Add(time.Duration(w.seq) * time.Microsecond)
+	w.seq++
+	_, err := w.tx.Exec(ctx, `
+		INSERT INTO flow_events (id, flow_id, workspace_id, kind, actor_kind, actor_id, actor_name,
+			step_key, from_value, to_value, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		uuid.NewString(), w.flowID, w.workspaceID, string(kind), string(w.actor.Kind),
+		strings.TrimSpace(w.actor.ID), strings.TrimSpace(w.actor.Name), stepKey, from, to, at)
+	if err != nil {
+		return fmt.Errorf("insert flow event: %w", err)
+	}
+	return nil
+}
+
+// ListFlowEvents returns a flow's timeline, oldest first (newest 300).
+func (d *DB) ListFlowEvents(ctx context.Context, flowID string) ([]protocol.FlowEvent, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, flow_id, kind, actor_kind, actor_id, actor_name, step_key, from_value, to_value, created_at
+		FROM (
+			SELECT * FROM flow_events WHERE flow_id = $1 ORDER BY created_at DESC LIMIT 300
+		) e ORDER BY created_at ASC`, flowID)
+	if err != nil {
+		return nil, fmt.Errorf("list flow events: %w", err)
+	}
+	defer rows.Close()
+	out := []protocol.FlowEvent{}
+	for rows.Next() {
+		var e protocol.FlowEvent
+		var kind, actorKind string
+		var at time.Time
+		if err := rows.Scan(&e.ID, &e.FlowID, &kind, &actorKind, &e.ActorID, &e.ActorName, &e.StepKey, &e.From, &e.To, &at); err != nil {
+			return nil, fmt.Errorf("scan flow event: %w", err)
+		}
+		e.Kind = protocol.FlowEventKind(kind)
+		e.ActorKind = protocol.IssueActorKind(actorKind)
+		e.CreatedAt = formatTS(at)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// FlowStepRef names a flow step a thread is linked to (for the crew brief).
+type FlowStepRef struct {
+	FlowID    string
+	FlowCode  string
+	FlowTitle string
+	StepKey   string
+	StepTitle string
+	After     []string
+	Next      []string
+}
+
+// ListFlowStepsForThread returns the active flow steps linked to a thread, with the step's
+// predecessors and successors (keys).
+func (d *DB) ListFlowStepsForThread(ctx context.Context, threadID string) ([]FlowStepRef, error) {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" {
+		return nil, nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT f.id, f.code, f.title, s.key, s.title,
+			COALESCE((SELECT array_agg(p.key ORDER BY p.key) FROM flow_edges e JOIN flow_steps p ON p.id = e.from_step_id WHERE e.to_step_id = s.id), '{}'),
+			COALESCE((SELECT array_agg(n.key ORDER BY n.key) FROM flow_edges e JOIN flow_steps n ON n.id = e.to_step_id WHERE e.from_step_id = s.id), '{}')
+		FROM flow_steps s JOIN flows f ON f.id = s.flow_id
+		WHERE s.thread_id = $1 AND f.state = 'active'
+		ORDER BY f.number ASC, s.position ASC`, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("flow steps for thread: %w", err)
+	}
+	defer rows.Close()
+	var out []FlowStepRef
+	for rows.Next() {
+		var r FlowStepRef
+		if err := rows.Scan(&r.FlowID, &r.FlowCode, &r.FlowTitle, &r.StepKey, &r.StepTitle, &r.After, &r.Next); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// LatestOwnerTurn returns the newest turn of a thread a person sent, for a flow's request
+// quote: typed by the owner (no source), or, in an integration thread (withConnector), a chat
+// message delivered by a connector. Crew updates and agent messages never count.
+func (d *DB) LatestOwnerTurn(ctx context.Context, threadID string, withConnector bool) (id string, index int, message string, at time.Time, err error) {
+	err = d.pool.QueryRow(ctx, `
+		SELECT id, turn_index, user_message, created_at
+		FROM turns
+		WHERE thread_id = $1 AND user_message <> ''
+		  AND (source IS NULL OR ($2 AND source->>'kind' = 'connector'))
+		ORDER BY turn_index DESC, created_at DESC
+		LIMIT 1`, threadID, withConnector).Scan(&id, &index, &message, &at)
+	if err != nil {
+		return "", 0, "", time.Time{}, mapNotFound(err)
+	}
+	return id, index, message, at, nil
+}

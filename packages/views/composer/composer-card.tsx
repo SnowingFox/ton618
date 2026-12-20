@@ -1,94 +1,48 @@
 import * as React from "react";
 import { useParams } from "react-router-dom";
 import {
-  ArrowUp,
-  CornerDownLeft,
-  ListTodo,
-  Plus,
-  Square,
-} from "lucide-react";
-import {
   useComposerStore,
   useModels,
-  useTargetSkills,
   useThemeStore,
   type EffortLevel,
   type ExecutionTarget,
   type HarnessId,
   type ModelCatalogEntry,
   type PermissionMode,
-  type SkillEntry,
   type TurnAttachment,
 } from "@ton618/core";
+import { cn, toast } from "@ton618/ui";
 import {
-  AutoHeight,
-  DotGridLoader,
-  HarnessLogo,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-  cn,
-  toast,
-} from "@ton618/ui";
-import { HARNESS_META } from "../common/format";
-import { ModelPicker } from "../model-picker/model-picker";
-import {
-  filterCompatibleModels,
   findModelEntry,
   isModelCompatible,
   isModelSelectable,
   pickCompatibleModel,
   unpickableReason,
 } from "../model-picker/model-compat";
-import type { ComposerAttachmentItem } from "./attachments";
+import { useNavigation } from "../navigation";
 import { useAttachmentIntake } from "./attachment-intake";
+import type { ComposerAttachmentItem } from "./attachments";
 import {
   AttachmentDropOverlay,
   AttachmentFileInput,
   AttachmentLightbox,
   ComposerAttachmentStrip,
 } from "./composer-attachments";
+import { ComposerEditorSurface } from "./composer-editor-surface";
 import {
-  filterSkills,
-  filterSlashCommands,
-  getActiveMentionToken,
-  getActiveSlashToken,
   hasLeadingPlanToken,
-  hasLeadingSideToken,
   prependLeadingPlanToken,
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
   shouldShowComposerRunningIndicator,
   stripLeadingPlanToken,
-  mentionTokensFromAttachments,
-  pruneMentionAttachments,
-  splitMentionSegments,
-  tokenizeComposerText,
   type ComposerSubmitMeta,
-  type ComposerTextSegment,
-  type SlashCommandItem,
-  type SlashMenuEntry,
 } from "./composer-logic";
-import { ContextUsageButton } from "./context-usage-popover";
-import { HarnessMenu } from "./harness-menu";
+import { ComposerToolbar } from "./composer-toolbar";
 import { MentionMenu } from "./mention-menu";
-import { EFFORT_OPTIONS, SlashMenu, type SlashRow } from "./slash-menu";
-import { useNavigation } from "../navigation";
-import {
-  buildMentionRows,
-  mentionAttachment,
-  mentionCategoryPrefix,
-  mentionInsertText,
-  parseMentionQuery,
-  type MentionCategoryId,
-  type MentionEntity,
-  type MentionRow,
-} from "./mention-model";
-import { MentionHoverCard } from "./mention-hover-card";
-import { ComposerMentionChip } from "./mention-chip";
-import { loadRecentMentions, rememberMention } from "./recent-mentions";
-import { isMentionAttachmentKind, toDisplayText, toWireText } from "./mention-tokens";
-import { useMentionEntities } from "./use-mention-entities";
+import { toDisplayText, toWireText } from "./mention-tokens";
+import { SlashMenu } from "./slash-menu";
+import { useComposerMenus } from "./use-composer-menus";
 
 export interface ComposerCardProps {
   /** Controlled text. Omit it and pass `draftKey` to let the card own its draft. */
@@ -145,14 +99,10 @@ export interface ComposerCardProps {
   className?: string;
 }
 
-// Toolbar children only depend on model/harness props, so typing (which
-// re-renders the card) must not re-render them.
-const MemoHarnessMenu = React.memo(HarnessMenu);
-const MemoModelPicker = React.memo(ModelPicker);
-const MemoContextUsageButton = React.memo(ContextUsageButton);
-
 /** A callback whose identity never changes but always calls the latest `fn`. */
-function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+function useStableCallback<A extends unknown[], R>(
+  fn: (...args: A) => R,
+): (...args: A) => R {
   const ref = React.useRef(fn);
   React.useLayoutEffect(() => {
     ref.current = fn;
@@ -160,7 +110,10 @@ function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R): (...a
   return React.useCallback((...args: A) => ref.current(...args), []);
 }
 
-function clampEffort(efforts: readonly EffortLevel[], effort: EffortLevel): EffortLevel {
+function clampEffort(
+  efforts: readonly EffortLevel[],
+  effort: EffortLevel,
+): EffortLevel {
   if (efforts.length === 0 || efforts.includes(effort)) return effort;
   return efforts[Math.min(efforts.length - 1, 2)] ?? efforts[0] ?? effort;
 }
@@ -224,18 +177,9 @@ export function ComposerCard({
   const modelsQuery = useModels();
   const models = modelsQuery.data;
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
-  const backdropRef = React.useRef<HTMLDivElement>(null);
   const slashMenuRef = React.useRef<HTMLDivElement>(null);
 
   const [caretPos, setCaretPos] = React.useState(0);
-  const [menuIndex, setMenuIndex] = React.useState(0);
-  const [menuDismissed, setMenuDismissed] = React.useState(false);
-  const [scrollTop, setScrollTop] = React.useState(0);
-  const [scrollbarGutter, setScrollbarGutter] = React.useState(0);
-  const [hoveredTokenIndex, setHoveredTokenIndex] = React.useState<number | null>(null);
-  const [mentionHover, setMentionHover] = React.useState<{ att: TurnAttachment; rect: DOMRect } | null>(null);
-  const mentionHoverTimer = React.useRef<number | undefined>(undefined);
-  const cardHovered = React.useRef(false);
   const [lightboxId, setLightboxId] = React.useState<string | null>(null);
   const openLightbox = React.useCallback(
     (item: ComposerAttachmentItem) => setLightboxId(item.id),
@@ -254,158 +198,14 @@ export function ComposerCard({
     scopeKey: resolvedThreadId ?? draftKey ?? "__default__",
   });
   const lightboxItem = React.useMemo(
-    () => (lightboxId ? (intake.items.find((item) => item.id === lightboxId) ?? null) : null),
+    () =>
+      lightboxId
+        ? (intake.items.find((item) => item.id === lightboxId) ?? null)
+        : null,
     [lightboxId, intake.items],
   );
   const canRemoveAttachments = Boolean(onRemoveAttachment || onAddAttachment);
-
-  const slashToken = React.useMemo(
-    () => (menuDismissed ? null : getActiveSlashToken(value, caretPos)),
-    [value, caretPos, menuDismissed],
-  );
-
-  const mentionToken = React.useMemo(
-    () =>
-      menuDismissed || slashToken
-        ? null
-        : getActiveMentionToken(value, caretPos),
-    [value, caretPos, menuDismissed, slashToken],
-  );
-
   const effectiveCwd = cwd || target?.defaultCwd;
-  // The category is part of the text (TON-186): `@captain:ton` lists captains matching `ton`,
-  // and picking "Captains" in the menu writes `captain:` after the `@`.
-  const mentionQuery = React.useMemo(
-    () => (mentionToken ? parseMentionQuery(mentionToken.query) : null),
-    [mentionToken],
-  );
-  const mentionCategory: MentionCategoryId | null = mentionQuery?.category ?? null;
-  const mentionSearch = mentionQuery?.query ?? "";
-  const [recentMentions, setRecentMentions] = React.useState<MentionEntity[]>(() => loadRecentMentions());
-  React.useEffect(() => {
-    setMentionHover(null);
-  }, [value]);
-  const mentionData = useMentionEntities({
-    open: Boolean(mentionToken),
-    category: mentionCategory,
-    query: mentionSearch,
-    threadId: resolvedThreadId,
-    targetId: target?.id,
-    cwd: effectiveCwd,
-    harness,
-  });
-  const skillsQuery = useTargetSkills(target?.id, effectiveCwd, harness, {
-    enabled: Boolean(target?.id),
-  });
-  const availableSkills = skillsQuery.data ?? [];
-  const knownSkillNames = React.useMemo(
-    () => new Set(availableSkills.map((sk) => sk.name.toLowerCase())),
-    [availableSkills],
-  );
-
-  // Mentions in the draft are chips: `@`, an icon slot and the name, no prefix (TON-186).
-  const mentionTokens = React.useMemo(
-    () => mentionTokensFromAttachments(attachments, "composer"),
-    [attachments],
-  );
-  const segments = React.useMemo(
-    () => splitMentionSegments(tokenizeComposerText(value, knownSkillNames), mentionTokens),
-    [value, knownSkillNames, mentionTokens],
-  );
-  const hasHighlightedTokens = React.useMemo(
-    () => segments.some((seg) => seg.kind !== "text"),
-    [segments],
-  );
-
-  const hasPlanText = hasLeadingPlanToken(value);
-  const planActive = planMode || hasPlanText;
-  const hasSideText = hasLeadingSideToken(value);
-
-  const filteredCommands = React.useMemo(
-    () =>
-      slashToken && slashToken.isAtStart
-        ? filterSlashCommands(slashToken.query).filter(
-            // A side thread is read-only (no plan mode); `/side` there opens a sibling.
-            (cmd) => !sideThread || (cmd.id !== "plan" && cmd.id !== "new"),
-          )
-        : [],
-    [slashToken, sideThread],
-  );
-  const filteredSkills = React.useMemo(
-    () =>
-      slashToken && !hasSideText
-        ? filterSkills(availableSkills, slashToken.query)
-        : [],
-    [slashToken, hasSideText, availableSkills],
-  );
-  const slashEntries = React.useMemo<SlashMenuEntry[]>(
-    () => [
-      ...filteredCommands.map((command) => ({
-        kind: "command" as const,
-        command,
-      })),
-      ...filteredSkills.map((skill) => ({ kind: "skill" as const, skill })),
-    ],
-    [filteredCommands, filteredSkills],
-  );
-
-  const mentionRows = React.useMemo<MentionRow[]>(
-    () =>
-      mentionToken
-        ? buildMentionRows({
-            query: mentionSearch,
-            category: mentionCategory,
-            entities: mentionData.entities,
-            recent: mentionCategory ? undefined : recentMentions,
-          })
-        : [],
-    [mentionToken, mentionSearch, mentionCategory, mentionData.entities, recentMentions],
-  );
-  const mentionLoading = Boolean(
-    mentionToken &&
-      (mentionCategory
-        ? mentionData.loading[mentionCategory]
-        : mentionSearch.trim() && Object.values(mentionData.loading).some(Boolean)),
-  );
-
-  const [slashSubmenu, setSlashSubmenu] = React.useState<"model" | "reasoning" | null>(null);
-  React.useEffect(() => {
-    if (!slashToken) setSlashSubmenu(null);
-  }, [slashToken]);
-  const slashRows = React.useMemo<SlashRow[]>(() => {
-    if (slashSubmenu === "model") {
-      const q = (slashToken?.query ?? "").replace(/^model\s*/, "").trim().toLowerCase();
-      // One row per model name: the current route wins, then a featured one, then the first.
-      const byName = new Map<string, ModelCatalogEntry>();
-      for (const m of filterCompatibleModels(models ?? [], harness)) {
-        if (m.older) continue;
-        if (q && !m.name.toLowerCase().includes(q) && !m.key.toLowerCase().includes(q)) continue;
-        const key = m.name.trim().toLowerCase();
-        const prev = byName.get(key);
-        const isCurrent = m.key === modelKey && m.routeId === routeId;
-        if (!prev || isCurrent || (!(prev.key === modelKey && prev.routeId === routeId) && m.featured && !prev.featured)) {
-          byName.set(key, m);
-        }
-      }
-      return [...byName.values()]
-        .slice(0, 40)
-        .map((m) => ({ kind: "model" as const, model: m, active: m.key === modelKey && m.routeId === routeId }));
-    }
-    if (slashSubmenu === "reasoning") {
-      const current = findModelEntry(models ?? [], modelKey, routeId);
-      const allowed = current?.efforts && current.efforts.length > 0 ? new Set(current.efforts) : null;
-      return EFFORT_OPTIONS.filter((o) => !allowed || allowed.has(o.id)).map((o) => ({
-        kind: "effort" as const,
-        effort: o.id,
-        label: o.label,
-        active: o.id === effort,
-      }));
-    }
-    return slashEntries.map((e): SlashRow => (e.kind === "command" ? { kind: "command", command: e.command } : { kind: "skill", skill: e.skill }));
-  }, [slashSubmenu, slashToken?.query, models, harness, modelKey, routeId, effort, slashEntries]);
-
-  const slashOpen = Boolean(slashToken && (slashRows.length > 0 || slashSubmenu));
-  const mentionOpen = Boolean(mentionToken);
 
   const hasUploadAttachments = React.useMemo(
     () =>
@@ -459,9 +259,24 @@ export function ComposerCard({
     if (lastAutoFix.current === signature) return;
     lastAutoFix.current = signature;
     const pool = models.filter((m) => !unpickableReason(m));
-    const pick = pickCompatibleModel(pool, harness, { modelKey, routeId }, favorites);
-    if (pick && (pick.key !== modelKey || pick.routeId !== routeId)) applyModel(pick);
-  }, [models, harness, modelKey, routeId, favorites, applyModel, resolvedThreadId]);
+    const pick = pickCompatibleModel(
+      pool,
+      harness,
+      { modelKey, routeId },
+      favorites,
+    );
+    if (pick && (pick.key !== modelKey || pick.routeId !== routeId)) {
+      applyModel(pick);
+    }
+  }, [
+    models,
+    harness,
+    modelKey,
+    routeId,
+    favorites,
+    applyModel,
+    resolvedThreadId,
+  ]);
 
   const focusInputAt = React.useCallback((pos: number) => {
     window.requestAnimationFrame(() => {
@@ -500,292 +315,40 @@ export function ComposerCard({
     }
   }, [planMode, resolvedThreadId, value, onChange, focusInputAt]);
 
-  // ---- Layout -------------------------------------------------------------
-  // Auto-grow textarea height smoothly; keep single line when empty so placeholder never wraps.
-  React.useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    if (!value) {
-      el.style.height = "";
-      setScrollTop(0);
-      setScrollbarGutter(0);
-      return;
-    }
-    el.style.height = "auto";
-    const maxPx = 240;
-    el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
-    const gutter = Math.max(0, el.offsetWidth - el.clientWidth);
-    setScrollbarGutter((prev) => (prev === gutter ? prev : gutter));
-  }, [value]);
+  const menus = useComposerMenus({
+    value,
+    onChange,
+    caretPos,
+    setCaretPos,
+    textareaRef,
+    slashMenuRef,
+    focusInputAt,
+    resolvedThreadId,
+    target,
+    effectiveCwd,
+    harness,
+    models,
+    modelKey,
+    routeId,
+    effort,
+    fastMode,
+    planMode,
+    sideThread,
+    attachments,
+    onAddAttachment,
+    onRemoveAttachment,
+    applyModel,
+    onEffortChange,
+    onFastModeChange,
+    onPlanModeChange,
+    onCompact,
+    onClear,
+    clearIntake: intake.clear,
+    prevPlanModeRef,
+  });
 
-  React.useEffect(() => {
-    if (!hasHighlightedTokens && hoveredTokenIndex !== null) {
-      setHoveredTokenIndex(null);
-    }
-  }, [hasHighlightedTokens, hoveredTokenIndex]);
-
-  React.useEffect(() => {
-    setMenuIndex(0);
-  }, [slashToken?.query, mentionSearch, mentionCategory, slashSubmenu]);
-
-  React.useEffect(() => {
-    if (!slashOpen) return;
-    const active = slashMenuRef.current?.querySelector<HTMLElement>(
-      `[data-slash-idx="${menuIndex}"]`,
-    );
-    active?.scrollIntoView({ block: "nearest" });
-  }, [slashOpen, menuIndex]);
-
-  React.useEffect(() => {
-    if (autoFocus) {
-      textareaRef.current?.focus();
-    }
-  }, [autoFocus]);
-
-  // Hit-test backdrop token rects on mousemove so hovered pure-text tokens
-  // underline natively even though the transparent textarea sits on top.
-  const handleTextareaMouseMove = (
-    event: React.MouseEvent<HTMLTextAreaElement>,
-  ) => {
-    if (!hasHighlightedTokens || !backdropRef.current) {
-      if (hoveredTokenIndex !== null) setHoveredTokenIndex(null);
-      return;
-    }
-    const { clientX, clientY } = event;
-    const nodes = backdropRef.current.querySelectorAll<HTMLElement>(
-      "[data-token-index]",
-    );
-    let hit: number | null = null;
-    for (const node of nodes) {
-      const rects = node.getClientRects();
-      for (let i = 0; i < rects.length; i++) {
-        const r = rects[i];
-        if (
-          r &&
-          clientX >= r.left &&
-          clientX <= r.right &&
-          clientY >= r.top &&
-          clientY <= r.bottom
-        ) {
-          const parsed = Number(node.dataset.tokenIndex);
-          if (!Number.isNaN(parsed)) hit = parsed;
-          break;
-        }
-      }
-      if (hit !== null) break;
-    }
-    if (hit !== hoveredTokenIndex) {
-      setHoveredTokenIndex(hit);
-    }
-    // Hovering a blue @mention opens its card (after a short intent delay).
-    const seg = hit !== null ? segments[hit] : undefined;
-    window.clearTimeout(mentionHoverTimer.current);
-    if (seg && seg.kind === "mention") {
-      const att = attachments.find((a) => a.id === seg.attachmentId);
-      const node = backdropRef.current.querySelector<HTMLElement>(`[data-token-index="${hit}"]`);
-      if (att && node) {
-        const rect = node.getBoundingClientRect();
-        mentionHoverTimer.current = window.setTimeout(() => setMentionHover({ att, rect }), 220);
-        return;
-      }
-    }
-    mentionHoverTimer.current = window.setTimeout(() => {
-      if (!cardHovered.current) setMentionHover(null);
-    }, 160);
-  };
-
-  // ---- Commands, Skills & Input -------------------------------------------
-  const syncPlanModeFromText = (nextText: string) => {
-    const nextHasPlan = hasLeadingPlanToken(nextText);
-    if (nextHasPlan !== planMode) {
-      prevPlanModeRef.current = nextHasPlan;
-      onPlanModeChange(nextHasPlan);
-    }
-  };
-
-  const replaceActiveSlashWithText = (tokenText: string) => {
-    const start = slashToken?.start ?? 0;
-    const before = value.slice(0, start);
-    const after = value.slice(caretPos);
-    const needsSpace = after.length === 0 || !/^\s/.test(after);
-    const inserted = needsSpace ? `${tokenText} ` : tokenText;
-    const nextValue = `${before}${inserted}${after}`;
-    onChange(nextValue);
-    syncPlanModeFromText(nextValue);
-    setMenuDismissed(false);
-    focusInputAt(before.length + inserted.length);
-  };
-
-  const executeSlash = (cmd: SlashCommandItem) => {
-    setMenuDismissed(false);
-    switch (cmd.id) {
-      case "plan":
-        replaceActiveSlashWithText("/plan");
-        return;
-      case "side":
-        replaceActiveSlashWithText("/side");
-        return;
-      case "fast":
-        onChange("");
-        onFastModeChange(!fastMode);
-        textareaRef.current?.focus();
-        return;
-      case "compact":
-        onChange("");
-        onCompact?.();
-        textareaRef.current?.focus();
-        return;
-      case "clear":
-        intake.clear();
-        onChange("");
-        syncPlanModeFromText("");
-        onClear?.();
-        textareaRef.current?.focus();
-        return;
-      case "outcomes":
-        // Leaves `/outcomes ` in the composer: Enter opens the list, a goal after it asks the captain.
-        replaceActiveSlashWithText("/outcomes");
-        return;
-    }
-  };
-
-  const selectSkill = (skill: SkillEntry) => {
-    setMenuDismissed(false);
-    replaceActiveSlashWithText(`/${skill.name}`);
-  };
-
-  /** Leave plan mode from the toolbar icon: drop the leading `/plan` and the mode. */
-  const exitPlanMode = () => {
-    const next = stripLeadingPlanToken(value);
-    if (next !== value) onChange(next);
-    prevPlanModeRef.current = false;
-    if (planMode) onPlanModeChange(false);
-    focusInputAt(0);
-  };
-
-  const executeSlashEntry = (entry: SlashMenuEntry) => {
-    if (entry.kind === "command") {
-      executeSlash(entry.command);
-    } else {
-      selectSkill(entry.skill);
-    }
-  };
-
-  /** Clears the active `/…` token and returns focus to the composer. */
-  const clearSlashToken = () => {
-    const start = slashToken?.start ?? 0;
-    const before = value.slice(0, start);
-    const after = value.slice(caretPos);
-    onChange(`${before}${after.replace(/^\s/, "")}`);
-    setSlashSubmenu(null);
-    focusInputAt(before.length);
-  };
-
-  const selectSlashRow = (row: SlashRow) => {
-    switch (row.kind) {
-      case "command":
-        if (row.command.id === "model" || row.command.id === "reasoning") {
-          setSlashSubmenu(row.command.id);
-          setMenuIndex(0);
-          return;
-        }
-        if (row.command.id === "new") {
-          clearSlashToken();
-          nav.push("/new");
-          return;
-        }
-        executeSlash(row.command);
-        return;
-      case "skill":
-        selectSkill(row.skill);
-        return;
-      case "model":
-        applyModel(row.model);
-        clearSlashToken();
-        return;
-      case "effort":
-        onEffortChange(row.effort);
-        clearSlashToken();
-        return;
-    }
-  };
-
-  const insertMention = (entity: MentionEntity) => {
-    if (!mentionToken) return;
-    const before = value.slice(0, mentionToken.start);
-    const after = value.slice(caretPos);
-    const text = mentionInsertText(entity);
-    onChange(`${before}${text}${after.replace(/^ /, "")}`);
-    if (onAddAttachment) onAddAttachment(mentionAttachment(entity));
-    rememberMention(entity);
-    setRecentMentions(loadRecentMentions());
-    focusInputAt(before.length + text.length);
-  };
-
-  /**
-   * Opens a category by writing its prefix after the `@` (`@captain:`), or goes back to the
-   * category list by removing it. Drilling in starts a fresh search inside the category.
-   */
-  const setMentionCategory = (category: MentionCategoryId | null) => {
-    if (!mentionToken) return;
-    const before = value.slice(0, mentionToken.start + 1);
-    const after = value.slice(caretPos);
-    const typed = category ? mentionCategoryPrefix(category) : "";
-    onChange(`${before}${typed}${after}`);
-    setMenuIndex(0);
-    focusInputAt(before.length + typed.length);
-  };
-
-  const selectMentionRow = (row: MentionRow) => {
-    if (row.kind === "category") {
-      setMentionCategory(row.category.id);
-      return;
-    }
-    insertMention(row.entity);
-  };
-
-  /** A mention chip the caret touches from the given side (Backspace: it ends at the caret). */
-  const chipAt = (pos: number, side: "before" | "after") =>
-    segments.find(
-      (seg): seg is Extract<ComposerTextSegment, { kind: "mention" }> =>
-        seg.kind === "mention" && Boolean(seg.attachmentId) && (side === "before" ? seg.end === pos : seg.start === pos),
-    );
-
-  /** Backspace/Delete next to a chip removes the whole chip (it is one token, not letters). */
-  const deleteChip = (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (event.key !== "Backspace" && event.key !== "Delete") return false;
-    if (event.metaKey || event.ctrlKey || event.altKey) return false;
-    const el = event.currentTarget;
-    if (el.selectionStart !== el.selectionEnd) return false;
-    const seg = chipAt(el.selectionStart, event.key === "Backspace" ? "before" : "after");
-    if (!seg) return false;
-    event.preventDefault();
-    const next = `${value.slice(0, seg.start)}${value.slice(seg.end)}`;
-    pruneMentions(next, seg.attachmentId);
-    onChange(next);
-    focusInputAt(seg.start);
-    return true;
-  };
-
-  /** The arrow key that moved the caret last, so it steps over a chip the way it was going. */
-  const caretKeyRef = React.useRef<string | null>(null);
-
-  /**
-   * A collapsed caret never rests inside a chip: Left/Right step over it, anything else (a
-   * click) lands on the nearer edge.
-   */
-  const snapCaretOutOfChip = (el: HTMLTextAreaElement): number => {
-    const key = caretKeyRef.current;
-    caretKeyRef.current = null;
-    const pos = el.selectionStart ?? 0;
-    if (pos !== el.selectionEnd) return pos;
-    const seg = segments.find((s) => s.kind === "mention" && s.attachmentId && pos > s.start && pos < s.end);
-    if (!seg) return pos;
-    const target =
-      key === "ArrowLeft" ? seg.start : key === "ArrowRight" ? seg.end : pos - seg.start < seg.end - pos ? seg.start : seg.end;
-    el.setSelectionRange(target, target);
-    return target;
-  };
+  const hasPlanText = hasLeadingPlanToken(value);
+  const planActive = planMode || hasPlanText;
 
   // A draft put back in the composer from outside (a rewind, a failed send) holds the sent
   // `@captain:ton618` tokens: show them as chips again. Never while typing: a half-typed `@op`
@@ -793,30 +356,20 @@ export function ComposerCard({
   React.useEffect(() => {
     if (value === ownValueRef.current) return;
     ownValueRef.current = value;
-    if (!value.includes("@") || mentionTokens.size === 0) return;
+    if (!value.includes("@") || menus.mentionTokens.size === 0) return;
     const display = toDisplayText(value, attachments);
     if (display !== value) onChange(display);
-  }, [value, attachments, mentionTokens, onChange]);
-
-  const pruneMentions = useStableCallback((text: string, removedId?: string) => {
-    if (!onRemoveAttachment) return;
-    const kept = new Set(pruneMentionAttachments(text, attachments, removedId).map((a) => a.id));
-    for (const att of attachments) {
-      if (!kept.has(att.id)) onRemoveAttachment(att.id);
-    }
-  });
+  }, [value, attachments, menus.mentionTokens, onChange]);
 
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const next = event.target.value;
     if (intake.isWaitingToSend) intake.cancelQueuedSend();
-    if (mentionTokens.size > 0) pruneMentions(next);
-    window.clearTimeout(mentionHoverTimer.current);
-    setMentionHover(null);
+    if (menus.mentionTokens.size > 0) menus.pruneMentions(next);
     const caret = event.target.selectionStart ?? next.length;
     onChange(next);
-    syncPlanModeFromText(next);
+    menus.syncPlanModeFromText(next);
     setCaretPos(caret);
-    setMenuDismissed(false);
+    menus.setMenuDismissed(false);
   };
 
   const submitAction = React.useMemo(
@@ -825,9 +378,9 @@ export function ComposerCard({
         value,
         isStreaming,
         hasAttachments: hasUploadAttachments,
-        availableSkills,
+        availableSkills: menus.availableSkills,
       }),
-    [value, isStreaming, hasUploadAttachments, availableSkills],
+    [value, isStreaming, hasUploadAttachments, menus.availableSkills],
   );
 
   const hasValidModel = React.useMemo(() => {
@@ -852,7 +405,7 @@ export function ComposerCard({
       case "none":
         return;
       case "slash":
-        executeSlash(submitAction.command);
+        menus.executeSlash(submitAction.command);
         return;
       case "side":
         onChange("");
@@ -896,7 +449,7 @@ export function ComposerCard({
   const triggerPrimaryAction = () => {
     if (submitAction.type === "none") return;
     if (submitAction.type === "slash") {
-      executeSlash(submitAction.command);
+      menus.executeSlash(submitAction.command);
       return;
     }
     if (submitAction.type === "submit" && !hasValidModel) {
@@ -915,93 +468,12 @@ export function ComposerCard({
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
       return;
     }
-
-    if (slashOpen) {
-      const count = slashRows.length;
-      if (event.key === "ArrowDown" && count > 0) {
-        event.preventDefault();
-        setMenuIndex((i) => (i + 1) % count);
-        return;
-      }
-      if (event.key === "ArrowUp" && count > 0) {
-        event.preventDefault();
-        setMenuIndex((i) => (i - 1 + count) % count);
-        return;
-      }
-      if ((event.key === "Enter" || event.key === "Tab") && count > 0) {
-        event.preventDefault();
-        const row = slashRows[Math.min(menuIndex, count - 1)];
-        if (row) selectSlashRow(row);
-        return;
-      }
-      if (event.key === "ArrowRight" && count > 0) {
-        const row = slashRows[Math.min(menuIndex, count - 1)];
-        if (row?.kind === "command" && row.command.submenu) {
-          event.preventDefault();
-          selectSlashRow(row);
-          return;
-        }
-      }
-      if (slashSubmenu && event.key === "ArrowLeft") {
-        event.preventDefault();
-        setSlashSubmenu(null);
-        setMenuIndex(0);
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        if (slashSubmenu) {
-          setSlashSubmenu(null);
-          setMenuIndex(0);
-        } else {
-          setMenuDismissed(true);
-        }
-        return;
-      }
-    }
-
-    if (mentionOpen) {
-      const count = mentionRows.length;
-      if (event.key === "ArrowDown" && count > 0) {
-        event.preventDefault();
-        setMenuIndex((i) => (i + 1) % count);
-        return;
-      }
-      if (event.key === "ArrowUp" && count > 0) {
-        event.preventDefault();
-        setMenuIndex((i) => (i - 1 + count) % count);
-        return;
-      }
-      if ((event.key === "Enter" || event.key === "Tab") && count > 0) {
-        event.preventDefault();
-        const row = mentionRows[Math.min(menuIndex, count - 1)];
-        if (row) selectMentionRow(row);
-        return;
-      }
-      if (event.key === "ArrowRight" && count > 0) {
-        const row = mentionRows[Math.min(menuIndex, count - 1)];
-        if (row?.kind === "category") {
-          event.preventDefault();
-          selectMentionRow(row);
-          return;
-        }
-      }
-      // `@captain:` with nothing after it: Backspace backs out of the category (drops `captain:`).
-      if (mentionCategory && event.key === "Backspace" && !mentionSearch) {
-        event.preventDefault();
-        setMentionCategory(null);
-        return;
-      }
-      // Escape only closes the menu: what was typed (`@captain:ops`) stays as text.
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setMenuDismissed(true);
-        return;
-      }
-    }
-
-    if (deleteChip(event)) return;
-    caretKeyRef.current = event.key === "ArrowLeft" || event.key === "ArrowRight" ? event.key : null;
+    if (menus.handleMenuKeyDown(event)) return;
+    if (menus.deleteChip(event)) return;
+    menus.caretKeyRef.current =
+      event.key === "ArrowLeft" || event.key === "ArrowRight"
+        ? event.key
+        : null;
 
     if (event.key === "Escape" && intake.isWaitingToSend) {
       event.preventDefault();
@@ -1044,7 +516,7 @@ export function ComposerCard({
     <div
       data-slot="composer-card"
       data-plan-mode={hasPlanText || undefined}
-      data-side-mode={hasSideText || undefined}
+      data-side-mode={menus.hasSideText || undefined}
       data-streaming={isStreaming || undefined}
       data-docked={docked || undefined}
       {...intake.dropZoneProps}
@@ -1069,47 +541,44 @@ export function ComposerCard({
       {intake.isDraggingFiles && <AttachmentDropOverlay />}
 
       {/* Floating Slash Commands & Skills Popup */}
-      {slashOpen && (
+      {menus.slashOpen && (
         <SlashMenu
           menuRef={slashMenuRef}
-          rows={slashRows}
-          highlighted={Math.min(menuIndex, Math.max(0, slashRows.length - 1))}
-          submenuTitle={slashSubmenu === "model" ? "Model" : slashSubmenu === "reasoning" ? "Reasoning" : undefined}
-          onHighlight={setMenuIndex}
-          onSelect={selectSlashRow}
+          rows={menus.slashRows}
+          highlighted={Math.min(
+            menus.menuIndex,
+            Math.max(0, menus.slashRows.length - 1),
+          )}
+          submenuTitle={
+            menus.slashSubmenu === "model"
+              ? "Model"
+              : menus.slashSubmenu === "reasoning"
+                ? "Reasoning"
+                : undefined
+          }
+          onHighlight={menus.setMenuIndex}
+          onSelect={menus.selectSlashRow}
           onBack={() => {
-            setSlashSubmenu(null);
-            setMenuIndex(0);
+            menus.setSlashSubmenu(null);
+            menus.setMenuIndex(0);
             textareaRef.current?.focus();
           }}
         />
       )}
 
-      {mentionHover && !mentionOpen && !slashOpen && (
-        <MentionHoverCard
-          attachment={mentionHover.att}
-          anchor={mentionHover.rect}
-          onMouseEnter={() => {
-            cardHovered.current = true;
-            window.clearTimeout(mentionHoverTimer.current);
-          }}
-          onMouseLeave={() => {
-            cardHovered.current = false;
-            setMentionHover(null);
-          }}
-        />
-      )}
-
       {/* Floating categorized @ mention menu */}
-      {mentionOpen && (
+      {menus.mentionOpen && (
         <MentionMenu
-          rows={mentionRows}
-          category={mentionCategory}
-          highlighted={Math.min(menuIndex, Math.max(0, mentionRows.length - 1))}
-          loading={mentionLoading}
-          onHighlight={setMenuIndex}
-          onSelectRow={selectMentionRow}
-          onBack={() => setMentionCategory(null)}
+          rows={menus.mentionRows}
+          category={menus.mentionCategory}
+          highlighted={Math.min(
+            menus.menuIndex,
+            Math.max(0, menus.mentionRows.length - 1),
+          )}
+          loading={menus.mentionLoading}
+          onHighlight={menus.setMenuIndex}
+          onSelectRow={menus.selectMentionRow}
+          onBack={() => menus.setMentionCategory(null)}
         />
       )}
 
@@ -1121,259 +590,52 @@ export function ComposerCard({
         onPreview={openLightbox}
       />
 
-      {/* Editable textarea with pixel-aligned inline color/underline syntax highlight. The box
-          eases to the textarea's new height as lines are added or cleared (TON-161). */}
-      <AutoHeight innerClassName="relative">
-        {hasHighlightedTokens && (
-          <div
-            ref={backdropRef}
-            aria-hidden="true"
-            data-slot="composer-highlight-backdrop"
-            style={{
-              transform: scrollTop > 0 ? `translateY(${-scrollTop}px)` : undefined,
-              paddingRight:
-                scrollbarGutter > 0 ? `${14 + scrollbarGutter}px` : undefined,
-            }}
-            className="pointer-events-none absolute inset-x-0 top-0 z-0 px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] whitespace-pre-wrap break-words text-foreground max-sm:px-3 max-sm:pt-2 max-sm:pb-1"
-          >
-            {segments.map((seg, idx) => {
-              const chipAttachment =
-                seg.kind === "mention" ? attachments.find((a) => a.id === seg.attachmentId) : undefined;
-              return seg.kind === "text" ? (
-                <React.Fragment key={idx}>{seg.text}</React.Fragment>
-              ) : seg.kind === "mention" && chipAttachment ? (
-                <ComposerMentionChip
-                  key={idx}
-                  text={seg.text}
-                  kind={seg.mentionKind}
-                  attachment={chipAttachment}
-                  tokenIndex={idx}
-                  hovered={hoveredTokenIndex === idx}
-                />
-              ) : (
-                <span
-                  key={idx}
-                  data-token-index={idx}
-                  data-token-kind={seg.kind}
-                  className={cn(
-                    (seg.kind === "plan" || seg.kind === "outcomes") && "text-token-plan",
-                    seg.kind === "btw" && "text-token-btw",
-                    seg.kind === "skill" && "text-token-skill",
-                    hoveredTokenIndex === idx &&
-                      "underline decoration-[1.5px] underline-offset-[3px]",
-                  )}
-                >
-                  {seg.text}
-                </span>
-              );
-            })}
-            {value.endsWith("\n") ? "​" : null}
-          </div>
-        )}
+      <ComposerEditorSurface
+        textareaRef={textareaRef}
+        value={value}
+        placeholder={effectivePlaceholder}
+        autoFocus={autoFocus}
+        attachments={attachments}
+        segments={menus.segments}
+        hasHighlightedTokens={menus.hasHighlightedTokens}
+        menusOpen={menus.mentionOpen || menus.slashOpen}
+        onChange={handleInputChange}
+        onPaste={intake.onPaste}
+        onSelect={(el) => setCaretPos(menus.snapCaretOutOfChip(el))}
+        onKeyDown={handleKeyDown}
+      />
 
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          value={value}
-          onChange={handleInputChange}
-          onPaste={intake.onPaste}
-          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-          onMouseMove={handleTextareaMouseMove}
-          onMouseLeave={() => {
-            if (hoveredTokenIndex !== null) setHoveredTokenIndex(null);
-            window.clearTimeout(mentionHoverTimer.current);
-            mentionHoverTimer.current = window.setTimeout(() => {
-              if (!cardHovered.current) setMentionHover(null);
-            }, 160);
-          }}
-          onSelect={(e) => {
-            setCaretPos(snapCaretOutOfChip(e.currentTarget));
-          }}
-          onKeyDown={handleKeyDown}
-          placeholder={effectivePlaceholder}
-          className={cn(
-            "relative z-10 block max-h-60 min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] text-foreground placeholder:truncate placeholder:text-muted-foreground-2 outline-none max-sm:max-h-36 max-sm:min-h-[38px] max-sm:px-3 max-sm:pt-2 max-sm:pb-1",
-            value ? "whitespace-pre-wrap break-words" : "overflow-hidden whitespace-nowrap text-ellipsis",
-            hasHighlightedTokens &&
-              "[-webkit-text-fill-color:transparent] caret-foreground [&::placeholder]:[-webkit-text-fill-color:var(--muted-foreground-2)]",
-          )}
-        />
-      </AutoHeight>
-
-      {/* Bottom Toolbar: single row, progressive collapse by container width */}
-      <div
-        data-slot="composer-toolbar"
-        className="flex flex-nowrap items-center justify-between gap-1.5 px-2 pb-1.5"
-      >
-        <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-0.5 sm:gap-1">
-          {onAddAttachment && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onClick={intake.openFilePicker}
-                    aria-label="Attach images or files"
-                    data-slot="composer-attach-button"
-                    className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
-                  />
-                }
-              >
-                <Plus className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipContent side="top">Attach images or files</TooltipContent>
-            </Tooltip>
-          )}
-
-          {planActive && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={exitPlanMode}
-                    aria-label="Exit plan mode"
-                    data-slot="composer-plan-indicator"
-                    className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-token-plan transition-colors outline-none hover:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40"
-                  />
-                }
-              >
-                <ListTodo className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipContent side="top">Plan mode · click to exit</TooltipContent>
-            </Tooltip>
-          )}
-
-          {sideThread ? (
-            <span
-              data-slot="composer-harness-locked"
-              title={`${HARNESS_META[harness]?.label ?? "Agent"} · same as the main thread. Read-only: it can look and answer, not change files.`}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 pr-1 pl-1.5 text-muted-foreground-2"
-            >
-              <HarnessLogo harness={harness} size={15} />
-              <span className="text-[11.5px] whitespace-nowrap @max-[300px]/composer:hidden">Read-only</span>
-            </span>
-          ) : (
-            <MemoHarnessMenu harness={harness} target={target} onSelect={handleHarnessSelect} />
-          )}
-
-          <span
-            className="h-3.5 w-px shrink-0 bg-border-1 @max-[256px]/composer:hidden"
-            aria-hidden="true"
-          />
-
-          <MemoModelPicker
-            harness={harness}
-            targetId={target?.id}
-            modelKey={modelKey}
-            routeId={routeId}
-            effort={effort}
-            fastMode={fastMode}
-            onSelectModel={stableSelectModel}
-            onEffortChange={stableEffortChange}
-            onFastModeChange={stableFastModeChange}
-          />
-        </div>
-
-        {/* Right Controls: context ring + primary action. While a turn runs: Stop with an empty
-            input; with a steer typed, Send plus the pixel loader beside it, so the composer always
-            says the turn is live (TON-138). The loader is not a button: a mistap next to Send
-            must never cancel the turn. */}
-        <div className="flex shrink-0 items-center gap-1.5">
-          <MemoContextUsageButton
-            threadId={resolvedThreadId}
-            onCompact={onCompact ? stableCompact : undefined}
-          />
-
-          {showRunningIndicator && (
-            <span
-              data-slot="composer-running-indicator"
-              title="Working. Your message steers without interrupting"
-              className="inline-flex size-7 shrink-0 items-center justify-center text-muted-foreground-1"
-            >
-              <DotGridLoader size={11} label="Working" />
-            </span>
-          )}
-
-          {primaryControl === "stop" ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onClick={onCancel}
-                    aria-label="Stop turn"
-                    data-slot="composer-stop-button"
-                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-secondary text-foreground outline-none transition-colors hover:bg-secondary-hover focus-visible:ring-1 focus-visible:ring-ring/40"
-                  />
-                }
-              >
-                <Square className="size-2.5 fill-current" />
-              </TooltipTrigger>
-              <TooltipContent side="top">Stop</TooltipContent>
-            </Tooltip>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    disabled={!canSend && !intake.isWaitingToSend}
-                    onClick={
-                      intake.isWaitingToSend ? intake.cancelQueuedSend : triggerPrimaryAction
-                    }
-                    aria-label={
-                      intake.isWaitingToSend
-                        ? "Preparing attachments to send"
-                        : hasSideText
-                          ? "Open side chat"
-                          : isStreaming
-                            ? "Send without interrupting"
-                            : "Send message"
-                    }
-                    data-slot="composer-send-button"
-                    data-preparing={intake.isWaitingToSend || undefined}
-                    className={cn(
-                      // TON-171: no black fill. Ready = a white plate with a hairline; idle = muted.
-                      "inline-flex size-7 items-center justify-center rounded-full border-[0.5px] transition-[color,background-color,border-color,box-shadow] duration-100 outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
-                      canSend || intake.isWaitingToSend
-                        ? "cursor-pointer border-[0.5px] border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover"
-                        : "cursor-not-allowed border-transparent bg-secondary text-muted-foreground-3",
-                    )}
-                  />
-                }
-              >
-                {intake.isWaitingToSend ? (
-                  <DotGridLoader size={12} label="Preparing attachments" />
-                ) : (
-                  <ArrowUp className="size-4" />
-                )}
-              </TooltipTrigger>
-              <TooltipContent side="top">
-                <span className="inline-flex items-center gap-1">
-                  <span>
-                    {intake.isWaitingToSend
-                      ? "Preparing attachments… (click or Esc to cancel)"
-                      : hasSideText
-                        ? "Open side chat (/side)"
-                        : requiresModel && !hasValidModel
-                          ? "Select a model to send"
-                          : isStreaming
-                            ? "Steer without interrupting"
-                            : enterToSend
-                              ? "Send"
-                              : "Send (Cmd+Enter)"}
-                  </span>
-                  {!intake.isWaitingToSend && !(requiresModel && !hasValidModel) && (
-                    <CornerDownLeft className="size-3" />
-                  )}
-                </span>
-              </TooltipContent>
-            </Tooltip>
-          )}
-        </div>
-      </div>
+      <ComposerToolbar
+        canAttach={Boolean(onAddAttachment)}
+        onOpenFilePicker={intake.openFilePicker}
+        planActive={planActive}
+        onExitPlanMode={menus.exitPlanMode}
+        sideThread={sideThread}
+        harness={harness}
+        target={target}
+        onHarnessSelect={handleHarnessSelect}
+        modelKey={modelKey}
+        routeId={routeId}
+        effort={effort}
+        fastMode={fastMode}
+        onSelectModel={stableSelectModel}
+        onEffortChange={stableEffortChange}
+        onFastModeChange={stableFastModeChange}
+        resolvedThreadId={resolvedThreadId}
+        onCompact={onCompact ? stableCompact : undefined}
+        showRunningIndicator={showRunningIndicator}
+        primaryControl={primaryControl}
+        onCancel={onCancel}
+        canSend={canSend}
+        isWaitingToSend={intake.isWaitingToSend}
+        onCancelQueuedSend={intake.cancelQueuedSend}
+        onTriggerPrimaryAction={triggerPrimaryAction}
+        hasSideText={menus.hasSideText}
+        isStreaming={isStreaming}
+        requiresModel={requiresModel}
+        hasValidModel={hasValidModel}
+        enterToSend={enterToSend}
+      />
 
       <AttachmentLightbox
         attachment={lightboxItem}
