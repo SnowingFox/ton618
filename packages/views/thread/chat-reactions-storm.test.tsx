@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import * as React from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -9,6 +9,7 @@ import {
   queryKeys,
   seedThreadDetailReactions,
   useThread,
+  useWorkspaceStore,
   type PlatformAdapter,
   type ThreadDetail,
   type TurnReaction,
@@ -250,12 +251,17 @@ beforeAll(() => {
   });
 });
 
+beforeEach(() => {
+  useWorkspaceStore.getState().clear();
+});
+
 afterEach(() => {
   for (const root of activeRoots) {
     flushSync(() => root.unmount());
   }
   activeRoots = [];
   globalThis.fetch = origFetch;
+  useWorkspaceStore.getState().clear();
 });
 
 afterAll(async () => {
