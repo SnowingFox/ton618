@@ -1,0 +1,338 @@
+import * as React from "react";
+import {
+  ADMIN_ONLY_HINT,
+  useCanChangeWorkspaceConfig,
+  useDeleteProject,
+  useUpdateProject,
+  type HarnessId,
+  type Project,
+} from "@ton618/core";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  HarnessLogo,
+  Input,
+  Pressable,
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+  Textarea,
+  cn,
+  toast,
+} from "@ton618/ui";
+import { AdminOnlyNote } from "../common/admin-only-note";
+import { HARNESS_META, HARNESS_ORDER } from "../common/format";
+
+const ACCENT_SWATCHES = [
+  "",
+  "#2563eb",
+  "#0f766e",
+  "#7c3aed",
+  "#d97706",
+  "#dc2626",
+  "#059669",
+];
+
+export interface ProjectSettingsTabProps {
+  project: Project;
+  onDeleted: () => void;
+}
+
+export function ProjectSettingsTab({
+  project,
+  onDeleted,
+}: ProjectSettingsTabProps): React.JSX.Element {
+  const updateProject = useUpdateProject();
+  const deleteProject = useDeleteProject();
+  // TON-126: harness, instructions, setup script and delete affect every member's agents here.
+  const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
+
+  const [name, setName] = React.useState(project.name);
+  const [description, setDescription] = React.useState(project.description ?? "");
+  const [defaultBranch, setDefaultBranch] = React.useState(
+    project.defaultBranch ?? "",
+  );
+  const [defaultHarness, setDefaultHarness] = React.useState<HarnessId>(
+    project.defaultHarness ?? "claude-code",
+  );
+  const [setupScript, setSetupScript] = React.useState(project.setupScript ?? "");
+  const [instructions, setInstructions] = React.useState(
+    project.instructions ?? "",
+  );
+  const [color, setColor] = React.useState(project.color ?? "");
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    setName(project.name);
+    setDescription(project.description ?? "");
+    setDefaultBranch(project.defaultBranch ?? "");
+    setDefaultHarness(project.defaultHarness ?? "claude-code");
+    setSetupScript(project.setupScript ?? "");
+    setInstructions(project.instructions ?? "");
+    setColor(project.color ?? "");
+  }, [project]);
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      toast.error("Project name is required");
+      return;
+    }
+    updateProject.mutate(
+      {
+        id: project.id,
+        patch: {
+          name: name.trim(),
+          description: description.trim(),
+          defaultBranch: defaultBranch.trim(),
+          color,
+          ...(isAdmin ? { defaultHarness, setupScript, instructions } : {}),
+        },
+      },
+      {
+        onSuccess: () => toast.success("Project settings saved"),
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleDelete = () => {
+    deleteProject.mutate(project.id, {
+      onSuccess: () => {
+        setConfirmDeleteOpen(false);
+        toast.success(`Deleted project "${project.name}"`);
+        onDeleted();
+      },
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-6">
+      <form onSubmit={handleSave} className="flex flex-col gap-6">
+        <SettingsSection
+          title="General"
+          description="Identity, repository branch, and default coding agent."
+        >
+          <SettingsCard>
+            <SettingsRow
+              title="Name"
+              description="Displayed in navigation, project cards, and thread headers."
+              className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
+              control={
+                <Input
+                  id="proj-name"
+                  aria-label="Name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full sm:w-64"
+                />
+              }
+            />
+            <SettingsRow
+              title="Default branch"
+              description="Base branch used when creating new threads or worktrees."
+              className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
+              control={
+                <Input
+                  id="proj-branch"
+                  aria-label="Default branch"
+                  value={defaultBranch}
+                  onChange={(e) => setDefaultBranch(e.target.value)}
+                  placeholder="main"
+                  className="w-full font-mono sm:w-64"
+                />
+              }
+            />
+            <SettingsRow
+              title="Description"
+              description="Short summary shown in project cards and hover previews."
+              stacked
+              control={
+                <Input
+                  id="proj-desc"
+                  aria-label="Description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Short summary shown in project cards and hover previews"
+                />
+              }
+            />
+            <SettingsRow
+              title="Default harness"
+              description={
+                isAdmin
+                  ? "Pre-selected coding agent for new threads in this project."
+                  : <>Pre-selected coding agent for new threads in this project. <span className="text-muted-foreground-3">{ADMIN_ONLY_HINT}.</span></>
+              }
+              className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
+              control={
+                <div className="inline-flex w-fit rounded-md bg-secondary p-0.5">
+                  {HARNESS_ORDER.map((h) => {
+                    const active = defaultHarness === h;
+                    return (
+                      <Pressable
+                        key={h}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={!isAdmin}
+                        onClick={() => setDefaultHarness(h)}
+                        className={cn(
+                          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-default",
+                          !isAdmin && !active
+                            ? "opacity-50 disabled:opacity-50"
+                            : "disabled:opacity-100",
+                          active
+                            ? "bg-card text-foreground shadow-plate"
+                            : "text-muted-foreground-1 hover:text-foreground",
+                        )}
+                      >
+                        <HarnessLogo harness={h} size={13} />
+                        <span>{HARNESS_META[h].label}</span>
+                      </Pressable>
+                    );
+                  })}
+                </div>
+              }
+            />
+            <SettingsRow
+              title="Monogram accent"
+              description="Subtle tint applied to the project badge."
+              control={
+                <div className="flex items-center gap-2">
+                  {ACCENT_SWATCHES.map((swatch) => {
+                    const selected = color === swatch;
+                    return (
+                      <Pressable
+                        key={swatch || "neutral"}
+                        type="button"
+                        aria-label={swatch ? `Color ${swatch}` : "Neutral"}
+                        aria-pressed={selected}
+                        onClick={() => setColor(swatch)}
+                        style={swatch ? { backgroundColor: swatch } : undefined}
+                        className={cn(
+                          "size-5 cursor-pointer rounded-full border-[0.5px] transition-transform outline-none focus-visible:ring-0",
+                          !swatch && "bg-secondary",
+                          selected
+                            ? "scale-110 border-transparent ring-2 ring-foreground/65 ring-offset-2 ring-offset-card"
+                            : "border-border-2 hover:scale-105",
+                        )}
+                      />
+                    );
+                  })}
+                </div>
+              }
+            />
+          </SettingsCard>
+        </SettingsSection>
+
+        <SettingsSection
+          title="Context & environment"
+          description="Instructions and bootstrap commands applied to new threads."
+        >
+          <SettingsCard>
+            <SettingsRow
+              title="System instructions"
+              description="Optional conventions injected into every thread in this project."
+              stacked
+              control={
+                <Textarea
+                  id="proj-instructions"
+                  aria-label="System instructions"
+                  rows={4}
+                  readOnly={!isAdmin}
+                  disabled={!isAdmin}
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  placeholder="Optional conventions injected into every thread in this project..."
+                />
+              }
+            />
+            <SettingsRow
+              title="Setup script"
+              description="Optional shell command run when initializing a new worktree."
+              stacked
+              control={
+                <Textarea
+                  id="proj-setup"
+                  aria-label="Setup script"
+                  rows={2}
+                  readOnly={!isAdmin}
+                  disabled={!isAdmin}
+                  value={setupScript}
+                  onChange={(e) => setSetupScript(e.target.value)}
+                  placeholder="Optional shell command run when initializing a new worktree..."
+                  className="font-mono text-caption"
+                />
+              }
+            />
+            <div className="flex items-center justify-between gap-3 px-4 py-3">
+              {isAdmin ? <span /> : <AdminOnlyNote />}
+              <Button variant="plate" type="submit" size="sm" disabled={updateProject.isPending}>
+                {updateProject.isPending ? "Saving..." : "Save changes"}
+              </Button>
+            </div>
+          </SettingsCard>
+        </SettingsSection>
+      </form>
+
+      {isAdmin && (
+        <SettingsSection title="Danger zone">
+          <SettingsCard>
+            <SettingsRow
+              title="Delete project"
+              description="Removes the project registration from Ton618. Local files and git history on disk are never deleted."
+              control={
+                <Button
+                  type="button"
+                  variant="destructiveGhost"
+                  size="sm"
+                  disabled={deleteProject.isPending}
+                  onClick={() => setConfirmDeleteOpen(true)}
+                >
+                  Delete project
+                </Button>
+              }
+            />
+          </SettingsCard>
+        </SettingsSection>
+      )}
+
+      <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {project.name}?</DialogTitle>
+            <DialogDescription>
+              Removes this project registration from Ton618. Local files, git
+              history, and existing thread records are never deleted.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmDeleteOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={deleteProject.isPending}
+              onClick={handleDelete}
+            >
+              {deleteProject.isPending ? "Deleting…" : "Delete project"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
