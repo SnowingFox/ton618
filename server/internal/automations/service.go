@@ -289,7 +289,7 @@ func (s *Service) fireTrigger(ctx context.Context, t db.DueTrigger, now time.Tim
 		return
 	}
 	a, err := s.db.GetAutomationAnyWorkspace(ctx, t.AutomationID)
-	if err != nil {
+	if err != nil || !a.Enabled || (a.Approval != "" && a.Approval != string(protocol.AutomationApprovalApproved)) {
 		return
 	}
 	if _, err := s.Launch(ctx, a, LaunchInput{
@@ -402,10 +402,10 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 
 	if s.hooks.CheckRunAs != nil {
 		if err := s.hooks.CheckRunAs(ctx, a); err != nil {
-			reason := err.Error()
-			_ = s.db.DisableAutomation(ctx, a.ID, reason)
+			_ = s.db.DisableAutomation(ctx, a.ID, err.Error())
 			s.broadcastAutomation(ctx, a.WorkspaceID, a.ID)
-			return fail(reason, false)
+			a.NotifyOnFailure = false
+			return fail(err.Error(), false)
 		}
 	}
 	if s.hooks.Send == nil {

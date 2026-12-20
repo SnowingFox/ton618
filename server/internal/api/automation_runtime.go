@@ -149,9 +149,14 @@ func (s *Server) runAsPrincipal(ctx context.Context, workspaceID, userID string)
 }
 
 // checkAutomationRunAs re-checks, at every run, that the run-as user may still run it: they are
-// a member of the workspace, can see and write the captain (or see the project), and can use
-// the pinned model's route. An error disables the automation with that reason.
+// a member of the workspace, can see and write the captain (or see the project), may use its
+// target device, and can use the pinned model's route. An error disables the automation with that
+// reason.
 func (s *Server) checkAutomationRunAs(ctx context.Context, a db.AutomationRecord) error {
+	return s.checkAutomationRunAsFor(ctx, a, false)
+}
+
+func (s *Server) checkAutomationRunAsFor(ctx context.Context, a db.AutomationRecord, isTest bool) error {
 	p, ok := s.runAsPrincipal(ctx, a.WorkspaceID, a.RunAsUserID)
 	if !ok {
 		return errors.New("Its run-as person is no longer in the workspace")
@@ -168,6 +173,18 @@ func (s *Server) checkAutomationRunAs(ctx context.Context, a db.AutomationRecord
 		if !s.threadDeviceUsableBy(ctx, p, cap) {
 			return errors.New("The captain runs on another member's personal device")
 		}
+		if strings.TrimSpace(cap.TargetID) != "" {
+			if tgt, err := s.db.GetTarget(ctx, cap.TargetID); err == nil && !s.targetUsableBy(ctx, p, tgt) {
+				return errors.New("The captain runs on another member's personal device")
+			}
+		}
+		if isTest || a.ThreadMode != string(protocol.AutomationThreadSingle) {
+			if d := crewDefaultsFor(cap); d.machineID == "" && strings.TrimSpace(d.targetID) != "" {
+				if tgt, err := s.db.GetTarget(ctx, d.targetID); err == nil && !s.targetUsableBy(ctx, p, tgt) {
+					return errors.New("The captain's crew runs on another member's personal device")
+				}
+			}
+		}
 	case protocol.AutomationTargetProject:
 		proj, err := s.db.GetProject(ctx, a.ProjectID)
 		if err != nil {
@@ -176,11 +193,23 @@ func (s *Server) checkAutomationRunAs(ctx context.Context, a db.AutomationRecord
 		if !s.canAccessProject(p, proj) {
 			return errors.New("Its run-as person can no longer see this project")
 		}
-		if a.StandingThreadID != "" {
-			if th, err := s.db.GetThread(ctx, a.StandingThreadID); err == nil && !s.canWriteThread(ctx, p, th) {
-				return errors.New("Its run-as person can no longer use the standing thread")
+		if strings.TrimSpace(proj.TargetID) != "" {
+			if tgt, err := s.db.GetTarget(ctx, proj.TargetID); err == nil && !s.targetUsableBy(ctx, p, tgt) {
+				return errors.New("The project runs on another member's personal device")
 			}
 		}
+		if a.StandingThreadID != "" {
+			if th, err := s.db.GetThread(ctx, a.StandingThreadID); err == nil {
+				if !s.canWriteThread(ctx, p, th) {
+					return errors.New("Its run-as person can no longer use the standing thread")
+				}
+				if !s.threadDeviceUsableBy(ctx, p, th) {
+					return errors.New("The standing thread runs on another member's personal device")
+				}
+			}
+		}
+	default:
+		return errors.New("unknown automation target")
 	}
 	if a.RouteID != "" {
 		if _, foreign := s.foreignPersonalRoute(ctx, a.WorkspaceID, a.RunAsUserID, a.RouteID); foreign {
@@ -190,7 +219,8 @@ func (s *Server) checkAutomationRunAs(ctx context.Context, a db.AutomationRecord
 	return nil
 }
 
-// checkWakeupSender re-checks that the person a wake-up runs as may still write the thread.
+// checkWakeupSender re-checks that the person a wake-up runs as may still write the thread and
+// use its device.
 func (s *Server) checkWakeupSender(ctx context.Context, w db.WakeupRow, th protocol.Thread) error {
 	if w.CreatedByUserID == "" {
 		return nil // a system wake (outcome check set by the server) runs as the thread owner
@@ -201,6 +231,9 @@ func (s *Server) checkWakeupSender(ctx context.Context, w db.WakeupRow, th proto
 	}
 	if !s.canWriteThread(ctx, p, th) {
 		return errors.New("The person who set it can no longer change this thread")
+	}
+	if !s.threadDeviceUsableBy(ctx, p, th) {
+		return errors.New("The thread runs on another member's personal device")
 	}
 	return nil
 }

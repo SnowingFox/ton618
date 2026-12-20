@@ -17,16 +17,21 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// Automations (scheduled runs) and durable wake-ups (TON-168).
+// Automations (scheduled runs) and durable wake-ups (TON-168, TON-254).
 //
 // Who may do what:
 //   - see an automation: workspace members who can see its target (the captain thread, or the
 //     project); 404 otherwise;
-//   - Run now: anyone who can see it (it still runs as its run-as user);
-//   - edit, enable/disable, delete, Test: its owner (the run-as user / creator) or a workspace
-//     admin; approve/reject a captain's draft: the same;
+//   - edit, enable, Run now, Test: its owner (run_as_user_id; never another user's created_by_user_id
+//     once run_as_user_id differs, and never a non-owner workspace admin); Run now also requires
+//     enabled=true, approved (non-pending/non-rejected), and an active/authorized run_as_user_id;
+//   - workspace admins (non-owner): moderation only — disable (`PATCH {"enabled": false}`), delete,
+//     or decline a pending draft (approving switches run_as_user_id to the approver and re-checks
+//     target write access, device ownership and personal routes as the approver);
 //   - agents (turn tokens): a captain lists, shows and drafts automations for itself (drafts wait
-//     for approval), and runs its own; any agent sets wake-ups on its own thread.
+//     for approval), edits its own drafts (substantive changes re-require approval), and runs its
+//     own approved/enabled automations only when the turn acts for run_as_user_id; any agent sets
+//     wake-ups on its own thread.
 //
 // A run always acts as the run-as user (TON-105/107): their routes, their devices, their access.
 
@@ -56,84 +61,6 @@ func (s *Server) requireAutomations(w http.ResponseWriter) bool {
 		return false
 	}
 	return true
-}
-
-/* -------------------------------------------------------------------------- */
-/* Access                                                                     */
-/* -------------------------------------------------------------------------- */
-
-// automationVisible: the caller is in the automation's workspace and can see its target.
-func (s *Server) automationVisible(r *http.Request, a db.AutomationRecord) bool {
-	p := auth.FromContext(r.Context())
-	if !s.inCallerWorkspace(p, a.WorkspaceID) {
-		return false
-	}
-	switch protocol.AutomationTargetKind(a.TargetKind) {
-	case protocol.AutomationTargetCaptain:
-		th, err := s.db.GetThread(r.Context(), a.CaptainID)
-		return err == nil && s.canAccessThread(p, th)
-	case protocol.AutomationTargetProject:
-		proj, err := s.db.GetProject(r.Context(), a.ProjectID)
-		return err == nil && s.canAccessProject(p, proj)
-	}
-	return false
-}
-
-// automationEditable: its owner (run-as user or creator) or a workspace admin; a captain's own
-// turn edits the automations it drafted for itself.
-func (s *Server) automationEditable(r *http.Request, a db.AutomationRecord) bool {
-	p := auth.FromContext(r.Context())
-	if p.Kind == auth.PrincipalTurn {
-		th, ok := s.actingThread(r)
-		return ok && th.IsCaptain && th.ID == a.CaptainID && a.CreatedByThreadID == th.ID
-	}
-	if isWorkspaceAdmin(p) {
-		return true
-	}
-	uid := s.principalUserID(p)
-	return uid != "" && (uid == a.RunAsUserID || uid == a.CreatedByUserID)
-}
-
-// automationApprover: only people decide drafts: its owner or a workspace admin.
-func (s *Server) automationApprover(r *http.Request, a db.AutomationRecord) bool {
-	p := auth.FromContext(r.Context())
-	if p.Kind != auth.PrincipalLocalOwner && p.Kind != auth.PrincipalUser {
-		return false
-	}
-	if isWorkspaceAdmin(p) {
-		return true
-	}
-	uid := s.principalUserID(p)
-	return uid != "" && (uid == a.RunAsUserID || uid == a.CreatedByUserID)
-}
-
-func (s *Server) loadAutomation(w http.ResponseWriter, r *http.Request) (db.AutomationRecord, bool) {
-	if !s.requireAutomations(w) {
-		return db.AutomationRecord{}, false
-	}
-	a, err := s.db.GetAutomation(r.Context(), s.callerWorkspaceID(r), chi.URLParam(r, "id"))
-	if err != nil || !s.automationVisible(r, a) {
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			handleDBError(w, err, "automation not found")
-			return db.AutomationRecord{}, false
-		}
-		writeError(w, http.StatusNotFound, "not_found", "automation not found")
-		return db.AutomationRecord{}, false
-	}
-	return a, true
-}
-
-func (s *Server) loadEditableAutomation(w http.ResponseWriter, r *http.Request) (db.AutomationRecord, bool) {
-	a, ok := s.loadAutomation(w, r)
-	if !ok {
-		return a, false
-	}
-	if !s.automationEditable(r, a) {
-		s.auditDenied(r, auth.FromContext(r.Context()), "automation edit by a non-owner "+a.ID)
-		writeError(w, http.StatusForbidden, "forbidden", "only its owner or a workspace admin can change this automation")
-		return db.AutomationRecord{}, false
-	}
-	return a, true
 }
 
 /* -------------------------------------------------------------------------- */
@@ -276,61 +203,6 @@ func (s *Server) handleListAutomationRuns(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, out)
 }
 
-// automationTarget resolves and checks the captain or project an automation runs in.
-func (s *Server) automationTarget(w http.ResponseWriter, r *http.Request, kind protocol.AutomationTargetKind, captainRef, projectRef string) (protocol.AutomationTargetKind, string, string, bool) {
-	captainRef, projectRef = strings.TrimSpace(captainRef), strings.TrimSpace(projectRef)
-	if kind == "" {
-		if projectRef != "" && captainRef == "" {
-			kind = protocol.AutomationTargetProject
-		} else {
-			kind = protocol.AutomationTargetCaptain
-		}
-	}
-	switch kind {
-	case protocol.AutomationTargetCaptain:
-		if captainRef == "" {
-			if th, ok := s.actingThread(r); ok {
-				captainRef = captainOf(th)
-			}
-		}
-		if captainRef == "" {
-			writeError(w, http.StatusBadRequest, "validation_error", "pick a captain (captainId) or a project (projectId)")
-			return "", "", "", false
-		}
-		id, ok := s.resolveCaptainRef(r, captainRef)
-		if !ok {
-			writeError(w, http.StatusNotFound, "not_found", "captain not found")
-			return "", "", "", false
-		}
-		if p := auth.FromContext(r.Context()); p.Kind == auth.PrincipalTurn {
-			if th, ok := s.actingThread(r); !ok || captainOf(th) != id {
-				writeError(w, http.StatusForbidden, "forbidden", "an agent can only draft automations for its own captain")
-				return "", "", "", false
-			}
-		} else if !s.threadRefWritable(r, id) {
-			writeReadOnly(w)
-			return "", "", "", false
-		}
-		return kind, id, "", true
-	case protocol.AutomationTargetProject:
-		if projectRef == "" {
-			writeError(w, http.StatusBadRequest, "validation_error", "a project automation needs projectId")
-			return "", "", "", false
-		}
-		proj, ok := s.loadAccessibleProject(w, r, projectRef)
-		if !ok {
-			return "", "", "", false
-		}
-		if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
-			writeError(w, http.StatusForbidden, "forbidden", "agents draft automations for their captain, not for projects")
-			return "", "", "", false
-		}
-		return kind, "", proj.ID, true
-	}
-	writeError(w, http.StatusBadRequest, "validation_error", "targetKind must be captain or project")
-	return "", "", "", false
-}
-
 // buildTriggers validates trigger inputs and computes their first fire times.
 func buildTriggers(in []protocol.AutomationTriggerInput, now time.Time) ([]db.AutomationTriggerRow, error) {
 	if len(in) > 20 {
@@ -428,6 +300,9 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 	}
 	kind, captainID, projectID, ok := s.automationTarget(w, r, in.TargetKind, in.CaptainID, in.ProjectID)
 	if !ok {
+		return
+	}
+	if !s.automationCrewTargetUsable(w, r, kind, captainID, in.ThreadMode) {
 		return
 	}
 	triggers, err := buildTriggers(in.Triggers, time.Now())
@@ -531,7 +406,7 @@ func (s *Server) announceAutomationDraft(ctx context.Context, a db.AutomationRec
 }
 
 func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.loadEditableAutomation(w, r)
+	a, ok := s.loadAutomation(w, r)
 	if !ok {
 		return
 	}
@@ -540,7 +415,40 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	p := auth.FromContext(r.Context())
+	if !s.automationEditable(r, a) {
+		if s.automationCanAdminModerate(p) && isDisableOnlyAutomationPatch(in) {
+			row := a.AutomationRow
+			row.Enabled = false
+			row.DisabledReason = ""
+			rec, err := s.db.UpdateAutomation(r.Context(), row, nil)
+			if err != nil {
+				handleDBError(w, err, "update automation failed")
+				return
+			}
+			view := s.automationView(r, rec)
+			s.broadcastAutomation("automation.updated", rec, &view)
+			writeJSON(w, http.StatusOK, view)
+			return
+		}
+		if s.automationCanAdminModerate(p) {
+			s.auditDenied(r, p, "non-owner workspace admin edit on automation "+a.ID)
+			writeError(w, http.StatusForbidden, "forbidden", "only the automation's owner can edit or enable it; workspace admins can only disable or delete it")
+			return
+		}
+		s.auditDenied(r, p, "automation edit by a non-owner "+a.ID)
+		writeError(w, http.StatusForbidden, "forbidden", "only its owner can change this automation")
+		return
+	}
 	row := a.AutomationRow
+	if p.Kind != auth.PrincipalTurn && row.RunAsUserID == "" {
+		uid, ok := s.resolveAutomationRunAs(r)
+		if !ok {
+			writeError(w, http.StatusForbidden, "forbidden", "an automation needs a person to run as")
+			return
+		}
+		row.RunAsUserID = uid
+	}
 	if in.Name != nil {
 		row.Name = strings.TrimSpace(*in.Name)
 	}
@@ -586,14 +494,19 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 		} else {
 			cap = ""
 		}
-		k, c, p, ok := s.automationTarget(w, r, kind, cap, proj)
+		k, c, pr, ok := s.automationTarget(w, r, kind, cap, proj)
 		if !ok {
 			return
 		}
-		if c != row.CaptainID || p != row.ProjectID {
+		if c != row.CaptainID || pr != row.ProjectID {
 			row.StandingThreadID = ""
 		}
-		row.TargetKind, row.CaptainID, row.ProjectID = string(k), c, p
+		row.TargetKind, row.CaptainID, row.ProjectID = string(k), c, pr
+	}
+	if in.TargetKind != nil || in.CaptainID != nil || in.ProjectID != nil || in.ThreadMode != nil {
+		if !s.automationCrewTargetUsable(w, r, protocol.AutomationTargetKind(row.TargetKind), row.CaptainID, protocol.AutomationThreadMode(row.ThreadMode)) {
+			return
+		}
 	}
 	if in.ModelKey != nil || in.RouteID != nil || in.Harness != nil {
 		if in.ModelKey != nil {
@@ -647,10 +560,19 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 	// A captain's turn may refine its own draft, but anything it changes about what runs, when,
 	// where or on which model goes back to its owner: the automation returns to pending and off,
 	// whatever was approved before (review: approved drafts must not be re-armed by the agent).
-	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn && automationSubstanceChanged(a.AutomationRow, row, in) {
+	if p.Kind == auth.PrincipalTurn && automationSubstanceChanged(a.AutomationRow, row, in) {
 		row.Approval = string(protocol.AutomationApprovalPending)
 		row.Enabled = false
 		row.DisabledReason = ""
+	}
+	if p.Kind != auth.PrincipalTurn && row.Enabled {
+		candidate := a
+		candidate.AutomationRow = row
+		if err := s.checkAutomationRunAs(r.Context(), candidate); err != nil {
+			s.auditDenied(r, p, "automation update refused: "+err.Error())
+			writeError(w, http.StatusForbidden, "run_as_unauthorized", err.Error())
+			return
+		}
 	}
 	rec, err := s.db.UpdateAutomation(r.Context(), row, triggers)
 	if err != nil {
@@ -662,26 +584,19 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, view)
 }
 
-// automationSubstanceChanged reports whether an update changes what an automation does: its
-// instructions, triggers, target, thread mode, model, run condition or daily cap.
-func automationSubstanceChanged(before, after db.AutomationRow, in protocol.UpdateAutomationInput) bool {
-	return in.Triggers != nil ||
-		before.Instructions != after.Instructions ||
-		before.Preflight != after.Preflight ||
-		before.TargetKind != after.TargetKind || before.CaptainID != after.CaptainID || before.ProjectID != after.ProjectID ||
-		before.ThreadMode != after.ThreadMode ||
-		before.ModelKey != after.ModelKey || before.RouteID != after.RouteID || before.Harness != after.Harness ||
-		before.MaxRunsPerDay != after.MaxRunsPerDay ||
-		(in.Enabled != nil && *in.Enabled && !before.Enabled)
-}
-
 func (s *Server) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.loadEditableAutomation(w, r)
+	a, ok := s.loadAutomation(w, r)
 	if !ok {
 		return
 	}
-	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
+	p := auth.FromContext(r.Context())
+	if p.Kind == auth.PrincipalTurn {
 		writeError(w, http.StatusForbidden, "forbidden", "only people delete automations; turn it off with `ton automations disable`")
+		return
+	}
+	if !s.automationCanDelete(r, a) {
+		s.auditDenied(r, p, "automation delete by a non-owner "+a.ID)
+		writeError(w, http.StatusForbidden, "forbidden", "only its owner or a workspace admin can delete this automation")
 		return
 	}
 	if err := s.db.DeleteAutomation(r.Context(), a.WorkspaceID, a.ID); err != nil {
@@ -692,27 +607,25 @@ func (s *Server) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleRunAutomation is Run now (anyone who can see it) and Test (its owner or an admin): it
-// fires once, now, as the run-as user. Test always uses a fresh thread and ignores the daily cap.
+// handleRunAutomation is Run now and Test: it fires once, now, as the run-as user. Both require
+// owner/run permission (never read-only viewers, non-owner admins, or non-run-as creators); Run
+// now additionally requires the automation to be enabled. Both verify run_as_user_id is still
+// active and authorized before launching. Test always uses a fresh thread and ignores the daily cap.
 func (s *Server) handleRunAutomation(test bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var a db.AutomationRecord
-		var ok bool
-		if test {
-			a, ok = s.loadEditableAutomation(w, r)
-		} else {
-			a, ok = s.loadAutomation(w, r)
-		}
+		a, ok := s.loadAutomation(w, r)
 		if !ok {
 			return
 		}
 		p := auth.FromContext(r.Context())
-		if p.Kind == auth.PrincipalTurn {
-			th, ok := s.actingThread(r)
-			if !ok || captainOf(th) != a.CaptainID || a.CaptainID == "" {
+		if !s.automationRunnable(r, a, test) {
+			s.auditDenied(r, p, "automation run by unauthorized caller "+a.ID)
+			if p.Kind == auth.PrincipalTurn {
 				writeError(w, http.StatusForbidden, "forbidden", "an agent can only run its own captain's automations")
-				return
+			} else {
+				writeError(w, http.StatusForbidden, "forbidden", "only its owner can run this automation")
 			}
+			return
 		}
 		if a.Approval == string(protocol.AutomationApprovalPending) {
 			writeError(w, http.StatusConflict, "approval_pending", "approve this automation before running it")
@@ -720,6 +633,19 @@ func (s *Server) handleRunAutomation(test bool) http.HandlerFunc {
 		}
 		if a.Approval == string(protocol.AutomationApprovalRejected) {
 			writeError(w, http.StatusConflict, "approval_rejected", "this automation was rejected")
+			return
+		}
+		if !test && !a.Enabled {
+			writeError(w, http.StatusConflict, "automation_disabled", "enable this automation before running it")
+			return
+		}
+		if err := s.checkAutomationRunAsFor(r.Context(), a, test); err != nil {
+			if a.Enabled {
+				_ = s.db.DisableAutomation(r.Context(), a.ID, err.Error())
+				s.broadcastAutomation("automation.updated", a, nil)
+			}
+			s.auditDenied(r, p, "automation run refused: "+err.Error())
+			writeError(w, http.StatusForbidden, "run_as_unauthorized", err.Error())
 			return
 		}
 		kind := "manual"
@@ -759,11 +685,22 @@ func (s *Server) handleDecideAutomation(approve bool) http.HandlerFunc {
 		row := a.AutomationRow
 		var triggers []db.AutomationTriggerRow
 		if approve {
+			uid, ok := s.resolveAutomationRunAs(r)
+			if !ok {
+				writeError(w, http.StatusForbidden, "forbidden", "an automation needs a person to run as")
+				return
+			}
 			row.Approval = string(protocol.AutomationApprovalApproved)
 			row.Enabled = true
-			// The approver becomes the person it runs as.
-			if uid := s.callerUserID(r); uid != "" {
-				row.RunAsUserID = uid
+			row.DisabledReason = ""
+			// The approver becomes the person it runs as and must pass every run-as check.
+			row.RunAsUserID = uid
+			candidate := a
+			candidate.AutomationRow = row
+			if err := s.checkAutomationRunAs(r.Context(), candidate); err != nil {
+				s.auditDenied(r, auth.FromContext(r.Context()), "automation approve refused: "+err.Error())
+				writeError(w, http.StatusForbidden, "forbidden", err.Error())
+				return
 			}
 			triggers = automations.RescheduleFrom(a.Triggers, time.Now())
 		} else {
@@ -820,6 +757,9 @@ func (s *Server) handleDuplicateAutomation(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	if !s.automationCrewTargetUsable(w, r, k, c, protocol.AutomationThreadMode(a.ThreadMode)) {
+		return
+	}
 	inputs := make([]protocol.AutomationTriggerInput, 0, len(a.Triggers))
 	for _, t := range a.Triggers {
 		ti := protocol.AutomationTriggerInput{Kind: protocol.AutomationTriggerKind(t.Kind), Cron: t.Cron, Timezone: t.Timezone}
@@ -840,14 +780,21 @@ func (s *Server) handleDuplicateAutomation(w http.ResponseWriter, r *http.Reques
 	if name == "" {
 		name = a.Name + " (copy)"
 	}
-	uid := s.callerUserID(r)
-	if uid == "" {
-		uid = s.userID
+	uid, ok := s.resolveAutomationRunAs(r)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "an automation needs a person to run as")
+		return
+	}
+	harness, modelKey, routeID := a.Harness, a.ModelKey, a.RouteID
+	if routeID != "" {
+		if _, foreign := s.foreignPersonalRoute(r.Context(), a.WorkspaceID, uid, routeID); foreign {
+			harness, modelKey, routeID = "", "", ""
+		}
 	}
 	rec, _, err := s.db.CreateAutomation(r.Context(), db.AutomationRow{
 		WorkspaceID: a.WorkspaceID, Name: name, Description: a.Description, Instructions: a.Instructions,
 		TargetKind: string(k), CaptainID: c, ProjectID: p, ThreadMode: a.ThreadMode, RunAsUserID: uid,
-		CreatedByUserID: uid, Enabled: false, Harness: a.Harness, ModelKey: a.ModelKey, RouteID: a.RouteID,
+		CreatedByUserID: uid, Enabled: false, Harness: harness, ModelKey: modelKey, RouteID: routeID,
 		MaxRunsPerDay: a.MaxRunsPerDay, Preflight: a.Preflight, NotifyOnFailure: a.NotifyOnFailure,
 	}, triggers)
 	if err != nil {
