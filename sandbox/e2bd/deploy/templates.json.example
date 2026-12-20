@@ -1,0 +1,41 @@
+{
+  "base": {
+    "image": "e2b-template/ubuntu-24-04:latest",
+    "cpuCount": 4,
+    "memoryMB": 8192,
+    "diskSizeMB": 40960,
+    "os": "ubuntu-24.04",
+    "capabilities": {
+      "pty": true,
+      "desktop": true,
+      "ports": true,
+      "desktopPort": 6080
+    }
+  },
+  "ton618-agent": {
+    "image": "e2b-template/ubuntu-24-04:latest",
+    "cpuCount": 4,
+    "memoryMB": 8192,
+    "diskSizeMB": 40960,
+    "os": "ubuntu-24.04",
+    "capabilities": {
+      "pty": true,
+      "desktop": true,
+      "ports": true,
+      "desktopPort": 6080
+    }
+  },
+  "ubuntu-24-04": {
+    "image": "e2b-template/ubuntu-24-04:latest",
+    "cpuCount": 4,
+    "memoryMB": 8192,
+    "diskSizeMB": 40960,
+    "os": "ubuntu-24.04",
+    "capabilities": {
+      "pty": true,
+      "desktop": true,
+      "ports": true,
+      "desktopPort": 6080
+    }
+  }
+}

@@ -1,0 +1,19 @@
+[Unit]
+Description=E2B-compatible sandbox control plane (Docker fallback backend)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/e2bd/e2bd.env
+ExecStart=/usr/local/bin/e2bd
+Restart=always
+RestartSec=2
+# Sandboxes are Docker containers; restarting e2bd never stops running sandboxes.
+KillMode=process
+LimitNOFILE=1048576
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

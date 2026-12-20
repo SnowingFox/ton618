@@ -32,10 +32,23 @@ assets, each governed by its respective license:
   SVG path data in `packages/ui/icons/file-type-icons.tsx` is copied from the `icons/*.svg`
   files of version 5.41.0 (each glyph notes its source file) and recolored with our own tints.
 
+## Bundled Sandbox Runtime
+
+- **E2B Runtime (`e2b-dev/runtime`)** — Copyright E2B (`https://e2b.dev`)
+  License: Apache License 2.0 (`sandbox/e2b-runtime/LICENSE`)
+  Upstream: `https://github.com/e2b-dev/runtime` (vendored at commit
+  `e9cad2a89a40a0c6d3316c32f9813129ca22eda1`, 2026-12-20; see
+  `sandbox/e2b-runtime/UPSTREAM.md`).
+  Includes E2B Embed (`embed/`), API, Firecracker orchestrator, client-proxy,
+  `envd`, Firecracker configs, and OpenAPI/protobuf specs under
+  `sandbox/e2b-runtime/`. Our Docker-fallback template patch
+  (`sandbox/templates/ubuntu-24-04/envd-docker.patch`) modifies `packages/envd`
+  at build time under the same Apache-2.0 license.
+
 ## Design Inspiration
 
 General workspace interaction patterns (such as collapsible sidebars, floating
 update notifications, and multi-agent workbench ergonomics) draw high-level UX
 inspiration from modern developer tools, including shadcn/ui (MIT), Base UI (MIT),
 and Multica (`https://github.com/multica-ai/multica`). No proprietary or
-non-MIT-compatible third-party source code is included in this repository.
+copyleft third-party source code is included in this repository.

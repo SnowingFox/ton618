@@ -1,0 +1,58 @@
+diff --git a/packages/envd/internal/port/forward.go b/packages/envd/internal/port/forward.go
+index 8560ad2..6cff3f3 100644
+--- a/packages/envd/internal/port/forward.go
++++ b/packages/envd/internal/port/forward.go
+@@ -35,7 +35,52 @@ const (
+ 	PortStateDelete  PortState = "DELETE"
+ )
+ 
+-var defaultGatewayIP = net.IPv4(169, 254, 0, 21)
++var defaultGatewayIP = gatewayIPFromEnv()
++
++// gatewayIPFromEnv allows Docker-mode sandboxes (sandbox/e2bd) to forward loopback
++// listeners onto the container's own bridge IPv4 address (ENVD_FORWARD_IP=auto or
++// an explicit IPv4) instead of Firecracker's fixed 169.254.0.21 guest address.
++func gatewayIPFromEnv() net.IP {
++	fallback := net.IPv4(169, 254, 0, 21)
++	v := os.Getenv("ENVD_FORWARD_IP")
++	if v == "" {
++		return fallback
++	}
++	if v == "auto" {
++		ifaces, err := net.Interfaces()
++		if err != nil {
++			return fallback
++		}
++		for _, iface := range ifaces {
++			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
++				continue
++			}
++			addrs, err := iface.Addrs()
++			if err != nil {
++				continue
++			}
++			for _, addr := range addrs {
++				var ip net.IP
++				switch a := addr.(type) {
++				case *net.IPNet:
++					ip = a.IP
++				case *net.IPAddr:
++					ip = a.IP
++				}
++				if ip4 := ip.To4(); ip4 != nil && !ip4.IsLoopback() {
++					return ip4
++				}
++			}
++		}
++		return fallback
++	}
++	if ip := net.ParseIP(v); ip != nil {
++		if ip4 := ip.To4(); ip4 != nil {
++			return ip4
++		}
++	}
++	return fallback
++}
+ 
+ type PortToForward struct {
+ 	socat *exec.Cmd

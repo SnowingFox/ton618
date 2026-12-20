@@ -1,0 +1,19 @@
+[Unit]
+Description=E2B Embed bare-metal KVM / Firecracker sandbox stack (ton618)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Adjust WorkingDirectory to your checkout path on the bare-metal host.
+WorkingDirectory=/opt/ton618/sandbox/bare-metal
+# Re-runs preflight + host-setup (recreating /var/run/netns and TCP MSS clamp after reboot).
+ExecStart=/usr/bin/docker compose up -d --wait
+ExecStop=/usr/bin/docker compose stop
+TimeoutStartSec=600
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

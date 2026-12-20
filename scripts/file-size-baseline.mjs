@@ -13,6 +13,12 @@ export const EXCLUDED_RULES = [
       /(^|\/)(vendor|third_party|node_modules|dist|out|build|coverage|\.next|\.source|\.turbo|\.vite|\.wrangler|\.git)\//
   },
   {
+    // Vendored upstream e2b-dev/runtime (Apache-2.0, TON-251); custom code in
+    // sandbox/e2bd/, sandbox/bare-metal/, and sandbox/templates/ stays enforced.
+    category: 'vendored-or-build',
+    pattern: /^sandbox\/e2b-runtime\//
+  },
+  {
     category: 'generated',
     pattern: /(^|\/)(generated|__generated__)\//
   },

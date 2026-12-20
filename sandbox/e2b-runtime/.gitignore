@@ -1,0 +1,11 @@
+.idea
+.DS_Store
+.env*
+!/.envrc
+.last_used_env
+go.work.sum
+.infisical.json
+.vscode/mise-tools
+/packages/fc-kernels
+/packages/fc-versions
+**/bin/

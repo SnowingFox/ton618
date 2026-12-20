@@ -1,0 +1,16 @@
+# Bare-metal Docker Compose entrypoint for E2B Embed (KVM / Firecracker).
+#
+# Includes the vendored upstream E2B Embed compose stack while keeping our
+# bare-metal .env, optional env/api.local.env overrides, and systemd unit in
+# this directory. Requires Docker Engine 27+ and Docker Compose 2.24+.
+#
+# Quickstart:
+#   cp .env.example .env   # edit HUGEPAGES, secrets, and limits for your host
+#   docker compose up -d --wait
+name: e2b
+
+include:
+  - path: ../e2b-runtime/embed/compose/compose.yaml
+    project_directory: .
+    env_file:
+      - .env

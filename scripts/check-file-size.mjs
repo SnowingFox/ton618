@@ -28,14 +28,16 @@ const ZERO_SHA = '0000000000000000000000000000000000000000'
 
 function walkFiles(root, dir, out) {
   for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, dirent.name)
     if (dirent.isDirectory()) {
-      if (!WALK_SKIP_DIRS.has(dirent.name)) {
-        walkFiles(root, path.join(dir, dirent.name), out)
-      }
+      if (WALK_SKIP_DIRS.has(dirent.name)) continue
+      const relDir = normalizeRelPath(path.relative(root, full))
+      if (isExcludedPath(`${relDir}/`)) continue
+      walkFiles(root, full, out)
       continue
     }
     if (!dirent.isFile()) continue
-    const rel = normalizeRelPath(path.relative(root, path.join(dir, dirent.name)))
+    const rel = normalizeRelPath(path.relative(root, full))
     if (isCheckedExtension(rel) && !isExcludedPath(rel)) {
       out.push(rel)
     }
