@@ -40,27 +40,37 @@ export function WorkstreamsPage(): React.JSX.Element {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-          <div className="flex items-center justify-end gap-2 text-micro text-muted-foreground-2">
-              <span>
-                {rows.length} {rows.length === 1 ? "workstream" : "workstreams"}
-              </span>
-              {working > 0 && <span>· {working} working</span>}
-              {needsYou > 0 && (
-                <span className="font-medium text-foreground">
-                  · {needsYou} need you
+          <div className="flex min-h-4 items-center justify-end gap-2 text-micro text-muted-foreground-2 tabular-nums">
+            {query.isPending ? (
+              <Skeleton
+                data-slot="workstreams-count-skeleton"
+                className="h-3.5 w-24 rounded-[3px]"
+              />
+            ) : rows.length > 0 ? (
+              <>
+                <span>
+                  {rows.length} {rows.length === 1 ? "workstream" : "workstreams"}
                 </span>
-              )}
+                {working > 0 && <span>· {working} working</span>}
+                {needsYou > 0 && (
+                  <span className="font-medium text-foreground">
+                    · {needsYou} need you
+                  </span>
+                )}
+              </>
+            ) : null}
           </div>
 
           {query.isPending ? (
-            <div
-              className="flex flex-col gap-2.5"
+            <section
+              data-slot="workstreams-loading-panel"
+              className="overflow-hidden rounded-(--radius-panel) border-[0.5px] border-card-hairline bg-card shadow-card"
               aria-label="Loading workstreams"
             >
               {[0, 1, 2].map((index) => (
                 <WorkstreamRowSkeleton key={index} />
               ))}
-            </div>
+            </section>
           ) : rows.length === 0 ? (
             <EmptyWorkstreams />
           ) : (
@@ -211,13 +221,24 @@ function WorkstreamListRow({
 
 function WorkstreamRowSkeleton(): React.JSX.Element {
   return (
-    <div className="flex items-center gap-3 rounded-(--radius-panel) border-[0.5px] border-border-1 bg-card px-4 py-3.5">
-      <Skeleton className="size-[42px] rounded-[var(--radius-card)]" />
-      <span className="flex min-w-0 flex-1 flex-col gap-2">
-        <Skeleton className="h-3.5 w-40 rounded-full" />
-        <Skeleton className="h-3 w-56 rounded-full" />
+    <div
+      data-slot="workstreams-row-skeleton"
+      aria-hidden="true"
+      className="flex min-w-0 items-center gap-3 border-b-[0.5px] border-border-1 px-4 py-3.5 last:border-b-0 sm:px-5"
+    >
+      <Skeleton className="size-[42px] shrink-0 rounded-[var(--radius-card)]" />
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="flex h-5 items-center">
+          <Skeleton className="h-3.5 w-40 rounded-[3px]" />
+        </span>
+        <span className="flex h-4 items-center">
+          <Skeleton className="h-3 w-56 rounded-[3px]" />
+        </span>
       </span>
-      <Skeleton className="hidden h-3 w-20 rounded-full sm:block" />
+      <span className="flex shrink-0 items-center pl-2">
+        <Skeleton className="size-6 rounded-full border-2 border-card" />
+        <Skeleton className="-ml-2 size-6 rounded-full border-2 border-card" />
+      </span>
     </div>
   );
 }

@@ -1,7 +1,8 @@
 import * as React from "react";
 import { ExternalLink, GitBranch, Layers } from "lucide-react";
-import { usePlatform, type PullRequestInfo } from "@ton618/core";
+import { safeHttpUrl, usePlatform, type PullRequestInfo } from "@ton618/core";
 import {
+  Pressable,
   PreviewCard,
   PreviewCardContent,
   PreviewCardTrigger,
@@ -41,6 +42,7 @@ export function PRHoverCardBody({
       ? `${pr.repo}#${pr.number}`
       : `#${pr.number}`;
   const hasLineStats = (pr.additions ?? 0) + (pr.deletions ?? 0) > 0;
+  const safeUrl = safeHttpUrl(pr.url);
 
   return (
     <>
@@ -67,17 +69,22 @@ export function PRHoverCardBody({
         </div>
 
         {/* PR title */}
-        {pr.title && (
-          <a
-            href={pr.url}
-            target="_blank"
-            rel="noreferrer"
-            onClick={onOpenExternal}
-            className="line-clamp-2 text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground outline-none hover:underline"
-          >
-            {pr.title}
-          </a>
-        )}
+        {pr.title &&
+          (safeUrl ? (
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onOpenExternal}
+              className="line-clamp-2 text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground outline-none hover:underline"
+            >
+              {pr.title}
+            </a>
+          ) : (
+            <p className="line-clamp-2 text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground">
+              {pr.title}
+            </p>
+          ))}
 
         {/* Branch flow & stack layer */}
         {(pr.baseBranch || pr.headBranch || hasStack) && (
@@ -127,16 +134,18 @@ export function PRHoverCardBody({
       </div>
 
       {/* Footer CTA */}
-      <a
-        href={pr.url}
-        target="_blank"
-        rel="noreferrer"
-        onClick={onOpenExternal}
-        className="group/cta flex items-center justify-between border-t-[0.5px] border-border-1/70 px-4 py-2.5 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary/45 hover:text-foreground"
-      >
-        <span>Open on GitHub</span>
-        <ExternalLink className="size-3 transition-transform duration-150 group-hover/cta:translate-x-0.5" />
-      </a>
+      {safeUrl && (
+        <a
+          href={safeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={onOpenExternal}
+          className="group/cta flex items-center justify-between border-t-[0.5px] border-border-1/70 px-4 py-2.5 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary/45 hover:text-foreground"
+        >
+          <span>Open on GitHub</span>
+          <ExternalLink className="size-3 transition-transform duration-150 group-hover/cta:translate-x-0.5" />
+        </a>
+      )}
     </>
   );
 }
@@ -155,12 +164,13 @@ export function PREntityChip({
   );
   const stackShort = hasStack ? `${pr.stackPosition}/${pr.stackSize}` : null;
   const chipLabel = formatPRLabel(pr, false);
+  const safeUrl = safeHttpUrl(pr.url);
 
   const handleOpenExternal = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setOpen(false);
-    void platform.openExternal(pr.url);
+    if (safeUrl) void platform.openExternal(safeUrl);
   };
 
   return (
@@ -169,15 +179,24 @@ export function PREntityChip({
         delay={220}
         closeDelay={160}
         render={
-          <a
-            href={pr.url}
-            target="_blank"
-            rel="noreferrer"
-            data-slot="pr-entity-chip"
-            data-pr-state={pr.state}
-            onClick={handleOpenExternal}
-            className={cn(INLINE_ENTITY_CHIP_CLASS, className)}
-          />
+          safeUrl ? (
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-slot="pr-entity-chip"
+              data-pr-state={pr.state}
+              onClick={handleOpenExternal}
+              className={cn(INLINE_ENTITY_CHIP_CLASS, className)}
+            />
+          ) : (
+            <Pressable
+              type="button"
+              data-slot="pr-entity-chip"
+              data-pr-state={pr.state}
+              className={cn(INLINE_ENTITY_CHIP_CLASS, className)}
+            />
+          )
         }
       >
         <Icon aria-hidden="true" className={cn("size-3 shrink-0", iconClass)} />

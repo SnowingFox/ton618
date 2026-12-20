@@ -165,7 +165,15 @@ function DeviceTargetFooter({
   // Until git status is known (for the branch), hold the strip's space with a skeleton.
   const gitPending = gitQuery.isLoading && !gitQuery.data && !branch && !thread.branch;
   if (gitPending) return <TargetFooterSkeleton />;
-  if (!target && !thread.branch && !thread.cwd) return null;
+  if (!target && !thread.branch && !thread.cwd) {
+    return (
+      <span
+        data-slot="composer-target-footer-empty"
+        aria-hidden="true"
+        className="inline-block h-6 shrink-0"
+      />
+    );
+  }
 
   const effectiveBranch = isFolder
     ? undefined
@@ -228,10 +236,10 @@ function DeviceTargetFooter({
     >
       <PopoverTrigger
         render={
-          <button
+          <Pressable
             type="button"
             data-slot="composer-target-footer"
-            className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground"
+            className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground focus-visible:ring-0"
           />
         }
       >

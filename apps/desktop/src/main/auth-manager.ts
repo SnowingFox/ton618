@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import type { PlatformDesktopConnection } from "@ton618/core";
 import type { DaemonStatus, DesktopSignOutResult } from "../shared/ipc-types";
 import { DESKTOP_PROFILE } from "../shared/profile";
+import { createCanAdoptChecker, type CanAdoptNode } from "./daemon-adoption";
 
 /** The server this build signs in to by default (its build profile, TON-190). */
 export const DEFAULT_REMOTE_URL = DESKTOP_PROFILE.serverUrl;
@@ -58,13 +59,13 @@ export interface DaemonControllerLike {
   connectRemote(
     wsUrl: string,
     nodeToken: string,
-    options?: { nodeId?: string; workspaceId?: string },
+    options?: { nodeId?: string; workspaceId?: string; canAdopt?: CanAdoptNode },
   ): Promise<DaemonStatus>;
   stop(): Promise<DaemonStatus>;
   /** TON-143: adopt a background service the CLI installed for this server. */
   adoptExisting?(
     wsUrl: string,
-    canAdopt?: (nodeId: string) => Promise<boolean>,
+    canAdopt?: CanAdoptNode,
   ): Promise<{ nodeId: string } | null>;
   /** TON-143: sign-out removes the desktop's own background service and pairing. */
   removeService?(): Promise<void>;
@@ -699,6 +700,10 @@ export class AuthManager extends EventEmitter {
     return this.enrollRelayInternal(true);
   }
 
+  private canAdoptFor(remote: string): CanAdoptNode {
+    return createCanAdoptChecker({ remote, token: this.sessionToken, userId: this.state.userId, fetchImpl: this.fetchImpl });
+  }
+
   /**
    * TON-143: the CLI already runs this computer as a device of this server: use it instead of
    * enrolling a second one. Returns its node id.
@@ -706,25 +711,8 @@ export class AuthManager extends EventEmitter {
   private async adoptCliService(): Promise<string | null> {
     const remote = normalizeHttpUrl(this.state.remoteUrl);
     if (!remote || !this.daemonManager.adoptExisting) return null;
-    const token = this.sessionToken;
-    // The CLI's device must be one the signed-in person can see (their own, or a shared one).
-    const canAdopt = async (nodeId: string): Promise<boolean> => {
-      if (!token) return false;
-      try {
-        const res = await this.fetchImpl(`${remote}/api/devices`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) return false;
-        const devices = (await res.json()) as Array<{ nodeId?: unknown; ownerUserId?: unknown; access?: unknown }>;
-        const dev = Array.isArray(devices) ? devices.find((d) => d.nodeId === nodeId) : undefined;
-        if (!dev) return false;
-        return dev.access === "shared" || !this.state.userId || dev.ownerUserId === this.state.userId;
-      } catch {
-        return false;
-      }
-    };
     try {
-      const adopted = await this.daemonManager.adoptExisting(`${deriveWsBaseUrl(remote)}/ws/nodes`, canAdopt);
+      const adopted = await this.daemonManager.adoptExisting(`${deriveWsBaseUrl(remote)}/ws/nodes`, this.canAdoptFor(remote));
       if (!adopted) return null;
       this.state.nodeId = adopted.nodeId;
       this.save();
@@ -801,19 +789,21 @@ export class AuthManager extends EventEmitter {
       this.state.nodeTokenCiphertext = this.encryptSecret(nodeToken);
       this.save();
 
-      const daemonStatus = await this.daemonManager.connectRemote(
-        wsUrl,
-        nodeToken,
-        { nodeId, workspaceId },
-      );
-      if (emitOnSuccess) {
-        this.emit("auth-changed");
+      const daemonStatus = await this.daemonManager.connectRemote(wsUrl, nodeToken, {
+        nodeId,
+        workspaceId,
+        canAdopt: this.canAdoptFor(remote),
+      });
+      const effectiveNodeId = daemonStatus.nodeId?.trim() || nodeId;
+      if (effectiveNodeId !== this.state.nodeId) {
+        this.state.nodeId = effectiveNodeId;
+        this.save();
       }
+      if (emitOnSuccess) this.emit("auth-changed");
       if (daemonStatus.error && !daemonStatus.running) {
-        return { ok: false, nodeId, error: daemonStatus.error };
+        return { ok: false, nodeId: effectiveNodeId, error: daemonStatus.error };
       }
-
-      return { ok: true, nodeId };
+      return { ok: true, nodeId: effectiveNodeId };
     } catch (err) {
       return {
         ok: false,
@@ -843,6 +833,7 @@ export class AuthManager extends EventEmitter {
       const wsUrl = `${deriveWsBaseUrl(remote)}/ws/nodes`;
       await this.daemonManager.connectRemote(wsUrl, this.nodeToken, {
         nodeId: this.state.nodeId,
+        canAdopt: this.canAdoptFor(remote),
       });
       return;
     }

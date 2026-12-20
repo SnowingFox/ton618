@@ -17,13 +17,13 @@ import {
   type ExecutionTarget,
 } from "@ton618/core";
 import {
+  DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   PROPERTY_CHIP_STATIC,
   Pressable,
-  SpinningLoader,
   cn,
 } from "@ton618/ui";
 import { compactPath } from "../common/format";
@@ -263,7 +263,7 @@ export function FolderStep({
           {target.name} · {compactPath(dir.replace(/\/+$/, "") || "/") || "~"}
         </span>
         {dirsQuery.isFetching && !loading && (
-          <SpinningLoader size={10} className="shrink-0" />
+          <DotGridLoader size={9} label="Refreshing folders" className="shrink-0" />
         )}
         {multi && (
           <span

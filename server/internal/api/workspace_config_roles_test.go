@@ -371,9 +371,16 @@ func TestProjectSharedSettingsAreAdminOnly(t *testing.T) {
 	})
 	f.expect(http.StatusOK, f.memberSess, http.MethodPatch, path, map[string]any{"issuePrefix": "MAX", "archived": true})
 	f.expect(http.StatusOK, f.memberSess, http.MethodPatch, path, map[string]any{"archived": false})
-	// Creating a project with instructions, a setup script or a default model/route is
+	// Creating a project with instructions, a setup script or a default harness/model/route is
 	// admin-only too (the same fields as on PATCH).
-	for _, extra := range []map[string]any{{"instructions": "x"}, {"setupScript": "x"}, {"defaultModelKey": "m"}, {"defaultRouteId": "r"}} {
+	for _, extra := range []map[string]any{
+		{"instructions": "x"},
+		{"setupScript": "x"},
+		{"defaultHarness": "codex"},
+		{"defaultHarness": " claude-code "},
+		{"defaultModelKey": "m"},
+		{"defaultRouteId": "r"},
+	} {
 		body := map[string]any{"name": "P " + randomHex(2), "targetId": "cloud", "repoUrl": "https://github.com/acme/x", "clone": true}
 		for k, v := range extra {
 			body[k] = v
@@ -381,7 +388,18 @@ func TestProjectSharedSettingsAreAdminOnly(t *testing.T) {
 		f.expectAdminOnly(f.memberSess, http.MethodPost, "/api/projects", body)
 	}
 
-	// Admins change the shared settings.
+	// Admins can create a project with defaultHarness and change shared settings.
+	adminCreated := decodeAs[protocol.Project](t, f.expect(http.StatusCreated, f.adminSess, http.MethodPost, "/api/projects", map[string]any{
+		"name":           "Admin Harness " + randomHex(2),
+		"targetId":       "cloud",
+		"repoUrl":        "https://github.com/acme/x",
+		"clone":          true,
+		"defaultHarness": "codex",
+	}))
+	if adminCreated.DefaultHarness != protocol.HarnessCodex {
+		t.Fatalf("admin created project defaultHarness = %q, want %q", adminCreated.DefaultHarness, protocol.HarnessCodex)
+	}
+	f.expect(http.StatusNoContent, f.adminSess, http.MethodDelete, "/api/projects/"+adminCreated.ID, nil)
 	f.expect(http.StatusOK, f.adminSess, http.MethodPatch, path, map[string]any{"instructions": "new rules", "setupScript": "make", "defaultModelKey": "m"})
 
 	// Deleting a project (its issues, environment and project MCP servers) is admin-only.

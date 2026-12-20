@@ -306,6 +306,16 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		assignedThreadID = tid
 	}
 
+	githubIssueURL := strings.TrimSpace(in.GitHubIssueURL)
+	if githubIssueURL != "" {
+		validated, vErr := validateExternalHTTPURL("githubIssueUrl", githubIssueURL)
+		if vErr != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", vErr.Error())
+			return
+		}
+		githubIssueURL = validated
+	}
+
 	created, err := s.db.CreateIssue(ctx, protocol.Issue{
 		WorkspaceID:       wsID,
 		ProjectID:         projectID,
@@ -317,7 +327,7 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		ParentIssueID:     parentIssueID,
 		AssignedThreadID:  assignedThreadID,
 		Labels:            in.Labels,
-		GitHubIssueURL:    strings.TrimSpace(in.GitHubIssueURL),
+		GitHubIssueURL:    githubIssueURL,
 		GitHubIssueNumber: in.GitHubIssueNumber,
 		DueAt:             dueAt,
 	})
@@ -555,22 +565,10 @@ func (s *Server) handleAddIssueLink(w http.ResponseWriter, r *http.Request) {
 		}
 		link.ThreadID = tid
 	case protocol.IssueLinkPR:
-		prURL := strings.TrimSpace(in.PRURL)
-		if prURL == "" {
-			writeError(w, http.StatusBadRequest, "validation_error", "prUrl is required for pr link")
+		prURL, repo, prNum, vErr := normalizeIssuePRLink(in.PRURL, in.Repo, in.PRNumber)
+		if vErr != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", vErr.Error())
 			return
-		}
-		repo := strings.TrimSpace(in.Repo)
-		prNum := in.PRNumber
-		if m := ghPRURLRe.FindStringSubmatch(prURL); len(m) >= 4 {
-			if repo == "" {
-				repo = m[1] + "/" + m[2]
-			}
-			if prNum <= 0 {
-				if n, nErr := strconv.Atoi(m[3]); nErr == nil {
-					prNum = n
-				}
-			}
 		}
 		link.Repo = repo
 		link.PRNumber = prNum

@@ -1,5 +1,10 @@
 import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
-import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
+import {
+  QueryClientContext,
+  type QueryCacheNotifyEvent,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import type { CaptainCard, FleetSummary, FleetThreadStatus } from "../protocol/fleet";
 import type { Thread, ThreadDetail, ThreadStatus } from "../protocol/targets";
 import { queryKeys } from "./keys";
@@ -38,6 +43,75 @@ const LIVE_STATUS_ROOTS: ReadonlyArray<readonly unknown[]> = [
   queryKeys.captains.all,
 ];
 
+type LiveStatusThreadScope = string | ReadonlySet<string> | undefined;
+
+/**
+ * True when `queryKey` belongs to one of the caches `readThreadLiveStatus` inspects:
+ * thread lists (`["threads", "list", ...]`, `["threads", "side", ...]`, `["threads"]`),
+ * a matching thread detail (`["threads", "detail", id]`), `["fleet", "summary"]`, or
+ * captain/crew lists (`["captains"]`, `["captains", id, "crew"]`).
+ */
+export function isLiveStatusQueryKey(
+  queryKey: QueryKey,
+  targetThreads?: LiveStatusThreadScope,
+): boolean {
+  const [root, second, third] = queryKey;
+  if (root === "threads") {
+    if (queryKey.length === 1) return true;
+    if (second === "list" || second === "side") return true;
+    if (second === "detail") {
+      if (typeof targetThreads === "string") return third === targetThreads;
+      if (targetThreads instanceof Set) {
+        return typeof third === "string" && targetThreads.has(third);
+      }
+      return true;
+    }
+    return false;
+  }
+  if (root === "fleet") {
+    return second === "summary";
+  }
+  if (root === "captains") {
+    return queryKey.length === 1 || (queryKey.length === 3 && third === "crew");
+  }
+  return false;
+}
+
+/**
+ * Filters `QueryCache.subscribe` events to only data-changing events on thread live-status
+ * queries. Ignores observer lifecycle events (`observerAdded`, `observerRemoved`,
+ * `observerResultsUpdated`, `observerOptionsUpdated`) and empty `added` events that fire
+ * synchronously during React render, as well as non-data actions (`fetch`, `invalidate`,
+ * `error`, `failed`, `pause`, `continue`) and unrelated query keys.
+ */
+export function isLiveStatusCacheEvent(
+  event: QueryCacheNotifyEvent,
+  targetThreads?: LiveStatusThreadScope,
+): boolean {
+  if (event.type === "updated") {
+    if (event.action.type !== "success" && event.action.type !== "setState") {
+      return false;
+    }
+  } else if (event.type === "added") {
+    if (event.query.state.data === undefined) return false;
+  } else if (event.type !== "removed") {
+    return false;
+  }
+  return isLiveStatusQueryKey(event.query.queryKey, targetThreads);
+}
+
+function subscribeLiveStatusCache(
+  client: QueryClient,
+  onChange: () => void,
+  targetThreads?: LiveStatusThreadScope,
+): () => void {
+  return client.getQueryCache().subscribe((event) => {
+    if (isLiveStatusCacheEvent(event, targetThreads)) {
+      onChange();
+    }
+  });
+}
+
 /**
  * A thread's status as the app knows it right now (TON-138): a chip in an old message or an
  * activity row must show the thread's current state, not the one saved when it was written.
@@ -56,6 +130,7 @@ export function readThreadLiveStatus(
   const cache = client.getQueryCache();
   for (const root of LIVE_STATUS_ROOTS) {
     for (const query of cache.findAll({ queryKey: root })) {
+      if (!isLiveStatusQueryKey(query.queryKey, threadId)) continue;
       const { data, dataUpdatedAt } = query.state;
       if (data === undefined || dataUpdatedAt < bestAt) continue;
       const status = statusInQueryData(data, threadId);
@@ -82,14 +157,15 @@ export function useThreadLiveStatus(
 ): ThreadStatus | undefined {
   const client = useContext(QueryClientContext);
   const subscribe = useCallback(
-    (onChange: () => void) => (client ? client.getQueryCache().subscribe(onChange) : () => undefined),
-    [client],
+    (onChange: () => void) =>
+      client && threadId ? subscribeLiveStatusCache(client, onChange, threadId) : () => undefined,
+    [client, threadId],
   );
   const read = useCallback(
     () => (client && threadId ? readThreadLiveStatus(client, threadId) : undefined),
     [client, threadId],
   );
-  const live = useSyncExternalStore(client ? subscribe : noopSubscribe, read, read);
+  const live = useSyncExternalStore(client && threadId ? subscribe : noopSubscribe, read, read);
   return live ?? fallback;
 }
 
@@ -120,10 +196,14 @@ export function useThreadLiveStatuses(
   threadIds: readonly string[],
 ): ReadonlyMap<string, ThreadStatus> {
   const client = useContext(QueryClientContext);
-  const key = threadIds.join("\n");
+  const key = threadIds.filter(Boolean).join("\n");
   const subscribe = useCallback(
-    (onChange: () => void) => (client ? client.getQueryCache().subscribe(onChange) : () => undefined),
-    [client],
+    (onChange: () => void) => {
+      if (!client || !key) return () => undefined;
+      const scope = new Set(key.split("\n"));
+      return subscribeLiveStatusCache(client, onChange, scope);
+    },
+    [client, key],
   );
   // A string snapshot compares by value, so unrelated cache traffic never re-renders the caller.
   const read = useCallback(() => {
@@ -134,7 +214,7 @@ export function useThreadLiveStatuses(
     }
     return snapshot;
   }, [client, key]);
-  const snapshot = useSyncExternalStore(client ? subscribe : noopSubscribe, read, read);
+  const snapshot = useSyncExternalStore(client && key ? subscribe : noopSubscribe, read, read);
   return useMemo(() => {
     const statuses = new Map<string, ThreadStatus>();
     for (const line of snapshot.split("\n")) {
@@ -153,15 +233,25 @@ export function useWorkingThreadCount(
   threads: readonly Pick<Thread, "id" | "status" | "archived">[] | undefined,
 ): number {
   const client = useContext(QueryClientContext);
+  const activeIdKey = threads
+    ? threads
+        .filter((t) => !t.archived && Boolean(t.id))
+        .map((t) => t.id)
+        .join("\n")
+    : "";
   const subscribe = useCallback(
-    (onChange: () => void) => (client ? client.getQueryCache().subscribe(onChange) : () => undefined),
-    [client],
+    (onChange: () => void) => {
+      if (!client || !activeIdKey) return () => undefined;
+      const scope = new Set(activeIdKey.split("\n"));
+      return subscribeLiveStatusCache(client, onChange, scope);
+    },
+    [client, activeIdKey],
   );
   const read = useCallback(
     () => countWorkingThreads(client, threads ?? []),
     [client, threads],
   );
-  return useSyncExternalStore(client ? subscribe : noopSubscribe, read, read);
+  return useSyncExternalStore(client && activeIdKey ? subscribe : noopSubscribe, read, read);
 }
 
 /** Non-hook form of `useWorkingThreadCount`. */

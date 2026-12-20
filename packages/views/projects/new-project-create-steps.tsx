@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Cloud, Folder, GitBranch, Monitor, Plus } from "lucide-react";
 import type { ExecutionTarget } from "@ton618/core";
-import { Kbd, Pressable, Skeleton, SpinningLoader, cn } from "@ton618/ui";
+import { DotGridLoader, Kbd, Pressable, Skeleton, cn } from "@ton618/ui";
 import { compactPath } from "../common/format";
 import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind } from "../devboxes/devbox-utils";
@@ -65,7 +65,7 @@ export function CloneToStep({
           className={cn(ROW, "bg-popover-hover")}
         >
           {pending ? (
-            <SpinningLoader size={14} className="shrink-0" />
+            <DotGridLoader size={12} label="Cloning project" className="shrink-0" />
           ) : (
             <Plus className="size-4 shrink-0 text-muted-foreground-1" />
           )}
@@ -266,7 +266,7 @@ export function CreateStep({
           )}
         >
           {pending ? (
-            <SpinningLoader size={14} className="shrink-0" />
+            <DotGridLoader size={12} label="Creating project" className="shrink-0" />
           ) : (
             <Plus className="size-4 shrink-0 text-muted-foreground-1" />
           )}

@@ -1,4 +1,3 @@
-import { app } from "electron";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import {
   accessSync,
@@ -12,6 +11,7 @@ import {
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import type { DaemonStatus } from "../shared/ipc-types";
+import type { CanAdoptNode } from "./daemon-adoption";
 import {
   DaemonServiceController,
   SERVICE_LABEL_DEFAULT,
@@ -20,6 +20,21 @@ import {
   serviceSupported,
   type DaemonServiceReport,
 } from "./daemon-service";
+
+interface ElectronAppLike {
+  isPackaged?: boolean;
+  getAppPath?: () => string;
+}
+
+function loadElectronApp(): ElectronAppLike | undefined {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require("electron") as { app?: ElectronAppLike };
+    return electron?.app;
+  } catch {
+    return undefined;
+  }
+}
 
 const STOP_GRACE_MS = 2_000;
 /** Crash restarts of the in-app daemon: 1s, 2s, 4s ... capped (TON-143). */
@@ -48,6 +63,12 @@ export interface DaemonStartOptions {
   workspaceId?: string;
 }
 
+export interface DaemonManagerOptions {
+  service?: DaemonServiceController;
+  serviceAllowed?: () => boolean;
+  findBinary?: () => string | null;
+}
+
 export class DaemonManager {
   private readonly defaultServerWsUrl: string;
   private readonly listeners = new Set<(status: DaemonStatus) => void>();
@@ -63,22 +84,28 @@ export class DaemonManager {
 
   // TON-143: remote mode hands the device to the background service.
   private readonly service: DaemonServiceController;
+  private readonly serviceAllowedOverride?: () => boolean;
+  private readonly findBinaryOverride?: () => string | null;
   private serviceMode = false;
   private servicePoll: ReturnType<typeof setInterval> | null = null;
   private stableBinary: string | null = null;
 
-  constructor(wsBaseUrl: string) {
+  constructor(wsBaseUrl: string, options: DaemonManagerOptions = {}) {
     const clean = wsBaseUrl.replace(/\/+$/, "");
     this.defaultServerWsUrl = clean.endsWith("/ws/nodes")
       ? clean
       : `${clean}/ws/nodes`;
+    this.serviceAllowedOverride = options.serviceAllowed;
+    this.findBinaryOverride = options.findBinary;
     this.status = {
       running: false,
       connected: false,
       serverWsUrl: this.defaultServerWsUrl,
       binaryFound: this.findDaemonBinary() !== null,
     };
-    this.service = new DaemonServiceController({ findBinary: () => this.serviceBinary() });
+    this.service =
+      options.service ??
+      new DaemonServiceController({ findBinary: () => this.serviceBinary() });
   }
 
   /**
@@ -87,10 +114,11 @@ export class DaemonManager {
    * `electron-vite dev` run, which must not take over the computer's real service.
    */
   private serviceAllowed(): boolean {
+    if (this.serviceAllowedOverride) return this.serviceAllowedOverride();
     if (!serviceSupported()) return false;
     let packaged = false;
     try {
-      packaged = app.isPackaged;
+      packaged = Boolean(loadElectronApp()?.isPackaged);
     } catch {
       packaged = false;
     }
@@ -109,7 +137,7 @@ export class DaemonManager {
     if (!bundled) return null;
     let packaged = false;
     try {
-      packaged = app.isPackaged;
+      packaged = Boolean(loadElectronApp()?.isPackaged);
     } catch {
       packaged = false;
     }
@@ -185,6 +213,7 @@ export class DaemonManager {
   }
 
   private findDaemonBinary(): string | null {
+    if (this.findBinaryOverride) return this.findBinaryOverride();
     const binName =
       process.platform === "win32" ? "ton618-daemon.exe" : "ton618-daemon";
     const candidates: string[] = [];
@@ -197,7 +226,8 @@ export class DaemonManager {
     }
     candidates.push(resolve(__dirname, "../../../../server/bin", binName));
     try {
-      candidates.push(resolve(app.getAppPath(), "../../server/bin", binName));
+      const appPath = loadElectronApp()?.getAppPath?.();
+      if (appPath) candidates.push(resolve(appPath, "../../server/bin", binName));
     } catch {
       // app.getAppPath() may fail before ready in tests
     }
@@ -234,7 +264,7 @@ export class DaemonManager {
   async connectRemote(
     wsUrl: string,
     nodeToken: string,
-    options?: { nodeId?: string; workspaceId?: string },
+    options?: { nodeId?: string; workspaceId?: string; canAdopt?: CanAdoptNode },
   ): Promise<DaemonStatus> {
     const childOpts: DaemonStartOptions = {
       wsUrl,
@@ -243,7 +273,12 @@ export class DaemonManager {
       ...(options?.workspaceId ? { workspaceId: options.workspaceId } : {}),
     };
     if (options?.nodeId && this.serviceAllowed()) {
-      const viaService = await this.connectViaService(wsUrl, nodeToken, options.nodeId);
+      const viaService = await this.connectViaService(
+        wsUrl,
+        nodeToken,
+        options.nodeId,
+        options.canAdopt,
+      );
       if (viaService) return viaService;
     }
     return this.start(childOpts);
@@ -256,14 +291,15 @@ export class DaemonManager {
    */
   async adoptExisting(
     wsUrl: string,
-    canAdopt?: (nodeId: string) => Promise<boolean>,
+    canAdopt?: CanAdoptNode,
   ): Promise<{ nodeId: string } | null> {
     if (!this.serviceAllowed()) return null;
+    if (typeof canAdopt !== "function") return null;
     const report = await this.service.status();
     if (!report?.paired || !report.nodeId || report.managedBy === "desktop") return null;
     if (!sameServerUrl(report.server, this.resolveTargetWsUrl(wsUrl))) return null;
     // Only a device of the signed-in person (someone else may have paired this computer).
-    if (canAdopt && !(await canAdopt(report.nodeId))) return null;
+    if (!(await canAdopt(report.nodeId))) return null;
     // A service someone stopped on purpose (`ton618-daemon stop`) stays stopped; only one that
     // was never installed as a service is started here.
     if (!report.serviceStatus.installed) {
@@ -280,6 +316,7 @@ export class DaemonManager {
     wsUrl: string,
     nodeToken: string,
     nodeId: string,
+    canAdopt?: CanAdoptNode,
   ): Promise<DaemonStatus | null> {
     const serverUrl = httpServerUrl(this.resolveTargetWsUrl(wsUrl));
     const result = await this.service.install({
@@ -289,9 +326,10 @@ export class DaemonManager {
       name: hostname() || "Desktop",
     });
     if (!result.ok) {
-      if (result.pairedElsewhere) {
-        // The CLI paired this computer: adopt it when it is the same server.
-        const adopted = await this.adoptExisting(wsUrl);
+      if (result.pairedElsewhere && canAdopt) {
+        // The CLI paired this computer: adopt it only when it is the same server AND
+        // canAdopt confirms the device belongs to (or is shared with) the signed-in user.
+        const adopted = await this.adoptExisting(wsUrl, canAdopt);
         if (adopted) return this.getStatus();
       }
       console.warn(

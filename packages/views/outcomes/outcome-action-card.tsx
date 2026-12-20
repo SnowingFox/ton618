@@ -22,12 +22,15 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  Skeleton,
   cn,
   toast,
 } from "@ton618/ui";
 import { BudgetTierGrid } from "./budget-tier-grid";
 import { decisionPrimary } from "./decision-primary";
+import {
+  OutcomeActionCardError,
+  OutcomeActionCardSkeleton,
+} from "./outcome-action-card-states";
 import {
   BudgetFigures,
   DecisionActions,
@@ -68,33 +71,20 @@ export function OutcomeActionCard({
 }): React.JSX.Element {
   const q = useOutcomeRequest(entityId, requestId, { refetchOnWindowFocus: false });
   if (!q.data) {
+    if (q.isError) {
+      return (
+        <CardShell wide>
+          <OutcomeActionCardError
+            message={q.error?.message}
+            retrying={q.isFetching}
+            onRetry={() => void q.refetch()}
+          />
+        </CardShell>
+      );
+    }
     return (
       <CardShell wide>
-        <div className="flex flex-col gap-3" aria-hidden="true">
-          <div className="flex items-center justify-between">
-            <Skeleton className="h-3.5 w-16 rounded-[3px]" />
-            <Skeleton className="h-5 w-16 rounded-full" />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Skeleton className="h-4 w-64 rounded-[3px]" />
-            <Skeleton className="h-3.5 w-48 rounded-[3px]" />
-            <Skeleton className="h-8 w-full rounded-[3px]" />
-          </div>
-          <div className="grid grid-cols-2 gap-2 @[720px]/approve-card:grid-cols-4">
-            {Array.from({ length: 4 }, (_, i) => (
-              <Skeleton key={i} className="h-[58px] w-full rounded-[6px]" />
-            ))}
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Skeleton className="h-3.5 w-52 rounded-[3px]" />
-            <Skeleton className="h-3.5 w-40 rounded-[3px]" />
-            <Skeleton className="h-3.5 w-72 rounded-[3px]" />
-          </div>
-          <div className="flex items-center justify-between border-t-[0.5px] border-border-1 pt-2.5">
-            <Skeleton className="h-7 w-16 rounded-[4px]" />
-            <Skeleton className="h-7 w-24 rounded-full" />
-          </div>
-        </div>
+        <OutcomeActionCardSkeleton />
       </CardShell>
     );
   }

@@ -50,7 +50,10 @@ export function ComposerFooterStrip({
 }: ComposerFooterStripProps): React.JSX.Element {
   const workstream = isWorkstream(thread);
   return (
-    <div className="flex items-center justify-between gap-2 px-1 text-micro text-muted-foreground-2 sm:px-0.5">
+    <div
+      data-slot="composer-footer-strip"
+      className="flex min-h-6 items-center justify-between gap-2 px-1 text-micro text-muted-foreground-2 sm:px-0.5"
+    >
       <TargetFooterPopover
         target={target}
         thread={thread}

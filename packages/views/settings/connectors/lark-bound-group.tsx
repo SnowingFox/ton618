@@ -175,7 +175,11 @@ export function LarkBoundGroupSection({ connector: c }: { connector: Connector }
             onClick={() => void groupsQuery.refetch()}
             className="text-muted-foreground-2 hover:text-foreground"
           >
-            <RefreshCw className={cn("size-3.5", groupsQuery.isFetching && "animate-spin")} />
+            {groupsQuery.isFetching ? (
+              <DotGridLoader size={10} label="Refreshing groups" />
+            ) : (
+              <RefreshCw className="size-3.5" />
+            )}
           </Button>
         )}
       </div>

@@ -62,7 +62,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	// TON-126: instructions, a setup script and the default harness/model/route steer and run in
 	// every member's turns in this project, so only admins set them (as on PATCH). Members can
 	// still add projects without them.
+	in.DefaultHarness = protocol.HarnessID(strings.TrimSpace(string(in.DefaultHarness)))
 	if (strings.TrimSpace(in.Instructions) != "" || strings.TrimSpace(in.SetupScript) != "" ||
+		in.DefaultHarness != "" ||
 		strings.TrimSpace(in.DefaultModelKey) != "" || strings.TrimSpace(in.DefaultRouteID) != "") &&
 		!s.requireWorkspaceConfigAdmin(w, r) {
 		return
