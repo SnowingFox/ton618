@@ -24,6 +24,13 @@ export default defineConfig({
   },
   renderer: {
     define,
+    optimizeDeps: {
+      // Match build.target so Vite's dev dep optimizer accepts top-level await in
+      // dependencies like @novnc/novnc 1.7+ (Vite's default es2020 target rejects it).
+      esbuildOptions: {
+        target: "es2022",
+      },
+    },
     build: {
       target: "es2022",
     },
