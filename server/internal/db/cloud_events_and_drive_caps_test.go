@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +30,44 @@ func TestCloudSandboxEventsPruneIndexAndBatchedPruning(t *testing.T) {
 	}
 	if !strings.Contains(indexDef, "(at)") || !strings.Contains(indexDef, "WHERE") {
 		t.Fatalf("unexpected partial index definition: %s", indexDef)
+	}
+	// Verify the concurrent index is valid and migration 075 is idempotent under concurrent Migrate() callers (YM-2).
+	var valid bool
+	if err := store.Pool().QueryRow(ctx, `
+		SELECT i.indisvalid FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid
+		WHERE c.relname = 'idx_cloud_sandbox_events_prune_at'
+	`).Scan(&valid); err != nil || !valid {
+		t.Fatalf("idx_cloud_sandbox_events_prune_at valid=%v err=%v", valid, err)
+	}
+	if _, err := store.Pool().Exec(ctx, `DELETE FROM schema_migrations WHERE version = '075_cloud_sandbox_events_prune_idx.sql'`); err != nil {
+		t.Fatalf("reset 075 migration row: %v", err)
+	}
+	if _, err := store.Pool().Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS idx_cloud_sandbox_events_prune_at`); err != nil {
+		t.Fatalf("drop index concurrently: %v", err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if merr := store.Migrate(ctx); merr != nil {
+				errs <- merr
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for merr := range errs {
+		t.Fatalf("concurrent Migrate rebuild of 075 failed: %v", merr)
+	}
+	// Idempotent re-run when index already exists.
+	if _, err := store.Pool().Exec(ctx, `DELETE FROM schema_migrations WHERE version = '075_cloud_sandbox_events_prune_idx.sql'`); err != nil {
+		t.Fatalf("reset 075 migration row (idempotent check): %v", err)
+	}
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatalf("idempotent re-run of 075 failed: %v", err)
 	}
 
 	suffix := uuid.NewString()[:8]

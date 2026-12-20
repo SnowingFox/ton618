@@ -133,8 +133,8 @@ func (d *DB) sealProviderSecrets(ctx context.Context) (int, error) {
 		ct, err := d.pool.Exec(ctx, `
 			UPDATE provider_configs SET secrets_enc = $2, api_key = '', headers = '{}'::jsonb,
 				api_key_hint = CASE WHEN $3 = '' THEN api_key_hint ELSE $5 END
-			WHERE id = $1 AND api_key = $3 AND headers = $4::jsonb
-		`, r.id, enc, r.apiKey, string(r.rawHeaders), computeAPIKeyHint(sec.APIKey))
+			WHERE id = $1 AND api_key = $3 AND headers = $4::jsonb AND secrets_enc IS NOT DISTINCT FROM $6
+		`, r.id, enc, r.apiKey, string(r.rawHeaders), computeAPIKeyHint(sec.APIKey), r.enc)
 		if err != nil {
 			return n, fmt.Errorf("seal provider %s: %w", r.id, err)
 		}
@@ -188,8 +188,8 @@ func (d *DB) sealMCPSecrets(ctx context.Context) (int, error) {
 		}
 		ct, err := d.pool.Exec(ctx, `
 			UPDATE mcp_servers SET secrets_enc = $2, env = '{}'::jsonb, headers = '{}'::jsonb
-			WHERE id = $1 AND env = $3::jsonb AND headers = $4::jsonb
-		`, r.id, enc, string(r.rawEnv), string(r.rawHeaders))
+			WHERE id = $1 AND env = $3::jsonb AND headers = $4::jsonb AND secrets_enc IS NOT DISTINCT FROM $5
+		`, r.id, enc, string(r.rawEnv), string(r.rawHeaders), r.enc)
 		if err != nil {
 			return n, fmt.Errorf("seal mcp server %s: %w", r.id, err)
 		}
@@ -222,6 +222,9 @@ func (d *DB) UnsealSecretsAtRest(ctx context.Context) (providers, mcps int, err 
 		pp = append(pp, r)
 	}
 	provs.Close()
+	if err := provs.Err(); err != nil {
+		return 0, 0, err
+	}
 	for _, r := range pp {
 		var sec providerSecrets
 		if err := d.openJSON(r.enc, providerSecretAAD(r.id), &sec); err != nil {
@@ -238,13 +241,22 @@ func (d *DB) UnsealSecretsAtRest(ctx context.Context) (providers, mcps int, err 
 			hdrs = map[string]string{}
 		}
 		hj, _ := json.Marshal(hdrs)
-		if _, err := d.pool.Exec(ctx, `
-			UPDATE provider_configs SET api_key = $2, api_key_hint = CASE WHEN $2 = '' THEN api_key_hint ELSE $4 END,
-				headers = $3, secrets_enc = NULL WHERE id = $1
-		`, r.id, key, hj, computeAPIKeyHint(key)); err != nil {
+		ct, err := d.pool.Exec(ctx, `
+			UPDATE provider_configs
+			SET api_key = $2,
+				api_key_hint = CASE WHEN $2 = '' THEN api_key_hint ELSE $4 END,
+				headers = $3,
+				secrets_enc = NULL
+			WHERE id = $1 AND secrets_enc = $5 AND api_key = $6 AND headers = $7::jsonb
+		`, r.id, key, hj, computeAPIKeyHint(key), r.enc, r.apiKey, string(r.rawHeaders))
+		if err != nil {
 			return providers, 0, fmt.Errorf("unseal provider %s: %w", r.id, err)
 		}
-		providers++
+		if ct.RowsAffected() == 1 {
+			providers++
+		} else {
+			log.Printf("db: unseal provider %s: skipped due to concurrent modification", r.id)
+		}
 	}
 
 	ms, err := d.pool.Query(ctx, `SELECT id, env, headers, secrets_enc FROM mcp_servers WHERE secrets_enc IS NOT NULL`)
@@ -266,6 +278,9 @@ func (d *DB) UnsealSecretsAtRest(ctx context.Context) (providers, mcps int, err 
 		mm = append(mm, r)
 	}
 	ms.Close()
+	if err := ms.Err(); err != nil {
+		return providers, 0, err
+	}
 	for _, r := range mm {
 		var sec mcpSecrets
 		if err := d.openJSON(r.enc, mcpSecretAAD(r.id), &sec); err != nil {
@@ -286,10 +301,19 @@ func (d *DB) UnsealSecretsAtRest(ctx context.Context) (providers, mcps int, err 
 		}
 		ej, _ := json.Marshal(env)
 		hj, _ := json.Marshal(hdrs)
-		if _, err := d.pool.Exec(ctx, `UPDATE mcp_servers SET env = $2, headers = $3, secrets_enc = NULL WHERE id = $1`, r.id, ej, hj); err != nil {
+		ct, err := d.pool.Exec(ctx, `
+			UPDATE mcp_servers
+			SET env = $2, headers = $3, secrets_enc = NULL
+			WHERE id = $1 AND secrets_enc = $4 AND env = $5::jsonb AND headers = $6::jsonb
+		`, r.id, ej, hj, r.enc, string(r.rawEnv), string(r.rawHeaders))
+		if err != nil {
 			return providers, mcps, fmt.Errorf("unseal mcp server %s: %w", r.id, err)
 		}
-		mcps++
+		if ct.RowsAffected() == 1 {
+			mcps++
+		} else {
+			log.Printf("db: unseal mcp server %s: skipped due to concurrent modification", r.id)
+		}
 	}
 	return providers, mcps, nil
 }
@@ -322,15 +346,18 @@ func (d *DB) SealCloudSecrets(ctx context.Context) (services, sandboxes int, err
 }
 
 func (d *DB) sealCloudServiceSecrets(ctx context.Context) (int, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, api_key FROM cloud_services WHERE api_key <> ''`)
+	rows, err := d.pool.Query(ctx, `SELECT id, api_key, api_key_enc FROM cloud_services WHERE api_key <> ''`)
 	if err != nil {
 		return 0, fmt.Errorf("list plaintext cloud service secrets: %w", err)
 	}
-	type row struct{ id, apiKey string }
+	type row struct {
+		id, apiKey string
+		enc        []byte
+	}
 	var pending []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.apiKey); err != nil {
+		if err := rows.Scan(&r.id, &r.apiKey, &r.enc); err != nil {
 			rows.Close()
 			return 0, fmt.Errorf("scan cloud service secret: %w", err)
 		}
@@ -350,8 +377,8 @@ func (d *DB) sealCloudServiceSecrets(ctx context.Context) (int, error) {
 			UPDATE cloud_services
 			SET api_key = '', api_key_enc = $2,
 				api_key_hint = CASE WHEN $4 = '' THEN api_key_hint ELSE $4 END
-			WHERE id = $1 AND api_key = $3
-		`, r.id, enc, r.apiKey, keyHint(r.apiKey))
+			WHERE id = $1 AND api_key = $3 AND api_key_enc IS NOT DISTINCT FROM $5
+		`, r.id, enc, r.apiKey, keyHint(r.apiKey), r.enc)
 		if err != nil {
 			return n, fmt.Errorf("seal cloud service %s: %w", r.id, err)
 		}
@@ -361,15 +388,18 @@ func (d *DB) sealCloudServiceSecrets(ctx context.Context) (int, error) {
 }
 
 func (d *DB) sealCloudSandboxSecrets(ctx context.Context) (int, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, access_token FROM cloud_sandboxes WHERE access_token <> ''`)
+	rows, err := d.pool.Query(ctx, `SELECT id, access_token, access_token_enc FROM cloud_sandboxes WHERE access_token <> ''`)
 	if err != nil {
 		return 0, fmt.Errorf("list plaintext cloud sandbox secrets: %w", err)
 	}
-	type row struct{ id, token string }
+	type row struct {
+		id, token string
+		enc       []byte
+	}
 	var pending []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.token); err != nil {
+		if err := rows.Scan(&r.id, &r.token, &r.enc); err != nil {
 			rows.Close()
 			return 0, fmt.Errorf("scan cloud sandbox secret: %w", err)
 		}
@@ -388,8 +418,8 @@ func (d *DB) sealCloudSandboxSecrets(ctx context.Context) (int, error) {
 		ct, err := d.pool.Exec(ctx, `
 			UPDATE cloud_sandboxes
 			SET access_token = '', access_token_enc = $2
-			WHERE id = $1 AND access_token = $3
-		`, r.id, enc, r.token)
+			WHERE id = $1 AND access_token = $3 AND access_token_enc IS NOT DISTINCT FROM $4
+		`, r.id, enc, r.token, r.enc)
 		if err != nil {
 			return n, fmt.Errorf("seal cloud sandbox %s: %w", r.id, err)
 		}
@@ -436,12 +466,16 @@ func (d *DB) UnsealCloudSecrets(ctx context.Context) (services, sandboxes int, e
 			SET api_key = $2,
 				api_key_hint = CASE WHEN $3 = '' THEN api_key_hint ELSE $3 END,
 				api_key_enc = NULL
-			WHERE id = $1 AND api_key_enc = $4
-		`, r.id, key, keyHint(key), r.enc)
+			WHERE id = $1 AND api_key = $5 AND api_key_enc = $4
+		`, r.id, key, keyHint(key), r.enc, r.apiKey)
 		if err != nil {
 			return services, 0, fmt.Errorf("unseal cloud service %s: %w", r.id, err)
 		}
-		services += int(ct.RowsAffected())
+		if ct.RowsAffected() == 1 {
+			services++
+		} else {
+			log.Printf("db: unseal cloud service %s: skipped due to concurrent modification", r.id)
+		}
 	}
 
 	sbxRows, err := d.pool.Query(ctx, `SELECT id, access_token, access_token_enc FROM cloud_sandboxes WHERE access_token_enc IS NOT NULL`)
@@ -476,12 +510,16 @@ func (d *DB) UnsealCloudSecrets(ctx context.Context) (services, sandboxes int, e
 		ct, err := d.pool.Exec(ctx, `
 			UPDATE cloud_sandboxes
 			SET access_token = $2, access_token_enc = NULL
-			WHERE id = $1 AND access_token_enc = $3
-		`, r.id, tok, r.enc)
+			WHERE id = $1 AND access_token = $4 AND access_token_enc = $3
+		`, r.id, tok, r.enc, r.token)
 		if err != nil {
 			return services, sandboxes, fmt.Errorf("unseal cloud sandbox %s: %w", r.id, err)
 		}
-		sandboxes += int(ct.RowsAffected())
+		if ct.RowsAffected() == 1 {
+			sandboxes++
+		} else {
+			log.Printf("db: unseal cloud sandbox %s: skipped due to concurrent modification", r.id)
+		}
 	}
 	return services, sandboxes, nil
 }
