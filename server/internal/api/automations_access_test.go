@@ -25,12 +25,13 @@ func automationInput(captainID string) map[string]any {
 	}
 }
 
-// TestAutomationsAPIAccess (TON-168): who may see, run, change and approve an automation, and
-// what an agent may do with its turn token.
+// TestAutomationsAPIAccess (TON-168, TON-254): who may see, run, change and approve an automation,
+// and what an agent may do with its turn token.
 //   - members who can see the captain see its automations; other workspaces get 404; a private
 //     captain's automations are hidden from members who can't see it;
-//   - edit/delete/test: its owner or a workspace admin; a plain member is refused;
-//   - Run now: any member who can see it;
+//   - edit, enable, Run now, Test: its run-as owner only (plain members and non-owner workspace
+//     admins are refused);
+//   - moderation (disable / delete): its owner or a workspace admin;
 //   - a captain's own turn drafts automations for itself (pending, off) and cannot approve;
 //     crew turns cannot create them; a person approves and becomes its run-as user.
 func TestAutomationsAPIAccess(t *testing.T) {
@@ -112,18 +113,35 @@ func TestAutomationsAPIAccess(t *testing.T) {
 		t.Fatalf("viewer create on read-only captain: %d %s", rec.Code, rec.Body)
 	}
 
-	// Edit: owner and admin yes, a plain member no.
+	// Edit: owner only; plain members and non-owner workspace admins cannot mutate substantive fields.
 	if rec := f.do(f.viewerTok, f.teamWS.ID, "PATCH", "/api/automations/"+a.ID, map[string]any{"name": "Hijack"}); rec.Code != http.StatusForbidden {
 		t.Fatalf("viewer edit: %d", rec.Code)
 	}
 	if rec := f.do(f.editorTok, f.teamWS.ID, "DELETE", "/api/automations/"+a.ID, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("editor (not owner) delete: %d", rec.Code)
 	}
-	if rec := f.do(f.adminTok, f.teamWS.ID, "PATCH", "/api/automations/"+a.ID, map[string]any{"maxRunsPerDay": 2}); rec.Code != http.StatusOK {
-		t.Fatalf("admin edit: %d %s", rec.Code, rec.Body)
+	if rec := f.do(f.adminTok, f.teamWS.ID, "PATCH", "/api/automations/"+a.ID, map[string]any{"maxRunsPerDay": 2}); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner admin substantive edit: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "PATCH", "/api/automations/"+a.ID, map[string]any{"maxRunsPerDay": 2}); rec.Code != http.StatusOK {
+		t.Fatalf("owner edit: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.viewerTok, f.teamWS.ID, "POST", "/api/automations/"+a.ID+"/run", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer run: %d", rec.Code)
 	}
 	if rec := f.do(f.viewerTok, f.teamWS.ID, "POST", "/api/automations/"+a.ID+"/test", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("viewer test: %d", rec.Code)
+	}
+
+	// Non-owner workspace admin may pause (disable) for moderation, but may not re-enable.
+	if rec := f.do(f.adminTok, f.teamWS.ID, "PATCH", "/api/automations/"+a.ID, map[string]any{"enabled": false}); rec.Code != http.StatusOK {
+		t.Fatalf("admin disable: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.adminTok, f.teamWS.ID, "PATCH", "/api/automations/"+a.ID, map[string]any{"enabled": true}); rec.Code != http.StatusForbidden {
+		t.Fatalf("admin re-enable: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "PATCH", "/api/automations/"+a.ID, map[string]any{"enabled": true}); rec.Code != http.StatusOK {
+		t.Fatalf("owner re-enable: %d %s", rec.Code, rec.Body)
 	}
 
 	// Turning it off and on again restarts the schedule from now.
