@@ -42,7 +42,6 @@ packages/views/cloud/cloud-sandbox-detail.tsx 717
 packages/views/composer/attachment-intake.ts 682
 packages/views/composer/attachments.ts 690
 packages/views/composer/composer-attachments.tsx 666
-packages/views/composer/composer-card.tsx 1227
 packages/views/drive/captain-drive-tab.tsx 1134
 packages/views/home/home-page.tsx 904
 packages/views/issues/issues-page.tsx 772
