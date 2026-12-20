@@ -159,7 +159,7 @@ func (s *Server) handleDaemonRelease(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "release_check_failed", err.Error())
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	s.setOriginCacheHeaders(w, "public, max-age=300")
 	writeJSON(w, http.StatusOK, rel)
 }
 

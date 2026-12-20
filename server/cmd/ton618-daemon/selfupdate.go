@@ -10,7 +10,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -238,9 +237,16 @@ func (s *updateStore) load() updateRecord {
 // change applies fn to the record and saves it. The service, its watchdog and `ton618-daemon
 // update` are separate processes, so the read-modify-write holds a file lock.
 func (s *updateStore) change(fn func(*updateRecord)) updateRecord {
+	rec, _ := s.changeErr(fn)
+	return rec
+}
+
+func (s *updateStore) changeErr(fn func(*updateRecord)) (updateRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = os.MkdirAll(filepath.Dir(s.path), 0o700)
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return updateRecord{}, err
+	}
 	var lock *instanceLock
 	for i := 0; i < 100; i++ { // up to ~2 s; then go ahead rather than lose the write
 		l, ok, err := tryLock(s.path + ".lock")
@@ -253,118 +259,28 @@ func (s *updateStore) change(fn func(*updateRecord)) updateRecord {
 	defer lock.release()
 	rec := s.load()
 	fn(&rec)
-	if raw, err := json.MarshalIndent(rec, "", "  "); err == nil {
-		if f, err := os.CreateTemp(filepath.Dir(s.path), "."+filepath.Base(s.path)+".*"); err == nil {
-			_, werr := f.Write(append(raw, '\n'))
-			if cerr := f.Close(); werr == nil && cerr == nil {
-				_ = os.Rename(f.Name(), s.path)
-			} else {
-				_ = os.Remove(f.Name())
-			}
+	raw, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return rec, err
+	}
+	f, err := os.CreateTemp(filepath.Dir(s.path), "."+filepath.Base(s.path)+".*")
+	if err != nil {
+		return rec, err
+	}
+	_, werr := f.Write(append(raw, '\n'))
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(f.Name())
+		if werr != nil {
+			return rec, werr
 		}
+		return rec, cerr
 	}
-	return rec
-}
-
-// ── release source ───────────────────────────────────────────────────────────
-
-// releaseSource answers which daemon build is the latest for this OS and CPU.
-type releaseSource interface {
-	latest(ctx context.Context, goos, goarch string) (selfupdate.Release, error)
-	// allowed reports whether a download URL belongs to this source.
-	allowed(rawURL string) bool
-}
-
-// serverReleases asks the paired server (GET /api/daemon/release), which answers with its own
-// builds (TON618_DOWNLOADS_DIR/daemon) or its GitHub release. A server from before TON-198 has
-// no such endpoint (404, or 401 where unknown paths need a sign-in): the daemon then asks GitHub
-// itself, like install.sh does.
-type serverReleases struct {
-	server string // http(s)://host:port
-	http   *http.Client
-	github selfupdate.GitHub
-	ua     string
-}
-
-func newReleaseSource(server string) serverReleases {
-	return serverReleases{
-		server: strings.TrimRight(strings.TrimSpace(server), "/"),
-		http:   &http.Client{Timeout: 20 * time.Second},
-		github: selfupdate.GitHub{
-			Repo:      os.Getenv("TON618_RELEASE_REPO"),
-			APIBase:   os.Getenv("TON618_RELEASE_API_BASE_URL"),
-			UserAgent: "ton618-daemon/" + version,
-			Token:     os.Getenv("TON618_GITHUB_TOKEN"),
-		},
-		ua: "ton618-daemon/" + version,
+	if err := os.Rename(f.Name(), s.path); err != nil {
+		_ = os.Remove(f.Name())
+		return rec, err
 	}
-}
-
-func (s serverReleases) latest(ctx context.Context, goos, goarch string) (selfupdate.Release, error) {
-	if s.server == "" {
-		return s.fromGitHub(ctx, goos, goarch)
-	}
-	q := url.Values{"os": {goos}, "arch": {goarch}, "current": {version}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.server+"/api/daemon/release?"+q.Encode(), nil)
-	if err != nil {
-		return selfupdate.Release{}, err
-	}
-	req.Header.Set("User-Agent", s.ua)
-	resp, err := s.http.Do(req)
-	if err != nil {
-		return selfupdate.Release{}, fmt.Errorf("ask %s for the latest version: %w", s.server, err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	switch resp.StatusCode {
-	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden, http.StatusMethodNotAllowed,
-		http.StatusBadGateway, http.StatusServiceUnavailable:
-		return s.fromGitHub(ctx, goos, goarch)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return selfupdate.Release{}, fmt.Errorf("ask %s for the latest version: HTTP %d", s.server, resp.StatusCode)
-	}
-	var rel selfupdate.Release
-	if err := json.Unmarshal(body, &rel); err != nil {
-		return selfupdate.Release{}, fmt.Errorf("ask %s for the latest version: %w", s.server, err)
-	}
-	if rel.Source == "server" {
-		// The server built these URLs from the request; behind a proxy that rewrites Host they
-		// can name another origin. Its own builds are always on the paired server's address.
-		rel.URL, rel.ChecksumsURL = s.onServer(rel.URL), s.onServer(rel.ChecksumsURL)
-	}
-	return rel, nil
-}
-
-// onServer moves a /downloads/… URL onto the paired server's scheme and host.
-func (s serverReleases) onServer(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || s.server == "" || !strings.Contains(u.Path, "/downloads/") {
-		return raw
-	}
-	path := u.Path[strings.Index(u.Path, "/downloads/"):]
-	return strings.TrimRight(s.server, "/") + path
-}
-
-func (s serverReleases) fromGitHub(ctx context.Context, goos, goarch string) (selfupdate.Release, error) {
-	rel, err := s.github.LatestRelease(ctx)
-	if err != nil {
-		return selfupdate.Release{}, err
-	}
-	return rel.For(goos, goarch), nil
-}
-
-// allowed: the paired server's own origin, or a GitHub release download.
-func (s serverReleases) allowed(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
-		return false
-	}
-	if u.Scheme == "https" && strings.EqualFold(u.Host, "github.com") && strings.Contains(u.Path, "/releases/download/") {
-		return true
-	}
-	srv, err := url.Parse(s.server)
-	return err == nil && srv.Host != "" && u.Scheme == srv.Scheme && strings.EqualFold(u.Host, srv.Host)
+	return rec, nil
 }
 
 // ── updater ──────────────────────────────────────────────────────────────────
@@ -409,6 +325,11 @@ type updater struct {
 	logf    func(format string, args ...any)
 	// runVersion runs `<path> version` and returns what it printed.
 	runVersion func(path string) (string, error)
+	// verifyKey (Ed25519/minisign public key) and optional verifyChecksumSig hook verify checksums before execution.
+	verifyKey         string
+	verifyChecksumSig func(ctx context.Context, rel selfupdate.Release, sums []byte) error
+	// renameBinary replaces the binary on disk (defaults to os.Rename; injectable in tests).
+	renameBinary func(oldpath, newpath string) error
 	// report sends a status to the server and the state file (nil: nowhere).
 	report func(updateStatus)
 	// connected reports whether the daemon has a live session (the trial and ConnectedBefore).
@@ -421,6 +342,7 @@ type updater struct {
 	// settle overrides trialSettle (tests).
 	settle time.Duration
 
+	swapMu      sync.Mutex
 	mu          sync.Mutex
 	busy        bool
 	last        updateStatus
@@ -441,25 +363,28 @@ type updaterConfig struct {
 }
 
 func newUpdater(c updaterConfig) *updater {
+	src := newReleaseSource(c.Server)
 	u := &updater{
-		mode:        c.Mode,
-		reason:      c.Reason,
-		binary:      c.Binary,
-		current:     version,
-		goos:        runtime.GOOS,
-		goarch:      runtime.GOARCH,
-		source:      newReleaseSource(c.Server),
-		store:       &updateStore{path: updatePathFor(c.ConfigPath)},
-		lock:        updateLockPathFor(c.ConfigPath),
-		http:        &http.Client{},
-		now:         time.Now,
-		logf:        c.Logf,
-		runVersion:  runVersionOutput,
-		report:      c.Report,
-		connected:   c.Connected,
-		serverUp:    serverAnswers(c.Server),
-		kick:        make(chan bool, 1),
-		connectedCh: make(chan struct{}),
+		mode:         c.Mode,
+		reason:       c.Reason,
+		binary:       c.Binary,
+		current:      version,
+		goos:         runtime.GOOS,
+		goarch:       runtime.GOARCH,
+		source:       src,
+		store:        &updateStore{path: updatePathFor(c.ConfigPath)},
+		lock:         updateLockPathFor(c.ConfigPath),
+		http:         newPinnedDownloadClient(c.Server, src.github.Repo, 0),
+		now:          time.Now,
+		logf:         c.Logf,
+		runVersion:   runVersionOutput,
+		verifyKey:    resolveReleaseVerifyKey(),
+		renameBinary: os.Rename,
+		report:       c.Report,
+		connected:    c.Connected,
+		serverUp:     serverAnswers(c.Server),
+		kick:         make(chan bool, 1),
+		connectedCh:  make(chan struct{}),
 	}
 	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(updateDelayEnv))); err == nil && d > 0 {
 		u.firstDelay = d
@@ -480,7 +405,7 @@ func serverAnswers(server string) func() bool {
 		return nil
 	}
 	return func() bool {
-		client := &http.Client{Timeout: 5 * time.Second}
+		client := newPinnedServerClient(server, 5*time.Second)
 		resp, err := client.Get(server + "/api/health")
 		if err != nil {
 			return false
@@ -789,8 +714,8 @@ func (u *updater) install(ctx context.Context, rel selfupdate.Release) error {
 	}
 	defer lock.release()
 
-	if !u.source.allowed(rel.URL) || !u.source.allowed(rel.ChecksumsURL) {
-		return fmt.Errorf("refusing to download from %s (not this server or a GitHub release)", rel.URL)
+	if !u.source.allowed(rel.URL) || !u.source.allowed(rel.ChecksumsURL) || (rel.ChecksumsSigURL != "" && !u.source.allowed(rel.ChecksumsSigURL)) {
+		return fmt.Errorf("refusing to download from %s (not this server or a pinned GitHub release)", rel.URL)
 	}
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
@@ -799,6 +724,9 @@ func (u *updater) install(ctx context.Context, rel selfupdate.Release) error {
 	sums, err := u.fetchText(ctx, rel.ChecksumsURL, maxChecksumsDownload)
 	if err != nil {
 		return fmt.Errorf("download checksums: %w", err)
+	}
+	if err := u.verifyChecksumsSignature(ctx, rel, []byte(sums)); err != nil {
+		return err
 	}
 	want, listed := selfupdate.ParseChecksums(sums)[rel.AssetName]
 	if !listed {
@@ -846,19 +774,10 @@ func (u *updater) install(ctx context.Context, rel selfupdate.Release) error {
 	u.logf("self-update: the new binary runs (%s)", lastLine(out))
 
 	backup := u.binary + ".bak"
-	if err := keepBackup(u.binary, backup); err != nil {
-		return fmt.Errorf("keep the current binary as %s: %w", backup, err)
-	}
-	if err := os.Rename(tmpPath, u.binary); err != nil {
-		return fmt.Errorf("replace %s: %w", u.binary, err)
+	if err := u.swapInstalledBinary(rel.Version, tmpPath, backup, got); err != nil {
+		return err
 	}
 	swapped = true
-	u.store.change(func(r *updateRecord) {
-		r.Installed = &installRecord{
-			Version: rel.Version, Previous: u.current, Binary: u.binary, Backup: backup, SHA256: got,
-			InstalledAt: u.stamp(), ConnectedBefore: u.connected(),
-		}
-	})
 	u.logf("self-update: installed %s at %s (previous %s kept as %s)", selfupdate.Display(rel.Version), u.binary, selfupdate.Display(u.current), backup)
 	return nil
 }
@@ -1133,9 +1052,14 @@ func (u *updater) rollback(reason string) bool {
 // .bak back and restarts the service on it. That covers a new binary that can't start at all,
 // which the new version's own trial can't.
 func (u *updater) startRestartWatchdog(label, configPath string) {
+	u.swapMu.Lock()
+	defer u.swapMu.Unlock()
 	rec := u.store.load()
 	in := rec.Installed
 	if label == "" || in == nil || in.Confirmed || selfupdate.Same(in.Version, u.current) || !selfupdate.Same(in.Previous, u.current) {
+		return
+	}
+	if in.SHA256 != "" && !fileMatches(firstNonEmpty(in.Binary, u.binary), in.SHA256) {
 		return
 	}
 	backup := firstNonEmpty(in.Backup, u.binary+".bak")

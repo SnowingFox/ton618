@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,9 +23,10 @@ type Release struct {
 	Source  string `json:"source"`
 	Version string `json:"version,omitempty"`
 	// AssetName is the file for the requested OS and CPU, e.g. ton618-daemon-darwin-arm64.
-	AssetName    string `json:"assetName,omitempty"`
-	URL          string `json:"url,omitempty"`
-	ChecksumsURL string `json:"checksumsUrl,omitempty"`
+	AssetName       string `json:"assetName,omitempty"`
+	URL             string `json:"url,omitempty"`
+	ChecksumsURL    string `json:"checksumsUrl,omitempty"`
+	ChecksumsSigURL string `json:"checksumsSigUrl,omitempty"`
 	// SHA256 is a second opinion on the asset's hash when one is known (GitHub's own digest,
 	// computed when the asset was uploaded). It must agree with the checksums file.
 	SHA256      string `json:"sha256,omitempty"`
@@ -119,7 +121,24 @@ func (g GitHub) LatestRelease(ctx context.Context) (GitHubRelease, error) {
 	}
 	client := g.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+		apiOrigin, _ := url.Parse(api)
+		client = &http.Client{
+			Timeout: 20 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return errors.New("stopped after 10 redirects")
+				}
+				for _, prev := range via {
+					if prev.URL != nil && prev.URL.Scheme == "https" && req.URL.Scheme != "https" {
+						return fmt.Errorf("refusing HTTPS downgrade redirect to %s", req.URL)
+					}
+				}
+				if apiOrigin == nil || apiOrigin.Host == "" || req.URL.User != nil || !strings.EqualFold(req.URL.Host, apiOrigin.Host) {
+					return fmt.Errorf("refusing redirect to untrusted host %s", req.URL.Host)
+				}
+				return nil
+			},
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api+"/repos/"+repo+"/releases/latest", nil)
 	if err != nil {
@@ -180,6 +199,11 @@ func (rel GitHubRelease) For(goos, goarch string) Release {
 			return out
 		}
 		out.AssetName, out.URL, out.ChecksumsURL = bin.Name, bin.URL, sums.URL
+		if sig, ok := byName[sums.Name+".minisig"]; ok && sig.URL != "" {
+			out.ChecksumsSigURL = sig.URL
+		} else if sig, ok := byName[sums.Name+".sig"]; ok && sig.URL != "" {
+			out.ChecksumsSigURL = sig.URL
+		}
 		if d := strings.ToLower(strings.TrimSpace(bin.Digest)); strings.HasPrefix(d, "sha256:") {
 			out.SHA256 = strings.TrimPrefix(d, "sha256:")
 		}
@@ -223,6 +247,13 @@ func FromDir(dir, baseURL, goos, goarch string) (Release, bool) {
 		out.AssetName = asset
 		out.URL = base + "/" + asset
 		out.ChecksumsURL = base + "/" + ChecksumsName(fam)
+		for _, ext := range []string{".minisig", ".sig"} {
+			sigName := ChecksumsName(fam) + ext
+			if st, err := os.Stat(filepath.Join(dir, sigName)); err == nil && !st.IsDir() {
+				out.ChecksumsSigURL = base + "/" + sigName
+				break
+			}
+		}
 		out.SHA256 = want
 		return out, true
 	}

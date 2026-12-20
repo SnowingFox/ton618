@@ -6,6 +6,7 @@ import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
 import { useSession } from "@/components/site/session"
+import { pinSiteDownloadUrl } from "@/lib/download-url"
 import { APP_URL, DESKTOP_DOWNLOAD_API, LATEST_RELEASE_URL, SIGNIN_URL, type MacArch } from "@/lib/site"
 
 /**
@@ -49,13 +50,19 @@ export function useDesktopDownloadHref(): string {
       .then((res) => (res.ok ? (res.json() as Promise<DownloadInfo>) : null))
       .then(async (info) => {
         if (!live || !info) return
+        const pageOrigin = window.location.origin
+        const safePage = pinSiteDownloadUrl(info.pageUrl, pageOrigin)
         if (!isMac) {
-          if (info.pageUrl) setHref(info.pageUrl)
+          if (safePage) setHref(safePage)
           return
         }
         const want = await arch
-        const dmg = (a: string) => info.assets?.find((x) => x.os === "macos" && x.kind === "dmg" && x.arch === a)?.url
-        const url = dmg(want) ?? dmg(want === "arm64" ? "x64" : "arm64") ?? info.pageUrl
+        const dmg = (a: string) =>
+          pinSiteDownloadUrl(
+            info.assets?.find((x) => x.os === "macos" && x.kind === "dmg" && x.arch === a)?.url,
+            pageOrigin
+          )
+        const url = dmg(want) ?? dmg(want === "arm64" ? "x64" : "arm64") ?? safePage
         if (live && url) setHref(url)
       })
       .catch(() => {})

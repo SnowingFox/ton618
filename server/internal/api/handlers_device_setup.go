@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/config"
 )
 
 // Setup keys (TON-89) let the Add a device dialog hand out one command that connects a computer
@@ -91,17 +95,89 @@ func (s *Server) consumeSetupKey(ctx context.Context, key string) (setupKeyGrant
 	return grant, nil
 }
 
+// configuredPublicURL returns the trimmed TON618_PUBLIC_URL when configured, else "".
+func (s *Server) configuredPublicURL() string {
+	return strings.TrimRight(strings.TrimSpace(s.cfg.PublicURL), "/")
+}
+
+// setOriginCacheHeaders sets publicCacheControl when URLs in the response come from the static
+// configured PublicURL. When PublicURL is unset, responses depend on request headers (Host /
+// X-Forwarded-Proto) and must never be cached by shared caches (TON-297).
+func (s *Server) setOriginCacheHeaders(w http.ResponseWriter, publicCacheControl string) {
+	if s.configuredPublicURL() != "" {
+		w.Header().Set("Cache-Control", publicCacheControl)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Host")
+	w.Header().Add("Vary", "X-Forwarded-Proto")
+}
+
+// validRequestHost checks that raw is strictly a syntactically valid host or host:port with no
+// scheme, path, userinfo, whitespace, quotes, or control characters.
+func validRequestHost(raw string) (string, bool) {
+	host := strings.TrimSpace(raw)
+	if host == "" || host != raw {
+		return "", false
+	}
+	if strings.ContainsAny(host, " \t\r\n/@\\?#'\"`") {
+		return "", false
+	}
+	u, err := url.Parse("http://" + host)
+	if err != nil || u.Host != host || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	hn := u.Hostname()
+	if hn == "" {
+		return "", false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return "", false
+		}
+	}
+	return host, true
+}
+
+func isLoopbackRemoteAddr(remoteAddr string) bool {
+	host := strings.TrimSpace(remoteAddr)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+func firstForwardedProto(v string) string {
+	if i := strings.IndexByte(v, ','); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v)
+}
+
 // serverURL is the URL devices reach this server at: the configured public URL, else the
-// request's own origin.
+// validated request origin (never trusting X-Forwarded-Proto from non-loopback peers, and
+// checking AllowedOrigins when configured).
 func (s *Server) serverURL(r *http.Request) string {
-	if pub := strings.TrimRight(strings.TrimSpace(s.cfg.PublicURL), "/"); pub != "" {
+	if pub := s.configuredPublicURL(); pub != "" {
 		return pub
 	}
+	host, ok := validRequestHost(r.Host)
+	if !ok {
+		return ""
+	}
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if r.TLS != nil || (isLoopbackRemoteAddr(r.RemoteAddr) && strings.EqualFold(firstForwardedProto(r.Header.Get("X-Forwarded-Proto")), "https")) {
 		scheme = "https"
 	}
-	return scheme + "://" + r.Host
+	origin := scheme + "://" + host
+	if strings.TrimSpace(s.cfg.AllowedOrigins) != "" {
+		if !config.AllowedAppOrigin(origin, s.cfg.AllowedOrigins) && !strings.EqualFold(host, strings.TrimSpace(s.cfg.Addr)) {
+			return ""
+		}
+	}
+	return origin
 }
 
 // POST /api/devices/setup-keys {access?} → {key, expiresAt, serverUrl, access}
