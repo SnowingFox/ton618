@@ -1,9 +1,18 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type { TurnReaction, TurnReactionsResponse } from "../api/client";
+import type { ThreadDetail, ThreadHistoryPage, TurnRecord } from "../protocol/targets";
+import { usesChatLayout } from "../protocol/workstreams";
 import { queryKeys } from "./keys";
 
 export const DEFAULT_REACTION_MESSAGE_KEY = "assistant";
+
+const EMPTY_TURN_REACTIONS: TurnReactionsResponse = { reactions: [] };
+
+/** True for client-only optimistic turn IDs (`optimistic-<uuid>`) that do not exist on the server yet. */
+export function isOptimisticTurnId(turnId: string | null | undefined): boolean {
+  return Boolean(turnId && turnId.startsWith("optimistic-"));
+}
 
 export interface ReactionChipGroup {
   emoji: string;
@@ -12,13 +21,97 @@ export interface ReactionChipGroup {
   names: string[];
 }
 
+/**
+ * Seeds per-turn reaction query entries from a batched `ThreadDetail` / `ThreadHistoryPage`
+ * payload so mounting dozens of chat bubbles fires zero per-turn `GET .../reactions` requests
+ * (TON-296), while preserving any newer mutation or live WS refetch that finished after `fetchedAt`.
+ */
+export function seedTurnReactionsCache(
+  queryClient: QueryClient,
+  threadId: string,
+  turns: readonly Pick<TurnRecord, "id">[],
+  reactions: readonly TurnReaction[] | undefined,
+  fetchedAt = Date.now(),
+): void {
+  if (!threadId || turns.length === 0) return;
+  const byTurn = new Map<string, TurnReaction[]>();
+  if (reactions && reactions.length > 0) {
+    for (const r of reactions) {
+      if (!r.turnId || isOptimisticTurnId(r.turnId)) continue;
+      let bucket = byTurn.get(r.turnId);
+      if (!bucket) {
+        bucket = [];
+        byTurn.set(r.turnId, bucket);
+      }
+      bucket.push(r);
+    }
+  }
+  for (const turn of turns) {
+    if (!turn.id || isOptimisticTurnId(turn.id)) continue;
+    const key = queryKeys.reactions.turn(threadId, turn.id);
+    const state = queryClient.getQueryState(key);
+    if (
+      state &&
+      (state.fetchStatus === "fetching" ||
+        (state.dataUpdateCount > 0 && state.dataUpdatedAt > fetchedAt))
+    ) {
+      continue;
+    }
+    queryClient.setQueryData<TurnReactionsResponse>(
+      key,
+      { reactions: byTurn.get(turn.id) ?? [] },
+      { updatedAt: fetchedAt },
+    );
+  }
+}
+
+export function seedThreadDetailReactions(
+  queryClient: QueryClient,
+  threadId: string,
+  detail: Pick<ThreadDetail, "thread" | "turns" | "reactions">,
+  fetchedAt = Date.now(),
+): void {
+  if (detail.reactions === undefined && !usesChatLayout(detail.thread)) return;
+  seedTurnReactionsCache(queryClient, threadId, detail.turns, detail.reactions, fetchedAt);
+}
+
+export function seedThreadHistoryReactions(
+  queryClient: QueryClient,
+  threadId: string,
+  page: Pick<ThreadHistoryPage, "turns" | "reactions">,
+  fetchedAt = Date.now(),
+): void {
+  if (page.reactions === undefined) {
+    const detail = queryClient.getQueryData<ThreadDetail>(queryKeys.threads.detail(threadId));
+    if (!usesChatLayout(detail?.thread)) return;
+  }
+  seedTurnReactionsCache(queryClient, threadId, page.turns, page.reactions, fetchedAt);
+}
+
+/**
+ * Reads cached reactions for a single turn. Initial data comes from the batched `ThreadDetail`
+ * and `ThreadHistoryPage` responses (seeded via `seedTurnReactionsCache`), so mounting chat turns
+ * never triggers an N+1 fetch storm or 404s on `optimistic-*` turn IDs (TON-296).
+ *
+ * Realtime `turn.reaction` workspace events still invalidate `queryKeys.reactions.turn(threadId, turnId)`
+ * and trigger a single targeted refetch for that specific turn only.
+ */
 export function useTurnReactions(threadId: string, turnId: string) {
   const api = useApi();
+  const enabled = Boolean(threadId && turnId && !isOptimisticTurnId(turnId));
   return useQuery<TurnReactionsResponse>({
     queryKey: queryKeys.reactions.turn(threadId, turnId),
-    queryFn: ({ signal }) => api.listTurnReactions(threadId, turnId, signal),
-    enabled: Boolean(threadId && turnId),
-    staleTime: 30_000,
+    queryFn: ({ signal }) => {
+      if (!threadId || !turnId || isOptimisticTurnId(turnId)) {
+        return Promise.resolve(EMPTY_TURN_REACTIONS);
+      }
+      return api.listTurnReactions(threadId, turnId, signal);
+    },
+    enabled,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    initialData: EMPTY_TURN_REACTIONS,
   });
 }
 
@@ -34,8 +127,12 @@ export function useSetTurnReaction() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<TurnReactionsResponse, Error, SetTurnReactionInput>({
-    mutationFn: ({ threadId, turnId, emoji, messageKey, toggle = true }) =>
-      api.setTurnReaction(threadId, turnId, emoji, { messageKey, toggle }),
+    mutationFn: ({ threadId, turnId, emoji, messageKey, toggle = true }) => {
+      if (!threadId || !turnId || isOptimisticTurnId(turnId)) {
+        return Promise.reject(new Error("Cannot react to a message before it is sent"));
+      }
+      return api.setTurnReaction(threadId, turnId, emoji, { messageKey, toggle });
+    },
     onSuccess: (data, variables) => {
       queryClient.setQueryData(queryKeys.reactions.turn(variables.threadId, variables.turnId), data);
     },

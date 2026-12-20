@@ -137,6 +137,7 @@ export {
   type WorkspacePanelTabId,
   type WorkspacePanelThreadState,
 } from "./workspace-panel-store";
+export { workspacePanelTabBodyKey } from "./panel-tab-ids";
 export { ShellTab, type ShellTabProps } from "./shell-tab";
 export {
   buildShellTerminalTheme,

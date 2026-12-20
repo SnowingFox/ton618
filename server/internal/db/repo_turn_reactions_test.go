@@ -101,3 +101,86 @@ func TestToggleTurnReactionAtomicConcurrentParityAndPerMessageIsolation(t *testi
 		t.Fatalf("assistant reactions = %+v (%v)", assistantReactions, err)
 	}
 }
+
+func TestListTurnReactionsForTurnsBatchAndIsolation(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+
+	thA, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "Batch Reactions A", Harness: protocol.HarnessClaudeCode,
+		IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+		CreatedByUserID: db.DefaultUserID,
+	})
+	if err != nil {
+		t.Fatalf("create thread A: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), thA.ID) })
+
+	thB, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "Batch Reactions B", Harness: protocol.HarnessClaudeCode,
+		IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+		CreatedByUserID: db.DefaultUserID,
+	})
+	if err != nil {
+		t.Fatalf("create thread B: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), thB.ID) })
+
+	t1, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: thA.ID, UserID: db.DefaultUserID, UserMessage: "one", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted})
+	if err != nil {
+		t.Fatalf("create t1: %v", err)
+	}
+	t2, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: thA.ID, UserID: db.DefaultUserID, UserMessage: "two", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted})
+	if err != nil {
+		t.Fatalf("create t2: %v", err)
+	}
+	t3, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: thA.ID, UserID: db.DefaultUserID, UserMessage: "three", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted})
+	if err != nil {
+		t.Fatalf("create t3: %v", err)
+	}
+	tOther, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: thB.ID, UserID: db.DefaultUserID, UserMessage: "other", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted})
+	if err != nil {
+		t.Fatalf("create tOther: %v", err)
+	}
+
+	if _, err := store.ToggleTurnReaction(ctx, thA.ID, t1.ID, "user", db.DefaultUserID, "👍"); err != nil {
+		t.Fatalf("toggle t1 user: %v", err)
+	}
+	if _, err := store.ToggleTurnReaction(ctx, thA.ID, t1.ID, "assistant", db.DefaultUserID, "🎉"); err != nil {
+		t.Fatalf("toggle t1 assistant: %v", err)
+	}
+	if _, err := store.ToggleTurnReaction(ctx, thA.ID, t3.ID, "assistant", db.DefaultUserID, "❤️"); err != nil {
+		t.Fatalf("toggle t3 assistant: %v", err)
+	}
+	if _, err := store.ToggleTurnReaction(ctx, thB.ID, tOther.ID, "assistant", db.DefaultUserID, "👀"); err != nil {
+		t.Fatalf("toggle tOther: %v", err)
+	}
+
+	empty, err := store.ListTurnReactionsForTurns(ctx, thA.ID, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty batch = %+v (%v)", empty, err)
+	}
+
+	batch, err := store.ListTurnReactionsForTurns(ctx, thA.ID, []string{t1.ID, t2.ID, t3.ID, tOther.ID})
+	if err != nil {
+		t.Fatalf("ListTurnReactionsForTurns: %v", err)
+	}
+	if len(batch) != 3 {
+		t.Fatalf("expected 3 reactions scoped to thread A, got %d: %+v", len(batch), batch)
+	}
+	for _, r := range batch {
+		if r.ThreadID != thA.ID {
+			t.Fatalf("leaked cross-thread reaction: %+v", r)
+		}
+	}
+
+	windowOnly, err := store.ListTurnReactionsForTurns(ctx, thA.ID, []string{t2.ID, t3.ID})
+	if err != nil {
+		t.Fatalf("ListTurnReactionsForTurns window: %v", err)
+	}
+	if len(windowOnly) != 1 || windowOnly[0].TurnID != t3.ID || windowOnly[0].Emoji != "❤️" {
+		t.Fatalf("expected only t3 reaction, got %+v", windowOnly)
+	}
+}

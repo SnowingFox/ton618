@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { ChatBlock, TurnRecord } from "@ton618/core";
+import { isOptimisticTurnId, type ChatBlock, type TurnRecord } from "@ton618/core";
 import { StreamingMarkdown } from "@ton618/ui";
 import { MaybeAnswerBubble } from "../thread/chat-answer-bubble";
 import { ChatMessageActions } from "../thread/chat-message-actions";
@@ -135,13 +135,15 @@ export function WorkstreamHumanTurnRow({
         />
       }
       reactions={
-        <ChatReactionChips
-          threadId={threadId}
-          turnId={turnId}
-          messageKey="user"
-          isMine={person.isYou}
-          readOnly={readOnly}
-        />
+        !isOptimisticTurnId(turnId) ? (
+          <ChatReactionChips
+            threadId={threadId}
+            turnId={turnId}
+            messageKey="user"
+            isMine={person.isYou}
+            readOnly={readOnly}
+          />
+        ) : undefined
       }
     >
       <div

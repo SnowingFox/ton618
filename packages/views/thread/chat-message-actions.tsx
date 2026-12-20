@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_REACTION_MESSAGE_KEY,
+  isOptimisticTurnId,
   useAuthMe,
   useComposerStore,
   useSetTurnReaction,
@@ -93,10 +94,13 @@ export function ChatMessageActions({
     }
     return out;
   }, [reactionsQuery.data?.reactions, messageKey, viewerId]);
+  const isPendingTurn = isOptimisticTurnId(turnId);
+  const canReact = !readOnly && !isPendingTurn;
   const popupOpen = reactOpen || menuOpen;
 
   const toggleReaction = (emoji: string) => {
     setReactOpen(false);
+    if (!canReact) return;
     reactionMutation.mutate(
       { threadId, turnId, emoji, messageKey, toggle: true },
       { onError: () => toast.error("Could not save reaction") },
@@ -160,7 +164,7 @@ export function ChatMessageActions({
       <div className="flex items-center gap-0.5 rounded-lg border-[0.5px] border-border-2 bg-popover/95 px-1 py-0.5 shadow-plate backdrop-blur-xs">
         {isMine && timestampNode}
 
-        {!readOnly ? (
+        {canReact ? (
           <Popover open={reactOpen} onOpenChange={setReactOpen}>
             <PopoverTrigger
               render={

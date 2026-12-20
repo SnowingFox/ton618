@@ -32,6 +32,16 @@ export function parseDesktopTabId(tab: string): string | null {
   return tab.slice(DESKTOP_TAB_PREFIX.length) || null;
 }
 
+/**
+ * Stable React key / ErrorBoundary reset key for the workspace panel's tab body.
+ * Desktop tabs transition in place (`desktop:new` -> `desktop:<sandboxId>`, or stale -> replacement
+ * sandbox id) while `DesktopTab` is mid-wake/connect; collapsing all desktop tab ids to `"desktop"`
+ * keeps the mounted subtree alive across sandbox id resolution (TON-294).
+ */
+export function workspacePanelTabBodyKey(tab: string): string {
+  return isDesktopTabId(tab) ? "desktop" : tab;
+}
+
 export function flowTabId(flowIdOrCode: string): FlowTabId {
   return `${FLOW_TAB_PREFIX}${flowIdOrCode.trim()}`;
 }

@@ -1,9 +1,8 @@
-import type { CaptainKind, QueuedMessage } from "./workstreams";
+import type { CaptainKind } from "./workstreams";
+import type { ThreadUsageSummary } from "./thread-detail";
 import type { ThreadWaiting } from "./automations";
-import type { BotConfig, BtwAnswer, CaptainAvatar } from "./fleet";
+import type { BotConfig, CaptainAvatar } from "./fleet";
 import type {
-  BackgroundTask,
-  ChatBlock,
   DiffFileSummary,
   EffortLevel,
   HarnessId,
@@ -864,51 +863,10 @@ export interface TurnRecord {
   };
 }
 
-export interface ThreadModelUsageSummary {
-  modelKey: string;
-  routeId?: string;
-  totalTokens: number;
-  costUsd: number;
-  turnCount: number;
-}
-
-export interface ThreadUsageSummary {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-  reasoningTokens: number;
-  totalTokens: number;
-  totalCostUsd: number;
-  turnCount: number;
-  byModel?: ThreadModelUsageSummary[];
-  /** Time the thread's finished turns spent working (crew usage list only). */
-  workedMs?: number;
-  /** When the thread's running turn started (ISO), if one is running. */
-  runningSince?: string;
-}
-
-export interface ThreadDetail {
-  thread: Thread;
-  turns: TurnRecord[];
-  blocks: ChatBlock[];
-  tasks?: BackgroundTask[];
-  btwEntries?: BtwAnswer[];
-  liveActive?: boolean;
-  activeTurnId?: string;
-  latestSeq: number;
-  totalTurns?: number;
-  hasMoreTurns?: boolean;
-  oldestTurnIndex?: number;
-  usageTotals?: ThreadUsageSummary;
-  /** Members' messages waiting for another member's turn to end (workstreams, TON-228). */
-  queuedMessages?: QueuedMessage[];
-}
-
-export interface ThreadHistoryPage {
-  turns: TurnRecord[];
-  blocks: ChatBlock[];
-  totalTurns: number;
-  hasMoreTurns: boolean;
-  oldestTurnIndex: number;
-}
+export type { TurnReaction } from "./workstreams";
+export type {
+  ThreadDetail,
+  ThreadHistoryPage,
+  ThreadModelUsageSummary,
+  ThreadUsageSummary,
+} from "./thread-detail";

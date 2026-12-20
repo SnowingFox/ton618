@@ -19,6 +19,7 @@ import type {
   PermissionMode,
   TurnAttachment,
   TurnIntent,
+  TurnReaction,
   TurnRecord,
 } from "../protocol/targets";
 import {
@@ -100,9 +101,7 @@ export interface AnswerQuestionInput {
   skipped?: boolean;
 }
 
-export interface TurnReaction {
-  turnId: string; threadId: string; messageKey: string; userId: string; userName?: string; emoji: string; createdAt: string; updatedAt: string;
-}
+export type { TurnReaction };
 
 export interface TurnReactionsResponse {
   reactions: TurnReaction[]; viewerEmoji?: string; viewerEmojis?: string[];

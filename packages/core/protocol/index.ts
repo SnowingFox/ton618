@@ -10,6 +10,7 @@ export * from "./outcomes";
 export * from "./models";
 export * from "./providers";
 export * from "./targets";
+export * from "./thread-detail";
 export * from "./machines";
 export * from "./cloud";
 export * from "./billing";

@@ -1,5 +1,9 @@
 import * as React from "react";
-import { DEFAULT_REACTION_MESSAGE_KEY, type ChatBlock } from "@ton618/core";
+import {
+  DEFAULT_REACTION_MESSAGE_KEY,
+  isOptimisticTurnId,
+  type ChatBlock,
+} from "@ton618/core";
 import { ChatAnswerBubble, useChatRowReveal } from "../workstreams/chat-presentation";
 import { ChatMessageActions } from "./chat-message-actions";
 import { ChatReactionChips } from "./chat-reaction-chips";
@@ -57,7 +61,7 @@ export function MaybeAnswerBubble({
           />
         ) : null}
       </div>
-      {threadId && turnId ? (
+      {threadId && turnId && !isOptimisticTurnId(turnId) ? (
         <ChatReactionChips threadId={threadId} turnId={turnId} messageKey={messageKey} />
       ) : null}
     </div>
