@@ -141,7 +141,6 @@ server/internal/machines/lifecycle/lifecycle.go 949
 server/internal/machines/providers/cloudflare/cloudflare_test.go 1018
 server/internal/node/daemon_client.go 954
 server/internal/node/remote_node.go 838
-server/internal/protocol/types.go 1490
 server/internal/realtime/hub.go 1045
 server/internal/sandbox/lifecycle.go 1336
 server/internal/sandbox/providers/e2b/e2b.go 1059
