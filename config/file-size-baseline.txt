@@ -132,7 +132,6 @@ server/internal/gateway/official.go 771
 server/internal/githubapp/platform.go 660
 server/internal/harness/claude.go 632
 server/internal/harness/claude_stream.go 650
-server/internal/harness/claude_tasks.go 1342
 server/internal/harness/harness_test.go 2048
 server/internal/harness/interaction.go 935
 server/internal/machines/lifecycle/lifecycle.go 949
