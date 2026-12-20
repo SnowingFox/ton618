@@ -432,7 +432,7 @@ func (d *Driver) List(ctx context.Context, meta sandbox.CallMeta, scope string) 
 	defer d.mu.Unlock()
 	var out []sandbox.Info
 	for _, b := range d.box {
-		if b.meta["ton618.scope"] == scope {
+		if scope != "" && b.meta["ton618.scope"] == scope {
 			out = append(out, d.info(b))
 		}
 	}

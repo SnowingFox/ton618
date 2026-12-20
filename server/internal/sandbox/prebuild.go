@@ -192,13 +192,14 @@ func (s *Service) QueuePrebuild(ctx context.Context, projectID, snapshotID, trig
 
 func (s *Service) startBuild(snapshotID string) {
 	s.mu.Lock()
-	if s.building[snapshotID] {
+	if s.loopsStopped || s.building[snapshotID] {
 		s.mu.Unlock()
 		return
 	}
 	s.building[snapshotID] = true
-	s.mu.Unlock()
+	buildCtx := s.loopCtx
 	s.wg.Add(1)
+	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
 		defer func() {
@@ -207,8 +208,11 @@ func (s *Service) startBuild(snapshotID string) {
 			s.mu.Unlock()
 		}()
 		for {
-			pending := s.runBuild(context.Background(), snapshotID)
-			if pending == "" {
+			if buildCtx.Err() != nil {
+				return
+			}
+			pending := s.runBuild(buildCtx, snapshotID)
+			if pending == "" || buildCtx.Err() != nil {
 				return
 			}
 		}
@@ -446,10 +450,18 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 	steps.requestID = st.Row.RequestID
 	steps.mu.Unlock()
 	_ = s.db.SetCloudSnapshotBuildSandbox(ctx, snapshotID, st.Row.ID)
-	release := s.Hold(ctx, st, "prebuild", "")
+	release, herr := s.HoldChecked(ctx, st, "prebuild", "")
 	killBuild := func() {
-		release(context.Background())
-		_, _ = s.Kill(context.Background(), st.Row.ID, Actor{Kind: protocol.CloudActorSystem}, protocol.CloudEndPrebuildDone)
+		kctx, kcancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer kcancel()
+		if release != nil {
+			release(kctx)
+		}
+		_, _ = s.Kill(kctx, st.Row.ID, Actor{Kind: protocol.CloudActorSystem}, protocol.CloudEndPrebuildDone)
+	}
+	if herr != nil {
+		killBuild()
+		return fail(lastLine(herr.Error()), "couldn't hold build sandbox: "+herr.Error())
 	}
 	sizeLabel := st.Row.Size
 	if sz, ok := s.cfg.SizeByID(st.Row.Size); ok {

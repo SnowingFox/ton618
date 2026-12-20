@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -26,10 +27,19 @@ func (c *Coordinator) finishTurn(
 	wakeStatus, wakeSummary := "", ""
 	completedStatus := protocol.TurnStatusCompleted
 	completedText := ""
+	broadcastSnapshot := false
+	var beforeReleaseOnce sync.Once
+	runBeforeRelease := func() {
+		beforeReleaseOnce.Do(func() {
+			if m.beforeRelease != nil {
+				m.beforeRelease()
+			}
+		})
+	}
 	defer func() {
-		if m.beforeRelease != nil {
-			m.beforeRelease()
-		}
+		// Safety fallback on panic/early return: both runBeforeRelease and m.res.release are
+		// sync.Once-guarded so on normal completion they already finished before turn_completed.
+		runBeforeRelease()
 		m.res.release(finalStatus, finalErr)
 		m.cancelCtx()
 		c.mu.Lock()
@@ -37,6 +47,9 @@ func (c *Coordinator) finishTurn(
 			delete(c.active, thread.ID)
 		}
 		c.mu.Unlock()
+		if broadcastSnapshot {
+			c.broadcastThreadSnapshot(context.Background(), thread.ID)
+		}
 		// Enqueue any crew-to-bot wake BEFORE closing m.done so WaitAllIdle (used by hot-reload
 		// drain) can never wake up and exit before FlushPendingCrewWakes sees this wake event.
 		if wakeStatus != "" && !m.shutdown.Load() && !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
@@ -138,9 +151,6 @@ func (c *Coordinator) finishTurn(
 
 	m.normalizer.FlushDirty(ctx)
 
-	durMS := time.Since(m.startedAt).Milliseconds()
-	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
-
 	m.gwErrMu.Lock()
 	gwCode, gwMsg := m.gwErrCode, m.gwErrMessage
 	m.gwErrMu.Unlock()
@@ -153,8 +163,47 @@ func (c *Coordinator) finishTurn(
 		}
 	}
 
+	planDecided := m.planDecided.Load()
+	isCancelled := !planDecided && outcome.Cancelled
+	isFailed := !planDecided && !isCancelled && outcome.ErrorMessage != ""
+	isCompleted := !planDecided && !isCancelled && !isFailed
+
 	switch {
-	case m.planDecided.Load():
+	case isCancelled:
+		finalStatus = "cancelled"
+	case isFailed:
+		finalStatus, finalErr = "failed", outcome.ErrorMessage
+	}
+
+	// Capture post-turn git diff snapshot before teardown releases the sandbox/target.
+	if isCompleted && effectiveCwd != "" && !turnRecord.PlanMode {
+		diffCtx, cancelDiff := context.WithTimeout(ctx, 8*time.Second)
+		gitInfo, gitErr := execTarget.GitStatusAndDiff(diffCtx, effectiveCwd)
+		cancelDiff()
+		if gitErr == nil && gitInfo != nil && gitInfo.IsRepo && len(gitInfo.Diffs) > 0 {
+			adds := gitInfo.TotalAdditions
+			dels := gitInfo.TotalDeletions
+			_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
+				Type:           "diff_snapshot",
+				TurnID:         turnRecord.ID,
+				Files:          gitInfo.Diffs,
+				TotalAdditions: &adds,
+				TotalDeletions: &dels,
+			})
+		}
+	}
+
+	// Complete turn-end teardown (Cloud Drive sync, git push/capture) and release turn leases
+	// BEFORE emitting turn_completed / setting ThreadStatusIdle so the UI stays running until
+	// teardown finishes and follow-up sends never hit spurious 409 turn_already_active (TON-283).
+	runBeforeRelease()
+	m.res.release(finalStatus, finalErr)
+
+	durMS := time.Since(m.startedAt).Milliseconds()
+	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
+
+	switch {
+	case planDecided:
 		// The user approved or revised this turn's plan while it was still live; DecidePlan
 		// stopped the harness to hand the thread to the next turn. The plan was the turn's
 		// result, so it ends as completed. Background work it was still waiting on is moot.
@@ -174,8 +223,7 @@ func (c *Coordinator) finishTurn(
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 
-	case outcome.Cancelled:
-		finalStatus = "cancelled"
+	case isCancelled:
 		completedStatus = protocol.TurnStatusCancelled
 		code, msg, reason := "", "", "cancelled"
 		if m.shutdown.Load() {
@@ -197,8 +245,7 @@ func (c *Coordinator) finishTurn(
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 
-	case outcome.ErrorMessage != "":
-		finalStatus, finalErr = "failed", outcome.ErrorMessage
+	case isFailed:
 		completedStatus = protocol.TurnStatusFailed
 		if !m.shutdown.Load() {
 			wakeStatus = "failed"
@@ -217,24 +264,6 @@ func (c *Coordinator) finishTurn(
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusError)
 
 	default:
-		// Capture post-turn git diff snapshot when running in a git repository with changes.
-		if effectiveCwd != "" && !turnRecord.PlanMode {
-			diffCtx, cancelDiff := context.WithTimeout(ctx, 8*time.Second)
-			gitInfo, gitErr := execTarget.GitStatusAndDiff(diffCtx, effectiveCwd)
-			cancelDiff()
-			if gitErr == nil && gitInfo != nil && gitInfo.IsRepo && len(gitInfo.Diffs) > 0 {
-				adds := gitInfo.TotalAdditions
-				dels := gitInfo.TotalDeletions
-				_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
-					Type:           "diff_snapshot",
-					TurnID:         turnRecord.ID,
-					Files:          gitInfo.Diffs,
-					TotalAdditions: &adds,
-					TotalDeletions: &dels,
-				})
-			}
-		}
-
 		// Plan Mode: ensure a proposed plan block exists and transition thread to awaiting_plan.
 		hasProposedPlan := m.normalizer.PlanProposed()
 		if turnRecord.PlanMode && !hasProposedPlan {
@@ -288,5 +317,5 @@ func (c *Coordinator) finishTurn(
 		}
 	}
 
-	c.broadcastThreadSnapshot(ctx, thread.ID)
+	broadcastSnapshot = true
 }

@@ -211,7 +211,7 @@ func (s *Service) retire(ctx context.Context, r db.CloudSandboxRow, reason, deta
 	s.releaseLease(r.ID)
 	end := s.now()
 	_, err := s.forceTransition(ctx, r.ID, protocol.CloudSandboxKilled,
-		db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp(""), Error: strp(detail)},
+		db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime(), Error: strp(detail)},
 		&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorSystem, Data: map[string]any{"detail": detail}})
 	if err != nil {
 		s.logSandbox(r, "retire: %v", err)
@@ -224,29 +224,6 @@ func (s *Service) retire(ctx context.Context, r db.CloudSandboxRow, reason, deta
 		defer cancel()
 		_, _ = e.driver.Kill(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
 	}
-}
-
-// admit runs credit and concurrency admission (self = the sandbox being admitted, not counted).
-func (s *Service) admit(ctx context.Context, workspaceID, self string) (code string, err error) {
-	if ok, c, msg := s.billing.AdmitSandbox(ctx, workspaceID); !ok {
-		if c == "" {
-			c = protocol.CloudErrOutOfCredits
-		}
-		if msg == "" {
-			msg = ErrOutOfCredits.Error()
-		}
-		return c, fmt.Errorf("%w: %s", ErrOutOfCredits, msg)
-	}
-	if s.cfg.MaxRunning > 0 {
-		n, err := s.db.CountRunningCloudSandboxes(ctx, workspaceID, self)
-		if err != nil {
-			return protocol.CloudErrUnavailable, err
-		}
-		if n >= s.cfg.MaxRunning {
-			return protocol.CloudErrLimitReached, fmt.Errorf("%w: %d of %d are running", ErrLimitReached, n, s.cfg.MaxRunning)
-		}
-	}
-	return "", nil
 }
 
 // lookupSnapshot finds the snapshot a new sandbox should start from: the thread's branch, then
@@ -280,7 +257,9 @@ func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) *db.Clou
 	return nil
 }
 
-// create admits, inserts the record and tries services in order until one creates the sandbox.
+// create admits atomically under workspace/service advisory locks, persists the chosen candidate
+// service_id before driver.Create, and tries services in order until one creates and bootstraps
+// the sandbox (TON-272).
 func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error) {
 	sizeID := req.Size
 	if sizeID == "" {
@@ -301,8 +280,35 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 	if req.Kind == protocol.CloudSandboxKindPrebuild {
 		actor = protocol.CloudActorSystem
 	}
-	created, err := s.db.CreateCloudSandbox(ctx, row, db.CloudEventRow{Type: protocol.CloudEventRequested, ToState: string(protocol.CloudSandboxRequested),
-		ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID, Data: map[string]any{"size": sizeID, "started_from": startedFrom}})
+
+	// Credit admission before inserting any row (a refused start is stored directly as 'failed').
+	if code, aerr := s.admitBilling(ctx, req.WorkspaceID); aerr != nil {
+		row = s.recordRefusedCreate(ctx, row, code, aerr.Error(), protocol.CloudEventAdmissionRefused, actor, req)
+		s.logSandbox(row, "admission refused: %v", aerr)
+		return nil, gateErr(code, row, aerr)
+	}
+
+	// Candidate services: the snapshot's first (affinity), then by priority.
+	prefer := ""
+	if snap != nil {
+		prefer = snap.ServiceID
+	}
+	healthy := s.orderedHealthyServices(prefer, nil)
+	if len(healthy) == 0 {
+		row = s.recordRefusedCreate(ctx, row, protocol.CloudEndProviderUnavailable, ErrNoService.Error(), protocol.CloudEventCreateFailed, actor, req)
+		return nil, gateErr(protocol.CloudErrUnavailable, row, ErrNoService)
+	}
+
+	reqEv := db.CloudEventRow{
+		Type: protocol.CloudEventRequested, ToState: string(protocol.CloudSandboxRequested),
+		ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,
+		Data: map[string]any{"size": sizeID, "started_from": startedFrom},
+	}
+	creatingEv := db.CloudEventRow{
+		Type: protocol.CloudEventCreating, ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,
+		Data: map[string]any{"started_from": startedFrom, "snapshot_ref": snapRef},
+	}
+	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, s.cfg.MaxRunning, serviceAdmissions(healthy), reqEv, creatingEv)
 	if err != nil {
 		if errors.Is(err, db.ErrCloudThreadBusy) {
 			// A concurrent start made one; use it.
@@ -312,47 +318,29 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 		}
 		return nil, err
 	}
-	row = created
+	row = outcome.Row
 	s.emit(row)
-	req.progress(protocol.SandboxStageRequesting, "Requesting sandbox", &row)
-
-	// Admission.
-	if code, aerr := s.admit(ctx, req.WorkspaceID, row.ID); aerr != nil {
-		end := s.now()
-		reason := code
-		row, _ = s.transition(ctx, row, protocol.CloudSandboxFailed, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, Error: strp(aerr.Error())},
-			&db.CloudEventRow{Type: protocol.CloudEventAdmissionRefused, Reason: reason, Data: map[string]any{"error": aerr.Error()}})
-		s.logSandbox(row, "admission refused: %v", aerr)
-		req.progress(protocol.SandboxStageFailed, aerr.Error(), &row)
-		return nil, gateErr(code, row, aerr)
-	}
-
-	// Candidate services: the snapshot's first (affinity), then by priority.
-	prefer := ""
-	if snap != nil {
-		prefer = snap.ServiceID
-	}
-	cands := s.orderedCandidates(ctx, prefer)
-	if len(cands) == 0 {
-		end := s.now()
-		reason := protocol.CloudEndProviderUnavailable
-		row, _ = s.transition(ctx, row, protocol.CloudSandboxFailed, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, Error: strp(ErrNoService.Error())},
-			&db.CloudEventRow{Type: protocol.CloudEventCreateFailed, Reason: reason, Data: map[string]any{"error": ErrNoService.Error()}})
+	if outcome.RefusedCode != "" {
+		if outcome.RefusedCode == protocol.CloudErrLimitReached {
+			aerr := fmt.Errorf("%w: %d of %d are running", ErrLimitReached, outcome.WorkspaceCount, s.cfg.MaxRunning)
+			s.logSandbox(row, "admission refused: %v", aerr)
+			req.progress(protocol.SandboxStageFailed, aerr.Error(), &row)
+			return nil, gateErr(protocol.CloudErrLimitReached, row, aerr)
+		}
 		req.progress(protocol.SandboxStageFailed, ErrNoService.Error(), &row)
 		return nil, gateErr(protocol.CloudErrUnavailable, row, ErrNoService)
 	}
-	row, err = s.transition(ctx, row, protocol.CloudSandboxCreating, db.CloudSandboxPatch{}, &db.CloudEventRow{Type: protocol.CloudEventCreating,
-		Data: map[string]any{"started_from": startedFrom, "snapshot_ref": snapRef}})
-	if err != nil {
-		return nil, err
-	}
+	req.progress(protocol.SandboxStageRequesting, "Requesting sandbox", &row)
 	req.progress(protocol.SandboxStageStarting, "Starting sandbox", &row)
 
 	var lastErr error
 	var errs []string
 	attempt := 0
 	snapshotUnavailable := false
-	for _, e := range cands {
+	tried := map[string]bool{}
+	e := s.entry(row.ServiceID)
+	for e != nil {
+		tried[e.row.ID] = true
 		attempt++
 		size, ok := s.sizeFor(e, sizeID)
 		if !ok {
@@ -403,6 +391,16 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 			if !retryable {
 				break
 			}
+			rem := s.orderedHealthyServices(prefer, tried)
+			if len(rem) == 0 {
+				break
+			}
+			nextRow, claimed, claimErr := s.db.ClaimNextCloudService(ctx, row.ID, row.StateVersion, serviceAdmissions(rem))
+			if claimErr != nil || !claimed {
+				break
+			}
+			row = nextRow
+			e = s.entry(row.ServiceID)
 			continue
 		}
 		// Created.
@@ -423,8 +421,18 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 		row, err = s.transition(ctx, row, protocol.CloudSandboxRunning, patch, &db.CloudEventRow{Type: protocol.CloudEventCreated, ActorKind: protocol.CloudActorProvider,
 			ServiceID: e.row.ID, ProviderRequestID: res.ProviderRequestID, Data: data})
 		if err != nil {
-			// Our row moved under us (killed concurrently): don't leak the provider sandbox.
-			_, _ = e.driver.Kill(context.Background(), CallMeta{RequestID: row.RequestID}, conn.Ref)
+			// Our row moved under us (killed concurrently) or ctx cancelled: don't leak the provider sandbox
+			// or leave the row stuck in 'creating' holding a MaxRunning slot.
+			kctx, kcancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_, _ = e.driver.Kill(kctx, CallMeta{RequestID: row.RequestID}, conn.Ref)
+			if ctx.Err() != nil {
+				end := s.now()
+				reason := protocol.CloudEndCreateFailed
+				_, _ = s.transition(kctx, row, protocol.CloudSandboxFailed,
+					db.CloudSandboxPatch{ServiceID: strp(""), EndedAt: &end, EndReason: &reason, Error: strp(ctx.Err().Error()), Attempts: intp(attempt)},
+					&db.CloudEventRow{Type: protocol.CloudEventCreateFailed, Reason: reason, Data: map[string]any{"error": ctx.Err().Error(), "attempts": attempt}})
+			}
+			kcancel()
 			return nil, err
 		}
 		_ = s.db.SetCloudSandboxMetered(ctx, row.ID, now)
@@ -435,8 +443,11 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 		}
 		s.logSandbox(row, "created on %s (%s) from %s", e.row.ID, conn.Ref, startedFrom)
 		started := &Started{Row: row, Conn: conn, NodeID: NodeIDFor(row.ID), Snapshot: snap, SnapshotUnavailable: snapshotUnavailable}
-		if err := s.bootstrap(ctx, req, started); err != nil {
-			return nil, err
+		if berr := s.bootstrap(ctx, req, started); berr != nil {
+			// Immediately kill and retire the freshly created sandbox so it never leaks billing,
+			// holds a MaxRunning slot, or pins the next turn to a broken service (TON-272).
+			s.retireFailedBootstrap(row, e, conn.Ref, berr.Error())
+			return nil, berr
 		}
 		return started, nil
 	}
@@ -450,8 +461,10 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 	if len(errs) > 0 {
 		msg += ": " + strings.Join(errs, "; ")
 	}
-	row, _ = s.transition(ctx, row, protocol.CloudSandboxFailed, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, Error: strp(msg), Attempts: intp(attempt)},
+	failCtx, failCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	row, _ = s.transition(failCtx, row, protocol.CloudSandboxFailed, db.CloudSandboxPatch{ServiceID: strp(""), EndedAt: &end, EndReason: &reason, Error: strp(msg), Attempts: intp(attempt)},
 		&db.CloudEventRow{Type: protocol.CloudEventCreateFailed, Reason: reason, Data: map[string]any{"error": msg, "attempts": attempt}})
+	failCancel()
 	req.progress(protocol.SandboxStageFailed, msg, &row)
 	if lastErr == nil {
 		lastErr = ErrStartFailed
@@ -522,18 +535,30 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	case protocol.CloudSandboxKilling:
 		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New("the sandbox is ending"))
 	}
-	if code, aerr := s.admit(ctx, r.WorkspaceID, r.ID); aerr != nil && r.State != protocol.CloudSandboxRunning {
-		req.progress(protocol.SandboxStageFailed, aerr.Error(), &r)
-		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": aerr.Error()}})
-		return nil, gateErr(code, r, aerr)
-	}
 	wasPaused := r.State == protocol.CloudSandboxPaused || r.State == protocol.CloudSandboxPausing || r.State == protocol.CloudSandboxResuming
-	if r.State == protocol.CloudSandboxPaused || r.State == protocol.CloudSandboxPausing {
-		var err error
-		r, err = s.transition(ctx, r, protocol.CloudSandboxResuming, db.CloudSandboxPatch{}, &db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
+	if wasPaused {
+		if code, aerr := s.admitBilling(ctx, r.WorkspaceID); aerr != nil {
+			req.progress(protocol.SandboxStageFailed, aerr.Error(), &r)
+			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": aerr.Error()}})
+			return nil, gateErr(code, r, aerr)
+		}
+		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, r.ServiceID, s.cfg.MaxRunning, e.row.MaxRunning,
+			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
 		if err != nil {
 			return nil, err
 		}
+		if outcome.RefusedCode != "" {
+			var aerr error
+			if outcome.ServiceLimit > 0 {
+				aerr = fmt.Errorf("%w: %d of %d are running on %s", ErrLimitReached, outcome.ServiceCount, outcome.ServiceLimit, e.row.Name)
+			} else {
+				aerr = fmt.Errorf("%w: %d of %d are running", ErrLimitReached, outcome.WorkspaceCount, s.cfg.MaxRunning)
+			}
+			req.progress(protocol.SandboxStageFailed, aerr.Error(), &outcome.Row)
+			return nil, gateErr(outcome.RefusedCode, outcome.Row, aerr)
+		}
+		r = outcome.Row
+		s.emit(r)
 		req.progress(protocol.SandboxStageResuming, "Resuming sandbox", &r)
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
@@ -560,14 +585,16 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		if errors.Is(err, ErrNotFound) {
 			end := s.now()
 			reason := protocol.CloudEndLost
-			r, _ = s.forceTransition(ctx, r.ID, protocol.CloudSandboxKilled, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp("")},
+			r, _ = s.forceTransition(ctx, r.ID, protocol.CloudSandboxKilled, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime()},
 				&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorProvider, ProviderRequestID: res.ProviderRequestID,
 					Data: map[string]any{"error": err.Error()}})
 			s.teardownNode(context.WithoutCancel(ctx), r.ID)
 			return nil, gateErr(protocol.CloudErrUnavailable, r, err)
 		}
 		if wasPaused {
-			r, _ = s.forceTransition(ctx, r.ID, protocol.CloudSandboxPaused, db.CloudSandboxPatch{}, nil)
+			rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			r, _ = s.transition(rbCtx, r, protocol.CloudSandboxPaused, db.CloudSandboxPatch{}, nil)
+			rbCancel()
 		}
 		// A transient failure (timeout, 5xx) leaves the sandbox as it was: the turn fails with
 		// the request id and the next message tries again. Only a gone sandbox or an
@@ -701,6 +728,9 @@ func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) 
 		st.RestartedAgent = true
 	}
 	if s.nodes != nil && !s.waitAgent(ctx, nodeID, s.cfg.AgentWait) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventAgentDisconnected,
 			Data: map[string]any{"error": "the agent did not connect within " + s.cfg.AgentWait.String()}})
 		return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, ErrAgentTimeout)
@@ -1245,75 +1275,6 @@ func actorOr(a, def string) string {
 	return a
 }
 
-// Resume resumes a paused sandbox on request (user action; turns resume through Ensure).
-func (s *Service) Resume(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
-	r, err := s.db.GetCloudSandbox(ctx, id)
-	if err != nil {
-		return r, err
-	}
-	if r.ThreadID != "" && r.Kind == string(protocol.CloudSandboxKindThread) {
-		unlock, lerr := s.lockThread(ctx, r.ThreadID)
-		if lerr != nil {
-			return r, lerr
-		}
-		defer unlock()
-		r, err = s.db.GetCloudSandbox(ctx, id)
-		if err != nil {
-			return r, err
-		}
-	}
-	if r.State == protocol.CloudSandboxRunning {
-		return r, nil
-	}
-	if r.State != protocol.CloudSandboxPaused {
-		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
-	}
-	st, err := s.resume(ctx, StartRequest{WorkspaceID: r.WorkspaceID, ThreadID: r.ThreadID, ProjectID: r.ProjectID}, r)
-	if err != nil {
-		return r, err
-	}
-	// Not held by a turn: start the idle clock now.
-	now := s.now()
-	if e := s.entry(st.Row.ServiceID); e != nil && e.driver != nil {
-		_, _ = e.driver.SetTimeout(ctx, CallMeta{RequestID: st.Row.RequestID}, st.Row.ProviderRef, s.cfg.IdleAfter)
-	}
-	exp := now.Add(s.cfg.IdleAfter)
-	return s.forceTransition(ctx, id, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp), LastActiveAt: &now}, nil)
-}
-
-// Extend restarts a running sandbox's idle timer `minutes` from now (user action).
-func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Actor) (db.CloudSandboxRow, error) {
-	if minutes < 1 || minutes > 240 {
-		return db.CloudSandboxRow{}, errors.New("minutes must be 1..240")
-	}
-	r, err := s.db.GetCloudSandbox(ctx, id)
-	if err != nil {
-		return r, err
-	}
-	if r.State != protocol.CloudSandboxRunning {
-		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
-	}
-	d := time.Duration(minutes) * time.Minute
-	if s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
-		if left := s.cfg.MaxRun - s.now().Sub(*r.LastRunningAt); left < d {
-			d = left
-		}
-	}
-	e := s.entry(r.ServiceID)
-	if e == nil || e.driver == nil {
-		return r, errors.New(s.serviceProblem(e))
-	}
-	reqID := NewRequestID()
-	res, err := e.driver.SetTimeout(ctx, CallMeta{RequestID: reqID}, r.ProviderRef, d)
-	if err != nil {
-		return r, err
-	}
-	exp := s.now().Add(d)
-	return s.forceTransition(ctx, id, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp)}, &db.CloudEventRow{Type: protocol.CloudEventExtended,
-		ActorKind: actor.Kind, ActorID: actor.ID, RequestID: reqID, ProviderRequestID: res.ProviderRequestID,
-		Data: map[string]any{"set_timeout": exp.UTC().Format(time.RFC3339), "minutes": minutes}})
-}
-
 // EndThread ends a thread's live sandbox (thread deleted, archived, or moved to a device).
 // A running sandbox first saves uncommitted work as a WIP commit on the thread's branch (moved,
 // archived); a deleted thread has nowhere to keep it.
@@ -1365,133 +1326,4 @@ func (s *Service) ensureWorkspaceDir(ctx context.Context, st *Started) error {
 		Timeout: 20 * time.Second,
 	})
 	return err
-}
-
-// startIdleClock sets the provider and DB idle deadlines on a running sandbox that is not held
-// by a turn lease (e.g. after WakeForThread or ResumeForInteractive). It never shortens a
-// user-extended deadline or an active turn lease.
-func (s *Service) startIdleClock(ctx context.Context, r db.CloudSandboxRow) (db.CloudSandboxRow, error) {
-	if r.State != protocol.CloudSandboxRunning {
-		return r, nil
-	}
-	now := s.now()
-	if r.BusyHolder != "" || s.Busy(r.ID) {
-		// Active turn lease owns ExpiresAt and provider TTL; only record activity.
-		return s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LastActiveAt: &now}, nil)
-	}
-	d := s.cfg.IdleAfter
-	var maxDeadline time.Time
-	if s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
-		maxDeadline = r.LastRunningAt.Add(s.cfg.MaxRun)
-		left := maxDeadline.Sub(now)
-		if left <= 0 {
-			return r, nil
-		}
-		if left < d {
-			d = left
-		}
-	}
-	exp := now.Add(d)
-	if r.ExpiresAt != nil && r.ExpiresAt.After(exp) && (maxDeadline.IsZero() || !r.ExpiresAt.After(maxDeadline)) {
-		// Respect a longer user-extended deadline (e.g. +1h); only bump LastActiveAt.
-		return s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LastActiveAt: &now}, nil)
-	}
-	providerTTL := d + s.idleGrace()
-	if s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
-		if left := s.cfg.MaxRun - now.Sub(*r.LastRunningAt); left > 0 && left < providerTTL {
-			providerTTL = left
-		}
-	}
-	if e := s.entry(r.ServiceID); e != nil && e.driver != nil && s.reachable(e, now) {
-		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		_, _ = e.driver.SetTimeout(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, providerTTL)
-		cancel()
-	}
-	return s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp), LastActiveAt: &now}, nil)
-}
-
-// TouchInteractive refreshes a running sandbox's idle timer while an interactive session
-// (Shell or Desktop) is active, bounded by MaxRun.
-func (s *Service) TouchInteractive(ctx context.Context, id string) error {
-	r, err := s.db.GetCloudSandbox(ctx, id)
-	if err != nil {
-		return err
-	}
-	if r.State != protocol.CloudSandboxRunning {
-		return nil
-	}
-	_, err = s.startIdleClock(ctx, r)
-	return err
-}
-
-// ResumeForInteractive wakes a paused (or pausing) sandbox for an interactive session (Shell / Desktop)
-// and starts its idle clock. If already running, it refreshes the idle clock and returns it.
-func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
-	r, err := s.db.GetCloudSandbox(ctx, id)
-	if err != nil {
-		return r, err
-	}
-	if r.State == protocol.CloudSandboxRunning {
-		return s.startIdleClock(ctx, r)
-	}
-	if r.State != protocol.CloudSandboxPaused && r.State != protocol.CloudSandboxPausing {
-		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
-	}
-	req := StartRequest{
-		WorkspaceID:        r.WorkspaceID,
-		OwnerUserID:        actor.ID,
-		ThreadID:           r.ThreadID,
-		ProjectID:          r.ProjectID,
-		SkipAgentBootstrap: s.serverWS == "",
-	}
-	st, err := s.resume(ctx, req, r)
-	if err != nil {
-		return r, err
-	}
-	return s.startIdleClock(ctx, st.Row)
-}
-
-// WakeForThread ensures a thread has a running cloud sandbox for interactive use (Shell / Desktop):
-// waits for any in-flight start/resume, verifies liveness of an existing sandbox (resuming if
-// paused, retiring & recreating if externally evicted at the provider), or starts a fresh one,
-// and sets its idle clock.
-func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Actor) (db.CloudSandboxRow, error) {
-	if req.Kind == "" {
-		req.Kind = protocol.CloudSandboxKindThread
-	}
-	if req.OwnerUserID == "" {
-		req.OwnerUserID = actor.ID
-	}
-	if s.serverWS == "" {
-		req.SkipAgentBootstrap = true
-	}
-	if req.ThreadID != "" {
-		if live, err := s.db.GetLiveThreadSandbox(ctx, req.ThreadID); err == nil {
-			switch live.State {
-			case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating, protocol.CloudSandboxResuming:
-				waited, ok, werr := s.waitForInFlightSandbox(ctx, live.ID)
-				if werr != nil {
-					return db.CloudSandboxRow{}, werr
-				}
-				if ok {
-					return s.startIdleClock(ctx, waited)
-				}
-			}
-		}
-	}
-	st, err := s.Ensure(ctx, req)
-	if err != nil {
-		return db.CloudSandboxRow{}, err
-	}
-	return s.startIdleClock(ctx, st.Row)
-}
-
-// idleGrace is how long the provider's timeout trails ton618's idle deadline: enough for a few
-// reconcile passes and the WIP save (commit + push) before a kill.
-func (s *Service) idleGrace() time.Duration {
-	g := 3*s.cfg.ReconcileEvery + 2*time.Minute
-	if g > 10*time.Minute {
-		g = 10 * time.Minute
-	}
-	return g
 }
