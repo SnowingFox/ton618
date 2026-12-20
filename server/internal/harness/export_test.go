@@ -9,3 +9,11 @@ func SetSteerNudgeGraceForTest(d time.Duration) func() {
 	steerNudgeGrace = d
 	return func() { steerNudgeGrace = prev }
 }
+
+// SetIdleCloseGraceForTest shortens the post-task-completion stdin grace timer for tests;
+// the returned func restores the default.
+func SetIdleCloseGraceForTest(d time.Duration) func() {
+	prev := idleCloseGrace
+	idleCloseGrace = d
+	return func() { idleCloseGrace = prev }
+}

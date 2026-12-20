@@ -90,24 +90,160 @@ func (t *claudeActiveTurn) cancelIdleCloseLocked() {
 	}
 }
 
+// claudePromptState tracks the turn's initial prompt (`t.userMsgUUID`) across `--resume` orphan
+// background-task replays. When Claude Code resumes a session whose previous turn ended with
+// active background tasks, it emits a 0-turn synthetic `result` (`origin.kind: "task-notification"`,
+// `queued_turn_count: 0`) BEFORE starting `t.userMsgUUID`. Closing stdin on that synthetic result
+// permanently breaks every subsequent steer and control response while the turn runs (TON-248).
+type claudePromptState struct {
+	initialQueued         bool
+	initialStarted        bool
+	initialDone           bool
+	sawUnfinishedAtResume bool
+}
+
+func (t *claudeActiveTurn) canCloseStdinLocked() bool {
+	return t.sawResult &&
+		t.promptState.initialDone &&
+		!t.hasPendingSteerLocked() &&
+		!t.hasActiveBackgroundTasksLocked()
+}
+
+// closeStdinIfIdle atomically re-checks canCloseStdinLocked under stateMu and closes stdin
+// under writeMu, preventing a concurrent SteerWithOptions from racing with stdin shutdown.
+func (t *claudeActiveTurn) closeStdinIfIdle() bool {
+	t.stateMu.Lock()
+	if !t.canCloseStdinLocked() {
+		t.stateMu.Unlock()
+		return false
+	}
+	t.cancelIdleCloseLocked()
+	t.writeMu.Lock()
+	if !t.stdinClosed && t.proc.Stdin != nil {
+		t.stdinClosed = true
+		t.inputClosed.Store(true)
+		_ = t.proc.Stdin.Close()
+	}
+	t.writeMu.Unlock()
+	t.stateMu.Unlock()
+	return true
+}
+
+// closeStdinOnErrorIfNoTasks closes stdin after an error result only when no background tasks
+// are keeping the Claude CLI process alive. When a background Monitor/shell is still active,
+// Claude ignores stdin EOF anyway, so keeping stdin open allows recovery steers instead of
+// trapping subsequent steers behind a closed pipe.
+func (t *claudeActiveTurn) closeStdinOnErrorIfNoTasks() bool {
+	t.stateMu.Lock()
+	if t.hasActiveBackgroundTasksLocked() {
+		t.stateMu.Unlock()
+		return false
+	}
+	t.cancelIdleCloseLocked()
+	t.writeMu.Lock()
+	if !t.stdinClosed && t.proc.Stdin != nil {
+		t.stdinClosed = true
+		t.inputClosed.Store(true)
+		_ = t.proc.Stdin.Close()
+	}
+	t.writeMu.Unlock()
+	t.stateMu.Unlock()
+	return true
+}
+
+// idleCloseGrace is how long stdin stays open after all background tasks complete following an
+// intermediate `result`, giving Claude time to emit follow-up activity before closing stdin.
+var idleCloseGrace = 45 * time.Second
+
 // scheduleCloseIfIdleLocked schedules a generous safety grace timer to close stdin
 // after all background tasks finish when a `result` has already been seen. Any new
-// model activity, steer, or control frame cancels the timer and clears sawResult so
-// Claude can run follow-up turns with stdin open even on slow TTFT models.
+// model activity, steer, status:requesting, or control frame cancels the timer and clears
+// sawResult so Claude can run follow-up turns with stdin open even on slow TTFT models.
 func (t *claudeActiveTurn) scheduleCloseIfIdleLocked() {
-	if !t.sawResult || t.hasPendingSteerLocked() || t.hasActiveBackgroundTasksLocked() {
+	if !t.canCloseStdinLocked() {
 		return
 	}
 	t.cancelIdleCloseLocked()
-	t.idleCloseTimer = time.AfterFunc(45*time.Second, func() {
+	t.idleCloseTimer = time.AfterFunc(idleCloseGrace, func() {
 		t.stateMu.Lock()
-		shouldClose := t.sawResult && !t.hasPendingSteerLocked() && !t.hasActiveBackgroundTasksLocked()
 		t.idleCloseTimer = nil
 		t.stateMu.Unlock()
-		if shouldClose {
-			t.closeStdin()
-		}
+		t.closeStdinIfIdle()
 	})
+}
+
+func (t *claudeActiveTurn) handleSystemStatus(status, permissionMode string, userMsgUUIDs []string) {
+	if permissionMode != "" {
+		t.notePermissionMode(permissionMode)
+	}
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "requesting", "compacting":
+		t.markTurnActiveFromCLI(userMsgUUIDs)
+	}
+}
+
+func (t *claudeActiveTurn) markTurnActiveFromCLI(userMsgUUIDs []string) {
+	clearWaiting := false
+	t.stateMu.Lock()
+	t.sawResult = false
+	t.cancelIdleCloseLocked()
+	if t.waitingOn > 0 {
+		t.waitingOn = 0
+		clearWaiting = true
+	}
+	for _, uid := range userMsgUUIDs {
+		uid = strings.TrimSpace(uid)
+		if uid != "" && uid == t.userMsgUUID {
+			t.promptState.initialQueued = true
+			t.promptState.initialStarted = true
+		}
+	}
+	t.stateMu.Unlock()
+
+	consumedAny := false
+	for _, uid := range userMsgUUIDs {
+		if uid = strings.TrimSpace(uid); uid != "" && uid != t.userMsgUUID {
+			if t.markSteerConsumed(uid) {
+				consumedAny = true
+			}
+		}
+	}
+	if clearWaiting && !consumedAny {
+		t.emitTurnWaiting(0)
+	}
+}
+
+func (t *claudeActiveTurn) markRetryActive() {
+	t.stateMu.Lock()
+	t.sawResult = false
+	t.cancelIdleCloseLocked()
+	t.stateMu.Unlock()
+}
+
+func (t *claudeActiveTurn) noteResumeTaskNotification(subtype, reason string) {
+	if subtype != "task_notification" || !strings.EqualFold(strings.TrimSpace(reason), "unfinished_at_resume") {
+		return
+	}
+	t.stateMu.Lock()
+	t.promptState.sawUnfinishedAtResume = true
+	t.stateMu.Unlock()
+}
+
+func (t *claudeActiveTurn) noteUserFrameUUID(uid string) {
+	uid = strings.TrimSpace(uid)
+	if uid == "" {
+		return
+	}
+	if uid == t.userMsgUUID {
+		t.stateMu.Lock()
+		t.promptState.initialQueued = true
+		t.promptState.initialStarted = true
+		t.sawResult = false
+		t.cancelIdleCloseLocked()
+		t.stateMu.Unlock()
+		return
+	}
+	t.markSteerConsumed(uid)
 }
 
 func (t *claudeActiveTurn) Steer(ctx context.Context, text string) error {
@@ -323,11 +459,8 @@ func (t *claudeActiveTurn) CancelSteer(ctx context.Context, steerID string) erro
 	if t.lastPendingSteerID == steerID {
 		t.lastPendingSteerID = ""
 	}
-	shouldClose := t.sawResult && !t.hasPendingSteerLocked() && !t.hasActiveBackgroundTasksLocked()
 	t.stateMu.Unlock()
-	if shouldClose {
-		t.closeStdin()
-	}
+	t.closeStdinIfIdle()
 	return nil
 }
 
@@ -337,16 +470,48 @@ func (t *claudeActiveTurn) handleCommandLifecycle(cmdUUID, state string) {
 		return
 	}
 	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "queued":
+		t.stateMu.Lock()
+		if cmdUUID == t.userMsgUUID {
+			t.promptState.initialQueued = true
+		}
+		t.cancelIdleCloseLocked()
+		t.stateMu.Unlock()
 	case "started":
-		t.markSteerConsumed(cmdUUID)
+		clearWaiting := false
+		t.stateMu.Lock()
+		t.sawResult = false
+		t.cancelIdleCloseLocked()
+		if cmdUUID == t.userMsgUUID {
+			t.promptState.initialQueued = true
+			t.promptState.initialStarted = true
+		}
+		if t.waitingOn > 0 {
+			t.waitingOn = 0
+			clearWaiting = true
+		}
+		t.stateMu.Unlock()
+		consumed := false
+		if cmdUUID != t.userMsgUUID {
+			consumed = t.markSteerConsumed(cmdUUID)
+		}
+		if clearWaiting && !consumed {
+			t.emitTurnWaiting(0)
+		}
 	case "cancelled":
 		t.stateMu.Lock()
+		if cmdUUID == t.userMsgUUID {
+			t.promptState.initialDone = true
+		}
 		if st, ok := t.pendingSteers[cmdUUID]; ok {
 			st.cancelled = true
 		}
 		t.stateMu.Unlock()
 	case "completed":
 		t.stateMu.Lock()
+		if cmdUUID == t.userMsgUUID {
+			t.promptState.initialDone = true
+		}
 		if st, ok := t.pendingSteers[cmdUUID]; ok {
 			st.consumed = true
 			st.completed = true
@@ -355,14 +520,17 @@ func (t *claudeActiveTurn) handleCommandLifecycle(cmdUUID, state string) {
 	}
 }
 
-func (t *claudeActiveTurn) markSteerConsumed(steerID string) {
+func (t *claudeActiveTurn) markSteerConsumed(steerID string) bool {
 	t.stateMu.Lock()
 	st, ok := t.pendingSteers[steerID]
 	if !ok || st.consumed || st.cancelled {
 		t.stateMu.Unlock()
-		return
+		return false
 	}
 	st.consumed = true
+	t.sawResult = false
+	t.waitingOn = 0
+	t.cancelIdleCloseLocked()
 	if t.lastPendingSteerID == steerID {
 		t.lastPendingSteerID = ""
 	}
@@ -384,4 +552,5 @@ func (t *claudeActiveTurn) markSteerConsumed(steerID string) {
 		Attachments:    attachments,
 		TS:             nowRFC3339(),
 	})
+	return true
 }

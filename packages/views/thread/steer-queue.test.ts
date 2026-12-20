@@ -10,6 +10,8 @@ import {
   type TurnRecord,
 } from "@ton618/core";
 import {
+  acknowledgeSteers,
+  collectDeliveredSteerIds,
   findUndeliveredSteers,
   settleRestoredSteers,
   shouldAutoFlushLocalSteers,
@@ -181,5 +183,89 @@ describe("restored steers are never replayed (TON-129)", () => {
       },
     ]);
     expect(useThreadStreamStore.getState().threads.th1?.turnOrder).toEqual(["turn-1"]);
+  });
+
+  test("turn_steered while waiting on a background shell clears waitingOnTasks and acknowledges the queued steer (TON-248)", () => {
+    const stream = useThreadStreamStore.getState();
+    stream.applyEventsBatch("th-wait", [
+      {
+        seq: 1,
+        ts: "2026-12-20T12:12:00Z",
+        event: {
+          type: "turn_started",
+          turnId: "turn-w",
+          userMessage: "[crew update]",
+          harness: "claude-code",
+          modelKey: "cursor/gemini-4-neon@1m",
+          routeId: "magpie",
+        } as StreamEvent,
+      },
+      {
+        seq: 2,
+        ts: "2026-12-20T12:15:00Z",
+        event: { type: "turn_waiting", turnId: "turn-w", waitingOn: 1 } as StreamEvent,
+      },
+    ]);
+    expect(useThreadStreamStore.getState().threads["th-wait"]?.turnsById["turn-w"]?.waitingOnTasks).toBe(1);
+
+    const queued: QueuedSteer[] = [
+      steer({ id: "q-w1", turnId: "turn-w", steerId: "s-w1", text: "这里滚动有 bug" }),
+    ];
+
+    stream.applyEventsBatch("th-wait", [
+      {
+        seq: 3,
+        ts: "2026-12-20T12:15:05Z",
+        event: {
+          type: "turn_steered",
+          turnId: "turn-w",
+          steerId: "s-w1",
+          text: "这里滚动有 bug",
+          steerText: "这里滚动有 bug",
+        } as StreamEvent,
+      },
+    ]);
+
+    const afterSteer = useThreadStreamStore.getState().threads["th-wait"]!;
+    expect(afterSteer.turnsById["turn-w"]?.waitingOnTasks).toBeUndefined();
+    const acked = acknowledgeSteers(
+      queued,
+      (tid) => afterSteer.turnsById[tid]?.steers,
+      NOW + 100,
+      collectDeliveredSteerIds(afterSteer),
+    );
+    expect(acked).not.toBeNull();
+    expect(acked![0]?.status).toBe("delivered");
+    expect(acked![0]?.acknowledgedAt).toBe(NOW + 100);
+
+    // After the steer finishes, the still-running shell re-enters Waiting for 1 shell, and a
+    // second steer is also acknowledged immediately.
+    stream.applyEventsBatch("th-wait", [
+      {
+        seq: 4,
+        ts: "2026-12-20T12:15:20Z",
+        event: { type: "turn_waiting", turnId: "turn-w", waitingOn: 1 } as StreamEvent,
+      },
+      {
+        seq: 5,
+        ts: "2026-12-20T12:15:25Z",
+        event: {
+          type: "turn_steered",
+          turnId: "turn-w",
+          steerId: "s-w2",
+          text: "follow up",
+          steerText: "follow up",
+        } as StreamEvent,
+      },
+    ]);
+    const afterSecond = useThreadStreamStore.getState().threads["th-wait"]!;
+    expect(afterSecond.turnsById["turn-w"]?.waitingOnTasks).toBeUndefined();
+    const acked2 = acknowledgeSteers(
+      [steer({ id: "q-w2", turnId: "turn-w", steerId: "s-w2", text: "follow up" })],
+      (tid) => afterSecond.turnsById[tid]?.steers,
+      NOW + 200,
+      collectDeliveredSteerIds(afterSecond),
+    );
+    expect(acked2?.[0]?.status).toBe("delivered");
   });
 });

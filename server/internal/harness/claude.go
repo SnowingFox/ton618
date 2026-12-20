@@ -363,7 +363,8 @@ type claudeActiveTurn struct {
 	bypassDowngradedTo    string
 	// agentPlanMode: the agent entered plan mode on its own (EnterPlanMode) in a normal turn.
 	agentPlanMode bool
-	sawResult             bool
+	promptState   claudePromptState
+	sawResult     bool
 	// waitingOn is the last turn_waiting count emitted since the main agent went idle.
 	waitingOn      int
 	idleCloseTimer *time.Timer
@@ -562,39 +563,7 @@ func (t *claudeActiveTurn) run() {
 }
 
 func (t *claudeActiveTurn) handleLine(line string) {
-	var env struct {
-		Type             string          `json:"type"`
-		Subtype          string          `json:"subtype"`
-		SessionID        string          `json:"session_id"`
-		PermissionMode   string          `json:"permissionMode"`
-		UUID             string          `json:"uuid"`
-		IsReplay         bool            `json:"isReplay"`
-		CommandUUID      string          `json:"command_uuid"`
-		State            string          `json:"state"`
-		ParentToolUseID  string          `json:"parent_tool_use_id"`
-		Event            json.RawMessage `json:"event"`
-		Message          json.RawMessage `json:"message"`
-		ToolUseResult    json.RawMessage `json:"tool_use_result"`
-		RequestID        string          `json:"request_id"`
-		Request          json.RawMessage `json:"request"`
-		Response         json.RawMessage `json:"response"`
-		RateLimitInfo     json.RawMessage `json:"rate_limit_info"`
-		Error             string          `json:"error"`
-		IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
-		IsError           bool            `json:"is_error"`
-		Result           any             `json:"result"`
-		Errors           []string        `json:"errors"`
-		TotalCostUSD     *float64        `json:"total_cost_usd"`
-		Usage            json.RawMessage `json:"usage"`
-		ModelUsage       json.RawMessage `json:"modelUsage"`
-		StopReason       string          `json:"stop_reason"`
-		ThinkingTokens   int64           `json:"thinking_tokens"`
-		Tokens           int64           `json:"tokens"`
-		Thinking         string          `json:"thinking"`
-		Content          string          `json:"content"`
-		UserMessageUUIDs []string        `json:"user_message_uuids"`
-		QueuedTurnCount  int             `json:"queued_turn_count"`
-	}
+	var env claudeStreamEnvelope
 	if err := json.Unmarshal([]byte(line), &env); err != nil {
 		return
 	}
@@ -608,9 +577,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		// session_id already captured above on subtype=="init".
 		switch env.Subtype {
 		case "status":
-			if env.PermissionMode != "" {
-				t.notePermissionMode(env.PermissionMode)
-			}
+			t.handleSystemStatus(env.Status, env.PermissionMode, env.UserMessageUUIDs)
 		case "init":
 			if resolveClaudePermissionMode(t.req) == "bypassPermissions" &&
 				env.PermissionMode != "" &&
@@ -652,11 +619,13 @@ func (t *claudeActiveTurn) handleLine(line string) {
 				})
 			}
 		case "task_started", "task_updated", "task_progress", "task_notification", "background_tasks_changed":
+			t.noteResumeTaskNotification(env.Subtype, env.Reason)
 			t.noteForegroundTaskFrame(env.Subtype, []byte(line), env.ParentToolUseID)
 			t.handleSystemTaskEvent(env.Subtype, []byte(line), env.ParentToolUseID)
 			t.refreshWaitingSignal()
 		case "api_retry":
 			if env.ParentToolUseID == "" {
+				t.markRetryActive()
 				t.handleAPIRetry([]byte(line))
 			}
 		}
@@ -712,9 +681,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 				return
 			}
 		}
-		if env.UUID != "" {
-			t.markSteerConsumed(env.UUID)
-		}
+		t.noteUserFrameUUID(env.UUID)
 		t.noteForegroundToolResults(env.Message)
 		t.handleUserMessage(env.Message, env.ToolUseResult)
 		t.refreshWaitingSignal()
@@ -736,7 +703,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.handleRateLimitEvent(env.RateLimitInfo)
 
 	case "result":
-		t.handleResult(env.Subtype, env.IsError, env.Result, env.Errors, env.TotalCostUSD, env.Usage, env.ModelUsage, env.StopReason, env.UserMessageUUIDs, env.QueuedTurnCount)
+		t.handleResult(env)
 	}
 }
 
