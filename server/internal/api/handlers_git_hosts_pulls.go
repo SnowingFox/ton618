@@ -310,22 +310,40 @@ func githostCRsToInfo(ref githost.RepoRef, crs []githost.ChangeRequest) []protoc
 	return out
 }
 
-func (s *Server) hostPRCacheKey(workspaceID string, ref githost.RepoRef) string {
-	return "host\x00" + workspaceID + "\x00" + strings.ToLower(ref.NormalizedRemote())
+func (s *Server) hostPRCacheKey(workspaceID, projectID, cacheOwner string, ref githost.RepoRef) string {
+	return "host\x00" + workspaceID + "\x00" + projectID + "\x00" + cacheOwner + "\x00" + strings.ToLower(ref.NormalizedRemote())
 }
 
 func (s *Server) forgetHostPRCache(workspaceID string, ref githost.RepoRef) {
+	prefix := "host\x00" + workspaceID + "\x00"
+	suffix := "\x00" + strings.ToLower(ref.NormalizedRemote())
 	s.prCacheMu.Lock()
-	delete(s.prCache, s.hostPRCacheKey(workspaceID, ref))
+	for k := range s.prCache {
+		if strings.HasPrefix(k, prefix) && strings.HasSuffix(k, suffix) {
+			delete(s.prCache, k)
+		}
+	}
 	if ref.HostKind == githost.HostGitHub {
 		delete(s.prCache, "app\x00"+workspaceID+"\x00"+strings.ToLower(ref.RepoPath))
 	}
 	s.prCacheMu.Unlock()
 }
 
+func (s *Server) forgetWorkspaceHostPRCache(workspaceID string) {
+	prefix := "host\x00" + workspaceID + "\x00"
+	s.prCacheMu.Lock()
+	for k := range s.prCache {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.prCache, k)
+		}
+	}
+	s.prCacheMu.Unlock()
+}
+
 // nonGitHubProjectMRs lists Merge Requests for a GitLab / self-hosted GitLab-compatible project
-// through the githost registry using the project creator's (or caller's) sealed token, or
-// anonymously for public gitlab.com repositories. ok=false when the project is not a GitLab-compatible repo.
+// through the githost registry. Authorization and credential ownership are resolved BEFORE
+// consulting the cache so one user's private MRs are never served to another member without
+// a valid credential or explicit ShareCreatorGitToken opt-in.
 func (s *Server) nonGitHubProjectMRs(ctx context.Context, proj protocol.Project, actingUserID string, refresh bool) ([]protocol.PullRequestInfo, string, bool) {
 	if strings.TrimSpace(proj.RepoURL) == "" {
 		return nil, "", false
@@ -341,7 +359,13 @@ func (s *Server) nonGitHubProjectMRs(ctx context.Context, proj protocol.Project,
 	if err != nil || ref.HostKind != githost.HostGitLab {
 		return nil, "", false
 	}
-	cacheKey := s.hostPRCacheKey(proj.WorkspaceID, ref)
+	// Resolve the effective credential owner BEFORE reading the cache to partition private
+	// entries strictly by authorized credential identity ("user:<uid>" vs "anon").
+	cacheOwner := "anon"
+	if cred, cerr := prov.GitCredentials(ctx, ref, authCtx); cerr == nil && cred.UserID != "" {
+		cacheOwner = "user:" + cred.UserID
+	}
+	cacheKey := s.hostPRCacheKey(proj.WorkspaceID, proj.ID, cacheOwner, ref)
 	if !refresh {
 		s.prCacheMu.RLock()
 		if entry, ok := s.prCache[cacheKey]; ok && time.Now().Before(entry.expiresAt) {

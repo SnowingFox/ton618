@@ -251,16 +251,27 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		now := time.Now().UTC()
-		row.AccountLogin = vr.Login
-		row.AccountEmail = vr.Email
-		row.Scopes = vr.Scopes
+		rt := strings.TrimSpace(in.RefreshToken)
+		scrub := func(v string) string {
+			if rt != "" {
+				v = strings.ReplaceAll(v, rt, "[REDACTED]")
+			}
+			return strings.ReplaceAll(v, token, "[REDACTED]")
+		}
+		row.AccountLogin = scrub(vr.Login)
+		row.AccountEmail = scrub(vr.Email)
+		scopes := make([]string, 0, len(vr.Scopes))
+		for _, sc := range vr.Scopes {
+			scopes = append(scopes, scrub(sc))
+		}
+		row.Scopes = scopes
 		row.ExpiresAt = vr.ExpiresAt
 		row.LastVerifiedAt = &now
 		if in.AllowSandbox == nil && vr.ProjectScoped {
 			// Single-project GitLab Project Access Tokens are safe for sandbox use by default.
 			row.AllowSandbox = true
 		}
-		version = vr.Version
+		version = scrub(vr.Version)
 	}
 
 	saved, err := s.db.SaveUserGitHostToken(r.Context(), row)
@@ -274,6 +285,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	s.forgetWorkspaceHostPRCache(s.callerWorkspaceID(r))
 	kind, actor := s.requestActor(r)
 	s.telemetry.Audit(telemetry.AuditEntry{
 		Time: time.Now().UTC(), WorkspaceID: s.callerWorkspaceID(r), ActorKind: kind, ActorID: actor,
@@ -305,6 +317,7 @@ func (s *Server) handleDeleteGitHostToken(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, "token not found")
 		return
 	}
+	s.forgetWorkspaceHostPRCache(s.callerWorkspaceID(r))
 	kind, actor := s.requestActor(r)
 	s.telemetry.Audit(telemetry.AuditEntry{
 		Time: time.Now().UTC(), WorkspaceID: s.callerWorkspaceID(r), ActorKind: kind, ActorID: actor,
@@ -343,7 +356,17 @@ func (s *Server) handleTestGitHostToken(w http.ResponseWriter, r *http.Request) 
 		s.writeGitHostError(w, err)
 		return
 	}
-	updated, err := s.db.UpdateUserGitHostTokenVerification(r.Context(), uid, row.ID, string(vr.HostKind), vr.Login, vr.Email, vr.Scopes, vr.ExpiresAt, time.Now().UTC())
+	scrub := func(v string) string {
+		if row.RefreshToken != "" {
+			v = strings.ReplaceAll(v, row.RefreshToken, "[REDACTED]")
+		}
+		return strings.ReplaceAll(v, row.AccessToken, "[REDACTED]")
+	}
+	scopes := make([]string, 0, len(vr.Scopes))
+	for _, sc := range vr.Scopes {
+		scopes = append(scopes, scrub(sc))
+	}
+	updated, err := s.db.UpdateUserGitHostTokenVerification(r.Context(), uid, row.ID, string(vr.HostKind), scrub(vr.Login), scrub(vr.Email), scopes, vr.ExpiresAt, time.Now().UTC())
 	if err != nil {
 		handleDBError(w, err, "update verification metadata failed")
 		return
@@ -351,7 +374,7 @@ func (s *Server) handleTestGitHostToken(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"token":   toGitHostTokenDTO(updated),
-		"version": vr.Version,
+		"version": scrub(vr.Version),
 	})
 }
 

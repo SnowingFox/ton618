@@ -31,7 +31,7 @@ type glMergeRequest struct {
 	} `json:"head_pipeline"`
 }
 
-func (m glMergeRequest) toChangeRequest(ref RepoRef) ChangeRequest {
+func (m glMergeRequest) toChangeRequest(ref RepoRef, secret string) ChangeRequest {
 	state := "open"
 	merged := false
 	switch strings.ToLower(strings.TrimSpace(m.State)) {
@@ -59,19 +59,19 @@ func (m glMergeRequest) toChangeRequest(ref RepoRef) ChangeRequest {
 		Kind:        "mr",
 		RepoPath:    ref.RepoPath,
 		RepoName:    ref.Name,
-		Title:       strings.TrimSpace(m.Title),
-		HTMLURL:     m.WebURL,
+		Title:       redactSecret(strings.TrimSpace(m.Title), secret),
+		HTMLURL:     redactSecret(m.WebURL, secret),
 		State:       state,
 		Draft:       draft,
 		Merged:      merged,
-		HeadRef:     m.SourceBranch,
-		HeadSHA:     m.SHA,
-		BaseRef:     m.TargetBranch,
-		UpdatedAt:   m.UpdatedAt,
+		HeadRef:     redactSecret(m.SourceBranch, secret),
+		HeadSHA:     redactSecret(m.SHA, secret),
+		BaseRef:     redactSecret(m.TargetBranch, secret),
+		UpdatedAt:   redactSecret(m.UpdatedAt, secret),
 		ChecksState: checks,
-		Author:      m.Author.Username,
-		MergedAt:    m.MergedAt,
-		ClosedAt:    m.ClosedAt,
+		Author:      redactSecret(m.Author.Username, secret),
+		MergedAt:    redactSecret(m.MergedAt, secret),
+		ClosedAt:    redactSecret(m.ClosedAt, secret),
 	}
 }
 
@@ -117,7 +117,7 @@ func (g *GitLabProvider) ListChangeRequests(ctx context.Context, ref RepoRef, au
 	}
 	out := make([]ChangeRequest, 0, len(list))
 	for _, m := range list {
-		out = append(out, m.toChangeRequest(ref))
+		out = append(out, m.toChangeRequest(ref, tok))
 	}
 	g.fillMRPipelines(ctx, ref, tok, kind, out, 10)
 	return out, nil
@@ -179,13 +179,13 @@ func (g *GitLabProvider) CreateChangeRequest(ctx context.Context, ref RepoRef, a
 		q := url.Values{"state": {"opened"}, "source_branch": {head}, "per_page": {"5"}}
 		var open []glMergeRequest
 		if lerr := g.callJSON(ctx, ref.Host, http.MethodGet, ep+"?"+q.Encode(), tok, kind, nil, &open); lerr == nil && len(open) > 0 {
-			return ChangeRequest{}, &ErrChangeRequestExists{Existing: open[0].toChangeRequest(ref)}
+			return ChangeRequest{}, &ErrChangeRequestExists{Existing: open[0].toChangeRequest(ref, tok)}
 		}
 	}
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	return created.toChangeRequest(ref), nil
+	return created.toChangeRequest(ref, tok), nil
 }
 
 func (g *GitLabProvider) MergeChangeRequest(ctx context.Context, ref RepoRef, auth AuthContext, number int, method string) (string, error) {
@@ -216,12 +216,12 @@ func (g *GitLabProvider) MergeChangeRequest(ctx context.Context, ref RepoRef, au
 		return "", err
 	}
 	if out.MergeCommitSHA != "" {
-		return out.MergeCommitSHA, nil
+		return redactSecret(out.MergeCommitSHA, tok), nil
 	}
 	if out.SquashCommitSHA != "" {
-		return out.SquashCommitSHA, nil
+		return redactSecret(out.SquashCommitSHA, tok), nil
 	}
-	return out.SHA, nil
+	return redactSecret(out.SHA, tok), nil
 }
 
 func (g *GitLabProvider) UpdateChangeRequestBase(ctx context.Context, ref RepoRef, auth AuthContext, number int, baseRef string) (ChangeRequest, error) {
@@ -235,7 +235,7 @@ func (g *GitLabProvider) UpdateChangeRequestBase(ctx context.Context, ref RepoRe
 	if err := g.callJSON(ctx, ref.Host, http.MethodPut, ep, tok, kind, map[string]any{"target_branch": strings.TrimSpace(baseRef)}, &updated); err != nil {
 		return ChangeRequest{}, err
 	}
-	return updated.toChangeRequest(ref), nil
+	return updated.toChangeRequest(ref, tok), nil
 }
 
 func mapStateToGitLab(state string) string {

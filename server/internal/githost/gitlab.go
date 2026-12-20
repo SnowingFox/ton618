@@ -185,7 +185,7 @@ func (g *GitLabProvider) ProbeHost(ctx context.Context, host, token string, toke
 			res.HostKind = HostGitLab
 			res.Detected = true
 			res.APIBaseURL = APIBaseURLFor(normHost, HostGitLab)
-			res.Version = ver.Version
+			res.Version = redactSecret(ver.Version, token)
 			return res, nil
 		}
 	}
@@ -254,9 +254,9 @@ func (g *GitLabProvider) VerifyToken(ctx context.Context, host, token string, to
 	out := TokenVerifyResult{
 		Host:          normHost,
 		HostKind:      HostGitLab,
-		Login:         user.Username,
-		Name:          user.Name,
-		Email:         user.Email,
+		Login:         redactSecret(user.Username, token),
+		Name:          redactSecret(user.Name, token),
+		Email:         redactSecret(user.Email, token),
 		UserID:        user.ID,
 		ProjectScoped: user.Bot && strings.HasPrefix(strings.ToLower(user.Username), "project_"),
 		Scopes:        []string{},
@@ -270,7 +270,11 @@ func (g *GitLabProvider) VerifyToken(ctx context.Context, host, token string, to
 		}
 		if err := g.callJSON(ctx, normHost, http.MethodGet, g.apiBase(normHost)+"/personal_access_tokens/self", token, tokenKind, nil, &self); err == nil {
 			if len(self.Scopes) > 0 {
-				out.Scopes = self.Scopes
+				redacted := make([]string, 0, len(self.Scopes))
+				for _, sc := range self.Scopes {
+					redacted = append(redacted, redactSecret(sc, token))
+				}
+				out.Scopes = redacted
 			}
 			if self.ExpiresAt != "" {
 				if t, terr := parseGitLabTime(self.ExpiresAt); terr == nil {
@@ -280,12 +284,12 @@ func (g *GitLabProvider) VerifyToken(ctx context.Context, host, token string, to
 		}
 	}
 
-	// Best effort: learn server version.
+	// Best effort: learn server version (redacting the token in case of a hostile upstream).
 	var ver struct {
 		Version string `json:"version"`
 	}
 	if err := g.callJSON(ctx, normHost, http.MethodGet, g.apiBase(normHost)+"/version", token, tokenKind, nil, &ver); err == nil {
-		out.Version = ver.Version
+		out.Version = redactSecret(ver.Version, token)
 	}
 	return out, nil
 }
@@ -337,11 +341,11 @@ func (g *GitLabProvider) RepoInfo(ctx context.Context, ref RepoRef, auth AuthCon
 	}
 	return RepoInfo{
 		Ref:           outRef,
-		DefaultBranch: p.DefaultBranch,
+		DefaultBranch: redactSecret(p.DefaultBranch, tok),
 		Private:       !strings.EqualFold(p.Visibility, "public"),
-		Description:   p.Description,
-		CloneURL:      cloneURL,
-		WebURL:        webURL,
+		Description:   redactSecret(p.Description, tok),
+		CloneURL:      redactSecret(cloneURL, tok),
+		WebURL:        redactSecret(webURL, tok),
 	}, nil
 }
 

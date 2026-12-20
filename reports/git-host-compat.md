@@ -1,7 +1,7 @@
 # Git Host Compatibility Research & Prototype (`TON-230`)
 
 **Status:** Research report + working draft prototype (not deployed)  
-**Scope:** Keep **GitHub** first-class via the platform GitHub App; add a pluggable git-host abstraction supporting **GitLab.com** and **self-hosted GitLab-compatible hosts** over native Git HTTPS + a sealed per-user OAuth or Personal Access Token (project creator or acting user) for clone/fetch/push and Merge Request list/create/merge/retarget.
+**Scope:** Keep **GitHub** first-class via the platform GitHub App; add a pluggable git-host abstraction supporting **GitLab.com** and **self-hosted GitLab-compatible hosts** over native Git HTTPS + a sealed per-user OAuth or Personal Access Token (acting user for all writes; optional explicit creator opt-in `share_creator_git_token` for read-only clones/fetches/MR listing) for clone/fetch/push and Merge Request list/create/merge/retarget.
 
 ---
 
@@ -10,7 +10,7 @@
 | Dimension | GitHub (`github.com`) | GitLab.com & Self-Hosted GitLab-Compatible | Plain / Unknown HTTPS Git |
 | :--- | :--- | :--- | :--- |
 | **Tier** | **First-class** (unchanged) | **Supported via `githost` abstraction** | Clone / fetch / push fallback |
-| **Server Auth Model** | Platform GitHub App (short-lived 1h single-repo installation tokens + user OAuth for PR attribution) | Sealed per-user token (`pat` or `oauth`) stored in `user_git_host_tokens`, resolved from **project creator** (reads/clones) or **acting user → creator** (writes/MRs) | Optional sealed per-user HTTPS token (`host_kind = "git"`) or target's own credentials |
+| **Server Auth Model** | Platform GitHub App (short-lived 1h single-repo installation tokens + user OAuth for PR attribution) | Sealed per-user token (`pat` or `oauth`) stored in `user_git_host_tokens`: **writes** strictly require the acting user's own token; **reads/clones** use the acting user's token and fall back to the project creator only with explicit opt-in (`share_creator_git_token = true`) | Optional sealed per-user HTTPS token (`host_kind = "git"`) or target's own credentials |
 | **Git Transport** | Native `git` over HTTPS (`username=x-access-token`) | Native `git` over HTTPS (`username=oauth2` or configured `git_username`) | Native `git` over HTTPS or SSH |
 | **REST API** | GitHub REST v3 (`api.github.com`) | GitLab REST API v4 (`https://<host>/api/v4`) | None (`ErrHostUnsupported`) |
 | **Nested Subgroups** | N/A (2 segments: `owner/repo`) | Full support (`group/sub1/sub2/repo`, URL-encoded with `%2F`) | Full path preserved |
@@ -182,7 +182,7 @@ All live checks were run exclusively against **public repositories** on `github.
    - `internal/db`: `TestUserGitHostTokensSealedAtRest` (fail-closed without sealer, AES-256-GCM sealing, raw DB non-plaintext check, per-user isolation, cross-user AAD tampering rejection) & `TestProjectCreatedByUserID`.
    - `internal/githost`: `TestParseURLAndHostDetection`, `TestParseURLRejectsUnsafeInputs`, `TestParseChangeRequestURL`, `TestGitLabProviderEndToEnd` (verify, probe, `%2F` subgroup encoding, PAT vs OAuth headers, draft `"Draft: "` prefix, `409` duplicate MR → `ErrChangeRequestExists`, merge, retarget, expired token skipping), `TestDialPolicyBlocksPrivateByDefaultAndAllowsAllowlisted`, `TestDialPolicyRefusesCrossHostRedirects`.
    - `internal/target`: `TestCloneRepoWithTokenKeepsTokenOutOfArgvAndConfig` (verified both `username=x-access-token` and `username=oauth2`, stdin-only secret).
-   - `internal/api`: `TestGitHostAbstractionEndToEnd` (rejects `github.com` on `/api/git-hosts/tokens`, saves & verifies sealed token, per-user isolation, URL detection, cloud GitLab project creation, teammate MR list & draft MR creation via project creator token, sandbox `brokerCredential` exact repo match & cross-repo denial, turn token allow/deny rules, machine listener 404 checks) & `TestCloudProjectFromGitHubViaApp` (GitHub regression check).
+   - `internal/api`: `TestGitHostAbstractionEndToEnd` (rejects `github.com` on `/api/git-hosts/tokens`, API-key 403 denial, hostile upstream redaction, per-user isolation, URL detection, cloud GitLab project creation, creator-only `shareCreatorGitToken` opt-in & per-user MR cache partitioning proving teammates never see cached private MRs or borrow creator tokens for writes, sandbox `brokerCredential` exact repo match, side-thread read-only & fail-closed action checks, `allow_sandbox` gate, turn token allow/deny rules, machine listener 404 checks), `TestCloudSideThreads` (GitHub broker strict read/write allowlist), & `TestCloudProjectFromGitHubViaApp` (GitHub regression check).
    - TypeScript & CLI (`bun run typecheck`, `bun run test`, `bun --filter @ton618/web build`): GitLab MR ref extraction & `!IID` formatting (`pr-refs.test.ts`), host detection (`new-project-model.test.ts`), and `ton prs create` routing non-GitHub remotes to `/api/git-hosts/pulls` (`prs.test.ts`).
 
 ---
@@ -192,7 +192,7 @@ All live checks were run exclusively against **public repositories** on `github.
 Before promoting this draft prototype to production:
 
 1. **Interactive GitLab OAuth2 Flow + Token Refresh:** add optional `TON618_GITLAB_CLIENT_ID`/`SECRET` (and per-host OAuth config) with PKCE + cookie binding (mirroring `oauth_binding.go`) and automatic `refresh_token` rotation before the 2-hour GitLab OAuth2 access token expires.
-2. **Project-Level Token Sharing Controls:** add an explicit per-project setting controlling whether workspace teammates may use the project creator's token, and nudge users toward GitLab Project Access Tokens in the UI.
+2. **Server-Side Git Smart-HTTP Proxy for Sandboxes:** replace the credential-returning helper for non-GitHub hosts with a server-side Git Smart-HTTP proxy so untrusted sandboxes never receive raw token material even for project-scoped tokens, and expose the `shareCreatorGitToken` toggle in Project Settings UI.
 3. **GitLab Repo Picker & Cloud Preview Parity:** add `GET /api/git-hosts/repos` (listing `/api/v4/projects?membership=true`), GitLab Repository Tree support in `lockfileBlobs` (so GitLab cloud projects benefit from snapshot caching), and README/commits/file preview in `handlers_projects_overview.go`.
 4. **Commit Identity Parity:** extend `brokerGitIdentity` (`node.git_identity`) to attribute commits on GitLab/self-hosted sandboxes using the user's verified `account_login` and `account_email` from `user_git_host_tokens`.
 5. **Custom CA Support for Self-Hosted Hosts:** document and wire an optional CA bundle path into `githost.DialPolicy` and cloud sandbox bootstrap scripts for private-CA GitLab instances.

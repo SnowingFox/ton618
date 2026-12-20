@@ -521,6 +521,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		existing.ShareCreatorGitToken = *in.ShareCreatorGitToken
+		s.forgetWorkspaceHostPRCache(existing.WorkspaceID)
 	}
 	if projectSharedConfigChanged(before, existing) && !s.requireWorkspaceConfigAdmin(w, r) {
 		return

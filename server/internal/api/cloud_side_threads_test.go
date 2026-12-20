@@ -168,27 +168,39 @@ func TestCloudSideThreadAPIEndpointsRuntimeSwitchAndCredentials(t *testing.T) {
 	if broker.last.Action != grants.ActionWrite {
 		t.Fatalf("main action = %s, want write", broker.last.Action)
 	}
-	// Side write (including uppercase "WRITE"): DENIED before hitting broker.
-	for _, action := range []string{"write", "WRITE"} {
+	// Side non-read actions (write, empty, unknown) MUST fail closed before hitting the broker.
+	for _, action := range []string{"write", "WRITE", "", "unknown"} {
 		broker.last = grants.Request{}
 		if _, err := f.srv.HandleNodeFrame(sbIdentity, frame(node.CredentialRequestPayload{
 			Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: side.ID, Action: action,
-		})); err == nil || !strings.Contains(err.Error(), "read-only") {
-			t.Fatalf("side thread %q credential: err=%v, want read-only refusal", action, err)
+		})); err == nil {
+			t.Fatalf("side thread %q credential must be refused", action)
 		}
 		if broker.last.Connector != "" {
 			t.Fatalf("side thread %q request must not reach broker: %+v", action, broker.last)
 		}
 	}
-	// Side empty action (unknown git subcommand): clamped to read-only.
+	// Main thread empty/unknown action also fails closed before hitting the broker.
+	for _, action := range []string{"", "admin"} {
+		broker.last = grants.Request{}
+		if _, err := f.srv.HandleNodeFrame(sbIdentity, frame(node.CredentialRequestPayload{
+			Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: parent.ID, Action: action,
+		})); err == nil {
+			t.Fatalf("main thread %q credential must fail closed", action)
+		}
+		if broker.last.Connector != "" {
+			t.Fatalf("main thread %q request must not reach broker: %+v", action, broker.last)
+		}
+	}
+	// Side explicit read action succeeds with ActionRead.
 	broker.last = grants.Request{}
 	if _, err := f.srv.HandleNodeFrame(sbIdentity, frame(node.CredentialRequestPayload{
-		Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: side.ID, Action: "",
+		Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: side.ID, Action: "read",
 	})); err != nil {
 		t.Fatalf("side thread read credential failed: %v", err)
 	}
 	if broker.last.Action != grants.ActionRead {
-		t.Fatalf("side thread default action = %s, want read", broker.last.Action)
+		t.Fatalf("side thread read action = %s, want read", broker.last.Action)
 	}
 
 	// 5. Moving parent off Cloud or archiving parent while a side thread holds the sandbox lease

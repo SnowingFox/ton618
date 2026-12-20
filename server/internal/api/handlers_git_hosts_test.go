@@ -227,8 +227,43 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected cloud project: %+v", proj)
 	}
 
-	// 8. High 1: Bob (no token) CANNOT list private MRs while ShareCreatorGitToken is false,
-	//    CANNOT flip ShareCreatorGitToken himself, and can NEVER write/create MRs using Alice's token.
+	// 8. High 1 + Shared MR Cache Isolation:
+	//    Create a private gitlab.com project (statically detected as HostGitLab even for callers
+	//    without a token), let Alice warm the MR cache, then verify Bob (no token, share=false)
+	//    does NOT receive Alice's cached private MRs even WITHOUT refresh=1!
+	rec = do("POST", "/api/git-hosts/tokens", `{"host":"gitlab.com","hostKind":"gitlab","tokenKind":"pat","token":"`+aliceAccountTok+`"}`, aliceSession, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("save gitlab.com token for alice: %d %s", rec.Code, rec.Body)
+	}
+	rec = do("POST", "/api/projects", `{"name":"private-gl","targetId":"cloud","repoUrl":"https://gitlab.com/team/sub/service.git","clone":true}`, aliceSession, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create gitlab.com cloud project: %d %s", rec.Code, rec.Body)
+	}
+	var glProj protocol.Project
+	_ = json.Unmarshal(rec.Body.Bytes(), &glProj)
+	// Alice fetches MRs -> warms cache for user:alice.
+	rec = do("GET", "/api/projects/"+glProj.ID+"/prs", "", aliceSession, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("alice list gitlab.com MRs: %d %s", rec.Code, rec.Body)
+	}
+	var aliceGLPRs protocol.ProjectPullRequestsResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &aliceGLPRs)
+	if len(aliceGLPRs.PullRequests) != 1 || aliceGLPRs.PullRequests[0].Number != 9 {
+		t.Fatalf("expected alice to see private gitlab.com MR #9, got %+v", aliceGLPRs)
+	}
+	// Bob (no token, shareCreatorGitToken=false) calls WITHOUT refresh=1 -> MUST NOT see Alice's cached private MR!
+	rec = do("GET", "/api/projects/"+glProj.ID+"/prs", "", bobSession, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bob list gitlab.com MRs (cache isolation): %d %s", rec.Code, rec.Body)
+	}
+	var bobGLPRs protocol.ProjectPullRequestsResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &bobGLPRs)
+	if len(bobGLPRs.PullRequests) != 0 {
+		t.Fatalf("shared MR cache leaked Alice's private gitlab.com MRs to Bob: %+v", bobGLPRs.PullRequests)
+	}
+
+	// Bob (no token) also CANNOT list private MRs on code.example.org while ShareCreatorGitToken is false,
+	// CANNOT flip ShareCreatorGitToken himself, and can NEVER write/create MRs using Alice's token.
 	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSession, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list project MRs as bob: %d %s", rec.Code, rec.Body)

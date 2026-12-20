@@ -338,8 +338,12 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action != string(grants.ActionRead) && action != string(grants.ActionWrite) {
+		return node.CredentialResultPayload{}, errors.New("unrecognized git operation action; credential requests must specify read or write")
+	}
 	sideThread := s.isSideThreadRequest(ctx, workspaceID, req.ThreadID)
-	if sideThread && strings.EqualFold(strings.TrimSpace(req.Action), string(grants.ActionWrite)) {
+	if sideThread && action != string(grants.ActionRead) {
 		return node.CredentialResultPayload{}, errors.New("side threads are read-only and cannot receive write credentials")
 	}
 	var principals []grants.PrincipalRef

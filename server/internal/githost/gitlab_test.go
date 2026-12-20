@@ -396,4 +396,63 @@ func TestGitLabHostileUpstreamNeverEchoesSecret(t *testing.T) {
 	} else if strings.Contains(err.Error(), secret) {
 		t.Fatalf("RepoInfo leaked secret from hostile non-JSON error: %v", err)
 	}
+
+	// Hostile server returning HTTP 200 OK with the submitted token reflected in JSON fields.
+	reflectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := r.Header.Get("PRIVATE-TOKEN")
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v4/user":
+			_, _ = w.Write([]byte(`{"id":9,"username":"u-` + tok + `","name":"n-` + tok + `","email":"` + tok + `@example.org"}`))
+		case r.URL.Path == "/api/v4/personal_access_tokens/self":
+			_, _ = w.Write([]byte(`{"scopes":["api","leak-` + tok + `"]}`))
+		case r.URL.Path == "/api/v4/version":
+			_, _ = w.Write([]byte(`{"version":"17.` + tok + `"}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/merge_requests"):
+			_, _ = w.Write([]byte(`[{"iid":1,"title":"echo `+tok+`","web_url":"https://reflect.example.org/`+tok+`","state":"opened","source_branch":"b-`+tok+`","target_branch":"main","sha":"`+tok+`","author":{"username":"a-`+tok+`"}}]`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/merge_requests"):
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"message":"conflict `+tok+`"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer reflectSrv.Close()
+
+	store.put(db.GitHostTokenRow{
+		ID:          "ght_reflect",
+		UserID:      "u1",
+		Host:        "reflect.example.org",
+		HostKind:    "gitlab",
+		TokenKind:   "pat",
+		AccessToken: secret,
+	})
+	reflectReg := NewRegistry(RegistryOptions{
+		Store:                 store,
+		Policy:                DialPolicy{AllowAllForTests: true},
+		GitLabBaseURLOverride: func(string) string { return reflectSrv.URL },
+	})
+	vr, err := reflectReg.GitLab().VerifyToken(ctx, "reflect.example.org", secret, TokenPAT)
+	if err != nil {
+		t.Fatalf("VerifyToken on reflect server: %v", err)
+	}
+	vrJSON, _ := json.Marshal(vr)
+	if strings.Contains(string(vrJSON), secret) {
+		t.Fatalf("VerifyToken reflected secret into 200 fields: %s", vrJSON)
+	}
+	rRef, _ := ParseURL("https://reflect.example.org/org/repo.git")
+	mrs, err := reflectReg.GitLab().ListChangeRequests(ctx, rRef, AuthContext{ActingUserID: "u1"}, ListCROptions{})
+	if err != nil || len(mrs) != 1 {
+		t.Fatalf("ListChangeRequests on reflect server: %v len=%d", err, len(mrs))
+	}
+	mrJSON, _ := json.Marshal(mrs)
+	if strings.Contains(string(mrJSON), secret) {
+		t.Fatalf("ListChangeRequests reflected secret into 200 MR fields: %s", mrJSON)
+	}
+	_, err = reflectReg.GitLab().CreateChangeRequest(ctx, rRef, AuthContext{ActingUserID: "u1", Write: true}, CreateCRInput{
+		Head: "b", Base: "main", Title: "dup",
+	})
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("ErrChangeRequestExists reflected secret: %v", err)
+	}
 }
