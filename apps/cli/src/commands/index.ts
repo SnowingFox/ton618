@@ -26,6 +26,7 @@ import { registerLoginCommands } from './login';
 import { registerTelemetryCommands } from './models';
 import { registerNodesCommands } from './nodes';
 import { registerPRsCommand } from './prs';
+import { registerPreviewCommand } from './preview';
 import { registerProjectsCommand } from './projects';
 import { registerStatusCommands } from './status';
 import { registerTargetsCommand } from './targets';
@@ -65,6 +66,7 @@ export const registerCoreCommands = (
   registerTelemetryCommands(cli, runtime);
   registerDevicesCommand(cli, runtime);
   registerCloudCommand(cli, runtime);
+  registerPreviewCommand(cli, runtime);
   registerEnvCommand(cli, runtime);
   registerBillingCommand(cli, runtime);
   registerApiKeysCommands(cli, runtime);

@@ -12,6 +12,7 @@ import {
   useTargets,
   useThreadAccess,
   useThreadPRs,
+  useThreadPreviews,
   type Flow,
   type PullRequestInfo,
   type QuestionBlock,
@@ -32,7 +33,7 @@ import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import { collectThreadTasks } from "../thread/transcript-model";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
-import { DesktopTab } from "./desktop-tab";
+import { PanelSandboxTabs } from "./panel-sandbox-tabs";
 import { FilesTab } from "./files-tab";
 import { FlowsTab } from "./flows-tab";
 import { OutcomesTab } from "./outcomes-tab";
@@ -43,7 +44,7 @@ import { IssuesTab, issueListParamsFor, useBotIdentity } from "./issues-tab";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import type { PanelAddMenuPage } from "./panel-add-menu-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
-import { PRStacksSection } from "./pr-stacks-section";
+import { PanelPRsTab } from "./panel-prs-tab";
 import { SetupTab } from "./setup-tab";
 import { ShellTab } from "./shell-tab";
 import { usePanelShell } from "./use-panel-shell";
@@ -58,13 +59,16 @@ import {
   isDesktopTabId,
   isFlowTabId,
   isIssueTabId,
+  isPreviewTabId,
   isShellTabId,
   isSideTabId,
   parseDesktopTabId,
   parseFlowTabId,
   parseIssueTabId,
+  parsePreviewTabId,
   parseShellTabId,
   parseSideTabId,
+  previewTabId,
   useThreadWorkspacePanelState,
   type IssueTabRef,
   useWorkspacePanelStore,
@@ -199,6 +203,8 @@ export function WorkspacePanel({
 
   const openIssuesQuery = useIssues(issueParams, { enabled: mounted });
   const openIssueCount = openIssuesQuery.data?.length ?? 0;
+  const threadPreviewsQuery = useThreadPreviews(threadId, { enabled: mounted });
+  const activePreviews = threadPreviewsQuery.data?.previews ?? [];
 
   const botPRsQuery = useBotPRs(isBot ? threadId : undefined, {
     enabled: mounted && isBot,
@@ -303,13 +309,17 @@ export function WorkspacePanel({
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
   const openShellTabs = visibleTabs.filter(isShellTabId);
   const activeDesktopId = isDesktopTabId(activeTab) ? parseDesktopTabId(activeTab) : null;
+  const activePreviewId = isPreviewTabId(activeTab) ? parsePreviewTabId(activeTab) : null;
   const effectivePresentation: SideSheetPresentation =
     activeDesktopId && desktopExpanded && presentation === "docked"
       ? "fullscreen"
       : presentation;
   const openMenuPage = (id: PanelAddMenuPage) => {
     if (id === "browser") onOpenBrowser?.();
-    else if (id === "shell") handleOpenShell();
+    else if (id === "preview") {
+      const latest = activePreviews[0];
+      if (latest) openTab(threadId, previewTabId(latest.id), defaults);
+    } else if (id === "shell") handleOpenShell();
     else if (id === "desktop") openDesktopTab(threadId, liveSandbox?.id ?? null, defaults);
     else openTab(threadId, id, defaults);
   };
@@ -382,6 +392,7 @@ export function WorkspacePanel({
         openPRCount={openPRCount}
         changedCount={changedCount}
         hasCheckout={hasCheckout}
+        previewCount={activePreviews.length}
         browserAvailable={browserAvailable && Boolean(onOpenBrowser)}
         shellAvailable={shellAvailable}
         desktopAvailable={desktopAvailable}
@@ -598,32 +609,18 @@ export function WorkspacePanel({
           )}
 
           {activeTab === "prs" && (
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-              <PRStacksSection
-                pullRequests={allPRs}
-                isLoading={
-                  isBot
-                    ? botPRsQuery.isLoading
-                    : threadPRsQuery.isLoading &&
-                      (!thread?.projectId || projectPRsQuery.isLoading)
+            <PanelPRsTab
+              pullRequests={allPRs}
+              isLoading={isBot ? botPRsQuery.isLoading : threadPRsQuery.isLoading && (!thread?.projectId || projectPRsQuery.isLoading)}
+              error={isBot ? botPRsQuery.error : threadPRsQuery.error ?? projectPRsQuery.error}
+              onRetry={() => {
+                if (isBot) void botPRsQuery.refetch();
+                else {
+                  void threadPRsQuery.refetch();
+                  if (thread?.projectId) void projectPRsQuery.refetch();
                 }
-                error={
-                  isBot
-                    ? botPRsQuery.error
-                    : threadPRsQuery.error ?? projectPRsQuery.error
-                }
-                onRetry={() => {
-                  if (isBot) void botPRsQuery.refetch();
-                  else {
-                    void threadPRsQuery.refetch();
-                    if (thread?.projectId) void projectPRsQuery.refetch();
-                  }
-                }}
-                hideHeader
-                showFilters
-                defaultLimit={10}
-              />
-            </div>
+              }}
+            />
           )}
 
           {activeTab === "changes" &&
@@ -638,23 +635,19 @@ export function WorkspacePanel({
               />
             ))}
 
-          {activeDesktopId && (
-            <ErrorBoundary resetKeys={[threadId]} title="Couldn't show desktop">
-              <DesktopTab
-                key={`${threadId}:desktop`}
-                threadId={threadId}
-                sandboxId={activeDesktopId}
-                sandbox={liveSandbox}
-                sandboxLoaded={sandboxLoaded}
-                canEdit={access.canEdit}
-                onSandboxResolved={(id) => replaceDesktopTab(threadId, activeDesktopId, id, defaults)}
-                expanded={desktopExpanded}
-                onToggleExpand={
-                  presentation === "docked" ? () => setDesktopExpanded((v) => !v) : undefined
-                }
-              />
-            </ErrorBoundary>
-          )}
+          <PanelSandboxTabs
+            threadId={threadId}
+            activeDesktopId={activeDesktopId}
+            activePreviewId={activePreviewId}
+            liveSandbox={liveSandbox}
+            sandboxLoaded={sandboxLoaded}
+            canEdit={access.canEdit}
+            desktopExpanded={desktopExpanded}
+            presentation={presentation}
+            onSandboxResolved={(from, id) => replaceDesktopTab(threadId, from, id, defaults)}
+            onToggleDesktopExpand={() => setDesktopExpanded((v) => !v)}
+            onClosePreview={(id) => closeTab(threadId, previewTabId(id), defaults)}
+          />
 
           {activeTab === "subagent" &&
             (renderSubagent ? (

@@ -1,0 +1,31 @@
+# Canonical Cloudflare Tunnel ingress for Lighthouse production (ton618.ai-skills.sh).
+# Keep /etc/cloudflared/config.yml in sync with this file (tunnel + credentials-file live on host).
+#
+# CRITICAL (TON-253): ^/sandbox-preview(/|$) MUST be routed to ton618-server (127.0.0.1:8000)
+# BEFORE the ton618-site Next.js catch-all (127.0.0.1:3000), so every preview response is served
+# by the Go server with mandatory opaque-origin `Content-Security-Policy: sandbox ...` headers.
+
+ingress:
+  # Defense-in-depth email sign-in stopgap (TON-81)
+  - hostname: ton618.ai-skills.sh
+    path: ^/api/auth/email(/|$)
+    service: http_status:404
+
+  # Go backend: REST API, WebSockets, model gateway, and isolated sandbox previews (TON-253)
+  - hostname: ton618.ai-skills.sh
+    path: ^/(api|ws|gateway|sandbox-preview)(/|$)
+    service: http://127.0.0.1:8000
+
+  # Next.js site + mounted SPA (includes /previews/:id authenticated owner-only Wake route)
+  - hostname: ton618.ai-skills.sh
+    service: http://127.0.0.1:3000
+
+  # Docs site
+  - hostname: docs-ton618.ai-skills.sh
+    service: http://127.0.0.1:8001
+
+  # SSH through the tunnel only (TON-111)
+  - hostname: ssh-ton618.ai-skills.sh
+    service: ssh://localhost:22
+
+  - service: http_status:404

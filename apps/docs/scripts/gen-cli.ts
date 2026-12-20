@@ -167,6 +167,12 @@ const GROUPS: Group[] = [
       "A thread that runs in the cloud gets a disposable sandbox: created on its first cloud turn, reused while it is up, ended when idle. Every sandbox has a request id (`req_…`) sent with each call to its service; quote it when something goes wrong. `ton sandbox` is an alias.",
   },
   {
+    slug: "preview",
+    title: "ton preview",
+    description: "Expose static HTML snapshots or live Cloud sandbox HTTP services at /sandbox-preview/<id>.",
+    commands: ["preview"],
+  },
+  {
     slug: "projects",
     title: "ton projects",
     description: "Registered projects and their defaults.",

@@ -61,12 +61,33 @@ log "remote release (bun install + next build, a few minutes)"
 "${SSH[@]}" "sudo bash '$REMOTE/deploy/remote.sh' release '$REMOTE' '$REV'"
 
 log "health"
+PUBLIC_URL="${TON618_PUBLIC_URL:-https://ton618.ai-skills.sh}"
+healthy=""
 for _ in $(seq 1 30); do
   if "${SSH[@]}" "curl -fsS -o /dev/null http://127.0.0.1:8000/api/health && curl -fsS -o /dev/null http://127.0.0.1:3000/ && curl -fsS -o /dev/null http://127.0.0.1:8001/docs && systemctl is-active --quiet ton618-gateway magpie"; then
-    log "deployed $REV: https://ton618.ai-skills.sh  https://docs-ton618.ai-skills.sh/docs"
-    exit 0
+    healthy=1
+    break
   fi
   sleep 2
 done
-echo "services did not become healthy; check: ssh $HOST 'sudo journalctl -u ton618-server -u ton618-gateway -u magpie -u ton618-site -u ton618-docs -n 100'" >&2
-exit 1
+if [ -z "$healthy" ]; then
+  echo "services did not become healthy; check: ssh $HOST 'sudo journalctl -u ton618-server -u ton618-gateway -u magpie -u ton618-site -u ton618-docs -n 100'" >&2
+  exit 1
+fi
+
+log "verifying public /sandbox-preview ingress headers ($PUBLIC_URL)"
+PROBE_HDR="$STAGE/preview-probe.headers"
+PROBE_STATUS="$(curl -sS -D "$PROBE_HDR" -o /dev/null -w '%{http_code}' --max-time 15 "${PUBLIC_URL%/}/sandbox-preview/deploy-health-probe")"
+PROBE_CSP="$(grep -i '^content-security-policy:' "$PROBE_HDR" | head -n 1 | tr -d '\r')"
+PROBE_CC="$(grep -i '^cache-control:' "$PROBE_HDR" | head -n 1 | tr -d '\r')"
+if [ "$PROBE_STATUS" != "404" ] ||
+   ! grep -qi 'sandbox' <<<"$PROBE_CSP" ||
+   grep -qi 'allow-same-origin' <<<"$PROBE_CSP" ||
+   ! grep -qi 'no-store' <<<"$PROBE_CC"; then
+  echo "ERROR: public /sandbox-preview ingress check failed on $PUBLIC_URL (status=$PROBE_STATUS)" >&2
+  echo "  expected: HTTP 404, Content-Security-Policy with sandbox (no allow-same-origin), Cache-Control with no-store" >&2
+  cat "$PROBE_HDR" >&2
+  exit 1
+fi
+log "deployed $REV: $PUBLIC_URL  https://docs-ton618.ai-skills.sh/docs"
+exit 0

@@ -61,17 +61,20 @@ import { deriveShellTabLabel } from "./shell-model";
 import {
   FlowTabLabel,
   IssueTabLabel,
+  PreviewTabLabel,
   SideTabLabel,
 } from "./workspace-panel-tab-labels";
 import {
   isDesktopTabId,
   isFlowTabId,
   isIssueTabId,
+  isPreviewTabId,
   isShellTabId,
   isSideTabId,
   parseDesktopTabId,
   parseFlowTabId,
   parseIssueTabId,
+  parsePreviewTabId,
   parseShellTabId,
   parseSideTabId,
   type ShellTabId,
@@ -102,6 +105,7 @@ export const TAB_META: Record<
 };
 
 const BROWSER_MENU_META = { label: "Browser", Icon: Globe };
+const PREVIEW_MENU_META = { label: "Preview", Icon: Globe };
 const SHELL_MENU_META = { label: "Shell", Icon: SquareTerminal };
 const DESKTOP_MENU_META = { label: "Desktop", Icon: Monitor };
 
@@ -138,6 +142,7 @@ export interface WorkspacePanelTabBarProps {
   browserAvailable: boolean;
   shellAvailable: boolean;
   desktopAvailable: boolean;
+  previewCount?: number;
   shellTooltips: Readonly<Record<string, string>>;
   boundMachine?: MachineDetail;
   onSelectTab: (tab: WorkspacePanelTabId) => void;
@@ -173,6 +178,7 @@ export function WorkspacePanelTabBar({
   browserAvailable,
   shellAvailable,
   desktopAvailable,
+  previewCount = 0,
   shellTooltips,
   boundMachine,
   onSelectTab,
@@ -201,6 +207,7 @@ export function WorkspacePanelTabBar({
     browserAvailable,
     shellAvailable,
     desktopAvailable,
+    previewCount,
   });
 
   // Keep the selected tab scrolled inside the strip's visible bounds (clearing the edge fade).
@@ -261,11 +268,12 @@ export function WorkspacePanelTabBar({
             const flowRef = isFlowTabId(tab) ? parseFlowTabId(tab) : null;
             const shellRef = isShellTabId(tab) ? parseShellTabId(tab) : null;
             const desktopRef = isDesktopTabId(tab) ? parseDesktopTabId(tab) : null;
+            const previewRef = isPreviewTabId(tab) ? parsePreviewTabId(tab) : null;
             const meta =
-              issueRef || sideRef || flowRef || shellRef || desktopRef
+              issueRef || sideRef || flowRef || shellRef || desktopRef || previewRef
                 ? null
                 : TAB_META[tab as WorkspacePanelTab];
-            if (!issueRef && !sideRef && !flowRef && !shellRef && !desktopRef && !meta) return null;
+            if (!issueRef && !sideRef && !flowRef && !shellRef && !desktopRef && !previewRef && !meta) return null;
 
             const shellKey = `${threadId}:${tab as ShellTabId}`;
             const shellLabel = shellRef ? deriveShellTabLabel(shellRef.instance) : null;
@@ -275,7 +283,7 @@ export function WorkspacePanelTabBar({
               issueRef ??
               flowRef ??
               shellLabel ??
-              (desktopRef ? "Desktop" : sideRef ? "Side thread" : "Tab");
+              (desktopRef ? "Desktop" : previewRef ? "Preview" : sideRef ? "Side thread" : "Tab");
             const selected = activeTab === tab;
             const closeable = !NON_CLOSABLE_TABS.includes(tab);
             const showIssueCount = tab === "issues" && openIssueCount > 0;
@@ -341,6 +349,8 @@ export function WorkspacePanelTabBar({
                         Desktop
                       </span>
                     </span>
+                  ) : previewRef ? (
+                    <PreviewTabLabel previewId={previewRef} />
                   ) : (
                     <>
                       {meta && <meta.Icon className={iconClass} aria-hidden="true" />}
@@ -435,11 +445,13 @@ export function WorkspacePanelTabBar({
                   const meta =
                     entry.id === "browser"
                       ? BROWSER_MENU_META
-                      : entry.id === "shell"
-                        ? SHELL_MENU_META
-                        : entry.id === "desktop"
-                          ? DESKTOP_MENU_META
-                          : TAB_META[entry.id];
+                      : entry.id === "preview"
+                        ? PREVIEW_MENU_META
+                        : entry.id === "shell"
+                          ? SHELL_MENU_META
+                          : entry.id === "desktop"
+                            ? DESKTOP_MENU_META
+                            : TAB_META[entry.id];
                   const Icon = meta.Icon;
                   return (
                     <DropdownMenuItem

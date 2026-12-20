@@ -1,8 +1,9 @@
 import * as React from "react";
-import { CircleDot, CornerDownRight, GitFork, Workflow } from "lucide-react";
+import { CircleDot, CornerDownRight, FileCode2, GitFork, Globe, Workflow } from "lucide-react";
 import {
   useFlow,
   useIssue,
+  useSandboxPreview,
   useThread,
   useThreadLiveStatus,
   type Flow,
@@ -163,6 +164,39 @@ function LegacySideChatTabLabel({
       )}
       <span data-slot="wtab-label" className="max-w-[130px] truncate whitespace-nowrap">
         {title}
+      </span>
+    </span>
+  );
+}
+
+export function PreviewTabLabel({ previewId }: { previewId: string }): React.JSX.Element {
+  const query = useSandboxPreview(previewId);
+  const preview = query.data;
+  if (!preview) {
+    if (query.error) {
+      return (
+        <span className="flex items-center gap-1.5">
+          <Globe className="size-3 shrink-0 text-muted-foreground-3" aria-hidden="true" />
+          <span
+            data-slot="wtab-label"
+            className="max-w-[140px] truncate whitespace-nowrap text-muted-foreground-3"
+          >
+            Preview
+          </span>
+        </span>
+      );
+    }
+    return <IssueTabLabelSkeleton />;
+  }
+  const Icon = preview.kind === "html" ? FileCode2 : Globe;
+  const label =
+    preview.title ||
+    (preview.kind === "html" ? preview.filePath?.split("/").pop() || "HTML" : `Port ${preview.port ?? ""}`);
+  return (
+    <span className="flex max-w-[160px] items-center gap-1.5" title={label}>
+      <Icon className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+      <span data-slot="wtab-label" className="max-w-[140px] truncate whitespace-nowrap">
+        {label}
       </span>
     </span>
   );

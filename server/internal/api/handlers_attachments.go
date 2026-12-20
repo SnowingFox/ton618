@@ -1004,9 +1004,8 @@ func (s *Server) StartAttachmentCleanup(ctx context.Context) {
 			defer cancel()
 			if n, err := s.CleanupOrphanAttachments(sweepCtx, OrphanAttachmentTTL); err != nil {
 				log.Printf("attachments: orphan cleanup error: %v", err)
-			} else if n > 0 {
-				log.Printf("attachments: cleaned %d orphaned upload(s)", n)
-			}
+			} else if n > 0 { log.Printf("attachments: cleaned %d orphaned upload(s)", n) }
+			s.sweepOrphanPreviewBlobsScheduled(sweepCtx)
 		}
 		// Run a first sweep shortly after boot, then hourly.
 		initial := time.NewTimer(2 * time.Minute)

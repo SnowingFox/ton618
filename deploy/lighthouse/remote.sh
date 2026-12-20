@@ -178,6 +178,7 @@ setup_ssh() {
 
   install -m 0644 "$HERE/ssh/ton618-ssh-firewall.service" /etc/systemd/system/ton618-ssh-firewall.service
   systemctl daemon-reload
+  verify_cloudflared_preview_ingress /etc/cloudflared/config.yml || return 1
   if ! grep -qE '^[[:space:]]*service:[[:space:]]*ssh://(localhost|127\.0\.0\.1):22[[:space:]]*$' /etc/cloudflared/config.yml 2>/dev/null; then
     log "WARNING: public :22 stays open: add the ssh://localhost:22 ingress to cloudflared first (README: SSH)"
     return 0
@@ -188,6 +189,134 @@ setup_ssh() {
     systemctl enable ton618-ssh-firewall.service >/dev/null 2>&1
     systemctl reload-or-restart ton618-ssh-firewall.service
   fi
+}
+
+# verify_cloudflared_preview_ingress <config-path>: fail-closed ingress guard (TON-253 H-1).
+# Requires the config file to exist and be readable, and enforces an exact allowlisted complete-prefix
+# expression for /sandbox-preview on PUBLIC_HOSTNAME (default ton618.ai-skills.sh) targeting
+# http://127.0.0.1:8000 strictly BEFORE any catch-all or shadowing rule for that hostname.
+verify_cloudflared_preview_ingress() {
+  local cfg="${1:-/etc/cloudflared/config.yml}"
+  local host="${PUBLIC_HOSTNAME:-ton618.ai-skills.sh}"
+  if [ ! -r "$cfg" ]; then
+    echo "ERROR: cloudflared ingress config '$cfg' is missing or unreadable." >&2
+    return 1
+  fi
+  python3 -I - "$cfg" "$host" <<'PY' && return 0
+import fnmatch, re, sys
+
+cfg_path, prod_host = sys.argv[1], sys.argv[2].strip().lower().rstrip(".")
+
+def host_matches(rule_host: str, target: str) -> bool:
+    rh = rule_host.strip().lower().rstrip(".")
+    th = target.strip().lower().rstrip(".")
+    if not rh:
+        return True  # cloudflared catch-all rule with no hostname matches everything
+    return rh == th or fnmatch.fnmatchcase(th, rh)
+
+def unquote(val: str) -> str:
+    val = val.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+        return val[1:-1]
+    m = re.search(r"\s+#", val)
+    return val[:m.start()].strip() if m else val
+
+def is_valid_preview_path(pat: str) -> bool:
+    pat = pat.strip()
+    if pat in ("^/sandbox-preview(/|$)", "^/sandbox-preview(/.*)?$"):
+        return True
+    for suffix in (r"(/|$)", r"(/.*)?$"):
+        if pat.startswith("^/(") and pat.endswith(")" + suffix):
+            inner = pat[len("^/("):-len(")" + suffix)]
+            alts = inner.split("|")
+            if alts and all(re.fullmatch(r"[a-z0-9-]+", a) for a in alts) and "sandbox-preview" in alts:
+                return True
+    return False
+
+def is_disjoint_literal_prefix(pat: str) -> bool:
+    """True iff pat is strictly anchored to literal top-level segment(s) disjoint from sandbox-preview."""
+    pat = pat.strip()
+    for suffix in (r"(/|$)", r"(/.*)?$"):
+        if not pat.endswith(suffix):
+            continue
+        body = pat[:-len(suffix)]
+        if body.startswith("^/(") and body.endswith(")"):
+            alts = body[len("^/("):-1].split("|")
+            if alts and all(re.fullmatch(r"[a-z0-9-]+", a) for a in alts) and "sandbox-preview" not in alts:
+                return True
+        if body.startswith("^/"):
+            segs = body[2:].split("/")
+            if segs and all(re.fullmatch(r"[a-z0-9-]+", s) for s in segs) and segs[0] != "sandbox-preview":
+                return True
+    return False
+
+rules = []
+in_ingress = False
+current = None
+with open(cfg_path, "r", encoding="utf-8") as fh:
+    for raw in fh:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            if stripped.startswith("ingress:"):
+                in_ingress = True
+                continue
+            if in_ingress:
+                break
+            continue
+        if not in_ingress:
+            continue
+        if stripped.startswith("- "):
+            if current is not None:
+                rules.append(current)
+            current = {"hostname": "", "path": "", "service": ""}
+            rest = stripped[2:].strip()
+            if ":" in rest:
+                k, v = rest.split(":", 1)
+                k = k.strip()
+                if k in current:
+                    current[k] = unquote(v)
+        elif current is not None and ":" in stripped:
+            k, v = stripped.split(":", 1)
+            k = k.strip()
+            if k in current:
+                current[k] = unquote(v)
+if current is not None:
+    rules.append(current)
+
+if not rules:
+    sys.stderr.write(f"ERROR: {cfg_path} contains no ingress rules.\n")
+    sys.exit(2)
+
+for idx, rule in enumerate(rules):
+    rh = rule["hostname"].strip().lower().rstrip(".")
+    if not host_matches(rh, prod_host):
+        continue
+    pat = rule["path"].strip()
+    svc = rule["service"].strip().rstrip("/")
+    if rh and is_valid_preview_path(pat):
+        if svc != "http://127.0.0.1:8000":
+            sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} routes /sandbox-preview to {svc!r} instead of 'http://127.0.0.1:8000'.\n")
+            sys.exit(4)
+        sys.exit(0)
+    # Every earlier rule matching prod_host (exact, wildcard like *.ai-skills.sh, or empty catch-all)
+    # MUST be a strictly disjoint anchored literal top-level prefix excluding "sandbox-preview".
+    if rh and is_disjoint_literal_prefix(pat):
+        continue
+    sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} (hostname={rh!r}, path={pat!r}, service={svc!r}) precedes the /sandbox-preview rule and is not a provably disjoint literal top-level prefix.\n")
+    sys.exit(3)
+
+sys.stderr.write(f"ERROR: {cfg_path} is missing an allowlisted /sandbox-preview rule for {prod_host} targeting http://127.0.0.1:8000.\n")
+sys.exit(2)
+PY
+  echo "Add this rule BEFORE http://127.0.0.1:3000 (see deploy/lighthouse/cloudflared-ingress.example.yml):" >&2
+  echo "  - hostname: ${host}" >&2
+  echo "    path: ^/(api|ws|gateway|sandbox-preview)(/|\$)" >&2
+  echo "    service: http://127.0.0.1:8000" >&2
+  echo "Then run: sudo systemctl restart cloudflared" >&2
+  return 1
 }
 
 # setup_supply: magpie (operator-owned Official supply) and the ton618-gateway secrets.
@@ -398,6 +527,7 @@ release() {
   TON618_GATEWAY_ROUTES="$ROOT/current/deploy/lighthouse/gateway/routes.json" MAGPIE_SUPPLY_SKIP_GATEWAY=1 \
     /usr/local/sbin/magpie-supply sync >/dev/null
   upgrade_gateway "$gw_changed"
+  verify_cloudflared_preview_ingress /etc/cloudflared/config.yml || exit 1
   upgrade_server "$rev" || exit 1
   log "restarting site + docs"
   systemctl restart ton618-site ton618-docs

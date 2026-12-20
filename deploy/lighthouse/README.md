@@ -6,8 +6,8 @@ SSH goes through the tunnel too (see [SSH](#ssh-through-the-tunnel-ton-111)).
 
 | Public | Tunnel → host | Service |
 |---|---|---|
-| `ton618.ai-skills.sh/{api,ws,gateway}` | `127.0.0.1:8000` | `ton618-server` (Go, jwt auth) |
-| `ton618.ai-skills.sh/*` (everything else) | `127.0.0.1:3000` | `ton618-site` (apps/site, `next start`) |
+| `ton618.ai-skills.sh/{api,ws,gateway,sandbox-preview}` | `127.0.0.1:8000` | `ton618-server` (Go, jwt auth) |
+| `ton618.ai-skills.sh/*` (everything else, incl. `/previews/:id`) | `127.0.0.1:3000` | `ton618-site` (apps/site, `next start`) |
 | `docs-ton618.ai-skills.sh` | `127.0.0.1:8001` | `ton618-docs` (apps/docs, `next start`) |
 | `ssh-ton618.ai-skills.sh` | `localhost:22` | `sshd` (keys only; `cloudflared access ssh` on the client) |
 | n/a | `127.0.0.1:5432` | Postgres 17 (Docker `ton618-postgres`, volume `ton618_pgdata`) |
@@ -15,7 +15,21 @@ SSH goes through the tunnel too (see [SSH](#ssh-through-the-tunnel-ton-111)).
 | n/a | `10.86.0.1:3425` | `magpie` (Official supply; dummy link, keys enforced, nftables: ton618-gw and root only) |
 
 The tunnel (`cloudflared.service`, `/etc/cloudflared/config.yml`) is managed outside this
-directory. See `apps/site/ROUTING.md` for the routing.
+directory; see `deploy/lighthouse/cloudflared-ingress.example.yml` and `apps/site/ROUTING.md`
+for the required ingress rules.
+
+### Sandbox previews ingress (TON-253)
+
+`^/sandbox-preview(/|$)` MUST route directly to `ton618-server` (`http://127.0.0.1:8000`) BEFORE the
+`ton618-site` (`127.0.0.1:3000`) fallback in `/etc/cloudflared/config.yml` (and any reverse-proxy /
+nginx ingress on self-hosted deployments). Otherwise `/sandbox-preview/<id>` falls through to the
+Next.js site catch-all instead of receiving the server's mandatory opaque-origin `sandbox` CSP.
+Verify after updating tunnel/nginx ingress:
+
+```sh
+curl -sI https://ton618.ai-skills.sh/sandbox-preview/nonexistent-probe | grep -iE '^(HTTP/|content-security-policy:|cache-control:)'
+# Expect: HTTP/2 404, Content-Security-Policy: sandbox ... (NO allow-same-origin), Cache-Control: private, no-store
+```
 
 ### Sign-in: GitHub + Google, email codes off (TON-81)
 

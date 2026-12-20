@@ -109,4 +109,5 @@ export function buildCaptainMemoryQuery(params?: ListCaptainMemoryParams): strin
 
 export type SharedContextWorkspaceEvent =
   | { type: "drive.updated"; threadId?: string; ts?: string }
-  | { type: "memory.updated"; threadId?: string; ts?: string };
+  | { type: "memory.updated"; threadId?: string; ts?: string }
+  | { type: "sandbox_preview.updated"; threadId?: string; ts?: string };

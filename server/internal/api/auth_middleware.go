@@ -68,7 +68,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
 			return
 		}
-		if r.Method == http.MethodOptions || publicAPIPaths[r.URL.Path] || (s.devAuth && devAuthPublicPaths[r.URL.Path]) {
+		if r.Method == http.MethodOptions || publicAPIPaths[r.URL.Path] || isPublicPreviewStatusPath(r.Method, r.URL.Path) || (s.devAuth && devAuthPublicPaths[r.URL.Path]) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -457,7 +457,7 @@ func RequiredAccess(method, path string) Access {
 	switch {
 	case hasSegmentPrefix(p, "/threads"), hasSegmentPrefix(p, "/captains"), hasSegmentPrefix(p, "/bots"),
 		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/flows"), hasSegmentPrefix(p, "/drive"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"),
-		hasSegmentPrefix(p, "/attachments"), hasSegmentPrefix(p, "/automations"), hasSegmentPrefix(p, "/wakeups"),
+		hasSegmentPrefix(p, "/attachments"), hasSegmentPrefix(p, "/automations"), hasSegmentPrefix(p, "/wakeups"), hasSegmentPrefix(p, "/previews"),
 		strings.HasPrefix(p, "/cloud/sandboxes/") && (strings.HasSuffix(p, "/desktop/start") || strings.HasSuffix(p, "/desktop/resize")):
 		return Access{Scope: auth.ScopeThreads}
 	case hasSegmentPrefix(p, "/machines"), hasSegmentPrefix(p, "/devices"), hasSegmentPrefix(p, "/environments"),

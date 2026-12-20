@@ -39,5 +39,7 @@ export const WORKSPACE_EVENT_TYPES = [
   "outcome.deleted",
   "drive.updated",
   "memory.updated",
+  "cloud_sandbox.updated",
+  "sandbox_preview.updated",
   "pong",
 ] as const;

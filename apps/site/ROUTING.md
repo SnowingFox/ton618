@@ -20,6 +20,8 @@ client-side. It isn't rewritten as Next pages.
 | `/api/*` | server | ton618-server REST API (auth, sign-in callbacks, webhooks included) |
 | `/ws/*` | server | WebSockets: `/ws/events`, `/ws/threads/{id}`, `/ws/nodes`, `/ws/browser-host` |
 | `/gateway`, `/gateway/*` | server | model gateway and relay |
+| `/sandbox-preview`, `/sandbox-preview/*` | server | isolated sandbox previews (`Content-Security-Policy: sandbox ...`, opaque origin) |
+| `/previews/:id` | app | authenticated app-origin Wake page for sleeping previews (owner-only Wake) |
 | `/?ls=<secret>` | server | local-mode login link only (sets `ton618_ls`, 303s back to `/`) |
 | anything else | app | `app/(app)/[...slug]`: client-only `Ton618WebApp` (react-router) |
 
@@ -43,17 +45,18 @@ Send these prefixes on `ton618.ai-skills.sh` straight to ton618-server, and ever
 to the site (`next start`):
 
 ```
-/api        (and /api/*)
-/ws/        (WebSocket upgrades: /ws/events, /ws/threads/*, /ws/nodes, /ws/browser-host)
-/gateway    (and /gateway/*)
+/api              (and /api/*)
+/ws/              (WebSocket upgrades: /ws/events, /ws/threads/*, /ws/nodes, /ws/browser-host)
+/gateway          (and /gateway/*)
+/sandbox-preview  (and /sandbox-preview/* — MUST route directly to ton618-server before Next.js)
 ```
 
-Example `cloudflared` config:
+Example `cloudflared` config (see also `deploy/lighthouse/cloudflared-ingress.example.yml`):
 
 ```yaml
 ingress:
   - hostname: ton618.ai-skills.sh
-    path: ^/(api|ws|gateway)(/|$)
+    path: ^/(api|ws|gateway|sandbox-preview)(/|$)
     service: http://127.0.0.1:8618
   - hostname: ton618.ai-skills.sh
     service: http://127.0.0.1:5190

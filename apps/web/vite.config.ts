@@ -112,6 +112,12 @@ export default defineConfig({
         target: apiTarget,
         changeOrigin: true,
       },
+      // Sandboxed previews (TON-253). No local secret injected: strict opaque-origin isolation.
+      "/sandbox-preview": {
+        target: apiTarget,
+        changeOrigin: true,
+        ws: true,
+      },
       "/ws": {
         target: apiTarget,
         ws: true,

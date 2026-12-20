@@ -1,6 +1,7 @@
 import type { BotMemory } from "../protocol/fleet";
 import { createCaptainMemoryApi } from "./memory";
-import { Ton618ApiTransport } from "./client-transport";
+import { createSandboxPreviewsApi } from "./previews";
+import { Ton618ApiError, Ton618ApiTransport } from "./client-transport";
 import { authWorkspaceClientMethods, type AuthWorkspaceClientMethods } from "./client-auth-workspaces";
 import { billingAdminClientMethods, type BillingAdminClientMethods } from "./client-billing-admin";
 import { captainClientMethods, type CaptainClientMethods } from "./client-captains";
@@ -132,6 +133,16 @@ export type {
 
 export class Ton618ApiClient extends Ton618ApiTransport {
   readonly memory = createCaptainMemoryApi((path, options) => this.request(path, options));
+  readonly previews = createSandboxPreviewsApi(
+    (path, options) => this.request(path, options),
+    {
+      buildUrl: (p) => this.buildUrl(p),
+      fetch: (i, init) => this.fetchImpl(i, init),
+      getDefaultHeaders: () => this.defaultHeaders,
+      getAuthToken: () => this.getAuthToken?.(),
+      createError: (m, o) => new Ton618ApiError(m, o),
+    },
+  );
 
   getBotMemory(id: string, signal?: AbortSignal): Promise<BotMemory> {
     return this.memory.getLegacy(id, signal);

@@ -9,6 +9,10 @@ import {
 import { captureInviteToken, INVITE_LINK_PATH } from "../onboarding/invite-link-model";
 import { InviteLinkPage } from "../onboarding/invite-link-page";
 import { OnboardingPage } from "../onboarding/onboarding-page";
+import {
+  matchStandalonePreviewId,
+  StandalonePreviewPage,
+} from "../previews/standalone-preview-page";
 import { CliAuthPage } from "./cli-auth-page";
 import { LarkBindPage } from "./lark-bind-page";
 import { SignInPage } from "./signin-page";
@@ -51,6 +55,7 @@ export function AuthGate({
   const navigate = useNavigate();
 
   const pathname = location.pathname;
+  const standalonePreviewId = matchStandalonePreviewId(pathname);
   const onSignIn = pathname === "/signin";
   const onCliAuth = pathname === "/cli-auth";
   const onInvitations = pathname === "/invitations";
@@ -60,18 +65,19 @@ export function AuthGate({
   const onProtectedBareRoute = onCliAuth || onInvitations || onOnboarding || onLarkBind || onInviteLink;
 
   const providers = useAuthProviders({
-    enabled: !onSignIn,
+    enabled: !onSignIn && !standalonePreviewId,
     retry: false,
   });
   const me = useAuthMe({
     enabled: !onSignIn,
   });
 
-  const signedOut = !onSignIn && !me.isFetching && isUnauthorized(me.error);
+  const signedOut = !onSignIn && !standalonePreviewId && !me.isFetching && isUnauthorized(me.error);
   const isRemoteMode = Boolean(providers.data && !providers.data.localMode);
 
   const shouldRedirectToInvitations =
     !onSignIn &&
+    !standalonePreviewId &&
     !onProtectedBareRoute &&
     isRemoteMode &&
     Boolean(me.data) &&
@@ -80,6 +86,7 @@ export function AuthGate({
 
   const shouldRedirectToOnboarding =
     !onSignIn &&
+    !standalonePreviewId &&
     !onProtectedBareRoute &&
     isRemoteMode &&
     Boolean(me.data) &&
@@ -111,6 +118,7 @@ export function AuthGate({
     navigate,
   ]);
 
+  if (standalonePreviewId) return <StandalonePreviewPage previewId={standalonePreviewId} />;
   if (onSignIn) return <SignInPage />;
   if (signedOut) return <SignInPage />;
 
