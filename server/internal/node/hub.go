@@ -100,12 +100,19 @@ func (h *NodeHub) BeginDrain(keep map[string]bool, grace time.Duration) {
 	h.mu.Lock()
 	h.onNodeChange = nil
 	remotes := make(map[string]*RemoteDaemonNode, len(h.nodes))
+	var ptyClosers []interface{ ClosePTYs() }
 	for id, rt := range h.nodes {
 		if r, ok := rt.(*RemoteDaemonNode); ok {
 			remotes[id] = r
 		}
+		if c, ok := rt.(interface{ ClosePTYs() }); ok {
+			ptyClosers = append(ptyClosers, c)
+		}
 	}
 	h.mu.Unlock()
+	for _, c := range ptyClosers {
+		c.ClosePTYs()
+	}
 	for _, r := range remotes {
 		_ = r.writeFrame(Frame{Type: FrameNodeDrain})
 	}
@@ -120,6 +127,22 @@ func (h *NodeHub) BeginDrain(keep map[string]bool, grace time.Duration) {
 			}
 		}
 	}()
+}
+
+// CloseEmbeddedPTYs terminates all live interactive PTY sessions on embedded local nodes
+// (called on normal shutdown and hot-reload drain so local shells never outlive the server).
+func (h *NodeHub) CloseEmbeddedPTYs() {
+	h.mu.RLock()
+	var closers []interface{ ClosePTYs() }
+	for _, rt := range h.nodes {
+		if c, ok := rt.(interface{ ClosePTYs() }); ok {
+			closers = append(closers, c)
+		}
+	}
+	h.mu.RUnlock()
+	for _, c := range closers {
+		c.ClosePTYs()
+	}
 }
 
 func (h *NodeHub) nodeChangeFn() func(protocol.NodeInfo) {

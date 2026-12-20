@@ -40,6 +40,8 @@ type localPTYSession struct {
 	readDone  chan struct{}
 	closeOnce sync.Once
 	closed    atomic.Bool
+	onDone    func()
+	doneOnce  sync.Once
 
 	writeMu sync.Mutex
 
@@ -105,6 +107,7 @@ func StartLocalPTY(ctx context.Context, spec PTYSpec) (PTYSession, error) {
 		queue:       newPTYEventQueue(),
 		waitDone:    make(chan struct{}),
 		readDone:    make(chan struct{}),
+		onDone:      spec.OnDone,
 		idleTimeout: idleTimeout,
 	}
 
@@ -262,7 +265,16 @@ func (s *localPTYSession) readLoop() {
 	}
 }
 
+func (s *localPTYSession) notifyDone() {
+	s.doneOnce.Do(func() {
+		if s.onDone != nil {
+			s.onDone()
+		}
+	})
+}
+
 func (s *localPTYSession) waitLoop() {
+	defer s.notifyDone()
 	defer close(s.waitDone)
 	waitErr := s.cmd.Wait()
 	s.stopIdleTimer()
@@ -337,6 +349,7 @@ func (s *localPTYSession) Close() error {
 		if !s.timedOut.Load() {
 			s.queue.stop()
 		}
+		s.notifyDone()
 	})
 	return nil
 }

@@ -356,3 +356,69 @@ func TestEmbeddedLocalNodePTY(t *testing.T) {
 	}
 	waitForPIDGone(t, sess.PID(), 3*time.Second)
 }
+
+func TestEmbeddedLocalNodePTYSessionCapAndCleanup(t *testing.T) {
+	home := t.TempDir()
+	emb := NewEmbeddedLocalNode("local-node", "ws-1", t.TempDir(), t.TempDir())
+	emb.SetHomeDirOverride(home)
+
+	ctx := context.Background()
+	sessions := make([]PTYSession, 0, MaxDaemonPTYSessions)
+	t.Cleanup(func() {
+		for _, s := range sessions {
+			_ = s.Close()
+		}
+	})
+
+	for i := 0; i < MaxDaemonPTYSessions; i++ {
+		sess, err := emb.StartPTY(ctx, PTYSpec{Cwd: home})
+		if err != nil {
+			t.Fatalf("StartPTY %d/%d: %v", i+1, MaxDaemonPTYSessions, err)
+		}
+		sessions = append(sessions, sess)
+	}
+
+	// Opening one more past MaxDaemonPTYSessions MUST fail with ErrPTYSessionCap.
+	if extra, err := emb.StartPTY(ctx, PTYSpec{Cwd: home}); err == nil {
+		_ = extra.Close()
+		t.Fatalf("expected %dth embedded PTY to fail with ErrPTYSessionCap", MaxDaemonPTYSessions+1)
+	} else if !errors.Is(err, ErrPTYSessionCap) {
+		t.Fatalf("expected ErrPTYSessionCap, got %v", err)
+	}
+
+	// Closing one session frees a slot immediately and kills its process.
+	closedPID := sessions[0].PID()
+	_ = sessions[0].Close()
+	waitForPIDGone(t, closedPID, 3*time.Second)
+
+	replacement, err := emb.StartPTY(ctx, PTYSpec{Cwd: home})
+	if err != nil {
+		t.Fatalf("StartPTY after closing one slot: %v", err)
+	}
+	sessions[0] = replacement
+}
+
+func TestEmbeddedLocalNodePTYClosedOnBeginDrain(t *testing.T) {
+	origGrace := localPTYKillGrace
+	localPTYKillGrace = 100 * time.Millisecond
+	t.Cleanup(func() { localPTYKillGrace = origGrace })
+
+	home := t.TempDir()
+	hub := NewNodeHub("ws-1", nil)
+	emb := NewEmbeddedLocalNode("local-node", "ws-1", t.TempDir(), t.TempDir())
+	emb.SetHomeDirOverride(home)
+	hub.RegisterEmbedded(emb)
+
+	sess, err := emb.StartPTY(context.Background(), PTYSpec{Cwd: home})
+	if err != nil {
+		t.Fatalf("StartPTY: %v", err)
+	}
+	pid := sess.PID()
+	if pid == 0 {
+		t.Fatal("expected non-zero PID")
+	}
+
+	// BeginDrain (hot-reload handoff) MUST close embedded local PTYs promptly so no orphan shell survives.
+	hub.BeginDrain(nil, 50*time.Millisecond)
+	waitForPIDGone(t, pid, 2*time.Second)
+}

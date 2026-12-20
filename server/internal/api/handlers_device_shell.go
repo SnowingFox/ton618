@@ -276,12 +276,16 @@ func (s *Server) handleDeviceThreadShellWS(w http.ResponseWriter, r *http.Reques
 		if serr != nil || ptySess == nil {
 			releaseReserved()
 			if sc.ctx.Err() == nil {
+				code := "start_failed"
 				msg := "failed to start shell"
 				if serr != nil {
 					msg = serr.Error()
+					if errors.Is(serr, node.ErrPTYSessionCap) || strings.Contains(msg, node.ErrPTYSessionCap.Error()) {
+						code = "session_limit"
+					}
 				}
-				_ = sc.writeJSON(shellControlMsg{Type: "error", Code: "start_failed", Message: msg})
-				sc.writeClose(websocket.CloseNormalClosure, "start failed")
+				_ = sc.writeJSON(shellControlMsg{Type: "error", Code: code, Message: msg})
+				sc.writeClose(websocket.CloseNormalClosure, code)
 			}
 			return
 		}

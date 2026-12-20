@@ -56,7 +56,23 @@ var (
 	shellDetachGrace         = defaultShellDetachGrace
 	shellKillEscalationGrace = defaultShellKillEscalationGrace
 	shellMaxQueuedInput      = defaultShellMaxQueuedInput
+	shellWSWriteDeadlineNS   atomic.Int64
 )
+
+func init() {
+	shellWSWriteDeadlineNS.Store(int64(cloudWSWriteDeadline))
+}
+
+func currentShellWSWriteDeadline() time.Duration {
+	if d := time.Duration(shellWSWriteDeadlineNS.Load()); d > 0 {
+		return d
+	}
+	return cloudWSWriteDeadline
+}
+
+func setShellWSWriteDeadline(d time.Duration) time.Duration {
+	return time.Duration(shellWSWriteDeadlineNS.Swap(int64(d)))
+}
 
 func parseUintQuery(raw string, def uint32) uint32 {
 	raw = strings.TrimSpace(raw)
@@ -101,6 +117,7 @@ type shellWSConn struct {
 	readyForFrames atomic.Bool
 	pingDone       chan struct{}
 	readDone       chan struct{}
+	stopClose      func() bool
 	closeOnce      sync.Once
 }
 
@@ -113,6 +130,12 @@ func newShellWSConn(parentCtx context.Context, wsConn *websocket.Conn, allowPreR
 		return nil
 	})
 
+	// Closing wsConn immediately on ctx cancel unblocks wsConn.ReadMessage() even if a slow
+	// browser stopped reading (write deadline tripped) while keeping the TCP socket open.
+	stopClose := context.AfterFunc(ctx, func() {
+		_ = wsConn.Close()
+	})
+
 	sc := &shellWSConn{
 		conn:         wsConn,
 		ctx:          ctx,
@@ -120,6 +143,7 @@ func newShellWSConn(parentCtx context.Context, wsConn *websocket.Conn, allowPreR
 		clientFrames: make(chan shellWSFrame, 32),
 		pingDone:     make(chan struct{}),
 		readDone:     make(chan struct{}),
+		stopClose:    stopClose,
 	}
 
 	// Periodic WebSocket ping to detect half-open browser connections from upgrade onward.
@@ -133,7 +157,7 @@ func newShellWSConn(parentCtx context.Context, wsConn *websocket.Conn, allowPreR
 				return
 			case <-t.C:
 				sc.writeMu.Lock()
-				_ = wsConn.SetWriteDeadline(time.Now().Add(cloudWSWriteDeadline))
+				_ = wsConn.SetWriteDeadline(time.Now().Add(currentShellWSWriteDeadline()))
 				err := wsConn.WriteMessage(websocket.PingMessage, nil)
 				sc.writeMu.Unlock()
 				if err != nil {
@@ -149,8 +173,11 @@ func newShellWSConn(parentCtx context.Context, wsConn *websocket.Conn, allowPreR
 		defer close(sc.readDone)
 		defer close(sc.clientFrames)
 		for {
+			if ctx.Err() != nil {
+				return
+			}
 			msgType, payload, rerr := wsConn.ReadMessage()
-			if rerr != nil {
+			if rerr != nil || ctx.Err() != nil {
 				cancel()
 				return
 			}
@@ -161,7 +188,10 @@ func newShellWSConn(parentCtx context.Context, wsConn *websocket.Conn, allowPreR
 				}
 				if json.Unmarshal(payload, &peek) == nil {
 					if peek.Type == "ping" {
-						_ = sc.writeJSON(shellControlMsg{Type: "pong"})
+						if err := sc.writeJSON(shellControlMsg{Type: "pong"}); err != nil {
+							cancel()
+							return
+						}
 						continue
 					}
 					if !sc.readyForFrames.Load() {
@@ -190,14 +220,14 @@ func newShellWSConn(parentCtx context.Context, wsConn *websocket.Conn, allowPreR
 func (sc *shellWSConn) writeJSON(msg shellControlMsg) error {
 	sc.writeMu.Lock()
 	defer sc.writeMu.Unlock()
-	_ = sc.conn.SetWriteDeadline(time.Now().Add(cloudWSWriteDeadline))
+	_ = sc.conn.SetWriteDeadline(time.Now().Add(currentShellWSWriteDeadline()))
 	return sc.conn.WriteJSON(msg)
 }
 
 func (sc *shellWSConn) writeBinary(b []byte) error {
 	sc.writeMu.Lock()
 	defer sc.writeMu.Unlock()
-	_ = sc.conn.SetWriteDeadline(time.Now().Add(cloudWSWriteDeadline))
+	_ = sc.conn.SetWriteDeadline(time.Now().Add(currentShellWSWriteDeadline()))
 	return sc.conn.WriteMessage(websocket.BinaryMessage, b)
 }
 
@@ -215,6 +245,9 @@ func (sc *shellWSConn) markReady() {
 func (sc *shellWSConn) close() {
 	sc.closeOnce.Do(func() {
 		sc.cancel()
+		if sc.stopClose != nil {
+			sc.stopClose()
+		}
 		_ = sc.conn.Close()
 		<-sc.pingDone
 		<-sc.readDone

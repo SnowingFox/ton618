@@ -44,6 +44,8 @@ type PTYSpec struct {
 	IdleTimeout time.Duration
 	// HomeDirOverride overrides os.UserHomeDir for deterministic tests.
 	HomeDirOverride string
+	// OnDone, when set, is invoked once after a local PTY exits or is closed (embedded slot release).
+	OnDone func()
 }
 
 // PTYEvent is one output chunk or terminal lifecycle event emitted by a live PTYSession.

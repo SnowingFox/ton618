@@ -966,18 +966,13 @@ func main() {
 			jobManager.Close()
 
 			httpShutCtx, cancelHTTPShut := context.WithTimeout(context.Background(), 10*time.Second)
-			if err := httpServer.Shutdown(httpShutCtx); err != nil {
-				logger.Printf("http server drain shutdown error: %v", err)
-			}
-			if machineServer != nil {
-				if err := machineServer.Shutdown(httpShutCtx); err != nil {
-					logger.Printf("machine listener drain shutdown error: %v", err)
-				}
-			}
+			shutdownHTTPServers(httpShutCtx, httpServer, machineServer, logger, "drain")
 			cancelHTTPShut()
 			// Our listener is closed, so every reconnect below lands on the new generation.
 			// Devices are told to open a session there now; the ones our turns run on keep their
-			// socket here too until those turns end (TON-145).
+			// socket here too until those turns end (TON-145). Interactive local/device shells
+			// close immediately so no embedded PTY survives the old generation (TON-246).
+			apiServer.CloseInteractiveShells("server_reload")
 			nodeHub.BeginDrain(coordinator.ActiveNodeIDs(), 5*time.Second)
 			browserHost.CloseAll()
 			// Close old WebSocket connections so clients immediately reconnect to the new server.
@@ -1069,15 +1064,9 @@ func main() {
 			}
 			jobManager.Close()
 			warmPool.CloseAll()
+			apiServer.CloseInteractiveShells("server_shutdown")
 			realtimeHub.Close()
-			if err := httpServer.Shutdown(shutCtx); err != nil {
-				logger.Printf("http server shutdown error: %v", err)
-			}
-			if machineServer != nil {
-				if err := machineServer.Shutdown(shutCtx); err != nil {
-					logger.Printf("machine listener shutdown error: %v", err)
-				}
-			}
+			shutdownHTTPServers(shutCtx, httpServer, machineServer, logger, "graceful")
 			telemetryRT.Sink.Event(telemetry.Event{Type: telemetry.EventServerStopped, Source: "server", Severity: "info"})
 			if err := telemetryRT.Close(shutCtx); err != nil {
 				logger.Printf("telemetry shutdown error: %v", err)

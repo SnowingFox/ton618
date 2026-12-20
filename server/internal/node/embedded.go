@@ -26,6 +26,7 @@ type EmbeddedLocalNode struct {
 	homeDirOverride string
 	allowDockerHost bool
 	cloudSync       cloudsync.Endpoint
+	ptys            embeddedPTYTracker
 }
 
 // NewEmbeddedLocalNode constructs an EmbeddedLocalNode backed by the local host OS.
@@ -95,16 +96,23 @@ func (e *EmbeddedLocalNode) SupportsPTY() bool {
 	return ptySupportedOnOS() && HasCapability(e.info, CapabilityPTY)
 }
 
-// StartPTY opens a local interactive PTY shell on the host OS (TON-246).
+// StartPTY opens a local interactive PTY shell on the host OS (TON-246), enforcing the same
+// per-node session cap as remote daemons and registering it for shutdown/drain cleanup.
 func (e *EmbeddedLocalNode) StartPTY(ctx context.Context, spec PTYSpec) (PTYSession, error) {
 	if !e.SupportsPTY() {
 		return nil, ErrPTYUnsupported
 	}
-	if spec.HomeDirOverride == "" && e.homeDirOverride != "" {
-		spec.HomeDirOverride = e.homeDirOverride
-	}
-	return StartLocalPTY(ctx, spec)
+	return e.ptys.start(ctx, spec, e.homeDirOverride)
 }
+
+// SetMaxPTYSessions overrides the per-node PTY session cap (default MaxDaemonPTYSessions; tests).
+func (e *EmbeddedLocalNode) SetMaxPTYSessions(n int) { e.ptys.setMax(n) }
+
+// ActivePTYSessions returns the number of live interactive PTY sessions on this embedded node.
+func (e *EmbeddedLocalNode) ActivePTYSessions() int { return e.ptys.activeCount() }
+
+// ClosePTYs terminates all live local PTY sessions and blocks new ones during drain/shutdown.
+func (e *EmbeddedLocalNode) ClosePTYs() { e.ptys.closeAll(true) }
 
 func (e *EmbeddedLocalNode) ReadFile(ctx context.Context, rawPath string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {

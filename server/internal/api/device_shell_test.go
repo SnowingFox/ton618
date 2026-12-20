@@ -868,3 +868,172 @@ func TestDeviceShellEmbeddedLocalNode(t *testing.T) {
 	}
 	waitForShellPIDDead(t, pid, 3*time.Second)
 }
+
+func TestDeviceShellSlowReaderWriteTimeoutDetachesAndCleansUp(t *testing.T) {
+	origWriteDeadline := setShellWSWriteDeadline(120 * time.Millisecond)
+	origDetach := setDeviceShellDetachGrace(180 * time.Millisecond)
+	origIdle := setDeviceShellIdleTimeout(30 * time.Second)
+	t.Cleanup(func() {
+		setShellWSWriteDeadline(origWriteDeadline)
+		setDeviceShellDetachGrace(origDetach)
+		setDeviceShellIdleTimeout(origIdle)
+	})
+
+	f := newDeviceShellFixture(t)
+	th := f.createThread(f.tgtAlice, "private", nil)
+
+	conn, _, err := dialShellWS(t, f.ts.URL, "/ws/threads/"+th.ID+"/shell", f.aliceTok, f.wsA.ID)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	_, ctrls := readShellUntil(t, conn, "", 5*time.Second)
+	var pid uint32
+	for _, m := range ctrls {
+		if m.Type == "ready" {
+			pid = m.PID
+		}
+	}
+	if pid == 0 {
+		t.Fatalf("expected non-zero pid, got %+v", ctrls)
+	}
+
+	// Trigger continuous large output from the PTY, then STOP reading from conn while keeping
+	// the TCP socket open and periodically sending JSON pings.
+	if err := conn.WriteMessage(websocket.BinaryMessage, []byte("yes AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	pingDone := make(chan struct{})
+	go func() {
+		defer close(pingDone)
+		ticker := time.NewTicker(40 * time.Millisecond)
+		defer ticker.Stop()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			<-ticker.C
+			if err := conn.WriteJSON(shellClientMsg{Type: "ping"}); err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() { <-pingDone })
+
+	// Once the server write deadline (120ms) trips, the server MUST close the stalled WS,
+	// clear the attached session, expire the 180ms detach grace, kill the PTY, and audit closed
+	// well before the 30s idle timeout.
+	waitForShellPIDDead(t, pid, 4*time.Second)
+	f.auditSink.waitForAction(t, "device_shell.closed", th.ID, "disconnected", 2*time.Second)
+
+	// And the (thread, user) slot MUST be free for a fresh shell immediately.
+	fresh, _, err := dialShellWS(t, f.ts.URL, "/ws/threads/"+th.ID+"/shell", f.aliceTok, f.wsA.ID)
+	if err != nil {
+		t.Fatalf("expected slot freed after slow-reader cleanup, got: %v", err)
+	}
+	defer fresh.Close()
+	readShellUntil(t, fresh, "", 5*time.Second)
+	_ = fresh.WriteJSON(shellClientMsg{Type: "terminate"})
+}
+
+func TestDeviceShellEmbeddedNodeCapAndShutdownCleanup(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	if err := store.SeedLocalDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
+	emb := node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, t.TempDir(), t.TempDir())
+	emb.SetHomeDirOverride(home)
+	emb.SetMaxPTYSessions(2)
+	hub.RegisterEmbedded(emb)
+
+	auditSink := &recordingAuditSink{}
+	cfg := config.Load()
+	cfg.AuthMode = "local"
+	srv := NewServer(Dependencies{
+		Config:      cfg,
+		DB:          store,
+		Auth:        auth.NoopAuthenticator{WorkspaceID: db.DefaultWorkspaceID, UserID: db.DefaultUserID},
+		Telemetry:   auditSink,
+		RealtimeHub: realtime.NewHub(store),
+		NodeHub:     hub,
+	})
+	ts := httptest.NewServer(srv.Router())
+	t.Cleanup(ts.Close)
+
+	mkThread := func(title string) protocol.Thread {
+		t.Helper()
+		req, _ := http.NewRequest("POST", ts.URL+"/api/threads", strings.NewReader(fmt.Sprintf(`{"targetId":%q,"cwd":%q,"title":%q}`, db.DefaultLocalTargetID, home, title)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var th protocol.Thread
+		if err := json.NewDecoder(resp.Body).Decode(&th); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1`, th.ID)
+		})
+		return th
+	}
+
+	th1 := mkThread("Embedded cap 1")
+	th2 := mkThread("Embedded cap 2")
+	th3 := mkThread("Embedded cap 3")
+
+	c1, _, err := dialShellWS(t, ts.URL, "/ws/threads/"+th1.ID+"/shell", "", "")
+	if err != nil {
+		t.Fatalf("dial th1: %v", err)
+	}
+	defer c1.Close()
+	_, ctrls1 := readShellUntil(t, c1, "", 5*time.Second)
+	var pid1 uint32
+	for _, m := range ctrls1 {
+		if m.Type == "ready" {
+			pid1 = m.PID
+		}
+	}
+
+	c2, _, err := dialShellWS(t, ts.URL, "/ws/threads/"+th2.ID+"/shell", "", "")
+	if err != nil {
+		t.Fatalf("dial th2: %v", err)
+	}
+	defer c2.Close()
+	_, ctrls2 := readShellUntil(t, c2, "", 5*time.Second)
+	var pid2 uint32
+	for _, m := range ctrls2 {
+		if m.Type == "ready" {
+			pid2 = m.PID
+		}
+	}
+
+	// 3rd distinct thread hits the embedded per-node cap (2) and returns session_limit error frame.
+	c3, _, err := dialShellWS(t, ts.URL, "/ws/threads/"+th3.ID+"/shell", "", "")
+	if err != nil {
+		t.Fatalf("dial th3: %v", err)
+	}
+	defer c3.Close()
+	_, ctrls3 := readShellUntil(t, c3, "", 5*time.Second)
+	gotCap := false
+	for _, m := range ctrls3 {
+		if m.Type == "error" && m.Code == "session_limit" {
+			gotCap = true
+		}
+	}
+	if !gotCap {
+		t.Fatalf("expected session_limit error frame on 3rd distinct thread, got %+v", ctrls3)
+	}
+
+	// Server shutdown/drain closes all embedded PTYs promptly and writes closed audit rows.
+	srv.CloseInteractiveShells("server_shutdown")
+	waitForShellPIDDead(t, pid1, 3*time.Second)
+	waitForShellPIDDead(t, pid2, 3*time.Second)
+	auditSink.waitForAction(t, "device_shell.closed", th1.ID, "server_shutdown", 3*time.Second)
+	auditSink.waitForAction(t, "device_shell.closed", th2.ID, "server_shutdown", 3*time.Second)
+}

@@ -234,12 +234,19 @@ func (ds *deviceShellSession) runPump() {
 				}
 			}
 			ds.mu.Unlock()
+			var failedAtt *deviceShellAttachment
 			if att != nil {
 				if err := att.writeBinary(ev.Data); err != nil {
-					att.cancel()
+					failedAtt = att
 				}
 			}
 			ds.sendMu.Unlock()
+			if failedAtt != nil {
+				// Detach immediately and cancel (closing the stalled WS via AfterFunc) so a
+				// slow reader can never hold the attached slot or handler goroutine open.
+				ds.detach(failedAtt, currentDeviceShellDetachGrace())
+				failedAtt.cancel()
+			}
 		}
 		if ev.Exited {
 			if ev.Status == "idle_timeout" {
@@ -385,6 +392,34 @@ func (m *deviceShellManager) remove(key deviceShellKey, gen uint64) {
 		delete(m.byKey, key)
 	}
 	m.mu.Unlock()
+}
+
+// closeAll terminates every tracked device shell session (called on server shutdown & hot-reload drain).
+func (m *deviceShellManager) closeAll(reason string) {
+	m.mu.Lock()
+	var list []*deviceShellSession
+	for k, slot := range m.byKey {
+		if slot != nil && slot.session != nil {
+			list = append(list, slot.session)
+		}
+		delete(m.byKey, k)
+	}
+	m.mu.Unlock()
+	for _, sess := range list {
+		sess.terminate(reason, nil, "server_closing", "Server is shutting down")
+	}
+}
+
+// CloseInteractiveShells closes all active device shell sessions and terminates embedded local PTYs
+// so neither normal shutdown nor hot-reload drain leaves orphan shell process groups behind.
+func (s *Server) CloseInteractiveShells(reason string) {
+	if reason == "" {
+		reason = "server_shutdown"
+	}
+	s.shellSessions.device.closeAll(reason)
+	if s.nodeHub != nil {
+		s.nodeHub.CloseEmbeddedPTYs()
+	}
 }
 
 // recheckNode re-runs each open device-shell socket's access check on nodeID (used when a shared
