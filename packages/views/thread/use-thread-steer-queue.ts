@@ -2,14 +2,19 @@ import * as React from "react";
 import {
   EMPTY_ATTACHMENTS,
   EMPTY_STEER_QUEUE,
+  isQueuedSendResponse,
   isSteeredTurnResponse,
   newId,
   useCancelSteer,
   useComposerStore,
+  useRememberQueuedMessage,
   useSendTurn,
   useSteerTurn,
   useThreadInteractionStore,
   useThreadStreamStore,
+  type EffortLevel,
+  type HarnessId,
+  type PermissionMode,
   type ThreadDetail,
   type ThreadStreamState,
   type TurnAttachment,
@@ -28,6 +33,15 @@ import {
   type QueuedSteer,
 } from "./steer-queue";
 import { errorCode, type SendMessageOptions } from "./use-thread-send";
+
+export interface SteerFlushSettings {
+  harness?: HarnessId;
+  modelKey: string;
+  routeId: string;
+  effort: EffortLevel;
+  fastMode: boolean;
+  permissionMode?: PermissionMode;
+}
 
 export interface UseThreadSteerQueueParams {
   threadId: string | undefined;
@@ -50,6 +64,8 @@ export interface UseThreadSteerQueueParams {
     text: string,
     attachments?: TurnAttachment[],
   ) => void;
+  /** Override model/effort settings used when flushing local steers (e.g. SideThreadView). */
+  getSendSettings?: () => SteerFlushSettings;
 }
 
 export function useThreadSteerQueue({
@@ -66,12 +82,16 @@ export function useThreadSteerQueue({
   sendMessage,
   restoreToComposer,
   enqueueLocalPending,
+  getSendSettings,
 }: UseThreadSteerQueueParams) {
   const sendTurn = useSendTurn();
+  const rememberQueued = useRememberQueuedMessage();
   const steerTurn = useSteerTurn();
   const cancelSteer = useCancelSteer();
   const clearDraft = useComposerStore((s) => s.clearDraft);
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
+  const getSendSettingsRef = React.useRef(getSendSettings);
+  getSendSettingsRef.current = getSendSettings;
 
   // Cross-navigation queued steers
   const steerQueue = useThreadInteractionStore((s) =>
@@ -120,6 +140,7 @@ export function useThreadSteerQueue({
       );
 
       const composer = useComposerStore.getState();
+      const settings = getSendSettingsRef.current?.();
       sendTurn.mutate(
         {
           threadId: targetThreadId,
@@ -129,13 +150,24 @@ export function useThreadSteerQueue({
               merged.attachments && merged.attachments.length > 0
                 ? merged.attachments
                 : undefined,
-            harness: composer.harness,
-            modelKey: composer.modelKey,
-            routeId: composer.routeId,
-            effort: composer.effort,
-            fastMode: composer.fastMode,
+            ...(settings
+              ? {
+                  harness: settings.harness,
+                  modelKey: settings.modelKey,
+                  routeId: settings.routeId,
+                  effort: settings.effort,
+                  fastMode: settings.fastMode,
+                  permissionMode: settings.permissionMode,
+                }
+              : {
+                  harness: composer.harness,
+                  modelKey: composer.modelKey,
+                  routeId: composer.routeId,
+                  effort: composer.effort,
+                  fastMode: composer.fastMode,
+                  permissionMode: composer.permissionMode,
+                }),
             planMode: false,
-            permissionMode: composer.permissionMode,
           },
         },
         {
@@ -181,6 +213,15 @@ export function useThreadSteerQueue({
               );
               return;
             }
+            if (isQueuedSendResponse(res)) {
+              // Server queued the flushed message in a workstream (TON-228, TON-295): record it
+              // in the thread's server queue before dropping the local rows so it never vanishes.
+              rememberQueued(res.queued);
+              useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
+                prev.filter((q) => !pendingIds.has(q.id)),
+              );
+              return;
+            }
             // Started a new turn: clear the flushed local rows now that the turn exists.
             useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
               prev.filter((q) => !pendingIds.has(q.id)),
@@ -213,7 +254,7 @@ export function useThreadSteerQueue({
         },
       );
     },
-    [sendTurn, restoreToComposer],
+    [sendTurn, rememberQueued, restoreToComposer],
   );
 
   const handleSteer = (
@@ -250,23 +291,25 @@ export function useThreadSteerQueue({
       clearDraft(targetThreadId);
       return;
     }
-    if (fromComposer) {
-      clearDraft(targetThreadId);
-      if (steerAttachments) clearAttachments(targetThreadId);
-      if (composer.planMode) composer.setPlanMode(false);
-    }
-
     // A workstream (TON-228): another member's turn takes no steer from you, so the message goes
     // through the send route, which steers your own live turn or queues it on the server where
-    // every member sees it.
+    // every member sees it. Delegate before clearing composer state so a blocked funding gate
+    // keeps the user's draft and attachments intact (TON-295).
     if (hasChatRoom && activeTurnOwner && chatRoomViewerId && activeTurnOwner !== chatRoomViewerId) {
       sendMessage(trimmed, {
-        fromComposer: false,
-        attachments: steerAttachments,
+        fromComposer,
+        attachments: fromComposer ? skillAttachments : steerAttachments,
+        planMode: meta?.planMode ?? false,
         intent: meta?.intent,
         skipOptimistic: true,
       });
       return;
+    }
+
+    if (fromComposer) {
+      clearDraft(targetThreadId);
+      if (steerAttachments) clearAttachments(targetThreadId);
+      if (composer.planMode) composer.setPlanMode(false);
     }
 
     // If messages are already held locally waiting for a draining turn to settle,

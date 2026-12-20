@@ -1,3 +1,4 @@
+import { registerClientStateResetListener } from "@ton618/core";
 import type { ShellTabId } from "./shell-tab-ids";
 
 const MAX_REPLAY_BYTES = 64 * 1024;
@@ -18,6 +19,14 @@ export interface CachedShellState {
  * remote PTY pid instead of spawning duplicate shells.
  */
 export const shellSessionCache = new Map<string, CachedShellState>();
+
+export function clearShellSessionCache(): void {
+  shellSessionCache.clear();
+}
+
+registerClientStateResetListener(() => {
+  clearShellSessionCache();
+});
 
 export function shellCacheKey(threadId: string, tabId: ShellTabId): string {
   return `${threadId}:${tabId}`;

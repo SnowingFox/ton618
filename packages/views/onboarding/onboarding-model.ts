@@ -1,10 +1,11 @@
-import type {
-  LocalAuthProbeResult,
-  LocalDiscoveryResult,
-  LocalMCPCandidate,
-  LocalSkillCandidate,
-  ProviderKind,
-  ProviderWireApi,
+import {
+  registerClientStateResetListener,
+  type LocalAuthProbeResult,
+  type LocalDiscoveryResult,
+  type LocalMCPCandidate,
+  type LocalSkillCandidate,
+  type ProviderKind,
+  type ProviderWireApi,
 } from "@ton618/core";
 
 /**
@@ -196,6 +197,10 @@ export function clearOnboardingDraft(): void {
     // Ignore storage failures.
   }
 }
+
+registerClientStateResetListener((scope) => {
+  if (scope === "auth") clearOnboardingDraft();
+});
 
 export function getInitials(name: string, email?: string): string {
   const source = name.trim() || email?.split("@")[0] || "T";

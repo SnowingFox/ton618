@@ -2,30 +2,29 @@ import * as React from "react";
 import { GitFork } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
-  isQueuedSendResponse,
-  isSteeredTurnResponse,
-  newId,
   useCancelTurn,
   useComposerStore,
   useLoadEarlierTurns,
-  useSendTurn,
   useTargets,
   useThreadAccess,
   useThreadStream,
-  useThreadStreamStore,
   useUpdateThread,
   type ModelCatalogEntry,
   type Thread,
-  type TurnAttachment,
+  type WorkstreamMember,
 } from "@ton618/core";
 import { Pressable, cn, toast } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
-import type { ComposerSubmitMeta } from "../composer/composer-logic";
 import { isCheckoutPreparing } from "../thread/checkout-status-model";
 import { setupEnvironmentView } from "../thread/setup-environment-model";
+import { SteerQueue } from "../thread/steer-queue";
 import { TranscriptList } from "../thread/transcript-list";
 import { TranscriptSkeleton } from "../thread/transcript-skeleton";
 import { ThreadReadOnlyContext } from "../thread/thread-read-only";
+import { QueuedMessages } from "../workstreams";
+import { useSideThreadSend } from "./use-side-thread-send";
+
+const EMPTY_MEMBERS: readonly WorkstreamMember[] = [];
 
 /**
  * A side thread in the parent's panel (TON-163): the normal transcript and the full composer
@@ -43,14 +42,6 @@ export interface SideThreadViewProps {
   className?: string;
 }
 
-function errorCode(err: unknown): string | undefined {
-  if (err && typeof err === "object" && "code" in err) {
-    const code = (err as { code?: unknown }).code;
-    return typeof code === "string" ? code : undefined;
-  }
-  return undefined;
-}
-
 export function SideThreadView({
   sideThreadId,
   parent,
@@ -58,9 +49,16 @@ export function SideThreadView({
   onNewSideThread,
   className,
 }: SideThreadViewProps): React.JSX.Element {
-  const { detail, stream, isLoading, error } = useThreadStream(sideThreadId, { secondary: true });
+  const {
+    detail,
+    stream,
+    isLoading,
+    isFetching: detailFetching,
+    error,
+  } = useThreadStream(sideThreadId, { secondary: true });
   const { loadEarlier, loadingEarlier, hasMoreTurns, totalTurns } = useLoadEarlierTurns(sideThreadId);
   const thread = detail?.thread;
+  const queuedMessages = detail?.queuedMessages;
   const access = useThreadAccess(thread);
   const readOnly = Boolean(thread) && !access.canEdit;
   const targetsQuery = useTargets();
@@ -78,7 +76,6 @@ export function SideThreadView({
       }),
     [thread?.checkoutStatus, onCloud, thread?.branch],
   );
-  const sendTurn = useSendTurn();
   const cancelTurn = useCancelTurn();
   const updateThread = useUpdateThread();
 
@@ -115,83 +112,19 @@ export function SideThreadView({
     updateThread.mutate({ id: thread.id, patch }, { onError: (err) => toast.error(err.message) });
   };
 
-  const send = (text: string, meta?: ComposerSubmitMeta) => {
-    if (!thread) return;
-    const composer = useComposerStore.getState();
-    const uploads = (composer.attachmentsByThread[sideThreadId] ?? EMPTY_ATTACHMENTS).filter(
-      (a) => a.kind !== "skill",
-    );
-    const skills: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({
-      id: `skill:${sk.name}`,
-      kind: "skill",
-      name: sk.name,
-      path: sk.path,
-    }));
-    const outgoing = [...uploads, ...skills];
-    if (!text.trim() && outgoing.length === 0) return;
-    clearDraft(sideThreadId);
-    clearAttachments(sideThreadId);
-
-    // Optimistic: the message shows the moment it is sent (CLAUDE.md).
-    const tempId = `optimistic-${newId()}`;
-    if (!isStreaming) {
-      useThreadStreamStore.getState().addOptimisticTurn(sideThreadId, {
-        id: tempId,
-        threadId: sideThreadId,
-        userMessage: text,
-        attachments: outgoing.length > 0 ? outgoing : undefined,
-        harness: thread.harness,
-        modelKey,
-        routeId,
-        effort,
-        fastMode,
-        planMode: false,
-        status: "running",
-        startedAt: new Date().toISOString(),
-      });
-    }
-    sendTurn.mutate(
-      {
-        threadId: sideThreadId,
-        input: {
-          message: text,
-          attachments: outgoing.length > 0 ? outgoing : undefined,
-          modelKey,
-          routeId,
-          effort,
-          fastMode,
-          planMode: false,
-        },
-      },
-      {
-        onSuccess: (res) => {
-          if (isSteeredTurnResponse(res)) {
-            useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId, res.turnId);
-            if (outgoing.length > 0) {
-              useThreadStreamStore
-                .getState()
-                .rememberSteerAttachments(sideThreadId, [res.steerId, `${res.turnId}:${text.trim()}`], outgoing);
-            }
-            return;
-          }
-          if (isQueuedSendResponse(res)) {
-            useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId);
-            return;
-          }
-          useThreadStreamStore.getState().replaceOptimisticTurn(sideThreadId, tempId, res);
-        },
-        onError: (err) => {
-          useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId);
-          useComposerStore.getState().restoreDraft(sideThreadId, text, uploads);
-          toast.error(
-            errorCode(err) === "turn_owner_only"
-              ? "Another member's turn is running in this side thread. Send again when it ends."
-              : err.message,
-          );
-        },
-      },
-    );
-  };
+  const { handleSubmit, steer, isSubmitting } = useSideThreadSend({
+    sideThreadId,
+    thread,
+    detail,
+    detailFetching,
+    stream,
+    activeTurnId,
+    isStreaming,
+    modelKey,
+    routeId,
+    effort,
+    fastMode,
+  });
 
   const handleSelectModel = (entry: ModelCatalogEntry) => {
     setModelKey(entry.key);
@@ -249,7 +182,27 @@ export function SideThreadView({
           />
         )}
 
-        <div className="relative z-10 shrink-0 bg-panel px-3 pt-1 pb-3">
+        <div className="relative z-10 flex shrink-0 flex-col gap-2 bg-panel px-3 pt-1 pb-3">
+          {queuedMessages && queuedMessages.length > 0 && (
+            <QueuedMessages
+              threadId={sideThreadId}
+              queue={queuedMessages}
+              members={EMPTY_MEMBERS}
+            />
+          )}
+          {!readOnly && (
+            <SteerQueue
+              items={steer.steerQueue}
+              onEdit={steer.handleEditQueued}
+              onSendNow={steer.handleSendNowQueued}
+              onRemove={steer.handleRemoveQueued}
+              waitingFor={
+                isCheckoutPreparing(thread)
+                  ? thread?.checkoutStatus?.repo || "the repository"
+                  : undefined
+              }
+            />
+          )}
           {readOnly ? (
             <div
               data-slot="side-thread-view-only"
@@ -262,8 +215,8 @@ export function SideThreadView({
               threadId={sideThreadId}
               draftKey={sideThreadId}
               sideThread
-              onSubmit={send}
-              onSteer={send}
+              onSubmit={handleSubmit}
+              onSteer={steer.handleSteer}
               onSide={onNewSideThread}
               onCancel={() => cancelTurn.mutate(sideThreadId, { onError: (err) => toast.error(err.message) })}
               onClear={() => {
@@ -271,7 +224,7 @@ export function SideThreadView({
                 clearAttachments(sideThreadId);
               }}
               isStreaming={isStreaming}
-              isSubmitting={sendTurn.isPending}
+              isSubmitting={isSubmitting}
               placeholder="Ask anything, @ to mention, / for commands"
               target={target}
               cwd={thread?.worktreePath || thread?.cwd || target?.defaultCwd}

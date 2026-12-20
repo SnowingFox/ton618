@@ -1,6 +1,8 @@
 import { create } from "zustand";
+import type { TurnRecord, TurnStatus } from "../protocol/targets";
 import {
   createEmptyThreadStreamState,
+  deriveThreadStatus,
   type ThreadStreamState,
   type ThreadStreamStore,
 } from "./thread-stream-state";
@@ -75,6 +77,79 @@ export function evictRetainedThreads(
     if (!evicted.has(id)) nextThreads[id] = state;
   }
   return { threads: nextThreads, recentThreadIds: ordered.filter((id) => !evicted.has(id)) };
+}
+
+function isTerminalTurnStatus(status: TurnStatus | undefined): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
+function isActiveTurnStatus(status: TurnStatus | undefined): boolean {
+  return status === "running" || status === "queued";
+}
+
+function mergeTurnStatus(
+  existing: TurnStatus | undefined,
+  incoming: TurnStatus,
+): TurnStatus {
+  if (isTerminalTurnStatus(existing)) return existing!;
+  if (isTerminalTurnStatus(incoming)) return incoming;
+  if (existing === "running" && incoming === "queued") return "running";
+  return incoming;
+}
+
+function mergeReplacedOptimisticTurn(
+  existingReal: TurnRecord | undefined,
+  opt: TurnRecord | undefined,
+  realTurn: TurnRecord,
+): TurnRecord {
+  const attachments =
+    realTurn.attachments && realTurn.attachments.length > 0
+      ? realTurn.attachments
+      : existingReal?.attachments ?? opt?.attachments;
+  if (!existingReal) {
+    return {
+      ...realTurn,
+      // The send response may not carry the sender; keep the one the optimistic
+      // bubble already had (workstreams draw it, TON-228).
+      senderUserId: realTurn.senderUserId ?? opt?.senderUserId,
+      attachments,
+      intent: realTurn.intent ?? opt?.intent,
+    };
+  }
+  const status = mergeTurnStatus(existingReal.status, realTurn.status);
+  return {
+    ...existingReal,
+    // Backfill non-terminal metadata from POST /turns without downgrading terminal
+    // status or wiping WS-populated fields (TON-293).
+    turnIndex: realTurn.turnIndex ?? existingReal.turnIndex,
+    userMessage: existingReal.userMessage || realTurn.userMessage,
+    attachments,
+    senderUserId:
+      realTurn.senderUserId ?? existingReal.senderUserId ?? opt?.senderUserId,
+    source: existingReal.source ?? realTurn.source,
+    intent: existingReal.intent ?? realTurn.intent ?? opt?.intent,
+    harness: existingReal.harness || realTurn.harness,
+    modelKey: existingReal.modelKey || realTurn.modelKey,
+    routeId: existingReal.routeId || realTurn.routeId,
+    effort: existingReal.effort ?? realTurn.effort,
+    fastMode: existingReal.fastMode ?? realTurn.fastMode,
+    planMode: existingReal.planMode ?? realTurn.planMode,
+    permissionMode: existingReal.permissionMode ?? realTurn.permissionMode,
+    sandboxRequestId: existingReal.sandboxRequestId ?? realTurn.sandboxRequestId,
+    setupStatus: existingReal.setupStatus ?? realTurn.setupStatus,
+    startedAt: existingReal.startedAt || realTurn.startedAt,
+    status,
+    usage: existingReal.usage ?? realTurn.usage,
+    steers: existingReal.steers ?? realTurn.steers,
+    errorCode: existingReal.errorCode ?? realTurn.errorCode,
+    errorMessage: existingReal.errorMessage ?? realTurn.errorMessage,
+    completedAt: existingReal.completedAt ?? realTurn.completedAt,
+    durationMs: existingReal.durationMs ?? realTurn.durationMs,
+    waitingOnTasks: existingReal.waitingOnTasks ?? realTurn.waitingOnTasks,
+    machineStatus: existingReal.machineStatus ?? realTurn.machineStatus,
+    sandboxStatus: existingReal.sandboxStatus ?? realTurn.sandboxStatus,
+    retrying: existingReal.retrying ?? realTurn.retrying,
+  };
 }
 
 export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
@@ -256,18 +331,56 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       const nextTurns = { ...prev.turnsById };
       delete nextTurns[tempId];
       const existingReal = nextTurns[realTurn.id];
-      nextTurns[realTurn.id] = {
-        ...realTurn,
-        // The send response may not carry the sender; keep the one turn_started or the
-        // optimistic bubble already had (workstreams draw it, TON-228).
-        senderUserId: realTurn.senderUserId ?? existingReal?.senderUserId ?? opt?.senderUserId,
-        attachments:
-          realTurn.attachments ?? existingReal?.attachments ?? opt?.attachments,
-      };
+      const merged = mergeReplacedOptimisticTurn(existingReal, opt, realTurn);
+      nextTurns[realTurn.id] = merged;
+
       const baseOrder = prev.turnOrder.filter((id) => id !== tempId);
       const nextOrder = baseOrder.includes(realTurn.id)
         ? baseOrder
         : [...baseOrder, realTurn.id];
+
+      const turnIsLive =
+        (!existingReal || isActiveTurnStatus(existingReal.status)) &&
+        isActiveTurnStatus(merged.status);
+
+      let nextActiveTurnId = prev.activeTurnId;
+      let nextStatus = prev.status;
+      if (turnIsLive) {
+        if (
+          prev.activeTurnId === null ||
+          prev.activeTurnId === tempId ||
+          prev.activeTurnId === realTurn.id
+        ) {
+          nextActiveTurnId = realTurn.id;
+        }
+        nextStatus = deriveThreadStatus(
+          prev.pendingApprovals,
+          prev.pendingQuestions,
+          prev.pendingPlan,
+          nextActiveTurnId,
+          "running",
+        );
+      } else {
+        if (prev.activeTurnId === tempId || prev.activeTurnId === realTurn.id) {
+          nextActiveTurnId = null;
+        }
+        if (
+          prev.activeTurnId === tempId ||
+          (nextActiveTurnId === null && prev.status === "running")
+        ) {
+          nextStatus =
+            merged.status === "failed"
+              ? "error"
+              : deriveThreadStatus(
+                  prev.pendingApprovals,
+                  prev.pendingQuestions,
+                  prev.pendingPlan,
+                  nextActiveTurnId,
+                  "idle",
+                );
+        }
+      }
+
       return {
         threads: {
           ...store.threads,
@@ -275,8 +388,9 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
             ...prev,
             turnsById: nextTurns,
             turnOrder: nextOrder,
-            activeTurnId: realTurn.id,
-            status: "running",
+            totalTurns: Math.max(prev.totalTurns, nextOrder.length),
+            activeTurnId: nextActiveTurnId,
+            status: nextStatus,
           },
         },
       };

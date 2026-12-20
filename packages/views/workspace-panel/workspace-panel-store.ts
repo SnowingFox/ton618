@@ -1,4 +1,4 @@
-import { createCoreZustandStorage } from "@ton618/core";
+import { createCoreZustandStorage, registerClientStateResetListener } from "@ton618/core";
 import { useStore } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createStore } from "zustand/vanilla";
@@ -908,6 +908,10 @@ export function subscribeWorkspacePanelStore(listener: () => void): () => void {
 export function getWorkspacePanelStore(): WorkspacePanelStore {
   return workspacePanelStore.getState();
 }
+
+registerClientStateResetListener((scope) => {
+  if (scope === "auth") { workspacePanelStore.getState().resetAll(); void workspacePanelStore.persist.clearStorage(); }
+});
 
 export function useWorkspacePanelStore<T>(
   selector: (store: WorkspacePanelStore) => T,

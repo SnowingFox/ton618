@@ -29,3 +29,4 @@ export * from "./thread-snapshots";
 export * from "./rewind";
 export * from "./thread-access";
 export * from "./workstreams";
+export * from "./session-isolation";

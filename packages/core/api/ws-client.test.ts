@@ -5,7 +5,9 @@ import {
   WorkspaceWSClient,
   buildCloudSandboxWsUrl,
   withWsToken,
+  workspaceEventEnvelopeSchema,
 } from "./ws-client";
+import { WORKSPACE_EVENT_TYPES } from "./ws-event-types";
 import { buildThreadShellWsUrl } from "./shell-ws-url";
 
 /** A WebSocket stand-in that records the URLs it was opened with. */
@@ -238,5 +240,133 @@ describe("WebSocket half-open sockets (TON-42)", () => {
     await sleep(130);
     assert.equal(sockets.length, 4);
     client.close();
+  });
+});
+
+describe("WorkspaceWSClient event envelope & workspace isolation (TON-264, TON-292)", () => {
+  it("accepts and delivers all 5 realtime events previously dropped by workspaceEventEnvelopeSchema (TON-264)", () => {
+    const { sockets, WebSocketImpl } = controllableSocket();
+    const received: Array<{ type: string }> = [];
+    const client = new WorkspaceWSClient({
+      wsBaseUrl: "ws://h",
+      WebSocketImpl,
+      getWorkspaceId: () => "ws-1",
+    });
+    client.onEvent((ev) => received.push(ev));
+    client.connect();
+    const ws = sockets[0]!;
+    ws.open();
+
+    const payloads = [
+      {
+        type: "cloud_sandbox.updated",
+        threadId: "th-1",
+        sandbox: { id: "sb-1", threadId: "th-1", state: "paused" },
+      },
+      {
+        type: "cloud_snapshot.updated",
+        projectIds: ["proj-1"],
+        cloudSnapshot: { id: "snap-1", branch: "main", state: "ready" },
+      },
+      {
+        type: "cloud_service.updated",
+      },
+      {
+        type: "thread.queue",
+        threadId: "th-ws-1",
+        queue: [{ id: "q-1", threadId: "th-ws-1", senderUserId: "u-2", message: "next" }],
+      },
+      {
+        type: "turn.reaction",
+        threadId: "th-ws-1",
+        turnId: "turn-1",
+        reaction: { userId: "u-2", messageKey: "assistant", emoji: "👍" },
+      },
+    ];
+
+    for (const payload of payloads) {
+      assert.equal(
+        workspaceEventEnvelopeSchema.safeParse(payload).success,
+        true,
+        `${payload.type} accepted by envelope schema`,
+      );
+      ws.frame(payload);
+    }
+
+    // Unknown event types are still discarded before notifying listeners.
+    assert.equal(workspaceEventEnvelopeSchema.safeParse({ type: "not.a.real.event" }).success, false);
+    ws.frame({ type: "not.a.real.event" });
+
+    assert.deepEqual(
+      received.map((e) => e.type),
+      [
+        "cloud_sandbox.updated",
+        "cloud_snapshot.updated",
+        "cloud_service.updated",
+        "thread.queue",
+        "turn.reaction",
+      ],
+    );
+    assert.ok(WORKSPACE_EVENT_TYPES.includes("cloud_sandbox.updated"));
+    assert.ok(WORKSPACE_EVENT_TYPES.includes("cloud_snapshot.updated"));
+    assert.ok(WORKSPACE_EVENT_TYPES.includes("cloud_service.updated"));
+    assert.ok(WORKSPACE_EVENT_TYPES.includes("thread.queue"));
+    assert.ok(WORKSPACE_EVENT_TYPES.includes("turn.reaction"));
+    client.close();
+  });
+
+  it("drops WS frames when active workspace changes or event payload workspaceId mismatches (TON-292)", () => {
+    const { sockets, WebSocketImpl } = controllableSocket();
+    let activeWorkspace: string | null = "ws-a";
+    const received: Array<{ type: string }> = [];
+    const client = new WorkspaceWSClient({
+      wsBaseUrl: "ws://h",
+      WebSocketImpl,
+      getWorkspaceId: () => activeWorkspace,
+    });
+    client.onEvent((ev) => received.push(ev));
+    client.connect();
+    const wsA = sockets[0]!;
+    wsA.open();
+
+    // Matching workspace & operator-global events pass through.
+    wsA.frame({ type: "thread.created", thread: { id: "t-a", workspaceId: "ws-a" } });
+    wsA.frame({ type: "cloud_service.updated" });
+    // Mismatched top-level or nested workspaceId is dropped even on the current socket.
+    wsA.frame({ type: "projects.updated", workspaceId: "ws-b" });
+    wsA.frame({ type: "thread.updated", threadId: "t-b", thread: { id: "t-b", workspaceId: "ws-b" } });
+    wsA.frame({
+      type: "cloud_sandbox.updated",
+      threadId: "t-b",
+      sandbox: { id: "sb-b", workspaceId: "ws-b", state: "running" },
+    });
+
+    assert.deepEqual(
+      received.map((e) => e.type),
+      ["thread.created", "cloud_service.updated"],
+    );
+
+    // Switch active workspace before reconnect: late frames on old wsA socket are dropped
+    // even when the frame carries no workspaceId field (e.g. billing.updated, thread.queue).
+    activeWorkspace = "ws-b";
+    wsA.frame({ type: "billing.updated" });
+    wsA.frame({ type: "thread.queue", threadId: "t-a", queue: [] });
+    assert.equal(received.length, 2);
+
+    // After reconnect, wsB receives ws-b frames and drops ws-a frames.
+    client.reconnect();
+    const wsB = sockets[1]!;
+    wsB.open();
+    wsB.frame({ type: "thread.created", thread: { id: "t-b", workspaceId: "ws-b" } });
+    wsB.frame({ type: "thread.created", thread: { id: "t-a", workspaceId: "ws-a" } });
+    assert.equal(received.length, 3);
+    assert.equal((received[2] as { thread?: { id: string } }).thread?.id, "t-b");
+
+    // Logging out (activeWorkspace -> null) also drops frames and close() clears connectedWorkspaceId.
+    activeWorkspace = null;
+    wsB.frame({ type: "projects.updated" });
+    assert.equal(received.length, 3);
+    client.close();
+    assert.equal(client.getConnectedWorkspaceId(), null);
   });
 });

@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { DiffFileSummary } from "@ton618/core";
+import { registerClientStateResetListener, type DiffFileSummary } from "@ton618/core";
 import { parseUnifiedDiff, type LineChangeKind } from "@ton618/ui";
 
 export type ThreadWorkspaceTab =
@@ -303,6 +303,17 @@ let snapshotRef: ThreadWorkspaceStore = {
 function getSnapshot(): ThreadWorkspaceStore {
   return snapshotRef;
 }
+
+export function resetAllThreadWorkspaceTabs(): void {
+  if (Object.keys(workspaceByThread).length === 0) return;
+  workspaceByThread = {};
+  snapshotRef = { byThread: workspaceByThread, ...STORE_ACTIONS };
+  for (const listener of listeners) listener();
+}
+
+registerClientStateResetListener(() => {
+  resetAllThreadWorkspaceTabs();
+});
 
 export function useThreadWorkspaceStore<T>(
   selector: (store: ThreadWorkspaceStore) => T,

@@ -1,6 +1,11 @@
 import * as React from "react";
 import { MemoryRouter } from "react-router-dom";
-import { CoreProvider, useCore, useShellStore } from "@ton618/core";
+import {
+  CoreProvider,
+  resetClientStateForAuthChange,
+  useCore,
+  useShellStore,
+} from "@ton618/core";
 import { Toaster } from "@ton618/ui";
 import {
   AppErrorBoundary,
@@ -41,13 +46,13 @@ function DesktopAuthSync({
       }
 
       if (!payload.connection.signedIn && payload.connection.mode === "remote") {
-        queryClient.clear();
-      }
-      void queryClient.invalidateQueries();
-
-      const wsStatus = workspaceWs.getStatus();
-      if (wsStatus !== "idle" && wsStatus !== "closed") {
-        workspaceWs.reconnect();
+        resetClientStateForAuthChange({ queryClient, workspaceWs });
+      } else {
+        void queryClient.invalidateQueries();
+        const wsStatus = workspaceWs.getStatus();
+        if (wsStatus !== "idle" && wsStatus !== "closed") {
+          workspaceWs.reconnect();
+        }
       }
 
       if (payload.connection.signedIn) {

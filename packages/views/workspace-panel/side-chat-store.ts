@@ -1,6 +1,7 @@
 import {
   createCoreZustandStorage,
   isInlineAttachmentData,
+  registerClientStateResetListener,
   type BtwAnswer,
   type BtwQuestionInput,
   type TurnAttachment,
@@ -458,6 +459,12 @@ const sideChatStore = createStore<SideChatStore>()(
 export function getSideChatStore(): SideChatStore {
   return sideChatStore.getState();
 }
+
+registerClientStateResetListener((scope) => {
+  if (scope !== "auth") return;
+  sideChatStore.getState().resetAll();
+  void sideChatStore.persist.clearStorage();
+});
 
 export function useSideChatStore<T>(selector: (store: SideChatStore) => T): T {
   return useStore(sideChatStore, selector);
