@@ -111,6 +111,16 @@ type OutcomeRequest struct {
 	DecidedAt     *time.Time
 }
 
+// OutcomeBudgetChange is one approved budget snapshot in chronological order (from outcome_events).
+// Used to compute recurring cycle allowances effective-from each approval without retroactively
+// crediting earlier cycles (TON-288).
+type OutcomeBudgetChange struct {
+	EffectiveAt     time.Time
+	OneTimeDeltaUSD float64
+	RecurringUSD    float64
+	RecurringPeriod string
+}
+
 type outcomeRow struct {
 	o                 protocol.Outcome
 	flowID            string
@@ -119,6 +129,7 @@ type outcomeRow struct {
 	budgetApprovedAt  *time.Time
 	spendSince        *time.Time
 	budgetWarnedAt    *time.Time
+	budgetHistory     []OutcomeBudgetChange
 	report            []byte
 	captainAvatar     []byte
 	captainCode       string
@@ -200,12 +211,13 @@ type OutcomeState struct {
 	BudgetApprovedAt *time.Time
 	SpendSince       *time.Time
 	BudgetWarnedAt   *time.Time
+	BudgetHistory    []OutcomeBudgetChange
 }
 
 func (r *outcomeRow) state() OutcomeState {
 	return OutcomeState{
 		Outcome: r.o, FlowID: r.flowID, BudgetApprovedAt: r.budgetApprovedAt,
-		SpendSince: r.spendSince, BudgetWarnedAt: r.budgetWarnedAt,
+		SpendSince: r.spendSince, BudgetWarnedAt: r.budgetWarnedAt, BudgetHistory: r.budgetHistory,
 	}
 }
 

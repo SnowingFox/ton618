@@ -120,11 +120,12 @@ func (s *Server) requireOutcomeRole(w http.ResponseWriter, r *http.Request, capt
 // finishOutcome fills the budget (spend) and the caller's permission on a loaded outcome.
 func (s *Server) finishOutcome(r *http.Request, st db.OutcomeState, captain *protocol.Thread) protocol.Outcome {
 	o := st.Outcome
-	var byThread map[string]float64
-	o.Budget, byThread = s.outcomeBudgetNow(r.Context(), st, time.Now())
-	for i := range o.Links {
-		if c, ok := byThread[o.Links[i].ID]; ok {
-			o.Links[i].CostUSD = round2(c)
+	if b, byThread, err := s.outcomeBudgetNow(r.Context(), st, time.Now()); err == nil {
+		o.Budget = b
+		for i := range o.Links {
+			if c, ok := byThread[o.Links[i].ID]; ok {
+				o.Links[i].CostUSD = round2(c)
+			}
 		}
 	}
 	if captain != nil {
@@ -200,10 +201,11 @@ func (s *Server) handleGetOutcome(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	readings, err := s.db.ListOutcomeReadings(r.Context(), st.Outcome.ID)
-	if err != nil {
-		handleDBError(w, err, "outcome not found")
-		return
+	// loadOutcome already hydrated all readings (measured_at ASC, created_at ASC) via GetOutcome;
+	// reuse them instead of querying outcome_measurements a second time (TON-282).
+	readings := st.Outcome.Readings
+	if readings == nil {
+		readings = []protocol.OutcomeReading{}
 	}
 	events, err := s.db.ListOutcomeEvents(r.Context(), st.Outcome.ID)
 	if err != nil {

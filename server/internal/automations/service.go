@@ -388,7 +388,7 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 // finding the run thread, delivering the prompt, and scheduling a quota retry on 429 failures).
 func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.AutomationRunRow, in LaunchInput) (db.AutomationRunRow, error) {
 	isTest := in.TriggerKind == "test"
-	fail := func(reason string, allowRetry bool) (db.AutomationRunRow, error) {
+	fail := func(reason string, allowRetry, notify bool) (db.AutomationRunRow, error) {
 		_ = s.db.UpdateAutomationRun(ctx, run.ID, string(protocol.AutomationRunFailed), reason, run.ThreadID, run.TurnID)
 		run.Status, run.Reason = string(protocol.AutomationRunFailed), reason
 		if allowRetry && s.maybeScheduleQuotaRetry(ctx, a.ID, &run, "") {
@@ -396,7 +396,9 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 			return run, nil
 		}
 		s.broadcastRun(ctx, a, run.ID)
-		s.notifyFailure(ctx, a, run)
+		if notify {
+			s.notifyFailure(ctx, a, run)
+		}
 		return run, nil
 	}
 
@@ -404,12 +406,11 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 		if err := s.hooks.CheckRunAs(ctx, a); err != nil {
 			_ = s.db.DisableAutomation(ctx, a.ID, err.Error())
 			s.broadcastAutomation(ctx, a.WorkspaceID, a.ID)
-			a.NotifyOnFailure = false
-			return fail(err.Error(), false)
+			return fail(err.Error(), false, false)
 		}
 	}
 	if s.hooks.Send == nil {
-		return fail("the runner is not available", false)
+		return fail("the runner is not available", false, false)
 	}
 
 	th, err := s.runThread(ctx, a, isTest)
@@ -421,7 +422,7 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 			s.broadcastRun(ctx, a, run.ID)
 			return run, nil
 		}
-		return fail(err.Error(), false)
+		return fail(err.Error(), false, true)
 	}
 	run.ThreadID = th.ID
 	_ = s.db.UpdateAutomationRun(ctx, run.ID, string(protocol.AutomationRunQueued), "", th.ID, "")
@@ -455,7 +456,7 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 	}
 	res, err := s.hooks.Send(ctx, th.ID, input)
 	if err != nil {
-		return fail(SendFailureReason(err), true)
+		return fail(SendFailureReason(err), true, true)
 	}
 	turnID := ""
 	switch {
@@ -711,31 +712,6 @@ func (s *Service) fireRetry(ctx context.Context, prev db.AutomationRunRow, now t
 	}); err != nil {
 		s.logf("automations: retry %s (attempt %d): %v", a.ID, res.Run.RetryCount, err)
 	}
-}
-
-// notifyFailure tells the automation's captain a run failed (notify-on-failure), unless the run
-// failed in the captain's own thread, which already shows it.
-func (s *Service) notifyFailure(ctx context.Context, a db.AutomationRecord, run db.AutomationRunRow) {
-	if !a.NotifyOnFailure || a.CaptainID == "" || run.ThreadID == a.CaptainID || s.hooks.Send == nil {
-		return
-	}
-	msg := fmt.Sprintf("[automation failed] %s\n%s", a.Name, firstNonEmpty(run.Reason, "The run failed."))
-	if run.ThreadID != "" {
-		msg += "\nRun thread: " + run.ThreadID
-	}
-	_, _ = s.hooks.Send(ctx, a.CaptainID, turn.StartTurnInput{
-		Message:  msg,
-		UserID:   a.RunAsUserID,
-		AutoWake: true,
-		Source: &protocol.MessageSource{
-			Kind:           protocol.MessageSourceAutomation,
-			AutomationID:   a.ID,
-			AutomationName: a.Name,
-			RunID:          run.ID,
-			TriggerKind:    "failure",
-			Title:          a.Name,
-		},
-	})
 }
 
 func (s *Service) broadcastRun(ctx context.Context, a db.AutomationRecord, runID string) {

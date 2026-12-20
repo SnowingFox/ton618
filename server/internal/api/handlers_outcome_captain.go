@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -39,32 +41,201 @@ func (s *Server) SetOutcomeScheduler(sch OutcomeScheduler) { s.outcomeScheduler 
 /* Crew gate, auto-link, wakes, checks                                         */
 /* -------------------------------------------------------------------------- */
 
-// outcomeCrewGate refuses crew work for an outcome that may not spend: a captain whose open
-// outcome is proposed, scoping, awaiting approval or paused on budget may still start threads
-// for other things, but not ones linked to the outcome's plan. Returns "" when allowed.
-func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef string) string {
-	if s.db == nil || captainID == "" {
-		return ""
-	}
-	st, err := s.db.GetOpenOutcomeForCaptain(ctx, captainID)
-	if err != nil {
-		return ""
-	}
-	if strings.TrimSpace(flowRef) == "" || st.FlowID == "" {
-		return ""
-	}
-	if f, err := s.db.GetFlow(ctx, st.Outcome.WorkspaceID, flowRef); err != nil || f.ID != st.FlowID {
-		return ""
-	}
+const (
+	errCodeOutcomeBudgetNeeded      = "outcome_budget_needed"
+	errCodeOutcomeBudgetCheckFailed = "outcome_budget_check_failed"
+)
+
+// outcomeGateMessage evaluates whether crew work for st is blocked — checking both lifecycle
+// status and LIVE spend via outcomeBudgetNow so overspending outcomes stop immediately without
+// waiting for the 60s watcher tick (TON-288). Returns ("", err) on spend-lookup failures so
+// callers fail closed instead of treating DB errors as $0 spend.
+func (s *Server) outcomeGateMessage(ctx context.Context, st db.OutcomeState) (string, error) {
 	switch st.Outcome.Status {
 	case protocol.OutcomeProposed, protocol.OutcomeScoping, protocol.OutcomeAwaitingApproval:
-		return st.Outcome.Code + " has no approved budget yet: research, measure and propose only; wait for the owner to approve the goal and budget"
+		return st.Outcome.Code + " has no approved budget yet: research, measure and propose only; wait for the owner to approve the goal and budget", nil
 	case protocol.OutcomePausedBudget:
-		return st.Outcome.Code + " is paused (budget used up): ask for more with `ton outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner"
+		return st.Outcome.Code + " is paused (budget used up): ask for more with `ton outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner", nil
 	case protocol.OutcomePaused:
-		return st.Outcome.Code + " is paused by the owner: no crew work for it until they resume it"
+		return st.Outcome.Code + " is paused by the owner: no crew work for it until they resume it", nil
 	}
-	return ""
+	if protocol.MayStartCrewWork(st.Outcome.Status) {
+		b, _, err := s.outcomeBudgetNow(ctx, st, time.Now())
+		if err != nil {
+			return "", err
+		}
+		if !b.Approved {
+			return st.Outcome.Code + " has no approved budget yet: research, measure and propose only; wait for the owner to approve the goal and budget", nil
+		}
+		if outcomeShouldPause(st.Outcome.Status, b) {
+			return st.Outcome.Code + " is paused (budget used up): ask for more with `ton outcomes budget " + st.Outcome.Code + " request <usd>` and wait for the owner", nil
+		}
+	}
+	return "", nil
+}
+
+// outcomeCrewGate refuses crew work for an outcome that may not spend: checks explicit --outcome
+// references (including proposed outcomes), --flow plan references, and issues linked to the
+// outcome's plan flow, using live spend checks (TON-288). Any non-ErrNotFound DB lookup error is
+// returned so callers fail closed (503) rather than bypassing the budget gate.
+func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef, outcomeRef, issueID string) (string, error) {
+	if s.db == nil || captainID == "" {
+		return "", nil
+	}
+	flowRef = strings.TrimSpace(flowRef)
+	outcomeRef = strings.TrimSpace(outcomeRef)
+	issueID = strings.TrimSpace(issueID)
+	if flowRef == "" && outcomeRef == "" && issueID == "" {
+		return "", nil
+	}
+	if outcomeRef != "" {
+		ref := outcomeRef
+		if isDigits(ref) {
+			ref = "OC-" + ref
+		}
+		st, err := s.db.GetNonClosedOutcomeForCaptainByRef(ctx, captainID, ref)
+		if err != nil {
+			if !errors.Is(err, db.ErrNotFound) {
+				return "", err
+			}
+		} else {
+			msg, gErr := s.outcomeGateMessage(ctx, st)
+			if gErr != nil || msg != "" {
+				return msg, gErr
+			}
+		}
+	}
+	if flowRef == "" && issueID == "" {
+		return "", nil
+	}
+	st, err := s.db.GetOpenOutcomeForCaptainSpendCheck(ctx, captainID)
+	if err != nil {
+		if !errors.Is(err, db.ErrNotFound) {
+			return "", err
+		}
+	} else if st.FlowID != "" {
+		belongs := false
+		if flowRef != "" {
+			f, fErr := s.db.GetFlow(ctx, st.Outcome.WorkspaceID, flowRef)
+			if fErr != nil {
+				if !errors.Is(fErr, db.ErrNotFound) {
+					return "", fErr
+				}
+			} else if f.ID == st.FlowID {
+				belongs = true
+			}
+		}
+		if !belongs && issueID != "" {
+			ok, iErr := s.db.FlowHasIssue(ctx, st.FlowID, issueID)
+			if iErr != nil {
+				return "", iErr
+			}
+			if ok {
+				belongs = true
+			}
+		}
+		if belongs {
+			return s.outcomeGateMessage(ctx, st)
+		}
+	}
+	if flowRef != "" {
+		capTh, tErr := s.db.GetThread(ctx, captainID)
+		if tErr != nil {
+			if !errors.Is(tErr, db.ErrNotFound) {
+				return "", tErr
+			}
+		} else {
+			f, fErr := s.db.GetFlow(ctx, capTh.WorkspaceID, flowRef)
+			if fErr != nil {
+				if !errors.Is(fErr, db.ErrNotFound) {
+					return "", fErr
+				}
+			} else {
+				pst, oErr := s.db.GetNonClosedOutcomeForCaptainByFlow(ctx, captainID, f.ID)
+				if oErr != nil {
+					if !errors.Is(oErr, db.ErrNotFound) {
+						return "", oErr
+					}
+				} else {
+					msg, gErr := s.outcomeGateMessage(ctx, pst)
+					if gErr != nil || msg != "" {
+						return msg, gErr
+					}
+				}
+			}
+		}
+	}
+	if issueID != "" {
+		pst, iErr := s.db.GetNonClosedOutcomeForCaptainByIssue(ctx, captainID, issueID)
+		if iErr != nil {
+			if !errors.Is(iErr, db.ErrNotFound) {
+				return "", iErr
+			}
+		} else {
+			return s.outcomeGateMessage(ctx, pst)
+		}
+	}
+	return "", nil
+}
+
+// isAgentRequest reports whether r originates from an agent (any turn token, or a local CLI call
+// carrying ActingThreadHeader) rather than a human user.
+func (s *Server) isAgentRequest(r *http.Request) bool {
+	p := auth.FromContext(r.Context())
+	if p.Kind == auth.PrincipalTurn {
+		return true
+	}
+	return p.Kind == auth.PrincipalLocalOwner && strings.TrimSpace(r.Header.Get(ActingThreadHeader)) != ""
+}
+
+// outcomeThreadGate checks whether sending to an existing non-captain thread linked to an outcome
+// is blocked by that outcome's status or live budget (TON-288). Returns ("", err) on DB errors so
+// callers fail closed instead of bypassing the gate.
+func (s *Server) outcomeThreadGate(ctx context.Context, th protocol.Thread) (string, error) {
+	if s.db == nil || th.ID == "" || th.IsCaptain {
+		return "", nil
+	}
+	oid, err := s.db.OutcomeForThread(ctx, th.ID)
+	if err != nil {
+		return "", err
+	}
+	if oid == "" {
+		return "", nil
+	}
+	st, err := s.db.GetOutcomeForSpendCheck(ctx, oid)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return s.outcomeGateMessage(ctx, st)
+}
+
+// enforceOutcomeGate writes the fail-closed HTTP response for an outcome gate evaluation:
+// 503 Service Unavailable on lookup/spend DB errors, 409 Conflict when the budget gate refuses.
+func (s *Server) enforceOutcomeGate(w http.ResponseWriter, msg string, err error) bool {
+	if err != nil {
+		log.Printf("outcomes: budget gate check failed: %v", err)
+		writeError(w, http.StatusServiceUnavailable, errCodeOutcomeBudgetCheckFailed,
+			"could not verify outcome budget right now; retry shortly")
+		return false
+	}
+	if msg != "" {
+		writeError(w, http.StatusConflict, errCodeOutcomeBudgetNeeded, msg)
+		return false
+	}
+	return true
+}
+
+// enforceOutcomeThreadGate refuses agent-initiated turns, messages, or steers to a non-captain
+// thread linked to an outcome whose budget is unapproved, paused, live-exhausted, or unverifiable.
+func (s *Server) enforceOutcomeThreadGate(w http.ResponseWriter, r *http.Request, th protocol.Thread) bool {
+	if th.IsCaptain || !s.isAgentRequest(r) {
+		return true
+	}
+	msg, err := s.outcomeThreadGate(r.Context(), th)
+	return s.enforceOutcomeGate(w, msg, err)
 }
 
 // linkCrewToOutcome records a crew thread that works for its captain's open outcome (TON-185):
@@ -208,7 +379,9 @@ func (s *Server) listOutcomesForBot(ctx context.Context, captainID string) ([]pr
 			continue
 		}
 		// The same per-cycle numbers the cards show (a recurring budget's "left" is this cycle's).
-		o.Budget, _ = s.outcomeBudgetNow(ctx, st, time.Now())
+		if b, _, err := s.outcomeBudgetNow(ctx, st, time.Now()); err == nil {
+			o.Budget = b
+		}
 		out = append(out, o)
 	}
 	return out, nil

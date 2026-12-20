@@ -269,6 +269,30 @@ func (s *Server) automationTarget(w http.ResponseWriter, r *http.Request, kind p
 	return "", "", "", false
 }
 
+// automationIdempotencyMatches verifies that an existing automation returned on an Idempotency-Key
+// hit belongs to the caller, remains visible to them, and targets the same captain/project (TON-280).
+func (s *Server) automationIdempotencyMatches(r *http.Request, rec db.AutomationRecord, kind protocol.AutomationTargetKind, captainID, projectID string) bool {
+	if !s.automationVisible(r, rec) {
+		return false
+	}
+	if rec.TargetKind != string(kind) || rec.CaptainID != captainID || rec.ProjectID != projectID {
+		return false
+	}
+	p := auth.FromContext(r.Context())
+	uid := s.callerUserID(r)
+	if p.Kind == auth.PrincipalTurn {
+		th, ok := s.actingThread(r)
+		if !ok || rec.CreatedByThreadID != th.ID {
+			return false
+		}
+		return rec.CreatedByUserID == "" || rec.CreatedByUserID == uid
+	}
+	if rec.CreatedByThreadID != "" || !s.isAutomationOwner(p, rec) {
+		return false
+	}
+	return rec.CreatedByUserID == "" || rec.CreatedByUserID == uid
+}
+
 // automationCrewTargetUsable verifies that a human caller may use a captain's configured crew
 // target when an automation creates fresh crew threads (`threadMode != single`).
 func (s *Server) automationCrewTargetUsable(w http.ResponseWriter, r *http.Request, kind protocol.AutomationTargetKind, captainID string, mode protocol.AutomationThreadMode) bool {

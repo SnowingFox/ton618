@@ -264,16 +264,26 @@ func (d *DB) SetOutcomeTaskMeta(ctx context.Context, outcomeID string, tasks []p
 	return tx.Commit(ctx)
 }
 
-// OutcomeForThread returns the open outcome a thread works for: one it is linked to, else the
-// outcome whose plan flow has a step on it. "" when none.
+// OutcomeForThread returns the non-closed outcome a non-captain thread works for: one it is linked
+// to via outcome_links, else the outcome whose plan flow has a step on the thread or on an issue
+// assigned to the thread. "" when none.
 func (d *DB) OutcomeForThread(ctx context.Context, threadID string) (string, error) {
 	var id string
 	err := d.pool.QueryRow(ctx, `
 		SELECT o.id FROM outcomes o
-		WHERE o.status = ANY($2) AND (
-			EXISTS (SELECT 1 FROM outcome_links l WHERE l.outcome_id = o.id AND l.thread_id = $1)
-			OR (o.flow_id IS NOT NULL AND EXISTS (SELECT 1 FROM flow_steps s WHERE s.flow_id = o.flow_id AND s.thread_id = $1)))
-		ORDER BY o.updated_at DESC LIMIT 1`, threadID, outcomeStatusStrings(protocol.OpenOutcomeStatuses)).Scan(&id)
+		WHERE o.status NOT IN ('completed', 'stopped', 'dismissed')
+			AND o.captain_id <> $1
+			AND (
+				EXISTS (SELECT 1 FROM outcome_links l WHERE l.outcome_id = o.id AND l.thread_id = $1)
+				OR (o.flow_id IS NOT NULL AND EXISTS (
+					SELECT 1 FROM flow_steps s WHERE s.flow_id = o.flow_id AND s.thread_id = $1
+				))
+				OR (o.flow_id IS NOT NULL AND EXISTS (
+					SELECT 1 FROM flow_steps s JOIN issues i ON i.id = s.issue_id
+					WHERE s.flow_id = o.flow_id AND i.assigned_thread_id = $1
+				))
+			)
+		ORDER BY o.updated_at DESC LIMIT 1`, threadID).Scan(&id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", nil
@@ -281,6 +291,17 @@ func (d *DB) OutcomeForThread(ctx context.Context, threadID string) (string, err
 		return "", err
 	}
 	return id, nil
+}
+
+// FlowHasIssue reports whether any step of flowID is linked to issueID.
+func (d *DB) FlowHasIssue(ctx context.Context, flowID, issueID string) (bool, error) {
+	if strings.TrimSpace(flowID) == "" || strings.TrimSpace(issueID) == "" {
+		return false, nil
+	}
+	var exists bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM flow_steps WHERE flow_id = $1 AND issue_id = $2)`,
+		flowID, issueID).Scan(&exists)
+	return exists, err
 }
 
 // OutcomeSpendThreads lists the threads whose turns count against the outcome: linked threads,
@@ -298,18 +319,19 @@ func (d *DB) OutcomeSpendThreads(ctx context.Context, o protocol.Outcome) []stri
 	return ids
 }
 
-// OutcomeUsageRow is the usage of one (thread, model, hour) since a time.
+// OutcomeUsageRow is one turn_usage row since a time with its exact timestamp (no hour truncation).
 type OutcomeUsageRow struct {
 	ThreadID string
 	ModelKey string
-	// At is the hour the usage was recorded in (budget cycles split on it).
+	// At is the exact timestamp u.created_at when the usage was recorded (TON-288).
 	At       time.Time
 	Counters protocol.UsageCounters
 	CostUSD  float64
 }
 
-// OutcomeUsageSince aggregates turn_usage of the threads since `from` per thread and model
-// (the same grouping as ThreadUsageSummaries, so zero-cost rows can be priced by the caller).
+// OutcomeUsageSince reads turn_usage rows of the threads since `from` with exact timestamps and
+// resolved model keys so zero-cost rows can be priced accurately and bucketed against exact
+// cycle boundaries without hour truncation (TON-288).
 func (d *DB) OutcomeUsageSince(ctx context.Context, ids []string, from time.Time) ([]OutcomeUsageRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -317,15 +339,15 @@ func (d *DB) OutcomeUsageSince(ctx context.Context, ids []string, from time.Time
 	rows, err := d.pool.Query(ctx, `
 		SELECT u.thread_id,
 			COALESCE(NULLIF(TRIM(t.model_key), ''), NULLIF(TRIM(u.model_key), ''), NULLIF(TRIM(th.model_key), ''), ''),
-			date_trunc('hour', u.created_at),
-			COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.output_tokens), 0),
-			COALESCE(SUM(u.cache_read_tokens), 0), COALESCE(SUM(u.cache_write_tokens), 0),
-			COALESCE(SUM(u.cost_usd), 0)
+			u.created_at,
+			u.input_tokens, u.output_tokens,
+			u.cache_read_tokens, u.cache_write_tokens,
+			u.cost_usd
 		FROM turn_usage u
 		JOIN turns t ON t.id = u.turn_id
 		JOIN threads th ON th.id = u.thread_id
 		WHERE u.thread_id = ANY($1) AND u.created_at >= $2
-		GROUP BY 1, 2, 3`, ids, from)
+		ORDER BY u.created_at ASC`, ids, from)
 	if err != nil {
 		return nil, fmt.Errorf("outcome usage: %w", err)
 	}
@@ -340,33 +362,4 @@ func (d *DB) OutcomeUsageSince(ctx context.Context, ids []string, from time.Time
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-// OpenOutcomesForSpendCheck lists outcomes the budget loop watches in every workspace: running
-// ones with an approved budget, and budget-paused ones (a new cycle may resume them).
-func (d *DB) OpenOutcomesForSpendCheck(ctx context.Context) ([]OutcomeState, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, workspace_id FROM outcomes WHERE status IN ('running', 'met_monitoring', 'paused_budget')
-		AND budget_approved_at IS NOT NULL`)
-	if err != nil {
-		return nil, err
-	}
-	type ref struct{ id, ws string }
-	var refs []ref
-	for rows.Next() {
-		var r ref
-		if err := rows.Scan(&r.id, &r.ws); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		refs = append(refs, r)
-	}
-	rows.Close()
-	out := make([]OutcomeState, 0, len(refs))
-	for _, r := range refs {
-		st, err := d.GetOutcome(ctx, r.ws, r.id)
-		if err == nil {
-			out = append(out, st)
-		}
-	}
-	return out, nil
 }

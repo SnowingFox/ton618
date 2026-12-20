@@ -24,16 +24,21 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 
 	// Readings: newest first, cut per outcome, then reversed to oldest first.
 	// Lists (recent > 0) load the last 90 days (the board's widest range), capped at recent rows
-	// per outcome so an hourly metric stays bounded; details load everything.
-	q := `SELECT id, outcome_id, value, note, source, measured_at, recorded_by_name FROM (
-			SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.outcome_id ORDER BY m.measured_at DESC, m.created_at DESC) AS rn
-			FROM outcome_measurements m WHERE m.outcome_id = ANY($1)) x`
+	// per outcome so an hourly metric stays bounded; details load everything without window sorting.
+	var q string
 	args := []any{ids}
 	if recent > 0 {
-		q += ` WHERE rn <= $2 AND measured_at >= NOW() - interval '90 days'`
+		q = `SELECT id, outcome_id, value, note, source, measured_at, recorded_by_name FROM (
+				SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.outcome_id ORDER BY m.measured_at DESC, m.created_at DESC) AS rn
+				FROM outcome_measurements m WHERE m.outcome_id = ANY($1)) x
+			WHERE rn <= $2 AND measured_at >= NOW() - interval '90 days'
+			ORDER BY outcome_id, measured_at ASC, created_at ASC`
 		args = append(args, recent)
+	} else {
+		q = `SELECT id, outcome_id, value, note, source, measured_at, recorded_by_name
+			FROM outcome_measurements WHERE outcome_id = ANY($1)
+			ORDER BY outcome_id, measured_at ASC, created_at ASC`
 	}
-	q += ` ORDER BY outcome_id, measured_at ASC, created_at ASC`
 	rows, err := d.pool.Query(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("load outcome readings: %w", err)
@@ -89,6 +94,9 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 		effects[oid][key] = [2]any{effect, cost}
 	}
 	erows.Close()
+	if err := erows.Err(); err != nil {
+		return err
+	}
 	flowThreads := map[string][]protocol.FlowStepThreadRef{}
 	flowIssues := map[string][]protocol.FlowStepIssueRef{}
 	if len(flowIDs) > 0 {
@@ -158,6 +166,9 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 		links = append(links, l)
 	}
 	lrows.Close()
+	if err := lrows.Err(); err != nil {
+		return err
+	}
 	for _, r := range list {
 		seen := map[string]bool{}
 		for _, t := range flowThreads[r.o.ID] {
@@ -253,6 +264,23 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 		case "track":
 			r.o.ProposedThreadID = rq.ThreadID
 			r.o.ProposedTurnID = rq.TurnID
+		}
+	}
+
+	// Budget approval rate history (TON-288): batched for approved outcomes only.
+	var approvedIDs []string
+	for _, r := range list {
+		if r.budgetApprovedAt != nil {
+			approvedIDs = append(approvedIDs, r.o.ID)
+		}
+	}
+	if len(approvedIDs) > 0 {
+		hist, err := d.loadOutcomeBudgetHistory(ctx, approvedIDs)
+		if err != nil {
+			return err
+		}
+		for _, r := range list {
+			r.budgetHistory = hist[r.o.ID]
 		}
 	}
 	return nil

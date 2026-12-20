@@ -21,6 +21,10 @@ import (
 // already exists (another server generation fired it).
 var ErrDuplicateRun = errors.New("automation run already recorded for that time")
 
+// ErrIdempotencyConflict is returned by CreateAutomation when a RequestID collides with a row
+// belonging to another actor.
+var ErrIdempotencyConflict = errors.New("idempotency key was already used for another automation")
+
 // AutomationRow is what CreateAutomation / UpdateAutomation store.
 type AutomationRow struct {
 	ID                string
@@ -115,8 +119,40 @@ type AutomationFilter struct {
 	Limit   int
 }
 
+// automationRequestKey namespaces a caller's Idempotency-Key by creating actor (and drafting
+// captain thread) so workspace members cannot collide on, leak, or pre-squat each other's keys
+// against idx_automations_request (workspace_id, request_id) (TON-280).
+func automationRequestKey(a AutomationRow) string {
+	rid := strings.TrimSpace(a.RequestID)
+	if rid == "" {
+		return ""
+	}
+	actor := strings.TrimSpace(a.CreatedByUserID)
+	if actor == "" {
+		actor = strings.TrimSpace(a.RunAsUserID)
+	}
+	th := strings.TrimSpace(a.CreatedByThreadID)
+	if actor != "" || th != "" {
+		return fmt.Sprintf("v1:%d:%s:%d:%s:%s", len(actor), actor, len(th), th, rid)
+	}
+	return rid
+}
+
+func automationRequestOwnerMatches(existing AutomationRecord, a AutomationRow) bool {
+	if existing.CreatedByThreadID != strings.TrimSpace(a.CreatedByThreadID) {
+		return false
+	}
+	if wantCreator := strings.TrimSpace(a.CreatedByUserID); wantCreator != "" {
+		return existing.CreatedByUserID == wantCreator
+	}
+	if wantRunAs := strings.TrimSpace(a.RunAsUserID); wantRunAs != "" {
+		return existing.CreatedByUserID == "" && existing.RunAsUserID == wantRunAs
+	}
+	return existing.CreatedByUserID == ""
+}
+
 // CreateAutomation stores an automation and its triggers in one transaction. A RequestID that
-// was used before in the workspace returns the existing automation (created=false).
+// was used before by the same actor in the workspace returns the existing automation (created=false).
 func (d *DB) CreateAutomation(ctx context.Context, a AutomationRow, triggers []AutomationTriggerRow) (AutomationRecord, bool, error) {
 	if a.ID == "" {
 		a.ID = uuid.NewString()
@@ -124,8 +160,10 @@ func (d *DB) CreateAutomation(ctx context.Context, a AutomationRow, triggers []A
 	if a.WorkspaceID == "" {
 		a.WorkspaceID = DefaultWorkspaceID
 	}
-	if rid := strings.TrimSpace(a.RequestID); rid != "" {
-		if existing, err := d.getAutomationByRequest(ctx, a.WorkspaceID, rid); err == nil {
+	rawRID := strings.TrimSpace(a.RequestID)
+	scopedRID := automationRequestKey(a)
+	if scopedRID != "" {
+		if existing, err := d.getAutomationByRequest(ctx, a.WorkspaceID, scopedRID, rawRID, a); err == nil {
 			return existing, false, nil
 		}
 	}
@@ -144,13 +182,23 @@ func (d *DB) CreateAutomation(ctx context.Context, a AutomationRow, triggers []A
 		nullableString(a.ProjectID), a.ThreadMode, nullableString(a.StandingThreadID), nullableString(a.RunAsUserID),
 		nullableString(a.CreatedByUserID), nullableString(a.CreatedByThreadID), a.Enabled, a.DisabledReason,
 		a.Approval, a.Harness, a.ModelKey, a.RouteID, a.MaxRunsPerDay, a.Preflight, a.NotifyOnFailure,
-		nullableString(a.OutcomeID), a.OutcomeMetric, nullableString(a.RequestID))
+		nullableString(a.OutcomeID), a.OutcomeMetric, nullableString(scopedRID))
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && strings.TrimSpace(a.RequestID) != "" {
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
+			(pgErr.ConstraintName == "" || pgErr.ConstraintName == "idx_automations_request") && scopedRID != "" {
 			_ = tx.Rollback(ctx)
-			existing, gErr := d.getAutomationByRequest(ctx, a.WorkspaceID, a.RequestID)
-			return existing, false, gErr
+			existing, gErr := d.getAutomationByRequest(ctx, a.WorkspaceID, scopedRID, rawRID, a)
+			if gErr != nil {
+				if errors.Is(gErr, ErrNotFound) {
+					return AutomationRecord{}, false, ErrIdempotencyConflict
+				}
+				return AutomationRecord{}, false, gErr
+			}
+			if !automationRequestOwnerMatches(existing, a) {
+				return AutomationRecord{}, false, ErrIdempotencyConflict
+			}
+			return existing, false, nil
 		}
 		return AutomationRecord{}, false, fmt.Errorf("insert automation: %w", err)
 	}
@@ -164,12 +212,30 @@ func (d *DB) CreateAutomation(ctx context.Context, a AutomationRow, triggers []A
 	return rec, true, err
 }
 
-func (d *DB) getAutomationByRequest(ctx context.Context, workspaceID, requestID string) (AutomationRecord, error) {
-	rec, err := scanAutomation(d.pool.QueryRow(ctx, automationSelect+` WHERE a.workspace_id = $1 AND a.request_id = $2`, workspaceID, requestID))
-	if err != nil {
-		return AutomationRecord{}, mapNotFound(err)
+func (d *DB) getAutomationByRequest(ctx context.Context, workspaceID, scopedKey, rawKey string, a AutomationRow) (AutomationRecord, error) {
+	rec, err := scanAutomation(d.pool.QueryRow(ctx, automationSelect+` WHERE a.workspace_id = $1 AND a.request_id = $2`, workspaceID, scopedKey))
+	if err == nil {
+		if !automationRequestOwnerMatches(rec, a) {
+			return AutomationRecord{}, ErrNotFound
+		}
+		return d.withTriggers(ctx, rec)
 	}
-	return d.withTriggers(ctx, rec)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return AutomationRecord{}, err
+	}
+	// Legacy unscoped rows stored raw request_id: only match when created by the exact same actor.
+	if rawKey != "" && rawKey != scopedKey {
+		rec, err = scanAutomation(d.pool.QueryRow(ctx, automationSelect+
+			` WHERE a.workspace_id = $1 AND a.request_id = $2 AND COALESCE(a.created_by_user_id, '') = $3 AND COALESCE(a.created_by_thread_id, '') = $4`,
+			workspaceID, rawKey, strings.TrimSpace(a.CreatedByUserID), strings.TrimSpace(a.CreatedByThreadID)))
+		if err == nil {
+			if !automationRequestOwnerMatches(rec, a) {
+				return AutomationRecord{}, ErrNotFound
+			}
+			return d.withTriggers(ctx, rec)
+		}
+	}
+	return AutomationRecord{}, mapNotFound(err)
 }
 
 func replaceTriggers(ctx context.Context, tx pgx.Tx, automationID string, triggers []AutomationTriggerRow) error {

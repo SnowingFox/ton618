@@ -29,16 +29,17 @@ func outcomeUsagePrice(modelKey string, c protocol.UsageCounters) (float64, bool
 
 // outcomeSpend prices the outcome's threads since `from` (subscription and Codex rows without a
 // recorded cost are priced at list price): the total, per-thread totals and the timed costs.
-func (s *Server) outcomeSpend(ctx context.Context, o protocol.Outcome, from time.Time) (float64, map[string]float64, []timedCost) {
+// Returns an error if usage cannot be queried so budget gates and the watcher fail closed.
+func (s *Server) outcomeSpend(ctx context.Context, o protocol.Outcome, from time.Time) (float64, map[string]float64, []timedCost, error) {
 	ids := s.db.OutcomeSpendThreads(ctx, o)
 	byThread := map[string]float64{}
 	if len(ids) == 0 || from.IsZero() {
-		return 0, byThread, nil
+		return 0, byThread, nil, nil
 	}
 	rows, err := s.db.OutcomeUsageSince(ctx, ids, from)
 	if err != nil {
 		log.Printf("outcomes: spend of %s: %v", o.Code, err)
-		return 0, byThread, nil
+		return 0, byThread, nil, err
 	}
 	total := 0.0
 	costs := make([]timedCost, 0, len(rows))
@@ -53,12 +54,40 @@ func (s *Server) outcomeSpend(ctx context.Context, o protocol.Outcome, from time
 		total += cost
 		costs = append(costs, timedCost{At: r.At, USD: cost})
 	}
-	return total, byThread, costs
+	return total, byThread, costs, nil
+}
+
+// buildOutcomeBudgetHistory converts persisted budget_approved events into effective-from rate
+// changes for computeOutcomeBudget. Aligns legacy sub-5s clock skew between Go budget_approved_at
+// and Postgres event created_at on the first approval.
+func buildOutcomeBudgetHistory(st db.OutcomeState) []outcomeBudgetRateChange {
+	if len(st.BudgetHistory) == 0 {
+		return nil
+	}
+	out := make([]outcomeBudgetRateChange, len(st.BudgetHistory))
+	for i, ch := range st.BudgetHistory {
+		out[i] = outcomeBudgetRateChange{
+			EffectiveAt:     ch.EffectiveAt,
+			RecurringUSD:    ch.RecurringUSD,
+			RecurringPeriod: ch.RecurringPeriod,
+		}
+	}
+	if st.BudgetApprovedAt != nil {
+		diff := out[0].EffectiveAt.Sub(*st.BudgetApprovedAt)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff <= 5*time.Second {
+			out[0].EffectiveAt = *st.BudgetApprovedAt
+		}
+	}
+	return out
 }
 
 // outcomeBudgetNow prices the outcome and returns its budget numbers (per recurring cycle) and
-// per-thread spend. Every caller (API, watcher, captain preamble) goes through here.
-func (s *Server) outcomeBudgetNow(ctx context.Context, st db.OutcomeState, now time.Time) (protocol.OutcomeBudget, map[string]float64) {
+// per-thread spend. Every caller (API, watcher, captain preamble) goes through here. Returns an
+// error if spend could not be queried so callers never treat DB errors as $0 spend.
+func (s *Server) outcomeBudgetNow(ctx context.Context, st db.OutcomeState, now time.Time) (protocol.OutcomeBudget, map[string]float64, error) {
 	o := st.Outcome
 	in := outcomeBudgetInput{
 		OneTimeUSD: o.Budget.OneTimeUSD, RecurringUSD: o.Budget.RecurringUSD, Period: o.Budget.RecurringPeriod,
@@ -67,15 +96,23 @@ func (s *Server) outcomeBudgetNow(ctx context.Context, st db.OutcomeState, now t
 	var byThread map[string]float64
 	if st.SpendSince != nil {
 		var costs []timedCost
-		in.SpentLifetime, byThread, costs = s.outcomeSpend(ctx, o, *st.SpendSince)
+		var err error
+		in.SpentLifetime, byThread, costs, err = s.outcomeSpend(ctx, o, *st.SpendSince)
+		if err != nil {
+			return protocol.OutcomeBudget{}, nil, err
+		}
+		in.TimedCosts = costs
 		if st.BudgetApprovedAt != nil && o.Budget.RecurringUSD > 0 {
 			in.Anchor = *st.BudgetApprovedAt
-			in.SpentByCycle = bucketSpendByCycle(outcomeCycleBounds(o.Budget.RecurringPeriod, in.Anchor, now), costs)
+			in.History = buildOutcomeBudgetHistory(st)
+			if len(in.History) == 0 {
+				in.SpentByCycle = bucketSpendByCycle(outcomeCycleBounds(o.Budget.RecurringPeriod, in.Anchor, now), costs)
+			}
 		}
 	}
 	b := computeOutcomeBudget(in)
 	b.PendingRequest = o.Budget.PendingRequest
-	return b, byThread
+	return b, byThread, nil
 }
 
 /* -------------------------------------------------------------------------- */
@@ -231,12 +268,14 @@ func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "validation_error", "amounts are between $0 and $1,000,000")
 		return
 	}
-	// More budget adds to the one-time amount; the recurring amount is replaced.
+	// More budget adds to the one-time amount; the recurring amount is replaced effective-from now.
 	newOneTime := o.Budget.OneTimeUSD + oneTime
 	period := req.RecurringPeriod
 	if rec == 0 {
 		rec = o.Budget.RecurringUSD
 		period = o.Budget.RecurringPeriod
+	} else if period == "" {
+		period = firstNonEmpty(o.Budget.RecurringPeriod, "monthly")
 	}
 	approvedData := map[string]any{"oneTimeUsd": oneTime, "recurringUsd": rec, "recurringPeriod": period}
 	if oneTime != req.OneTimeUSD || (req.RecurringUSD > 0 && rec != req.RecurringUSD) {

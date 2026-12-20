@@ -369,7 +369,15 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 		RequestID:         strings.TrimSpace(r.Header.Get("Idempotency-Key")),
 	}, triggers)
 	if err != nil {
+		if errors.Is(err, db.ErrIdempotencyConflict) {
+			writeError(w, http.StatusConflict, "idempotency_conflict", err.Error())
+			return
+		}
 		handleDBError(w, err, "create automation failed")
+		return
+	}
+	if !created && !s.automationIdempotencyMatches(r, rec, kind, captainID, projectID) {
+		writeError(w, http.StatusConflict, "idempotency_conflict", "idempotency key was already used for another automation")
 		return
 	}
 	view := s.automationView(r, rec)
