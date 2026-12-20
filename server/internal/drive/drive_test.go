@@ -182,6 +182,32 @@ func TestDriveServiceLifecycleVersioningQuotaAndGC(t *testing.T) {
 		t.Fatalf("dedupe copy: entry=%+v err=%v", eCopy, err)
 	}
 
+	// 5b. ListEntries populates ItemCount on folders (including 0 for empty folders) and omits it on files.
+	if _, err := svc.CreateFolder(ctx, ws.ID, capThread.ID, "empty-dir", author); err != nil {
+		t.Fatalf("CreateFolder empty-dir: %v", err)
+	}
+	rootListing, err := svc.ListEntries(ctx, ws.ID, capThread.ID, "", false, "", 100)
+	if err != nil {
+		t.Fatalf("ListEntries root: %v", err)
+	}
+	countsByPath := map[string]*int{}
+	for _, entry := range rootListing.Entries {
+		countsByPath[entry.Path] = entry.ItemCount
+	}
+	if got := countsByPath["reports"]; got == nil || *got != 1 {
+		t.Fatalf("expected reports folder itemCount=1, got %v", got)
+	}
+	if got := countsByPath["copies"]; got == nil || *got != 1 {
+		t.Fatalf("expected copies folder itemCount=1, got %v", got)
+	}
+	if got := countsByPath["empty-dir"]; got == nil || *got != 0 {
+		t.Fatalf("expected empty-dir folder itemCount=0, got %v", got)
+	}
+	copiesListing, err := svc.ListEntries(ctx, ws.ID, capThread.ID, "copies", false, "", 100)
+	if err != nil || len(copiesListing.Entries) != 1 || copiesListing.Entries[0].ItemCount != nil {
+		t.Fatalf("expected file entry itemCount=nil, got %+v err=%v", copiesListing.Entries, err)
+	}
+
 	// 6. Quota enforcement: 1024 B limit refuses a 1000 B distinct payload.
 	big := bytes.Repeat([]byte("A"), 1000)
 	if _, _, err := svc.PutFile(ctx, PutFileInput{

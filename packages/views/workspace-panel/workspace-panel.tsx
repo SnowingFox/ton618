@@ -1,32 +1,5 @@
 import * as React from "react";
 import {
-  Bot,
-  CalendarClock,
-  ChevronLeft,
-  CircleDot,
-  Cloud,
-  CornerDownRight,
-  FileDiff,
-  FolderTree,
-  GitFork,
-  GitPullRequest,
-  Globe,
-  HardDrive,
-  LayoutGrid,
-  Maximize2,
-  Minimize2,
-  Monitor,
-  PanelRightClose,
-  Play,
-  Plug,
-  Plus,
-  Settings2,
-  SquareTerminal,
-  Target,
-  Workflow,
-  X,
-} from "lucide-react";
-import {
   isWorkstream,
   WORKSPACE_PANEL_WIDTH_DEFAULT,
   isCloudSandboxTerminal,
@@ -34,20 +7,15 @@ import {
   useBotPRs,
   useCloudConfig,
   useCloudSandbox,
-  useFlow,
-  useIssue,
   useIssues,
   useMachines,
   useProjectPRs,
   useShellStore,
   useTargetGit,
   useTargets,
-  useThread,
   useThreadAccess,
-  useThreadLiveStatus,
   useThreadPRs,
   useThreadSandbox,
-  useWakeMachine,
   type Flow,
   type PullRequestInfo,
   type QuestionBlock,
@@ -55,34 +23,12 @@ import {
   type ThreadStreamState,
 } from "@ton618/core";
 import {
-  SlideIndicator,
-  DotGridLoader,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuHint,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-  MENU_ROW_CLASS,
   ErrorBoundary,
   SideSheet,
-  Skeleton,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   cn,
-  prefersReducedMotion,
-  toast,
   usePresence,
   type SideSheetPresentation,
 } from "@ton618/ui";
-import {
-  isMachineAsleep,
-  machineStatusMeta,
-  resolveDisplayStatus,
-} from "../machines/machine-model";
-import { handleTabArrowKey } from "../common/tab-keys";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
 import { CaptainDriveTab } from "../drive";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
@@ -94,26 +40,23 @@ import { useSpawnCrewForIssue } from "./crew-popovers";
 import { DesktopTab } from "./desktop-tab";
 import { isDesktopMenuAvailable } from "./desktop-tab-model";
 import { FilesTab } from "./files-tab";
-import { useWorkingSteps } from "./flow-live";
 import { FlowsTab } from "./flows-tab";
 import { OutcomesTab } from "./outcomes-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
-import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
 import { integrationAttentionCount } from "./integrations-model";
 import { IntegrationsTab } from "./integrations-tab";
-import { IssueStatusIcon } from "./issue-primitives";
 import { IssuesTab, issueListParamsFor, useBotIdentity } from "./issues-tab";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
-import { panelAddMenuEntries } from "./panel-add-menu-model";
-import { compactLastResidentTab } from "./tab-strip-fit";
+import type { PanelAddMenuPage } from "./panel-add-menu-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
-import { canOpenCloudShell, deriveShellTabLabel } from "./shell-model";
+import { canOpenCloudShell } from "./shell-model";
 import { ShellTab } from "./shell-tab";
-import { isLegacySideChatId, useSideChat } from "./side-chat-store";
+import { isLegacySideChatId } from "./side-chat-store";
 import { SideChatTab } from "./side-chat-tab";
 import { SideThreadView } from "./side-thread-view";
+import { WorkspacePanelTabBar } from "./workspace-panel-tabbar";
 import { useThreadReadOnly } from "../thread/thread-read-only";
 import {
   isBotOnlyWorkspacePanelTab,
@@ -132,7 +75,6 @@ import {
   type IssueTabRef,
   type ShellTabId,
   useWorkspacePanelStore,
-  type WorkspacePanelTab,
   type WorkspacePanelTabId,
 } from "./workspace-panel-store";
 
@@ -170,166 +112,6 @@ export interface WorkspacePanelProps {
 }
 
 const PANEL_EXIT_MS = 150;
-
-/**
- * Issue tab label: status icon + code, fixed-width skeleton until the issue loads. A tab
- * opened by code (deep link, older saved tabs) is re-keyed to the issue's id once it loads,
- * so it dedupes with tabs opened from lists (which use the id).
- */
-function IssueTabLabel({
-  issueIdOrCode,
-  onResolved,
-}: {
-  issueIdOrCode: string;
-  onResolved: (from: string, id: string) => void;
-}): React.JSX.Element {
-  const query = useIssue(issueIdOrCode);
-  const issue = query.data?.issue;
-  const resolvedId = issue?.id;
-  React.useEffect(() => {
-    if (resolvedId && resolvedId !== issueIdOrCode) onResolved(issueIdOrCode, resolvedId);
-  }, [resolvedId, issueIdOrCode, onResolved]);
-  if (!issue) {
-    if (query.error) {
-      return <span className="whitespace-nowrap text-muted-foreground-3">Issue</span>;
-    }
-    return <IssueTabLabelSkeleton />;
-  }
-  return (
-    <span className="flex items-center gap-1.5" title={`${issue.code} ${issue.title}`}>
-      <IssueStatusIcon status={issue.needsYou && issue.status !== "done" && issue.status !== "cancelled" ? "needs_you" : issue.status} size={12} />
-      <span className="whitespace-nowrap font-mono tabular-nums">{issue.code}</span>
-    </span>
-  );
-}
-
-/** Flow tab label: live glyph + code, fixed-width skeleton until the flow loads. */
-function FlowTabLabel({ flowIdOrCode }: { flowIdOrCode: string }): React.JSX.Element {
-  const query = useFlow(flowIdOrCode);
-  const flow = query.data?.flow;
-  if (!flow) {
-    if (query.error) return <span className="whitespace-nowrap text-muted-foreground-3">Flow</span>;
-    return <IssueTabLabelSkeleton />;
-  }
-  return <FlowTabLabelLoaded flow={flow} />;
-}
-
-function FlowTabLabelLoaded({ flow }: { flow: Flow }): React.JSX.Element {
-  // Same rule as the run list (TON-151): a step in progress whose crew thread works right now.
-  const working = useWorkingSteps(flow).size > 0 && flow.state === "active";
-  return (
-    <span className="flex items-center gap-1.5" title={`${flow.code} ${flow.title}`}>
-      {working ? (
-        <DotGridLoader size={10} label="Working" className="shrink-0 text-foreground/75" />
-      ) : (
-        <Workflow className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      )}
-      <span className="whitespace-nowrap font-mono tabular-nums">{flow.code}</span>
-    </span>
-  );
-}
-
-/**
- * A side thread tab (TON-163): its title ("Untitled thread" until auto-titled), with the pixel
- * loader while it works. Old local /btw side chats (ids `side_…`) keep their own label.
- */
-function SideTabLabel({
-  threadId,
-  sideId,
-}: {
-  threadId: string;
-  sideId: string;
-}): React.JSX.Element {
-  if (isLegacySideChatId(sideId)) {
-    return <LegacySideChatTabLabel threadId={threadId} sideId={sideId} />;
-  }
-  return <SideThreadTabLabel sideThreadId={sideId} />;
-}
-
-function SideThreadTabLabel({ sideThreadId }: { sideThreadId: string }): React.JSX.Element {
-  const query = useThread(sideThreadId);
-  const side = query.data?.thread;
-  const live = useThreadLiveStatus(sideThreadId, side?.status);
-  const working = Boolean(query.data?.liveActive) || live === "running";
-  const title = side && side.title && side.title !== "New Thread" ? side.title : "Untitled thread";
-  return (
-    <span className="flex max-w-[150px] items-center gap-1" title={title}>
-      {working ? (
-        <DotGridLoader size={9} label="Working" className="shrink-0 text-foreground/75" />
-      ) : (
-        <GitFork className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      )}
-      {side || !query.isLoading ? (
-        <span key={title} className="animate-crossfade-in truncate whitespace-nowrap">{title}</span>
-      ) : (
-        <Skeleton className="h-3 w-20 rounded-sm" />
-      )}
-    </span>
-  );
-}
-
-function LegacySideChatTabLabel({
-  threadId,
-  sideId,
-}: {
-  threadId: string;
-  sideId: string;
-}): React.JSX.Element {
-  const chat = useSideChat(threadId, sideId);
-  const title = chat?.title || "Side chat";
-  const pending = chat?.messages.some((m) => m.status === "pending") ?? false;
-  return (
-    <span className="flex max-w-[130px] items-center gap-1" title={title}>
-      {pending ? (
-        <DotGridLoader size={9} label="Thinking" className="shrink-0 text-foreground/75" />
-      ) : (
-        <CornerDownRight className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      )}
-      <span className="truncate whitespace-nowrap">{title}</span>
-    </span>
-  );
-}
-
-const TAB_META: Record<
-  WorkspacePanelTab,
-  {
-    label: string;
-    Icon: React.ComponentType<{ className?: string }>;
-  }
-> = {
-  overview: { label: "Overview", Icon: LayoutGrid },
-  flows: { label: "Flows", Icon: Workflow },
-  outcomes: { label: "Outcomes", Icon: Target },
-  issues: { label: "Issues", Icon: CircleDot },
-  drive: { label: "Drive", Icon: HardDrive },
-  integrations: { label: "Integrations", Icon: Plug },
-  automations: { label: "Automations", Icon: CalendarClock },
-  files: { label: "Files", Icon: FolderTree },
-  setup: { label: "Setup", Icon: Settings2 },
-  changes: { label: "Changes", Icon: FileDiff },
-  prs: { label: "Pull requests", Icon: GitPullRequest },
-  subagent: { label: "Subagent", Icon: Bot },
-};
-
-const BROWSER_MENU_META = { label: "Browser", Icon: Globe };
-const SHELL_MENU_META = { label: "Shell", Icon: SquareTerminal };
-const DESKTOP_MENU_META = { label: "Desktop", Icon: Monitor };
-
-/** Remote desktop tab label (TON-225): monitor glyph + "Desktop". */
-function DesktopTabLabel(): React.JSX.Element {
-  return (
-    <span className="flex items-center gap-1.5">
-      <Monitor className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      <span className="whitespace-nowrap">Desktop</span>
-    </span>
-  );
-}
-
-/** Tabs never closed from the strip: the resident ones (plus Issues, resident when shown). */
-const NON_CLOSABLE_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
-
-/** Space kept beside a tab scrolled into view, so it clears the strip's edge fade. */
-const TAB_SCROLL_MARGIN = 24;
 
 export function WorkspacePanel({
   threadId,
@@ -387,7 +169,6 @@ export function WorkspacePanel({
   const replaceDesktopTab = useWorkspacePanelStore((s) => s.replaceDesktopTab);
   const closeDesktopTab = useWorkspacePanelStore((s) => s.closeDesktopTab);
 
-  const [menuOpen, setMenuOpen] = React.useState(false);
   /** Expand the panel to fullscreen when viewing a remote desktop from a docked layout. */
   const [desktopExpanded, setDesktopExpanded] = React.useState(false);
   /** Live cwd tooltips reported by Shell tabs ("Shell · /workspace"), keyed by `${threadId}:${tabId}`. */
@@ -398,10 +179,6 @@ export function WorkspacePanel({
   const shellTerminateRef = React.useRef<Map<string, () => void>>(new Map());
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
-  const stripRef = React.useRef<HTMLDivElement>(null);
-  const stripWrapRef = React.useRef<HTMLDivElement>(null);
-  /** Integrations shows its icon instead of its label when that is what makes the strip fit. */
-  const [compactIntegrations, setCompactIntegrations] = React.useState(false);
   /** Outcome open in the Outcomes tab's detail view (null = the list). */
   const [outcomeFocus, setOutcomeFocus] = React.useState<string | null>(null);
 
@@ -551,7 +328,6 @@ export function WorkspacePanel({
   // Cloud machine resolution for `+` menu status & Wake action
   const targetsQuery = useTargets({ enabled: mounted && Boolean(thread?.targetId) });
   const machinesQuery = useMachines(undefined, { enabled: mounted });
-  const wakeMachine = useWakeMachine();
 
   const boundMachine = React.useMemo(() => {
     if (!thread?.targetId) return undefined;
@@ -564,55 +340,6 @@ export function WorkspacePanel({
     return machines.find((m) => m.targetId && m.targetId === thread.targetId);
   }, [thread?.targetId, targetsQuery.data, machinesQuery.data]);
 
-  const boundMachineStatus = boundMachine
-    ? resolveDisplayStatus(boundMachine)
-    : undefined;
-  const boundMachineMeta = boundMachine ? machineStatusMeta(boundMachine) : undefined;
-
-  // Keep the selected tab in view when the strip overflows (narrow panels, many issue tabs).
-  const selectedTab = panelState.activeTab;
-  React.useLayoutEffect(() => {
-    const strip = stripRef.current;
-    if (!mounted || !strip || strip.scrollWidth <= strip.clientWidth) return;
-    const el = strip.querySelector<HTMLElement>(`[data-indicator-key="${CSS.escape(selectedTab)}"]`);
-    if (!el) return;
-    const left = el.offsetLeft - TAB_SCROLL_MARGIN;
-    const right = el.offsetLeft + el.offsetWidth + TAB_SCROLL_MARGIN - strip.clientWidth;
-    const target = left < strip.scrollLeft ? left : right > strip.scrollLeft ? right : null;
-    if (target === null) return;
-    strip.scrollTo({ left: Math.max(0, target), behavior: prefersReducedMotion() ? "auto" : "smooth" });
-  }, [mounted, selectedTab]);
-
-  // At the default panel width the resident tabs and "+" must fit without clipping (TON-176):
-  // if the strip would still overflow after the tighter padding, Integrations (the last resident
-  // tab) shows its icon. The decision uses the tab's full-label width in both forms, so it never
-  // flips back and forth; when even the icon doesn't fit, the strip scrolls with its edge fade.
-  const stripShape = `${panelState.openTabs.join("|")}:${openIssueCount}:${integrationAttention}`;
-  React.useLayoutEffect(() => {
-    const wrap = stripWrapRef.current;
-    const strip = stripRef.current;
-    if (!mounted || !isBot || !wrap || !strip) return;
-    const measure = () => {
-      const tab = strip.querySelector<HTMLElement>('[data-tab="integrations"]');
-      const label = tab?.querySelector<HTMLElement>('[data-slot="wtab-label"]');
-      if (!tab || !label) return;
-      const icon = parseFloat(getComputedStyle(wrap).getPropertyValue("--icon-sm")) || 15;
-      const labelWidth = label.scrollWidth;
-      const tabRight = tab.offsetLeft + tab.offsetWidth;
-      const fullRight = tab.dataset.compact === "true" ? tabRight - icon + labelWidth : tabRight;
-      const plus = wrap.querySelector<HTMLElement>('[data-slot="workspace-panel-add"]');
-      const available = wrap.clientWidth - (plus?.offsetWidth ?? 28) - 4;
-      const next = compactLastResidentTab({ fullRight, labelExtra: labelWidth - icon, available });
-      setCompactIntegrations((prev) => (prev === next ? prev : next));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(wrap);
-    strip.querySelectorAll("[data-tab]").forEach((n) => ro.observe(n));
-    return () => ro.disconnect();
-  }, [mounted, isBot, stripShape]);
-
   if (!mounted) return null;
 
   // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
@@ -623,8 +350,6 @@ export function WorkspacePanel({
     (teamCaptain && panelState.activeTab === "outcomes")
       ? "overview"
       : panelState.activeTab;
-  // Roving tabindex: the selected tab is the tablist's one Tab stop (the first tab if none is).
-  const rovingTab = visibleTabs.includes(activeTab) ? activeTab : visibleTabs[0];
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
@@ -634,23 +359,42 @@ export function WorkspacePanel({
     activeDesktopId && desktopExpanded && presentation === "docked"
       ? "fullscreen"
       : presentation;
-  const menuEntries = panelAddMenuEntries({
-    isBot,
-    visibleTabs,
-    subagentCount,
-    openPRCount,
-    changedCount,
-    hasCheckout,
-    browserAvailable: browserAvailable && Boolean(onOpenBrowser),
-    shellAvailable,
-    desktopAvailable,
-  });
-  const openMenuPage = (id: (typeof menuEntries)[number]["id"]) => {
-    setMenuOpen(false);
+  const openMenuPage = (id: PanelAddMenuPage) => {
     if (id === "browser") onOpenBrowser?.();
     else if (id === "shell") handleOpenShell();
     else if (id === "desktop") openDesktopTab(threadId, liveSandbox?.id ?? null, defaults);
     else openTab(threadId, id, defaults);
+  };
+  const handleCloseTab = (tab: WorkspacePanelTabId) => {
+    const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
+    const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
+    const flowRef = isFlowTabId(tab) ? parseFlowTabId(tab) : null;
+    const shellRef = isShellTabId(tab) ? parseShellTabId(tab) : null;
+    const desktopRef = isDesktopTabId(tab) ? parseDesktopTabId(tab) : null;
+    if (issueRef) closeIssueTab(threadId, issueRef, defaults);
+    else if (sideRef) closeSideTab(threadId, sideRef, defaults);
+    else if (flowRef) closeFlowTab(threadId, flowRef, defaults);
+    else if (shellRef && isShellTabId(tab)) {
+      const k = `${threadId}:${tab}`;
+      shellTerminateRef.current.get(k)?.();
+      shellTerminateRef.current.delete(k);
+      setShellTooltips((prev) => {
+        if (!(k in prev)) return prev;
+        const { [k]: _removed, ...rest } = prev;
+        return rest;
+      });
+      setActivatedShellKeys((prev) => {
+        if (!(k in prev)) return prev;
+        const { [k]: _removed, ...rest } = prev;
+        return rest;
+      });
+      closeShellTab(threadId, tab, defaults);
+    } else if (desktopRef) {
+      setDesktopExpanded(false);
+      closeDesktopTab(threadId, desktopRef, defaults);
+    } else {
+      closeTab(threadId, tab, defaults);
+    }
   };
 
   const handleJumpToRequest = (flow: Flow) => {
@@ -687,293 +431,34 @@ export function WorkspacePanel({
       className={cn(!leaving && "glass-workspace-panel-enter", className)}
     >
       {/* Hairline h-11 tab bar aligned cleanly with TopBar */}
-      <div
-        data-slot="workspace-panel-tabbar"
-        className="@container/wtabs flex h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2"
-      >
-        {isFullscreen && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Back to thread"
-            className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground"
-          >
-            <ChevronLeft className="size-4" />
-          </button>
-        )}
-
-        <div ref={stripWrapRef} className="flex min-w-0 flex-1 items-center gap-1">
-        <div
-          ref={stripRef}
-          role="tablist"
-          aria-label="Workspace views"
-          data-slot="workspace-panel-strip"
-          className="no-scrollbar scroll-fade-x relative flex min-w-0 items-center gap-1 overflow-x-auto [--scroll-fade-ramp:24px] @max-[440px]/wtabs:gap-0"
-        >
-          {/* One plate slides to the selected tab instead of each tab swapping its fill (TON-161). */}
-          <SlideIndicator
-            activeKey={activeTab}
-            className="inset-y-0 my-auto h-7 rounded-md bg-secondary shadow-[inset_0_0_0_0.5px_var(--border-2)]"
-          />
-          {visibleTabs.map((tab) => {
-            const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
-            const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
-            const flowRef = isFlowTabId(tab) ? parseFlowTabId(tab) : null;
-            const shellRef = isShellTabId(tab) ? parseShellTabId(tab) : null;
-            const desktopRef = isDesktopTabId(tab) ? parseDesktopTabId(tab) : null;
-            const meta =
-              issueRef || sideRef || flowRef || shellRef || desktopRef
-                ? null
-                : TAB_META[tab as WorkspacePanelTab];
-            if (!issueRef && !sideRef && !flowRef && !shellRef && !desktopRef && !meta) return null;
-            const shellKey = `${threadId}:${tab}`;
-            const shellLabel = shellRef ? deriveShellTabLabel(shellRef.instance) : null;
-            const shellTooltip = shellRef ? (shellTooltips[shellKey] ?? shellLabel ?? "Shell") : null;
-            const label =
-              meta?.label ??
-              issueRef ??
-              flowRef ??
-              shellLabel ??
-              (desktopRef ? "Desktop" : sideRef ? "Side thread" : "Tab");
-            const selected = activeTab === tab;
-            const closeable = !NON_CLOSABLE_TABS.includes(tab);
-            const showIssueCount = tab === "issues" && openIssueCount > 0;
-            const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
-            const compact = tab === "integrations" && isBot && compactIntegrations;
-
-            return (
-              <div
-                key={tab}
-                role="presentation"
-                data-tab={tab}
-                data-indicator-key={tab}
-                data-compact={compact ? "true" : undefined}
-                title={compact ? label : undefined}
-                className={cn(
-                  "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-md text-[12px] font-medium transition-colors",
-                  // Under 440px of tab bar (the 400px default panel) the padding tightens so the
-                  // five resident tabs and "+" fit; narrower still, the strip scrolls (TON-176).
-                  closeable ? "pl-2 pr-1 @max-[440px]/wtabs:pl-1.5" : "px-2 @max-[440px]/wtabs:px-1.5",
-                  selected
-                    ? "text-foreground"
-                    : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
-                )}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  tabIndex={tab === rovingTab ? 0 : -1}
-                  onClick={() => setActiveTab(threadId, tab, defaults)}
-                  onKeyDown={handleTabArrowKey}
-                  className="flex cursor-pointer items-center gap-1.5 outline-none"
-                >
-                  {issueRef ? (
-                    <IssueTabLabel issueIdOrCode={issueRef} onResolved={handleIssueTabResolved} />
-                  ) : sideRef ? (
-                    <SideTabLabel threadId={threadId} sideId={sideRef} />
-                  ) : flowRef ? (
-                    <FlowTabLabel flowIdOrCode={flowRef} />
-                  ) : shellRef ? (
-                    <span className="flex max-w-[140px] items-center gap-1.5" title={shellTooltip ?? "Shell"}>
-                      <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-                      <span className="truncate whitespace-nowrap">{shellLabel}</span>
-                    </span>
-                  ) : desktopRef ? (
-                    <DesktopTabLabel />
-                  ) : (
-                    <>
-                      {compact && meta && <meta.Icon className="size-(--icon-sm) shrink-0" aria-hidden />}
-                      <span data-slot="wtab-label" className={compact ? "sr-only" : "whitespace-nowrap"}>
-                        {label}
-                      </span>
-                    </>
-                  )}
-                  {showIssueCount && (
-                    <span className="rounded-sm bg-card/80 px-1 py-px text-[10px] leading-none text-muted-foreground-2 tabular-nums">
-                      {openIssueCount}
-                    </span>
-                  )}
-                  {showIntegrationCount && (
-                    <span className="rounded-sm bg-card/80 px-1 py-px text-[10px] leading-none text-muted-foreground-2 tabular-nums">
-                      {integrationAttention}
-                    </span>
-                  )}
-                </button>
-                {closeable && (
-                  <button
-                    type="button"
-                    aria-label={`Close ${label} tab`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (issueRef) closeIssueTab(threadId, issueRef, defaults);
-                      else if (sideRef) closeSideTab(threadId, sideRef, defaults);
-                      else if (flowRef) closeFlowTab(threadId, flowRef, defaults);
-                      else if (shellRef && isShellTabId(tab)) {
-                        const k = `${threadId}:${tab}`;
-                        shellTerminateRef.current.get(k)?.();
-                        shellTerminateRef.current.delete(k);
-                        setShellTooltips((prev) => {
-                          if (!(k in prev)) return prev;
-                          const { [k]: _removed, ...rest } = prev;
-                          return rest;
-                        });
-                        setActivatedShellKeys((prev) => {
-                          if (!(k in prev)) return prev;
-                          const { [k]: _removed, ...rest } = prev;
-                          return rest;
-                        });
-                        closeShellTab(threadId, tab, defaults);
-                      } else if (desktopRef) {
-                        setDesktopExpanded(false);
-                        closeDesktopTab(threadId, desktopRef, defaults);
-                      } else closeTab(threadId, tab, defaults);
-                    }}
-                    className={cn(
-                      "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary-hover hover:text-foreground",
-                      selected
-                        ? "opacity-75 hover:opacity-100"
-                        : "opacity-0 group-hover/wtab:opacity-100 focus-visible:opacity-100",
-                    )}
-                  >
-                    <X className="size-2.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-
-        </div>
-
-          {/* `+`: a short list of pages (TON-176), single-line rows, plus the cloud machine status. */}
-          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <DropdownMenuTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label="Open panel view"
-                  title="Open view"
-                  data-slot="workspace-panel-add"
-                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/60 hover:text-foreground"
-                />
-              }
-            >
-              <Plus className="size-3.5" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="bottom" align="start" className="w-56" data-slot="workspace-panel-add-menu">
-              {onNewSideThread && (
-                <>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onNewSideThread();
-                    }}
-                  >
-                    <GitFork aria-hidden />
-                    <span className="min-w-0 flex-1 truncate">New side thread</span>
-                    <DropdownMenuShortcut className="font-mono text-[11px]">/side</DropdownMenuShortcut>
-                  </DropdownMenuItem>
-                  {menuEntries.length > 0 && <DropdownMenuSeparator />}
-                </>
-              )}
-              {menuEntries.map((entry) => {
-                const meta =
-                  entry.id === "browser"
-                    ? BROWSER_MENU_META
-                    : entry.id === "shell"
-                      ? SHELL_MENU_META
-                      : entry.id === "desktop"
-                        ? DESKTOP_MENU_META
-                        : TAB_META[entry.id];
-                const Icon = meta.Icon;
-                return (
-                  <DropdownMenuItem key={entry.id} data-page={entry.id} onClick={() => openMenuPage(entry.id)}>
-                    <Icon aria-hidden />
-                    <span className="min-w-0 flex-1 truncate">{entry.id === "subagent" ? "Subagents" : meta.label}</span>
-                    {entry.count !== undefined && <DropdownMenuShortcut>{entry.count}</DropdownMenuShortcut>}
-                  </DropdownMenuItem>
-                );
-              })}
-
-              {boundMachine && boundMachineMeta && boundMachineStatus && (
-                <>
-                  <DropdownMenuSeparator />
-                  <div
-                    className={MENU_ROW_CLASS}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <Cloud aria-hidden />
-                    <span className="min-w-0 flex-1 truncate">{boundMachine.name}</span>
-                    {(isMachineAsleep(boundMachineStatus) || boundMachineStatus === "error") ? (
-                      <button
-                        type="button"
-                        disabled={wakeMachine.isPending}
-                        onClick={() => {
-                          wakeMachine.mutate(boundMachine.id, {
-                            onSuccess: () => toast.success(`Waking ${boundMachine.name}`),
-                            onError: (err) => toast.error(err.message),
-                          });
-                        }}
-                        className="ml-auto inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-caption text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50"
-                      >
-                        <Play className="size-2.5 fill-current" />
-                        Wake
-                      </button>
-                    ) : (
-                      <DropdownMenuHint className="flex items-center gap-1.5">
-                        {boundMachineStatus === "waking" || boundMachineStatus === "starting" ? (
-                          <DotGridLoader size={8} label={boundMachineMeta.label} />
-                        ) : (
-                          <span className={cn("size-1.5 shrink-0 rounded-full", boundMachineMeta.dotClass)} />
-                        )}
-                        {boundMachineMeta.label}
-                      </DropdownMenuHint>
-                    )}
-                  </div>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-
-        {/* Expand/restore button for Desktop tab when docked */}
-        {activeDesktopId && presentation === "docked" && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  onClick={() => setDesktopExpanded((v) => !v)}
-                  aria-label={desktopExpanded ? "Restore panel width" : "Expand desktop"}
-                  data-slot="workspace-panel-expand"
-                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
-                />
-              }
-            >
-              {desktopExpanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{desktopExpanded ? "Exit full screen" : "Full screen"}</TooltipContent>
-          </Tooltip>
-        )}
-
-        {/* Collapse button */}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Hide workspace panel"
-                data-slot="workspace-panel-collapse"
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground"
-              />
-            }
-          >
-            <PanelRightClose className="size-4" />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Hide panel</TooltipContent>
-        </Tooltip>
-      </div>
+      <WorkspacePanelTabBar
+        threadId={threadId}
+        isBot={isBot}
+        isFullscreen={isFullscreen}
+        presentation={presentation}
+        visibleTabs={visibleTabs}
+        activeTab={activeTab}
+        activeDesktopId={activeDesktopId}
+        desktopExpanded={desktopExpanded}
+        onToggleDesktopExpanded={() => setDesktopExpanded((v) => !v)}
+        openIssueCount={openIssueCount}
+        integrationAttention={integrationAttention}
+        subagentCount={subagentCount}
+        openPRCount={openPRCount}
+        changedCount={changedCount}
+        hasCheckout={hasCheckout}
+        browserAvailable={browserAvailable && Boolean(onOpenBrowser)}
+        shellAvailable={shellAvailable}
+        desktopAvailable={desktopAvailable}
+        shellTooltips={shellTooltips}
+        boundMachine={boundMachine}
+        onSelectTab={(tab) => setActiveTab(threadId, tab, defaults)}
+        onCloseTab={handleCloseTab}
+        onIssueTabResolved={handleIssueTabResolved}
+        onOpenMenuPage={openMenuPage}
+        onNewSideThread={onNewSideThread ? () => onNewSideThread() : undefined}
+        onClose={onClose}
+      />
 
       {/* Live Shell tabs stay mounted once activated so scrollback and PTY sessions survive tab switches,
           without waking sleeping sandboxes in the background for inactive persisted tabs. */}

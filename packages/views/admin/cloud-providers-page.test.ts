@@ -1,38 +1,35 @@
 import { describe, expect, test } from "bun:test";
 import { fixtureE2BCapabilities, fixtureFsOnlyCapabilities } from "@ton618/core/fixtures/cloud";
-import { buildCapabilityChips } from "./cloud-providers-page";
+import {
+  formatCapabilityDetails,
+  formatCapabilitySummary,
+} from "./cloud-providers-page";
 
-describe("buildCapabilityChips", () => {
-  test("lists interactive PTY/Desktop/Ports chips first with desktop port when enabled", () => {
-    const chips = buildCapabilityChips(fixtureE2BCapabilities);
-    expect(chips.slice(0, 3)).toEqual([
-      { key: "pty", label: "PTY", kind: "interactive", enabled: true },
-      { key: "desktop", label: "Desktop :6080", kind: "interactive", enabled: true },
-      { key: "ports", label: "Ports", kind: "interactive", enabled: true },
-    ]);
-    expect(chips.map((c) => c.label)).toContain("Snapshots (mem)");
-    expect(chips.map((c) => c.label)).toContain("Pause (mem)");
-    expect(chips.map((c) => c.label)).toContain("microvm");
+describe("cloud provider capabilities line (UI-REVIEW B)", () => {
+  test("formats enabled capabilities as one quiet dot-separated text line", () => {
+    expect(formatCapabilitySummary(fixtureE2BCapabilities)).toBe(
+      "PTY · Desktop · Ports · Snapshots · Pause · Metrics · Logs",
+    );
+    expect(formatCapabilityDetails(fixtureE2BCapabilities)).toBe(
+      "PTY · Desktop :6080 · Ports · Snapshots (mem) · Pause (mem) · Metrics · Logs · microvm",
+    );
   });
 
-  test("marks missing desktop capability clearly while keeping enabled PTY and Ports", () => {
-    const chips = buildCapabilityChips(fixtureFsOnlyCapabilities);
-    expect(chips.slice(0, 3)).toEqual([
-      { key: "pty", label: "PTY", kind: "interactive", enabled: true },
-      { key: "desktop", label: "No desktop", kind: "interactive", enabled: false },
-      { key: "ports", label: "Ports", kind: "interactive", enabled: true },
-    ]);
-    expect(chips.map((c) => c.label)).toContain("Pause (fs)");
-    expect(chips.map((c) => c.label)).toContain("container");
-    expect(chips.map((c) => c.label)).not.toContain("Metrics");
+  test("omits disabled capabilities instead of printing negative chips", () => {
+    expect(formatCapabilitySummary(fixtureFsOnlyCapabilities)).toBe(
+      "PTY · Ports · Snapshots · Pause · Logs",
+    );
+    expect(formatCapabilityDetails(fixtureFsOnlyCapabilities)).toBe(
+      "PTY · Ports · Snapshots · Pause (fs) · Logs · container",
+    );
   });
 
   test("handles bare local provider with no interactive capabilities or isolation", () => {
-    const chips = buildCapabilityChips({
+    const bare = {
       id: "fake",
       label: "Local test sandbox",
       available: true,
-      isolation: "none",
+      isolation: "none" as const,
       pause: true,
       memoryPause: false,
       snapshots: true,
@@ -42,12 +39,8 @@ describe("buildCapabilityChips", () => {
       pty: false,
       desktop: false,
       ports: false,
-    });
-    expect(chips.slice(0, 3)).toEqual([
-      { key: "pty", label: "No PTY", kind: "interactive", enabled: false },
-      { key: "desktop", label: "No desktop", kind: "interactive", enabled: false },
-      { key: "ports", label: "No ports", kind: "interactive", enabled: false },
-    ]);
-    expect(chips.map((c) => c.key)).not.toContain("isolation");
+    };
+    expect(formatCapabilitySummary(bare)).toBe("Snapshots · Pause");
+    expect(formatCapabilityDetails(bare)).toBe("Snapshots · Pause (fs)");
   });
 });

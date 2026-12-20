@@ -4,6 +4,7 @@ import type { AdminOverview, AdminRange, TelemetryEvent } from "@ton618/core";
 import { useAdminOverview, useAdminStorage, useHealth } from "@ton618/core";
 import { Button, Skeleton, cn } from "@ton618/ui";
 import { resolveStorageDisplay } from "../common/storage-format";
+import { StorageStatusIndicator } from "../common/storage-status";
 import {
   ADMIN_RANGES,
   countAwake,
@@ -214,7 +215,7 @@ export function AdminOverviewPage(): React.JSX.Element {
       <div className="-mt-3 flex h-4 items-center gap-1.5 text-micro text-muted-foreground-2">
         <span>{range === "24h" ? "Last 24 hours" : range === "7d" ? "Last 7 days" : "Last 30 days"}</span>
         <span>· refreshes every 15s</span>
-        {query.isError && <span className="text-destructive">· {query.error.message}</span>}
+        {query.isError && <span className="text-muted-foreground-1">· {query.error.message}</span>}
       </div>
 
       <div
@@ -229,16 +230,6 @@ export function AdminOverviewPage(): React.JSX.Element {
         ) : (
           <>
             <div className="flex min-w-0 items-center gap-2">
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 shrink-0 rounded-full",
-                  !storage.known
-                    ? "bg-muted-foreground-3"
-                    : storage.ok
-                      ? "bg-success"
-                      : "bg-destructive",
-                )}
-              />
               <span className="shrink-0 text-muted-foreground-2">Object storage</span>
               <span className="shrink-0 font-medium text-foreground">{storage.providerLabel}</span>
               {storage.target ? (
@@ -255,27 +246,18 @@ export function AdminOverviewPage(): React.JSX.Element {
                 </>
               ) : null}
               {storage.error ? (
-                <span className="min-w-0 truncate text-micro text-destructive" title={storage.error}>
-                  {storage.error}
+                <span className="min-w-0 truncate text-micro text-muted-foreground-2" title={storage.error}>
+                  · {storage.error}
                 </span>
               ) : null}
             </div>
-            <div className="flex shrink-0 items-center gap-2 tabular-nums text-micro text-muted-foreground-2">
-              {storage.known && typeof storage.latencyMs === "number" ? (
-                <span>{storage.latencyMs}ms</span>
-              ) : null}
-              <span
-                className={cn(
-                  "font-medium",
-                  !storage.known
-                    ? "text-muted-foreground-2"
-                    : storage.ok
-                      ? "text-success"
-                      : "text-destructive",
-                )}
-              >
-                {!storage.known ? "Unconfigured" : storage.ok ? "Healthy" : "Degraded"}
-              </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <StorageStatusIndicator
+                known={storage.known}
+                ok={storage.ok}
+                latencyMs={storage.latencyMs}
+                className="text-micro"
+              />
               <Button
                 type="button"
                 variant="ghost"

@@ -11,9 +11,13 @@ import {
   driveParentPath,
   driveQuotaRatio,
   formatDriveBytes,
+  formatDriveFolderCount,
+  formatDriveFooterSummary,
   isOwnerUploadsEntry,
   isVirtualOwnerUploadsEntry,
+  partitionDriveEntries,
   partitionOverviewDrive,
+  shouldShowDriveQuotaBar,
   withOwnerUploadsFolder,
 } from "./drive-model";
 
@@ -81,7 +85,7 @@ describe("drive-model", () => {
     expect(driveExtensionBadge("Makefile")).toBe("FILE");
   });
 
-  test("partitionOverviewDrive selects up to 4 image thumbnails and 4 recent rows", () => {
+  test("partitionOverviewDrive selects up to 4 image thumbnails and 3 recent rows by default", () => {
     const items = [
       makeEntry({ id: "1", name: "a.png", path: "a.png", mimeType: "image/png" }),
       makeEntry({ id: "2", name: "b.md", path: "b.md", mimeType: "text/markdown" }),
@@ -91,7 +95,32 @@ describe("drive-model", () => {
     ];
     const { images, rows } = partitionOverviewDrive(items);
     expect(images.map((i) => i.id)).toEqual(["1", "3", "5"]);
-    expect(rows.map((i) => i.id)).toEqual(["1", "2", "3", "4"]);
+    expect(rows.map((i) => i.id)).toEqual(["1", "2", "3"]);
+  });
+
+  test("partitionDriveEntries separates folders above files and formats folder counts", () => {
+    const entries = [
+      makeEntry({ id: "f1", kind: "folder", name: "renders", path: "renders", itemCount: 3 }),
+      makeEntry({ id: "a1", kind: "file", name: "readme.md", path: "readme.md" }),
+      makeEntry({ id: "f2", kind: "folder", name: "specs", path: "specs", itemCount: 0 }),
+    ];
+    const { folders, files } = partitionDriveEntries(entries);
+    expect(folders.map((e) => e.id)).toEqual(["f1", "f2"]);
+    expect(files.map((e) => e.id)).toEqual(["a1"]);
+    expect(formatDriveFolderCount(0)).toBe("0 items");
+    expect(formatDriveFolderCount(1)).toBe("1 item");
+    expect(formatDriveFolderCount(5)).toBe("5 items");
+    expect(formatDriveFolderCount(undefined)).toBe("");
+  });
+
+  test("Drive footer uses one quiet line and shows quota bar strictly above 50%", () => {
+    expect(formatDriveFooterSummary(143 * 1024, 2 * 1024 * 1024 * 1024)).toBe("143 KB used · 2 GB limit");
+    expect(formatDriveFooterSummary(143 * 1024, 0)).toBe("143 KB used");
+    expect(shouldShowDriveQuotaBar(0, 100)).toBe(false);
+    expect(shouldShowDriveQuotaBar(50, 100)).toBe(false);
+    expect(shouldShowDriveQuotaBar(51, 100)).toBe(true);
+    expect(shouldShowDriveQuotaBar(10, 100, 60)).toBe(true);
+    expect(shouldShowDriveQuotaBar(100, 0)).toBe(false);
   });
 
   test("Owner uploads folder label, breadcrumbs, and root placement", () => {

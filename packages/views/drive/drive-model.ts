@@ -149,6 +149,45 @@ export function driveQuotaRatio(usedBytes: number, quotaBytes: number): number {
   return Math.max(0, Math.min(1, usedBytes / quotaBytes));
 }
 
+/** Drive tab footer hides the quota bar until workspace usage passes 50% (UI-REVIEW B). */
+export const DRIVE_QUOTA_BAR_THRESHOLD = 0.5;
+
+export function shouldShowDriveQuotaBar(
+  workspaceUsedBytes: number,
+  quotaBytes: number,
+  usedBytes = 0,
+): boolean {
+  if (!quotaBytes || quotaBytes <= 0) return false;
+  return driveQuotaRatio(Math.max(workspaceUsedBytes, usedBytes), quotaBytes) > DRIVE_QUOTA_BAR_THRESHOLD;
+}
+
+/** One quiet Drive footer line: "143 KB used · 2 GB limit" (or "143 KB used" when uncapped). */
+export function formatDriveFooterSummary(usedBytes: number, quotaBytes: number): string {
+  const used = formatDriveBytes(usedBytes);
+  if (!quotaBytes || quotaBytes <= 0) return `${used} used`;
+  return `${used} used · ${formatDriveBytes(quotaBytes)} limit`;
+}
+
+/** Separate folders from files while preserving order (folders render as compact rows above the file grid). */
+export function partitionDriveEntries(
+  entries: readonly DriveEntry[],
+): { folders: DriveEntry[]; files: DriveEntry[] } {
+  const folders: DriveEntry[] = [];
+  const files: DriveEntry[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "folder") folders.push(entry);
+    else files.push(entry);
+  }
+  return { folders, files };
+}
+
+/** Compact item-count label for a Drive folder row ("0 items", "1 item", "3 items"). */
+export function formatDriveFolderCount(count?: number): string {
+  if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return "";
+  const n = Math.floor(count);
+  return `${n} ${n === 1 ? "item" : "items"}`;
+}
+
 /** Top-level folder where owner chat pastes/uploads land (`owner/YYYY-MM-DD/<name>`, TON-239). */
 export const OWNER_UPLOADS_DIR = "owner";
 export const OWNER_UPLOADS_LABEL = "Owner uploads";
@@ -202,6 +241,7 @@ export function withOwnerUploadsFolder(
     kind: "folder",
     sizeBytes: 0,
     version: 0,
+    itemCount: 0,
     createdAt: "",
     updatedAt: "",
   };
@@ -242,7 +282,7 @@ export function driveMarkdownSnippet(
 export function partitionOverviewDrive(
   recent: readonly DriveEntry[],
   maxThumbs = 4,
-  maxRows = 4,
+  maxRows = 3,
 ): { images: DriveEntry[]; rows: DriveEntry[] } {
   const files = recent.filter((e) => e.kind === "file");
   const images = files.filter((e) => classifyDriveEntry(e) === "image").slice(0, maxThumbs);

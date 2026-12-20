@@ -3,16 +3,24 @@ import type { WorkspacePanelTab } from "./workspace-panel-store";
 /** A page the `+` menu opens: a panel tab, the thread's live browser, or an interactive cloud shell/desktop. */
 export type PanelAddMenuPage = WorkspacePanelTab | "browser" | "shell" | "desktop";
 
+export type PanelAddMenuGroupId = "views" | "machine";
+
 export interface PanelAddMenuEntry {
   id: PanelAddMenuPage;
   /** Muted count on the right of the row (only set when above zero). */
   count?: number;
 }
 
+export interface PanelAddMenuGroup {
+  id: PanelAddMenuGroupId;
+  entries: PanelAddMenuEntry[];
+}
+
 export interface PanelAddMenuInput {
   isBot: boolean;
-  /** Tabs the strip shows right now (the menu never repeats a resident one). */
+  /** Tabs the strip shows right now. */
   visibleTabs: readonly string[];
+  openIssueCount?: number;
   subagentCount: number;
   openPRCount: number;
   changedCount: number;
@@ -25,45 +33,54 @@ export interface PanelAddMenuInput {
   desktopAvailable?: boolean;
 }
 
-/** Tabs that cannot be closed: once in the strip they never need a menu row. */
-const RESIDENT_TABS: readonly string[] = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
-
 function withCount(id: PanelAddMenuPage, n: number): PanelAddMenuEntry {
   return n > 0 ? { id, count: n } : { id };
 }
 
 /**
- * The pages below "New side thread" in the panel's `+` menu (TON-176), a short list like a side
- * pane's "New tab": no tab that is always in the strip, Subagents only when there are any,
- * Changes only with a checkout. Captains: Automations, Pull requests, Subagents, Files, Changes,
- * Setup. Other threads: Subagents, Files, Changes, Pull requests, Browser.
+ * Grouped entries below "New side thread" in the right pane's `+` menu (UI-REVIEW B):
+ * 1. New side thread (rendered by WorkspacePanelTabBar above these groups)
+ * 2. Views: Issues / Files / Pull requests / Drive (+ contextual Changes, Automations, Subagents, Setup, Browser)
+ * 3. Machine: Shell / Desktop (separated by a quiet hairline; hidden when provider lacks the capability)
  */
-export function panelAddMenuEntries(input: PanelAddMenuInput): PanelAddMenuEntry[] {
-  const subagents = input.subagentCount > 0 ? [withCount("subagent", input.subagentCount)] : [];
+export function panelAddMenuGroups(input: PanelAddMenuInput): PanelAddMenuGroup[] {
+  const issues = withCount("issues", input.openIssueCount ?? 0);
+  const prs = withCount("prs", input.openPRCount);
   const changes = input.hasCheckout ? [withCount("changes", input.changedCount)] : [];
-  const shell = input.shellAvailable ? [{ id: "shell" as const }] : [];
-  const desktop = input.desktopAvailable ? [{ id: "desktop" as const }] : [];
-  const entries: PanelAddMenuEntry[] = input.isBot
+  const subagents = input.subagentCount > 0 ? [withCount("subagent", input.subagentCount)] : [];
+
+  const views: PanelAddMenuEntry[] = input.isBot
     ? [
-        { id: "automations" },
-        withCount("prs", input.openPRCount),
-        ...subagents,
+        issues,
         { id: "files" },
+        prs,
+        { id: "drive" },
         ...changes,
-        ...shell,
-        ...desktop,
+        { id: "automations" },
+        ...subagents,
         { id: "setup" },
       ]
     : [
-        // A plain thread without a project has no Issues tab in its strip; keep a way in.
-        ...(input.visibleTabs.includes("issues") ? [] : [{ id: "issues" as const }]),
-        ...subagents,
+        issues,
         { id: "files" },
+        prs,
         ...changes,
-        withCount("prs", input.openPRCount),
-        ...shell,
-        ...desktop,
+        ...subagents,
         ...(input.browserAvailable ? [{ id: "browser" as const }] : []),
       ];
-  return entries.filter((e) => !(RESIDENT_TABS.includes(e.id) && input.visibleTabs.includes(e.id)));
+
+  const machine: PanelAddMenuEntry[] = [
+    ...(input.shellAvailable ? [{ id: "shell" as const }] : []),
+    ...(input.desktopAvailable ? [{ id: "desktop" as const }] : []),
+  ];
+
+  const groups: PanelAddMenuGroup[] = [];
+  if (views.length > 0) groups.push({ id: "views", entries: views });
+  if (machine.length > 0) groups.push({ id: "machine", entries: machine });
+  return groups;
+}
+
+/** Flat ordered entries across all groups below "New side thread". */
+export function panelAddMenuEntries(input: PanelAddMenuInput): PanelAddMenuEntry[] {
+  return panelAddMenuGroups(input).flatMap((group) => group.entries);
 }
