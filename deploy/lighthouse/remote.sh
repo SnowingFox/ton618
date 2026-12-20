@@ -203,9 +203,16 @@ verify_cloudflared_preview_ingress() {
     return 1
   fi
   python3 -I - "$cfg" "$host" <<'PY' && return 0
-import re, sys
+import fnmatch, re, sys
 
-cfg_path, prod_host = sys.argv[1], sys.argv[2].strip().lower()
+cfg_path, prod_host = sys.argv[1], sys.argv[2].strip().lower().rstrip(".")
+
+def host_matches(rule_host: str, target: str) -> bool:
+    rh = rule_host.strip().lower().rstrip(".")
+    th = target.strip().lower().rstrip(".")
+    if not rh:
+        return True  # cloudflared catch-all rule with no hostname matches everything
+    return rh == th or fnmatch.fnmatchcase(th, rh)
 
 def unquote(val: str) -> str:
     val = val.strip()
@@ -284,19 +291,19 @@ if not rules:
     sys.exit(2)
 
 for idx, rule in enumerate(rules):
-    rh = rule["hostname"].strip().lower()
-    if rh and rh != prod_host:
+    rh = rule["hostname"].strip().lower().rstrip(".")
+    if not host_matches(rh, prod_host):
         continue
     pat = rule["path"].strip()
     svc = rule["service"].strip().rstrip("/")
-    if rh == prod_host and is_valid_preview_path(pat):
+    if rh and is_valid_preview_path(pat):
         if svc != "http://127.0.0.1:8000":
             sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} routes /sandbox-preview to {svc!r} instead of 'http://127.0.0.1:8000'.\n")
             sys.exit(4)
         sys.exit(0)
-    # Every earlier rule matching prod_host (or wildcard host) MUST be a strictly disjoint
-    # anchored literal top-level prefix excluding "sandbox-preview".
-    if rh == prod_host and is_disjoint_literal_prefix(pat):
+    # Every earlier rule matching prod_host (exact, wildcard like *.ai-skills.sh, or empty catch-all)
+    # MUST be a strictly disjoint anchored literal top-level prefix excluding "sandbox-preview".
+    if rh and is_disjoint_literal_prefix(pat):
         continue
     sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} (hostname={rh!r}, path={pat!r}, service={svc!r}) precedes the /sandbox-preview rule and is not a provably disjoint literal top-level prefix.\n")
     sys.exit(3)

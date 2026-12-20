@@ -132,6 +132,33 @@ ingress:
 `);
     expect(nestedShadow.status).not.toBe(0);
 
+    // Wildcard hostname catch-all (`*.ai-skills.sh`) BEFORE valid preview rule -> MUST fail closed
+    const wildcardCatchAll = runVerifyIngress(`
+ingress:
+  - hostname: "*.ai-skills.sh"
+    service: http://127.0.0.1:3000
+  - hostname: ton618.ai-skills.sh
+    path: ^/sandbox-preview(/|$)
+    service: http://127.0.0.1:8000
+  - service: http_status:404
+`);
+    expect(wildcardCatchAll.status).not.toBe(0);
+
+    // Wildcard hostname + nested preview path (`*.ai-skills.sh`) BEFORE valid preview rule -> MUST fail closed
+    const wildcardNested = runVerifyIngress(`
+ingress:
+  - hostname: "*.ai-skills.sh"
+    path: ^/sandbox-preview/.+/assets/
+    service: http://127.0.0.1:3000
+  - hostname: ton618.ai-skills.sh
+    path: ^/sandbox-preview(/|$)
+    service: http://127.0.0.1:8000
+  - hostname: ton618.ai-skills.sh
+    service: http://127.0.0.1:3000
+  - service: http_status:404
+`);
+    expect(wildcardNested.status).not.toBe(0);
+
     // Catch-all path `.*` pointing at 8000 -> MUST fail (must be an allowlisted complete-prefix rule)
     const catchAllPath = runVerifyIngress(`
 ingress:
