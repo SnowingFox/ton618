@@ -15,11 +15,11 @@ export const defaultConfirm = async (message: string): Promise<boolean> => {
  */
 export const confirmDestructive = async (
   runtime: TonCommandRuntime,
-  options: GlobalCliOptions & { yes?: boolean },
+  options: GlobalCliOptions & { yes?: boolean; y?: boolean },
   question: string,
   what: string
 ): Promise<void> => {
-  if (options.yes === true) return;
+  if (options.yes === true || options.y === true) return;
   if (!canPrompt(options, runtime)) {
     throw new SilentError(
       `Refusing to ${what} without --yes in non-interactive mode. Re-run with --yes to confirm.`

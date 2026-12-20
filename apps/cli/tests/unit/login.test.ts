@@ -227,4 +227,191 @@ describe('ton login & logout', () => {
       }
     }
   });
+
+  test('logout never sends or clears saved token for a different --server / --api-url / $TON618_API_URL (TON-299)', async () => {
+    const scenarios: Array<{
+      name: string;
+      options: { server?: string; apiUrl?: string; json?: boolean };
+      env?: Record<string, string>;
+    }> = [
+      { name: '--server flag', options: { server: 'https://other.example' } },
+      { name: '--server flag (json)', options: { server: 'https://other.example', json: true } },
+      { name: '--api-url flag', options: { apiUrl: 'https://other.example' } },
+      { name: 'TON618_API_URL env', options: {}, env: { TON618_API_URL: 'https://other.example' } },
+    ];
+
+    for (const sc of scenarios) {
+      const home = makeTempHome();
+      let stdout = '';
+      let writeCalls = 0;
+      const saved = {
+        apiUrl: 'https://prod.example.com',
+        token: 'ton_ss_prod_secret',
+        workspaceId: 'ws-prod',
+        user: { id: 'u-1', email: 'alice@example.com' },
+      };
+      const fetchCalls: Array<{ url: string; auth: string | null }> = [];
+      const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        fetchCalls.push({
+          url: String(input),
+          auth: new Headers(init?.headers).get('Authorization'),
+        });
+        return new Response(JSON.stringify({ ok: true, revoked: true }), { status: 200 });
+      }) as typeof globalThis.fetch;
+
+      const runtime = createTonCommandRuntime('/repo', {
+        env: { HOME: home, ...(sc.env ?? {}) },
+        stdout: (chunk) => {
+          stdout += chunk;
+        },
+        stderr: () => {},
+        isTTY: false,
+        readConfig: () => saved,
+        writeConfig: () => {
+          writeCalls++;
+        },
+      });
+
+      const code = await runLogoutCommand(sc.options, runtime, fakeFetch);
+      expect(code).toBe(0);
+      expect(fetchCalls).toHaveLength(0);
+      expect(writeCalls).toBe(0);
+      if (sc.options.json) {
+        const out = JSON.parse(stdout) as { ok: boolean; apiUrl: string; revoked: boolean; cleared: boolean; warning?: string };
+        expect(out.ok).toBe(true);
+        expect(out.apiUrl).toBe('https://other.example');
+        expect(out.revoked).toBe(false);
+        expect(out.cleared).toBe(false);
+        expect(out.warning).toContain('https://prod.example.com');
+      } else {
+        expect(stdout).toContain('Not signed in to https://other.example');
+        expect(stdout).toContain('https://prod.example.com');
+      }
+    }
+  });
+
+  test('logout with explicit --token on another --server revokes only that token and preserves saved config (TON-299)', async () => {
+    const home = makeTempHome();
+    let stdout = '';
+    let writeCalls = 0;
+    const saved = {
+      apiUrl: 'https://prod.example.com',
+      token: 'ton_ss_prod_secret',
+    };
+    const fetchCalls: Array<{ url: string; auth: string | null }> = [];
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCalls.push({
+        url: String(input),
+        auth: new Headers(init?.headers).get('Authorization'),
+      });
+      return new Response(JSON.stringify({ ok: true, revoked: true }), { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    const runtime = createTonCommandRuntime('/repo', {
+      env: { HOME: home },
+      stdout: (chunk) => {
+        stdout += chunk;
+      },
+      stderr: () => {},
+      isTTY: false,
+      readConfig: () => saved,
+      writeConfig: () => {
+        writeCalls++;
+      },
+    });
+
+    const code = await runLogoutCommand(
+      { server: 'https://other.example', token: 'ton_ss_other_tok' },
+      runtime,
+      fakeFetch
+    );
+    expect(code).toBe(0);
+    expect(fetchCalls).toEqual([
+      { url: 'https://other.example/api/auth/logout', auth: 'Bearer ton_ss_other_tok' },
+    ]);
+    expect(writeCalls).toBe(0);
+    expect(stdout).toContain('Signed out (https://other.example). Session ended.');
+    expect(stdout).not.toContain('saved CLI token cleared');
+  });
+
+  test('logout revokes and clears saved token when --server matches config.apiUrl modulo case, default port, and trailing slash (TON-299)', async () => {
+    const home = makeTempHome();
+    let stdout = '';
+    let saved: Record<string, unknown> = {
+      apiUrl: 'https://prod.example.com',
+      token: 'ton_ss_prod_secret',
+    };
+    const fetchCalls: Array<{ url: string; auth: string | null }> = [];
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCalls.push({
+        url: String(input),
+        auth: new Headers(init?.headers).get('Authorization'),
+      });
+      return new Response(JSON.stringify({ ok: true, revoked: true }), { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    const runtime = createTonCommandRuntime('/repo', {
+      env: { HOME: home },
+      stdout: (chunk) => {
+        stdout += chunk;
+      },
+      stderr: () => {},
+      isTTY: false,
+      readConfig: () => saved,
+      writeConfig: (next) => {
+        saved = next as Record<string, unknown>;
+      },
+    });
+
+    const code = await runLogoutCommand(
+      { server: 'https://PROD.EXAMPLE.COM:443/' },
+      runtime,
+      fakeFetch
+    );
+    expect(code).toBe(0);
+    expect(fetchCalls).toEqual([
+      { url: 'https://prod.example.com/api/auth/logout', auth: 'Bearer ton_ss_prod_secret' },
+    ]);
+    expect(saved).toEqual({ apiUrl: 'https://prod.example.com' });
+    expect(stdout).toContain('saved CLI token cleared');
+  });
+
+  test('logout with a different explicit $TON618_TOKEN on the same server does not wipe saved config.token', async () => {
+    const home = makeTempHome();
+    let writeCalls = 0;
+    const saved = {
+      apiUrl: 'https://prod.example.com',
+      token: 'ton_ss_personal_saved',
+    };
+    const fetchCalls: Array<{ url: string; auth: string | null }> = [];
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCalls.push({
+        url: String(input),
+        auth: new Headers(init?.headers).get('Authorization'),
+      });
+      return new Response(JSON.stringify({ ok: true, revoked: true }), { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    const runtime = createTonCommandRuntime('/repo', {
+      env: {
+        HOME: home,
+        TON618_API_URL: 'https://prod.example.com',
+        TON618_TOKEN: 'ton_tt_turn_token',
+      },
+      stdout: () => {},
+      stderr: () => {},
+      isTTY: false,
+      readConfig: () => saved,
+      writeConfig: () => {
+        writeCalls++;
+      },
+    });
+
+    const code = await runLogoutCommand({}, runtime, fakeFetch);
+    expect(code).toBe(0);
+    expect(fetchCalls).toEqual([
+      { url: 'https://prod.example.com/api/auth/logout', auth: 'Bearer ton_tt_turn_token' },
+    ]);
+    expect(writeCalls).toBe(0);
+  });
 });

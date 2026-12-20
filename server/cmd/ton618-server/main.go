@@ -133,18 +133,15 @@ func main() {
 		logger.Printf("created the local owner secret %s (0600)", cfg.LocalSecretFile)
 	}
 
-	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancelBoot()
-
-	store, err = db.Open(bootCtx, cfg.DatabaseURL)
+	store, err = openAndMigrateDB(cfg.DatabaseURL, logger)
 	if err != nil {
-		logger.Fatalf("failed to connect to PostgreSQL: %v", err)
+		logger.Fatalf("%v", err)
 	}
 	defer store.Close()
 
-	if err := store.Migrate(bootCtx); err != nil {
-		logger.Fatalf("failed to apply database migrations: %v", err)
-	}
+	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelBoot()
+
 	if err := store.SeedLocalDefaults(bootCtx); err != nil {
 		logger.Fatalf("failed to seed local defaults: %v", err)
 	}
@@ -685,7 +682,7 @@ func main() {
 			return raw, expires, err == nil
 		})
 
-		child, err := hotreload.SpawnChild(execPath, os.Args[1:], ln, machineLn, cfg.MachineAddr, nil, 25*time.Second)
+		child, err := hotreload.SpawnChild(execPath, os.Args[1:], ln, machineLn, cfg.MachineAddr, nil, reloadReadyTimeout(os.Getenv))
 		if err != nil {
 			coordinator.SetCrewWakeForwarder(nil)
 			relayBroadcaster.SetDrain(nil)

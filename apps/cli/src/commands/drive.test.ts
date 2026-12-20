@@ -175,7 +175,7 @@ describe('ton drive commands', () => {
       expect(restoreRes.code).toBe(0);
       expect(restoreRes.out).toContain('as v3');
 
-      const rmRes = await run(['drive', 'rm', 'archive/home.png', '-r', '--ai']);
+      const rmRes = await run(['drive', 'rm', 'archive/home.png', '-r', '--yes', '--ai']);
       expect(rmRes.code).toBe(0);
       expect(rmRes.out).toContain('Removed archive/home.png (1 item)');
       expect(rmRes.requests[0]?.query).toContain('recursive=1');
@@ -290,5 +290,67 @@ describe('ton drive commands', () => {
     const soloCode = await runCli(['node', 'ton', 'drive', 'ls', '--ai'], '/tmp', soloHarness.runtime);
     expect(soloCode).not.toBe(0);
     expect(soloHarness.output.stderr).toContain('has no parent captain');
+  });
+
+  test('drive rm -r refuses without --yes in --ai, --json, and non-TTY modes, succeeds with --yes / -y, and prompts in TTY (TON-299)', async () => {
+    const deleteHandler: MockRouteHandler = (req) => {
+      if (req.method === 'DELETE' && req.path === `/api/drive/${CAP_ID}/files/renders`) {
+        return { body: { deleted: 4 } };
+      }
+      return { status: 404, body: { error: `unexpected ${req.method} ${req.path}` } };
+    };
+
+    const refuseCases: Array<{ name: string; argv: string[]; isTTY: boolean }> = [
+      { name: '--ai without --yes', argv: ['drive', 'rm', 'renders', '-r', '--ai'], isTTY: true },
+      { name: '--json without --yes', argv: ['drive', 'rm', 'renders', '--recursive', '--json'], isTTY: true },
+      { name: 'non-TTY without --yes', argv: ['drive', 'rm', 'renders', '-r'], isTTY: false },
+      { name: 'delete alias -r in --ai', argv: ['drive', 'delete', 'renders', '-r', '--ai'], isTTY: false },
+    ];
+    for (const tc of refuseCases) {
+      const harness = createTestRuntime(deleteHandler, {
+        env: { TON618_CAPTAIN_ID: CAP_ID },
+        isTTY: tc.isTTY,
+      });
+      const code = await runCli(['node', 'ton', ...tc.argv], '/tmp', harness.runtime);
+      expect(code).not.toBe(0);
+      expect(harness.output.stderr + harness.output.stdout).toContain('--yes');
+      expect(harness.requests).toHaveLength(0);
+    }
+
+    for (const yesFlag of ['--yes', '-y']) {
+      const harness = createTestRuntime(deleteHandler, {
+        env: { TON618_CAPTAIN_ID: CAP_ID },
+        isTTY: false,
+      });
+      const code = await runCli(['node', 'ton', 'drive', 'rm', 'renders', '-r', yesFlag, '--ai'], '/tmp', harness.runtime);
+      expect(code).toBe(0);
+      expect(harness.requests).toHaveLength(1);
+      expect(harness.requests[0]?.method).toBe('DELETE');
+      expect(harness.requests[0]?.query).toContain('recursive=1');
+      expect(harness.output.stdout).toContain('Removed renders (4 items)');
+    }
+
+    // Interactive TTY without $TON618_CAPTAIN_ID: cancel refuses without sending DELETE; confirm deletes.
+    let prompted = '';
+    const cancelHarness = createTestRuntime(deleteHandler, {
+      env: {},
+      isTTY: true,
+      confirm: async (q) => {
+        prompted = q;
+        return false;
+      },
+    });
+    expect(await runCli(['node', 'ton', 'drive', 'rm', 'renders', '-r', '--bot', CAP_ID], '/tmp', cancelHarness.runtime)).not.toBe(0);
+    expect(prompted).toContain('renders');
+    expect(cancelHarness.requests).toHaveLength(0);
+
+    const okHarness = createTestRuntime(deleteHandler, {
+      env: {},
+      isTTY: true,
+      confirm: async () => true,
+    });
+    expect(await runCli(['node', 'ton', 'drive', 'rm', 'renders', '-r', '--bot', CAP_ID], '/tmp', okHarness.runtime)).toBe(0);
+    expect(okHarness.requests).toHaveLength(1);
+    expect(okHarness.requests[0]?.method).toBe('DELETE');
   });
 });

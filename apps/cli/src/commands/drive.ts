@@ -12,6 +12,7 @@ import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
+import { confirmDestructive } from '../cli/confirm';
 import { SilentError } from '../errors';
 import {
   resolveCaptainRef,
@@ -38,6 +39,8 @@ export type DriveCommandOptions = GlobalCliOptions & {
   m?: boolean;
   alt?: string;
   limit?: string | number;
+  yes?: boolean;
+  y?: boolean;
 };
 
 const IMAGE_EXTS = new Set([
@@ -393,9 +396,17 @@ export const runDriveCommand = async (
     case 'delete': {
       const rawDrivePath = rest[0] ? String(rest[0]).trim() : '';
       if (!rawDrivePath) {
-        throw new SilentError('Usage: ton drive rm <drive-path> [-r|--recursive]');
+        throw new SilentError('Usage: ton drive rm <drive-path> [-r|--recursive] [-y|--yes]');
       }
       const drivePath = assertValidDrivePath(rawDrivePath);
+      if (recursive) {
+        await confirmDestructive(
+          runtime,
+          options,
+          `Recursively delete Drive path "${drivePath}" and all contents under it?`,
+          `recursively delete Drive path "${drivePath}"`,
+        );
+      }
       const captainId = await resolveDriveCaptainId(options, runtime);
       const res = await client.deleteDriveEntry({
         captainId,
@@ -498,6 +509,7 @@ export const registerDriveCommand = (cli: CAC, runtime: TonCommandRuntime): void
     .option('-m, --markdown', 'Print a Markdown image/link snippet instead of the bare URL (link)')
     .option('--alt <text>', 'Alt/link label for --markdown (link)')
     .option('--limit <n>', 'Maximum entries returned (ls)')
+    .option('-y, --yes', 'Skip recursive delete confirmation (rm -r; required with --ai or without a TTY)')
     .action(async (args: string[], options: DriveCommandOptions) => {
       await runDriveCommand(args, options, runtime);
     });
