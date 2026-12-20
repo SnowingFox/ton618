@@ -7,17 +7,23 @@ import path from "node:path";
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const readRepo = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), "utf8");
 
-function runVerifyIngress(yamlContent: string): { status: number | null; stderr: string } {
+function extractVerifyIngressFn(): string {
+  const remote = readRepo("deploy/lighthouse/remote.sh");
+  const start = remote.indexOf("verify_cloudflared_preview_ingress()");
+  const end = remote.indexOf("\n# setup_supply:", start);
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  return remote.slice(start, end);
+}
+
+function runVerifyIngress(yamlContent: string | null): { status: number | null; stderr: string } {
   const dir = mkdtempSync(path.join(tmpdir(), "ton-ingress-test-"));
   try {
     const cfgPath = path.join(dir, "config.yml");
-    writeFileSync(cfgPath, yamlContent);
-    const remote = readRepo("deploy/lighthouse/remote.sh");
-    const start = remote.indexOf("verify_cloudflared_preview_ingress()");
-    const end = remote.indexOf("\n# setup_supply:", start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const fnSrc = remote.slice(start, end);
+    if (yamlContent !== null) {
+      writeFileSync(cfgPath, yamlContent);
+    }
+    const fnSrc = extractVerifyIngressFn();
     const script = `set -euo pipefail\n${fnSrc}\nverify_cloudflared_preview_ingress "${cfgPath}"\n`;
     const res = spawnSync("bash", ["-c", script], { encoding: "utf8" });
     return { status: res.status, stderr: res.stderr };
@@ -33,19 +39,51 @@ describe("Sandbox Preview production & dev ingress routing (TON-253 H-1)", () =>
     expect(ok.status).toBe(0);
   });
 
-  test("remote.sh verify_cloudflared_preview_ingress fails closed on missing, misordered, or wrong-target rules", () => {
-    const missing = runVerifyIngress(`
+  test("remote.sh calls verify_cloudflared_preview_ingress BEFORE SSH early-return and BEFORE reload", () => {
+    const remote = readRepo("deploy/lighthouse/remote.sh");
+    const verifyInSetup = remote.indexOf("verify_cloudflared_preview_ingress /etc/cloudflared/config.yml || return 1");
+    const sshWarn = remote.indexOf("WARNING: public :22 stays open");
+    expect(verifyInSetup).toBeGreaterThan(-1);
+    expect(sshWarn).toBeGreaterThan(verifyInSetup);
+
+    const verifyInRelease = remote.indexOf("verify_cloudflared_preview_ingress /etc/cloudflared/config.yml || exit 1");
+    const upgradeServer = remote.indexOf('upgrade_server "$rev" || exit 1');
+    expect(verifyInRelease).toBeGreaterThan(-1);
+    expect(upgradeServer).toBeGreaterThan(verifyInRelease);
+  });
+
+  test("verify_cloudflared_preview_ingress fails closed when config file is missing", () => {
+    const res = runVerifyIngress(null);
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toContain("missing or unreadable");
+  });
+
+  test("verify_cloudflared_preview_ingress rejects wrong hostname, partial path, misordered, and wrong service", () => {
+    // Wrong hostname (other.example) + ton618.ai-skills.sh catch-all -> MUST fail
+    const wrongHost = runVerifyIngress(`
 ingress:
-  - hostname: ton618.ai-skills.sh
-    path: ^/(api|ws|gateway)(/|$)
+  - hostname: other.example
+    path: ^/sandbox-preview(/|$)
     service: http://127.0.0.1:8000
   - hostname: ton618.ai-skills.sh
     service: http://127.0.0.1:3000
   - service: http_status:404
 `);
-    expect(missing.status).not.toBe(0);
-    expect(missing.stderr).toContain("missing a ^/sandbox-preview");
+    expect(wrongHost.status).not.toBe(0);
 
+    // Partial path matching only deploy-health-probe -> MUST fail
+    const partialPath = runVerifyIngress(`
+ingress:
+  - hostname: ton618.ai-skills.sh
+    path: ^/(api|sandbox-preview/deploy-health-probe)(/|$)
+    service: http://127.0.0.1:8000
+  - hostname: ton618.ai-skills.sh
+    service: http://127.0.0.1:3000
+  - service: http_status:404
+`);
+    expect(partialPath.status).not.toBe(0);
+
+    // Preview rule placed AFTER ton618.ai-skills.sh catch-all -> MUST fail
     const misordered = runVerifyIngress(`
 ingress:
   - hostname: ton618.ai-skills.sh
@@ -56,8 +94,8 @@ ingress:
   - service: http_status:404
 `);
     expect(misordered.status).not.toBe(0);
-    expect(misordered.stderr).toContain("AFTER the Next.js site fallback");
 
+    // Wrong target service (http://127.0.0.1:3000) -> MUST fail
     const wrongService = runVerifyIngress(`
 ingress:
   - hostname: ton618.ai-skills.sh
@@ -66,6 +104,43 @@ ingress:
   - service: http_status:404
 `);
     expect(wrongService.status).not.toBe(0);
+
+    // Catch-all path `.*` pointing at 8000 -> MUST fail (must be a scoped preview rule)
+    const catchAllPath = runVerifyIngress(`
+ingress:
+  - hostname: ton618.ai-skills.sh
+    path: .*
+    service: http://127.0.0.1:8000
+  - service: http_status:404
+`);
+    expect(catchAllPath.status).not.toBe(0);
+  });
+
+  test("verify_cloudflared_preview_ingress accepts valid standalone and combined rules before catch-all", () => {
+    const standalone = runVerifyIngress(`
+ingress:
+  - hostname: ton618.ai-skills.sh
+    path: ^/sandbox-preview(/|$)
+    service: http://127.0.0.1:8000
+  - hostname: ton618.ai-skills.sh
+    path: ^/(api|ws|gateway)(/|$)
+    service: http://127.0.0.1:8000
+  - hostname: ton618.ai-skills.sh
+    service: http://127.0.0.1:3000
+  - service: http_status:404
+`);
+    expect(standalone.status).toBe(0);
+
+    const combined = runVerifyIngress(`
+ingress:
+  - hostname: ton618.ai-skills.sh
+    path: ^/(api|ws|gateway|sandbox-preview)(/|$)
+    service: http://127.0.0.1:8000/
+  - hostname: ton618.ai-skills.sh
+    service: http://127.0.0.1:3000
+  - service: http_status:404
+`);
+    expect(combined.status).toBe(0);
   });
 
   test("deploy.sh enforces post-deploy public /sandbox-preview 404 + sandbox CSP + no-store probe", () => {

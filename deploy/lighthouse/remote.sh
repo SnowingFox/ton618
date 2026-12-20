@@ -178,11 +178,11 @@ setup_ssh() {
 
   install -m 0644 "$HERE/ssh/ton618-ssh-firewall.service" /etc/systemd/system/ton618-ssh-firewall.service
   systemctl daemon-reload
+  verify_cloudflared_preview_ingress /etc/cloudflared/config.yml || return 1
   if ! grep -qE '^[[:space:]]*service:[[:space:]]*ssh://(localhost|127\.0\.0\.1):22[[:space:]]*$' /etc/cloudflared/config.yml 2>/dev/null; then
     log "WARNING: public :22 stays open: add the ssh://localhost:22 ingress to cloudflared first (README: SSH)"
     return 0
   fi
-  verify_cloudflared_preview_ingress /etc/cloudflared/config.yml
   if ! cmp -s "$HERE/ssh/ton618-ssh.nft" "$ETC/ton618-ssh.nft" || ! systemctl is-active --quiet ton618-ssh-firewall; then
     log "closing public :22 (SSH only through the tunnel)"
     install -m 0600 "$HERE/ssh/ton618-ssh.nft" "$ETC/ton618-ssh.nft"
@@ -192,45 +192,112 @@ setup_ssh() {
 }
 
 # verify_cloudflared_preview_ingress <config-path>: fail-closed ingress guard (TON-253 H-1).
-# Ensures /sandbox-preview routes directly to ton618-server (http://127.0.0.1:8000) BEFORE the
-# Next.js site catch-all (http://127.0.0.1:3000), so previews never fall through to the app shell.
+# Requires the config file to exist and be readable, and simulates Cloudflare Tunnel first-match
+# ingress evaluation for PUBLIC_HOSTNAME (default ton618.ai-skills.sh) across /sandbox-preview,
+# /sandbox-preview/<id>, and /sandbox-preview/<id>/assets/app.js so every preview path resolves to
+# a scoped ton618-server rule (http://127.0.0.1:8000) strictly BEFORE any catch-all site fallback.
 verify_cloudflared_preview_ingress() {
   local cfg="${1:-/etc/cloudflared/config.yml}"
-  [ -f "$cfg" ] || return 0
-  awk '
-    /^[[:space:]]*#/ { next }
-    /^[[:space:]]*-[[:space:]]+/ {
-      if (in_entry) {
-        if (has_preview && svc == "http://127.0.0.1:8000" && preview_idx == 0) preview_idx = entry_idx
-        if (path == "" && svc == "http://127.0.0.1:3000" && site_idx == 0) site_idx = entry_idx
-      }
-      entry_idx++; in_entry = 1; path = ""; svc = ""; has_preview = 0
-    }
-    in_entry && /^[[:space:]]*(path|-[[:space:]]+path):/ {
-      line = $0; sub(/^[^:]*:[[:space:]]*/, "", line); gsub(/^["'\'']|["'\'']$/, "", line); path = line
-      if (path ~ /\^\/(\([^\)]*sandbox-preview[^\)]*\)|sandbox-preview)\(\/\|\$\)/) has_preview = 1
-    }
-    in_entry && /^[[:space:]]*(service|-[[:space:]]+service):/ {
-      line = $0; sub(/^[^:]*:[[:space:]]*/, "", line); gsub(/^["'\'']|["'\'']$/, "", line); svc = line
-    }
-    END {
-      if (in_entry) {
-        if (has_preview && svc == "http://127.0.0.1:8000" && preview_idx == 0) preview_idx = entry_idx
-        if (path == "" && svc == "http://127.0.0.1:3000" && site_idx == 0) site_idx = entry_idx
-      }
-      if (preview_idx == 0) { exit 2 }
-      if (site_idx > 0 && preview_idx > site_idx) { exit 3 }
-      exit 0
-    }
-  ' "$cfg" && return 0
-  local rc=$?
-  if [ "$rc" -eq 3 ]; then
-    echo "ERROR: $cfg routes /sandbox-preview AFTER the Next.js site fallback (http://127.0.0.1:3000)." >&2
-  else
-    echo "ERROR: $cfg is missing a ^/sandbox-preview(/|\$) ingress rule targeting http://127.0.0.1:8000." >&2
+  local host="${PUBLIC_HOSTNAME:-ton618.ai-skills.sh}"
+  if [ ! -r "$cfg" ]; then
+    echo "ERROR: cloudflared ingress config '$cfg' is missing or unreadable." >&2
+    return 1
   fi
+  python3 -I - "$cfg" "$host" <<'PY' && return 0
+import re, sys
+
+cfg_path, prod_host = sys.argv[1], sys.argv[2].strip().lower()
+probes = [
+    "/sandbox-preview",
+    "/sandbox-preview/RandomPreviewId0123456789abcdef",
+    "/sandbox-preview/RandomPreviewId0123456789abcdef/assets/app.js",
+]
+
+def unquote(val: str) -> str:
+    val = val.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+        return val[1:-1]
+    # Strip unquoted trailing comments (` # ...`)
+    m = re.search(r"\s+#", val)
+    return val[:m.start()].strip() if m else val
+
+rules = []
+in_ingress = False
+current = None
+with open(cfg_path, "r", encoding="utf-8") as fh:
+    for raw in fh:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            if stripped.startswith("ingress:"):
+                in_ingress = True
+                continue
+            if in_ingress:
+                break
+            continue
+        if not in_ingress:
+            continue
+        if stripped.startswith("- "):
+            if current is not None:
+                rules.append(current)
+            current = {"hostname": "", "path": "", "service": ""}
+            rest = stripped[2:].strip()
+            if ":" in rest:
+                k, v = rest.split(":", 1)
+                k = k.strip()
+                if k in current:
+                    current[k] = unquote(v)
+        elif current is not None and ":" in stripped:
+            k, v = stripped.split(":", 1)
+            k = k.strip()
+            if k in current:
+                current[k] = unquote(v)
+if current is not None:
+    rules.append(current)
+
+if not rules:
+    sys.stderr.write(f"ERROR: {cfg_path} contains no ingress rules.\n")
+    sys.exit(2)
+
+# Reject any catch-all rule for prod_host appearing before a valid preview rule by simulating exact
+# first-match evaluation for all three /sandbox-preview probe paths.
+for probe in probes:
+    matched = None
+    for idx, rule in enumerate(rules):
+        rh = rule["hostname"].strip().lower()
+        if rh and rh != prod_host:
+            continue
+        pat = rule["path"].strip()
+        if pat:
+            try:
+                if not re.search(pat, probe):
+                    continue
+            except re.error as exc:
+                sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} has invalid regex {pat!r}: {exc}\n")
+                sys.exit(2)
+        matched = (idx, rule)
+        break
+    if matched is None:
+        sys.stderr.write(f"ERROR: {cfg_path} has no matching ingress rule for {prod_host}{probe}.\n")
+        sys.exit(2)
+    idx, rule = matched
+    rh = rule["hostname"].strip().lower()
+    svc = rule["service"].strip().rstrip("/")
+    pat = rule["path"].strip()
+    if rh != prod_host:
+        sys.stderr.write(f"ERROR: {cfg_path} routes {prod_host}{probe} via rule #{idx+1} without hostname={prod_host!r} (got {rh!r}).\n")
+        sys.exit(2)
+    if not pat or re.search(pat, "/__ton618_unrelated_site_route__"):
+        sys.stderr.write(f"ERROR: {cfg_path} routes {prod_host}{probe} to catch-all rule #{idx+1} ({svc}) before a scoped /sandbox-preview rule.\n")
+        sys.exit(3)
+    if svc != "http://127.0.0.1:8000":
+        sys.stderr.write(f"ERROR: {cfg_path} routes {prod_host}{probe} to {svc!r} instead of 'http://127.0.0.1:8000'.\n")
+        sys.exit(4)
+PY
   echo "Add this rule BEFORE http://127.0.0.1:3000 (see deploy/lighthouse/cloudflared-ingress.example.yml):" >&2
-  echo "  - hostname: ton618.ai-skills.sh" >&2
+  echo "  - hostname: ${host}" >&2
   echo "    path: ^/(api|ws|gateway|sandbox-preview)(/|\$)" >&2
   echo "    service: http://127.0.0.1:8000" >&2
   echo "Then run: sudo systemctl restart cloudflared" >&2
