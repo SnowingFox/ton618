@@ -2,35 +2,21 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"log"
-	"net"
-	"net/http"
 	"os"
-	"os/signal"
-	"strings"
-	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/api"
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/automations"
-	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/browserhost"
 	"github.com/SnowingFox/ton618/server/internal/checkpoint"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
-	"github.com/SnowingFox/ton618/server/internal/gateway"
-	"github.com/SnowingFox/ton618/server/internal/gatewayapi"
-	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
-	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/hotreload"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
@@ -45,7 +31,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
-	"github.com/SnowingFox/ton618/server/internal/sdnotify"
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
@@ -65,27 +50,7 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "storage" {
 		os.Exit(runStorageCommand(os.Args[2:], cfg, os.Stdout, os.Stderr))
 	}
-	// Developer mock sign-in (TON618_DEV_AUTH=1, `make dev-mock`): refuse to start rather than
-	// run it anywhere but a loopback jwt server on a throwaway database.
-	if cfg.DevAuth {
-		if err := cfg.DevAuthError(); err != nil {
-			logger.Printf("TON618_DEV_AUTH refused: %v", err)
-			logger.Printf("developer mock sign-in only runs on this computer: TON618_AUTH_MODE=jwt, a loopback TON618_ADDR and TON618_PUBLIC_URL, TON618_ENV other than production, and a database other than %q (make dev-mock)", config.LiveDatabaseName)
-			os.Exit(2)
-		}
-		// The machine reconciler destroys every ton618 Docker container its own database does
-		// not know; a dev server sharing the Docker daemon would reap the live server's machines.
-		cfg.Machines.Enabled = false
-		cfg.MachineAddr = ""
-		logger.Printf("DEVELOPER MOCK SIGN-IN ENABLED (TON618_DEV_AUTH): /api/dev/auth/* hands out @%s sessions without credentials; machines are off on this server", config.MockEmailDomain)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if created, err := db.CreateDatabaseIfMissing(ctx, cfg.DatabaseURL); err != nil {
-			logger.Printf("warning: could not create the dev database %q: %v", config.DatabaseName(cfg.DatabaseURL), err)
-		} else if created {
-			logger.Printf("created the dev database %q", config.DatabaseName(cfg.DatabaseURL))
-		}
-		cancel()
-	}
+	prepareDevAuth(&cfg, logger)
 	if on, why := cfg.EmailSignIn(); on {
 		logger.Printf("email sign-in: on (%s)", why)
 	} else {
@@ -96,44 +61,10 @@ func main() {
 		logger.Printf("warning: failed to prepare hot-reload dir %s: %v", reloadDir, err)
 	}
 
-	// W11/W12: acquire the machine listener before anything hands its URL to a machine. Across
-	// a hot reload, inherit the parent's listener FD so running and sleeping containers keep
-	// their exact port; on a cold start, bind the remembered ephemeral port (or pick a new one).
-	var machineLn net.Listener
-	if cfg.MachineAddr != "" {
-		if inhLn, inhAddr, ok, inhErr := hotreload.AcquireMachineListener(); inhErr != nil {
-			logger.Printf("warning: inherited machine listener unavailable (%v); binding fresh", inhErr)
-		} else if ok {
-			machineLn, cfg.MachineAddr = inhLn, inhAddr
-			config.PublishMachineAddr(inhAddr)
-		}
-		if machineLn == nil {
-			ln, bound, err := config.ListenMachine(cfg.MachineAddr, cfg.Addr, cfg.MachineAddrFile)
-			if err != nil {
-				logger.Printf("warning: machine listener %s unavailable (%v); machines will use the main listener with tokens (set TON618_MACHINE_ADDR to a free address, or off)", cfg.MachineAddr, err)
-				cfg.MachineAddr = ""
-			} else {
-				machineLn, cfg.MachineAddr = ln, bound
-				config.PublishMachineAddr(bound)
-			}
-		}
-	}
+	machineLn := acquireMachineListener(&cfg, logger)
+	localSecret := loadLocalSecret(cfg, logger)
 
-	// W12: the local owner secret (~/.ton618/local-secret). With TON618_LOCAL_TRUST=secret
-	// (default when machines are enabled) it is the only tokenless-free way to be the local
-	// owner: containers reach loopback ports but cannot read host files.
-	var store *db.DB
-	localSecret, createdSecret, err := auth.LoadOrCreateLocalSecret(cfg.LocalSecretFile)
-	if err != nil {
-		if cfg.AuthMode == config.DefaultAuthMode && cfg.LocalTrust == config.LocalTrustSecret {
-			logger.Fatalf("local owner secret: %v (set TON618_LOCAL_SECRET_FILE to a writable path, or TON618_LOCAL_TRUST=loopback on a computer without machines)", err)
-		}
-		logger.Printf("warning: local owner secret unavailable: %v", err)
-	} else if createdSecret {
-		logger.Printf("created the local owner secret %s (0600)", cfg.LocalSecretFile)
-	}
-
-	store, err = openAndMigrateDB(cfg.DatabaseURL, logger)
+	store, err := openAndMigrateDB(cfg.DatabaseURL, logger)
 	if err != nil {
 		logger.Fatalf("%v", err)
 	}
@@ -151,42 +82,11 @@ func main() {
 	defer realtimeHub.Close()
 	relayBroadcaster := hotreload.NewRelayBroadcaster(realtimeHub)
 
-	var apiServer *api.Server
-	var gitWatcher *gitwatch.Watcher
+	var apiServerRef atomic.Pointer[api.Server]
+	var gitWatcherRef atomic.Pointer[gitwatch.Watcher]
 	var coordinatorRef atomic.Pointer[turn.Coordinator]
 
-	peerHub := hotreload.NewPeerHub(hotreload.PeerHubConfig{
-		Dir:         reloadDir,
-		Broadcaster: realtimeHub,
-		OnTurnDone: func(threadID string) {
-			if apiServer != nil {
-				apiServer.InvalidateThreadContextCache(threadID)
-			}
-			if gitWatcher != nil {
-				gitWatcher.CheckThread(threadID)
-			}
-		},
-		OnCrewWake: func(botID, message string, source *protocol.MessageSource) {
-			// A draining older server finished a crew turn and handed off its [crew update] wake;
-			// run the Captain turn on this active generation (wait briefly if coordinator is still wiring).
-			for i := 0; i < 40; i++ {
-				if c := coordinatorRef.Load(); c != nil {
-					c.DeliverForwardedCrewWake(botID, message, source)
-					return
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
-		},
-		OnPeerDropped: func(orphanedThreadIDs []string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if stats, err := store.ReconcileOrphanedActiveStateForThreads(ctx, orphanedThreadIDs); err != nil {
-				logger.Printf("warning: failed to reconcile dropped draining peer threads: %v", err)
-			} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 {
-				logger.Printf("reconciled dropped draining peer: turns=%d threads=%d", stats.TurnsCancelled, stats.ThreadsReset)
-			}
-		},
-	})
+	peerHub := newReloadPeerHub(reloadDir, realtimeHub, store, &coordinatorRef, &apiServerRef, &gitWatcherRef, logger)
 	defer peerHub.Close()
 
 	// Discover any draining older server generations BEFORE boot reconciliation so their
@@ -226,8 +126,8 @@ func main() {
 			Node:   &cp,
 		})
 		// TON-130 F5: a device that comes online gets its harnesses probed (paired or reconnected).
-		if apiServer != nil {
-			apiServer.ProbeDeviceOnConnect(info)
+		if srv := apiServerRef.Load(); srv != nil {
+			srv.ProbeDeviceOnConnect(info)
 		}
 	})
 
@@ -273,138 +173,10 @@ func main() {
 	})
 	defer jobManager.Close()
 
-	// W6: telemetry store (separate database, auto-created) + async sink + tracer + admin
-	// queries. Falls back to a stderr-only sink when the telemetry database is unreachable.
-	telemetryRT := telemetry.Setup(bootCtx, telemetry.SetupOptions{
-		DSN:            cfg.TelemetryDSN(),
-		OTLPEndpoint:   cfg.TelemetryOTLPEndpoint,
-		RetentionDays:  cfg.TelemetryRetentionDays,
-		ServiceVersion: api.ServerVersion,
-		Logger:         logger,
-	})
-	telemetryRT.StartRetention(24 * time.Hour)
-	telemetryRT.Tracer.MachineForTarget = func(ctx context.Context, targetID string) string {
-		id, _ := store.MachineIDForTarget(ctx, targetID)
-		return id
-	}
-	telemetryRT.Tracer.TargetKind = func(ctx context.Context, targetID string) string {
-		kind, _ := store.TargetKind(ctx, targetID)
-		return kind
-	}
-	telemetryRT.Tracer.TurnCost = func(ctx context.Context, turnID string) (int64, bool) {
-		micros, ok, err := store.TurnCostMicros(ctx, turnID)
-		return micros, ok && err == nil
-	}
-	telemetryRT.Tracer.TurnErrorCode = func(ctx context.Context, turnID string) string {
-		t, err := store.GetTurn(ctx, turnID)
-		if err != nil {
-			return ""
-		}
-		return t.ErrorCode
-	}
-	// W5: billing ledger (metering, admission, /api/billing) and the credential broker
-	// (connector accounts, grants, GitHub via the host's gh login). Both audit to the
-	// telemetry sink (W6).
+	telemetryRT := setupTelemetryRuntime(bootCtx, cfg, store, logger)
 	w5Telemetry := telemetryRT.Sink
-	billingSizes := make([]billing.Size, 0, len(machines.Sizes))
-	for _, sz := range machines.Sizes {
-		billingSizes = append(billingSizes, billing.Size{
-			ID: sz.ID, Label: sz.Label, MemoryGB: sz.MemoryGB,
-			MachineMinutesPerMinute: sz.MachineMinutesPerMinute, MinPlan: sz.MinPlan,
-		})
-	}
-	// The memory cap counts every state that holds an instance's memory: the billable awake
-	// states plus provisioning and stopping.
-	awakeStates := []string{string(machines.StateProvisioning), string(machines.StateBooting), string(machines.StateReady),
-		string(machines.StateCheckpointing), string(machines.StateStopping), string(machines.StateWaking)}
-	billingLedger := billing.NewLedger(store, billing.Options{
-		Sizes:             billingSizes,
-		AwakeMemory:       billing.AwakeMemoryFromDB(store, billingSizes, awakeStates),
-		Broadcast:         realtimeHub.BroadcastWorkspaceEvent,
-		Telemetry:         w5Telemetry,
-		StripeConfigured:  cfg.Stripe.Enabled(),
-		NotEnforced:       !cfg.BillingEnforced,
-		DefaultPlan:       cfg.BillingDefaultPlan,
-		OfficialRoutesOff: cfg.OfficialRoutesOff,
-	})
-	if !cfg.BillingEnforced {
-		logger.Printf("billing: credits not enforced (self-hosted; TON618_BILLING=on to enforce)")
-	}
-	if err := billingLedger.SeedDefaultPlan(bootCtx, db.DefaultWorkspaceID, cfg.BillingDefaultPlan); err != nil {
-		logger.Printf("warning: billing default plan %q: %v", cfg.BillingDefaultPlan, err)
-	}
-	// Self-serve checkout never grants credits or plans without a payment, except on a
-	// developer's own loopback server with TON618_BILLING_INSTANT_TOPUP=1 (fail closed).
-	switch {
-	case cfg.Stripe.Enabled():
-		logger.Printf("billing: Stripe Checkout enabled; credits and plans land via the signed webhook")
-	case cfg.BillingInstantTopUp && cfg.BillingInstantTopUpError() != nil:
-		logger.Printf("WARNING: TON618_BILLING_INSTANT_TOPUP ignored (%v); it only runs on a loopback development server. Billing checkout is unavailable (503) until Stripe is configured", cfg.BillingInstantTopUpError())
-	case cfg.BillingInstantTopUpEnabled():
-		logger.Printf("DEVELOPMENT BILLING (TON618_BILLING_INSTANT_TOPUP): checkout grants credits and plans without payment on this loopback server")
-	default:
-		logger.Printf("billing: no payment provider (Stripe) configured; self-serve checkout returns 503 billing_unavailable")
-	}
-	if cfg.AuthMode == "jwt" && cfg.BillingOperatorUserID() == "" {
-		logger.Printf("billing: TON618_OFFICIAL_OWNER_USER_ID is unset, so nobody can grant credits or plans by hand (/api/admin/billing/*)")
-	}
-	var secretBox *grants.SecretBox
-	// csrfSecret keys the session-bound CSRF tokens. It is derived from the persistent secret
-	// key (TON618_SECRET_KEY or the generated key file), so a deploy or restart does not
-	// invalidate the CSRF token of every open browser tab (TON-118, review A5).
-	var csrfSecret []byte
-	if key, err := grants.LoadOrCreateSecretKey(cfg.SecretKey, cfg.SecretKeyFile); err != nil {
-		logger.Printf("warning: connector secret storage disabled: %v", err)
-	} else {
-		if strings.TrimSpace(cfg.SecretKey) == "" {
-			csrfSecret = auth.DeriveCSRFSecret(key)
-		}
-		if secretBox, err = grants.NewSecretBox(key); err != nil {
-			logger.Printf("warning: connector secret storage disabled: %v", err)
-		}
-	}
-	// TON-160: SSH hosts still on some computer's node (an older binary added them) become
-	// devices of their own, with no key until one is added.
-	if n, err := store.MigrateSSHHostsToDevices(bootCtx); err != nil {
-		logger.Printf("warning: moving ssh hosts to their own devices: %v", err)
-	} else if n > 0 {
-		logger.Printf("moved %d ssh host(s) to their own devices; they need a key", n)
-	}
-	if secretBox != nil {
-		store.SetSecretSealer(secretBox)
-		sealStartupSecrets(bootCtx, store, logger)
-	}
-	// TON-133 L6: the legacy "allowed without linking" list is gone; its people link like
-	// everyone else (a one-time link on their next message).
-	if nc, ne, err := store.DropLegacyLarkAllowedUsers(bootCtx); err != nil {
-		logger.Printf("warning: dropping legacy Lark allowed users: %v", err)
-	} else if nc > 0 {
-		logger.Printf("lark: dropped %d legacy allowed-without-linking entr(ies) on %d connector(s); they link their account on their next message", ne, nc)
-	}
-	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
-	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
-	// W14: the platform GitHub App (installation + signed-in user tokens) ahead of the host's
-	// gh login. Base URLs are overridable for tests (TON618_GITHUB_API_URL/_WEB_URL). The
-	// deployment's own app (TON618_GITHUB_APP_*) wins over a manifest-registered one.
-	var envGitHubApp *githubapp.StaticApp
-	if gh := cfg.GitHubApp; gh.Configured() {
-		envGitHubApp = &githubapp.StaticApp{AppID: gh.AppID, Slug: gh.Slug, ClientID: gh.ClientID, ClientSecret: gh.ClientSecret,
-			PrivateKeyPEM: gh.PrivateKey, WebhookSecret: gh.WebhookSecret, BaseURL: cfg.PublicURL}
-	} else if gh.Problem != "" {
-		logger.Printf("warning: TON618_GITHUB_APP_* ignored: %s", gh.Problem)
-	}
-	githubPlatform := githubapp.New(githubapp.Options{
-		DB: store, Secrets: secretBoxOrNil(secretBox), Telemetry: w5Telemetry,
-		APIBaseURL: os.Getenv("TON618_GITHUB_API_URL"), WebBaseURL: os.Getenv("TON618_GITHUB_WEB_URL"),
-		App: envGitHubApp, MultiTenant: cfg.AuthMode == "jwt",
-	})
-	hostGH := grants.HostNodeResolver(nodeHub, "")
-	if cfg.AuthMode == "jwt" {
-		hostGH = grants.NoHostGitHubResolver // TON-119: never another tenant's gh login/token
-	}
-	githubConnector := grants.NewGitHubConnector(hostGH)
-	githubConnector.SetGitHubApp(githubapp.BrokerSource{P: githubPlatform})
-	credentialBroker.RegisterConnector(githubConnector)
+	billingLedger := setupBillingLedger(bootCtx, cfg, store, realtimeHub, w5Telemetry, logger)
+	secretBox, csrfSecret, grantStore, credentialBroker, githubPlatform := setupSecretsAndGrants(bootCtx, cfg, store, nodeHub, w5Telemetry, logger)
 
 	// W4: auth (API keys, node tokens, turn tokens; loopback = local owner in local mode),
 	// daemon registration auth, and the metered model gateway (/gateway/official,
@@ -420,114 +192,18 @@ func main() {
 	authSvc.SetTurnTokenPeers(peerTurnTokens{peerHub})
 	nodeHub.SetAuthenticator(authSvc.NodeAuthenticator())
 
-	gatewayRelay := gateway.NewRelay(gateway.Config{
-		NodeHub:      nodeHub,
-		Aggregator:   aggregator,
-		MagpieURL:    cfg.MagpieURL,
-		RelayBaseURL: serverBaseURL + "/gateway",
-		Auth:         authSvc,
-		LocalMode:    cfg.AuthMode != "jwt",
-		NodeOwnerLookup: func(nodeID string) (gateway.NodeOwnerInfo, bool) {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			n, err := store.GetNode(ctx, nodeID)
-			if err != nil || n.RevokedAt != "" {
-				return gateway.NodeOwnerInfo{}, false
-			}
-			return gateway.NodeOwnerInfo{
-				WorkspaceID: n.WorkspaceID,
-				OwnerUserID: n.OwnerUserID,
-				Access:      n.Access,
-				Embedded:    n.Embedded,
-			}, true
-		},
-	})
-
-	officialUpstreamURL, officialUpstreamKey := cfg.OfficialUpstream()
-	officialRouting := gateway.OfficialRouting{
-		Default: gateway.OfficialUpstream{URL: officialUpstreamURL, Key: officialUpstreamKey},
-		Makers:  map[string]gateway.OfficialUpstream{},
-		Aliases: cfg.OfficialGateway.Aliases,
-	}
-	for maker, u := range cfg.OfficialGateway.Makers {
-		officialRouting.Makers[maker] = gateway.OfficialUpstream{URL: u.URL, Key: u.Key}
-	}
-	modelGateway := gateway.NewModelGateway(gateway.ModelGatewayConfig{
-		UpstreamURL: officialUpstreamURL,
-		UpstreamKey: officialUpstreamKey,
-		Official:    officialRouting,
-		OfficialOff: cfg.OfficialRoutesOff,
-		Auth:        authSvc,
-		Limiter:     auth.NewRateLimiter(kvStore),
-		Billing:     billingLedger,
-		Telemetry:   telemetryRT.Sink,
-		Relay:       gatewayRelay,
-		LocalMode:   cfg.AuthMode != "jwt",
-		OnTurnAdmissionDenied: func(threadID, turnID, code, message string) {
-			if c := coordinatorRef.Load(); c != nil {
-				c.RecordGatewayError(threadID, turnID, code, message)
-			}
-		},
-		RouteResolverForUser: func(ctx context.Context, workspaceID, userID, routeID, modelKey string) (gateway.RouteTarget, error) {
-			if apiServer == nil {
-				return gateway.RouteTarget{}, errors.New("server is starting")
-			}
-			info := apiServer.ResolveModelRouteForUser(ctx, workspaceID, userID, routeID, modelKey)
-			tgt := gateway.RouteTarget{
-				Kind: info.RouteKind, BaseURL: info.Meta.BaseURL, APIKey: info.Meta.APIKey,
-				Headers: info.Meta.Headers, Provider: info.Meta.Provider, WireAPI: info.Meta.WireAPI,
-			}
-			if info.RouteKind == protocol.RouteKindBYOK && info.Meta.RouteID != "" {
-				if pcfg, err := store.GetProviderConfig(ctx, info.Meta.RouteID); err == nil {
-					tgt.OwnerUserID = pcfg.OwnerUserID
-					tgt.Scope = pcfg.Scope
-				}
-			}
-			return tgt, nil
-		},
-		Routes: func(ctx context.Context, workspaceID, routeID, modelKey string) (gateway.RouteTarget, error) {
-			if apiServer == nil {
-				return gateway.RouteTarget{}, errors.New("server is starting")
-			}
-			info := apiServer.ResolveModelRoute(ctx, workspaceID, routeID, modelKey)
-			return gateway.RouteTarget{Kind: info.RouteKind, BaseURL: info.Meta.BaseURL, APIKey: info.Meta.APIKey,
-				Headers: info.Meta.Headers, Provider: info.Meta.Provider, WireAPI: info.Meta.WireAPI}, nil
-		},
-	})
-	if og := cfg.OfficialGateway; og.GatewayURL != "" && !cfg.OfficialRoutesOff {
-		ownerUser, ownerWS := og.OwnerUserID, og.OwnerWorkspaceID
-		modelGateway.SetRemoteOfficial(&gateway.RemoteOfficial{
-			URL: og.GatewayURL, Token: og.GatewayToken, PrincipalKey: []byte(og.GatewayPrincipalKey),
-			Ledger: billingLedger,
-			Tier: func(ctx context.Context, workspaceID, userID string) gatewayapi.Tier {
-				return gatewayapi.TierFor(ctx, ownerUser, ownerWS, workspaceID, userID, func(ctx context.Context, ws, u string) bool {
-					_, err := store.GetWorkspaceMemberRole(ctx, ws, u)
-					return err == nil
-				})
-			},
-		})
-		if modelGateway.RemoteOfficialConfigured() {
-			logger.Printf("official gateway: served by ton618-gateway at %s (operator supply only)", og.GatewayURL)
-		} else {
-			logger.Printf("official gateway: TON618_OFFICIAL_GATEWAY_URL set but the token or principal key is missing; Official is unavailable")
-		}
-	}
-	go modelGateway.Warm(context.Background())
-	officialSource.SetStatus(modelGateway.OfficialStatus)
-	if cfg.OfficialRoutesOff {
-		logger.Printf("official gateway: off (TON618_OFFICIAL_ROUTES=off); no Official models, routes or /gateway/official on this server")
-	} else if !modelGateway.OfficialConfigured() {
-		logger.Printf("official gateway: not configured (set TON618_OFFICIAL_UPSTREAM_URL); Official models are listed disabled")
-	}
+	gatewayRelay := setupGatewayRelay(cfg, store, nodeHub, aggregator, authSvc, serverBaseURL)
+	modelGateway := setupModelGateway(cfg, store, authSvc, kvStore, billingLedger, telemetryRT.Sink, gatewayRelay, officialSource, &coordinatorRef, &apiServerRef, logger)
 	// Web sign-in for subscriptions (Codex device code, Claude setup token), sealed with the
 	// server secret key and injected into harness runs.
 	subscriptionSvc := subscriptions.NewService(subscriptions.Options{Store: store, Box: secretBox})
 
 	routeResolver := func(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {
-		if apiServer == nil {
+		srv := apiServerRef.Load()
+		if srv == nil {
 			return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription}
 		}
-		return apiServer.ResolveModelRoute(ctx, workspaceID, routeID, modelKey)
+		return srv.ResolveModelRoute(ctx, workspaceID, routeID, modelKey)
 	}
 
 	// W1: machine providers. The docker provider is retired (TON-207): machines are frozen and
@@ -584,10 +260,11 @@ func main() {
 			KV:          kvStore,
 			Broadcast:   realtimeHub.BroadcastWorkspaceEvent,
 			LatestMetrics: func(machineID string) *telemetry.MetricSample {
-				if apiServer == nil { // assigned below; the controller only asks after Start
+				srv := apiServerRef.Load()
+				if srv == nil { // assigned below; the controller only asks after Start
 					return nil
 				}
-				if m, ok := apiServer.LatestMetrics(machineID); ok {
+				if m, ok := srv.LatestMetrics(machineID); ok {
 					return &m
 				}
 				return nil
@@ -634,63 +311,7 @@ func main() {
 		logger.Fatalf("failed to bind listener on %s: %v", cfg.Addr, err)
 	}
 
-	var (
-		reloadMu     sync.Mutex
-		reloading    atomic.Bool
-		drainStartCh = make(chan drainStart, 1)
-		activeDrain  atomic.Pointer[hotreload.DrainServer]
-	)
-
-	triggerHotReload := func(_ context.Context) (hotreload.ReloadResult, error) {
-		reloadMu.Lock()
-		defer reloadMu.Unlock()
-		if !reloading.CompareAndSwap(false, true) {
-			return hotreload.ReloadResult{}, errors.New("hot reload already in progress")
-		}
-
-		sockPath := hotreload.PeerSocketPath(reloadDir, os.Getpid())
-		drainSrv, err := hotreload.StartDrainServer(sockPath, coordinator)
-		if err != nil {
-			reloading.Store(false)
-			return hotreload.ReloadResult{}, err
-		}
-		activeDrain.Store(drainSrv)
-		relayBroadcaster.SetDrain(drainSrv)
-		// Hand off crew-to-bot wakes to the new active server generation so a draining crew
-		// turn never loses its wake during the 2s debounce window or tries to start a new turn
-		// inside this dying process.
-		coordinator.SetCrewWakeForwarder(drainSrv.PublishCrewWake)
-
-		drainSrv.SetTurnTokenLookup(func(hash string) (json.RawMessage, time.Time, bool) {
-			p, expires, ok := authSvc.LookupTurnTokenHash(hash)
-			if !ok {
-				return nil, time.Time{}, false
-			}
-			raw, err := json.Marshal(p)
-			return raw, expires, err == nil
-		})
-
-		child, err := hotreload.SpawnChild(execPath, os.Args[1:], ln, machineLn, cfg.MachineAddr, nil, reloadReadyTimeout(os.Getenv))
-		if err != nil {
-			coordinator.SetCrewWakeForwarder(nil)
-			relayBroadcaster.SetDrain(nil)
-			activeDrain.Store(nil)
-			drainSrv.Close()
-			reloading.Store(false)
-			return hotreload.ReloadResult{}, err
-		}
-
-		res := hotreload.ReloadResult{
-			OldPID:        os.Getpid(),
-			NewPID:        child.PID,
-			DrainingTurns: coordinator.ActiveCount(),
-		}
-		select {
-		case drainStartCh <- drainStart{srv: drainSrv, child: child}:
-		default:
-		}
-		return res, nil
-	}
+	reloadCtrl := newHotReloadController(execPath, reloadDir, cfg, ln, machineLn, coordinator, relayBroadcaster, authSvc)
 
 	// Connectors (Lark long connection, GitHub polling) deliver external messages into bot threads.
 	connectorManager := connectors.NewManager(connectors.Deps{
@@ -715,7 +336,7 @@ func main() {
 	})
 
 	browserHost := browserhost.NewHub(realtimeHub, browserhost.Options{})
-	apiServer = api.NewServer(api.Dependencies{
+	apiServer := api.NewServer(api.Dependencies{
 		Config:      cfg,
 		DB:          store,
 		BlobStore:   blobStore,
@@ -746,7 +367,7 @@ func main() {
 		GitHub:      githubPlatform,
 		Connectors:  connectorManager,
 		BrowserHost: browserHost,
-		ReloadFn:    triggerHotReload,
+		ReloadFn:    reloadCtrl.trigger,
 		HealthMetaFn: func() map[string]any {
 			return map[string]any{
 				"activeTurns":   coordinator.ActiveCount(),
@@ -755,6 +376,7 @@ func main() {
 			}
 		},
 	})
+	apiServerRef.Store(apiServer)
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 	// A chat-started turn that can't run (a model the sender can't use, an offline machine)
 	// gets a short reply in the chat; the reason goes to the connector notice (TON-133 L10).
@@ -785,20 +407,21 @@ func main() {
 	}()
 
 	// Reflect git changes made outside ton618 (agents running git, users in a terminal).
-	gitWatcher = gitwatch.New(gitwatch.Config{WorkspaceID: db.DefaultWorkspaceID}, store, nodeHub, realtimeHub, coordinator)
+	gitWatcher := gitwatch.New(gitwatch.Config{WorkspaceID: db.DefaultWorkspaceID}, store, nodeHub, realtimeHub, coordinator)
+	gitWatcherRef.Store(gitWatcher)
 	if machineController != nil {
 		// W2: never poll (and never wake) a sleeping cloud machine.
 		gitWatcher.SetAsleepChecker(machineController.IsAsleep)
 	}
 	coordinator.SetOnTurnStarted(func(threadID, turnID string) {
-		if d := activeDrain.Load(); d != nil {
+		if d := reloadCtrl.activeDrain.Load(); d != nil {
 			d.PublishTurnStarted(threadID, turnID)
 		}
 	})
 	coordinator.SetOnTurnFinished(func(threadID string) {
 		apiServer.InvalidateThreadContextCache(threadID)
 		apiServer.OnOutcomeTurnFinished(threadID)
-		if d := activeDrain.Load(); d != nil {
+		if d := reloadCtrl.activeDrain.Load(); d != nil {
 			d.PublishTurnFinished(threadID)
 		} else if gitWatcher != nil {
 			gitWatcher.CheckThread(threadID)
@@ -851,256 +474,33 @@ func main() {
 		},
 	})
 
-	mainHandler := apiServer.Router()
-	// W12: GET /?ls=<local secret> sets the browser's ton618_ls cookie (main listener only).
-	mainEntry := authSvc.LocalLoginHandler(mainHandler)
-	httpServer := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           mainEntry,
-		ReadHeaderTimeout: 15 * time.Second,
-		IdleTimeout:       120 * time.Second,
-	}
-	// W11: machine-facing listener (TON618_MACHINE_ADDR, default port+10). Same router, but
-	// only /ws/nodes, /gateway/* and /api/*, and every caller needs a token (no local owner).
-	var machineServer *http.Server
-	if machineLn != nil {
-		machineServer = &http.Server{
-			Addr:              cfg.MachineAddr,
-			Handler:           apiServer.MachineHandler(mainHandler),
-			ReadHeaderTimeout: 15 * time.Second,
-			IdleTimeout:       120 * time.Second,
-		}
-	}
-
-	sigTermCh := make(chan os.Signal, 2)
-	signal.Notify(sigTermCh, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigTermCh)
-
-	sigReloadCh := make(chan os.Signal, 2)
-	signal.Notify(sigReloadCh, syscall.SIGUSR2)
-	defer signal.Stop(sigReloadCh)
-
-	errCh := make(chan error, 2)
-	go func() {
-		logger.Printf("listening on http://%s (pid=%d inherited=%v auth=%s localTrust=%s embeddedLocalNode=%v defaultHarness=%s webDist=%q)",
-			cfg.Addr, os.Getpid(), inherited, cfg.AuthMode, cfg.LocalTrust, cfg.EmbeddedLocalNode, cfg.DefaultHarness, cfg.WebDist)
-		if cfg.AuthMode == config.DefaultAuthMode && localSecret != "" {
-			loginBase := strings.TrimSpace(os.Getenv("TON618_LOGIN_BASE_URL"))
-			if loginBase == "" {
-				loginBase = serverBaseURL
-			}
-			logger.Print(auth.LocalLoginHint(loginBase, cfg.LocalSecretFile))
-		}
-		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-	}()
-	if machineServer != nil {
-		go func() {
-			logger.Printf("machine listener on http://%s (tokens only; machines use %s)", cfg.MachineAddr, cfg.MachineBaseURL())
-			if err := machineServer.Serve(machineLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errCh <- fmt.Errorf("machine listener %s: %w", cfg.MachineAddr, err)
-			}
-		}()
-	} else {
-		logger.Printf("machine listener disabled; machines use %s (tokens only)", cfg.MachineBaseURL())
-	}
-
-	_ = hotreload.WriteActivePID(reloadDir, os.Getpid())
-	// systemd first (TON-145): once the parent hears READY it drains and may exit, and systemd
-	// must already know this process is the unit's main process by then.
-	if err := sdnotify.Ready(fmt.Sprintf("serving on %s (pid %d)", cfg.Addr, os.Getpid())); err != nil {
-		logger.Printf("warning: sd_notify: %v", err)
-	}
-	hotreload.SignalReady()
-
-	for {
-		select {
-		case err := <-errCh:
-			logger.Fatalf("http server failed: %v", err)
-
-		case <-sigReloadCh:
-			logger.Printf("received SIGUSR2; starting hot reload with binary %s...", execPath)
-			go func() {
-				res, err := triggerHotReload(context.Background())
-				if err != nil {
-					logger.Printf("hot reload failed (continuing to serve): %v", err)
-					return
-				}
-				logger.Printf("hot reload handoff complete: oldPid=%d newPid=%d drainingTurns=%d",
-					res.OldPID, res.NewPID, res.DrainingTurns)
-			}()
-
-		case ds := <-drainStartCh:
-			drainSrv := ds.srv
-			// New server generation is live on cfg.Addr. Hand off all serving responsibilities
-			// and stay alive only until our in-flight turns finish naturally.
-			logger.Printf("entering drain mode (pid=%d, activeTurns=%d, successor=%d)...", os.Getpid(), coordinator.ActiveCount(), ds.child.PID)
-			peerHub.Close()
-			cancelWatch()
-			watchStopCtx, cancelWatchStop := context.WithTimeout(context.Background(), 5*time.Second)
-			// The new process runs its own connector runners; stop ours so Lark/GitHub events aren't delivered twice.
-			connectorManager.Close(watchStopCtx)
-			gitWatcher.Stop(watchStopCtx)
-			envService.Stop(watchStopCtx)
-			if machineController != nil {
-				machineController.Stop(watchStopCtx)
-			}
-			// Stop background cloud loops/prebuilds so the successor takes them over without
-			// contention, while keeping active turn lease heartbeats alive until drain finishes (TON-271).
-			cloudLife := asCloudLifecycle(cloudSvc)
-			beginCloudDrain(cloudLife)
-			cancelWatchStop()
-			jobManager.Close()
-
-			httpShutCtx, cancelHTTPShut := context.WithTimeout(context.Background(), 10*time.Second)
-			shutdownHTTPServers(httpShutCtx, httpServer, machineServer, logger, "drain")
-			cancelHTTPShut()
-			// Our listener is closed, so every reconnect below lands on the new generation.
-			// Devices are told to open a session there now; the ones our turns run on keep their
-			// socket here too until those turns end (TON-145). Interactive local/device shells
-			// close immediately so no embedded PTY survives the old generation (TON-246).
-			apiServer.CloseInteractiveShells("server_reload")
-			nodeHub.BeginDrain(coordinator.ActiveNodeIDs(), 5*time.Second)
-			browserHost.CloseAll()
-			// Close old WebSocket connections so clients immediately reconnect to the new server.
-			realtimeHub.Close()
-
-			drainTurnsThenStopCloud(coordinator, cloudLife, drainTimeout(), func(drainWaitCtx context.Context, cancelDrainWait context.CancelFunc) {
-				replacements := 0
-				for {
-					select {
-					case <-sigTermCh:
-						logger.Printf("received termination signal while draining; ending remaining turns (resumable)...")
-						cancelDrainWait()
-						return
-					case <-ds.child.Exited:
-						// A clean exit means it was asked to stop (systemctl stop/restart, which
-						// starts the next one itself). A crash (signal, non-zero exit) while we
-						// drain: we are its parent, so systemd does not see it die and nobody
-						// would serve until we exit; put a fresh generation on the port ourselves
-						// (it reports itself as the unit's main process).
-						if st := ds.child.State(); st != nil && st.Success() {
-							logger.Printf("successor pid %d stopped; still draining", ds.child.PID)
-							return
-						}
-						logger.Printf("successor pid %d crashed (%v) while draining", ds.child.PID, ds.child.State())
-						if replacements >= 3 {
-							logger.Printf("successor keeps exiting; not starting another")
-							return
-						}
-						replacements++
-						next, err := respawnSuccessor(cfg.Addr, execPath)
-						if err != nil {
-							logger.Printf("could not start a replacement: %v", err)
-							return
-						}
-						logger.Printf("replacement successor pid %d is serving", next.PID)
-						ds.child = next
-					case <-drainWaitCtx.Done():
-						return
-					}
-				}
-			}, logger)
-
-			// Flush any debounced crew-to-bot wakes to the active generation BEFORE closing
-			// the drain server socket, and pause briefly so the framed NDJSON writes flush.
-			coordinator.FlushPendingCrewWakes()
-			time.Sleep(150 * time.Millisecond)
-
-			coordinator.SetCrewWakeForwarder(nil)
-			relayBroadcaster.SetDrain(nil)
-			activeDrain.Store(nil)
-			drainSrv.Close()
-			warmPool.CloseAll()
-			drainCloseCtx, cancelDrainClose := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = telemetryRT.Close(drainCloseCtx)
-			cancelDrainClose()
-			logger.Printf("ton618-server (pid=%d) finished draining and exited cleanly", os.Getpid())
-			return
-
-		case <-sigTermCh:
-			logger.Printf("shutting down gracefully...")
-			shutCtx, cancelShut := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancelShut()
-
-			peerHub.Close()
-			cancelWatch()
-			connectorManager.Close(shutCtx)
-			gitWatcher.Stop(shutCtx)
-			envService.Stop(shutCtx)
-			coordinator.Shutdown(shutCtx)
-			if machineController != nil {
-				machineController.Stop(shutCtx)
-			}
-			if cloudSvc != nil {
-				cloudSvc.Stop()
-			}
-			jobManager.Close()
-			warmPool.CloseAll()
-			apiServer.CloseInteractiveShells("server_shutdown")
-			realtimeHub.Close()
-			shutdownHTTPServers(shutCtx, httpServer, machineServer, logger, "graceful")
-			telemetryRT.Sink.Event(telemetry.Event{Type: telemetry.EventServerStopped, Source: "server", Severity: "info"})
-			if err := telemetryRT.Close(shutCtx); err != nil {
-				logger.Printf("telemetry shutdown error: %v", err)
-			}
-			logger.Printf("ton618-server stopped cleanly")
-			return
-		}
-	}
-}
-
-func resolveServerBaseURL(addr string) string {
-	if pub := strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_PUBLIC_URL")), "/"); pub != "" {
-		return pub
-	}
-	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
-	if err != nil {
-		return "http://127.0.0.1:8618"
-	}
-	if host == "" || host == "0.0.0.0" || host == "::" {
-		host = "127.0.0.1"
-	}
-	return "http://" + net.JoinHostPort(host, port)
-}
-
-// secretBoxOrNil keeps a nil *SecretBox from becoming a non-nil githubapp.Sealer.
-func secretBoxOrNil(b *grants.SecretBox) githubapp.Sealer {
-	if b == nil {
-		return nil
-	}
-	return b
-}
-
-// peerTurnTokens adapts PeerHub (raw principal JSON) to auth.TurnTokenPeers.
-type peerTurnTokens struct{ hub *hotreload.PeerHub }
-
-func (p peerTurnTokens) LookupTurnToken(ctx context.Context, hash string) (auth.Principal, time.Time, bool) {
-	raw, expires, ok := p.hub.LookupTurnToken(ctx, hash)
-	if !ok {
-		return auth.Principal{}, time.Time{}, false
-	}
-	var pr auth.Principal
-	if err := json.Unmarshal(raw, &pr); err != nil {
-		return auth.Principal{}, time.Time{}, false
-	}
-	return pr, expires, true
-}
-
-// modelSources lists the model catalog sources. The built-in Official catalog
-// (official/<maker>/<model>, billed to workspace credits) is left out on a server with
-// TON618_OFFICIAL_ROUTES=off, so no client ever sees an Official provider there (TON-200).
-func modelSources(cfg config.Config, byok provider.ProviderConfigLister, official provider.Source) []provider.Source {
-	sources := []provider.Source{
-		provider.NewMagpieSource(cfg.MagpieURL),
-		provider.NewClaudeSource(),
-		provider.NewCodexSource(),
-		provider.NewOpenCodeSource(),
-		provider.NewBYOKSource(byok, db.DefaultWorkspaceID),
-	}
-	if !cfg.OfficialRoutesOff {
-		sources = append(sources, official)
-	}
-	return sources
+	runServeLoop(serveLoopDeps{
+		cfg:               cfg,
+		execPath:          execPath,
+		reloadDir:         reloadDir,
+		serverBaseURL:     serverBaseURL,
+		localSecret:       localSecret,
+		inherited:         inherited,
+		ln:                ln,
+		machineLn:         machineLn,
+		logger:            logger,
+		reload:            reloadCtrl,
+		apiServer:         apiServer,
+		authSvc:           authSvc,
+		peerHub:           peerHub,
+		cancelWatch:       cancelWatch,
+		connectorManager:  connectorManager,
+		gitWatcher:        gitWatcher,
+		envService:        envService,
+		machineController: machineController,
+		cloudSvc:          cloudSvc,
+		jobManager:        jobManager,
+		nodeHub:           nodeHub,
+		browserHost:       browserHost,
+		realtimeHub:       realtimeHub,
+		coordinator:       coordinator,
+		relayBroadcaster:  relayBroadcaster,
+		warmPool:          warmPool,
+		telemetryRT:       telemetryRT,
+	})
 }
