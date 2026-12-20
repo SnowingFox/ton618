@@ -4,6 +4,7 @@ import { Plus, RotateCw } from "lucide-react";
 import {
   buildCloudSandboxWsUrl,
   buildThreadShellWsUrl,
+  clearCloudThreadManuallySlept,
   isCloudSandboxTerminal,
   queryKeys,
   useApi,
@@ -211,7 +212,7 @@ export function ShellTab({
   const markHasOutput = React.useCallback(() => setHasOutput(true), []);
 
   // 1. Mount xterm.js + FitAddon + WebLinksAddon (lazy-loaded so non-shell pages pay zero cost).
-  const { termRef, fitRef, termReady } = useShellTerminal({
+  const { termRef, termReady, fitAndSync } = useShellTerminal({
     containerRef,
     wsRef,
     readOnlyRef,
@@ -334,6 +335,7 @@ export function ShellTab({
   // 2. WebSocket bridge connection: browser ⇄ server ⇄ envd / daemon PTY.
   React.useEffect(() => {
     if (!scopeId || !termReady) return;
+    if (!isDevice && !readOnlyRef.current) clearCloudThreadManuallySlept(threadId);
     if (isDevice && deviceLoaded && !deviceOnline) {
       setPhase("disconnected");
       setErrorCode("device_offline");
@@ -439,19 +441,8 @@ export function ShellTab({
           setErrorMessage(null);
           updateTooltip(true);
           requestAnimationFrame(() => {
-            try {
-              fitRef.current?.fit();
-            } catch {
-              // Ignore fit errors if hidden.
-            }
-            const t = termRef.current;
-            if (t && ws.readyState === WebSocket.OPEN && !frame.readOnly) {
-              lastSizeRef.current = { cols: t.cols, rows: t.rows };
-              ws.send(JSON.stringify({ type: "resize", cols: t.cols, rows: t.rows }));
-            }
-            if (activeRef.current) {
-              t?.focus();
-            }
+            fitAndSync({ forceResize: !frame.readOnly });
+            if (activeRef.current) termRef.current?.focus();
           });
           break;
         }
@@ -589,7 +580,7 @@ export function ShellTab({
       }
       closeShellSocket(ws, SHELL_WS_CLOSE_DETACH, "detached");
     };
-  }, [isDevice, scopeId, threadId, termReady, connectSeq, deviceLoaded, deviceOnline, fallbackCwd, platform.wsBaseUrl, sessionKey, tabId, updateTooltip, refreshSandboxRecovery]);
+  }, [isDevice, scopeId, threadId, termReady, connectSeq, deviceLoaded, deviceOnline, fallbackCwd, platform.wsBaseUrl, sessionKey, tabId, updateTooltip, refreshSandboxRecovery, fitAndSync]);
 
   const handleReconnect = React.useCallback(async () => {
     if (reconnectTimerRef.current) {
@@ -660,18 +651,23 @@ export function ShellTab({
       data-readonly={effectiveReadOnly ? "true" : undefined}
       className="group/shell relative flex min-h-0 flex-1 flex-col overflow-hidden bg-panel"
     >
-      {/* Terminal viewport (mounted continuously so scrollback & PTY state survive tab switches) */}
+      {/* Terminal viewport: padded outer wrapper around a zero-padding xterm mount so FitAddon measures exact drawable space without clipping the bottom row (TON-250). */}
       <div
-        ref={containerRef}
-        data-slot="shell-terminal"
+        data-slot="shell-terminal-frame"
         onClick={() => {
           if (phase === "connected") termRef.current?.focus();
         }}
         className={cn(
-          "min-h-0 flex-1 overflow-hidden px-3 py-2.5 transition-opacity duration-150 ease-out motion-reduce:transition-none",
+          "flex min-h-0 flex-1 flex-col overflow-hidden px-3 pt-2.5 pb-3 transition-opacity duration-150 ease-out motion-reduce:transition-none",
           showCenterOverlay && !hasOutput ? "opacity-0" : "opacity-100",
         )}
-      />
+      >
+        <div
+          ref={containerRef}
+          data-slot="shell-terminal"
+          className="size-full min-h-0 flex-1 overflow-hidden"
+        />
+      </div>
 
       {/* Shared waking / connecting state (UI-REVIEW A8) or calm initial error */}
       {showCenterOverlay &&

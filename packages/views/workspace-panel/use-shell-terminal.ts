@@ -4,15 +4,17 @@ import { copyText, readClipboardText } from "@ton618/ui";
 import type { Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import {
+  SHELL_TERMINAL_FONT_FAMILY,
+  SHELL_TERMINAL_FONT_SIZE,
+  SHELL_TERMINAL_LINE_HEIGHT,
   buildShellTerminalTheme,
   chunkShellInputBytes,
   classifyShellKeyEvent,
   encodeShellInputChunks,
+  fitShellTerminal,
+  type ShellTerminalLike,
 } from "./shell-model";
 import { shellSessionCache } from "./shell-session-cache";
-
-const SHELL_FONT_FAMILY =
-  '"JetBrainsMono Nerd Font Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 
 function isDarkDocument(): boolean {
   if (typeof document === "undefined") return false;
@@ -63,15 +65,10 @@ export function useShellTerminal({
   const onHasOutputRef = React.useRef(onHasOutput);
   onHasOutputRef.current = onHasOutput;
 
-  React.useEffect(() => {
-    let disposed = false;
-    let observer: ResizeObserver | null = null;
-    let themeObserver: MutationObserver | null = null;
-    let fitRaf: number | null = null;
-
-    const sendResize = (cols: number, rows: number) => {
+  const sendResize = React.useCallback(
+    (cols: number, rows: number, force = false) => {
       if (cols < 1 || rows < 1) return;
-      if (lastSizeRef.current.cols === cols && lastSizeRef.current.rows === rows) return;
+      if (!force && lastSizeRef.current.cols === cols && lastSizeRef.current.rows === rows) return;
       lastSizeRef.current = { cols, rows };
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN && !readOnlyRef.current) {
@@ -81,7 +78,35 @@ export function useShellTerminal({
           // Ignore send failures while reconnecting.
         }
       }
-    };
+    },
+    [lastSizeRef, readOnlyRef, wsRef],
+  );
+
+  const fitAndSync = React.useCallback(
+    (opts?: { reMeasure?: boolean; forceResize?: boolean }) => {
+      const size = fitShellTerminal(
+        termRef.current as unknown as ShellTerminalLike | null,
+        fitRef.current,
+        containerRef.current,
+        { reMeasure: opts?.reMeasure },
+      );
+      if (size) {
+        sendResize(size.cols, size.rows, opts?.forceResize);
+      } else if (opts?.forceResize && termRef.current) {
+        sendResize(termRef.current.cols, termRef.current.rows, true);
+      }
+    },
+    [containerRef, sendResize],
+  );
+
+  React.useEffect(() => {
+    let disposed = false;
+    let observer: ResizeObserver | null = null;
+    let themeObserver: MutationObserver | null = null;
+    let fitRaf: number | null = null;
+    let pendingReMeasure = false;
+    let onFontsLoaded: (() => void) | null = null;
+    const fonts = typeof document !== "undefined" ? document.fonts : undefined;
 
     const init = async () => {
       const [{ Terminal: XTerm }, { FitAddon: XFit }, { WebLinksAddon }] = await Promise.all([
@@ -93,9 +118,9 @@ export function useShellTerminal({
       if (disposed || !containerRef.current) return;
 
       const term = new XTerm({
-        fontFamily: SHELL_FONT_FAMILY,
-        fontSize: 13,
-        lineHeight: 1.05,
+        fontFamily: SHELL_TERMINAL_FONT_FAMILY,
+        fontSize: SHELL_TERMINAL_FONT_SIZE,
+        lineHeight: SHELL_TERMINAL_LINE_HEIGHT,
         letterSpacing: 0,
         cursorBlink: true,
         cursorStyle: "block",
@@ -110,11 +135,25 @@ export function useShellTerminal({
       term.loadAddon(webLinksAddon);
       term.open(containerRef.current);
 
-      try {
-        fitAddon.fit();
-      } catch {
-        // Container may still be 0x0 on first frame; ResizeObserver catches it.
-      }
+      const scheduleFit = (reMeasure = false) => {
+        if (reMeasure) pendingReMeasure = true;
+        if (fitRaf !== null) cancelAnimationFrame(fitRaf);
+        fitRaf = requestAnimationFrame(() => {
+          fitRaf = null;
+          const shouldReMeasure = pendingReMeasure;
+          pendingReMeasure = false;
+          if (disposed) return;
+          const size = fitShellTerminal(
+            term as unknown as ShellTerminalLike,
+            fitAddon,
+            containerRef.current,
+            { reMeasure: shouldReMeasure },
+          );
+          if (size) sendResize(size.cols, size.rows);
+        });
+      };
+
+      fitShellTerminal(term as unknown as ShellTerminalLike, fitAddon, containerRef.current);
       lastSizeRef.current = { cols: term.cols || 80, rows: term.rows || 24 };
 
       term.attachCustomKeyEventHandler((ev) => {
@@ -182,21 +221,17 @@ export function useShellTerminal({
       fitRef.current = fitAddon;
       setTermReady(true);
 
+      // Re-measure & refit once webfonts finish loading so JetBrainsMono metrics never drift.
+      if (fonts) {
+        onFontsLoaded = () => {
+          if (!disposed) scheduleFit(true);
+        };
+        void fonts.ready.then(onFontsLoaded);
+        fonts.addEventListener?.("loadingdone", onFontsLoaded);
+      }
+
       if (typeof ResizeObserver !== "undefined" && containerRef.current) {
-        observer = new ResizeObserver(() => {
-          if (fitRaf !== null) cancelAnimationFrame(fitRaf);
-          fitRaf = requestAnimationFrame(() => {
-            fitRaf = null;
-            const el = containerRef.current;
-            if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
-            try {
-              fitAddon.fit();
-              sendResize(term.cols, term.rows);
-            } catch {
-              // Ignore transient layout measurements.
-            }
-          });
-        });
+        observer = new ResizeObserver(() => scheduleFit(false));
         observer.observe(containerRef.current);
       }
 
@@ -216,13 +251,14 @@ export function useShellTerminal({
     return () => {
       disposed = true;
       if (fitRaf !== null) cancelAnimationFrame(fitRaf);
+      if (fonts && onFontsLoaded) fonts.removeEventListener?.("loadingdone", onFontsLoaded);
       observer?.disconnect();
       themeObserver?.disconnect();
       termRef.current?.dispose();
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [containerRef, wsRef, readOnlyRef, lastSizeRef, oscTitleRef, updateTooltip]);
+  }, [containerRef, wsRef, readOnlyRef, lastSizeRef, oscTitleRef, updateTooltip, sendResize]);
 
   React.useEffect(() => {
     if (termRef.current) {
@@ -233,19 +269,13 @@ export function useShellTerminal({
   React.useEffect(() => {
     if (!active || !termReady) return;
     const raf = requestAnimationFrame(() => {
-      const el = containerRef.current;
-      if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
-      try {
-        fitRef.current?.fit();
-      } catch {
-        // Ignore transient fit errors.
-      }
+      fitAndSync();
       if (connected) {
         termRef.current?.focus();
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [active, termReady, connected, containerRef]);
+  }, [active, termReady, connected, fitAndSync]);
 
-  return { termRef, fitRef, termReady };
+  return { termRef, fitRef, termReady, fitAndSync };
 }

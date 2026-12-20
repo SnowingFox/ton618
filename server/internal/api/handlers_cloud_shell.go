@@ -558,7 +558,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		}
 		if !reattached {
 			sess, serr := s.cloud.StartPTY(ctx, row, sandbox.PTYSpec{
-				Cmd:  []string{"/bin/bash", "-l"},
+				Cmd:  defaultCloudShellCmd(),
 				Cwd:  cwd,
 				User: "user",
 				Cols: cols,

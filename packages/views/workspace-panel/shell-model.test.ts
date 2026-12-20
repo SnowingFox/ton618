@@ -3,6 +3,9 @@ import type { CloudConfig } from "@ton618/core";
 import { isDesktopMenuAvailable } from "./desktop-tab-model";
 import {
   SHELL_INPUT_CHUNK_BYTES,
+  SHELL_TERMINAL_FONT_FAMILY,
+  SHELL_TERMINAL_FONT_SIZE,
+  SHELL_TERMINAL_LINE_HEIGHT,
   SHELL_WS_CLOSE_DETACH,
   buildShellTerminalTheme,
   canOpenCloudShell,
@@ -13,6 +16,7 @@ import {
   deriveShellTabLabel,
   deriveShellTabTooltip,
   encodeShellInputChunks,
+  fitShellTerminal,
   isValidBrowserWsCloseCode,
   parseShellServerFrame,
   resolveShellSandboxRecovery,
@@ -395,5 +399,58 @@ describe("parseShellServerFrame", () => {
     expect(parseShellServerFrame('{"type":"pong"}')).toEqual({ type: "pong" });
     expect(parseShellServerFrame("not json")).toBeNull();
     expect(parseShellServerFrame('{"type":"unknown"}')).toBeNull();
+  });
+});
+
+describe("shell typography & fitShellTerminal (TON-250)", () => {
+  test("uses crisp 12px JetBrainsMono Nerd Font typography", () => {
+    expect(SHELL_TERMINAL_FONT_SIZE).toBe(12);
+    expect(SHELL_TERMINAL_LINE_HEIGHT).toBeGreaterThanOrEqual(1.0);
+    expect(SHELL_TERMINAL_LINE_HEIGHT).toBeLessThanOrEqual(1.15);
+    expect(SHELL_TERMINAL_FONT_FAMILY).toContain("JetBrainsMono Nerd Font Mono");
+  });
+
+  test("skips hidden/zero-size containers and re-measures character cells on font load", () => {
+    let fits = 0;
+    let measures = 0;
+    let clears = 0;
+    const term = {
+      cols: 100,
+      rows: 32,
+      clearTextureAtlas: () => {
+        clears += 1;
+      },
+      _core: {
+        _charSizeService: {
+          measure: () => {
+            measures += 1;
+          },
+        },
+      },
+    };
+    const fitAddon = {
+      fit: () => {
+        fits += 1;
+      },
+    };
+
+    expect(fitShellTerminal(term, fitAddon, { clientWidth: 0, clientHeight: 500 })).toBeNull();
+    expect(fitShellTerminal(term, fitAddon, { clientWidth: 600, clientHeight: 0 })).toBeNull();
+    expect(fits).toBe(0);
+
+    expect(fitShellTerminal(term, fitAddon, { clientWidth: 600, clientHeight: 500 })).toEqual({
+      cols: 100,
+      rows: 32,
+    });
+    expect(fits).toBe(1);
+    expect(measures).toBe(0);
+    expect(clears).toBe(0);
+
+    expect(
+      fitShellTerminal(term, fitAddon, { clientWidth: 600, clientHeight: 500 }, { reMeasure: true }),
+    ).toEqual({ cols: 100, rows: 32 });
+    expect(fits).toBe(2);
+    expect(measures).toBe(1);
+    expect(clears).toBe(1);
   });
 });

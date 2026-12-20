@@ -30,7 +30,21 @@ import type {
   ListCloudSandboxesParams,
   ThreadCloudChanges,
 } from "../protocol/cloud";
+import {
+  clearCloudThreadManuallySlept,
+  findCachedSandboxThreadId,
+  isCloudThreadManuallySlept,
+  markCloudThreadManuallySlept,
+} from "./cloud-manual-sleep";
 import { nextThreadSandbox, queryKeys } from "./keys";
+
+export {
+  CLOUD_MANUAL_SLEEP_TTL_MS,
+  clearCloudThreadManuallySlept,
+  isCloudThreadManuallySlept,
+  markCloudThreadManuallySlept,
+  resetCloudManualSleepState,
+} from "./cloud-manual-sleep";
 
 // ==================== Cloud sandboxes (TON-203) ====================
 // Contract: docs/cloud/CONTRACT.md. Live updates arrive as `cloud_sandbox.updated`,
@@ -213,12 +227,45 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
   }
 }
 
-function useSandboxAction(run: (api: ReturnType<typeof useApi>, id: string) => Promise<CloudSandbox>) {
+interface SandboxActionVars {
+  id: string;
+  threadId?: string;
+}
+
+interface SandboxActionContext {
+  threadId?: string;
+  wasManuallySlept: boolean;
+}
+
+function useSandboxAction(
+  run: (api: ReturnType<typeof useApi>, id: string) => Promise<CloudSandbox>,
+  sleepEffect?: "mark" | "clear",
+) {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudSandbox, Error, { id: string }>({
+  return useMutation<CloudSandbox, Error, SandboxActionVars, SandboxActionContext>({
     mutationFn: ({ id }) => run(api, id),
+    onMutate: (vars) => {
+      const threadId = vars.threadId ?? findCachedSandboxThreadId(queryClient, vars.id);
+      const wasManuallySlept = Boolean(threadId && isCloudThreadManuallySlept(threadId));
+      if (threadId && sleepEffect === "mark") {
+        markCloudThreadManuallySlept(threadId);
+      } else if (threadId && sleepEffect === "clear") {
+        clearCloudThreadManuallySlept(threadId);
+      }
+      return { threadId, wasManuallySlept };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.threadId && sleepEffect === "mark" && !ctx.wasManuallySlept) {
+        clearCloudThreadManuallySlept(ctx.threadId);
+      }
+    },
     onSuccess: (sb) => {
+      if (sb.threadId && sleepEffect === "mark") {
+        markCloudThreadManuallySlept(sb.threadId);
+      } else if (sb.threadId && sleepEffect === "clear") {
+        clearCloudThreadManuallySlept(sb.threadId);
+      }
       writeCloudSandbox(queryClient, sb);
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
@@ -228,17 +275,25 @@ function useSandboxAction(run: (api: ReturnType<typeof useApi>, id: string) => P
 }
 
 /** Owner / admin actions (never from turn tokens). */
-export const usePauseCloudSandbox = () => useSandboxAction((api, id) => api.pauseCloudSandbox(id));
-export const useResumeCloudSandbox = () => useSandboxAction((api, id) => api.resumeCloudSandbox(id));
-export const useKillCloudSandbox = () => useSandboxAction((api, id) => api.killCloudSandbox(id));
+export const usePauseCloudSandbox = () => useSandboxAction((api, id) => api.pauseCloudSandbox(id), "mark");
+export const useResumeCloudSandbox = () => useSandboxAction((api, id) => api.resumeCloudSandbox(id), "clear");
+export const useKillCloudSandbox = () => useSandboxAction((api, id) => api.killCloudSandbox(id), "mark");
 
-/** Wake a cloud thread's sandbox (or start a fresh one) for interactive Shell / Desktop. */
+/** Wake a cloud thread's sandbox (or start a fresh one) for interactive Shell / Desktop or auto-wake. */
 export function useWakeThreadSandbox() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudSandbox, Error, { threadId: string }>({
+  return useMutation<CloudSandbox, Error, { threadId: string; source?: "manual" | "auto" }>({
     mutationFn: ({ threadId }) => api.wakeThreadSandbox(threadId),
-    onSuccess: (sb) => {
+    onMutate: ({ threadId, source }) => {
+      if (source !== "auto") {
+        clearCloudThreadManuallySlept(threadId);
+      }
+    },
+    onSuccess: (sb, { threadId, source }) => {
+      if (source !== "auto") {
+        clearCloudThreadManuallySlept(sb.threadId || threadId);
+      }
       writeCloudSandbox(queryClient, sb);
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
