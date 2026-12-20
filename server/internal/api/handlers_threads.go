@@ -226,6 +226,14 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 	if protocol.IsWorkstream(th) || protocol.UsesChatLayout(th) {
 		// A chat shows who sent each message (TON-228); a workstream also who is waiting.
 		fillTurnSenders(detail.Turns)
+		if len(detail.Turns) > 0 {
+			reactions, rErr := s.db.ListTurnReactionsForTurns(r.Context(), id, turnIDsOf(detail.Turns))
+			if rErr != nil {
+				handleDBError(w, rErr, "thread reactions lookup failed")
+				return
+			}
+			detail.Reactions = reactions
+		}
 		if s.coordinator != nil && protocol.IsWorkstream(th) {
 			detail.QueuedMessages = s.coordinator.QueuedMessages(r.Context(), id)
 		}
@@ -239,6 +247,16 @@ func fillTurnSenders(turns []protocol.TurnRecord) {
 	for i := range turns {
 		turns[i].SenderUserID = strings.TrimSpace(turns[i].UserID)
 	}
+}
+
+func turnIDsOf(turns []protocol.TurnRecord) []string {
+	ids := make([]string, 0, len(turns))
+	for _, t := range turns {
+		if id := strings.TrimSpace(t.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) {
@@ -273,6 +291,14 @@ func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) 
 	}
 	if protocol.IsWorkstream(th) || protocol.UsesChatLayout(th) {
 		fillTurnSenders(page.Turns)
+		if len(page.Turns) > 0 {
+			reactions, rErr := s.db.ListTurnReactionsForTurns(r.Context(), id, turnIDsOf(page.Turns))
+			if rErr != nil {
+				handleDBError(w, rErr, "thread reactions lookup failed")
+				return
+			}
+			page.Reactions = reactions
+		}
 	}
 	writeJSON(w, http.StatusOK, page)
 }

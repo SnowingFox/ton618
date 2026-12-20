@@ -20,6 +20,18 @@ export interface WorkstreamConfig {
   runOn?: "cloud" | "target";
 }
 
+/** A persisted emoji reaction on one message bubble of a turn (TON-232, TON-242). */
+export interface TurnReaction {
+  turnId: string;
+  threadId: string;
+  messageKey: string;
+  userId: string;
+  userName?: string;
+  emoji: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** A member's message waiting for another member's turn to end. */
 export interface QueuedMessage {
   id: string;
@@ -106,6 +118,16 @@ export interface QueuedSendResponse {
 
 export function isWorkstream(thread: { isCaptain?: boolean; captainKind?: string } | null | undefined): boolean {
   return Boolean(thread?.isCaptain && thread.captainKind === "workstream");
+}
+
+/** Matches server `protocol.UsesChatLayout`: workstreams and captains with chat layout enabled. */
+export function usesChatLayout(
+  thread:
+    | { isCaptain?: boolean; captainKind?: string; botConfig?: { chatLayout?: string } }
+    | null
+    | undefined,
+): boolean {
+  return Boolean(thread?.isCaptain && (isWorkstream(thread) || thread.botConfig?.chatLayout === "chat"));
 }
 
 /** Error codes of the workstream rules. */

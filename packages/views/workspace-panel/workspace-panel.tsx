@@ -45,6 +45,7 @@ import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import type { PanelAddMenuPage } from "./panel-add-menu-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PanelPRsTab } from "./panel-prs-tab";
+import { workspacePanelTabBodyKey } from "./panel-tab-ids";
 import { SetupTab } from "./setup-tab";
 import { ShellTab } from "./shell-tab";
 import { usePanelShell } from "./use-panel-shell";
@@ -310,6 +311,7 @@ export function WorkspacePanel({
   const openShellTabs = visibleTabs.filter(isShellTabId);
   const activeDesktopId = isDesktopTabId(activeTab) ? parseDesktopTabId(activeTab) : null;
   const activePreviewId = isPreviewTabId(activeTab) ? parsePreviewTabId(activeTab) : null;
+  const activeTabBodyKey = workspacePanelTabBodyKey(activeTab);
   const effectivePresentation: SideSheetPresentation =
     activeDesktopId && desktopExpanded && presentation === "docked"
       ? "fullscreen"
@@ -454,11 +456,11 @@ export function WorkspacePanel({
       {/* Tab Body */}
       {!isShellTabId(activeTab) && (
       <ErrorBoundary
-        resetKeys={[threadId, activeTab]}
+        resetKeys={[threadId, activeTabBodyKey]}
         title="Couldn't render panel view"
         description="Something went wrong displaying this tab."
       >
-        <div key={activeTab} className="ton-tab-enter flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div key={activeTabBodyKey} className="ton-tab-enter flex min-h-0 flex-1 flex-col overflow-hidden">
           {activeTab === "overview" && (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <OverviewTab

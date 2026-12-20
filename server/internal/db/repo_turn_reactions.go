@@ -7,22 +7,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // DefaultReactionMessageKey is the message key used when a caller omits messageKey (also the
 // migration default for pre-069 turn reactions).
 const DefaultReactionMessageKey = "assistant"
 
-type TurnReaction struct {
-	TurnID     string `json:"turnId"`
-	ThreadID   string `json:"threadId"`
-	MessageKey string `json:"messageKey"`
-	UserID     string `json:"userId"`
-	UserName   string `json:"userName,omitempty"`
-	Emoji      string `json:"emoji"`
-	CreatedAt  string `json:"createdAt"`
-	UpdatedAt  string `json:"updatedAt"`
-}
+type TurnReaction = protocol.TurnReaction
 
 const turnReactionSelect = `
 	SELECT r.turn_id, r.thread_id, r.message_key, r.user_id,
@@ -67,6 +60,32 @@ func (d *DB) ListTurnReactions(ctx context.Context, threadID, turnID, messageKey
 	rows, err := d.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list turn reactions: %w", err)
+	}
+	defer rows.Close()
+	out := make([]TurnReaction, 0)
+	for rows.Next() {
+		r, scanErr := scanTurnReaction(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan turn reaction: %w", scanErr)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ListTurnReactionsForTurns batch-loads all reactions for turnIDs within threadID in a single
+// indexed query (idx_turn_reactions_thread), avoiding per-turn N+1 fetches in chat threads (TON-296).
+func (d *DB) ListTurnReactionsForTurns(ctx context.Context, threadID string, turnIDs []string) ([]TurnReaction, error) {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" || len(turnIDs) == 0 {
+		return []TurnReaction{}, nil
+	}
+	rows, err := d.pool.Query(ctx,
+		turnReactionSelect+` WHERE r.thread_id = $1 AND r.turn_id = ANY($2) ORDER BY r.created_at ASC, r.user_id ASC, r.emoji ASC`,
+		tid, turnIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list turn reactions for turns: %w", err)
 	}
 	defer rows.Close()
 	out := make([]TurnReaction, 0)

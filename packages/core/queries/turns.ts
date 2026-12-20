@@ -47,6 +47,9 @@ import {
 import {
   DEFAULT_THREAD_WINDOW_TURNS,
 } from "./threads";
+import {
+  seedThreadDetailReactions,
+} from "./reactions";
 
 export function useSendTurn() {
   const api = useApi();
@@ -79,10 +82,12 @@ export function useEditTurn() {
     onSuccess: async (_turn, { threadId }) => {
       discardThreadSnapshot(threadId);
       try {
+        const fetchedAt = Date.now();
         const fresh = await api.getThread(threadId, undefined, {
           limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
           compactAttachments: true,
         });
+        seedThreadDetailReactions(queryClient, threadId, fresh, fetchedAt);
         queryClient.setQueryData<ThreadDetail>(
           queryKeys.threads.detail(threadId),
           fresh,

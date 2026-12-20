@@ -280,6 +280,18 @@ type TurnRecord struct {
 	SetupStatus *ThreadCheckoutStatus `json:"setupStatus,omitempty"`
 }
 
+// TurnReaction is a persisted emoji reaction on one message bubble of a turn (TON-232, TON-242).
+type TurnReaction struct {
+	TurnID     string `json:"turnId"`
+	ThreadID   string `json:"threadId"`
+	MessageKey string `json:"messageKey"`
+	UserID     string `json:"userId"`
+	UserName   string `json:"userName,omitempty"`
+	Emoji      string `json:"emoji"`
+	CreatedAt  string `json:"createdAt"`
+	UpdatedAt  string `json:"updatedAt"`
+}
+
 // ThreadDetail matches @ton618/core/protocol ThreadDetail.
 type ThreadDetail struct {
 	Thread          Thread              `json:"thread"`
@@ -287,6 +299,7 @@ type ThreadDetail struct {
 	Blocks          []ChatBlock         `json:"blocks"`
 	Tasks           []BackgroundTask    `json:"tasks,omitempty"`
 	BtwEntries      []BtwAnswer         `json:"btwEntries,omitempty"`
+	Reactions       []TurnReaction      `json:"reactions,omitempty"`
 	LiveActive      bool                `json:"liveActive"`
 	ActiveTurnID    string              `json:"activeTurnId,omitempty"`
 	LatestSeq       int64               `json:"latestSeq"`
@@ -301,11 +314,12 @@ type ThreadDetail struct {
 
 // ThreadHistoryPage is an older window of turns and blocks returned by GET /api/threads/{id}/history.
 type ThreadHistoryPage struct {
-	Turns           []TurnRecord `json:"turns"`
-	Blocks          []ChatBlock  `json:"blocks"`
-	TotalTurns      int          `json:"totalTurns"`
-	HasMoreTurns    bool         `json:"hasMoreTurns"`
-	OldestTurnIndex int          `json:"oldestTurnIndex"`
+	Turns           []TurnRecord   `json:"turns"`
+	Blocks          []ChatBlock    `json:"blocks"`
+	Reactions       []TurnReaction `json:"reactions,omitempty"`
+	TotalTurns      int            `json:"totalTurns"`
+	HasMoreTurns    bool           `json:"hasMoreTurns"`
+	OldestTurnIndex int            `json:"oldestTurnIndex"`
 }
 
 // SteerReceipt matches @ton618/core/protocol SteerReceipt returned by POST /api/threads/{id}/steer.

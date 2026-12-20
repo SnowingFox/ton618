@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   groupMessageReactions,
+  isOptimisticTurnId,
   useAuthMe,
   useSetTurnReaction,
   useTurnReactions,
@@ -53,10 +54,11 @@ export function ChatReactionChips({
     [reactionsQuery.data?.reactions, messageKey, viewerId, memberNames],
   );
 
-  if (groups.length === 0) return null;
+  const isPendingTurn = isOptimisticTurnId(turnId);
+  if (isPendingTurn || groups.length === 0) return null;
 
   const toggle = (emoji: string) => {
-    if (readOnly) return;
+    if (readOnly || isPendingTurn) return;
     reactionMutation.mutate(
       { threadId, turnId, emoji, messageKey, toggle: true },
       { onError: () => toast.error("Could not save reaction") },

@@ -60,6 +60,10 @@ import {
   type QueryOptionOverrides,
   combineEnabled,
 } from "./query-options";
+import {
+  seedThreadDetailReactions,
+  seedThreadHistoryReactions,
+} from "./reactions";
 
 export function useThreads(
   params?: ListThreadsParams,
@@ -90,6 +94,7 @@ export function useThread(
   options?: UseThreadOptions,
 ) {
   const api = useApi();
+  const queryClient = useQueryClient();
   const { limitTurns, compactAttachments, ...queryOptions } = options ?? {};
   const effectiveLimit =
     limitTurns !== undefined ? limitTurns : DEFAULT_THREAD_WINDOW_TURNS;
@@ -107,11 +112,15 @@ export function useThread(
     staleTime: 5_000,
     ...queryOptions,
     queryKey,
-    queryFn: ({ signal }) =>
-      api.getThread(id!, signal, {
+    queryFn: async ({ signal }) => {
+      const fetchedAt = Date.now();
+      const detail = await api.getThread(id!, signal, {
         limitTurns: effectiveLimit,
         compactAttachments: effectiveCompact,
-      }),
+      });
+      seedThreadDetailReactions(queryClient, id!, detail, fetchedAt);
+      return detail;
+    },
     enabled: combineEnabled(Boolean(id), queryOptions.enabled),
   });
 }
@@ -126,11 +135,15 @@ export function usePrefetchThread() {
       void queryClient
         .prefetchQuery({
           queryKey: queryKeys.threads.detail(threadId),
-          queryFn: ({ signal }) =>
-            api.getThread(threadId, signal, {
+          queryFn: async ({ signal }) => {
+            const fetchedAt = Date.now();
+            const detail = await api.getThread(threadId, signal, {
               limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
               compactAttachments: true,
-            }),
+            });
+            seedThreadDetailReactions(queryClient, threadId, detail, fetchedAt);
+            return detail;
+          },
           staleTime: 10_000,
         })
         .then(() => {
@@ -218,6 +231,7 @@ export function useLoadEarlierTurns(
   pageSize = DEFAULT_THREAD_WINDOW_TURNS,
 ): UseLoadEarlierTurnsResult {
   const api = useApi();
+  const queryClient = useQueryClient();
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const inFlightIdsRef = useRef<Set<string>>(new Set());
   const activeThreadIdRef = useRef<string | undefined>(threadId);
@@ -252,11 +266,13 @@ export function useLoadEarlierTurns(
     inFlightIdsRef.current.add(threadId);
     setLoadingEarlier(true);
     try {
+      const fetchedAt = Date.now();
       const page = await api.getThreadHistory(threadId, {
         beforeTurnIndex,
         limit: historyPageLimit(beforeTurnIndex, pageSize, options?.untilTurnIndex),
         compactAttachments: true,
       });
+      seedThreadHistoryReactions(queryClient, threadId, page, fetchedAt);
       useThreadStreamStore.getState().prependHistory(threadId, page);
       return page.turns.length > 0;
     } catch {
@@ -267,7 +283,7 @@ export function useLoadEarlierTurns(
         setLoadingEarlier(false);
       }
     }
-  }, [api, threadId, pageSize]);
+  }, [api, queryClient, threadId, pageSize]);
 
   return {
     loadEarlier,
