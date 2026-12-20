@@ -119,28 +119,35 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 		if exists, err := tx.LedgerKeyExists(ctx, key); err != nil || exists {
 			return err
 		}
-		prev, err := tx.SandboxUnitSeconds(ctx, u.SandboxID)
+		prevIncluded, paidMinutes, err := tx.SandboxIncludedUsage(ctx, u.SandboxID)
 		if err != nil {
 			return err
 		}
-		// Included minutes this window adds for the sandbox (rounded up over its whole life).
-		minutes := ceilDiv(prev+unitSeconds, 60) - ceilDiv(prev, 60)
+		// Consume any already-paid included unit-seconds from an earlier rounded-up minute of this
+		// sandbox before drawing new included minutes or charging overage (TON-306).
+		prepaidLeft := max(int64(0), paidMinutes*60-prevIncluded)
+		fromPrepaid := min(unitSeconds, prepaidLeft)
+		remaining := unitSeconds - fromPrepaid
+
+		needMinutes := ceilDiv(remaining, 60)
 		left := remainingMinutes(*a, *p)
-		fromIncluded := min(minutes, left)
+		fromIncluded := min(needMinutes, left)
 		a.MachineMinutesUsed += fromIncluded
-		// The part of the window's cost the included minutes don't cover.
+		fromNewIncluded := min(remaining, fromIncluded*60)
+		includedCovered := fromPrepaid + fromNewIncluded
+		overUnitSeconds := unitSeconds - includedCovered
+
+		// The part of the window's cost not covered by prepaid or newly drawn included minutes.
 		cost := max(0, u.Micros)
 		var overCost int64
-		switch {
-		case left <= 0:
-			overCost = cost
-		case minutes > fromIncluded:
-			overCost = cost * (minutes - fromIncluded) / minutes
+		if overUnitSeconds > 0 && cost > 0 {
+			overCost = cost * overUnitSeconds / unitSeconds
 		}
 
 		quantity := map[string]any{
 			"seconds": u.Seconds, "vcpu": u.VCPU, "memoryMb": u.MemoryMB, "units": units,
-			"unitSeconds": unitSeconds, "costMicros": cost, "sandboxId": u.SandboxID,
+			"unitSeconds": unitSeconds, "includedUnitSeconds": includedCovered, "costMicros": cost,
+			"sandboxId": u.SandboxID,
 		}
 		if u.RequestID != "" {
 			quantity["requestId"] = u.RequestID
@@ -151,12 +158,13 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 		if !u.To.IsZero() {
 			quantity["to"] = u.To.UTC()
 		}
-		// The window's totals (seconds, unitSeconds, costMicros) go on its first row only, so
-		// sums over the ledger count every window once.
+		// The window's totals (seconds, unitSeconds, includedUnitSeconds, costMicros) go on its
+		// first row only, so sums over the ledger count every window once.
 		later := func() map[string]any {
 			q := copyQuantity(quantity)
 			delete(q, "seconds")
 			delete(q, "unitSeconds")
+			delete(q, "includedUnitSeconds")
 			delete(q, "costMicros")
 			return q
 		}

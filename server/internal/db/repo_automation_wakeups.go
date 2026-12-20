@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,18 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
+
+// ErrTooManyPendingWakeups is returned by CreateWakeupCapped when a thread already has reached
+// its per-thread cap of pending wake-ups.
+var ErrTooManyPendingWakeups = errors.New("too many pending wake-ups")
+
+type wakeupCapError struct{ count int }
+
+func (e wakeupCapError) Error() string {
+	return fmt.Sprintf("this thread already has %d wake-ups waiting; cancel one first", e.count)
+}
+
+func (e wakeupCapError) Unwrap() error { return ErrTooManyPendingWakeups }
 
 /* -------------------------------------------------------------------------- */
 /* Wake-ups                                                                   */
@@ -50,13 +63,40 @@ func scanWakeup(row pgx.Row) (WakeupRow, error) {
 
 // CreateWakeup stores a pending wake-up.
 func (d *DB) CreateWakeup(ctx context.Context, w WakeupRow, fireAt time.Time) (WakeupRow, error) {
+	return d.CreateWakeupCapped(ctx, w, fireAt, 0)
+}
+
+// CreateWakeupCapped atomically locks the parent thread row (FOR UPDATE), enforces maxPending
+// pending wake-ups for that thread when maxPending > 0 (returning ErrTooManyPendingWakeups on
+// breach and propagating all DB errors), and inserts the pending wake-up in one transaction.
+func (d *DB) CreateWakeupCapped(ctx context.Context, w WakeupRow, fireAt time.Time, maxPending int) (WakeupRow, error) {
 	if w.ID == "" {
 		w.ID = uuid.NewString()
 	}
 	if w.Source == "" {
 		w.Source = protocol.WakeupSourceTimer
 	}
-	if _, err := d.pool.Exec(ctx, `
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return WakeupRow{}, fmt.Errorf("begin wakeup tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Lock the parent thread row to serialize concurrent wake-up creation per thread.
+	var lockedID string
+	if err := tx.QueryRow(ctx, `SELECT id FROM threads WHERE id = $1 FOR UPDATE`, w.ThreadID).Scan(&lockedID); err != nil {
+		return WakeupRow{}, mapNotFound(err)
+	}
+	if maxPending > 0 {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM thread_wakeups WHERE thread_id = $1 AND status = 'pending'`, w.ThreadID).Scan(&n); err != nil {
+			return WakeupRow{}, fmt.Errorf("count pending wakeups: %w", err)
+		}
+		if n >= maxPending {
+			return WakeupRow{}, wakeupCapError{count: n}
+		}
+	}
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO thread_wakeups (id, workspace_id, thread_id, fire_at, message, source, automation_id, outcome_id,
 			metric, created_by_user_id, created_by_thread_id, status)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending')
@@ -64,7 +104,14 @@ func (d *DB) CreateWakeup(ctx context.Context, w WakeupRow, fireAt time.Time) (W
 		nullableString(w.OutcomeID), w.Metric, nullableString(w.CreatedByUserID), nullableString(w.CreatedByThreadID)); err != nil {
 		return WakeupRow{}, fmt.Errorf("insert wakeup: %w", err)
 	}
-	return d.GetWakeup(ctx, w.ID)
+	row, err := scanWakeup(tx.QueryRow(ctx, wakeupSelect+` WHERE w.id = $1`, w.ID))
+	if err != nil {
+		return WakeupRow{}, fmt.Errorf("load wakeup: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return WakeupRow{}, fmt.Errorf("commit wakeup: %w", err)
+	}
+	return row, nil
 }
 
 // GetWakeup reads one wake-up.

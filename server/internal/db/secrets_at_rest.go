@@ -304,3 +304,184 @@ func decodeStringMap(raw []byte) map[string]string {
 	}
 	return m
 }
+
+// SealCloudSecrets seals plaintext cloud_services.api_key and cloud_sandboxes.access_token values
+// written before sealing was enabled (or by an older binary after a rollback). Each row is updated
+// with a plaintext CAS predicate so concurrent edits are never overwritten; running it again is a
+// no-op. Without a sealer it does nothing (TON-304).
+func (d *DB) SealCloudSecrets(ctx context.Context) (services, sandboxes int, err error) {
+	if d.secretSealer() == nil {
+		return 0, 0, nil
+	}
+	services, err = d.sealCloudServiceSecrets(ctx)
+	if err != nil {
+		return services, 0, err
+	}
+	sandboxes, err = d.sealCloudSandboxSecrets(ctx)
+	return services, sandboxes, err
+}
+
+func (d *DB) sealCloudServiceSecrets(ctx context.Context) (int, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id, api_key FROM cloud_services WHERE api_key <> ''`)
+	if err != nil {
+		return 0, fmt.Errorf("list plaintext cloud service secrets: %w", err)
+	}
+	type row struct{ id, apiKey string }
+	var pending []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.apiKey); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan cloud service secret: %w", err)
+		}
+		pending = append(pending, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range pending {
+		enc, _, err := d.sealString(r.apiKey, cloudServiceAAD(r.id))
+		if err != nil {
+			return n, fmt.Errorf("seal cloud service %s: %w", r.id, err)
+		}
+		ct, err := d.pool.Exec(ctx, `
+			UPDATE cloud_services
+			SET api_key = '', api_key_enc = $2,
+				api_key_hint = CASE WHEN $4 = '' THEN api_key_hint ELSE $4 END
+			WHERE id = $1 AND api_key = $3
+		`, r.id, enc, r.apiKey, keyHint(r.apiKey))
+		if err != nil {
+			return n, fmt.Errorf("seal cloud service %s: %w", r.id, err)
+		}
+		n += int(ct.RowsAffected())
+	}
+	return n, nil
+}
+
+func (d *DB) sealCloudSandboxSecrets(ctx context.Context) (int, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id, access_token FROM cloud_sandboxes WHERE access_token <> ''`)
+	if err != nil {
+		return 0, fmt.Errorf("list plaintext cloud sandbox secrets: %w", err)
+	}
+	type row struct{ id, token string }
+	var pending []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.token); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan cloud sandbox secret: %w", err)
+		}
+		pending = append(pending, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range pending {
+		enc, _, err := d.sealString(r.token, cloudSandboxAAD(r.id))
+		if err != nil {
+			return n, fmt.Errorf("seal cloud sandbox %s: %w", r.id, err)
+		}
+		ct, err := d.pool.Exec(ctx, `
+			UPDATE cloud_sandboxes
+			SET access_token = '', access_token_enc = $2
+			WHERE id = $1 AND access_token = $3
+		`, r.id, enc, r.token)
+		if err != nil {
+			return n, fmt.Errorf("seal cloud sandbox %s: %w", r.id, err)
+		}
+		n += int(ct.RowsAffected())
+	}
+	return n, nil
+}
+
+// UnsealCloudSecrets writes sealed cloud_services.api_key_enc and cloud_sandboxes.access_token_enc
+// values back into their plaintext columns and clears the ciphertext columns (ton618-server
+// unseal-secrets, TON-304). Fails closed if any sealed row cannot be opened with the active key.
+func (d *DB) UnsealCloudSecrets(ctx context.Context) (services, sandboxes int, err error) {
+	svcRows, err := d.pool.Query(ctx, `SELECT id, api_key, api_key_enc FROM cloud_services WHERE api_key_enc IS NOT NULL`)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list sealed cloud services: %w", err)
+	}
+	type svcRow struct {
+		id, apiKey string
+		enc        []byte
+	}
+	var svcs []svcRow
+	for svcRows.Next() {
+		var r svcRow
+		if err := svcRows.Scan(&r.id, &r.apiKey, &r.enc); err != nil {
+			svcRows.Close()
+			return 0, 0, err
+		}
+		svcs = append(svcs, r)
+	}
+	svcRows.Close()
+	if err := svcRows.Err(); err != nil {
+		return 0, 0, err
+	}
+	for _, r := range svcs {
+		key, err := d.openString(r.enc, "", cloudServiceAAD(r.id))
+		if err != nil {
+			return services, 0, fmt.Errorf("open cloud service %s: %w", r.id, err)
+		}
+		if r.apiKey != "" {
+			key = r.apiKey
+		}
+		ct, err := d.pool.Exec(ctx, `
+			UPDATE cloud_services
+			SET api_key = $2,
+				api_key_hint = CASE WHEN $3 = '' THEN api_key_hint ELSE $3 END,
+				api_key_enc = NULL
+			WHERE id = $1 AND api_key_enc = $4
+		`, r.id, key, keyHint(key), r.enc)
+		if err != nil {
+			return services, 0, fmt.Errorf("unseal cloud service %s: %w", r.id, err)
+		}
+		services += int(ct.RowsAffected())
+	}
+
+	sbxRows, err := d.pool.Query(ctx, `SELECT id, access_token, access_token_enc FROM cloud_sandboxes WHERE access_token_enc IS NOT NULL`)
+	if err != nil {
+		return services, 0, fmt.Errorf("list sealed cloud sandboxes: %w", err)
+	}
+	type sbxRow struct {
+		id, token string
+		enc       []byte
+	}
+	var sbxs []sbxRow
+	for sbxRows.Next() {
+		var r sbxRow
+		if err := sbxRows.Scan(&r.id, &r.token, &r.enc); err != nil {
+			sbxRows.Close()
+			return services, 0, err
+		}
+		sbxs = append(sbxs, r)
+	}
+	sbxRows.Close()
+	if err := sbxRows.Err(); err != nil {
+		return services, 0, err
+	}
+	for _, r := range sbxs {
+		tok, err := d.openString(r.enc, "", cloudSandboxAAD(r.id))
+		if err != nil {
+			return services, sandboxes, fmt.Errorf("open cloud sandbox %s: %w", r.id, err)
+		}
+		if r.token != "" {
+			tok = r.token
+		}
+		ct, err := d.pool.Exec(ctx, `
+			UPDATE cloud_sandboxes
+			SET access_token = $2, access_token_enc = NULL
+			WHERE id = $1 AND access_token_enc = $3
+		`, r.id, tok, r.enc)
+		if err != nil {
+			return services, sandboxes, fmt.Errorf("unseal cloud sandbox %s: %w", r.id, err)
+		}
+		sandboxes += int(ct.RowsAffected())
+	}
+	return services, sandboxes, nil
+}

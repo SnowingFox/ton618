@@ -23,12 +23,16 @@ const (
 
 // LarkHistoryMessage is one message from a chat's recent history (group context).
 type LarkHistoryMessage struct {
-	MessageID  string
-	SenderID   string
-	SenderType string // "user" | "app"
-	MsgType    string
-	Content    string
-	CreateTime time.Time
+	MessageID    string
+	SenderID     string
+	SenderIDType string // "open_id" | "app_id" | ...
+	SenderType   string // "user" | "app"
+	// SenderTrust classifies the sender relative to this workspace/bot (populated by
+	// larkGroupContext): "member", "non_member", "bot", or "" / "unlinked".
+	SenderTrust string
+	MsgType     string
+	Content     string
+	CreateTime  time.Time
 }
 
 // LarkResource is a downloaded image or file of a message.
@@ -86,6 +90,7 @@ func (a *sdkLarkAPI) RecentMessages(ctx context.Context, chatID string, limit in
 		h := LarkHistoryMessage{MessageID: deref(m.MessageId), MsgType: deref(m.MsgType)}
 		if m.Sender != nil {
 			h.SenderID = deref(m.Sender.Id)
+			h.SenderIDType = deref(m.Sender.IdType)
 			h.SenderType = deref(m.Sender.SenderType)
 		}
 		if m.Body != nil {

@@ -72,11 +72,28 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 		return QueueResult{SendResult: res}, err
 	}
 	sender := strings.TrimSpace(input.UserID)
-	// Waiting senders go first unless the live turn already acts as sender.
-	if pending, err := qs.ListThreadQueuedMessages(ctx, threadID); err == nil && len(pending) > 0 {
-		if sender == "" || !c.turnActsAs(threadID, sender) {
-			return c.enqueue(ctx, qs, thread, input)
+	// Serialize against DrainThreadQueue so a newcomer cannot jump ahead of a queued run being
+	// claimed and launched (TON-306).
+	mu := threadDrainLock(threadID)
+	mu.Lock()
+	defer mu.Unlock()
+	pending, err := qs.ListThreadQueuedMessages(ctx, threadID)
+	if err != nil {
+		return QueueResult{}, err
+	}
+	// Waiting senders go first unless the live turn already acts as sender (in which case only a
+	// live steer is allowed; never fall through to StartTurn ahead of the queue).
+	if len(pending) > 0 {
+		if sender != "" && c.turnActsAs(threadID, sender) {
+			res, sErr := c.steerActiveOnly(ctx, threadID, input)
+			if sErr == nil {
+				return QueueResult{SendResult: res}, nil
+			}
+			if !errors.Is(sErr, ErrNoActiveTurn) && !errors.Is(sErr, ErrTurnOwnerOnly) && !errors.Is(sErr, ErrTurnAlreadyActive) {
+				return QueueResult{}, sErr
+			}
 		}
+		return c.enqueue(ctx, qs, thread, input)
 	}
 	res, err := c.SendOrSteer(ctx, threadID, input)
 	if err == nil {
@@ -86,6 +103,30 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 		return c.enqueue(ctx, qs, thread, input)
 	}
 	return QueueResult{}, err
+}
+
+// steerActiveOnly attempts to steer threadID's currently running turn without ever starting a new
+// turn (used when other members are already waiting in the workstream queue).
+func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
+	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
+		return SendResult{}, err
+	}
+	steerCtx := WithSteerIntent(WithSender(ctx, input.UserID), input.Intent)
+	atts := c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
+	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, atts, input.Source, input.Intent); ok {
+		return SendResult{Steer: &receipt}, nil
+	}
+	if !c.canSteer(ctx, threadID) {
+		return SendResult{}, ErrNoActiveTurn
+	}
+	receipt, err := c.SteerTurnFrom(steerCtx, threadID, input.Message, atts, input.Source)
+	if err != nil {
+		return SendResult{}, err
+	}
+	if !input.AutoWake && c.crewWaker != nil {
+		c.crewWaker.ResetBot(threadID)
+	}
+	return SendResult{Steer: &receipt}, nil
 }
 
 // turnActsAs reports whether threadID's live turn acts as userID.
@@ -185,8 +226,13 @@ func (c *Coordinator) broadcastQueue(ctx context.Context, thread protocol.Thread
 	c.broadcaster.BroadcastWorkspaceEvent(ev)
 }
 
-// drainLocks serializes queue drains per thread.
+// drainLocks serializes queue drains and workstream SendOrQueue per thread.
 var drainLocks sync.Map // threadID -> *sync.Mutex
+
+func threadDrainLock(threadID string) *sync.Mutex {
+	muAny, _ := drainLocks.LoadOrStore(threadID, &sync.Mutex{})
+	return muAny.(*sync.Mutex)
+}
 
 // DrainThreadQueue starts the next queued run of an idle workstream as a turn acting as its
 // sender. It does nothing while a turn runs (that turn's end drains again) or when the queue is
@@ -197,16 +243,36 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 	if !ok {
 		return
 	}
-	muAny, _ := drainLocks.LoadOrStore(threadID, &sync.Mutex{})
-	mu := muAny.(*sync.Mutex)
+	mu := threadDrainLock(threadID)
 	mu.Lock()
 	defer mu.Unlock()
-	if c.IsTurnActive(threadID) || c.peerOwnsTurn(threadID) {
+	if c.peerOwnsTurn(threadID) || c.crewWakeForwardSet() {
+		return // active turn on peer, or draining (hot-reload) generation leaves the queue to the active one
+	}
+	if c.IsTurnActive(threadID) {
 		return
 	}
-	if c.crewWakeForwardSet() {
-		return // a draining (hot-reload) generation leaves the queue to the active one
+	pending, err := qs.ListThreadQueuedMessages(ctx, threadID)
+	if err != nil || len(pending) == 0 {
+		return
 	}
+	// Reserve c.active[threadID] BEFORE claiming from DB so neither a newcomer SendOrQueue nor any
+	// direct StartTurn/SendOrSteer caller can jump ahead of the drained run (TON-306).
+	slot := &managedTurn{
+		threadID:  threadID,
+		cancelCtx: func() {},
+		startedAt: time.Now(),
+		done:      make(chan struct{}),
+	}
+	c.mu.Lock()
+	if c.isRetiringLocked(threadID, "") || c.active[threadID] != nil {
+		c.mu.Unlock()
+		return
+	}
+	c.active[threadID] = slot
+	c.mu.Unlock()
+	defer c.releaseSlot(slot)
+
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil || thread.Archived || !protocol.IsWorkstream(thread) {
 		return
@@ -228,7 +294,7 @@ func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
 			c.broadcastQueue(ctx, thread)
 			continue
 		}
-		_, err = c.StartTurn(ctx, threadID, input)
+		_, err = c.startTurn(ctx, threadID, input, slot)
 		switch {
 		case err == nil:
 			queuedRetries.Delete(run[0].ID)

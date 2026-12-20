@@ -372,19 +372,7 @@ func main() {
 	}
 	if secretBox != nil {
 		store.SetSecretSealer(secretBox)
-		// TON-108: move provider keys/headers and MCP env/headers written as plaintext (older
-		// rows, or rows an older binary wrote after a rollback) into sealed storage.
-		if np, nm, err := store.SealSecretsAtRest(bootCtx); err != nil {
-			logger.Printf("warning: sealing stored provider/MCP secrets: %v", err)
-		} else if np+nm > 0 {
-			logger.Printf("sealed stored secrets at rest: %d provider config(s), %d MCP server(s)", np, nm)
-		}
-		// TON-21: Lark AppSecrets in connectors.config, the same way.
-		if nc, err := store.SealConnectorSecrets(bootCtx); err != nil {
-			logger.Printf("warning: sealing stored connector secrets: %v", err)
-		} else if nc > 0 {
-			logger.Printf("sealed stored secrets at rest: %d Lark connector(s)", nc)
-		}
+		sealStartupSecrets(bootCtx, store, logger)
 	}
 	// TON-133 L6: the legacy "allowed without linking" list is gone; its people link like
 	// everyone else (a one-time link on their next message).
@@ -843,7 +831,9 @@ func main() {
 		apiServer.SetCloud(cloudSvc)
 		coordinator.SetCloud(cloudSvc, apiServer.CloudRepoInfo)
 		cloudSvc.RecoverBuilds(context.Background())
-		cloudSvc.Start() // reconciler (advisory-locked), health checks, snapshot expiry
+		cloudSvc.Start() // reconciler (advisory-locked), health checks, snapshot expiry, event pruning
+	} else {
+		startCloudEventRetention(watchCtx, store, logger)
 	}
 
 	// W6: trace every turn (spans + runs row) and record the boot.
@@ -1081,55 +1071,6 @@ func secretBoxOrNil(b *grants.SecretBox) githubapp.Sealer {
 		return nil
 	}
 	return b
-}
-
-// runSecretsCommand runs `ton618-server seal-secrets` or `unseal-secrets` (TON-108) against
-// DATABASE_URL with the server's secret key, without starting the server. seal-secrets applies
-// pending migrations and seals plaintext provider/MCP secrets (what a normal start does);
-// unseal-secrets writes sealed values back as plaintext before a rollback to a binary that
-// predates sealing. Both are idempotent.
-func runSecretsCommand(cmd string, cfg config.Config, logger *log.Logger) int {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	key, err := grants.LoadOrCreateSecretKey(cfg.SecretKey, cfg.SecretKeyFile)
-	if err != nil {
-		logger.Printf("%s: secret key: %v", cmd, err)
-		return 1
-	}
-	box, err := grants.NewSecretBox(key)
-	if err != nil {
-		logger.Printf("%s: %v", cmd, err)
-		return 1
-	}
-	store, err := db.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
-		logger.Printf("%s: %v", cmd, err)
-		return 1
-	}
-	defer store.Close()
-	if err := store.Migrate(ctx); err != nil {
-		logger.Printf("%s: migrate: %v", cmd, err)
-		return 1
-	}
-	store.SetSecretSealer(box)
-	var np, nm, nc int
-	if cmd == "seal-secrets" {
-		np, nm, err = store.SealSecretsAtRest(ctx)
-		if err == nil {
-			nc, err = store.SealConnectorSecrets(ctx)
-		}
-	} else {
-		np, nm, err = store.UnsealSecretsAtRest(ctx)
-		if err == nil {
-			nc, err = store.UnsealConnectorSecrets(ctx)
-		}
-	}
-	if err != nil {
-		logger.Printf("%s: %v (%d provider config(s), %d MCP server(s), %d Lark connector(s) done before the error)", cmd, err, np, nm, nc)
-		return 1
-	}
-	logger.Printf("%s: %d provider config(s), %d MCP server(s), %d Lark connector(s)", cmd, np, nm, nc)
-	return 0
 }
 
 // peerTurnTokens adapts PeerHub (raw principal JSON) to auth.TurnTokenPeers.

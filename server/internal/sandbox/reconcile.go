@@ -70,6 +70,57 @@ func (s *Service) Reconcile(ctx context.Context) {
 	}
 	s.killOrphans(ctx, known)
 	s.reconcileSnapshots(ctx, now)
+	s.pruneEventData(ctx, now)
+}
+
+// EventDataPruner is optionally implemented by Store (satisfied by *db.DB) to empty old
+// cloud_sandbox_events JSONB payloads in bounded batches (TON-304).
+type EventDataPruner interface {
+	PruneCloudSandboxEventDataBatch(ctx context.Context, before time.Time, limit int) (int64, error)
+}
+
+const (
+	eventPruneEvery          = time.Hour
+	eventPruneBatchesPerPass = 5
+)
+
+// pruneEventData periodically empties cloud_sandbox_events.data older than cfg.EventDataRetains
+// in bounded batches so the event payload column cannot grow without bound.
+func (s *Service) pruneEventData(ctx context.Context, now time.Time) {
+	if s.cfg.EventDataRetains <= 0 {
+		return
+	}
+	pruner, ok := s.db.(EventDataPruner)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	if !s.lastEventPrune.IsZero() && now.Sub(s.lastEventPrune) < eventPruneEvery {
+		s.mu.Unlock()
+		return
+	}
+	s.lastEventPrune = now
+	s.mu.Unlock()
+
+	cutoff := now.Add(-s.cfg.EventDataRetains)
+	var total int64
+	for i := 0; i < eventPruneBatchesPerPass; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		n, err := pruner.PruneCloudSandboxEventDataBatch(ctx, cutoff, db.DefaultCloudEventPruneBatch)
+		total += n
+		if err != nil {
+			s.logf("cloud: prune sandbox event data: %v", err)
+			break
+		}
+		if n < db.DefaultCloudEventPruneBatch {
+			break
+		}
+	}
+	if total > 0 {
+		s.logf("cloud: pruned event data on %d sandbox event(s) older than %s", total, cutoff.UTC().Format(time.RFC3339))
+	}
 }
 
 func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now time.Time) {
