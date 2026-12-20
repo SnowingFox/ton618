@@ -1,0 +1,238 @@
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import type {
+  CreateProjectInput,
+  UpdateProjectInput,
+  AddProjectFoldersInput,
+  AddProjectLocationInput,
+} from "../api/client";
+import {
+  useApi,
+} from "../platform/context";
+import type {
+  Project,
+  ProjectFileContent,
+  ProjectOverview,
+  ProjectPullRequestsResponse,
+  TargetFileEntry,
+} from "../protocol/targets";
+import {
+  queryKeys,
+} from "./keys";
+import {
+  type QueryOptionOverrides,
+  combineEnabled,
+} from "./query-options";
+
+export function useProjects(
+  options?: QueryOptionOverrides<Project[], typeof queryKeys.projects.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.all,
+    queryFn: ({ signal }) => api.listProjects(signal),
+  });
+}
+
+export function useProject(
+  id: string | undefined,
+  options?: QueryOptionOverrides<
+    Project,
+    ReturnType<typeof queryKeys.projects.detail>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.detail(id ?? ""),
+    queryFn: ({ signal }) => api.getProject(id!, signal),
+    enabled: combineEnabled(Boolean(id), options?.enabled),
+  });
+}
+
+export function useProjectOverview(
+  id: string | undefined,
+  opts?: { commitLimit?: number; summaryOnly?: boolean },
+  options?: QueryOptionOverrides<
+    ProjectOverview,
+    ReturnType<typeof queryKeys.projects.overview>
+  >,
+) {
+  const api = useApi();
+  const commitLimit = opts?.commitLimit ?? 20;
+  const summaryOnly = opts?.summaryOnly ?? false;
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.overview(id ?? "", commitLimit, summaryOnly),
+    queryFn: ({ signal }) =>
+      api.getProjectOverview(id!, { commitLimit, summaryOnly }, signal),
+    enabled: combineEnabled(Boolean(id), options?.enabled),
+  });
+}
+
+export function useProjectFile(
+  id: string | undefined,
+  filePath: string | undefined,
+  options?: QueryOptionOverrides<
+    ProjectFileContent,
+    ReturnType<typeof queryKeys.projects.file>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.file(id ?? "", filePath ?? ""),
+    queryFn: ({ signal }) => api.getProjectFile(id!, filePath!, signal),
+    enabled: combineEnabled(Boolean(id && filePath), options?.enabled),
+  });
+}
+
+/** A project's files: its target's checkout, or (cloud project / offline device) its GitHub repo. */
+export function useProjectFiles(
+  id: string | undefined,
+  query?: string,
+  options?: QueryOptionOverrides<
+    TargetFileEntry[],
+    ReturnType<typeof queryKeys.projects.files>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.files(id ?? "", query),
+    queryFn: ({ signal }) => api.listProjectFiles(id!, query, signal),
+    enabled: combineEnabled(Boolean(id), options?.enabled),
+  });
+}
+
+export function useProjectPRs(
+  projectId: string | undefined,
+  options?: QueryOptionOverrides<
+    ProjectPullRequestsResponse,
+    ReturnType<typeof queryKeys.projects.prs>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    ...options,
+    queryKey: queryKeys.projects.prs(projectId ?? ""),
+    queryFn: ({ signal }) => api.listProjectPRs(projectId!, false, signal),
+    enabled: combineEnabled(Boolean(projectId), options?.enabled),
+  });
+}
+
+/** Puts a just-created project in the cached list so pickers can show it as selected
+ * before the refetch lands (TON-139). */
+export function upsertProjectInList(
+  list: readonly Project[] | undefined,
+  project: Project,
+): Project[] | undefined {
+  if (!list) return undefined;
+  return list.some((p) => p.id === project.id)
+    ? list.map((p) => (p.id === project.id ? project : p))
+    : [...list, project];
+}
+
+export function useCreateProject() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, CreateProjectInput>({
+    mutationFn: (input) => api.createProject(input),
+    onSuccess: (project) => {
+      queryClient.setQueryData<Project[] | undefined>(queryKeys.projects.all, (list) =>
+        upsertProjectInList(list, project),
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useUpdateProject() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, { id: string; patch: UpdateProjectInput }>(
+    {
+      mutationFn: ({ id, patch }) => api.updateProject(id, patch),
+      onSuccess: () => {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.projects.all,
+        });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      },
+    },
+  );
+}
+
+/** The project also lives on one more of my machines (TON-161). */
+export function useAddProjectLocation() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, { projectId: string } & AddProjectLocationInput>({
+    mutationFn: ({ projectId, ...input }) => api.addProjectLocation(projectId, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+/** Forget where the project lives on one machine (files are never touched). */
+export function useRemoveProjectLocation() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, { projectId: string; targetId: string }>({
+    mutationFn: ({ projectId, targetId }) => api.removeProjectLocation(projectId, targetId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+/** Project folders (TON-194): add, remove, make primary, locate on a machine. */
+export function useProjectFolderActions() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const settle = (project: Project) => {
+    queryClient.setQueryData(queryKeys.projects.detail(project.id), project);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+  };
+  const add = useMutation<Project, Error, { projectId: string } & AddProjectFoldersInput>({
+    mutationFn: ({ projectId, ...input }) => api.addProjectFolders(projectId, input),
+    onSuccess: settle,
+  });
+  const remove = useMutation<Project, Error, { projectId: string; folderId: string }>({
+    mutationFn: ({ projectId, folderId }) => api.removeProjectFolder(projectId, folderId),
+    onSuccess: settle,
+  });
+  const setPrimary = useMutation<Project, Error, { projectId: string; folderId: string; targetId?: string }>({
+    mutationFn: ({ projectId, folderId, targetId }) => api.setPrimaryProjectFolder(projectId, folderId, targetId),
+    onSuccess: settle,
+  });
+  const locate = useMutation<Project, Error, { projectId: string; folderId: string; targetId: string; path: string }>({
+    mutationFn: ({ projectId, folderId, targetId, path }) => api.putProjectFolderPath(projectId, folderId, targetId, path),
+    onSuccess: settle,
+  });
+  return { add, remove, setPrimary, locate };
+}
+
+export function useDeleteProject() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteProject(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
