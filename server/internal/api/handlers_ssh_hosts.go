@@ -224,6 +224,10 @@ func (s *Server) handleSetSSHHostKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "not an SSH host")
 		return
 	}
+	if dev.RevokedAt != nil {
+		writeError(w, http.StatusNotFound, "not_found", "device not found")
+		return
+	}
 	tgt, err := s.db.SSHTargetForNode(r.Context(), dev.NodeID)
 	if err != nil || tgt.SSH == nil {
 		writeError(w, http.StatusNotFound, "not_found", "device not found")

@@ -82,9 +82,15 @@ func (s *Server) loadMemoryBot(w http.ResponseWriter, r *http.Request, write boo
 				writeError(w, http.StatusForbidden, "forbidden", "agents may only write to their own captain's memory")
 				return protocol.Thread{}, false, false
 			}
+			if !s.requireBotDeviceUsable(w, r, bot) {
+				return protocol.Thread{}, false, false
+			}
 			return bot, true, true
 		}
 		if owns {
+			if !s.requireBotDeviceUsable(w, r, bot) {
+				return protocol.Thread{}, false, false
+			}
 			return bot, true, true
 		}
 		own, ok := s.effectiveDriveCallerThread(r.Context(), p.ThreadID)
@@ -92,10 +98,16 @@ func (s *Server) loadMemoryBot(w http.ResponseWriter, r *http.Request, write boo
 			writeError(w, http.StatusNotFound, "not_found", "captain not found")
 			return protocol.Thread{}, false, false
 		}
+		if !s.requireBotDeviceUsable(w, r, bot) {
+			return protocol.Thread{}, false, false
+		}
 		return bot, false, true
 	}
 	if !s.canAccessThread(p, bot) {
 		writeError(w, http.StatusNotFound, "not_found", "captain not found")
+		return protocol.Thread{}, false, false
+	}
+	if !s.requireBotDeviceUsable(w, r, bot) {
 		return protocol.Thread{}, false, false
 	}
 	canEdit := s.canWriteThread(r.Context(), writerPrincipal(r), bot)
@@ -199,6 +211,10 @@ func (s *Server) enforceTurnTokenEntryOwnership(w http.ResponseWriter, r *http.R
 	return false
 }
 
+func (s *Server) botDeviceUsableFromContext(ctx context.Context, bot protocol.Thread) bool {
+	return s.threadDeviceUsableBy(ctx, auth.FromContext(ctx), bot)
+}
+
 // ensureCaptainMemoryImported imports a captain's pre-existing MEMORY.md into Postgres once on
 // first read. When legacyHint is provided (non-nil), it is used directly instead of probing the target.
 func (s *Server) ensureCaptainMemoryImported(ctx context.Context, bot protocol.Thread, legacyHint *string) {
@@ -235,13 +251,15 @@ func (s *Server) ensureCaptainMemoryImported(ctx context.Context, bot protocol.T
 	default:
 		if strings.TrimSpace(bot.BotHome) == "" {
 			haveSource = true
-		} else if _, execTarget, terr := s.execTargetFor(ctx, bot.TargetID); terr == nil {
-			readCtx, cancel := context.WithTimeout(ctx, memoryHomeIOShortTimeout)
-			content, _, rerr := bothome.ReadFile(readCtx, execTarget, bot.BotHome, bothome.MemoryFile)
-			cancel()
-			if rerr == nil {
-				raw = content
-				haveSource = true
+		} else if s.botDeviceUsableFromContext(ctx, bot) {
+			if _, execTarget, terr := s.execTargetFor(ctx, bot.TargetID); terr == nil {
+				readCtx, cancel := context.WithTimeout(ctx, memoryHomeIOShortTimeout)
+				content, _, rerr := bothome.ReadFile(readCtx, execTarget, bot.BotHome, bothome.MemoryFile)
+				cancel()
+				if rerr == nil {
+					raw = content
+					haveSource = true
+				}
 			}
 		}
 	}
@@ -301,7 +319,7 @@ func (s *Server) mirrorCaptainMemoryToHome(ctx context.Context, bot protocol.Thr
 		if err := s.db.UpdateBotHomeSnapshotMemory(ctx, bot.ID, rendered); err != nil {
 			log.Printf("memory: update cloud home snapshot %s: %v", bot.ID, err)
 		}
-	} else if strings.TrimSpace(bot.BotHome) != "" {
+	} else if strings.TrimSpace(bot.BotHome) != "" && s.botDeviceUsableFromContext(ctx, bot) {
 		if _, execTarget, terr := s.execTargetFor(ctx, bot.TargetID); terr == nil {
 			writeCtx, cancel := context.WithTimeout(ctx, memoryHomeIOShortTimeout)
 			werr := bothome.WriteFile(writeCtx, execTarget, bot.BotHome, bothome.MemoryFile, rendered)
@@ -321,7 +339,7 @@ func (s *Server) mirrorCaptainMemoryToHome(ctx context.Context, bot protocol.Thr
 func (s *Server) buildLegacyBotMemoryResponse(ctx context.Context, bot protocol.Thread, rendered string) protocol.BotMemory {
 	home := bot.BotHome
 	var execTarget target.ExecutionTarget
-	if !db.IsCloudTargetID(bot.TargetID) && strings.TrimSpace(home) != "" {
+	if !db.IsCloudTargetID(bot.TargetID) && strings.TrimSpace(home) != "" && s.botDeviceUsableFromContext(ctx, bot) {
 		if _, tgt, terr := s.execTargetFor(ctx, bot.TargetID); terr == nil {
 			execTarget = tgt
 		}

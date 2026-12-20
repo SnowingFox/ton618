@@ -446,7 +446,7 @@ func main() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			n, err := store.GetNode(ctx, nodeID)
-			if err != nil {
+			if err != nil || n.RevokedAt != "" {
 				return gateway.NodeOwnerInfo{}, false
 			}
 			return gateway.NodeOwnerInfo{

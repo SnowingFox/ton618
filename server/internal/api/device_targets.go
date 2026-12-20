@@ -57,6 +57,9 @@ func (s *Server) nodeUsableBy(ctx context.Context, p auth.Principal, nodeID stri
 	if err != nil {
 		return s.cfg.AuthMode != "jwt"
 	}
+	if strings.TrimSpace(n.RevokedAt) != "" {
+		return false
+	}
 	if s.cfg.AuthMode == "jwt" {
 		return s.canAccessNode(p, n)
 	}

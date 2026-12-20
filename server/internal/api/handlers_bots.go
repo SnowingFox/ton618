@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/bothome"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -56,12 +57,28 @@ func (s *Server) prepareNewBotHome(ctx context.Context, botID, name, description
 	return files.Dir, nil
 }
 
+// requireBotDeviceUsable enforces TON-120 / TON-258 personal-device isolation for endpoints
+// that read or write a bot's home directory on its execution target.
+func (s *Server) requireBotDeviceUsable(w http.ResponseWriter, r *http.Request, bot protocol.Thread) bool {
+	p := auth.FromContext(r.Context())
+	if s.threadDeviceUsableBy(r.Context(), p, bot) {
+		return true
+	}
+	s.auditDenied(r, p, "bot "+bot.ID+" home runs on another user's personal device")
+	writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+	return false
+}
+
 // botHomeContext loads bot {id}, resolves its target and makes sure its home exists (existing
 // captains get theirs here or on their next turn). Writes the HTTP error and returns ok=false on failure.
-// Writes (PUT/POST: soul, memory, files) need write access to the bot thread (TON-116).
+// Personal-device isolation (TON-120 / TON-258) is enforced before resolving the execution target
+// or touching the bot's home. Writes (PUT/POST: soul, memory, files) need write access (TON-116).
 func (s *Server) botHomeContext(w http.ResponseWriter, r *http.Request) (protocol.Thread, target.ExecutionTarget, bothome.Files, bool) {
 	bot, ok := s.loadAccessibleBot(w, r, chi.URLParam(r, "id"))
 	if !ok {
+		return protocol.Thread{}, nil, bothome.Files{}, false
+	}
+	if !s.requireBotDeviceUsable(w, r, bot) {
 		return protocol.Thread{}, nil, bothome.Files{}, false
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.canWriteThread(r.Context(), writerPrincipal(r), bot) {

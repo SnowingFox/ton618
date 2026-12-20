@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
@@ -31,6 +32,8 @@ func (s *Server) afterMemberRemoved(ctx context.Context, workspaceID, userID str
 			devices = len(ids)
 		}
 	}
+	// Drop any idle pooled SSH connections that may have been opened with the removed member's key.
+	target.CloseSSHConnections()
 	if s.authSvc != nil {
 		turns = s.authSvc.RevokeUserTurnTokens(ctx, workspaceID, userID)
 	}

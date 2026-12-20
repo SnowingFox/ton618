@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -46,13 +47,13 @@ func (s *Server) handleGetBotStack(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list crew failed")
 		return
 	}
-	layers := s.crewStackLayers(r.Context(), crew)
+	layers := s.crewStackLayers(r.Context(), auth.FromContext(r.Context()), crew)
 	writeJSON(w, http.StatusOK, protocol.BotStackResponse{BotID: bot.ID, Layers: layers})
 }
 
 // crewStackLayers reads layer metadata for every crew branch, one git exec per checkout
 // (crew worktrees of one repository share git config, so any of them answers for all).
-func (s *Server) crewStackLayers(ctx context.Context, crew []protocol.Thread) []protocol.BotStackLayer {
+func (s *Server) crewStackLayers(ctx context.Context, p auth.Principal, crew []protocol.Thread) []protocol.BotStackLayer {
 	type group struct {
 		targetID, cwd string
 		branches      []string
@@ -61,6 +62,9 @@ func (s *Server) crewStackLayers(ctx context.Context, crew []protocol.Thread) []
 	var order []string
 	byBranch := make(map[string]protocol.Thread)
 	for _, th := range crew {
+		if !s.threadDeviceUsableBy(ctx, p, th) {
+			continue
+		}
 		br := strings.TrimSpace(th.Branch)
 		if th.Archived || br == "" || isSharedBranchName(br) {
 			continue
