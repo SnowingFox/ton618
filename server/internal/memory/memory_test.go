@@ -28,6 +28,8 @@ func TestDetectSecretRejectsCredentials(t *testing.T) {
 		{"bearer header", "Authorization: Bearer supersecretvalue1234567890"},
 		{"password assignment", "db password=SuperSecretProdPass123!"},
 		{"api key assignment", "api_key: myrealproductionkey99887766"},
+		{"prefixed env api key", "OPENAI_API_KEY=realproductionkey99887766"},
+		{"prefixed env token", "GITHUB_TOKEN=realtokenvalue99887766"},
 		{"url creds", "Connect via postgres://admin:s3cr3tPr0dPass@db.prod.internal:5432/app"},
 		{"ton618 token", "ton618" + "_tok_abcdef0123456789xyz"},
 	}
@@ -83,7 +85,7 @@ func TestParseLegacyMemoryMD(t *testing.T) {
 		bothome.MemorySeedIntro,
 		"",
 		"- 2026-12-10 Owner releases on Tuesdays",
-		"- 2026-12-11 [pinned] [decision] Postgres is the durable source of truth",
+		"- 2026-12-11 [decision] [pinned] Postgres is the durable source of truth",
 		"- 2026-12-11 [convention] Use conventional commit titles",
 		"- 2026-12-12 owner releases on tuesdays", // duplicate case-insensitively
 		"- 2026-12-13 Leaked token ghp" + "_abcdefghijklmnopqrstuvwxyz1234567890",
@@ -211,9 +213,13 @@ func TestFormatPreamblePrioritizesPinnedAndEnforcesBudget(t *testing.T) {
 		t.Fatalf("missing omission footer for %d omitted entries:\n%s", omitted, out)
 	}
 
-	// MaxEntries cap independently enforced.
+	// MaxEntries cap independently enforced, and exact totalActive overrides slice length.
 	_, inc2, om2 := FormatPreamble(entries, PreambleBudget{MaxChars: 20000, MaxEntries: 3})
 	if inc2 != 3 || om2 != 8 {
 		t.Fatalf("MaxEntries=3 got included=%d omitted=%d, want 3/8", inc2, om2)
+	}
+	outTotal, inc3, om3 := FormatPreambleWithTotal(entries, 750, PreambleBudget{MaxChars: 20000, MaxEntries: 3})
+	if inc3 != 3 || om3 != 747 || !strings.Contains(outTotal, "(747 more memory entries") {
+		t.Fatalf("FormatPreambleWithTotal(750) got inc=%d om=%d:\n%s", inc3, om3, outTotal)
 	}
 }

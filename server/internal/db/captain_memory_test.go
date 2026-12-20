@@ -3,6 +3,9 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,5 +127,69 @@ func TestCaptainMemoryCRUDAndImportIdempotency(t *testing.T) {
 	}
 	if _, err := store.GetCaptainMemory(ctx, bot.ID, "nonexistent-id"); !errors.Is(err, db.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
+
+func TestCaptainMemoryAtomicDedupeAndPaginationOver500(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	bot := newWorkstreamRow(t, store, db.DefaultWorkspaceID)
+
+	// Concurrent dedupe creates must insert strictly once.
+	var (
+		wg      sync.WaitGroup
+		created atomic.Int32
+	)
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, wasNew, err := store.CreateCaptainMemory(ctx, db.CreateCaptainMemoryInput{
+				WorkspaceID:  bot.WorkspaceID,
+				CaptainID:    bot.ID,
+				Kind:         protocol.MemoryKindConvention,
+				Text:         "Concurrent dedupe invariant",
+				Source:       protocol.MemorySourceAgent,
+				DedupeActive: true,
+			})
+			if err != nil {
+				t.Errorf("concurrent create: %v", err)
+				return
+			}
+			if wasNew {
+				created.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := created.Load(); got != 1 {
+		t.Fatalf("expected strictly 1 created row under concurrent dedupe, got %d", got)
+	}
+
+	// Seed 515 additional rows (>500) to verify offset pagination and un-truncated ListAllActiveCaptainMemories.
+	for i := 0; i < 515; i++ {
+		if _, _, err := store.CreateCaptainMemory(ctx, db.CreateCaptainMemoryInput{
+			WorkspaceID: bot.WorkspaceID,
+			CaptainID:   bot.ID,
+			Kind:        protocol.MemoryKindFact,
+			Text:        fmt.Sprintf("Paged fact #%03d", i),
+			Source:      protocol.MemorySourcePerson,
+		}); err != nil {
+			t.Fatalf("seed row %d: %v", i, err)
+		}
+	}
+
+	p1, err := store.ListCaptainMemoriesPage(ctx, db.CaptainMemoryFilter{CaptainID: bot.ID, Limit: 300, Offset: 0})
+	if err != nil || len(p1.Entries) != 300 || !p1.HasMore || p1.NextOffset != 300 {
+		t.Fatalf("page 1 mismatch: len=%d hasMore=%v nextOffset=%d err=%v", len(p1.Entries), p1.HasMore, p1.NextOffset, err)
+	}
+	p2, err := store.ListCaptainMemoriesPage(ctx, db.CaptainMemoryFilter{CaptainID: bot.ID, Limit: 300, Offset: p1.NextOffset})
+	if err != nil || len(p2.Entries) != 216 || p2.HasMore || p2.NextOffset != 0 {
+		t.Fatalf("page 2 mismatch: len=%d hasMore=%v nextOffset=%d err=%v", len(p2.Entries), p2.HasMore, p2.NextOffset, err)
+	}
+
+	all, err := store.ListAllActiveCaptainMemories(ctx, bot.ID)
+	if err != nil || len(all) != 516 {
+		t.Fatalf("ListAllActiveCaptainMemories got len=%d err=%v, want 516", len(all), err)
 	}
 }

@@ -1,10 +1,11 @@
 import * as React from "react";
 import { Archive, BookMarked, Plus, Search, X } from "lucide-react";
 import {
-  useCaptainMemory,
+  useCaptainMemoryPages,
   useCreateCaptainMemory,
   useDeleteCaptainMemory,
   useUpdateCaptainMemory,
+  type CaptainMemory,
 } from "@ton618/core";
 import { Button, Input, Skeleton, cn, toast } from "@ton618/ui";
 import { MemoryEntryForm, type MemoryFormValues } from "./memory-entry-form";
@@ -41,7 +42,8 @@ function MemoryTabSkeleton(): React.JSX.Element {
 /**
  * Right-pane Memory tab for personal Captains and Workstreams:
  * grouped by kind (Decisions / Conventions / Preferences / Learnings / Facts),
- * with inline add/edit, pin, archive, search, and read-only enforcement for viewers.
+ * server-backed search + offset pagination ("Load more"), inline add/edit, pin, archive,
+ * and read-only enforcement for viewers.
  */
 export function CaptainMemoryTab({
   captainId,
@@ -49,25 +51,51 @@ export function CaptainMemoryTab({
   className,
 }: CaptainMemoryTabProps): React.JSX.Element {
   const [search, setSearch] = React.useState("");
+  const [debouncedQuery, setDebouncedQuery] = React.useState("");
   const [showArchived, setShowArchived] = React.useState(false);
   const [adding, setAdding] = React.useState(false);
   const [addError, setAddError] = React.useState<string | null>(null);
 
-  const query = useCaptainMemory(captainId, {
+  React.useEffect(() => {
+    const id = setTimeout(() => setDebouncedQuery(search.trim()), 200);
+    return () => clearTimeout(id);
+  }, [search]);
+
+  const query = useCaptainMemoryPages(captainId, {
+    q: debouncedQuery || undefined,
     includeArchived: showArchived,
-    limit: 300,
+    limit: 100,
   });
   const createMut = useCreateCaptainMemory();
   const updateMut = useUpdateCaptainMemory();
   const deleteMut = useDeleteCaptainMemory();
 
-  const data = query.data;
-  const canEdit = Boolean(propCanEdit && (data?.canEdit ?? false));
+  const pages = query.data?.pages;
+  const firstPage = pages?.[0];
+  const latestPage = pages?.[pages.length - 1];
+  const canEdit = Boolean(propCanEdit && (firstPage?.canEdit ?? false));
+
+  const allLoadedEntries = React.useMemo(() => {
+    if (!pages) return [];
+    const seen = new Set<string>();
+    const out: CaptainMemory[] = [];
+    for (const page of pages) {
+      for (const entry of page.entries) {
+        if (seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        out.push(entry);
+      }
+    }
+    return out;
+  }, [pages]);
 
   const groups = React.useMemo(() => {
-    const filtered = filterMemories(data?.entries ?? [], search);
+    const filtered =
+      search.trim() !== debouncedQuery
+        ? filterMemories(allLoadedEntries, search)
+        : allLoadedEntries;
     return groupMemoriesByKind(filtered);
-  }, [data?.entries, search]);
+  }, [allLoadedEntries, search, debouncedQuery]);
 
   const busy = createMut.isPending || updateMut.isPending || deleteMut.isPending;
 
@@ -118,11 +146,11 @@ export function CaptainMemoryTab({
     }
   };
 
-  if (query.isLoading) {
+  if (query.isLoading && !pages) {
     return <MemoryTabSkeleton />;
   }
 
-  if (query.error || !data) {
+  if (query.error && !pages) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
         <p className="text-caption text-muted-foreground-2">Could not load memory.</p>
@@ -133,8 +161,12 @@ export function CaptainMemoryTab({
     );
   }
 
-  const activeCount = data.counts.active;
-  const archivedCount = data.counts.archived;
+  const counts = latestPage?.counts ?? firstPage?.counts;
+  const activeCount = counts?.active ?? 0;
+  const archivedCount = counts?.archived ?? 0;
+  const expectedVisibleTotal = showArchived
+    ? (counts?.total ?? allLoadedEntries.length)
+    : activeCount;
 
   return (
     <div
@@ -217,34 +249,55 @@ export function CaptainMemoryTab({
           )}
 
           {groups.length > 0 ? (
-            groups.map((group) => (
-              <section
-                key={group.kind}
-                data-memory-kind={group.kind}
-                className="flex flex-col gap-1.5"
-              >
-                <div className="flex items-center gap-1.5 px-0.5">
-                  <h3 className="text-micro font-medium text-muted-foreground-2">
-                    {group.label}
-                  </h3>
+            <>
+              {groups.map((group) => (
+                <section
+                  key={group.kind}
+                  data-memory-kind={group.kind}
+                  className="flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center gap-1.5 px-0.5">
+                    <h3 className="text-micro font-medium text-muted-foreground-2">
+                      {group.label}
+                    </h3>
+                    <span className="text-micro text-muted-foreground-3 tabular-nums">
+                      {group.entries.length}
+                    </span>
+                  </div>
+                  <div className="flex flex-col divide-y-[0.5px] divide-border-1/70 overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/60">
+                    {group.entries.map((entry) => (
+                      <MemoryEntryRow
+                        key={entry.id}
+                        entry={entry}
+                        canEdit={canEdit}
+                        busy={busy}
+                        onUpdate={handleUpdate}
+                        onDelete={handleDelete}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+
+              {query.hasNextPage && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/40 px-2.5 py-1.5">
                   <span className="text-micro text-muted-foreground-3 tabular-nums">
-                    {group.entries.length}
+                    Showing {allLoadedEntries.length}
+                    {!debouncedQuery && expectedVisibleTotal > allLoadedEntries.length
+                      ? ` of ${expectedVisibleTotal}`
+                      : ""}
                   </span>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    disabled={query.isFetchingNextPage}
+                    onClick={() => void query.fetchNextPage()}
+                  >
+                    {query.isFetchingNextPage ? "Loading..." : "Load more"}
+                  </Button>
                 </div>
-                <div className="flex flex-col divide-y-[0.5px] divide-border-1/70 overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/60">
-                  {group.entries.map((entry) => (
-                    <MemoryEntryRow
-                      key={entry.id}
-                      entry={entry}
-                      canEdit={canEdit}
-                      busy={busy}
-                      onUpdate={handleUpdate}
-                      onDelete={handleDelete}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))
+              )}
+            </>
           ) : (
             <div className="flex flex-col items-center justify-center gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/40 px-4 py-8 text-center">
               <BookMarked className="size-4 text-muted-foreground-3" aria-hidden="true" />

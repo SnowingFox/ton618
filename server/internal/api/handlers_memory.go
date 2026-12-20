@@ -33,23 +33,35 @@ func (s *Server) handleListCaptainMemory(w http.ResponseWriter, r *http.Request)
 			limit = n
 		}
 	}
+	offset := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("offset")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "validation_error", "offset must be a non-negative integer")
+			return
+		}
+		offset = n
+	}
 
-	entries, counts, err := s.db.ListCaptainMemories(r.Context(), db.CaptainMemoryFilter{
+	page, err := s.db.ListCaptainMemoriesPage(r.Context(), db.CaptainMemoryFilter{
 		CaptainID:       bot.ID,
 		Kind:            kind,
 		Query:           strings.TrimSpace(r.URL.Query().Get("q")),
 		IncludeArchived: includeArchived,
 		Limit:           limit,
+		Offset:          offset,
 	})
 	if err != nil {
 		handleDBError(w, err, "failed to list captain memory")
 		return
 	}
 	writeJSON(w, http.StatusOK, protocol.CaptainMemoryListResponse{
-		CaptainID: bot.ID,
-		Entries:   entries,
-		Counts:    counts,
-		CanEdit:   canEdit,
+		CaptainID:  bot.ID,
+		Entries:    page.Entries,
+		Counts:     page.Counts,
+		CanEdit:    canEdit,
+		HasMore:    page.HasMore,
+		NextOffset: page.NextOffset,
 	})
 }
 
@@ -298,11 +310,7 @@ func (s *Server) handleGetBotMemoryLegacy(w http.ResponseWriter, r *http.Request
 	}
 	s.ensureCaptainMemoryImported(r.Context(), bot, nil)
 
-	entries, _, err := s.db.ListCaptainMemories(r.Context(), db.CaptainMemoryFilter{
-		CaptainID:       bot.ID,
-		IncludeArchived: false,
-		Limit:           500,
-	})
+	entries, err := s.db.ListAllActiveCaptainMemories(r.Context(), bot.ID)
 	if err != nil {
 		handleDBError(w, err, "failed to load bot memory")
 		return
@@ -393,11 +401,7 @@ func (s *Server) handleAddBotMemoryLegacy(w http.ResponseWriter, r *http.Request
 	if added {
 		rendered = s.mirrorCaptainMemoryToHome(r.Context(), bot, by)
 	} else {
-		entries, _, lerr := s.db.ListCaptainMemories(r.Context(), db.CaptainMemoryFilter{
-			CaptainID:       bot.ID,
-			IncludeArchived: false,
-			Limit:           500,
-		})
+		entries, lerr := s.db.ListAllActiveCaptainMemories(r.Context(), bot.ID)
 		if lerr == nil {
 			rendered = memory.RenderMirrorMarkdown(entries)
 		}

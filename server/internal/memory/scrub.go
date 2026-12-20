@@ -82,7 +82,7 @@ var secretRules = []secretRule{
 	},
 	{
 		name: "credential assignment",
-		re:   regexp.MustCompile(`(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|app[_-]?secret|private[_-]?key|password|passwd)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{12,})["']?`),
+		re:   regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9_-]*[_-])?(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|access[_-]?key|client[_-]?secret|app[_-]?secret|private[_-]?key|token|secret|password|passwd)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{12,})["']?`),
 	},
 }
 

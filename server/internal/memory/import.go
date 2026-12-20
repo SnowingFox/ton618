@@ -78,15 +78,19 @@ func ParseLegacyMemoryMD(raw string) []LegacyLine {
 		}
 
 		pinned := false
-		if m := legacyPinRe.FindStringSubmatch(body); m != nil {
-			pinned = true
-			body = strings.TrimSpace(m[1])
-		}
-
 		kind := protocol.MemoryKindFact
-		if m := legacyTagRe.FindStringSubmatch(body); m != nil {
-			kind = protocol.CaptainMemoryKind(m[1])
-			body = strings.TrimSpace(m[2])
+		for step := 0; step < 2; step++ {
+			if m := legacyPinRe.FindStringSubmatch(body); m != nil {
+				pinned = true
+				body = strings.TrimSpace(m[1])
+				continue
+			}
+			if m := legacyTagRe.FindStringSubmatch(body); m != nil {
+				kind = protocol.CaptainMemoryKind(m[1])
+				body = strings.TrimSpace(m[2])
+				continue
+			}
+			break
 		}
 
 		body = legacySpaceRe.ReplaceAllString(strings.TrimSpace(body), " ")

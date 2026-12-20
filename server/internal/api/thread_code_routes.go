@@ -111,9 +111,10 @@ func (s *Server) turnRouteShapeMayMatch(ctx context.Context, method, escapedPath
 		Target:    realScope.Target,
 		Machine:   realScope.Machine,
 		Captain:   realScope.Captain,
-		Controls:  func(string) bool { return true },
-		Teammate:  func(string) bool { return true },
-		OwnsIssue: func(string) bool { return true },
+		Controls:    func(string) bool { return true },
+		Teammate:    func(string) bool { return true },
+		OwnsIssue:   func(string) bool { return true },
+		DriveAccess: func(string) bool { return true },
 	}
 	if rawSegs[0] == "bots" || rawSegs[0] == "captains" {
 		if _, isCode := threadCodeSegValue(rawSegs[1]); isCode {

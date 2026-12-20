@@ -45,6 +45,8 @@ export interface CaptainMemoryListResponse {
   entries: CaptainMemory[];
   counts: CaptainMemoryCounts;
   canEdit: boolean;
+  hasMore?: boolean;
+  nextOffset?: number;
 }
 
 export interface CaptainMemoryMutationResponse {
@@ -64,6 +66,7 @@ export interface ListCaptainMemoryParams {
   q?: string;
   includeArchived?: boolean;
   limit?: number;
+  offset?: number;
 }
 
 export interface CreateCaptainMemoryInput {
@@ -99,6 +102,11 @@ export function buildCaptainMemoryQuery(params?: ListCaptainMemoryParams): strin
   if (params.q?.trim()) qs.set("q", params.q.trim());
   if (params.includeArchived) qs.set("includeArchived", "1");
   if (params.limit && params.limit > 0) qs.set("limit", String(params.limit));
+  if (params.offset && params.offset > 0) qs.set("offset", String(params.offset));
   const raw = qs.toString();
   return raw ? `?${raw}` : "";
 }
+
+export type SharedContextWorkspaceEvent =
+  | { type: "drive.updated"; threadId?: string; ts?: string }
+  | { type: "memory.updated"; threadId?: string; ts?: string };

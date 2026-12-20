@@ -3,6 +3,8 @@ export * from "./platform";
 export * from "./protocol";
 export * from "./queries";
 export * from "./queries/issue-asks";
+export * from "./queries/memory";
+export * from "./queries/memory-keys";
 export * from "./queries/reactions";
 export * from "./stores";
 export * from "./devtool";

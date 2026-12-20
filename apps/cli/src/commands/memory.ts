@@ -33,6 +33,7 @@ export type MemoryCommandOptions = GlobalCliOptions & {
   query?: string;
   q?: string;
   limit?: string | number;
+  offset?: string | number;
 };
 
 const VALID_KINDS = new Set<string>(CAPTAIN_MEMORY_KINDS);
@@ -130,10 +131,14 @@ export function formatMemoryListText(
       formatRelativeTime(entry.updatedAt || entry.createdAt),
     ];
   });
-  return [
+  const out = [
     header,
     renderTable(['ID', 'KIND', 'MEMORY', 'AUTHOR', 'UPDATED'], rows, colorize),
-  ].join('\n');
+  ];
+  if (res.hasMore && res.nextOffset) {
+    out.push(dim(`(more entries available — pass --offset ${res.nextOffset})`));
+  }
+  return out.join('\n');
 }
 
 export function formatMemoryEntryText(
@@ -181,11 +186,20 @@ export const runMemoryCommand = async (
         }
         limit = n;
       }
-      const res = await client.listCaptainMemory(captainId, {
+      let offset: number | undefined;
+      if (options.offset !== undefined) {
+        const n = Number.parseInt(String(options.offset), 10);
+        if (!Number.isFinite(n) || n < 0) {
+          throw new SilentError('--offset must be a non-negative integer.');
+        }
+        offset = n;
+      }
+      const res = await client.memory.list(captainId, {
         kind,
         q,
         includeArchived: Boolean(options.archived),
         limit,
+        offset,
       });
       if (isJsonMode(options)) {
         writeJson(runtime, res);
@@ -201,7 +215,7 @@ export const runMemoryCommand = async (
       if (!id) {
         throw new SilentError('Usage: ton memory show <id>');
       }
-      const entry = await client.getCaptainMemoryEntry(captainId, id);
+      const entry = await client.memory.get(captainId, id);
       if (isJsonMode(options)) {
         writeJson(runtime, entry);
         return 0;
@@ -221,7 +235,7 @@ export const runMemoryCommand = async (
       const detail = options.detailFile
         ? readTextFile(options.detailFile, runtime)
         : options.detail;
-      const res = await client.createCaptainMemory({
+      const res = await client.memory.create({
         captainId,
         kind,
         text,
@@ -280,7 +294,7 @@ export const runMemoryCommand = async (
           'Nothing to update. Pass at least one of --text, --kind, --detail, --detail-file, --pin, --unpin, --archive, --unarchive.',
         );
       }
-      const res = await client.updateCaptainMemory({
+      const res = await client.memory.update({
         captainId,
         entryId: id.trim(),
         kind,
@@ -308,7 +322,7 @@ export const runMemoryCommand = async (
       if (!id) {
         throw new SilentError('Usage: ton memory rm <id>');
       }
-      const res = await client.deleteCaptainMemory(captainId, id);
+      const res = await client.memory.delete(captainId, id);
       if (isJsonMode(options)) {
         writeJson(runtime, res);
         return 0;
@@ -343,6 +357,7 @@ export const registerMemoryCommand = (cli: CAC, runtime: TonCommandRuntime) => {
     .option('--dedupe', 'Skip insert if an active entry with identical text exists (add)')
     .option('-q, --query <text>', 'Search text, detail, or author (ls)')
     .option('--limit <n>', 'Max entries to return (ls)')
+    .option('--offset <n>', 'Pagination offset for listing (ls)')
     .action((args: string[] | undefined, options: MemoryCommandOptions) =>
       runMemoryCommand((args ?? []).map(String), options, runtime),
     );

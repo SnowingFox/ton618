@@ -14,7 +14,7 @@ import (
 // CaptainMemoryProvider returns a captain's active structured memory entries (importing legacy
 // MEMORY.md idempotently on first read). usedDB=true indicates Postgres is authoritative for this
 // captain even when entries is empty.
-type CaptainMemoryProvider func(ctx context.Context, bot protocol.Thread, legacyMemoryMD string) (entries []protocol.CaptainMemory, usedDB bool, err error)
+type CaptainMemoryProvider func(ctx context.Context, bot protocol.Thread, legacyMemoryMD string) (entries []protocol.CaptainMemory, totalActive int, usedDB bool, err error)
 
 // SetCaptainMemoryProvider wires the per-captain/workstream Postgres memory store into captain
 // and integration turn preambles (TON-245).
@@ -46,7 +46,7 @@ func (c *Coordinator) loadCaptainMemoryText(ctx context.Context, bot protocol.Th
 	}
 	memCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	entries, usedDB, err := fn(memCtx, bot, legacyMemoryMD)
+	entries, totalActive, usedDB, err := fn(memCtx, bot, legacyMemoryMD)
 	if err != nil {
 		log.Printf("bot preamble: load captain memory for %s: %v", bot.ID, err)
 		return "", false
@@ -54,6 +54,6 @@ func (c *Coordinator) loadCaptainMemoryText(ctx context.Context, bot protocol.Th
 	if !usedDB {
 		return "", false
 	}
-	rendered, _, _ := memory.FormatPreamble(entries, memory.DefaultBudget())
+	rendered, _, _ := memory.FormatPreambleWithTotal(entries, totalActive, memory.DefaultBudget())
 	return rendered, true
 }

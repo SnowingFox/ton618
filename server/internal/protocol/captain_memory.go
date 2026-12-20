@@ -71,10 +71,12 @@ type CaptainMemoryCounts struct {
 
 // CaptainMemoryListResponse is returned by GET /api/captains/{id}/memory.
 type CaptainMemoryListResponse struct {
-	CaptainID string              `json:"captainId"`
-	Entries   []CaptainMemory     `json:"entries"`
-	Counts    CaptainMemoryCounts `json:"counts"`
-	CanEdit   bool                `json:"canEdit"`
+	CaptainID  string              `json:"captainId"`
+	Entries    []CaptainMemory     `json:"entries"`
+	Counts     CaptainMemoryCounts `json:"counts"`
+	CanEdit    bool                `json:"canEdit"`
+	HasMore    bool                `json:"hasMore,omitempty"`
+	NextOffset int                 `json:"nextOffset,omitempty"`
 }
 
 // CaptainMemoryMutationResponse is returned by POST / PATCH /api/captains/{id}/memory.

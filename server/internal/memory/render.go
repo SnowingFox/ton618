@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -33,6 +34,12 @@ func DefaultBudget() PreambleBudget {
 // FormatPreamble selects active entries (pinned first, then newest updated_at) within the budget
 // and formats them as a concise markdown list for injection into the captain preamble.
 func FormatPreamble(entries []protocol.CaptainMemory, budget PreambleBudget) (string, int, int) {
+	return FormatPreambleWithTotal(entries, 0, budget)
+}
+
+// FormatPreambleWithTotal is FormatPreamble when the caller knows the exact total active entry
+// count (e.g. when entries is a top-N database slice), so the omission footer stays exact.
+func FormatPreambleWithTotal(entries []protocol.CaptainMemory, totalActive int, budget PreambleBudget) (string, int, int) {
 	if budget.MaxChars <= 0 {
 		budget.MaxChars = DefaultPreambleMaxChars
 	}
@@ -86,7 +93,7 @@ func FormatPreamble(entries []protocol.CaptainMemory, budget PreambleBudget) (st
 			break
 		}
 		line := formatPreambleLine(e)
-		needed := len(line)
+		needed := utf8.RuneCountInString(line)
 		if included > 0 {
 			needed++ // newline
 		}
@@ -96,7 +103,7 @@ func FormatPreamble(entries []protocol.CaptainMemory, budget PreambleBudget) (st
 			if included == 0 && charLimit > 32 {
 				cut := truncateRunes(line, charLimit-3) + "..."
 				lines = append(lines, cut)
-				used += len(cut)
+				used += utf8.RuneCountInString(cut)
 				included++
 			}
 			break
@@ -106,7 +113,11 @@ func FormatPreamble(entries []protocol.CaptainMemory, budget PreambleBudget) (st
 		included++
 	}
 
-	omitted := len(active) - included
+	effectiveTotal := len(active)
+	if totalActive > effectiveTotal {
+		effectiveTotal = totalActive
+	}
+	omitted := effectiveTotal - included
 	if omitted > 0 {
 		word := "entries"
 		if omitted == 1 {

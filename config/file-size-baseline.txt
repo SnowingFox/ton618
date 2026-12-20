@@ -20,13 +20,11 @@ apps/desktop/src/main/index.ts 721
 apps/desktop/src/main/updater.ts 992
 apps/site/components/site/hero-app/app-window.tsx 755
 apps/site/components/site/mini-ui.tsx 657
-packages/core/api/client.ts 4056
-packages/core/api/ws-client.ts 616
-packages/core/protocol/events.ts 604
+packages/core/api/client.ts 4047
 packages/core/protocol/targets.ts 693
 packages/core/queries/index.ts 2188
 packages/core/queries/issues.ts 683
-packages/core/queries/keys.ts 1047
+packages/core/queries/keys.ts 1045
 packages/core/queries/machines.ts 689
 packages/core/stores/thread-stream-store.test.ts 1495
 packages/core/stores/thread-stream-store.ts 2720
@@ -80,7 +78,7 @@ packages/views/thread/transcript-model.ts 1905
 packages/views/thread/transcript-steps.tsx 809
 packages/views/thread/turn-view.tsx 1729
 packages/views/threads/threads-page.tsx 947
-packages/views/workspace-panel/bot-overview.tsx 930
+packages/views/workspace-panel/bot-overview.tsx 924
 packages/views/workspace-panel/desktop-tab.tsx 666
 packages/views/workspace-panel/files-tab.tsx 637
 packages/views/workspace-panel/flow-runs.tsx 908
@@ -89,8 +87,8 @@ packages/views/workspace-panel/issue-model.ts 721
 packages/views/workspace-panel/issue-primitives.tsx 837
 packages/views/workspace-panel/setup-tab.tsx 1027
 packages/views/workspace-panel/shell-tab.tsx 830
-packages/views/workspace-panel/workspace-panel-store.ts 857
-packages/views/workspace-panel/workspace-panel.tsx 685
+packages/views/workspace-panel/workspace-panel-store.ts 833
+packages/views/workspace-panel/workspace-panel.tsx 679
 server/cmd/ton618-daemon/pair.go 607
 server/cmd/ton618-daemon/selfupdate.go 1043
 server/cmd/ton618-server/main.go 1037
@@ -115,7 +113,7 @@ server/internal/api/handlers_projects_overview.go 618
 server/internal/api/handlers_prs.go 783
 server/internal/api/handlers_targets.go 668
 server/internal/api/handlers_threads.go 2275
-server/internal/api/router.go 1187
+server/internal/api/router.go 1180
 server/internal/auth/service.go 868
 server/internal/automations/service.go 949
 server/internal/billing/service.go 1165
@@ -170,6 +168,6 @@ server/internal/turn/checkout_status.go 754
 server/internal/turn/cloud.go 1395
 server/internal/turn/cloud_sync.go 890
 server/internal/turn/continuity.go 997
-server/internal/turn/coordinator.go 3608
+server/internal/turn/coordinator.go 3594
 server/internal/turn/coordinator_test.go 1565
 server/internal/turn/normalizer.go 1387

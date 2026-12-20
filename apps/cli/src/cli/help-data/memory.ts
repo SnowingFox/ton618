@@ -27,6 +27,7 @@ export const MEMORY_GROUP_COMMAND: HelpCommand = {
         ['-q, --query <text>', 'Search across text, detail, and author (ls)'],
         ['--archived', 'Include archived entries in output (ls)'],
         ['--limit <n>', 'Cap number of entries returned (ls)'],
+        ['--offset <n>', 'Skip first N entries for pagination (ls)'],
       ],
     },
     {

@@ -1,14 +1,5 @@
 import type { DesktopDownloadInfo } from "../platform/desktop-download";
-import {
-  buildCaptainMemoryQuery,
-  type CaptainMemory,
-  type CaptainMemoryDeleteResponse,
-  type CaptainMemoryListResponse,
-  type CaptainMemoryMutationResponse,
-  type CreateCaptainMemoryInput,
-  type ListCaptainMemoryParams,
-  type UpdateCaptainMemoryInput,
-} from "../protocol/memory";
+import { createCaptainMemoryApi } from "./memory";
 import {
   buildDriveFilePath,
   validateDriveCaptainId,
@@ -4047,74 +4038,9 @@ export class Ton618ApiClient {
     });
   }
 
-  getBotMemory(id: string, signal?: AbortSignal): Promise<BotMemory> {
-    return this.request<BotMemory>(`/api/bots/${enc(id)}/memory`, { signal });
-  }
-
-  /** Add one dated fact to MEMORY.md (newest first; a fact already there is not repeated). */
-  addBotMemory(
-    id: string,
-    fact: string,
-    options: { date?: string; by?: string } = {},
-  ): Promise<BotMemory> {
-    return this.request<BotMemory>(`/api/bots/${enc(id)}/memory`, {
-      method: "POST",
-      body: { fact, date: options.date, by: options.by },
-    });
-  }
-
-  // Captain & Workstream structured Memory (TON-245)
-  listCaptainMemory(
-    captainId: string,
-    params?: ListCaptainMemoryParams,
-    signal?: AbortSignal,
-  ): Promise<CaptainMemoryListResponse> {
-    return this.request<CaptainMemoryListResponse>(
-      `/api/captains/${enc(captainId)}/memory${buildCaptainMemoryQuery(params)}`,
-      { signal },
-    );
-  }
-
-  getCaptainMemoryEntry(
-    captainId: string,
-    entryId: string,
-    signal?: AbortSignal,
-  ): Promise<CaptainMemory> {
-    return this.request<CaptainMemory>(
-      `/api/captains/${enc(captainId)}/memory/${enc(entryId)}`,
-      { signal },
-    );
-  }
-
-  createCaptainMemory(
-    input: CreateCaptainMemoryInput,
-  ): Promise<CaptainMemoryMutationResponse> {
-    const { captainId, ...body } = input;
-    return this.request<CaptainMemoryMutationResponse>(
-      `/api/captains/${enc(captainId)}/memory`,
-      { method: "POST", body },
-    );
-  }
-
-  updateCaptainMemory(
-    input: UpdateCaptainMemoryInput,
-  ): Promise<CaptainMemoryMutationResponse> {
-    const { captainId, entryId, ...body } = input;
-    return this.request<CaptainMemoryMutationResponse>(
-      `/api/captains/${enc(captainId)}/memory/${enc(entryId)}`,
-      { method: "PATCH", body },
-    );
-  }
-
-  deleteCaptainMemory(
-    captainId: string,
-    entryId: string,
-  ): Promise<CaptainMemoryDeleteResponse> {
-    return this.request<CaptainMemoryDeleteResponse>(
-      `/api/captains/${enc(captainId)}/memory/${enc(entryId)}`,
-      { method: "DELETE" },
-    );
-  }
+  readonly memory = createCaptainMemoryApi((path, options) => this.request(path, options));
+  getBotMemory(id: string, signal?: AbortSignal): Promise<BotMemory> { return this.memory.getLegacy(id, signal); }
+  addBotMemory(id: string, fact: string, options: { date?: string; by?: string } = {}): Promise<BotMemory> { return this.memory.addLegacy(id, fact, options); }
 
   // Preferences
   getPreferences(signal?: AbortSignal): Promise<UserPreferences> {

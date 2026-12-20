@@ -72,8 +72,7 @@ import { FlowsSummaryRow } from "./flows-summary";
 import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { IntegrationsSummarySection } from "./integrations-summary";
-import { DriveOverviewCard } from "../drive";
-import { MemoryOverviewCard } from "../memory";
+import { BotSharedContextCards } from "./bot-shared-context-cards";
 import { useBotIdentity } from "./issues-tab";
 import type { IssueTabRef } from "./workspace-panel-store";
 import {
@@ -955,20 +954,7 @@ export function BotOverview({
         </section>
       )}
 
-      {/* Captain Drive: shared artifacts (renders, reports) that survive cloud sandbox reclaim (TON-222). */}
-      {!hideDrive && (
-        <DriveOverviewCard
-          captainId={botId}
-          onOpenDrive={() => (onOpenDrive ? onOpenDrive() : onOpenTab?.("drive"))}
-          onOpenFile={(path) => (onOpenDrive ? onOpenDrive(path) : onOpenTab?.("drive"))}
-        />
-      )}
-
-      {/* Per-captain / per-workstream Memory card (TON-245). */}
-      <MemoryOverviewCard
-        captainId={botId}
-        onOpenMemory={() => onOpenTab?.("memory")}
-      />
+      <BotSharedContextCards botId={botId} hideDrive={hideDrive} onOpenDrive={onOpenDrive} onOpenTab={onOpenTab} />
 
       {/* A single way into conversations, regardless of the number of connections. */}
       {!hideIntegrations && (

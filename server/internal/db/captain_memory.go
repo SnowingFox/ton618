@@ -23,6 +23,15 @@ type CaptainMemoryFilter struct {
 	Query           string
 	IncludeArchived bool
 	Limit           int
+	Offset          int
+}
+
+// CaptainMemoryPage is one paginated result from ListCaptainMemoriesPage.
+type CaptainMemoryPage struct {
+	Entries    []protocol.CaptainMemory
+	Counts     protocol.CaptainMemoryCounts
+	HasMore    bool
+	NextOffset int
 }
 
 // CreateCaptainMemoryInput holds fields for creating a memory entry.
@@ -216,9 +225,15 @@ func (d *DB) CaptainMemoryCounts(ctx context.Context, captainID string) (protoco
 
 // ListCaptainMemories returns memories for a captain ordered pinned-first, then newest updated_at.
 func (d *DB) ListCaptainMemories(ctx context.Context, f CaptainMemoryFilter) ([]protocol.CaptainMemory, protocol.CaptainMemoryCounts, error) {
+	page, err := d.ListCaptainMemoriesPage(ctx, f)
+	return page.Entries, page.Counts, err
+}
+
+// ListCaptainMemoriesPage returns one offset-paginated page of memories plus counts and continuation info.
+func (d *DB) ListCaptainMemoriesPage(ctx context.Context, f CaptainMemoryFilter) (CaptainMemoryPage, error) {
 	counts, err := d.CaptainMemoryCounts(ctx, f.CaptainID)
 	if err != nil {
-		return nil, counts, err
+		return CaptainMemoryPage{Counts: counts}, err
 	}
 
 	args := []any{f.CaptainID}
@@ -236,21 +251,28 @@ func (d *DB) ListCaptainMemories(ctx context.Context, f CaptainMemoryFilter) ([]
 		where = append(where, fmt.Sprintf("(text ILIKE $%d ESCAPE '\\' OR detail ILIKE $%d ESCAPE '\\' OR author_name ILIKE $%d ESCAPE '\\')", p, p, p))
 	}
 	limit := f.Limit
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 {
 		limit = 200
 	}
-	args = append(args, limit)
+	if limit > 500 {
+		limit = 500
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	args = append(args, limit+1, offset)
 	query := fmt.Sprintf(`
 		SELECT %s
 		FROM captain_memories
 		WHERE %s
 		ORDER BY archived ASC, pinned DESC, updated_at DESC, created_at DESC, id ASC
-		LIMIT $%d
-	`, captainMemoryColumns, strings.Join(where, " AND "), len(args))
+		LIMIT $%d OFFSET $%d
+	`, captainMemoryColumns, strings.Join(where, " AND "), len(args)-1, len(args))
 
 	rows, err := d.pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, counts, fmt.Errorf("list captain memories: %w", err)
+		return CaptainMemoryPage{Counts: counts}, fmt.Errorf("list captain memories: %w", err)
 	}
 	defer rows.Close()
 
@@ -258,14 +280,50 @@ func (d *DB) ListCaptainMemories(ctx context.Context, f CaptainMemoryFilter) ([]
 	for rows.Next() {
 		m, err := scanCaptainMemory(rows)
 		if err != nil {
-			return nil, counts, err
+			return CaptainMemoryPage{Counts: counts}, err
 		}
 		entries = append(entries, m)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, counts, fmt.Errorf("iterate captain memories: %w", err)
+		return CaptainMemoryPage{Counts: counts}, fmt.Errorf("iterate captain memories: %w", err)
 	}
-	return entries, counts, nil
+	hasMore := false
+	nextOffset := 0
+	if len(entries) > limit {
+		hasMore = true
+		entries = entries[:limit]
+		nextOffset = offset + limit
+	}
+	return CaptainMemoryPage{
+		Entries:    entries,
+		Counts:     counts,
+		HasMore:    hasMore,
+		NextOffset: nextOffset,
+	}, nil
+}
+
+// ListAllActiveCaptainMemories pages through every active memory entry for captainID so mirrors
+// and legacy MEMORY.md views never silently truncate captains with >500 entries.
+func (d *DB) ListAllActiveCaptainMemories(ctx context.Context, captainID string) ([]protocol.CaptainMemory, error) {
+	const pageSize = 500
+	var all []protocol.CaptainMemory
+	for offset := 0; ; {
+		page, err := d.ListCaptainMemoriesPage(ctx, CaptainMemoryFilter{
+			CaptainID:       captainID,
+			IncludeArchived: false,
+			Limit:           pageSize,
+			Offset:          offset,
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Entries...)
+		if !page.HasMore || len(page.Entries) == 0 {
+			break
+		}
+		offset = page.NextOffset
+	}
+	return all, nil
 }
 
 // GetCaptainMemory resolves an exact ID or unique prefix within one captain.
@@ -315,7 +373,9 @@ func (d *DB) GetCaptainMemory(ctx context.Context, captainID, idOrPrefix string)
 }
 
 // CreateCaptainMemory inserts a new memory entry. When DedupeActive is true and an active entry
-// with the same case-insensitive text already exists for this captain, returns it with created=false.
+// with the same case-insensitive normalized text already exists for this captain, returns it with
+// created=false. DedupeActive serializes on a transaction-scoped advisory lock per (captain, text)
+// so concurrent dedupe writes cannot race into duplicates.
 func (d *DB) CreateCaptainMemory(ctx context.Context, in CreateCaptainMemoryInput) (protocol.CaptainMemory, bool, error) {
 	kind := in.Kind
 	if !protocol.ValidCaptainMemoryKind(kind) {
@@ -325,8 +385,27 @@ func (d *DB) CreateCaptainMemory(ctx context.Context, in CreateCaptainMemoryInpu
 	if source == "" {
 		source = protocol.MemorySourcePerson
 	}
+
+	now := time.Now().UTC()
+	created := in.CreatedAt
+	if created.IsZero() {
+		created = now
+	}
+	id := uuid.NewString()
+
 	if in.DedupeActive {
-		existing, err := scanCaptainMemory(d.pool.QueryRow(ctx, `
+		tx, err := d.pool.Begin(ctx)
+		if err != nil {
+			return protocol.CaptainMemory{}, false, fmt.Errorf("begin dedupe captain memory: %w", err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		normKey := in.CaptainID + "\n" + strings.ToLower(strings.Join(strings.Fields(in.Text), " "))
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, normKey); err != nil {
+			return protocol.CaptainMemory{}, false, fmt.Errorf("lock dedupe captain memory: %w", err)
+		}
+
+		existing, err := scanCaptainMemory(tx.QueryRow(ctx, `
 			SELECT `+captainMemoryColumns+`
 			FROM captain_memories
 			WHERE captain_id = $1 AND archived = FALSE
@@ -335,19 +414,34 @@ func (d *DB) CreateCaptainMemory(ctx context.Context, in CreateCaptainMemoryInpu
 			LIMIT 1
 		`, in.CaptainID, in.Text))
 		if err == nil {
+			_ = tx.Commit(ctx)
 			return existing, false, nil
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return protocol.CaptainMemory{}, false, fmt.Errorf("dedupe captain memory: %w", err)
 		}
+
+		m, err := scanCaptainMemory(tx.QueryRow(ctx, `
+			INSERT INTO captain_memories (
+				id, workspace_id, captain_id, kind, text, detail,
+				source, source_thread_id, author_user_id, author_name,
+				pinned, archived, import_fingerprint, created_at, updated_at
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, FALSE, $12, $13, $14)
+			RETURNING `+captainMemoryColumns,
+			id, in.WorkspaceID, in.CaptainID, string(kind), in.Text, in.Detail,
+			string(source), in.SourceThreadID, in.AuthorUserID, in.AuthorName,
+			in.Pinned, in.ImportFingerprint, created, now,
+		))
+		if err != nil {
+			return protocol.CaptainMemory{}, false, fmt.Errorf("insert captain memory: %w", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return protocol.CaptainMemory{}, false, fmt.Errorf("commit dedupe captain memory: %w", err)
+		}
+		return m, true, nil
 	}
 
-	now := time.Now().UTC()
-	created := in.CreatedAt
-	if created.IsZero() {
-		created = now
-	}
-	id := uuid.NewString()
 	m, err := scanCaptainMemory(d.pool.QueryRow(ctx, `
 		INSERT INTO captain_memories (
 			id, workspace_id, captain_id, kind, text, detail,

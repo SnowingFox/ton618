@@ -20,16 +20,33 @@ import (
 
 const memoryHomeIOShortTimeout = 5 * time.Second
 
-func (s *Server) broadcastMemoryUpdated(workspaceID, captainID string) {
-	if s.realtimeHub == nil || workspaceID == "" || captainID == "" {
+func memoryUpdatedEvent(bot protocol.Thread) (protocol.WorkspaceEvent, bool) {
+	if bot.WorkspaceID == "" || bot.ID == "" {
+		return protocol.WorkspaceEvent{}, false
+	}
+	ev := protocol.WorkspaceEvent{
+		WorkspaceID: bot.WorkspaceID,
+		Type:        protocol.MemoryUpdatedEvent,
+		ThreadID:    bot.ID,
+		TS:          time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if bot.Visibility == "private" {
+		audience := protocol.ThreadAudience(bot)
+		if len(audience) == 0 {
+			return protocol.WorkspaceEvent{}, false // fail closed
+		}
+		ev.OnlyUserIDs = audience
+	}
+	return ev, true
+}
+
+func (s *Server) broadcastMemoryUpdated(bot protocol.Thread) {
+	if s.realtimeHub == nil {
 		return
 	}
-	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		WorkspaceID: workspaceID,
-		Type:        protocol.MemoryUpdatedEvent,
-		ThreadID:    captainID,
-		TS:          time.Now().UTC().Format(time.RFC3339Nano),
-	})
+	if ev, ok := memoryUpdatedEvent(bot); ok {
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
+	}
 }
 
 // loadMemoryBot resolves captain {id} (UUID or TH-n code) and enforces Captain/Workstream memory ACLs:
@@ -104,15 +121,17 @@ type memoryAuthor struct {
 func (s *Server) memoryAuthorFromRequest(r *http.Request) memoryAuthor {
 	p := auth.FromContext(r.Context())
 	if p.Kind == auth.PrincipalTurn && p.ThreadID != "" {
-		own, ok := s.effectiveDriveCallerThread(r.Context(), p.ThreadID)
+		// Always preserve the real token thread ID (never collapse a side thread to its parent)
+		// so side threads get accurate provenance and cannot impersonate parent-authored entries.
 		tid := p.ThreadID
 		name := p.ThreadID
-		if ok {
-			tid = own.ID
-			if code := strings.TrimSpace(own.Code); code != "" {
-				name = code
-			} else if title := strings.TrimSpace(own.Title); title != "" {
-				name = title
+		if s.db != nil {
+			if own, err := s.db.GetThread(r.Context(), p.ThreadID); err == nil {
+				if code := strings.TrimSpace(own.Code); code != "" {
+					name = code
+				} else if title := strings.TrimSpace(own.Title); title != "" {
+					name = title
+				}
 			}
 		}
 		return memoryAuthor{
@@ -155,22 +174,27 @@ func (s *Server) memoryAuthorFromRequest(r *http.Request) memoryAuthor {
 	}
 }
 
-// enforceTurnTokenEntryOwnership ensures turn tokens may add entries, and may only edit or delete
-// entries authored by their own thread — never entries created by humans, imports, or other threads.
+// enforceTurnTokenEntryOwnership ensures agent turns (both turn tokens and local-mode acting
+// agent threads) may add entries and edit/delete only entries authored by their own real thread ID
+// (never collapsing side threads onto their parent captain) — never entries created by humans,
+// imports, or other threads.
 func (s *Server) enforceTurnTokenEntryOwnership(w http.ResponseWriter, r *http.Request, entry protocol.CaptainMemory, action string) bool {
 	p := auth.FromContext(r.Context())
-	if p.Kind != auth.PrincipalTurn {
-		return true
-	}
-	own, ok := s.effectiveDriveCallerThread(r.Context(), p.ThreadID)
-	callerThreadID := p.ThreadID
-	if ok {
-		callerThreadID = own.ID
+	var callerThreadID string
+	switch {
+	case p.Kind == auth.PrincipalTurn:
+		callerThreadID = p.ThreadID
+	default:
+		acting, isAgent := s.actingThread(r)
+		if !isAgent {
+			return true
+		}
+		callerThreadID = acting.ID
 	}
 	if entry.Source == protocol.MemorySourceAgent && entry.SourceThreadID != "" && entry.SourceThreadID == callerThreadID {
 		return true
 	}
-	s.auditDenied(r, p, "turn token "+action+" memory entry "+entry.ID+" owned by "+string(entry.Source)+"/"+entry.SourceThreadID)
+	s.auditDenied(r, p, "agent "+action+" memory entry "+entry.ID+" owned by "+string(entry.Source)+"/"+entry.SourceThreadID)
 	writeError(w, http.StatusForbidden, "forbidden", "agents may only "+action+" memory entries they created")
 	return false
 }
@@ -244,31 +268,30 @@ func (s *Server) ensureCaptainMemoryImported(ctx context.Context, bot protocol.T
 
 // loadCaptainMemoryForPreamble is wired into Coordinator.SetCaptainMemoryProvider so captain and
 // integration turns always inject durable Postgres memory (importing legacy MEMORY.md on first read).
-func (s *Server) loadCaptainMemoryForPreamble(ctx context.Context, bot protocol.Thread, legacyMemoryMD string) ([]protocol.CaptainMemory, bool, error) {
+func (s *Server) loadCaptainMemoryForPreamble(ctx context.Context, bot protocol.Thread, legacyMemoryMD string) ([]protocol.CaptainMemory, int, bool, error) {
 	if s.db == nil {
-		return nil, false, nil
+		return nil, 0, false, nil
 	}
 	s.ensureCaptainMemoryImported(ctx, bot, &legacyMemoryMD)
-	entries, _, err := s.db.ListCaptainMemories(ctx, db.CaptainMemoryFilter{
+	entries, counts, err := s.db.ListCaptainMemories(ctx, db.CaptainMemoryFilter{
 		CaptainID:       bot.ID,
 		IncludeArchived: false,
-		Limit:           500,
+		Limit:           200,
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
-	return entries, true, nil
+	return entries, counts.Active, true, nil
 }
 
-// mirrorCaptainMemoryToHome writes active DB memories back to MEMORY.md (best-effort) so existing
-// file readers and Cloud snapshots stay in sync after DB mutations.
+// mirrorCaptainMemoryToHome serializes DB read + mirror write per captain across all active entries
+// so concurrent mutations cannot overwrite newer state with a stale read and >500-entry captains
+// never suffer silent truncation in MEMORY.md or Cloud home snapshots.
 func (s *Server) mirrorCaptainMemoryToHome(ctx context.Context, bot protocol.Thread, byThreadID string) string {
-	entries, _, err := s.db.ListCaptainMemories(ctx, db.CaptainMemoryFilter{
-		CaptainID:       bot.ID,
-		IncludeArchived: false,
-		Limit:           500,
-	})
+	unlock := lockBotFiles(bot.ID)
+	entries, err := s.db.ListAllActiveCaptainMemories(ctx, bot.ID)
 	if err != nil {
+		unlock()
 		log.Printf("memory: list for mirror %s: %v", bot.ID, err)
 		return ""
 	}
@@ -280,19 +303,18 @@ func (s *Server) mirrorCaptainMemoryToHome(ctx context.Context, bot protocol.Thr
 		}
 	} else if strings.TrimSpace(bot.BotHome) != "" {
 		if _, execTarget, terr := s.execTargetFor(ctx, bot.TargetID); terr == nil {
-			unlock := lockBotFiles(bot.ID)
 			writeCtx, cancel := context.WithTimeout(ctx, memoryHomeIOShortTimeout)
 			werr := bothome.WriteFile(writeCtx, execTarget, bot.BotHome, bothome.MemoryFile, rendered)
 			cancel()
-			unlock()
 			if werr != nil {
 				log.Printf("memory: mirror MEMORY.md for %s: %v", bot.ID, werr)
 			}
 		}
 	}
+	unlock()
 
 	s.noteOwnerEdit(bot.ID, byThreadID)
-	s.broadcastMemoryUpdated(bot.WorkspaceID, bot.ID)
+	s.broadcastMemoryUpdated(bot)
 	return rendered
 }
 

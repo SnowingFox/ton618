@@ -341,4 +341,87 @@ func TestCaptainMemoryAuthzSecretScrubbingAndImportIdempotency(t *testing.T) {
 	if r := doJSON("tt_other", http.MethodPost, "/api/captains/"+bot.ID+"/memory", map[string]any{"kind": "fact", "text": "cross-captain"}); r.Code != http.StatusForbidden {
 		t.Fatalf("other crew writing to unrelated captain expected 403, got %d", r.Code)
 	}
+
+	// 8. Side-thread turn token under captain: gets its OWN thread ID provenance and CANNOT mutate
+	// entries authored by its parent captain (Astra review finding).
+	sideThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID:     ws.ID,
+		TargetID:        localTgt.ID,
+		Title:           "Side Thread",
+		ParentThreadID:  bot.ID,
+		Visibility:      "workspace",
+		CreatedByUserID: creator.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens["tt_captain"] = auth.Principal{Kind: auth.PrincipalTurn, WorkspaceID: ws.ID, ThreadID: bot.ID, TurnID: "tu-cap"}
+	tokens["tt_side"] = auth.Principal{Kind: auth.PrincipalTurn, WorkspaceID: ws.ID, ThreadID: sideThread.ID, TurnID: "tu-side"}
+
+	capPost := doJSON("tt_captain", http.MethodPost, "/api/captains/"+bot.ID+"/memory", map[string]any{
+		"kind": "decision",
+		"text": "Parent captain authored decision",
+	})
+	if capPost.Code != http.StatusCreated {
+		t.Fatalf("captain POST expected 201, got %d %s", capPost.Code, capPost.Body.String())
+	}
+	var capMut protocol.CaptainMemoryMutationResponse
+	_ = json.Unmarshal(capPost.Body.Bytes(), &capMut)
+	if capMut.Entry.SourceThreadID != bot.ID {
+		t.Fatalf("expected captain sourceThreadId=%s, got %q", bot.ID, capMut.Entry.SourceThreadID)
+	}
+
+	// Side thread may add (recorded under sideThread.ID, NOT parent bot.ID).
+	sidePost := doJSON("tt_side", http.MethodPost, "/api/captains/"+bot.ID+"/memory", map[string]any{
+		"kind": "learning",
+		"text": "Side thread learning",
+	})
+	if sidePost.Code != http.StatusCreated {
+		t.Fatalf("side thread POST expected 201, got %d %s", sidePost.Code, sidePost.Body.String())
+	}
+	var sideMut protocol.CaptainMemoryMutationResponse
+	_ = json.Unmarshal(sidePost.Body.Bytes(), &sideMut)
+	if sideMut.Entry.SourceThreadID != sideThread.ID {
+		t.Fatalf("side thread entry must record real sideThread.ID=%s, got %q", sideThread.ID, sideMut.Entry.SourceThreadID)
+	}
+	// Side thread CANNOT edit or delete parent captain's entry (403).
+	if r := doJSON("tt_side", http.MethodPatch, "/api/captains/"+bot.ID+"/memory/"+capMut.Entry.ID, map[string]any{"archived": true}); r.Code != http.StatusForbidden {
+		t.Fatalf("side thread editing parent captain entry expected 403, got %d", r.Code)
+	}
+	if r := doJSON("tt_side", http.MethodDelete, "/api/captains/"+bot.ID+"/memory/"+capMut.Entry.ID, nil); r.Code != http.StatusForbidden {
+		t.Fatalf("side thread deleting parent captain entry expected 403, got %d", r.Code)
+	}
+	// Side thread CAN delete its own entry.
+	if r := doJSON("tt_side", http.MethodDelete, "/api/captains/"+bot.ID+"/memory/"+sideMut.Entry.ID, nil); r.Code != http.StatusOK {
+		t.Fatalf("side thread deleting own entry expected 200, got %d", r.Code)
+	}
+
+	// 9. Offset pagination via HTTP query params.
+	pg1 := doJSON("tok_creator", http.MethodGet, "/api/captains/"+bot.ID+"/memory?limit=2&offset=0", nil)
+	if pg1.Code != http.StatusOK {
+		t.Fatalf("paged GET 1 expected 200, got %d", pg1.Code)
+	}
+	var pg1Res protocol.CaptainMemoryListResponse
+	_ = json.Unmarshal(pg1.Body.Bytes(), &pg1Res)
+	if len(pg1Res.Entries) != 2 || !pg1Res.HasMore || pg1Res.NextOffset != 2 {
+		t.Fatalf("page 1 expected len=2 hasMore=true nextOffset=2, got %+v", pg1Res)
+	}
+	pg2 := doJSON("tok_creator", http.MethodGet, "/api/captains/"+bot.ID+"/memory?limit=2&offset=2", nil)
+	var pg2Res protocol.CaptainMemoryListResponse
+	_ = json.Unmarshal(pg2.Body.Bytes(), &pg2Res)
+	if len(pg2Res.Entries) != 1 || pg2Res.HasMore {
+		t.Fatalf("page 2 expected len=1 hasMore=false, got %+v", pg2Res)
+	}
+
+	// 10. Private captain memory.updated realtime event is scoped ONLY to the private captain's
+	// audience (and ownerless private captains fail closed rather than broadcasting workspace-wide).
+	if ev, ok := memoryUpdatedEvent(privateBot); !ok || len(ev.OnlyUserIDs) != 1 || ev.OnlyUserIDs[0] != creator.ID {
+		t.Fatalf("expected privateBot event scoped to [%s], got ok=%v ev=%+v", creator.ID, ok, ev)
+	}
+	if _, ok := memoryUpdatedEvent(protocol.Thread{ID: "p-no-owner", WorkspaceID: ws.ID, Visibility: "private"}); ok {
+		t.Fatalf("ownerless private captain must fail closed on realtime broadcast")
+	}
+	if ev, ok := memoryUpdatedEvent(bot); !ok || len(ev.OnlyUserIDs) != 0 {
+		t.Fatalf("workspace captain event should broadcast to workspace, got ok=%v only=%v", ok, ev.OnlyUserIDs)
+	}
 }

@@ -156,7 +156,6 @@ export * from "./auth";
 export * from "./issues";
 export * from "./flows";
 export * from "./drive";
-export * from "./memory";
 export * from "./automations";
 export * from "./thread-waiting";
 export * from "./outcomes";
