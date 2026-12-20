@@ -63,7 +63,6 @@ packages/views/thread/cloud-footer.tsx 662
 packages/views/thread/git-diff-drawer.tsx 1066
 packages/views/thread/inbound-message.tsx 669
 packages/views/thread/question-tray.tsx 768
-packages/views/thread/subagent-side-view.tsx 1431
 packages/views/thread/transcript-list.tsx 738
 packages/views/thread/transcript-model.test.ts 1517
 packages/views/thread/transcript-steps.tsx 809
