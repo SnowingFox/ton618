@@ -5,7 +5,7 @@ import {
   type CaptainCard,
   type Thread,
 } from "@ton618/core";
-import {
+import { Pressable,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -187,7 +187,7 @@ export function CaptainRow({
         {/* Hover actions */}
         <div className="absolute top-1.5 right-2 flex w-[44px] items-center justify-end gap-0.5 pointer-events-none opacity-0 transition-opacity duration-100 group-hover/captain:pointer-events-auto group-hover/captain:opacity-100 group-has-[:focus-visible]/captain:pointer-events-auto group-has-[:focus-visible]/captain:opacity-100">
           {canExpand && (
-            <button
+            <Pressable
               type="button"
               onClick={(e) => {
                 e.preventDefault();
@@ -204,9 +204,9 @@ export function CaptainRow({
                   expanded && "rotate-90",
                 )}
               />
-            </button>
+            </Pressable>
           )}
-          <button
+          <Pressable
             type="button"
             onClick={(e) => {
               e.preventDefault();
@@ -217,7 +217,7 @@ export function CaptainRow({
             className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
           >
             <Pencil className="size-3" />
-          </button>
+          </Pressable>
         </div>
       </div>
 
@@ -397,7 +397,7 @@ export function SidebarCaptainsSection({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <Pressable
                   type="button"
                   onClick={openNewCaptainDialog}
                   aria-label="New Captain"
@@ -412,7 +412,7 @@ export function SidebarCaptainsSection({
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <button
+                <Pressable
                   type="button"
                   aria-label="Captain options"
                   className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
@@ -456,7 +456,7 @@ export function SidebarCaptainsSection({
           ))}
         </div>
       ) : captains.length === 0 ? (
-        <button
+        <Pressable
           type="button"
           onClick={openNewCaptainDialog}
           className="group/new flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 pl-1.5 text-left transition-colors hover:bg-secondary"
@@ -470,7 +470,7 @@ export function SidebarCaptainsSection({
               Coordinates crew, keeps its own notes
             </span>
           </span>
-        </button>
+        </Pressable>
       ) : (
         captains.map((captain) => (
           <CaptainRow

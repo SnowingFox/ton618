@@ -7,7 +7,7 @@ import {
   useThread,
   type BotMemoryNote,
 } from "@ton618/core";
-import {
+import { Pressable,
   Button,
   Collapsible,
   CollapsibleContent,
@@ -254,7 +254,7 @@ function NoteRow({ note }: { note: BotMemoryNote }): React.JSX.Element {
     <Collapsible className="group/note">
       <CollapsibleTrigger
         render={
-          <button
+          <Pressable
             type="button"
             className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-secondary"
           />

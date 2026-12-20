@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ChevronRight, Home, RotateCcw } from "lucide-react";
-import { Button, ErrorBoundary, cn } from "@ton618/ui";
+import { Pressable, Button, ErrorBoundary, cn } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 
 interface CalmErrorFallbackProps {
@@ -92,7 +92,7 @@ export function CalmErrorFallback({
         </div>
         {error.message ? (
           <div className="w-full">
-            <button
+            <Pressable
               type="button"
               onClick={() => setShowDetails((v) => !v)}
               className="mx-auto flex cursor-pointer items-center gap-1 text-micro text-muted-foreground-2 hover:text-foreground"
@@ -104,7 +104,7 @@ export function CalmErrorFallback({
                 )}
               />
               Details
-            </button>
+            </Pressable>
             {showDetails && (
               <pre className="mt-2 max-h-32 w-full overflow-auto rounded-md border border-border-1 bg-section px-3 py-2 text-left font-mono text-micro break-words whitespace-pre-wrap text-muted-foreground-1">
                 {error.message}

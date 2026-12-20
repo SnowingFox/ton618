@@ -1,6 +1,6 @@
 import * as React from "react";
 import { isOpenOutcome, useCaptains, useOutcomes, useSendTurn, type CaptainCard } from "@ton618/core";
-import {
+import { Pressable,
   Button,
   Dialog,
   DialogContent,
@@ -148,7 +148,7 @@ function CaptainChoice({
   onSelect: () => void;
 }): React.JSX.Element {
   return (
-    <button
+    <Pressable
       type="button"
       role="radio"
       aria-checked={selected}
@@ -174,6 +174,6 @@ function CaptainChoice({
       >
         {selected && !busy && <span className="size-1.5 rounded-full bg-card" />}
       </span>
-    </button>
+    </Pressable>
   );
 }
