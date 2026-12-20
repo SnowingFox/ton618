@@ -35,7 +35,6 @@ packages/views/admin/cloud-providers-page.tsx 1014
 packages/views/admin/permissions-page.tsx 734
 packages/views/automations/automation-detail-page.tsx 979
 packages/views/automations/automations-page.tsx 669
-packages/views/billing/billing-shared.tsx 1185
 packages/views/cloud/cloud-model.ts 667
 packages/views/cloud/cloud-sandbox-detail.tsx 717
 packages/views/composer/attachment-intake.ts 682
