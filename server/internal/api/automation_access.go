@@ -55,7 +55,7 @@ func (s *Server) isAutomationOwner(p auth.Principal, a db.AutomationRecord) bool
 }
 
 // automationCanAdminModerate reports whether p is a human workspace admin/owner who may pause
-// (disable), delete, or decide pending drafts for moderation.
+// (disable), delete, or decline pending drafts for moderation.
 func (s *Server) automationCanAdminModerate(p auth.Principal) bool {
 	if p.Kind != auth.PrincipalLocalOwner && p.Kind != auth.PrincipalUser {
 		return false
@@ -112,15 +112,16 @@ func (s *Server) automationRunnable(r *http.Request, a db.AutomationRecord, test
 	return s.isAutomationOwner(p, a)
 }
 
-// automationApprover reports whether the caller may approve or decline a pending draft: its
-// run-as owner or a workspace admin (human actors only). Approving switches run_as_user_id to
-// the approver and re-checks target, device and route authorization as the approver.
-func (s *Server) automationApprover(r *http.Request, a db.AutomationRecord) bool {
+// automationCanDecide reports whether the caller may approve or decline a pending draft (human
+// actors only): approving is strictly owner-only so a non-owner workspace admin cannot take over
+// run_as_user_id or enable another member's draft; workspace admins may still decline pending
+// drafts for moderation.
+func (s *Server) automationCanDecide(r *http.Request, a db.AutomationRecord, approve bool) bool {
 	p := auth.FromContext(r.Context())
-	if p.Kind != auth.PrincipalLocalOwner && p.Kind != auth.PrincipalUser {
-		return false
+	if s.isAutomationOwner(p, a) {
+		return true
 	}
-	return s.isAutomationOwner(p, a) || isWorkspaceAdmin(p)
+	return !approve && s.automationCanAdminModerate(p)
 }
 
 // resolveAutomationRunAs returns the authenticated human user id to assign as run_as_user_id.

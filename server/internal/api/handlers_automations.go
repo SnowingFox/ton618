@@ -22,12 +22,12 @@ import (
 // Who may do what:
 //   - see an automation: workspace members who can see its target (the captain thread, or the
 //     project); 404 otherwise;
-//   - edit, enable, Run now, Test: its owner (run_as_user_id; never another user's created_by_user_id
-//     once run_as_user_id differs, and never a non-owner workspace admin); Run now also requires
-//     enabled=true, approved (non-pending/non-rejected), and an active/authorized run_as_user_id;
-//   - workspace admins (non-owner): moderation only — disable (`PATCH {"enabled": false}`), delete,
-//     or decline a pending draft (approving switches run_as_user_id to the approver and re-checks
-//     target write access, device ownership and personal routes as the approver);
+//   - edit, enable, approve, Run now, Test: its owner (run_as_user_id; never another user's
+//     created_by_user_id once run_as_user_id differs, and never a non-owner workspace admin);
+//     Run now also requires enabled=true, approved (non-pending/non-rejected), and an
+//     active/authorized run_as_user_id;
+//   - workspace admins (non-owner): moderation only — decline a pending draft, disable
+//     (`PATCH {"enabled": false}`), or delete;
 //   - agents (turn tokens): a captain lists, shows and drafts automations for itself (drafts wait
 //     for approval), edits its own drafts (substantive changes re-require approval), and runs its
 //     own approved/enabled automations only when the turn acts for run_as_user_id; any agent sets
@@ -674,8 +674,13 @@ func (s *Server) handleDecideAutomation(approve bool) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if !s.automationApprover(r, a) {
-			writeError(w, http.StatusForbidden, "forbidden", "only its owner or a workspace admin can approve this automation")
+		if !s.automationCanDecide(r, a, approve) {
+			s.auditDenied(r, auth.FromContext(r.Context()), fmt.Sprintf("automation %s by unauthorized caller %s", map[bool]string{true: "approve", false: "reject"}[approve], a.ID))
+			if approve {
+				writeError(w, http.StatusForbidden, "forbidden", "only its owner can approve this automation")
+			} else {
+				writeError(w, http.StatusForbidden, "forbidden", "only its owner or a workspace admin can decline this automation")
+			}
 			return
 		}
 		if a.Approval != string(protocol.AutomationApprovalPending) {

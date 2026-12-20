@@ -517,3 +517,105 @@ func TestAutomationSiblingPersonalDeviceAndRouteIsolation(t *testing.T) {
 		t.Fatalf("CheckRunAs failure sent %d notifyFailure turn(s) as unauthorized user", spy.count())
 	}
 }
+
+// YM-220-1: A non-owner workspace admin must NOT be able to approve (and take over RunAsUserID
+// on) another member's pending automation even when the target is a shared captain or shared
+// project (including when the admin is an editor on that shared captain). Moderation remains
+// strictly limited to decline (reject), disable, and delete.
+func TestAutomationWorkspaceAdminCannotApproveSharedTargetDraft(t *testing.T) {
+	f, _, spy := newAutomationSecurityFixture(t)
+
+	// Shared captain owned by f.creator on the workspace's shared target, with f.admin explicitly
+	// added as an editor so target/device/route checks would otherwise pass for f.admin.
+	sharedCap := f.thread("workspace", true)
+	if _, err := f.store.SetThreadEditors(f.ctx, sharedCap.ID, []string{f.editor.ID, f.admin.ID}); err != nil {
+		t.Fatalf("add admin as captain editor: %v", err)
+	}
+
+	// Captain drafts a pending automation (RunAsUserID = f.creator.ID).
+	capTok, err := f.authn.IssueTurnTokenForUser(f.ctx, f.teamWS.ID, f.creator.ID, sharedCap.ID, "tu-cap-shared-"+randomHex(3), "", "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := f.do(capTok, "", "POST", "/api/automations", map[string]any{
+		"name":         "Shared captain draft",
+		"instructions": "Review open PRs",
+		"threadMode":   "single",
+		"triggers":     []map[string]any{{"kind": "schedule", "cron": "0 9 * * *", "timezone": "UTC"}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("captain draft: %d %s", rec.Code, rec.Body)
+	}
+	var capDraft protocol.Automation
+	_ = json.Unmarshal(rec.Body.Bytes(), &capDraft)
+	if capDraft.Approval != protocol.AutomationApprovalPending || capDraft.RunAs.UserID != f.creator.ID || capDraft.Enabled {
+		t.Fatalf("unexpected draft state: %+v", capDraft)
+	}
+
+	// Non-owner workspace admin gets 403 calling /approve on the shared-captain draft.
+	if rec := f.do(f.adminTok, f.teamWS.ID, "POST", "/api/automations/"+capDraft.ID+"/approve", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("admin approve shared captain draft: want 403, got %d %s", rec.Code, rec.Body)
+	}
+	stored, err := f.store.GetAutomation(f.ctx, f.teamWS.ID, capDraft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Approval != string(protocol.AutomationApprovalPending) || stored.Enabled || stored.RunAsUserID != f.creator.ID {
+		t.Fatalf("shared captain draft changed after 403 approve: %+v", stored)
+	}
+
+	// Also verify a pending project automation on the shared target refuses non-owner admin /approve.
+	sharedProj, err := f.store.CreateProject(f.ctx, protocol.Project{
+		WorkspaceID: f.teamWS.ID,
+		TargetID:    "tgt-" + f.teamWS.ID,
+		Name:        "Shared Repo " + randomHex(3),
+		Cwd:         "/srv/shared",
+	})
+	if err != nil {
+		t.Fatalf("create shared project: %v", err)
+	}
+	projDraft, _, err := f.store.CreateAutomation(f.ctx, db.AutomationRow{
+		WorkspaceID:     f.teamWS.ID,
+		Name:            "Shared project draft",
+		Instructions:    "Check builds",
+		TargetKind:      string(protocol.AutomationTargetProject),
+		ProjectID:       sharedProj.ID,
+		ThreadMode:      string(protocol.AutomationThreadNew),
+		RunAsUserID:     f.creator.ID,
+		CreatedByUserID: f.creator.ID,
+		Enabled:         false,
+		Approval:        string(protocol.AutomationApprovalPending),
+	}, []db.AutomationTriggerRow{{Kind: "manual"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do(f.adminTok, f.teamWS.ID, "POST", "/api/automations/"+projDraft.ID+"/approve", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("admin approve shared project draft: want 403, got %d %s", rec.Code, rec.Body)
+	}
+
+	// Non-owner workspace admin CAN still decline (reject) a pending draft for moderation.
+	if rec := f.do(f.adminTok, f.teamWS.ID, "POST", "/api/automations/"+projDraft.ID+"/reject", nil); rec.Code != http.StatusOK {
+		t.Fatalf("admin decline shared project draft: want 200, got %d %s", rec.Code, rec.Body)
+	}
+	declined, err := f.store.GetAutomation(f.ctx, f.teamWS.ID, projDraft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if declined.Approval != string(protocol.AutomationApprovalRejected) || declined.Enabled || declined.RunAsUserID != f.creator.ID {
+		t.Fatalf("unexpected state after admin decline: %+v", declined)
+	}
+
+	// Owner approves the shared captain draft, then non-owner workspace admin CAN still disable and delete it.
+	if rec := f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/automations/"+capDraft.ID+"/approve", nil); rec.Code != http.StatusOK {
+		t.Fatalf("owner approve shared captain draft: want 200, got %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.adminTok, f.teamWS.ID, "PATCH", "/api/automations/"+capDraft.ID, map[string]any{"enabled": false}); rec.Code != http.StatusOK {
+		t.Fatalf("admin disable shared captain automation: want 200, got %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.adminTok, f.teamWS.ID, "DELETE", "/api/automations/"+capDraft.ID, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("admin delete shared captain automation: want 204, got %d %s", rec.Code, rec.Body)
+	}
+	if spy.count() != 0 {
+		t.Fatalf("unexpected deliveries: %d", spy.count())
+	}
+}
