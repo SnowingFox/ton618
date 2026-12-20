@@ -94,6 +94,7 @@ import { SectionErrorBoundary } from "./route-error-boundary";
 import { SIDEBAR_PRIMARY_NAV } from "./sidebar-primary-nav";
 import { CreateWorkspaceDialog, SidebarAccountMenu } from "./sidebar-account-menu";
 import { SidebarFooterNav } from "./sidebar-footer-nav";
+import { SidebarScrollArea } from "./sidebar-scroll-area";
 import { SidebarSetupCard } from "../setup/setup-checklist";
 import { SidebarMagpieCard } from "../setup/magpie-guide";
 import { filterMyThreads } from "../threads/thread-ownership";
@@ -1200,47 +1201,43 @@ export function MainSidebar({
         </AppLink>
       </div>
 
-      {/* Navigation Links */}
-      <nav aria-label="Primary" className="flex flex-col gap-0.5 px-2 pb-2.5">
-        {SIDEBAR_PRIMARY_NAV.map((item) => {
-          const Icon = item.icon;
-          const active = item.match(nav.pathname);
-          const badge = item.to === "/fleet" ? fleetBadge : null;
-          return (
-            <AppLink
-              key={item.to}
-              to={item.to}
-              onClick={onCloseMobile}
-              className={cn(
-                "flex h-[var(--h-menu-row)] items-center gap-2 rounded-md px-2 text-caption font-medium transition-colors",
-                active
-                  ? "bg-row-active text-foreground"
-                  : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
-              )}
-            >
-              <Icon className="size-3.5 shrink-0" />
-              <span className="truncate">{item.label}</span>
-              {badge && (
-                <span
-                  title={badge.strong ? "Need you" : "Working"}
-                  className={cn(
-                    "ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-medium tabular-nums",
-                    badge.strong
-                      ? "bg-foreground text-background"
-                      : "bg-secondary text-muted-foreground-1",
-                  )}
-                >
-                  {badge.value}
-                </span>
-              )}
-            </AppLink>
-          );
-        })}
-      </nav>
-
-      {/* Scrollable Captains + Threads */}
-      <div className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto border-t-[0.5px] border-border-1 px-2 pt-2.5 pb-2">
-        <SectionErrorBoundary>
+      <SidebarScrollArea contentClassName="gap-3 px-2 pt-2.5 pb-4">
+        <nav aria-label="Primary" className="flex flex-col gap-0.5 border-b-[0.5px] border-border-1 pb-2.5">
+          {SIDEBAR_PRIMARY_NAV.map((item) => {
+            const Icon = item.icon;
+            const active = item.match(nav.pathname);
+            const badge = item.to === "/fleet" ? fleetBadge : null;
+            return (
+              <AppLink
+                key={item.to}
+                to={item.to}
+                onClick={onCloseMobile}
+                className={cn(
+                  "flex h-[var(--h-menu-row)] items-center gap-2 rounded-md px-2 text-caption font-medium transition-colors",
+                  active
+                    ? "bg-row-active text-foreground"
+                    : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
+                )}
+              >
+                <Icon className="size-3.5 shrink-0" />
+                <span className="truncate">{item.label}</span>
+                {badge && (
+                  <span
+                    title={badge.strong ? "Need you" : "Working"}
+                    className={cn(
+                      "ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-medium tabular-nums",
+                      badge.strong
+                        ? "bg-foreground text-background"
+                        : "bg-secondary text-muted-foreground-1",
+                    )}
+                  >
+                    {badge.value}
+                  </span>
+                )}
+              </AppLink>
+            );
+          })}
+        </nav><SectionErrorBoundary>
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>
         {/* Rows glide when a thread moves or a new one lands (TON-161). The signature is only
@@ -1342,7 +1339,7 @@ export function MainSidebar({
           ))
         )}
         </FlipGroup>
-      </div>
+      </SidebarScrollArea>
 
       {/* Setup cards (TON-196): Finish setting up while steps remain, else the Magpie card
           when no subscription of yours is connected. Each shows only once its data is in. */}
