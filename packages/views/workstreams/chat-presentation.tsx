@@ -219,9 +219,9 @@ export function ChatThinkingLine(): React.JSX.Element {
   return (
     <div
       data-slot="chat-thinking"
-      className="flex h-7 items-center gap-1.5 px-0.5 text-[13.5px] leading-none"
+      className="flex min-h-7 items-center gap-1.5 px-0.5 py-0.5 text-[13px] leading-5"
     >
-      <TextShimmer tone="secondary" className="font-medium">
+      <TextShimmer tone="secondary" className="font-medium leading-5">
         Thinking
       </TextShimmer>
       <DotGridLoader
@@ -239,9 +239,9 @@ export function ChatThinkingInline(): React.JSX.Element {
   return (
     <span
       data-slot="chat-thinking-inline"
-      className="inline-flex items-center gap-1 text-micro text-muted-foreground-2"
+      className="inline-flex items-center gap-1 text-caption leading-4 text-muted-foreground-2"
     >
-      <TextShimmer tone="secondary" className="font-medium">
+      <TextShimmer tone="secondary" className="font-medium leading-4">
         Thinking
       </TextShimmer>
       <DotGridLoader
@@ -377,7 +377,7 @@ export function ChatHumanMessage({
 /** The bubble style of a human chat message. */
 export function chatBubbleClass(mine: boolean): string {
   return cn(
-    "min-w-0 max-w-full rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground",
+    "min-w-0 max-w-full rounded-2xl px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground",
     mine ? "rounded-br-md bg-secondary" : "rounded-bl-md bg-secondary/80",
   );
 }

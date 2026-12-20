@@ -23,6 +23,7 @@ import { Pressable,
   type SubagentTaskStatus,
 } from "@ton618/ui";
 import { PullRequestBadge } from "../git/pr-badge";
+import { useChatRoom } from "../workstreams/chat-presentation";
 import {
   extractPullRequestRefsFromTask,
   resolvePullRequestRefs,
@@ -298,6 +299,7 @@ export function SubagentGroup({
   turnSettledAbnormally = false,
   isCloud = false,
 }: SubagentGroupProps): React.JSX.Element | null {
+  const chatRoom = useChatRoom();
   const rightPanel = useShellStore((s) => s.rightPanel);
   const openRightPanel = useShellStore((s) => s.openRightPanel);
   const prsQuery = useThreadPRs(threadId);
@@ -323,6 +325,7 @@ export function SubagentGroup({
       e.status === "waiting" ||
       hasActiveSubagentDescendant(e.block.id, childrenByParent, turnSettledAbnormally),
   );
+  const compact = Boolean(chatRoom && anyRunning);
   const nowMs = useLiveClock(anyRunning);
   const keysAtMount = useKeysAtMount(entries.map((e) => e.block.id));
 
@@ -337,6 +340,58 @@ export function SubagentGroup({
 
   const openTask = (taskId: string) =>
     openRightPanel({ kind: "subagent", threadId, taskId });
+
+  if (chatRoom && !anyRunning) return null;
+
+  if (compact) {
+    const activeEntries = entries.filter(
+      (entry) =>
+        entry.status === "running" ||
+        entry.status === "waiting" ||
+        hasActiveSubagentDescendant(
+          entry.block.id,
+          childrenByParent,
+          turnSettledAbnormally,
+        ),
+    );
+    const label =
+      activeEntries.length > 0
+        ? `${activeEntries.length} running`
+        : `${entries.length} crew`;
+    return (
+      <div
+        data-slot="chat-crew-activity"
+        className="flex min-h-7 min-w-0 items-center gap-1.5 px-0.5 py-0.5 text-[13px] leading-5 text-muted-foreground-1"
+      >
+        <TextShimmer tone="secondary" className="shrink-0 font-medium leading-5">
+          {label}
+        </TextShimmer>
+        <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+          {activeEntries.slice(0, 3).map((entry) => (
+            <Pressable
+              key={entry.block.id}
+              type="button"
+              onClick={() => openTask(entry.block.task.taskId)}
+              aria-label={`Open ${entry.name}`}
+              className="inline-flex min-w-0 items-center gap-1 rounded-sm px-1 text-caption leading-4 text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground"
+            >
+              <SubagentStatusIndicator status={entry.status} size={10} />
+              <span className="max-w-32 truncate">{entry.name}</span>
+            </Pressable>
+          ))}
+          {activeEntries.length > 3 && (
+            <span className="shrink-0 text-caption text-muted-foreground-3">
+              +{activeEntries.length - 3}
+            </span>
+          )}
+        </span>
+        <ChevronRight
+          aria-hidden="true"
+          className="size-3 shrink-0 text-muted-foreground-3"
+        />
+      </div>
+    );
+  }
 
   const headerTitle = entries
     .map((e) => {

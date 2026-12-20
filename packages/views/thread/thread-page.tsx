@@ -2083,7 +2083,7 @@ function ThreadPageContent({
       integrationNotice ||
       crewPillPresence.value,
   );
-  const showPillStrip = Boolean(diffStats.hasChanges || showOtherPills);
+  const showPillStrip = Boolean((!thread?.isCaptain && diffStats.hasChanges) || showOtherPills);
 
   const setupView = React.useMemo(
     () =>
@@ -2724,7 +2724,7 @@ function ThreadPageContent({
                           : "justify-center",
                       )}
                     >
-                      {diffStats.hasChanges && (
+                      {!thread?.isCaptain && diffStats.hasChanges && (
                         <div className="pointer-events-auto">
                           <ComposerChangesPill
                             key={threadId ?? "none"}

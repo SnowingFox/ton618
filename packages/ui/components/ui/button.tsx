@@ -31,9 +31,9 @@ const OUTLINE =
 
 const buttonVariants = cva(
   [
-    "group/button relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-[4px] border-[0.5px] border-transparent bg-clip-padding font-medium whitespace-nowrap outline-none select-none",
-    "transition-[color,background-color,border-color,box-shadow] duration-100 ease-out active:not-aria-[haspopup]:brightness-97",
-    "focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 disabled:pointer-events-none disabled:opacity-55",
+    "group/button relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-button)] border-[0.5px] border-transparent bg-clip-padding font-medium whitespace-nowrap outline-none select-none",
+    "transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:not-aria-[haspopup]:brightness-97",
+    "focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30 disabled:pointer-events-none disabled:opacity-55",
     "aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20",
     "pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2",
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-sm)",
@@ -60,7 +60,7 @@ const buttonVariants = cva(
           "bg-transparent text-destructive hover:bg-destructive-soft focus-visible:border-destructive/40 focus-visible:ring-destructive/20",
         link: "border-0 text-primary-ink underline-offset-4 hover:underline",
         primary:
-          "border-transparent bg-primary text-primary-foreground hover:bg-[color-mix(in_oklch,var(--primary)_86%,var(--background))] aria-expanded:bg-[color-mix(in_oklch,var(--primary)_86%,var(--background))] focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+          "border-transparent bg-primary text-primary-foreground shadow-[inset_0_1px_0_var(--highlight-top,transparent)] hover:bg-[color-mix(in_oklch,var(--primary)_86%,var(--background))] aria-expanded:bg-[color-mix(in_oklch,var(--primary)_86%,var(--background))] focus-visible:ring-offset-1 focus-visible:ring-offset-background",
       },
       /** Corner shape: the family's 4px, or a full pill (decision primaries). */
       shape: {
