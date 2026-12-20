@@ -54,89 +54,6 @@ const (
 	MaxAutoPullTotalBytes int64 = 200 << 20
 )
 
-type syncManifest struct {
-	CaptainID string            `json:"captainId"`
-	Files     map[string]string `json:"files"`
-}
-
-func newSyncManifest(captainID string) syncManifest {
-	return syncManifest{
-		CaptainID: strings.TrimSpace(captainID),
-		Files:     make(map[string]string),
-	}
-}
-
-func parseSyncManifest(raw string) syncManifest {
-	out := newSyncManifest("")
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "null" {
-		return out
-	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(trimmed), &top); err != nil || top == nil {
-		return out
-	}
-	_, hasCaptainKey := top["captainId"]
-	_, hasFilesKey := top["files"]
-	if hasCaptainKey || hasFilesKey {
-		if rawCap, ok := top["captainId"]; ok {
-			var capID string
-			if err := json.Unmarshal(rawCap, &capID); err == nil {
-				out.CaptainID = strings.TrimSpace(capID)
-			}
-		}
-		if rawFiles, ok := top["files"]; ok {
-			var files map[string]string
-			if err := json.Unmarshal(rawFiles, &files); err == nil && files != nil {
-				for k, v := range files {
-					clean, err := NormalizePath(k, false)
-					sha := strings.ToLower(strings.TrimSpace(v))
-					if err == nil && !shouldIgnoreSandboxPath(clean) && len(sha) == 64 {
-						out.Files[clean] = sha
-					}
-				}
-			}
-		}
-		return out
-	}
-	// Backwards compatibility for legacy flat map[path]sha256 manifests.
-	for k, rawVal := range top {
-		var v string
-		if err := json.Unmarshal(rawVal, &v); err != nil {
-			continue
-		}
-		clean, err := NormalizePath(k, false)
-		sha := strings.ToLower(strings.TrimSpace(v))
-		if err == nil && !shouldIgnoreSandboxPath(clean) && len(sha) == 64 {
-			out.Files[clean] = sha
-		}
-	}
-	return out
-}
-
-type sandboxLocalFile struct {
-	Path   string `json:"path"`
-	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size"`
-}
-
-type sandboxScan struct {
-	Files    map[string]sandboxLocalFile
-	Manifest syncManifest
-}
-
-func shouldIgnoreSandboxPath(rel string) bool {
-	if rel == "" || rel == syncManifestName {
-		return true
-	}
-	for _, seg := range strings.Split(rel, "/") {
-		if seg == "" || seg == syncManifestName || seg == ".DS_Store" || strings.HasPrefix(seg, ".ton618-tmp-") {
-			return true
-		}
-	}
-	return false
-}
-
 // sandboxPyOpenRootHelper opens drive_dir using O_DIRECTORY | O_NOFOLLOW on both its parent workspace
 // root and the .drive leaf so a symlinked workspace or symlinked .drive can never escape the mirror.
 const sandboxPyOpenRootHelper = `
@@ -173,9 +90,16 @@ import hashlib, json
 
 drive_dir = sys.argv[1]
 manifest_name = sys.argv[2]
+create_root = len(sys.argv) <= 3 or sys.argv[3] == "1"
 max_manifest = 4 * 1024 * 1024
 
-root_fd = open_drive_root(drive_dir, create=True)
+try:
+    root_fd = open_drive_root(drive_dir, create=create_root)
+except FileNotFoundError:
+    if not create_root:
+        sys.stdout.write(json.dumps({"exists": False, "manifestExists": False, "manifestRaw": "", "files": []}))
+        sys.exit(0)
+    raise
 try:
     manifest_raw = ""
     try:
@@ -245,7 +169,7 @@ try:
                     os.close(ffd)
 
     walk(root_fd, "")
-    sys.stdout.write(json.dumps({"manifestRaw": manifest_raw, "files": files}))
+    sys.stdout.write(json.dumps({"exists": True, "manifestExists": mst is not None, "manifestRaw": manifest_raw, "files": files}))
 finally:
     os.close(root_fd)
 `
@@ -447,16 +371,28 @@ except FileNotFoundError:
 
 def clear_dir(cur_fd):
     for name in os.listdir(cur_fd):
-        st = os.lstat(name, dir_fd=cur_fd)
+        try:
+            st = os.lstat(name, dir_fd=cur_fd)
+        except FileNotFoundError:
+            continue
         if stat.S_ISDIR(st.st_mode):
-            sub_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            try:
+                sub_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            except FileNotFoundError:
+                continue
             try:
                 clear_dir(sub_fd)
             finally:
                 os.close(sub_fd)
-            os.rmdir(name, dir_fd=cur_fd)
+            try:
+                os.rmdir(name, dir_fd=cur_fd)
+            except FileNotFoundError:
+                pass
         else:
-            os.unlink(name, dir_fd=cur_fd)
+            try:
+                os.unlink(name, dir_fd=cur_fd)
+            except FileNotFoundError:
+                pass
 
 try:
     clear_dir(root_fd)
@@ -467,33 +403,54 @@ finally:
 // scanSandboxDrive ensures driveDir exists (refusing symlinks) and returns every regular file's
 // sha256 & size plus the parsed sync manifest.
 func scanSandboxDrive(ctx context.Context, execTarget target.ExecutionTarget, driveDir string) (sandboxScan, error) {
+	scan, _, err := scanSandboxDriveWithCreate(ctx, execTarget, driveDir, true)
+	return scan, err
+}
+
+func scanSandboxDriveIfPresent(ctx context.Context, execTarget target.ExecutionTarget, driveDir string) (sandboxScan, bool, error) {
+	return scanSandboxDriveWithCreate(ctx, execTarget, driveDir, false)
+}
+
+func scanSandboxDriveWithCreate(ctx context.Context, execTarget target.ExecutionTarget, driveDir string, create bool) (sandboxScan, bool, error) {
+	createArg := "0"
+	if create {
+		createArg = "1"
+	}
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
 		Command: "python3",
-		Args:    []string{"-I", "-c", sandboxScanScript, driveDir, syncManifestName},
+		Args:    []string{"-I", "-c", sandboxScanScript, driveDir, syncManifestName, createArg},
 		Timeout: 30 * time.Second,
 	})
 	if err != nil {
-		return sandboxScan{}, err
+		return sandboxScan{}, false, err
 	}
 	if res == nil || res.ExitCode != 0 {
 		stderr := ""
 		if res != nil {
 			stderr = strings.TrimSpace(res.Stderr)
 		}
-		return sandboxScan{}, fmt.Errorf("scan sandbox drive: %s", stderr)
+		return sandboxScan{}, false, fmt.Errorf("scan sandbox drive: %s", stderr)
 	}
 
 	var payload struct {
-		ManifestRaw string             `json:"manifestRaw"`
-		Files       []sandboxLocalFile `json:"files"`
+		Exists         bool               `json:"exists"`
+		ManifestExists bool               `json:"manifestExists"`
+		ManifestRaw    string             `json:"manifestRaw"`
+		Files          []sandboxLocalFile `json:"files"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(res.Stdout)), &payload); err != nil {
-		return sandboxScan{}, fmt.Errorf("decode sandbox drive scan: %w", err)
+		return sandboxScan{}, false, fmt.Errorf("decode sandbox drive scan: %w", err)
+	}
+	if !payload.Exists {
+		return sandboxScan{Files: make(map[string]sandboxLocalFile), Manifest: newSyncManifest("")}, false, nil
 	}
 
+	manifest, corrupt := parseSyncManifestChecked(payload.ManifestRaw)
 	out := sandboxScan{
-		Files:    make(map[string]sandboxLocalFile, len(payload.Files)),
-		Manifest: parseSyncManifest(payload.ManifestRaw),
+		Files:           make(map[string]sandboxLocalFile, len(payload.Files)),
+		Manifest:        manifest,
+		ManifestExists:  payload.ManifestExists,
+		ManifestCorrupt: corrupt,
 	}
 	for _, f := range payload.Files {
 		sha := strings.ToLower(strings.TrimSpace(f.SHA256))
@@ -506,7 +463,7 @@ func scanSandboxDrive(ctx context.Context, execTarget target.ExecutionTarget, dr
 		}
 		out.Files[rel] = sandboxLocalFile{Path: rel, SHA256: sha, Size: f.Size}
 	}
-	return out, nil
+	return out, true, nil
 }
 
 func writeSandboxFile(ctx context.Context, execTarget target.ExecutionTarget, driveDir, relPath string, r io.Reader, expectedSize int64) error {
@@ -638,7 +595,7 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 		scan.Manifest.Files = make(map[string]string)
 	}
 
-	manifestChanged := false
+	manifestChanged := scan.ManifestCorrupt
 	// If the mirror belonged to a different captain, refuse to wipe unsaved local artifacts belonging
 	// to the previous captain; only reset cleanly once all previous files were flushed.
 	if scan.Manifest.CaptainID != "" && scan.Manifest.CaptainID != captainID {
@@ -659,7 +616,7 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 
 	remoteFiles := make(map[string]protocol.DriveEntry, len(entries))
 	for _, entry := range entries {
-		if entry.Kind == protocol.DriveEntryKindFile {
+		if entry.Kind == protocol.DriveEntryKindFile && !shouldIgnoreSandboxPath(entry.Path) {
 			remoteFiles[entry.Path] = entry
 		}
 	}
@@ -705,7 +662,7 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 		if ctx.Err() != nil {
 			return pulled, ctx.Err()
 		}
-		if entry.Kind != protocol.DriveEntryKindFile || entry.BlobKey == "" {
+		if entry.Kind != protocol.DriveEntryKindFile || entry.BlobKey == "" || shouldIgnoreSandboxPath(entry.Path) {
 			continue
 		}
 		if entry.SizeBytes > MaxAutoPullFileBytes || totalBytes+entry.SizeBytes > MaxAutoPullTotalBytes {
@@ -769,6 +726,11 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 		return 0, nil
 	}
 	if len(scan.Files) == 0 {
+		if scan.ManifestCorrupt {
+			if err := writeSandboxManifest(ctx, execTarget, driveDir, newSyncManifest(captainID)); err != nil {
+				log.Printf("drive sync push %s: repair corrupt manifest: %v", captainID, err)
+			}
+		}
 		return 0, nil
 	}
 	entries, err := s.db.ListDriveEntries(ctx, captainID, "", true, "", 0)
@@ -781,7 +743,7 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 	}
 
 	pushed := 0
-	manifestChanged := false
+	manifestChanged := scan.ManifestCorrupt
 	var pushErrs []error
 	if scan.Manifest.CaptainID != captainID {
 		scan.Manifest.CaptainID = captainID

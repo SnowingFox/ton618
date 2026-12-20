@@ -582,9 +582,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	beforeTargetID := existing.TargetID
-	beforeArchived := existing.Archived
-	beforeSandboxCwd := firstNonEmptyString(strings.TrimSpace(existing.WorktreePath), strings.TrimSpace(existing.Cwd))
+	before := existing
 	var switchedRuntime bool
 	var nextMachineID string
 	toCloud := in.RunOn != nil && strings.EqualFold(strings.TrimSpace(*in.RunOn), "cloud")
@@ -707,13 +705,8 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 		existing.BotConfig = in.BotConfig
 	}
-	demoted := false
-	if in.IsCaptain != nil && !*in.IsCaptain {
-		existing.IsCaptain = false
-		demoted = true
-	}
 	if in.Archived != nil {
-		if *in.Archived && !beforeArchived && isCloudTargetID(existing.TargetID) && s.hasActiveTurnOrSideTurn(ctx, existing) {
+		if *in.Archived && !before.Archived && isCloudTargetID(existing.TargetID) && s.hasActiveTurnOrSideTurn(ctx, existing) {
 			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before archiving")
 			return
 		}
@@ -724,13 +717,20 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			existing.Status = protocol.ThreadStatusIdle
 		}
 	}
+	demoted := in.IsCaptain != nil && !*in.IsCaptain
+	if demoted {
+		if !s.requireRetireThreadDriveMirror(w, ctx, before, "") {
+			return
+		}
+		existing.IsCaptain = false
+	}
 
 	updated, err := s.db.UpdateThread(ctx, existing)
 	if err != nil {
 		handleDBError(w, err, "captain not found")
 		return
 	}
-	if in.Archived != nil && *in.Archived && !beforeArchived && isCloudTargetID(updated.TargetID) {
+	if in.Archived != nil && *in.Archived && !before.Archived && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(ctx, updated.ID, protocol.CloudEndRequest)
 	}
 	if switchedRuntime {
@@ -740,8 +740,8 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = s.db.SetThreadBotHome(ctx, updated.ID, "")
 		updated.BotHome = ""
-		if isCloudTargetID(beforeTargetID) && !isCloudTargetID(updated.TargetID) {
-			s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, beforeSandboxCwd)
+		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
+			s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, firstNonEmptyString(strings.TrimSpace(before.WorktreePath), strings.TrimSpace(before.Cwd)))
 		}
 		if sides, err := s.db.SyncSideThreadRuntime(ctx, updated, nextMachineID); err != nil {
 			log.Printf("captain %s: sync side thread runtime: %v", updated.ID, err)
@@ -879,7 +879,7 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, "visibility_mismatch", "cannot recruit a thread shared more widely than a private captain; restrict the thread's sharing first")
 		return
 	}
-	if existing.CaptainID != captainID && !s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID) {
+	if threadEffectiveDriveCaptain(existing) != captainID && !s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID) {
 		return
 	}
 

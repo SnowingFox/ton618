@@ -34,6 +34,10 @@ var (
 	ErrStorageUnavailable = errors.New("drive storage is not configured")
 )
 
+func isReservedSandboxSegment(seg string) bool {
+	return strings.EqualFold(seg, syncManifestName) || strings.HasPrefix(strings.ToLower(seg), ".ton618-tmp-")
+}
+
 // NormalizePath validates and canonicalizes a slash-separated relative Drive path.
 // Leading and trailing slashes are trimmed; consecutive slashes are collapsed.
 // When allowEmpty is true, "" and "/" return "", nil (representing the Drive root).
@@ -63,6 +67,9 @@ func NormalizePath(raw string, allowEmpty bool) (string, error) {
 		seg = strings.TrimSpace(seg)
 		if seg == "" || seg == "." || seg == ".." {
 			return "", fmt.Errorf("%w: invalid segment %q", ErrInvalidPath, seg)
+		}
+		if isReservedSandboxSegment(seg) {
+			return "", fmt.Errorf("%w: reserved segment %q", ErrInvalidPath, seg)
 		}
 		if len(seg) > maxDriveSegmentBytes {
 			return "", fmt.Errorf("%w: segment %q is too long", ErrInvalidPath, seg)
@@ -96,7 +103,7 @@ func SanitizeFilename(raw string) string {
 		b.WriteRune(r)
 	}
 	clean := strings.TrimSpace(b.String())
-	if clean == "" || clean == "." || clean == ".." {
+	if clean == "" || clean == "." || clean == ".." || isReservedSandboxSegment(clean) {
 		return "file"
 	}
 	if len(clean) > maxDriveSegmentBytes {

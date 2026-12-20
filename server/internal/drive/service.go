@@ -131,8 +131,14 @@ func (s *Service) PutFile(ctx context.Context, in PutFileInput) (protocol.DriveE
 		}
 	}
 
+	// Upload content-addressed blob outside any DB transaction or advisory lock so large uploads
+	// never hold pgxpool connections or stall workspace-wide DB traffic (TON-266).
 	blobKey := DriveBlobKey(in.WorkspaceID, sp.sha256)
-	var blobTouched bool
+	blobTouched, err := ensureSpooledBlob(ctx, s.blobs, blobKey, mimeType, sp)
+	if err != nil {
+		return protocol.DriveEntry{}, false, fmt.Errorf("store drive blob: %w", err)
+	}
+
 	entry, unchanged, err := s.db.UpsertDriveFile(ctx, db.DrivePutParams{
 		WorkspaceID:         in.WorkspaceID,
 		Scope:               protocol.DriveScopeCaptain,
@@ -145,11 +151,21 @@ func (s *Service) PutFile(ctx context.Context, in PutFileInput) (protocol.DriveE
 		Author:              in.Author,
 		Note:                in.Note,
 		WorkspaceQuotaBytes: quota,
-		EnsureBlob: func(cbCtx context.Context) error {
-			blobTouched = true
-			if _, putErr := storeSpooled(cbCtx, s.blobs, blobKey, mimeType, sp); putErr != nil {
+		EnsureBlob: func(cbCtx context.Context, existingRefs int64) error {
+			if existingRefs > 0 {
+				return nil
+			}
+			ok, existsErr := s.blobs.Exists(cbCtx, blobKey)
+			if existsErr != nil {
+				return fmt.Errorf("check drive blob: %w", existsErr)
+			}
+			if ok {
+				return nil
+			}
+			if putErr := putSpooled(cbCtx, s.blobs, blobKey, mimeType, sp); putErr != nil {
 				return fmt.Errorf("store drive blob: %w", putErr)
 			}
+			blobTouched = true
 			return nil
 		},
 	})
@@ -157,7 +173,7 @@ func (s *Service) PutFile(ctx context.Context, in PutFileInput) (protocol.DriveE
 		// Clean up newly uploaded blob under the shared per-blob advisory lock if DB commit failed
 		// (e.g. concurrent quota rejection or path conflict) and nothing references it.
 		if blobTouched {
-			s.CleanupOrphanBlobs(context.Background(), []string{blobKey})
+			s.cleanupOrphanBlobBounded(blobKey)
 		}
 		if errors.Is(err, db.ErrDriveQuotaExceeded) {
 			return protocol.DriveEntry{}, false, fmt.Errorf("%w: %v", ErrQuotaExceeded, err)
@@ -495,6 +511,15 @@ func (s *Service) Delete(ctx context.Context, workspaceID, captainID, rawPath st
 		s.notifyChanged(workspaceID, captainID)
 	}
 	return deleted, nil
+}
+
+func (s *Service) cleanupOrphanBlobBounded(blobKey string) {
+	if strings.TrimSpace(blobKey) == "" {
+		return
+	}
+	cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	s.CleanupOrphanBlobs(cleanCtx, []string{blobKey})
 }
 
 // CleanupOrphanBlobs acquires the shared per-blob-key PostgreSQL advisory lock for each candidate

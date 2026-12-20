@@ -40,6 +40,10 @@ func (g *gatedDriveSyncer) SyncSandboxBidirectional(context.Context, target.Exec
 	return 1, 0, nil
 }
 
+func (g *gatedDriveSyncer) ClearDisallowedSandboxDrive(context.Context, target.ExecutionTarget, string, bool) (bool, error) {
+	return false, nil
+}
+
 // TON-283: finishTurn must run m.beforeRelease() (Cloud Drive sync + git push) and release
 // resources BEFORE emitting turn_completed / setting ThreadStatusIdle / broadcasting idle, so
 // follow-up messages sent after turn_completed / idle never hit spurious 409 turn_already_active.
