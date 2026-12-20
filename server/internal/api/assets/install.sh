@@ -90,7 +90,10 @@ check_effective_url() {
   orig="$1"
   eff="$2"
   dest="$3"
-  [ -n "$eff" ] || return 0
+  if [ -z "$eff" ]; then
+    rm -f "$dest"
+    fail "couldn't determine effective URL for $orig"
+  fi
   case "$eff" in
     *"/.."* | *"../"* | *"\\"*)
       rm -f "$dest"
@@ -151,22 +154,101 @@ if command -v curl >/dev/null 2>&1; then
     esac
   }
 elif command -v wget >/dev/null 2>&1; then
+  wget_help="$(wget --help 2>&1 || true)"
+  wget_has() { printf '%s\n' "$wget_help" | grep -q -- "$1"; }
+  resolve_redirect_url() {
+    base_url="$1"
+    loc="$2"
+    case "$loc" in
+      https://* | http://*) printf '%s' "$loc" ;;
+      //*)
+        case "$base_url" in
+          https://*) printf 'https:%s' "$loc" ;;
+          http://*) printf 'http:%s' "$loc" ;;
+          *) printf '%s' "$loc" ;;
+        esac
+        ;;
+      /*) printf '%s%s' "$(url_origin "$base_url")" "$loc" ;;
+      [A-Za-z]*:*) printf '%s' "$loc" ;;
+      *) printf '%s/%s' "${base_url%/*}" "$loc" ;;
+    esac
+  }
   fetch() {
-    case "$1" in
+    orig="$1"
+    dest="$2"
+    case "$orig" in
       https://*)
-        if wget --help 2>&1 | grep -q -- '--https-only'; then
-          wget -q --https-only --secure-protocol=TLSv1_2 --max-redirect=5 -O "$2" "$1"
-        else
-          wget -q -O "$2" "$1"
+        if ! wget_has '--https-only' || ! wget_has '--max-redirect' || ! wget_has '--server-response'; then
+          fail "wget does not support HTTPS-only pinned redirects (--https-only/--max-redirect/--server-response); install curl or upgrade wget"
         fi
         ;;
       http://*)
-        wget -q --max-redirect=5 -O "$2" "$1"
+        if ! wget_has '--max-redirect' || ! wget_has '--server-response'; then
+          fail "wget does not support pinned redirects (--max-redirect/--server-response); install curl or upgrade wget"
+        fi
         ;;
       *)
-        fail "unsupported download URL scheme: $1"
+        fail "unsupported download URL scheme: $orig"
         ;;
     esac
+    cur="$orig"
+    hop=0
+    hdrs="$tmp/wget-headers"
+    while [ "$hop" -le 5 ]; do
+      : >"$hdrs"
+      case "$cur" in
+        https://*)
+          if wget_has '--secure-protocol'; then
+            set -- -q --server-response --max-redirect=0 --https-only --secure-protocol=TLSv1_2 -O "$dest" "$cur"
+          else
+            set -- -q --server-response --max-redirect=0 --https-only -O "$dest" "$cur"
+          fi
+          ;;
+        http://*)
+          set -- -q --server-response --max-redirect=0 -O "$dest" "$cur"
+          ;;
+        *)
+          rm -f "$dest"
+          fail "unsupported download URL scheme: $cur"
+          ;;
+      esac
+      rc=0
+      wget "$@" 2>"$hdrs" || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        check_effective_url "$orig" "$cur" "$dest"
+        return 0
+      fi
+      status="$(awk '/^[[:space:]]*HTTP\/[0-9.]+[[:space:]]+[0-9][0-9][0-9]/ { code=$2 } END { print code }' "$hdrs")"
+      loc="$(awk '{
+        line=$0; sub(/\r$/, "", line);
+        low=tolower(line);
+        if (low ~ /^[[:space:]]*location:[[:space:]]*/) {
+          sub(/^[[:space:]]*[^:]+:[[:space:]]*/, "", line);
+          sub(/[[:space:]]+\[following\][[:space:]]*$/, "", line);
+          val=line;
+        }
+      } END { print val }' "$hdrs")"
+      case "$status" in
+        301 | 302 | 303 | 307 | 308)
+          [ -n "$loc" ] || { rm -f "$dest"; return 1; }
+          if [ "$hop" -ge 5 ]; then
+            rm -f "$dest"
+            fail "too many redirects for $orig"
+          fi
+          next="$(resolve_redirect_url "$cur" "$loc")"
+          check_effective_url "$orig" "$next" "$dest"
+          cur="$next"
+          hop=$((hop + 1))
+          rm -f "$dest"
+          ;;
+        *)
+          rm -f "$dest"
+          return 1
+          ;;
+      esac
+    done
+    rm -f "$dest"
+    fail "too many redirects for $orig"
   }
 else
   fail "needs curl or wget"

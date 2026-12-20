@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pinSiteDownloadUrl } from "../apps/site/lib/download-url";
@@ -226,6 +226,153 @@ fi
       const httpLogged = readFileSync(curlLog, "utf8");
       expect(httpLogged).toContain("--proto =http,https");
       expect(httpLogged).toContain("--proto-redir =http,https");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("wget fallback fails closed without --https-only and enforces HTTPS + host-pinned redirects (YM-249-1)", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ton-install-wget-test-"));
+    try {
+      const fixtures = path.join(dir, "fixtures");
+      const isolatedBin = path.join(dir, "bin");
+      const installDir = path.join(dir, "install");
+      const wgetLog = path.join(dir, "wget.log");
+      mkdirSync(fixtures, { recursive: true });
+      mkdirSync(isolatedBin, { recursive: true });
+      mkdirSync(installDir, { recursive: true });
+
+      // Populate an isolated PATH containing standard POSIX utilities and NO curl.
+      for (const tool of ["sh", "uname", "awk", "mktemp", "rm", "mkdir", "mv", "chmod", "grep", "cp", "cat", "shasum", "sha256sum", "tr"]) {
+        const which = spawnSync("which", [tool], { encoding: "utf8" });
+        const found = which.stdout.trim();
+        if (which.status === 0 && found && existsSync(found)) {
+          symlinkSync(found, path.join(isolatedBin, tool));
+        }
+      }
+
+      const { os, arch } = hostPlatform();
+      const assetName = `ton618-daemon-${os}-${arch}`;
+      const binPayload = "#!/bin/sh\necho v0.2.6\n";
+      const checksums = `${sha256Hex(binPayload)}  ${assetName}\n`;
+      writeFileSync(path.join(fixtures, assetName), binPayload);
+      writeFileSync(path.join(fixtures, "ton618-daemon-checksums.txt"), checksums);
+
+      const scriptPath = path.join(REPO_ROOT, "server/internal/api/assets/install.sh");
+      const baseEnv = {
+        HOME: dir,
+        PATH: isolatedBin,
+        TON618_INSTALL_DIR: installDir,
+        TON618_DOWNLOAD_BASE: "https://ton618.example/downloads/daemon",
+      };
+
+      // 1. Old/BusyBox wget WITHOUT --https-only MUST fail closed on HTTPS without downloading.
+      const oldWget = `#!/bin/sh
+if [ "\${1:-}" = "--help" ]; then
+  echo "BusyBox wget -q -O FILE URL"
+  exit 0
+fi
+printf '%s\n' "$*" >> "${wgetLog}"
+exit 0
+`;
+      writeFileSync(path.join(isolatedBin, "wget"), oldWget);
+      chmodSync(path.join(isolatedBin, "wget"), 0o755);
+
+      const oldRes = spawnSync("sh", [scriptPath], { env: baseEnv, encoding: "utf8" });
+      expect(oldRes.status).not.toBe(0);
+      expect(oldRes.stderr).toMatch(/curl|wget/);
+      expect(existsSync(path.join(installDir, "ton618-daemon"))).toBe(false);
+      expect(existsSync(wgetLog)).toBe(false);
+
+      // 2. Modern GNU-like wget WITH --https-only, --secure-protocol, --max-redirect, --server-response.
+      const modernWget = `#!/bin/sh
+set -eu
+if [ "\${1:-}" = "--help" ]; then
+  cat <<'HELP'
+GNU Wget stub
+  --https-only
+  --secure-protocol=PR
+  --max-redirect=NUM
+  --server-response
+HELP
+  exit 0
+fi
+printf '%s\n' "$*" >> "${wgetLog}"
+out=""
+url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -O) out="$2"; shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+base_name="\${url##*/}"
+if [ -n "\${STUB_REDIRECT_BASE:-}" ] && [ "$url" = "https://ton618.example/downloads/daemon/\${base_name}" ]; then
+  printf '  HTTP/1.1 302 Found\r\n  Location: %s/%s\r\n' "$STUB_REDIRECT_BASE" "$base_name" >&2
+  exit 8
+fi
+src="${fixtures}/\${base_name}"
+if [ ! -f "$src" ]; then
+  printf '  HTTP/1.1 404 Not Found\r\n' >&2
+  exit 8
+fi
+printf '  HTTP/1.1 200 OK\r\n' >&2
+cp "$src" "$out"
+`;
+      writeFileSync(path.join(isolatedBin, "wget"), modernWget);
+      chmodSync(path.join(isolatedBin, "wget"), 0o755);
+
+      // 2a. Direct HTTPS 200 OK succeeds and passes --https-only, --secure-protocol=TLSv1_2, --max-redirect=0.
+      const okRes = spawnSync("sh", [scriptPath], { env: baseEnv, encoding: "utf8" });
+      expect(okRes.status).toBe(0);
+      expect(existsSync(path.join(installDir, "ton618-daemon"))).toBe(true);
+      const okLog = readFileSync(wgetLog, "utf8");
+      expect(okLog).toContain("--https-only");
+      expect(okLog).toContain("--secure-protocol=TLSv1_2");
+      expect(okLog).toContain("--max-redirect=0");
+      expect(okLog).toContain("--server-response");
+
+      // 2b. HTTPS 302 redirect to allowlisted GitHub asset CDN succeeds.
+      rmSync(path.join(installDir, "ton618-daemon"), { force: true });
+      writeFileSync(wgetLog, "");
+      const goodCdn = spawnSync("sh", [scriptPath], {
+        env: { ...baseEnv, STUB_REDIRECT_BASE: "https://release-assets.githubusercontent.com/assets" },
+        encoding: "utf8",
+      });
+      expect(goodCdn.status).toBe(0);
+      expect(existsSync(path.join(installDir, "ton618-daemon"))).toBe(true);
+
+      // 2c. HTTPS 302 redirect to HTTP downgrade -> REJECTED before wget ever contacts HTTP!
+      rmSync(path.join(installDir, "ton618-daemon"), { force: true });
+      writeFileSync(wgetLog, "");
+      const downgradeRes = spawnSync("sh", [scriptPath], {
+        env: { ...baseEnv, STUB_REDIRECT_BASE: "http://ton618.example/downloads/daemon" },
+        encoding: "utf8",
+      });
+      expect(downgradeRes.status).not.toBe(0);
+      expect(existsSync(path.join(installDir, "ton618-daemon"))).toBe(false);
+      expect(readFileSync(wgetLog, "utf8")).not.toContain("http://ton618.example");
+
+      // 2d. HTTPS 302 redirect to untrusted host -> REJECTED before wget ever contacts evil host!
+      writeFileSync(wgetLog, "");
+      const evilRes = spawnSync("sh", [scriptPath], {
+        env: { ...baseEnv, STUB_REDIRECT_BASE: "https://evil.attacker.com/payload" },
+        encoding: "utf8",
+      });
+      expect(evilRes.status).not.toBe(0);
+      expect(existsSync(path.join(installDir, "ton618-daemon"))).toBe(false);
+      expect(readFileSync(wgetLog, "utf8")).not.toContain("evil.attacker.com");
+
+      // 2e. HTTPS 302 redirect to arbitrary GitHub repo -> REJECTED before contacting attacker repo!
+      writeFileSync(wgetLog, "");
+      const badGhRes = spawnSync("sh", [scriptPath], {
+        env: { ...baseEnv, STUB_REDIRECT_BASE: "https://github.com/attacker/evil/releases/download/v1" },
+        encoding: "utf8",
+      });
+      expect(badGhRes.status).not.toBe(0);
+      expect(existsSync(path.join(installDir, "ton618-daemon"))).toBe(false);
+      expect(readFileSync(wgetLog, "utf8")).not.toContain("github.com/attacker/evil");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
