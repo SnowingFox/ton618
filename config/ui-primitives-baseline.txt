@@ -58,7 +58,6 @@ packages/views/machines/new-machine-dialog.tsx 2
 packages/views/model-picker/model-detail-card.tsx 2
 packages/views/model-picker/model-picker.tsx 12
 packages/views/onboarding/onboarding-device-step.tsx 2
-packages/views/onboarding/onboarding-page.tsx 5
 packages/views/outcomes/budget-decision.tsx 3
 packages/views/outcomes/budget-tier-grid.tsx 1
 packages/views/outcomes/captains-page.tsx 1
