@@ -1046,26 +1046,25 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		return protocol.TurnRecord{}, ErrTurnAlreadyActive
 	}
 
-	// An integration thread answers people in a chat, and each turn acts for the person who
-	// wrote (TON-134). A system wake there (a crew update, no sender) continues for the last
-	// person who did, never for the captain's owner.
+	// Integration threads act as their sender (TON-134); wakes reuse last sender.
 	if strings.TrimSpace(input.UserID) == "" && thread.IntegrationBotID != "" && !thread.IsCaptain {
 		input.UserID = c.lastIntegrationSender(ctx, thread.ID)
 	}
 	if protocol.IsWorkstream(thread) {
-		// Only members run turns here: an explicit sender from a system path (an issue comment,
-		// a flow or outcome nudge, a resumed task) who is not a member never runs as themselves.
+		// Only members run turns here.
 		if uid := strings.TrimSpace(input.UserID); uid != "" && !protocol.IsWorkstreamMember(thread, uid) {
 			return protocol.TurnRecord{}, ErrWorkstreamNotMember
 		}
-		// A system wake (crew update, timer) continues for the last member who wrote, never for
-		// someone who has since left, and never for another member in their place.
+		// System wake: continue as the last member who wrote (never someone who left or non-owner of a personal device).
 		if strings.TrimSpace(input.UserID) == "" {
 			if last := c.lastIntegrationSender(ctx, thread.ID); last != "" {
 				if !protocol.IsWorkstreamMember(thread, last) {
 					return protocol.TurnRecord{}, ErrWorkstreamNoSender
 				}
 				input.UserID = last
+				if err := c.checkSenderDevice(ctx, thread, input); err != nil {
+					return protocol.TurnRecord{}, err
+				}
 			}
 		}
 	}

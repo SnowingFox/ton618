@@ -29,6 +29,21 @@ func mapConnectorCreateError(err error) error {
 	return fmt.Errorf("create connector: %w", err)
 }
 
+// UserOwnsWorkstream reports whether userID is the creator of at least one non-archived workstream in workspaceID.
+func (d *DB) UserOwnsWorkstream(ctx context.Context, workspaceID, userID string) (bool, error) {
+	var ok bool
+	err := d.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM threads
+			WHERE workspace_id = $1 AND is_captain = TRUE AND captain_kind = 'workstream'
+				AND created_by_user_id = $2 AND NOT archived
+		)`, workspaceID, strings.TrimSpace(userID)).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("check user owns workstream: %w", err)
+	}
+	return ok, nil
+}
+
 // GetWorkstreamsLarkConnector returns the workspace's single Lark bot for Workstreams (ErrNotFound when none).
 func (d *DB) GetWorkstreamsLarkConnector(ctx context.Context, workspaceID string) (protocol.Connector, error) {
 	if workspaceID == "" {

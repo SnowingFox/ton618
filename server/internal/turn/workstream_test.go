@@ -394,6 +394,17 @@ func TestWorkstreamPreambleNamesPeopleAndGoal(t *testing.T) {
 	}
 }
 
+func TestWorkstreamSendOrQueueEnforcesPersonalDeviceOwner(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	e.coord.SetSenderDeviceCheck(func(_ context.Context, _ protocol.Thread, sender string) bool {
+		return sender == "u-alice"
+	})
+	ctx := context.Background()
+	if _, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "hi", UserID: "u-bob"}); !errors.Is(err, turn.ErrSenderNotDeviceOwner) {
+		t.Fatalf("non-owner SendOrQueue = %v, want ErrSenderNotDeviceOwner", err)
+	}
+}
+
 func (b *captureBroadcaster) sawWorkspaceEvent(typ string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

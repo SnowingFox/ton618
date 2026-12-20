@@ -312,9 +312,15 @@ func (s *Server) handleListConnectorGroups(w http.ResponseWriter, r *http.Reques
 	}
 	p := auth.FromContext(r.Context())
 	if cur.IsWorkstreamsScope() {
-		if p.Kind == auth.PrincipalTurn {
-			writeError(w, http.StatusForbidden, "forbidden", "turn tokens cannot list Lark groups")
+		if _, ok := s.requireHumanActor(w, r); !ok {
 			return
+		}
+		if !s.canManageConnector(r.Context(), p, "") {
+			owns, oerr := s.db.UserOwnsWorkstream(r.Context(), cur.WorkspaceID, p.UserID)
+			if oerr != nil || !owns {
+				writeError(w, http.StatusForbidden, "forbidden", "Only workspace owners, admins, or a workstream owner can list workspace Lark groups")
+				return
+			}
 		}
 	} else if !s.requireConnectorManager(w, r, cur.BotID) {
 		return

@@ -6,6 +6,14 @@
 ALTER TABLE turn_reactions
     ADD COLUMN IF NOT EXISTS message_key TEXT NOT NULL DEFAULT 'assistant';
 
+DELETE FROM turn_reactions WHERE BTRIM(emoji) = '';
+
+ALTER TABLE turn_reactions
+    DROP CONSTRAINT IF EXISTS turn_reactions_message_key_check;
+
+ALTER TABLE turn_reactions
+    ADD CONSTRAINT turn_reactions_message_key_check CHECK (BTRIM(message_key) <> '');
+
 ALTER TABLE turn_reactions
     DROP CONSTRAINT IF EXISTS turn_reactions_pkey;
 

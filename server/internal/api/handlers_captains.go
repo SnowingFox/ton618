@@ -630,7 +630,11 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		if newTargetID != "" && newTargetID != existing.TargetID {
 			switchedRuntime = true
 			existing.TargetID = newTargetID
-			existing.Cwd = ""
+			branch, cwd := s.workstreamLocation(ctx, newTargetID, existing.ProjectID, existing.Title)
+			if isCloudTargetID(newTargetID) && existing.Branch == "" {
+				existing.Branch = branch
+			}
+			existing.Cwd = cwd
 			existing.WorktreePath = ""
 			existing.HarnessSessionID = ""
 			existing.ResumeSessionAt = ""
@@ -692,13 +696,13 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.BotConfig != nil {
-		// Only a changed crew target is checked: a form that sends the whole config back keeps
-		// saving when the bot's owner picked their own device earlier.
-		prevCrew := ""
+		prevTarget, prevMachine := "", ""
 		if existing.BotConfig != nil {
-			prevCrew = strings.TrimSpace(existing.BotConfig.CrewTargetID)
+			prevTarget = strings.TrimSpace(existing.BotConfig.CrewTargetID)
+			prevMachine = strings.TrimSpace(existing.BotConfig.CrewMachineID)
 		}
-		if strings.TrimSpace(in.BotConfig.CrewTargetID) != prevCrew && !s.botConfigTargetsUsable(w, r, in.BotConfig) {
+		crewChanged := strings.TrimSpace(in.BotConfig.CrewTargetID) != prevTarget || strings.TrimSpace(in.BotConfig.CrewMachineID) != prevMachine
+		if crewChanged && !s.botConfigTargetsUsable(w, r, in.BotConfig) {
 			return
 		}
 		existing.BotConfig = in.BotConfig

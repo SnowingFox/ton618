@@ -62,6 +62,15 @@ func TestMigration068PromotesLegacyWorkstreamLarkConnectors(t *testing.T) {
 		t.Fatalf("seed legacy connectors: %v", err)
 	}
 
+	// Seed a linked account on duplicate connector c2 to verify 068 preserves linked accounts when deduplicating.
+	user, err := d.CreateUser(ctx, protocol.User{WorkspaceID: ws.ID, Name: "Ana", Email: "ana-068-" + suffix + "@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.LinkConnectorIdentity(ctx, c2ID, "ou_ana_068", "Ana", user.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	sqlBytes, err := os.ReadFile("migrations/068_workspace_workstream_lark_bot.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +92,9 @@ func TestMigration068PromotesLegacyWorkstreamLarkConnectors(t *testing.T) {
 	}
 	if _, err := d.GetConnector(ctx, c2ID); err == nil {
 		t.Fatalf("expected duplicate same-app connector %s deleted", c2ID)
+	}
+	if ci, err := d.GetConnectorIdentity(ctx, c1ID, "ou_ana_068"); err != nil || ci.UserID != user.ID {
+		t.Fatalf("expected linked account preserved on promoted workspace bot: %+v, %v", ci, err)
 	}
 
 	// Both workstreams preserved their 1:1 group bindings under the single workspace bot.

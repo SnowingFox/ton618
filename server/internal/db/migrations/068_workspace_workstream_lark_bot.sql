@@ -109,7 +109,15 @@ BEGIN
               AND t.captain_kind = 'workstream'
         LOOP
             IF winner.app_id <> '' AND extra.app_id = winner.app_id THEN
-                -- Same Lark app: move non-colliding bindings to winner, then remove duplicate connector.
+                -- Same Lark app: preserve linked accounts and non-colliding bindings before removing duplicate.
+                UPDATE connector_identities ci
+                SET connector_id = winner.id
+                WHERE ci.connector_id = extra.id
+                  AND NOT EXISTS (
+                      SELECT 1 FROM connector_identities o
+                      WHERE o.connector_id = winner.id
+                        AND o.external_id = ci.external_id
+                  );
                 UPDATE chat_bindings cb
                 SET connector_id = winner.id, updated_at = NOW()
                 WHERE cb.connector_id = extra.id

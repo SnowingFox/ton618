@@ -52,10 +52,7 @@ func (c *Coordinator) queueStore() (WorkstreamQueueStore, bool) {
 	return qs, ok
 }
 
-// SendOrQueue is SendOrSteer for a workstream: when the live turn acts as another member, the
-// message is queued (instead of ErrTurnOwnerOnly) and sent when that turn ends. Messages also
-// queue behind an existing queue, so a newcomer never jumps ahead of people already waiting.
-// For any other thread it is SendOrSteer.
+// SendOrQueue is SendOrSteer for a workstream: queues when another member's turn is active.
 func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input StartTurnInput) (QueueResult, error) {
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
@@ -65,14 +62,17 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 		res, err := c.SendOrSteer(ctx, threadID, input)
 		return QueueResult{SendResult: res}, err
 	}
+	// TON-120: never accept or queue a non-owner's message for a personal-device workstream.
+	if err := c.checkSenderDevice(ctx, thread, input); err != nil {
+		return QueueResult{}, err
+	}
 	qs, ok := c.queueStore()
 	if !ok {
 		res, err := c.SendOrSteer(ctx, threadID, input)
 		return QueueResult{SendResult: res}, err
 	}
 	sender := strings.TrimSpace(input.UserID)
-	// People already waiting go first: a send while the queue is non-empty joins it (the
-	// sender's own live turn still takes it as a steer: it acts as them already).
+	// Waiting senders go first unless the live turn already acts as sender.
 	if pending, err := qs.ListThreadQueuedMessages(ctx, threadID); err == nil && len(pending) > 0 {
 		if sender == "" || !c.turnActsAs(threadID, sender) {
 			return c.enqueue(ctx, qs, thread, input)

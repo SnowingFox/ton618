@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -85,6 +86,10 @@ func (s *Server) handleListTurnReactions(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleSetTurnReaction(w http.ResponseWriter, r *http.Request) {
 	thread, turn, ok := s.loadReactionTurn(w, r)
 	if !ok {
+		return
+	}
+	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
+		writeError(w, http.StatusForbidden, "forbidden", "only people can react to messages")
 		return
 	}
 	if !s.canWriteThread(r.Context(), writerPrincipal(r), thread) {
