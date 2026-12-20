@@ -37,6 +37,7 @@ export function deriveWorkstreamTurnMeta({
   machineWaking,
   retrying,
   hasAnyErrorBlock,
+  hasActiveCrew = false,
 }: {
   room: ChatRoom | null;
   turn: Pick<TurnRecord, "status" | "startedAt" | "completedAt">;
@@ -45,6 +46,7 @@ export function deriveWorkstreamTurnMeta({
   machineWaking: boolean;
   retrying: boolean;
   hasAnyErrorBlock: boolean;
+  hasActiveCrew?: boolean;
 }): WorkstreamTurnMeta {
   const captainWorking = Boolean(
     isActiveTurn || turn.status === "running" || turn.status === "queued",
@@ -53,10 +55,19 @@ export function deriveWorkstreamTurnMeta({
     return { captainWorking, showThinkingLine: false, showInlineThinking: false };
   }
   const showThinkingLine = Boolean(
-    captainWorking && !chatHasAnswer && !machineWaking && !retrying && !hasAnyErrorBlock,
+    captainWorking &&
+      !hasActiveCrew &&
+      !chatHasAnswer &&
+      !machineWaking &&
+      !retrying &&
+      !hasAnyErrorBlock,
   );
   const showInlineThinking = Boolean(
-    captainWorking && !showThinkingLine && !machineWaking && !retrying,
+    captainWorking &&
+      !hasActiveCrew &&
+      !showThinkingLine &&
+      !machineWaking &&
+      !retrying,
   );
   const assistantIso = turn.completedAt ?? turn.startedAt;
   return {
@@ -237,7 +248,7 @@ export function WorkstreamAnswerText({
         mode="full"
         onUrlClick={onUrlClick}
         onFileClick={onFileClick}
-        className="text-[13.5px] leading-[1.65] text-foreground"
+        className="text-[13px] leading-[1.55] text-foreground"
       />
     </MaybeAnswerBubble>
   );

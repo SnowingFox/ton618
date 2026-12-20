@@ -27,6 +27,7 @@ import {
   ChatThinkingLine,
   type ChatRoom,
 } from "./chat-presentation";
+import { deriveWorkstreamTurnMeta } from "./workstream-message-row";
 import { NewWorkstreamForm } from "./new-workstream-dialog";
 import { WorkstreamHeaderPeople } from "./workstream-header-people";
 import { MemberSearchList } from "./workstream-members";
@@ -295,6 +296,32 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(thinkingHtml).toContain('data-slot="chat-thinking"');
     expect(thinkingHtml).toContain("Thinking");
     expect(thinkingHtml).toContain('data-slot="dot-grid-loader"');
+    expect(thinkingHtml).toContain("leading-5");
+    expect(thinkingHtml).not.toContain("leading-none");
+  });
+
+  test("live crew work owns the chat activity line so Thinking does not duplicate it", () => {
+    const room: ChatRoom = {
+      members: FIVE_MEMBERS,
+      viewerId: "u-ana",
+      captain: { id: "bot-ws-1", name: "Billing v2" },
+    };
+    const meta = deriveWorkstreamTurnMeta({
+      room,
+      turn: {
+        status: "running",
+        startedAt: "2026-12-20T10:39:00Z",
+        completedAt: undefined,
+      },
+      isActiveTurn: true,
+      chatHasAnswer: false,
+      machineWaking: false,
+      retrying: false,
+      hasAnyErrorBlock: false,
+      hasActiveCrew: true,
+    });
+    expect(meta.showThinkingLine).toBe(false);
+    expect(meta.showInlineThinking).toBe(false);
   });
 
   test("TurnView in workstream chat hides permanent copy/time footer and shows hover-only actions + Thinking state; personal captain is unchanged", () => {

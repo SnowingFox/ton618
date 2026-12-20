@@ -90,12 +90,7 @@ import {
   WorkstreamHumanTurnRow,
   deriveWorkstreamTurnMeta,
 } from "../workstreams/workstream-message-row";
-import {
-  messageOrigin,
-  resolveChatPerson,
-  stripConnectorMetadata,
-  turnSenderId,
-} from "../workstreams/workstream-model";
+import { hasActiveCrewInChat, messageOrigin, resolveChatPerson, stripConnectorMetadata, turnSenderId } from "../workstreams/workstream-model";
 import {
   OutcomeCommandStatus,
   OutcomeCommandToken,
@@ -1063,7 +1058,7 @@ export const TurnView = React.memo(function TurnView({
     chatHasAnswer,
     machineWaking,
     retrying: Boolean(retrying),
-    hasAnyErrorBlock,
+    hasAnyErrorBlock, hasActiveCrew: hasActiveCrewInChat(room, segments),
   });
   const timestampLabel = formatRelativeTimeAgo(
     turn.completedAt ?? turn.startedAt,

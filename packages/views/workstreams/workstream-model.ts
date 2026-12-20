@@ -1,4 +1,26 @@
-import type { ChatBlock, QueuedMessage, TurnRecord, WorkstreamMember } from "@ton618/core";
+import type {
+  ChatBlock,
+  QueuedMessage,
+  TaskBlock,
+  TurnRecord,
+  WorkstreamMember,
+} from "@ton618/core";
+import type { ChatRoom } from "./chat-presentation";
+
+/** Whether a chat turn has active crew work that should own the live status line. */
+export function hasActiveCrewInChat(
+  room: ChatRoom | null,
+  segments: readonly { subagentTasks: readonly TaskBlock[] }[],
+): boolean {
+  return Boolean(
+    room &&
+      segments.some((segment) =>
+        segment.subagentTasks.some(
+          (task) => task.task.status === "running" || task.task.status === "waiting",
+        ),
+      ),
+  );
+}
 
 /**
  * Workstream chat model (TON-228): who sent a message, how a chat message reads without the
