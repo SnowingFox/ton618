@@ -120,11 +120,12 @@ func (s *Server) requireOutcomeRole(w http.ResponseWriter, r *http.Request, capt
 // finishOutcome fills the budget (spend) and the caller's permission on a loaded outcome.
 func (s *Server) finishOutcome(r *http.Request, st db.OutcomeState, captain *protocol.Thread) protocol.Outcome {
 	o := st.Outcome
-	var byThread map[string]float64
-	o.Budget, byThread = s.outcomeBudgetNow(r.Context(), st, time.Now())
-	for i := range o.Links {
-		if c, ok := byThread[o.Links[i].ID]; ok {
-			o.Links[i].CostUSD = round2(c)
+	if b, byThread, err := s.outcomeBudgetNow(r.Context(), st, time.Now()); err == nil {
+		o.Budget = b
+		for i := range o.Links {
+			if c, ok := byThread[o.Links[i].ID]; ok {
+				o.Links[i].CostUSD = round2(c)
+			}
 		}
 	}
 	if captain != nil {

@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,8 +188,8 @@ func TestOutcomeLiveBudgetGateOnOutcomeFlagAndExistingCrewSends(t *testing.T) {
 		t.Fatalf("TON-288 BYPASS: handleSteerTurn to overspent linked crew returned %d %s, want 409", rec.Code, rec.Body)
 	}
 	// Captain's own thread MUST NOT be blocked by outcomeThreadGate (crew can still report back).
-	if msg := f.srv.outcomeThreadGate(ctx, captain); msg != "" {
-		t.Fatalf("captain thread must never be blocked by outcomeThreadGate, got %q", msg)
+	if msg, err := f.srv.outcomeThreadGate(ctx, captain); err != nil || msg != "" {
+		t.Fatalf("captain thread must never be blocked by outcomeThreadGate, got msg=%q err=%v", msg, err)
 	}
 }
 
@@ -266,7 +268,10 @@ func TestOutcomeExactCycleBoundarySpendNoHourTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b0, _ := f.srv.outcomeBudgetNow(ctx, st, anchor.Add(20*time.Minute))
+	b0, _, err := f.srv.outcomeBudgetNow(ctx, st, anchor.Add(20*time.Minute))
+	if err != nil {
+		t.Fatalf("outcomeBudgetNow Cycle 0: %v", err)
+	}
 	if b0.SpentUSD != 50.0 || b0.LeftUSD != 0.0 {
 		t.Fatalf("TON-288 hour truncation bug (Cycle 0): got Spent=%.2f Left=%.2f, want Spent=50.00 Left=0.00", b0.SpentUSD, b0.LeftUSD)
 	}
@@ -274,7 +279,10 @@ func TestOutcomeExactCycleBoundarySpendNoHourTruncation(t *testing.T) {
 	// Spend $25 at Cycle 1 boundary + 10 minutes (2026-11-15 10:40:00Z).
 	cycle1 := time.Date(2026, 11, 15, 10, 30, 0, 0, time.UTC)
 	insertSpendAt(cycle1.Add(10*time.Minute), 25.0)
-	b1, _ := f.srv.outcomeBudgetNow(ctx, st, cycle1.Add(20*time.Minute))
+	b1, _, err := f.srv.outcomeBudgetNow(ctx, st, cycle1.Add(20*time.Minute))
+	if err != nil {
+		t.Fatalf("outcomeBudgetNow Cycle 1: %v", err)
+	}
 	if b1.SpentUSD != 25.0 || b1.LeftUSD != 25.0 {
 		t.Fatalf("TON-288 hour truncation bug (Cycle 1): got Spent=%.2f Left=%.2f, want Spent=25.00 Left=25.00", b1.SpentUSD, b1.LeftUSD)
 	}
@@ -407,7 +415,10 @@ func TestOutcomeRecurringRateHistoryAndClampedMonths(t *testing.T) {
 		t.Fatal(err)
 	}
 	// On Feb 15: Cycle 0's $100 one-time MUST stay spent ($0 left); Cycle 1 has $100 total, $20 spent, $80 left!
-	bFeb15, _ := f.srv.outcomeBudgetNow(ctx, st, time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC))
+	bFeb15, _, err := f.srv.outcomeBudgetNow(ctx, st, time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("outcomeBudgetNow Feb 15: %v", err)
+	}
 	if bFeb15.TotalUSD != 100.0 || bFeb15.SpentUSD != 20.0 || bFeb15.LeftUSD != 80.0 {
 		t.Fatalf("TON-288 retroactive recurring credit bug: got Total=%.2f Spent=%.2f Left=%.2f, want Total=100.00 Spent=20.00 Left=80.00",
 			bFeb15.TotalUSD, bFeb15.SpentUSD, bFeb15.LeftUSD)
@@ -490,4 +501,194 @@ func TestOutcomeRecurringRateHistoryAndClampedMonths(t *testing.T) {
 		t.Fatalf("GET outcome readings = %+v, want [10, 9, 4]", detail.Readings)
 	}
 	f.srv.checkOutcomeBudgets(ctx)
+}
+
+// TestOutcomeBudgetGatesFailClosedOnDBErrors verifies YM-252-1:
+// Transient DB errors in OutcomeUsageSince or outcome/flow lookups MUST fail closed (503 Service
+// Unavailable / outcome_budget_check_failed) instead of treating spend as $0 or skipping gates,
+// and applyOutcomeBudget must never resume paused_budget or withdraw auto budget cards on DB error.
+func TestOutcomeBudgetGatesFailClosedOnDBErrors(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	ws := f.teamWS.ID
+	captain := f.thread("workspace", true)
+	capTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, "tu-fc-"+randomHex(3), "", "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(raw []byte) protocol.Outcome {
+		t.Helper()
+		var o protocol.Outcome
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatalf("decode outcome: %v (%s)", err, raw)
+		}
+		return o
+	}
+
+	base, target := 10.0, 2.0
+	o := decode(f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
+		Metric: "Errors", Unit: "/hr", Baseline: &base, Target: &target, BudgetOneTimeUSD: 25,
+	}).Body.Bytes())
+	o = decode(f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/approve", protocol.ApproveOutcomeRequest{
+		RequestID: o.PendingApproval.ID,
+	}).Body.Bytes())
+	o = decode(f.do(capTok, ws, "PUT", "/api/outcomes/"+o.ID+"/tasks", protocol.SetOutcomeTasksRequest{
+		Tasks: []protocol.OutcomeTask{{Key: "fix", Title: "Fix errors"}},
+	}).Body.Bytes())
+	st, err := f.store.GetOutcome(ctx, ws, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := f.store.GetFlow(ctx, ws, st.FlowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iss, err := f.store.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID: ws, Title: "Plan step issue", CaptainID: captain.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Pool().Exec(ctx, `UPDATE flow_steps SET issue_id = $1 WHERE flow_id = $2 AND key = 'fix'`, iss.ID, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	rCrew := f.do(capTok, ws, "POST", "/api/threads", map[string]any{
+		"title":     "Linked crew",
+		"captainId": captain.ID,
+		"outcomeId": o.Code,
+	})
+	if rCrew.Code != http.StatusCreated {
+		t.Fatalf("create crew: %d %s", rCrew.Code, rCrew.Body)
+	}
+	var crew protocol.Thread
+	_ = json.Unmarshal(rCrew.Body.Bytes(), &crew)
+
+	// Exhaust budget ($30 > $25) while cached status stays running.
+	spend(t, f, crew.ID, 30.0)
+	st, err = f.store.GetOutcomeForSpendCheck(ctx, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Cancelled context (direct DB error propagation): every helper MUST return non-nil err.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, _, err := f.srv.outcomeSpend(canceledCtx, st.Outcome, *st.SpendSince); err == nil {
+		t.Fatal("outcomeSpend must return error on DB failure, not $0 spend")
+	}
+	if _, _, err := f.srv.outcomeBudgetNow(canceledCtx, st, time.Now()); err == nil {
+		t.Fatal("outcomeBudgetNow must return error on DB failure")
+	}
+	if _, err := f.srv.outcomeGateMessage(canceledCtx, st); err == nil {
+		t.Fatal("outcomeGateMessage must return error on DB failure")
+	}
+	if _, err := f.srv.outcomeCrewGate(canceledCtx, captain.ID, "", o.Code, ""); err == nil {
+		t.Fatal("outcomeCrewGate (--outcome) must return error on DB failure")
+	}
+	if _, err := f.srv.outcomeCrewGate(canceledCtx, captain.ID, plan.Code, "", ""); err == nil {
+		t.Fatal("outcomeCrewGate (--flow) must return error on DB failure")
+	}
+	if _, err := f.srv.outcomeCrewGate(canceledCtx, captain.ID, "", "", iss.ID); err == nil {
+		t.Fatal("outcomeCrewGate (--issue) must return error on DB failure")
+	}
+	if _, err := f.srv.outcomeThreadGate(canceledCtx, crew); err == nil {
+		t.Fatal("outcomeThreadGate must return error on DB failure")
+	}
+
+	assertFailClosed503 := func(label string, method, path string, body any) {
+		t.Helper()
+		rec := f.do(capTok, ws, method, path, body)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), errCodeOutcomeBudgetCheckFailed) {
+			t.Fatalf("YM-252-1 FAIL-OPEN on %s: got %d %s, want 503 %s", label, rec.Code, rec.Body, errCodeOutcomeBudgetCheckFailed)
+		}
+	}
+
+	// 2. Real Postgres error in OutcomeUsageSince (turn_usage unavailable): ALL spend paths MUST 503!
+	renameTable := func(from, to string) func() {
+		t.Helper()
+		if _, err := f.store.Pool().Exec(ctx, `ALTER TABLE `+from+` RENAME TO `+to); err != nil {
+			t.Fatalf("rename %s -> %s: %v", from, to, err)
+		}
+		restored := false
+		restore := func() {
+			if restored {
+				return
+			}
+			restored = true
+			if _, err := f.store.Pool().Exec(context.Background(), `ALTER TABLE `+to+` RENAME TO `+from); err != nil {
+				t.Errorf("restore %s -> %s: %v", to, from, err)
+			}
+		}
+		t.Cleanup(restore)
+		return restore
+	}
+
+	restoreUsage := renameTable("turn_usage", "turn_usage_ym252_hidden")
+	assertFailClosed503("POST /threads --outcome (usage DB err)", "POST", "/api/threads", map[string]any{
+		"title": "Blocked crew outcome", "captainId": captain.ID, "outcomeId": o.Code,
+	})
+	assertFailClosed503("POST /threads --flow (usage DB err)", "POST", "/api/threads", map[string]any{
+		"title": "Blocked crew flow", "captainId": captain.ID, "flowId": plan.Code, "flowStep": "fix",
+	})
+	assertFailClosed503("POST /threads --issue (usage DB err)", "POST", "/api/threads", map[string]any{
+		"title": "Blocked crew issue", "captainId": captain.ID, "issueId": iss.ID,
+	})
+	assertFailClosed503("POST /threads/{crew}/turns (usage DB err)", "POST", "/api/threads/"+crew.ID+"/turns", map[string]any{
+		"message": "must fail closed",
+	})
+	assertFailClosed503("POST /threads/{crew}/messages (usage DB err)", "POST", "/api/threads/"+crew.ID+"/messages", map[string]any{
+		"message": "must fail closed via tell",
+	})
+	assertFailClosed503("POST /threads/{crew}/steer (usage DB err)", "POST", "/api/threads/"+crew.ID+"/steer", map[string]any{
+		"text": "must fail closed via steer",
+	})
+	restoreUsage()
+
+	// Pause the exhausted outcome normally, then verify applyOutcomeBudget does NOT withdraw its
+	// auto budget card or resume paused_budget when OutcomeUsageSince fails!
+	st, err = f.store.GetOutcomeForSpendCheck(ctx, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.applyOutcomeBudget(ctx, st)
+	pausedSt, err := f.store.GetOutcomeForSpendCheck(ctx, o.ID)
+	if err != nil || pausedSt.Outcome.Status != protocol.OutcomePausedBudget || pausedSt.Outcome.Budget.PendingRequest == nil {
+		t.Fatalf("expected paused_budget with auto request, got status=%s req=%+v err=%v",
+			pausedSt.Outcome.Status, pausedSt.Outcome.Budget.PendingRequest, err)
+	}
+	restoreUsage2 := renameTable("turn_usage", "turn_usage_ym252_hidden")
+	f.srv.applyOutcomeBudget(ctx, pausedSt)
+	restoreUsage2()
+	afterErrSt, err := f.store.GetOutcomeForSpendCheck(ctx, o.ID)
+	if err != nil || afterErrSt.Outcome.Status != protocol.OutcomePausedBudget || afterErrSt.Outcome.Budget.PendingRequest == nil {
+		t.Fatalf("applyOutcomeBudget resumed or withdrew request on DB error: status=%s req=%+v err=%v",
+			afterErrSt.Outcome.Status, afterErrSt.Outcome.Budget.PendingRequest, err)
+	}
+
+	// 3. Real Postgres error on flows lookup: --flow crew creation MUST fail closed with 503!
+	restoreFlows := renameTable("flows", "flows_ym252_hidden")
+	assertFailClosed503("POST /threads --flow (flows DB err)", "POST", "/api/threads", map[string]any{
+		"title": "Blocked flow err", "captainId": captain.ID, "flowId": plan.Code, "flowStep": "fix",
+	})
+	restoreFlows()
+
+	// 4. Real Postgres error on outcomes lookup: ALL crew/thread gate paths MUST fail closed with 503!
+	restoreOutcomes := renameTable("outcomes", "outcomes_ym252_hidden")
+	assertFailClosed503("POST /threads --outcome (outcomes DB err)", "POST", "/api/threads", map[string]any{
+		"title": "Blocked outcome err", "captainId": captain.ID, "outcomeId": o.Code,
+	})
+	assertFailClosed503("POST /threads --flow (outcomes DB err)", "POST", "/api/threads", map[string]any{
+		"title": "Blocked flow outcome err", "captainId": captain.ID, "flowId": plan.Code, "flowStep": "fix",
+	})
+	assertFailClosed503("POST /threads --issue (outcomes DB err)", "POST", "/api/threads", map[string]any{
+		"title": "Blocked issue outcome err", "captainId": captain.ID, "issueId": iss.ID,
+	})
+	assertFailClosed503("POST /threads/{crew}/turns (outcomes DB err)", "POST", "/api/threads/"+crew.ID+"/turns", map[string]any{
+		"message": "blocked turns outcome err",
+	})
+	assertFailClosed503("POST /threads/{crew}/messages (outcomes DB err)", "POST", "/api/threads/"+crew.ID+"/messages", map[string]any{
+		"message": "blocked messages outcome err",
+	})
+	restoreOutcomes()
 }

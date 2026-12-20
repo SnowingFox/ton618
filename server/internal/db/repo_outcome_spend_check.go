@@ -126,6 +126,28 @@ func (d *DB) GetNonClosedOutcomeForCaptainByFlow(ctx context.Context, captainID,
 	return list[0], nil
 }
 
+// GetNonClosedOutcomeForCaptainByIssue loads a non-closed outcome of captainID whose plan flow has
+// a step linked to issueID, with lean spend-check fields.
+func (d *DB) GetNonClosedOutcomeForCaptainByIssue(ctx context.Context, captainID, issueID string) (OutcomeState, error) {
+	issueID = strings.TrimSpace(issueID)
+	if issueID == "" {
+		return OutcomeState{}, ErrNotFound
+	}
+	list, err := d.loadOutcomesForSpendCheck(ctx,
+		`WHERE captain_id = $1 AND status NOT IN ('completed', 'stopped', 'dismissed')
+			AND flow_id IS NOT NULL
+			AND EXISTS (SELECT 1 FROM flow_steps s WHERE s.flow_id = outcomes.flow_id AND s.issue_id = $2)
+		ORDER BY updated_at DESC LIMIT 1`,
+		strings.TrimSpace(captainID), issueID)
+	if err != nil {
+		return OutcomeState{}, err
+	}
+	if len(list) == 0 {
+		return OutcomeState{}, ErrNotFound
+	}
+	return list[0], nil
+}
+
 func (d *DB) loadOutcomesForSpendCheck(ctx context.Context, filterSQL string, args ...any) ([]OutcomeState, error) {
 	rows, err := d.pool.Query(ctx, `
 		SELECT id, workspace_id, captain_id, code, metric, unit, direction, goal_kind, target, status,

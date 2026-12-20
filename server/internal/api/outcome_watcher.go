@@ -75,7 +75,11 @@ func (s *Server) checkOutcomeBudgets(ctx context.Context) {
 // applyOutcomeBudget pauses, warns or resumes one outcome by its spend.
 func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 	o := st.Outcome
-	b, _ := s.outcomeBudgetNow(ctx, st, time.Now())
+	b, _, err := s.outcomeBudgetNow(ctx, st, time.Now())
+	if err != nil {
+		log.Printf("outcomes: skip budget transition for %s (spend lookup failed): %v", o.Code, err)
+		return
+	}
 	actx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
 	// An automatic top-up request ("Budget used up") is stale once spend is below the total again
 	// (a link was removed, a new cycle started): withdraw it, keep any request the captain made
@@ -159,6 +163,10 @@ func (s *Server) broadcastOutcomeState(ctx context.Context, workspaceID, id stri
 		return
 	}
 	o := st.Outcome
-	o.Budget, _ = s.outcomeBudgetNow(ctx, st, time.Now())
+	b, _, err := s.outcomeBudgetNow(ctx, st, time.Now())
+	if err != nil {
+		return
+	}
+	o.Budget = b
 	s.broadcastOutcome("outcome.updated", o)
 }

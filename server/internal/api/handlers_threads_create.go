@@ -329,8 +329,8 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		if linkedIssue != nil {
 			linkedIssueID = linkedIssue.ID
 		}
-		if msg := s.outcomeCrewGate(r.Context(), owningBot.ID, in.FlowID, in.OutcomeID, linkedIssueID); msg != "" {
-			writeError(w, http.StatusConflict, "outcome_budget_needed", msg)
+		msg, err := s.outcomeCrewGate(r.Context(), owningBot.ID, in.FlowID, in.OutcomeID, linkedIssueID)
+		if !s.enforceOutcomeGate(w, msg, err) {
 			return
 		}
 	}

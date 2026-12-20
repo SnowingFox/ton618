@@ -132,9 +132,9 @@ func TestOutcomesProposalBudgetAndAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate := f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code, "", "")
-	if gate == "" {
-		t.Fatal("crew on the plan must wait for the budget")
+	gate, err := f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code, "", "")
+	if err != nil || gate == "" {
+		t.Fatalf("crew on the plan must wait for the budget (gate=%q err=%v)", gate, err)
 	}
 
 	// History: baseline + two readings, oldest first; current and progress follow the last one.
@@ -182,8 +182,8 @@ func TestOutcomesProposalBudgetAndAuth(t *testing.T) {
 	if o.Status != protocol.OutcomeRunning || !o.Budget.Approved || o.Budget.TotalUSD != 100 {
 		t.Fatalf("approved = %s %+v", o.Status, o.Budget)
 	}
-	if f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code, "", "") != "" {
-		t.Fatal("approved: the plan's crew may start")
+	if msg, err := f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code, "", ""); err != nil || msg != "" {
+		t.Fatalf("approved: the plan's crew may start (msg=%q err=%v)", msg, err)
 	}
 
 	// 5. Crew spend crosses the budget → paused, a budget request card, needs the owner.
@@ -214,8 +214,8 @@ func TestOutcomesProposalBudgetAndAuth(t *testing.T) {
 	if crewLink == nil || crewLink.CostUSD != 101.5 {
 		t.Fatalf("crew link = %+v", crewLink)
 	}
-	if f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code, "", "") == "" {
-		t.Fatal("paused: the plan's crew must wait")
+	if msg, err := f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code, "", ""); err != nil || msg == "" {
+		t.Fatalf("paused: the plan's crew must wait (msg=%q err=%v)", msg, err)
 	}
 	// The editor approves more: running again.
 	rec = f.do(f.editorTok, ws, "POST", "/api/outcomes/"+o.ID+"/budget/decide", protocol.DecideOutcomeBudgetRequest{Approve: true})
