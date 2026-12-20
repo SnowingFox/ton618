@@ -96,7 +96,6 @@ packages/views/shell/route-error-boundary.tsx 1
 packages/views/thread/browser-workspace.tsx 1
 packages/views/thread/changes-pill.tsx 1
 packages/views/thread/cloud-footer.tsx 1
-packages/views/thread/file-workspace.tsx 6
 packages/views/thread/plan-tray.tsx 2
 packages/views/thread/question-tray.tsx 1
 packages/views/thread/subagent-side-view.tsx 2
