@@ -181,6 +181,55 @@ func TestDockerComposeLocalTrust(t *testing.T) {
 	}
 }
 
+// TON-263: docker-compose.yml must bind published ports to 127.0.0.1 by default so Postgres
+// (default credentials ton618:ton618) and ton618-server are not exposed on 0.0.0.0.
+func TestDockerComposeLoopbackBinds(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docker-compose.yml"))
+	if err != nil {
+		t.Skipf("docker-compose.yml: %v", err)
+	}
+	compose := string(raw)
+	for _, want := range []string{
+		`"${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5438}:5432"`,
+		`"${TON618_BIND:-127.0.0.1}:${TON618_PORT:-8618}:8618"`,
+	} {
+		if !strings.Contains(compose, want) {
+			t.Fatalf("docker-compose.yml lacks loopback port binding %s", want)
+		}
+	}
+	inPorts := false
+	portsIndent := 0
+	portCount := 0
+	for _, line := range strings.Split(compose, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if trimmed == "ports:" {
+			inPorts = true
+			portsIndent = indent
+			continue
+		}
+		if inPorts {
+			if indent <= portsIndent {
+				inPorts = false
+				continue
+			}
+			if strings.HasPrefix(trimmed, "- ") {
+				portCount++
+				spec := strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")), `"'`)
+				if !strings.Contains(spec, "127.0.0.1") || strings.Contains(spec, "0.0.0.0") {
+					t.Fatalf("docker-compose.yml port mapping %q must bind 127.0.0.1 by default", spec)
+				}
+			}
+		}
+	}
+	if portCount < 2 {
+		t.Fatalf("expected at least 2 port mappings in docker-compose.yml, found %d", portCount)
+	}
+}
+
 func TestLoadGitHubAppConfig(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	noFile := func(string) ([]byte, error) { return nil, os.ErrNotExist }

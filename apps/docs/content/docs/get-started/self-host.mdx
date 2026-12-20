@@ -28,6 +28,8 @@ make server         # build and run ton618-server on 127.0.0.1:8618
 
 The server applies its database migrations at startup. It also creates a second database for telemetry (the main database's name plus `_telemetry`) when it can.
 
+In `docker-compose.yml`, both `postgres` (`127.0.0.1:5438`) and `ton618` (`127.0.0.1:8618`) bind to loopback by default so they are never exposed on `0.0.0.0`. Override the host bind address or port with `POSTGRES_BIND` / `POSTGRES_PORT` and `TON618_BIND` / `TON618_PORT` when needed, and always replace the default `POSTGRES_PASSWORD` before exposing PostgreSQL beyond loopback.
+
 ## Configuration
 
 `ton618-server` reads plain environment variables when it starts. It doesn't load a `.env` file itself: `.env.example` at the repository root lists the common ones, so export them in your shell, set them under `environment:` in `docker-compose.yml`, or point systemd's `EnvironmentFile=` at a file. Every variable is optional. With none set, the server runs in `local` mode on `127.0.0.1:8618` against the `make db-up` database.

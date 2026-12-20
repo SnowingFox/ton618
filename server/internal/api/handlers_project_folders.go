@@ -181,20 +181,6 @@ type folderInput struct {
 	Name string `json:"name"`
 }
 
-// resolveFolderOnTarget checks one picked folder on the machine: it must exist there (the server
-// never creates folders here). It returns the path to record (what the person picked, a relative
-// one pinned to its absolute form) and the repository it is a checkout of, if any.
-func resolveFolderOnTarget(ctx context.Context, execTarget target.ExecutionTarget, path string) (string, string, string, bool) {
-	exists, physical := dirExistsOnTarget(ctx, execTarget, path)
-	if !exists {
-		return "", "", "", false
-	}
-	if physical != "" && !strings.HasPrefix(path, "~") && !strings.HasPrefix(path, "/") {
-		path = physical
-	}
-	return path, physical, folderRemote(ctx, execTarget, path), true
-}
-
 // folderRemote is the folder's origin URL with credentials stripped, "" for a plain folder.
 func folderRemote(ctx context.Context, execTarget target.ExecutionTarget, path string) string {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -267,10 +253,13 @@ func (s *Server) handleListProjectFolders(w http.ResponseWriter, r *http.Request
 
 // POST /api/projects/{id}/folders {targetId, folders:[{path, name?}]}: adds extra folders that
 // exist on one of the caller's machines, in order. 422 past MaxProjectFolders (nothing added);
-// 409 for a folder the project already has there.
+// 409 for a folder the project already has there. Workspace admins only (TON-262).
 func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request) {
 	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
 	if !ok {
+		return
+	}
+	if !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
 	var in struct {
@@ -302,8 +291,14 @@ func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	for _, f := range in.Folders {
-		if err := target.ValidateTargetPath(strings.TrimSpace(f.Path)); err != nil || strings.TrimSpace(f.Path) == "" {
-			writeError(w, http.StatusBadRequest, "validation_error", "path: must be absolute or start with ~/")
+		if f.Name != "" {
+			if err := target.ValidateProjectFolderName(f.Name); err != nil {
+				writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+				return
+			}
+		}
+		if err := target.ValidateProjectFolderPath(f.Path); err != nil {
+			writeProjectFolderPathError(w, "path", err)
 			return
 		}
 	}
@@ -332,9 +327,13 @@ func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusConflict, "folder_exists", "The project already has "+path)
 			return
 		}
-		resolved, physical, remote, exists := resolveFolderOnTarget(ctx, execTarget, path)
-		if !exists {
+		resolved, physical, remote, rerr := resolveFolderOnTarget(ctx, execTarget, path)
+		if errors.Is(rerr, errProjectFolderMissing) {
 			writeError(w, http.StatusBadRequest, "path_missing", "No folder at "+path+" on "+tgtCfg.Name)
+			return
+		}
+		if rerr != nil {
+			writeProjectFolderPathError(w, "path", rerr)
 			return
 		}
 		if taken.has(resolved, physical) {
@@ -360,10 +359,13 @@ func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request)
 }
 
 // DELETE /api/projects/{id}/folders/{folderId}: removes an extra folder from the project (files
-// stay). The primary can't be removed: make another folder primary first.
+// stay). The primary can't be removed: make another folder primary first. Workspace admins only (TON-262).
 func (s *Server) handleRemoveProjectFolder(w http.ResponseWriter, r *http.Request) {
 	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
 	if !ok {
+		return
+	}
+	if !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
 	folderID := strings.TrimSpace(chi.URLParam(r, "folderId"))
@@ -392,9 +394,13 @@ func (s *Server) handleRemoveProjectFolder(w http.ResponseWriter, r *http.Reques
 // POST /api/projects/{id}/folders/{folderId}/primary {targetId?}: makes the folder the primary
 // (the thread working directory). The project's home moves to a machine where the folder is: the
 // current home machine when it is there, else targetId, else the first one the caller may use.
+// Workspace admins only (TON-262).
 func (s *Server) handleSetPrimaryProjectFolder(w http.ResponseWriter, r *http.Request) {
 	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
 	if !ok {
+		return
+	}
+	if !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
 	var in struct {
@@ -453,9 +459,14 @@ func (s *Server) handleSetPrimaryProjectFolder(w http.ResponseWriter, r *http.Re
 
 // PUT /api/projects/{id}/folders/{folderId}/paths/{targetId} {path}: records where the folder is
 // on one of the caller's machines (Locate on a "Not on <machine>" row). The primary's paths are
-// the project's locations (POST /locations); this sets extra folders only.
+// the project's locations (POST /locations); this sets extra folders only. Gated by personal-device
+// ownership and callerMayChangeTarget (TON-262).
 func (s *Server) handlePutProjectFolderPath(w http.ResponseWriter, r *http.Request) {
 	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	tgtCfg, ok := s.authorizeProjectFolderTarget(w, r, chi.URLParam(r, "targetId"))
 	if !ok {
 		return
 	}
@@ -488,17 +499,21 @@ func (s *Server) handlePutProjectFolderPath(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	path := strings.TrimSpace(in.Path)
-	if path == "" || target.ValidateTargetPath(path) != nil {
-		writeError(w, http.StatusBadRequest, "validation_error", "path: must be absolute or start with ~/")
+	if err := target.ValidateProjectFolderPath(path); err != nil {
+		writeProjectFolderPathError(w, "path", err)
 		return
 	}
-	tgtCfg, execTarget, ok := s.projectFolderExec(w, r, chi.URLParam(r, "targetId"))
+	execTarget, ok := s.projectFolderExecAuthorized(w, tgtCfg)
 	if !ok {
 		return
 	}
-	resolved, _, _, exists := resolveFolderOnTarget(ctx, execTarget, path)
-	if !exists {
+	resolved, _, _, rerr := resolveFolderOnTarget(ctx, execTarget, path)
+	if errors.Is(rerr, errProjectFolderMissing) {
 		writeError(w, http.StatusBadRequest, "path_missing", "No folder at "+path+" on "+tgtCfg.Name)
+		return
+	}
+	if rerr != nil {
+		writeProjectFolderPathError(w, "path", rerr)
 		return
 	}
 	if err := s.db.PutProjectFolderPath(ctx, folderID, tgtCfg.ID, resolved); err != nil {
@@ -509,20 +524,19 @@ func (s *Server) handlePutProjectFolderPath(w http.ResponseWriter, r *http.Reque
 }
 
 // DELETE /api/projects/{id}/folders/{folderId}/paths/{targetId}: forgets where an extra folder
-// is on one machine (files stay); the folder shows "Not on <machine>" there.
+// is on one machine (files stay); the folder shows "Not on <machine>" there. Gated by
+// personal-device ownership and callerMayChangeTarget (TON-262).
 func (s *Server) handleDeleteProjectFolderPath(w http.ResponseWriter, r *http.Request) {
 	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	folderID := strings.TrimSpace(chi.URLParam(r, "folderId"))
-	targetID := strings.TrimSpace(chi.URLParam(r, "targetId"))
-	tgtCfg, err := s.db.GetTarget(ctx, targetID)
-	if err != nil || !s.canAccessTarget(ctx, auth.FromContext(ctx), tgtCfg) {
-		writeError(w, http.StatusNotFound, "not_found", "target not found")
+	tgtCfg, ok := s.authorizeProjectFolderTarget(w, r, chi.URLParam(r, "targetId"))
+	if !ok {
 		return
 	}
+	ctx := r.Context()
+	folderID := strings.TrimSpace(chi.URLParam(r, "folderId"))
 	_, rows, err := s.folderCount(ctx, proj)
 	if err != nil {
 		handleDBError(w, err, "project not found")
@@ -538,7 +552,7 @@ func (s *Server) handleDeleteProjectFolderPath(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusNotFound, "not_found", "folder not found")
 		return
 	}
-	if err := s.db.DeleteProjectFolderPath(ctx, folderID, targetID); err != nil {
+	if err := s.db.DeleteProjectFolderPath(ctx, folderID, tgtCfg.ID); err != nil {
 		handleDBError(w, err, "folder not found")
 		return
 	}
@@ -562,9 +576,12 @@ func resolveExtraFolders(ctx context.Context, execTarget target.ExecutionTarget,
 		if path == "" || taken.has(path, "") {
 			continue
 		}
-		resolved, physical, remote, exists := resolveFolderOnTarget(ctx, execTarget, path)
-		if !exists {
+		resolved, physical, remote, rerr := resolveFolderOnTarget(ctx, execTarget, path)
+		if errors.Is(rerr, errProjectFolderMissing) {
 			return nil, fmt.Errorf("No folder at %s", path)
+		}
+		if rerr != nil {
+			return nil, rerr
 		}
 		if taken.has(resolved, physical) {
 			continue
