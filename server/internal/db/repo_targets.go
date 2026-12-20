@@ -124,12 +124,15 @@ func (d *DB) ListTargets(ctx context.Context, workspaceID string) ([]protocol.Ex
 		workspaceID = DefaultWorkspaceID
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT id, workspace_id, node_id, name, kind, status, default_cwd,
-			ssh_config, docker_config, harnesses, env, error, is_default,
-			last_probed_at, created_at, updated_at,
-			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), ''),
-			(ssh_key_enc IS NOT NULL)
-		FROM execution_targets WHERE workspace_id = $1 AND kind <> 'cloud' ORDER BY is_default DESC, created_at ASC
+		SELECT t.id, t.workspace_id, t.node_id, t.name, t.kind, t.status, t.default_cwd,
+			t.ssh_config, t.docker_config, t.harnesses, t.env, t.error, t.is_default,
+			t.last_probed_at, t.created_at, t.updated_at,
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = t.id AND m.deleted_at IS NULL LIMIT 1), ''),
+			(t.ssh_key_enc IS NOT NULL)
+		FROM execution_targets t
+		LEFT JOIN nodes n ON n.id = t.node_id
+		WHERE t.workspace_id = $1 AND t.kind <> 'cloud' AND n.revoked_at IS NULL
+		ORDER BY t.is_default DESC, t.created_at ASC
 	`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list targets: %w", err)
@@ -269,9 +272,10 @@ func (d *DB) DeleteTarget(ctx context.Context, id string) error {
 
 	var fallbackID string
 	err = tx.QueryRow(ctx, `
-		SELECT id FROM execution_targets
-		WHERE workspace_id = $1 AND id <> $2
-		ORDER BY (id = $3) DESC, is_default DESC, created_at ASC
+		SELECT t.id FROM execution_targets t
+		LEFT JOIN nodes n ON n.id = t.node_id
+		WHERE t.workspace_id = $1 AND t.id <> $2 AND n.revoked_at IS NULL
+		ORDER BY (t.id = $3) DESC, t.is_default DESC, t.created_at ASC
 		LIMIT 1
 	`, workspaceID, id, DefaultLocalTargetID).Scan(&fallbackID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

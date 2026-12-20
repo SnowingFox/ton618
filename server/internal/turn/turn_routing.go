@@ -202,6 +202,9 @@ func (c *Coordinator) nodeAllowedFor(ctx context.Context, thread protocol.Thread
 	}
 	nodeWS, kind := "", ""
 	if haveRow {
+		if strings.TrimSpace(row.RevokedAt) != "" {
+			return fmt.Errorf("%w: node %s is revoked", ErrNodeNotAllowed, nodeID)
+		}
 		nodeWS, kind = strings.TrimSpace(row.WorkspaceID), strings.TrimSpace(row.Kind)
 	}
 	// The workspace a daemon authenticated as wins over a row it may have registered earlier.

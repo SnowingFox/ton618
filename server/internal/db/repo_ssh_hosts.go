@@ -122,12 +122,13 @@ func (d *DB) SetSSHHostKey(ctx context.Context, targetID string, privateKey []by
 		return protocol.ExecutionTarget{}, fmt.Errorf("seal ssh key: %w", err)
 	}
 	ct, err := d.pool.Exec(ctx, `
-		UPDATE execution_targets SET
+		UPDATE execution_targets t SET
 			ssh_key_enc = $2,
-			ssh_config = COALESCE(ssh_config, '{}'::jsonb)
+			ssh_config = COALESCE(t.ssh_config, '{}'::jsonb)
 				|| jsonb_build_object('hostKey', $3::text, 'hostKeyFingerprint', $4::text, 'keyFingerprint', $5::text),
 			status = 'online', error = '', updated_at = NOW()
-		WHERE id = $1 AND kind = 'ssh'`, targetID, sealed, hostKey, hostKeyFP, keyFP)
+		FROM nodes n
+		WHERE t.id = $1 AND t.kind = 'ssh' AND n.id = t.node_id AND n.revoked_at IS NULL`, targetID, sealed, hostKey, hostKeyFP, keyFP)
 	if err != nil {
 		return protocol.ExecutionTarget{}, fmt.Errorf("set ssh key: %w", err)
 	}
@@ -137,11 +138,15 @@ func (d *DB) SetSSHHostKey(ctx context.Context, targetID string, privateKey []by
 	return d.GetTarget(ctx, targetID)
 }
 
-// OpenSSHHostKey returns an SSH host's private key. ErrSSHKeyUnavailable when none is stored
-// or it can't be opened.
+// OpenSSHHostKey returns an SSH host's private key. ErrNotFound when the target or its SSH node
+// does not exist or has been revoked; ErrSSHKeyUnavailable when none is stored or it can't be opened.
 func (d *DB) OpenSSHHostKey(ctx context.Context, targetID string) ([]byte, error) {
 	var sealed []byte
-	if err := d.pool.QueryRow(ctx, `SELECT ssh_key_enc FROM execution_targets WHERE id = $1 AND kind = 'ssh'`, targetID).Scan(&sealed); err != nil {
+	if err := d.pool.QueryRow(ctx, `
+		SELECT t.ssh_key_enc
+		FROM execution_targets t
+		JOIN nodes n ON n.id = t.node_id
+		WHERE t.id = $1 AND t.kind = 'ssh' AND n.revoked_at IS NULL`, targetID).Scan(&sealed); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -202,25 +207,40 @@ func (d *DB) DeleteSSHHost(ctx context.Context, targetID string) error {
 }
 
 // TouchSSHHost records that the server reached an SSH host (online) or could not (offline).
+// Revoked SSH hosts are never flipped back to online and return ErrNotFound.
 func (d *DB) TouchSSHHost(ctx context.Context, nodeID string, online bool) error {
 	status := protocol.NodeStatusOffline
 	if online {
 		status = protocol.NodeStatusOnline
 	}
 	if online {
-		_, err := d.pool.Exec(ctx, `UPDATE nodes SET status = $2, last_seen_at = $3, updated_at = $3 WHERE id = $1 AND kind = 'ssh'`,
+		ct, err := d.pool.Exec(ctx, `UPDATE nodes SET status = $2, last_seen_at = $3, updated_at = $3 WHERE id = $1 AND kind = 'ssh' AND revoked_at IS NULL`,
 			nodeID, string(status), time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		if ct.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	}
+	ct, err := d.pool.Exec(ctx, `UPDATE nodes SET status = $2, updated_at = NOW() WHERE id = $1 AND kind = 'ssh' AND revoked_at IS NULL`, nodeID, string(status))
+	if err != nil {
 		return err
 	}
-	_, err := d.pool.Exec(ctx, `UPDATE nodes SET status = $2, updated_at = NOW() WHERE id = $1 AND kind = 'ssh'`, nodeID, string(status))
-	return err
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
-// CountSSHHostsNeedingKey counts SSH hosts with no stored key (migrated from ~/.ssh/config).
+// CountSSHHostsNeedingKey counts active (non-revoked) SSH hosts with no stored key (migrated from ~/.ssh/config).
 func (d *DB) CountSSHHostsNeedingKey(ctx context.Context) (total, needKey int, err error) {
 	err = d.pool.QueryRow(ctx, `
-		SELECT COUNT(*), COUNT(*) FILTER (WHERE ssh_key_enc IS NULL)
-		FROM execution_targets WHERE kind = 'ssh'`).Scan(&total, &needKey)
+		SELECT COUNT(*), COUNT(*) FILTER (WHERE t.ssh_key_enc IS NULL)
+		FROM execution_targets t
+		LEFT JOIN nodes n ON n.id = t.node_id
+		WHERE t.kind = 'ssh' AND n.revoked_at IS NULL`).Scan(&total, &needKey)
 	return total, needKey, err
 }
 

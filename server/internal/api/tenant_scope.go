@@ -580,8 +580,12 @@ func (s *Server) requireWorkspaceConfigAdmin(w http.ResponseWriter, r *http.Requ
 }
 
 // canAccessNode checks whether caller may see or execute on a node row.
-// Shared workspace nodes & machines: any workspace member. Personal devices: owner only.
+// Revoked nodes are unusable by everyone. Shared workspace nodes & machines: any workspace member.
+// Personal devices: owner only.
 func (s *Server) canAccessNode(p auth.Principal, n protocol.NodeInfo) bool {
+	if strings.TrimSpace(n.RevokedAt) != "" {
+		return false
+	}
 	// TON-114: in jwt mode a node with no workspace, or a caller with none, matches nothing.
 	if strings.TrimSpace(n.WorkspaceID) == "" {
 		if s.cfg.AuthMode == "jwt" {

@@ -372,23 +372,7 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
 
-	var remote *RemoteDaemonNode
-	remote = NewRemoteDaemonNode(conn, info, func(disconnectedID string) {
-		h.mu.Lock()
-		if cur, ok := h.nodes[disconnectedID]; ok && cur == remote {
-			delete(h.nodes, disconnectedID)
-			delete(h.identities, disconnectedID)
-		}
-		h.mu.Unlock()
-
-		if fn := h.nodeChangeFn(); fn != nil {
-			offline := remote.Info()
-			offline.Status = protocol.NodeStatusOffline
-			fn(offline)
-		}
-	})
-
-	remote.setFrameHandler(func(f Frame) (any, error) {
+	frameHandler := func(f Frame) (any, error) {
 		h.mu.RLock()
 		fh := h.frameHandler
 		h.mu.RUnlock()
@@ -396,7 +380,27 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 			return nil, errors.New("no handler for " + f.Type)
 		}
 		return fh(identity, f)
-	})
+	}
+	onDisconnect := func(r *RemoteDaemonNode) {
+		disconnectedID := r.Info().ID
+		h.mu.Lock()
+		removed := false
+		if cur, ok := h.nodes[disconnectedID]; ok && cur == r {
+			delete(h.nodes, disconnectedID)
+			delete(h.identities, disconnectedID)
+			removed = true
+		}
+		h.mu.Unlock()
+
+		if removed {
+			if fn := h.nodeChangeFn(); fn != nil {
+				offline := r.Info()
+				offline.Status = protocol.NodeStatusOffline
+				fn(offline)
+			}
+		}
+	}
+	remote := NewRemoteDaemonNode(conn, info, frameHandler, onDisconnect)
 
 	h.mu.Lock()
 	var replaced *RemoteDaemonNode
@@ -416,6 +420,8 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if fn := h.nodeChangeFn(); fn != nil {
 		fn(info)
 	}
+
+	remote.Start()
 }
 
 // ErrNodeUnavailable means the node a target (or request) names is not connected. Callers
