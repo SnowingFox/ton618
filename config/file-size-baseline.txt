@@ -112,7 +112,6 @@ server/internal/api/handlers_outcomes.go 1788
 server/internal/api/handlers_projects_overview.go 618
 server/internal/api/handlers_prs.go 783
 server/internal/api/handlers_targets.go 668
-server/internal/api/handlers_threads.go 2275
 server/internal/api/router.go 1180
 server/internal/auth/service.go 868
 server/internal/automations/service.go 949
