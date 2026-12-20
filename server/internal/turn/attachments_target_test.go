@@ -125,8 +125,11 @@ func TestMaterializeBlobOnTargetRemoteLocalKindDoesNotLeakToServerTmp(t *testing
 		t.Fatalf("expected 1 ExecStream write on remote target, got %d", len(remote.stagedWrites))
 	}
 	for cmd, data := range remote.stagedWrites {
-		if !strings.Contains(cmd, "mkdir -p -m 700") || !strings.Contains(cmd, remotePath) {
-			t.Fatalf("remote staging command missing 0700 or target path: %s", cmd)
+		if strings.Contains(cmd, "mkdir -p") {
+			t.Fatalf("remote staging must NOT use mkdir -p (YM-255-1): %s", cmd)
+		}
+		if !strings.Contains(cmd, "O_NOFOLLOW") || !strings.Contains(cmd, "mkdir -m 700") || !strings.Contains(cmd, filepath.Base(remotePath)) {
+			t.Fatalf("remote staging command missing no-follow/0700 or target file: %s", cmd)
 		}
 		if !bytes.Equal(data, payload) {
 			t.Fatalf("remote staged bytes mismatch: got %q want %q", data, payload)
@@ -134,8 +137,8 @@ func TestMaterializeBlobOnTargetRemoteLocalKindDoesNotLeakToServerTmp(t *testing
 	}
 	cleanupRemote(ctx)
 	cleanupRemote(ctx) // idempotent
-	if len(remote.cleanupCmds) != 1 || !strings.Contains(remote.cleanupCmds[0], "rm -rf -- ") || !strings.Contains(remote.cleanupCmds[0], filepath.Dir(remotePath)) {
-		t.Fatalf("expected single remote rm -rf cleanup, got %v", remote.cleanupCmds)
+	if len(remote.cleanupCmds) != 1 || !strings.Contains(remote.cleanupCmds[0], "rm -rf -- ") || !strings.Contains(remote.cleanupCmds[0], filepath.Base(filepath.Dir(remotePath))) {
+		t.Fatalf("expected single remote rm -rf cleanup for %s, got %v", filepath.Dir(remotePath), remote.cleanupCmds)
 	}
 
 	// 2. Host-local *target.LocalTarget writes with 0700/0600 perms and cleans up cleanly.
@@ -174,5 +177,61 @@ func TestTurnResourcesCleanupRunsLIFOAndLateAddRunsImmediately(t *testing.T) {
 	res.addCleanup(func(context.Context) { lateRan = true })
 	if !lateRan {
 		t.Fatal("cleanup registered after release must run immediately instead of leaking")
+	}
+}
+
+func TestMaterializeBlobOnTargetRejectsSymlinkedThreadDir(t *testing.T) {
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalFS: %v", err)
+	}
+	blobKey := "attachments/ws-1/sha-sym"
+	if _, err := blobs.Put(ctx, blobKey, strings.NewReader("secret-attachment")); err != nil {
+		t.Fatal(err)
+	}
+	row := protocol.UploadedAttachment{
+		ID:          "att-sym-1",
+		WorkspaceID: "ws-1",
+		BlobKey:     blobKey,
+		Filename:    "doc.txt",
+		MimeType:    "text/plain",
+		SizeBytes:   17,
+	}
+
+	// Isolate TMPDIR so the test never collides with real /tmp state while exercising os.TempDir().
+	fakeTmp := t.TempDir()
+	t.Setenv("TMPDIR", fakeTmp)
+	victim := t.TempDir()
+	keep := filepath.Join(victim, "keep.txt")
+	if err := os.WriteFile(keep, []byte("untouched"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: Pre-created symlink at <TMPDIR>/ton618-attachments -> victim.
+	if err := os.Symlink(victim, filepath.Join(fakeTmp, "ton618-attachments")); err != nil {
+		t.Fatal(err)
+	}
+	localTgt := target.NewLocalTarget(t.TempDir(), "", nil)
+	if _, _, err := materializeBlobOnTarget(ctx, blobs, row, "thr-sym-root", localTgt); err == nil || !strings.Contains(err.Error(), "symlinks") {
+		t.Fatalf("expected symlink rejection on root ton618-attachments symlink, got %v", err)
+	}
+	if entries, _ := os.ReadDir(victim); len(entries) != 1 || entries[0].Name() != "keep.txt" {
+		t.Fatalf("victim dir mutated via root symlink: %v", entries)
+	}
+
+	// Case 2: Real root dir, pre-created symlink at <TMPDIR>/ton618-attachments/thr-sym-child -> victim.
+	_ = os.Remove(filepath.Join(fakeTmp, "ton618-attachments"))
+	if err := os.Mkdir(filepath.Join(fakeTmp, "ton618-attachments"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(fakeTmp, "ton618-attachments", "thr-sym-child")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := materializeBlobOnTarget(ctx, blobs, row, "thr-sym-child", localTgt); err == nil || !strings.Contains(err.Error(), "symlinks") {
+		t.Fatalf("expected symlink rejection on thread dir symlink, got %v", err)
+	}
+	if entries, _ := os.ReadDir(victim); len(entries) != 1 || entries[0].Name() != "keep.txt" {
+		t.Fatalf("victim dir mutated via thread dir symlink: %v", entries)
 	}
 }

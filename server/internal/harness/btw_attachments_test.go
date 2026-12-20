@@ -53,7 +53,7 @@ func newBtwExecRecorder(response string) *btwExecRecorder {
 }
 
 func (r *btwExecRecorder) ExecOnce(ctx context.Context, req target.ExecRequest) (*target.ExecResult, error) {
-	if req.Shell && strings.HasPrefix(strings.TrimSpace(req.Command), "rm -rf -- ") {
+	if req.Shell && strings.Contains(req.Command, "rm -rf -- ") {
 		r.mu.Lock()
 		r.cleanupReqs = append(r.cleanupReqs, req)
 		r.mu.Unlock()

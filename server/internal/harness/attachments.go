@@ -405,13 +405,13 @@ func WriteTempImageFilesOnTarget(ctx context.Context, execTarget target.Executio
 		return nil, func() {}, errors.New("execution target is required")
 	}
 
-	remoteDir := "/tmp/ton618-img-" + uuid.NewString()
+	remoteSubDirs := []string{"ton618-img-" + uuid.NewString()}
 	var once sync.Once
 	cleanup := func() {
 		once.Do(func() {
 			cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			_ = target.RemoveDir(cleanCtx, execTarget, remoteDir, "")
+			_ = target.RemoveDirUnder(cleanCtx, execTarget, "/tmp", remoteSubDirs, false)
 		})
 	}
 	paths := make([]string, 0, len(images))
@@ -421,7 +421,7 @@ func WriteTempImageFilesOnTarget(ctx context.Context, execTarget target.Executio
 			ext = ".png"
 		}
 		fileName := fmt.Sprintf("image-%02d%s", i+1, ext)
-		fp, err := target.WriteFileStream(ctx, execTarget, remoteDir, fileName, bytes.NewReader(img.Bytes))
+		fp, err := target.WriteFileStreamUnder(ctx, execTarget, "/tmp", remoteSubDirs, fileName, bytes.NewReader(img.Bytes))
 		if err != nil {
 			cleanup()
 			return nil, func() {}, fmt.Errorf("stage temp image %s on target: %w", fileName, err)

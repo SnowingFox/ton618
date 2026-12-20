@@ -354,36 +354,26 @@ func materializeBlobOnTarget(
 	threadSeg := safePathSegment(threadID)
 	stageSeg := "stage-" + uuid.NewString()[:8]
 
-	var threadDir, stageDir string
+	baseDir := "/tmp"
 	if target.IsHostLocal(execTarget) {
-		rootDir := filepath.Join(os.TempDir(), "ton618-attachments")
-		if err := os.MkdirAll(rootDir, 0o700); err != nil {
-			return "", nil, err
-		}
-		_ = os.Chmod(rootDir, 0o700)
-		threadDir = filepath.Join(rootDir, threadSeg)
-		if err := os.MkdirAll(threadDir, 0o700); err != nil {
-			return "", nil, err
-		}
-		_ = os.Chmod(threadDir, 0o700)
-		stageDir = filepath.Join(threadDir, stageSeg)
-	} else {
-		threadDir = "/tmp/ton618-attachments/" + threadSeg
-		stageDir = threadDir + "/" + stageSeg
+		baseDir = os.TempDir()
 	}
+	subDirs := []string{"ton618-attachments", threadSeg, stageSeg}
 
-	dstPath, err := target.WriteFileStream(ctx, execTarget, stageDir, fileName, rc)
+	dstPath, err := target.WriteFileStreamUnder(ctx, execTarget, baseDir, subDirs, fileName, rc)
 	if err != nil {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = target.RemoveDir(cleanCtx, execTarget, stageDir, threadDir)
-		cancel()
+		if !errors.Is(err, target.ErrSymlinkRejected) {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_ = target.RemoveDirUnder(cleanCtx, execTarget, baseDir, subDirs, true)
+			cancel()
+		}
 		return "", nil, err
 	}
 	var once sync.Once
 	cleanup := func(cleanCtx context.Context) {
 		once.Do(func() {
-			if err := target.RemoveDir(cleanCtx, execTarget, stageDir, threadDir); err != nil {
-				log.Printf("attachments: cleanup staged dir %s on target %s: %v", stageDir, execTarget.Kind(), err)
+			if err := target.RemoveDirUnder(cleanCtx, execTarget, baseDir, subDirs, true); err != nil {
+				log.Printf("attachments: cleanup staged dir %s on target %s: %v", strings.Join(subDirs, "/"), execTarget.Kind(), err)
 			}
 		})
 	}

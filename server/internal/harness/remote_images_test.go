@@ -127,7 +127,10 @@ func TestWriteTempImageFilesOnTargetRemoteVsHostLocal(t *testing.T) {
 		t.Fatalf("expected 1 ExecStream stage call on remote target, got %d", len(remote.stagedFiles))
 	}
 	for cmd, data := range remote.stagedFiles {
-		if !strings.Contains(cmd, "mkdir -p -m 700") || !strings.Contains(cmd, paths[0]) {
+		if strings.Contains(cmd, "mkdir -p") {
+			t.Fatalf("remote image staging must NOT use mkdir -p (YM-255-1): %s", cmd)
+		}
+		if !strings.Contains(cmd, "O_NOFOLLOW") || !strings.Contains(cmd, "mkdir -m 700") || !strings.Contains(cmd, filepath.Base(paths[0])) {
 			t.Fatalf("unexpected remote stage command: %s", cmd)
 		}
 		if !bytes.Equal(data, rawPNG) {
@@ -137,7 +140,7 @@ func TestWriteTempImageFilesOnTargetRemoteVsHostLocal(t *testing.T) {
 	cleanup()
 	// Calling cleanup twice is idempotent (only 1 remote rm -rf RPC).
 	cleanup()
-	if len(remote.cleanedCmds) != 1 || !strings.Contains(remote.cleanedCmds[0], "rm -rf -- ") || !strings.Contains(remote.cleanedCmds[0], filepath.Dir(paths[0])) {
+	if len(remote.cleanedCmds) != 1 || !strings.Contains(remote.cleanedCmds[0], "rm -rf -- ") || !strings.Contains(remote.cleanedCmds[0], filepath.Base(filepath.Dir(paths[0]))) {
 		t.Fatalf("expected single remote rm -rf cleanup for %s, got %v", filepath.Dir(paths[0]), remote.cleanedCmds)
 	}
 
