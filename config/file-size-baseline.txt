@@ -20,7 +20,7 @@ apps/desktop/src/main/index.ts 721
 apps/desktop/src/main/updater.ts 992
 apps/site/components/site/hero-app/app-window.tsx 755
 apps/site/components/site/mini-ui.tsx 657
-packages/core/protocol/targets.ts 693
+packages/core/protocol/targets.ts 663
 packages/core/queries/issues.ts 683
 packages/core/queries/keys.ts 1045
 packages/core/queries/machines.ts 689
@@ -53,7 +53,7 @@ packages/views/model-picker/model-picker.tsx 1118
 packages/views/onboarding/onboarding-page.tsx 1870
 packages/views/outcomes/outcome-action-card.tsx 827
 packages/views/outcomes/outcome-detail.tsx 940
-packages/views/projects/new-project-dialog.tsx 1747
+packages/views/projects/new-project-dialog.tsx 1698
 packages/views/projects/project-detail-page.tsx 1101
 packages/views/projects/project-environment-tab.tsx 935
 packages/views/settings/mcp-settings.tsx 868
@@ -68,7 +68,7 @@ packages/views/thread/git-diff-drawer.tsx 1066
 packages/views/thread/inbound-message.tsx 669
 packages/views/thread/question-tray.tsx 768
 packages/views/thread/subagent-side-view.tsx 1431
-packages/views/thread/thread-page.tsx 2823
+packages/views/thread/thread-page.tsx 2821
 packages/views/thread/transcript-list.tsx 738
 packages/views/thread/transcript-model.test.ts 1517
 packages/views/thread/transcript-steps.tsx 809
@@ -82,7 +82,7 @@ packages/views/workspace-panel/integrations-tab.tsx 818
 packages/views/workspace-panel/issue-model.ts 721
 packages/views/workspace-panel/issue-primitives.tsx 836
 packages/views/workspace-panel/setup-tab.tsx 1027
-packages/views/workspace-panel/shell-tab.tsx 730
+packages/views/workspace-panel/shell-tab.tsx 727
 packages/views/workspace-panel/workspace-panel-store.ts 827
 packages/views/workspace-panel/workspace-panel.tsx 632
 server/cmd/ton618-daemon/pair.go 607
@@ -105,9 +105,9 @@ server/internal/api/handlers_integrations.go 778
 server/internal/api/handlers_issues.go 948
 server/internal/api/handlers_nodes_providers.go 1124
 server/internal/api/handlers_projects_overview.go 618
-server/internal/api/handlers_prs.go 783
+server/internal/api/handlers_prs.go 775
 server/internal/api/handlers_targets.go 668
-server/internal/api/router.go 1180
+server/internal/api/router.go 1177
 server/internal/auth/service.go 868
 server/internal/automations/service.go 949
 server/internal/billing/service.go 1165
@@ -146,7 +146,6 @@ server/internal/sandbox/providers/e2b/envd.go 769
 server/internal/sandbox/providers/fake/fake.go 681
 server/internal/sandbox/providers/fake/vnc.go 756
 server/internal/sandbox/service_test.go 1393
-server/internal/target/dirs_branches.go 654
 server/internal/target/ssh.go 631
 server/internal/target/target.go 604
 server/internal/telemetry/query.go 911
