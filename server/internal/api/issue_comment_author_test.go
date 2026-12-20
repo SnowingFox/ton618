@@ -340,14 +340,14 @@ func TestIssueCommentAuthorIsTheCaller(t *testing.T) {
 	wantAuthor("alice acting as her crew", c, protocol.IssueActorThread, crew.ID, "Alice crew")
 	noWake("device CLI agent comment")
 
-	// 7. A comment never wakes a thread the commenter cannot see: carol @mentions nothing she can
-	// reach once the issue is assigned to alice's private thread.
+	// 7. An issue assigned to alice's private thread is hidden (404) from carol (TON-261) and
+	// never wakes the private thread; even mentioning the private thread on a visible issue never wakes it.
 	if _, err := store.Pool().Exec(ctx, `UPDATE issues SET assigned_thread_id = $2, captain_id = NULL WHERE id = $1`, iss.ID, private.ID); err != nil {
 		t.Fatalf("reassign: %v", err)
 	}
 	code, _ = post(carolTok, map[string]any{"body": "poke the private thread"})
-	if code != http.StatusCreated {
-		t.Fatalf("carol private poke: %d", code)
+	if code != http.StatusNotFound {
+		t.Fatalf("carol private poke: %d, want 404", code)
 	}
 	noWake("carol on a private thread")
 

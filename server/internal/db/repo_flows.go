@@ -44,8 +44,12 @@ type FlowFilter struct {
 	// IssueID matches flows with a step linked to that issue.
 	IssueID string
 	// IDs restricts to these flows (an outcome's plan).
-	IDs   []string
-	Limit int
+	IDs []string
+	// EnforceVisibility filters out flows whose captain is private to another user (TON-255).
+	EnforceVisibility bool
+	ViewerUserID      string
+	ViewerThreadID    string
+	Limit             int
 }
 
 // FlowStepInput is a resolved step spec (issue/thread are ids; "-" clears on apply).
@@ -148,6 +152,18 @@ func (d *DB) ListFlows(ctx context.Context, filter FlowFilter) ([]protocol.Flow,
 	}
 	if len(filter.IDs) > 0 {
 		conds = append(conds, "f.id = ANY("+addArg(filter.IDs)+")")
+	}
+	if filter.EnforceVisibility {
+		viewer := addArg(strings.TrimSpace(filter.ViewerUserID))
+		turnTh := addArg(strings.TrimSpace(filter.ViewerThreadID))
+		conds = append(conds, fmt.Sprintf(
+			`EXISTS (SELECT 1 FROM threads cap WHERE cap.id = f.captain_id AND (`+
+				`cap.visibility <> 'private' `+
+				`OR COALESCE(cap.created_by_user_id, '') = '' `+
+				`OR (%s <> '' AND (cap.created_by_user_id = %s OR %s = ANY(cap.editor_user_ids))) `+
+				`OR (%s <> '' AND cap.id = %s)))`,
+			viewer, viewer, viewer, turnTh, turnTh,
+		))
 	}
 	limit := filter.Limit
 	if limit <= 0 {
@@ -1350,109 +1366,4 @@ func containsString(list []string, s string) bool {
 		}
 	}
 	return false
-}
-
-// ListActiveFlowsForIdleSweep returns active flows in every workspace, hydrated (so steps carry
-// Idle), for the idle-step nudge (TON-205). Bounded: a flow is a readable plan, and a server
-// carries few active ones.
-func (d *DB) ListActiveFlowsForIdleSweep(ctx context.Context, limit int) ([]protocol.Flow, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 500
-	}
-	rows, err := d.pool.Query(ctx, `SELECT `+flowSelectCols+` `+flowFromJoin+`
-		WHERE f.state = 'active'
-		ORDER BY f.updated_at DESC, f.number DESC
-		LIMIT $1`, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list active flows: %w", err)
-	}
-	var out []protocol.Flow
-	for rows.Next() {
-		f, err := scanFlow(rows)
-		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan flow: %w", err)
-		}
-		out = append(out, f)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate flows: %w", err)
-	}
-	if err := d.hydrateFlows(ctx, out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// FlowIdleClaim is one idle step the sweep wants to nudge about: its key and the start of its
-// idle window (the step's last activity).
-type FlowIdleClaim struct {
-	Key   string
-	Since time.Time
-}
-
-// ClaimFlowIdleNudges records a nudge for each idle step that is due and returns the keys it
-// claimed (TON-205). A step is due once per idle window: the window starts at the step's last
-// activity, so any change on the step, its issue or its crew opens a new one. A person talking
-// to the captain (humanAt) after the last nudge re-arms it, due again once the step has stayed
-// idle for `after` past that turn. The flow row lock makes the claim atomic across server
-// generations; the nudge leaves a `step_idle` event in the flow's timeline and touches neither
-// the flow's nor the step's updated_at, so it never resets the clock.
-func (d *DB) ClaimFlowIdleNudges(ctx context.Context, flowID string, claims []FlowIdleClaim, humanAt, now time.Time, after time.Duration) ([]string, error) {
-	if len(claims) == 0 {
-		return nil, nil
-	}
-	ctx = WithIssueActor(ctx, IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
-	tx, w, err := d.beginFlowWrite(ctx, flowID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var claimed []string
-	for _, c := range claims {
-		key := NormalizeFlowStepKey(c.Key)
-		if key == "" {
-			continue
-		}
-		var last *time.Time
-		if err := tx.QueryRow(ctx, `SELECT MAX(created_at) FROM flow_events
-			WHERE flow_id = $1 AND kind = $2 AND step_key = $3 AND created_at >= $4`,
-			flowID, string(protocol.FlowEventStepIdle), key, c.Since).Scan(&last); err != nil {
-			return nil, fmt.Errorf("check idle nudge: %w", err)
-		}
-		if !FlowIdleNudgeDue(last, humanAt, now, after) {
-			continue
-		}
-		if err := w.emit(ctx, protocol.FlowEventStepIdle, key, "", formatTS(c.Since)); err != nil {
-			return nil, err
-		}
-		claimed = append(claimed, key)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit idle nudges: %w", err)
-	}
-	return claimed, nil
-}
-
-// FlowIdleNudgeDue: an idle step not yet nudged in its window is due; one already nudged is due
-// again only after a person talked to the captain since, and the step stayed idle `after` past it.
-func FlowIdleNudgeDue(lastNudge *time.Time, humanAt, now time.Time, after time.Duration) bool {
-	if lastNudge == nil {
-		return true
-	}
-	return humanAt.After(*lastNudge) && now.Sub(humanAt) >= after
-}
-
-// LastHumanTurnAt is when a person last started a turn on the thread (turns without a source:
-// no wake, crew update, automation or connector). Zero when none.
-func (d *DB) LastHumanTurnAt(ctx context.Context, threadID string) (time.Time, error) {
-	var at *time.Time
-	if err := d.pool.QueryRow(ctx, `SELECT MAX(created_at) FROM turns WHERE thread_id = $1 AND source IS NULL`, threadID).Scan(&at); err != nil {
-		return time.Time{}, fmt.Errorf("last human turn: %w", err)
-	}
-	if at == nil {
-		return time.Time{}, nil
-	}
-	return *at, nil
 }

@@ -55,88 +55,14 @@ func (s *Server) canAnswerIssue(r *http.Request, iss protocol.Issue) (allowed bo
 	if s.issueActor(r).Kind != protocol.IssueActorUser {
 		return false, false
 	}
-	if p.Kind == auth.PrincipalLocalOwner {
-		return true, false
-	}
 	return s.canHumanEditIssue(ctx, p, iss)
-}
-
-// canHumanEditIssue enforces edit permission for a human workspace member on iss.
-//   - Workspace isolation is already enforced by GetIssue(ctx, wsID, id).
-//   - If iss belongs to a captain, the caller must be able to see that captain (else 404) and
-//     must be allowed to write the captain (creator/editor), a workspace admin, or allowed to
-//     write the issue's assigned thread.
-//   - Else if iss has an assigned thread, the same rule applies to that thread.
-//   - Else (unassigned, captain-less workspace issue), any workspace member with write scope may edit.
-func (s *Server) canHumanEditIssue(ctx context.Context, p auth.Principal, iss protocol.Issue) (allowed bool, notFound bool) {
-	if s.db == nil {
-		return true, false
-	}
-	if capID := strings.TrimSpace(iss.CaptainID); capID != "" {
-		if capTh, err := s.db.GetThread(ctx, capID); err == nil {
-			if !s.canAccessThread(p, capTh) {
-				return false, true
-			}
-			if isWorkspaceAdmin(p) || s.canWriteThread(ctx, p, capTh) {
-				return true, false
-			}
-			if aid := strings.TrimSpace(iss.AssignedThreadID); aid != "" {
-				if ath, aErr := s.db.GetThread(ctx, aid); aErr == nil && s.canWriteThread(ctx, p, ath) {
-					return true, false
-				}
-			}
-			return false, false
-		}
-	}
-	if aid := strings.TrimSpace(iss.AssignedThreadID); aid != "" {
-		if ath, err := s.db.GetThread(ctx, aid); err == nil {
-			if !s.canAccessThread(p, ath) {
-				return false, true
-			}
-			return isWorkspaceAdmin(p) || s.canWriteThread(ctx, p, ath), false
-		}
-	}
-	return true, false
 }
 
 // canAskIssue reports whether r's caller may post a structured "Needs you" ask on iss.
-// Both turn tokens (captains/crew) and humans who can edit the issue may ask.
+// Both turn tokens (scoped to their own captain / assigned issues) and humans who can edit the
+// issue may ask.
 func (s *Server) canAskIssue(r *http.Request, iss protocol.Issue) (allowed bool, notFound bool) {
-	ctx := r.Context()
-	p := auth.FromContext(ctx)
-	if p.Kind == auth.PrincipalLocalOwner {
-		return true, false
-	}
-	if p.Kind == auth.PrincipalTurn {
-		if capID := strings.TrimSpace(iss.CaptainID); capID != "" && s.db != nil {
-			if capTh, err := s.db.GetThread(ctx, capID); err == nil {
-				if p.ThreadID == capTh.ID || s.canAccessThread(p, capTh) {
-					return true, false
-				}
-				if selfTh, sErr := s.db.GetThread(ctx, p.ThreadID); sErr == nil && strings.TrimSpace(selfTh.CaptainID) == capTh.ID {
-					return true, false
-				}
-				return false, true
-			}
-		}
-		return true, false
-	}
-	// Acting-thread local/user CLI: allow if the acting thread belongs to the issue's captain or caller can edit.
-	if actor := s.issueActor(r); actor.Kind != protocol.IssueActorUser && actor.ID != "" && s.db != nil {
-		if capID := strings.TrimSpace(iss.CaptainID); capID != "" {
-			if capTh, err := s.db.GetThread(ctx, capID); err == nil {
-				if actor.ID == capTh.ID || s.canAccessThread(p, capTh) {
-					return true, false
-				}
-				if selfTh, sErr := s.db.GetThread(ctx, actor.ID); sErr == nil && strings.TrimSpace(selfTh.CaptainID) == capTh.ID {
-					return true, false
-				}
-				return false, true
-			}
-		}
-		return true, false
-	}
-	return s.canHumanEditIssue(ctx, p, iss)
+	return s.canWriteIssue(r, iss)
 }
 
 func (s *Server) annotateIssueDetailPermissions(r *http.Request, detail *protocol.IssueDetail) {

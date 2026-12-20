@@ -340,48 +340,6 @@ func NewServer(deps Dependencies) *Server {
 	return s
 }
 
-func (s *Server) listOpenIssuesForBot(ctx context.Context, workspaceID, projectID, captainID string) ([]protocol.Issue, error) {
-	if s.db == nil {
-		return nil, nil
-	}
-	if workspaceID == "" {
-		workspaceID = s.workspaceID
-	}
-	const maxBotOpenIssues = 25
-	seen := make(map[string]bool)
-	out := make([]protocol.Issue, 0, maxBotOpenIssues)
-	appendUnique := func(items []protocol.Issue) {
-		for _, iss := range items {
-			if seen[iss.ID] || len(out) >= maxBotOpenIssues {
-				continue
-			}
-			seen[iss.ID] = true
-			out = append(out, iss)
-		}
-	}
-	if strings.TrimSpace(captainID) != "" {
-		if items, err := s.db.ListIssues(ctx, db.IssueFilter{
-			WorkspaceID: workspaceID,
-			CaptainID:   captainID,
-			Status:      "open",
-			Limit:       maxBotOpenIssues,
-		}); err == nil {
-			appendUnique(items)
-		}
-	}
-	if strings.TrimSpace(projectID) != "" && len(out) < maxBotOpenIssues {
-		if items, err := s.db.ListIssues(ctx, db.IssueFilter{
-			WorkspaceID: workspaceID,
-			ProjectID:   projectID,
-			Status:      "open",
-			Limit:       maxBotOpenIssues,
-		}); err == nil {
-			appendUnique(items)
-		}
-	}
-	return out, nil
-}
-
 // ResolveModelRoute inspects cached/live provider discovery and DB provider_configs
 // so the turn Coordinator receives clean per-turn Magpie/BYOK routing metadata.
 func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {

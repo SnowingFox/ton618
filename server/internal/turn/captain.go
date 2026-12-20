@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/bothome"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -179,22 +180,27 @@ func CrewFlowBrief(refs []db.FlowStepRef) string {
 	if len(refs) == 0 {
 		return ""
 	}
-	var sb strings.Builder
-	sb.WriteString("## Flow")
+	var lines []string
+	overflow := ""
 	for i, r := range refs {
 		if i >= 3 {
-			sb.WriteString(fmt.Sprintf("\n- ... and %d more flow steps", len(refs)-i))
+			overflow = fmt.Sprintf("\n- ... and %d more flow steps", len(refs)-i)
 			break
 		}
-		line := fmt.Sprintf("\n- You are step `%s` (%s) of `%s` %s.", r.StepKey, collapseCaptainPreview(r.StepTitle, 80), r.FlowCode, collapseCaptainPreview(r.FlowTitle, 80))
+		line := fmt.Sprintf("- You are step `%s` (%s) of `%s` %s.", r.StepKey, collapseCaptainPreview(r.StepTitle, 80), r.FlowCode, collapseCaptainPreview(r.FlowTitle, 80))
 		if len(r.After) > 0 {
 			line += " After: " + strings.Join(r.After, ", ") + "."
 		}
 		if len(r.Next) > 0 {
 			line += " Waiting on you: " + strings.Join(r.Next, ", ") + "."
 		}
-		sb.WriteString(line)
+		lines = append(lines, line)
 	}
+	var sb strings.Builder
+	sb.WriteString("## Flow\n\n")
+	sb.WriteString(FlowBriefDataLabel + "\n")
+	sb.WriteString(bothome.FenceQuoted(strings.Join(lines, "\n")))
+	sb.WriteString(overflow)
 	sb.WriteString("\nYour step's status follows your issue and this thread. Only your captain changes the plan: if it should change (a new piece of work, a split, a step no longer needed), propose it with `ton flows propose " + refs[0].FlowCode + " '<what>' --detail '<why>'`. Note progress on your own step with `ton flows step note " + refs[0].FlowCode + " " + refs[0].StepKey + " '...'`. " + CrewFlowStepOutcomeLine)
 	return sb.String()
 }

@@ -173,7 +173,7 @@ func (s *Server) handleLinkOutcome(w http.ResponseWriter, r *http.Request) {
 	}
 	if ref := strings.TrimSpace(in.Issue); ref != "" {
 		iss, err := s.db.GetIssue(r.Context(), wsID, ref)
-		if err != nil {
+		if err != nil || !s.canAccessIssue(r.Context(), auth.FromContext(r.Context()), iss) {
 			writeError(w, http.StatusBadRequest, "validation_error", "issue "+ref+" not found")
 			return
 		}

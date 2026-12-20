@@ -17,189 +17,15 @@ import (
 )
 
 // Flows: a captain's drawn plan for one owner request (`ton flows`). Steps link to issues and
-// crew threads; their status is derived at read time. Workspace-scoped like issues; agents
-// may edit only flows of their own captain (the captain itself, its crew, its integration
-// threads); only people may delete.
-
-func (s *Server) broadcastFlowEvent(evType, workspaceID, flowID string, flow *protocol.Flow) {
-	if s.realtimeHub == nil {
-		return
-	}
-	var cp *protocol.Flow
-	if flow != nil {
-		v := *flow
-		cp = &v
-	}
-	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		WorkspaceID: workspaceID,
-		Type:        evType,
-		FlowID:      flowID,
-		Flow:        cp,
-	})
-}
-
-func writeFlowError(w http.ResponseWriter, err error, notFound string) {
-	if db.IsFlowValidationError(err) {
-		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
-		return
-	}
-	handleDBError(w, err, notFound)
-}
-
-// actingThread is the agent thread behind the request (turn token's thread, or the CLI's
-// acting-thread header for local-owner agents); "" for people.
-func (s *Server) actingThread(r *http.Request) (protocol.Thread, bool) {
-	p := auth.FromContext(r.Context())
-	id := ""
-	switch {
-	case p.Kind == auth.PrincipalTurn && p.ThreadID != "":
-		id = p.ThreadID
-	case p.Kind == auth.PrincipalLocalOwner:
-		id = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
-	}
-	if id == "" || s.db == nil {
-		return protocol.Thread{}, false
-	}
-	th, err := s.db.GetThread(r.Context(), id)
-	if err != nil {
-		return protocol.Thread{}, false
-	}
-	return th, true
-}
-
-// captainOf returns the captain an agent thread works for (itself when it is one).
-func captainOf(th protocol.Thread) string {
-	switch {
-	case th.IsCaptain:
-		return th.ID
-	case th.IntegrationBotID != "":
-		return th.IntegrationBotID
-	default:
-		return th.CaptainID
-	}
-}
-
-// flowRole is how the caller relates to a flow: the owner (a person) and the captain (and its
-// integration threads, which act as the captain) shape the plan; crew of that captain may only
-// propose changes and note progress on their own step; anyone else may only read.
-type flowRole int
-
-const (
-	flowRoleNone flowRole = iota
-	flowRoleCrew
-	flowRoleCaptain
-)
-
-func (s *Server) flowRoleOf(r *http.Request, flow protocol.Flow) (flowRole, protocol.Thread) {
-	th, ok := s.actingThread(r)
-	if !ok {
-		if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
-			return flowRoleNone, protocol.Thread{}
-		}
-		return flowRoleCaptain, protocol.Thread{} // the owner
-	}
-	switch {
-	case th.ID == flow.CaptainID || (th.IntegrationBotID != "" && th.IntegrationBotID == flow.CaptainID):
-		return flowRoleCaptain, th
-	case th.CaptainID == flow.CaptainID:
-		return flowRoleCrew, th
-	default:
-		return flowRoleNone, th
-	}
-}
-
-func (s *Server) mayEditFlow(r *http.Request, flow protocol.Flow) bool {
-	role, _ := s.flowRoleOf(r, flow)
-	return role == flowRoleCaptain
-}
-
-func (s *Server) loadFlow(w http.ResponseWriter, r *http.Request) (protocol.Flow, bool) {
-	ref := strings.TrimSpace(chi.URLParam(r, "id"))
-	f, err := s.db.GetFlow(r.Context(), s.callerWorkspaceID(r), ref)
-	if err != nil {
-		handleDBError(w, err, "flow not found")
-		return protocol.Flow{}, false
-	}
-	return f, true
-}
-
-func (s *Server) loadEditableFlow(w http.ResponseWriter, r *http.Request) (protocol.Flow, bool) {
-	f, ok := s.loadFlow(w, r)
-	if !ok {
-		return f, false
-	}
-	if !s.mayEditFlow(r, f) {
-		msg := "only " + f.Code + "'s captain or the owner may change the plan"
-		if role, _ := s.flowRoleOf(r, f); role == flowRoleCrew {
-			msg += "; crew propose instead: `ton flows propose " + f.Code + " '<what and why>'`"
-		}
-		writeError(w, http.StatusForbidden, "forbidden", msg)
-		return protocol.Flow{}, false
-	}
-	return f, true
-}
-
-// resolveFlowSteps turns step specs into stored inputs: issue/thread refs (id or code) become
-// ids; "-" (clear) passes through.
-func (s *Server) resolveFlowSteps(ctx context.Context, wsID string, specs []protocol.FlowStepSpec, hasAfter bool) ([]db.FlowStepInput, error) {
-	out := make([]db.FlowStepInput, 0, len(specs))
-	for _, sp := range specs {
-		in := db.FlowStepInput{
-			Key:      sp.Key,
-			Title:    sp.Title,
-			After:    sp.After,
-			HasAfter: hasAfter || sp.After != nil,
-			Status:   sp.Status,
-			Note:     sp.Note,
-			HasNote:  sp.Note != "",
-		}
-		if in.Key == "" {
-			in.Key = db.NormalizeFlowStepKey(sp.Title)
-		}
-		var err error
-		if in.IssueID, err = s.resolveFlowIssue(ctx, wsID, sp.Issue); err != nil {
-			return nil, err
-		}
-		if in.ThreadID, err = s.resolveFlowThread(ctx, wsID, sp.Thread); err != nil {
-			return nil, err
-		}
-		out = append(out, in)
-	}
-	return out, nil
-}
-
-func (s *Server) resolveFlowIssue(ctx context.Context, wsID, ref string) (string, error) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" || ref == "-" {
-		return ref, nil
-	}
-	iss, err := s.db.GetIssue(ctx, wsID, ref)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return "", &db.FlowValidationError{Msg: "issue " + ref + " not found"}
-		}
-		return "", err
-	}
-	return iss.ID, nil
-}
-
-func (s *Server) resolveFlowThread(ctx context.Context, wsID, ref string) (string, error) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" || ref == "-" {
-		return ref, nil
-	}
-	th, err := s.db.GetThreadByIDOrCode(ctx, wsID, ref)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return "", &db.FlowValidationError{Msg: "thread " + ref + " not found"}
-		}
-		return "", err
-	}
-	return th.ID, nil
-}
+// crew threads; their status is derived at read time. Access follows the flow's captain
+// (flow_access.go): reads require canAccessThread on the captain; human writes/deletes require
+// canWriteThread on the captain; agents may edit only flows of their own captain (and only the
+// captain or its integration threads may create flows); running outcome plan flows cannot be
+// directly edited or self-approved by agents.
 
 func (s *Server) handleListFlows(w http.ResponseWriter, r *http.Request) {
 	wsID := s.callerWorkspaceID(r)
+	p := auth.FromContext(r.Context())
 	q := r.URL.Query()
 	filter := db.FlowFilter{
 		WorkspaceID: wsID,
@@ -210,32 +36,37 @@ func (s *Server) handleListFlows(w http.ResponseWriter, r *http.Request) {
 		filter.State = "all"
 	}
 	if c := filter.CaptainID; c != "" {
-		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, c); err == nil {
-			filter.CaptainID = th.ID
+		th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, c)
+		if err != nil || !th.IsCaptain || !s.canAccessThread(p, th) {
+			writeJSON(w, http.StatusOK, []protocol.Flow{})
+			return
 		}
+		filter.CaptainID = th.ID
 	}
 	if t := strings.TrimSpace(q.Get("threadId")); t != "" {
-		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, t); err == nil {
-			filter.ThreadID = th.ID
-		} else {
-			filter.ThreadID = t
+		th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, t)
+		if err != nil || !s.canAccessThread(p, th) {
+			writeJSON(w, http.StatusOK, []protocol.Flow{})
+			return
 		}
+		filter.ThreadID = th.ID
 	}
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil {
 			filter.Limit = n
 		}
 	}
+	s.flowListVisibilityFilter(r, &filter)
 	flows, err := s.db.ListFlows(r.Context(), filter)
 	if err != nil {
 		writeFlowError(w, err, "list flows failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, flows)
+	writeJSON(w, http.StatusOK, s.filterAccessibleFlows(r.Context(), p, flows))
 }
 
 func (s *Server) handleGetFlow(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadFlow(w, r)
+	f, _, ok := s.loadFlowWithCaptain(w, r)
 	if !ok {
 		return
 	}
@@ -244,11 +75,12 @@ func (s *Server) handleGetFlow(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "flow not found")
 		return
 	}
+	s.redactInaccessibleFlow(r.Context(), auth.FromContext(r.Context()), &f)
 	writeJSON(w, http.StatusOK, protocol.FlowDetail{Flow: f, Events: events})
 }
 
 func (s *Server) handleListFlowEvents(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadFlow(w, r)
+	f, _, ok := s.loadFlowWithCaptain(w, r)
 	if !ok {
 		return
 	}
@@ -268,27 +100,39 @@ func (s *Server) handleCreateFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
+	p := auth.FromContext(r.Context())
 	acting, isAgent := s.actingThread(r)
+
+	if p.Kind == auth.PrincipalTurn && !isAgent {
+		writeError(w, http.StatusForbidden, "forbidden", "turn token without a thread")
+		return
+	}
+	if isAgent && !acting.IsCaptain && acting.IntegrationBotID == "" {
+		writeError(w, http.StatusForbidden, "forbidden", "only a captain (or its owner) may create a flow; crew propose changes on an existing flow")
+		return
+	}
 
 	captainID := strings.TrimSpace(in.CaptainID)
 	if captainID == "" && isAgent {
 		captainID = captainOf(acting)
 	}
 	if captainID == "" {
-		writeError(w, http.StatusBadRequest, "validation_error", "captainId is required (or run inside a captain or crew thread)")
+		writeError(w, http.StatusBadRequest, "validation_error", "captainId is required (or run inside a captain thread)")
 		return
 	}
 	captain, err := s.db.GetThreadByIDOrCode(ctx, wsID, captainID)
-	if err != nil || !captain.IsCaptain {
-		writeError(w, http.StatusBadRequest, "validation_error", "captain "+captainID+" not found")
+	if err != nil || !captain.IsCaptain || !s.canAccessThread(p, captain) {
+		writeError(w, http.StatusNotFound, "not_found", "captain not found")
 		return
 	}
-	if isAgent && captainOf(acting) != captain.ID {
-		writeError(w, http.StatusForbidden, "forbidden", "agents may only draw flows for their own captain")
-		return
-	}
-	if auth.FromContext(ctx).Kind == auth.PrincipalTurn && !isAgent {
-		writeError(w, http.StatusForbidden, "forbidden", "turn token without a thread")
+	if isAgent {
+		if captainOf(acting) != captain.ID {
+			writeError(w, http.StatusForbidden, "forbidden", "agents may only draw flows for their own captain")
+			return
+		}
+	} else if !s.canWriteThread(r.Context(), p, captain) {
+		s.auditDenied(r, p, "read-only captain flow create "+captain.ID)
+		writeReadOnly(w)
 		return
 	}
 
@@ -302,13 +146,16 @@ func (s *Server) handleCreateFlow(w http.ResponseWriter, r *http.Request) {
 	if nf.WorkspaceID == "" {
 		nf.WorkspaceID = wsID
 	}
-	// Where the request was said: an explicit thread, else the acting captain / integration
-	// thread (crew quote their captain's chat), else the captain's main chat.
+	// Where the request was said: an explicit accessible thread, else the acting captain /
+	// integration thread, else the captain's main chat.
 	reqThread := captain
 	if ref := strings.TrimSpace(in.RequestThread); ref != "" {
-		if th, err := s.db.GetThreadByIDOrCode(ctx, wsID, ref); err == nil {
-			reqThread = th
+		th, err := s.db.GetThreadByIDOrCode(ctx, wsID, ref)
+		if err != nil || !s.canAccessThread(p, th) {
+			writeError(w, http.StatusNotFound, "not_found", "request thread not found")
+			return
 		}
+		reqThread = th
 	} else if isAgent && (acting.IsCaptain || acting.IntegrationBotID != "") {
 		reqThread = acting
 	}
@@ -320,7 +167,7 @@ func (s *Server) handleCreateFlow(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	steps, err := s.resolveFlowSteps(ctx, wsID, in.Steps, true)
+	steps, err := s.resolveFlowSteps(r, wsID, in.Steps, true, captain)
 	if err != nil {
 		writeFlowError(w, err, "create flow failed")
 		return
@@ -331,7 +178,8 @@ func (s *Server) handleCreateFlow(w http.ResponseWriter, r *http.Request) {
 		writeFlowError(w, err, "create flow failed")
 		return
 	}
-	s.broadcastFlowEvent("flow.created", created.WorkspaceID, created.ID, &created)
+	s.broadcastFlowEvent("flow.created", created.WorkspaceID, created.CaptainID, created.ID, &created)
+	s.redactInaccessibleFlow(r.Context(), p, &created)
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -371,12 +219,13 @@ func (s *Server) respondFlow(w http.ResponseWriter, r *http.Request, flowID stri
 		handleDBError(w, err, "flow not found")
 		return
 	}
-	s.broadcastFlowEvent("flow.updated", f.WorkspaceID, f.ID, &f)
+	s.broadcastFlowEvent("flow.updated", f.WorkspaceID, f.CaptainID, f.ID, &f)
+	s.redactInaccessibleFlow(ctx, auth.FromContext(ctx), &f)
 	writeJSON(w, status, f)
 }
 
 func (s *Server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadEditableFlow(w, r)
+	f, _, ok := s.loadEditableFlow(w, r)
 	if !ok {
 		return
 	}
@@ -393,7 +242,7 @@ func (s *Server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleApplyFlowSpec(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadEditableFlow(w, r)
+	f, captain, ok := s.loadEditableFlow(w, r)
 	if !ok {
 		return
 	}
@@ -403,7 +252,7 @@ func (s *Server) handleApplyFlowSpec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := s.issueActorContext(r)
-	steps, err := s.resolveFlowSteps(ctx, f.WorkspaceID, in.Steps, false)
+	steps, err := s.resolveFlowSteps(r, f.WorkspaceID, in.Steps, false, captain)
 	if err != nil {
 		writeFlowError(w, err, "flow not found")
 		return
@@ -416,7 +265,7 @@ func (s *Server) handleApplyFlowSpec(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAddFlowStep(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadEditableFlow(w, r)
+	f, captain, ok := s.loadEditableFlow(w, r)
 	if !ok {
 		return
 	}
@@ -426,7 +275,7 @@ func (s *Server) handleAddFlowStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := s.issueActorContext(r)
-	steps, err := s.resolveFlowSteps(ctx, f.WorkspaceID, []protocol.FlowStepSpec{in.FlowStepSpec}, true)
+	steps, err := s.resolveFlowSteps(r, f.WorkspaceID, []protocol.FlowStepSpec{in.FlowStepSpec}, true, captain)
 	if err != nil {
 		writeFlowError(w, err, "flow not found")
 		return
@@ -439,7 +288,7 @@ func (s *Server) handleAddFlowStep(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadFlow(w, r)
+	f, captain, ok := s.loadFlowWithCaptain(w, r)
 	if !ok {
 		return
 	}
@@ -449,7 +298,7 @@ func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Crew may only note progress on their own step; everything else goes through a proposal.
-	if role, th := s.flowRoleOf(r, f); role != flowRoleCaptain {
+	if role, th := s.flowRoleOf(r, f, captain); role != flowRoleCaptain {
 		key := db.NormalizeFlowStepKey(chi.URLParam(r, "key"))
 		ownStep := false
 		for _, st := range f.Steps {
@@ -459,7 +308,7 @@ func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
 		}
 		noteOnly := in.Note != nil && in.Title == nil && in.Status == nil && in.Issue == nil && in.Thread == nil && in.After == nil && len(in.Before) == 0
 		if role != flowRoleCrew || !ownStep || !noteOnly {
-			msg := "only " + f.Code + "'s captain or the owner may change the plan"
+			msg := "only " + f.Code + "'s captain or an editor may change the plan"
 			if role == flowRoleCrew {
 				msg += "; crew may `--note` their own step, and propose everything else: `ton flows propose " + f.Code + " '<what and why>'`"
 			}
@@ -467,10 +316,13 @@ func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if s.denyLockedOutcomePlanForAgent(w, r, f.ID) {
+		return
+	}
 	ctx := s.issueActorContext(r)
 	patch := db.StepPatch{Title: in.Title, Status: in.Status, Note: in.Note}
 	if in.Issue != nil {
-		id, err := s.resolveFlowIssue(ctx, f.WorkspaceID, *in.Issue)
+		id, err := s.resolveFlowIssue(r, f.WorkspaceID, *in.Issue)
 		if err != nil {
 			writeFlowError(w, err, "issue not found")
 			return
@@ -481,7 +333,7 @@ func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
 		patch.IssueID = &id
 	}
 	if in.Thread != nil {
-		id, err := s.resolveFlowThread(ctx, f.WorkspaceID, *in.Thread)
+		id, err := s.resolveFlowThread(r, f.WorkspaceID, *in.Thread, captain)
 		if err != nil {
 			writeFlowError(w, err, "thread not found")
 			return
@@ -504,7 +356,7 @@ func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRemoveFlowStep(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadEditableFlow(w, r)
+	f, _, ok := s.loadEditableFlow(w, r)
 	if !ok {
 		return
 	}
@@ -521,28 +373,43 @@ func (s *Server) handleRemoveFlowStep(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteFlow(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadFlow(w, r)
+	f, captain, ok := s.loadFlowWithCaptain(w, r)
 	if !ok {
 		return
 	}
-	if _, isAgent := s.actingThread(r); isAgent || auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
+	if s.isFlowAgent(r) {
 		writeError(w, http.StatusForbidden, "forbidden", "agents may close or cancel a flow (`ton flows close`), not delete it")
+		return
+	}
+	p := auth.FromContext(r.Context())
+	if !s.canWriteThread(r.Context(), p, captain) {
+		s.auditDenied(r, p, "read-only flow delete "+f.ID)
+		writeReadOnly(w)
 		return
 	}
 	if err := s.db.DeleteFlow(r.Context(), f.ID); err != nil {
 		handleDBError(w, err, "flow not found")
 		return
 	}
-	s.broadcastFlowEvent("flow.deleted", f.WorkspaceID, f.ID, nil)
+	s.broadcastFlowEvent("flow.deleted", f.WorkspaceID, f.CaptainID, f.ID, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // linkCrewToFlowStep links a freshly created crew thread (and its issue) to a flow step, adding
-// the step when the key is new. Best effort: thread creation never fails because of the flow.
+// the step when the key is new (except on running outcome plan flows, where agents may only link
+// crew to existing approved steps). Best effort: thread creation never fails because of the flow.
 func (s *Server) linkCrewToFlowStep(r *http.Request, wsID, flowRef, stepKey string, crew protocol.Thread, issue *protocol.Issue) {
+	if crew.IsCaptain || strings.TrimSpace(crew.CaptainID) == "" {
+		return
+	}
 	ctx := s.issueActorContext(r)
+	p := auth.FromContext(r.Context())
 	f, err := s.db.GetFlow(ctx, wsID, flowRef)
-	if err != nil || (crew.CaptainID != "" && f.CaptainID != crew.CaptainID) {
+	if err != nil || f.CaptainID != crew.CaptainID {
+		return
+	}
+	captain, err := s.db.GetThread(ctx, f.CaptainID)
+	if err != nil || !captain.IsCaptain || !s.canAccessThread(p, captain) || !s.mayEditFlow(r, f, captain) {
 		return
 	}
 	key := db.NormalizeFlowStepKey(stepKey)
@@ -554,7 +421,7 @@ func (s *Server) linkCrewToFlowStep(r *http.Request, wsID, flowRef, stepKey stri
 	}
 	threadID := crew.ID
 	patch := db.StepPatch{ThreadID: &threadID}
-	if issue != nil {
+	if issue != nil && s.canAccessIssue(ctx, p, *issue) {
 		issueID := issue.ID
 		patch.IssueID = &issueID
 	}
@@ -568,6 +435,11 @@ func (s *Server) linkCrewToFlowStep(r *http.Request, wsID, flowRef, stepKey stri
 	if exists {
 		err = s.db.UpdateFlowStep(ctx, f.ID, key, patch, nil, nil)
 	} else {
+		if s.isFlowAgent(r) {
+			if _, locked, lErr := s.runningOutcomePlanFlow(ctx, f.ID); lErr != nil || locked {
+				return
+			}
+		}
 		title := strings.TrimSpace(crew.Title)
 		if title == "" && issue != nil {
 			title = issue.Title
@@ -576,7 +448,7 @@ func (s *Server) linkCrewToFlowStep(r *http.Request, wsID, flowRef, stepKey stri
 			title = key
 		}
 		in := db.FlowStepInput{Key: key, Title: title, ThreadID: crew.ID}
-		if issue != nil {
+		if issue != nil && s.canAccessIssue(ctx, p, *issue) {
 			in.IssueID = issue.ID
 		}
 		err = s.db.AddFlowStep(ctx, f.ID, in, nil)
@@ -585,17 +457,17 @@ func (s *Server) linkCrewToFlowStep(r *http.Request, wsID, flowRef, stepKey stri
 		return
 	}
 	if fresh, err := s.db.GetFlow(ctx, wsID, f.ID); err == nil {
-		s.broadcastFlowEvent("flow.updated", fresh.WorkspaceID, fresh.ID, &fresh)
+		s.broadcastFlowEvent("flow.updated", fresh.WorkspaceID, fresh.CaptainID, fresh.ID, &fresh)
 	}
 }
 
 func (s *Server) handleCreateFlowProposal(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadFlow(w, r)
+	f, captain, ok := s.loadFlowWithCaptain(w, r)
 	if !ok {
 		return
 	}
-	if role, _ := s.flowRoleOf(r, f); role == flowRoleNone {
-		writeError(w, http.StatusForbidden, "forbidden", "only "+f.Code+"'s captain, its crew or the owner may propose changes")
+	if role, _ := s.flowRoleOf(r, f, captain); role == flowRoleNone {
+		writeError(w, http.StatusForbidden, "forbidden", "only "+f.Code+"'s captain, its crew or an editor may propose changes")
 		return
 	}
 	var in protocol.CreateFlowProposalRequest
@@ -609,18 +481,18 @@ func (s *Server) handleCreateFlowProposal(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.broadcastFlowChanged(r, f.ID)
-	s.wakeCaptainForProposal(r, f, p)
+	s.wakeCaptainForProposal(r, f, captain, p)
 	writeJSON(w, http.StatusCreated, p)
 }
 
 // wakeCaptainForProposal tells the captain a crew thread proposed a change, the way a crew
 // message would (steers a live turn, else starts one). The owner's own proposals need no wake:
 // the owner can accept them directly.
-func (s *Server) wakeCaptainForProposal(r *http.Request, f protocol.Flow, p protocol.FlowProposal) {
+func (s *Server) wakeCaptainForProposal(r *http.Request, f protocol.Flow, captain protocol.Thread, p protocol.FlowProposal) {
 	if s.coordinator == nil {
 		return
 	}
-	role, sender := s.flowRoleOf(r, f)
+	role, sender := s.flowRoleOf(r, f, captain)
 	if role != flowRoleCrew || sender.ID == "" {
 		return
 	}
@@ -646,10 +518,11 @@ func (s *Server) wakeCaptainForProposal(r *http.Request, f protocol.Flow, p prot
 	}()
 }
 
-// handleDecideFlowProposal is POST /api/flows/{id}/proposals/{pid}/accept|decline (captain or owner).
+// handleDecideFlowProposal is POST /api/flows/{id}/proposals/{pid}/accept|decline (captain or owner;
+// owner/editor only for running outcome plan flows).
 func (s *Server) handleDecideFlowProposal(accept bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f, ok := s.loadEditableFlow(w, r)
+		f, _, ok := s.loadEditableFlow(w, r)
 		if !ok {
 			return
 		}
@@ -672,7 +545,7 @@ func (s *Server) handleDecideFlowProposal(accept bool) http.HandlerFunc {
 
 func (s *Server) broadcastFlowChanged(r *http.Request, flowID string) {
 	if f, err := s.db.GetFlow(r.Context(), s.callerWorkspaceID(r), flowID); err == nil {
-		s.broadcastFlowEvent("flow.updated", f.WorkspaceID, f.ID, &f)
+		s.broadcastFlowEvent("flow.updated", f.WorkspaceID, f.CaptainID, f.ID, &f)
 	}
 }
 
