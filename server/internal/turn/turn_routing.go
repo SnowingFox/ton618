@@ -77,7 +77,7 @@ func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID
 		extraEnv[k] = v
 	}
 	if len(cred.CodexAuth) > 0 && res != nil {
-		res.cleanup = append(res.cleanup, func(ctx context.Context) {
+		res.addCleanup(func(ctx context.Context) {
 			if err := subscriptions.Unplace(ctx, execTarget, cred); err != nil {
 				log.Printf("turn: %v", err)
 			}

@@ -70,7 +70,8 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 		}
 	} else if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
 		// A draining older server may not resolve uploaded blobs: send it inline image bytes.
-		if peerAtts, hErr := c.hydrateForThread(btwCtx, threadID, SenderFrom(btwCtx), nil, attachments); hErr == nil {
+		if peerAtts, cleanupPeer, hErr := c.hydrateForThread(btwCtx, threadID, SenderFrom(btwCtx), nil, attachments); hErr == nil {
+			defer cleanupPeer(context.Background())
 			if ans, err := p.AskBtw(btwCtx, threadID, question, peerAtts); err == nil && strings.TrimSpace(ans.Answer) != "" {
 				return ans, nil
 			}
@@ -93,10 +94,12 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 			// reused when there is one.
 			turnReq.SystemInstructions = c.buildCarryover(btwCtx, thread, "", turnReq.RouteMeta.ContextWindow, carryoverReasonSideChat, nil).Section
 		}
-		hydratedAtts, hydErr := c.hydrateAttachmentsForHarness(btwCtx, thread, SenderFrom(btwCtx), execTarget, attachments)
+		hydratedAtts, cleanupBtwAtts, hydErr := c.hydrateAttachmentsForHarness(btwCtx, thread, SenderFrom(btwCtx), execTarget, attachments)
 		if hydErr != nil {
+			cleanupBtwAtts(context.Background())
 			return protocol.BtwAnswer{}, hydErr
 		}
+		defer cleanupBtwAtts(context.Background())
 		turnReq.Attachments = hydratedAtts
 		switch thread.Harness {
 		case protocol.HarnessCodex:

@@ -1,14 +1,21 @@
 package harness
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 const (
@@ -370,8 +377,20 @@ func BuildClaudeUserContent(text string, attachments []protocol.TurnAttachment) 
 }
 
 // WriteTempImageFiles materializes decoded image attachments into a temporary directory on local disk
-// and returns the list of file paths plus a cleanup function.
+// and returns the list of file paths plus an idempotent cleanup function.
 func WriteTempImageFiles(attachments []protocol.TurnAttachment) ([]string, func(), error) {
+	images, err := ExtractImageAttachments(attachments)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	return writeTempImageFilesLocal(images)
+}
+
+// WriteTempImageFilesOnTarget materializes decoded image attachments directly onto execTarget
+// (local OS temp dir for *target.LocalTarget, or target-side /tmp via ExecStream for Cloud
+// sandboxes, paired devices, SSH, and Docker targets) and returns target-side file paths plus an
+// idempotent cleanup function (TON-265).
+func WriteTempImageFilesOnTarget(ctx context.Context, execTarget target.ExecutionTarget, attachments []protocol.TurnAttachment) ([]string, func(), error) {
 	images, err := ExtractImageAttachments(attachments)
 	if err != nil {
 		return nil, func() {}, err
@@ -379,11 +398,53 @@ func WriteTempImageFiles(attachments []protocol.TurnAttachment) ([]string, func(
 	if len(images) == 0 {
 		return nil, func() {}, nil
 	}
+	if target.IsHostLocal(execTarget) {
+		return writeTempImageFilesLocal(images)
+	}
+	if execTarget == nil {
+		return nil, func() {}, errors.New("execution target is required")
+	}
+
+	remoteDir := "/tmp/ton618-img-" + uuid.NewString()
+	var once sync.Once
+	cleanup := func() {
+		once.Do(func() {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = target.RemoveDir(cleanCtx, execTarget, remoteDir, "")
+		})
+	}
+	paths := make([]string, 0, len(images))
+	for i, img := range images {
+		ext := AllowedImageMimeTypes[img.MimeType]
+		if ext == "" {
+			ext = ".png"
+		}
+		fileName := fmt.Sprintf("image-%02d%s", i+1, ext)
+		fp, err := target.WriteFileStream(ctx, execTarget, remoteDir, fileName, bytes.NewReader(img.Bytes))
+		if err != nil {
+			cleanup()
+			return nil, func() {}, fmt.Errorf("stage temp image %s on target: %w", fileName, err)
+		}
+		paths = append(paths, fp)
+	}
+	return paths, cleanup, nil
+}
+
+func writeTempImageFilesLocal(images []*DecodedImage) ([]string, func(), error) {
+	if len(images) == 0 {
+		return nil, func() {}, nil
+	}
 	dir, err := os.MkdirTemp("", "ton618-img-*")
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("create temp image dir: %w", err)
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
+	var once sync.Once
+	cleanup := func() {
+		once.Do(func() {
+			_ = os.RemoveAll(dir)
+		})
+	}
 	paths := make([]string, 0, len(images))
 	for i, img := range images {
 		ext := AllowedImageMimeTypes[img.MimeType]

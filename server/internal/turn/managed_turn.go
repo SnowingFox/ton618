@@ -217,9 +217,28 @@ type turnResources struct {
 	traceID string
 	span    func(name string, start time.Time, err error, attrs map[string]any)
 	finish  func(status, errMsg string)
-	// cleanup runs when the turn ends (e.g. removing a placed Codex sign-in).
+	// cleanup runs in LIFO order when the turn ends (e.g. removing staged attachments and placed
+	// credentials before releasing the cloud sandbox lease).
+	cleanupMu sync.Mutex
 	cleanup   []func(ctx context.Context)
+	released  bool
 	releaseMu sync.Once
+}
+
+func (r *turnResources) addCleanup(fn func(ctx context.Context)) {
+	if r == nil || fn == nil {
+		return
+	}
+	r.cleanupMu.Lock()
+	if r.released {
+		r.cleanupMu.Unlock()
+		cctx, ccancel := context.WithTimeout(context.Background(), 15*time.Second)
+		fn(cctx)
+		ccancel()
+		return
+	}
+	r.cleanup = append(r.cleanup, fn)
+	r.cleanupMu.Unlock()
 }
 
 func (r *turnResources) addSpan(name string, start time.Time, err error, attrs map[string]any) {
@@ -238,11 +257,17 @@ func (r *turnResources) release(status, errMsg string) {
 		if r.token != "" && r.tokens != nil {
 			r.tokens.RevokeTurnToken(ctx, r.token)
 		}
-		for _, fn := range r.cleanup {
+		r.cleanupMu.Lock()
+		cleanups := r.cleanup
+		r.cleanup = nil
+		r.released = true
+		r.cleanupMu.Unlock()
+		// Run LIFO so per-turn temp files & credentials clean up while the sandbox lease is still held.
+		for i := len(cleanups) - 1; i >= 0; i-- {
 			// Each cleanup gets its own budget: a slow one never leaves the next one (the
 			// sandbox lease release) with an expired context.
 			cctx, ccancel := context.WithTimeout(context.Background(), 15*time.Second)
-			fn(cctx)
+			cleanups[i](cctx)
 			ccancel()
 		}
 		if r.lease != nil {

@@ -111,7 +111,7 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 		return "", errors.New("execution target is required")
 	}
 	prompt := "Answer this side question concisely from the conversation context. Do not edit files or run commands.\n\nQuestion: " + question
-	imgPaths, cleanupImgs, err := WriteTempImageFiles(req.Attachments)
+	imgPaths, cleanupImgs, err := WriteTempImageFilesOnTarget(ctx, execTarget, req.Attachments)
 	if err != nil {
 		return "", fmt.Errorf("prepare codex btw images: %w", err)
 	}
@@ -348,7 +348,7 @@ func AskOpenCodeSideQuestion(ctx context.Context, execTarget target.ExecutionTar
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
 		args = append(args, "--session", sid, "--fork")
 	}
-	imgPaths, cleanupImgs, err := WriteTempImageFiles(req.Attachments)
+	imgPaths, cleanupImgs, err := WriteTempImageFilesOnTarget(ctx, execTarget, req.Attachments)
 	if err != nil {
 		return "", fmt.Errorf("prepare opencode btw images: %w", err)
 	}

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -294,6 +293,18 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	// Content-addressed workspace-scoped key: deduplicates repeated uploads within the workspace
 	// (0 Class A PUTs when already stored) and attaches immutable Cache-Control on S3/R2.
 	blobKey := blobstore.ContentKey("attachments/"+wsID, digestHex)
+	quotaBytes := s.attachmentWorkspaceQuotaBytes()
+	if err := s.db.CheckAttachmentWorkspaceQuota(r.Context(), wsID, blobKey, writtenBytes, quotaBytes); err != nil {
+		if errors.Is(err, db.ErrAttachmentQuotaExceeded) {
+			writeError(w, http.StatusRequestEntityTooLarge, "quota_exceeded", "Workspace attachment storage quota exceeded")
+			return
+		}
+		if r.Context().Err() != nil {
+			return
+		}
+		handleDBError(w, err, "failed to verify attachment storage quota")
+		return
+	}
 	putBlob := func(ctx context.Context) error {
 		if _, err := spoolFile.Seek(0, io.SeekStart); err != nil {
 			return err
@@ -321,11 +332,12 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		uploadedBlob = true
 	}
 
-	// Serialize metadata insert against concurrent draft/orphan deletions on the same blobKey via
-	// a per-key PostgreSQL advisory lock. If no other DB row currently pins blobKey, re-verify the
-	// blob still exists (re-uploading from the spool file if a concurrent deletion just removed it).
+	// Serialize metadata insert and workspace quota enforcement against concurrent uploads and
+	// draft/orphan deletions on the same blobKey via PostgreSQL advisory locks. If no other DB row
+	// currently pins blobKey, re-verify the blob still exists (re-uploading from the spool file if
+	// a concurrent deletion just removed it).
 	var blobPutErr error
-	rec, err := s.db.CreateUploadedAttachmentWithBlobLock(r.Context(), protocol.UploadedAttachment{
+	rec, err := s.db.CreateUploadedAttachmentWithQuotaAndBlobLock(r.Context(), protocol.UploadedAttachment{
 		ID:          attID,
 		WorkspaceID: wsID,
 		UserID:      callerUserID,
@@ -334,7 +346,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		MimeType:    finalMIME,
 		SizeBytes:   writtenBytes,
 		SHA256:      digestHex,
-	}, func(lockCtx context.Context, existingRefs int64) error {
+	}, quotaBytes, func(lockCtx context.Context, existingRefs int64) error {
 		if existingRefs > 0 {
 			return nil
 		}
@@ -362,6 +374,10 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			cancel()
 		}
 		if r.Context().Err() != nil {
+			return
+		}
+		if errors.Is(err, db.ErrAttachmentQuotaExceeded) {
+			writeError(w, http.StatusRequestEntityTooLarge, "quota_exceeded", "Workspace attachment storage quota exceeded")
 			return
 		}
 		handleDBError(w, err, "failed to record uploaded attachment")
@@ -674,7 +690,7 @@ func (s *Server) handleGetUploadedAttachment(w http.ResponseWriter, r *http.Requ
 		if _, ok := s.loadAccessibleThread(w, r, row.ThreadID); !ok {
 			return
 		}
-	} else if row.UserID != "" && callerUserID != "" && row.UserID != callerUserID {
+	} else if row.UserID != "" && row.UserID != callerUserID {
 		writeError(w, http.StatusNotFound, "not_found", "attachment not found")
 		return
 	}
@@ -705,7 +721,7 @@ func (s *Server) handleDeleteUploadedAttachment(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusNotFound, "not_found", "attachment not found")
 		return
 	}
-	if row.UserID != "" && callerUserID != "" && row.UserID != callerUserID {
+	if row.UserID != "" && row.UserID != callerUserID {
 		writeError(w, http.StatusNotFound, "not_found", "attachment not found")
 		return
 	}
@@ -810,7 +826,7 @@ func (s *Server) resolveUploadedAttachments(
 		if row.WorkspaceID != wsID {
 			return nil, http.StatusBadRequest, "invalid_attachment", "uploaded attachment not found"
 		}
-		if row.ThreadID == "" && row.UserID != "" && callerUserID != "" && row.UserID != callerUserID {
+		if row.ThreadID == "" && row.UserID != "" && row.UserID != callerUserID {
 			return nil, http.StatusBadRequest, "invalid_attachment", "uploaded attachment not found"
 		}
 		if row.ThreadID != "" && row.ThreadID != bindThreadID {
@@ -948,83 +964,3 @@ func (s *Server) recoverAttachmentReferences(
 	return out, 0, "", ""
 }
 
-// CleanupOrphanAttachments removes unattached uploads older than ttl from both blobstore and DB.
-// Returns the number of cleaned records.
-func (s *Server) CleanupOrphanAttachments(ctx context.Context, ttl time.Duration) (int, error) {
-	if s.db == nil || s.blobs == nil {
-		return 0, nil
-	}
-	if ttl <= 0 {
-		ttl = OrphanAttachmentTTL
-	}
-	cutoff := time.Now().UTC().Add(-ttl)
-	total := 0
-	for {
-		orphans, err := s.db.ListOrphanUploadedAttachments(ctx, cutoff, 100)
-		if err != nil {
-			return total, err
-		}
-		if len(orphans) == 0 {
-			return total, nil
-		}
-		progressed := 0
-		for _, row := range orphans {
-			if ctx.Err() != nil {
-				return total, ctx.Err()
-			}
-			err := s.db.DeleteUnattachedUploadedAttachmentWithBlobLock(ctx, row.ID, row.BlobKey, func(lockCtx context.Context) error {
-				if delErr := s.blobs.Delete(lockCtx, row.BlobKey); delErr != nil && !errors.Is(delErr, blobstore.ErrNotFound) {
-					return delErr
-				}
-				return nil
-			})
-			if err != nil && !errors.Is(err, db.ErrNotFound) {
-				if !errors.Is(err, db.ErrAttachmentInUse) {
-					log.Printf("attachments: orphan cleanup deferred for %s: %v", row.ID, err)
-				}
-				continue
-			}
-			total++
-			progressed++
-		}
-		if progressed == 0 {
-			return total, nil
-		}
-	}
-}
-
-// StartAttachmentCleanup runs periodic garbage collection for orphaned uploaded attachments until ctx is cancelled.
-func (s *Server) StartAttachmentCleanup(ctx context.Context) {
-	if s.db == nil || s.blobs == nil {
-		return
-	}
-	go func() {
-		sweep := func() {
-			sweepCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			defer cancel()
-			if n, err := s.CleanupOrphanAttachments(sweepCtx, OrphanAttachmentTTL); err != nil {
-				log.Printf("attachments: orphan cleanup error: %v", err)
-			} else if n > 0 { log.Printf("attachments: cleaned %d orphaned upload(s)", n) }
-			s.sweepOrphanPreviewBlobsScheduled(sweepCtx)
-		}
-		// Run a first sweep shortly after boot, then hourly.
-		initial := time.NewTimer(2 * time.Minute)
-		defer initial.Stop()
-		select {
-		case <-ctx.Done():
-			return
-		case <-initial.C:
-			sweep()
-		}
-		ticker := time.NewTicker(OrphanAttachmentSweepInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				sweep()
-			}
-		}
-	}()
-}

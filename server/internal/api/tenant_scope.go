@@ -28,14 +28,10 @@ func (s *Server) callerWorkspaceID(r *http.Request) string {
 }
 
 // callerUserID returns the authenticated principal's user ID.
+// Workspace service API keys (PrincipalUser with APIKeyID != "" and empty UserID) never inherit
+// the local owner's user ID so draft/personal ownership checks always fail closed (TON-275).
 func (s *Server) callerUserID(r *http.Request) string {
-	if uid := strings.TrimSpace(auth.FromContext(r.Context()).UserID); uid != "" {
-		return uid
-	}
-	if s.cfg.AuthMode == "jwt" {
-		return ""
-	}
-	return s.userID
+	return s.principalUserID(auth.FromContext(r.Context()))
 }
 
 // isPinnedWorkspacePrincipal reports whether p is permanently bound to a single workspace
@@ -284,12 +280,13 @@ func isThreadEditor(t protocol.Thread, uid string) bool {
 	return false
 }
 
-// principalUserID is the user p acts as: its own, else (local mode only) the server's owner.
+// principalUserID is the user p acts as: its own, else (local mode only, never for service API keys)
+// the server's owner.
 func (s *Server) principalUserID(p auth.Principal) string {
 	if uid := strings.TrimSpace(p.UserID); uid != "" {
 		return uid
 	}
-	if s.cfg.AuthMode == "jwt" {
+	if s.cfg.AuthMode == "jwt" || (p.Kind == auth.PrincipalUser && p.APIKeyID != "") {
 		return ""
 	}
 	return s.userID

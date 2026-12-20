@@ -453,36 +453,16 @@ func (s *Server) CleanupExpiredCloudSync(ctx context.Context, now time.Time) (in
 		if err != nil {
 			return copies + uploads + threads, fmt.Errorf("list cloud sync blobs: %w", err)
 		}
-		active, err := s.db.ActiveCloudSyncBlobKeys(ctx)
+		snap, err := s.db.ActiveCloudSyncSnapshot(ctx)
 		if err != nil {
 			return copies + uploads + threads, fmt.Errorf("list active cloud sync blobs: %w", err)
 		}
-		activeUploadPrefixes := map[string]bool{}
-		rows, qerr := s.db.Pool().Query(ctx, `SELECT id FROM cloud_sync_uploads WHERE status = 'uploading'`)
-		if qerr != nil {
-			return copies + uploads + threads, fmt.Errorf("list active cloud sync uploads: %w", qerr)
-		}
-		for rows.Next() {
-			var id string
-			if serr := rows.Scan(&id); serr != nil {
-				rows.Close()
-				return copies + uploads + threads, fmt.Errorf("scan active cloud sync upload: %w", serr)
-			}
-			if id != "" {
-				activeUploadPrefixes["cloud-sync/uploads/"+id+"/"] = true
-			}
-		}
-		if rerr := rows.Err(); rerr != nil {
-			rows.Close()
-			return copies + uploads + threads, fmt.Errorf("iterate active cloud sync uploads: %w", rerr)
-		}
-		rows.Close()
 		for _, k := range keys {
-			if active[k] {
+			if snap.BlobKeys[k] {
 				continue
 			}
 			protected := false
-			for pref := range activeUploadPrefixes {
+			for pref := range snap.UploadPrefixes {
 				if strings.HasPrefix(k, pref) {
 					protected = true
 					break

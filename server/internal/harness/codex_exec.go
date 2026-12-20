@@ -47,7 +47,7 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 	if req.Effort != "" {
 		args = append(args, "-c", "model_reasoning_effort="+string(req.Effort))
 	}
-	imgPaths, cleanupImgs, imgErr := WriteTempImageFiles(req.Attachments)
+	imgPaths, cleanupImgs, imgErr := WriteTempImageFilesOnTarget(ctx, execTarget, req.Attachments)
 	if imgErr != nil {
 		return nil, fmt.Errorf("prepare codex exec images: %w", imgErr)
 	}

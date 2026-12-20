@@ -458,8 +458,8 @@ func (d *DB) DeleteThread(ctx context.Context, id string) error {
 }
 
 // DeleteThreadReturningDriveBlobs deletes thread id in a transaction and returns the distinct
-// Drive blob keys that belonged to it before ON DELETE CASCADE removes its drive_entries and
-// drive_entry_versions rows, so callers can GC unreferenced blobs after commit.
+// Drive and uploaded-attachment blob keys that belonged to it (and any cascade-deleted side or
+// integration child threads) so callers can GC unreferenced blobs after commit (TON-276).
 func (d *DB) DeleteThreadReturningDriveBlobs(ctx context.Context, id string) ([]string, error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
@@ -467,28 +467,78 @@ func (d *DB) DeleteThreadReturningDriveBlobs(ctx context.Context, id string) ([]
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
+	seen := map[string]struct{}{}
+	var blobKeys []string
+	addKey := func(k string) {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			return
+		}
+		if _, exists := seen[k]; exists {
+			return
+		}
+		seen[k] = struct{}{}
+		blobKeys = append(blobKeys, k)
+	}
+
 	rows, err := tx.Query(ctx, `
-		SELECT DISTINCT blob_key FROM (
-			SELECT blob_key FROM drive_entry_versions WHERE captain_id = $1 AND blob_key <> ''
+		WITH RECURSIVE doomed AS (
+			SELECT id FROM threads WHERE id = $1
 			UNION
-			SELECT blob_key FROM drive_entries WHERE captain_id = $1 AND blob_key <> ''
+			SELECT t.id
+			FROM threads t
+			JOIN doomed d ON t.parent_thread_id = d.id OR t.integration_bot_id = d.id
+		)
+		SELECT DISTINCT blob_key FROM (
+			SELECT blob_key FROM drive_entry_versions WHERE captain_id IN (SELECT id FROM doomed) AND blob_key <> ''
+			UNION
+			SELECT blob_key FROM drive_entries WHERE captain_id IN (SELECT id FROM doomed) AND blob_key <> ''
 		) keys
 	`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list captain drive blobs before delete: %w", err)
 	}
-	var blobKeys []string
 	for rows.Next() {
 		var k string
 		if scanErr := rows.Scan(&k); scanErr != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan captain drive blob key: %w", scanErr)
 		}
-		blobKeys = append(blobKeys, k)
+		addKey(k)
 	}
+	err = rows.Err()
 	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("iterate captain drive blob keys: %w", err)
+	}
+
+	attRows, err := tx.Query(ctx, `
+		WITH RECURSIVE doomed AS (
+			SELECT id FROM threads WHERE id = $1
+			UNION
+			SELECT t.id
+			FROM threads t
+			JOIN doomed d ON t.parent_thread_id = d.id OR t.integration_bot_id = d.id
+		)
+		DELETE FROM uploaded_attachments
+		WHERE thread_id IN (SELECT id FROM doomed)
+		RETURNING blob_key
+	`, id)
+	if err != nil {
+		return nil, fmt.Errorf("delete thread uploaded attachments: %w", err)
+	}
+	for attRows.Next() {
+		var k string
+		if scanErr := attRows.Scan(&k); scanErr != nil {
+			attRows.Close()
+			return nil, fmt.Errorf("scan deleted attachment blob key: %w", scanErr)
+		}
+		addKey(k)
+	}
+	err = attRows.Err()
+	attRows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("iterate deleted attachment blob keys: %w", err)
 	}
 
 	ct, err := tx.Exec(ctx, `DELETE FROM threads WHERE id = $1`, id)

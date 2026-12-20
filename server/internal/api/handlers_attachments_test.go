@@ -30,9 +30,10 @@ import (
 )
 
 type captureAttachmentRunner struct {
-	mu   sync.Mutex
-	reqs []harness.TurnRequest
-	done chan harness.TurnRequest
+	mu                sync.Mutex
+	reqs              []harness.TurnRequest
+	materializedFiles map[string][]byte
+	done              chan harness.TurnRequest
 }
 
 func (r *captureAttachmentRunner) ID() protocol.HarnessID { return protocol.HarnessClaudeCode }
@@ -40,6 +41,16 @@ func (r *captureAttachmentRunner) ID() protocol.HarnessID { return protocol.Harn
 func (r *captureAttachmentRunner) StartTurn(_ context.Context, _ target.ExecutionTarget, req harness.TurnRequest, _ harness.Callbacks) (harness.ActiveTurn, error) {
 	r.mu.Lock()
 	r.reqs = append(r.reqs, req)
+	if r.materializedFiles == nil {
+		r.materializedFiles = map[string][]byte{}
+	}
+	for _, att := range req.Attachments {
+		if att.Kind == "file" && att.Path != "" {
+			if raw, err := os.ReadFile(att.Path); err == nil {
+				r.materializedFiles[att.Path] = raw
+			}
+		}
+	}
 	r.mu.Unlock()
 	select {
 	case r.done <- req:
@@ -487,12 +498,18 @@ func TestAttachmentUploadTurnSendHydrationServingAndOrphanCleanup(t *testing.T) 
 	if gotReq.Attachments[1].Path == "" {
 		t.Fatalf("expected large file attachment to be materialized on local target, got empty Path")
 	}
-	matBytes, err := os.ReadFile(gotReq.Attachments[1].Path)
-	if err != nil {
-		t.Fatalf("read materialized file %s: %v", gotReq.Attachments[1].Path, err)
+	runner.mu.Lock()
+	matBytes, found := runner.materializedFiles[gotReq.Attachments[1].Path]
+	runner.mu.Unlock()
+	if !found {
+		t.Fatalf("materialized file %s was not readable during harness StartTurn", gotReq.Attachments[1].Path)
 	}
 	if !bytes.Equal(matBytes, binBytes) {
 		t.Fatalf("materialized file bytes mismatch: got %d bytes want %d", len(matBytes), len(binBytes))
+	}
+	// TON-265: once the turn completes, staged temp attachment files must be cleaned up (zero /tmp leak).
+	if _, err := os.Stat(gotReq.Attachments[1].Path); !os.IsNotExist(err) {
+		t.Fatalf("expected materialized file %s cleaned up after turn completion, stat err=%v", gotReq.Attachments[1].Path, err)
 	}
 
 	// 4. Verify persisted TurnRecord in Postgres has NO inline base64, only blobId + compact URL!

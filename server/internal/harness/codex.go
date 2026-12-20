@@ -228,7 +228,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		// The stored thread is gone: the fresh one starts with the prior conversation.
 		req.Prompt, sessionFallback = resumeFallbackPrompt(req)
 	}
-	turnInput, cleanupImgs, err := buildCodexUserInput(req.Prompt, req.Attachments)
+	turnInput, cleanupImgs, err := buildCodexUserInput(ctx, execTarget, req.Prompt, req.Attachments)
 	if err != nil {
 		conn.SetHandlers(nil, nil)
 		_ = conn.Close()
@@ -238,6 +238,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	turnCtx, cancelTurn := context.WithCancel(ctx)
 	active := &codexAppServerTurn{
 		runner:          r,
+		execTarget:      execTarget,
 		req:             req,
 		cb:              cb,
 		conn:            conn,
@@ -319,9 +320,9 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	return active, nil
 }
 
-func buildCodexUserInput(text string, attachments []protocol.TurnAttachment) ([]map[string]any, func(), error) {
+func buildCodexUserInput(ctx context.Context, execTarget target.ExecutionTarget, text string, attachments []protocol.TurnAttachment) ([]map[string]any, func(), error) {
 	promptText := FormatPromptWithFileAttachments(text, attachments)
-	imgPaths, cleanup, err := WriteTempImageFiles(attachments)
+	imgPaths, cleanup, err := WriteTempImageFilesOnTarget(ctx, execTarget, attachments)
 	if err != nil {
 		return nil, func() {}, err
 	}

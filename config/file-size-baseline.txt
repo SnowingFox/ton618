@@ -73,7 +73,7 @@ server/cmd/ton618-daemon/pair.go 607
 server/cmd/ton618-daemon/selfupdate.go 1043
 server/cmd/ton618-server/main.go 1025
 server/internal/api/auth_middleware.go 653
-server/internal/api/handlers_attachments.go 888
+server/internal/api/handlers_attachments.go 827
 server/internal/api/handlers_auth_providers.go 691
 server/internal/api/handlers_automations.go 956
 server/internal/api/handlers_captains.go 886
@@ -95,7 +95,6 @@ server/internal/auth/service.go 868
 server/internal/automations/service.go 949
 server/internal/blobstore/migrate.go 694
 server/internal/blobstore/s3.go 798
-server/internal/bothome/bothome.go 681
 server/internal/cloudsync/upload.go 623
 server/internal/config/config.go 716
 server/internal/connectors/chat_runner.go 1052

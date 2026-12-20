@@ -36,7 +36,7 @@ func (r *OpenCodeRunner) startRunFallbackTurn(ctx context.Context, execTarget ta
 	if req.Mode == "plan" || req.ReadOnly {
 		agent = "plan"
 	}
-	imgPaths, cleanupImgs, imgErr := WriteTempImageFiles(req.Attachments)
+	imgPaths, cleanupImgs, imgErr := WriteTempImageFilesOnTarget(ctx, execTarget, req.Attachments)
 	if imgErr != nil {
 		return nil, fmt.Errorf("prepare opencode images: %w", imgErr)
 	}

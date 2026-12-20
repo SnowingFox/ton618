@@ -93,11 +93,13 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	turnRecord := l.turnRecord
 	norm := l.norm
 
-	harnessAttachments, hydErr := c.hydrateAttachmentsForHarness(ctx, thread, rc.actingUserID, execTarget, input.Attachments)
+	harnessAttachments, cleanupAttachments, hydErr := c.hydrateAttachmentsForHarness(ctx, thread, rc.actingUserID, execTarget, input.Attachments)
 	if hydErr != nil {
+		cleanupAttachments(context.Background())
 		c.failLaunch(l, "invalid_attachment", hydErr)
 		return
 	}
+	res.addCleanup(cleanupAttachments)
 
 	extraEnv := assembled.extraEnv
 	if cloud != nil {
