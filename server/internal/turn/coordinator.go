@@ -71,8 +71,9 @@ type Coordinator struct {
 	driveSync             DriveSyncer       // SetDriveSyncer: Captain Drive bidirectional sandbox sync (TON-222)
 	contextSummarizer     ContextSummarizer // SetContextSummarizer (tests); nil = the thread's harness
 
-	mu     sync.RWMutex
-	active map[string]*managedTurn
+	mu       sync.RWMutex
+	active   map[string]*managedTurn
+	retiring map[string]int // threadID -> active Drive retirement / captain-transition exclusion (YM-253-1)
 
 	// warmUsers: per thread, the user its last turn acted as (evictWarmForOtherUser).
 	warmMu    sync.Mutex

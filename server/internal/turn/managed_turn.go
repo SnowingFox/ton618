@@ -14,9 +14,10 @@ import (
 )
 
 type managedTurn struct {
-	turnID     string
-	threadID   string
-	active     harness.ActiveTurn
+	turnID         string
+	threadID       string
+	parentThreadID string
+	active         harness.ActiveTurn
 	execTarget target.ExecutionTarget
 	cancelCtx  context.CancelFunc
 	normalizer *Normalizer

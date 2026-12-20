@@ -27,43 +27,6 @@ var (
 	ErrDriveInvalidPath = errors.New("invalid drive path")
 )
 
-const (
-	driveMaxPathBytes    = 512
-	driveMaxSegmentBytes = 255
-)
-
-// validateDrivePath enforces canonical Drive path rules (max 512 bytes, segment <= 255 bytes,
-// no dot segments, NUL, backslash, or control characters). Used inside DB transactions such as
-// MoveDriveEntry so rewritten descendant paths can never become unreachable.
-func validateDrivePath(p string) error {
-	if p == "" {
-		return fmt.Errorf("%w: path is required", ErrDriveInvalidPath)
-	}
-	if len(p) > driveMaxPathBytes {
-		return fmt.Errorf("%w: path %q exceeds %d bytes", ErrDriveInvalidPath, p, driveMaxPathBytes)
-	}
-	if strings.ContainsRune(p, '\x00') || strings.ContainsRune(p, '\\') {
-		return fmt.Errorf("%w: path contains forbidden character", ErrDriveInvalidPath)
-	}
-	for _, r := range p {
-		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("%w: path contains control character", ErrDriveInvalidPath)
-		}
-	}
-	if strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") {
-		return fmt.Errorf("%w: path must be canonical", ErrDriveInvalidPath)
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == "" || seg == "." || seg == ".." || strings.TrimSpace(seg) != seg {
-			return fmt.Errorf("%w: invalid segment %q", ErrDriveInvalidPath, seg)
-		}
-		if len(seg) > driveMaxSegmentBytes {
-			return fmt.Errorf("%w: segment %q exceeds %d bytes", ErrDriveInvalidPath, seg, driveMaxSegmentBytes)
-		}
-	}
-	return nil
-}
-
 // DriveAuthor is server-derived provenance for a Drive write.
 type DriveAuthor struct {
 	Kind     string // "user" | "agent" | "system"
@@ -87,10 +50,11 @@ type DrivePutParams struct {
 	// WorkspaceQuotaBytes, when > 0, enforces the deduplicated workspace Drive quota atomically
 	// inside the upsert transaction under a per-workspace advisory lock.
 	WorkspaceQuotaBytes int64
-	// EnsureBlob, when non-nil, runs inside the upsert transaction while holding the shared
-	// per-blob-key PostgreSQL advisory lock (`lockBlobKeyTx`), serializing deduplicated blob
-	// writes + metadata commit against cross-replica orphan deletion.
-	EnsureBlob func(ctx context.Context) error
+	// EnsureBlob, when non-nil, runs inside the short per-blob locked transaction AFTER callers have
+	// already uploaded the blob outside any DB transaction. existingRefs is the number of committed
+	// DB rows currently pinning BlobKey across attachments and Drive; callers skip storage I/O when
+	// existingRefs > 0 and otherwise re-check Exists (re-uploading only on a rare concurrent-GC miss).
+	EnsureBlob func(ctx context.Context, existingRefs int64) error
 }
 
 // DriveFolderParams describes a folder creation in Postgres.
@@ -338,6 +302,9 @@ func ensureDriveAncestorsTx(
 // When the file already exists with identical sha256 and mimeType (and empty note), it is a
 // no-op and returns unchanged=true without bumping the version.
 func (d *DB) UpsertDriveFile(ctx context.Context, in DrivePutParams) (protocol.DriveEntry, bool, error) {
+	if err := validateDrivePath(in.Path); err != nil {
+		return protocol.DriveEntry{}, false, err
+	}
 	if in.Scope == "" {
 		in.Scope = protocol.DriveScopeCaptain
 	}
@@ -356,14 +323,18 @@ func (d *DB) UpsertDriveFile(ctx context.Context, in DrivePutParams) (protocol.D
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
-	// Acquire the shared per-blob-key advisory lock before checking/storing the blob and hold it
-	// through metadata commit so concurrent orphan GC across server replicas cannot delete a blob
-	// out from under a deduplicated write.
+	// Acquire the shared per-blob-key advisory lock and confirm the already-uploaded blob is still
+	// present (without holding workspace quota locks) so concurrent orphan GC across server replicas
+	// cannot delete a blob between unlocked upload and metadata commit (TON-266).
 	if err := lockBlobKeyTx(ctx, tx, in.BlobKey); err != nil {
 		return protocol.DriveEntry{}, false, err
 	}
 	if in.EnsureBlob != nil {
-		if err := in.EnsureBlob(ctx); err != nil {
+		attRefs, driveRefs, err := countSharedBlobRefsTx(ctx, tx, in.BlobKey)
+		if err != nil {
+			return protocol.DriveEntry{}, false, err
+		}
+		if err := in.EnsureBlob(ctx, attRefs+driveRefs); err != nil {
 			return protocol.DriveEntry{}, false, err
 		}
 	}
@@ -496,6 +467,9 @@ func (d *DB) UpsertDriveFile(ctx context.Context, in DrivePutParams) (protocol.D
 
 // EnsureDriveFolder creates folder p and any missing ancestor folders.
 func (d *DB) EnsureDriveFolder(ctx context.Context, in DriveFolderParams) (protocol.DriveEntry, error) {
+	if err := validateDrivePath(in.Path); err != nil {
+		return protocol.DriveEntry{}, err
+	}
 	if in.Scope == "" {
 		in.Scope = protocol.DriveScopeCaptain
 	}
@@ -934,23 +908,11 @@ func (d *DB) DeleteOrphanDriveBlobWithLock(
 	if err := lockBlobKeyTx(ctx, tx, blobKey); err != nil {
 		return false, err
 	}
-	var attRefs, driveVerRefs, driveEntryRefs int64
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM uploaded_attachments WHERE blob_key = $1`, blobKey).Scan(&attRefs); err != nil {
-		return false, fmt.Errorf("count attachment blob refs: %w", err)
+	attRefs, driveRefs, err := countSharedBlobRefsTx(ctx, tx, blobKey)
+	if err != nil {
+		return false, err
 	}
-	if attRefs > 0 {
-		return false, tx.Commit(ctx)
-	}
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM drive_entry_versions WHERE blob_key = $1`, blobKey).Scan(&driveVerRefs); err != nil {
-		return false, fmt.Errorf("count drive version blob refs: %w", err)
-	}
-	if driveVerRefs > 0 {
-		return false, tx.Commit(ctx)
-	}
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM drive_entries WHERE blob_key = $1`, blobKey).Scan(&driveEntryRefs); err != nil {
-		return false, fmt.Errorf("count drive entry blob refs: %w", err)
-	}
-	if driveEntryRefs > 0 {
+	if attRefs > 0 || driveRefs > 0 {
 		return false, tx.Commit(ctx)
 	}
 	if err := deleteBlob(ctx); err != nil {

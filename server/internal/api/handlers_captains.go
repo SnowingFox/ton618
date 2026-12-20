@@ -582,9 +582,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	beforeTargetID := existing.TargetID
-	beforeArchived := existing.Archived
-	beforeSandboxCwd := firstNonEmptyString(strings.TrimSpace(existing.WorktreePath), strings.TrimSpace(existing.Cwd))
+	before := existing
 	var switchedRuntime bool
 	var nextMachineID string
 	toCloud := in.RunOn != nil && strings.EqualFold(strings.TrimSpace(*in.RunOn), "cloud")
@@ -707,13 +705,8 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 		existing.BotConfig = in.BotConfig
 	}
-	demoted := false
-	if in.IsCaptain != nil && !*in.IsCaptain {
-		existing.IsCaptain = false
-		demoted = true
-	}
 	if in.Archived != nil {
-		if *in.Archived && !beforeArchived && isCloudTargetID(existing.TargetID) && s.hasActiveTurnOrSideTurn(ctx, existing) {
+		if *in.Archived && !before.Archived && isCloudTargetID(existing.TargetID) && s.hasActiveTurnOrSideTurn(ctx, existing) {
 			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before archiving")
 			return
 		}
@@ -724,13 +717,22 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			existing.Status = protocol.ThreadStatusIdle
 		}
 	}
+	demoted := in.IsCaptain != nil && !*in.IsCaptain
+	if demoted {
+		releaseRetire := s.requireRetireThreadDriveMirror(w, ctx, before, "")
+		if releaseRetire == nil {
+			return
+		}
+		defer releaseRetire()
+		existing.IsCaptain = false
+	}
 
 	updated, err := s.db.UpdateThread(ctx, existing)
 	if err != nil {
 		handleDBError(w, err, "captain not found")
 		return
 	}
-	if in.Archived != nil && *in.Archived && !beforeArchived && isCloudTargetID(updated.TargetID) {
+	if in.Archived != nil && *in.Archived && !before.Archived && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(ctx, updated.ID, protocol.CloudEndRequest)
 	}
 	if switchedRuntime {
@@ -740,8 +742,8 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = s.db.SetThreadBotHome(ctx, updated.ID, "")
 		updated.BotHome = ""
-		if isCloudTargetID(beforeTargetID) && !isCloudTargetID(updated.TargetID) {
-			s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, beforeSandboxCwd)
+		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
+			s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, firstNonEmptyString(strings.TrimSpace(before.WorktreePath), strings.TrimSpace(before.Cwd)))
 		}
 		if sides, err := s.db.SyncSideThreadRuntime(ctx, updated, nextMachineID); err != nil {
 			log.Printf("captain %s: sync side thread runtime: %v", updated.ID, err)
@@ -879,9 +881,11 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, "visibility_mismatch", "cannot recruit a thread shared more widely than a private captain; restrict the thread's sharing first")
 		return
 	}
-	if existing.CaptainID != captainID && !s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID) {
+	releaseRetire := s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID)
+	if releaseRetire == nil {
 		return
 	}
+	defer releaseRetire()
 
 	updated, err := s.db.SetThreadCaptain(r.Context(), threadID, captainID)
 	if err != nil {
@@ -928,9 +932,11 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 		existing.Archived = true
 		updated, err = s.db.UpdateThread(r.Context(), existing)
 	} else {
-		if !s.requireRetireThreadDriveMirror(w, r.Context(), existing, "") {
+		releaseRetire := s.requireRetireThreadDriveMirror(w, r.Context(), existing, "")
+		if releaseRetire == nil {
 			return
 		}
+		defer releaseRetire()
 		updated, err = s.db.SetThreadCaptain(r.Context(), threadID, "")
 	}
 	if err != nil {
@@ -956,20 +962,4 @@ func (s *Server) handleFleetSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)
-}
-
-// botConfigTargetsUsable 404s when a bot's crew defaults name a target the caller may not use
-// (another workspace's, or a teammate's personal device: TON-126). Crew threads would otherwise
-// be spawned there by the bot, outside the per-thread target checks. Machines are checked when
-// a crew thread starts on them (machineTargetForThread).
-func (s *Server) botConfigTargetsUsable(w http.ResponseWriter, r *http.Request, cfg *protocol.BotConfig) bool {
-	if cfg == nil || strings.TrimSpace(cfg.CrewTargetID) == "" {
-		return true
-	}
-	tgt, err := s.db.GetTarget(r.Context(), strings.TrimSpace(cfg.CrewTargetID))
-	if err != nil || !s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt) {
-		writeError(w, http.StatusNotFound, "not_found", "crew target not found")
-		return false
-	}
-	return true
 }

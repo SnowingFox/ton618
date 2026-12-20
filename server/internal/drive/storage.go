@@ -85,24 +85,19 @@ func spoolUpload(r io.Reader, maxBytes int64) (*spooledUpload, error) {
 	}, nil
 }
 
-// storeSpooled writes a spooled upload into the content-addressed storage provider unless
-// an object with the same key already exists (0-PUT dedupe for R2/S3 and LocalFS).
-// Callers MUST invoke storeSpooled while holding the shared PostgreSQL per-blob-key advisory
-// lock through DB metadata commit so concurrent orphan GC across server replicas cannot delete
-// the object between Exists/Put and the metadata commit.
-func storeSpooled(ctx context.Context, blobs blobstore.Store, key, mimeType string, sp *spooledUpload) (bool, error) {
+// putSpooled streams a spooled upload into the content-addressed storage provider with immutable
+// cache headers. Callers invoke ensureSpooledBlob outside DB transactions and only fall back to
+// putSpooled inside a locked transaction on the rare concurrent-GC miss (TON-266).
+func putSpooled(ctx context.Context, blobs blobstore.Store, key, mimeType string, sp *spooledUpload) error {
 	if blobs == nil {
-		return false, ErrStorageUnavailable
-	}
-	if ok, err := blobs.Exists(ctx, key); err == nil && ok {
-		return true, nil
+		return ErrStorageUnavailable
 	}
 	f, err := os.Open(sp.tmpPath)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer f.Close()
-	if _, err := blobs.Put(
+	_, err = blobs.Put(
 		ctx,
 		key,
 		f,
@@ -110,8 +105,24 @@ func storeSpooled(ctx context.Context, blobs blobstore.Store, key, mimeType stri
 		blobstore.WithCacheControl(blobstore.ImmutableCacheControl),
 		blobstore.WithContentLength(sp.size),
 		blobstore.WithSHA256(sp.sha256),
-	); err != nil {
+	)
+	return err
+}
+
+// ensureSpooledBlob uploads sp to the content-addressed storage provider outside any DB transaction
+// when key is absent (0-PUT dedupe on R2/S3 and LocalFS). Returns uploaded=true when Put ran.
+func ensureSpooledBlob(ctx context.Context, blobs blobstore.Store, key, mimeType string, sp *spooledUpload) (bool, error) {
+	if blobs == nil {
+		return false, ErrStorageUnavailable
+	}
+	if ok, err := blobs.Exists(ctx, key); err == nil && ok {
+		return false, nil
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err := putSpooled(ctx, blobs, key, mimeType, sp); err != nil {
 		return false, err
 	}
-	return false, nil
+	return true, nil
 }

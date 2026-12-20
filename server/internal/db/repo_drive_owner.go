@@ -30,9 +30,28 @@ type DriveOwnerUploadParams struct {
 	Note           string
 	// WorkspaceQuotaBytes, when > 0, enforces the deduplicated workspace Drive quota atomically.
 	WorkspaceQuotaBytes int64
-	// EnsureBlob, when non-nil, runs inside the per-blob advisory lock only when the upload is not
-	// already deduplicated under `owner/`.
-	EnsureBlob func(ctx context.Context) error
+	// EnsureBlob, when non-nil, runs inside the per-blob advisory lock (before acquiring workspace
+	// quota or per-captain locks) with existingRefs equal to committed DB rows pinning BlobKey.
+	EnsureBlob func(ctx context.Context, existingRefs int64) error
+}
+
+// FindDriveOwnerEntryBySHA256 looks up an existing deduplicated file under `owner/` for captainID
+// so callers can skip object storage I/O and advisory locks when the content is already present.
+func (d *DB) FindDriveOwnerEntryBySHA256(ctx context.Context, captainID, sha256Hex string) (protocol.DriveEntry, bool, error) {
+	entry, err := scanDriveEntry(d.pool.QueryRow(ctx, `
+		SELECT `+driveEntryColumns+`
+		FROM drive_entries
+		WHERE captain_id = $1 AND kind = 'file' AND sha256 = $2 AND path LIKE 'owner/%'
+		ORDER BY created_at ASC, path ASC
+		LIMIT 1
+	`, captainID, sha256Hex))
+	if errors.Is(err, ErrNotFound) {
+		return protocol.DriveEntry{}, false, nil
+	}
+	if err != nil {
+		return protocol.DriveEntry{}, false, err
+	}
+	return entry, true, nil
 }
 
 // UpsertDriveOwnerUpload saves an owner attachment into a captain's `owner/` Drive folder:
@@ -70,8 +89,20 @@ func (d *DB) UpsertDriveOwnerUpload(ctx context.Context, in DriveOwnerUploadPara
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
 	// Lock order matches UpsertDriveFile: blob -> quota -> owner_upload -> rows.
+	// Verify blob presence while holding ONLY the per-blob lock (before acquiring workspace-wide
+	// quota or captain advisory locks) so even a rare concurrent-GC miss never blocks unrelated
+	// uploads in the workspace or captain (TON-266).
 	if err := lockBlobKeyTx(ctx, tx, in.BlobKey); err != nil {
 		return protocol.DriveEntry{}, false, err
+	}
+	if in.EnsureBlob != nil {
+		attRefs, driveRefs, err := countSharedBlobRefsTx(ctx, tx, in.BlobKey)
+		if err != nil {
+			return protocol.DriveEntry{}, false, err
+		}
+		if err := in.EnsureBlob(ctx, attRefs+driveRefs); err != nil {
+			return protocol.DriveEntry{}, false, err
+		}
 	}
 	if in.WorkspaceQuotaBytes > 0 && in.SizeBytes > 0 {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:drive_quota:' || $1))`, in.WorkspaceID); err != nil {
@@ -100,14 +131,7 @@ func (d *DB) UpsertDriveOwnerUpload(ctx context.Context, in DriveOwnerUploadPara
 		return protocol.DriveEntry{}, false, err
 	}
 
-	// 2. Verify or store the underlying blob before checking quota/inserting rows.
-	if in.EnsureBlob != nil {
-		if err := in.EnsureBlob(ctx); err != nil {
-			return protocol.DriveEntry{}, false, err
-		}
-	}
-
-	// 3. Enforce deduplicated workspace Drive quota inside the workspace quota lock.
+	// 2. Enforce deduplicated workspace Drive quota inside the workspace quota lock.
 	if in.WorkspaceQuotaBytes > 0 && in.SizeBytes > 0 {
 		var alreadyHeld bool
 		if err := tx.QueryRow(ctx, `

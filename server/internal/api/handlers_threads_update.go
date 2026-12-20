@@ -336,26 +336,40 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		existing.Status = protocol.ThreadStatusRunning
 	}
 
-	if (in.Visibility != nil || in.EditorUserIDs != nil || in.CaptainID != nil) && strings.TrimSpace(existing.CaptainID) != "" {
-		if capThread, cErr := s.db.GetThread(r.Context(), strings.TrimSpace(existing.CaptainID)); cErr == nil && capThread.IsCaptain && capThread.Visibility == "private" {
-			candidate := existing
-			if in.EditorUserIDs != nil {
-				candidate.EditorUserIDs = nextEditors
-			}
-			if !drive.CanShareCaptainDrive(candidate, capThread) {
-				writeError(w, http.StatusConflict, "visibility_mismatch", "cannot share a crew thread more widely than its private captain")
-				return
+	if in.Visibility != nil || in.EditorUserIDs != nil || in.CaptainID != nil {
+		if capID := threadEffectiveDriveCaptain(existing); capID != "" && capID != existing.ID {
+			if capThread, cErr := s.db.GetThread(r.Context(), capID); cErr == nil && capThread.IsCaptain && capThread.Visibility == "private" {
+				candidate := existing
+				if in.EditorUserIDs != nil {
+					candidate.EditorUserIDs = nextEditors
+				}
+				if !drive.CanShareCaptainDrive(candidate, capThread) {
+					writeError(w, http.StatusConflict, "visibility_mismatch", "cannot share a crew thread more widely than its private captain")
+					return
+				}
 			}
 		}
 	}
-	if existing.CaptainID != before.CaptainID || (before.IsCaptain && !existing.IsCaptain) {
-		nextCap := existing.CaptainID
-		if existing.IsCaptain {
-			nextCap = existing.ID
-		}
-		if !s.requireRetireThreadDriveMirror(w, r.Context(), before, nextCap) {
+	if nextCap := threadEffectiveDriveCaptain(existing); nextCap != threadEffectiveDriveCaptain(before) {
+		releaseRetire := s.requireRetireThreadDriveMirror(w, r.Context(), before, nextCap)
+		if releaseRetire == nil {
 			return
 		}
+		defer releaseRetire()
+	}
+
+	var affectedCrew []protocol.Thread
+	if before.IsCaptain && existing.IsCaptain && changesSharing && existing.Visibility == "private" {
+		candidateCap := existing
+		if in.EditorUserIDs != nil {
+			candidateCap.EditorUserIDs = nextEditors
+		}
+		releaseCrew, crewList, ok := s.acquireDisallowedCrewDriveLocks(w, r.Context(), candidateCap)
+		if !ok {
+			return
+		}
+		defer releaseCrew()
+		affectedCrew = crewList
 	}
 
 	updated, err := s.db.UpdateThread(r.Context(), existing)
@@ -368,6 +382,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			handleDBError(w, err, "thread not found")
 			return
 		}
+	}
+	if len(affectedCrew) > 0 {
+		s.retireDisallowedCrewDriveMirrors(r.Context(), before, updated, affectedCrew)
 	}
 	if updated.TargetID != before.TargetID || updated.RouteID != before.RouteID || updated.ModelKey != before.ModelKey || updated.Harness != before.Harness {
 		s.InvalidateThreadContextCache(updated.ID)

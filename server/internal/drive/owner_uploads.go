@@ -126,6 +126,22 @@ func (s *Service) SaveOwnerBlobRef(ctx context.Context, in SaveOwnerBlobRefInput
 		return protocol.DriveEntry{}, false, ErrTooLarge
 	}
 
+	if existing, found, err := s.db.FindDriveOwnerEntryBySHA256(ctx, in.CaptainID, sha); err != nil {
+		return protocol.DriveEntry{}, false, err
+	} else if found {
+		hydrateEntryURL(&existing)
+		return existing, true, nil
+	}
+
+	// Verify blob presence outside any DB transaction/lock first (TON-266).
+	ok, existsErr := s.blobs.Exists(ctx, blobKey)
+	if existsErr != nil {
+		return protocol.DriveEntry{}, false, existsErr
+	}
+	if !ok {
+		return protocol.DriveEntry{}, false, blobstore.ErrNotFound
+	}
+
 	cands := OwnerUploadCandidatePaths(in.Now, in.Filename, sha)
 	mimeType := DetectMIME(cands[0], in.MimeType, nil)
 	quota := s.WorkspaceQuotaBytes(ctx, in.WorkspaceID)
@@ -141,7 +157,10 @@ func (s *Service) SaveOwnerBlobRef(ctx context.Context, in SaveOwnerBlobRefInput
 		Author:              in.Author,
 		Note:                in.Note,
 		WorkspaceQuotaBytes: quota,
-		EnsureBlob: func(cbCtx context.Context) error {
+		EnsureBlob: func(cbCtx context.Context, existingRefs int64) error {
+			if existingRefs > 0 {
+				return nil
+			}
 			ok, existsErr := s.blobs.Exists(cbCtx, blobKey)
 			if existsErr != nil {
 				return existsErr
@@ -180,6 +199,13 @@ func (s *Service) SaveOwnerBytes(ctx context.Context, in SaveOwnerBytesInput) (p
 	}
 	sum := sha256.Sum256(in.Data)
 	sha := hex.EncodeToString(sum[:])
+	if existing, found, err := s.db.FindDriveOwnerEntryBySHA256(ctx, in.CaptainID, sha); err != nil {
+		return protocol.DriveEntry{}, false, err
+	} else if found {
+		hydrateEntryURL(&existing)
+		return existing, true, nil
+	}
+
 	cands := OwnerUploadCandidatePaths(in.Now, in.Filename, sha)
 	head := in.Data
 	if len(head) > 512 {
@@ -188,8 +214,47 @@ func (s *Service) SaveOwnerBytes(ctx context.Context, in SaveOwnerBytesInput) (p
 	mimeType := DetectMIME(cands[0], in.MimeType, head)
 	blobKey := DriveBlobKey(in.WorkspaceID, sha)
 	quota := s.WorkspaceQuotaBytes(ctx, in.WorkspaceID)
+	if quota > 0 && size > 0 {
+		alreadyHeld, err := s.db.WorkspaceHasDriveSHA256(ctx, in.WorkspaceID, sha)
+		if err != nil {
+			return protocol.DriveEntry{}, false, err
+		}
+		if !alreadyHeld {
+			used, err := s.db.WorkspaceDriveUsedBytes(ctx, in.WorkspaceID)
+			if err != nil {
+				return protocol.DriveEntry{}, false, err
+			}
+			if used+size > quota {
+				return protocol.DriveEntry{}, false, fmt.Errorf("%w: %d + %d exceeds %d bytes", ErrQuotaExceeded, used, size, quota)
+			}
+		}
+	}
 
-	var blobTouched bool
+	putBytes := func(putCtx context.Context) error {
+		_, putErr := s.blobs.Put(
+			putCtx,
+			blobKey,
+			bytes.NewReader(in.Data),
+			blobstore.WithContentType(mimeType),
+			blobstore.WithCacheControl(blobstore.ImmutableCacheControl),
+			blobstore.WithContentLength(size),
+			blobstore.WithSHA256(sha),
+		)
+		return putErr
+	}
+
+	// Upload content-addressed blob outside any DB transaction or advisory lock (TON-266).
+	blobTouched := false
+	if ok, existsErr := s.blobs.Exists(ctx, blobKey); existsErr != nil || !ok {
+		if ctx.Err() != nil {
+			return protocol.DriveEntry{}, false, ctx.Err()
+		}
+		if putErr := putBytes(ctx); putErr != nil {
+			return protocol.DriveEntry{}, false, fmt.Errorf("store drive blob: %w", putErr)
+		}
+		blobTouched = true
+	}
+
 	entry, deduped, err := s.db.UpsertDriveOwnerUpload(ctx, db.DriveOwnerUploadParams{
 		WorkspaceID:         in.WorkspaceID,
 		CaptainID:           in.CaptainID,
@@ -201,26 +266,27 @@ func (s *Service) SaveOwnerBytes(ctx context.Context, in SaveOwnerBytesInput) (p
 		Author:              in.Author,
 		Note:                in.Note,
 		WorkspaceQuotaBytes: quota,
-		EnsureBlob: func(cbCtx context.Context) error {
-			if ok, err := s.blobs.Exists(cbCtx, blobKey); err == nil && ok {
+		EnsureBlob: func(cbCtx context.Context, existingRefs int64) error {
+			if existingRefs > 0 {
 				return nil
 			}
+			ok, existsErr := s.blobs.Exists(cbCtx, blobKey)
+			if existsErr != nil {
+				return fmt.Errorf("check drive blob: %w", existsErr)
+			}
+			if ok {
+				return nil
+			}
+			if putErr := putBytes(cbCtx); putErr != nil {
+				return fmt.Errorf("store drive blob: %w", putErr)
+			}
 			blobTouched = true
-			_, putErr := s.blobs.Put(
-				cbCtx,
-				blobKey,
-				bytes.NewReader(in.Data),
-				blobstore.WithContentType(mimeType),
-				blobstore.WithCacheControl(blobstore.ImmutableCacheControl),
-				blobstore.WithContentLength(size),
-				blobstore.WithSHA256(sha),
-			)
-			return putErr
+			return nil
 		},
 	})
 	if err != nil {
 		if blobTouched {
-			s.CleanupOrphanBlobs(context.Background(), []string{blobKey})
+			s.cleanupOrphanBlobBounded(blobKey)
 		}
 		if errors.Is(err, db.ErrDriveQuotaExceeded) {
 			return protocol.DriveEntry{}, false, fmt.Errorf("%w: %v", ErrQuotaExceeded, err)
@@ -229,6 +295,11 @@ func (s *Service) SaveOwnerBytes(ctx context.Context, in SaveOwnerBytesInput) (p
 			return protocol.DriveEntry{}, false, fmt.Errorf("%w: %v", ErrInvalidPath, err)
 		}
 		return protocol.DriveEntry{}, false, err
+	}
+	if deduped && blobTouched && entry.BlobKey != blobKey {
+		// Concurrent dedupe matched an existing owner/ row backed by a different blob key (e.g.
+		// attachments/...); remove the newly uploaded unreferenced drive/... copy.
+		s.cleanupOrphanBlobBounded(blobKey)
 	}
 	hydrateEntryURL(&entry)
 	if !deduped {

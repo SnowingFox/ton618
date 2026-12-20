@@ -18,6 +18,7 @@ type DriveSyncer interface {
 	SyncSandboxPull(ctx context.Context, execTarget target.ExecutionTarget, driveDir, workspaceID, captainID string) (int, error)
 	SyncSandboxPush(ctx context.Context, execTarget target.ExecutionTarget, driveDir, workspaceID, captainID, threadID, authorName string) (int, error)
 	SyncSandboxBidirectional(ctx context.Context, execTarget target.ExecutionTarget, driveDir, workspaceID, captainID, threadID, authorName string) (int, int, error)
+	ClearDisallowedSandboxDrive(ctx context.Context, execTarget target.ExecutionTarget, driveDir string, threadHasDisallowedCaptain bool) (bool, error)
 }
 
 // SetDriveSyncer wires Captain Drive bidirectional sandbox sync (nil disables Drive sync).
@@ -101,8 +102,24 @@ func (c *Coordinator) driveCaptainForSync(ctx context.Context, thread protocol.T
 	return captainID, true
 }
 
-// pullCloudDrive populates `/workspace/.drive` from Captain Drive before a cloud turn runs.
-// Best effort: failures are logged and never block the turn.
+func (c *Coordinator) hasDisallowedCaptainBinding(ctx context.Context, thread protocol.Thread) bool {
+	effective := thread
+	if parentID := strings.TrimSpace(thread.ParentThreadID); parentID != "" {
+		if c.store == nil {
+			return false
+		}
+		parent, err := c.store.GetThread(ctx, parentID)
+		if err != nil || parent.WorkspaceID != thread.WorkspaceID {
+			return false
+		}
+		effective = parent
+	}
+	return driveCaptainIDForThread(effective) != ""
+}
+
+// pullCloudDrive populates `/workspace/.drive` from Captain Drive before a cloud turn runs, and
+// clears any previously synced mirror bound to a captain that CanShareCaptainDrive no longer
+// allows (TON-274). Best effort: failures are logged and never block the turn.
 func (c *Coordinator) pullCloudDrive(ctx context.Context, cl *cloudLaunch, thread protocol.Thread) error {
 	syncer := c.driveSyncer()
 	if syncer == nil || cl == nil || cl.exec == nil {
@@ -110,6 +127,15 @@ func (c *Coordinator) pullCloudDrive(ctx context.Context, cl *cloudLaunch, threa
 	}
 	captainID, ok := c.driveCaptainForSync(ctx, thread)
 	if !ok {
+		syncCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		dir := sandboxDriveDir(cl)
+		if cleared, err := syncer.ClearDisallowedSandboxDrive(syncCtx, cl.exec, dir, c.hasDisallowedCaptainBinding(syncCtx, thread)); err != nil {
+			log.Printf("cloud: thread %s: clear disallowed captain drive in %s: %v", thread.ID, dir, err)
+			return err
+		} else if cleared {
+			log.Printf("cloud: thread %s: cleared disallowed captain drive mirror in %s", thread.ID, dir)
+		}
 		return nil
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -138,6 +164,12 @@ func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thr
 	}
 	captainID, ok := c.driveCaptainForSync(ctx, thread)
 	if !ok {
+		dir := sandboxDriveDir(cl)
+		if cleared, err := syncer.ClearDisallowedSandboxDrive(ctx, cl.exec, dir, c.hasDisallowedCaptainBinding(ctx, thread)); err != nil {
+			log.Printf("cloud: thread %s: turn-end clear disallowed drive in %s: %v", thread.ID, dir, err)
+		} else if cleared {
+			log.Printf("cloud: thread %s: turn-end cleared disallowed captain drive mirror in %s", thread.ID, dir)
+		}
 		return
 	}
 	dir := sandboxDriveDir(cl)
