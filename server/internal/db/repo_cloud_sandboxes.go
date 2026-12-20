@@ -1,0 +1,546 @@
+package db
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// ---------------------------------------------------------------------------
+// Sandboxes
+// ---------------------------------------------------------------------------
+
+// CloudSandboxRow is a stored sandbox. AccessToken is opened from access_token_enc.
+type CloudSandboxRow struct {
+	ID               string
+	RequestID        string
+	WorkspaceID      string
+	OwnerUserID      string
+	Kind             string
+	ThreadID         string
+	ProjectID        string
+	FirstTurnID      string
+	Provider         string
+	ServiceID        string
+	ProviderRef      string
+	ProviderDomain   string
+	AccessToken      string
+	Region           string
+	Template         string
+	StartedFrom      string
+	SnapshotRef      string
+	AgentVersion     string
+	Size             string
+	VCPU             int
+	MemoryMB         int
+	DiskMB           int
+	State            protocol.CloudSandboxState
+	StateVersion     int64
+	StateReason      string
+	PauseMode        string
+	ExecutionSeq     int
+	Attempts         int
+	BusyHolder       string
+	Unavailable      bool
+	NodeID           string
+	AgentConnectedAt *time.Time
+	RequestedAt      time.Time
+	StartedAt        *time.Time
+	LastRunningAt    *time.Time
+	LastActiveAt     *time.Time
+	ExpiresAt        *time.Time
+	PausedAt         *time.Time
+	EndedAt          *time.Time
+	EndReason        string
+	RunSeconds       int64
+	MeteredAt        *time.Time
+	CostMicros       int64
+	Metadata         map[string]string
+	Error            string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+
+	// Joined, read-only.
+	ThreadCode  string
+	ThreadTitle string
+	ProjectName string
+	OwnerName   string
+	ServiceName string
+	WorkspaceNm string
+}
+
+const cloudSandboxCols = `s.id, s.request_id, s.workspace_id, s.owner_user_id, s.kind, s.thread_id, s.project_id,
+	s.first_turn_id, s.provider, s.service_id, s.provider_ref, s.provider_domain, s.access_token, s.access_token_enc,
+	s.region, s.template, s.started_from, s.snapshot_ref, s.agent_version, s.size, s.vcpu, s.memory_mb, s.disk_mb,
+	s.state, s.state_version, s.state_reason, s.pause_mode, s.execution_seq, s.attempts, s.busy_holder, s.unavailable,
+	s.node_id, s.agent_connected_at, s.requested_at, s.started_at, s.last_running_at, s.last_active_at, s.expires_at,
+	s.paused_at, s.ended_at, s.end_reason, s.run_seconds, s.metered_at, s.cost_micros, s.metadata, s.error,
+	s.created_at, s.updated_at,
+	COALESCE(t.code, ''), COALESCE(t.title, ''), COALESCE(p.name, ''), COALESCE(u.name, ''), COALESCE(cs.name, ''),
+	COALESCE(w.name, '')`
+
+const cloudSandboxFrom = ` FROM cloud_sandboxes s
+	LEFT JOIN threads t ON t.id = s.thread_id AND s.thread_id <> ''
+	LEFT JOIN projects p ON p.id = s.project_id AND s.project_id <> ''
+	LEFT JOIN users u ON u.id = s.owner_user_id AND s.owner_user_id <> ''
+	LEFT JOIN cloud_services cs ON cs.id = s.service_id AND s.service_id <> ''
+	LEFT JOIN workspaces w ON w.id = s.workspace_id`
+
+func (d *DB) scanCloudSandbox(row pgx.Row) (CloudSandboxRow, error) {
+	var (
+		s     CloudSandboxRow
+		enc   []byte
+		plain string
+		state string
+		meta  []byte
+	)
+	if err := row.Scan(&s.ID, &s.RequestID, &s.WorkspaceID, &s.OwnerUserID, &s.Kind, &s.ThreadID, &s.ProjectID,
+		&s.FirstTurnID, &s.Provider, &s.ServiceID, &s.ProviderRef, &s.ProviderDomain, &plain, &enc,
+		&s.Region, &s.Template, &s.StartedFrom, &s.SnapshotRef, &s.AgentVersion, &s.Size, &s.VCPU, &s.MemoryMB, &s.DiskMB,
+		&state, &s.StateVersion, &s.StateReason, &s.PauseMode, &s.ExecutionSeq, &s.Attempts, &s.BusyHolder, &s.Unavailable,
+		&s.NodeID, &s.AgentConnectedAt, &s.RequestedAt, &s.StartedAt, &s.LastRunningAt, &s.LastActiveAt, &s.ExpiresAt,
+		&s.PausedAt, &s.EndedAt, &s.EndReason, &s.RunSeconds, &s.MeteredAt, &s.CostMicros, &meta, &s.Error,
+		&s.CreatedAt, &s.UpdatedAt,
+		&s.ThreadCode, &s.ThreadTitle, &s.ProjectName, &s.OwnerName, &s.ServiceName, &s.WorkspaceNm); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return s, ErrNotFound
+		}
+		return s, err
+	}
+	s.State = protocol.CloudSandboxState(state)
+	if len(meta) > 0 {
+		_ = json.Unmarshal(meta, &s.Metadata)
+	}
+	tok, err := d.openString(enc, plain, cloudSandboxAAD(s.ID))
+	if err != nil {
+		logSecretOpenFailure("cloud sandbox", s.ID, err)
+	}
+	s.AccessToken = tok
+	return s, nil
+}
+
+// CreateCloudSandbox inserts a new row (state requested) and its "requested" event. A thread
+// that already has a live sandbox returns ErrCloudThreadBusy.
+func (d *DB) CreateCloudSandbox(ctx context.Context, s CloudSandboxRow, ev CloudEventRow) (CloudSandboxRow, error) {
+	meta, _ := json.Marshal(s.Metadata)
+	if s.Metadata == nil {
+		meta = []byte("{}")
+	}
+	if s.State == "" {
+		s.State = protocol.CloudSandboxRequested
+	}
+	if s.Kind == "" {
+		s.Kind = string(protocol.CloudSandboxKindThread)
+	}
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return CloudSandboxRow{}, err
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `INSERT INTO cloud_sandboxes (id, request_id, workspace_id, owner_user_id, kind, thread_id,
+		project_id, first_turn_id, provider, template, started_from, snapshot_ref, size, vcpu, memory_mb, disk_mb,
+		state, state_reason, end_reason, error, metadata, requested_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+		s.ID, s.RequestID, s.WorkspaceID, s.OwnerUserID, s.Kind, s.ThreadID, s.ProjectID, s.FirstTurnID,
+		s.Provider, s.Template, s.StartedFrom, s.SnapshotRef, s.Size, s.VCPU, s.MemoryMB, s.DiskMB,
+		string(s.State), s.StateReason, s.EndReason, s.Error, meta, nonZeroTime(s.RequestedAt))
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && strings.Contains(pgErr.ConstraintName, "thread_live") {
+			return CloudSandboxRow{}, ErrCloudThreadBusy
+		}
+		return CloudSandboxRow{}, fmt.Errorf("insert cloud sandbox: %w", err)
+	}
+	ev.SandboxID, ev.WorkspaceID = s.ID, s.WorkspaceID
+	if ev.RequestID == "" {
+		ev.RequestID = s.RequestID
+	}
+	if ev.Type != "" {
+		if err := insertCloudEvent(ctx, tx, ev); err != nil {
+			return CloudSandboxRow{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return CloudSandboxRow{}, err
+	}
+	return d.GetCloudSandbox(ctx, s.ID)
+}
+
+func nonZeroTime(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Now().UTC()
+	}
+	return t.UTC()
+}
+
+// GetCloudSandbox returns one sandbox (any workspace; callers check access).
+func (d *DB) GetCloudSandbox(ctx context.Context, id string) (CloudSandboxRow, error) {
+	return d.scanCloudSandbox(d.pool.QueryRow(ctx, `SELECT `+cloudSandboxCols+cloudSandboxFrom+` WHERE s.id = $1`, id))
+}
+
+// GetCloudSandboxByRequestID finds a sandbox by its request id.
+func (d *DB) GetCloudSandboxByRequestID(ctx context.Context, requestID string) (CloudSandboxRow, error) {
+	return d.scanCloudSandbox(d.pool.QueryRow(ctx, `SELECT `+cloudSandboxCols+cloudSandboxFrom+` WHERE s.request_id = $1`, requestID))
+}
+
+// GetLiveThreadSandbox returns the thread's live sandbox, or ErrNotFound.
+func (d *DB) GetLiveThreadSandbox(ctx context.Context, threadID string) (CloudSandboxRow, error) {
+	return d.scanCloudSandbox(d.pool.QueryRow(ctx, `SELECT `+cloudSandboxCols+cloudSandboxFrom+`
+		WHERE s.thread_id = $1 AND s.kind = 'thread' AND s.state NOT IN ('killed','failed')
+		ORDER BY s.requested_at DESC LIMIT 1`, threadID))
+}
+
+// CloudSandboxPatch is the set of columns a transition may change (nil = unchanged).
+type CloudSandboxPatch struct {
+	ServiceID        *string
+	Provider         *string
+	ProviderRef      *string
+	ProviderDomain   *string
+	AccessToken      *string
+	Region           *string
+	Template         *string
+	StartedFrom      *string
+	SnapshotRef      *string
+	AgentVersion     *string
+	VCPU             *int
+	MemoryMB         *int
+	DiskMB           *int
+	StateReason      *string
+	PauseMode        *string
+	BumpExecution    bool
+	Attempts         *int
+	BusyHolder       *string
+	Unavailable      *bool
+	NodeID           *string
+	AgentConnectedAt **time.Time
+	StartedAt        *time.Time
+	LastRunningAt    *time.Time
+	LastActiveAt     *time.Time
+	ExpiresAt        **time.Time
+	PausedAt         **time.Time
+	EndedAt          *time.Time
+	EndReason        *string
+	Error            *string
+}
+
+// TransitionCloudSandbox moves a sandbox from its current state (checked against
+// expectVersion) to `to` with patch applied, and appends ev, in one transaction. to == ""
+// keeps the state (a non-state update, e.g. busy or expires_at) but still bumps the version.
+// It returns ErrCloudStateConflict when the row moved.
+func (d *DB) TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch CloudSandboxPatch, ev *CloudEventRow) (CloudSandboxRow, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return CloudSandboxRow{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var cur struct {
+		state, ws, request, service string
+		version                     int64
+		seq                         int
+	}
+	if err := tx.QueryRow(ctx, `SELECT state, workspace_id, request_id, service_id, state_version, execution_seq
+		FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, id).Scan(&cur.state, &cur.ws, &cur.request, &cur.service, &cur.version, &cur.seq); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return CloudSandboxRow{}, ErrNotFound
+		}
+		return CloudSandboxRow{}, err
+	}
+	if expectVersion >= 0 && cur.version != expectVersion {
+		return CloudSandboxRow{}, ErrCloudStateConflict
+	}
+
+	sets := []string{"state_version = state_version + 1", "updated_at = NOW()"}
+	args := []any{id}
+	add := func(col string, v any) {
+		args = append(args, v)
+		sets = append(sets, fmt.Sprintf("%s = $%d", col, len(args)))
+	}
+	newState := cur.state
+	if to != "" {
+		newState = string(to)
+		add("state", newState)
+	}
+	str := func(col string, p *string) {
+		if p != nil {
+			add(col, *p)
+		}
+	}
+	str("service_id", patch.ServiceID)
+	str("provider", patch.Provider)
+	str("provider_ref", patch.ProviderRef)
+	str("provider_domain", patch.ProviderDomain)
+	str("region", patch.Region)
+	str("template", patch.Template)
+	str("started_from", patch.StartedFrom)
+	str("snapshot_ref", patch.SnapshotRef)
+	str("agent_version", patch.AgentVersion)
+	str("state_reason", patch.StateReason)
+	str("pause_mode", patch.PauseMode)
+	str("busy_holder", patch.BusyHolder)
+	str("node_id", patch.NodeID)
+	str("end_reason", patch.EndReason)
+	str("error", patch.Error)
+	if patch.AccessToken != nil {
+		enc, plain, err := d.sealString(*patch.AccessToken, cloudSandboxAAD(id))
+		if err != nil {
+			return CloudSandboxRow{}, err
+		}
+		add("access_token", plain)
+		add("access_token_enc", enc)
+	}
+	if patch.VCPU != nil {
+		add("vcpu", *patch.VCPU)
+	}
+	if patch.MemoryMB != nil {
+		add("memory_mb", *patch.MemoryMB)
+	}
+	if patch.DiskMB != nil {
+		add("disk_mb", *patch.DiskMB)
+	}
+	seq := cur.seq
+	if patch.BumpExecution {
+		seq++
+		add("execution_seq", seq)
+	}
+	if patch.Attempts != nil {
+		add("attempts", *patch.Attempts)
+	}
+	if patch.Unavailable != nil {
+		add("unavailable", *patch.Unavailable)
+	}
+	if patch.AgentConnectedAt != nil {
+		add("agent_connected_at", *patch.AgentConnectedAt)
+	}
+	tm := func(col string, p *time.Time) {
+		if p != nil {
+			add(col, p.UTC())
+		}
+	}
+	tm("started_at", patch.StartedAt)
+	tm("last_running_at", patch.LastRunningAt)
+	tm("last_active_at", patch.LastActiveAt)
+	tm("ended_at", patch.EndedAt)
+	if patch.ExpiresAt != nil {
+		add("expires_at", *patch.ExpiresAt)
+	}
+	if patch.PausedAt != nil {
+		add("paused_at", *patch.PausedAt)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET `+strings.Join(sets, ", ")+` WHERE id = $1`, args...); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && strings.Contains(pgErr.ConstraintName, "thread_live") {
+			return CloudSandboxRow{}, ErrCloudThreadBusy
+		}
+		return CloudSandboxRow{}, fmt.Errorf("update cloud sandbox: %w", err)
+	}
+	if ev != nil && ev.Type != "" {
+		e := *ev
+		e.SandboxID, e.WorkspaceID = id, cur.ws
+		if e.FromState == "" && to != "" && cur.state != newState {
+			e.FromState = cur.state
+		}
+		if e.ToState == "" && to != "" && cur.state != newState {
+			e.ToState = newState
+		}
+		if e.RequestID == "" {
+			e.RequestID = cur.request
+		}
+		if e.ServiceID == "" {
+			e.ServiceID = cur.service
+			if patch.ServiceID != nil {
+				e.ServiceID = *patch.ServiceID
+			}
+		}
+		if e.ExecutionSeq == 0 {
+			e.ExecutionSeq = seq
+		}
+		if err := insertCloudEvent(ctx, tx, e); err != nil {
+			return CloudSandboxRow{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return CloudSandboxRow{}, err
+	}
+	return d.GetCloudSandbox(ctx, id)
+}
+
+// MeterCloudSandbox adds running seconds and cost (micro-USD) as of at. Returns the new totals.
+func (d *DB) MeterCloudSandbox(ctx context.Context, id string, seconds, micros int64, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET run_seconds = run_seconds + $2, cost_micros = cost_micros + $3,
+		metered_at = $4 WHERE id = $1`, id, seconds, micros, at.UTC())
+	return err
+}
+
+// SetCloudSandboxMetered sets metered_at without adding time (start of a run).
+func (d *DB) SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET metered_at = $2 WHERE id = $1`, id, at.UTC())
+	return err
+}
+
+// CloudSandboxFilter selects sandboxes for a list.
+type CloudSandboxFilter struct {
+	WorkspaceID string   // "" = all workspaces (operator)
+	OwnerUserID string   // members see only their own
+	States      []string // empty = all
+	Unavailable *bool
+	ThreadID    string
+	ProjectID   string
+	Kind        string
+	ServiceID   string
+	Query       string // request id / sandbox id / provider ref / thread code or id / workspace id or name
+	From, To    *time.Time
+	Cursor      string
+	Limit       int
+}
+
+type cloudCursor struct {
+	At time.Time `json:"a"`
+	ID string    `json:"i"`
+}
+
+// EncodeCloudCursor builds the opaque "next" cursor.
+func EncodeCloudCursor(at time.Time, id string) string {
+	b, _ := json.Marshal(cloudCursor{At: at.UTC(), ID: id})
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeCloudCursor(raw string) (cloudCursor, bool) {
+	if raw == "" {
+		return cloudCursor{}, false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return cloudCursor{}, false
+	}
+	var c cloudCursor
+	if json.Unmarshal(b, &c) != nil || c.ID == "" {
+		return cloudCursor{}, false
+	}
+	return c, true
+}
+
+// ListCloudSandboxes returns one page, newest first, and the next cursor ("" = last page).
+func (d *DB) ListCloudSandboxes(ctx context.Context, f CloudSandboxFilter) ([]CloudSandboxRow, string, error) {
+	where := []string{"TRUE"}
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	if f.WorkspaceID != "" {
+		where = append(where, "s.workspace_id = "+arg(f.WorkspaceID))
+	}
+	if f.OwnerUserID != "" {
+		where = append(where, "s.owner_user_id = "+arg(f.OwnerUserID))
+	}
+	if len(f.States) > 0 {
+		where = append(where, "s.state = ANY("+arg(f.States)+")")
+	}
+	if f.Unavailable != nil {
+		where = append(where, "s.unavailable = "+arg(*f.Unavailable))
+	}
+	if f.ThreadID != "" {
+		where = append(where, "s.thread_id = "+arg(f.ThreadID))
+	}
+	if f.ProjectID != "" {
+		where = append(where, "s.project_id = "+arg(f.ProjectID))
+	}
+	if f.Kind != "" {
+		where = append(where, "s.kind = "+arg(f.Kind))
+	}
+	if f.ServiceID != "" {
+		where = append(where, "s.service_id = "+arg(f.ServiceID))
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		p := arg(q)
+		where = append(where, "(s.request_id = "+p+" OR s.id = "+p+" OR s.provider_ref = "+p+" OR s.thread_id = "+p+
+			" OR upper(COALESCE(t.code,'')) = upper("+p+") OR s.workspace_id = "+p+" OR lower(COALESCE(w.name,'')) = lower("+p+")"+
+			" OR EXISTS (SELECT 1 FROM cloud_sandbox_events e WHERE e.sandbox_id = s.id AND (e.request_id = "+p+" OR e.provider_request_id = "+p+")))")
+	}
+	if f.From != nil {
+		where = append(where, "s.requested_at >= "+arg(f.From.UTC()))
+	}
+	if f.To != nil {
+		where = append(where, "s.requested_at < "+arg(f.To.UTC()))
+	}
+	if c, ok := decodeCloudCursor(f.Cursor); ok {
+		where = append(where, "(s.requested_at, s.id) < ("+arg(c.At)+", "+arg(c.ID)+")")
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	q := `SELECT ` + cloudSandboxCols + cloudSandboxFrom + ` WHERE ` + strings.Join(where, " AND ") +
+		` ORDER BY s.requested_at DESC, s.id DESC LIMIT ` + strconv.Itoa(limit+1)
+	rows, err := d.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, "", fmt.Errorf("list cloud sandboxes: %w", err)
+	}
+	defer rows.Close()
+	var out []CloudSandboxRow
+	for rows.Next() {
+		s, err := d.scanCloudSandbox(rows)
+		if err != nil {
+			return nil, "", fmt.Errorf("scan cloud sandbox: %w", err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		next = EncodeCloudCursor(last.RequestedAt, last.ID)
+	}
+	return out, next, nil
+}
+
+// ListLiveCloudSandboxes returns every non-terminal sandbox (reconciler, policy loop).
+func (d *DB) ListLiveCloudSandboxes(ctx context.Context) ([]CloudSandboxRow, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+cloudSandboxCols+cloudSandboxFrom+` WHERE s.state NOT IN ('killed','failed') ORDER BY s.requested_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CloudSandboxRow
+	for rows.Next() {
+		s, err := d.scanCloudSandbox(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// CountRunningCloudSandboxes counts a workspace's sandboxes that hold compute (creating,
+// running, pausing, resuming; paused ones don't count, like E2B concurrency).
+func (d *DB) CountRunningCloudSandboxes(ctx context.Context, workspaceID, excludeID string) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes WHERE workspace_id = $1
+		AND state IN ('requested','creating','running','pausing','resuming') AND id <> $2`, workspaceID, excludeID).Scan(&n)
+	return n, err
+}
+
+// CloudUsageTotals sums sandbox time and cost for a workspace over [from, to) from the ledger.
+type CloudUsagePoint struct {
+	Bucket  time.Time
+	Seconds int64
+	Micros  int64
+}
