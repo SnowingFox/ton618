@@ -1,0 +1,274 @@
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
+import type { TurnRecord } from "../protocol/targets";
+import { useThreadStreamStore } from "./thread-stream-store";
+
+function makeTurn(patch: Partial<TurnRecord> = {}): TurnRecord {
+  return {
+    id: "turn-1",
+    threadId: "th-1",
+    userMessage: "Hello",
+    harness: "claude-code",
+    modelKey: "claude-sonnet-5-5",
+    routeId: "official",
+    effort: "high",
+    status: "running",
+    startedAt: "2026-12-20T10:00:00.000Z",
+    ...patch,
+  };
+}
+
+describe("replaceOptimisticTurn race protection (TON-293)", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+  });
+
+  it("never reverts a WS-completed turn to running or wipes usage/steers/completedAt/durationMs", () => {
+    const store = useThreadStreamStore.getState();
+    const tempId = "optimistic-1";
+    store.addOptimisticTurn("th-1", makeTurn({ id: tempId, senderUserId: "u-1" }));
+
+    // Fast WS events arrive and complete the turn BEFORE POST /turns resolves.
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", {
+      type: "turn_started",
+      turnId: "turn-1",
+      userMessage: "Hello",
+      startedAt: "2026-12-20T10:00:00.100Z",
+    });
+    store.applyEvent("th-1", 2, "2026-12-20T10:00:00.500Z", {
+      type: "turn_steered",
+      turnId: "turn-1",
+      text: "be concise",
+      steerId: "st-1",
+    });
+    store.applyEvent("th-1", 3, "2026-12-20T10:00:01.000Z", {
+      type: "turn_usage",
+      turnId: "turn-1",
+      inputTokens: 120,
+      outputTokens: 45,
+      costUsd: 0.01,
+    });
+    store.applyEvent("th-1", 4, "2026-12-20T10:00:02.100Z", {
+      type: "turn_completed",
+      turnId: "turn-1",
+      completedAt: "2026-12-20T10:00:02.100Z",
+      durationMs: 2000,
+    });
+
+    // Late POST /turns HTTP response arrives with status="running" and none of the WS fields.
+    store.replaceOptimisticTurn(
+      "th-1",
+      tempId,
+      makeTurn({
+        id: "turn-1",
+        turnIndex: 7,
+        permissionMode: "bypassPermissions",
+        senderUserId: "u-1",
+        status: "running",
+      }),
+    );
+
+    const state = useThreadStreamStore.getState().threads["th-1"]!;
+    const turn = state.turnsById["turn-1"]!;
+    assert.equal(turn.status, "completed");
+    assert.equal(turn.completedAt, "2026-12-20T10:00:02.100Z");
+    assert.equal(turn.durationMs, 2000);
+    assert.equal(turn.usage?.inputTokens, 120);
+    assert.equal(turn.usage?.outputTokens, 45);
+    assert.deepEqual(turn.steers, ["be concise"]);
+    // Non-terminal metadata from POST /turns is still merged in.
+    assert.equal(turn.turnIndex, 7);
+    assert.equal(turn.permissionMode, "bypassPermissions");
+    assert.equal(turn.senderUserId, "u-1");
+    // Thread is NOT stuck streaming.
+    assert.equal(state.activeTurnId, null);
+    assert.equal(state.status, "idle");
+  });
+
+  it("never reverts a WS-failed turn or wipes errorCode/errorMessage", () => {
+    const store = useThreadStreamStore.getState();
+    const tempId = "optimistic-fail";
+    store.addOptimisticTurn("th-1", makeTurn({ id: tempId }));
+
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", {
+      type: "turn_started",
+      turnId: "turn-fail",
+      userMessage: "Hello",
+      startedAt: "2026-12-20T10:00:00.100Z",
+    });
+    store.applyEvent("th-1", 2, "2026-12-20T10:00:00.600Z", {
+      type: "turn_failed",
+      turnId: "turn-fail",
+      code: "rate_limited",
+      message: "Too many requests",
+      completedAt: "2026-12-20T10:00:00.600Z",
+    });
+
+    store.replaceOptimisticTurn(
+      "th-1",
+      tempId,
+      makeTurn({ id: "turn-fail", status: "running", turnIndex: 2 }),
+    );
+
+    const state = useThreadStreamStore.getState().threads["th-1"]!;
+    const turn = state.turnsById["turn-fail"]!;
+    assert.equal(turn.status, "failed");
+    assert.equal(turn.errorCode, "rate_limited");
+    assert.equal(turn.errorMessage, "Too many requests");
+    assert.equal(turn.completedAt, "2026-12-20T10:00:00.600Z");
+    assert.equal(turn.durationMs, 500);
+    assert.equal(turn.turnIndex, 2);
+    assert.equal(state.activeTurnId, null);
+    assert.equal(state.status, "error");
+  });
+
+  it("never reverts a WS-cancelled turn to running", () => {
+    const store = useThreadStreamStore.getState();
+    const tempId = "optimistic-cancel";
+    store.addOptimisticTurn("th-1", makeTurn({ id: tempId }));
+
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", {
+      type: "turn_started",
+      turnId: "turn-cancel",
+      userMessage: "Hello",
+    });
+    store.applyEvent("th-1", 2, "2026-12-20T10:00:01.100Z", {
+      type: "turn_cancelled",
+      turnId: "turn-cancel",
+      code: "server_restarted",
+      message: "Server updated",
+      completedAt: "2026-12-20T10:00:01.100Z",
+    });
+
+    store.replaceOptimisticTurn(
+      "th-1",
+      tempId,
+      makeTurn({ id: "turn-cancel", status: "running" }),
+    );
+
+    const state = useThreadStreamStore.getState().threads["th-1"]!;
+    const turn = state.turnsById["turn-cancel"]!;
+    assert.equal(turn.status, "cancelled");
+    assert.equal(turn.errorCode, "server_restarted");
+    assert.equal(turn.completedAt, "2026-12-20T10:00:01.100Z");
+    assert.equal(state.activeTurnId, null);
+    assert.equal(state.status, "idle");
+  });
+
+  it("preserves live WS fields and awaiting_approval status when turn is still running", () => {
+    const store = useThreadStreamStore.getState();
+    const tempId = "optimistic-live";
+    store.addOptimisticTurn("th-1", makeTurn({ id: tempId }));
+
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", {
+      type: "turn_started",
+      turnId: "turn-live",
+      userMessage: "Run tests",
+    });
+    store.applyEvent("th-1", 2, "2026-12-20T10:00:00.200Z", {
+      type: "sandbox_status",
+      turnId: "turn-live",
+      status: "starting",
+      sandboxId: "sb-9",
+    });
+    store.applyEvent("th-1", 3, "2026-12-20T10:00:00.300Z", {
+      type: "turn_waiting",
+      turnId: "turn-live",
+      waitingOn: 2,
+    });
+    store.applyEvent("th-1", 4, "2026-12-20T10:00:00.400Z", {
+      type: "approval_requested",
+      turnId: "turn-live",
+      approvalId: "ap-1",
+      toolName: "Bash",
+      input: { command: "rm -rf /tmp/x" },
+    });
+
+    // POST /turns returns status="queued" (earlier snapshot than WS "running").
+    store.replaceOptimisticTurn(
+      "th-1",
+      tempId,
+      makeTurn({ id: "turn-live", status: "queued", turnIndex: 4 }),
+    );
+
+    const state = useThreadStreamStore.getState().threads["th-1"]!;
+    const turn = state.turnsById["turn-live"]!;
+    assert.equal(turn.status, "running");
+    assert.equal(turn.turnIndex, 4);
+    assert.equal(turn.sandboxStatus?.sandboxId, "sb-9");
+    assert.equal(turn.waitingOnTasks, 2);
+    assert.equal(state.activeTurnId, "turn-live");
+    assert.equal(state.status, "awaiting_approval");
+  });
+
+  it("does not clobber a newer active turn when an earlier turn's POST /turns resolves late", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", {
+      type: "turn_started",
+      turnId: "turn-1",
+      userMessage: "First",
+    });
+    store.applyEvent("th-1", 2, "2026-12-20T10:00:01.000Z", {
+      type: "turn_completed",
+      turnId: "turn-1",
+    });
+    store.applyEvent("th-1", 3, "2026-12-20T10:00:02.000Z", {
+      type: "turn_started",
+      turnId: "turn-2",
+      userMessage: "Second",
+    });
+
+    // Turn 1's POST /turns resolves after Turn 2 is already active.
+    store.replaceOptimisticTurn(
+      "th-1",
+      "optimistic-a",
+      makeTurn({ id: "turn-1", status: "running", turnIndex: 1 }),
+    );
+
+    const state = useThreadStreamStore.getState().threads["th-1"]!;
+    assert.equal(state.turnsById["turn-1"]?.status, "completed");
+    assert.equal(state.activeTurnId, "turn-2");
+    assert.equal(state.status, "running");
+    assert.deepEqual(state.turnOrder, ["turn-1", "turn-2"]);
+  });
+
+  it("handles normal fast HTTP response before WS turn_started and terminal HTTP responses", () => {
+    const store = useThreadStreamStore.getState();
+    const att = [{ id: "att-1", kind: "image" as const, name: "pic.png" }];
+    store.addOptimisticTurn(
+      "th-1",
+      makeTurn({ id: "optimistic-fast", attachments: att, senderUserId: "u-9" }),
+    );
+    store.replaceOptimisticTurn(
+      "th-1",
+      "optimistic-fast",
+      makeTurn({ id: "turn-fast", status: "running", attachments: [] }),
+    );
+
+    let state = useThreadStreamStore.getState().threads["th-1"]!;
+    assert.equal(state.activeTurnId, "turn-fast");
+    assert.equal(state.status, "running");
+    assert.equal(state.turnsById["turn-fast"]?.senderUserId, "u-9");
+    assert.deepEqual(state.turnsById["turn-fast"]?.attachments, att);
+    assert.equal(state.turnsById["optimistic-fast"], undefined);
+
+    // Direct terminal HTTP response does not leave thread streaming.
+    store.addOptimisticTurn("th-2", makeTurn({ id: "optimistic-term", threadId: "th-2" }));
+    store.replaceOptimisticTurn(
+      "th-2",
+      "optimistic-term",
+      makeTurn({
+        id: "turn-term",
+        threadId: "th-2",
+        status: "failed",
+        errorCode: "quota_exceeded",
+        errorMessage: "Out of credits",
+      }),
+    );
+    state = useThreadStreamStore.getState().threads["th-2"]!;
+    assert.equal(state.activeTurnId, null);
+    assert.equal(state.status, "error");
+    assert.equal(state.turnsById["turn-term"]?.status, "failed");
+  });
+});

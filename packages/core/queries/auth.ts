@@ -33,6 +33,16 @@ import type {
 import type { MCPServer, User, Workspace } from "../protocol/providers";
 import { useWorkspaceStore } from "../stores/workspace-store";
 import { queryKeys } from "./keys";
+import {
+  resetClientStateForAuthChange,
+  resetClientStateForWorkspaceSwitch,
+} from "./session-isolation";
+
+function extractUserId(user: unknown): string | undefined {
+  if (!user || typeof user !== "object") return undefined;
+  const id = (user as { id?: unknown }).id;
+  return typeof id === "string" && id.trim() ? id.trim() : undefined;
+}
 
 export {
   useCheckoutCredits,
@@ -81,20 +91,20 @@ export function useStartEmailOtp() {
 
 export function useVerifyEmailOtp() {
   const api = useApi();
+  const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
   return useMutation<EmailOtpVerifyResult, Error, VerifyEmailOtpInput>({
     mutationFn: (input) => api.verifyEmailOtp(input),
     onSuccess: (res) => {
-      const store = useWorkspaceStore.getState();
-      if (res.csrfToken) {
-        store.setCsrfToken(res.csrfToken);
-      }
-      if (res.workspaceId) {
-        store.setActiveWorkspaceId(res.workspaceId);
-      }
-      void queryClient.invalidateQueries({ queryKey: ["auth"] });
-      void queryClient.invalidateQueries({ queryKey: workspaceKeys.all });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      resetClientStateForAuthChange({
+        queryClient,
+        workspaceWs,
+        nextSession: {
+          csrfToken: res.csrfToken,
+          workspaceId: res.workspaceId,
+          userId: extractUserId(res.user),
+        },
+      });
     },
   });
 }
@@ -102,16 +112,20 @@ export function useVerifyEmailOtp() {
 /** Username + password sign-in (TON618_PASSWORD_SIGNIN servers only, testing). */
 export function usePasswordLogin() {
   const api = useApi();
+  const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
   return useMutation<EmailOtpVerifyResult, Error, PasswordLoginInput>({
     mutationFn: (input) => api.passwordLogin(input),
     onSuccess: (res) => {
-      const store = useWorkspaceStore.getState();
-      if (res.csrfToken) store.setCsrfToken(res.csrfToken);
-      if (res.workspaceId) store.setActiveWorkspaceId(res.workspaceId);
-      void queryClient.invalidateQueries({ queryKey: ["auth"] });
-      void queryClient.invalidateQueries({ queryKey: workspaceKeys.all });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      resetClientStateForAuthChange({
+        queryClient,
+        workspaceWs,
+        nextSession: {
+          csrfToken: res.csrfToken,
+          workspaceId: res.workspaceId,
+          userId: extractUserId(res.user),
+        },
+      });
     },
   });
 }
@@ -191,12 +205,11 @@ export function useCreateWorkspace() {
   return useMutation<Workspace, Error, CreateWorkspaceInput>({
     mutationFn: (input) => api.createWorkspace(input),
     onSuccess: (ws) => {
-      useWorkspaceStore.getState().setActiveWorkspaceId(ws.id);
-      const status = workspaceWs.getStatus();
-      if (status !== "idle" && status !== "closed") {
-        workspaceWs.reconnect();
-      }
-      void queryClient.invalidateQueries();
+      resetClientStateForWorkspaceSwitch({
+        queryClient,
+        workspaceWs,
+        nextWorkspaceId: ws.id,
+      });
     },
   });
 }
@@ -227,12 +240,11 @@ export function useSwitchWorkspace() {
   return useMutation<Workspace, Error, string>({
     mutationFn: (workspaceId) => api.switchWorkspace(workspaceId),
     onSuccess: (ws) => {
-      useWorkspaceStore.getState().setActiveWorkspaceId(ws.id);
-      const status = workspaceWs.getStatus();
-      if (status !== "idle" && status !== "closed") {
-        workspaceWs.reconnect();
-      }
-      void queryClient.invalidateQueries();
+      resetClientStateForWorkspaceSwitch({
+        queryClient,
+        workspaceWs,
+        nextWorkspaceId: ws.id,
+      });
     },
   });
 }
@@ -368,12 +380,11 @@ export function useAcceptInvitation() {
   return useMutation<WorkspaceInvitation, Error, string>({
     mutationFn: (id) => api.acceptInvitation(id),
     onSuccess: (inv) => {
-      useWorkspaceStore.getState().setActiveWorkspaceId(inv.workspaceId);
-      const status = workspaceWs.getStatus();
-      if (status !== "idle" && status !== "closed") {
-        workspaceWs.reconnect();
-      }
-      void queryClient.invalidateQueries();
+      resetClientStateForWorkspaceSwitch({
+        queryClient,
+        workspaceWs,
+        nextWorkspaceId: inv.workspaceId,
+      });
     },
   });
 }
@@ -493,13 +504,12 @@ export function useAcceptInviteLink() {
   return useMutation<InviteLinkInfo, Error, string>({
     mutationFn: (token) => api.acceptInviteLink(token),
     onSuccess: (info) => {
-      useWorkspaceStore.getState().setActiveWorkspaceId(info.workspaceId);
-      const status = workspaceWs.getStatus();
-      if (status !== "idle" && status !== "closed") {
-        workspaceWs.reconnect();
-      }
       queryClient.removeQueries({ queryKey: ["invite-links", "lookup"] });
-      void queryClient.invalidateQueries();
+      resetClientStateForWorkspaceSwitch({
+        queryClient,
+        workspaceWs,
+        nextWorkspaceId: info.workspaceId,
+      });
     },
   });
 }

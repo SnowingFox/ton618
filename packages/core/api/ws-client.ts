@@ -36,9 +36,12 @@ const wsServerMessageEnvelopeSchema = z.object({
   ]),
 });
 
-import { WORKSPACE_EVENT_TYPES } from "./ws-event-types";
+import {
+  WORKSPACE_EVENT_TYPES,
+  extractWorkspaceEventWorkspaceId,
+} from "./ws-event-types";
 
-const workspaceEventEnvelopeSchema = z.object({
+export const workspaceEventEnvelopeSchema = z.object({
   type: z.enum(WORKSPACE_EVENT_TYPES),
 });
 
@@ -544,6 +547,18 @@ export class WorkspaceWSClient {
         this.stopPongTimer();
         return;
       }
+      const activeWorkspaceId = this.getWorkspaceId?.()?.trim() || null;
+      if (this.connectedWorkspaceId !== activeWorkspaceId) {
+        return;
+      }
+      const eventWorkspaceId = extractWorkspaceEventWorkspaceId(parsed);
+      if (
+        eventWorkspaceId &&
+        activeWorkspaceId &&
+        eventWorkspaceId !== activeWorkspaceId
+      ) {
+        return;
+      }
       const workspaceEvent = parsed as WorkspaceEvent;
       for (const listener of this.eventListeners) {
         listener(workspaceEvent);
@@ -575,6 +590,8 @@ export class WorkspaceWSClient {
 
   close(): void {
     this.manuallyClosed = true;
+    this.connectedWorkspaceId = null;
+    this.reconnectAttempt = 0;
     this.clearReconnectTimer();
     this.stopPingTimer();
     this.stopPongTimer();

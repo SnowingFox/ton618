@@ -6,7 +6,7 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { useApi } from "../platform/context";
+import { useApi, useCore } from "../platform/context";
 import type {
   AuthMe,
   AuthProviders,
@@ -17,10 +17,11 @@ import type {
   GitHubInstallation,
   WorkspaceUser,
 } from "../protocol/auth";
-import { useThreadStreamStore } from "../stores/thread-stream-store";
-import { useWorkspaceStore } from "../stores/workspace-store";
 import { queryKeys } from "./keys";
-import { clearThreadSnapshots } from "./thread-snapshots";
+import {
+  resetClientStateForAuthChange,
+  syncAuthIdentityToClientState,
+} from "./session-isolation";
 
 type Overrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
   UseQueryOptions<TData, Error, TData, TQueryKey>,
@@ -33,24 +34,6 @@ export const githubKeys = {
   myInstallations: ["githubApp", "myInstallations"] as const,
   users: ["workspaceUsers"] as const,
 };
-
-function syncAuthMeToWorkspaceStore(me: AuthMe): void {
-  const store = useWorkspaceStore.getState();
-  if (me.csrfToken && store.csrfToken !== me.csrfToken) {
-    store.setCsrfToken(me.csrfToken);
-  }
-  const hasValidActive =
-    Boolean(store.activeWorkspaceId) &&
-    (!me.workspaces?.length ||
-      me.workspaces.some((w) => w.id === store.activeWorkspaceId));
-  if (!hasValidActive) {
-    const nextWorkspaceId =
-      me.activeWorkspaceId || me.workspaceId || me.workspaces?.[0]?.id || null;
-    if (nextWorkspaceId) {
-      store.setActiveWorkspaceId(nextWorkspaceId);
-    }
-  }
-}
 
 /**
  * The caller's role in their active workspace: the membership row for that workspace, else the
@@ -88,6 +71,8 @@ export const ADMIN_ONLY_HINT = "Only admins can change this";
 /** The caller with their GitHub link (401 → signed out on a remote server). */
 export function useAuthMe(options?: Overrides<AuthMe, ReturnType<typeof queryKeys.auth.me>>) {
   const api = useApi();
+  const { workspaceWs } = useCore();
+  const queryClient = useQueryClient();
   const query = useQuery({
     staleTime: 60_000,
     retry: false,
@@ -95,16 +80,16 @@ export function useAuthMe(options?: Overrides<AuthMe, ReturnType<typeof queryKey
     queryKey: queryKeys.auth.me(),
     queryFn: async ({ signal }) => {
       const me = await api.authMe(signal);
-      syncAuthMeToWorkspaceStore(me);
+      syncAuthIdentityToClientState(me, queryClient, workspaceWs);
       return me;
     },
   });
 
   useEffect(() => {
     if (query.data) {
-      syncAuthMeToWorkspaceStore(query.data);
+      syncAuthIdentityToClientState(query.data, queryClient, workspaceWs);
     }
-  }, [query.data]);
+  }, [query.data, queryClient, workspaceWs]);
 
   return query;
 }
@@ -177,14 +162,12 @@ export function useRevokeOtherAuthSessions() {
 
 export function useLogout() {
   const api = useApi();
+  const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
   return useMutation<{ ok: boolean }, Error, void>({
     mutationFn: () => api.logout(),
     onSuccess: () => {
-      clearThreadSnapshots();
-      useThreadStreamStore.getState().reset();
-      useWorkspaceStore.getState().clear();
-      void queryClient.invalidateQueries({ queryKey: ["auth"] });
+      resetClientStateForAuthChange({ queryClient, workspaceWs });
     },
   });
 }

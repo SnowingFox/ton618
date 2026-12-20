@@ -120,6 +120,14 @@ export function useThreadSend({
       if (runsOnCloud || usesOfficialModel) {
         const missing = fundingGate.checkFunding({ runsOnCloud, usesOfficialModel });
         if (missing.length > 0) {
+          if (!options.fromComposer) {
+            restoreToComposer(
+              text,
+              options.attachments && options.attachments.length > 0
+                ? options.attachments
+                : undefined,
+            );
+          }
           setFundingNeeds(missing);
           setFundingOpen(true);
           return;

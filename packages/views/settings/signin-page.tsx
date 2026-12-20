@@ -2,7 +2,7 @@ import * as React from "react";
 import { ArrowLeft, ArrowUpRight, Check, ExternalLink, KeyRound, Mail, Monitor, Moon, Sun } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  queryKeys,
+  resetClientStateForAuthChange,
   resolveThemeMode,
   useApi,
   useAuthProviders,
@@ -48,7 +48,7 @@ function resolveSignInError(code: string | null | undefined): string | null {
  */
 export function SignInPage(): React.JSX.Element {
   const api = useApi();
-  const { queryClient } = useCore();
+  const { queryClient, workspaceWs } = useCore();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -155,8 +155,7 @@ export function SignInPage(): React.JSX.Element {
         return;
       }
       // The app reloads or leaves /signin once its session changes (DesktopAuthSync).
-      queryClient.removeQueries({ queryKey: queryKeys.auth.me() });
-      await queryClient.invalidateQueries();
+      resetClientStateForAuthChange({ queryClient, workspaceWs });
       navigate(returnTo && returnTo !== "/signin" ? returnTo : "/", { replace: true });
       return;
     }
@@ -165,8 +164,6 @@ export function SignInPage(): React.JSX.Element {
       window.location.href = res.desktopUrl;
       return;
     }
-    queryClient.removeQueries({ queryKey: queryKeys.auth.me() });
-    await queryClient.invalidateQueries({ queryKey: ["auth"] });
     const next = res.return && res.return !== "/signin" ? res.return : "/";
     // A server route (e.g. the GitHub connect handoff a desktop-started connection opens
     // in this browser) needs a real navigation, not an in-app route change.

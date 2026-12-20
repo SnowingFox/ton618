@@ -9,11 +9,14 @@ export interface WorkspaceState {
   activeWorkspaceId: string | null;
   /** Session-bound CSRF token sent in X-Ton618-CSRF on mutations (memory only, never persisted). */
   csrfToken: string | null;
+  /** Last authenticated user ID seen in this browser (persisted to detect cross-user swaps). */
+  lastUserId: string | null;
 }
 
 export interface WorkspaceActions {
   setActiveWorkspaceId: (workspaceId: string | null) => void;
   setCsrfToken: (token: string | null) => void;
+  setLastUserId: (userId: string | null) => void;
   clear: () => void;
 }
 
@@ -24,6 +27,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()(
     (set, get) => ({
       activeWorkspaceId: null,
       csrfToken: null,
+      lastUserId: null,
 
       setActiveWorkspaceId: (workspaceId) => {
         const normalized = workspaceId?.trim() || null;
@@ -37,7 +41,13 @@ export const useWorkspaceStore = create<WorkspaceStore>()(
         set({ csrfToken: normalized });
       },
 
-      clear: () => set({ activeWorkspaceId: null, csrfToken: null }),
+      setLastUserId: (userId) => {
+        const normalized = userId?.trim() || null;
+        if (get().lastUserId === normalized) return;
+        set({ lastUserId: normalized });
+      },
+
+      clear: () => set({ activeWorkspaceId: null, csrfToken: null, lastUserId: null }),
     }),
     {
       name: ACTIVE_WORKSPACE_STORAGE_KEY,
@@ -45,6 +55,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()(
       // Strictly keep csrfToken in memory only; never persist it to localStorage.
       partialize: (state) => ({
         activeWorkspaceId: state.activeWorkspaceId,
+        lastUserId: state.lastUserId,
       }),
     },
   ),

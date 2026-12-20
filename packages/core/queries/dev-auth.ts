@@ -1,11 +1,9 @@
 // Developer mock sign-in (TON618_DEV_AUTH servers only): personas and the dev auth actions.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApi } from "../platform/context";
+import { useApi, useCore } from "../platform/context";
 import type { DevAuthLoginInput, DevAuthLoginResult, DevPersonasResponse } from "../protocol/auth";
-import { useThreadStreamStore } from "../stores/thread-stream-store";
-import { useWorkspaceStore } from "../stores/workspace-store";
-import { clearThreadSnapshots } from "./thread-snapshots";
+import { resetClientStateForAuthChange } from "./session-isolation";
 
 export const devAuthKeys = {
   personas: ["devAuth", "personas"] as const,
@@ -25,18 +23,25 @@ export function useDevPersonas(enabled: boolean) {
 
 /**
  * Signs in as a mock user. Every cached query belongs to the previous identity, so the cache
- * is cleared and the new CSRF token / workspace become active before anything refetches.
+ * and all user/workspace stores are cleared before the new CSRF token / workspace become active.
  */
 export function useDevAuthLogin() {
   const api = useApi();
+  const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
   return useMutation<DevAuthLoginResult, Error, DevAuthLoginInput>({
     mutationFn: (input) => api.devAuthLogin(input),
     onSuccess: (res) => {
-      const store = useWorkspaceStore.getState();
-      store.setCsrfToken(res.csrfToken);
-      store.setActiveWorkspaceId(res.workspaceId);
-      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "devAuth" });
+      resetClientStateForAuthChange({
+        queryClient,
+        workspaceWs,
+        nextSession: {
+          csrfToken: res.csrfToken,
+          workspaceId: res.workspaceId,
+          userId: res.user?.id,
+        },
+        preserveDevAuth: true,
+      });
     },
   });
 }
@@ -54,28 +59,32 @@ export function useDevAuthResetOnboarding() {
 
 export function useDevAuthDeleteMockData() {
   const api = useApi();
+  const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.devAuthDeleteMockData(),
     onSuccess: () => {
-      clearThreadSnapshots();
-      useThreadStreamStore.getState().reset();
-      useWorkspaceStore.getState().clear();
-      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "devAuth" });
+      resetClientStateForAuthChange({
+        queryClient,
+        workspaceWs,
+        preserveDevAuth: true,
+      });
     },
   });
 }
 
 export function useDevAuthLogoutAllMock() {
   const api = useApi();
+  const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.devAuthLogoutAllMock(),
     onSuccess: () => {
-      clearThreadSnapshots();
-      useThreadStreamStore.getState().reset();
-      useWorkspaceStore.getState().clear();
-      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "devAuth" });
+      resetClientStateForAuthChange({
+        queryClient,
+        workspaceWs,
+        preserveDevAuth: true,
+      });
     },
   });
 }

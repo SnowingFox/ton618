@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Globe, Laptop, LogOut, TerminalSquare } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import {
   Ton618ApiError,
   useAuthMe,
@@ -235,6 +236,7 @@ function SessionIcon({ kind }: { kind: AuthSession["clientKind"] }): React.JSX.E
 }
 
 function SessionRow({ session }: { session: AuthSession }): React.JSX.Element {
+  const navigate = useNavigate();
   const revoke = useRevokeAuthSession();
   const logout = useLogout();
   const busy = revoke.isPending || logout.isPending;
@@ -242,7 +244,10 @@ function SessionRow({ session }: { session: AuthSession }): React.JSX.Element {
   const signOut = () => {
     if (session.current) {
       // The current session: a normal sign-out (clears this client's state and cookie).
-      logout.mutate(undefined, { onError: (err) => toast.error(err.message) });
+      logout.mutate(undefined, {
+        onSuccess: () => navigate("/signin", { replace: true }),
+        onError: (err) => toast.error(err.message),
+      });
       return;
     }
     revoke.mutate(session.id, {

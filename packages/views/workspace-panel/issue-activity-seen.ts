@@ -1,3 +1,5 @@
+import { registerClientStateResetListener } from "@ton618/core";
+
 export const ISSUE_ACTIVITY_SEEN_KEY = "ton618.issue-activity-seen";
 const ISSUE_ACTIVITY_SEEN_MAX = 500;
 
@@ -67,3 +69,17 @@ export function writeIssueActivitySeen(issueId: string, iso: string): void {
     // Storage quota or private mode; ignore silently.
   }
 }
+
+export function clearIssueActivitySeen(): void {
+  const storage = getActivitySeenStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(ISSUE_ACTIVITY_SEEN_KEY);
+  } catch {
+    // Storage quota or private mode; ignore silently.
+  }
+}
+
+registerClientStateResetListener((scope) => {
+  if (scope === "auth") clearIssueActivitySeen();
+});

@@ -1,3 +1,4 @@
+import { registerClientStateResetListener } from "@ton618/core";
 import type { MentionEntity } from "./mention-model";
 
 const KEY = "ton618.recentMentions.v1";
@@ -48,3 +49,17 @@ export function rememberMention(entity: MentionEntity): void {
     // Storage full or blocked: recent mentions are a convenience only.
   }
 }
+
+export function clearRecentMentions(): void {
+  const store = safeStorage();
+  if (!store) return;
+  try {
+    store.removeItem(KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+registerClientStateResetListener(() => {
+  clearRecentMentions();
+});
