@@ -101,7 +101,6 @@ packages/views/thread/plan-tray.tsx 2
 packages/views/thread/question-tray.tsx 1
 packages/views/thread/subagent-side-view.tsx 2
 packages/views/thread/target-footer-popover.tsx 1
-packages/views/thread/turn-view.tsx 6
 packages/views/threads/new-thread-palette.tsx 3
 packages/views/threads/threads-page.tsx 7
 packages/views/updates/update-notification.tsx 6
