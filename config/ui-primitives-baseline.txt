@@ -76,7 +76,6 @@ packages/views/settings/integrations/github-integration-page.tsx 2
 packages/views/settings/local-dev-skip.tsx 1
 packages/views/settings/mcp-settings.tsx 4
 packages/views/settings/models-settings.tsx 1
-packages/views/settings/models/connections-section.tsx 2
 packages/views/settings/models/gateway-section.tsx 3
 packages/views/settings/models/model-catalog-section.tsx 1
 packages/views/settings/models/web-sign-in.tsx 8
