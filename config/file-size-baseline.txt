@@ -107,7 +107,6 @@ server/internal/harness/interaction.go 935
 server/internal/machines/lifecycle/lifecycle.go 949
 server/internal/machines/providers/cloudflare/cloudflare_test.go 1018
 server/internal/node/daemon_client.go 954
-server/internal/sandbox/providers/e2b/e2b.go 1059
 server/internal/sandbox/providers/e2b/e2btest/e2btest.go 1396
 server/internal/sandbox/providers/e2b/envd.go 769
 server/internal/sandbox/providers/fake/fake.go 681
