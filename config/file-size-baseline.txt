@@ -65,7 +65,6 @@ packages/views/workspace-panel/shell-tab.tsx 727
 packages/views/workspace-panel/workspace-panel-store.ts 827
 packages/views/workspace-panel/workspace-panel.tsx 632
 server/cmd/ton618-daemon/pair.go 607
-server/cmd/ton618-daemon/selfupdate.go 1043
 server/cmd/ton618-server/main.go 1025
 server/internal/api/auth_middleware.go 653
 server/internal/api/handlers_attachments.go 827
