@@ -193,7 +193,12 @@ export function larkConnectionView(phase: LarkConnectionPhase): { tone: Integrat
 
 /** The Lark connectors routed to one bot, oldest first. */
 export function botLarkConnectors(connectors: readonly Connector[], botId: string): Connector[] {
-  return connectors.filter((c) => c.kind === "lark" && c.botId === botId);
+  return connectors.filter((c) => c.kind === "lark" && c.scope !== "workstreams" && c.botId === botId);
+}
+
+/** The workspace's single Lark bot shared by all Workstreams (TON-242). */
+export function workstreamsLarkConnector(connectors: readonly Connector[]): Connector | undefined {
+  return connectors.find((c) => c.kind === "lark" && c.scope === "workstreams");
 }
 
 /**

@@ -180,7 +180,7 @@ function PixelFaceSvg({
       height={size}
       viewBox={`0 0 ${size} ${size}`}
       shapeRendering="crispEdges"
-      className="absolute inset-0"
+      className="absolute inset-0 size-full"
     >
       {rects.map((r) => (
         <rect
@@ -212,6 +212,11 @@ export interface CaptainAvatarProps {
   className?: string;
 }
 
+/** Exact corner radius of a CaptainAvatar tile at `size` px (shared by AvatarEditor triggers). */
+export function captainAvatarRadius(size: number): number {
+  return Math.max(4, Math.round(size * 0.24));
+}
+
 export function CaptainAvatar({
   avatar,
   name,
@@ -223,7 +228,7 @@ export function CaptainAvatar({
   const resolved = avatar?.value ? avatar : fallback();
   const background = resolved.background || "oklch(30% 0.004 286)";
   const dark = isDarkBackground(background);
-  const radius = Math.max(4, Math.round(size * 0.24));
+  const radius = captainAvatarRadius(size);
 
   let content: React.ReactNode;
   if (resolved.kind === "pixel") {

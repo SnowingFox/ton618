@@ -225,19 +225,14 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(html).toContain("$0.57");
   });
 
-  test("WorkstreamOverviewHeader removes the People card and keeps Chat group card", () => {
-    const withChat = renderWithProviders(
+  test("WorkstreamOverviewHeader omits both People and Chat group cards when Drive is external (TON-240 / TON-242)", () => {
+    const html = renderWithProviders(
       <WorkstreamOverviewHeader workstreamId={WORKSTREAM_DETAIL.id} includeDrive={false} />,
     );
-    expect(withChat).not.toContain('data-section="workstream-people"');
-    expect(withChat).not.toContain("See all");
-    expect(withChat).toContain('data-section="workstream-chat"');
-
-    const withoutChat = renderWithProviders(
-      <WorkstreamOverviewHeader workstreamId={WORKSTREAM_DETAIL.id} includeDrive={false} />,
-      [[queryKeys.workstreams.detail(WORKSTREAM_DETAIL.id), { ...WORKSTREAM_DETAIL, chat: { available: false } }]],
-    );
-    expect(withoutChat).toBe("");
+    expect(html).not.toContain('data-section="workstream-people"');
+    expect(html).not.toContain('data-section="workstream-chat"');
+    expect(html).not.toContain("See all");
+    expect(html).toBe("");
   });
 
   test("WorkstreamHeaderPeople renders overlapping avatars with Button primitive", () => {
@@ -369,13 +364,13 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(personalHtml).toContain('aria-label="Copy response"');
   });
 
-  test("NewWorkstreamForm uses pill primary Button, ghost Cancel, and renders project name (never raw id)", () => {
+  test("NewWorkstreamForm uses Capy single-column layout, pill primary Create workstream, and renders project name (never raw id)", () => {
     const html = renderWithProviders(
       <Dialog open>
         <NewWorkstreamForm />
       </Dialog>,
     );
-    expect(html).toContain("Start workstream");
+    expect(html).toContain("Create workstream");
     expect(html).toContain('data-variant="primary"');
     expect(html).toContain("rounded-full");
     expect(html).toContain("No project");

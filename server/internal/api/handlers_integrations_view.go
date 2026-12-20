@@ -575,15 +575,16 @@ func (s *Server) loadConversationForCaller(w http.ResponseWriter, r *http.Reques
 	if err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
 		return notFound()
 	}
+	botID := firstNonBlank(c.BotID, conv.ThreadID)
 	if p := auth.FromContext(r.Context()); p.Kind == auth.PrincipalTurn {
-		bot, err := s.db.GetThread(r.Context(), c.BotID)
+		bot, err := s.db.GetThread(r.Context(), botID)
 		if err != nil || bot.WorkspaceID != c.WorkspaceID || !s.turnMaySpeakIn(r.Context(), p, conv) {
 			s.auditDenied(r, p, "turn token outside its own conversation")
 			return notFound()
 		}
 		return conv, bot, true
 	}
-	bot, ok := s.loadAccessibleThread(w, r, c.BotID)
+	bot, ok := s.loadAccessibleThread(w, r, botID)
 	if !ok {
 		return protocol.ExternalConversation{}, protocol.Thread{}, false
 	}

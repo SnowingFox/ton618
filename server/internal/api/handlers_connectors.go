@@ -20,11 +20,12 @@ import (
 // connectorInput is the body of POST /api/connectors and PATCH /api/connectors/{id}.
 // On PATCH every field is optional; an empty lark.appSecret keeps the stored secret.
 type connectorInput struct {
-	Kind    protocol.ConnectorKind `json:"kind"`
-	Name    *string                `json:"name"`
-	BotID   *string                `json:"botId"`
-	Enabled *bool                  `json:"enabled"`
-	Lark    *larkConnectorInput    `json:"lark"`
+	Kind    protocol.ConnectorKind   `json:"kind"`
+	Scope   *protocol.ConnectorScope `json:"scope"`
+	Name    *string                  `json:"name"`
+	BotID   *string                  `json:"botId"`
+	Enabled *bool                    `json:"enabled"`
+	Lark    *larkConnectorInput      `json:"lark"`
 	GitHub  *struct {
 		Repos           *[]string `json:"repos"`
 		TriggerWord     *string   `json:"triggerWord"`
@@ -60,6 +61,19 @@ func trimList(in []string) []string {
 
 // applyConnectorInput merges in onto c and validates the result.
 func applyConnectorInput(c *protocol.Connector, in connectorInput) error {
+	if in.Scope != nil {
+		sc := protocol.ConnectorScope(strings.ToLower(strings.TrimSpace(string(*in.Scope))))
+		if sc == "" {
+			sc = protocol.ConnectorScopeBot
+		}
+		if sc != protocol.ConnectorScopeBot && sc != protocol.ConnectorScopeWorkstreams {
+			return errors.New(`scope must be "bot" or "workstreams"`)
+		}
+		c.Scope = sc
+	}
+	if c.Scope == "" {
+		c.Scope = protocol.ConnectorScopeBot
+	}
 	if in.Name != nil {
 		c.Name = strings.TrimSpace(*in.Name)
 	}
@@ -169,7 +183,18 @@ func applyConnectorInput(c *protocol.Connector, in connectorInput) error {
 	default:
 		return errors.New(`kind must be "lark" or "github"`)
 	}
-	if c.BotID == "" {
+	if c.IsWorkstreamsScope() {
+		if c.Kind != protocol.ConnectorKindLark {
+			return errors.New(`only "lark" connectors support workstreams scope`)
+		}
+		if c.BotID != "" {
+			return errors.New("botId must be empty for a workspace Workstreams Lark bot")
+		}
+		if c.Lark != nil {
+			c.Lark.BoundGroupID = ""
+			c.Lark.BoundGroupName = ""
+		}
+	} else if c.BotID == "" {
 		return errors.New("botId is required")
 	}
 	if c.Name == "" {
@@ -279,7 +304,11 @@ func (s *Server) requireConnectorManager(w http.ResponseWriter, r *http.Request,
 	if s.canManageConnector(r.Context(), auth.FromContext(r.Context()), botID) {
 		return true
 	}
-	writeError(w, http.StatusForbidden, "forbidden", "Only workspace owners and admins, or the captain's owner, can manage its chat connections")
+	msg := "Only workspace owners and admins, or the captain's owner, can manage its chat connections"
+	if strings.TrimSpace(botID) == "" {
+		msg = "Only workspace owners and admins can manage the workspace Workstreams Lark bot"
+	}
+	writeError(w, http.StatusForbidden, "forbidden", msg)
 	return false
 }
 
@@ -370,32 +399,41 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 	if c.Lark != nil && c.Lark.CreatedVia == "" {
 		c.Lark.CreatedVia = "manual" // QR setup creates its connectors in handlers_lark_registration.go
 	}
-	if err := s.validateBot(r.Context(), c.WorkspaceID, c.BotID); err != nil {
-		writeBotValidationError(w, err)
-		return
-	}
-	if !s.requireConnectorManager(w, r, c.BotID) {
-		return
-	}
-	if c.Kind == protocol.ConnectorKindLark {
-		if err := s.checkWorkstreamSingleLarkConnector(r.Context(), c.WorkspaceID, c.BotID, ""); err != nil {
-			if errors.Is(err, errWorkstreamSingleLark) {
-				writeError(w, http.StatusConflict, "workstream_single_lark_group", err.Error())
+	if c.IsWorkstreamsScope() {
+		if !s.requireConnectorManager(w, r, "") {
+			return
+		}
+		if err := s.checkWorkspaceWorkstreamsLarkSlot(r.Context(), c.WorkspaceID, ""); err != nil {
+			if errors.Is(err, errWorkspaceWorkstreamsLarkExists) {
+				writeError(w, http.StatusConflict, "workspace_workstreams_lark_exists", err.Error())
 				return
 			}
 			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
+	} else {
+		if err := s.validateBot(r.Context(), c.WorkspaceID, c.BotID); err != nil {
+			writeBotValidationError(w, err)
+			return
+		}
+		if !s.requireConnectorManager(w, r, c.BotID) {
+			return
+		}
+		if c.Kind == protocol.ConnectorKindLark {
+			if err := s.checkBotConnectorNotWorkstreamLark(r.Context(), c.BotID); err != nil {
+				if errors.Is(err, errWorkstreamUsesWorkspaceLarkBot) {
+					writeError(w, http.StatusConflict, "workstream_uses_workspace_lark_bot", err.Error())
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+				return
+			}
+		}
 	}
 	created, err := s.db.CreateConnector(r.Context(), c)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	if err := s.syncWorkstreamChatBinding(r.Context(), created); err != nil {
-		_ = s.db.DeleteConnector(r.Context(), created.ID)
-		if errors.Is(err, db.ErrChatGroupAlreadyBound) {
-			writeError(w, http.StatusConflict, "chat_group_already_bound", err.Error())
+		if errors.Is(err, db.ErrWorkstreamsLarkBotExists) {
+			writeError(w, http.StatusConflict, "workspace_workstreams_lark_exists", errWorkspaceWorkstreamsLarkExists.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -412,7 +450,6 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "connector not found")
 		return
 	}
-	prevBotID := cur.BotID
 	if !s.requireConnectorManager(w, r, cur.BotID) {
 		return
 	}
@@ -425,51 +462,37 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "a connector's kind cannot change")
 		return
 	}
+	if in.Scope != nil && strings.TrimSpace(string(*in.Scope)) != "" && *in.Scope != cur.Scope {
+		writeError(w, http.StatusBadRequest, "validation_error", "a connector's scope cannot change")
+		return
+	}
 	in.Kind = cur.Kind
+	in.Scope = nil
 	if err := applyConnectorInput(&cur, in); err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
-	if in.BotID != nil {
+	if !cur.IsWorkstreamsScope() && in.BotID != nil {
 		if err := s.validateBot(r.Context(), cur.WorkspaceID, cur.BotID); err != nil {
 			writeBotValidationError(w, err)
 			return
 		}
-		// Moving the bot to another captain needs the right to manage that captain too.
 		if !s.requireConnectorManager(w, r, cur.BotID) {
 			return
 		}
 		if cur.Kind == protocol.ConnectorKindLark {
-			if err := s.checkWorkstreamSingleLarkConnector(r.Context(), cur.WorkspaceID, cur.BotID, cur.ID); err != nil {
-				if errors.Is(err, errWorkstreamSingleLark) {
-					writeError(w, http.StatusConflict, "workstream_single_lark_group", err.Error())
+			if err := s.checkBotConnectorNotWorkstreamLark(r.Context(), cur.BotID); err != nil {
+				if errors.Is(err, errWorkstreamUsesWorkspaceLarkBot) {
+					writeError(w, http.StatusConflict, "workstream_uses_workspace_lark_bot", err.Error())
 					return
 				}
 				writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 				return
 			}
-			// Reassigning a Lark connector to a different captain/workstream drops any previous
-			// workstream's single-group binding unless explicitly re-bound for a destination workstream.
-			if prevBotID != cur.BotID && cur.Lark != nil {
-				destThread, derr := s.db.GetThread(r.Context(), cur.BotID)
-				if derr != nil || !protocol.IsWorkstream(destThread) || in.Lark == nil || in.Lark.BoundGroupID == nil {
-					cur.Lark.BoundGroupID = ""
-					cur.Lark.BoundGroupName = ""
-				}
-			}
 		}
 	}
-	deleteOld, bind, err := s.desiredWorkstreamChatBinding(r.Context(), prevBotID, cur)
+	updated, err := s.db.UpdateConnector(r.Context(), cur)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	updated, err := s.db.UpdateConnectorWithChatBinding(r.Context(), cur, deleteOld, bind)
-	if err != nil {
-		if errors.Is(err, db.ErrChatGroupAlreadyBound) {
-			writeError(w, http.StatusConflict, "chat_group_already_bound", err.Error())
-			return
-		}
 		handleDBError(w, err, "connector not found")
 		return
 	}
@@ -519,48 +542,6 @@ func (s *Server) handleTestConnector(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// GET /api/connectors/{id}/groups: lists the external group chats / channels this connector's bot
-// belongs to (used when binding a Workstream to one Lark group).
-func (s *Server) handleListConnectorGroups(w http.ResponseWriter, r *http.Request) {
-	if s.connectors == nil {
-		writeError(w, http.StatusServiceUnavailable, "connectors_unavailable", "connectors are not running on this server")
-		return
-	}
-	id := chi.URLParam(r, "id")
-	cur, err := s.db.GetConnector(r.Context(), id)
-	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "connector not found")
-		return
-	}
-	if !s.requireConnectorManager(w, r, cur.BotID) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	groups, err := s.connectors.ListGroups(ctx, cur.ID)
-	if err != nil {
-		if errors.Is(err, connectors.ErrLarkChatScope) {
-			detail := "Grant im:chat:readonly to list the bot's Lark groups, or paste a group chat ID (oc_…) directly."
-			payload := map[string]any{
-				"code":    "missing_scope",
-				"error":   detail,
-				"message": detail,
-			}
-			if cur.Lark != nil && cur.Lark.AppID != "" {
-				payload["scopesUrl"] = connectors.LarkScopeGrantURL(cur.Lark.Domain, cur.Lark.AppID, connectors.LarkProfileScopes)
-			}
-			writeJSON(w, http.StatusConflict, payload)
-			return
-		}
-		writeError(w, http.StatusBadGateway, "list_groups_failed", err.Error())
-		return
-	}
-	if groups == nil {
-		groups = []protocol.ChatGroup{}
-	}
-	writeJSON(w, http.StatusOK, groups)
-}
-
 // GET /api/connectors/conversations: the chat conversations the caller may see (TON-133). A
 // person sees those of the captains they can see (canAccessThread on the captain, so never a
 // private captain of someone else). A turn token sees only the conversations its own thread
@@ -589,13 +570,14 @@ func (s *Server) handleListExternalConversations(w http.ResponseWriter, r *http.
 			}
 			continue
 		}
-		allowed, seen := bots[conv.BotID]
+		botID := firstNonBlank(conv.BotID, conv.ThreadID)
+		allowed, seen := bots[botID]
 		if !seen {
 			allowed = false
-			if bot, err := s.db.GetThread(r.Context(), conv.BotID); err == nil {
+			if bot, err := s.db.GetThread(r.Context(), botID); err == nil {
 				allowed = s.canAccessThread(p, bot)
 			}
-			bots[conv.BotID] = allowed
+			bots[botID] = allowed
 		}
 		if allowed {
 			out = append(out, conv)
@@ -620,15 +602,16 @@ func (s *Server) turnMaySpeakIn(ctx context.Context, p auth.Principal, conv prot
 	if err != nil || (p.WorkspaceID != "" && th.WorkspaceID != p.WorkspaceID) {
 		return false
 	}
+	convBotID := firstNonBlank(conv.BotID, conv.ThreadID)
 	switch {
 	case th.IntegrationBotID != "" && !th.IsCaptain:
 		return false // an integration thread answers only its own conversation
 	case th.IsCaptain:
-		return conv.BotID == th.ID
+		return convBotID == th.ID
 	case th.OriginThreadID != "" && conv.ThreadID != "" && th.OriginThreadID == conv.ThreadID:
 		return true // crew started from the conversation's integration thread
 	case th.CaptainID != "" && th.OriginThreadID == "":
-		return conv.BotID == th.CaptainID // crew of the captain's main thread
+		return convBotID == th.CaptainID // crew of the captain's main thread
 	}
 	return false
 }

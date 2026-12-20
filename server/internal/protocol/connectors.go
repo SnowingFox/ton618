@@ -10,6 +10,15 @@ const (
 	ConnectorKindGitHub ConnectorKind = "github"
 )
 
+// ConnectorScope classifies whether a connector serves a single personal captain ("bot") or all
+// Workstreams in a workspace ("workstreams", TON-242).
+type ConnectorScope string
+
+const (
+	ConnectorScopeBot         ConnectorScope = "bot"
+	ConnectorScopeWorkstreams ConnectorScope = "workstreams"
+)
+
 // Connector runner states reported in Connector.Status.
 const (
 	ConnectorStatusDisabled = "disabled"
@@ -48,10 +57,13 @@ type LarkConnectorConfig struct {
 
 // ChatGroup is one external group chat or channel that a connector's bot belongs to.
 type ChatGroup struct {
-	ChatID      string `json:"chatId"`
-	Name        string `json:"name"`
-	AvatarURL   string `json:"avatarUrl,omitempty"`
-	Description string `json:"description,omitempty"`
+	ChatID              string `json:"chatId"`
+	Name                string `json:"name"`
+	AvatarURL           string `json:"avatarUrl,omitempty"`
+	Description         string `json:"description,omitempty"`
+	Bound               bool   `json:"bound,omitempty"`
+	BoundWorkstreamID   string `json:"boundWorkstreamId,omitempty"`
+	BoundWorkstreamName string `json:"boundWorkstreamName,omitempty"`
 }
 
 // ChatBinding binds one Workstream thread to exactly one external chat group (TON-229).
@@ -119,14 +131,16 @@ type GitHubConnectorConfig struct {
 	PollIntervalSec int      `json:"pollIntervalSec,omitempty"`
 }
 
-// Connector matches @ton618/core/protocol Connector: one Lark app or GitHub repo set routed into a bot thread.
+// Connector matches @ton618/core/protocol Connector: one Lark app or GitHub repo set routed into a
+// bot thread, or one workspace-level Lark bot serving all Workstreams in the workspace (TON-242).
 type Connector struct {
-	ID          string        `json:"id"`
-	WorkspaceID string        `json:"workspaceId,omitempty"`
-	Kind        ConnectorKind `json:"kind"`
-	Name        string        `json:"name"`
-	BotID       string        `json:"botId"`
-	BotName     string        `json:"botName,omitempty"`
+	ID          string         `json:"id"`
+	WorkspaceID string         `json:"workspaceId,omitempty"`
+	Kind        ConnectorKind  `json:"kind"`
+	Scope       ConnectorScope `json:"scope,omitempty"` // "bot" (default) | "workstreams"
+	Name        string         `json:"name"`
+	BotID       string         `json:"botId"`
+	BotName     string         `json:"botName,omitempty"`
 	Enabled     bool          `json:"enabled"`
 	Status      string        `json:"status"`
 	LastError   string        `json:"lastError,omitempty"`
@@ -142,6 +156,11 @@ type Connector struct {
 	State     json.RawMessage        `json:"-"`
 	CreatedAt string                 `json:"createdAt"`
 	UpdatedAt string                 `json:"updatedAt"`
+}
+
+// IsWorkstreamsScope reports whether c is the workspace-level Lark bot shared by all Workstreams.
+func (c Connector) IsWorkstreamsScope() bool {
+	return c.Scope == ConnectorScopeWorkstreams
 }
 
 // Masked returns a copy safe to send to clients: the Lark app secret is dropped.
@@ -342,9 +361,10 @@ type ConnectorTestResult struct {
 
 // LarkRegistrationInput is the body of POST /api/connectors/lark/register.
 type LarkRegistrationInput struct {
-	Region string `json:"region"` // "feishu" (default) | "lark"
-	BotID  string `json:"botId"`
-	Name   string `json:"name,omitempty"`
+	Region string         `json:"region"` // "feishu" (default) | "lark"
+	BotID  string         `json:"botId,omitempty"`
+	Scope  ConnectorScope `json:"scope,omitempty"` // "bot" (default) | "workstreams"
+	Name   string         `json:"name,omitempty"`
 }
 
 // LarkRegistrationSession matches @ton618/core/protocol LarkRegistrationSession: a QR device-flow
@@ -353,10 +373,11 @@ type LarkRegistrationSession struct {
 	SessionID string `json:"sessionId"`
 	Status    string `json:"status"` // "pending" | "success" | "error"
 	// Error reason: expired | access_denied | cancelled | protocol_error | bot_info_failed | create_failed.
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message,omitempty"`
-	Region  string `json:"region"`
-	BotID   string `json:"botId"`
+	Reason  string         `json:"reason,omitempty"`
+	Message string         `json:"message,omitempty"`
+	Region  string         `json:"region"`
+	BotID   string         `json:"botId"`
+	Scope   ConnectorScope `json:"scope,omitempty"`
 	QRURL   string `json:"qrUrl"`
 	// ExpiresAt is RFC 3339; Interval is the polling interval in seconds.
 	ExpiresAt string `json:"expiresAt"`

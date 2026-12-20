@@ -97,3 +97,78 @@ func TestQueuedRunSeparatesDifferentConnectorConversations(t *testing.T) {
 		t.Fatalf("expected only same-conversation messages q1+q2 merged, got %+v", run)
 	}
 }
+
+func TestWorkspaceWorkstreamsLarkBotUniqueAndMultiWorkstreamBindings(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+
+	ws1, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "Payments", Harness: protocol.HarnessClaudeCode,
+		IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+	})
+	if err != nil {
+		t.Fatalf("create ws1: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), ws1.ID) })
+
+	ws2, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "Infra", Harness: protocol.HarnessClaudeCode,
+		IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+	})
+	if err != nil {
+		t.Fatalf("create ws2: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), ws2.ID) })
+
+	bot, err := store.CreateConnector(ctx, protocol.Connector{
+		WorkspaceID: db.DefaultWorkspaceID, Kind: protocol.ConnectorKindLark,
+		Scope: protocol.ConnectorScopeWorkstreams, Name: "Workspace Lark", Enabled: true,
+		Lark: &protocol.LarkConnectorConfig{AppID: "cli_ws_only", AppSecret: "sec", Domain: "lark"},
+	})
+	if err != nil {
+		t.Fatalf("create workspace workstreams lark bot: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), bot.ID) })
+	if bot.Scope != protocol.ConnectorScopeWorkstreams || bot.BotID != "" {
+		t.Fatalf("unexpected bot fields: scope=%q botId=%q", bot.Scope, bot.BotID)
+	}
+
+	// Second workspace-level Workstreams Lark bot in the same workspace fails with ErrWorkstreamsLarkBotExists.
+	if _, err := store.CreateConnector(ctx, protocol.Connector{
+		WorkspaceID: db.DefaultWorkspaceID, Kind: protocol.ConnectorKindLark,
+		Scope: protocol.ConnectorScopeWorkstreams, Name: "Second", Enabled: true,
+		Lark: &protocol.LarkConnectorConfig{AppID: "cli_ws_2", AppSecret: "sec2", Domain: "lark"},
+	}); !errors.Is(err, db.ErrWorkstreamsLarkBotExists) {
+		t.Fatalf("expected ErrWorkstreamsLarkBotExists, got %v", err)
+	}
+
+	gotBot, err := store.GetWorkstreamsLarkConnector(ctx, db.DefaultWorkspaceID)
+	if err != nil || gotBot.ID != bot.ID {
+		t.Fatalf("GetWorkstreamsLarkConnector = %+v, %v", gotBot, err)
+	}
+
+	// Bind ws1 -> oc_pay and ws2 -> oc_inf on the same workspace bot.
+	if _, err := store.UpsertChatBinding(ctx, protocol.ChatBinding{
+		WorkspaceID: db.DefaultWorkspaceID, ThreadID: ws1.ID, ConnectorID: bot.ID,
+		Provider: protocol.ConnectorKindLark, ExternalChatID: "oc_pay", ExternalChatName: "Payments",
+	}); err != nil {
+		t.Fatalf("bind ws1: %v", err)
+	}
+	if _, err := store.UpsertChatBinding(ctx, protocol.ChatBinding{
+		WorkspaceID: db.DefaultWorkspaceID, ThreadID: ws2.ID, ConnectorID: bot.ID,
+		Provider: protocol.ConnectorKindLark, ExternalChatID: "oc_inf", ExternalChatName: "Infra",
+	}); err != nil {
+		t.Fatalf("bind ws2: %v", err)
+	}
+
+	byChat, err := store.GetChatBindingByConnectorAndChat(ctx, bot.ID, "oc_inf")
+	if err != nil || byChat.ThreadID != ws2.ID {
+		t.Fatalf("GetChatBindingByConnectorAndChat = %+v, %v", byChat, err)
+	}
+	byConn, err := store.ListChatBindingsByConnector(ctx, bot.ID)
+	if err != nil || len(byConn) != 2 {
+		t.Fatalf("ListChatBindingsByConnector = %+v, %v", byConn, err)
+	}
+}

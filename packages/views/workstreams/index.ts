@@ -4,6 +4,13 @@ export { NewWorkstreamDialogHost, NewWorkstreamForm } from "./new-workstream-dia
 export { openNewWorkstreamDialog, closeNewWorkstreamDialog } from "./workstream-dialog-store";
 export { WorkstreamHeaderPeople } from "./workstream-header-people";
 export {
+  WorkstreamLarkGroupDialog,
+  WorkstreamLarkSettingsPane,
+  WorkstreamTitleLarkMark,
+} from "./workstream-lark-dialog";
+export { WorkstreamsLarkBlock } from "./workstreams-lark-block";
+export { WorkstreamsLarkConnectDialog } from "./workstreams-lark-connect-dialog";
+export {
   WorkstreamOverviewHeader,
   registerWorkstreamChatCard,
   registerWorkstreamDriveCard,

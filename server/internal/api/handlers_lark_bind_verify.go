@@ -393,7 +393,7 @@ func (s *Server) finishLarkBind(ctx context.Context, c protocol.Connector, token
 		log.Printf("lark bind: connector %s: consume: %v", c.ID, err)
 		return LarkBindVerifyView{ID: id, Status: "error", Message: "Couldn't link right now. Try again."}
 	}
-	out := LarkBindVerifyView{ID: id, Status: "linked", BotID: c.BotID, BotName: c.BotName}
+	out := LarkBindVerifyView{ID: id, Status: "linked", BotID: c.BotID, BotName: firstNonBlank(c.BotName, connectorBotDisplayName(c))}
 	if ws, err := s.db.GetWorkspace(ctx, c.WorkspaceID); err == nil {
 		out.WorkspaceName = ws.Name
 	}
@@ -402,7 +402,7 @@ func (s *Server) finishLarkBind(ctx context.Context, c protocol.Connector, token
 	// Either way the sender hears about the link in Lark, so a link they didn't make is visible.
 	if s.connectors != nil && c.Enabled {
 		var pending connectors.LarkPending
-		deliver := s.validateBot(ctx, c.WorkspaceID, c.BotID) == nil &&
+		deliver := (c.IsWorkstreamsScope() || s.validateBot(ctx, c.WorkspaceID, c.BotID) == nil) &&
 			json.Unmarshal(t.Pending, &pending) == nil && pending.MessageID != ""
 		dctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		go func() {

@@ -302,6 +302,7 @@ export function ChatHumanMessage({
   timestampTooltip,
   children,
   actions,
+  reactions,
 }: {
   person: ChatPerson;
   origin?: { via: "lark" | "slack" | ""; where?: string };
@@ -309,6 +310,7 @@ export function ChatHumanMessage({
   timestampTooltip?: string;
   children: React.ReactNode;
   actions?: React.ReactNode;
+  reactions?: React.ReactNode;
 }) {
   const mine = person.isYou;
   const { revealed, containerRef, bubbleTouchProps } = useTouchReveal();
@@ -328,15 +330,15 @@ export function ChatHumanMessage({
               <MessageOriginMark via={origin.via} where={origin.where} />
             </div>
           )}
-          <div className="flex w-full min-w-0 flex-col items-end gap-1 sm:flex-row-reverse sm:items-end sm:gap-1.5">
-            <div
-              className="min-w-0 max-w-[88%] sm:max-w-[min(80%,560px)]"
-              {...bubbleTouchProps}
-            >
-              {children}
-            </div>
+          <div
+            data-slot="chat-bubble-anchor"
+            className="relative w-fit max-w-[88%] sm:max-w-[min(80%,560px)]"
+            {...bubbleTouchProps}
+          >
+            {children}
             {actions}
           </div>
+          {reactions}
         </div>
       </div>
     );
@@ -358,15 +360,15 @@ export function ChatHumanMessage({
           timestamp={timestamp}
           timestampTooltip={timestampTooltip}
         />
-        <div className="flex w-full min-w-0 flex-col items-start gap-1 sm:flex-row sm:items-end sm:gap-1.5">
-          <div
-            className="min-w-0 max-w-[88%] sm:max-w-[min(80%,560px)]"
-            {...bubbleTouchProps}
-          >
-            {children}
-          </div>
+        <div
+          data-slot="chat-bubble-anchor"
+          className="relative w-fit max-w-[88%] sm:max-w-[min(80%,560px)]"
+          {...bubbleTouchProps}
+        >
+          {children}
           {actions}
         </div>
+        {reactions}
       </div>
     </div>
   );

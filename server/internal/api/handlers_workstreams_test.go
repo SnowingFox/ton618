@@ -69,14 +69,30 @@ func TestWorkstreamCreateMembersAndRuntime(t *testing.T) {
 	enableFakeCloud(t, f)
 
 	// Validation.
-	if rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{"name": "x"}); rec.Code != http.StatusBadRequest {
-		t.Fatalf("no goal: %d", rec.Code)
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{"name": ""}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty name: %d", rec.Code)
 	}
 	if rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{"name": "x", "goal": "g", "template": "migration"}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("template: %d", rec.Code)
 	}
 	if rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{"name": "x", "goal": "g", "memberUserIds": []string{f.outsider.ID}}); rec.Code != http.StatusBadRequest || codeOf(rec) != "not_a_member" {
 		t.Fatalf("outsider member: %d %s", rec.Code, rec.Body)
+	}
+
+	// Goal is optional (TON-242): creating without a goal succeeds with 0 initial turns (never posts the name as a first message).
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{"name": "Quiet Room"}); rec.Code != http.StatusCreated {
+		t.Fatalf("create without goal: %d %s", rec.Code, rec.Body)
+	} else {
+		noGoal := decodeDetail(t, rec.Body.Bytes())
+		t.Cleanup(func() {
+			_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1 OR captain_id = $1`, noGoal.ID)
+		})
+		if noGoal.Goal != "" {
+			t.Fatalf("expected empty goal, got %q", noGoal.Goal)
+		}
+		if turns, err := f.store.ListTurns(context.Background(), noGoal.ID); err != nil || len(turns) != 0 {
+			t.Fatalf("expected 0 initial turns when goal is omitted, got %d (%v)", len(turns), err)
+		}
 	}
 
 	rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", create)
@@ -278,9 +294,42 @@ func TestWorkstreamThreadPatchAndRecruitGuards(t *testing.T) {
 	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/threads/"+th.ID, map[string]any{"editorUserIds": []string{}}); rec.Code != http.StatusBadRequest || codeOf(rec) != "workstream_members" {
 		t.Fatalf("editors via thread patch: %d %s", rec.Code, rec.Body)
 	}
-	// A device thread can't join its crew.
-	dev := f.thread("workspace", false)
-	if rec := f.do(f.creatorTok, ws, "POST", "/api/captains/"+th.ID+"/crew", map[string]any{"threadId": dev.ID}); rec.Code != http.StatusBadRequest || codeOf(rec) != protocol.ErrCodeWorkstreamCloudOnly {
-		t.Fatalf("recruit device thread: %d %s", rec.Code, rec.Body)
+	// Workstreams can run on a device or on Cloud, switch runtimes later, and recruit device crew (TON-242).
+	enableFakeCloud(t, f)
+	dev := f.thread("private", false)
+	devTarget := dev.TargetID
+	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+th.ID, map[string]any{"targetId": devTarget}); rec.Code != http.StatusOK {
+		t.Fatalf("switch workstream cloud -> device via captain patch: %d %s", rec.Code, rec.Body)
+	}
+	got, _ := f.store.GetThread(ctx, th.ID)
+	if got.TargetID != devTarget || got.RunOn == "cloud" {
+		t.Fatalf("expected workstream on device %q, got target=%q runOn=%q", devTarget, got.TargetID, got.RunOn)
+	}
+	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/threads/"+th.ID, map[string]any{"runOn": "cloud"}); rec.Code != http.StatusOK {
+		t.Fatalf("switch workstream device -> cloud via thread patch: %d %s", rec.Code, rec.Body)
+	}
+	got, _ = f.store.GetThread(ctx, th.ID)
+	if got.TargetID != db.CloudTargetID(ws) || got.RunOn != "cloud" {
+		t.Fatalf("expected workstream back on cloud, got target=%q runOn=%q", got.TargetID, got.RunOn)
+	}
+	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/threads/"+th.ID, map[string]any{"targetId": devTarget}); rec.Code != http.StatusOK {
+		t.Fatalf("switch workstream cloud -> device via thread patch: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/captains/"+th.ID+"/crew", map[string]any{"threadId": dev.ID}); rec.Code != http.StatusOK {
+		t.Fatalf("recruit device thread into workstream crew: %d %s", rec.Code, rec.Body)
+	}
+	// Creating a workstream directly on a device target works even when Cloud is off and does not fire a turn when goal is omitted.
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{
+		"name": "Local WS", "runOn": "target", "targetId": devTarget,
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("create device workstream without goal: %d %s", rec.Code, rec.Body)
+	} else {
+		localWS := decodeDetail(t, rec.Body.Bytes())
+		t.Cleanup(func() {
+			_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1 OR captain_id = $1`, localWS.ID)
+		})
+		if localWS.TargetID != devTarget || localWS.RunOn == "cloud" {
+			t.Fatalf("expected device workstream target=%q runOn!='cloud', got target=%q runOn=%q", devTarget, localWS.TargetID, localWS.RunOn)
+		}
 	}
 }

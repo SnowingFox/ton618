@@ -32,6 +32,7 @@ import {
   useThreadAccess,
   useUpdateCaptain,
   useUpdateThread,
+  useWorkstream,
   type ExecutionTarget,
   type Project,
   type PullRequestInfo,
@@ -48,6 +49,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  LarkLogo,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -66,6 +68,7 @@ import {
   type SubagentUsageItem,
 } from "./thread-usage-popover";
 import { WorkstreamHeaderPeople } from "../workstreams/workstream-header-people";
+import { WorkstreamLarkGroupDialog } from "../workstreams/workstream-lark-dialog";
 
 export type { SubagentUsageItem };
 
@@ -282,8 +285,21 @@ function ThreadOverflowMenu({
   const nav = useNavigation();
   // TON-116: read-only viewers keep copy/open actions; everything that changes the thread hides.
   const access = useThreadAccess(thread);
+  const workstream = isWorkstream(thread);
+  const wsQuery = useWorkstream(workstream ? thread.id : undefined, {
+    enabled: workstream,
+    staleTime: 10_000,
+  });
   const [open, setOpen] = React.useState(false);
+  const [larkDialogOpen, setLarkDialogOpen] = React.useState(false);
   const setUnread = useSetThreadUnread();
+
+  const boundLarkId = wsQuery.data?.chat?.externalChatId?.trim() ?? "";
+  const boundLarkName = wsQuery.data?.chat?.name?.trim() || boundLarkId;
+  const showWorkstreamLarkItem =
+    workstream &&
+    wsQuery.data?.chat?.available !== false &&
+    (Boolean(boundLarkId) || Boolean(wsQuery.data?.canManageMembers ?? access.canEdit));
 
   const toggleUnread = () => {
     const unread = !thread.unread;
@@ -308,6 +324,7 @@ function ThreadOverflowMenu({
   );
 
   return (
+    <>
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
         render={
@@ -323,6 +340,17 @@ function ThreadOverflowMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent side="bottom" align="end" className="w-56" data-slot="thread-actions-menu">
         {access.canEdit && !thread.parentThreadId && <MoveToDeviceSub thread={thread} isStreaming={isStreaming} />}
+        {showWorkstreamLarkItem && (
+          <DropdownMenuItem
+            data-slot="workstream-lark-menu-item"
+            onClick={() => setLarkDialogOpen(true)}
+          >
+            <LarkLogo size={14} className="shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">
+              {boundLarkId ? `Lark group: ${boundLarkName}` : "Bind a Lark group…"}
+            </span>
+          </DropdownMenuItem>
+        )}
         {thread.isCaptain && access.canEdit && (
           <DropdownMenuItem data-slot="captain-settings-item" onClick={() => openCaptainSettings(thread.id)}>
             <Hexagon />
@@ -406,6 +434,15 @@ function ThreadOverflowMenu({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+    {workstream && (
+      <WorkstreamLarkGroupDialog
+        workstreamId={thread.id}
+        workstreamName={thread.title || "Workstream"}
+        open={larkDialogOpen}
+        onOpenChange={setLarkDialogOpen}
+      />
+    )}
+    </>
   );
 }
 

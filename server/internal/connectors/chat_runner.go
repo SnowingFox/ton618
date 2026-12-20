@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -149,77 +148,67 @@ func (r *chatRunner) handle(ctx context.Context, msg ChatMessage) error {
 		r.unlink(ctx, msg)
 		return nil
 	}
-	userID, ok, err := r.identify(ctx, msg)
+	userID, target, ok, err := r.identify(ctx, msg)
 	if err != nil || !ok {
 		return err
 	}
-	if handled, err := r.command(ctx, msg, userID); handled || err != nil {
+	routed := r.conn
+	routed.BotID = target.botID(r.conn)
+	if handled, err := r.command(ctx, routed, msg, userID); handled || err != nil {
 		return err
 	}
-	return r.m.deliverChat(ctx, r.provider, r.conn, msg, userID)
+	return r.m.deliverChat(ctx, r.provider, routed, msg, userID, target.boundGroupName)
 }
 
 // identify maps msg's external sender to a ton618 workspace member and enforces access policy.
 // ok=false means processing stops here (a bind link or refusal was sent).
-func (r *chatRunner) identify(ctx context.Context, msg ChatMessage) (string, bool, error) {
-	// Single bound group (Workstreams): enforce before linking so DMs and other groups never
-	// receive bind links or wake the workstream. Fail closed on transient thread lookup errors.
-	wsThread, isWorkstream, err := r.m.isWorkstreamBot(ctx, r.conn.BotID)
+func (r *chatRunner) identify(ctx context.Context, msg ChatMessage) (string, resolvedChatTarget, bool, error) {
+	// Resolve Workstream binding before linking so DMs and unbound groups never receive bind links.
+	target, err := r.m.resolveChatTarget(ctx, r.provider, r.conn, msg)
 	if err != nil {
-		return "", false, err
+		return "", resolvedChatTarget{}, false, err
 	}
-	boundID, _ := r.m.boundGroup(ctx, r.conn)
-	if isWorkstream && boundID == "" {
-		r.replyNotice(ctx, msg, "This workstream hasn't bound a "+r.provider.Label(r.conn)+" group yet. Bind one in ton618 first.")
-		return "", false, nil
-	}
-	if boundID != "" {
-		if msg.ChatKind == ChatKindDM {
-			r.replyNotice(ctx, msg, "This bot is bound to a single group and only answers @-mentions there.")
-			return "", false, nil
-		}
-		if msg.ChatID != boundID {
-			r.replyNotice(ctx, msg, "This bot is bound to a different group and only answers @-mentions there.")
-			return "", false, nil
-		}
+	if target.refusal != "" {
+		r.replyNotice(ctx, msg, target.refusal)
+		return "", target, false, nil
 	}
 	if checker, ok := r.provider.(ChatAccessChecker); ok && msg.ChatKind != ChatKindDM {
 		if allowed, refusal := checker.AllowGroupChats(ctx, r.conn); !allowed {
 			r.replyNotice(ctx, msg, firstNonEmpty(refusal, "I only answer direct messages here. Message me directly instead."))
-			return "", false, nil
+			return "", target, false, nil
 		}
 	}
 	ids := r.m.deps.Identities
 	if ids == nil {
 		r.setNotice(fmt.Sprintf("Ignored a message from %s: account linking isn't available on this server.", firstNonEmpty(msg.SenderID, "an unknown sender")))
-		return "", false, nil
+		return "", target, false, nil
 	}
 	userID, err := ids.LinkedUser(ctx, r.conn.ID, msg.SenderID)
 	if err != nil {
-		return "", false, err
+		return "", target, false, err
 	}
 	if userID == "" {
-		return "", false, r.sendBindLink(ctx, msg)
+		return "", target, false, r.sendBindLink(ctx, msg)
 	}
 	member, err := ids.IsWorkspaceMember(ctx, r.conn.WorkspaceID, userID)
 	if err != nil {
-		return "", false, err
+		return "", target, false, err
 	}
 	if !member {
 		r.replyNotice(ctx, msg, "Sorry, your ton618 account is no longer a member of the workspace this bot belongs to, so it can't take requests from you. Ask a workspace admin to invite you again.")
-		return "", false, nil
+		return "", target, false, nil
 	}
-	if isWorkstream && !protocol.IsWorkstreamMember(wsThread, userID) {
+	if target.workstream && !protocol.IsWorkstreamMember(target.thread, userID) {
 		r.replyNotice(ctx, msg, "Sorry, you're not a member of this workstream. Ask its owner to invite you in ton618.")
-		return "", false, nil
+		return "", target, false, nil
 	}
 	if checker, ok := r.provider.(ChatAccessChecker); ok {
 		if allowed, refusal := checker.CheckAccess(ctx, r.conn, userID, msg); !allowed {
 			r.replyNotice(ctx, msg, firstNonEmpty(refusal, "Sorry, this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in ton618 to add you."))
-			return "", false, nil
+			return "", target, false, nil
 		}
 	}
-	return userID, true, nil
+	return userID, target, true, nil
 }
 
 // sendBindLink sends an unlinked sender a one-time link to connect their ton618 account.
@@ -307,7 +296,7 @@ func (r *chatRunner) unlink(ctx context.Context, msg ChatMessage) {
 }
 
 // command answers /help and /issue. handled=false passes other text through to the bot.
-func (r *chatRunner) command(ctx context.Context, msg ChatMessage, userID string) (bool, error) {
+func (r *chatRunner) command(ctx context.Context, c protocol.Connector, msg ChatMessage, userID string) (bool, error) {
 	name, args, ok := ParseChatCommand(msg.Text)
 	if !ok {
 		return false, nil
@@ -328,9 +317,9 @@ func (r *chatRunner) command(ctx context.Context, msg ChatMessage, userID string
 			r.replyNotice(ctx, msg, "Creating issues from chat isn't available on this server.")
 			return true, nil
 		}
-		iss, link, err := creator.CreateIssueFromChat(ctx, r.conn, userID, title, desc)
+		iss, link, err := creator.CreateIssueFromChat(ctx, c, userID, title, desc)
 		if err != nil {
-			r.m.log.Printf("connector %s: /issue: %v", r.conn.ID, err)
+			r.m.log.Printf("connector %s: /issue: %v", c.ID, err)
 			r.setNotice("A /issue from chat failed: " + err.Error())
 			r.replyNotice(ctx, msg, chatGenericIssueError)
 			return true, nil
@@ -340,14 +329,14 @@ func (r *chatRunner) command(ctx context.Context, msg ChatMessage, userID string
 			text += "\n" + link
 		}
 		r.replyNotice(ctx, msg, text)
-		if convID := r.m.commandConversationChat(ctx, r.provider, r.conn, msg, userID); convID != "" {
+		if convID := r.m.commandConversationChat(ctx, r.provider, c, msg, userID); convID != "" {
 			if rec, ok := r.m.deps.Store.(IssueOriginRecorder); ok && iss.ID != "" {
 				if err := rec.SetIssueOriginConversation(ctx, iss.ID, convID); err != nil {
-					r.m.log.Printf("connector %s: record issue origin: %v", r.conn.ID, err)
+					r.m.log.Printf("connector %s: record issue origin: %v", c.ID, err)
 				}
 			}
 			r.m.logMessage(ctx, protocol.ConversationMessage{ConversationID: convID, Direction: "out", SenderKind: "connector", Text: text})
-			r.m.broadcast(r.conn.ID, "")
+			r.m.broadcast(c.ID, "")
 		}
 		return true, nil
 	}
@@ -456,9 +445,10 @@ func (m *Manager) chatLinkedName(ctx context.Context, p ChatProvider, c protocol
 
 // deliverChat builds the bot's inbound turn (group context, provider IDs, media, sender profile,
 // typing indicator) and delivers it through Manager.deliver.
-func (m *Manager) deliverChat(ctx context.Context, p ChatProvider, c protocol.Connector, msg ChatMessage, userID string) error {
+func (m *Manager) deliverChat(ctx context.Context, p ChatProvider, c protocol.Connector, msg ChatMessage, userID, boundGroupName string) error {
 	in := chatInbound(p, msg)
 	in.userID = userID
+	in.boundGroupName = boundGroupName
 
 	var body []string
 	if msg.ChatKind != ChatKindDM {
@@ -511,11 +501,13 @@ func (m *Manager) deliverChat(ctx context.Context, p ChatProvider, c protocol.Co
 
 	var typing ChatTypingHandle
 	if tp, ok := p.(ChatTypingProvider); ok {
-		// For personal-captain chats (not bound single-group workstreams with queued turns), keep
+		// For personal-captain chats (not bound workstreams with queued turns), keep
 		// one typing reaction per conversation by clearing an earlier unanswered message's reaction.
-		if boundID, _ := m.boundGroup(ctx, c); boundID == "" {
-			if prev, found := m.findConversation(ctx, c.ID, in.externalKey); found {
-				m.clearChatTyping(ctx, p, c, prev)
+		if !c.IsWorkstreamsScope() {
+			if boundID, _ := m.boundGroup(ctx, c); boundID == "" {
+				if prev, found := m.findConversation(ctx, c.ID, in.externalKey); found {
+					m.clearChatTyping(ctx, p, c, prev)
+				}
 			}
 		}
 		if h, err := tp.StartTyping(ctx, c, msg); err == nil && h.ReactionID != "" {
@@ -766,7 +758,7 @@ func (m *Manager) commandConversationChat(ctx context.Context, p ChatProvider, c
 		meta = prev.Meta
 	}
 	threadID := c.BotID
-	if m.integrationsEnabled(ctx, c) {
+	if !c.IsWorkstreamsScope() && m.integrationsEnabled(ctx, c) {
 		threadID = ""
 	}
 	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
@@ -802,20 +794,15 @@ func (m *Manager) DeliverLinkedChat(ctx context.Context, connectorID string, msg
 		msg.Provider = p.Kind()
 	}
 	r := &chatRunner{m: m, provider: p, conn: c, rep: &reporter{m: m, id: c.ID}}
-	wsThread, isWorkstream, err := m.isWorkstreamBot(ctx, c.BotID)
+	target, err := m.resolveChatTarget(ctx, p, c, msg)
 	if err != nil {
 		return err
 	}
-	boundID, _ := m.boundGroup(ctx, c)
-	if isWorkstream && boundID == "" {
-		r.replyNotice(ctx, msg, "You're linked, but this workstream hasn't bound a "+p.Label(c)+" group yet. Bind one in ton618 first.")
+	if target.refusal != "" {
+		r.replyNotice(ctx, msg, "You're linked, but "+strings.ToLower(target.refusal[:1])+target.refusal[1:])
 		return nil
 	}
-	if boundID != "" && (msg.ChatKind == ChatKindDM || msg.ChatID != boundID) {
-		r.replyNotice(ctx, msg, "You're linked, but this bot is bound to a single group and only answers @-mentions there.")
-		return nil
-	}
-	if isWorkstream && !protocol.IsWorkstreamMember(wsThread, userID) {
+	if target.workstream && !protocol.IsWorkstreamMember(target.thread, userID) {
 		r.replyNotice(ctx, msg, "You're linked, but you're not a member of this workstream. Ask its owner to invite you in ton618.")
 		return nil
 	}
@@ -844,10 +831,12 @@ func (m *Manager) DeliverLinkedChat(ctx context.Context, connectorID string, msg
 			m.log.Printf("connector %s: linked notice: %v", c.ID, err)
 		}
 	}
-	if handled, err := r.command(ctx, msg, userID); handled || err != nil {
+	routed := c
+	routed.BotID = target.botID(c)
+	if handled, err := r.command(ctx, routed, msg, userID); handled || err != nil {
 		return err
 	}
-	if err := m.deliverChat(ctx, p, c, msg, userID); err != nil {
+	if err := m.deliverChat(ctx, p, routed, msg, userID, target.boundGroupName); err != nil {
 		m.log.Printf("connector %s: deliver held message %s: %v", c.ID, msg.MessageID, err)
 		r.replyNotice(ctx, msg, "Linked, but your message could not reach the bot. Please send it again.")
 		return err
@@ -923,46 +912,6 @@ func (m *Manager) ListGroups(ctx context.Context, connectorID string) ([]ChatGro
 		return nil, fmt.Errorf("%s provider does not support listing groups", p.Label(c))
 	}
 	return lister.ListGroups(ctx, c)
-}
-
-func (m *Manager) isWorkstreamBot(ctx context.Context, botID string) (protocol.Thread, bool, error) {
-	if strings.TrimSpace(botID) == "" {
-		return protocol.Thread{}, false, nil
-	}
-	tg, ok := m.deps.Store.(ThreadGetter)
-	if !ok {
-		return protocol.Thread{}, false, nil
-	}
-	th, err := tg.GetThread(ctx, botID)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return protocol.Thread{}, false, nil
-		}
-		return protocol.Thread{}, false, err
-	}
-	return th, protocol.IsWorkstream(th), nil
-}
-
-func (m *Manager) boundGroup(ctx context.Context, c protocol.Connector) (chatID, groupName string) {
-	if bs, ok := m.deps.Store.(ChatBindingStore); ok {
-		if b, err := bs.GetChatBindingByConnector(ctx, c.ID); err == nil && strings.TrimSpace(b.ExternalChatID) != "" {
-			return strings.TrimSpace(b.ExternalChatID), strings.TrimSpace(b.ExternalChatName)
-		}
-		if c.BotID != "" {
-			if b, err := bs.GetChatBindingByThread(ctx, c.BotID); err == nil && b.ConnectorID == c.ID && strings.TrimSpace(b.ExternalChatID) != "" {
-				return strings.TrimSpace(b.ExternalChatID), strings.TrimSpace(b.ExternalChatName)
-			}
-		}
-	}
-	p, ok := m.provider(c.Kind)
-	if !ok {
-		return "", ""
-	}
-	bp, ok := p.(ChatBoundGroupProvider)
-	if !ok {
-		return "", ""
-	}
-	return bp.BoundGroup(ctx, c)
 }
 
 func (m *Manager) markConversationReplied(convID, replyToMsgID string) {
@@ -1095,8 +1044,7 @@ func (m *Manager) NotifyTurnCompleted(th protocol.Thread, tr protocol.TurnRecord
 		// Only bound-group / Workstream threads whose conversation still matches the currently
 		// bound group auto-mirror replies; personal captains running integration threads keep
 		// explicit `ton connectors reply`, and rebinding never leaks into an old group.
-		boundID, _ := m.boundGroup(ctx, c)
-		if boundID == "" || strings.TrimSpace(conv.Meta.ChatID) != boundID || conv.ThreadID != c.BotID || th.ID != c.BotID {
+		if !m.isBoundConversationForThread(ctx, c, conv, th.ID) {
 			for _, mid := range entry.msgIDs {
 				m.clearChatTypingForMessage(ctx, p, c, conv, mid)
 			}
@@ -1190,8 +1138,7 @@ func (m *Manager) NotifyMessagesDropped(th protocol.Thread, sources []*protocol.
 				m.clearChatTypingForMessage(ctx, p, c, conv, trimmed)
 			}
 		}
-		boundID, _ := m.boundGroup(ctx, c)
-		if notifyFailure && boundID != "" && strings.TrimSpace(conv.Meta.ChatID) == boundID && conv.ThreadID == th.ID {
+		if notifyFailure && m.isBoundConversationForThread(ctx, c, conv, th.ID) {
 			if reason != "" {
 				author := cleanProviderName(p, src.Author)
 				m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "the group")+" could not start a turn: "+reason)

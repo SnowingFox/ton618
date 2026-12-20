@@ -81,3 +81,29 @@ func (s *Server) workstreamTargetFor(
 	resolved, ok := s.cloudTargetFor(ctx, w, r, workspaceID)
 	return resolved, "", ok
 }
+
+// workstreamLocation computes the initial (branch, cwd) for a newly created workstream based on
+// whether it runs on Cloud (cloud branch, empty cwd) or on a device (project/target cwd).
+func (s *Server) workstreamLocation(ctx context.Context, targetID, projectID, name string) (branch, cwd string) {
+	if isCloudTargetID(targetID) {
+		if projectID != "" {
+			branch = s.cloudThreadBranch(ctx, projectID, "", name)
+		}
+		return branch, ""
+	}
+	if projectID != "" {
+		if proj, err := s.db.GetProject(ctx, projectID); err == nil {
+			if proj.TargetID == targetID {
+				cwd = proj.Cwd
+			} else if strings.TrimSpace(proj.RepoURL) == "" {
+				cwd = s.projectCwdOnTarget(ctx, proj, targetID)
+			}
+		}
+	}
+	if cwd == "" {
+		if tgt, err := s.db.GetTarget(ctx, targetID); err == nil {
+			cwd = tgt.DefaultCwd
+		}
+	}
+	return "", cwd
+}

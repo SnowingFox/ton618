@@ -5,6 +5,9 @@ import type { Thread, ThreadStatus } from "./targets";
 
 export type ConnectorKind = "lark" | "github";
 
+/** Whether a connector serves a single personal captain ("bot") or all Workstreams in a workspace ("workstreams"). */
+export type ConnectorScope = "bot" | "workstreams";
+
 /** Runner state: `running` (connected/polling), `starting`, `error`, `disabled`, `stopped`. */
 export type ConnectorStatus =
   | "running"
@@ -44,6 +47,11 @@ export interface ChatGroup {
   name: string;
   avatarUrl?: string;
   description?: string;
+  /** True when this group is already bound to a Workstream on this workspace bot (1:1 rule). */
+  bound?: boolean;
+  /** Set when the bound Workstream is accessible to the caller. */
+  boundWorkstreamId?: string;
+  boundWorkstreamName?: string;
 }
 
 /** Who may use a Lark bot: every linked workspace member, or only listed people and groups. */
@@ -74,8 +82,9 @@ export interface Connector {
   id: string;
   workspaceId?: string;
   kind: ConnectorKind;
+  scope?: ConnectorScope;
   name: string;
-  /** Bot (Captain thread) id that receives the conversations. */
+  /** Bot (Captain thread) id that receives the conversations (empty for workspace workstreams bot). */
   botId: string;
   botName?: string;
   enabled: boolean;
@@ -261,8 +270,9 @@ export interface ConnectorTestResult {
 /** Body of `POST /api/connectors/lark/register`: start a QR setup of a new Feishu/Lark bot. */
 export interface LarkRegistrationInput {
   region: LarkDomain;
-  /** ton618 bot (Captain thread) that answers the new Feishu bot's messages. */
-  botId: string;
+  /** ton618 bot (Captain thread) that answers the new Feishu bot's messages (omit for scope="workstreams"). */
+  botId?: string;
+  scope?: ConnectorScope;
   /** Connector name; defaults to the bot name Feishu reports. */
   name?: string;
 }
@@ -287,6 +297,7 @@ export interface LarkRegistrationSession {
   /** Cloud of the scanning user's tenant (may switch from feishu to lark mid-flow). */
   region: LarkDomain;
   botId: string;
+  scope?: ConnectorScope;
   /** Open this URL in Feishu (QR code) or a desktop browser to authorize. */
   qrUrl: string;
   /** RFC 3339. */
@@ -312,8 +323,9 @@ export interface ConnectorReplyResult {
 
 export interface CreateConnectorInput {
   kind: ConnectorKind;
+  scope?: ConnectorScope;
   name?: string;
-  botId: string;
+  botId?: string;
   enabled?: boolean;
   lark?: Partial<LarkConnectorConfig>;
   github?: Partial<GitHubConnectorConfig>;

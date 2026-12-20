@@ -31,7 +31,6 @@ import {
   type ThreadTaskEntry,
 } from "../thread/transcript-model";
 import { BotOverview } from "./bot-overview";
-import { WorkstreamOverviewHeader } from "../workstreams/workstream-overview";
 import { partitionOverviewSubagents } from "./issue-model";
 import {
   CollapsibleGroup,
@@ -117,8 +116,8 @@ function subagentTimestampMs(entry: ThreadTaskEntry): number {
 /** Captains get the issue/crew/PR-focused BotOverview; ordinary threads keep the thread overview. */
 export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
   if (props.isBot && isWorkstream(props.thread)) {
-    // A workstream (TON-228): People starts the Overview, followed by shared captain sections
-    // and Drive. The Goal card and Outcomes tab stay out of this view.
+    // Workstream Overview keeps only work sections (In progress, Threads, Pull requests, Drive).
+    // People live in WorkstreamHeaderPeople; Lark binding lives in the header ⋯ menu (TON-242).
     return (
       <BotOverview
         botId={props.threadId}
@@ -131,15 +130,9 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenTab={props.onOpenTab}
         onOpenFlow={props.onOpenFlow}
         onJumpToRequest={props.onJumpToRequest}
+        onOpenDrive={props.onOpenDrive}
         hideOutcomes
         hideIntegrations
-        header={
-          <WorkstreamOverviewHeader
-            workstreamId={props.threadId}
-            includeDrive={false}
-            onOpenDrive={() => (props.onOpenDrive ? props.onOpenDrive() : props.onOpenTab?.("drive"))}
-          />
-        }
         className={props.className}
       />
     );

@@ -1,13 +1,14 @@
 import * as React from "react";
-import { Plus } from "lucide-react";
+import { Layers, Plus } from "lucide-react";
 import { useWorkstreams, type WorkstreamCard } from "@ton618/core";
-import { Button, DotGridLoader, Skeleton, TextShimmer, cn } from "@ton618/ui";
+import { Button, DotGridLoader, LarkLogo, Skeleton, TextShimmer, cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { AppLink } from "../navigation";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
 import { openNewWorkstreamDialog } from "./workstream-dialog-store";
+import { WorkstreamsLarkBlock } from "./workstreams-lark-block";
 
 /** A Fleet-like top-level index of every active workstream in the workspace. */
 export function WorkstreamsPage(): React.JSX.Element {
@@ -75,6 +76,11 @@ export function WorkstreamsPage(): React.JSX.Element {
               ))}
             </section>
           )}
+
+          {/* Lower on the Workstreams page: workspace-level Lark bot for all workstreams (TON-242) */}
+          <div className="pt-2">
+            <WorkstreamsLarkBlock workstreams={rows} />
+          </div>
         </div>
       </div>
     </div>
@@ -120,6 +126,15 @@ function WorkstreamListRow({
           ) : (
             <span className="min-w-0 truncate text-label font-medium text-foreground">
               {name}
+            </span>
+          )}
+          {workstream.chat?.externalChatId && (
+            <span
+              data-slot="workstream-row-lark-mark"
+              title={`Bound to Lark group: ${workstream.chat.name || workstream.chat.externalChatId}`}
+              className="inline-flex shrink-0 items-center"
+            >
+              <LarkLogo size={12} aria-hidden="true" />
             </span>
           )}
           {workstream.pinned && (
@@ -209,21 +224,15 @@ function WorkstreamRowSkeleton(): React.JSX.Element {
 
 function EmptyWorkstreams(): React.JSX.Element {
   return (
-    <div className="flex flex-col items-center justify-center rounded-(--radius-panel) border-[0.5px] border-dashed border-border-2 bg-card px-6 py-16 text-center">
-      <span className="grid size-10 place-items-center rounded-full bg-secondary text-muted-foreground-1">
-        <Plus className="size-4" />
-      </span>
-      <h2 className="mt-3 text-label font-medium text-foreground">
-        Start your first workstream
-      </h2>
-      <p className="mt-1 max-w-sm text-caption text-muted-foreground-2">
-        Give a shared captain a name, a runtime and the people who should be in
-        the room.
+    <div className="flex flex-col items-center justify-center rounded-(--radius-panel) border-[0.5px] border-dashed border-border-2 bg-card px-6 py-14 text-center">
+      <Layers className="size-4 text-muted-foreground-3" aria-hidden="true" />
+      <p className="mt-2.5 text-caption text-muted-foreground-2">
+        No workstreams yet. Create a shared captain for your team.
       </p>
       <Button
         variant="outline"
         size="sm"
-        className="mt-4"
+        className="mt-3.5"
         onClick={openNewWorkstreamDialog}
       >
         <Plus aria-hidden="true" />

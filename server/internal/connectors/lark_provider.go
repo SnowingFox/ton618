@@ -292,6 +292,9 @@ func (p *larkProvider) BoundGroup(ctx context.Context, c protocol.Connector) (st
 }
 
 func (p *larkProvider) AllowGroupChats(ctx context.Context, c protocol.Connector) (bool, string) {
+	if c.IsWorkstreamsScope() {
+		return true, ""
+	}
 	if boundID, _ := p.m.boundGroup(ctx, c); boundID != "" {
 		return true, ""
 	}
@@ -307,6 +310,10 @@ func (p *larkProvider) AllowGroupChats(ctx context.Context, c protocol.Connector
 }
 
 func (p *larkProvider) CheckAccess(ctx context.Context, c protocol.Connector, userID string, msg ChatMessage) (bool, string) {
+	if c.IsWorkstreamsScope() {
+		// Workspace Workstreams bots enforce 1:1 group binding + IsWorkstreamMember in chatRunner.
+		return true, ""
+	}
 	if boundID, _ := p.m.boundGroup(ctx, c); boundID != "" {
 		if msg.ChatKind == ChatKindDM || msg.ChatID != boundID {
 			return false, "This bot is bound to a single group and only answers @-mentions there."

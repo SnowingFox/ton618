@@ -6,6 +6,7 @@ import {
   useBeginLarkRegistration,
   useCancelLarkRegistration,
   useLarkRegistration,
+  type ConnectorScope,
   type LarkDomain,
   type LarkRegistrationSession,
 } from "@ton618/core";
@@ -38,7 +39,7 @@ export interface LarkQrSetup {
   lost: boolean;
   /** Milliseconds left on the code. */
   left: number;
-  start: (input: { region: LarkDomain; botId: string }) => void;
+  start: (input: { region: LarkDomain; botId?: string; scope?: ConnectorScope }) => void;
   /** Stop (cancelling a pending session on the server) and go back to idle. */
   stop: () => void;
 }
@@ -72,7 +73,7 @@ export function useLarkQrSetup(): LarkQrSetup {
   const beginMutate = begin.mutate;
   const beginReset = begin.reset;
   const start = React.useCallback(
-    (input: { region: LarkDomain; botId: string }) => {
+    (input: { region: LarkDomain; botId?: string; scope?: ConnectorScope }) => {
       if (pendingRef.current) cancelMutate(pendingRef.current);
       pendingRef.current = undefined;
       setSessionId(undefined);

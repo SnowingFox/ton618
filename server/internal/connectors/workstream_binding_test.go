@@ -15,26 +15,36 @@ import (
 type memBindingStore struct {
 	*integrationStore
 	bmu      sync.Mutex
-	bindings map[string]protocol.ChatBinding // connectorID -> binding
+	bindings map[string]protocol.ChatBinding // threadID -> binding
 }
 
 func (s *memBindingStore) GetChatBindingByConnector(_ context.Context, connectorID string) (protocol.ChatBinding, error) {
 	s.bmu.Lock()
 	defer s.bmu.Unlock()
-	b, ok := s.bindings[connectorID]
-	if !ok {
-		return protocol.ChatBinding{}, db.ErrNotFound
+	for _, b := range s.bindings {
+		if b.ConnectorID == connectorID {
+			return b, nil
+		}
 	}
-	return b, nil
+	return protocol.ChatBinding{}, db.ErrNotFound
+}
+
+func (s *memBindingStore) GetChatBindingByConnectorAndChat(_ context.Context, connectorID, externalChatID string) (protocol.ChatBinding, error) {
+	s.bmu.Lock()
+	defer s.bmu.Unlock()
+	for _, b := range s.bindings {
+		if b.ConnectorID == connectorID && b.ExternalChatID == externalChatID {
+			return b, nil
+		}
+	}
+	return protocol.ChatBinding{}, db.ErrNotFound
 }
 
 func (s *memBindingStore) GetChatBindingByThread(_ context.Context, threadID string) (protocol.ChatBinding, error) {
 	s.bmu.Lock()
 	defer s.bmu.Unlock()
-	for _, b := range s.bindings {
-		if b.ThreadID == threadID {
-			return b, nil
-		}
+	if b, ok := s.bindings[threadID]; ok {
+		return b, nil
 	}
 	return protocol.ChatBinding{}, db.ErrNotFound
 }
@@ -138,7 +148,7 @@ func TestWorkstreamLarkBindingEnforcesMembersAndUsesSendOrQueue(t *testing.T) {
 
 	// 2. Bind oc_team in chat_bindings (DB store takes precedence even without config.BoundGroupID).
 	bs.bmu.Lock()
-	bs.bindings[c.ID] = protocol.ChatBinding{
+	bs.bindings[wsThread.ID] = protocol.ChatBinding{
 		ID:               "bind-1",
 		WorkspaceID:      "ws-1",
 		ThreadID:         wsThread.ID,
@@ -223,7 +233,7 @@ func TestWorkstreamChatBindingOverridesDisabledGroupSwitchAndClearsMergedLaunchF
 		CaptainKind: protocol.CaptainKindWorkstream, Title: "Payments", CreatedByUserID: "user-owner",
 	}
 	bs.setThread(wsThread)
-	bs.bindings[c.ID] = protocol.ChatBinding{
+	bs.bindings[wsThread.ID] = protocol.ChatBinding{
 		ID: "b1", WorkspaceID: "ws-1", ThreadID: wsThread.ID, ConnectorID: c.ID,
 		Provider: protocol.ConnectorKindLark, ExternalChatID: "oc_team", ExternalChatName: "Payments",
 	}
@@ -258,5 +268,134 @@ func TestWorkstreamChatBindingOverridesDisabledGroupSwitchAndClearsMergedLaunchF
 	}
 	if h.api.replyCount() != beforeDrop+1 || !strings.Contains(h.api.lastReply(t).content, chatTurnFailedText) {
 		t.Fatalf("expected generic failure notice on dropped turn, got %+v", h.api.lastReply(t))
+	}
+}
+
+func TestWorkspaceWorkstreamsLarkBotRoutesMultipleWorkstreams1To1(t *testing.T) {
+	qs := newFakeQueueSender()
+	var bs *memBindingStore
+	ids := newMemIdentities()
+	ids.links["conn-lark|ou_ana"] = "user-ana"
+	ids.links["conn-lark|ou_ben"] = "user-ben"
+	ids.members["ws-1|user-ana"] = true
+	ids.members["ws-1|user-ben"] = true
+
+	h, c := newLarkHarnessWith(t, protocol.LarkConnectorConfig{
+		AppID:     "cli_workspace_ws",
+		AppSecret: "sec_workspace_ws",
+		Domain:    "lark",
+	}, func(d *Deps) {
+		ts := &threadStore{memStore: d.Store.(*memStore), threads: map[string]protocol.Thread{}}
+		is := &integrationStore{threadStore: ts}
+		bs = &memBindingStore{integrationStore: is, bindings: map[string]protocol.ChatBinding{}}
+		d.Store = bs
+		d.Sender = qs
+		d.Identities = ids
+		d.PublicURL = "https://ton.example"
+	})
+
+	// Convert the connector to the workspace-level Workstreams Lark bot (Scope="workstreams", BotID="").
+	c.Scope = protocol.ConnectorScopeWorkstreams
+	c.BotID = ""
+	bs.memStore.mu.Lock()
+	bs.memStore.connectors[c.ID] = c
+	bs.memStore.mu.Unlock()
+
+	wsPayments := protocol.Thread{
+		ID: "ws-payments", WorkspaceID: "ws-1", IsCaptain: true,
+		CaptainKind: protocol.CaptainKindWorkstream, Title: "Payments",
+		CreatedByUserID: "user-ana",
+	}
+	wsInfra := protocol.Thread{
+		ID: "ws-infra", WorkspaceID: "ws-1", IsCaptain: true,
+		CaptainKind: protocol.CaptainKindWorkstream, Title: "Infra",
+		CreatedByUserID: "user-ben",
+	}
+	bs.setThread(wsPayments)
+	bs.setThread(wsInfra)
+	bs.bindings[wsPayments.ID] = protocol.ChatBinding{
+		ID: "b-pay", WorkspaceID: "ws-1", ThreadID: wsPayments.ID, ConnectorID: c.ID,
+		Provider: protocol.ConnectorKindLark, ExternalChatID: "oc_payments", ExternalChatName: "Payments Group",
+	}
+	bs.bindings[wsInfra.ID] = protocol.ChatBinding{
+		ID: "b-inf", WorkspaceID: "ws-1", ThreadID: wsInfra.ID, ConnectorID: c.ID,
+		Provider: protocol.ConnectorKindLark, ExternalChatID: "oc_infra", ExternalChatName: "Infra Group",
+	}
+
+	stream := h.start(t)
+
+	// 1. DM to workspace Workstreams bot is refused cleanly.
+	stream.push(t, larkEvent("ev-dm", "om_dm", "oc_dm", "p2p", "ou_ana", "text", `{"text":"hello"}`, ""))
+	waitFor(t, "dm refusal", func() bool { return h.api.replyCount() == 1 })
+	if !strings.Contains(replyText(t, h.api.lastReply(t)), "bind that group to a workstream") {
+		t.Fatalf("unexpected DM refusal: %q", replyText(t, h.api.lastReply(t)))
+	}
+
+	// 2. @mention in an unbound group is refused cleanly.
+	stream.push(t, larkEvent("ev-unbound", "om_unb", "oc_other", "group", "ou_ana", "text", `{"text":"@_user_1 hi"}`, botMentionJSON))
+	waitFor(t, "unbound group refusal", func() bool { return h.api.replyCount() == 2 })
+	if !strings.Contains(replyText(t, h.api.lastReply(t)), "isn't bound to a workstream") {
+		t.Fatalf("unexpected unbound group refusal: %q", replyText(t, h.api.lastReply(t)))
+	}
+
+	// 3. Non-@mention in a bound group is silently ignored.
+	stream.push(t, larkEvent("ev-nomention", "om_no", "oc_payments", "group", "ou_ana", "text", `{"text":"just chatting"}`, ""))
+	time.Sleep(80 * time.Millisecond)
+	if h.api.replyCount() != 2 {
+		t.Fatalf("expected non-mention ignored, got %d replies", h.api.replyCount())
+	}
+
+	// 4. Ben (member of Infra, NOT Payments) is refused in oc_payments.
+	stream.push(t, larkEvent("ev-ben-pay", "om_bp", "oc_payments", "group", "ou_ben", "text", `{"text":"@_user_1 status?"}`, botMentionJSON))
+	waitFor(t, "cross-workstream non-member refusal", func() bool { return h.api.replyCount() == 3 })
+	if !strings.Contains(replyText(t, h.api.lastReply(t)), "not a member of this workstream") {
+		t.Fatalf("unexpected non-member refusal: %q", replyText(t, h.api.lastReply(t)))
+	}
+
+	// 5. Ana in oc_payments routes to wsPayments; Ben in oc_infra routes to wsInfra — through the SAME workspace bot.
+	stream.push(t, larkEvent("ev-ana-pay", "om_ap", "oc_payments", "group", "ou_ana", "text", `{"text":"@_user_1 audit webhooks"}`, botMentionJSON))
+	gotPay := qs.wait(t)
+	if gotPay.threadID != wsPayments.ID || gotPay.input.UserID != "user-ana" || gotPay.input.Source.Title != "Payments Group" {
+		t.Fatalf("unexpected Payments routing: %+v", gotPay)
+	}
+
+	stream.push(t, larkEvent("ev-ben-inf", "om_bi", "oc_infra", "group", "ou_ben", "text", `{"text":"@_user_1 check nodes"}`, botMentionJSON))
+	gotInf := qs.wait(t)
+	if gotInf.threadID != wsInfra.ID || gotInf.input.UserID != "user-ben" || gotInf.input.Source.Title != "Infra Group" {
+		t.Fatalf("unexpected Infra routing: %+v", gotInf)
+	}
+
+	// 6. Completed turns mirror back to each workstream's own bound group.
+	h.m.NotifyTurnCompleted(wsPayments, protocol.TurnRecord{ID: "t-pay", ThreadID: wsPayments.ID, Source: gotPay.input.Source}, protocol.TurnStatusCompleted, "Webhooks audited.")
+	if last := h.api.lastReply(t); last.messageID != "om_ap" || !strings.Contains(last.content, "Webhooks audited.") {
+		t.Fatalf("Payments reply went to wrong target: %+v", last)
+	}
+	h.m.NotifyTurnCompleted(wsInfra, protocol.TurnRecord{ID: "t-inf", ThreadID: wsInfra.ID, Source: gotInf.input.Source}, protocol.TurnStatusCompleted, "Nodes healthy.")
+	if last := h.api.lastReply(t); last.messageID != "om_bi" || !strings.Contains(last.content, "Nodes healthy.") {
+		t.Fatalf("Infra reply went to wrong target: %+v", last)
+	}
+
+	// 7. Unbinding wsPayments stops future turn completions from leaking back to oc_payments.
+	repliesBeforeUnbind := h.api.replyCount()
+	bs.bmu.Lock()
+	delete(bs.bindings, wsPayments.ID)
+	bs.bmu.Unlock()
+	h.m.NotifyTurnCompleted(wsPayments, protocol.TurnRecord{ID: "t-pay-2", ThreadID: wsPayments.ID, Source: &protocol.MessageSource{
+		Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: gotPay.input.Source.ConversationID, ExternalMessageID: "om_ap_2",
+	}}, protocol.TurnStatusCompleted, "Should not leak.")
+	if h.api.replyCount() != repliesBeforeUnbind {
+		t.Fatalf("reply leaked to unbound group after unbind")
+	}
+
+	// 8. DeliverLinkedChat works through the workspace Workstreams Lark bot after linking.
+	if err := h.m.DeliverLinkedChat(context.Background(), c.ID, ChatMessage{
+		Provider: protocol.ConnectorKindLark, MessageID: "om_linked", ChatID: "oc_infra",
+		ChatKind: ChatKindGroup, ChatType: "group", SenderID: "ou_ben", Text: "check certs", MentionsBot: true,
+	}, "user-ben"); err != nil {
+		t.Fatalf("DeliverLinkedChat on workspace bot: %v", err)
+	}
+	gotLinked := qs.wait(t)
+	if gotLinked.threadID != wsInfra.ID || gotLinked.input.UserID != "user-ben" {
+		t.Fatalf("DeliverLinkedChat routed wrong: %+v", gotLinked)
 	}
 }

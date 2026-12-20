@@ -383,7 +383,7 @@ func TestWorkstreamPreambleNamesPeopleAndGoal(t *testing.T) {
 		BotConfig: &protocol.BotConfig{Workstream: &protocol.WorkstreamConfig{Goal: "Move every account to Billing v2.\nRetire v1."}}}
 	got := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: th, Home: "/workspace/.ton618/bots/b", APIURL: "http://x",
 		Members: []turn.WorkstreamPerson{{UserID: "u-a", Name: "Alice", Owner: true}, {UserID: "u-b", Name: "Bob"}}, Sender: "Bob"})
-	for _, want := range []string{"## Your workstream", "Alice (owner), Bob", "This message is from Bob", "> Move every account", "only on Cloud machines"} {
+	for _, want := range []string{"## Your workstream", "Alice (owner), Bob", "This message is from Bob", "> Move every account", "Drive"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("preamble lacks %q:\n%s", want, got)
 		}
@@ -391,6 +391,17 @@ func TestWorkstreamPreambleNamesPeopleAndGoal(t *testing.T) {
 	personal := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: protocol.Thread{ID: "b2", Title: "Ops", IsCaptain: true}, APIURL: "http://x"})
 	if strings.Contains(personal, "## Your workstream") {
 		t.Fatal("personal captain got the workstream section")
+	}
+}
+
+func TestWorkstreamSendOrQueueEnforcesPersonalDeviceOwner(t *testing.T) {
+	e := newWorkstreamEnv(t)
+	e.coord.SetSenderDeviceCheck(func(_ context.Context, _ protocol.Thread, sender string) bool {
+		return sender == "u-alice"
+	})
+	ctx := context.Background()
+	if _, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "hi", UserID: "u-bob"}); !errors.Is(err, turn.ErrSenderNotDeviceOwner) {
+		t.Fatalf("non-owner SendOrQueue = %v, want ErrSenderNotDeviceOwner", err)
 	}
 }
 

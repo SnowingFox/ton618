@@ -1567,17 +1567,11 @@ export const TurnView = React.memo(function TurnView({
               {seg.pureTextBlocks.map((block) => (
                 <AgentTranscriptEnter key={block.id} animate={segIsActive && !blockKeysAtMount.has(block.id)}>
                   <WorkstreamAnswerText
-                    room={room}
-                    meta={chatMeta}
-                    isActiveTurn={isActiveTurn}
-                    content={block.content}
-                    isStreaming={Boolean(block.streaming)}
-                    threadId={threadId}
-                    turnId={turn.id}
-                    blocks={blocks}
-                    captainName={captainTitle}
-                    onUrlClick={handleUrlClick}
-                    onFileClick={handleFileClick}
+                    room={room} meta={chatMeta} isActiveTurn={isActiveTurn}
+                    content={block.content} isStreaming={Boolean(block.streaming)}
+                    threadId={threadId} turnId={turn.id} blocks={blocks} captainName={captainTitle}
+                    messageKey={isLastSegment && !seg.finalTextBlock && seg.pureTextBlocks.length === 1 ? "assistant" : `assistant:${block.id}`}
+                    onUrlClick={handleUrlClick} onFileClick={handleFileClick}
                   />
                 </AgentTranscriptEnter>
               ))}
@@ -1586,17 +1580,11 @@ export const TurnView = React.memo(function TurnView({
               {seg.liftedTextBlocks.map((block) => (
                 <AgentTranscriptEnter key={block.id} animate={false}>
                   <WorkstreamAnswerText
-                    room={room}
-                    meta={chatMeta}
-                    isActiveTurn={isActiveTurn}
-                    content={block.content}
-                    isStreaming={false}
-                    threadId={threadId}
-                    turnId={turn.id}
-                    blocks={blocks}
-                    captainName={captainTitle}
-                    onUrlClick={handleUrlClick}
-                    onFileClick={handleFileClick}
+                    room={room} meta={chatMeta} isActiveTurn={isActiveTurn}
+                    content={block.content} isStreaming={false}
+                    threadId={threadId} turnId={turn.id} blocks={blocks} captainName={captainTitle}
+                    messageKey={`assistant:${block.id}`}
+                    onUrlClick={handleUrlClick} onFileClick={handleFileClick}
                   />
                 </AgentTranscriptEnter>
               ))}
@@ -1608,17 +1596,11 @@ export const TurnView = React.memo(function TurnView({
                   animate={segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)}
                 >
                   <WorkstreamAnswerText
-                    room={room}
-                    meta={chatMeta}
-                    isActiveTurn={isActiveTurn}
-                    content={seg.finalTextBlock.content}
-                    isStreaming={Boolean(seg.finalTextBlock.streaming)}
-                    threadId={threadId}
-                    turnId={turn.id}
-                    blocks={blocks}
-                    captainName={captainTitle}
-                    onUrlClick={handleUrlClick}
-                    onFileClick={handleFileClick}
+                    room={room} meta={chatMeta} isActiveTurn={isActiveTurn}
+                    content={seg.finalTextBlock.content} isStreaming={Boolean(seg.finalTextBlock.streaming)}
+                    threadId={threadId} turnId={turn.id} blocks={blocks} captainName={captainTitle}
+                    messageKey={isLastSegment ? "assistant" : `assistant:${seg.finalTextBlock.id}`}
+                    onUrlClick={handleUrlClick} onFileClick={handleFileClick}
                   />
                 </AgentTranscriptEnter>
               )}

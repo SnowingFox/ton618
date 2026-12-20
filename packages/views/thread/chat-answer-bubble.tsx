@@ -1,7 +1,8 @@
 import * as React from "react";
-import type { ChatBlock } from "@ton618/core";
+import { DEFAULT_REACTION_MESSAGE_KEY, type ChatBlock } from "@ton618/core";
 import { ChatAnswerBubble, useChatRowReveal } from "../workstreams/chat-presentation";
 import { ChatMessageActions } from "./chat-message-actions";
+import { ChatReactionChips } from "./chat-reaction-chips";
 
 export function MaybeAnswerBubble({
   bubble,
@@ -10,6 +11,7 @@ export function MaybeAnswerBubble({
   text,
   threadId,
   turnId,
+  messageKey = DEFAULT_REACTION_MESSAGE_KEY,
   blocks,
   captainName,
   timestamp,
@@ -22,6 +24,7 @@ export function MaybeAnswerBubble({
   text?: string;
   threadId?: string;
   turnId?: string;
+  messageKey?: string;
   blocks?: readonly ChatBlock[];
   captainName?: string;
   timestamp?: string;
@@ -33,24 +36,29 @@ export function MaybeAnswerBubble({
     <div
       data-slot="chat-answer-row"
       data-revealed={rowReveal?.revealed ? "true" : undefined}
-      className="group/chatmsg flex w-full min-w-0 flex-col items-start gap-1 sm:flex-row sm:items-end sm:gap-1.5"
+      className="group/chatmsg flex w-full min-w-0 flex-col items-start"
     >
       <div
-        className="min-w-0 max-w-[88%] sm:max-w-[min(80%,560px)]"
+        data-slot="chat-bubble-anchor"
+        className="relative w-fit max-w-[88%] sm:max-w-[min(80%,560px)]"
         {...rowReveal?.bubbleTouchProps}
       >
         <ChatAnswerBubble>{children}</ChatAnswerBubble>
+        {showActions && text && threadId && turnId ? (
+          <ChatMessageActions
+            threadId={threadId}
+            turnId={turnId}
+            messageKey={messageKey}
+            text={text}
+            blocks={blocks}
+            captainName={captainName}
+            timestamp={timestamp}
+            timestampTooltip={timestampTooltip}
+          />
+        ) : null}
       </div>
-      {showActions && text && threadId && turnId ? (
-        <ChatMessageActions
-          threadId={threadId}
-          turnId={turnId}
-          text={text}
-          blocks={blocks}
-          captainName={captainName}
-          timestamp={timestamp}
-          timestampTooltip={timestampTooltip}
-        />
+      {threadId && turnId ? (
+        <ChatReactionChips threadId={threadId} turnId={turnId} messageKey={messageKey} />
       ) : null}
     </div>
   );

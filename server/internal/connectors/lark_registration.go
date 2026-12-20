@@ -397,29 +397,23 @@ type LarkRegistrationResult struct {
 	BotName          string
 }
 
-// LarkRegistrationRequest opens a session. Finish persists the result (creates the connector)
-// and returns the connector id; it runs on a background goroutine.
+// LarkRegistrationRequest opens a session. Finish persists the connector on a background goroutine.
 type LarkRegistrationRequest struct {
-	WorkspaceID, UserID string
-	BotID               string
-	Region              string
-	NamePreset          string
-	Finish              func(ctx context.Context, res LarkRegistrationResult) (string, error)
-	// OnDone, when set, runs once the session reaches success or error (after the status is
-	// recorded), so the caller can push a realtime event instead of waiting for the next poll.
+	WorkspaceID, UserID, BotID, Region, NamePreset string
+	Scope                                          protocol.ConnectorScope
+	Finish                                         func(ctx context.Context, res LarkRegistrationResult) (string, error)
+	// OnDone, when set, runs once the session reaches success or error (after status is recorded).
 	OnDone func(view LarkRegistrationView)
 }
 
 // LarkRegistrationView is a snapshot of a session, safe to show its owner (no device code, no secret).
 type LarkRegistrationView struct {
-	ID, WorkspaceID, UserID, BotID string
-	Region                         string
-	QRURL                          string
-	ExpiresAt                      time.Time
-	Interval                       time.Duration
-	Status, Reason, Message        string
-	ConnectorID, AppID             string
-	BotName, InstallerOpenID       string
+	ID, WorkspaceID, UserID, BotID, Region, QRURL string
+	Scope                                         protocol.ConnectorScope
+	ExpiresAt                                     time.Time
+	Interval                                      time.Duration
+	Status, Reason, Message                       string
+	ConnectorID, AppID, BotName, InstallerOpenID  string
 }
 
 // LarkRegistrarConfig configures a LarkRegistrar.
@@ -499,7 +493,7 @@ func (r *LarkRegistrar) Begin(ctx context.Context, req LarkRegistrationRequest) 
 	pollCtx, cancel := context.WithDeadline(context.Background(), expiresAt)
 	s := &larkRegSession{
 		view: LarkRegistrationView{
-			ID: id, WorkspaceID: req.WorkspaceID, UserID: req.UserID, BotID: req.BotID,
+			ID: id, WorkspaceID: req.WorkspaceID, UserID: req.UserID, BotID: req.BotID, Scope: req.Scope,
 			Region: begin.Region, QRURL: begin.QRURL, ExpiresAt: expiresAt, Interval: begin.Interval,
 			Status: LarkRegStatusPending,
 		},
