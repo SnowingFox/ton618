@@ -21,7 +21,6 @@ apps/desktop/src/main/updater.ts 992
 apps/site/components/site/hero-app/app-window.tsx 755
 apps/site/components/site/mini-ui.tsx 657
 packages/core/protocol/targets.ts 693
-packages/core/queries/index.ts 2188
 packages/core/queries/issues.ts 683
 packages/core/queries/keys.ts 1045
 packages/core/queries/machines.ts 689
