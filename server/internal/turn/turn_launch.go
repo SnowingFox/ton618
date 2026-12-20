@@ -1,0 +1,271 @@
+package turn
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// launchTurn performs the slow part of starting a turn off the request path, then starts the
+// harness and hands the live turn to finishTurn.
+func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicErr := fmt.Errorf("start turn panicked: %v", r)
+			code := classifyLaunchFailure(l.tgtCfg.MachineID != "", "start_turn_failed", panicErr)
+			c.failLaunch(l, code, panicErr)
+		}
+	}()
+	ctx := turnCtx
+	thread, input := l.thread, l.input
+
+	res := &turnResources{}
+	c.cfgMu.RLock()
+	tracer := c.turnTracer
+	tokens := c.turnTokens
+	c.cfgMu.RUnlock()
+	if tracer != nil {
+		res.traceID, res.span, res.finish = tracer.StartTurn(thread, l.turnRecord.ID)
+	}
+	c.mu.Lock()
+	l.m.res = res
+	l.m.isCloudMachine = remoteTarget(l.tgtCfg)
+	l.m.targetName = l.tgtCfg.Name
+	if !remoteTarget(l.tgtCfg) {
+		l.m.nodeID = l.tgtCfg.NodeID
+	}
+	if l.tgtCfg.NodeID != "" {
+		l.m.runNode = l.tgtCfg.NodeID // a woken cloud machine's node is known only now
+	}
+	c.mu.Unlock()
+	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
+	// queued on the turn and folded into its prompt, instead of waiting on the launch.
+	l.m.openPending()
+	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (zero elsewhere).
+	var machineCLI machineCLIPath
+
+	// Cloud sandbox (TON-203 / TON-217): resolve ownership to the main/root thread, serialize
+	// cold-start/attach setup per owner thread, resume or start the owner's sandbox, inject
+	// (or attach directly when a side thread joins an already-running main sandbox), and hold
+	// a refcounted lease for the turn.
+	var cloud *cloudLaunch
+	if isCloudTarget(l.tgtCfg) {
+		cl, cliPath, ok := c.prepareCloudLaunch(ctx, &l, &thread, res, tokens)
+		if !ok {
+			return
+		}
+		cloud = cl
+		machineCLI = cliPath
+	}
+
+	// Managed cloud machine: wake it (admission, scheduling, restore) and hold a run lease for
+	// the whole turn, including turn_waiting on background tasks. Persistent devboxes skip this.
+	if l.tgtCfg.MachineID != "" {
+		cliPath, ok := c.prepareMachineLaunch(ctx, &l, thread, res)
+		if !ok {
+			return
+		}
+		machineCLI = cliPath
+	}
+
+	ws, ok := c.resolveLaunchWorkspace(ctx, l, &thread, cloud, res)
+	if !ok {
+		return
+	}
+
+	rc, ok := c.resolveLaunchRoute(ctx, l, thread, cloud, res, tokens)
+	if !ok {
+		return
+	}
+
+	assembled, ok := c.assembleLaunchPromptAndEnv(ctx, l, thread, &input, ws, &rc, cloud, machineCLI, res, tokens)
+	if !ok {
+		return
+	}
+
+	execTarget, tgtCfg := l.execTarget, l.tgtCfg
+	resumeAt := strings.TrimSpace(thread.ResumeSessionAt)
+	forkOnResume := resumeAt != "" && strings.TrimSpace(thread.HarnessSessionID) != ""
+	turnRecord := l.turnRecord
+	norm := l.norm
+
+	harnessAttachments, hydErr := c.hydrateAttachmentsForHarness(ctx, thread, rc.actingUserID, execTarget, input.Attachments)
+	if hydErr != nil {
+		c.failLaunch(l, "invalid_attachment", hydErr)
+		return
+	}
+
+	extraEnv := assembled.extraEnv
+	if cloud != nil {
+		if dir := sandboxDriveDir(cloud); dir != "" {
+			if _, ok := c.driveCaptainForSync(ctx, thread); ok {
+				if extraEnv == nil {
+					extraEnv = map[string]string{}
+				}
+				extraEnv["TON618_DRIVE_DIR"] = dir
+			}
+		}
+	}
+	c.evictWarmForOtherUser(thread, rc.actingUserID)
+	turnReq := harness.TurnRequest{
+		ThreadID:           thread.ID,
+		TurnID:             turnRecord.ID,
+		TargetID:           thread.TargetID,
+		Prompt:             assembled.prompt,
+		Attachments:        harnessAttachments,
+		Mode:               assembled.mode,
+		ReadOnly:           assembled.readOnly,
+		AutoProceedPlans:   autoProceedPlans(thread),
+		Model:              thread.ModelKey,
+		RouteKind:          rc.routeInfo.RouteKind,
+		RouteMeta:          rc.routeInfo.Meta,
+		Effort:             thread.Effort,
+		FastMode:           thread.FastMode,
+		Cwd:                ws.effectiveCwd,
+		ExtraDirs:          ws.folders.Dirs(),
+		ProviderSessionID:  thread.HarnessSessionID,
+		ResumeSessionAt:    resumeAt,
+		ForkSession:        forkOnResume,
+		SystemInstructions: assembled.systemInstructions,
+		MCPServers:         rc.mcpServers,
+		PermissionMode:     thread.PermissionMode,
+		ExtraEnv:           extraEnv,
+		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
+	}
+
+	// Conversation continuity (TON-141). The harness's own session holds the full
+	// conversation; prefer it. When the thread moved to another machine on the same harness,
+	// move its session file over so the harness resumes natively. When there is no session to
+	// resume (another agent or model, a lost file), carry the transcript into the new session.
+	carry := c.prepareCarryover(ctx, &thread, execTarget, &turnReq, turnRecord, norm)
+	// A side thread's first turn starts with its parent's conversation (TON-163).
+	if assembled.readOnly && carry.prefix == "" && strings.TrimSpace(thread.HarnessSessionID) == "" {
+		carry.prefix = c.parentCarryoverPrefix(ctx, thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, norm)
+	}
+	turnReq.Prompt = carry.prefix + turnReq.Prompt
+	turnReq.ResumeFallback = carry.fallback
+	l.m.carried.Store(carry.carried)
+
+	if ctx.Err() != nil {
+		c.failLaunch(l, "", nil)
+		return
+	}
+	makeCallbacks := c.buildTurnCallbacksFactory(thread, turnRecord, turnReq, l.m, norm, assembled.readOnly)
+	harnessStart := time.Now()
+	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != ""))
+	if err != nil {
+		if ctx.Err() != nil {
+			c.failLaunch(l, "", nil)
+			return
+		}
+		startErr := fmt.Errorf("start harness turn: %w", err)
+		c.failLaunch(l, classifyLaunchFailure(tgtCfg.MachineID != "", "start_turn_failed", startErr), startErr)
+		return
+	}
+
+	res.addSpan("harness.start", harnessStart, nil, map[string]any{"harness": string(thread.Harness), "targetKind": string(tgtCfg.Kind)})
+	c.mu.Lock()
+	l.m.active = active
+	l.m.execTarget = execTarget
+	c.mu.Unlock()
+	l.m.markLaunched()
+	if ctx.Err() != nil {
+		// Cancelled while the process was starting: stop it; finishTurn records the outcome.
+		_ = active.Cancel(context.Background())
+	}
+
+	if l.shouldAutoTitle && strings.TrimSpace(input.Message) != "" {
+		go c.autoTitleAsync(thread, execTarget, turnReq, active, input.Message)
+	}
+
+	if cloud != nil && !assembled.readOnly {
+		// Nothing may live only in a sandbox: sync Captain Drive artifacts and push the thread's
+		// branch when the turn ends, while the sandbox is still held (finishTurn runs it before
+		// releasing resources, on its own timeout; the shared release context is short). Side
+		// threads are read-only and never sync or push.
+		pushThread, pushCwd := thread, ws.effectiveCwd
+		l.m.beforeRelease = func() {
+			c.syncCloudDriveTurnEnd(cloud, pushThread)
+			c.pushCloudBranch(cloud, pushThread, pushCwd)
+		}
+	}
+	c.finishTurn(ctx, l.m, l.runner, makeCallbacks, thread, turnRecord, execTarget, ws.effectiveCwd, turnReq)
+}
+
+func (c *Coordinator) buildTurnCallbacksFactory(
+	thread protocol.Thread,
+	turnRecord protocol.TurnRecord,
+	turnReq harness.TurnRequest,
+	m *managedTurn,
+	norm *Normalizer,
+	readOnly bool,
+) func(suppressMissingSessionErr bool) harness.Callbacks {
+	return func(suppressMissingSessionErr bool) harness.Callbacks {
+		return harness.Callbacks{
+			OnEvent: func(ev protocol.StreamEvent) {
+				if ev.Type == "error" && (ev.Message != "" || ev.Code != "") {
+					if suppressMissingSessionErr && isMissingProviderSessionError(ev.Message) && !norm.HasVisibleOutput() {
+						return
+					}
+					classified := c.classifyErrorForTurn(context.Background(), thread, turnRecord.ID, turnReq, m, ev.Code, ev.Message)
+					ev.Code = classified.Code
+					ev.Message = classified.Message
+				}
+				if ev.Type == "turn_steered" {
+					if ev.Source == nil {
+						ev.Source = m.steerSource(ev.SteerID, ev.MergedSteerIDs)
+					}
+					if ev.Intent == "" {
+						ev.Intent = m.steerIntent(ev.SteerID, ev.MergedSteerIDs)
+					}
+					if len(ev.Attachments) > 0 {
+						ev.Attachments = compactBlobAttachmentsForEvent(thread.ID, ev.Attachments)
+					}
+				}
+				_, _ = norm.Emit(context.Background(), ev)
+				if ev.Type == "plan_proposed" && ev.Status != string(protocol.PlanProceeding) && ev.PlanID != "" {
+					m.heldPlanID.Store(ev.PlanID)
+				}
+				if ev.Type == "plan_proposed" && ev.Status != string(protocol.PlanProceeding) &&
+					!thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
+					sum := strings.TrimSpace(ev.Title)
+					if sum == "" {
+						sum = strings.TrimSpace(ev.Overview)
+					}
+					if sum == "" {
+						sum = "Plan proposed for review"
+					}
+					c.maybeNotifyCaptainCrewEvent(context.Background(), thread, "plan_proposed", sum)
+				}
+			},
+			OnSessionID: func(sessionID string) {
+				c.persistSessionID(context.Background(), thread.ID, sessionID)
+			},
+			OnApproval: func(cbCtx context.Context, req harness.ApprovalRequest) (string, error) {
+				if readOnly {
+					// Second line of defence for side threads (TON-163): whatever the harness
+					// asks to do beyond reading is refused, never shown for approval.
+					return string(protocol.ApprovalDecisionDeny), nil
+				}
+				return c.handleApprovalCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
+			},
+			OnQuestion: func(cbCtx context.Context, req harness.QuestionRequest) (map[string][]string, bool, error) {
+				if readOnly {
+					// A side thread asks in its reply: no question tray beside the main one.
+					return nil, true, nil
+				}
+				return c.handleQuestionCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
+			},
+			LookupTask: func(id, title string) *protocol.BackgroundTask {
+				return c.lookupThreadTask(context.Background(), thread.ID, id, title)
+			},
+			UpdatePriorTask: func(task protocol.BackgroundTask, ev protocol.StreamEvent) {
+				c.updatePriorTask(context.Background(), thread.ID, task, ev)
+			},
+		}
+	}
+}
