@@ -9,7 +9,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/memory"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -309,9 +308,6 @@ func (s *Server) handleGetBotMemoryLegacy(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if !s.requireBotDeviceUsable(w, r, bot) {
-		return
-	}
 	s.ensureCaptainMemoryImported(r.Context(), bot, nil)
 
 	entries, err := s.db.ListAllActiveCaptainMemories(r.Context(), bot.ID)
@@ -373,21 +369,8 @@ func (s *Server) handleAddBotMemoryLegacy(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	bot, canEdit, ok := s.loadMemoryBot(w, r, false)
+	bot, _, ok := s.loadMemoryBot(w, r, true)
 	if !ok {
-		return
-	}
-	if !s.requireBotDeviceUsable(w, r, bot) {
-		return
-	}
-	if !canEdit {
-		p := auth.FromContext(r.Context())
-		if p.Kind == auth.PrincipalTurn {
-			s.auditDenied(r, p, "turn token writing captain memory "+bot.ID)
-			writeError(w, http.StatusForbidden, "forbidden", "agents may only write to their own captain's memory")
-			return
-		}
-		writeReadOnly(w)
 		return
 	}
 	s.ensureCaptainMemoryImported(r.Context(), bot, nil)

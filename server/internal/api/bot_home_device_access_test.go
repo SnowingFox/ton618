@@ -397,9 +397,58 @@ func TestBotHomePersonalDeviceIsolation(t *testing.T) {
 		})
 	}
 
-	// 3. DB-backed /api/captains/{id}/memory and /api/bots/{id}/stack MUST NOT touch Alice's personal Mac either.
-	_ = do(bobTok, http.MethodGet, "/api/captains/"+aliceBot.ID+"/memory", nil)
-	_ = do(bobTok, http.MethodPost, "/api/captains/"+aliceBot.ID+"/memory", map[string]any{"kind": "fact", "text": "editor db note"})
+	// 3. YM-223-1: DB-backed /api/captains/{id}/memory (and /api/bots/{id}/memory/{entryId}) must
+	// also enforce 403 personal_device for non-owners and leave Postgres memory rows untouched.
+	seededEntry, _, err := store.CreateCaptainMemory(ctx, db.CreateCaptainMemoryInput{
+		WorkspaceID:  wsA.ID,
+		CaptainID:    aliceBot.ID,
+		Kind:         protocol.MemoryKindFact,
+		Text:         "Alice DB memory entry",
+		Source:       protocol.MemorySourcePerson,
+		AuthorUserID: alice.ID,
+		AuthorName:   "Alice",
+	})
+	if err != nil {
+		t.Fatalf("seed captain memory: %v", err)
+	}
+	captainMemRoutes := []struct {
+		name, method, path string
+		body               any
+	}{
+		{"list captain memory", http.MethodGet, "/api/captains/" + aliceBot.ID + "/memory", nil},
+		{"get captain memory entry", http.MethodGet, "/api/captains/" + aliceBot.ID + "/memory/" + seededEntry.ID, nil},
+		{"get bot memory entry alias", http.MethodGet, "/api/bots/" + aliceBot.ID + "/memory/" + seededEntry.ID, nil},
+		{"create captain memory", http.MethodPost, "/api/captains/" + aliceBot.ID + "/memory", map[string]any{"kind": "fact", "text": "editor db note"}},
+		{"patch captain memory", http.MethodPatch, "/api/captains/" + aliceBot.ID + "/memory/" + seededEntry.ID, map[string]any{"text": "hijacked"}},
+		{"patch bot memory alias", http.MethodPatch, "/api/bots/" + aliceBot.ID + "/memory/" + seededEntry.ID, map[string]any{"pinned": true}},
+		{"delete captain memory", http.MethodDelete, "/api/captains/" + aliceBot.ID + "/memory/" + seededEntry.ID, nil},
+		{"delete bot memory alias", http.MethodDelete, "/api/bots/" + aliceBot.ID + "/memory/" + seededEntry.ID, nil},
+	}
+	for _, who := range []struct{ name, tok string }{
+		{"viewer", viewerTok},
+		{"editor", bobTok},
+		{"admin", adminTok},
+		{"bob bot turn token", bobOnAliceBotTok},
+	} {
+		for _, rt := range captainMemRoutes {
+			t.Run("YM-223-1 "+who.name+" "+rt.name, func(t *testing.T) {
+				rec := do(who.tok, rt.method, rt.path, rt.body)
+				if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), errCodePersonalDevice) {
+					t.Fatalf("%s %s %s = %d %s, want 403 %s", who.name, rt.method, rt.path, rec.Code, rec.Body, errCodePersonalDevice)
+				}
+			})
+		}
+	}
+	// Verify Postgres captain_memories row is completely unchanged after all non-owner attempts.
+	afterEntries, err := store.ListAllActiveCaptainMemories(ctx, aliceBot.ID)
+	if err != nil {
+		t.Fatalf("list captain memories after non-owner attempts: %v", err)
+	}
+	if len(afterEntries) != 1 || afterEntries[0].ID != seededEntry.ID || afterEntries[0].Text != "Alice DB memory entry" || afterEntries[0].Pinned {
+		t.Fatalf("Alice's Postgres captain memories were mutated by non-owner: %+v", afterEntries)
+	}
+
+	// /api/bots/{id}/stack MUST NOT touch Alice's personal Mac either.
 	_ = do(bobTok, http.MethodGet, "/api/bots/"+aliceBot.ID+"/stack", nil)
 	if got := aliceSpy.count(); got != 0 {
 		t.Fatalf("Alice's personal device executed %d command(s) for non-owners: %v", got, aliceSpy.calls)
@@ -412,7 +461,7 @@ func TestBotHomePersonalDeviceIsolation(t *testing.T) {
 		t.Fatalf("Alice's MEMORY.md was altered by non-owner: %q", string(b))
 	}
 
-	// 4. Owner Alice and Alice's own turn token still succeed (200/201) on all bot-home routes.
+	// 4. Owner Alice and Alice's own turn token still succeed (200/201) on all bot-home and captain memory routes.
 	for _, who := range []struct{ name, tok string }{
 		{"alice", aliceTok},
 		{"alice turn token", aliceTurnTok},
@@ -435,9 +484,25 @@ func TestBotHomePersonalDeviceIsolation(t *testing.T) {
 		if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
 			t.Fatalf("%s POST memory = %d %s, want 200/201", who.name, rec.Code, rec.Body)
 		}
+		rec = do(who.tok, http.MethodGet, "/api/captains/"+aliceBot.ID+"/memory", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s GET captain memory = %d %s, want 200", who.name, rec.Code, rec.Body)
+		}
+		rec = do(who.tok, http.MethodPost, "/api/captains/"+aliceBot.ID+"/memory", map[string]any{"kind": "fact", "text": "Owner captain memory by " + who.name})
+		if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+			t.Fatalf("%s POST captain memory = %d %s, want 200/201", who.name, rec.Code, rec.Body)
+		}
+		var created protocol.CaptainMemoryMutationResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &created)
+		if rec = do(who.tok, http.MethodPatch, "/api/captains/"+aliceBot.ID+"/memory/"+created.Entry.ID, map[string]any{"pinned": true}); rec.Code != http.StatusOK {
+			t.Fatalf("%s PATCH captain memory = %d %s, want 200", who.name, rec.Code, rec.Body)
+		}
+		if rec = do(who.tok, http.MethodDelete, "/api/captains/"+aliceBot.ID+"/memory/"+created.Entry.ID, nil); rec.Code != http.StatusOK {
+			t.Fatalf("%s DELETE captain memory = %d %s, want 200", who.name, rec.Code, rec.Body)
+		}
 	}
 
-	// 5. Shared-device captain keeps working for workspace members (viewer read 200 / write read_only; editor write 200).
+	// 5. Shared-device captain keeps working for workspace members (viewer read 200 / write read_only; editor CRUD 200/201).
 	if rec := do(viewerTok, http.MethodGet, "/api/bots/"+sharedBot.ID+"/soul", nil); rec.Code != http.StatusOK {
 		t.Fatalf("viewer GET shared bot soul = %d %s, want 200", rec.Code, rec.Body)
 	}
@@ -450,12 +515,45 @@ func TestBotHomePersonalDeviceIsolation(t *testing.T) {
 	if rec := do(bobTok, http.MethodGet, "/api/bots/"+sharedBot.ID+"/memory", nil); rec.Code != http.StatusOK {
 		t.Fatalf("editor GET shared bot memory = %d %s, want 200", rec.Code, rec.Body)
 	}
+	if rec := do(viewerTok, http.MethodGet, "/api/captains/"+sharedBot.ID+"/memory", nil); rec.Code != http.StatusOK {
+		t.Fatalf("viewer GET shared captain memory = %d %s, want 200", rec.Code, rec.Body)
+	}
+	if rec := do(viewerTok, http.MethodPost, "/api/captains/"+sharedBot.ID+"/memory", map[string]any{"kind": "fact", "text": "nope"}); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "read_only") {
+		t.Fatalf("viewer POST shared captain memory = %d %s, want 403 read_only", rec.Code, rec.Body)
+	}
+	sharedCreateRec := do(bobTok, http.MethodPost, "/api/captains/"+sharedBot.ID+"/memory", map[string]any{"kind": "fact", "text": "Shared captain fact"})
+	if sharedCreateRec.Code != http.StatusCreated {
+		t.Fatalf("editor POST shared captain memory = %d %s, want 201", sharedCreateRec.Code, sharedCreateRec.Body)
+	}
+	var sharedMem protocol.CaptainMemoryMutationResponse
+	_ = json.Unmarshal(sharedCreateRec.Body.Bytes(), &sharedMem)
+	if rec := do(bobTok, http.MethodPatch, "/api/captains/"+sharedBot.ID+"/memory/"+sharedMem.Entry.ID, map[string]any{"pinned": true}); rec.Code != http.StatusOK {
+		t.Fatalf("editor PATCH shared captain memory = %d %s, want 200", rec.Code, rec.Body)
+	}
+	if rec := do(bobTok, http.MethodDelete, "/api/captains/"+sharedBot.ID+"/memory/"+sharedMem.Entry.ID, nil); rec.Code != http.StatusOK {
+		t.Fatalf("editor DELETE shared captain memory = %d %s, want 200", rec.Code, rec.Body)
+	}
 
-	// 6. Cloud captain keeps working for teammates on memory endpoints.
+	// 6. Cloud captain keeps working for teammates on both legacy and /api/captains/{id}/memory endpoints.
 	if rec := do(viewerTok, http.MethodGet, "/api/bots/"+cloudBot.ID+"/memory", nil); rec.Code != http.StatusOK {
 		t.Fatalf("viewer GET cloud bot memory = %d %s, want 200", rec.Code, rec.Body)
 	}
 	if rec := do(bobTok, http.MethodPost, "/api/bots/"+cloudBot.ID+"/memory", map[string]any{"fact": "Cloud shared fact"}); rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
 		t.Fatalf("editor POST cloud bot memory = %d %s, want 200/201", rec.Code, rec.Body)
+	}
+	if rec := do(viewerTok, http.MethodGet, "/api/captains/"+cloudBot.ID+"/memory", nil); rec.Code != http.StatusOK {
+		t.Fatalf("viewer GET cloud captain memory = %d %s, want 200", rec.Code, rec.Body)
+	}
+	cloudCreateRec := do(bobTok, http.MethodPost, "/api/captains/"+cloudBot.ID+"/memory", map[string]any{"kind": "fact", "text": "Cloud captain memory fact"})
+	if cloudCreateRec.Code != http.StatusCreated {
+		t.Fatalf("editor POST cloud captain memory = %d %s, want 201", cloudCreateRec.Code, cloudCreateRec.Body)
+	}
+	var cloudMem protocol.CaptainMemoryMutationResponse
+	_ = json.Unmarshal(cloudCreateRec.Body.Bytes(), &cloudMem)
+	if rec := do(bobTok, http.MethodPatch, "/api/captains/"+cloudBot.ID+"/memory/"+cloudMem.Entry.ID, map[string]any{"pinned": true}); rec.Code != http.StatusOK {
+		t.Fatalf("editor PATCH cloud captain memory = %d %s, want 200", rec.Code, rec.Body)
+	}
+	if rec := do(bobTok, http.MethodDelete, "/api/captains/"+cloudBot.ID+"/memory/"+cloudMem.Entry.ID, nil); rec.Code != http.StatusOK {
+		t.Fatalf("editor DELETE cloud captain memory = %d %s, want 200", rec.Code, rec.Body)
 	}
 }

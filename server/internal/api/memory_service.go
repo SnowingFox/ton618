@@ -82,9 +82,15 @@ func (s *Server) loadMemoryBot(w http.ResponseWriter, r *http.Request, write boo
 				writeError(w, http.StatusForbidden, "forbidden", "agents may only write to their own captain's memory")
 				return protocol.Thread{}, false, false
 			}
+			if !s.requireBotDeviceUsable(w, r, bot) {
+				return protocol.Thread{}, false, false
+			}
 			return bot, true, true
 		}
 		if owns {
+			if !s.requireBotDeviceUsable(w, r, bot) {
+				return protocol.Thread{}, false, false
+			}
 			return bot, true, true
 		}
 		own, ok := s.effectiveDriveCallerThread(r.Context(), p.ThreadID)
@@ -92,10 +98,16 @@ func (s *Server) loadMemoryBot(w http.ResponseWriter, r *http.Request, write boo
 			writeError(w, http.StatusNotFound, "not_found", "captain not found")
 			return protocol.Thread{}, false, false
 		}
+		if !s.requireBotDeviceUsable(w, r, bot) {
+			return protocol.Thread{}, false, false
+		}
 		return bot, false, true
 	}
 	if !s.canAccessThread(p, bot) {
 		writeError(w, http.StatusNotFound, "not_found", "captain not found")
+		return protocol.Thread{}, false, false
+	}
+	if !s.requireBotDeviceUsable(w, r, bot) {
 		return protocol.Thread{}, false, false
 	}
 	canEdit := s.canWriteThread(r.Context(), writerPrincipal(r), bot)
