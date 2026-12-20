@@ -228,11 +228,14 @@ func TestKeylessPairingCannotBeHijacked(t *testing.T) {
 	}
 }
 
-// TestPairStartRateLimitIsPerRealClient (TON-121): behind cloudflared every peer is loopback,
-// so the limit keys on CF-Connecting-IP there (and only there); a setup-key start has its own
-// bucket, so anonymous keyless spam never blocks someone adding a device with a key.
+// TestPairStartRateLimitIsPerRealClient (TON-121, TON-269): behind cloudflared every peer is
+// loopback, so when TON618_TRUST_CF_CONNECTING_IP is explicitly enabled the limit keys on
+// CF-Connecting-IP there (and only there); without that opt-in (nginx/Caddy/Docker proxies),
+// CF-Connecting-IP is ignored so attackers cannot spoof it. A setup-key start has its own bucket,
+// so anonymous keyless spam never blocks someone adding a device with a key.
 func TestPairStartRateLimitIsPerRealClient(t *testing.T) {
 	f := newJWTDeviceFixture(t)
+	f.srv.cfg.TrustCFConnectingIP = true
 	const tunnel = "127.0.0.1:40000"
 	for i := 0; i < pairStartPerMinute; i++ {
 		if rec := f.do(t, "", tunnel, "POST", "/api/devices/pair/start", map[string]string{"hostname": "rv121-spam"}, "CF-Connecting-IP", "198.51.100.7"); rec.Code != http.StatusCreated {
@@ -251,21 +254,25 @@ func TestPairStartRateLimitIsPerRealClient(t *testing.T) {
 	if rec := f.do(t, "", tunnel, "POST", "/api/devices/pair/start", map[string]string{"hostname": "rv121-keyed", "setupKey": key.Key}, "CF-Connecting-IP", "198.51.100.7"); rec.Code != http.StatusCreated {
 		t.Fatalf("keyed start blocked by keyless spam: %d %s", rec.Code, rec.Body)
 	}
-	// A direct (non-loopback) peer can't pick its bucket with the header.
-	if got := clientIP(httptest.NewRequest("GET", "/", nil)); got == "" {
+	// A direct (non-loopback) peer can't pick its bucket with the header even when trusted.
+	if got := f.srv.clientIP(httptest.NewRequest("GET", "/", nil)); got == "" {
 		t.Fatal("clientIP empty")
 	}
 	direct := httptest.NewRequest("GET", "/", nil)
 	direct.RemoteAddr = "203.0.113.50:1"
 	direct.Header.Set("CF-Connecting-IP", "198.51.100.99")
-	if got := clientIP(direct); got != "203.0.113.50" {
+	if got := resolveClientIP(direct, true); got != "203.0.113.50" {
 		t.Fatalf("clientIP for a direct peer = %q, must ignore CF-Connecting-IP", got)
 	}
 	viaTunnel := httptest.NewRequest("GET", "/", nil)
 	viaTunnel.RemoteAddr = tunnel
 	viaTunnel.Header.Set("CF-Connecting-IP", "198.51.100.99")
-	if got := clientIP(viaTunnel); got != "cf:198.51.100.99" {
-		t.Fatalf("clientIP behind the tunnel = %q", got)
+	if got := resolveClientIP(viaTunnel, true); got != "cf:198.51.100.99" {
+		t.Fatalf("clientIP behind the trusted tunnel = %q", got)
+	}
+	// Without explicit opt-in (default), even loopback peers ignore CF-Connecting-IP (TON-269).
+	if got := resolveClientIP(viaTunnel, false); got != "127.0.0.1" {
+		t.Fatalf("clientIP behind untrusted loopback proxy = %q, must ignore CF-Connecting-IP", got)
 	}
 }
 

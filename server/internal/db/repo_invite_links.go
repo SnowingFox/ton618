@@ -21,6 +21,9 @@ var (
 	// ErrInviteLinkRemovedMember: an admin removed this person after the link was made, so the
 	// link doesn't let them back in (TON-118). A newer link does.
 	ErrInviteLinkRemovedMember = errors.New("removed from this workspace after the link was made")
+	// ErrInvitationRemovedMember: an admin removed this person after the email invitation was sent,
+	// so the pre-removal invitation doesn't let them back in (TON-267). A newer invitation does.
+	ErrInvitationRemovedMember = errors.New("removed from this workspace after the invitation was sent")
 )
 
 // MaxActiveInviteLinks caps the live links of one workspace.
@@ -188,21 +191,21 @@ func (l WorkspaceInviteLinkRow) usable(now time.Time) error {
 	return nil
 }
 
-// removedAfter reports whether an admin removed userID from the link's workspace after the link
-// was made (TON-118: an old link must not let a removed member back in).
+// removedAfter reports whether an admin removed userID from workspaceID at or after createdAt
+// (TON-118, TON-267: a pre-removal link or email invitation must not let a removed member back in).
 func removedAfter(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
-}, l WorkspaceInviteLinkRow, userID string) (bool, error) {
+}, workspaceID string, createdAt time.Time, userID string) (bool, error) {
 	var removedAt time.Time
 	err := q.QueryRow(ctx, `SELECT removed_at FROM workspace_member_removals WHERE workspace_id = $1 AND user_id = $2`,
-		l.WorkspaceID, userID).Scan(&removedAt)
+		workspaceID, userID).Scan(&removedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("check member removal: %w", err)
 	}
-	return !removedAt.Before(l.CreatedAt), nil
+	return !removedAt.Before(createdAt), nil
 }
 
 // CheckWorkspaceInviteLink resolves a token hash for userID without using the link. Errors:
@@ -233,7 +236,7 @@ func (d *DB) CheckWorkspaceInviteLink(ctx context.Context, tokenHash, userID str
 	if err := l.usable(time.Now()); err != nil {
 		return InviteLinkCheck{}, err
 	}
-	if removed, err := removedAfter(ctx, d.pool, l, userID); err != nil {
+	if removed, err := removedAfter(ctx, d.pool, l.WorkspaceID, l.CreatedAt, userID); err != nil {
 		return InviteLinkCheck{}, err
 	} else if removed {
 		return InviteLinkCheck{Link: l}, ErrInviteLinkRemovedMember
@@ -277,7 +280,7 @@ func (d *DB) AcceptWorkspaceInviteLink(ctx context.Context, tokenHash, userID st
 	if err := l.usable(time.Now()); err != nil {
 		return InviteLinkCheck{}, err
 	}
-	if removed, err := removedAfter(ctx, tx, l, userID); err != nil {
+	if removed, err := removedAfter(ctx, tx, l.WorkspaceID, l.CreatedAt, userID); err != nil {
 		return InviteLinkCheck{}, err
 	} else if removed {
 		return InviteLinkCheck{Link: l}, ErrInviteLinkRemovedMember

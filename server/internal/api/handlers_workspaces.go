@@ -465,6 +465,11 @@ func (s *Server) handleAcceptInvitation(w http.ResponseWriter, r *http.Request) 
 	}
 	inv, err := s.db.AcceptWorkspaceInvitation(r.Context(), invID, p.UserID, u.Email)
 	if err != nil {
+		if errors.Is(err, db.ErrInvitationRemovedMember) {
+			writeError(w, http.StatusForbidden, "invitation_removed",
+				"You were removed from this workspace, so this invitation no longer works for you. Ask an admin for a new one.")
+			return
+		}
 		handleDBError(w, err, "invitation not found or expired")
 		return
 	}

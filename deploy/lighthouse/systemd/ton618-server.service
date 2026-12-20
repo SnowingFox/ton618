@@ -35,6 +35,8 @@ Environment=TON618_EMBEDDED_LOCAL_NODE=false
 Environment=TON618_MACHINES_ENABLED=false
 Environment=TON618_MACHINE_ADDR=off
 Environment=TON618_LOCAL_TRUST=secret
+# Ingress arrives via local cloudflared tunnel on loopback, which sets CF-Connecting-IP from the edge.
+Environment=TON618_TRUST_CF_CONNECTING_IP=true
 Environment=TON618_SECRET_KEY_FILE=/var/lib/ton618/secret.key
 Environment=TON618_LOCAL_SECRET_FILE=/var/lib/ton618/local-secret
 Environment=TON618_MACHINE_ADDR_FILE=/var/lib/ton618/machine-addr.json

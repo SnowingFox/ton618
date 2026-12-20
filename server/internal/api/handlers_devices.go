@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -208,27 +207,6 @@ func normalizeAccess(access string) (string, bool) {
 	return "", false
 }
 
-// clientIP is the client address of r for rate limits: the TCP peer (auth.PeerAddr, captured
-// before chi's RealIP rewrites RemoteAddr from client-controlled X-Forwarded-For / X-Real-IP
-// headers, which would let a caller pick a fresh "IP" per request). Behind the Cloudflare
-// tunnel every request's peer is the local cloudflared, so one bucket would hold every user
-// (TON-121): when the peer is loopback, CF-Connecting-IP (set by cloudflared from the edge;
-// Cloudflare overwrites any client-sent value) names the real client. A non-loopback peer's
-// header is ignored, so a direct caller cannot pick its own bucket.
-func clientIP(r *http.Request) string {
-	addr := auth.PeerAddr(r)
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		host = addr
-	}
-	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && ip.IsLoopback() {
-		if cf := net.ParseIP(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); cf != nil {
-			return "cf:" + cf.String()
-		}
-	}
-	return host
-}
-
 func clip(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if len(s) > n {
@@ -315,9 +293,9 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	// Rate limits are per real client (CF-Connecting-IP behind the tunnel). A setup key has its
-	// own bucket, so anonymous keyless starts never block someone adding a device with a key.
-	bucket := clientIP(r)
+	// Rate limits are per real client (CF-Connecting-IP only when explicitly trusted). A setup key
+	// has its own bucket, so anonymous keyless starts never block someone adding a device with a key.
+	bucket := s.clientIP(r)
 	if strings.TrimSpace(in.SetupKey) != "" {
 		bucket = "key:" + bucket
 	}
@@ -547,7 +525,7 @@ func (s *Server) findPairingForDecision(ctx context.Context, r *http.Request, ca
 	}
 	// Wrong codes count per user and per real client address, so many throwaway accounts on
 	// one machine don't multiply the guesses.
-	ip := "ip:" + clientIP(r)
+	ip := "ip:" + s.clientIP(r)
 	if s.pairing.approveBlocked(who) || s.pairing.approveBlocked(ip) {
 		return db.DevicePairing{}, errPairingTooManyGuesses
 	}

@@ -342,6 +342,26 @@ func (d *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, userID, rem
 		WHERE workspace_id = $1 AND kind = 'ssh' AND (node_id IN (SELECT id FROM revoked) OR node_id IN (SELECT id FROM nodes WHERE workspace_id = $1 AND owner_user_id = $2 AND owner_user_id <> '' AND kind = 'ssh' AND revoked_at IS NOT NULL))`, workspaceID, userID); err != nil {
 		return fmt.Errorf("revoke removed member's devices: %w", err)
 	}
+	// TON-267: revoke active invite links minted by the removed user and pending email invitations
+	// sent by or addressed to the removed user so they cannot re-enter (even via a new account).
+	if _, err := tx.Exec(ctx, `
+		UPDATE workspace_invite_links SET revoked_at = NOW()
+		WHERE workspace_id = $1 AND created_by_user_id = $2 AND created_by_user_id <> '' AND revoked_at IS NULL`,
+		workspaceID, userID); err != nil {
+		return fmt.Errorf("revoke removed member's invite links: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE workspace_invitations SET revoked_at = NOW()
+		WHERE workspace_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND (
+			(invited_by_user_id = $2 AND invited_by_user_id <> '')
+			OR lower(trim(email)) IN (
+				SELECT lower(trim(email)) FROM users WHERE id = $2 AND trim(email) <> ''
+				UNION
+				SELECT lower(trim(email)) FROM user_identities WHERE user_id = $2 AND trim(email) <> ''
+			)
+		)`, workspaceID, userID); err != nil {
+		return fmt.Errorf("revoke removed member's invitations: %w", err)
+	}
 	if removedBy != "" && removedBy != userID {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO workspace_member_removals (workspace_id, user_id, removed_by_user_id, removed_at)
@@ -407,24 +427,22 @@ func (d *DB) CreateWorkspaceInvitation(ctx context.Context, inv WorkspaceInvitat
 		inv.Role = "member"
 	}
 	inv.Email = strings.ToLower(strings.TrimSpace(inv.Email))
-	now := time.Now().UTC()
 	if inv.ExpiresAt.IsZero() {
-		inv.ExpiresAt = now.Add(7 * 24 * time.Hour)
+		inv.ExpiresAt = time.Now().UTC().Add(7 * 24 * time.Hour)
 	}
 	// Revoke any older pending invite for the same (workspace, email) so only one is active.
 	_, _ = d.pool.Exec(ctx, `
-		UPDATE workspace_invitations SET revoked_at = $3
+		UPDATE workspace_invitations SET revoked_at = NOW()
 		WHERE workspace_id = $1 AND lower(email) = lower($2) AND accepted_at IS NULL AND revoked_at IS NULL
-	`, inv.WorkspaceID, inv.Email, now)
+	`, inv.WorkspaceID, inv.Email)
 
 	_, err := d.pool.Exec(ctx, `
 		INSERT INTO workspace_invitations (id, workspace_id, email, role, invited_by_user_id, token_hash, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, inv.ID, inv.WorkspaceID, inv.Email, inv.Role, inv.InvitedByUserID, inv.TokenHash, inv.ExpiresAt.UTC(), now)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+	`, inv.ID, inv.WorkspaceID, inv.Email, inv.Role, inv.InvitedByUserID, inv.TokenHash, inv.ExpiresAt.UTC())
 	if err != nil {
 		return WorkspaceInvitationRow{}, fmt.Errorf("create workspace invitation: %w", err)
 	}
-	inv.CreatedAt = now
 	return d.GetWorkspaceInvitation(ctx, inv.ID)
 }
 
@@ -503,7 +521,13 @@ func (d *DB) ListPendingInvitationsForEmail(ctx context.Context, email string) (
 }
 
 // AcceptWorkspaceInvitation atomically marks the invitation accepted and adds userID to the workspace.
+// Returns ErrInvitationRemovedMember when an admin removed userID at or after the invitation was
+// created (TON-267); an invitation created after the removal succeeds and clears the removal mark.
 func (d *DB) AcceptWorkspaceInvitation(ctx context.Context, invitationID, userID, userEmail string) (WorkspaceInvitationRow, error) {
+	userEmail = strings.TrimSpace(userEmail)
+	if userEmail == "" {
+		return WorkspaceInvitationRow{}, ErrNotFound
+	}
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return WorkspaceInvitationRow{}, err
@@ -511,14 +535,23 @@ func (d *DB) AcceptWorkspaceInvitation(ctx context.Context, invitationID, userID
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var wsID, email, role string
+	var createdAt time.Time
 	err = tx.QueryRow(ctx, `
-		UPDATE workspace_invitations
-		SET accepted_at = NOW()
+		SELECT workspace_id, email, role, created_at
+		FROM workspace_invitations
 		WHERE id = $1 AND lower(email) = lower($2) AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()
-		RETURNING workspace_id, email, role
-	`, invitationID, strings.TrimSpace(userEmail)).Scan(&wsID, &email, &role)
+		FOR UPDATE
+	`, invitationID, userEmail).Scan(&wsID, &email, &role, &createdAt)
 	if err != nil {
 		return WorkspaceInvitationRow{}, mapNotFound(err)
+	}
+	if removed, err := removedAfter(ctx, tx, wsID, createdAt, userID); err != nil {
+		return WorkspaceInvitationRow{}, err
+	} else if removed {
+		return WorkspaceInvitationRow{}, ErrInvitationRemovedMember
+	}
+	if _, err := tx.Exec(ctx, `UPDATE workspace_invitations SET accepted_at = NOW() WHERE id = $1`, invitationID); err != nil {
+		return WorkspaceInvitationRow{}, fmt.Errorf("accept invitation: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO workspace_members (workspace_id, user_id, role, joined_at)
@@ -527,7 +560,7 @@ func (d *DB) AcceptWorkspaceInvitation(ctx context.Context, invitationID, userID
 	`, wsID, userID, role); err != nil {
 		return WorkspaceInvitationRow{}, fmt.Errorf("accept invitation membership: %w", err)
 	}
-	// An admin invited them by name again, so an earlier removal no longer stands (TON-197).
+	// An admin invited them by name again after removal, so an earlier removal no longer stands (TON-197).
 	if _, err := tx.Exec(ctx, `DELETE FROM workspace_member_removals WHERE workspace_id = $1 AND user_id = $2`, wsID, userID); err != nil {
 		return WorkspaceInvitationRow{}, fmt.Errorf("clear member removal: %w", err)
 	}

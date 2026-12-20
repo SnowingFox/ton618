@@ -215,3 +215,38 @@ func TestPasswordSignInLockout(t *testing.T) {
 		t.Fatalf("locked: %d %s", r.Code, r.Body)
 	}
 }
+
+// TestPasswordLoginIgnoresSpoofedCFConnectingIPByDefault (TON-269):
+// Without explicit proxy trust (TON618_TRUST_CF_CONNECTING_IP), rotating CF-Connecting-IP on a
+// loopback peer (nginx/Caddy/Docker reverse proxy) must NOT bypass PasswordIPLimit.
+func TestPasswordLoginIgnoresSpoofedCFConnectingIPByDefault(t *testing.T) {
+	store := openAPITestDB(t)
+	suffix := uuid.NewString()[:8]
+	cfg := config.Config{
+		Addr:           "127.0.0.1:8000",
+		AuthMode:       "jwt",
+		PublicURL:      "https://ton618.example.com",
+		PasswordSignIn: true,
+	}
+	h := newPasswordHarness(t, store, cfg)
+	doLoopback := func(i int) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/password/login",
+			strings.NewReader(`{"username":"nobody-`+suffix+`-`+string(rune('a'+i%26))+string(rune('0'+i/26))+`","password":"wrong-password"}`))
+		req.RemoteAddr = "127.0.0.1:40000"
+		req.Host = "ton618.example.com"
+		req.Header.Set("Content-Type", "application/json")
+		// Rotate CF-Connecting-IP on every request to simulate spoofing behind nginx/Caddy.
+		req.Header.Set("CF-Connecting-IP", "198.51.100."+string(rune('1'+i%9)))
+		rec := httptest.NewRecorder()
+		h.router.ServeHTTP(rec, req)
+		return rec
+	}
+	for i := 0; i < auth.PasswordIPLimit; i++ {
+		if rec := doLoopback(i); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: got %d, want 401 (%s)", i, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := doLoopback(auth.PasswordIPLimit); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("SECURITY VIOLATION: rotating CF-Connecting-IP bypassed PasswordIPLimit on loopback proxy: got %d, want 429 (%s)", rec.Code, rec.Body.String())
+	}
+}

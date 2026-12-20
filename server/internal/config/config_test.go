@@ -262,3 +262,14 @@ func TestLoadGitHubAppConfig(t *testing.T) {
 		t.Fatalf("key file = %+v", g)
 	}
 }
+
+func TestTrustCFConnectingIPDefaultFalse(t *testing.T) {
+	t.Setenv("TON618_TRUST_CF_CONNECTING_IP", "")
+	if cfg := config.Load(); cfg.TrustCFConnectingIP {
+		t.Fatal("TrustCFConnectingIP must default to false")
+	}
+	t.Setenv("TON618_TRUST_CF_CONNECTING_IP", "true")
+	if cfg := config.Load(); !cfg.TrustCFConnectingIP {
+		t.Fatal("TrustCFConnectingIP must be true when TON618_TRUST_CF_CONNECTING_IP=true")
+	}
+}
