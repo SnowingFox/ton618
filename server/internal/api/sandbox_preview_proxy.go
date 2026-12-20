@@ -132,6 +132,17 @@ func (s *Server) serveStaticHTMLPreview(w http.ResponseWriter, r *http.Request, 
 		s.writePreviewNotFound(w, r)
 		return
 	}
+	// M-1: Enforce per-preview and per-workspace concurrent HTTP stream caps on static HTML reads
+	// (OPTIONS and rejected requests remain outside the slot).
+	release, ok := s.previewLimit().AcquireStream(preview.WorkspaceID, preview.ID, false)
+	if !ok {
+		enforcePreviewSecurityHeaders(w.Header(), allowCORS)
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusTooManyRequests, "preview_concurrency_limit", "too many concurrent connections to this preview")
+		return
+	}
+	defer release()
+
 	rc, err := s.blobs.Get(r.Context(), preview.BlobKey)
 	if err != nil {
 		s.writePreviewNotFound(w, r)
@@ -476,7 +487,8 @@ func (s *Server) proxySandboxPreviewWS(w http.ResponseWriter, r *http.Request, p
 	if sp := upConn.Subprotocol(); sp != "" {
 		upgrader.Subprotocols = []string{sp}
 	}
-	clientConn, err := upgrader.Upgrade(w, r, nil)
+	// M-4: Stamp mandatory PreviewSandboxCSP + no-store onto the 101 Switching Protocols response.
+	clientConn, err := upgrader.Upgrade(w, r, previewUpgradeResponseHeaders())
 	if err != nil {
 		return
 	}
@@ -484,11 +496,27 @@ func (s *Server) proxySandboxPreviewWS(w http.ResponseWriter, r *http.Request, p
 	clientConn.SetReadLimit(previewWSMaxMessageBytes)
 	_ = clientConn.SetReadDeadline(time.Now().Add(previewWSReadDeadline))
 	clientConn.SetPongHandler(func(string) error {
+		// Transport liveness only — NEVER refreshes the application-data idle timer (M-5).
 		_ = clientConn.SetReadDeadline(time.Now().Add(previewWSReadDeadline))
 		return nil
 	})
 
+	quotas := s.previewLimit().quotas
+	pingPeriod := quotas.WSPingPeriod
+	if pingPeriod <= 0 {
+		pingPeriod = previewWSPingPeriod
+	}
+	idleTimeout := quotas.WSIdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = 10 * time.Minute
+	}
+	maxLifetime := quotas.WSMaxLifetime
+	if maxLifetime <= 0 {
+		maxLifetime = 2 * time.Hour
+	}
+
 	done := make(chan struct{})
+	activityCh := make(chan struct{}, 1)
 	var closeOnce sync.Once
 	stop := func() {
 		closeOnce.Do(func() {
@@ -499,14 +527,40 @@ func (s *Server) proxySandboxPreviewWS(w http.ResponseWriter, r *http.Request, p
 	}
 	defer stop()
 
+	// M-5: Enforce keepalive Ping, real application-data idle timeout (not reset by Pongs), and
+	// hard maximum connection lifetime across both bridge goroutines.
 	go func() {
-		ticker := time.NewTicker(previewWSPingPeriod)
-		defer ticker.Stop()
+		pingTicker := time.NewTicker(pingPeriod)
+		defer pingTicker.Stop()
+		idleTimer := time.NewTimer(idleTimeout)
+		defer idleTimer.Stop()
+		maxLifeTimer := time.NewTimer(maxLifetime)
+		defer maxLifeTimer.Stop()
 		for {
 			select {
 			case <-done:
 				return
-			case <-ticker.C:
+			case <-activityCh:
+				if !idleTimer.Stop() {
+					select {
+					case <-idleTimer.C:
+					default:
+					}
+				}
+				idleTimer.Reset(idleTimeout)
+			case <-idleTimer.C:
+				_ = clientConn.WriteControl(websocket.CloseMessage,
+					websocket.FormatCloseMessage(websocket.CloseGoingAway, "idle timeout"),
+					time.Now().Add(2*time.Second))
+				stop()
+				return
+			case <-maxLifeTimer.C:
+				_ = clientConn.WriteControl(websocket.CloseMessage,
+					websocket.FormatCloseMessage(websocket.CloseGoingAway, "max connection lifetime reached"),
+					time.Now().Add(2*time.Second))
+				stop()
+				return
+			case <-pingTicker.C:
 				if err := clientConn.WriteControl(websocket.PingMessage, nil, time.Now().Add(previewWSWriteDeadline)); err != nil {
 					stop()
 					return
@@ -524,6 +578,11 @@ func (s *Server) proxySandboxPreviewWS(w http.ResponseWriter, r *http.Request, p
 			mt, data, rerr := src.ReadMessage()
 			if rerr != nil {
 				return
+			}
+			// Reset app-data idle timeout strictly on real bridged application frames.
+			select {
+			case activityCh <- struct{}{}:
+			default:
 			}
 			_ = dst.SetWriteDeadline(time.Now().Add(previewWSWriteDeadline))
 			if werr := dst.WriteMessage(mt, data); werr != nil {

@@ -62,7 +62,7 @@ func (d *DB) DeleteOrphanBlobWithLock(
 	if err := lockBlobKeyTx(ctx, tx, blobKey); err != nil {
 		return false, err
 	}
-	var attRefs, driveVerRefs, driveEntryRefs int64
+	var attRefs, driveVerRefs, driveEntryRefs, previewRefs int64
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM uploaded_attachments WHERE blob_key = $1`, blobKey).Scan(&attRefs); err != nil {
 		return false, fmt.Errorf("count attachment blob refs: %w", err)
 	}
@@ -79,6 +79,12 @@ func (d *DB) DeleteOrphanBlobWithLock(
 		return false, fmt.Errorf("count drive entry blob refs: %w", err)
 	}
 	if driveEntryRefs > 0 {
+		return false, tx.Commit(ctx)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM sandbox_previews WHERE blob_key = $1 AND revoked_at IS NULL`, blobKey).Scan(&previewRefs); err != nil {
+		return false, fmt.Errorf("count sandbox preview blob refs: %w", err)
+	}
+	if previewRefs > 0 {
 		return false, tx.Commit(ctx)
 	}
 	if err := deleteBlob(ctx); err != nil {

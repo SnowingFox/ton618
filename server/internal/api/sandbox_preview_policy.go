@@ -328,6 +328,32 @@ func previewSandboxHeadersMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// previewRecoverMiddleware runs INSIDE previewSandboxHeadersMiddleware so any panic inside a
+// preview handler is caught and answered with 500 carrying PreviewSandboxCSP + no-store (M-4),
+// rather than bubbling out to chi's outer Recoverer.
+func previewRecoverMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					panic(rec)
+				}
+				enforcePreviewSecurityHeaders(w.Header(), false)
+				writeError(w, http.StatusInternalServerError, "preview_internal_error", "preview request failed")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// previewUpgradeResponseHeaders returns the mandatory security headers stamped directly onto the
+// WebSocket `101 Switching Protocols` handshake response (M-4).
+func previewUpgradeResponseHeaders() http.Header {
+	h := http.Header{}
+	enforcePreviewSecurityHeaders(h, false)
+	return h
+}
+
 type previewHeaderWriter struct {
 	http.ResponseWriter
 	done bool

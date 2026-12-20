@@ -2,6 +2,9 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,31 +67,11 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// M-6: Enforce creation rate limit and active preview count quotas BEFORE reading/storing blobs.
+	// M-2: Enforce distributed creation rate limit before reading/parsing request bodies.
 	limiter := s.previewLimit()
-	if ok, retryAfter := limiter.AllowCreate(th.WorkspaceID, time.Now()); !ok {
+	if ok, retryAfter := s.allowPreviewCreate(r.Context(), th.WorkspaceID, time.Now()); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		writeError(w, http.StatusTooManyRequests, "preview_rate_limited", "too many previews created recently; try again shortly")
-		return
-	}
-	threadCount, err := s.db.CountActiveSandboxPreviewsByThread(r.Context(), th.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "db_error", "failed to check thread preview quota")
-		return
-	}
-	if limiter.quotas.MaxActivePerThread > 0 && threadCount >= limiter.quotas.MaxActivePerThread {
-		writeError(w, http.StatusTooManyRequests, "preview_quota_exceeded",
-			fmt.Sprintf("thread reached the maximum of %d active previews; revoke an older preview with `ton preview rm <id>`", limiter.quotas.MaxActivePerThread))
-		return
-	}
-	wsCount, wsBytes, err := s.db.GetWorkspaceSandboxPreviewUsage(r.Context(), th.WorkspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "db_error", "failed to check workspace preview quota")
-		return
-	}
-	if limiter.quotas.MaxActivePerWorkspace > 0 && wsCount >= limiter.quotas.MaxActivePerWorkspace {
-		writeError(w, http.StatusTooManyRequests, "preview_quota_exceeded",
-			fmt.Sprintf("workspace reached the maximum of %d active previews; revoke older previews first", limiter.quotas.MaxActivePerWorkspace))
 		return
 	}
 
@@ -99,13 +82,12 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 	)
 
 	var (
-		kind       protocol.SandboxPreviewKind
-		port       int
-		filePath   string
-		titleRaw   string
-		visRaw     string
-		htmlBytes  []byte
-		htmlReader io.Reader
+		kind      protocol.SandboxPreviewKind
+		port      int
+		filePath  string
+		titleRaw  string
+		visRaw    string
+		htmlBytes []byte
 	)
 
 	if isMultipartContentType(r.Header.Get("Content-Type")) {
@@ -181,7 +163,6 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "empty_html", "HTML file content is required")
 			return
 		}
-		htmlReader = bytes.NewReader(htmlBytes)
 	} else {
 		r.Body = http.MaxBytesReader(w, r.Body, PreviewMaxHTMLBytes+(1<<20))
 		var in createPreviewJSONRequest
@@ -210,7 +191,6 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			htmlBytes = []byte(in.HTML)
-			htmlReader = bytes.NewReader(htmlBytes)
 		default:
 			writeError(w, http.StatusBadRequest, "invalid_kind", "kind must be 'port' or 'html'")
 			return
@@ -226,10 +206,12 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var (
-		sandboxID string
-		blobKey   string
-		sizeBytes int64
-		fallback  string
+		sandboxID   string
+		blobKey     string
+		sizeBytes   int64
+		fallback    string
+		ensureBlob  func(ctx context.Context) error
+		cleanupBlob func(ctx context.Context)
 	)
 	switch kind {
 	case protocol.SandboxPreviewKindPort:
@@ -254,32 +236,33 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid_file_path", err.Error())
 			return
 		}
-		// M-6: Enforce aggregate workspace HTML snapshot storage budget BEFORE writing blob.
-		if limiter.quotas.MaxWorkspaceHTMLBytes > 0 && wsBytes+int64(len(htmlBytes)) > limiter.quotas.MaxWorkspaceHTMLBytes {
-			writeError(w, http.StatusRequestEntityTooLarge, "preview_storage_quota_exceeded",
-				"workspace HTML preview storage quota exceeded; revoke older previews first")
-			return
-		}
 		if s.blobs == nil {
 			writeError(w, http.StatusServiceUnavailable, "storage_unavailable", "blob storage is not configured")
 			return
 		}
-		res, err := blobstore.PutContentAddressed(
-			r.Context(), s.blobs, "previews/"+th.WorkspaceID, htmlReader, PreviewMaxHTMLBytes,
-			blobstore.WithContentType("text/html; charset=utf-8"),
-		)
-		if err != nil {
-			if errors.Is(err, blobstore.ErrTooLarge) {
-				writeError(w, http.StatusRequestEntityTooLarge, "preview_too_large", "HTML preview exceeds 20 MiB limit")
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "storage_failed", "failed to store HTML preview snapshot")
-			return
-		}
+		sum := sha256.Sum256(htmlBytes)
+		shaHex := hex.EncodeToString(sum[:])
+		blobKey = blobstore.ContentKey("previews/"+th.WorkspaceID, shaHex)
+		sizeBytes = int64(len(htmlBytes))
 		filePath = cleanPath
-		blobKey = res.Key
-		sizeBytes = res.Size
 		fallback = path.Base(cleanPath)
+		// M-3: Write HTML blob strictly INSIDE CreateSandboxPreviewAtomic's workspace+blob advisory
+		// lock transaction so quota enforcement and orphan GC can never race with uploads.
+		ensureBlob = func(txCtx context.Context) error {
+			exists, err := s.blobs.Exists(txCtx, blobKey)
+			if err == nil && exists {
+				return nil
+			}
+			_, err = s.blobs.Put(txCtx, blobKey, bytes.NewReader(htmlBytes),
+				blobstore.WithContentType("text/html; charset=utf-8"),
+				blobstore.WithContentLength(sizeBytes),
+				blobstore.WithSHA256(shaHex),
+			)
+			return err
+		}
+		cleanupBlob = func(cleanCtx context.Context) {
+			_ = s.blobs.Delete(cleanCtx, blobKey)
+		}
 	}
 
 	token, err := GeneratePreviewToken()
@@ -289,7 +272,8 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	title := SanitizePreviewTitle(titleRaw, fallback)
 
-	created, err := s.db.CreateSandboxPreview(r.Context(), db.SandboxPreviewRow{
+	// M-2 + M-3: Atomic quota check + blob ensure + DB insert under workspace & blob advisory locks.
+	created, err := s.db.CreateSandboxPreviewAtomic(r.Context(), db.SandboxPreviewRow{
 		ID:          token,
 		WorkspaceID: th.WorkspaceID,
 		ThreadID:    th.ID,
@@ -302,9 +286,25 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 		SizeBytes:   sizeBytes,
 		Title:       title,
 		Visibility:  vis,
-	})
+	}, db.SandboxPreviewQuota{
+		MaxActivePerThread:    limiter.quotas.MaxActivePerThread,
+		MaxActivePerWorkspace: limiter.quotas.MaxActivePerWorkspace,
+		MaxWorkspaceHTMLBytes: limiter.quotas.MaxWorkspaceHTMLBytes,
+	}, ensureBlob, cleanupBlob)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "db_error", "failed to create preview")
+		switch {
+		case errors.Is(err, db.ErrPreviewThreadQuota):
+			writeError(w, http.StatusTooManyRequests, "preview_quota_exceeded",
+				fmt.Sprintf("thread reached the maximum of %d active previews; revoke an older preview with `ton preview rm <id>`", limiter.quotas.MaxActivePerThread))
+		case errors.Is(err, db.ErrPreviewWorkspaceQuota):
+			writeError(w, http.StatusTooManyRequests, "preview_quota_exceeded",
+				fmt.Sprintf("workspace reached the maximum of %d active previews; revoke older previews first", limiter.quotas.MaxActivePerWorkspace))
+		case errors.Is(err, db.ErrPreviewStorageQuota):
+			writeError(w, http.StatusRequestEntityTooLarge, "preview_storage_quota_exceeded",
+				"workspace HTML preview storage quota exceeded; revoke older previews first")
+		default:
+			writeError(w, http.StatusInternalServerError, "db_error", "failed to create preview")
+		}
 		return
 	}
 
@@ -526,9 +526,15 @@ func (s *Server) handleRevokePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Revoke authorization policy (M-6):
+	//   - Agent turn tokens may revoke ONLY previews belonging to their own exact thread
+	//     (`preview.ThreadID == p.ThreadID`); a captain turn token cannot revoke a crew thread's preview.
+	//   - Human callers may revoke if they are the preview owner OR an editor with write access on the
+	//     thread (`canWriteThread`), allowing collaborative thread editors to take down exposed links
+	//     while Wake remains strictly owner-only because Wake consumes Machine minutes.
 	allowed := false
 	if p.Kind == auth.PrincipalTurn {
-		allowed = preview.ThreadID == p.ThreadID || s.turnScope(r.Context(), p).controls(preview.ThreadID)
+		allowed = preview.ThreadID == p.ThreadID
 	} else if s.isPreviewOwner(r.Context(), p, preview) {
 		allowed = true
 	} else if th, err := s.db.GetThread(r.Context(), preview.ThreadID); err == nil && th.WorkspaceID == preview.WorkspaceID {

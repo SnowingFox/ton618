@@ -182,15 +182,59 @@ setup_ssh() {
     log "WARNING: public :22 stays open: add the ssh://localhost:22 ingress to cloudflared first (README: SSH)"
     return 0
   fi
-  if [ -f /etc/cloudflared/config.yml ] && ! grep -q 'sandbox-preview' /etc/cloudflared/config.yml 2>/dev/null; then
-    log "WARNING: /etc/cloudflared/config.yml lacks a /sandbox-preview ingress rule to 127.0.0.1:8000 (see deploy/lighthouse/cloudflared-ingress.example.yml)"
-  fi
+  verify_cloudflared_preview_ingress /etc/cloudflared/config.yml
   if ! cmp -s "$HERE/ssh/ton618-ssh.nft" "$ETC/ton618-ssh.nft" || ! systemctl is-active --quiet ton618-ssh-firewall; then
     log "closing public :22 (SSH only through the tunnel)"
     install -m 0600 "$HERE/ssh/ton618-ssh.nft" "$ETC/ton618-ssh.nft"
     systemctl enable ton618-ssh-firewall.service >/dev/null 2>&1
     systemctl reload-or-restart ton618-ssh-firewall.service
   fi
+}
+
+# verify_cloudflared_preview_ingress <config-path>: fail-closed ingress guard (TON-253 H-1).
+# Ensures /sandbox-preview routes directly to ton618-server (http://127.0.0.1:8000) BEFORE the
+# Next.js site catch-all (http://127.0.0.1:3000), so previews never fall through to the app shell.
+verify_cloudflared_preview_ingress() {
+  local cfg="${1:-/etc/cloudflared/config.yml}"
+  [ -f "$cfg" ] || return 0
+  awk '
+    /^[[:space:]]*#/ { next }
+    /^[[:space:]]*-[[:space:]]+/ {
+      if (in_entry) {
+        if (has_preview && svc == "http://127.0.0.1:8000" && preview_idx == 0) preview_idx = entry_idx
+        if (path == "" && svc == "http://127.0.0.1:3000" && site_idx == 0) site_idx = entry_idx
+      }
+      entry_idx++; in_entry = 1; path = ""; svc = ""; has_preview = 0
+    }
+    in_entry && /^[[:space:]]*(path|-[[:space:]]+path):/ {
+      line = $0; sub(/^[^:]*:[[:space:]]*/, "", line); gsub(/^["'\'']|["'\'']$/, "", line); path = line
+      if (path ~ /\^\/(\([^\)]*sandbox-preview[^\)]*\)|sandbox-preview)\(\/\|\$\)/) has_preview = 1
+    }
+    in_entry && /^[[:space:]]*(service|-[[:space:]]+service):/ {
+      line = $0; sub(/^[^:]*:[[:space:]]*/, "", line); gsub(/^["'\'']|["'\'']$/, "", line); svc = line
+    }
+    END {
+      if (in_entry) {
+        if (has_preview && svc == "http://127.0.0.1:8000" && preview_idx == 0) preview_idx = entry_idx
+        if (path == "" && svc == "http://127.0.0.1:3000" && site_idx == 0) site_idx = entry_idx
+      }
+      if (preview_idx == 0) { exit 2 }
+      if (site_idx > 0 && preview_idx > site_idx) { exit 3 }
+      exit 0
+    }
+  ' "$cfg" && return 0
+  local rc=$?
+  if [ "$rc" -eq 3 ]; then
+    echo "ERROR: $cfg routes /sandbox-preview AFTER the Next.js site fallback (http://127.0.0.1:3000)." >&2
+  else
+    echo "ERROR: $cfg is missing a ^/sandbox-preview(/|\$) ingress rule targeting http://127.0.0.1:8000." >&2
+  fi
+  echo "Add this rule BEFORE http://127.0.0.1:3000 (see deploy/lighthouse/cloudflared-ingress.example.yml):" >&2
+  echo "  - hostname: ton618.ai-skills.sh" >&2
+  echo "    path: ^/(api|ws|gateway|sandbox-preview)(/|\$)" >&2
+  echo "    service: http://127.0.0.1:8000" >&2
+  echo "Then run: sudo systemctl restart cloudflared" >&2
+  return 1
 }
 
 # setup_supply: magpie (operator-owned Official supply) and the ton618-gateway secrets.
@@ -401,6 +445,7 @@ release() {
   TON618_GATEWAY_ROUTES="$ROOT/current/deploy/lighthouse/gateway/routes.json" MAGPIE_SUPPLY_SKIP_GATEWAY=1 \
     /usr/local/sbin/magpie-supply sync >/dev/null
   upgrade_gateway "$gw_changed"
+  verify_cloudflared_preview_ingress /etc/cloudflared/config.yml || exit 1
   upgrade_server "$rev" || exit 1
   log "restarting site + docs"
   systemctl restart ton618-site ton618-docs

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,6 +10,20 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
+
+// Quota sentinel errors returned atomically by CreateSandboxPreviewAtomic (M-2).
+var (
+	ErrPreviewThreadQuota    = errors.New("thread active preview quota exceeded")
+	ErrPreviewWorkspaceQuota = errors.New("workspace active preview quota exceeded")
+	ErrPreviewStorageQuota   = errors.New("workspace HTML preview storage quota exceeded")
+)
+
+// SandboxPreviewQuota configures atomic DB quota checks inside CreateSandboxPreviewAtomic.
+type SandboxPreviewQuota struct {
+	MaxActivePerThread    int
+	MaxActivePerWorkspace int
+	MaxWorkspaceHTMLBytes int64
+}
 
 // SandboxPreviewRow is a row of sandbox_previews (migration 072, TON-253).
 type SandboxPreviewRow struct {
@@ -44,6 +59,113 @@ func scanSandboxPreview(row pgx.Row) (SandboxPreviewRow, error) {
 	r.Kind = protocol.SandboxPreviewKind(kind)
 	r.Visibility = protocol.SandboxPreviewVisibility(vis)
 	return r, nil
+}
+
+// CreateSandboxPreviewAtomic atomically enforces per-thread count, per-workspace count, and
+// per-workspace HTML storage byte quotas while serializing blob upload + row insert against
+// concurrent creates and orphan blob GC (M-2 + M-3):
+//   - Acquires a transaction-scoped per-workspace advisory lock (`ton618:preview_ws:<ws>`).
+//   - When r.BlobKey != "", acquires the shared per-blob-key advisory lock (`ton618:blob:<key>`).
+//   - Checks active counts & bytes strictly inside the transaction (zero TOCTOU).
+//   - Invokes ensureBlob (if non-nil) before inserting the DB row; if the row insert fails and no
+//     other active row references r.BlobKey, invokes cleanupBlob before rolling back.
+func (d *DB) CreateSandboxPreviewAtomic(
+	ctx context.Context,
+	r SandboxPreviewRow,
+	quota SandboxPreviewQuota,
+	ensureBlob func(ctx context.Context) error,
+	cleanupBlob func(ctx context.Context),
+) (SandboxPreviewRow, error) {
+	if r.Visibility == "" {
+		r.Visibility = protocol.SandboxPreviewVisibilityLink
+	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return SandboxPreviewRow{}, fmt.Errorf("begin create sandbox preview tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	// Serialize all quota checks and preview inserts within the workspace across replicas.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:preview_ws:' || $1))`, r.WorkspaceID); err != nil {
+		return SandboxPreviewRow{}, fmt.Errorf("lock workspace preview quota: %w", err)
+	}
+	if r.BlobKey != "" {
+		if err := lockBlobKeyTx(ctx, tx, r.BlobKey); err != nil {
+			return SandboxPreviewRow{}, err
+		}
+	}
+
+	if quota.MaxActivePerThread > 0 {
+		var threadCount int
+		if err := tx.QueryRow(ctx,
+			`SELECT COUNT(*) FROM sandbox_previews WHERE thread_id = $1 AND revoked_at IS NULL`,
+			r.ThreadID,
+		).Scan(&threadCount); err != nil {
+			return SandboxPreviewRow{}, fmt.Errorf("count active thread previews: %w", err)
+		}
+		if threadCount >= quota.MaxActivePerThread {
+			return SandboxPreviewRow{}, ErrPreviewThreadQuota
+		}
+	}
+
+	if quota.MaxActivePerWorkspace > 0 || (r.Kind == protocol.SandboxPreviewKindHTML && quota.MaxWorkspaceHTMLBytes > 0) {
+		var wsCount int
+		var wsBytes int64
+		if err := tx.QueryRow(ctx,
+			`SELECT COUNT(*), COALESCE(SUM(CASE WHEN kind = 'html' THEN size_bytes ELSE 0 END), 0)
+			 FROM sandbox_previews
+			 WHERE workspace_id = $1 AND revoked_at IS NULL`,
+			r.WorkspaceID,
+		).Scan(&wsCount, &wsBytes); err != nil {
+			return SandboxPreviewRow{}, fmt.Errorf("get workspace preview usage: %w", err)
+		}
+		if quota.MaxActivePerWorkspace > 0 && wsCount >= quota.MaxActivePerWorkspace {
+			return SandboxPreviewRow{}, ErrPreviewWorkspaceQuota
+		}
+		if r.Kind == protocol.SandboxPreviewKindHTML && quota.MaxWorkspaceHTMLBytes > 0 && wsBytes+r.SizeBytes > quota.MaxWorkspaceHTMLBytes {
+			return SandboxPreviewRow{}, ErrPreviewStorageQuota
+		}
+	}
+
+	blobWritten := false
+	if ensureBlob != nil {
+		if err := ensureBlob(ctx); err != nil {
+			return SandboxPreviewRow{}, err
+		}
+		blobWritten = true
+	}
+
+	q := `INSERT INTO sandbox_previews (
+			id, workspace_id, thread_id, sandbox_id, owner_user_id,
+			kind, port, file_path, blob_key, size_bytes, title, visibility
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		RETURNING ` + sandboxPreviewColumns
+	out, err := scanSandboxPreview(tx.QueryRow(ctx, q,
+		r.ID, r.WorkspaceID, r.ThreadID, r.SandboxID, r.OwnerUserID,
+		string(r.Kind), r.Port, r.FilePath, r.BlobKey, r.SizeBytes,
+		r.Title, string(r.Visibility),
+	))
+	if err != nil {
+		if blobWritten && cleanupBlob != nil && r.BlobKey != "" {
+			var refs int64
+			if qerr := tx.QueryRow(ctx,
+				`SELECT COUNT(*) FROM sandbox_previews WHERE blob_key = $1 AND revoked_at IS NULL`,
+				r.BlobKey,
+			).Scan(&refs); qerr == nil && refs == 0 {
+				cleanupBlob(context.Background())
+			}
+		}
+		return SandboxPreviewRow{}, fmt.Errorf("create sandbox preview: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		if blobWritten && cleanupBlob != nil && r.BlobKey != "" {
+			if refs, cerr := d.CountSandboxPreviewsByBlobKey(context.Background(), r.BlobKey); cerr == nil && refs == 0 {
+				cleanupBlob(context.Background())
+			}
+		}
+		return SandboxPreviewRow{}, fmt.Errorf("commit create sandbox preview: %w", err)
+	}
+	return out, nil
 }
 
 // CreateSandboxPreview inserts a new agent-exposed preview row.

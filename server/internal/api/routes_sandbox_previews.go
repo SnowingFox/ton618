@@ -18,11 +18,11 @@ func (s *Server) mountSandboxPreviewAPIRoutes(api chi.Router) {
 	api.Get("/threads/{id}/previews", s.handleListThreadPreviews)
 }
 
-// mountSandboxPreviewPublicRoutes mounts `/sandbox-preview/{id}` and `/sandbox-preview/{id}/*`
-// on the root router (outside /api, bypassing CORSHandler) wrapped in previewSandboxHeadersMiddleware
-// so EVERY non-101 response unconditionally carries PreviewSandboxCSP (M-1).
+// mountSandboxPreviewPublicRoutes mounts `/sandbox-preview[/{id}[/*]]` on the root router
+// (outside /api, bypassing CORSHandler) wrapped in previewSandboxHeadersMiddleware +
+// previewRecoverMiddleware so EVERY response (including panic 500s) carries PreviewSandboxCSP (M-1, M-4).
 func (s *Server) mountSandboxPreviewPublicRoutes(r chi.Router) {
-	handler := previewSandboxHeadersMiddleware(http.HandlerFunc(s.handleSandboxPreview))
+	handler := previewSandboxHeadersMiddleware(previewRecoverMiddleware(http.HandlerFunc(s.handleSandboxPreview)))
 	r.Handle("/sandbox-preview", handler)
 	r.Handle("/sandbox-preview/", handler)
 	r.Handle("/sandbox-preview/{id}", handler)

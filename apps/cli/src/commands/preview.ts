@@ -3,6 +3,7 @@ import {
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   openSync,
   readSync,
   realpathSync,
@@ -186,8 +187,20 @@ export function readSafePreviewHtmlFile(
 
   try {
     const st = fstatSync(fd);
-    if (!st.isFile()) {
+    const pathStat = lstatSync(realPath);
+    const parentReal = realpathSync(path.dirname(realPath));
+    // L-1: Re-verify inode identity (dev + ino), non-symlink type, and parent-directory containment
+    // AFTER opening with O_NOFOLLOW to close TOCTOU parent-symlink swaps.
+    if (!st.isFile() || !pathStat.isFile()) {
       throw new SilentError(`"${trimmed}" is not a regular file.`);
+    }
+    if (st.dev !== pathStat.dev || st.ino !== pathStat.ino) {
+      throw new SilentError(`Refusing to expose "${trimmed}": file changed during validation.`);
+    }
+    if (!isWithinRoot(parentReal, matchingRoot)) {
+      throw new SilentError(
+        `Refusing to expose "${trimmed}": parent directory escaped the trusted workspace/Drive root.`
+      );
     }
     if (st.size === 0) {
       throw new SilentError(`HTML preview file "${trimmed}" is empty.`);
