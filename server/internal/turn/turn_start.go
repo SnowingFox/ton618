@@ -23,6 +23,10 @@ import (
 // the harness process start and title generation) runs in launchTurn; its failures end the turn
 // with turn_failed and release the slot.
 func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input StartTurnInput) (protocol.TurnRecord, error) {
+	return c.startTurn(ctx, threadID, input, nil)
+}
+
+func (c *Coordinator) startTurn(ctx context.Context, threadID string, input StartTurnInput, reserved *managedTurn) (protocol.TurnRecord, error) {
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
 		return protocol.TurnRecord{}, ErrMessageRequired
 	}
@@ -88,18 +92,37 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		cancelTurn()
 		return protocol.TurnRecord{}, ErrThreadRetiring
 	}
-	if _, exists := c.active[threadID]; exists {
-		c.mu.Unlock()
-		cancelTurn()
-		return protocol.TurnRecord{}, ErrTurnAlreadyActive
+	if reserved != nil {
+		if c.active[threadID] != reserved {
+			c.mu.Unlock()
+			cancelTurn()
+			return protocol.TurnRecord{}, ErrTurnAlreadyActive
+		}
+		c.active[threadID] = placeholder
+	} else {
+		if _, exists := c.active[threadID]; exists {
+			c.mu.Unlock()
+			cancelTurn()
+			return protocol.TurnRecord{}, ErrTurnAlreadyActive
+		}
+		c.active[threadID] = placeholder
 	}
-	c.active[threadID] = placeholder
 	c.mu.Unlock()
 
 	releaseOnErr := true
 	defer func() {
 		if releaseOnErr {
 			cancelTurn()
+			if reserved != nil {
+				c.mu.Lock()
+				if c.active[threadID] == placeholder {
+					c.active[threadID] = reserved
+				}
+				c.mu.Unlock()
+				placeholder.markLaunched()
+				close(placeholder.done)
+				return
+			}
 			c.releaseSlot(placeholder)
 		}
 	}()

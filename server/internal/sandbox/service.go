@@ -175,6 +175,7 @@ type Service struct {
 	building       map[string]bool        // snapshot ids being built in this process
 	deletingSnaps  bool                   // background released-snapshot delete worker is active
 	deleteDirty    bool                   // another release arrived while the delete worker ran
+	lastEventPrune time.Time              // last periodic cloud_sandbox_events data retention pass
 	setup          SetupRunner
 	saver          WorkSaver
 

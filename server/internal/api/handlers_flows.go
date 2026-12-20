@@ -189,15 +189,24 @@ func requestQuote(msg string) string {
 	lines := strings.Split(strings.TrimSpace(msg), "\n")
 	var kept []string
 	skipping := false
+	fenceClose := ""
 	for _, ln := range lines {
 		t := strings.TrimSpace(ln)
 		switch {
-		case strings.HasPrefix(t, "[via ") && strings.HasSuffix(t, "]"):
+		case !skipping && strings.HasPrefix(t, "[via ") && strings.HasSuffix(t, "]"):
 			continue
-		case strings.HasPrefix(t, "[recent group messages"):
+		case !skipping && strings.HasPrefix(t, "[recent group messages"):
 			skipping = true
+			fenceClose = ""
 			continue
-		case skipping && strings.HasPrefix(t, "[/"):
+		case skipping && fenceClose == "" && len(t) >= 3 && strings.Trim(t, "<") == "":
+			fenceClose = strings.Repeat(">", len(t))
+			continue
+		case skipping && fenceClose != "" && t == fenceClose:
+			skipping = false
+			fenceClose = ""
+			continue
+		case skipping && fenceClose == "" && (strings.HasPrefix(t, "[/") || t == "[end of context]"):
 			skipping = false
 			continue
 		case skipping:

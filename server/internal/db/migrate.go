@@ -103,10 +103,20 @@ func (d *DB) migrateFS(ctx context.Context, fsys fs.FS, dir string, opts Migrate
 	}
 	defer conn.Release()
 
-	// Serialize concurrent migrations across multiple processes without lock_timeout so a
-	// second booting generation waits cleanly (bounded by ctx) for the active migrator.
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLockID); err != nil {
-		return fmt.Errorf("acquire migration advisory lock: %w", err)
+	// Serialize concurrent migrations across multiple processes using non-blocking
+	// pg_try_advisory_lock polling so waiting callers do not hold an open Postgres VirtualXID
+	// that would deadlock against a running CREATE INDEX CONCURRENTLY migration (YM-2).
+	for {
+		var locked bool
+		if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", migrationLockID).Scan(&locked); err != nil {
+			return fmt.Errorf("acquire migration advisory lock: %w", err)
+		}
+		if locked {
+			break
+		}
+		if err := sleepContext(ctx, 50*time.Millisecond); err != nil {
+			return fmt.Errorf("acquire migration advisory lock: %w", err)
+		}
 	}
 	defer func() {
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

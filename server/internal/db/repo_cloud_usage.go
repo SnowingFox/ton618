@@ -141,3 +141,27 @@ func (b *BillingTx) SandboxUnitSeconds(ctx context.Context, sandboxID string) (i
 	}
 	return n, nil
 }
+
+// SandboxIncludedUsage returns how many unit-seconds of sandboxID have already been covered by
+// included machine minutes and how many included minutes have been paid for sandboxID so far.
+// Subtracting includedUnitSeconds from paidIncludedMinutes*60 yields the sandbox's remaining
+// prepaid included unit-seconds so mid-minute exhaustion never double-charges balance (TON-306).
+func (b *BillingTx) SandboxIncludedUsage(ctx context.Context, sandboxID string) (includedUnitSeconds, paidIncludedMinutes int64, err error) {
+	err = b.tx.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(
+				CASE
+					WHEN quantity ? 'includedUnitSeconds' THEN (quantity->>'includedUnitSeconds')::bigint
+					WHEN source IN ('included_minutes', 'unbilled') AND quantity ? 'unitSeconds' THEN (quantity->>'unitSeconds')::bigint
+					ELSE 0
+				END
+			), 0)::bigint,
+			COALESCE(SUM(machine_minutes) FILTER (WHERE source = 'included_minutes'), 0)::bigint
+		FROM billing_ledger
+		WHERE workspace_id = $1 AND machine_id = $2 AND entry_type = 'sandbox_time'
+	`, b.workspaceID, sandboxID).Scan(&includedUnitSeconds, &paidIncludedMinutes)
+	if err != nil {
+		return 0, 0, fmt.Errorf("sandbox included usage: %w", err)
+	}
+	return includedUnitSeconds, paidIncludedMinutes, nil
+}

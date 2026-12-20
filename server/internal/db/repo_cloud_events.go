@@ -142,11 +142,47 @@ func (d *DB) LatestCloudSandboxEvents(ctx context.Context, sandboxID string, n i
 	return d.ListCloudSandboxEvents(ctx, sandboxID, minID, n)
 }
 
-// PruneCloudSandboxEventData empties event data older than before (rows stay, design §4.4).
-func (d *DB) PruneCloudSandboxEventData(ctx context.Context, before time.Time) (int64, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandbox_events SET data = '{}'::jsonb WHERE at < $1 AND data <> '{}'::jsonb`, before.UTC())
+// DefaultCloudEventPruneBatch bounds rows updated per PruneCloudSandboxEventDataBatch statement
+// so retention sweeps keep locks and WAL spikes small (TON-304).
+const DefaultCloudEventPruneBatch = 1000
+
+// PruneCloudSandboxEventDataBatch empties event data on up to limit rows older than before
+// (rows stay, design §4.4), using idx_cloud_sandbox_events_prune_at.
+func (d *DB) PruneCloudSandboxEventDataBatch(ctx context.Context, before time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		limit = DefaultCloudEventPruneBatch
+	}
+	tag, err := d.pool.Exec(ctx, `
+		WITH batch AS (
+			SELECT id FROM cloud_sandbox_events
+			WHERE at < $1 AND data <> '{}'::jsonb
+			ORDER BY at ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE cloud_sandbox_events e
+		SET data = '{}'::jsonb
+		FROM batch
+		WHERE e.id = batch.id
+	`, before.UTC(), limit)
 	if err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// PruneCloudSandboxEventData empties event data older than before in bounded batches
+// (rows stay, design §4.4) until no eligible rows remain.
+func (d *DB) PruneCloudSandboxEventData(ctx context.Context, before time.Time) (int64, error) {
+	var total int64
+	for {
+		n, err := d.PruneCloudSandboxEventDataBatch(ctx, before, DefaultCloudEventPruneBatch)
+		total += n
+		if err != nil || n < DefaultCloudEventPruneBatch {
+			return total, err
+		}
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+	}
 }

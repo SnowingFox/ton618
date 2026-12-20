@@ -17,6 +17,8 @@ import (
 )
 
 func insertReadingTx(ctx context.Context, tx pgx.Tx, outcomeID string, value float64, note, source string, at time.Time, actor IssueActor) error {
+	note = truncateUTF8(strings.TrimSpace(note), 2000)
+	source = strings.TrimSpace(source)
 	_, err := tx.Exec(ctx, `INSERT INTO outcome_measurements (id, outcome_id, value, note, source, measured_at,
 		recorded_by_kind, recorded_by_id, recorded_by_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 		uuid.NewString(), outcomeID, value, note, source, at, string(actor.Kind), actor.ID, actor.Name)
@@ -27,10 +29,7 @@ func insertReadingTx(ctx context.Context, tx pgx.Tx, outcomeID string, value flo
 }
 
 func insertReadingWithEventTx(ctx context.Context, tx pgx.Tx, outcomeID, workspaceID string, value float64, note, source string, at time.Time, actor IssueActor) error {
-	if len(note) > 2000 {
-		note = note[:2000]
-	}
-	note = strings.TrimSpace(note)
+	note = truncateUTF8(strings.TrimSpace(note), 2000)
 	source = strings.TrimSpace(source)
 	id := uuid.NewString()
 	if _, err := tx.Exec(ctx, `INSERT INTO outcome_measurements (id, outcome_id, value, note, source, measured_at,
@@ -89,9 +88,8 @@ func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, value f
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return protocol.OutcomeReading{}, outcomeInvalid("value must be a number")
 	}
-	if len(note) > 2000 {
-		note = note[:2000]
-	}
+	note = truncateUTF8(strings.TrimSpace(note), 2000)
+	source = strings.TrimSpace(source)
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return protocol.OutcomeReading{}, err
@@ -110,7 +108,7 @@ func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, value f
 	id := uuid.NewString()
 	if _, err := tx.Exec(ctx, `INSERT INTO outcome_measurements (id, outcome_id, value, note, source, measured_at,
 		recorded_by_kind, recorded_by_id, recorded_by_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		id, outcomeID, value, strings.TrimSpace(note), strings.TrimSpace(source), at, string(actor.Kind), actor.ID, actor.Name); err != nil {
+		id, outcomeID, value, note, source, at, string(actor.Kind), actor.ID, actor.Name); err != nil {
 		return protocol.OutcomeReading{}, fmt.Errorf("insert outcome reading: %w", err)
 	}
 	// The activity row sits at the time it was measured (a backfilled history reads in order).
@@ -121,7 +119,7 @@ func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, value f
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_id,
 		actor_name, summary, data, created_at) VALUES ($1,$2,$3,'reading',$4,$5,$6,$7,$8,$9)`,
-		uuid.NewString(), outcomeID, ws, string(actor.Kind), actor.ID, actor.Name, strings.TrimSpace(note), raw, evAt); err != nil {
+		uuid.NewString(), outcomeID, ws, string(actor.Kind), actor.ID, actor.Name, note, raw, evAt); err != nil {
 		return protocol.OutcomeReading{}, fmt.Errorf("insert outcome event: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE outcomes SET updated_at = NOW() WHERE id = $1`, outcomeID); err != nil {
@@ -130,7 +128,7 @@ func (d *DB) RecordOutcomeReading(ctx context.Context, outcomeID string, value f
 	if err := tx.Commit(ctx); err != nil {
 		return protocol.OutcomeReading{}, err
 	}
-	return protocol.OutcomeReading{ID: id, Value: value, Note: strings.TrimSpace(note), Source: strings.TrimSpace(source),
+	return protocol.OutcomeReading{ID: id, Value: value, Note: note, Source: source,
 		MeasuredAt: formatTS(at), RecordedByName: actor.Name}, nil
 }
 
@@ -148,6 +146,10 @@ func (d *DB) EditOutcomeReading(ctx context.Context, outcomeID, readingID string
 	}
 	if value != nil && (math.IsNaN(*value) || math.IsInf(*value, 0)) {
 		return outcomeInvalid("value must be a number")
+	}
+	if note != nil {
+		trimmed := truncateUTF8(strings.TrimSpace(*note), 2000)
+		note = &trimmed
 	}
 	tag, err := d.pool.Exec(ctx, `UPDATE outcome_measurements SET value = COALESCE($3, value), note = COALESCE($4, note),
 		measured_at = COALESCE($5, measured_at) WHERE id = $1 AND outcome_id = $2`, readingID, outcomeID, value, note, at)

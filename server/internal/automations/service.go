@@ -352,34 +352,23 @@ func (s *Service) Launch(ctx context.Context, a db.AutomationRecord, in LaunchIn
 		RetryCount:      in.RetryCount,
 	}
 	isTest := in.TriggerKind == "test"
-	isRetry := in.TriggerKind == "retry"
-	if a.MaxRunsPerDay > 0 && !isTest {
+	var (
+		created db.AutomationRunRow
+		capped  bool
+		err     error
+	)
+	if isTest {
+		created, err = s.db.CreateAutomationRun(ctx, run)
+	} else {
 		dayStart := startOfDay(now, dayZone(a))
-		var n int
-		var err error
-		if isRetry {
-			n, err = s.db.CountActiveOrCompletedAutomationRunsSince(ctx, a.ID, dayStart)
-		} else {
-			n, err = s.db.CountAutomationRunsSince(ctx, a.ID, dayStart)
-		}
-		if err != nil {
-			return db.AutomationRunRow{}, err
-		}
-		if n >= a.MaxRunsPerDay {
-			run.Status = string(protocol.AutomationRunSkipped)
-			run.Reason = SkipReasonCap(a.MaxRunsPerDay)
-			run.FinishedAt = &now
-			created, err := s.db.CreateAutomationRun(ctx, run)
-			if err != nil {
-				return db.AutomationRunRow{}, err
-			}
-			s.broadcastRun(ctx, a, created.ID)
-			return created, nil
-		}
+		created, capped, err = s.db.CreateAutomationRunCapped(ctx, run, dayStart, now, SkipReasonCap)
 	}
-	created, err := s.db.CreateAutomationRun(ctx, run)
 	if err != nil {
 		return db.AutomationRunRow{}, err
+	}
+	if capped {
+		s.broadcastRun(ctx, a, created.ID)
+		return created, nil
 	}
 	return s.deliverRun(ctx, a, created, in)
 }
@@ -789,10 +778,7 @@ func (s *Service) ScheduleWakeup(ctx context.Context, in WakeupInput) (protocol.
 			return protocol.ThreadWakeup{}, err
 		}
 	}
-	if n, err := s.db.CountPendingWakeups(ctx, in.ThreadID); err == nil && n >= MaxPendingWakeupsPerThread {
-		return protocol.ThreadWakeup{}, fmt.Errorf("this thread already has %d wake-ups waiting; cancel one first", n)
-	}
-	row, err := s.db.CreateWakeup(ctx, db.WakeupRow{
+	row, err := s.db.CreateWakeupCapped(ctx, db.WakeupRow{
 		ThreadWakeup: protocol.ThreadWakeup{
 			ThreadID:          in.ThreadID,
 			Message:           strings.TrimSpace(in.Message),
@@ -804,7 +790,7 @@ func (s *Service) ScheduleWakeup(ctx context.Context, in WakeupInput) (protocol.
 			CreatedByThreadID: in.CreatedByThreadID,
 		},
 		WorkspaceID: in.WorkspaceID,
-	}, in.FireAt)
+	}, in.FireAt, MaxPendingWakeupsPerThread)
 	if err != nil {
 		return protocol.ThreadWakeup{}, err
 	}

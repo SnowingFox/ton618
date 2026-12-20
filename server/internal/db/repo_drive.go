@@ -558,30 +558,6 @@ func (d *DB) GetDriveEntryVersion(ctx context.Context, captainID, p string, vers
 	return entry, ver, nil
 }
 
-// ListDriveVersions returns all versions of a Drive file, newest first.
-func (d *DB) ListDriveVersions(ctx context.Context, captainID, p string) ([]protocol.DriveEntryVersion, error) {
-	entry, err := d.GetDriveEntryByPath(ctx, captainID, p)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := d.pool.Query(ctx,
-		`SELECT `+driveVersionColumns+` FROM drive_entry_versions WHERE entry_id = $1 ORDER BY version DESC`,
-		entry.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]protocol.DriveEntryVersion, 0)
-	for rows.Next() {
-		v, err := scanDriveVersion(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
-
 // MoveDriveEntry moves or renames a file or folder (and all its descendants) in one transaction.
 // Returns the moved entry and any blob keys that belonged to an overwritten destination file.
 func (d *DB) MoveDriveEntry(ctx context.Context, captainID, fromPath, toPath string, overwrite bool, author DriveAuthor) (protocol.DriveEntry, []string, error) {

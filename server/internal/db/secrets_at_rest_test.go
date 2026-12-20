@@ -3,6 +3,7 @@ package db_test
 import (
 	"bytes"
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -163,4 +164,138 @@ func TestProviderAndMCPSecretsSealedAtRest(t *testing.T) {
 		t.Fatalf("wrong key: %+v, %v", wrong, err)
 	}
 	store.SetSecretSealer(testBox(t, "ton108-test-key"))
+}
+
+type hookSealer struct {
+	base   db.SecretSealer
+	mu     sync.Mutex
+	onOpen func(aad string)
+}
+
+func (h *hookSealer) Seal(plain, aad []byte) ([]byte, error) {
+	return h.base.Seal(plain, aad)
+}
+
+func (h *hookSealer) Open(sealed, aad []byte) ([]byte, error) {
+	h.mu.Lock()
+	fn := h.onOpen
+	h.mu.Unlock()
+	if fn != nil {
+		fn(string(aad))
+	}
+	return h.base.Open(sealed, aad)
+}
+
+// YM-1: UnsealSecretsAtRest must compare-and-swap against the snapshotted secrets_enc and plaintext
+// columns so a concurrent API edit between snapshot and update cannot be overwritten with stale
+// secrets or have its newer secrets_enc cleared.
+func TestUnsealSecretsAtRestDoesNotOverwriteConcurrentEdit(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	box := testBox(t, "ym1-concurrent-unseal-key")
+	store.SetSecretSealer(box)
+
+	prov, err := store.CreateProviderConfig(ctx, protocol.ProviderConfig{
+		Name:    "ym1-prov-" + uuid.NewString()[:6],
+		BaseURL: "https://api.example.com/v1",
+		APIKey:  "sk-YM1-V1-0123456789",
+		Headers: map[string]string{"Authorization": "Bearer v1"},
+	})
+	if err != nil {
+		t.Fatalf("CreateProviderConfig: %v", err)
+	}
+	mcp, err := store.CreateMCPServer(ctx, protocol.MCPServer{
+		Name:    "ym1-mcp-" + uuid.NewString()[:6],
+		Command: "npx",
+		Env:     map[string]string{"MCP_SECRET": "mcp-v1"},
+		Headers: map[string]string{"X-MCP": "hdr-v1"},
+	})
+	if err != nil {
+		t.Fatalf("CreateMCPServer: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = store.DeleteProviderConfig(context.Background(), prov.ID)
+		_ = store.DeleteMCPServer(context.Background(), mcp.ID)
+	})
+
+	provAAD := "provider_config:" + prov.ID
+	mcpAAD := "mcp_server:" + mcp.ID
+	var (
+		editedProv bool
+		editedMCP  bool
+		editErr    error
+	)
+	hs := &hookSealer{base: box}
+	hs.onOpen = func(aad string) {
+		switch aad {
+		case provAAD:
+			if editedProv {
+				return
+			}
+			editedProv = true
+			// Concurrent API edit lands after UnsealSecretsAtRest snapshotted v1 and before UPDATE.
+			next := prov
+			next.APIKey = "sk-YM1-V2-9876543210"
+			next.Headers = map[string]string{"Authorization": "Bearer v2"}
+			if _, uerr := store.UpdateProviderConfig(ctx, next, false); uerr != nil && editErr == nil {
+				editErr = uerr
+			}
+		case mcpAAD:
+			if editedMCP {
+				return
+			}
+			editedMCP = true
+			next := mcp
+			next.Env = map[string]string{"MCP_SECRET": "mcp-v2"}
+			next.Headers = map[string]string{"X-MCP": "hdr-v2"}
+			if _, uerr := store.UpdateMCPServer(ctx, next); uerr != nil && editErr == nil {
+				editErr = uerr
+			}
+		}
+	}
+	store.SetSecretSealer(hs)
+
+	np, nm, err := store.UnsealSecretsAtRest(ctx)
+	if err != nil {
+		t.Fatalf("UnsealSecretsAtRest: %v", err)
+	}
+	if editErr != nil {
+		t.Fatalf("concurrent edit failed: %v", editErr)
+	}
+	if !editedProv || !editedMCP {
+		t.Fatalf("expected both concurrent hooks to fire: prov=%v mcp=%v", editedProv, editedMCP)
+	}
+	if np != 0 || nm != 0 {
+		t.Fatalf("UnsealSecretsAtRest reported unsealing conflicted rows: providers=%d mcps=%d, want 0/0", np, nm)
+	}
+
+	// Both rows MUST still hold their newer sealed v2 ciphertext intact (not clobbered with v1 or cleared).
+	if k, h, enc := rawProvider(t, store, prov.ID); k != "" || h != "{}" || len(enc) == 0 {
+		t.Fatalf("provider row clobbered on conflict: api_key=%q headers=%s encLen=%d", k, h, len(enc))
+	}
+	if e, h, enc := rawMCP(t, store, mcp.ID); e != "{}" || h != "{}" || len(enc) == 0 {
+		t.Fatalf("mcp row clobbered on conflict: env=%s headers=%s encLen=%d", e, h, len(enc))
+	}
+
+	store.SetSecretSealer(box)
+	gotProv, err := store.GetProviderConfig(ctx, prov.ID)
+	if err != nil || gotProv.APIKey != "sk-YM1-V2-9876543210" || gotProv.Headers["Authorization"] != "Bearer v2" {
+		t.Fatalf("provider v2 lost: %+v (%v)", gotProv, err)
+	}
+	gotMCP, err := store.GetMCPServer(ctx, mcp.ID)
+	if err != nil || gotMCP.Env["MCP_SECRET"] != "mcp-v2" || gotMCP.Headers["X-MCP"] != "hdr-v2" {
+		t.Fatalf("mcp v2 lost: %+v (%v)", gotMCP, err)
+	}
+
+	// A follow-up pass without concurrent edits unseals v2 cleanly.
+	np2, nm2, err := store.UnsealSecretsAtRest(ctx)
+	if err != nil || np2 < 1 || nm2 < 1 {
+		t.Fatalf("second UnsealSecretsAtRest = (%d, %d, %v), want >=1 each", np2, nm2, err)
+	}
+	if k, _, enc := rawProvider(t, store, prov.ID); k != "sk-YM1-V2-9876543210" || enc != nil {
+		t.Fatalf("provider after clean unseal: key=%q enc=%v", k, enc != nil)
+	}
+	if e, _, enc := rawMCP(t, store, mcp.ID); !bytes.Contains([]byte(e), []byte("mcp-v2")) || enc != nil {
+		t.Fatalf("mcp after clean unseal: env=%s enc=%v", e, enc != nil)
+	}
 }

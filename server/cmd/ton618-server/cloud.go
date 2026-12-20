@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/api"
 	"github.com/SnowingFox/ton618/server/internal/auth"
@@ -196,4 +197,65 @@ func hostedAgentBinary(cfg config.Config) func(arch string) ([]byte, error) {
 		}
 		return b, nil
 	}
+}
+
+// startCloudEventRetention periodically empties old cloud_sandbox_events.data payloads in bounded
+// batches when Cloud itself is disabled so historical event rows still obey retention (TON-304).
+func startCloudEventRetention(ctx context.Context, store *db.DB, logger *log.Logger) {
+	if store == nil {
+		return
+	}
+	sc, _ := sandbox.LoadConfig(os.Getenv)
+	retain := sc.EventDataRetains
+	if retain <= 0 {
+		return
+	}
+	go func() {
+		sweep := func() {
+			sweepCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			_, err := store.WithCloudReconcileLock(sweepCtx, func(lctx context.Context) {
+				cutoff := time.Now().UTC().Add(-retain)
+				var total int64
+				for i := 0; i < 5; i++ {
+					if lctx.Err() != nil {
+						break
+					}
+					n, perr := store.PruneCloudSandboxEventDataBatch(lctx, cutoff, db.DefaultCloudEventPruneBatch)
+					total += n
+					if perr != nil {
+						logger.Printf("cloud: prune sandbox event data: %v", perr)
+						break
+					}
+					if n < db.DefaultCloudEventPruneBatch {
+						break
+					}
+				}
+				if total > 0 {
+					logger.Printf("cloud: pruned event data on %d sandbox event(s) older than %s", total, cutoff.Format(time.RFC3339))
+				}
+			})
+			if err != nil && ctx.Err() == nil {
+				logger.Printf("cloud: event retention lock: %v", err)
+			}
+		}
+		initial := time.NewTimer(2 * time.Minute)
+		defer initial.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-initial.C:
+			sweep()
+		}
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				sweep()
+			}
+		}
+	}()
 }

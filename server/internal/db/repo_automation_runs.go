@@ -163,6 +163,83 @@ func (d *DB) CreateAutomationRun(ctx context.Context, r AutomationRunRow) (Autom
 	return r, nil
 }
 
+// CreateAutomationRunCapped atomically locks the parent automation row (FOR UPDATE), checks
+// max_runs_per_day since dayStart inside the same transaction, and inserts the run (marking it
+// skipped with skipReason(cap) and finished_at = now when the cap is reached). Returns the
+// inserted row and whether it was skipped due to the daily cap.
+func (d *DB) CreateAutomationRunCapped(
+	ctx context.Context,
+	r AutomationRunRow,
+	dayStart, now time.Time,
+	skipReason func(maxRuns int) string,
+) (AutomationRunRow, bool, error) {
+	if r.ID == "" {
+		r.ID = uuid.NewString()
+	}
+	if r.Folded <= 0 {
+		r.Folded = 1
+	}
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return AutomationRunRow{}, false, fmt.Errorf("begin automation run tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Lock the parent automation row to serialize concurrent launches against max_runs_per_day.
+	var maxRunsPerDay int
+	if err := tx.QueryRow(ctx, `SELECT max_runs_per_day FROM automations WHERE id = $1 FOR UPDATE`, r.AutomationID).Scan(&maxRunsPerDay); err != nil {
+		return AutomationRunRow{}, false, mapNotFound(err)
+	}
+
+	capped := false
+	if maxRunsPerDay > 0 {
+		var n int
+		if r.TriggerKind == "retry" {
+			err = tx.QueryRow(ctx, `
+				SELECT COUNT(*) FROM automation_runs
+				WHERE automation_id = $1 AND created_at >= $2 AND status IN ('queued', 'running', 'done')
+			`, r.AutomationID, dayStart).Scan(&n)
+		} else {
+			err = tx.QueryRow(ctx, `
+				SELECT COUNT(*) FROM automation_runs
+				WHERE automation_id = $1 AND created_at >= $2 AND status <> 'skipped' AND trigger_kind <> 'retry'
+			`, r.AutomationID, dayStart).Scan(&n)
+		}
+		if err != nil {
+			return AutomationRunRow{}, false, fmt.Errorf("count automation runs: %w", err)
+		}
+		if n >= maxRunsPerDay {
+			capped = true
+			r.Status = string(protocol.AutomationRunSkipped)
+			if skipReason != nil {
+				r.Reason = skipReason(maxRunsPerDay)
+			}
+			fin := now.UTC()
+			r.FinishedAt = &fin
+		}
+	}
+
+	err = tx.QueryRow(ctx, `
+		INSERT INTO automation_runs (id, automation_id, workspace_id, trigger_id, trigger_kind, status, reason, folded,
+			scheduled_for, thread_id, turn_id, started_by_user_id, retry_at, retry_count, started_at, finished_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+		RETURNING created_at
+	`, r.ID, r.AutomationID, r.WorkspaceID, nullableString(r.TriggerID), r.TriggerKind, r.Status, r.Reason, r.Folded,
+		r.ScheduledFor, nullableString(r.ThreadID), nullableString(r.TurnID), nullableString(r.StartedByUserID),
+		r.RetryAt, r.RetryCount, r.StartedAt, r.FinishedAt).Scan(&r.CreatedAt)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return AutomationRunRow{}, false, ErrDuplicateRun
+		}
+		return AutomationRunRow{}, false, fmt.Errorf("insert automation run: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return AutomationRunRow{}, false, fmt.Errorf("commit automation run: %w", err)
+	}
+	return r, capped, nil
+}
+
 // UpdateAutomationRun sets a run's status, reason, thread and turn (empty strings keep the
 // stored thread/turn).
 func (d *DB) UpdateAutomationRun(ctx context.Context, id, status, reason, threadID, turnID string) error {
