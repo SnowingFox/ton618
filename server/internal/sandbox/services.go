@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -511,30 +510,6 @@ func rfcPtr(t *time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
-}
-
-// orderedCandidates returns services a create may try, preferred first then by priority.
-func (s *Service) orderedCandidates(ctx context.Context, prefer string) []*svcEntry {
-	now := s.now()
-	running, _ := s.db.CountLiveCloudSandboxesByService(ctx)
-	var out []*svcEntry
-	for _, e := range s.entries() {
-		if e == nil || !s.healthy(e, now) {
-			continue
-		}
-		if e.row.MaxRunning > 0 && running[e.row.ID] >= e.row.MaxRunning {
-			continue
-		}
-		out = append(out, e)
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		pi, pj := out[i].row.ID == prefer, out[j].row.ID == prefer
-		if pi != pj {
-			return pi
-		}
-		return out[i].row.Priority < out[j].row.Priority
-	})
-	return out
 }
 
 func (s *Service) logf(format string, args ...any) {

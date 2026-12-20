@@ -300,7 +300,7 @@ func (d *DB) SetCloudServiceHealth(ctx context.Context, id string, h CloudServic
 // CountLiveCloudSandboxesByService returns live sandbox counts per service.
 func (d *DB) CountLiveCloudSandboxesByService(ctx context.Context) (map[string]int, error) {
 	rows, err := d.pool.Query(ctx, `SELECT service_id, COUNT(*) FROM cloud_sandboxes
-		WHERE state IN ('creating','running','pausing','resuming') AND service_id <> '' GROUP BY service_id`)
+		WHERE state IN ('requested','creating','running','pausing','resuming') AND service_id <> '' GROUP BY service_id`)
 	if err != nil {
 		return nil, err
 	}

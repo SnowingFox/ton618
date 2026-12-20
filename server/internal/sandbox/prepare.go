@@ -200,7 +200,7 @@ func (s *Service) testServerReachable(ctx context.Context, e *svcEntry, reqID st
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	conn, _, _, err := e.driver.Create(cctx, CallMeta{RequestID: reqID}, CreateSpec{Key: "test-" + reqID, Template: firstNonEmpty(size.Template, s.serviceTemplate(e)),
-		Hostname: s.sandboxHostname(), Size: size, Timeout: 2 * time.Minute, OnTimeout: OnTimeoutKill, Metadata: map[string]string{"ton618.scope": s.scope, "ton618.kind": "test"}})
+		Hostname: s.sandboxHostname(), Size: size, Timeout: 2 * time.Minute, OnTimeout: OnTimeoutKill, Metadata: map[string]string{"ton618.scope": s.scope, "ton618.kind": "test", "ton618.request": reqID}})
 	if err != nil {
 		step.Error = "start a test sandbox: " + err.Error()
 		return step

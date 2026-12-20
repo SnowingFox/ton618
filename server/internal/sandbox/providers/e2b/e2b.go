@@ -929,8 +929,8 @@ func (d *Driver) List(ctx context.Context, meta sandbox.CallMeta, scope string) 
 			return nil, &sandbox.ProviderError{Op: "list sandboxes", Message: "unreadable response"}
 		}
 		for _, w := range out {
-			if w.Metadata != nil && w.Metadata["ton618.scope"] != "" && w.Metadata["ton618.scope"] != scope {
-				continue // a server that ignores the metadata filter
+			if scope == "" || w.Metadata["ton618.scope"] != scope {
+				continue // fail closed: never return sandboxes missing or mismatching ton618.scope (TON-273)
 			}
 			all = append(all, w.info())
 		}

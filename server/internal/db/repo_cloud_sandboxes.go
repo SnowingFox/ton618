@@ -129,37 +129,16 @@ func (d *DB) scanCloudSandbox(row pgx.Row) (CloudSandboxRow, error) {
 	return s, nil
 }
 
-// CreateCloudSandbox inserts a new row (state requested) and its "requested" event. A thread
+// CreateCloudSandbox inserts a new row (state requested by default) and its event. A thread
 // that already has a live sandbox returns ErrCloudThreadBusy.
 func (d *DB) CreateCloudSandbox(ctx context.Context, s CloudSandboxRow, ev CloudEventRow) (CloudSandboxRow, error) {
-	meta, _ := json.Marshal(s.Metadata)
-	if s.Metadata == nil {
-		meta = []byte("{}")
-	}
-	if s.State == "" {
-		s.State = protocol.CloudSandboxRequested
-	}
-	if s.Kind == "" {
-		s.Kind = string(protocol.CloudSandboxKindThread)
-	}
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return CloudSandboxRow{}, err
 	}
 	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `INSERT INTO cloud_sandboxes (id, request_id, workspace_id, owner_user_id, kind, thread_id,
-		project_id, first_turn_id, provider, template, started_from, snapshot_ref, size, vcpu, memory_mb, disk_mb,
-		state, state_reason, end_reason, error, metadata, requested_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
-		s.ID, s.RequestID, s.WorkspaceID, s.OwnerUserID, s.Kind, s.ThreadID, s.ProjectID, s.FirstTurnID,
-		s.Provider, s.Template, s.StartedFrom, s.SnapshotRef, s.Size, s.VCPU, s.MemoryMB, s.DiskMB,
-		string(s.State), s.StateReason, s.EndReason, s.Error, meta, nonZeroTime(s.RequestedAt))
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && strings.Contains(pgErr.ConstraintName, "thread_live") {
-			return CloudSandboxRow{}, ErrCloudThreadBusy
-		}
-		return CloudSandboxRow{}, fmt.Errorf("insert cloud sandbox: %w", err)
+	if err := insertCloudSandboxTx(ctx, tx, s); err != nil {
+		return CloudSandboxRow{}, err
 	}
 	ev.SandboxID, ev.WorkspaceID = s.ID, s.WorkspaceID
 	if ev.RequestID == "" {

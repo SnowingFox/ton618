@@ -15,6 +15,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
+const turnSettleWait = 3 * time.Second
+
 type SendResult struct {
 	Turn  *protocol.TurnRecord
 	Steer *protocol.SteerReceipt
@@ -61,7 +63,20 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 				return SendResult{}, err
 			}
 			// The turn finished or closed its input meanwhile: fall through to a normal start.
-			if waitErr := c.waitTurnSettled(ctx, threadID, 3*time.Second); waitErr != nil {
+			if waitErr := c.waitTurnSettled(ctx, threadID, turnSettleWait); waitErr != nil {
+				if ctx.Err() != nil {
+					return SendResult{}, ctx.Err()
+				}
+				return SendResult{}, ErrTurnAlreadyActive
+			}
+		} else if c.IsTurnActive(threadID) {
+			// The active turn cannot accept steering input (its input stream has closed while
+			// finishing): wait briefly for it to release the thread slot before starting a new
+			// turn so follow-ups right at turn completion never hit spurious 409 (TON-283).
+			if waitErr := c.waitTurnSettled(ctx, threadID, turnSettleWait); waitErr != nil {
+				if ctx.Err() != nil {
+					return SendResult{}, ctx.Err()
+				}
 				return SendResult{}, ErrTurnAlreadyActive
 			}
 		}

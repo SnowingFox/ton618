@@ -959,9 +959,10 @@ func main() {
 			if machineController != nil {
 				machineController.Stop(watchStopCtx)
 			}
-			if cloudSvc != nil {
-				cloudSvc.Stop() // sandboxes keep their provider TTLs; the successor reconciles
-			}
+			// Stop background cloud loops/prebuilds so the successor takes them over without
+			// contention, while keeping active turn lease heartbeats alive until drain finishes (TON-271).
+			cloudLife := asCloudLifecycle(cloudSvc)
+			beginCloudDrain(cloudLife)
 			cancelWatchStop()
 			jobManager.Close()
 
@@ -978,56 +979,42 @@ func main() {
 			// Close old WebSocket connections so clients immediately reconnect to the new server.
 			realtimeHub.Close()
 
-			if n := coordinator.ActiveCount(); n > 0 {
-				maxDrain := drainTimeout()
-				logger.Printf("draining %d active turn(s) in background (pid=%d, cap %s); send SIGTERM to force-stop", n, os.Getpid(), maxDrain)
-				drainWaitCtx, cancelDrainWait := context.WithTimeout(context.Background(), maxDrain)
+			drainTurnsThenStopCloud(coordinator, cloudLife, drainTimeout(), func(drainWaitCtx context.Context, cancelDrainWait context.CancelFunc) {
 				replacements := 0
-				go func() {
-					for {
-						select {
-						case <-sigTermCh:
-							logger.Printf("received termination signal while draining; ending remaining turns (resumable)...")
-							cancelDrainWait()
-							return
-						case <-ds.child.Exited:
-							// A clean exit means it was asked to stop (systemctl stop/restart, which
-							// starts the next one itself). A crash (signal, non-zero exit) while we
-							// drain: we are its parent, so systemd does not see it die and nobody
-							// would serve until we exit; put a fresh generation on the port ourselves
-							// (it reports itself as the unit's main process).
-							if st := ds.child.State(); st != nil && st.Success() {
-								logger.Printf("successor pid %d stopped; still draining", ds.child.PID)
-								return
-							}
-							logger.Printf("successor pid %d crashed (%v) while draining", ds.child.PID, ds.child.State())
-							if replacements >= 3 {
-								logger.Printf("successor keeps exiting; not starting another")
-								return
-							}
-							replacements++
-							next, err := respawnSuccessor(cfg.Addr, execPath)
-							if err != nil {
-								logger.Printf("could not start a replacement: %v", err)
-								return
-							}
-							logger.Printf("replacement successor pid %d is serving", next.PID)
-							ds.child = next
-						case <-drainWaitCtx.Done():
+				for {
+					select {
+					case <-sigTermCh:
+						logger.Printf("received termination signal while draining; ending remaining turns (resumable)...")
+						cancelDrainWait()
+						return
+					case <-ds.child.Exited:
+						// A clean exit means it was asked to stop (systemctl stop/restart, which
+						// starts the next one itself). A crash (signal, non-zero exit) while we
+						// drain: we are its parent, so systemd does not see it die and nobody
+						// would serve until we exit; put a fresh generation on the port ourselves
+						// (it reports itself as the unit's main process).
+						if st := ds.child.State(); st != nil && st.Success() {
+							logger.Printf("successor pid %d stopped; still draining", ds.child.PID)
 							return
 						}
+						logger.Printf("successor pid %d crashed (%v) while draining", ds.child.PID, ds.child.State())
+						if replacements >= 3 {
+							logger.Printf("successor keeps exiting; not starting another")
+							return
+						}
+						replacements++
+						next, err := respawnSuccessor(cfg.Addr, execPath)
+						if err != nil {
+							logger.Printf("could not start a replacement: %v", err)
+							return
+						}
+						logger.Printf("replacement successor pid %d is serving", next.PID)
+						ds.child = next
+					case <-drainWaitCtx.Done():
+						return
 					}
-				}()
-				if err := coordinator.WaitAllIdle(drainWaitCtx); err != nil {
-					if errors.Is(err, context.DeadlineExceeded) {
-						logger.Printf("drain cap %s reached with %d turn(s) still running; ending them (resumable)", maxDrain, coordinator.ActiveCount())
-					}
-					forceCtx, cancelForce := context.WithTimeout(context.Background(), 15*time.Second)
-					coordinator.Shutdown(forceCtx)
-					cancelForce()
 				}
-				cancelDrainWait()
-			}
+			}, logger)
 
 			// Flush any debounced crew-to-bot wakes to the active generation BEFORE closing
 			// the drain server socket, and pause briefly so the framed NDJSON writes flush.
@@ -1148,31 +1135,6 @@ func runSecretsCommand(cmd string, cfg config.Config, logger *log.Logger) int {
 	return 0
 }
 
-// drainStart hands a finished reload to the main loop: the drain server this process now
-// serves its draining turns on, and the successor that took over the listener.
-type drainStart struct {
-	srv   *hotreload.DrainServer
-	child *hotreload.Child
-}
-
-// respawnSuccessor binds addr afresh (the dead successor released it) and starts a new
-// generation on it. The child binds its own machine listener (cold path).
-func respawnSuccessor(addr, execPath string) (*hotreload.Child, error) {
-	var ln net.Listener
-	var err error
-	for i := 0; i < 25; i++ {
-		if ln, err = net.Listen("tcp", addr); err == nil {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("listen %s: %w", addr, err)
-	}
-	defer ln.Close() // the child holds its own copy
-	return hotreload.SpawnChild(execPath, os.Args[1:], ln, nil, "", nil, 25*time.Second)
-}
-
 // peerTurnTokens adapts PeerHub (raw principal JSON) to auth.TurnTokenPeers.
 type peerTurnTokens struct{ hub *hotreload.PeerHub }
 
@@ -1186,20 +1148,6 @@ func (p peerTurnTokens) LookupTurnToken(ctx context.Context, hash string) (auth.
 		return auth.Principal{}, time.Time{}, false
 	}
 	return pr, expires, true
-}
-
-// defaultDrainTimeout caps how long a draining generation waits for its turns (TON-145).
-// Turns still running then end as cancelled/server_restarted: resumable, and the UI offers
-// Retry. TON618_DRAIN_TIMEOUT overrides it (a Go duration, e.g. 45m).
-const defaultDrainTimeout = 30 * time.Minute
-
-func drainTimeout() time.Duration {
-	if raw := strings.TrimSpace(os.Getenv("TON618_DRAIN_TIMEOUT")); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-			return d
-		}
-	}
-	return defaultDrainTimeout
 }
 
 // modelSources lists the model catalog sources. The built-in Official catalog

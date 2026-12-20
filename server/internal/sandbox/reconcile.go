@@ -226,9 +226,17 @@ func (s *Service) killOrphans(ctx context.Context, known map[string]map[string]b
 			if known[e.row.ID][info.Ref] {
 				continue
 			}
-			// Created in the last moments by a create still in flight? Its row is creating and
-			// has no ref yet; give it StuckAfter.
+			// Defense in depth (TON-273): never kill a sandbox unless its metadata explicitly
+			// carries this server's scope.
+			if info.Metadata["ton618.scope"] != s.scope {
+				continue
+			}
+			// Created in the last moments by a create still in flight, or an admin connectivity
+			// test sandbox (ton618.kind="test", no DB row): give it StuckAfter before reaping.
 			if !info.StartedAt.IsZero() && now.Sub(info.StartedAt) < s.cfg.StuckAfter {
+				if info.Metadata["ton618.kind"] == "test" {
+					continue
+				}
 				if id := info.Metadata["ton618.sandbox"]; id != "" {
 					if r, err := s.db.GetCloudSandbox(ctx, id); err == nil && r.State == protocol.CloudSandboxCreating {
 						continue
@@ -368,19 +376,18 @@ func (s *Service) DeleteReleasedSnapshots() {
 	if s == nil || s.db == nil {
 		return
 	}
-	// Stop takes mu before waiting; never register work after that point.
+	// StopLoops takes mu before waiting; never register work after that point.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	select {
-	case <-s.stop:
+	if s.loopsStopped {
 		return
-	default:
 	}
 	s.deleteDirty = true
 	if s.deletingSnaps {
 		return
 	}
 	s.deletingSnaps = true
+	delCtx := s.loopCtx
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -393,31 +400,20 @@ func (s *Service) DeleteReleasedSnapshots() {
 			}
 			s.deleteDirty = false
 			s.mu.Unlock()
-			select {
-			case <-s.stop:
+			if delCtx.Err() != nil {
 				s.mu.Lock()
 				s.deletingSnaps = false
 				s.mu.Unlock()
 				return
-			default:
 			}
-			s.runReleasedSnapshotDeletes()
+			s.runReleasedSnapshotDeletes(delCtx)
 		}
 	}()
 }
 
-func (s *Service) runReleasedSnapshotDeletes() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+func (s *Service) runReleasedSnapshotDeletes(baseCtx context.Context) {
+	ctx, cancel := context.WithTimeout(baseCtx, 2*time.Minute)
 	defer cancel()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-s.stop:
-			cancel()
-		case <-done:
-		}
-	}()
 	// One pass at a time across servers: the reconcile lock (always runs without one, in tests).
 	// If another pass currently holds the lock, wait briefly for it rather than dropping the kick.
 	l, ok := s.db.(ReconcileLocker)

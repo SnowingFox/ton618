@@ -24,6 +24,9 @@ type Store interface {
 	CountLiveCloudSandboxesByService(ctx context.Context) (map[string]int, error)
 
 	CreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, ev db.CloudEventRow) (db.CloudSandboxRow, error)
+	AdmitCreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, maxWorkspaceRunning int, candidates []db.CloudServiceAdmission, evRequested, evCreating db.CloudEventRow) (db.CloudAdmissionOutcome, error)
+	ClaimNextCloudService(ctx context.Context, id string, expectVersion int64, candidates []db.CloudServiceAdmission) (db.CloudSandboxRow, bool, error)
+	AdmitResumeCloudSandbox(ctx context.Context, id string, expectVersion int64, workspaceID, serviceID string, maxWorkspaceRunning, maxServiceRunning int, evResuming db.CloudEventRow) (db.CloudAdmissionOutcome, error)
 	GetCloudSandbox(ctx context.Context, id string) (db.CloudSandboxRow, error)
 	GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
 	TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
@@ -175,8 +178,11 @@ type Service struct {
 	setup          SetupRunner
 	saver          WorkSaver
 
-	stop chan struct{}
-	wg   sync.WaitGroup
+	stop         chan struct{}
+	loopCtx      context.Context
+	loopCancel   context.CancelFunc
+	loopsStopped bool
+	wg           sync.WaitGroup
 }
 
 // New builds a Service. Call LoadServices before use and Start to run its loops.
@@ -190,13 +196,14 @@ func New(o Options) *Service {
 	if len(o.DaemonCommand) == 0 {
 		o.DaemonCommand = []string{"ton618-daemon", "sandbox"}
 	}
+	loopCtx, loopCancel := context.WithCancel(context.Background())
 	return &Service{db: o.Store, cfg: o.Config, factories: o.Factories, billing: o.Billing, tokens: o.Tokens, nodes: o.Nodes,
 		scope: o.Scope, serverWS: o.ServerWSURL, publicURLMissing: o.PublicURLMissing, onSandbox: o.OnSandbox, onSnapshot: o.OnSnapshot,
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
 		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary,
 		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{},
 		threadLocks: map[string]*threadLock{}, sandboxOpLocks: map[string]*opLock{}, building: map[string]bool{},
-		stop: make(chan struct{})}
+		stop: make(chan struct{}), loopCtx: loopCtx, loopCancel: loopCancel}
 }
 
 func (s *Service) now() time.Time { return s.clock() }
@@ -355,16 +362,23 @@ func (s *Service) InvalidateConn(sandboxID string) {
 	s.dropConn(sandboxID)
 }
 
-// Start runs the policy/reconcile, health and expiry loops until Stop.
+// Start runs the policy/reconcile, health and expiry loops until StopLoops or Stop.
 func (s *Service) Start() {
+	s.mu.Lock()
+	if s.loopsStopped {
+		s.mu.Unlock()
+		return
+	}
+	ctx := s.loopCtx
 	s.wg.Add(2)
+	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
-		s.loop(s.cfg.HealthEvery, func(ctx context.Context) { s.HealthCheckAll(ctx) })
+		s.loop(ctx, s.cfg.HealthEvery, func(ctx context.Context) { s.HealthCheckAll(ctx) })
 	}()
 	go func() {
 		defer s.wg.Done()
-		s.loop(s.cfg.ReconcileEvery, s.reconcileLeader)
+		s.loop(ctx, s.cfg.ReconcileEvery, s.reconcileLeader)
 	}()
 }
 
@@ -387,16 +401,16 @@ func (s *Service) reconcileLeader(ctx context.Context) {
 	}
 }
 
-func (s *Service) loop(every time.Duration, fn func(context.Context)) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() { <-s.stop; cancel() }()
+func (s *Service) loop(ctx context.Context, every time.Duration, fn func(context.Context)) {
+	if ctx.Err() != nil {
+		return
+	}
 	fn(ctx)
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
-		case <-s.stop:
+		case <-ctx.Done():
 			return
 		case <-t.C:
 			fn(ctx)
@@ -404,19 +418,30 @@ func (s *Service) loop(every time.Duration, fn func(context.Context)) {
 	}
 }
 
-// Stop ends the loops (sandboxes keep their provider TTLs and act on their own).
-func (s *Service) Stop() {
-	select {
-	case <-s.stop:
-	default:
+// StopLoops cancels background loops (reconciler, health checks, in-flight prebuilds and
+// released-snapshot deletes) and waits for them to exit while leaving active turn lease
+// heartbeats running. Hot reload calls StopLoops before draining turns, then Stop once
+// coordinator.WaitAllIdle finishes (TON-271).
+func (s *Service) StopLoops() {
+	s.mu.Lock()
+	if !s.loopsStopped {
+		s.loopsStopped = true
 		close(s.stop)
+		s.loopCancel()
 	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}
+
+// Stop ends background loops and stops any remaining turn lease heartbeats (sandboxes keep their
+// provider TTLs and act on their own).
+func (s *Service) Stop() {
+	s.StopLoops()
 	s.mu.Lock()
 	for _, l := range s.leases {
 		l.stopHeartbeat()
 	}
 	s.mu.Unlock()
-	s.wg.Wait()
 }
 
 // SandboxRow returns a sandbox's record.
