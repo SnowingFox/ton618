@@ -57,7 +57,6 @@ packages/views/settings/mcp-settings.tsx 868
 packages/views/settings/models/connections-section.tsx 1103
 packages/views/settings/signin-page.tsx 633
 packages/views/settings/workspace-settings.tsx 647
-packages/views/shell/sidebar.tsx 1425
 packages/views/thread/cloud-footer.tsx 662
 packages/views/thread/git-diff-drawer.tsx 1066
 packages/views/thread/inbound-message.tsx 669
