@@ -48,10 +48,11 @@ type Coordinator struct {
 	onMessagesDropped     func(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string)
 	peers                 PeerProxy
 	tonProbe              tonCLIProbe
-	cliBundle             cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
-	cliSync               cliSyncer        // per machine: which CLI bundle is installed
-	checkouts             projectCheckouts // per foreign target: where a project's repo is checked out
-	cloneTokens           CloneTokenSource // GitHub App tokens for device/machine clones (optional)
+	cliBundle             cliBundleSource         // `ton` CLI synced to cloud machines (SetCLIBundlePath)
+	cliSync               cliSyncer               // per machine: which CLI bundle is installed
+	checkouts             projectCheckouts        // per foreign target: where a project's repo is checked out
+	cloneTokens           CloneTokenSource        // GitHub App tokens for device/machine clones (optional)
+	projectCloneTokens    ProjectCloneTokenSource // project-aware clone tokens (GitHub App + GitLab/self-hosted creator tokens)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
 	crewWakeForward       func(botID, message string, source *protocol.MessageSource)

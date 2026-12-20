@@ -56,7 +56,7 @@ type Config struct {
 	OfficialGateway        OfficialGatewayConfig
 	SecretKey              string // TON618_SECRET_KEY: AES key material for stored connector secrets (default derived + persisted)
 	SecretKeyFile          string // TON618_SECRET_KEY_FILE: generated key used when SecretKey is empty (default ~/.ton618/secret.key, 0600)
-	GitHubAllowed          string // TON618_GITHUB_ALLOWED: GitHub logins and org:<name> allowed to sign in (empty: only the first user, who becomes the owner)
+	GitHubAllowed string // TON618_GITHUB_ALLOWED: GitHub logins and org:<name> allowed to sign in (empty: only the first user, who becomes the owner)
 	BillingDefaultPlan     string // TON618_BILLING_DEFAULT_PLAN: plan a never-changed free workspace starts on (default "lite" in local auth mode, none otherwise; "free" disables)
 	// BillingInstantTopUp (TON618_BILLING_INSTANT_TOPUP=1) lets self-serve checkout grant credits
 	// and plans without Stripe, for local development. Ignored unless BillingInstantTopUpError

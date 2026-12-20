@@ -211,9 +211,36 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 		}
 	case repoURL != "":
 		wsID := s.callerWorkspaceID(r)
-		cloned, viaApp, cerr := s.cloneWithAppToken(ctx, execTarget, wsID, repoURL, path, proj.DefaultBranch)
-		if !viaApp {
-			cloned, cerr = target.CloneRepo(ctx, execTarget, repoURL, path, proj.DefaultBranch)
+		uid := s.callerUserID(r)
+		var candUIDs []string
+		if uid != "" {
+			candUIDs = append(candUIDs, uid)
+		}
+		if proj.ShareCreatorGitToken {
+			if creatorID := s.verifiedWorkspaceUser(ctx, wsID, proj.CreatedByUserID); creatorID != "" && creatorID != uid {
+				candUIDs = append(candUIDs, creatorID)
+			}
+		}
+		// Try the caller's own token first; only fall back to the verified project creator's token
+		// when the creator explicitly enabled ShareCreatorGitToken on this project.
+		var cloned string
+		var cerr error
+		clonedOK := false
+		for _, candUID := range candUIDs {
+			p, viaToken, err := s.cloneWithHostToken(ctx, execTarget, wsID, candUID, repoURL, path, proj.DefaultBranch)
+			if !viaToken {
+				continue
+			}
+			if err == nil {
+				cloned, cerr, clonedOK = p, nil, true
+				break
+			}
+			cerr = err
+		}
+		if !clonedOK {
+			if cerr == nil {
+				cloned, cerr = target.CloneRepo(ctx, execTarget, repoURL, path, proj.DefaultBranch)
+			}
 		}
 		if cerr != nil {
 			writeError(w, http.StatusBadGateway, "clone_failed", cerr.Error())

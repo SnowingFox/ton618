@@ -428,7 +428,7 @@ func TestHandleNodeFrameDispatch(t *testing.T) {
 
 	// node.credential → grants broker with the repo resource and principals.
 	reply, err := srv.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{
-		Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: "t1",
+		Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: "t1", Action: "write",
 	}))
 	if err != nil {
 		t.Fatalf("credential: %v", err)
@@ -454,8 +454,11 @@ func TestHandleNodeFrameDispatch(t *testing.T) {
 	if _, err := srv.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{Protocol: "https", Host: "github.com"})); err == nil {
 		t.Fatal("missing repo path accepted")
 	}
+	if _, err := srv.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{Protocol: "https", Host: "github.com", Path: "a/b", Action: ""})); err == nil {
+		t.Fatal("empty action accepted")
+	}
 	denying := NewServer(Dependencies{})
-	if _, err := denying.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{Protocol: "https", Host: "github.com", Path: "a/b"})); err == nil || !strings.Contains(err.Error(), "denied") {
+	if _, err := denying.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{Protocol: "https", Host: "github.com", Path: "a/b", Action: "read"})); err == nil || !strings.Contains(err.Error(), "denied") {
 		t.Fatalf("NoopBroker must deny, got %v", err)
 	}
 	if _, err := srv.HandleNodeFrame(id, node.Frame{Type: "node.unknown"}); err == nil {
@@ -498,7 +501,7 @@ func TestNodeFramesOverWebSocket(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	cred, err := client.RequestCredential(ctx, node.CredentialRequestPayload{Protocol: "https", Host: "github.com", Path: "acme/widgets"})
+	cred, err := client.RequestCredential(ctx, node.CredentialRequestPayload{Protocol: "https", Host: "github.com", Path: "acme/widgets", Action: "read"})
 	if err != nil || cred.Password != "ghs_fake" {
 		t.Fatalf("credential over ws = %+v, %v", cred, err)
 	}

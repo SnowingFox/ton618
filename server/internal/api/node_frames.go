@@ -320,7 +320,9 @@ func (s *Server) isSideThreadRequest(ctx context.Context, workspaceID, threadID 
 func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialRequestPayload) (node.CredentialResultPayload, error) {
 	host := strings.ToLower(strings.TrimSpace(req.Host))
 	if host != "github.com" && host != "www.github.com" {
-		return node.CredentialResultPayload{}, fmt.Errorf("no connector for %s", req.Host)
+		// TON-230: GitLab.com and self-hosted GitLab-compatible hosts use the project creator's
+		// sealed token, strictly pinned to the requesting sandbox/machine thread's project repo.
+		return s.brokerNonGitHubCredential(id, req)
 	}
 	if p := strings.TrimSpace(req.Protocol); p != "" && p != "https" {
 		return node.CredentialResultPayload{}, fmt.Errorf("unsupported protocol %q", req.Protocol)
@@ -336,8 +338,12 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action != string(grants.ActionRead) && action != string(grants.ActionWrite) {
+		return node.CredentialResultPayload{}, errors.New("unrecognized git operation action; credential requests must specify read or write")
+	}
 	sideThread := s.isSideThreadRequest(ctx, workspaceID, req.ThreadID)
-	if sideThread && strings.EqualFold(strings.TrimSpace(req.Action), string(grants.ActionWrite)) {
+	if sideThread && action != string(grants.ActionRead) {
 		return node.CredentialResultPayload{}, errors.New("side threads are read-only and cannot receive write credentials")
 	}
 	var principals []grants.PrincipalRef

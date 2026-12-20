@@ -119,11 +119,14 @@ const (
 	PullRequestClosed PullRequestState = "closed"
 )
 
-// PullRequestInfo describes a GitHub Pull Request associated with a repo or branch.
+// PullRequestInfo describes a GitHub Pull Request or GitLab Merge Request associated with a repo or branch.
 type PullRequestInfo struct {
 	Number         int              `json:"number"`
 	Repo           string           `json:"repo,omitempty"`
 	FullRepo       string           `json:"fullRepo,omitempty"`
+	HostKind       string           `json:"hostKind,omitempty"` // github | gitlab
+	Host           string           `json:"host,omitempty"`     // e.g. github.com, gitlab.com, git.example.com
+	Kind           string           `json:"kind,omitempty"`     // pr | mr
 	Title          string           `json:"title,omitempty"`
 	URL            string           `json:"url"`
 	State          PullRequestState `json:"state"`

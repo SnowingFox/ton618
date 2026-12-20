@@ -1,6 +1,6 @@
 /** Settings → Integrations (GET /api/integrations, /api/integrations/github). */
 
-export type IntegrationId = "github" | "lark" | "mcp" | (string & {});
+export type IntegrationId = "github" | "git_hosts" | "lark" | "mcp" | (string & {});
 
 export type IntegrationStatus =
   | "connected"
@@ -86,3 +86,120 @@ export interface SyncGitHubIntegrationResult {
   installations: GitHubIntegrationInstallation[];
   needsUserAuth: boolean;
 }
+
+/** Per-user sealed credentials for GitLab.com and self-hosted GitLab-compatible git hosts (TON-230). */
+export type GitHostKind = "github" | "gitlab" | "git";
+export type GitHostTokenKind = "pat" | "oauth";
+
+export interface GitHostToken {
+  id: string;
+  host: string;
+  hostKind: "gitlab" | "git" | (string & {});
+  tokenKind: GitHostTokenKind | (string & {});
+  accountLogin?: string;
+  accountEmail?: string;
+  gitUsername?: string;
+  tokenHint?: string;
+  scopes: string[];
+  allowSandbox?: boolean;
+  expiresAt?: string;
+  lastVerifiedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveGitHostTokenInput {
+  host: string;
+  hostKind?: "gitlab" | "git";
+  tokenKind?: GitHostTokenKind;
+  token: string;
+  refreshToken?: string;
+  gitUsername?: string;
+  allowSandbox?: boolean;
+  verify?: boolean;
+}
+
+export interface SaveGitHostTokenResult {
+  token: GitHostToken;
+  version?: string;
+}
+
+export interface TestGitHostTokenResult {
+  ok: boolean;
+  token: GitHostToken;
+  version?: string;
+  message?: string;
+}
+
+export interface GitHostRepoRef {
+  hostKind: GitHostKind;
+  host: string;
+  repoPath: string;
+  owner: string;
+  name: string;
+  httpsUrl: string;
+  webUrl: string;
+  apiBaseUrl?: string;
+  scheme?: string;
+}
+
+export interface GitHostProbeResult {
+  host: string;
+  hostKind: GitHostKind;
+  detected: boolean;
+  apiBaseUrl?: string;
+  version?: string;
+  authRequired?: boolean;
+}
+
+export interface GitHostDetectResult {
+  ref: GitHostRepoRef;
+  hasToken: boolean;
+  tokenHost?: string;
+  accountLogin?: string;
+  cloudReady: boolean;
+  probe?: GitHostProbeResult;
+}
+
+export interface CreateGitHostPullInput {
+  repoUrl?: string;
+  repo?: string;
+  threadId?: string;
+  projectId?: string;
+  head: string;
+  base: string;
+  title: string;
+  body?: string;
+  draft?: boolean;
+}
+
+export interface GitHostChangeRequest {
+  number: number;
+  hostKind: GitHostKind;
+  host: string;
+  kind: "pr" | "mr" | (string & {});
+  repoPath: string;
+  repoName: string;
+  title: string;
+  htmlUrl: string;
+  state: string;
+  draft: boolean;
+  merged: boolean;
+  headRef: string;
+  headSha?: string;
+  baseRef: string;
+  updatedAt?: string;
+  checksState?: string;
+  author?: string;
+  mergedAt?: string;
+  closedAt?: string;
+}
+
+export interface CreateGitHostPullResult {
+  pullRequest: GitHostChangeRequest;
+  repo: string;
+  host: string;
+  hostKind: GitHostKind;
+  via: string;
+}
+

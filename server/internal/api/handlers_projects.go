@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -50,6 +51,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		// Folders (TON-194): several existing folders on the target, in order. The first is the
 		// primary (cwd when cwd is empty); the rest are extra folders. At most MaxProjectFolders.
 		Folders []string `json:"folders"`
+		// ShareCreatorGitToken (TON-230): explicit creator opt-in to share their sealed non-GitHub
+		// token for read-only clones/fetches/MR lists with workspace teammates. Default false.
+		ShareCreatorGitToken bool `json:"shareCreatorGitToken"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -171,25 +175,49 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 
 	if cloud {
 		if repoURL == "" {
-			writeError(w, http.StatusBadRequest, "validation_error", "a cloud project needs a GitHub repository")
+			writeError(w, http.StatusBadRequest, "validation_error", "a cloud project needs a Git repository URL")
 			return
 		}
-		slug := githubapp.RepoSlugFromURL(repoURL)
-		if slug == "" {
-			writeError(w, http.StatusBadRequest, "validation_error", "a cloud project needs a github.com repository")
-			return
-		}
-		if s.appRepoReady(ctx, wsID, slug) {
-			if info, err := s.github.RepoInfo(ctx, wsID, slug); err == nil {
-				repoURL = "https://github.com/" + info.FullName + ".git"
-				if defaultBranch == "" {
-					defaultBranch = info.DefaultBranch
+		if slug := githubapp.RepoSlugFromURL(repoURL); slug != "" {
+			if s.appRepoReady(ctx, wsID, slug) {
+				if info, err := s.github.RepoInfo(ctx, wsID, slug); err == nil {
+					repoURL = "https://github.com/" + info.FullName + ".git"
+					if defaultBranch == "" {
+						defaultBranch = info.DefaultBranch
+					}
+				}
+			} else if s.github != nil && s.github.Configured(ctx) {
+				writeError(w, http.StatusConflict, "github_app_missing",
+					"The ton618 GitHub App doesn't cover "+slug+" yet. Connect GitHub, or add the repository to the installation.")
+				return
+			}
+		} else {
+			// TON-230: GitLab.com and self-hosted GitLab-compatible hosts run in cloud sandboxes
+			// via native git over HTTPS + the project creator's sealed token.
+			authCtx := githost.AuthContext{
+				WorkspaceID:          wsID,
+				ProjectCreatorUserID: s.callerUserID(r),
+				ActingUserID:         s.callerUserID(r),
+				AllowAnonymous:       true,
+			}
+			ref, prov, rerr := s.gitHostRegistry().Resolve(ctx, repoURL, authCtx)
+			if rerr != nil {
+				writeError(w, http.StatusBadRequest, "validation_error",
+					"a cloud project needs a github.com repository, a gitlab.com repository, or a self-hosted git host with a saved token")
+				return
+			}
+			// Always canonicalize cloud checkouts to HTTPS (sandboxes authenticate via HTTPS credential broker).
+			repoURL = ref.HTTPSURL
+			if prov != nil && ref.HostKind == githost.HostGitLab {
+				if info, ierr := prov.RepoInfo(ctx, ref, authCtx); ierr == nil {
+					if info.CloneURL != "" {
+						repoURL = info.CloneURL
+					}
+					if defaultBranch == "" && info.DefaultBranch != "" {
+						defaultBranch = info.DefaultBranch
+					}
 				}
 			}
-		} else if s.github != nil && s.github.Configured(ctx) {
-			writeError(w, http.StatusConflict, "github_app_missing",
-				"The ton618 GitHub App doesn't cover "+slug+" yet. Connect GitHub, or add the repository to the installation.")
-			return
 		}
 		cwd = ""
 	} else {
@@ -251,10 +279,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline. Add the project on a cloud machine instead, or reconnect the device.")
 				return
 			}
-			// The App's one-shot token first (private repos without any login on the device);
-			// a repository the App doesn't cover clones with the device's own credentials.
-			clonedPath, viaApp, err := s.cloneWithAppToken(ctx, execTarget, wsID, repoURL, cwd, defaultBranch)
-			if !viaApp {
+			// The App's one-shot token first (GitHub), then a user's sealed token (GitLab /
+			// self-hosted HTTPS); repositories neither covers clone with the device's own credentials.
+			clonedPath, viaToken, err := s.cloneWithHostToken(ctx, execTarget, wsID, s.callerUserID(r), repoURL, cwd, defaultBranch)
+			if !viaToken {
 				clonedPath, err = target.CloneRepo(ctx, execTarget, repoURL, cwd, defaultBranch)
 			}
 			if err != nil {
@@ -303,9 +331,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Name:            name,
 		Slug:            strings.TrimSpace(in.Slug),
 		Description:     strings.TrimSpace(in.Description),
-		Cwd:             cwd,
-		RepoURL:         repoURL,
-		DefaultBranch:   defaultBranch,
+		Cwd:                  cwd,
+		RepoURL:              repoURL,
+		CreatedByUserID:      s.callerUserID(r),
+		ShareCreatorGitToken: in.ShareCreatorGitToken,
+		DefaultBranch:        defaultBranch,
 		DefaultHarness:  in.DefaultHarness,
 		DefaultModelKey: strings.TrimSpace(in.DefaultModelKey),
 		DefaultRouteID:  strings.TrimSpace(in.DefaultRouteID),
@@ -405,9 +435,11 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		Instructions    *string             `json:"instructions"`
 		Color           *string             `json:"color"`
 		IssuePrefix     *string             `json:"issuePrefix"`
-		Archived        *bool               `json:"archived"`
+		Archived *bool `json:"archived"`
 		// SortOrder moves the project to this 1-based sidebar position; the others are renumbered.
 		SortOrder *int `json:"sortOrder"`
+		// ShareCreatorGitToken (TON-230): only the project creator may toggle sharing their token.
+		ShareCreatorGitToken *bool `json:"shareCreatorGitToken"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -480,6 +512,16 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Archived != nil {
 		existing.Archived = *in.Archived
+	}
+	if in.ShareCreatorGitToken != nil && *in.ShareCreatorGitToken != existing.ShareCreatorGitToken {
+		callerUID := s.callerUserID(r)
+		isCreator := existing.CreatedByUserID != "" && callerUID == existing.CreatedByUserID
+		if s.cfg.AuthMode == "jwt" && !isCreator {
+			writeError(w, http.StatusForbidden, "forbidden", "only the project creator can change creator git token sharing")
+			return
+		}
+		existing.ShareCreatorGitToken = *in.ShareCreatorGitToken
+		s.forgetWorkspaceHostPRCache(existing.WorkspaceID)
 	}
 	if projectSharedConfigChanged(before, existing) && !s.requireWorkspaceConfigAdmin(w, r) {
 		return

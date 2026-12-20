@@ -109,6 +109,32 @@ func RepoFromCredentialPath(path string) string {
 	return parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")
 }
 
+// FullRepoPathFromCredentialPath normalises a git credential path while preserving nested
+// namespaces (`group/subgroup/repo.git` → `group/subgroup/repo`, stripping trailing `.git` or
+// git smart-HTTP suffixes like `/info/refs` and `/git-upload-pack`). Returns "" when invalid.
+func FullRepoPathFromCredentialPath(path string) string {
+	p := strings.Trim(strings.TrimSpace(path), "/")
+	if p == "" {
+		return ""
+	}
+	for _, sfx := range []string{"/info/refs", "/git-upload-pack", "/git-receive-pack"} {
+		if idx := strings.Index(p, sfx); idx > 0 {
+			p = p[:idx]
+		}
+	}
+	p = strings.TrimSuffix(strings.Trim(p, "/"), ".git")
+	parts := strings.Split(p, "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return ""
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // socketRequest is one newline-delimited JSON request on the daemon socket.
 type socketRequest struct {
 	Op          string                     `json:"op"` // "credential" | "git_identity"

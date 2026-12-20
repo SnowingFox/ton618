@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -503,13 +502,17 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
-	// The GitHub App first (server-side, no gh, no online device); the gh CLI on the project's
-	// target stays the fallback for repositories no installation covers.
+	// The GitHub App first (server-side, no gh, no online device); GitLab / self-hosted hosts via
+	// the project creator's sealed token next; the gh CLI on the project's target stays the fallback.
 	if slug := projectRepoSlug(proj); slug != "" {
 		if prs, aerr := s.appRepoPRs(r.Context(), proj.WorkspaceID, slug, refresh); aerr == nil {
 			writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: slug, PullRequests: prs})
 			return
 		}
+	}
+	if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.callerUserID(r), refresh); ok {
+		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: repo, PullRequests: prs})
+		return
 	}
 	if isCloudProject(proj) {
 		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: projectRepoSlug(proj), PullRequests: []protocol.PullRequestInfo{}})
@@ -548,8 +551,8 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 		}
 		cancel()
 	}
-	// The project's repository through the GitHub App: works while the machine sleeps and
-	// with no gh anywhere.
+	// The project's repository through the GitHub App or GitLab provider: works while the machine
+	// sleeps and with no gh anywhere.
 	if thread.ProjectID != "" {
 		if proj, perr := s.db.GetProject(r.Context(), thread.ProjectID); perr == nil {
 			if slug := projectRepoSlug(proj); slug != "" {
@@ -558,6 +561,11 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 						BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
 					return
 				}
+			}
+			if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.callerUserID(r), refresh); ok {
+				writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: repo,
+					BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
+				return
 			}
 		}
 	}
@@ -576,32 +584,6 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 		BranchPR:     matchBranchPR(prs, branch),
 		PullRequests: prs,
 	})
-}
-
-// botPRLinkKeys returns the match keys of a PR link: its normalized URL and, when known, the
-// lowercased owner/repo#number.
-func botPRLinkKeys(link db.BotLinkedPR) []string {
-	keys := make([]string, 0, 3)
-	if u := normalizePRURLKey(link.PRURL); u != "" {
-		keys = append(keys, u)
-	}
-	if repo := strings.TrimSpace(link.Repo); strings.Contains(repo, "/") && link.PRNumber > 0 {
-		keys = append(keys, prRepoNumberKey(repo, link.PRNumber))
-	}
-	if m := ghPRURLRe.FindStringSubmatch(strings.TrimSpace(link.PRURL)); len(m) >= 4 {
-		if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
-			keys = append(keys, prRepoNumberKey(m[1]+"/"+m[2], n))
-		}
-	}
-	return keys
-}
-
-func normalizePRURLKey(u string) string {
-	return strings.ToLower(strings.TrimRight(strings.TrimSpace(u), "/"))
-}
-
-func prRepoNumberKey(fullRepo string, number int) string {
-	return strings.ToLower(strings.TrimSpace(fullRepo)) + "#" + strconv.Itoa(number)
 }
 
 // isSharedBranchName reports whether branch is a default or long-lived shared branch (develop,
@@ -766,7 +748,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		}
 		repo := ""
 		if info, iErr := s.db.GetProjectRepoInfo(ctx, projectID); iErr == nil {
-			repo, _ = parseGitHubRepoFromURL(info.RepoURL)
+			repo = repoPathFromRemoteURL(info.RepoURL)
 		}
 		projectRepoCache[projectID] = repo
 		return repo
@@ -807,9 +789,14 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	seenPRs := make(map[string]bool)
 	combined := make([]protocol.PullRequestInfo, 0)
 
-	// Every project repository the bot and its crew work in, through the GitHub App first.
+	// Every GitHub project repository the bot and its crew work in, through the GitHub App first.
 	appRepos := map[string]bool{}
-	addAppPRs := func(slug string) {
+	addAppPRs := func(projectID string) {
+		proj, ok := getProject(projectID)
+		if !ok {
+			return
+		}
+		slug := projectRepoSlug(proj)
 		key := strings.ToLower(slug)
 		if slug == "" || appRepos[key] {
 			return
@@ -820,17 +807,20 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, pr := range prs {
-			prKey := strings.ToLower(strings.TrimSpace(pr.FullRepo)) + "#" + strconv.Itoa(pr.Number)
-			if !seenPRs[prKey] {
+			if prKey := prDedupKey(pr); !seenPRs[prKey] {
 				seenPRs[prKey] = true
 				combined = append(combined, pr)
 			}
 		}
 	}
-	addAppPRs(projectRepo(bot.ProjectID))
-	for _, cb := range crewBranches {
-		addAppPRs(cb.repo)
+	projectIDs := make([]string, 0, len(crew)+1)
+	projectIDs = append(projectIDs, bot.ProjectID)
+	addAppPRs(bot.ProjectID)
+	for _, th := range crew {
+		projectIDs = append(projectIDs, th.ProjectID)
+		addAppPRs(th.ProjectID)
 	}
+	combined = s.appendBotHostMRs(ctx, s.callerUserID(r), projectIDs, getProject, refresh, seenPRs, combined)
 
 	rootRepo := make(map[string]string, len(roots))
 	for _, root := range roots {
@@ -841,10 +831,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		prs, repo := s.fetchRepoPRs(ctx, root.targetID, root.cwd, refresh)
 		rootRepo[root.targetID+"\x00"+root.cwd] = repo
 		for _, pr := range prs {
-			prKey := strings.ToLower(strings.TrimSpace(pr.FullRepo)) + "#" + strconv.Itoa(pr.Number)
-			if strings.TrimSpace(pr.FullRepo) == "" {
-				prKey = strings.TrimSpace(pr.URL)
-			}
+			prKey := prDedupKey(pr)
 			if seenPRs[prKey] {
 				continue
 			}

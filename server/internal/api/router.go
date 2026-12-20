@@ -30,6 +30,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/hotreload"
@@ -126,6 +127,8 @@ type Server struct {
 	modelGateway *gateway.ModelGateway
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP & Mailer; flow state lives in kv (or flowState).
 	github      *githubapp.Platform
+	gitHostsMu  sync.RWMutex
+	gitHosts    *githost.Registry // TON-230: GitHub first-class + GitLab / self-hosted GitLab-compatible hosts
 	googleOAuth *auth.GoogleOAuth
 	mailer      auth.Mailer
 	otpSvc      *auth.OTPService
@@ -277,11 +280,7 @@ func NewServer(deps Dependencies) *Server {
 	s.modelGateway = deps.ModelGateway
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP, Mailer, Stripe & WS thread isolation.
 	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
-	if s.coordinator != nil {
-		// TON-77: device and machine clones of GitHub repos use the App's one-shot tokens, and a
-		// failed clone's fix action knows whether GitHub is connected / covers the repository.
-		s.coordinator.SetCloneTokenSource(s.cloneAuthFor)
-	}
+	s.wireCloneTokenSources()
 	if s.authSvc != nil && deps.DB != nil {
 		s.authSvc.SetSessionStore(deps.DB)
 	}
@@ -781,14 +780,9 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/devices/{nodeId}", s.handleRevokeDevice)
 		s.mountSSHHostRoutes(api)
 
-		// GitHub: the platform App first (server-side installation tokens), the `gh` CLI on a
-		// device only as a fallback.
-		api.Post("/github/pulls", s.handleCreateGitHubPull)
-		api.Post("/github/pulls/{number}/merge", s.handleMergeGitHubPull)
-		api.Patch("/github/pulls/{number}", s.handleUpdateGitHubPull)
-		api.Get("/github/status", s.handleGitHubStatus)
-		api.Get("/github/repos", s.handleListGitHubRepos)
-		api.Get("/github/repos/{owner}/{repo}/branches", s.handleListGitHubRepoBranches)
+		// GitHub (first-class App) & Git host compatibility (TON-230: GitLab / self-hosted).
+		s.mountGitHubRepoRoutes(api)
+		s.mountGitHostRoutes(api)
 
 		// Projects
 		api.Get("/projects", s.handleListProjects)

@@ -342,3 +342,26 @@ func TestSandboxFetchClassifiesFullStderrBeyondLogTruncation(t *testing.T) {
 		t.Fatalf("long stderr auth fetch: err=%v retried=%v attempts=%d, want no retry", err, res.retried, m.attempts())
 	}
 }
+
+// Hostile Git HTTP remotes can echo Basic-auth tokens in stderr sideband lines during sandbox
+// `git fetch`; fetchOnce must never expose raw remote stderr in its logged Error() string while
+// preserving full-stderr transient retry classification.
+func TestFetchOnceSanitizesHostileRemoteStderr(t *testing.T) {
+	const canary = "FetchCanarySecret999"
+	m := &flakyGitTarget{
+		fakeMachineTarget: newFakeMachineTarget(t),
+		failFor:           isFetchExec,
+		left:              2,
+		stderr:            "remote: echoed " + canary + "\nfatal: early EOF\n",
+	}
+	err := fetchOnce(context.Background(), m, m.home)
+	if err == nil {
+		t.Fatal("expected fetchOnce error")
+	}
+	if strings.Contains(err.Error(), canary) {
+		t.Fatalf("fetchOnce Error() leaked hostile remote stderr: %q", err.Error())
+	}
+	if !transientGitError(err) {
+		t.Fatalf("fetchOnce lost transient classification: %v", err)
+	}
+}

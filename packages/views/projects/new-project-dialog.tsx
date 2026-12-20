@@ -59,6 +59,7 @@ import { useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
 import { useDebouncedValue } from "./combobox";
 import { gitHubPickerState, parseRepoInput } from "./github-repo-picker";
+import { GitUrlStep } from "./new-project-git-url-step";
 import {
   asDir,
   basenameOfPath,
@@ -460,7 +461,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
       case "git-url": {
         const name = repoNameFromUrl(draft.gitUrl ?? "");
         const owner = repoOwnerFromUrl(draft.gitUrl ?? "");
-        setDraft((d) => ({ ...withName(d, name), targetId, path: defaultCloneDir(t, { owner, name }) }));
+        setDraft((d) => ({ ...withName(d, name), targetId, path: t ? defaultCloneDir(t, { owner, name }) : undefined }));
         go({ kind: "create" });
         return;
       }
@@ -564,6 +565,10 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
           onChange={(gitUrl) => patch({ gitUrl })}
           onNext={() => go({ kind: "machine", purpose: "git-url" })}
           onBack={back}
+          inputSlot={PaletteInput}
+          footerSlot={({ hints, onBack }) => (
+            <PaletteFooter hints={hints} action={<MobileBack onBack={onBack} />} />
+          )}
         />
       );
       break;
@@ -573,7 +578,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(functio
           machines={machines}
           loading={targetsQuery.isPending}
           purpose={step.purpose}
-          cloud={step.purpose === "location" && cloudEnabled}
+          cloud={(step.purpose === "location" || step.purpose === "git-url") && cloudEnabled}
           selectedId={draft.targetId}
           title={
             step.purpose === "add-location" && addLocationFor
@@ -1067,63 +1072,6 @@ function MobileBack({ onBack }: { onBack: () => void }): React.JSX.Element {
 
 /* -------------------------------------------------------------------------- */
 /* Git URL                                                                     */
-/* -------------------------------------------------------------------------- */
-
-function GitUrlStep({
-  value,
-  onChange,
-  onNext,
-  onBack,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  onNext: () => void;
-  onBack: () => void;
-}): React.JSX.Element {
-  const valid = validateGitUrl(value);
-  const [tried, setTried] = React.useState(false);
-  const next = () => {
-    setTried(true);
-    if (valid) onNext();
-  };
-  return (
-    <>
-      <PaletteInput
-        icon={<Link2 className="size-4 shrink-0 text-muted-foreground-2" />}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            next();
-          }
-        }}
-        placeholder="https://… or git@host:owner/repo.git"
-        aria-label="Git URL"
-        className="font-mono text-label"
-      />
-      <div className="flex min-h-12 items-center gap-3 px-4 py-2 text-caption text-muted-foreground-2">
-        {valid ? (
-          <>
-            <FolderGit2 className="size-4 shrink-0 text-muted-foreground-1" />
-            <span className="min-w-0 flex-1 truncate text-foreground">{shortRemote(valid)}</span>
-            <span className="shrink-0">Next: pick a machine</span>
-          </>
-        ) : (
-          <span>{tried && value.trim() ? "That doesn’t look like a git URL." : "Paste a clone URL."}</span>
-        )}
-      </div>
-      <PaletteFooter
-        hints={[
-          { keys: "↵", label: "Next" },
-          { keys: "Esc", label: "Back" },
-        ]}
-        action={<MobileBack onBack={onBack} />}
-      />
-    </>
-  );
-}
-
 /* -------------------------------------------------------------------------- */
 /* Machine chooser                                                             */
 /* -------------------------------------------------------------------------- */
