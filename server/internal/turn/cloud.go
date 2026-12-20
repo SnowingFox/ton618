@@ -277,7 +277,11 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		if err != nil {
 			break
 		}
-		release, err = svc.HoldChecked(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
+		if isSide {
+			release, err = svc.HoldSideChecked(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
+		} else {
+			release, err = svc.HoldChecked(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
+		}
 		if err == nil {
 			break
 		}

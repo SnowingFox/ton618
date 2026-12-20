@@ -151,43 +151,58 @@ func (s *Server) brokerNonGitHubCredential(id node.NodeIdentity, req node.Creden
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// Check side-thread status BEFORE credentialThread maps a side thread to its parent.
-	sideThread := s.isSideThreadRequest(ctx, workspaceID, req.ThreadID)
-	if sideThread && action != "read" {
-		return node.CredentialResultPayload{}, errors.New("side threads are read-only and cannot receive write credentials")
-	}
-
-	threadID := s.credentialThread(ctx, id, workspaceID, req.ThreadID)
-	if sideThread && threadID == "" {
-		return node.CredentialResultPayload{}, errors.New("side thread does not belong to this node")
-	}
-	// Cloud sandboxes map 1:1 to a single thread: server-initiated read fetches (e.g. fetchCheckout
-	// on sandbox resume) invoke `git fetch` without TON618_THREAD_ID in env, so fall back to the
-	// live sandbox row's bound thread ONLY for explicit read actions when req.ThreadID is empty.
-	if threadID == "" && action == "read" && s.db != nil && id.Kind == "sandbox" && strings.TrimSpace(id.MachineID) != "" && strings.TrimSpace(req.ThreadID) == "" {
-		if sb, serr := s.db.GetCloudSandbox(ctx, id.MachineID); serr == nil &&
-			sb.WorkspaceID == workspaceID && !sb.State.Terminal() && strings.TrimSpace(sb.ThreadID) != "" {
-			threadID = sb.ThreadID
+	var (
+		threadID  string
+		actingUID string
+		proj      protocol.Project
+	)
+	if id.Kind == "sandbox" {
+		scope, serr := s.resolveSandboxCredentialScope(ctx, id, workspaceID, req.ThreadID, action, true)
+		if serr != nil {
+			return node.CredentialResultPayload{}, serr
 		}
-	}
-	if threadID == "" || s.db == nil {
-		return node.CredentialResultPayload{}, fmt.Errorf("no active thread authorized to request credentials for %s", reqHost)
-	}
-	th, err := s.db.GetThread(ctx, threadID)
-	if err != nil || strings.TrimSpace(th.ProjectID) == "" {
-		return node.CredentialResultPayload{}, fmt.Errorf("thread has no project repository for %s", reqHost)
-	}
-	// Preserve the side thread's own creator as the acting user when a side thread made the request.
-	actingUID := th.CreatedByUserID
-	if sideThread && strings.TrimSpace(req.ThreadID) != "" {
-		if sideRow, serr := s.db.GetThread(ctx, strings.TrimSpace(req.ThreadID)); serr == nil && sideRow.WorkspaceID == workspaceID {
-			actingUID = sideRow.CreatedByUserID
+		// Non-GitHub write pushes require an explicit thread ID; server-initiated read fetches
+		// (e.g. fetchCheckout on resume) may omit TON618_THREAD_ID.
+		if strings.TrimSpace(req.ThreadID) == "" && action != "read" {
+			s.auditSandboxCredentialDenied(workspaceID, id, "missing_thread_id", map[string]any{
+				"host":          reqHost,
+				"action":        action,
+				"boundThreadId": scope.ownerThread.ID,
+			})
+			return node.CredentialResultPayload{}, fmt.Errorf("no active thread authorized to request credentials for %s", reqHost)
 		}
-	}
-
-	proj, err := s.db.GetProject(ctx, th.ProjectID)
-	if err != nil || proj.WorkspaceID != workspaceID || strings.TrimSpace(proj.RepoURL) == "" {
-		return node.CredentialResultPayload{}, fmt.Errorf("project has no repository URL for %s", reqHost)
+		threadID = scope.ownerThread.ID
+		actingUID = scope.actingUserID
+		proj = scope.project
+	} else {
+		// Check side-thread status BEFORE credentialThread maps a side thread to its parent.
+		sideThread := s.isSideThreadRequest(ctx, workspaceID, req.ThreadID)
+		if sideThread && action != "read" {
+			return node.CredentialResultPayload{}, errors.New("side threads are read-only and cannot receive write credentials")
+		}
+		threadID = s.credentialThread(ctx, id, workspaceID, req.ThreadID)
+		if sideThread && threadID == "" {
+			return node.CredentialResultPayload{}, errors.New("side thread does not belong to this node")
+		}
+		if threadID == "" || s.db == nil {
+			return node.CredentialResultPayload{}, fmt.Errorf("no active thread authorized to request credentials for %s", reqHost)
+		}
+		th, terr := s.db.GetThread(ctx, threadID)
+		if terr != nil || strings.TrimSpace(th.ProjectID) == "" {
+			return node.CredentialResultPayload{}, fmt.Errorf("thread has no project repository for %s", reqHost)
+		}
+		// Preserve the side thread's own creator as the acting user when a side thread made the request.
+		actingUID = th.CreatedByUserID
+		if sideThread && strings.TrimSpace(req.ThreadID) != "" {
+			if sideRow, serr := s.db.GetThread(ctx, strings.TrimSpace(req.ThreadID)); serr == nil && sideRow.WorkspaceID == workspaceID {
+				actingUID = sideRow.CreatedByUserID
+			}
+		}
+		var perr error
+		proj, perr = s.db.GetProject(ctx, th.ProjectID)
+		if perr != nil || proj.WorkspaceID != workspaceID || strings.TrimSpace(proj.RepoURL) == "" {
+			return node.CredentialResultPayload{}, fmt.Errorf("project has no repository URL for %s", reqHost)
+		}
 	}
 	projRef, err := githost.ParseURL(proj.RepoURL)
 	if err != nil {

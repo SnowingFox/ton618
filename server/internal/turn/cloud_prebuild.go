@@ -47,7 +47,7 @@ cur=$(git rev-parse --abbrev-ref HEAD)
 if git rev-parse --verify -q "@{u}" >/dev/null && [ -z "$(git log @{u}.. --oneline)" ]; then echo up-to-date; exit 0; fi
 [ -n "$(git log --oneline -1 2>/dev/null)" ] || exit 0
 git push -q -u origin "HEAD:refs/heads/$cur" && echo pushed`
-	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0"}, Timeout: 60 * time.Second})
+	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0", "TON618_THREAD_ID": thread.ID}, Timeout: 60 * time.Second})
 	if err != nil || res.ExitCode != 0 {
 		msg := ""
 		if err != nil {
@@ -110,7 +110,7 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 		return branch, "", errors.New("the thread has no checkout in its sandbox")
 	}
 	argv := sandbox.WIPScript(branch, def, "saved before the cloud sandbox ended")
-	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: argv[0], Args: argv[1:], Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0"}, Timeout: 80 * time.Second})
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: argv[0], Args: argv[1:], Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0", "TON618_THREAD_ID": thread.ID}, Timeout: 80 * time.Second})
 	if err != nil {
 		return branch, "", err
 	}

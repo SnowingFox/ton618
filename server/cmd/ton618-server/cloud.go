@@ -27,7 +27,7 @@ import (
 // Cloud = sandboxes (TON-203, docs/cloud/CONTRACT.md). Off unless TON618_CLOUD_PROVIDER (or the
 // E2B_* env, or an operator-added service) configures a provider.
 
-// cloudNodes reports whether a sandbox's daemon is connected.
+// cloudNodes reports whether a sandbox's daemon is connected and closes it when the sandbox ends.
 type cloudNodes struct{ hub *node.NodeHub }
 
 func (n cloudNodes) Connected(nodeID string) bool {
@@ -36,6 +36,12 @@ func (n cloudNodes) Connected(nodeID string) bool {
 	}
 	_, ok := n.hub.GetNode(nodeID)
 	return ok
+}
+
+func (n cloudNodes) Disconnect(nodeID string) {
+	if n.hub != nil {
+		n.hub.Disconnect(nodeID)
+	}
 }
 
 // cloudDriverFactories builds drivers for service rows.

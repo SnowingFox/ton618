@@ -62,8 +62,20 @@ func TestCloudSideThreadAPIEndpointsRuntimeSwitchAndCredentials(t *testing.T) {
 	}
 	f.srv.SetCloud(svc)
 
-	// Move main thread to Cloud, then create a side thread beside it.
+	// Create a project pinned to github.com/acme/widgets, move main thread to Cloud, then create a side thread beside it.
+	proj, err := f.store.CreateProject(ctx, protocol.Project{
+		WorkspaceID: f.teamWS.ID, Name: "Widgets " + randomHex(3), TargetID: "tgt-" + f.teamWS.ID,
+		Cwd: "/srv/widgets", RepoURL: "https://github.com/acme/widgets.git", DefaultBranch: "main",
+		CreatedByUserID: f.creator.ID,
+	})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
 	parent := f.thread("workspace", false)
+	parent.ProjectID = proj.ID
+	if parent, err = f.store.UpdateThread(ctx, parent); err != nil {
+		t.Fatalf("attach project to parent thread: %v", err)
+	}
 	rec := f.do(f.creatorTok, f.teamWS.ID, http.MethodPatch, "/api/threads/"+parent.ID, map[string]any{"runOn": "cloud"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("Continue in cloud: %d %s", rec.Code, rec.Body)
@@ -76,7 +88,7 @@ func TestCloudSideThreadAPIEndpointsRuntimeSwitchAndCredentials(t *testing.T) {
 
 	// Start a sandbox owned by parent.
 	st, err := svc.Ensure(ctx, sandbox.StartRequest{
-		WorkspaceID: f.teamWS.ID, OwnerUserID: f.creator.ID, ThreadID: parent.ID, Kind: protocol.CloudSandboxKindThread,
+		WorkspaceID: f.teamWS.ID, OwnerUserID: f.creator.ID, ThreadID: parent.ID, ProjectID: proj.ID, Kind: protocol.CloudSandboxKindThread,
 	})
 	if err != nil {
 		t.Fatalf("Ensure parent sandbox: %v", err)
@@ -205,7 +217,7 @@ func TestCloudSideThreadAPIEndpointsRuntimeSwitchAndCredentials(t *testing.T) {
 
 	// 5. Moving parent off Cloud or archiving parent while a side thread holds the sandbox lease
 	//    is blocked with 409 thread_running!
-	releaseSide := svc.Hold(ctx, st, "trn_side_active", "trn_side_active")
+	releaseSide := svc.HoldSide(ctx, st, "trn_side_active", "trn_side_active")
 	rec = f.do(f.creatorTok, f.teamWS.ID, http.MethodPatch, "/api/threads/"+parent.ID, map[string]any{"targetId": "tgt-" + f.teamWS.ID})
 	if rec.Code != http.StatusConflict || codeOf(rec) != "thread_running" {
 		releaseSide(ctx)

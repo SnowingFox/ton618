@@ -96,9 +96,10 @@ type NodeTokens interface {
 	RevokeNodeTokens(ctx context.Context, nodeID string) error
 }
 
-// Nodes reports whether a sandbox's daemon is connected.
+// Nodes reports whether a sandbox's daemon is connected and closes it when the sandbox ends.
 type Nodes interface {
 	Connected(nodeID string) bool
+	Disconnect(nodeID string)
 }
 
 // Options wire a Service.
