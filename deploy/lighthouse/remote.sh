@@ -226,6 +226,23 @@ def is_valid_preview_path(pat: str) -> bool:
                 return True
     return False
 
+def is_disjoint_literal_prefix(pat: str) -> bool:
+    """True iff pat is strictly anchored to literal top-level segment(s) disjoint from sandbox-preview."""
+    pat = pat.strip()
+    for suffix in (r"(/|$)", r"(/.*)?$"):
+        if not pat.endswith(suffix):
+            continue
+        body = pat[:-len(suffix)]
+        if body.startswith("^/(") and body.endswith(")"):
+            alts = body[len("^/("):-1].split("|")
+            if alts and all(re.fullmatch(r"[a-z0-9-]+", a) for a in alts) and "sandbox-preview" not in alts:
+                return True
+        if body.startswith("^/"):
+            segs = body[2:].split("/")
+            if segs and all(re.fullmatch(r"[a-z0-9-]+", s) for s in segs) and segs[0] != "sandbox-preview":
+                return True
+    return False
+
 rules = []
 in_ingress = False
 current = None
@@ -277,17 +294,12 @@ for idx, rule in enumerate(rules):
             sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} routes /sandbox-preview to {svc!r} instead of 'http://127.0.0.1:8000'.\n")
             sys.exit(4)
         sys.exit(0)
-    # Any earlier catch-all (empty path or regex matching unrelated/preview paths) shadows /sandbox-preview.
-    if not pat:
-        sys.stderr.write(f"ERROR: {cfg_path} hits catch-all rule #{idx+1} ({svc}) before an allowlisted /sandbox-preview rule for {prod_host}.\n")
-        sys.exit(3)
-    try:
-        if re.search(pat, "/sandbox-preview") or re.search(pat, "/sandbox-preview/any"):
-            sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} ({pat!r} -> {svc!r}) shadows /sandbox-preview without matching the exact complete-prefix allowlist.\n")
-            sys.exit(3)
-    except re.error as exc:
-        sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} has invalid regex {pat!r}: {exc}\n")
-        sys.exit(2)
+    # Every earlier rule matching prod_host (or wildcard host) MUST be a strictly disjoint
+    # anchored literal top-level prefix excluding "sandbox-preview".
+    if rh == prod_host and is_disjoint_literal_prefix(pat):
+        continue
+    sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} (hostname={rh!r}, path={pat!r}, service={svc!r}) precedes the /sandbox-preview rule and is not a provably disjoint literal top-level prefix.\n")
+    sys.exit(3)
 
 sys.stderr.write(f"ERROR: {cfg_path} is missing an allowlisted /sandbox-preview rule for {prod_host} targeting http://127.0.0.1:8000.\n")
 sys.exit(2)

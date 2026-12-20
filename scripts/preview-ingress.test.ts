@@ -117,6 +117,21 @@ ingress:
 `);
     expect(sampleRegex.status).not.toBe(0);
 
+    // Nested shadowing rule BEFORE valid /sandbox-preview rule -> MUST fail closed
+    const nestedShadow = runVerifyIngress(`
+ingress:
+  - hostname: ton618.ai-skills.sh
+    path: ^/sandbox-preview/[A-Za-z0-9]+/assets/(.*)$
+    service: http://127.0.0.1:3000
+  - hostname: ton618.ai-skills.sh
+    path: ^/sandbox-preview(/|$)
+    service: http://127.0.0.1:8000
+  - hostname: ton618.ai-skills.sh
+    service: http://127.0.0.1:3000
+  - service: http_status:404
+`);
+    expect(nestedShadow.status).not.toBe(0);
+
     // Catch-all path `.*` pointing at 8000 -> MUST fail (must be an allowlisted complete-prefix rule)
     const catchAllPath = runVerifyIngress(`
 ingress:
