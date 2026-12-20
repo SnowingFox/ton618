@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { CloudSandbox, TurnRecord } from "@ton618/core";
-import { DotGridLoader, TextShimmer, cn } from "@ton618/ui";
+import { Pressable, DotGridLoader, TextShimmer, cn } from "@ton618/ui";
 import { FundingSheet } from "../billing/funding-sheet";
 import { CopyableId } from "../cloud/cloud-state";
 import { formatRetention, shortRequestId } from "../cloud/cloud-model";
@@ -130,13 +130,13 @@ function shortReason(message: string | undefined): string | undefined {
 
 function QuietAction({ onClick, children }: { onClick: () => void; children: React.ReactNode }): React.JSX.Element {
   return (
-    <button
+    <Pressable
       type="button"
       onClick={onClick}
       className="shrink-0 cursor-pointer rounded-sm text-muted-foreground-1 underline decoration-muted-foreground-3/60 underline-offset-[3px] outline-none transition-colors hover:text-foreground hover:decoration-current focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
     >
       {children}
-    </button>
+    </Pressable>
   );
 }
 

@@ -18,7 +18,7 @@ import {
   type Thread,
   type TurnRecord,
 } from "@ton618/core";
-import {
+import { Pressable,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -355,14 +355,14 @@ function DeviceTargetFooter({
                 </div>
               )}
               {effectiveCwd && !legacyMachine && (
-                <button
+                <Pressable
                   type="button"
                   onClick={handleCopyPath}
                   title={`Copy ${effectiveCwd}`}
                   className="mt-0.5 w-fit max-w-full cursor-pointer truncate text-left font-mono text-[11px] text-muted-foreground-3 transition-colors hover:text-muted-foreground-1"
                 >
                   {compactPath(effectiveCwd)}
-                </button>
+                </Pressable>
               )}
               {extraFolders.length > 0 && (
                 <div data-slot="footer-extra-folders" className="mt-1.5 flex flex-col gap-0.5 border-t-[0.5px] border-border-1 pt-1.5">
@@ -383,7 +383,7 @@ function DeviceTargetFooter({
 
             {!readOnly && (
               <div className="flex flex-col p-1.5">
-                <button
+                <Pressable
                   type="button"
                   data-slot="footer-switch-runtime"
                   onClick={() => setView("runtime")}
@@ -392,7 +392,7 @@ function DeviceTargetFooter({
                   <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
                   <span className="min-w-0 flex-1 truncate">Continue in cloud</span>
                   <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-                </button>
+                </Pressable>
               </div>
             )}
           </>

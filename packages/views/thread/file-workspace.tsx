@@ -30,7 +30,7 @@ import {
   type MachineDisplayStatus,
   type MachineView,
 } from "@ton618/core";
-import {
+import { Pressable,
   Button,
   CodeViewer,
   DotGridLoader,
@@ -691,7 +691,7 @@ export function WorkspaceTreeList({
         {changedCount > 0 && (
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex rounded-md bg-secondary p-0.5">
-              <button
+              <Pressable
                 type="button"
                 aria-pressed={!changedOnly}
                 onClick={() => setChangedOnly(false)}
@@ -703,8 +703,8 @@ export function WorkspaceTreeList({
                 )}
               >
                 All
-              </button>
-              <button
+              </Pressable>
+              <Pressable
                 type="button"
                 aria-pressed={changedOnly}
                 onClick={() => setChangedOnly(true)}
@@ -720,7 +720,7 @@ export function WorkspaceTreeList({
                 <span className="tabular-nums text-muted-foreground-3">
                   {changedCount}
                 </span>
-              </button>
+              </Pressable>
             </div>
             <span className="text-micro text-muted-foreground-3 tabular-nums">
               {entriesForTree.length}
@@ -790,7 +790,7 @@ export function WorkspaceTreeList({
               const indentPx = 8 + depth * 16;
 
               return (
-                <button
+                <Pressable
                   key={node.path}
                   ref={(el) => {
                     if (el) rowRefs.current.set(node.path, el);
@@ -872,7 +872,7 @@ export function WorkspaceTreeList({
                       )}
                     </>
                   )}
-                </button>
+                </Pressable>
               );
             })}
           </div>

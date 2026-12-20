@@ -13,7 +13,7 @@ import {
   useStopTask,
   type BackgroundTask,
 } from "@ton618/core";
-import {
+import { Pressable,
   DotGridLoader,
   DurationRoll,
   SubagentStatusIndicator,
@@ -153,7 +153,7 @@ export function ActivityPills({
   const view = presence.value;
 
   return (
-    <button
+    <Pressable
       type="button"
       data-slot="activity-pill"
       aria-expanded={false}
@@ -187,7 +187,7 @@ export function ActivityPills({
         </span>
       </span>
       <ChevronUp className="size-3.5 shrink-0 text-muted-foreground-2" />
-    </button>
+    </Pressable>
   );
 }
 
@@ -228,7 +228,7 @@ function SubagentRow({
   const model = task.model?.trim();
 
   return (
-    <button
+    <Pressable
       type="button"
       data-slot="activity-subagent-row"
       data-nested={nested || undefined}
@@ -272,7 +272,7 @@ function SubagentRow({
       <span className="shrink-0 text-[12px] text-muted-foreground-3 tabular-nums">
         <ElapsedLabel task={task} />
       </span>
-    </button>
+    </Pressable>
   );
 }
 
@@ -357,7 +357,7 @@ function ShellRow({
           <ElapsedLabel task={task} />
         </span>
         {active && !readOnly && (
-          <button
+          <Pressable
             type="button"
             onClick={handleStop}
             disabled={stopTask.isPending}
@@ -366,7 +366,7 @@ function ShellRow({
             className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary disabled:opacity-50"
           >
             <Square className="size-2.5 fill-current" />
-          </button>
+          </Pressable>
         )}
       </div>
       {tail ? (
@@ -467,7 +467,7 @@ export function ActivityPanel({
     );
 
   const tabButton = (value: ActivityTab, label: string, count?: number) => (
-    <button
+    <Pressable
       type="button"
       role="tab"
       aria-selected={tab === value}
@@ -483,7 +483,7 @@ export function ActivityPanel({
       {count !== undefined && count > 0 && (
         <span className="text-muted-foreground-3 tabular-nums">{count}</span>
       )}
-    </button>
+    </Pressable>
   );
 
   const isEmpty =
@@ -516,14 +516,14 @@ export function ActivityPanel({
           )}
         >
           {fullscreen && (
-            <button
+            <Pressable
               type="button"
               aria-label="Back"
               onClick={() => onTabChange(null)}
               className="mr-1 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary"
             >
               <ChevronLeft className="size-5" />
-            </button>
+            </Pressable>
           )}
           {tabButton("all", "All")}
           {hasSubagents && tabButton("working", "Subagents", summary.activeSubagents || summary.subagents.length)}
@@ -568,7 +568,7 @@ export function ActivityPanel({
 
       {/* Full-width bottom collapse handle */}
       {!fullscreen && (
-        <button
+        <Pressable
           type="button"
           aria-expanded={true}
           aria-label="Collapse activity details"
@@ -576,7 +576,7 @@ export function ActivityPanel({
           className="flex h-7 w-full shrink-0 cursor-pointer items-center justify-center border-t-[0.5px] border-border-1/60 text-muted-foreground-2 outline-none transition-colors hover:bg-popover-hover/60 hover:text-foreground focus-visible:text-foreground"
         >
           <ChevronDown className="size-3.5" />
-        </button>
+        </Pressable>
       )}
     </div>
   );

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { AlarmClock, CalendarClock, Target } from "lucide-react";
 import { formatWaitingUntil, isThreadWaiting, useStopThreadWakeups, type Thread } from "@ton618/core";
-import { DotGridLoader, cn, toast } from "@ton618/ui";
+import { Pressable, DotGridLoader, cn, toast } from "@ton618/ui";
 import { useThreadReadOnly } from "./thread-read-only";
 
 const ICONS = { timer: AlarmClock, automation: CalendarClock, outcome: Target } as const;
@@ -36,7 +36,7 @@ export function WaitingLine({ thread, className }: { thread: Pick<Thread, "id" |
       <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground-3" />
       <span className="min-w-0 truncate">{w.reason}</span>
       {!readOnly && (
-        <button
+        <Pressable
           type="button"
           data-slot="waiting-stop"
           disabled={stop.isPending}
@@ -49,7 +49,7 @@ export function WaitingLine({ thread, className }: { thread: Pick<Thread, "id" |
           className="ml-1 shrink-0 cursor-pointer rounded-[4px] px-1.5 py-0.5 text-muted-foreground-2 transition-colors duration-100 hover:bg-secondary hover:text-foreground disabled:opacity-55"
         >
           Stop
-        </button>
+        </Pressable>
       )}
     </div>
   );

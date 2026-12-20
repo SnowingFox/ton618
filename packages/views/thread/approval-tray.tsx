@@ -6,7 +6,7 @@ import {
   type ApprovalBlock,
   type ApprovalDecision,
 } from "@ton618/core";
-import { ApprovalStack, Button, cn, toast } from "@ton618/ui";
+import { Pressable, ApprovalStack, Button, cn, toast } from "@ton618/ui";
 
 export interface ApprovalTrayProps {
   threadId: string;
@@ -114,14 +114,14 @@ export function ApprovalTray({
                 )}
               </div>
 
-              <button
+              <Pressable
                 type="button"
                 onClick={() => onMinimizedChange(true)}
                 aria-label="Minimize approval"
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
               >
                 <Minus className="size-3.5" />
-              </button>
+              </Pressable>
             </div>
 
             {/* Reason + concise preview */}
@@ -143,7 +143,7 @@ export function ApprovalTray({
             {/* Action footer */}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5">
               {targetId && item.reason?.includes("Skip permissions was downgraded") ? (
-                <button
+                <Pressable
                   type="button"
                   disabled={enableBypass.isPending}
                   onClick={() =>
@@ -169,7 +169,7 @@ export function ApprovalTray({
                   <span>
                     {enableBypass.isPending ? "Enabling…" : "Enable Skip Permissions"}
                   </span>
-                </button>
+                </Pressable>
               ) : (
                 <span />
               )}

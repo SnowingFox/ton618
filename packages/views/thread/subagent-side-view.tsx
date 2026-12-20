@@ -27,7 +27,7 @@ import {
   type TaskBlock,
   type ThreadStreamState,
 } from "@ton618/core";
-import {
+import { Pressable,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -405,7 +405,7 @@ function SubagentOverview({
                 </span>
               </div>
               {running && !isSynthesized && !readOnly && (
-                <button
+                <Pressable
                   type="button"
                   aria-label={`Stop ${name}`}
                   title="Stop subagent"
@@ -417,7 +417,7 @@ function SubagentOverview({
                   className="mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-45"
                 >
                   <Square className="size-2.5 fill-current" />
-                </button>
+                </Pressable>
               )}
             </div>
             {children.length > 0 && (
@@ -936,7 +936,7 @@ function SubagentConversation({
                 <span className="font-medium text-muted-foreground-2">Prompt</span>
                 {shortTime && <span className="tabular-nums">{shortTime}</span>}
                 <span className="flex-1" />
-                <button
+                <Pressable
                   type="button"
                   onClick={handleCopyPrompt}
                   aria-label="Copy prompt"
@@ -944,14 +944,14 @@ function SubagentConversation({
                   className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 opacity-0 transition-[opacity,color] group-hover/subprompt:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
                 >
                   {copiedPrompt ? <Check className="size-3" /> : <Copy className="size-3" />}
-                </button>
+                </Pressable>
               </div>
               <div className="rounded-2xl bg-secondary/75 px-4 py-3 text-[13.5px] leading-[1.6] text-foreground">
                 <div className="whitespace-pre-wrap break-words">
                   {promptExpanded ? prompt : promptPreview.preview}
                 </div>
                 {promptPreview.truncated && (
-                  <button
+                  <Pressable
                     type="button"
                     onClick={() => setPromptExpanded((v) => !v)}
                     aria-expanded={promptExpanded}
@@ -964,7 +964,7 @@ function SubagentConversation({
                         promptExpanded && "rotate-180",
                       )}
                     />
-                  </button>
+                  </Pressable>
                 )}
               </div>
             </div>
@@ -975,7 +975,7 @@ function SubagentConversation({
           )}
 
           {hiddenCount > 0 && (
-            <button
+            <Pressable
               type="button"
               onClick={() => setEarlierExpanded(true)}
               className="inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 text-[12px] text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
@@ -984,7 +984,7 @@ function SubagentConversation({
               <span className="tabular-nums">
                 Show {hiddenCount} earlier {hiddenCount === 1 ? "item" : "items"}
               </span>
-            </button>
+            </Pressable>
           )}
 
           {/* Step log, messages and child subagents in time order */}
@@ -1070,7 +1070,7 @@ function SubagentConversation({
                 />
               </div>
               <div className="flex h-6 items-center gap-1 px-1 text-[11.5px] text-muted-foreground-3">
-                <button
+                <Pressable
                   type="button"
                   onClick={handleCopyResult}
                   aria-label="Copy subagent response"
@@ -1082,7 +1082,7 @@ function SubagentConversation({
                   ) : (
                     <Copy className="size-[13px]" />
                   )}
-                </button>
+                </Pressable>
                 {formatShortTime(task.completedAt) && (
                   <span className="tabular-nums">{formatShortTime(task.completedAt)}</span>
                 )}
@@ -1133,7 +1133,7 @@ function SubagentConversation({
           showScrollEnd ? "opacity-100" : "opacity-0",
         )}
       >
-        <button
+        <Pressable
           type="button"
           tabIndex={showScrollEnd ? 0 : -1}
           onClick={() => scrollToEnd("smooth")}
@@ -1144,7 +1144,7 @@ function SubagentConversation({
         >
           <ArrowDown className="size-3.5 text-muted-foreground-2" />
           <span>Scroll to end</span>
-        </button>
+        </Pressable>
       </div>
     </div>
   );
@@ -1305,14 +1305,14 @@ export function SubagentSideView({
           className="relative z-10 flex h-11 shrink-0 items-center gap-1 bg-panel px-2"
         >
           {isFullscreen && (
-            <button
+            <Pressable
               type="button"
               onClick={onClose}
               aria-label="Back to thread"
               className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground"
             >
               <ChevronLeft className="size-4" />
-            </button>
+            </Pressable>
           )}
 
           <div
@@ -1320,7 +1320,7 @@ export function SubagentSideView({
             aria-label="Subagent tabs"
             className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
           >
-            <button
+            <Pressable
               type="button"
               role="tab"
               aria-selected={activeTab.kind === "overview"}
@@ -1334,7 +1334,7 @@ export function SubagentSideView({
             >
               <List className="size-3.5 shrink-0" />
               <span>Overview</span>
-            </button>
+            </Pressable>
 
             {openTabIds.map((id) => {
               const info = resolveTab(id);
@@ -1361,7 +1361,7 @@ export function SubagentSideView({
                       : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
                   )}
                 >
-                  <button
+                  <Pressable
                     type="button"
                     onClick={() => openTaskTab(id)}
                     title={tooltip}
@@ -1369,8 +1369,8 @@ export function SubagentSideView({
                   >
                     <SubagentStatusIndicator status={status} size={11} />
                     <span className="truncate">{label}</span>
-                  </button>
-                  <button
+                  </Pressable>
+                  <Pressable
                     type="button"
                     aria-label={`Close ${label} tab`}
                     onClick={(e) => {
@@ -1385,7 +1385,7 @@ export function SubagentSideView({
                     )}
                   >
                     <X className="size-2.5" />
-                  </button>
+                  </Pressable>
                 </div>
               );
             })}
@@ -1394,7 +1394,7 @@ export function SubagentSideView({
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <button
+                    <Pressable
                       type="button"
                       aria-label="Open subagent tab"
                       title="Open subagent tab"
@@ -1442,7 +1442,7 @@ export function SubagentSideView({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <button
+                    <Pressable
                       type="button"
                       onClick={() => setExpanded((v) => !v)}
                       aria-label={expanded ? "Restore pane width" : "Expand pane"}
@@ -1510,13 +1510,13 @@ export function SubagentSideView({
               This subagent isn't in the loaded thread.
             </p>
             <div className="flex justify-center">
-              <button
+              <Pressable
                 type="button"
                 onClick={() => setActiveTab({ kind: "overview" })}
                 className="h-7 cursor-pointer rounded-md px-2.5 text-[12px] text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
               >
                 Back to Overview
-              </button>
+              </Pressable>
             </div>
           </SideSheetBody>
         )}

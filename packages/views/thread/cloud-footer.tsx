@@ -37,7 +37,7 @@ import {
   type Thread,
   type TurnRecord,
 } from "@ton618/core";
-import {
+import { Pressable,
   Button,
   DotGridLoader,
   DropdownMenu,
@@ -277,7 +277,7 @@ export function CloudFooterSummary({
       )}
       <div className="flex flex-col p-1.5">
         {!readOnly && !thread.parentThreadId && (
-          <button
+          <Pressable
             type="button"
             data-slot="footer-switch-runtime"
             onClick={onSwitch}
@@ -286,9 +286,9 @@ export function CloudFooterSummary({
             <Laptop className="size-3.5 shrink-0 text-muted-foreground-2" />
             <span className="min-w-0 flex-1 truncate">Continue on a device…</span>
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-          </button>
+          </Pressable>
         )}
-        <button
+        <Pressable
           type="button"
           data-slot="footer-cloud-history"
           onClick={() => {
@@ -300,7 +300,7 @@ export function CloudFooterSummary({
           <History className="size-3.5 shrink-0 text-muted-foreground-3" />
           <span className="min-w-0 flex-1 truncate">Open in Cloud history</span>
           <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-        </button>
+        </Pressable>
       </div>
     </div>
   );
@@ -371,7 +371,7 @@ function CloudOwnerMenu({
     >
       <DropdownMenuTrigger
         render={
-          <button
+          <Pressable
             type="button"
             aria-label="Sandbox actions"
             data-slot="footer-cloud-menu"
@@ -534,14 +534,14 @@ function MoveToDeviceView({
 export function RuntimeHeader({ title, onBack }: { title: string; onBack: () => void }): React.JSX.Element {
   return (
     <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2 py-2">
-      <button
+      <Pressable
         type="button"
         onClick={onBack}
         className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
         aria-label="Back"
       >
         <ChevronLeft className="size-3.5" />
-      </button>
+      </Pressable>
       <span className="text-[12.5px] font-semibold text-foreground">{title}</span>
     </div>
   );
@@ -568,7 +568,7 @@ export function DeviceRow({
 }): React.JSX.Element {
   const Icon = target.kind === "ssh" ? Server : Laptop;
   return (
-    <button
+    <Pressable
       type="button"
       disabled={disabled}
       onClick={onClick}
@@ -586,7 +586,7 @@ export function DeviceRow({
         className={cn("size-1.5 shrink-0 rounded-full", target.status === "online" ? "bg-success/70" : "bg-muted-foreground-3")}
       />
       {current && <span className="text-micro text-muted-foreground-3">current</span>}
-    </button>
+    </Pressable>
   );
 }
 

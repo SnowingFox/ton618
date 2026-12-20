@@ -6,7 +6,7 @@ import {
   type QuestionAnswers,
   type QuestionBlock,
 } from "@ton618/core";
-import { Button, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
+import { Pressable, Button, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
 import {
   AutoHeight,
   ResolvedQuestionPill,
@@ -410,7 +410,7 @@ export function QuestionTray({
               const current = !review && index === step;
               const reachable = index <= flow.reached;
               return (
-                <button
+                <Pressable
                   key={q.id}
                   type="button"
                   role="tab"
@@ -430,10 +430,10 @@ export function QuestionTray({
                 >
                   {done && <Check className="size-3 shrink-0" />}
                   <span className="truncate">{q.header?.trim() || `Question ${index + 1}`}</span>
-                </button>
+                </Pressable>
               );
             })}
-            <button
+            <Pressable
               type="button"
               role="tab"
               aria-selected={review}
@@ -449,7 +449,7 @@ export function QuestionTray({
               )}
             >
               Submit
-            </button>
+            </Pressable>
           </div>
         </>
       ) : (
@@ -460,7 +460,7 @@ export function QuestionTray({
       )}
       {headerExtra}
       {onMinimizedChange && (
-        <button
+        <Pressable
           type="button"
           onClick={() => onMinimizedChange(true)}
           aria-label="Minimize question"
@@ -468,7 +468,7 @@ export function QuestionTray({
           className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
         >
           <Minus className="size-3.5" />
-        </button>
+        </Pressable>
       )}
     </div>
   );
@@ -651,7 +651,7 @@ export function QuestionTray({
       {questions.map((q, index) => {
         const answer = draftAnswer(q, flow.drafts[q.id], harness);
         return (
-          <button
+          <Pressable
             key={q.id}
             type="button"
             onClick={() => commitFlow(goToStep(flow, questions, index))}
@@ -666,7 +666,7 @@ export function QuestionTray({
             >
               {answer === undefined ? "Skipped" : formatAnswer(q, answer)}
             </span>
-          </button>
+          </Pressable>
         );
       })}
     </div>

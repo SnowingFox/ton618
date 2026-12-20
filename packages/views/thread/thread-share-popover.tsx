@@ -10,7 +10,7 @@ import {
   type Thread,
   type WorkspaceMember,
 } from "@ton618/core";
-import {
+import { Pressable,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -44,7 +44,7 @@ export function ThreadSharePopover({ thread, defaultOpen }: ThreadSharePopoverPr
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button
+          <Pressable
             type="button"
             data-slot="thread-share-trigger"
             aria-label={thread.visibility === "private" ? "Share (private)" : "Share (workspace can view)"}
@@ -207,7 +207,7 @@ export function ThreadSharePanel({ thread }: { thread: Thread }): React.JSX.Elem
         <div className="h-px bg-border-1" />
 
         <div className="flex items-center justify-between px-2 py-1.5">
-          <button
+          <Pressable
             type="button"
             onClick={handleCopyLink}
             data-slot="thread-share-copy-link"
@@ -215,7 +215,7 @@ export function ThreadSharePanel({ thread }: { thread: Thread }): React.JSX.Elem
           >
             <Link2 className="size-3.5" />
             Copy link
-          </button>
+          </Pressable>
         </div>
     </div>
   );
@@ -308,14 +308,14 @@ function PersonRow({
       {note ? (
         <span className="shrink-0 text-micro text-muted-foreground-3">{note}</span>
       ) : onRemove ? (
-        <button
+        <Pressable
           type="button"
           aria-label={`Remove ${label}`}
           onClick={onRemove}
           className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-border-3"
         >
           <X className="size-3.5" />
-        </button>
+        </Pressable>
       ) : (
         <span className="shrink-0 text-micro text-muted-foreground-3">Editor</span>
       )}

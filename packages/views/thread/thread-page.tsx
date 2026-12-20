@@ -62,7 +62,7 @@ import {
   type TurnIntent,
   type TurnRecord,
 } from "@ton618/core";
-import {
+import { Pressable,
   DotGridLoader,
   ErrorBoundary,
   LarkLogo,
@@ -2168,21 +2168,21 @@ function ThreadPageContent({
                 autoFocus
                 className="h-7 w-64 rounded-md border border-ring bg-field-bg px-2 text-label font-medium text-foreground outline-none"
               />
-              <button
+              <Pressable
                 type="submit"
                 aria-label="Save title"
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-success hover:bg-secondary"
               >
                 <Check className="size-3.5" />
-              </button>
-              <button
+              </Pressable>
+              <Pressable
                 type="button"
                 onClick={() => setEditingTitle(false)}
                 aria-label="Cancel rename"
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary"
               >
                 <X className="size-3.5" />
-              </button>
+              </Pressable>
             </form>
           ) : (
             <div
@@ -2192,7 +2192,7 @@ function ThreadPageContent({
               className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-0.5"
             >
               {/* Permanent Thread tab */}
-              <button
+              <Pressable
                 type="button"
                 role="tab"
                 aria-selected={isThreadTabActive}
@@ -2312,7 +2312,7 @@ function ThreadPageContent({
                     isThreadTabActive && "group-hover/title:opacity-100",
                   )}
                 />
-              </button>
+              </Pressable>
 
               {/* Files browser tab */}
               {workspace.filesTabOpen && threadId && (
@@ -2344,7 +2344,7 @@ function ThreadPageContent({
                 >
                   <FolderTree className="size-3.5 shrink-0 opacity-80" />
                   <span>Files</span>
-                  <button
+                  <Pressable
                     type="button"
                     aria-label="Close Files tab"
                     onClick={(e) => {
@@ -2359,7 +2359,7 @@ function ThreadPageContent({
                     )}
                   >
                     <X className="size-3" />
-                  </button>
+                  </Pressable>
                 </div>
               )}
 
@@ -2410,7 +2410,7 @@ function ThreadPageContent({
                     >
                       {fileIconForName(fileName, "size-3.5")}
                       <span className="min-w-0 flex-1 truncate">{fileName}</span>
-                      <button
+                      <Pressable
                         type="button"
                         aria-label={`Close ${fileName}`}
                         onClick={(e) => {
@@ -2428,7 +2428,7 @@ function ThreadPageContent({
                         )}
                       >
                         <X className="size-3" />
-                      </button>
+                      </Pressable>
                     </div>
                   );
                 })}
@@ -2468,7 +2468,7 @@ function ThreadPageContent({
                       {diffStats.fileCount}
                     </span>
                   )}
-                  <button
+                  <Pressable
                     type="button"
                     aria-label="Close Changes tab"
                     onClick={(e) => {
@@ -2483,7 +2483,7 @@ function ThreadPageContent({
                     )}
                   >
                     <X className="size-3" />
-                  </button>
+                  </Pressable>
                 </div>
               )}
 
@@ -2536,7 +2536,7 @@ function ThreadPageContent({
                         )}
                       />
                       <span className="min-w-0 flex-1 truncate">{label}</span>
-                      <button
+                      <Pressable
                         type="button"
                         aria-label={`Close browser tab ${label}`}
                         onClick={(e) => {
@@ -2551,14 +2551,14 @@ function ThreadPageContent({
                         )}
                       >
                         <X className="size-3" />
-                      </button>
+                      </Pressable>
                     </div>
                   );
                 })}
 
               {/* `+ Browser`: open a browser tab for this thread */}
               {canOpenBrowser && (
-                <button
+                <Pressable
                   type="button"
                   aria-label="New browser tab"
                   title="New browser tab"
@@ -2569,12 +2569,12 @@ function ThreadPageContent({
                   <Plus className="size-3" />
                   <Globe className="size-3.5" />
                   {!hasSecondaryTabs && <span>Browser</span>}
-                </button>
+                </Pressable>
               )}
 
               {/* Quick `+` tab button to browse & open another file */}
               {hasSecondaryTabs && threadId && thread?.targetId && effectiveCwd && (
-                <button
+                <Pressable
                   type="button"
                   aria-label="Open another file"
                   title="Browse files"
@@ -2582,7 +2582,7 @@ function ThreadPageContent({
                   className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   <Plus className="size-3.5" />
-                </button>
+                </Pressable>
               )}
             </div>
           )}
@@ -2770,7 +2770,7 @@ function ThreadPageContent({
                           )}
 
                           {activeApproval && approvalMinimized && (
-                            <button
+                            <Pressable
                               type="button"
                               onClick={() => setMinimizedApprovalId(null)}
                               className={DOCK_PILL_CLASS}
@@ -2782,13 +2782,13 @@ function ThreadPageContent({
                                   ? ` (${pendingApprovals.length})`
                                   : ""}
                               </span>
-                            </button>
+                            </Pressable>
                           )}
 
                           {activeQuestion &&
                             (questionMinimized ||
                               activeTrayKind !== "question") && (
-                              <button
+                              <Pressable
                                 type="button"
                                 onClick={() => {
                                   setMinimizedQuestionId(null);
@@ -2802,7 +2802,7 @@ function ThreadPageContent({
                               >
                                 <HelpCircle className="size-3.5 text-muted-foreground-2" />
                                 <span>Question</span>
-                              </button>
+                              </Pressable>
                             )}
 
                           {activePlan && planDock === "pill" && (
@@ -2810,7 +2810,7 @@ function ThreadPageContent({
                               data-slot="plan-pill"
                               className={cn(DOCK_PILL_CLASS, "group/plan-pill gap-1 pr-1")}
                             >
-                              <button
+                              <Pressable
                                 type="button"
                                 onClick={() => {
                                   setMinimizedPlanId(null);
@@ -2829,8 +2829,8 @@ function ThreadPageContent({
                               >
                                 <FileText className="size-3.5 text-foreground/75" />
                                 <span>Plan</span>
-                              </button>
-                              <button
+                              </Pressable>
+                              <Pressable
                                 type="button"
                                 aria-label="Dismiss plan"
                                 title="Dismiss until the next plan"
@@ -2838,12 +2838,12 @@ function ThreadPageContent({
                                 className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 opacity-60 outline-none transition-[opacity,background-color] group-hover/plan-pill:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
                               >
                                 <X className="size-3" />
-                              </button>
+                              </Pressable>
                             </span>
                           )}
 
                           {jumpPresence.value && (
-                            <button
+                            <Pressable
                               type="button"
                               onClick={() =>
                                 scrollToBottomRef.current?.("smooth")
@@ -2859,7 +2859,7 @@ function ThreadPageContent({
                             >
                               <ArrowDown className="size-3.5 shrink-0" />
                               <span>Scroll to end</span>
-                            </button>
+                            </Pressable>
                           )}
                         </div>
                       )}
