@@ -269,7 +269,10 @@ func (c *Coordinator) prepareMachineLaunch(
 	res.addSpan("machine.git_identity", idStart, idErr, map[string]any{"machineId": tgtCfg.MachineID})
 	// Sync shared workspace skills (and creator personal skills only on private single-owner threads)
 	// to the cloud machine so Claude Code, Codex and OpenCode automatically discover them.
-	c.syncSkillsToMachine(ctx, built, thread, TurnActingUser(thread, l.input.UserID))
+	if serr := c.syncSkillsToMachine(ctx, built, thread, TurnActingUser(thread, l.input.UserID)); serr != nil {
+		c.failLaunch(*l, classifyLaunchFailure(true, ErrorCodeMachineError, serr), serr)
+		return machineCLIPath{}, false
+	}
 	// Keep the machine's `ton` CLI identical to the server's bundle (the image bakes an old one).
 	cliStart := time.Now()
 	cliPath, cliErr := c.syncCLIToMachine(ctx, built, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))

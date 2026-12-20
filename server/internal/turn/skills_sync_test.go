@@ -12,6 +12,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 type stubSkillsStore struct {
@@ -431,5 +432,179 @@ func TestCloudInjectAndAttachSideIsolatePersonalSkills(t *testing.T) {
 	}
 	assertSkillPresent(t, tgtWS.home, "team-guide", "# Team Guide")
 	assertSkillAbsent(t, tgtWS.home, "alice-secret")
+}
+
+// flakySkillTarget wraps fakeMachineTarget so tests can inject ExecOnce transport errors or
+// non-zero exit codes for the first failCount skill-sync calls while letting other commands run.
+type flakySkillTarget struct {
+	*fakeMachineTarget
+	mu        sync.Mutex
+	failCount int
+	failErr   error
+	failExit  int
+	attempts  int
+}
+
+func (f *flakySkillTarget) ExecOnce(ctx context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+	if strings.Contains(req.Command, "synced-skills") || strings.Contains(req.Command, "synced-personal-skills") {
+		f.mu.Lock()
+		f.attempts++
+		shouldFail := f.failCount > 0
+		if shouldFail {
+			f.failCount--
+		}
+		errToReturn := f.failErr
+		exitToReturn := f.failExit
+		f.mu.Unlock()
+		if shouldFail {
+			if errToReturn != nil {
+				return nil, errToReturn
+			}
+			return &target.ExecResult{ExitCode: exitToReturn, Stderr: "permission denied"}, nil
+		}
+	}
+	return f.fakeMachineTarget.ExecOnce(ctx, req)
+}
+
+func (f *flakySkillTarget) attemptCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attempts
+}
+
+func harnessStepStatus(rep *checkoutReporter) string {
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if rep.cur == nil {
+		return ""
+	}
+	for _, st := range rep.cur.Steps {
+		if st.ID == protocol.CheckoutStepHarnessConfig {
+			return st.Status
+		}
+	}
+	return ""
+}
+
+// YM-250-1: when ExecOnce fails during stale personal-skill reconciliation, syncSkillsToMachine,
+// cloudInjector.Inject(StepHarnessConfig), and attachCloudSide MUST retry boundedly and fail closed
+// (never marking CheckoutStepHarnessConfig completed), while succeeding cleanly if a retry recovers.
+func TestSyncSkillsFailClosedAndBoundedRetry(t *testing.T) {
+	ctx := context.Background()
+	wsSkill := protocol.WorkspaceSkill{
+		ID: "sk-ws", WorkspaceID: "ws-1", Scope: "workspace", Name: "team-guide",
+		Content: "# Team Guide", Enabled: true,
+	}
+	alicePersonal := protocol.WorkspaceSkill{
+		ID: "sk-alice", WorkspaceID: "ws-1", Scope: "personal", OwnerUserID: "u-alice", Name: "alice-secret",
+		Content: "# Alice Secret", Enabled: true,
+	}
+
+	seedPrivateSandbox := func(t *testing.T, skills []protocol.WorkspaceSkill) (*Coordinator, *stubSkillsStore, *fakeMachineTarget, protocol.Thread) {
+		t.Helper()
+		st := &stubSkillsStore{skills: skills}
+		c := &Coordinator{skillsStore: st}
+		tgt := newFakeMachineTarget(t)
+		priv := protocol.Thread{ID: "th-main", WorkspaceID: "ws-1", Visibility: "private", CreatedByUserID: "u-alice"}
+		if err := c.syncSkillsToMachine(ctx, tgt, priv, "u-alice"); err != nil {
+			t.Fatalf("seed private sync: %v", err)
+		}
+		assertSkillPresent(t, tgt.home, "alice-secret", "# Alice Secret")
+		return c, st, tgt, priv
+	}
+
+	t.Run("persistent ExecOnce transport error fails closed across sync, inject, and attachCloudSide", func(t *testing.T) {
+		c, _, baseTgt, priv := seedPrivateSandbox(t, []protocol.WorkspaceSkill{wsSkill, alicePersonal})
+		shared := priv
+		shared.EditorUserIDs = []string{"u-bob"}
+		side := protocol.Thread{
+			ID: "th-side", WorkspaceID: "ws-1", ParentThreadID: shared.ID,
+			Visibility: "private", CreatedByUserID: "u-bob", EditorUserIDs: []string{"u-alice"},
+		}
+		newRep := func() *checkoutReporter { return &checkoutReporter{c: c, stepStarted: map[string]time.Time{}} }
+
+		// Direct syncSkillsToMachine fails after bounded retries.
+		flaky := &flakySkillTarget{fakeMachineTarget: baseTgt, failCount: 10, failErr: errors.New("sandbox rpc timeout")}
+		if err := c.syncSkillsToMachine(ctx, flaky, shared, "u-bob"); err == nil {
+			t.Fatal("expected syncSkillsToMachine error on persistent ExecOnce failure")
+		}
+		if got := flaky.attemptCount(); got != skillSyncMaxAttempts {
+			t.Fatalf("attempts = %d, want %d", got, skillSyncMaxAttempts)
+		}
+
+		// attachCloudSide fails closed and marks harness step as error (never completed).
+		attachFlaky := &flakySkillTarget{fakeMachineTarget: baseTgt, failCount: 10, failErr: errors.New("sandbox offline")}
+		attachRep := newRep()
+		clAttach := &cloudLaunch{exec: attachFlaky, rep: attachRep, reused: true, isSide: true, owner: shared}
+		if err := c.attachCloudSide(ctx, clAttach, side, shared, "u-bob", &turnResources{}); err == nil {
+			t.Fatal("expected attachCloudSide error when personal skill wipe fails")
+		}
+		if st := harnessStepStatus(attachRep); st != protocol.CheckoutStepError {
+			t.Fatalf("attachCloudSide harness step status = %q, want %q", st, protocol.CheckoutStepError)
+		}
+
+		// cloudInjector.Inject(StepHarnessConfig) fails closed on non-zero exit code and marks error.
+		injFlaky := &flakySkillTarget{fakeMachineTarget: baseTgt, failCount: 10, failExit: 1}
+		injRep := newRep()
+		inj := &cloudInjector{
+			c: c, cl: &cloudLaunch{exec: injFlaky, rep: injRep, owner: shared},
+			thread: &shared, owner: &shared,
+			l: turnLaunch{input: StartTurnInput{UserID: "u-bob"}}, res: &turnResources{},
+		}
+		if err := inj.Inject(ctx, sandbox.StepHarnessConfig, &sandbox.InjectContext{}); err == nil {
+			t.Fatal("expected Inject(StepHarnessConfig) error on non-zero skill sync exit")
+		}
+		if st := harnessStepStatus(injRep); st != protocol.CheckoutStepError {
+			t.Fatalf("Inject harness step status = %q, want %q", st, protocol.CheckoutStepError)
+		}
+	})
+
+	t.Run("transient ExecOnce failure recovers on retry and wipes stale personal skills", func(t *testing.T) {
+		c, _, baseTgt, priv := seedPrivateSandbox(t, []protocol.WorkspaceSkill{wsSkill, alicePersonal})
+		shared := priv
+		shared.EditorUserIDs = []string{"u-bob"}
+		side := protocol.Thread{
+			ID: "th-side", WorkspaceID: "ws-1", ParentThreadID: shared.ID,
+			Visibility: "private", CreatedByUserID: "u-bob", EditorUserIDs: []string{"u-alice"},
+		}
+		flaky := &flakySkillTarget{fakeMachineTarget: baseTgt, failCount: 1, failErr: errors.New("transient eof")}
+		rep := &checkoutReporter{c: c, stepStarted: map[string]time.Time{}}
+		clAttach := &cloudLaunch{exec: flaky, rep: rep, reused: true, isSide: true, owner: shared}
+		if err := c.attachCloudSide(ctx, clAttach, side, shared, "u-bob", &turnResources{}); err != nil {
+			t.Fatalf("expected attachCloudSide to succeed on retry: %v", err)
+		}
+		if got := flaky.attemptCount(); got != 2 {
+			t.Fatalf("attempts = %d, want 2", got)
+		}
+		if st := harnessStepStatus(rep); st != protocol.CheckoutStepCompleted {
+			t.Fatalf("harness step status = %q, want %q", st, protocol.CheckoutStepCompleted)
+		}
+		assertSkillPresent(t, baseTgt.home, "team-guide", "# Team Guide")
+		assertSkillAbsent(t, baseTgt.home, "alice-secret")
+		if _, err := os.Stat(filepath.Join(baseTgt.home, ".ton618", "synced-personal-skills")); err == nil {
+			t.Fatal("synced-personal-skills manifest should be removed after reconciliation")
+		}
+	})
+
+	t.Run("store error + wipe failure fails closed when personal skills cannot be verified absent", func(t *testing.T) {
+		c, st, baseTgt, priv := seedPrivateSandbox(t, []protocol.WorkspaceSkill{alicePersonal})
+		st.err = errors.New("db unavailable")
+		shared := priv
+		shared.Visibility = "workspace"
+
+		flaky := &flakySkillTarget{fakeMachineTarget: baseTgt, failCount: 10, failExit: 1}
+		if err := c.syncSkillsToMachine(ctx, flaky, shared, "u-bob"); err == nil {
+			t.Fatal("expected syncSkillsToMachine error when store fails and personal skill wipe fails")
+		}
+
+		// Once target recovers, wipe succeeds and removes both personal skill and manifest.
+		if err := c.syncSkillsToMachine(ctx, baseTgt, shared, "u-bob"); err != nil {
+			t.Fatalf("expected wipe recovery after store error: %v", err)
+		}
+		assertSkillAbsent(t, baseTgt.home, "alice-secret")
+		if _, err := os.Stat(filepath.Join(baseTgt.home, ".ton618", "synced-personal-skills")); err == nil {
+			t.Fatal("synced-personal-skills manifest should be absent after wipe")
+		}
+	})
 }
 

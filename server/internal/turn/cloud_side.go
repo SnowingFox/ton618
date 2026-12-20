@@ -166,7 +166,10 @@ func (c *Coordinator) attachCloudSide(ctx context.Context, cl *cloudLaunch, thre
 		}
 	}
 	if c.personalSkillsUserForThread(ctx, owner, actingUser) == "" {
-		c.syncSkillsToMachine(ctx, cl.exec, owner, actingUser)
+		if serr := c.syncSkillsToMachine(ctx, cl.exec, owner, actingUser); serr != nil {
+			cl.rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepError, "couldn't sync skills", "", "")
+			return serr
+		}
 	}
 	cl.rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepCompleted, detail, "", "")
 	return nil

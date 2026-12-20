@@ -19,6 +19,9 @@ var validSkillSlugRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 const (
 	syncedSkillsManifest         = "$HOME/.ton618/synced-skills"
 	syncedPersonalSkillsManifest = "$HOME/.ton618/synced-personal-skills"
+	skillSyncMaxAttempts         = 2
+	skillSyncAttemptTimeout      = 10 * time.Second
+	skillSyncRetryBackoff        = 50 * time.Millisecond
 )
 
 type syncedSkillEntry struct {
@@ -84,54 +87,91 @@ func (c *Coordinator) personalSkillsUser(ctx context.Context, thread protocol.Th
 // single-owner threads, the creator's personal skills — into ~/.claude/skills/<name>/SKILL.md,
 // ~/.codex/skills/<name>/SKILL.md, and ~/.agents/skills/<name>/SKILL.md inside a cloud machine so
 // Claude Code, Codex, and OpenCode discover them automatically. Previously synced skills that are
-// no longer allowed (for example after a private thread is shared) are removed from disk.
-func (c *Coordinator) syncSkillsToMachine(ctx context.Context, execTarget target.ExecutionTarget, thread protocol.Thread, actingUserID string) {
+// no longer allowed (for example after a private thread is shared) are removed and verified absent
+// from disk; callers must fail closed if reconciliation returns an error (TON-289, YM-250-1).
+func (c *Coordinator) syncSkillsToMachine(ctx context.Context, execTarget target.ExecutionTarget, thread protocol.Thread, actingUserID string) error {
 	c.cfgMu.RLock()
 	st := c.skillsStore
 	c.cfgMu.RUnlock()
-	if st == nil || execTarget == nil {
-		return
+	if st == nil {
+		return nil
+	}
+	if execTarget == nil {
+		return fmt.Errorf("sync skills: missing execution target")
 	}
 	personalUserID := c.personalSkillsUserForThread(ctx, thread, actingUserID)
 	skills, err := st.ListWorkspaceSkillsForUser(ctx, thread.WorkspaceID, personalUserID)
 	if err != nil {
 		if personalUserID == "" {
-			c.wipeSyncedPersonalSkills(ctx, execTarget)
+			if wipeErr := c.wipeSyncedPersonalSkills(ctx, execTarget); wipeErr != nil {
+				return fmt.Errorf("reconcile personal skills after store error (%v): %w", err, wipeErr)
+			}
 		}
-		return
+		return nil
 	}
 	desired := filterDesiredSkills(skills, personalUserID)
 	script := buildSkillSyncScript(desired)
-	syncCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_, _ = execTarget.ExecOnce(syncCtx, target.ExecRequest{
-		Command: script,
-		Shell:   true,
-		Timeout: 10 * time.Second,
-	})
+	return c.execSkillScript(ctx, execTarget, script)
 }
 
-func (c *Coordinator) wipeSyncedPersonalSkills(ctx context.Context, execTarget target.ExecutionTarget) {
-	if execTarget == nil {
-		return
-	}
+func (c *Coordinator) wipeSyncedPersonalSkills(ctx context.Context, execTarget target.ExecutionTarget) error {
 	script := "set -e\n" +
 		"if [ -f \"" + syncedPersonalSkillsManifest + "\" ]; then\n" +
 		"  while IFS= read -r _old || [ -n \"$_old\" ]; do\n" +
 		"    case \"$_old\" in \"\"|*/*|.|..) continue ;; esac\n" +
 		"    for _root in \"$HOME/.claude/skills\" \"$HOME/.codex/skills\" \"$HOME/.agents/skills\"; do\n" +
 		"      rm -rf -- \"$_root/$_old\"\n" +
+		"      [ ! -e \"$_root/$_old\" ]\n" +
 		"    done\n" +
 		"  done < \"" + syncedPersonalSkillsManifest + "\"\n" +
 		"  rm -f -- \"" + syncedPersonalSkillsManifest + "\"\n" +
+		"  [ ! -e \"" + syncedPersonalSkillsManifest + "\" ]\n" +
 		"fi\n"
-	syncCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_, _ = execTarget.ExecOnce(syncCtx, target.ExecRequest{
-		Command: script,
-		Shell:   true,
-		Timeout: 10 * time.Second,
-	})
+	return c.execSkillScript(ctx, execTarget, script)
+}
+
+func (c *Coordinator) execSkillScript(ctx context.Context, execTarget target.ExecutionTarget, script string) error {
+	if execTarget == nil {
+		return fmt.Errorf("sync skills: missing execution target")
+	}
+	var lastErr error
+	for attempt := 1; attempt <= skillSyncMaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("sync skills: %w", err)
+		}
+		syncCtx, cancel := context.WithTimeout(ctx, skillSyncAttemptTimeout)
+		res, err := execTarget.ExecOnce(syncCtx, target.ExecRequest{
+			Command: script,
+			Shell:   true,
+			Timeout: skillSyncAttemptTimeout,
+		})
+		cancel()
+		if err == nil && res != nil && res.ExitCode == 0 {
+			return nil
+		}
+		switch {
+		case err != nil:
+			lastErr = fmt.Errorf("sync skills: %w", err)
+		case res == nil:
+			lastErr = fmt.Errorf("sync skills: empty exec result")
+		default:
+			if detail := firstLine(res.Stderr); detail != "" {
+				lastErr = fmt.Errorf("sync skills: exit %d: %s", res.ExitCode, detail)
+			} else {
+				lastErr = fmt.Errorf("sync skills: exit %d", res.ExitCode)
+			}
+		}
+		if attempt < skillSyncMaxAttempts {
+			timer := time.NewTimer(skillSyncRetryBackoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return fmt.Errorf("sync skills: %w", ctx.Err())
+			case <-timer.C:
+			}
+		}
+	}
+	return lastErr
 }
 
 func filterDesiredSkills(skills []protocol.WorkspaceSkill, personalUserID string) []syncedSkillEntry {
@@ -176,9 +216,11 @@ func buildSkillSyncScript(desired []syncedSkillEntry) string {
 		sb.WriteString("      case \"$_old\" in \"\"|*/*|.|..) continue ;; esac\n")
 		sb.WriteString("      for _root in \"$HOME/.claude/skills\" \"$HOME/.codex/skills\" \"$HOME/.agents/skills\"; do\n")
 		sb.WriteString("        rm -rf -- \"$_root/$_old\"\n")
+		sb.WriteString("        [ ! -e \"$_root/$_old\" ]\n")
 		sb.WriteString("      done\n")
 		sb.WriteString("    done < \"$_mf\"\n")
 		sb.WriteString("    rm -f -- \"$_mf\"\n")
+		sb.WriteString("    [ ! -e \"$_mf\" ]\n")
 		sb.WriteString("  done\n")
 		sb.WriteString("fi\n")
 		return sb.String()
@@ -201,6 +243,7 @@ func buildSkillSyncScript(desired []syncedSkillEntry) string {
 	sb.WriteString("    case \"$_old\" in \"\"|*/*|.|..|" + keepPattern + ") continue ;; esac\n")
 	sb.WriteString("    for _root in \"$HOME/.claude/skills\" \"$HOME/.codex/skills\" \"$HOME/.agents/skills\"; do\n")
 	sb.WriteString("      rm -rf -- \"$_root/$_old\"\n")
+	sb.WriteString("      [ ! -e \"$_root/$_old\" ]\n")
 	sb.WriteString("    done\n")
 	sb.WriteString("  done < \"$_mf\"\n")
 	sb.WriteString("done\n")
@@ -247,11 +290,11 @@ func buildSkillSyncScript(desired []syncedSkillEntry) string {
 		}
 	}
 
-	sb.WriteString(fmt.Sprintf("printf '%%s\\n' %s > \"%s\"\n", strings.Join(allSlugs, " "), syncedSkillsManifest))
+	sb.WriteString(fmt.Sprintf("printf '%%s\\n' %s > \"%s.tmp\" && mv -f -- \"%s.tmp\" \"%s\"\n", strings.Join(allSlugs, " "), syncedSkillsManifest, syncedSkillsManifest, syncedSkillsManifest))
 	if len(personalSlugs) > 0 {
-		sb.WriteString(fmt.Sprintf("printf '%%s\\n' %s > \"%s\"\n", strings.Join(personalSlugs, " "), syncedPersonalSkillsManifest))
+		sb.WriteString(fmt.Sprintf("printf '%%s\\n' %s > \"%s.tmp\" && mv -f -- \"%s.tmp\" \"%s\"\n", strings.Join(personalSlugs, " "), syncedPersonalSkillsManifest, syncedPersonalSkillsManifest, syncedPersonalSkillsManifest))
 	} else {
-		sb.WriteString("rm -f -- \"" + syncedPersonalSkillsManifest + "\"\n")
+		sb.WriteString("rm -f -- \"" + syncedPersonalSkillsManifest + "\" && [ ! -e \"" + syncedPersonalSkillsManifest + "\" ]\n")
 	}
 	return sb.String()
 }
