@@ -45,7 +45,6 @@ packages/views/devtool/devtool.tsx 2
 packages/views/devtool/folders.tsx 4
 packages/views/devtool/mock-signin-panel.tsx 1
 packages/views/drive/captain-drive-tab.tsx 1
-packages/views/entities/entity-chips.tsx 4
 packages/views/git/branch-picker.tsx 7
 packages/views/home/home-page.tsx 10
 packages/views/issues/issues-page.tsx 6
