@@ -1,4 +1,4 @@
--- 072_git_host_tokens.sql: per-user sealed credentials for non-GitHub git hosts (GitLab.com and
+-- 073_git_host_tokens.sql: per-user sealed credentials for non-GitHub git hosts (GitLab.com and
 -- self-hosted GitLab-compatible hosts) and project creator tracking with explicit, opt-in token
 -- sharing and sandbox-exposure controls. Every secret is sealed with grants.SecretBox
 -- (AES-256-GCM); plaintext tokens are never stored.
