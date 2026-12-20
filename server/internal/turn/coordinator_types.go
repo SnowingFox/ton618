@@ -22,6 +22,9 @@ var (
 	// turn token), so only that user can add to it. It wraps ErrTurnAlreadyActive: callers
 	// that retry or queue until the thread is idle keep working.
 	ErrTurnOwnerOnly = fmt.Errorf("%w: it runs as another member, so your message will send when it ends", ErrTurnAlreadyActive)
+	// ErrThreadRetiring: the thread (or its parent thread) is retiring its sandbox Drive mirror
+	// during a captain-binding or visibility transition (YM-253-1). Wraps ErrTurnAlreadyActive.
+	ErrThreadRetiring = fmt.Errorf("%w: thread is retiring its Drive mirror", ErrTurnAlreadyActive)
 	// ErrWorkstreamCloudOnly is retained for legacy callers that still reject an old Cloud-only
 	// workstream path. New workstreams may run on a selected device.
 	ErrWorkstreamCloudOnly = errors.New(protocol.WorkstreamCloudOnlyMessage)

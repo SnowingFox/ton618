@@ -351,9 +351,25 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if nextCap := threadEffectiveDriveCaptain(existing); nextCap != threadEffectiveDriveCaptain(before) {
-		if !s.requireRetireThreadDriveMirror(w, r.Context(), before, nextCap) {
+		releaseRetire := s.requireRetireThreadDriveMirror(w, r.Context(), before, nextCap)
+		if releaseRetire == nil {
 			return
 		}
+		defer releaseRetire()
+	}
+
+	var affectedCrew []protocol.Thread
+	if before.IsCaptain && existing.IsCaptain && changesSharing && existing.Visibility == "private" {
+		candidateCap := existing
+		if in.EditorUserIDs != nil {
+			candidateCap.EditorUserIDs = nextEditors
+		}
+		releaseCrew, crewList, ok := s.acquireDisallowedCrewDriveLocks(w, r.Context(), candidateCap)
+		if !ok {
+			return
+		}
+		defer releaseCrew()
+		affectedCrew = crewList
 	}
 
 	updated, err := s.db.UpdateThread(r.Context(), existing)
@@ -367,8 +383,8 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if before.IsCaptain && updated.IsCaptain && changesSharing && updated.Visibility == "private" {
-		s.retireDisallowedCrewDriveMirrors(r.Context(), before, updated)
+	if len(affectedCrew) > 0 {
+		s.retireDisallowedCrewDriveMirrors(r.Context(), before, updated, affectedCrew)
 	}
 	if updated.TargetID != before.TargetID || updated.RouteID != before.RouteID || updated.ModelKey != before.ModelKey || updated.Harness != before.Harness {
 		s.InvalidateThreadContextCache(updated.ID)

@@ -84,7 +84,7 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 		if err == nil {
 			return SendResult{Turn: &rec}, nil
 		}
-		if !errors.Is(err, ErrTurnAlreadyActive) {
+		if errors.Is(err, ErrThreadRetiring) || !errors.Is(err, ErrTurnAlreadyActive) {
 			return SendResult{}, err
 		}
 		// A concurrent POST /turns won the active slot; loop once so canSteer waits for

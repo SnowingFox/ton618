@@ -429,3 +429,19 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// botConfigTargetsUsable 404s when a bot's crew defaults name a target the caller may not use
+// (another workspace's, or a teammate's personal device: TON-126). Crew threads would otherwise
+// be spawned there by the bot, outside the per-thread target checks. Machines are checked when
+// a crew thread starts on them (machineTargetForThread).
+func (s *Server) botConfigTargetsUsable(w http.ResponseWriter, r *http.Request, cfg *protocol.BotConfig) bool {
+	if cfg == nil || strings.TrimSpace(cfg.CrewTargetID) == "" {
+		return true
+	}
+	tgt, err := s.db.GetTarget(r.Context(), strings.TrimSpace(cfg.CrewTargetID))
+	if err != nil || !s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt) {
+		writeError(w, http.StatusNotFound, "not_found", "crew target not found")
+		return false
+	}
+	return true
+}

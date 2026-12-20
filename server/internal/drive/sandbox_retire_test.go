@@ -401,3 +401,103 @@ func TestClearDisallowedSandboxDrive(t *testing.T) {
 		t.Fatalf("expected ClearDisallowedSandboxDrive to refuse symlinked sync manifest")
 	}
 }
+
+// YM-253-2: ClearDisallowedSandboxDrive must preserve unsaved local files (brand-new and locally
+// modified relative to .ton618-sync.json) in a sibling .drive-unsaved-* quarantine directory while
+// deleting clean mirrored private captain files and .ton618-sync.json, and must not create a
+// quarantine directory when no unsaved files exist.
+func TestClearDisallowedSandboxDriveQuarantinesUnsavedAndPurgesCleanMirroredFiles(t *testing.T) {
+	store := openDriveTestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, blobs, Options{})
+
+	ws, err := store.CreateWorkspace(ctx, protocol.Workspace{
+		Name: "Quarantine WS",
+		Slug: "drive-quarantine-" + strings.ToLower(t.Name()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws.ID)
+	})
+	capA, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws.ID, TargetID: db.DefaultLocalTargetID, Title: "Captain A", IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	author := db.DriveAuthor{Kind: "user", ID: "u1", Name: "Owner"}
+	for p, body := range map[string]string{
+		"secret.txt":    "private-captain-secret",
+		"shared/doc.md": "original-shared-doc",
+	} {
+		if _, _, err := svc.PutFile(ctx, PutFileInput{
+			WorkspaceID: ws.ID, CaptainID: capA.ID, Path: p, Author: author, Body: strings.NewReader(body),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Case 1: Mirror has clean synced secret.txt, locally modified shared/doc.md, and new notes/draft.md.
+	sbRoot := t.TempDir()
+	driveDir := filepath.Join(sbRoot, SandboxDriveDirName)
+	execTarget := target.NewLocalTarget(sbRoot, "", nil)
+	if _, err := svc.SyncSandboxPull(ctx, execTarget, driveDir, ws.ID, capA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(driveDir, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(driveDir, "notes", "draft.md"), []byte("unsaved-new-draft"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(driveDir, "shared", "doc.md"), []byte("locally-edited-doc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cleared, err := svc.ClearDisallowedSandboxDrive(ctx, execTarget, driveDir, true)
+	if err != nil || !cleared {
+		t.Fatalf("ClearDisallowedSandboxDrive with unsaved files: cleared=%v err=%v", cleared, err)
+	}
+	if entries, err := os.ReadDir(driveDir); err != nil || len(entries) != 0 {
+		t.Fatalf("expected .drive empty after purge, got %d entries err=%v", len(entries), err)
+	}
+
+	qDirs, err := filepath.Glob(filepath.Join(sbRoot, ".drive-unsaved-*"))
+	if err != nil || len(qDirs) != 1 {
+		t.Fatalf("expected 1 quarantine dir in %s, got %v err=%v", sbRoot, qDirs, err)
+	}
+	qDir := qDirs[0]
+	if _, err := os.Stat(filepath.Join(qDir, "secret.txt")); !os.IsNotExist(err) {
+		t.Fatalf("clean mirrored captain file secret.txt MUST NOT be quarantined, stat err=%v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(qDir, "notes", "draft.md")); err != nil || string(got) != "unsaved-new-draft" {
+		t.Fatalf("unsaved notes/draft.md not preserved in quarantine: err=%v got=%q", err, string(got))
+	}
+	if got, err := os.ReadFile(filepath.Join(qDir, "shared", "doc.md")); err != nil || string(got) != "locally-edited-doc" {
+		t.Fatalf("modified shared/doc.md not preserved in quarantine: err=%v got=%q", err, string(got))
+	}
+
+	// Case 2: Mirror has ONLY clean synced files -> .drive cleared, NO quarantine directory created.
+	sbClean := t.TempDir()
+	cleanDriveDir := filepath.Join(sbClean, SandboxDriveDirName)
+	execClean := target.NewLocalTarget(sbClean, "", nil)
+	if _, err := svc.SyncSandboxPull(ctx, execClean, cleanDriveDir, ws.ID, capA.ID); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err = svc.ClearDisallowedSandboxDrive(ctx, execClean, cleanDriveDir, true)
+	if err != nil || !cleared {
+		t.Fatalf("ClearDisallowedSandboxDrive clean mirror: cleared=%v err=%v", cleared, err)
+	}
+	if entries, err := os.ReadDir(cleanDriveDir); err != nil || len(entries) != 0 {
+		t.Fatalf("expected clean .drive empty, got %d entries err=%v", len(entries), err)
+	}
+	if qClean, err := filepath.Glob(filepath.Join(sbClean, ".drive-unsaved-*")); err != nil || len(qClean) != 0 {
+		t.Fatalf("expected no quarantine dir when no unsaved files exist, got %v err=%v", qClean, err)
+	}
+}

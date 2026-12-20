@@ -29,6 +29,11 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 		done:      make(chan struct{}),
 	}
 	c.mu.Lock()
+	if c.isRetiringLocked(threadID, "") {
+		c.mu.Unlock()
+		cancelRewind()
+		return protocol.RewindTurnResult{}, ErrThreadRetiring
+	}
 	if _, exists := c.active[threadID]; exists {
 		c.mu.Unlock()
 		cancelRewind()
@@ -49,6 +54,15 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 	thread, err := c.store.GetThread(rewindCtx, threadID)
 	if err != nil {
 		return protocol.RewindTurnResult{}, err
+	}
+	if parentID := strings.TrimSpace(thread.ParentThreadID); parentID != "" {
+		c.mu.Lock()
+		placeholder.parentThreadID = parentID
+		retiring := c.isRetiringLocked(threadID, parentID)
+		c.mu.Unlock()
+		if retiring {
+			return protocol.RewindTurnResult{}, ErrThreadRetiring
+		}
 	}
 	if err := c.checkWorkstreamRewrite(rewindCtx, thread, turnID, SenderFrom(ctx)); err != nil {
 		return protocol.RewindTurnResult{}, err

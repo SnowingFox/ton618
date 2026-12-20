@@ -719,9 +719,11 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 	demoted := in.IsCaptain != nil && !*in.IsCaptain
 	if demoted {
-		if !s.requireRetireThreadDriveMirror(w, ctx, before, "") {
+		releaseRetire := s.requireRetireThreadDriveMirror(w, ctx, before, "")
+		if releaseRetire == nil {
 			return
 		}
+		defer releaseRetire()
 		existing.IsCaptain = false
 	}
 
@@ -879,9 +881,11 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, "visibility_mismatch", "cannot recruit a thread shared more widely than a private captain; restrict the thread's sharing first")
 		return
 	}
-	if threadEffectiveDriveCaptain(existing) != captainID && !s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID) {
+	releaseRetire := s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID)
+	if releaseRetire == nil {
 		return
 	}
+	defer releaseRetire()
 
 	updated, err := s.db.SetThreadCaptain(r.Context(), threadID, captainID)
 	if err != nil {
@@ -928,9 +932,11 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 		existing.Archived = true
 		updated, err = s.db.UpdateThread(r.Context(), existing)
 	} else {
-		if !s.requireRetireThreadDriveMirror(w, r.Context(), existing, "") {
+		releaseRetire := s.requireRetireThreadDriveMirror(w, r.Context(), existing, "")
+		if releaseRetire == nil {
 			return
 		}
+		defer releaseRetire()
 		updated, err = s.db.SetThreadCaptain(r.Context(), threadID, "")
 	}
 	if err != nil {
@@ -956,20 +962,4 @@ func (s *Server) handleFleetSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)
-}
-
-// botConfigTargetsUsable 404s when a bot's crew defaults name a target the caller may not use
-// (another workspace's, or a teammate's personal device: TON-126). Crew threads would otherwise
-// be spawned there by the bot, outside the per-thread target checks. Machines are checked when
-// a crew thread starts on them (machineTargetForThread).
-func (s *Server) botConfigTargetsUsable(w http.ResponseWriter, r *http.Request, cfg *protocol.BotConfig) bool {
-	if cfg == nil || strings.TrimSpace(cfg.CrewTargetID) == "" {
-		return true
-	}
-	tgt, err := s.db.GetTarget(r.Context(), strings.TrimSpace(cfg.CrewTargetID))
-	if err != nil || !s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt) {
-		writeError(w, http.StatusNotFound, "not_found", "crew target not found")
-		return false
-	}
-	return true
 }

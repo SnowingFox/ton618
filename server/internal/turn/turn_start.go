@@ -74,14 +74,20 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	// Reserve the single active-turn slot atomically before touching external processes.
 	turnCtx, cancelTurn := context.WithCancel(context.Background())
 	placeholder := &managedTurn{
-		threadID:   threadID,
-		cancelCtx:  cancelTurn,
-		startedAt:  time.Now(),
-		actingUser: TurnActingUser(thread, input.UserID),
-		done:       make(chan struct{}),
-		launched:   make(chan struct{}),
+		threadID:       threadID,
+		parentThreadID: strings.TrimSpace(thread.ParentThreadID),
+		cancelCtx:      cancelTurn,
+		startedAt:      time.Now(),
+		actingUser:     TurnActingUser(thread, input.UserID),
+		done:           make(chan struct{}),
+		launched:       make(chan struct{}),
 	}
 	c.mu.Lock()
+	if c.isRetiringLocked(threadID, placeholder.parentThreadID) {
+		c.mu.Unlock()
+		cancelTurn()
+		return protocol.TurnRecord{}, ErrThreadRetiring
+	}
 	if _, exists := c.active[threadID]; exists {
 		c.mu.Unlock()
 		cancelTurn()

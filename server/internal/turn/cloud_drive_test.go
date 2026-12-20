@@ -287,7 +287,12 @@ func TestPullCloudDriveClearsMirrorWhenCaptainVisibilityTightened(t *testing.T) 
 		t.Fatalf("expected secret.txt synced on initial pull: %v", err)
 	}
 
-	// 2. Captain switches to private: pullCloudDrive MUST clear /workspace/.drive.
+	// 2. Captain switches to private while paused sandbox holds both synced secret.txt and an
+	// unsaved local draft: pullCloudDrive MUST purge secret.txt + manifest and preserve offline-draft.md
+	// in a sibling .drive-unsaved-* quarantine directory (TON-274, YM-253-2).
+	if err := os.WriteFile(filepath.Join(driveDir, "offline-draft.md"), []byte("unsaved-offline-work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	privateCap := capThread
 	privateCap.Visibility = "private"
 	store.threads[capThread.ID] = privateCap
@@ -297,6 +302,16 @@ func TestPullCloudDriveClearsMirrorWhenCaptainVisibilityTightened(t *testing.T) 
 	}
 	if entries, err := os.ReadDir(driveDir); err != nil || len(entries) != 0 {
 		t.Fatalf("expected pullCloudDrive to clear /workspace/.drive after captain became private; got %d entries err=%v", len(entries), err)
+	}
+	qDirs, err := filepath.Glob(filepath.Join(sbRoot, ".drive-unsaved-*"))
+	if err != nil || len(qDirs) != 1 {
+		t.Fatalf("expected 1 quarantine dir for offline-draft.md, got %v err=%v", qDirs, err)
+	}
+	if _, err := os.Stat(filepath.Join(qDirs[0], "secret.txt")); !os.IsNotExist(err) {
+		t.Fatalf("clean mirrored secret.txt must not be kept in quarantine: err=%v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(qDirs[0], "offline-draft.md")); err != nil || string(got) != "unsaved-offline-work" {
+		t.Fatalf("unsaved offline-draft.md must be preserved in quarantine: err=%v got=%q", err, string(got))
 	}
 
 	// 3. Turn-end sync after captain tightens mid-turn MUST also clear /workspace/.drive.
