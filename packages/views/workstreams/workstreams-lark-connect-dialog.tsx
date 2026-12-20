@@ -59,9 +59,12 @@ export function WorkstreamsLarkConnectDialog({
   if (step === "manual") {
     return (
       <Dialog open onOpenChange={(open) => !open && onClose()}>
-        <DialogContent forceBackdrop className="sm:max-w-[480px] flat-overlay">
-          <DialogHeader>
-            <DialogTitle>Use an existing {larkRegionLabel(region)} app</DialogTitle>
+        <DialogContent
+          forceBackdrop
+          className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-[480px] flat-overlay"
+        >
+          <DialogHeader className="shrink-0 px-4 pt-4 pb-3">
+            <DialogTitle className="pr-8">Use an existing {larkRegionLabel(region)} app</DialogTitle>
             <DialogDescription>
               Connect one custom app to serve all workstreams in this workspace.
             </DialogDescription>
@@ -228,88 +231,99 @@ function ManualWorkstreamsLarkForm({
   };
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <ol className="flex flex-col gap-1.5 rounded-lg border-[0.5px] border-card-hairline bg-card px-3 py-2.5 text-caption text-muted-foreground-1">
-        <li>
-          1. Create a custom app at{" "}
-          <a
-            href={larkConsoleAppsUrl(region)}
-            target="_blank"
-            rel="noreferrer"
-            className="text-foreground underline-offset-4 hover:underline"
-          >
-            {larkConsoleAppsUrl(region).replace("https://", "")}
-          </a>{" "}
-          and enable the Bot capability.
-        </li>
-        <li>
-          2. Scopes:{" "}
-          <code className="font-mono text-micro text-foreground">{LARK_REQUIRED_SCOPES.join(", ")}</code>.
-        </li>
-        <li>
-          3. Events: <code className="font-mono text-micro text-foreground">{LARK_MESSAGE_EVENT}</code> over
-          long connection, then publish.
-        </li>
-      </ol>
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <div
+        data-slot="dialog-body"
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-1 pb-4"
+      >
+        <ol className="flex min-w-0 flex-col gap-1.5 rounded-lg border-[0.5px] border-card-hairline bg-card px-3 py-2.5 text-caption text-muted-foreground-1">
+          <li className="min-w-0 break-words">
+            1. Create a custom app at{" "}
+            <a
+              href={larkConsoleAppsUrl(region)}
+              target="_blank"
+              rel="noreferrer"
+              className="text-foreground underline-offset-4 hover:underline"
+            >
+              {larkConsoleAppsUrl(region).replace("https://", "")}
+            </a>{" "}
+            and enable the Bot capability.
+          </li>
+          <li className="min-w-0 break-words">
+            2. Scopes:{" "}
+            <code className="font-mono text-micro [overflow-wrap:anywhere] text-foreground">
+              {LARK_REQUIRED_SCOPES.join(", ")}
+            </code>
+            .
+          </li>
+          <li className="min-w-0 break-words">
+            3. Events:{" "}
+            <code className="font-mono text-micro [overflow-wrap:anywhere] text-foreground">
+              {LARK_MESSAGE_EVENT}
+            </code>{" "}
+            over long connection, then publish.
+          </li>
+        </ol>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Label>Cloud</Label>
-          <Select value={region} onValueChange={(v) => v && onRegion(v as LarkDomain)}>
-            <SelectTrigger className="w-full">
-              <SelectValue>{region === "lark" ? "Lark" : "Feishu 飞书"}</SelectValue>
-            </SelectTrigger>
-            <SelectContent className="flat-overlay">
-              <SelectItem value="feishu">Feishu 飞书</SelectItem>
-              <SelectItem value="lark">Lark</SelectItem>
-            </SelectContent>
-          </Select>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label>Cloud</Label>
+            <Select value={region} onValueChange={(v) => v && onRegion(v as LarkDomain)}>
+              <SelectTrigger className="w-full">
+                <SelectValue>{region === "lark" ? "Lark" : "Feishu 飞书"}</SelectValue>
+              </SelectTrigger>
+              <SelectContent className="flat-overlay">
+                <SelectItem value="feishu">Feishu 飞书</SelectItem>
+                <SelectItem value="lark">Lark</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="ws-lark-name">Bot name (optional)</Label>
+            <Input
+              id="ws-lark-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Workstreams"
+            />
+          </div>
         </div>
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Label htmlFor="ws-lark-name">Bot name (optional)</Label>
-          <Input
-            id="ws-lark-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Workstreams"
-          />
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="ws-lark-app-id">App ID</Label>
+            <Input
+              id="ws-lark-app-id"
+              value={appId}
+              onChange={(e) => setAppId(e.target.value)}
+              placeholder="cli_a1b2c3…"
+              className="font-mono"
+              autoComplete="off"
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="ws-lark-secret">App Secret</Label>
+            <Input
+              id="ws-lark-secret"
+              type="password"
+              value={appSecret}
+              onChange={(e) => setAppSecret(e.target.value)}
+              placeholder="App secret"
+              className="font-mono"
+              autoComplete="new-password"
+            />
+          </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Label htmlFor="ws-lark-app-id">App ID</Label>
-          <Input
-            id="ws-lark-app-id"
-            value={appId}
-            onChange={(e) => setAppId(e.target.value)}
-            placeholder="cli_a1b2c3…"
-            className="font-mono"
-            autoComplete="off"
-          />
-        </div>
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Label htmlFor="ws-lark-secret">App Secret</Label>
-          <Input
-            id="ws-lark-secret"
-            type="password"
-            value={appSecret}
-            onChange={(e) => setAppSecret(e.target.value)}
-            placeholder="App secret"
-            className="font-mono"
-            autoComplete="new-password"
-          />
-        </div>
-      </div>
-
-      <DialogFooter className="items-center sm:justify-between">
+      <DialogFooter className="m-0 shrink-0 items-center sm:justify-between">
         {onBack ? (
           <Button type="button" variant="ghost" size="sm" className="-ml-2 text-muted-foreground-1" onClick={onBack}>
             <ArrowLeft className="size-3.5" aria-hidden="true" />
             Back
           </Button>
         ) : (
-          <span />
+          <span className="hidden sm:block" />
         )}
         <div className="flex items-center gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={onDone}>
