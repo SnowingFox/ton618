@@ -56,6 +56,7 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
   const [tokenKind, setTokenKind] = React.useState<GitHostTokenKind>("pat");
   const [tokenValue, setTokenValue] = React.useState("");
   const [gitUsername, setGitUsername] = React.useState("");
+  const [allowSandbox, setAllowSandbox] = React.useState(false);
   const [verify, setVerify] = React.useState(true);
   const [testingId, setTestingId] = React.useState<string | null>(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
@@ -124,12 +125,14 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
         tokenKind,
         token: tok,
         gitUsername: gitUsername.trim() || undefined,
+        allowSandbox: allowSandbox ? true : undefined,
         verify: hostKind === "gitlab" ? verify : false,
       },
       {
         onSuccess: (res) => {
           setTokenValue("");
           setHostInput("");
+          setAllowSandbox(false);
           setProbed(null);
           const who = res.token.accountLogin ? ` as @${res.token.accountLogin}` : "";
           toast.success(`Saved sealed token for ${res.token.host}${who}`);
@@ -206,6 +209,7 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
                       <span className="text-micro text-muted-foreground-2">
                         {row.hostKind === "gitlab" ? "GitLab API v4" : "HTTPS Git"} ·{" "}
                         {row.tokenKind === "oauth" ? "OAuth" : "PAT"}
+                        {row.allowSandbox ? " · Cloud machines" : ""}
                       </span>
                     </div>
                     <span className="truncate text-caption text-muted-foreground-2">
@@ -384,15 +388,25 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label className="flex cursor-pointer items-center gap-2 text-caption text-muted-foreground-2">
-                <Switch
-                  size="sm"
-                  checked={hostKind === "gitlab" ? verify : false}
-                  disabled={hostKind !== "gitlab"}
-                  onCheckedChange={setVerify}
-                />
-                Verify token before saving
-              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex cursor-pointer items-center gap-2 text-caption text-muted-foreground-2">
+                  <Switch
+                    size="sm"
+                    checked={hostKind === "gitlab" ? verify : false}
+                    disabled={hostKind !== "gitlab"}
+                    onCheckedChange={setVerify}
+                  />
+                  Verify token
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-caption text-muted-foreground-2">
+                  <Switch
+                    size="sm"
+                    checked={allowSandbox}
+                    onCheckedChange={setAllowSandbox}
+                  />
+                  Allow in cloud machines
+                </label>
+              </div>
               <Button
                 type="submit"
                 size="sm"

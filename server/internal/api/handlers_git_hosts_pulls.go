@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -108,6 +109,8 @@ func (s *Server) handleCreateGitHostPull(w http.ResponseWriter, r *http.Request)
 		ActingUserID:         uid,
 		ProjectCreatorUserID: s.verifiedWorkspaceUser(r.Context(), ws, creatorID),
 		Write:                true,
+		// Writes never borrow another member's personal token; ActingUserID must own a token.
+		AllowCreatorFallback: false,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(r.Context(), repoURL, authCtx)
 	if err != nil {
@@ -164,6 +167,8 @@ func (s *Server) handleMergeGitHostPull(w http.ResponseWriter, r *http.Request) 
 		ActingUserID:         uid,
 		ProjectCreatorUserID: s.verifiedWorkspaceUser(r.Context(), ws, creatorID),
 		Write:                true,
+		// Writes never borrow another member's personal token; ActingUserID must own a token.
+		AllowCreatorFallback: false,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(r.Context(), repoURL, authCtx)
 	if err != nil {
@@ -208,6 +213,8 @@ func (s *Server) handleUpdateGitHostPull(w http.ResponseWriter, r *http.Request)
 		ActingUserID:         uid,
 		ProjectCreatorUserID: s.verifiedWorkspaceUser(r.Context(), ws, creatorID),
 		Write:                true,
+		// Writes never borrow another member's personal token; ActingUserID must own a token.
+		AllowCreatorFallback: false,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(r.Context(), repoURL, authCtx)
 	if err != nil {
@@ -225,6 +232,7 @@ func (s *Server) handleUpdateGitHostPull(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) writeGitHostError(w http.ResponseWriter, err error) {
 	var exists *githost.ErrChangeRequestExists
+	var apiErr *githost.APIError
 	switch {
 	case errors.As(err, &exists):
 		writeJSON(w, http.StatusConflict, map[string]any{
@@ -232,21 +240,28 @@ func (s *Server) writeGitHostError(w http.ResponseWriter, err error) {
 			"pullRequest": exists.Existing,
 		})
 	case errors.Is(err, githost.ErrInvalidURL):
-		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		writeError(w, http.StatusBadRequest, "validation_error", "invalid git repository URL")
 	case errors.Is(err, githost.ErrBlockedHost):
-		writeError(w, http.StatusBadRequest, "blocked_host", err.Error())
+		writeError(w, http.StatusBadRequest, "blocked_host", "git host address is blocked by network policy")
+	case errors.Is(err, githost.ErrSandboxTokenNotAllowed):
+		writeError(w, http.StatusForbidden, "sandbox_token_disallowed", githost.ErrSandboxTokenNotAllowed.Error())
 	case errors.Is(err, githost.ErrAuthRequired):
-		writeError(w, http.StatusConflict, "git_host_auth_missing", err.Error())
+		writeError(w, http.StatusConflict, "git_host_auth_missing", "no saved git host token for this host; add your own token in Settings → Integrations → GitLab & Self-Hosted Git")
 	case errors.Is(err, githost.ErrHostUnsupported):
-		writeError(w, http.StatusUnprocessableEntity, "git_host_unsupported", err.Error())
+		writeError(w, http.StatusUnprocessableEntity, "git_host_unsupported", "this git host does not support that operation")
 	case errors.Is(err, githost.ErrNotConfigured):
-		writeError(w, http.StatusConflict, "github_app_missing", err.Error())
+		writeError(w, http.StatusConflict, "github_app_missing", "git host provider is not configured")
 	case errors.Is(err, db.ErrSecretsUnavailable):
-		writeError(w, http.StatusServiceUnavailable, "secrets_unavailable", err.Error())
-	case githost.IsAPIStatus(err, http.StatusUnauthorized, http.StatusForbidden):
-		writeError(w, http.StatusBadGateway, "git_host_unauthorized", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "secrets_unavailable", "stored secrets are unavailable on this server")
+	case errors.As(err, &apiErr):
+		if apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden {
+			writeError(w, http.StatusBadGateway, "git_host_unauthorized", fmt.Sprintf("%s rejected credentials (HTTP %d)", apiErr.Host, apiErr.StatusCode))
+			return
+		}
+		writeError(w, http.StatusBadGateway, "git_host_error", fmt.Sprintf("%s returned HTTP %d: %s", apiErr.Host, apiErr.StatusCode, apiErr.Message))
 	default:
-		writeError(w, http.StatusBadGateway, "git_host_error", err.Error())
+		// Never forward raw transport or upstream error strings verbatim to HTTP clients.
+		writeError(w, http.StatusBadGateway, "git_host_error", "git host request failed")
 	}
 }
 
@@ -319,6 +334,7 @@ func (s *Server) nonGitHubProjectMRs(ctx context.Context, proj protocol.Project,
 		WorkspaceID:          proj.WorkspaceID,
 		ActingUserID:         actingUserID,
 		ProjectCreatorUserID: s.verifiedWorkspaceUser(ctx, proj.WorkspaceID, proj.CreatedByUserID),
+		AllowCreatorFallback: proj.ShareCreatorGitToken || (actingUserID == "" && s.cfg.AuthMode != "jwt"),
 		AllowAnonymous:       true,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(ctx, proj.RepoURL, authCtx)

@@ -23,7 +23,7 @@
 
 ---
 
-## 2. Audit of Pre-Existing `github.com` Coupling in the Codebase
+## 2. Audit of Pre-Existing `github.com` Coupling in the Repository
 
 Before building the prototype, we audited every reference to `github.com`, `RepoSlugFromURL`, `parseGitHubRepoFromURL`, and credential brokering across Go and TypeScript:
 
@@ -108,22 +108,22 @@ Host classification uses a deterministic **3-layer resolution pipeline**:
 - **Fail-closed:** if no `SecretSealer` is configured on the server, `SaveUserGitHostToken` refuses to write (`503 secrets_unavailable`) rather than storing plaintext.
 - **Write-only API:** `/api/git-hosts/tokens` responses only return `tokenHint` (e.g. `glpat-…1234`), `accountLogin`, `scopes`, and timestamps — never plaintext tokens.
 - **Strict caller isolation:**
-  - `/api/git-hosts/tokens*` and `/api/git-hosts/detect` require a human actor (`requireHumanActor`), are denied to turn tokens (`403`), and are hidden on the untrusted machine listener (`404`).
+  - `/api/git-hosts/tokens*` and `/api/git-hosts/detect` require an interactive human session (`requireGitHostSession`, denying ALL API keys — read-only and full-access — as well as turn tokens and node tokens) and are hidden on the untrusted machine listener (`404`).
   - Users can only list, test, or delete their own token rows (`WHERE id = $1 AND user_id = $2`).
+- **Upstream error redaction:** `GitLabProvider` maps non-2xx HTTP status codes to fixed local messages and redacts secrets from transport errors before constructing `APIError`, HTTP responses, or audit entries, so a hostile or misconfigured self-hosted server can never echo `PRIVATE-TOKEN` or `Authorization: Bearer` back to clients or logs.
 
-### 5.3 Project Creator Resolution & Sandbox Containment
+### 5.3 Project Creator Policy, Side Threads & Sandbox Containment
 
-- `projects.created_by_user_id` records the user who added the project.
-- **Token resolution order (`AuthContext.CandidateUserIDs`):**
-  - **Reads / clones / MR list:** `[ProjectCreatorUserID, ActingUserID]` — so teammates and cloud sandboxes working in a workspace project can clone, fetch, and view MRs immediately using the project creator's sealed token.
-  - **Writes / MR create / merge / retarget:** `[ActingUserID, ProjectCreatorUserID]` — if the acting teammate connected their own token for that host, MRs and pushes are attributed to them; otherwise it falls back to the project creator's token.
-  - In multi-tenant (`jwt`) mode, `verifiedWorkspaceUser` checks `IsWorkspaceMember(workspaceID, creatorUserID)` before opening the creator's token, so a departed member's token stops being usable in workspaces they left.
-- **Repo-exact pinning in cloud sandboxes (`brokerNonGitHubCredential`):**
-  - `ton618-daemon credential` sends `{protocol, host, path, threadId, action}` over the authenticated node WebSocket.
-  - The server verifies the requesting node is a live cloud sandbox/machine serving `threadId`, loads that thread's project, and **requires exact `(host, repoPath)` equality** with `project.RepoURL`. Requests for any other repository on the same host are denied and audited (`reason: "repo_mismatch"`).
-- **Important Threat-Model Caveat (Documented for Production):**
-  - Unlike GitHub App installation tokens (which GitHub itself scopes to 1 repository), a GitLab **Personal Access Token** grants access to *every* repository the token owner can reach on that host. Repo-exact pinning in `brokerNonGitHubCredential` blocks accidental or prompt-injected cross-repo git commands, **but if untrusted code inside a sandbox intercepts the token returned by `ton618-daemon credential`, the upstream host would honor it on the user's other repos**.
-  - **Recommendation for production:** advise users (and provide UI guidance) to use **GitLab Project Access Tokens** (scoped to one project, `Developer` role, `api` + `read_repository` + `write_repository`) or short-lived OAuth2 tokens rather than broad account-wide PATs for shared workspace projects, and consider an explicit per-project opt-in toggle ("Allow workspace teammates to use my token for this project").
+- `projects.created_by_user_id` records the user who added the project; `projects.share_creator_git_token` (default `FALSE`) is an explicit, creator-only opt-in for read-only sharing.
+- **Token resolution policy (`AuthContext.CandidateUserIDs`):**
+  - **Writes (`MR create`, `MR merge`, `MR retarget`, sandbox `git push`):** ALWAYS require the **acting user's own** sealed token (`[ActingUserID]` only). Another workspace member can never mutate a remote using the project creator's personal token.
+  - **Reads & clones (`MR list`, device checkout, sandbox `git clone`/`git fetch`):** Try `ActingUserID` first; fall back to `ProjectCreatorUserID` **only** when the project creator explicitly enabled `share_creator_git_token = true` (and remains a verified workspace member via `IsWorkspaceMember`) or in single-user local mode.
+- **Cloud sandbox containment (`brokerNonGitHubCredential`):**
+  - **Explicit action allowlist (fail closed):** only `"read"` or `"write"` git commands detected by the daemon are admitted; empty or unknown actions (including direct non-git invocations of `ton618-daemon credential get`) are rejected.
+  - **Side threads:** checked via `isSideThreadRequest` *before* parent resolution; strictly read-only (`"write"` or non-`"read"` rejected).
+  - **Exact repository pinning:** the requested `(host, repoPath)` MUST match the thread's `project.RepoURL`.
+  - **Account-wide token guard (`allow_sandbox`):** account-wide PATs and OAuth2 tokens default to `allow_sandbox = false` and are **refused** by the sandbox credential broker (`ErrSandboxTokenNotAllowed`) so untrusted sandbox code cannot extract a reusable multi-repo credential. Single-project GitLab **Project Access Tokens** (auto-detected via `GET /api/v4/user` returning `bot: true` and `project_<id>_bot_*`) or tokens explicitly opted into `allowSandbox: true` by their owner are eligible for sandbox use.
+  - **Phase 2 roadmap:** replace the credential-returning helper for non-GitHub hosts with a server-side Git Smart-HTTP proxy so sandboxes never receive raw token material at all.
 
 ---
 
@@ -160,11 +160,11 @@ Self-hosted GitLab-compatible hosts introduce a critical tension between **multi
 2. **Private-network self-hosted deployments (`TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS`):**
    - Operators deploying ton618 inside a private VPC can explicitly allowlist their git host(s), e.g.:
      ```sh
-     TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS="git.example.internal,.scm.corp.example"
+     TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS="git.example.org,.scm.example.net"
      ```
    - Allowlisted hosts may resolve to RFC1918 / ULA / CGNAT addresses, while **loopback and link-local/cloud metadata addresses remain unconditionally blocked** (verified in `TestDialPolicyBlocksPrivateByDefaultAndAllowsAllowlisted`).
 3. **Additional Self-Hosted Considerations (for production rollout):**
-   - **Private TLS CAs:** self-hosted instances signed by a corporate root CA need that CA injected into both `ton618-server` (`SSL_CERT_FILE`) and cloud sandbox templates (`/etc/ssl/certs` + `git config --system http.sslCAInfo`).
+   - **Private TLS CAs:** self-hosted instances signed by a custom root CA need that CA injected into both `ton618-server` (`SSL_CERT_FILE`) and cloud sandbox templates (`/etc/ssl/certs` + `git config --system http.sslCAInfo`).
    - **Sandbox Egress:** cloud sandboxes only need HTTPS (443) reachability to the git host and ton618's server URL (`TON618_CLOUD_SERVER_URL`). No SSH keys or SSH port 22 egress are required.
 
 ---

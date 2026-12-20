@@ -23,14 +23,14 @@ func TestDialPolicyBlocksPrivateByDefaultAndAllowsAllowlisted(t *testing.T) {
 	}
 
 	// Even when a host is in AllowPrivateHosts, loopback and cloud metadata remain blocked.
-	privPolicy := DialPolicy{AllowPrivateHosts: ParseAllowPrivateHosts("git.corp.example, .internal.example")}
-	if !privPolicy.AllowsPrivateHost("git.corp.example") {
+	privPolicy := DialPolicy{AllowPrivateHosts: ParseAllowPrivateHosts("git.example.org, .scm.example.net")}
+	if !privPolicy.AllowsPrivateHost("git.example.org") {
 		t.Fatal("expected exact allowlisted host to match")
 	}
-	if !privPolicy.AllowsPrivateHost("gitlab.internal.example:8443") {
+	if !privPolicy.AllowsPrivateHost("gitlab.scm.example.net:8443") {
 		t.Fatal("expected suffix allowlisted host with port to match")
 	}
-	if privPolicy.AllowsPrivateHost("evil.example") {
+	if privPolicy.AllowsPrivateHost("other.example.com") {
 		t.Fatal("unexpected match for non-allowlisted host")
 	}
 	if isAllowedPrivateOrPublic(netip.MustParseAddr("127.0.0.1")) {

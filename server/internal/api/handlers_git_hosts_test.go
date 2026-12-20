@@ -44,22 +44,31 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, ws)
 	})
 
-	// Mock self-hosted GitLab-compatible API v4 upstream.
+	// Mock self-hosted GitLab-compatible API v4 upstream (also echoes bad tokens to verify redaction).
+	const aliceAccountTok = "test-alice-account-token-9999"
+	const aliceProjectTok = "test-alice-project-bot-8888"
+	const hostileCanaryTok = "canary-secret-echo-777777"
+
 	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		tok := r.Header.Get("PRIVATE-TOKEN")
 		if tok == "" {
 			tok = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		}
-		if tok != "test-alice-token-9999" {
+		if tok != aliceAccountTok && tok != aliceProjectTok {
 			w.Header().Set("X-Gitlab-Meta", "mock")
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"message":"401 Unauthorized"}`))
+			// Hostile upstream deliberately echoes submitted credential in error body.
+			_, _ = w.Write([]byte(`{"message":"401 Unauthorized for token ` + tok + `"}`))
 			return
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/user":
-			_, _ = w.Write([]byte(`{"id":77,"username":"alice-gl","name":"Alice","email":"alice@example.org"}`))
+			if tok == aliceProjectTok {
+				_, _ = w.Write([]byte(`{"id":78,"username":"project_55_bot_abc","name":"Service Bot","email":"bot@example.org","bot":true}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":77,"username":"alice-gl","name":"Alice","email":"alice@example.org","bot":false}`))
 		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/personal_access_tokens/self":
 			_, _ = w.Write([]byte(`{"scopes":["api","read_repository","write_repository"]}`))
 		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/version":
@@ -128,8 +137,7 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		return rec
 	}
 
-	// 1. github.com is refused on /api/git-hosts/tokens so GitHub stays first-class via App,
-	//    and shell metacharacters in gitUsername are rejected at the API boundary.
+	// 1. github.com is refused on /api/git-hosts/tokens, and unsafe gitUsername is rejected.
 	rec := do("POST", "/api/git-hosts/tokens", `{"host":"github.com","token":"ghp_xxx"}`, aliceSession, "")
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "github_first_class") {
 		t.Fatalf("expected github_first_class rejection, got %d %s", rec.Code, rec.Body)
@@ -139,12 +147,21 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatalf("expected unsafe gitUsername rejection, got %d %s", rec.Code, rec.Body)
 	}
 
-	// 2. Alice saves a sealed PAT for self-hosted code.example.org; verified via mock GitLab API v4.
-	rec = do("POST", "/api/git-hosts/tokens", `{"host":"https://code.example.org","hostKind":"gitlab","tokenKind":"pat","token":"test-alice-token-9999"}`, aliceSession, "")
+	// 2. Hostile upstream echoing a bad token MUST NOT leak the token in the HTTP response (High 3).
+	rec = do("POST", "/api/git-hosts/tokens", `{"host":"https://code.example.org","hostKind":"gitlab","tokenKind":"pat","token":"`+hostileCanaryTok+`"}`, aliceSession, "")
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 from hostile upstream, got %d %s", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), hostileCanaryTok) {
+		t.Fatalf("hostile upstream error leaked secret into HTTP response: %s", rec.Body)
+	}
+
+	// 3. Alice saves an account-wide PAT for code.example.org: allowSandbox defaults to false (High 4).
+	rec = do("POST", "/api/git-hosts/tokens", `{"host":"https://code.example.org","hostKind":"gitlab","tokenKind":"pat","token":"`+aliceAccountTok+`"}`, aliceSession, "")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("save token: %d %s", rec.Code, rec.Body)
 	}
-	if strings.Contains(rec.Body.String(), "test-alice-token-9999") {
+	if strings.Contains(rec.Body.String(), aliceAccountTok) {
 		t.Fatalf("raw token leaked in HTTP response: %s", rec.Body)
 	}
 	var saveResp struct {
@@ -152,11 +169,33 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		Version string          `json:"version"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &saveResp)
-	if saveResp.Token.Host != "code.example.org" || saveResp.Token.AccountLogin != "alice-gl" || saveResp.Version != "17.8.0" {
+	if saveResp.Token.Host != "code.example.org" || saveResp.Token.AccountLogin != "alice-gl" || saveResp.Token.AllowSandbox || saveResp.Version != "17.8.0" {
 		t.Fatalf("unexpected save response: %+v", saveResp)
 	}
 
-	// 3. Per-user isolation: Bob sees no tokens of Alice's and cannot delete Alice's token.
+	// 4. API keys (BOTH read-only and full-access) MUST be denied on /api/git-hosts/tokens* and /detect (Medium 1).
+	alicePrincipal := auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: ws, UserID: aliceID, Role: "owner", Scopes: []auth.Scope{auth.ScopeAll}}
+	readKey, err := authSvc.CreateAPIKey(ctx, alicePrincipal, auth.CreateAPIKeyInput{Name: "ro-" + suffix, Scopes: []auth.Scope{auth.ScopeRead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullKey, err := authSvc.CreateAPIKey(ctx, alicePrincipal, auth.CreateAPIKeyInput{Name: "full-" + suffix, Scopes: []auth.Scope{auth.ScopeAll}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, keySecret := range []string{readKey.Secret, fullKey.Secret} {
+		if r := do("GET", "/api/git-hosts/tokens", "", "", keySecret); r.Code != http.StatusForbidden {
+			t.Fatalf("API key on GET /git-hosts/tokens = %d %s, want 403", r.Code, r.Body)
+		}
+		if r := do("POST", "/api/git-hosts/detect", `{"repoUrl":"https://gitlab.com/a/b.git"}`, "", keySecret); r.Code != http.StatusForbidden {
+			t.Fatalf("API key on POST /git-hosts/detect = %d %s, want 403", r.Code, r.Body)
+		}
+		if r := do("DELETE", "/api/git-hosts/tokens/"+saveResp.Token.ID, "", "", keySecret); r.Code != http.StatusForbidden {
+			t.Fatalf("API key on DELETE /git-hosts/tokens/{id} = %d %s, want 403", r.Code, r.Body)
+		}
+	}
+
+	// 5. Per-user isolation: Bob sees no tokens of Alice's and cannot delete Alice's token.
 	rec = do("GET", "/api/git-hosts/tokens", "", bobSession, "")
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
 		t.Fatalf("bob list tokens: %d %s", rec.Code, rec.Body)
@@ -166,7 +205,7 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatalf("bob delete alice token: %d %s, want 404", rec.Code, rec.Body)
 	}
 
-	// 4. Detect host from Git URL recognizes nested subgroups and Alice's saved host token.
+	// 6. Detect host from Git URL recognizes nested subgroups and Alice's saved host token.
 	rec = do("POST", "/api/git-hosts/detect", `{"repoUrl":"git@code.example.org:team/sub/service.git","probe":true}`, aliceSession, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detect: %d %s", rec.Code, rec.Body)
@@ -177,32 +216,65 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected detect result: %+v", det)
 	}
 
-	// 5. Alice creates a cloud project from the self-hosted GitLab repo; createdByUserId & defaultBranch recorded.
+	// 7. Alice creates a cloud project from the self-hosted GitLab repo; ShareCreatorGitToken defaults to false.
 	rec = do("POST", "/api/projects", `{"name":"service","targetId":"cloud","repoUrl":"git@code.example.org:team/sub/service.git","clone":true}`, aliceSession, "")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create cloud gitlab project: %d %s", rec.Code, rec.Body)
 	}
 	var proj protocol.Project
 	_ = json.Unmarshal(rec.Body.Bytes(), &proj)
-	if proj.CreatedByUserID != aliceID || proj.DefaultBranch != "develop" || proj.RepoURL != "https://code.example.org/team/sub/service.git" {
+	if proj.CreatedByUserID != aliceID || proj.ShareCreatorGitToken || proj.DefaultBranch != "develop" || proj.RepoURL != "https://code.example.org/team/sub/service.git" {
 		t.Fatalf("unexpected cloud project: %+v", proj)
 	}
 
-	// 6. Workspace member Bob (who has no token of his own) lists MRs on Alice's project via project creator's sealed token.
+	// 8. High 1: Bob (no token) CANNOT list private MRs while ShareCreatorGitToken is false,
+	//    CANNOT flip ShareCreatorGitToken himself, and can NEVER write/create MRs using Alice's token.
 	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSession, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list project MRs as bob: %d %s", rec.Code, rec.Body)
 	}
-	var prList protocol.ProjectPullRequestsResponse
-	_ = json.Unmarshal(rec.Body.Bytes(), &prList)
-	if len(prList.PullRequests) != 1 || prList.PullRequests[0].Number != 9 || prList.PullRequests[0].Kind != "mr" || prList.PullRequests[0].ChecksState != "passing" {
-		t.Fatalf("unexpected project MRs: %+v", prList)
+	var bobPRList protocol.ProjectPullRequestsResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &bobPRList)
+	if len(bobPRList.PullRequests) != 0 {
+		t.Fatalf("bob must not read MRs via Alice's unshared token, got %+v", bobPRList.PullRequests)
+	}
+	rec = do("PATCH", "/api/projects/"+proj.ID, `{"shareCreatorGitToken":true}`, bobSession, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("bob enabling shareCreatorGitToken = %d %s, want 403", rec.Code, rec.Body)
+	}
+	rec = do("POST", "/api/git-hosts/pulls", `{"projectId":"`+proj.ID+`","head":"feat/new","base":"develop","title":"Bob MR","draft":true}`, bobSession, "")
+	if rec.Code != http.StatusUnprocessableEntity && rec.Code != http.StatusConflict {
+		t.Fatalf("bob write must never borrow Alice's token: got %d %s", rec.Code, rec.Body)
+	}
+	// Even on statically recognized gitlab.com, Bob without a token gets 409 git_host_auth_missing.
+	rec = do("POST", "/api/git-hosts/pulls", `{"repoUrl":"https://gitlab.com/team/sub/service.git","head":"feat/new","base":"develop","title":"Bob GL MR"}`, bobSession, "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "git_host_auth_missing") {
+		t.Fatalf("bob write on gitlab.com must require Bob's own token: got %d %s", rec.Code, rec.Body)
 	}
 
-	// 7. Create a Draft MR via POST /api/git-hosts/pulls.
-	rec = do("POST", "/api/git-hosts/pulls", `{"projectId":"`+proj.ID+`","head":"feat/new","base":"develop","title":"Add endpoint","body":"Test body","draft":true}`, bobSession, "")
+	// Alice explicitly opts the project into read-only creator token sharing: Bob can now list MRs,
+	// but STILL cannot mutate/create MRs as Alice!
+	rec = do("PATCH", "/api/projects/"+proj.ID, `{"shareCreatorGitToken":true}`, aliceSession, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("alice enable shareCreatorGitToken: %d %s", rec.Code, rec.Body)
+	}
+	rec = do("GET", "/api/projects/"+proj.ID+"/prs?refresh=1", "", bobSession, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bob list MRs after opt-in: %d %s", rec.Code, rec.Body)
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &bobPRList)
+	if len(bobPRList.PullRequests) != 1 || bobPRList.PullRequests[0].Number != 9 || bobPRList.PullRequests[0].Kind != "mr" || bobPRList.PullRequests[0].ChecksState != "passing" {
+		t.Fatalf("unexpected project MRs after opt-in: %+v", bobPRList)
+	}
+	rec = do("POST", "/api/git-hosts/pulls", `{"projectId":"`+proj.ID+`","head":"feat/new","base":"develop","title":"Bob MR after opt-in"}`, bobSession, "")
+	if rec.Code != http.StatusUnprocessableEntity && rec.Code != http.StatusConflict {
+		t.Fatalf("bob write must STILL require Bob's own token even after read sharing opt-in: got %d %s", rec.Code, rec.Body)
+	}
+
+	// Alice creates a Draft MR using her own token.
+	rec = do("POST", "/api/git-hosts/pulls", `{"projectId":"`+proj.ID+`","head":"feat/new","base":"develop","title":"Add endpoint","body":"Test body","draft":true}`, aliceSession, "")
 	if rec.Code != http.StatusCreated {
-		t.Fatalf("create MR: %d %s", rec.Code, rec.Body)
+		t.Fatalf("alice create MR: %d %s", rec.Code, rec.Body)
 	}
 	var createdMR struct {
 		PullRequest githost.ChangeRequest `json:"pullRequest"`
@@ -212,37 +284,36 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected created MR: %+v", createdMR)
 	}
 
-	// 7b. Security boundary: Bob passing Alice's projectId with a DIFFERENT explicit repoUrl MUST NOT
-	//     borrow Alice's creator token (or even see Alice's custom host registration) to act on another repo.
+	// Cross-repo explicit repoUrl mismatch must never borrow creator token.
 	rec = do("POST", "/api/git-hosts/pulls", `{"projectId":"`+proj.ID+`","repoUrl":"https://code.example.org/alice-private/secret.git","head":"feat/x","base":"main","title":"Pivot"}`, bobSession, "")
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "git_host_unsupported") {
-		t.Fatalf("cross-repo explicit repoUrl must not borrow creator token: got %d %s", rec.Code, rec.Body)
-	}
-	rec = do("POST", "/api/git-hosts/pulls", `{"projectId":"`+proj.ID+`","repoUrl":"https://gitlab.com/alice-private/secret.git","head":"feat/x","base":"main","title":"Pivot"}`, bobSession, "")
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "git_host_auth_missing") {
-		t.Fatalf("cross-repo explicit gitlab.com repoUrl must require caller auth: got %d %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("cross-repo explicit repoUrl = %d %s, want 422", rec.Code, rec.Body)
 	}
 
-	// 7c. cloneAuthForProject returns canonical HTTPS CloneURL even if a project kept an SSH remote.
-	sshProj := proj
-	sshProj.RepoURL = "git@code.example.org:team/sub/service.git"
-	cauth := s.cloneAuthForProject(ctx, ws, sshProj)
-	if cauth.State != "ok" || cauth.Username != "oauth2" || cauth.CloneURL != "https://code.example.org/team/sub/service.git" {
-		t.Fatalf("cloneAuthForProject(ssh) = %+v", cauth)
-	}
-
-	// 8. Cloud sandbox credential broker: pinned strictly to the thread's project repo.
+	// 9. Cloud sandbox credential broker security boundaries (High 1, High 2, High 4):
 	cloudTarget, err := store.EnsureCloudTarget(ctx, ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	th, err := store.CreateThread(ctx, protocol.Thread{
+	aliceThread, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID:     ws,
 		ProjectID:       proj.ID,
 		TargetID:        cloudTarget.ID,
-		Title:           "GitLab sandbox thread",
+		Title:           "Alice sandbox thread",
 		Branch:          "feat/new",
-		CreatedByUserID: bobID,
+		CreatedByUserID: aliceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideThread, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID:     ws,
+		ProjectID:       proj.ID,
+		TargetID:        cloudTarget.ID,
+		ParentThreadID:  aliceThread.ID,
+		Title:           "Side thread",
+		Branch:          "feat/new",
+		CreatedByUserID: aliceID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -251,50 +322,83 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 	mustExecAPI(t, store, `
 		INSERT INTO cloud_sandboxes (id, workspace_id, thread_id, kind, state, provider, service_id, size, request_id)
 		VALUES ($1, $2, $3, 'thread', 'running', 'fake', 'svc-1', 'small', $4)
-	`, sbID, ws, th.ID, "req-"+suffix)
+	`, sbID, ws, aliceThread.ID, "req-"+suffix)
 	t.Cleanup(func() {
 		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, sbID)
 	})
-
 	sbIdentity := node.NodeIdentity{WorkspaceID: ws, NodeID: "sb-" + sbID, Kind: "sandbox", MachineID: sbID}
-	// Exact repo match succeeds with username=oauth2 and creator's sealed token.
-	cred, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
-		Protocol: "https",
-		Host:     "code.example.org",
-		Path:     "team/sub/service.git",
-		ThreadID: th.ID,
-		Action:   "write",
-	})
-	if err != nil {
-		t.Fatalf("brokerCredential exact repo failed: %v", err)
-	}
-	if cred.Username != "oauth2" || cred.Password != "test-alice-token-9999" {
-		t.Fatalf("unexpected brokered credential: %+v", cred)
-	}
-	// Resumed sandbox git fetch (empty ThreadID, bound 1:1 via cloud_sandboxes.id) also works for the exact project repo.
-	credNoTID, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
-		Protocol: "https",
-		Host:     "code.example.org",
-		Path:     "team/sub/service.git",
-		ThreadID: "",
-		Action:   "read",
-	})
-	if err != nil || credNoTID.Username != "oauth2" || credNoTID.Password != "test-alice-token-9999" {
-		t.Fatalf("brokerCredential empty ThreadID on sandbox failed: %+v, err=%v", credNoTID, err)
-	}
-	// Different repo on the same host MUST be denied (no cross-repo token pivot!).
+
+	// 9a. High 4: Account-wide PAT (allowSandbox=false) MUST be refused in cloud sandboxes & cloneAuthForProject.
 	if _, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
-		Protocol: "https",
-		Host:     "code.example.org",
-		Path:     "other-team/secret-repo.git",
-		ThreadID: th.ID,
-		Action:   "read",
+		Protocol: "https", Host: "code.example.org", Path: "team/sub/service.git", ThreadID: aliceThread.ID, Action: "read",
+	}); err == nil || !strings.Contains(err.Error(), "not enabled for cloud sandboxes") {
+		t.Fatalf("account-wide token must be refused in sandbox, got %v", err)
+	}
+	proj.ShareCreatorGitToken = true
+	if cauth := s.cloneAuthForProject(ctx, ws, proj); cauth.Token != "" {
+		t.Fatalf("cloneAuthForProject must not return account-wide non-sandbox token: %+v", cauth)
+	}
+
+	// 9b. Alice replaces with a single-project GitLab Project Access Token (bot=true, project_55_bot_abc) -> auto allowSandbox=true!
+	rec = do("POST", "/api/git-hosts/tokens", `{"host":"https://code.example.org","hostKind":"gitlab","tokenKind":"pat","token":"`+aliceProjectTok+`"}`, aliceSession, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("save project bot token: %d %s", rec.Code, rec.Body)
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &saveResp)
+	if !saveResp.Token.AllowSandbox {
+		t.Fatalf("expected project-scoped GitLab bot token to auto-enable allowSandbox")
+	}
+
+	// cloneAuthForProject now returns canonical HTTPS CloneURL even when project stored an SSH URL.
+	sshProj := proj
+	sshProj.RepoURL = "git@code.example.org:team/sub/service.git"
+	if cauth := s.cloneAuthForProject(ctx, ws, sshProj); cauth.State != "ok" || cauth.Username != "oauth2" || cauth.CloneURL != "https://code.example.org/team/sub/service.git" {
+		t.Fatalf("cloneAuthForProject(ssh, project-scoped) = %+v", cauth)
+	}
+
+	// 9c. High 2: Side threads MUST be rejected for Action:"write" AND Action:"" (fail closed);
+	//     main thread Action:"" (direct non-git invocation) MUST also fail closed!
+	if _, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
+		Protocol: "https", Host: "code.example.org", Path: "team/sub/service.git", ThreadID: sideThread.ID, Action: "write",
+	}); err == nil || !strings.Contains(err.Error(), "side threads are read-only") {
+		t.Fatalf("side thread write must be rejected, got %v", err)
+	}
+	if _, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
+		Protocol: "https", Host: "code.example.org", Path: "team/sub/service.git", ThreadID: sideThread.ID, Action: "",
+	}); err == nil {
+		t.Fatal("side thread empty action must fail closed")
+	}
+	if _, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
+		Protocol: "https", Host: "code.example.org", Path: "team/sub/service.git", ThreadID: aliceThread.ID, Action: "",
+	}); err == nil {
+		t.Fatal("main thread empty action (non-git direct helper call) must fail closed")
+	}
+	// Side thread explicit read succeeds.
+	if cred, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
+		Protocol: "https", Host: "code.example.org", Path: "team/sub/service.git", ThreadID: sideThread.ID, Action: "read",
+	}); err != nil || cred.Password != aliceProjectTok {
+		t.Fatalf("side thread read failed: %+v, err=%v", cred, err)
+	}
+	// Main thread explicit write succeeds for Alice's own thread, and resumed read with empty ThreadID works.
+	if cred, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
+		Protocol: "https", Host: "code.example.org", Path: "team/sub/service.git", ThreadID: aliceThread.ID, Action: "write",
+	}); err != nil || cred.Username != "oauth2" || cred.Password != aliceProjectTok {
+		t.Fatalf("alice main thread write failed: %+v, err=%v", cred, err)
+	}
+	if cred, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
+		Protocol: "https", Host: "code.example.org", Path: "team/sub/service.git", ThreadID: "", Action: "read",
+	}); err != nil || cred.Password != aliceProjectTok {
+		t.Fatalf("resumed sandbox read with empty ThreadID failed: %+v, err=%v", cred, err)
+	}
+	// Cross-repo request on the same host MUST still be denied.
+	if _, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
+		Protocol: "https", Host: "code.example.org", Path: "other-team/secret-repo.git", ThreadID: aliceThread.ID, Action: "read",
 	}); err == nil {
 		t.Fatal("brokerCredential must deny cross-repo requests on the same git host")
 	}
 
-	// 9. Turn tokens can open MRs on their own thread's project, but CANNOT touch /api/git-hosts/tokens or /detect.
-	turnTok, err := authSvc.IssueTurnToken(ctx, ws, th.ID, "turn-"+suffix, "", "", time.Hour)
+	// 10. Turn tokens: Alice's turn can open an MR on her own thread; turn tokens CANNOT touch /tokens or /detect.
+	turnTok, err := authSvc.IssueTurnToken(ctx, ws, aliceThread.ID, "turn-"+suffix, "", "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,9 +409,8 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatalf("turn token on POST /git-hosts/detect = %d, want 403", rec.Code)
 	}
 	if rec := do("POST", "/api/git-hosts/pulls", `{"head":"feat/new","base":"develop","title":"Agent MR"}`, "", turnTok); rec.Code != http.StatusCreated {
-		t.Fatalf("turn token on POST /git-hosts/pulls = %d %s, want 201", rec.Code, rec.Body)
+		t.Fatalf("alice turn token on POST /git-hosts/pulls = %d %s, want 201", rec.Code, rec.Body)
 	}
-	// Machine listener must also hide /api/git-hosts/tokens & /detect as 404.
 	if machinePathAllowed("/api/git-hosts/tokens") || machinePathAllowed("/api/git-hosts/tokens/123") || machinePathAllowed("/api/git-hosts/detect") {
 		t.Fatal("machine listener must never expose /api/git-hosts/tokens or /api/git-hosts/detect")
 	}

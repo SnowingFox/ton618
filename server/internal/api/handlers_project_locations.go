@@ -212,19 +212,21 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 	case repoURL != "":
 		wsID := s.callerWorkspaceID(r)
 		uid := s.callerUserID(r)
-		creatorID := s.verifiedWorkspaceUser(ctx, wsID, proj.CreatedByUserID)
-		// Match cloneAuthForProject: try project creator's verified token first, then caller's own
-		// token (falling back on error too), and finally plain target credentials.
+		var candUIDs []string
+		if uid != "" {
+			candUIDs = append(candUIDs, uid)
+		}
+		if proj.ShareCreatorGitToken {
+			if creatorID := s.verifiedWorkspaceUser(ctx, wsID, proj.CreatedByUserID); creatorID != "" && creatorID != uid {
+				candUIDs = append(candUIDs, creatorID)
+			}
+		}
+		// Try the caller's own token first; only fall back to the verified project creator's token
+		// when the creator explicitly enabled ShareCreatorGitToken on this project.
 		var cloned string
 		var cerr error
 		clonedOK := false
-		for _, candUID := range []string{creatorID, uid} {
-			if candUID == "" {
-				continue
-			}
-			if candUID == uid && uid == creatorID {
-				continue
-			}
+		for _, candUID := range candUIDs {
 			p, viaToken, err := s.cloneWithHostToken(ctx, execTarget, wsID, candUID, repoURL, path, proj.DefaultBranch)
 			if !viaToken {
 				continue

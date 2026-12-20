@@ -26,6 +26,7 @@ type GitHostTokenRow struct {
 	GitUsername    string     `json:"gitUsername,omitempty"`
 	TokenHint      string     `json:"tokenHint,omitempty"`
 	Scopes         []string   `json:"scopes"`
+	AllowSandbox   bool       `json:"allowSandbox"`
 	AccessToken    string     `json:"-"`
 	RefreshToken   string     `json:"-"`
 	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
@@ -59,7 +60,7 @@ func ComputeGitHostTokenHint(tok string) string {
 }
 
 const gitHostTokenSelectCols = `id, user_id, host, host_kind, token_kind, account_login, account_email,
-	git_username, token_hint, scopes, access_token_enc, refresh_token_enc, expires_at, last_verified_at,
+	git_username, token_hint, scopes, allow_sandbox, access_token_enc, refresh_token_enc, expires_at, last_verified_at,
 	created_at, updated_at`
 
 func (d *DB) scanGitHostToken(row pgx.Row, openSecrets bool) (GitHostTokenRow, error) {
@@ -67,7 +68,7 @@ func (d *DB) scanGitHostToken(row pgx.Row, openSecrets bool) (GitHostTokenRow, e
 	var scopesRaw, accessEnc, refreshEnc []byte
 	err := row.Scan(
 		&t.ID, &t.UserID, &t.Host, &t.HostKind, &t.TokenKind,
-		&t.AccountLogin, &t.AccountEmail, &t.GitUsername, &t.TokenHint, &scopesRaw,
+		&t.AccountLogin, &t.AccountEmail, &t.GitUsername, &t.TokenHint, &scopesRaw, &t.AllowSandbox,
 		&accessEnc, &refreshEnc, &t.ExpiresAt, &t.LastVerifiedAt, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if err != nil {
@@ -154,10 +155,10 @@ func (d *DB) SaveUserGitHostToken(ctx context.Context, in GitHostTokenRow) (GitH
 	row := d.pool.QueryRow(ctx, `
 		INSERT INTO user_git_host_tokens (
 			id, user_id, host, host_kind, token_kind, account_login, account_email,
-			git_username, token_hint, scopes, access_token_enc, refresh_token_enc,
+			git_username, token_hint, scopes, allow_sandbox, access_token_enc, refresh_token_enc,
 			expires_at, last_verified_at, created_at, updated_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW())
 		ON CONFLICT (user_id, host) DO UPDATE SET
 			host_kind = EXCLUDED.host_kind,
 			token_kind = EXCLUDED.token_kind,
@@ -166,6 +167,7 @@ func (d *DB) SaveUserGitHostToken(ctx context.Context, in GitHostTokenRow) (GitH
 			git_username = EXCLUDED.git_username,
 			token_hint = EXCLUDED.token_hint,
 			scopes = EXCLUDED.scopes,
+			allow_sandbox = EXCLUDED.allow_sandbox,
 			access_token_enc = EXCLUDED.access_token_enc,
 			refresh_token_enc = EXCLUDED.refresh_token_enc,
 			expires_at = EXCLUDED.expires_at,
@@ -174,7 +176,7 @@ func (d *DB) SaveUserGitHostToken(ctx context.Context, in GitHostTokenRow) (GitH
 		RETURNING `+gitHostTokenSelectCols,
 		in.ID, userID, host, hostKind, tokenKind,
 		strings.TrimSpace(in.AccountLogin), strings.TrimSpace(in.AccountEmail),
-		strings.TrimSpace(in.GitUsername), hint, scopesJSON,
+		strings.TrimSpace(in.GitUsername), hint, scopesJSON, in.AllowSandbox,
 		accessEnc, refreshEnc, utcPtr(in.ExpiresAt), utcPtr(in.LastVerifiedAt),
 	)
 	return d.scanGitHostToken(row, false)

@@ -147,6 +147,9 @@ func (g *GitLabProvider) GitCredentials(ctx context.Context, ref RepoRef, auth A
 	if !ok {
 		return GitCredential{}, fmt.Errorf("%w: no saved git token for %s", ErrAuthRequired, ref.Host)
 	}
+	if auth.ForSandbox && !row.AllowSandbox {
+		return GitCredential{}, fmt.Errorf("%w: token for %s", ErrSandboxTokenNotAllowed, ref.Host)
+	}
 	username := GitUsernameFor(TokenKind(row.TokenKind), row.GitUsername)
 	src := fmt.Sprintf("user_git_token:%s:%s", row.UserID, row.TokenKind)
 	return GitCredential{
@@ -239,6 +242,7 @@ func (g *GitLabProvider) VerifyToken(ctx context.Context, host, token string, to
 		Username string `json:"username"`
 		Name     string `json:"name"`
 		Email    string `json:"email"`
+		Bot      bool   `json:"bot"`
 	}
 	if err := g.callJSON(ctx, normHost, http.MethodGet, g.apiBase(normHost)+"/user", token, tokenKind, nil, &user); err != nil {
 		return TokenVerifyResult{}, err
@@ -248,13 +252,14 @@ func (g *GitLabProvider) VerifyToken(ctx context.Context, host, token string, to
 	}
 
 	out := TokenVerifyResult{
-		Host:     normHost,
-		HostKind: HostGitLab,
-		Login:    user.Username,
-		Name:     user.Name,
-		Email:    user.Email,
-		UserID:   user.ID,
-		Scopes:   []string{},
+		Host:          normHost,
+		HostKind:      HostGitLab,
+		Login:         user.Username,
+		Name:          user.Name,
+		Email:         user.Email,
+		UserID:        user.ID,
+		ProjectScoped: user.Bot && strings.HasPrefix(strings.ToLower(user.Username), "project_"),
+		Scopes:        []string{},
 	}
 
 	// Best effort: learn PAT scopes and expiry date when available (GitLab 15.7+).
@@ -365,11 +370,13 @@ func (g *GitLabProvider) callJSON(ctx context.Context, host, method, endpoint, t
 		return err
 	}
 	if status < 200 || status >= 300 {
-		return &APIError{Host: host, StatusCode: status, Message: extractGitLabErrorMessage(raw)}
+		// Security: never copy raw upstream response bodies into errors, HTTP replies, or audit
+		// logs — a hostile or misconfigured self-hosted server could echo PRIVATE-TOKEN / Bearer.
+		return &APIError{Host: host, StatusCode: status, Message: safeGitLabStatusMessage(status)}
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("%s returned invalid JSON: %w", host, err)
+			return fmt.Errorf("%s returned invalid JSON", host)
 		}
 	}
 	return nil
@@ -386,7 +393,7 @@ func (g *GitLabProvider) rawCall(ctx context.Context, host, method, endpoint, to
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, nil, nil, fmt.Errorf("build request to %s: %s", host, redactSecret(err.Error(), token))
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "ton618")
@@ -402,55 +409,51 @@ func (g *GitLabProvider) rawCall(ctx context.Context, host, method, endpoint, to
 	}
 	resp, err := g.httpClient(host).Do(req)
 	if err != nil {
+		safeMsg := redactSecret(err.Error(), token)
 		if errors.Is(err, netguard.ErrBlockedAddress) || errors.Is(err, ErrBlockedHost) {
-			return 0, nil, nil, fmt.Errorf("%w: %v", ErrBlockedHost, err)
+			return 0, nil, nil, fmt.Errorf("%w: %s", ErrBlockedHost, safeMsg)
 		}
-		return 0, nil, nil, fmt.Errorf("request to %s failed: %w", host, err)
+		return 0, nil, nil, fmt.Errorf("request to %s failed: %s", host, safeMsg)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return resp.StatusCode, resp.Header, nil, fmt.Errorf("read response from %s: %w", host, err)
+		return resp.StatusCode, resp.Header, nil, fmt.Errorf("read response from %s: %s", host, redactSecret(err.Error(), token))
 	}
 	return resp.StatusCode, resp.Header, raw, nil
 }
 
-func extractGitLabErrorMessage(body []byte) string {
-	var obj map[string]any
-	if json.Unmarshal(body, &obj) != nil {
-		s := strings.TrimSpace(string(body))
-		if len(s) > 200 {
-			s = s[:200] + "…"
+// safeGitLabStatusMessage maps HTTP status codes to fixed local descriptions so untrusted
+// upstream error bodies can never echo secrets into API responses or audit logs.
+func safeGitLabStatusMessage(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "bad request"
+	case http.StatusUnauthorized:
+		return "authentication failed"
+	case http.StatusForbidden:
+		return "access forbidden"
+	case http.StatusNotFound:
+		return "project or resource not found"
+	case http.StatusConflict:
+		return "resource already exists or conflicts"
+	case http.StatusUnprocessableEntity:
+		return "request rejected by host"
+	case http.StatusTooManyRequests:
+		return "rate limited by host"
+	default:
+		if status >= 500 {
+			return "upstream server error"
 		}
-		return s
+		return "request failed"
 	}
-	for _, key := range []string{"message", "error_description", "error"} {
-		v, ok := obj[key]
-		if !ok || v == nil {
-			continue
-		}
-		switch typed := v.(type) {
-		case string:
-			if strings.TrimSpace(typed) != "" {
-				return strings.TrimSpace(typed)
-			}
-		case []any:
-			parts := make([]string, 0, len(typed))
-			for _, item := range typed {
-				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-					parts = append(parts, strings.TrimSpace(s))
-				}
-			}
-			if len(parts) > 0 {
-				return strings.Join(parts, "; ")
-			}
-		case map[string]any:
-			if b, err := json.Marshal(typed); err == nil {
-				return string(b)
-			}
-		}
+}
+
+func redactSecret(msg, secret string) string {
+	if secret == "" {
+		return msg
 	}
-	return ""
+	return strings.ReplaceAll(msg, secret, "[REDACTED]")
 }
 
 func parseGitLabTime(s string) (time.Time, error) {

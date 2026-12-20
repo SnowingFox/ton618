@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -33,16 +35,15 @@ func (s *Server) verifiedWorkspaceUser(ctx context.Context, workspaceID, userID 
 }
 
 // cloneWithHostToken clones repoURL on a device target using either the GitHub App (for github.com,
-// keeping GitHub first-class) or the user's sealed token (for GitLab / self-hosted HTTPS hosts).
+// keeping GitHub first-class) or userID's own sealed token (for GitLab / self-hosted HTTPS hosts).
 // ok=false when no server-managed credential applies (caller falls back to plain target.CloneRepo).
 func (s *Server) cloneWithHostToken(ctx context.Context, execTarget target.ExecutionTarget, workspaceID, userID, repoURL, dest, branch string) (string, bool, error) {
 	if path, ok, err := s.cloneWithAppToken(ctx, execTarget, workspaceID, repoURL, dest, branch); ok {
 		return path, true, err
 	}
 	authCtx := githost.AuthContext{
-		WorkspaceID:          workspaceID,
-		ProjectCreatorUserID: userID,
-		ActingUserID:         userID,
+		WorkspaceID:  workspaceID,
+		ActingUserID: userID,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(ctx, repoURL, authCtx)
 	if err != nil || ref.HostKind == githost.HostGitHub {
@@ -57,7 +58,8 @@ func (s *Server) cloneWithHostToken(ctx context.Context, execTarget target.Execu
 }
 
 // cloneAuthForProject resolves HTTPS git read credentials for any project repository (GitHub App
-// for github.com; project creator's sealed token for GitLab / self-hosted GitLab-compatible hosts).
+// for github.com; for GitLab / self-hosted hosts, only a sandbox-allowed token of the project
+// creator when the project opted into sharing or in local single-user mode).
 func (s *Server) cloneAuthForProject(ctx context.Context, workspaceID string, proj protocol.Project) turn.CloneAuth {
 	if a := s.cloneAuthFor(ctx, workspaceID, proj.RepoURL); a.State != "" || a.Token != "" {
 		if a.Token != "" {
@@ -70,12 +72,17 @@ func (s *Server) cloneAuthForProject(ctx context.Context, workspaceID string, pr
 		}
 		return a
 	}
+	creatorID := s.verifiedWorkspaceUser(ctx, workspaceID, proj.CreatedByUserID)
+	if creatorID == "" && s.cfg.AuthMode != "jwt" {
+		creatorID = s.userID
+	}
+	allowCreator := proj.ShareCreatorGitToken || s.cfg.AuthMode != "jwt"
 	authCtx := githost.AuthContext{
 		WorkspaceID:          workspaceID,
-		ProjectCreatorUserID: s.verifiedWorkspaceUser(ctx, workspaceID, proj.CreatedByUserID),
-	}
-	if authCtx.ProjectCreatorUserID == "" && s.cfg.AuthMode != "jwt" {
-		authCtx.ProjectCreatorUserID = s.userID
+		ProjectCreatorUserID: creatorID,
+		AllowCreatorFallback: allowCreator,
+		// Clone auth may run inside cloud sandboxes; never emit account-wide non-sandbox tokens.
+		ForSandbox: true,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(ctx, proj.RepoURL, authCtx)
 	if err != nil || ref.HostKind == githost.HostGitHub {
@@ -88,15 +95,37 @@ func (s *Server) cloneAuthForProject(ctx context.Context, workspaceID string, pr
 	return turn.CloneAuth{State: "ok", Username: cred.Username, Token: cred.Secret, CloneURL: ref.HTTPSURL}
 }
 
+// safeGitHostAuditError reduces a credential error to a fixed, non-secret audit code.
+func safeGitHostAuditError(err error) string {
+	switch {
+	case errors.Is(err, githost.ErrSandboxTokenNotAllowed):
+		return "sandbox_token_disallowed"
+	case errors.Is(err, githost.ErrAuthRequired):
+		return "auth_required"
+	case errors.Is(err, githost.ErrBlockedHost):
+		return "blocked_host"
+	case errors.Is(err, githost.ErrHostUnsupported):
+		return "host_unsupported"
+	case errors.Is(err, db.ErrSecretsUnavailable):
+		return "secrets_unavailable"
+	default:
+		return "credential_error"
+	}
+}
+
 // brokerNonGitHubCredential serves git-over-HTTPS credentials for GitLab.com and self-hosted
 // GitLab-compatible hosts to cloud sandboxes/machines via `ton618-daemon credential`.
 //
-// Security boundary:
-//   - Only a live thread running on the requesting sandbox/machine may mint a credential.
-//   - The requested (host, repo path) MUST exactly match that thread's project RepoURL so an
-//     agent cannot pivot a user's token to arbitrary repositories on the same host.
-//   - Resolves the project creator's (or thread creator's) sealed token, verifies workspace
-//     membership, and audits every mint decision without the secret.
+// Security boundaries:
+//   - Only explicitly recognized git actions ("read" | "write") are permitted; empty or unknown
+//     actions fail closed so direct non-git invocations of the helper cannot extract tokens.
+//   - Side threads are checked BEFORE resolving to their parent and are strictly read-only.
+//   - The requested (host, repo path) MUST exactly match the thread's project RepoURL.
+//   - Account-wide tokens (allow_sandbox=false) are never exposed to untrusted sandboxes;
+//     only single-project tokens or explicitly opted-in tokens (allow_sandbox=true) are minted.
+//   - Write operations (git push) require the acting thread creator's own token (never another
+//     member's personal token). Read operations fall back to the project creator's token only
+//     when the project explicitly opted into ShareCreatorGitToken (or single-user local mode).
 func (s *Server) brokerNonGitHubCredential(id node.NodeIdentity, req node.CredentialRequestPayload) (node.CredentialResultPayload, error) {
 	if p := strings.TrimSpace(req.Protocol); p != "" && p != "https" {
 		return node.CredentialResultPayload{}, fmt.Errorf("unsupported protocol %q", req.Protocol)
@@ -109,6 +138,12 @@ func (s *Server) brokerNonGitHubCredential(id node.NodeIdentity, req node.Creden
 	if reqPath == "" {
 		return node.CredentialResultPayload{}, fmt.Errorf("git credential request for %s has no repository path (set credential.useHttpPath)", reqHost)
 	}
+
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action != "read" && action != "write" {
+		return node.CredentialResultPayload{}, errors.New("unrecognized git operation action; credential requests must come from a read or write git command")
+	}
+
 	workspaceID := id.WorkspaceID
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
@@ -116,11 +151,20 @@ func (s *Server) brokerNonGitHubCredential(id node.NodeIdentity, req node.Creden
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
+	// Check side-thread status BEFORE credentialThread maps a side thread to its parent.
+	sideThread := s.isSideThreadRequest(ctx, workspaceID, req.ThreadID)
+	if sideThread && action != "read" {
+		return node.CredentialResultPayload{}, errors.New("side threads are read-only and cannot receive write credentials")
+	}
+
 	threadID := s.credentialThread(ctx, id, workspaceID, req.ThreadID)
-	// Cloud sandboxes map 1:1 to a single thread: server-initiated fetches (e.g. fetchCheckout on
-	// sandbox resume) invoke git without TON618_THREAD_ID in the environment, so fall back to the
-	// live sandbox row's bound thread when id.Kind == "sandbox" and req.ThreadID is empty.
-	if threadID == "" && s.db != nil && id.Kind == "sandbox" && strings.TrimSpace(id.MachineID) != "" && strings.TrimSpace(req.ThreadID) == "" {
+	if sideThread && threadID == "" {
+		return node.CredentialResultPayload{}, errors.New("side thread does not belong to this node")
+	}
+	// Cloud sandboxes map 1:1 to a single thread: server-initiated read fetches (e.g. fetchCheckout
+	// on sandbox resume) invoke `git fetch` without TON618_THREAD_ID in env, so fall back to the
+	// live sandbox row's bound thread ONLY for explicit read actions when req.ThreadID is empty.
+	if threadID == "" && action == "read" && s.db != nil && id.Kind == "sandbox" && strings.TrimSpace(id.MachineID) != "" && strings.TrimSpace(req.ThreadID) == "" {
 		if sb, serr := s.db.GetCloudSandbox(ctx, id.MachineID); serr == nil &&
 			sb.WorkspaceID == workspaceID && !sb.State.Terminal() && strings.TrimSpace(sb.ThreadID) != "" {
 			threadID = sb.ThreadID
@@ -133,13 +177,21 @@ func (s *Server) brokerNonGitHubCredential(id node.NodeIdentity, req node.Creden
 	if err != nil || strings.TrimSpace(th.ProjectID) == "" {
 		return node.CredentialResultPayload{}, fmt.Errorf("thread has no project repository for %s", reqHost)
 	}
+	// Preserve the side thread's own creator as the acting user when a side thread made the request.
+	actingUID := th.CreatedByUserID
+	if sideThread && strings.TrimSpace(req.ThreadID) != "" {
+		if sideRow, serr := s.db.GetThread(ctx, strings.TrimSpace(req.ThreadID)); serr == nil && sideRow.WorkspaceID == workspaceID {
+			actingUID = sideRow.CreatedByUserID
+		}
+	}
+
 	proj, err := s.db.GetProject(ctx, th.ProjectID)
 	if err != nil || proj.WorkspaceID != workspaceID || strings.TrimSpace(proj.RepoURL) == "" {
 		return node.CredentialResultPayload{}, fmt.Errorf("project has no repository URL for %s", reqHost)
 	}
 	projRef, err := githost.ParseURL(proj.RepoURL)
 	if err != nil {
-		return node.CredentialResultPayload{}, fmt.Errorf("project repository URL is not valid")
+		return node.CredentialResultPayload{}, errors.New("project repository URL is not valid")
 	}
 	if !strings.EqualFold(reqHost, projRef.Host) || !strings.EqualFold(reqPath, projRef.RepoPath) {
 		s.telemetry.Audit(telemetry.AuditEntry{
@@ -150,15 +202,19 @@ func (s *Server) brokerNonGitHubCredential(id node.NodeIdentity, req node.Creden
 		return node.CredentialResultPayload{}, fmt.Errorf("credential request for %s/%s does not match this thread's project repository", reqHost, reqPath)
 	}
 
-	write := strings.TrimSpace(req.Action) != "read"
+	write := action == "write"
+	verifiedActing := s.verifiedWorkspaceUser(ctx, workspaceID, actingUID)
+	verifiedCreator := s.verifiedWorkspaceUser(ctx, workspaceID, proj.CreatedByUserID)
+	if verifiedActing == "" && s.cfg.AuthMode != "jwt" {
+		verifiedActing = s.userID
+	}
 	authCtx := githost.AuthContext{
 		WorkspaceID:          workspaceID,
-		ProjectCreatorUserID: s.verifiedWorkspaceUser(ctx, workspaceID, proj.CreatedByUserID),
-		ActingUserID:         s.verifiedWorkspaceUser(ctx, workspaceID, th.CreatedByUserID),
+		ActingUserID:         verifiedActing,
+		ProjectCreatorUserID: verifiedCreator,
 		Write:                write,
-	}
-	if authCtx.ProjectCreatorUserID == "" && authCtx.ActingUserID == "" && s.cfg.AuthMode != "jwt" {
-		authCtx.ProjectCreatorUserID = s.userID
+		AllowCreatorFallback: !write && (proj.ShareCreatorGitToken || s.cfg.AuthMode != "jwt"),
+		ForSandbox:           true,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(ctx, proj.RepoURL, authCtx)
 	if err != nil {
@@ -169,14 +225,14 @@ func (s *Server) brokerNonGitHubCredential(id node.NodeIdentity, req node.Creden
 		s.telemetry.Audit(telemetry.AuditEntry{
 			Time: time.Now().UTC(), WorkspaceID: workspaceID, ActorKind: "node", ActorID: id.NodeID,
 			Action: "credential.mint", Resource: string(ref.HostKind) + ":" + ref.NormalizedRemote(), Outcome: "denied",
-			Detail: map[string]any{"threadId": threadID, "action": req.Action, "error": err.Error()},
+			Detail: map[string]any{"threadId": threadID, "action": action, "error": safeGitHostAuditError(err)},
 		})
 		return node.CredentialResultPayload{}, err
 	}
 	s.telemetry.Audit(telemetry.AuditEntry{
 		Time: time.Now().UTC(), WorkspaceID: workspaceID, ActorKind: "node", ActorID: id.NodeID,
 		Action: "credential.mint", Resource: string(ref.HostKind) + ":" + ref.NormalizedRemote(), Outcome: "allowed",
-		Detail: map[string]any{"threadId": threadID, "action": req.Action, "source": cred.Source},
+		Detail: map[string]any{"threadId": threadID, "action": action, "source": cred.Source},
 	})
 	out := node.CredentialResultPayload{
 		Username: cred.Username,

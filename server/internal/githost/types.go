@@ -132,19 +132,21 @@ type TokenVerifyResult struct {
 	Login     string     `json:"login,omitempty"`
 	Name      string     `json:"name,omitempty"`
 	Email     string     `json:"email,omitempty"`
-	UserID    int64      `json:"userId,omitempty"`
-	Scopes    []string   `json:"scopes,omitempty"`
+	UserID        int64      `json:"userId,omitempty"`
+	ProjectScoped bool       `json:"projectScoped,omitempty"`
+	Scopes        []string   `json:"scopes,omitempty"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	Version   string     `json:"version,omitempty"`
 }
 
 // Common sentinel errors returned by providers and the registry.
 var (
-	ErrNotConfigured   = errors.New("git host provider is not configured")
-	ErrAuthRequired    = errors.New("git host authentication is required")
-	ErrHostUnsupported = errors.New("git host does not support this operation")
-	ErrBlockedHost     = errors.New("git host address is blocked by network policy")
-	ErrInvalidURL      = errors.New("invalid git repository URL")
+	ErrNotConfigured          = errors.New("git host provider is not configured")
+	ErrAuthRequired           = errors.New("git host authentication is required")
+	ErrSandboxTokenNotAllowed = errors.New("account-wide git host token is not enabled for cloud sandboxes; use a project-scoped token or opt in explicitly")
+	ErrHostUnsupported        = errors.New("git host does not support this operation")
+	ErrBlockedHost            = errors.New("git host address is blocked by network policy")
+	ErrInvalidURL             = errors.New("invalid git repository URL")
 )
 
 // ErrChangeRequestExists means an open PR/MR for the head branch already exists.

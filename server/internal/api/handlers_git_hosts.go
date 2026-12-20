@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -76,6 +77,21 @@ func (s *Server) gitHostRegistry() *githost.Registry {
 	return s.gitHosts
 }
 
+// requireGitHostSession admits only an interactive human session (cookie/session bearer) or
+// the local owner in local mode — never any API key (read-only or full-access), turn token, or
+// node token.
+func (s *Server) requireGitHostSession(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	p := auth.FromContext(r.Context())
+	if p.Kind == auth.PrincipalLocalOwner {
+		return p, true
+	}
+	if p.Kind == auth.PrincipalUser && p.APIKeyID == "" && p.UserID != "" {
+		return p, true
+	}
+	writeError(w, http.StatusForbidden, "forbidden", "managing git host tokens requires a signed-in human session, not an API key or agent token")
+	return auth.Principal{}, false
+}
+
 // --- Per-user sealed git host token management (human-only) ---
 
 type gitHostTokenDTO struct {
@@ -88,6 +104,7 @@ type gitHostTokenDTO struct {
 	GitUsername    string     `json:"gitUsername,omitempty"`
 	TokenHint      string     `json:"tokenHint,omitempty"`
 	Scopes         []string   `json:"scopes"`
+	AllowSandbox   bool       `json:"allowSandbox"`
 	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
 	LastVerifiedAt *time.Time `json:"lastVerifiedAt,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
@@ -109,6 +126,7 @@ func toGitHostTokenDTO(r db.GitHostTokenRow) gitHostTokenDTO {
 		GitUsername:    r.GitUsername,
 		TokenHint:      r.TokenHint,
 		Scopes:         scopes,
+		AllowSandbox:   r.AllowSandbox,
 		ExpiresAt:      r.ExpiresAt,
 		LastVerifiedAt: r.LastVerifiedAt,
 		CreatedAt:      r.CreatedAt,
@@ -117,7 +135,7 @@ func toGitHostTokenDTO(r db.GitHostTokenRow) gitHostTokenDTO {
 }
 
 func (s *Server) handleListGitHostTokens(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireHumanActor(w, r); !ok {
+	if _, ok := s.requireGitHostSession(w, r); !ok {
 		return
 	}
 	if s.db == nil {
@@ -142,7 +160,7 @@ func (s *Server) handleListGitHostTokens(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireHumanActor(w, r); !ok {
+	if _, ok := s.requireGitHostSession(w, r); !ok {
 		return
 	}
 	if s.db == nil {
@@ -156,12 +174,13 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 	}
 	var in struct {
 		Host         string `json:"host"`
-		HostKind     string `json:"hostKind"`    // gitlab (default) | git
-		TokenKind    string `json:"tokenKind"`   // pat (default) | oauth
-		Token        string `json:"token"`       // write-only secret
+		HostKind     string `json:"hostKind"`     // gitlab (default) | git
+		TokenKind    string `json:"tokenKind"`    // pat (default) | oauth
+		Token        string `json:"token"`        // write-only secret
 		RefreshToken string `json:"refreshToken"`
-		GitUsername  string `json:"gitUsername"` // optional override for HTTPS basic-auth user
-		Verify       *bool  `json:"verify"`      // default true for gitlab
+		GitUsername  string `json:"gitUsername"`  // optional override for HTTPS basic-auth user
+		AllowSandbox *bool  `json:"allowSandbox"` // opt-in for cloud sandboxes (auto-true for project-scoped bot tokens)
+		Verify       *bool  `json:"verify"`       // default true for gitlab
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -217,6 +236,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 		HostKind:     hostKind,
 		TokenKind:    tokenKind,
 		GitUsername:  gitUser,
+		AllowSandbox: in.AllowSandbox != nil && *in.AllowSandbox,
 		AccessToken:  token,
 		RefreshToken: strings.TrimSpace(in.RefreshToken),
 	}
@@ -236,6 +256,10 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 		row.Scopes = vr.Scopes
 		row.ExpiresAt = vr.ExpiresAt
 		row.LastVerifiedAt = &now
+		if in.AllowSandbox == nil && vr.ProjectScoped {
+			// Single-project GitLab Project Access Tokens are safe for sandbox use by default.
+			row.AllowSandbox = true
+		}
 		version = vr.Version
 	}
 
@@ -264,7 +288,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleDeleteGitHostToken(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireHumanActor(w, r); !ok {
+	if _, ok := s.requireGitHostSession(w, r); !ok {
 		return
 	}
 	if s.db == nil {
@@ -290,7 +314,7 @@ func (s *Server) handleDeleteGitHostToken(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleTestGitHostToken(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireHumanActor(w, r); !ok {
+	if _, ok := s.requireGitHostSession(w, r); !ok {
 		return
 	}
 	if s.db == nil {
@@ -332,7 +356,7 @@ func (s *Server) handleTestGitHostToken(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleDetectGitHost(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireHumanActor(w, r); !ok {
+	if _, ok := s.requireGitHostSession(w, r); !ok {
 		return
 	}
 	var in struct {

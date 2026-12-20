@@ -43,6 +43,9 @@ func (p *GenericGitProvider) GitCredentials(ctx context.Context, ref RepoRef, au
 		if row.ExpiresAt != nil && time.Now().UTC().After(*row.ExpiresAt) {
 			continue
 		}
+		if auth.ForSandbox && !row.AllowSandbox {
+			return GitCredential{}, fmt.Errorf("%w: token for %s", ErrSandboxTokenNotAllowed, ref.Host)
+		}
 		username := GitUsernameFor(TokenKind(row.TokenKind), row.GitUsername)
 		return GitCredential{
 			Username:  username,

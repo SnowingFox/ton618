@@ -22,8 +22,8 @@ import (
 // Even for allowlisted hosts, loopback (127.0.0.0/8, ::1), unspecified (0.0.0.0/8, ::), and
 // link-local / cloud metadata (169.254.0.0/16, fe80::/10) addresses remain unconditionally blocked.
 type DialPolicy struct {
-	// AllowPrivateHosts lists exact normalized hostnames ("git.example.internal") or leading-dot
-	// domain suffixes (".corp.example") permitted to resolve to RFC1918 / ULA / CGNAT addresses.
+	// AllowPrivateHosts lists exact normalized hostnames ("git.example.org") or leading-dot
+	// domain suffixes (".scm.example.net") permitted to resolve to RFC1918 / ULA / CGNAT addresses.
 	AllowPrivateHosts []string
 	// AllowAllForTests disables network guards; used only by in-process httptest unit tests.
 	AllowAllForTests bool

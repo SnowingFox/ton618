@@ -51,6 +51,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		// Folders (TON-194): several existing folders on the target, in order. The first is the
 		// primary (cwd when cwd is empty); the rest are extra folders. At most MaxProjectFolders.
 		Folders []string `json:"folders"`
+		// ShareCreatorGitToken (TON-230): explicit creator opt-in to share their sealed non-GitHub
+		// token for read-only clones/fetches/MR lists with workspace teammates. Default false.
+		ShareCreatorGitToken bool `json:"shareCreatorGitToken"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -328,10 +331,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Name:            name,
 		Slug:            strings.TrimSpace(in.Slug),
 		Description:     strings.TrimSpace(in.Description),
-		Cwd:             cwd,
-		RepoURL:         repoURL,
-		CreatedByUserID: s.callerUserID(r),
-		DefaultBranch:   defaultBranch,
+		Cwd:                  cwd,
+		RepoURL:              repoURL,
+		CreatedByUserID:      s.callerUserID(r),
+		ShareCreatorGitToken: in.ShareCreatorGitToken,
+		DefaultBranch:        defaultBranch,
 		DefaultHarness:  in.DefaultHarness,
 		DefaultModelKey: strings.TrimSpace(in.DefaultModelKey),
 		DefaultRouteID:  strings.TrimSpace(in.DefaultRouteID),
@@ -431,9 +435,11 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		Instructions    *string             `json:"instructions"`
 		Color           *string             `json:"color"`
 		IssuePrefix     *string             `json:"issuePrefix"`
-		Archived        *bool               `json:"archived"`
+		Archived *bool `json:"archived"`
 		// SortOrder moves the project to this 1-based sidebar position; the others are renumbered.
 		SortOrder *int `json:"sortOrder"`
+		// ShareCreatorGitToken (TON-230): only the project creator may toggle sharing their token.
+		ShareCreatorGitToken *bool `json:"shareCreatorGitToken"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -506,6 +512,15 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Archived != nil {
 		existing.Archived = *in.Archived
+	}
+	if in.ShareCreatorGitToken != nil && *in.ShareCreatorGitToken != existing.ShareCreatorGitToken {
+		callerUID := s.callerUserID(r)
+		isCreator := existing.CreatedByUserID != "" && callerUID == existing.CreatedByUserID
+		if s.cfg.AuthMode == "jwt" && !isCreator {
+			writeError(w, http.StatusForbidden, "forbidden", "only the project creator can change creator git token sharing")
+			return
+		}
+		existing.ShareCreatorGitToken = *in.ShareCreatorGitToken
 	}
 	if projectSharedConfigChanged(before, existing) && !s.requireWorkspaceConfigAdmin(w, r) {
 		return

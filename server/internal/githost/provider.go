@@ -16,16 +16,25 @@ type AuthContext struct {
 	ActingUserID         string
 	ProjectCreatorUserID string
 	// Write requests write-scoped credentials (push, MR create/merge/update).
+	// Write operations NEVER borrow another user's personal token; they require ActingUserID's own token.
 	Write bool
+	// AllowCreatorFallback permits falling back to ProjectCreatorUserID for read-only operations
+	// (clones, fetches, MR listing) when the project creator explicitly enabled token sharing
+	// (projects.share_creator_git_token) or in single-user local mode. Ignored when Write is true
+	// and ActingUserID is set.
+	AllowCreatorFallback bool
+	// ForSandbox indicates the minted credential will enter an untrusted cloud sandbox/machine.
+	// Account-wide personal tokens (allow_sandbox=false) are refused with ErrSandboxTokenNotAllowed.
+	ForSandbox bool
 	// AllowAnonymous permits unauthenticated reads for public repositories (e.g. gitlab.com public repos).
 	AllowAnonymous bool
 }
 
-// CandidateUserIDs returns the ordered list of user IDs to check for a per-user git host token.
-//   - Writes (MR create/merge/update, user push): prefer ActingUserID so changes are attributed
-//     to the person acting when they connected their own token, then fall back to ProjectCreatorUserID.
-//   - Project reads / clones / fetches: prefer ProjectCreatorUserID (so workspace members and
-//     cloud sandboxes can operate on the project seamlessly), then ActingUserID.
+// CandidateUserIDs returns the ordered list of user IDs eligible to supply a per-user git host token.
+//   - Writes (MR create/merge/update, git push): strictly ActingUserID when present (never borrows
+//     another workspace member's personal token).
+//   - Reads (clones, fetches, MR listing): ActingUserID first, then ProjectCreatorUserID only when
+//     AllowCreatorFallback is explicitly enabled by the project creator.
 func (a AuthContext) CandidateUserIDs() []string {
 	var order []string
 	add := func(id string) {
@@ -40,11 +49,18 @@ func (a AuthContext) CandidateUserIDs() []string {
 		order = append(order, id)
 	}
 	if a.Write {
-		add(a.ActingUserID)
+		if a.ActingUserID != "" {
+			add(a.ActingUserID)
+			return order
+		}
+		if a.AllowCreatorFallback {
+			add(a.ProjectCreatorUserID)
+		}
+		return order
+	}
+	add(a.ActingUserID)
+	if a.AllowCreatorFallback {
 		add(a.ProjectCreatorUserID)
-	} else {
-		add(a.ProjectCreatorUserID)
-		add(a.ActingUserID)
 	}
 	return order
 }

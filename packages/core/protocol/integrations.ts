@@ -101,6 +101,7 @@ export interface GitHostToken {
   gitUsername?: string;
   tokenHint?: string;
   scopes: string[];
+  allowSandbox?: boolean;
   expiresAt?: string;
   lastVerifiedAt?: string;
   createdAt: string;
@@ -114,6 +115,7 @@ export interface SaveGitHostTokenInput {
   token: string;
   refreshToken?: string;
   gitUsername?: string;
+  allowSandbox?: boolean;
   verify?: boolean;
 }
 

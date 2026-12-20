@@ -8,6 +8,17 @@ import (
 // MachineWorkspaceRoot is where cloud machines keep project checkouts.
 const MachineWorkspaceRoot = "/workspace"
 
+// ProjectLocation is one machine a project is checked out on and where (TON-161).
+type ProjectLocation struct {
+	TargetID string `json:"targetId"`
+	Path     string `json:"path"`
+	// Primary is the project's own target and path (projects.target_id / cwd).
+	Primary bool `json:"primary"`
+	// Legacy: a pre-workbench checkout kept in place (TON-77).
+	Legacy    bool   `json:"legacy,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
 var checkoutSlugRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 // checkoutSlug turns raw into a directory name: kept as is when already a valid slug,

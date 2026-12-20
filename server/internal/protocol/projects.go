@@ -17,8 +17,12 @@ type Project struct {
 	RepoURL string `json:"repoUrl,omitempty"`
 	// CreatedByUserID records who added the project (projects.created_by_user_id). Non-GitHub
 	// git hosts (GitLab.com, self-hosted GitLab-compatible hosts) resolve the project creator's
-	// sealed token for project-scoped git and MR operations.
+	// sealed token only when acting as the creator or when ShareCreatorGitToken is explicitly enabled.
 	CreatedByUserID string `json:"createdByUserId,omitempty"`
+	// ShareCreatorGitToken opts a project into sharing the creator's sealed non-GitHub token with
+	// workspace teammates for read-only operations (clones, fetches, MR listing). Defaults to false;
+	// writes always require the acting user's own token.
+	ShareCreatorGitToken bool `json:"shareCreatorGitToken,omitempty"`
 	// MachineCheckoutPath is where the project is checked out on a cloud machine
 	// (MachineCheckoutPathFor); set on every read so the UI uses the server's path.
 	MachineCheckoutPath string    `json:"machineCheckoutPath,omitempty"`

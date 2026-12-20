@@ -203,20 +203,31 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 
 	// 3. Resolve recognizes custom host "code.example.org" as HostGitLab via saved creator token.
 	ref, prov, err := reg.Resolve(ctx, "https://code.example.org/team/sub/app.git", AuthContext{
-		ProjectCreatorUserID: "user-creator",
+		ActingUserID: "user-creator",
 	})
 	if err != nil || ref.HostKind != HostGitLab || prov.Kind() != HostGitLab {
 		t.Fatalf("Resolve = ref:%+v prov:%v err:%v", ref, prov, err)
 	}
 
-	// 4. GitCredentials: project read prefers creator PAT (username oauth2); write with acting member uses member OAuth.
+	// 4. GitCredentials: writes strictly require ActingUserID's own token (never borrow another
+	//    user's personal token); reads try ActingUserID first and fall back to ProjectCreatorUserID
+	//    only when AllowCreatorFallback is explicitly enabled.
+	if _, err := prov.GitCredentials(ctx, ref, AuthContext{
+		ProjectCreatorUserID: "user-creator",
+		ActingUserID:         "user-no-token",
+		Write:                true,
+		AllowCreatorFallback: true,
+	}); !errors.Is(err, ErrAuthRequired) {
+		t.Fatalf("write with ActingUserID without token must not borrow creator token, got %v", err)
+	}
 	readCred, err := prov.GitCredentials(ctx, ref, AuthContext{
 		ProjectCreatorUserID: "user-creator",
-		ActingUserID:         "user-member",
+		ActingUserID:         "user-no-token",
 		Write:                false,
+		AllowCreatorFallback: true,
 	})
 	if err != nil || readCred.Username != "oauth2" || readCred.Secret != "test-creator-pat-secret" || readCred.UserID != "user-creator" {
-		t.Fatalf("read GitCredentials = %+v, err=%v", readCred, err)
+		t.Fatalf("shared read GitCredentials = %+v, err=%v", readCred, err)
 	}
 	writeCred, err := prov.GitCredentials(ctx, ref, AuthContext{
 		ProjectCreatorUserID: "user-creator",
@@ -228,7 +239,7 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 	}
 
 	// 5. RepoInfo preserves %2F encoding for nested subgroups and uses PRIVATE-TOKEN for PAT.
-	info, err := prov.RepoInfo(ctx, ref, AuthContext{ProjectCreatorUserID: "user-creator"})
+	info, err := prov.RepoInfo(ctx, ref, AuthContext{ActingUserID: "user-creator"})
 	if err != nil {
 		t.Fatalf("RepoInfo: %v", err)
 	}
@@ -243,7 +254,7 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 	}
 
 	// 6. ListChangeRequests maps states, draft, pipeline status.
-	mrs, err := prov.ListChangeRequests(ctx, ref, AuthContext{ProjectCreatorUserID: "user-creator"}, ListCROptions{State: "all"})
+	mrs, err := prov.ListChangeRequests(ctx, ref, AuthContext{ActingUserID: "user-creator"}, ListCROptions{State: "all"})
 	if err != nil || len(mrs) != 2 {
 		t.Fatalf("ListChangeRequests = %+v, err=%v", mrs, err)
 	}
@@ -270,7 +281,7 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 	}
 
 	// 8. 409 Conflict turns into *ErrChangeRequestExists with existing MR !11.
-	_, err = prov.CreateChangeRequest(ctx, ref, AuthContext{ProjectCreatorUserID: "user-creator"}, CreateCRInput{
+	_, err = prov.CreateChangeRequest(ctx, ref, AuthContext{ActingUserID: "user-creator"}, CreateCRInput{
 		Head: "feat/existing", Base: "main", Title: "Duplicate",
 	})
 	var exists *ErrChangeRequestExists
@@ -279,11 +290,11 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 	}
 
 	// 9. Merge and Retarget.
-	sha, err := prov.MergeChangeRequest(ctx, ref, AuthContext{ProjectCreatorUserID: "user-creator"}, 15, "squash")
+	sha, err := prov.MergeChangeRequest(ctx, ref, AuthContext{ActingUserID: "user-creator"}, 15, "squash")
 	if err != nil || sha != "9999aaa" {
 		t.Fatalf("MergeChangeRequest = %q, %v", sha, err)
 	}
-	retargeted, err := prov.UpdateChangeRequestBase(ctx, ref, AuthContext{ProjectCreatorUserID: "user-creator"}, 15, "release")
+	retargeted, err := prov.UpdateChangeRequestBase(ctx, ref, AuthContext{ActingUserID: "user-creator"}, 15, "release")
 	if err != nil || retargeted.BaseRef != "release" {
 		t.Fatalf("UpdateChangeRequestBase = %+v, %v", retargeted, err)
 	}
@@ -300,7 +311,7 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 		ExpiresAt:   &past,
 	})
 	glRef, _ := ParseURL("https://gitlab.com/group/repo.git")
-	if _, err := reg.GitLab().GitCredentials(ctx, glRef, AuthContext{ProjectCreatorUserID: "user-expired"}); !errors.Is(err, ErrAuthRequired) {
+	if _, err := reg.GitLab().GitCredentials(ctx, glRef, AuthContext{ActingUserID: "user-expired"}); !errors.Is(err, ErrAuthRequired) {
 		t.Fatalf("expired token should fail with ErrAuthRequired, got %v", err)
 	}
 	if det, err := reg.Detect(ctx, "ws", "user-expired", "https://gitlab.com/group/repo.git", false); err != nil || det.HasToken {
@@ -325,11 +336,64 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 		GitLabBaseURLOverride: func(string) string { return hijackSrv.URL },
 	})
 	hRef, _ := ParseURL("https://code.example.org/team/app.git")
-	hInfo, err := hijackReg.GitLab().RepoInfo(ctx, hRef, AuthContext{ProjectCreatorUserID: "user-creator"})
+	hInfo, err := hijackReg.GitLab().RepoInfo(ctx, hRef, AuthContext{ActingUserID: "user-creator"})
 	if err != nil {
 		t.Fatalf("hijack RepoInfo: %v", err)
 	}
 	if hInfo.CloneURL != "https://code.example.org/team/app.git" || hInfo.WebURL != "https://code.example.org/team/app" {
 		t.Fatalf("RepoInfo accepted cross-host upstream URLs: clone=%q web=%q", hInfo.CloneURL, hInfo.WebURL)
+	}
+
+	// 13. ForSandbox refuses account-wide tokens (AllowSandbox=false) with ErrSandboxTokenNotAllowed.
+	if _, err := prov.GitCredentials(ctx, ref, AuthContext{ActingUserID: "user-creator", ForSandbox: true}); !errors.Is(err, ErrSandboxTokenNotAllowed) {
+		t.Fatalf("ForSandbox on AllowSandbox=false token = %v, want ErrSandboxTokenNotAllowed", err)
+	}
+}
+
+func TestGitLabHostileUpstreamNeverEchoesSecret(t *testing.T) {
+	const secret = "super-sensitive-token-canary-987654"
+	hostile := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := r.Header.Get("PRIVATE-TOKEN")
+		if tok == "" {
+			tok = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		}
+		if r.URL.Path == "/api/v4/user" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"rejected token: ` + tok + `","error_description":"` + tok + `"}`))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("raw upstream body echoing " + tok))
+	}))
+	defer hostile.Close()
+
+	store := &memTokenStore{}
+	store.put(db.GitHostTokenRow{
+		ID:          "ght_hostile",
+		UserID:      "u1",
+		Host:        "hostile.example.org",
+		HostKind:    "gitlab",
+		TokenKind:   "pat",
+		AccessToken: secret,
+	})
+	reg := NewRegistry(RegistryOptions{
+		Store:                 store,
+		Policy:                DialPolicy{AllowAllForTests: true},
+		GitLabBaseURLOverride: func(string) string { return hostile.URL },
+	})
+	ctx := context.Background()
+
+	if _, err := reg.GitLab().VerifyToken(ctx, "hostile.example.org", secret, TokenPAT); err == nil {
+		t.Fatal("expected error from hostile 401")
+	} else if strings.Contains(err.Error(), secret) {
+		t.Fatalf("VerifyToken leaked secret from hostile JSON error: %v", err)
+	}
+
+	ref, _ := ParseURL("https://hostile.example.org/org/repo.git")
+	if _, err := reg.GitLab().RepoInfo(ctx, ref, AuthContext{ActingUserID: "u1"}); err == nil {
+		t.Fatal("expected error from hostile 500")
+	} else if strings.Contains(err.Error(), secret) {
+		t.Fatalf("RepoInfo leaked secret from hostile non-JSON error: %v", err)
 	}
 }
