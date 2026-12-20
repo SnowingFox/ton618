@@ -200,10 +200,11 @@ func (s *Server) handleGetOutcome(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	readings, err := s.db.ListOutcomeReadings(r.Context(), st.Outcome.ID)
-	if err != nil {
-		handleDBError(w, err, "outcome not found")
-		return
+	// loadOutcome already hydrated all readings (measured_at ASC, created_at ASC) via GetOutcome;
+	// reuse them instead of querying outcome_measurements a second time (TON-282).
+	readings := st.Outcome.Readings
+	if readings == nil {
+		readings = []protocol.OutcomeReading{}
 	}
 	events, err := s.db.ListOutcomeEvents(r.Context(), st.Outcome.ID)
 	if err != nil {

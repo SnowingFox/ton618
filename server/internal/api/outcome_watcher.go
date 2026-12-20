@@ -51,11 +51,7 @@ func (s *Server) OnOutcomeTurnFinished(threadID string) {
 		if err != nil || id == "" {
 			return
 		}
-		th, err := s.db.GetThread(ctx, threadID)
-		if err != nil {
-			return
-		}
-		st, err := s.db.GetOutcome(ctx, th.WorkspaceID, id)
+		st, err := s.db.GetOutcomeForSpendCheck(ctx, id)
 		if err != nil {
 			return
 		}

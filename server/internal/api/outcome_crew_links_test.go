@@ -120,9 +120,13 @@ func TestOutcomeCrewLinksOnlyItsOwn(t *testing.T) {
 	if st.Outcome.Status != protocol.OutcomePausedBudget || st.Outcome.Budget.PendingRequest == nil || !st.Outcome.Budget.PendingRequest.Auto {
 		t.Fatalf("overspent = %s %+v", st.Outcome.Status, st.Outcome.Budget.PendingRequest)
 	}
-	rec := f.do(tok, ws, "POST", "/api/outcomes/"+o.ID+"/links", protocol.LinkOutcomeRequest{Thread: unrelated.ID, Unlink: true})
+	// Captain agent cannot unlink to self-resume (TON-288); only a human manager may unlink.
+	if rec := f.do(tok, ws, "POST", "/api/outcomes/"+o.ID+"/links", protocol.LinkOutcomeRequest{Thread: unrelated.ID, Unlink: true}); rec.Code != http.StatusForbidden {
+		t.Fatalf("captain unlink: want 403, got %d %s", rec.Code, rec.Body)
+	}
+	rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/links", protocol.LinkOutcomeRequest{Thread: unrelated.ID, Unlink: true})
 	if rec.Code != http.StatusOK {
-		t.Fatalf("unlink: %d %s", rec.Code, rec.Body)
+		t.Fatalf("owner unlink: %d %s", rec.Code, rec.Body)
 	}
 	o = decode(rec.Body.Bytes())
 	if o.Budget.PendingRequest != nil {

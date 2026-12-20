@@ -321,11 +321,15 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		writeReadOnly(w)
 		return
 	}
-	// Never spend before approval (TON-169): crew on an outcome's plan wait for its budget. Agents
-	// are the captain's turn token AND its local CLI (local owner + acting-thread header), the
-	// same test the crew limit uses.
+	// Never spend before approval (TON-169, TON-288): crew on an outcome's plan, named with
+	// --outcome, or assigned to a plan issue wait for live budget availability. Agents are the
+	// captain's turn token AND its local CLI (local owner + acting-thread header).
 	if owningBot != nil && s.isAgentRequestFor(r, *owningBot) {
-		if msg := s.outcomeCrewGate(r.Context(), owningBot.ID, in.FlowID); msg != "" {
+		linkedIssueID := ""
+		if linkedIssue != nil {
+			linkedIssueID = linkedIssue.ID
+		}
+		if msg := s.outcomeCrewGate(r.Context(), owningBot.ID, in.FlowID, in.OutcomeID, linkedIssueID); msg != "" {
 			writeError(w, http.StatusConflict, "outcome_budget_needed", msg)
 			return
 		}

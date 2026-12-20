@@ -132,7 +132,7 @@ func TestOutcomesProposalBudgetAndAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate := f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code)
+	gate := f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code, "", "")
 	if gate == "" {
 		t.Fatal("crew on the plan must wait for the budget")
 	}
@@ -182,7 +182,7 @@ func TestOutcomesProposalBudgetAndAuth(t *testing.T) {
 	if o.Status != protocol.OutcomeRunning || !o.Budget.Approved || o.Budget.TotalUSD != 100 {
 		t.Fatalf("approved = %s %+v", o.Status, o.Budget)
 	}
-	if f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code) != "" {
+	if f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code, "", "") != "" {
 		t.Fatal("approved: the plan's crew may start")
 	}
 
@@ -214,7 +214,7 @@ func TestOutcomesProposalBudgetAndAuth(t *testing.T) {
 	if crewLink == nil || crewLink.CostUSD != 101.5 {
 		t.Fatalf("crew link = %+v", crewLink)
 	}
-	if f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code) == "" {
+	if f.srv.outcomeCrewGate(ctx, captain.ID, plan.Code, "", "") == "" {
 		t.Fatal("paused: the plan's crew must wait")
 	}
 	// The editor approves more: running again.

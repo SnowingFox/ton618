@@ -55,6 +55,9 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	if !s.turnKeepsPermissionMode(w, r, threadID, in.PermissionMode) {
 		return
 	}
+	if !s.enforceOutcomeThreadGate(w, r, thread) {
+		return
+	}
 	// Starting a turn on an idle crew thread counts toward its captain's maxConcurrentCrew
 	// (agents could otherwise create idle crew and send to each). Steering a running one
 	// doesn't add a running crew, so the thread itself is not counted.
@@ -221,6 +224,9 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
 	}
+	if !s.enforceOutcomeThreadGate(w, r, target) {
+		return
+	}
 	// Starting a turn on an idle crew thread counts toward its captain's maxConcurrentCrew.
 	if target.CaptainID != "" && target.Status == protocol.ThreadStatusIdle {
 		if bot, err := s.db.GetThread(r.Context(), target.CaptainID); err == nil && bot.IsCaptain {
@@ -318,6 +324,9 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !s.enforceOutcomeThreadGate(w, r, thread) {
+		return
+	}
 	wsID, callerUserID := s.machineWorkspace(r)
 	if in.RouteID != thread.RouteID && !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
 		return
@@ -401,6 +410,9 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+	if !s.enforceOutcomeThreadGate(w, r, thread) {
 		return
 	}
 	in.Attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, in.Attachments)

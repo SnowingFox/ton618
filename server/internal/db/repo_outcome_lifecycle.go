@@ -277,7 +277,7 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		}
 	}
 	for _, ev := range u.Events {
-		if err := emitOutcomeEventTx(ctx, tx, outcomeID, ws, actor, ev.Kind, ev.Summary, ev.Data); err != nil {
+		if err := emitOutcomeEventTx(ctx, tx, outcomeID, ws, actor, ev.Kind, ev.Summary, ev.Data, now); err != nil {
 			return err
 		}
 	}
@@ -499,7 +499,7 @@ func (d *DB) AddOutcomeEvent(ctx context.Context, outcomeID, workspaceID string,
 	return tx.Commit(ctx)
 }
 
-func emitOutcomeEventTx(ctx context.Context, tx pgx.Tx, outcomeID, workspaceID string, actor IssueActor, kind, summary string, data map[string]any) error {
+func emitOutcomeEventTx(ctx context.Context, tx pgx.Tx, outcomeID, workspaceID string, actor IssueActor, kind, summary string, data map[string]any, at ...time.Time) error {
 	var raw []byte
 	if len(data) > 0 {
 		clean := map[string]any{}
@@ -520,9 +520,13 @@ func emitOutcomeEventTx(ctx context.Context, tx pgx.Tx, outcomeID, workspaceID s
 			raw, _ = json.Marshal(clean)
 		}
 	}
+	ts := time.Now().UTC()
+	if len(at) > 0 && !at[0].IsZero() {
+		ts = at[0].UTC()
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_id,
-		actor_name, summary, data) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		uuid.NewString(), outcomeID, workspaceID, kind, string(actor.Kind), actor.ID, actor.Name, summary, raw)
+		actor_name, summary, data, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		uuid.NewString(), outcomeID, workspaceID, kind, string(actor.Kind), actor.ID, actor.Name, summary, raw, ts)
 	if err != nil {
 		return fmt.Errorf("insert outcome event: %w", err)
 	}

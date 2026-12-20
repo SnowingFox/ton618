@@ -159,6 +159,13 @@ func (s *Server) handleLinkOutcome(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	// Unlinking drops a thread's spend from computed budget and can resume paused_budget:
+	// restrict unlink:true to human managers so a captain cannot self-resume (TON-288).
+	if in.Unlink {
+		if _, ok := s.requireOutcomeRole(w, r, captain, outcomeRoleManager); !ok {
+			return
+		}
+	}
 	wsID := s.callerWorkspaceID(r)
 	threadID, issueID := "", ""
 	summary := ""

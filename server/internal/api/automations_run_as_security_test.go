@@ -619,3 +619,86 @@ func TestAutomationWorkspaceAdminCannotApproveSharedTargetDraft(t *testing.T) {
 		t.Fatalf("unexpected deliveries: %d", spy.count())
 	}
 }
+
+// TON-291: Using real Server.AutomationHooks() (checkAutomationRunAs), when a run_as user loses
+// workspace membership or captain write access (either before Launch or mid-run before finalizeRuns),
+// notifyFailure must NEVER wake the captain executing as that removed/revoked user.
+func TestAutomationNotifyFailureBlockedAfterRunAsRevoked(t *testing.T) {
+	f, svc, spy := newAutomationSecurityFixture(t)
+	sharedCap := f.thread("workspace", true)
+	if _, err := f.store.SetThreadEditors(f.ctx, sharedCap.ID, []string{f.editor.ID}); err != nil {
+		t.Fatalf("set captain editors: %v", err)
+	}
+
+	// Editor creates a NotifyOnFailure=true captain automation (threadMode=new so failure notifies captain).
+	rec := f.do(f.editorTok, f.teamWS.ID, "POST", "/api/automations", map[string]any{
+		"name":            "Editor Nightly",
+		"instructions":    "Run checks",
+		"captainId":       sharedCap.ID,
+		"threadMode":      "new",
+		"notifyOnFailure": true,
+		"triggers":        []map[string]any{{"kind": "manual"}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("editor create automation: %d %s", rec.Code, rec.Body)
+	}
+	var created protocol.Automation
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	a, err := f.store.GetAutomation(f.ctx, f.teamWS.ID, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Launch succeeds while editor has captain write access (1 send to crew thread).
+	run1, err := svc.Launch(f.ctx, a, automations.LaunchInput{TriggerKind: "schedule"})
+	if err != nil {
+		t.Fatalf("launch while authorized: %v", err)
+	}
+	if run1.Status != string(protocol.AutomationRunRunning) || run1.TurnID == "" || run1.ThreadID == "" {
+		t.Fatalf("expected running crew turn, got %+v", run1)
+	}
+	if spy.count() != 1 {
+		t.Fatalf("expected 1 crew delivery, got %d", spy.count())
+	}
+
+	// Mark run1's turn as failed in DB.
+	if _, err := f.store.Pool().Exec(f.ctx, `
+		INSERT INTO turns (id, thread_id, turn_index, user_message, harness, status, error_message, started_at, completed_at)
+		VALUES ($1, $2, 1, 'run', 'claude_code', 'failed', 'boom', NOW(), NOW())
+	`, run1.TurnID, run1.ThreadID); err != nil {
+		t.Fatalf("insert failed turn: %v", err)
+	}
+
+	// Revoke editor's captain edit access (remove from editors, make captain private) BEFORE Tick finalizes run1.
+	sharedCap.Visibility = "private"
+	if _, err := f.store.UpdateThread(f.ctx, sharedCap); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.SetThreadEditors(f.ctx, sharedCap.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	svc.Tick(f.ctx)
+	if spy.count() != 1 {
+		t.Fatalf("TON-291: finalizeRuns woke captain as revoked editor! deliveries=%d, want 1", spy.count())
+	}
+	after, err := f.store.GetAutomation(f.ctx, f.teamWS.ID, a.ID)
+	if err != nil || after.Enabled {
+		t.Fatalf("expected automation disabled after revoked run_as during finalizeRuns, got enabled=%v err=%v", after.Enabled, err)
+	}
+
+	// 2. Also verify workspace removal before Launch never triggers notifyFailure.
+	if err := f.store.RemoveWorkspaceMember(f.ctx, f.teamWS.ID, f.editor.ID, f.creator.ID); err != nil {
+		t.Fatalf("remove editor from workspace: %v", err)
+	}
+	run2, err := svc.Launch(f.ctx, a, automations.LaunchInput{TriggerKind: "schedule"})
+	if err != nil {
+		t.Fatalf("launch after workspace removal: %v", err)
+	}
+	if run2.Status != string(protocol.AutomationRunFailed) {
+		t.Fatalf("expected failed run after removal, got %+v", run2)
+	}
+	if spy.count() != 1 {
+		t.Fatalf("TON-291: Launch after workspace removal woke captain! deliveries=%d, want 1", spy.count())
+	}
+}
