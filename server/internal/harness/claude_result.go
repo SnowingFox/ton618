@@ -107,19 +107,111 @@ func normalizeClaudeWindowType(raw string) (id, label string, mins *int) {
 	}
 }
 
-func (t *claudeActiveTurn) handleResult(
-	subtype string,
-	isError bool,
-	resultField any,
-	errs []string,
-	totalCostUSD *float64,
-	rawUsage json.RawMessage,
-	rawModelUsage json.RawMessage,
-	stopReason string,
-	userMsgUUIDs []string,
-	queuedTurnCount int,
-) {
-	usage, usageSnap := t.computeResultUsage(rawModelUsage, rawUsage, totalCostUSD)
+// claudeStreamEnvelope decodes one top-level NDJSON frame from Claude Code's stream-json stdout.
+type claudeStreamEnvelope struct {
+	Type              string          `json:"type"`
+	Subtype           string          `json:"subtype"`
+	Status            string          `json:"status"`
+	Reason            string          `json:"reason"`
+	SessionID         string          `json:"session_id"`
+	PermissionMode    string          `json:"permissionMode"`
+	UUID              string          `json:"uuid"`
+	IsReplay          bool            `json:"isReplay"`
+	CommandUUID       string          `json:"command_uuid"`
+	State             string          `json:"state"`
+	ParentToolUseID   string          `json:"parent_tool_use_id"`
+	Event             json.RawMessage `json:"event"`
+	Message           json.RawMessage `json:"message"`
+	ToolUseResult     json.RawMessage `json:"tool_use_result"`
+	RequestID         string          `json:"request_id"`
+	Request           json.RawMessage `json:"request"`
+	Response          json.RawMessage `json:"response"`
+	RateLimitInfo     json.RawMessage `json:"rate_limit_info"`
+	Error             string          `json:"error"`
+	IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
+	IsError           bool            `json:"is_error"`
+	Result            any             `json:"result"`
+	Errors            []string        `json:"errors"`
+	TotalCostUSD      *float64        `json:"total_cost_usd"`
+	Usage             json.RawMessage `json:"usage"`
+	ModelUsage        json.RawMessage `json:"modelUsage"`
+	StopReason        string          `json:"stop_reason"`
+	ThinkingTokens    int64           `json:"thinking_tokens"`
+	Tokens            int64           `json:"tokens"`
+	Thinking          string          `json:"thinking"`
+	Content           string          `json:"content"`
+	UserMessageUUID   string          `json:"user_message_uuid"`
+	UserMessageUUIDs  []string        `json:"user_message_uuids"`
+	QueuedTurnCount   int             `json:"queued_turn_count"`
+	NumTurns          *int            `json:"num_turns"`
+	Origin            *struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+}
+
+func collectResultUserUUIDs(single string, many []string) []string {
+	out := make([]string, 0, len(many)+1)
+	seen := make(map[string]bool, len(many)+1)
+	for _, raw := range many {
+		if u := strings.TrimSpace(raw); u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	if u := strings.TrimSpace(single); u != "" && !seen[u] {
+		out = append(out, u)
+	}
+	return out
+}
+
+func (t *claudeActiveTurn) isPrePromptResultLocked(msgUUIDs []string, originKind, stopReason string, numTurns *int) bool {
+	if t.promptState.initialDone {
+		return false
+	}
+	for _, uid := range msgUUIDs {
+		if uid == t.userMsgUUID {
+			return false
+		}
+	}
+	zeroTurns := numTurns != nil && *numTurns == 0
+	switch {
+	case t.promptState.initialQueued && !t.promptState.initialStarted:
+		return true
+	case originKind == "task-notification":
+		return true
+	case len(msgUUIDs) > 0:
+		return true
+	case t.promptState.sawUnfinishedAtResume && !t.promptState.initialStarted && zeroTurns && strings.TrimSpace(stopReason) == "":
+		return true
+	default:
+		return false
+	}
+}
+
+func (t *claudeActiveTurn) handleResult(env claudeStreamEnvelope) {
+	msgUUIDs := collectResultUserUUIDs(env.UserMessageUUID, env.UserMessageUUIDs)
+	originKind := ""
+	if env.Origin != nil {
+		originKind = strings.ToLower(strings.TrimSpace(env.Origin.Kind))
+	}
+
+	// On `--resume` after a turn cancelled with active background tasks, Claude replays an
+	// `unfinished_at_resume` `<task-notification>` and emits a 0-turn synthetic `result` before
+	// starting this turn's initial prompt. Ignore that synthetic boundary for usage/sawResult/stdin
+	// so stdin stays open for the real turn and all subsequent mid-turn steers (TON-248).
+	t.stateMu.Lock()
+	prePrompt := t.isPrePromptResultLocked(msgUUIDs, originKind, env.StopReason, env.NumTurns)
+	t.stateMu.Unlock()
+	if prePrompt && !env.IsError && len(msgUUIDs) == 0 {
+		return
+	}
+
+	usage, usageSnap := t.computeResultUsage(env.ModelUsage, env.Usage, env.TotalCostUSD)
+	subtype := env.Subtype
+	isError := env.IsError
+	resultField := env.Result
+	errs := env.Errors
+	stopReason := env.StopReason
 
 	type consumedSteer struct {
 		id          string
@@ -129,8 +221,11 @@ func (t *claudeActiveTurn) handleResult(
 	}
 	var newlyConsumed []consumedSteer
 	t.stateMu.Lock()
-	if len(userMsgUUIDs) > 0 {
-		for _, uid := range userMsgUUIDs {
+	if !prePrompt {
+		t.promptState.initialDone = true
+	}
+	if len(msgUUIDs) > 0 {
+		for _, uid := range msgUUIDs {
 			if st, ok := t.pendingSteers[uid]; ok && !st.cancelled {
 				if !st.consumed {
 					st.consumed = true
@@ -151,17 +246,18 @@ func (t *claudeActiveTurn) handleResult(
 				st.completed = true
 			}
 		}
-	} else {
+	} else if originKind != "task-notification" {
 		for _, st := range t.pendingSteers {
 			if !st.cancelled && st.consumed {
 				st.completed = true
 			}
 		}
 	}
-	hasUnconsumedSteer := queuedTurnCount > 0 || t.hasPendingSteerLocked()
 	hasActiveTasks := t.hasActiveBackgroundTasksLocked()
 
-	t.sawResult = true
+	if !prePrompt {
+		t.sawResult = true
+	}
 	t.cancelIdleCloseLocked()
 	// The main agent reached a result, so no tool call holds it in the foreground any more.
 	t.clearForegroundTasksLocked()
@@ -241,19 +337,26 @@ func (t *claudeActiveTurn) handleResult(
 		})
 	}
 
-	// Only close stdin after all queued steers AND background tasks have finished (or on error/cancel).
-	// When Claude Code launches background subagents or shells, it emits an intermediate `result`
-	// while waiting for `<task-notification>` wakeups; closing stdin early breaks all subsequent
-	// mid-turn steers and control_responses (AskUserQuestion, approvals, ExitPlanMode).
-	if (!hasUnconsumedSteer && !hasActiveTasks) || isError {
-		t.closeStdin()
+	// Only close stdin after the initial prompt, all queued steers, AND background tasks have
+	// finished (re-checked atomically under stateMu+writeMu so concurrent steers never race).
+	// On error, close stdin only when no background tasks keep the CLI alive.
+	if isError {
+		t.closeStdinOnErrorIfNoTasks()
+	} else if env.QueuedTurnCount == 0 {
+		t.closeStdinIfIdle()
 	}
-	if hasActiveTasks && !isError {
-		t.stateMu.Lock()
-		n := t.countActiveBackgroundTasksLocked()
-		t.waitingOn = n
-		t.stateMu.Unlock()
-		t.emitTurnWaiting(n)
+
+	t.stateMu.Lock()
+	waitingCount := 0
+	if t.sawResult && t.promptState.initialDone && !t.hasPendingSteerLocked() && env.QueuedTurnCount == 0 {
+		waitingCount = t.countActiveBackgroundTasksLocked()
+		if waitingCount > 0 {
+			t.waitingOn = waitingCount
+		}
+	}
+	t.stateMu.Unlock()
+	if waitingCount > 0 {
+		t.emitTurnWaiting(waitingCount)
 	}
 }
 

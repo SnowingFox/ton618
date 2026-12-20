@@ -1,11 +1,15 @@
 package turn_test
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -169,5 +173,152 @@ func TestConcurrentSendOrSteerNeverReturnsConflict(t *testing.T) {
 	}
 	if started != 1 || steered != 1 || starts.Load() != 1 {
 		t.Fatalf("expected 1 start + 1 steer, got started=%d steered=%d starts=%d", started, steered, starts.Load())
+	}
+}
+
+type streamExecTarget struct {
+	stubTarget
+	handler func(ctx context.Context, req target.ExecRequest, stdin io.Reader, stdout io.Writer) error
+}
+
+func (s *streamExecTarget) ExecStream(ctx context.Context, req target.ExecRequest) (*target.StreamProcess, error) {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	errR, errW := io.Pipe()
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		err := s.handler(runCtx, req, inR, outW)
+		_ = outW.Close()
+		_ = errW.Close()
+		_ = inR.Close()
+		done <- err
+	}()
+	return target.NewStreamProcess(
+		outR,
+		errR,
+		inW,
+		func() error { return <-done },
+		func() error { cancel(); _ = inW.Close(); return nil },
+	), nil
+}
+
+// End-to-end Coordinator + real ClaudeRunner test for TON-248: a resumed Claude turn whose
+// previous session had an unfinished Monitor replays `unfinished_at_resume` + a 0-turn synthetic
+// `result`, then launches a new Monitor and enters `Waiting for 1 shell`. Steering through
+// Coordinator.SteerTurnWithAttachments must succeed (never ErrNoActiveTurn) and emit turn_steered.
+func TestCoordinatorSteerSucceedsDuringWaitingAfterResumeReplay(t *testing.T) {
+	store := newMemStore()
+	store.threads["thr-ton248"] = protocol.Thread{
+		ID:                "thr-ton248",
+		WorkspaceID:       "default",
+		TargetID:          "local-target",
+		Cwd:               "/repo",
+		Title:             "TH-74",
+		TitleSource:       "user",
+		Harness:          protocol.HarnessClaudeCode,
+		HarnessSessionID: "sess-prev",
+		Status:           protocol.ThreadStatusIdle,
+	}
+
+	writeFrame := func(w io.Writer, v any) {
+		b, _ := json.Marshal(v)
+		_, _ = w.Write(append(b, '\n'))
+	}
+	waitingReady := make(chan struct{})
+	cliTarget := &streamExecTarget{
+		handler: func(_ context.Context, _ target.ExecRequest, stdin io.Reader, stdout io.Writer) error {
+			sc := bufio.NewScanner(stdin)
+			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+			var initUUID string
+			for i := 0; i < 2 && sc.Scan(); i++ {
+				var f map[string]any
+				if json.Unmarshal(sc.Bytes(), &f) == nil && f["type"] == "user" {
+					initUUID, _ = f["uuid"].(string)
+				}
+			}
+			writeFrame(stdout, map[string]any{
+				"type": "system", "subtype": "task_notification",
+				"task_id": "bold", "tool_use_id": "toolu_old", "status": "stopped",
+				"reason": "unfinished_at_resume", "summary": "Background shell command didn't finish before the previous session ended",
+			})
+			writeFrame(stdout, map[string]any{"type": "command_lifecycle", "command_uuid": initUUID, "state": "queued"})
+			writeFrame(stdout, map[string]any{
+				"type": "result", "subtype": "success", "is_error": false,
+				"num_turns": 0, "origin": map[string]any{"kind": "task-notification"}, "queued_turn_count": 0,
+			})
+			writeFrame(stdout, map[string]any{"type": "command_lifecycle", "command_uuid": initUUID, "state": "started"})
+			writeFrame(stdout, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+				map[string]any{"type": "tool_use", "id": "toolu_mon", "name": "Monitor",
+					"input": map[string]any{"command": "sleep 60", "description": "watch"}},
+			}}})
+			writeFrame(stdout, map[string]any{"type": "system", "subtype": "task_started", "task_id": "bmon", "tool_use_id": "toolu_mon", "is_backgrounded": true, "task_type": "local_bash"})
+			writeFrame(stdout, map[string]any{"type": "user", "message": map[string]any{"content": []any{
+				map[string]any{"type": "tool_result", "tool_use_id": "toolu_mon", "content": "Monitor started (task bmon)."},
+			}}})
+			writeFrame(stdout, map[string]any{"type": "result", "subtype": "success", "is_error": false, "num_turns": 2, "stop_reason": "end_turn", "user_message_uuids": []string{initUUID}})
+			close(waitingReady)
+
+			for sc.Scan() {
+				var f map[string]any
+				if json.Unmarshal(sc.Bytes(), &f) == nil && f["type"] == "user" {
+					uid, _ := f["uuid"].(string)
+					writeFrame(stdout, map[string]any{"type": "command_lifecycle", "command_uuid": uid, "state": "started"})
+					writeFrame(stdout, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+						map[string]any{"type": "text", "text": "Handled steer."},
+					}}})
+					writeFrame(stdout, map[string]any{"type": "system", "subtype": "task_notification", "task_id": "bmon", "tool_use_id": "toolu_mon", "status": "completed"})
+					writeFrame(stdout, map[string]any{"type": "result", "subtype": "success", "is_error": false, "num_turns": 1, "stop_reason": "end_turn", "user_message_uuids": []string{uid}})
+					return nil
+				}
+			}
+			return nil
+		},
+	}
+
+	reg := harness.NewRegistry(nil)
+	reg.Register(harness.NewClaudeRunner(nil))
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: cliTarget}}, reg, nil, nil)
+
+	rec, err := coord.StartTurn(context.Background(), "thr-ton248", turn.StartTurnInput{Message: "[crew update]"})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-waitingReady:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for resumed turn to enter waiting state")
+	}
+	// Wait until coordinator observes waitingOn > 0 from turn_waiting.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && coord.ActiveTurnWaitingOn("thr-ton248") == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := coord.ActiveTurnWaitingOn("thr-ton248"); got != 1 {
+		t.Fatalf("expected ActiveTurnWaitingOn=1, got %d", got)
+	}
+
+	receipt, err := coord.SteerTurnWithAttachments(context.Background(), "thr-ton248", "这里滚动有 bug", nil)
+	if err != nil {
+		t.Fatalf("SteerTurnWithAttachments while Waiting for 1 shell failed: %v", err)
+	}
+	if receipt.TurnID != rec.ID || receipt.SteerID == "" {
+		t.Fatalf("unexpected steer receipt: %+v", receipt)
+	}
+
+	if err := coord.WaitThreadIdle(context.Background(), "thr-ton248"); err != nil {
+		t.Fatalf("WaitThreadIdle: %v", err)
+	}
+
+	store.mu.Lock()
+	var sawSteered bool
+	for _, ev := range store.events["thr-ton248"] {
+		if ev.Type == "turn_steered" {
+			sawSteered = true
+		}
+	}
+	store.mu.Unlock()
+	if !sawSteered {
+		t.Fatal("expected turn_steered event to be emitted and persisted")
 	}
 }
