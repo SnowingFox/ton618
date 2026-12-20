@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -285,5 +287,365 @@ func TestCodexContextFollowsLatestPromptNotTurnCounters(t *testing.T) {
 	// The flat event fields carry the same reading (the normalizer persists either).
 	if evs[1].ContextUsedTokens == nil || *evs[1].ContextUsedTokens != 146_746 {
 		t.Fatalf("event context tokens = %v", evs[1].ContextUsedTokens)
+	}
+}
+
+// TON-305(2a): opencode run --format json with cost=0 on all steps must apply catalog list
+// pricing to steps 2..N too instead of skipping once step 1 sets CostUSD > 0.
+func TestOpenCodeStepFinishRepricesSteps2ThroughN(t *testing.T) {
+	inPrice, outPrice, cacheReadPrice, cacheWritePrice := 10.0, 30.0, 1.0, 12.5
+	pricing := &protocol.ModelPricing{
+		InputPer1M:      &inPrice,
+		OutputPer1M:     &outPrice,
+		CacheReadPer1M:  &cacheReadPrice,
+		CacheWritePer1M: &cacheWritePrice,
+	}
+	step := func(in, out, read, write int64, cost float64) map[string]any {
+		return map[string]any{
+			"type": "step_finish", "sessionID": "oc-list-1",
+			"part": map[string]any{
+				"cost": cost,
+				"tokens": map[string]any{
+					"input": in, "output": out,
+					"cache": map[string]any{"read": read, "write": write},
+				},
+			},
+		}
+	}
+
+	t.Run("all steps cost=0", func(t *testing.T) {
+		mock := &mockExecTarget{
+			handler: func(_ context.Context, req target.ExecRequest, _ io.Reader, stdout, _ io.Writer) error {
+				if len(req.Args) > 0 && req.Args[0] == "acp" {
+					return errors.New("acp unsupported")
+				}
+				writeJSON(stdout, step(100_000, 10_000, 200_000, 50_000, 0))
+				writeJSON(stdout, step(200_000, 20_000, 300_000, 0, 0))
+				writeJSON(stdout, step(300_000, 30_000, 500_000, 50_000, 0))
+				return nil
+			},
+		}
+		var mu sync.Mutex
+		var costs []float64
+		active, err := harness.NewOpenCodeRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
+			TurnID: "turn-oc-price", Prompt: "go", Model: "openai/gpt-test",
+			RouteMeta: harness.RouteMeta{Pricing: pricing},
+		}, harness.Callbacks{OnEvent: func(ev protocol.StreamEvent) {
+			if ev.Type == "turn_usage" && ev.Usage != nil {
+				mu.Lock()
+				costs = append(costs, ev.Usage.CostUSD)
+				mu.Unlock()
+			}
+		}})
+		if err != nil {
+			t.Fatalf("StartTurn: %v", err)
+		}
+		out, _ := active.Wait()
+		if out == nil || out.Usage == nil {
+			t.Fatal("missing usage")
+		}
+		// Total: in=600k ($6.00), out=60k ($1.80), read=1M ($1.00), write=100k ($1.25) => $10.05
+		wantTotal := 600_000.0*10/1e6 + 60_000.0*30/1e6 + 1_000_000.0*1/1e6 + 100_000.0*12.5/1e6
+		if math.Abs(out.Usage.CostUSD-wantTotal) > 1e-9 {
+			t.Fatalf("CostUSD = %.9f, want %.9f (steps 2..N must be priced)", out.Usage.CostUSD, wantTotal)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(costs) != 3 || !(costs[0] < costs[1] && costs[1] < costs[2]) {
+			t.Fatalf("expected strictly increasing running costs across 3 steps, got %v", costs)
+		}
+	})
+
+	t.Run("mixed reported cost and zero cost", func(t *testing.T) {
+		mock := &mockExecTarget{
+			handler: func(_ context.Context, req target.ExecRequest, _ io.Reader, stdout, _ io.Writer) error {
+				if len(req.Args) > 0 && req.Args[0] == "acp" {
+					return errors.New("acp unsupported")
+				}
+				writeJSON(stdout, step(100_000, 10_000, 0, 0, 0.25))
+				writeJSON(stdout, step(200_000, 10_000, 0, 0, 0))
+				return nil
+			},
+		}
+		active, err := harness.NewOpenCodeRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
+			TurnID: "turn-oc-mixed", Prompt: "go", Model: "openai/gpt-test",
+			RouteMeta: harness.RouteMeta{Pricing: pricing},
+		}, harness.Callbacks{})
+		if err != nil {
+			t.Fatalf("StartTurn: %v", err)
+		}
+		out, _ := active.Wait()
+		want := 0.25 + (200_000.0*10/1e6 + 10_000.0*30/1e6)
+		if out == nil || out.Usage == nil || math.Abs(out.Usage.CostUSD-want) > 1e-9 {
+			t.Fatalf("mixed CostUSD = %+v, want %.9f", out.Usage, want)
+		}
+	})
+}
+
+// TON-305(2b): openCodeACPTurn must accumulate usage across steers instead of overwriting
+// promptRes (and dropping earlier prompt usage).
+func TestOpenCodeACPTurnAccumulatesUsageAcrossSteers(t *testing.T) {
+	inPrice, outPrice := 10.0, 30.0
+	pricing := &protocol.ModelPricing{InputPer1M: &inPrice, OutputPer1M: &outPrice}
+
+	prompt1Started := make(chan struct{})
+	releasePrompt1 := make(chan struct{})
+
+	mock := &mockExecTarget{
+		handler: func(_ context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			sc := bufio.NewScanner(stdin)
+			promptCount := 0
+			for sc.Scan() {
+				var msg struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.Unmarshal(sc.Bytes(), &msg) != nil {
+					continue
+				}
+				switch msg.Method {
+				case "initialize":
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"sessionId": "oc-steer-1"}})
+				case "session/set_config_option":
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"ok": true}})
+				case "session/prompt":
+					promptCount++
+					if promptCount == 1 {
+						close(prompt1Started)
+						<-releasePrompt1
+						writeJSON(stdout, map[string]any{
+							"jsonrpc": "2.0", "id": msg.ID,
+							"result": map[string]any{
+								"stopReason": "end_turn",
+								"usage": map[string]any{
+									"inputTokens":     1000,
+									"outputTokens":    200,
+									"cacheReadTokens": 500,
+									"totalTokens":     1700,
+								},
+							},
+						})
+					} else {
+						writeJSON(stdout, map[string]any{
+							"jsonrpc": "2.0", "id": msg.ID,
+							"result": map[string]any{
+								"stopReason": "end_turn",
+								"usage": map[string]any{
+									"inputTokens":     400,
+									"outputTokens":    100,
+									"cacheReadTokens": 250,
+									"totalTokens":     750,
+								},
+							},
+						})
+					}
+				}
+			}
+			return nil
+		},
+	}
+
+	var mu sync.Mutex
+	var emitted []*protocol.TurnUsage
+	active, err := harness.NewOpenCodeRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
+		TurnID: "turn-oc-acp-steer", Prompt: "initial", Model: "openai/gpt-test",
+		RouteMeta: harness.RouteMeta{Pricing: pricing},
+	}, harness.Callbacks{OnEvent: func(ev protocol.StreamEvent) {
+		if ev.Type == "turn_usage" && ev.Usage != nil {
+			cp := *ev.Usage
+			mu.Lock()
+			emitted = append(emitted, &cp)
+			mu.Unlock()
+		}
+	}})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+
+	select {
+	case <-prompt1Started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for prompt 1")
+	}
+
+	st := active.(harness.SteerableTurn)
+	if _, err := st.SteerWithOptions(context.Background(), harness.SteerInput{SteerID: "st-1", Text: "follow up"}); err != nil {
+		close(releasePrompt1)
+		t.Fatalf("SteerWithOptions: %v", err)
+	}
+	close(releasePrompt1)
+
+	out, err := active.Wait()
+	if err != nil || out == nil || out.Usage == nil {
+		t.Fatalf("Wait: out=%+v err=%v", out, err)
+	}
+	u := out.Usage
+	if u.InputTokens != 1400 || u.OutputTokens != 300 || u.CacheReadTokens != 750 || u.TotalTokens != 2450 {
+		t.Fatalf("accumulated ACP usage = %+v, want in=1400 out=300 cacheRead=750 total=2450", u)
+	}
+	// List pricing: in 1400 * $10/M + cacheRead 750 * $1/M (default 0.1*in) + out 300 * $30/M
+	wantCost := 1400.0*10/1e6 + 750.0*1/1e6 + 300.0*30/1e6
+	if math.Abs(u.CostUSD-wantCost) > 1e-9 {
+		t.Fatalf("accumulated ACP CostUSD = %.9f, want %.9f", u.CostUSD, wantCost)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(emitted) != 2 || emitted[0].TotalTokens != 1700 || emitted[1].TotalTokens != 2450 {
+		t.Fatalf("expected 2 running turn_usage events (1700 then 2450), got %+v", emitted)
+	}
+}
+
+// TON-305(2b): If a steer prompt fails in openCodeACPTurn after the initial prompt succeeded,
+// the initial prompt's usage must still be preserved on TurnOutcome.
+func TestOpenCodeACPTurnPreservesInitialUsageWhenSteerErrors(t *testing.T) {
+	prompt1Started := make(chan struct{})
+	releasePrompt1 := make(chan struct{})
+
+	mock := &mockExecTarget{
+		handler: func(_ context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			sc := bufio.NewScanner(stdin)
+			promptCount := 0
+			for sc.Scan() {
+				var msg struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.Unmarshal(sc.Bytes(), &msg) != nil {
+					continue
+				}
+				switch msg.Method {
+				case "initialize":
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"sessionId": "oc-steer-err"}})
+				case "session/set_config_option":
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"ok": true}})
+				case "session/prompt":
+					promptCount++
+					if promptCount == 1 {
+						close(prompt1Started)
+						<-releasePrompt1
+						writeJSON(stdout, map[string]any{
+							"jsonrpc": "2.0", "id": msg.ID,
+							"result": map[string]any{
+								"stopReason": "end_turn",
+								"usage":      map[string]any{"inputTokens": 900, "outputTokens": 150, "costUsd": 0.04},
+							},
+						})
+					} else {
+						writeJSON(stdout, map[string]any{
+							"jsonrpc": "2.0", "id": msg.ID,
+							"error": map[string]any{"code": -32000, "message": "upstream overloaded"},
+						})
+					}
+				}
+			}
+			return nil
+		},
+	}
+
+	active, err := harness.NewOpenCodeRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
+		TurnID: "turn-oc-acp-steer-err", Prompt: "initial", Model: "openai/gpt-test",
+	}, harness.Callbacks{})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	<-prompt1Started
+	if _, err := active.(harness.SteerableTurn).SteerWithOptions(context.Background(), harness.SteerInput{SteerID: "st-err", Text: "follow up"}); err != nil {
+		close(releasePrompt1)
+		t.Fatalf("SteerWithOptions: %v", err)
+	}
+	close(releasePrompt1)
+
+	out, err := active.Wait()
+	if err != nil || out == nil {
+		t.Fatalf("Wait: out=%+v err=%v", out, err)
+	}
+	if out.ErrorCode != "opencode_acp_error" || out.Usage == nil || out.Usage.InputTokens != 900 || out.Usage.OutputTokens != 150 || math.Abs(out.Usage.CostUSD-0.04) > 1e-9 {
+		t.Fatalf("expected preserved prompt-1 usage on steer failure, got out=%+v usage=%+v", out, out.Usage)
+	}
+}
+
+// TON-305(2c): codexAppServerTurn turn/completed fallback (when no thread/tokenUsage/updated
+// arrived) must not double-count cached/reasoning tokens and must apply catalog list pricing.
+func TestCodexAppServerTurnCompletedFallbackUsageAndPricing(t *testing.T) {
+	inPrice, outPrice, cachedPrice := 8.0, 40.0, 0.4
+	pricing := &protocol.ModelPricing{
+		InputPer1M:     &inPrice,
+		OutputPer1M:    &outPrice,
+		CacheReadPer1M: &cachedPrice,
+	}
+
+	mock := &mockExecTarget{
+		handler: func(_ context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			sc := bufio.NewScanner(stdin)
+			for sc.Scan() {
+				var msg struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.Unmarshal(sc.Bytes(), &msg) != nil {
+					continue
+				}
+				switch msg.Method {
+				case "initialize":
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
+				case "thread/start":
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"thread": map[string]any{"id": "codex-fb"}}})
+				case "turn/start":
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"turn": map[string]any{"id": "ct-fb"}}})
+					// No thread/tokenUsage/updated — only turn/completed fallback usage (with totalTokens omitted).
+					writeJSON(stdout, map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "turn/completed",
+						"params": map[string]any{
+							"status": "completed",
+							"usage": map[string]any{
+								"inputTokens":           10000,
+								"cachedInputTokens":     8000,
+								"outputTokens":          500,
+								"reasoningOutputTokens": 200,
+							},
+						},
+					})
+					return nil
+				}
+			}
+			return nil
+		},
+	}
+
+	var mu sync.Mutex
+	var evs []protocol.StreamEvent
+	active, err := harness.NewCodexRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
+		TurnID: "turn-cx-fb", Prompt: "go",
+		RouteMeta: harness.RouteMeta{Pricing: pricing},
+	}, harness.Callbacks{OnEvent: func(ev protocol.StreamEvent) {
+		if ev.Type == "turn_usage" {
+			mu.Lock()
+			evs = append(evs, ev)
+			mu.Unlock()
+		}
+	}})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	out, err := active.Wait()
+	if err != nil || out == nil {
+		t.Fatalf("Wait: out=%+v err=%v", out, err)
+	}
+	// Cached (8000) split out of input (10000 -> 2000 non-cached); reasoning (200) stays inside output (500);
+	// total = 10000 + 500 = 10500 (not 18700).
+	wantCodexUsage(t, out.Usage, 2000, 8000, 500, 200, 10500)
+	wantCost := 2000.0*8/1e6 + 8000.0*0.4/1e6 + 500.0*40/1e6
+	if math.Abs(out.Usage.CostUSD-wantCost) > 1e-9 {
+		t.Fatalf("fallback CostUSD = %.9f, want %.9f", out.Usage.CostUSD, wantCost)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(evs) != 1 || evs[0].Usage == nil || math.Abs(evs[0].Usage.CostUSD-wantCost) > 1e-9 {
+		t.Fatalf("emitted turn_usage = %+v, want CostUSD=%.9f", evs, wantCost)
 	}
 }

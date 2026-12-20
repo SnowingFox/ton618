@@ -351,16 +351,22 @@ func (c *Coordinator) ActiveTurnID(threadID string) string {
 // ActiveTurnWaitingOn returns the active turn's live waitingOnTasks count when the main agent
 // is idle-waiting on background tasks (0 when actively working or idle).
 func (c *Coordinator) ActiveTurnWaitingOn(threadID string) int {
-	c.mu.RLock()
-	var norm *Normalizer
-	if m, ok := c.active[threadID]; ok && m != nil {
-		norm = m.normalizer
-	}
-	c.mu.RUnlock()
+	norm, _ := c.activeTurnNormalizer(threadID)
 	if norm == nil {
 		return 0
 	}
 	return norm.WaitingOnTasks()
+}
+
+// activeTurnNormalizer reads the active turn's normalizer and turnID under c.mu.RLock so
+// concurrent callers never race with StartTurn populating the placeholder slot.
+func (c *Coordinator) activeTurnNormalizer(threadID string) (*Normalizer, string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if m, ok := c.active[threadID]; ok && m != nil {
+		return m.normalizer, m.turnID
+	}
+	return nil, ""
 }
 
 // ActiveCount returns the number of turns currently running inside this coordinator process.

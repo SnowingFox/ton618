@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -234,5 +235,154 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("timed out")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TON-305(1): daemonReleases.latest must NOT hold d.mu across the outbound GitHub HTTP fetch.
+// Concurrent cached() readers (GET /api/devices) must return immediately without blocking on
+// GitHub, concurrent latest() callers must singleflight into one HTTP call, and a caller whose
+// context times out must return promptly without aborting the shared refresh.
+func TestDaemonReleasesMutexNotHeldDuringFetch(t *testing.T) {
+	var ghCalls atomic.Int32
+	var releaseTag atomic.Value
+	releaseTag.Store("v0.2.1")
+
+	started := make(chan struct{}, 8)
+	var gateMu sync.Mutex
+	gate := make(chan struct{})
+	close(gate) // initially open for priming
+
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ghCalls.Add(1)
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		gateMu.Lock()
+		ch := gate
+		gateMu.Unlock()
+		<-ch
+		tag := releaseTag.Load().(string)
+		fmt.Fprintf(w, `{"tag_name":%q,"html_url":"https://github.com/o/r/releases/tag/%s","assets":[
+			{"name":"ton618-daemon-linux-arm64","browser_download_url":"https://github.com/o/r/releases/download/%s/ton618-daemon-linux-arm64","digest":"sha256:abc"}]}`, tag, tag, tag)
+	}))
+	defer gh.Close()
+
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	dr := newDaemonReleases()
+	dr.github.APIBase = gh.URL
+	dr.now = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+
+	// Prime cache with v0.2.1.
+	rel, err := dr.latest(context.Background())
+	if err != nil || rel.TagName != "v0.2.1" {
+		t.Fatalf("prime latest: rel=%+v err=%v", rel, err)
+	}
+	<-started
+
+	// Expire the cache and block the next GitHub fetch.
+	nowMu.Lock()
+	now = now.Add(daemonReleaseTTL + time.Minute)
+	nowMu.Unlock()
+	releaseTag.Store("v0.2.9")
+	block := make(chan struct{})
+	gateMu.Lock()
+	gate = block
+	gateMu.Unlock()
+	var closeOnce sync.Once
+	unblock := func() { closeOnce.Do(func() { close(block) }) }
+	defer unblock()
+
+	// Start one latest() refresh and wait until the HTTP handler is actively blocked.
+	firstRes := make(chan selfupdate.GitHubRelease, 1)
+	firstErr := make(chan error, 1)
+	go func() {
+		r, e := dr.latest(context.Background())
+		firstRes <- r
+		firstErr <- e
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for GitHub fetch to start")
+	}
+
+	// While GitHub fetch is blocked, cached() (called by GET /api/devices) MUST return immediately
+	// with the previous good release instead of blocking on d.mu.
+	cachedDone := make(chan selfupdate.GitHubRelease, 1)
+	go func() {
+		r, ok := dr.cached()
+		if !ok {
+			cachedDone <- selfupdate.GitHubRelease{}
+			return
+		}
+		cachedDone <- r
+	}()
+	select {
+	case got := <-cachedDone:
+		if got.TagName != "v0.2.1" {
+			t.Fatalf("cached() during refresh = %q, want stale v0.2.1", got.TagName)
+		}
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("cached() blocked on d.mu while GitHub HTTP fetch was in flight")
+	}
+
+	// A caller with a short timeout must return promptly without aborting the shared fetch.
+	shortCtx, cancelShort := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelShort()
+	shortDone := make(chan error, 1)
+	go func() {
+		_, e := dr.latest(shortCtx)
+		shortDone <- e
+	}()
+	select {
+	case err := <-shortDone:
+		if err == nil {
+			t.Fatal("expected short-timeout latest() to return error")
+		}
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("short-timeout latest() blocked on d.mu instead of respecting caller ctx")
+	}
+
+	// Concurrent latest() callers must coalesce into the same in-flight GitHub request.
+	const waiters = 4
+	var wg sync.WaitGroup
+	waiterTags := make([]string, waiters)
+	waiterErrs := make([]error, waiters)
+	for i := 0; i < waiters; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			r, e := dr.latest(context.Background())
+			waiterTags[idx] = r.TagName
+			waiterErrs[idx] = e
+		}(i)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	unblock()
+	wg.Wait()
+	if err := <-firstErr; err != nil {
+		t.Fatalf("first latest err: %v", err)
+	}
+	if r := <-firstRes; r.TagName != "v0.2.9" {
+		t.Fatalf("first latest = %q, want v0.2.9", r.TagName)
+	}
+	for i := 0; i < waiters; i++ {
+		if waiterErrs[i] != nil || waiterTags[i] != "v0.2.9" {
+			t.Fatalf("waiter[%d] = (%q, %v), want (v0.2.9, nil)", i, waiterTags[i], waiterErrs[i])
+		}
+	}
+	// 1 prime call + 1 coalesced refresh call = 2 total.
+	if got := ghCalls.Load(); got != 2 {
+		t.Fatalf("GitHub called %d times, want 2 (1 prime + 1 singleflight refresh)", got)
+	}
+	if r, ok := dr.cached(); !ok || r.TagName != "v0.2.9" {
+		t.Fatalf("cached() after refresh = (%+v, %v), want v0.2.9", r, ok)
 	}
 }

@@ -341,27 +341,36 @@ func (t *openCodeRunTurn) parseLine(line string) {
 
 	case "step_finish":
 		if ev.Part != nil && ev.Part.Tokens != nil {
-			// Each step_finish is one step's usage: accumulate over the turn and emit the
-			// running per-turn sum (the normalizer upserts the turn's row).
-			prev := protocol.TurnUsage{}
-			if t.usage != nil {
-				prev = *t.usage
-			}
-			u := &protocol.TurnUsage{
-				InputTokens:      prev.InputTokens + ev.Part.Tokens.Input,
-				OutputTokens:     prev.OutputTokens + ev.Part.Tokens.Output,
-				ReasoningTokens:  prev.ReasoningTokens + ev.Part.Tokens.Reasoning,
-				CacheReadTokens:  prev.CacheReadTokens,
-				CacheWriteTokens: prev.CacheWriteTokens,
-				CostUSD:          prev.CostUSD + ev.Part.Cost,
+			// Each step_finish is one step's usage: price any unpriced step from the catalog
+			// before accumulating over the turn (otherwise step 1 setting CostUSD > 0 would make
+			// applyListPricing skip steps 2..N).
+			step := protocol.TurnUsage{
+				InputTokens:     ev.Part.Tokens.Input,
+				OutputTokens:    ev.Part.Tokens.Output,
+				ReasoningTokens: ev.Part.Tokens.Reasoning,
+				CostUSD:         ev.Part.Cost,
 			}
 			// This step's prompt (OpenCode's input excludes cached input) is what is in the
 			// context window now; the summed counters above are not (TON-159).
 			prompt := ev.Part.Tokens.Input
 			if ev.Part.Tokens.Cache != nil {
-				u.CacheReadTokens += ev.Part.Tokens.Cache.Read
-				u.CacheWriteTokens += ev.Part.Tokens.Cache.Write
+				step.CacheReadTokens = ev.Part.Tokens.Cache.Read
+				step.CacheWriteTokens = ev.Part.Tokens.Cache.Write
 				prompt += ev.Part.Tokens.Cache.Read + ev.Part.Tokens.Cache.Write
+			}
+			applyListPricing(&step, t.req.RouteMeta.Pricing)
+
+			prev := protocol.TurnUsage{}
+			if t.usage != nil {
+				prev = *t.usage
+			}
+			u := &protocol.TurnUsage{
+				InputTokens:      prev.InputTokens + step.InputTokens,
+				OutputTokens:     prev.OutputTokens + step.OutputTokens,
+				ReasoningTokens:  prev.ReasoningTokens + step.ReasoningTokens,
+				CacheReadTokens:  prev.CacheReadTokens + step.CacheReadTokens,
+				CacheWriteTokens: prev.CacheWriteTokens + step.CacheWriteTokens,
+				CostUSD:          prev.CostUSD + step.CostUSD,
 			}
 			u.TotalTokens = u.InputTokens + u.OutputTokens + u.ReasoningTokens + u.CacheReadTokens + u.CacheWriteTokens
 			if pct, tok := contextUsage(prompt, t.req.RouteMeta.ContextWindow); pct != nil {
@@ -370,7 +379,6 @@ func (t *openCodeRunTurn) parseLine(line string) {
 			} else if prompt > 0 {
 				u.ContextUsedTokens = &prompt
 			}
-			applyListPricing(u, t.req.RouteMeta.Pricing)
 			t.usage = u
 			t.cb.emit(protocol.StreamEvent{
 				Type:               "turn_usage",

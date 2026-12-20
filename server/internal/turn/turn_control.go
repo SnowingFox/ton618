@@ -390,7 +390,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		return protocol.SteerReceipt{}, err
 	}
 	attachments = c.withTypedMentionsFor(ctx, threadID, sender, trimmed, attachments)
-	intent := steerIntentFrom(ctx)
+	intent := SteerIntentFrom(ctx)
 	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source, intent); ok {
 		return receipt, nil
 	}

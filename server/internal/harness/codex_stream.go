@@ -194,16 +194,11 @@ func (t *codexAppServerTurn) handleNotification(method string, params json.RawMe
 		var emitUsage *protocol.TurnUsage
 		t.mu.Lock()
 		if t.usage == nil && usageObj != nil && (usageObj.InputTokens > 0 || usageObj.OutputTokens > 0 || usageObj.TotalTokens > 0) {
-			u := &protocol.TurnUsage{
-				InputTokens:     usageObj.InputTokens,
-				OutputTokens:    usageObj.OutputTokens,
-				CacheReadTokens: usageObj.CachedInputTokens,
-				ReasoningTokens: usageObj.ReasoningTokens,
-				TotalTokens:     usageObj.TotalTokens,
+			u := openAITurnUsage(codexUsageCounters(usageObj.InputTokens, usageObj.CachedInputTokens, usageObj.OutputTokens, usageObj.ReasoningTokens))
+			if u.TotalTokens == 0 && usageObj.TotalTokens > 0 {
+				u.TotalTokens = usageObj.TotalTokens
 			}
-			if u.TotalTokens == 0 {
-				u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.ReasoningTokens
-			}
+			applyListPricing(u, t.req.RouteMeta.Pricing)
 			t.usage = u
 			emitUsage = u
 		}
@@ -232,6 +227,7 @@ func (t *codexAppServerTurn) handleNotification(method string, params json.RawMe
 				CacheReadTokens: &emitUsage.CacheReadTokens,
 				ReasoningTokens: &emitUsage.ReasoningTokens,
 				TotalTokens:     &emitUsage.TotalTokens,
+				CostUSD:         &emitUsage.CostUSD,
 			})
 		}
 		t.signalComplete()

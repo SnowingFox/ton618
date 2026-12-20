@@ -14,21 +14,20 @@ import (
 	"github.com/google/uuid"
 )
 
-func (t *claudeActiveTurn) writeJSONLine(v any) error {
-	return t.writeJSONLines(v)
-}
-
-func (t *claudeActiveTurn) writeJSONLines(frames ...any) error {
+func marshalJSONLines(frames ...any) ([]byte, error) {
 	var buf []byte
 	for _, v := range frames {
 		data, err := json.Marshal(v)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		buf = append(buf, data...)
 		buf = append(buf, '\n')
 	}
+	return buf, nil
+}
 
+func (t *claudeActiveTurn) writeRawLine(buf []byte) error {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 	if t.stdinClosed || t.proc.Stdin == nil {
@@ -36,6 +35,18 @@ func (t *claudeActiveTurn) writeJSONLines(frames ...any) error {
 	}
 	_, err := t.proc.Stdin.Write(buf)
 	return err
+}
+
+func (t *claudeActiveTurn) writeJSONLine(v any) error {
+	return t.writeJSONLines(v)
+}
+
+func (t *claudeActiveTurn) writeJSONLines(frames ...any) error {
+	buf, err := marshalJSONLines(frames...)
+	if err != nil {
+		return err
+	}
+	return t.writeRawLine(buf)
 }
 
 // AcceptsInput reports whether stdin is still open, i.e. a steer would reach Claude.
@@ -100,11 +111,13 @@ type claudePromptState struct {
 	initialStarted        bool
 	initialDone           bool
 	sawUnfinishedAtResume bool
+	steerInFlight         int
 }
 
 func (t *claudeActiveTurn) canCloseStdinLocked() bool {
 	return t.sawResult &&
 		t.promptState.initialDone &&
+		t.promptState.steerInFlight == 0 &&
 		!t.hasPendingSteerLocked() &&
 		!t.hasActiveBackgroundTasksLocked()
 }
@@ -267,6 +280,21 @@ func joinSteerTexts(a, b string) string {
 	}
 }
 
+func buildClaudeSteerFrame(steerID string, text string, attachments []protocol.TurnAttachment) ([]byte, error) {
+	content, err := BuildClaudeUserContent(text, attachments)
+	if err != nil {
+		return nil, err
+	}
+	return marshalJSONLines(map[string]any{
+		"type": "user",
+		"uuid": steerID,
+		"message": map[string]any{
+			"role":    "user",
+			"content": content,
+		},
+	})
+}
+
 func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInput) (SteerReceipt, error) {
 	if err := ctx.Err(); err != nil {
 		return SteerReceipt{}, err
@@ -283,79 +311,137 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	t.steerMu.Lock()
 	defer t.steerMu.Unlock()
 
-	mergedText := input.Text
-	mergedAttachments := append([]protocol.TurnAttachment(nil), input.Attachments...)
-	mergedIDs := []string{steerID}
-	queuedAt := time.Now()
-	fromPerson := input.FromPerson
+	// Build and validate Steer #2's standalone payload BEFORE touching any state or cancelling
+	// an earlier queued steer so invalid attachments never drop Steer #1.
+	standaloneAttachments := append([]protocol.TurnAttachment(nil), input.Attachments...)
+	standaloneFrame, err := buildClaudeSteerFrame(steerID, input.Text, standaloneAttachments)
+	if err != nil {
+		return SteerReceipt{}, err
+	}
 
-	// If an earlier steer is still unconsumed in Claude's async queue, cancel it and fold
-	// both messages into ONE combined frame instead of feeding them one by one.
+	// Snapshot any unconsumed previous steer and verify stdin is open before cancelling Steer #1.
 	t.stateMu.Lock()
-	prevID := t.lastPendingSteerID
-	var prev *claudePendingSteer
-	if prevID != "" {
-		if candidate, ok := t.pendingSteers[prevID]; ok && !candidate.consumed && !candidate.cancelled && !candidate.completed {
-			prev = candidate
+	t.writeMu.Lock()
+	stdinClosed := t.stdinClosed || t.proc.Stdin == nil
+	t.writeMu.Unlock()
+	if stdinClosed {
+		t.stateMu.Unlock()
+		return SteerReceipt{}, fmt.Errorf("%w: claude stdin closed", ErrTurnClosing)
+	}
+	var prevID, prevText string
+	var prevAttachments []protocol.TurnAttachment
+	if id := t.lastPendingSteerID; id != "" {
+		if candidate, ok := t.pendingSteers[id]; ok && !candidate.consumed && !candidate.cancelled && !candidate.completed {
+			prevID = candidate.steerID
+			prevText = candidate.text
+			prevAttachments = append([]protocol.TurnAttachment(nil), candidate.attachments...)
 		}
 	}
 	t.stateMu.Unlock()
 
-	if prev != nil {
+	// Pre-build & validate the merged payload BEFORE cancelling Steer #1 so a build/marshal error
+	// leaves Steer #1 safely queued in Claude's async queue.
+	var prebuiltMergedText string
+	var prebuiltMergedAtts []protocol.TurnAttachment
+	var prebuiltMergedFrame []byte
+	if prevID != "" {
+		prebuiltMergedText = joinSteerTexts(prevText, input.Text)
+		prebuiltMergedAtts = make([]protocol.TurnAttachment, 0, len(prevAttachments)+len(input.Attachments))
+		prebuiltMergedAtts = append(prebuiltMergedAtts, prevAttachments...)
+		prebuiltMergedAtts = append(prebuiltMergedAtts, input.Attachments...)
+		prebuiltMergedFrame, err = buildClaudeSteerFrame(steerID, prebuiltMergedText, prebuiltMergedAtts)
+		if err != nil {
+			return SteerReceipt{}, err
+		}
+	}
+
+	// Pin stdin open against concurrent idle-close (result / task_notification / grace timer)
+	// while we cancel Steer #1 and write the replacement frame.
+	t.stateMu.Lock()
+	t.writeMu.Lock()
+	stdinClosed = t.stdinClosed || t.proc.Stdin == nil
+	t.writeMu.Unlock()
+	if stdinClosed {
+		t.stateMu.Unlock()
+		return SteerReceipt{}, fmt.Errorf("%w: claude stdin closed", ErrTurnClosing)
+	}
+	t.promptState.steerInFlight++
+	t.cancelIdleCloseLocked()
+	if prevID != "" {
+		if cur, ok := t.pendingSteers[prevID]; !ok || cur.consumed || cur.cancelled || cur.completed {
+			prevID = ""
+		}
+	}
+	t.stateMu.Unlock()
+	defer func() {
+		t.stateMu.Lock()
+		t.promptState.steerInFlight--
+		if t.canCloseStdinLocked() {
+			t.scheduleCloseIfIdleLocked()
+		}
+		t.stateMu.Unlock()
+	}()
+
+	cancelConfirmed := false
+	if prevID != "" {
 		callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		raw, err := t.sendControlRequest(callCtx, map[string]any{
 			"subtype":      "cancel_async_message",
-			"message_uuid": prev.steerID,
+			"message_uuid": prevID,
 		})
 		cancel()
+		if err != nil && errors.Is(err, ErrTurnClosing) {
+			return SteerReceipt{}, err
+		}
 		if err == nil {
 			var resp struct {
 				Cancelled bool `json:"cancelled"`
 			}
 			_ = json.Unmarshal(raw, &resp)
-			if resp.Cancelled {
-				t.stateMu.Lock()
-				// Note: Claude emits `command_lifecycle` state="cancelled" for our own
-				// cancel_async_message before (or racing with) control_response, which sets
-				// cur.cancelled=true. Merge whenever it wasn't consumed, user-cancelled, or
-				// already merged so earlier steers + images are never silently dropped.
-				if cur, ok := t.pendingSteers[prev.steerID]; ok && !cur.consumed && !cur.userCancelled && !cur.merged {
-					cur.cancelled = true
-					cur.merged = true
-					mergedText = joinSteerTexts(cur.text, input.Text)
-					combinedAtt := make([]protocol.TurnAttachment, 0, len(cur.attachments)+len(input.Attachments))
-					combinedAtt = append(combinedAtt, cur.attachments...)
-					combinedAtt = append(combinedAtt, input.Attachments...)
-					mergedAttachments = combinedAtt
-					ids := make([]string, 0, len(cur.mergedIDs)+1)
-					if len(cur.mergedIDs) > 0 {
-						ids = append(ids, cur.mergedIDs...)
-					} else {
-						ids = append(ids, cur.steerID)
-					}
-					ids = append(ids, steerID)
-					mergedIDs = ids
-					if cur.fromPerson && (!fromPerson || cur.queuedAt.Before(queuedAt)) {
-						queuedAt = cur.queuedAt
-					}
-					fromPerson = fromPerson || cur.fromPerson
-					for _, oldID := range ids {
-						if oldID != steerID {
-							t.steerAlias[oldID] = steerID
-						}
-					}
-				}
-				t.stateMu.Unlock()
-			}
+			cancelConfirmed = resp.Cancelled
 		}
 	}
 
-	content, err := BuildClaudeUserContent(mergedText, mergedAttachments)
-	if err != nil {
-		return SteerReceipt{}, err
-	}
+	mergedText := input.Text
+	mergedAttachments := standaloneAttachments
+	mergedIDs := []string{steerID}
+	queuedAt := time.Now()
+	fromPerson := input.FromPerson
+	frameBytes := standaloneFrame
+	var addedAliases []string
 
 	t.stateMu.Lock()
+	if cancelConfirmed && prevID != "" {
+		// Note: Claude emits `command_lifecycle` state="cancelled" for our own
+		// cancel_async_message before (or racing with) control_response, which sets
+		// cur.cancelled=true. Merge whenever it wasn't consumed, user-cancelled, or
+		// already merged so earlier steers + images are never silently dropped.
+		if cur, ok := t.pendingSteers[prevID]; ok && !cur.consumed && !cur.userCancelled && !cur.merged {
+			cur.cancelled = true
+			cur.merged = true
+			mergedText = prebuiltMergedText
+			mergedAttachments = prebuiltMergedAtts
+			frameBytes = prebuiltMergedFrame
+			ids := make([]string, 0, len(cur.mergedIDs)+1)
+			if len(cur.mergedIDs) > 0 {
+				ids = append(ids, cur.mergedIDs...)
+			} else {
+				ids = append(ids, cur.steerID)
+			}
+			ids = append(ids, steerID)
+			mergedIDs = ids
+			if cur.fromPerson && (!fromPerson || cur.queuedAt.Before(queuedAt)) {
+				queuedAt = cur.queuedAt
+			}
+			fromPerson = fromPerson || cur.fromPerson
+			for _, oldID := range ids {
+				if oldID != steerID {
+					t.steerAlias[oldID] = steerID
+					addedAliases = append(addedAliases, oldID)
+				}
+			}
+		}
+	}
 	t.cancelIdleCloseLocked()
 	t.pendingSteers[steerID] = &claudePendingSteer{
 		steerID:     steerID,
@@ -369,19 +455,16 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	t.steers = append(t.steers, input.Text)
 	t.stateMu.Unlock()
 
-	frame := map[string]any{
-		"type": "user",
-		"uuid": steerID,
-		"message": map[string]any{
-			"role":    "user",
-			"content": content,
-		},
-	}
-	if err := t.writeJSONLine(frame); err != nil {
+	if err := t.writeRawLine(frameBytes); err != nil {
 		t.stateMu.Lock()
 		delete(t.pendingSteers, steerID)
 		if t.lastPendingSteerID == steerID {
 			t.lastPendingSteerID = ""
+		}
+		for _, oldID := range addedAliases {
+			if t.steerAlias[oldID] == steerID {
+				delete(t.steerAlias, oldID)
+			}
 		}
 		t.stateMu.Unlock()
 		return SteerReceipt{}, err

@@ -939,10 +939,8 @@ func emitCarryoverStatus(ctx context.Context, norm *Normalizer, turnID string, i
 // so it renders inline in the transcript. False when the thread has no live turn here (the card
 // then shows through the pending request in the panel and the next wake turn).
 func (c *Coordinator) EmitActionCard(ctx context.Context, threadID string, input map[string]any) bool {
-	c.mu.RLock()
-	m, ok := c.active[threadID]
-	c.mu.RUnlock()
-	if !ok || m == nil || m.normalizer == nil {
+	norm, turnID := c.activeTurnNormalizer(threadID)
+	if norm == nil {
 		return false
 	}
 	reqID, _ := input["requestId"].(string)
@@ -951,14 +949,14 @@ func (c *Coordinator) EmitActionCard(ctx context.Context, threadID string, input
 		callID = "action-card-" + uuid.NewString()
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := m.normalizer.Emit(ctx, protocol.StreamEvent{
-		Type: "tool_call_started", TurnID: m.turnID, CallID: callID,
+	if _, err := norm.Emit(ctx, protocol.StreamEvent{
+		Type: "tool_call_started", TurnID: turnID, CallID: callID,
 		ToolName: protocol.ActionCardToolName, Input: input, StartedAt: now,
 	}); err != nil {
 		return false
 	}
-	_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
-		Type: "tool_call_completed", TurnID: m.turnID, CallID: callID,
+	_, _ = norm.Emit(ctx, protocol.StreamEvent{
+		Type: "tool_call_completed", TurnID: turnID, CallID: callID,
 		ToolName: protocol.ActionCardToolName, Status: string(protocol.ToolCallCompleted), CompletedAt: now,
 	})
 	return true

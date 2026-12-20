@@ -30,6 +30,13 @@ const (
 	// to answer GET /status. A probe shorter than its dial would expire while the dial that
 	// decides the peer's liveness is still running.
 	peerProbeTimeout = 2 * peerDialTimeout
+
+	// Fallback deadlines applied ONLY when a caller's context has no deadline of its own.
+	// Sized above Coordinator budgets: /btw (120s), launching steers (launchWait=30s), and
+	// in-band control RPCs (15s get_context_usage / 10s cancel_async_message).
+	peerBtwFallbackTimeout     = 130 * time.Second
+	peerSteerFallbackTimeout   = 45 * time.Second
+	peerControlFallbackTimeout = 20 * time.Second
 )
 
 type peerConn struct {
@@ -115,7 +122,9 @@ func (h *PeerHub) attachSocket(ctx context.Context, sockPath string) {
 	if dialTimeout <= 0 {
 		dialTimeout = peerDialTimeout
 	}
-	client := newUnixHTTPClient(sockPath, 10*time.Second, dialTimeout)
+	// No fixed http.Client.Timeout: request contexts govern long peer RPCs (120s /btw, 30s
+	// launching steers) instead of cutting them off at 10s.
+	client := newUnixHTTPClient(sockPath, 0, dialTimeout)
 	streamClient := newUnixHTTPClient(sockPath, 0, dialTimeout)
 
 	probeCtx, cancelProbe := context.WithTimeout(ctx, peerProbeBudget(dialTimeout, h.probeTimeout))
@@ -349,16 +358,29 @@ func (h *PeerHub) peerFor(threadID string) *peerConn {
 	return pc
 }
 
+func withPeerFallbackTimeout(ctx context.Context, fallback time.Duration) (context.Context, context.CancelFunc) {
+	if _, hasDeadline := ctx.Deadline(); hasDeadline || fallback <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, fallback)
+}
+
 func (h *PeerHub) SteerTurn(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
 	pc := h.peerFor(threadID)
 	if pc == nil {
 		return protocol.SteerReceipt{}, turn.ErrNoActiveTurn
 	}
-	var out protocol.SteerReceipt
-	err := doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/steer", map[string]any{
+	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerSteerFallbackTimeout)
+	defer cancel()
+	body := map[string]any{
 		"text":        text,
 		"attachments": attachments,
-	}, &out)
+	}
+	if intent := turn.SteerIntentFrom(ctx); intent != "" {
+		body["intent"] = intent
+	}
+	var out protocol.SteerReceipt
+	err := doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/steer", body, &out)
 	return out, err
 }
 
@@ -367,7 +389,9 @@ func (h *PeerHub) CancelSteer(ctx context.Context, threadID, steerID string) err
 	if pc == nil {
 		return turn.ErrNoActiveTurn
 	}
-	return doPeerJSON(ctx, pc.client, http.MethodDelete, "/threads/"+url.PathEscape(threadID)+"/steers/"+url.PathEscape(steerID), nil, nil)
+	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerControlFallbackTimeout)
+	defer cancel()
+	return doPeerJSON(reqCtx, pc.client, http.MethodDelete, "/threads/"+url.PathEscape(threadID)+"/steers/"+url.PathEscape(steerID), nil, nil)
 }
 
 func (h *PeerHub) CancelTurn(ctx context.Context, threadID string) error {
@@ -375,7 +399,9 @@ func (h *PeerHub) CancelTurn(ctx context.Context, threadID string) error {
 	if pc == nil {
 		return turn.ErrNoActiveTurn
 	}
-	return doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/cancel", nil, nil)
+	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerControlFallbackTimeout)
+	defer cancel()
+	return doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/cancel", nil, nil)
 }
 
 func (h *PeerHub) DecideApproval(ctx context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error {
@@ -383,7 +409,9 @@ func (h *PeerHub) DecideApproval(ctx context.Context, threadID, approvalID strin
 	if pc == nil {
 		return turn.ErrNoActiveTurn
 	}
-	return doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/approvals/"+url.PathEscape(approvalID)+"/decide", map[string]any{
+	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerControlFallbackTimeout)
+	defer cancel()
+	return doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/approvals/"+url.PathEscape(approvalID)+"/decide", map[string]any{
 		"decision": decision,
 	}, nil)
 }
@@ -393,7 +421,9 @@ func (h *PeerHub) AnswerQuestion(ctx context.Context, threadID, questionID strin
 	if pc == nil {
 		return turn.ErrNoActiveTurn
 	}
-	return doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/questions/"+url.PathEscape(questionID)+"/answer", map[string]any{
+	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerControlFallbackTimeout)
+	defer cancel()
+	return doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/questions/"+url.PathEscape(questionID)+"/answer", map[string]any{
 		"answers": answers,
 		"skipped": skipped,
 	}, nil)
@@ -404,7 +434,9 @@ func (h *PeerHub) StopTask(ctx context.Context, threadID, taskID string) error {
 	if pc == nil {
 		return turn.ErrNoActiveTurn
 	}
-	return doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/tasks/"+url.PathEscape(taskID)+"/stop", nil, nil)
+	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerControlFallbackTimeout)
+	defer cancel()
+	return doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/tasks/"+url.PathEscape(taskID)+"/stop", nil, nil)
 }
 
 func (h *PeerHub) AskBtw(ctx context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error) {
@@ -412,12 +444,14 @@ func (h *PeerHub) AskBtw(ctx context.Context, threadID, question string, attachm
 	if pc == nil {
 		return protocol.BtwAnswer{}, turn.ErrNoActiveTurn
 	}
+	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerBtwFallbackTimeout)
+	defer cancel()
 	var out protocol.BtwAnswer
 	body := map[string]any{"question": question}
 	if len(attachments) > 0 {
 		body["attachments"] = attachments
 	}
-	err := doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/btw", body, &out)
+	err := doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/btw", body, &out)
 	return out, err
 }
 
@@ -426,8 +460,10 @@ func (h *PeerHub) GetContextUsage(ctx context.Context, threadID string) (*protoc
 	if pc == nil {
 		return nil, turn.ErrNoActiveTurn
 	}
+	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerControlFallbackTimeout)
+	defer cancel()
 	var out protocol.ThreadContextUsage
-	if err := doPeerJSON(ctx, pc.client, http.MethodGet, "/threads/"+url.PathEscape(threadID)+"/context", nil, &out); err != nil {
+	if err := doPeerJSON(reqCtx, pc.client, http.MethodGet, "/threads/"+url.PathEscape(threadID)+"/context", nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -41,8 +41,10 @@ type openCodeACPTurn struct {
 	started          map[string]bool
 	toolNames        map[string]string
 	toolInputs       map[string]map[string]any
-	activeTasks      map[string]*protocol.BackgroundTask
-	usage            *protocol.TurnUsage
+	activeTasks          map[string]*protocol.BackgroundTask
+	usage                *protocol.TurnUsage
+	completedPromptUsage protocol.TurnUsage
+	currentPromptUsage   *protocol.TurnUsage
 	// ctxPercent / ctxTokens / ctxWindow: the latest ACP usage_update reading (TON-159).
 	ctxPercent   *float64
 	ctxTokens    *int64
@@ -167,16 +169,21 @@ func (t *openCodeACPTurn) runPrompt() {
 		promptText = "<system_instructions>\n" + instr + "\n</system_instructions>\n\n" + promptText
 	}
 	promptBlocks, err := buildOpenCodeACPPrompt(promptText, t.req.Attachments)
-	var promptRes json.RawMessage
+	var stopReason string
+	var resCancelled bool
 	if err == nil {
+		var promptRes json.RawMessage
 		promptRes, err = t.conn.Call(t.turnCtx, "session/prompt", map[string]any{
 			"sessionId": t.sessionID,
 			"prompt":    promptBlocks,
 		})
+		if err == nil {
+			stopReason, resCancelled = t.recordPromptResult(promptRes)
+		}
 	}
 
 	// Drain any steers queued while the prompt ran, sending each as the next `session/prompt`.
-	for err == nil && !t.cancelled.Load() && t.turnCtx.Err() == nil && t.conn.Alive() {
+	for err == nil && !resCancelled && !t.cancelled.Load() && t.turnCtx.Err() == nil && t.conn.Alive() {
 		next := t.popQueuedSteer()
 		if next == nil {
 			break
@@ -195,24 +202,82 @@ func (t *openCodeACPTurn) runPrompt() {
 			err = bErr
 			break
 		}
-		promptRes, err = t.conn.Call(t.turnCtx, "session/prompt", map[string]any{
+		var steerRes json.RawMessage
+		steerRes, err = t.conn.Call(t.turnCtx, "session/prompt", map[string]any{
 			"sessionId": t.sessionID,
 			"prompt":    steerBlocks,
 		})
+		if err == nil {
+			sr, sc := t.recordPromptResult(steerRes)
+			if sr != "" {
+				stopReason = sr
+			}
+			resCancelled = resCancelled || sc
+		}
 	}
 
 	t.closeThinkingIfOpen()
 	t.conn.SetHandlers(nil, nil)
 
-	cancelled := t.cancelled.Load() || errors.Is(t.turnCtx.Err(), context.Canceled)
+	cancelled := t.cancelled.Load() || resCancelled || errors.Is(t.turnCtx.Err(), context.Canceled)
+	t.mu.Lock()
+	finalText := t.finalText.String()
+	finalUsage := t.usage
+	t.mu.Unlock()
 	out := &TurnOutcome{
 		SessionID:       t.sessionID,
-		FinalText:       t.finalText.String(),
+		StopReason:      stopReason,
+		FinalText:       finalText,
+		Usage:           finalUsage,
 		Cancelled:       cancelled,
 		SessionFallback: t.sessionFallback,
 	}
 
-	if err == nil && len(promptRes) > 0 {
+	if err != nil && !out.Cancelled {
+		out.StopReason = ""
+		out.ErrorCode = "opencode_acp_error"
+		out.ErrorMessage = err.Error()
+	}
+
+	if !out.Cancelled && out.ErrorMessage == "" && t.conn.Alive() && t.runner.pool != nil && t.sessionID != "" {
+		t.runner.pool.Release(&WarmSession{
+			Key: WarmSessionKey{
+				Harness:   protocol.HarnessOpenCode,
+				SessionID: t.sessionID,
+				TargetID:  t.req.TargetID,
+			},
+			Process: t.conn.proc,
+			Handle:  t.conn,
+			AliveFn: t.conn.Alive,
+			CloseFn: t.conn.Close,
+		})
+	} else {
+		_ = t.conn.Close()
+	}
+
+	t.outcome = out
+}
+
+func addTurnUsage(a, b protocol.TurnUsage) protocol.TurnUsage {
+	return protocol.TurnUsage{
+		InputTokens:      a.InputTokens + b.InputTokens,
+		OutputTokens:     a.OutputTokens + b.OutputTokens,
+		CacheReadTokens:  a.CacheReadTokens + b.CacheReadTokens,
+		CacheWriteTokens: a.CacheWriteTokens + b.CacheWriteTokens,
+		ReasoningTokens:  a.ReasoningTokens + b.ReasoningTokens,
+		TotalTokens:      a.TotalTokens + b.TotalTokens,
+		CostUSD:          a.CostUSD + b.CostUSD,
+	}
+}
+
+// recordPromptResult parses one `session/prompt` response, prices any unpriced prompt usage,
+// and folds it into the turn's running cumulative usage so steers never overwrite earlier prompts.
+func (t *openCodeACPTurn) recordPromptResult(promptRes json.RawMessage) (string, bool) {
+	var stopReason string
+	var cancelled bool
+	var step *protocol.TurnUsage
+
+	if len(promptRes) > 0 {
 		var res struct {
 			StopReason string `json:"stopReason"`
 			Usage      *struct {
@@ -233,9 +298,9 @@ func (t *openCodeACPTurn) runPrompt() {
 			} `json:"usage"`
 		}
 		if json.Unmarshal(promptRes, &res) == nil {
-			out.StopReason = firstNonEmpty(res.StopReason, "end_turn")
+			stopReason = firstNonEmpty(res.StopReason, "end_turn")
 			if strings.EqualFold(res.StopReason, "cancelled") {
-				out.Cancelled = true
+				cancelled = true
 			}
 			if res.Usage != nil {
 				inTok := res.Usage.InputTokens
@@ -280,44 +345,31 @@ func (t *openCodeACPTurn) runPrompt() {
 				}
 				applyListPricing(u, t.req.RouteMeta.Pricing)
 				if u.TotalTokens > 0 || u.CostUSD > 0 {
-					t.mu.Lock()
-					t.withContextLocked(u)
-					t.usage = u
-					t.mu.Unlock()
-					out.Usage = u
-					t.emitUsage(u)
+					step = u
 				}
 			}
 		}
 	}
-	if out.Usage == nil {
-		t.mu.Lock()
-		out.Usage = t.usage
-		t.mu.Unlock()
-	}
 
-	if err != nil && !out.Cancelled {
-		out.ErrorCode = "opencode_acp_error"
-		out.ErrorMessage = err.Error()
+	var emitU *protocol.TurnUsage
+	t.mu.Lock()
+	if step != nil {
+		t.completedPromptUsage = addTurnUsage(t.completedPromptUsage, *step)
+		t.currentPromptUsage = nil
+		combined := t.completedPromptUsage
+		t.withContextLocked(&combined)
+		t.usage = &combined
+		cp := combined
+		emitU = &cp
+	} else if t.currentPromptUsage != nil {
+		t.completedPromptUsage = addTurnUsage(t.completedPromptUsage, *t.currentPromptUsage)
+		t.currentPromptUsage = nil
 	}
-
-	if !out.Cancelled && out.ErrorMessage == "" && t.conn.Alive() && t.runner.pool != nil && t.sessionID != "" {
-		t.runner.pool.Release(&WarmSession{
-			Key: WarmSessionKey{
-				Harness:   protocol.HarnessOpenCode,
-				SessionID: t.sessionID,
-				TargetID:  t.req.TargetID,
-			},
-			Process: t.conn.proc,
-			Handle:  t.conn,
-			AliveFn: t.conn.Alive,
-			CloseFn: t.conn.Close,
-		})
-	} else {
-		_ = t.conn.Close()
+	t.mu.Unlock()
+	if emitU != nil {
+		t.emitUsage(emitU)
 	}
-
-	t.outcome = out
+	return stopReason, cancelled
 }
 
 func (t *openCodeACPTurn) closeThinkingIfOpen() {

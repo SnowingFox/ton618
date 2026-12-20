@@ -264,16 +264,18 @@ func (c *Coordinator) endPlanningTurn(ctx context.Context, threadID, planTurnID,
 	m, live := c.active[threadID]
 	var active harness.ActiveTurn
 	var cancel context.CancelFunc
-	if live {
-		active, cancel = m.active, m.cancelCtx
+	var turnID string
+	var planMode bool
+	if live && m != nil {
+		active, cancel, turnID, planMode = m.active, m.cancelCtx, m.turnID, m.planMode
 	}
 	c.mu.RUnlock()
-	if !live {
+	if !live || m == nil {
 		return nil
 	}
 	held, _ := m.heldPlanID.Load().(string)
-	holdsPlan := m.planMode || (planID != "" && held == planID)
-	if m.turnID == "" || m.turnID != planTurnID || !holdsPlan || m.shutdown.Load() {
+	holdsPlan := planMode || (planID != "" && held == planID)
+	if turnID == "" || turnID != planTurnID || !holdsPlan || m.shutdown.Load() {
 		// Another turn is running (or this one is a normal-mode turn still doing work, or the
 		// server is shutting down): don't end it on the user's behalf.
 		return ErrTurnAlreadyActive

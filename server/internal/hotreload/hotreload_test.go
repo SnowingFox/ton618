@@ -22,6 +22,9 @@ type fakeTurnController struct {
 	mu             sync.Mutex
 	activeTurns    map[string]string
 	steeredText    string
+	steeredIntent  protocol.TurnIntent
+	steerDelay     time.Duration
+	btwDelay       time.Duration
 	cancelledID    string
 	approvedID     string
 	approvedDec    protocol.ApprovalDecision
@@ -51,7 +54,17 @@ func (f *fakeTurnController) ActiveHarnessTurn(threadID string) harness.ActiveTu
 	return nil
 }
 
-func (f *fakeTurnController) SteerTurnWithAttachments(_ context.Context, threadID, text string, _ []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
+func (f *fakeTurnController) SteerTurnWithAttachments(ctx context.Context, threadID, text string, _ []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
+	f.mu.Lock()
+	delay := f.steerDelay
+	f.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return protocol.SteerReceipt{}, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	turnID := f.activeTurns[threadID]
@@ -59,6 +72,7 @@ func (f *fakeTurnController) SteerTurnWithAttachments(_ context.Context, threadI
 		return protocol.SteerReceipt{}, turn.ErrNoActiveTurn
 	}
 	f.steeredText = text
+	f.steeredIntent = turn.SteerIntentFrom(ctx)
 	return protocol.SteerReceipt{SteerID: "steer-1", TurnID: turnID, Status: "queued"}, nil
 }
 
@@ -115,7 +129,17 @@ func (f *fakeTurnController) StopTask(_ context.Context, threadID, taskID string
 	return nil
 }
 
-func (f *fakeTurnController) AskBtw(_ context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error) {
+func (f *fakeTurnController) AskBtw(ctx context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error) {
+	f.mu.Lock()
+	delay := f.btwDelay
+	f.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return protocol.BtwAnswer{}, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.activeTurns[threadID] == "" {
@@ -622,5 +646,85 @@ func TestDiscoverAndAttachKeepsSocketWhenPeerDoesNotAnswer(t *testing.T) {
 	}
 	if _, statErr := os.Stat(sockPath); statErr != nil {
 		t.Fatalf("unanswered peer socket was removed: %v", statErr)
+	}
+}
+
+// TON-305(3b): PeerHub must NOT hardcode a 10s http.Client.Timeout (which cuts off 120s /btw and
+// 30s launching steers) and PeerHub.SteerTurn must forward TurnIntent across the drain socket.
+func TestPeerHubNoFixedClientTimeoutAndPreservesSteerIntent(t *testing.T) {
+	dir, err := os.MkdirTemp("", "t618hr-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	ctrl := &fakeTurnController{
+		activeTurns: map[string]string{"thread-1": "turn-1"},
+		steerDelay:  120 * time.Millisecond,
+		btwDelay:    120 * time.Millisecond,
+	}
+	sockPath := filepath.Join(dir, "p-6262.sock")
+	drainSrv, err := StartDrainServer(sockPath, ctrl)
+	if err != nil {
+		t.Fatalf("StartDrainServer: %v", err)
+	}
+	defer drainSrv.Close()
+
+	hub := NewPeerHub(PeerHubConfig{Dir: dir})
+	defer hub.Close()
+	hub.DiscoverAndAttach(context.Background())
+
+	hub.mu.RLock()
+	pc := hub.peers[sockPath]
+	hub.mu.RUnlock()
+	if pc == nil {
+		t.Fatal("peer not attached")
+	}
+	if pc.client.Timeout != 0 {
+		t.Fatalf("PeerHub http.Client.Timeout = %v, want 0 (request context must govern)", pc.client.Timeout)
+	}
+
+	// Short request context deadline must cancel /btw and steer promptly.
+	shortBtwCtx, cancelShortBtw := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancelShortBtw()
+	if _, err := hub.AskBtw(shortBtwCtx, "thread-1", "quick?", nil); err == nil {
+		t.Fatal("expected short-deadline AskBtw to fail")
+	}
+	shortSteerCtx, cancelShortSteer := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancelShortSteer()
+	if _, err := hub.SteerTurn(shortSteerCtx, "thread-1", "quick steer", nil); err == nil {
+		t.Fatal("expected short-deadline SteerTurn to fail")
+	}
+
+	// Longer request context succeeds, and TurnIntent is preserved across PeerHub -> DrainServer.
+	steerCtx := turn.WithSteerIntent(context.Background(), protocol.TurnIntentOutcomeNew)
+	receipt, err := hub.SteerTurn(steerCtx, "thread-1", "New outcome: faster CI", nil)
+	if err != nil || receipt.SteerID != "steer-1" {
+		t.Fatalf("SteerTurn: receipt=%+v err=%v", receipt, err)
+	}
+	ctrl.mu.Lock()
+	gotIntent := ctrl.steeredIntent
+	ctrl.mu.Unlock()
+	if gotIntent != protocol.TurnIntentOutcomeNew {
+		t.Fatalf("forwarded SteerIntent = %q, want %q", gotIntent, protocol.TurnIntentOutcomeNew)
+	}
+
+	// Unknown intents are dropped by protocol.NormalizeTurnIntent on the draining peer.
+	unknownCtx := turn.WithSteerIntent(context.Background(), protocol.TurnIntent("unknown_intent"))
+	if _, err := hub.SteerTurn(unknownCtx, "thread-1", "plain steer", nil); err != nil {
+		t.Fatalf("SteerTurn unknown intent: %v", err)
+	}
+	ctrl.mu.Lock()
+	gotUnknown := ctrl.steeredIntent
+	ctrl.mu.Unlock()
+	if gotUnknown != "" {
+		t.Fatalf("unknown intent must normalize to empty, got %q", gotUnknown)
+	}
+
+	btwCtx, cancelBtw := context.WithTimeout(context.Background(), time.Second)
+	defer cancelBtw()
+	ans, err := hub.AskBtw(btwCtx, "thread-1", "status?", nil)
+	if err != nil || ans.Answer != "peer-answer" {
+		t.Fatalf("AskBtw: ans=%+v err=%v", ans, err)
 	}
 }

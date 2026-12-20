@@ -29,7 +29,8 @@ func WithSteerIntent(ctx context.Context, intent protocol.TurnIntent) context.Co
 	return context.WithValue(ctx, steerIntentKey{}, intent)
 }
 
-func steerIntentFrom(ctx context.Context) protocol.TurnIntent {
+// SteerIntentFrom returns the TurnIntent recorded in ctx by WithSteerIntent.
+func SteerIntentFrom(ctx context.Context) protocol.TurnIntent {
 	if ctx == nil {
 		return ""
 	}
