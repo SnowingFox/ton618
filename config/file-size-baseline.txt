@@ -20,7 +20,6 @@ apps/desktop/src/main/index.ts 721
 apps/desktop/src/main/updater.ts 992
 apps/site/components/site/hero-app/app-window.tsx 755
 apps/site/components/site/mini-ui.tsx 657
-packages/core/api/client.ts 4047
 packages/core/protocol/targets.ts 693
 packages/core/queries/index.ts 2188
 packages/core/queries/issues.ts 683
@@ -137,7 +136,7 @@ server/internal/db/repo_workspaces.go 736
 server/internal/drive/sandbox_sync.go 810
 server/internal/gateway/official.go 771
 server/internal/githubapp/platform.go 660
-server/internal/harness/claude.go 665
+server/internal/harness/claude.go 632
 server/internal/harness/claude_stream.go 650
 server/internal/harness/claude_tasks.go 1342
 server/internal/harness/codex.go 1714
