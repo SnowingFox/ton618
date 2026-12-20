@@ -116,6 +116,7 @@ export {
   PopoverTitle,
   PopoverTrigger,
 } from "./popover"
+export { Pressable, type PressableProps } from "./pressable"
 export {
   PreviewCard,
   PreviewCardTrigger,

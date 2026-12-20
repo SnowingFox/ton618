@@ -18,6 +18,7 @@ import {
   useQuotas,
 } from "@ton618/core";
 import {
+  Pressable, Button,
   DotGridLoader,
   MagpieLogo,
   ProviderLogo,
@@ -28,7 +29,6 @@ import {
   cn,
   copyText,
   toast,
-  buttonVariants,
 } from "@ton618/ui";
 import { formatMicros } from "../../admin/admin-format";
 import { AppLink } from "../../navigation";
@@ -437,7 +437,7 @@ export function GatewaySection(): React.JSX.Element {
                   {status?.relayBaseUrl || "—"}
                 </code>
                 {status?.relayBaseUrl && (
-                  <button
+                  <Pressable
                     type="button"
                     aria-label="Copy relay base URL"
                     onClick={() => void handleCopy()}
@@ -448,7 +448,7 @@ export function GatewaySection(): React.JSX.Element {
                     ) : (
                       <Copy className="size-3.5" />
                     )}
-                  </button>
+                  </Pressable>
                 )}
               </StatusLine>
 
@@ -459,11 +459,11 @@ export function GatewaySection(): React.JSX.Element {
                     <span className="text-caption text-muted-foreground-2">
                       Reconnect to resume syncing models from local Magpie.
                     </span>
-                    <button
+                    <Button
                       type="button"
                       disabled={magpieReconnecting}
                       onClick={() => void handleReconnectMagpie()}
-                      className={buttonVariants({ variant: "outline" })}
+                      variant="outline"
                     >
                       {magpieReconnecting ? (
                         <DotGridLoader size={11} />
@@ -473,7 +473,7 @@ export function GatewaySection(): React.JSX.Element {
                       <span>
                         {magpieReconnecting ? "Reconnecting…" : "Reconnect"}
                       </span>
-                    </button>
+                    </Button>
                   </>
                 ) : (
                   <>

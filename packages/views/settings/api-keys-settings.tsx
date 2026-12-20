@@ -11,7 +11,7 @@ import {
   type CreatedApiKey,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -327,7 +327,7 @@ function CreateApiKeyDialog({
             <span className="text-caption text-muted-foreground-1">Expires</span>
             <div className="inline-flex w-fit rounded-md bg-secondary p-0.5" role="radiogroup">
               {API_KEY_EXPIRY_OPTIONS.map((opt) => (
-                <button
+                <Pressable
                   key={opt.label}
                   type="button"
                   role="radio"
@@ -341,7 +341,7 @@ function CreateApiKeyDialog({
                   )}
                 >
                   {opt.label}
-                </button>
+                </Pressable>
               ))}
             </div>
           </div>
@@ -384,7 +384,7 @@ function SecretOnceDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
-          <button
+          <Pressable
             type="button"
             onClick={() =>
               created &&
@@ -405,7 +405,7 @@ function SecretOnceDialog({
             ) : (
               <Copy className="size-4 shrink-0 text-muted-foreground-2 group-hover:text-foreground" />
             )}
-          </button>
+          </Pressable>
           <p className="flex items-start gap-2 rounded-md bg-warning-subtle px-3 py-2 text-caption text-warning-fg">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
             <span>
@@ -431,7 +431,7 @@ function CodeSnippet({ code }: { code: string }): React.JSX.Element {
       <pre className="overflow-x-auto rounded-md border-[0.5px] border-border-1 bg-section px-3 py-2.5 pr-10 font-mono text-[11.5px] leading-[18px] text-muted-foreground-1">
         {code}
       </pre>
-      <button
+      <Pressable
         type="button"
         aria-label="Copy snippet"
         onClick={() =>
@@ -445,7 +445,7 @@ function CodeSnippet({ code }: { code: string }): React.JSX.Element {
         className="absolute top-2 right-2 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
       >
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      </button>
+      </Pressable>
     </div>
   );
 }
@@ -453,7 +453,7 @@ function CodeSnippet({ code }: { code: string }): React.JSX.Element {
 function CopyField({ label, value }: { label: string; value: string }): React.JSX.Element {
   const [copied, setCopied] = React.useState(false);
   return (
-    <button
+    <Pressable
       type="button"
       onClick={() =>
         void copyText(value).then((ok) => {
@@ -470,6 +470,6 @@ function CopyField({ label, value }: { label: string; value: string }): React.JS
         {copied ? <Check className="size-3" /> : <Copy className="size-3 opacity-0 group-hover:opacity-100" />}
       </span>
       <code className="truncate font-mono text-[11px] text-foreground">{value}</code>
-    </button>
+    </Pressable>
   );
 }

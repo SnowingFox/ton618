@@ -8,7 +8,7 @@ import {
   type UsageSummarySource,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
@@ -419,7 +419,7 @@ function SpendSection({
           {stats.map((stat) => {
             const active = metric === stat.id;
             return (
-              <button
+              <Pressable
                 key={stat.id}
                 type="button"
                 role="radio"
@@ -457,7 +457,7 @@ function SpendSection({
                 <span className="h-4 truncate text-caption text-muted-foreground-2 tabular-nums">
                   {loading ? <Skeleton className="mt-0.5 h-3 w-40" /> : stat.caption}
                 </span>
-              </button>
+              </Pressable>
             );
           })}
         </div>
