@@ -295,6 +295,7 @@ describe('agent-context', () => {
       'update',
       'status',
       'assign',
+      'ask',
       'delete',
       'link',
       'unlink',

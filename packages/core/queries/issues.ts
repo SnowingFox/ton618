@@ -254,10 +254,10 @@ export function useUpdateIssue() {
           if (!matchesMain && !hasSub) return prev;
           return {
             ...prev,
-            issue: matchesMain ? { ...prev.issue, ...updated } : prev.issue,
+            issue: matchesMain ? { ...prev.issue, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou } : prev.issue,
             subIssues: hasSub
               ? prev.subIssues.map((sub) =>
-                  sub.id === updated.id ? { ...sub, ...updated } : sub,
+                  sub.id === updated.id ? { ...sub, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou } : sub,
                 )
               : prev.subIssues,
           };
@@ -268,7 +268,7 @@ export function useUpdateIssue() {
         (prev) =>
           Array.isArray(prev)
             ? prev.map((item) =>
-                item.id === updated.id ? { ...item, ...updated } : item,
+                item.id === updated.id ? { ...item, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou } : item,
               )
             : prev,
       );

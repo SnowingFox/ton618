@@ -1,6 +1,9 @@
 package protocol
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // IssueStatus represents the workflow state of a native issue.
 type IssueStatus string
@@ -123,11 +126,77 @@ type Issue struct {
 	// NeedsYou is derived: the status is needs_you, or the issue is open and its assigned
 	// thread is waiting on the owner (awaiting approval, a question or a plan decision).
 	NeedsYou bool `json:"needsYou,omitempty"`
+	// ActiveAsk is the pending structured "Needs you" question on this issue (or a fallback
+	// synthesized from the latest captain/crew comment for legacy needs_you issues).
+	ActiveAsk *IssueAsk `json:"activeAsk,omitempty"`
 	// PRCount is the number of pull request links on the issue.
 	PRCount   int         `json:"prCount,omitempty"`
 	Links     []IssueLink `json:"links,omitempty"`
 	CreatedAt string      `json:"createdAt"`
 	UpdatedAt string      `json:"updatedAt"`
+}
+
+// IssueAskOption is one selectable choice on an IssueAsk (mirrors QuestionOption).
+type IssueAskOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// UnmarshalJSON accepts either a bare label string ("Cloudflare R2") or an object
+// ({"label":"Cloudflare R2","description":"..."}).
+func (o *IssueAskOption) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if strings.HasPrefix(trimmed, `"`) {
+		var label string
+		if err := json.Unmarshal(data, &label); err != nil {
+			return err
+		}
+		o.Label = label
+		o.Description = ""
+		return nil
+	}
+	type alias IssueAskOption
+	var raw alias
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*o = IssueAskOption(raw)
+	return nil
+}
+
+// IssueAskStatus is the lifecycle state of an IssueAsk.
+type IssueAskStatus string
+
+const (
+	IssueAskPending    IssueAskStatus = "pending"
+	IssueAskAnswered   IssueAskStatus = "answered"
+	IssueAskSuperseded IssueAskStatus = "superseded"
+	IssueAskDismissed  IssueAskStatus = "dismissed"
+)
+
+// IssueAsk is a structured "Needs you" question on an issue (TON-244).
+type IssueAsk struct {
+	ID             string           `json:"id,omitempty"`
+	IssueID        string           `json:"issueId"`
+	Question       string           `json:"question"`
+	Context        string           `json:"context,omitempty"`
+	Options        []IssueAskOption `json:"options,omitempty"`
+	AllowOther     bool             `json:"allowOther"`
+	For            string           `json:"for,omitempty"`
+	Status         IssueAskStatus   `json:"status"`
+	PreviousStatus IssueStatus      `json:"previousStatus,omitempty"`
+	AskedByKind    IssueActorKind   `json:"askedByKind,omitempty"`
+	AskedByID      string           `json:"askedById,omitempty"`
+	AskedByName    string           `json:"askedByName,omitempty"`
+	Answer         string           `json:"answer,omitempty"`
+	AnsweredByID   string           `json:"answeredById,omitempty"`
+	AnsweredByName string           `json:"answeredByName,omitempty"`
+	AnsweredAt     string           `json:"answeredAt,omitempty"`
+	// Legacy is true when synthesized from the latest captain/crew comment on a needs_you
+	// issue that has no structured ask row.
+	Legacy    bool   `json:"legacy,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 // IssueLink connects an issue to a thread or pull request.
@@ -165,6 +234,8 @@ type IssueDetail struct {
 	Comments  []IssueComment `json:"comments"`
 	SubIssues []Issue        `json:"subIssues"`
 	Events    []IssueEvent   `json:"events"`
+	// CanAnswer reports whether the caller may answer a pending ask on this issue.
+	CanAnswer *bool `json:"canAnswer,omitempty"`
 }
 
 // IssueEventKind names one entry in an issue's activity timeline.
@@ -185,6 +256,8 @@ const (
 	IssueEventLinked            IssueEventKind = "linked"
 	IssueEventUnlinked          IssueEventKind = "unlinked"
 	IssueEventCommented         IssueEventKind = "commented"
+	IssueEventAsked             IssueEventKind = "asked"
+	IssueEventAnswered          IssueEventKind = "answered"
 )
 
 // IssueActorKind identifies who made an issue change.

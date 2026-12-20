@@ -368,13 +368,12 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	wsID := s.callerWorkspaceID(r)
-	detail, err := s.db.GetIssueDetail(r.Context(), wsID, id)
+	detail, err := s.db.GetIssueDetail(r.Context(), s.callerWorkspaceID(r), strings.TrimSpace(chi.URLParam(r, "id")))
 	if err != nil {
 		handleDBError(w, err, "issue not found")
 		return
 	}
+	s.annotateIssueDetailPermissions(r, &detail)
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -652,16 +651,14 @@ func (s *Server) handleRemoveIssueLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	actor := s.issueActor(r)
-	ctx := db.WithIssueActor(r.Context(), actor)
 	wsID := s.callerWorkspaceID(r)
-
-	iss, err := s.db.GetIssue(ctx, wsID, id)
+	iss, err := s.db.GetIssue(r.Context(), wsID, strings.TrimSpace(chi.URLParam(r, "id")))
 	if err != nil {
 		handleDBError(w, err, "issue not found")
 		return
 	}
+	ctx, canEdit := s.issueCommentContext(r, iss, actor)
 
 	// authorKind, authorId and authorName in the body are ignored (TON-125): the author is always
 	// the authenticated caller (issueActor). Honouring them let a member post as another member and
@@ -698,7 +695,9 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 		s.broadcastIssueEvent("issue.updated", refreshed.ID, &refreshed)
 	}
 	writeJSON(w, http.StatusCreated, comment)
-	s.maybeWakeOnIssueComment(writerPrincipal(r), wsID, s.callerUserID(r), actor, targetIssue, comment)
+	if canEdit {
+		s.maybeWakeOnIssueComment(writerPrincipal(r), wsID, s.callerUserID(r), actor, targetIssue, comment)
+	}
 }
 
 // maybeWakeOnIssueComment wakes the issue's agents for a person's comment. The woken turn runs as

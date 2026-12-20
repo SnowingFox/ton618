@@ -371,7 +371,7 @@ func TestCoordinatorBotFourFileReloadAndCrewInjection(t *testing.T) {
 		t.Fatalf("crew missing Assigned Issues section:\n%s", crewReq.SystemInstructions)
 	}
 	if !strings.Contains(crewReq.SystemInstructions, turn.CrewIssueWorkflow("TON-7")) ||
-		!strings.Contains(crewReq.SystemInstructions, "--status needs_you") {
+		!strings.Contains(crewReq.SystemInstructions, "ton issues ask $TON618_ISSUE_CODE") {
 		t.Fatalf("crew missing the issue workflow under Assigned Issues:\n%s", crewReq.SystemInstructions)
 	}
 	if crewReq.ExtraEnv["TON618_ISSUE_CODE"] != "TON-7" || crewReq.ExtraEnv["TON618_THREAD_CODE"] != "TH-99" {

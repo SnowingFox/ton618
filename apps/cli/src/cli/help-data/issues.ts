@@ -5,22 +5,23 @@ export const ISSUES_TRACKER_NOTE =
   'Issues are your native ton618 work tracker (not GitHub Issues). Bots file each piece of work as an issue and assign it to the crew thread doing it.';
 
 const ISSUES_WORKFLOW =
-  'Workflow: `ton issues create --title "..."` -> `ton threads create --crew --issue <code> --worktree --message "..."` (assigns it, in_progress) -> the crew thread comments progress and sets needs_you when blocked on the owner -> `ton prs create` (links the PR, in_review) -> `ton issues update <code> --status done`.';
+  'Workflow: `ton issues create --title "..."` -> `ton threads create --crew --issue <code> --worktree --message "..."` (assigns it, in_progress) -> when blocked on the owner, use `ton issues ask <code> --question "..." [--option "..."]...` (sets needs_you) -> `ton prs create` (links the PR, in_review) -> `ton issues update <code> --status done`.';
 
 export const ISSUES_GROUP_COMMAND: HelpCommand = {
   name: 'issues',
   description: `${ISSUES_TRACKER_NOTE}\n${ISSUES_WORKFLOW}`,
   usageText:
-    'ton issues <list|show|children|events|create|update|status|assign|delete|link|unlink|comment|import-github> [...args] [options]',
+    'ton issues <list|show|children|events|create|update|status|assign|ask|delete|link|unlink|comment|import-github> [...args] [options]',
   subcommands: [
     ['issues list [options]', "List issues (inside a bot: that bot's issues; --all for every issue)"],
-    ['issues show <code|id>', 'Show an issue: status, due date, needs-you, sub-issues, links, comments, recent activity'],
+    ['issues show <code|id>', 'Show an issue: status, due date, needs-you ask, sub-issues, links, comments, recent activity'],
     ['issues children <code|id> [--status <s|open>]', 'List the sub-issues of an issue with a done count'],
-    ['issues events <code|id> [--filter all|comments|agents]', 'Print the issue activity timeline (status changes, comments, links)'],
+    ['issues events <code|id> [--filter all|comments|agents]', 'Print the issue activity timeline (status changes, asks, answers, comments, links)'],
     ['issues create --title "..." [--parent <code>] [options]', 'Create a new issue, or a sub-issue with --parent (defaults project/bot from env)'],
     ['issues update <code|id> [options]', 'Update title, description, status, priority, parent, assignee, due date, or labels'],
     ['issues status <code|id> <status>', 'Set the status: needs_you | todo | in_progress | in_review | done | cancelled'],
     ['issues assign <code|id> <TH-n|threadId|me|none>', 'Assign the issue to a thread (also links it), or clear the assignee with none'],
+    ['issues ask <code|id> --question "..." [--option "..."]... [--context "..."]', 'Ask the owner a structured question with 1-4 options (or free-text) and set needs_you'],
     ['issues delete <code|id>', 'Delete an issue'],
     ['issues link <code|id> (--thread <TH-n|me> | --pr <url>)', 'Link a thread or pull request (--pr, or --repo + --pr-number)'],
     ['issues unlink <code|id> (<linkId> | --thread <TH-n|me> | --pr <url|#n>)', 'Remove a thread or PR link from an issue'],
@@ -58,6 +59,17 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
       ],
     },
     {
+      title: 'Asking the owner (ask)',
+      options: [
+        ['--question <text>', 'One-sentence question for the owner (required)'],
+        ['--option <choice>', 'Selectable option label; repeat up to 4 times (omit for free-text)'],
+        ['--context <text>', 'Optional short background or trade-off'],
+        ['--for <who>', 'Optional name of who the question is for'],
+        ['--confirm', 'Add a single "Done" confirmation option when no --option is passed'],
+        ['--no-other', 'Disable the custom free-text "Other" choice alongside options'],
+      ],
+    },
+    {
       title: 'Activity (events)',
       options: [['--filter <all|comments|agents>', 'Which events to show (default all)']],
     },
@@ -79,7 +91,7 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
       examples: [
         ['ton issues create --title "Add OAuth PKCE" --priority high --due 2026-12-20', 'File the work as an issue (project and bot come from $TON618_PROJECT_ID / $TON618_BOT_ID).'],
         ['ton threads create --crew --issue TON-12 --worktree --message "Implement TON-12"', 'Start a crew thread for it: links and assigns TON-12 and moves it to in_progress.'],
-        ['ton issues update TON-12 --status needs_you && ton issues comment TON-12 "Need the prod OAuth client id"', 'Blocked on the owner: say exactly what you need.'],
+        ['ton issues ask TON-12 --question "Which OAuth redirect host should prod use?" --option "app.example.com" --option "auth.example.com" --context "Needed before registering callback URLs."', 'Blocked on the owner: ask one plain question with concrete options (sets needs_you).'],
         ['ton issues events TON-12', 'Read what happened: status changes, comments, linked PRs.'],
       ],
     },
@@ -131,6 +143,7 @@ export const ISSUES_COMMANDS: HelpCommand[] = [
   { name: 'issues update', description: 'Update issue status, priority, due date, parent, or assignee', options: [] },
   { name: 'issues status', description: 'Set an issue status', options: [] },
   { name: 'issues assign', description: 'Assign an issue to a thread (TH-n, id or me)', options: [] },
+  { name: 'issues ask', description: 'Ask the owner a structured question with options and set needs_you', options: [] },
   { name: 'issues children', description: 'List the sub-issues of an issue', options: [] },
   { name: 'issues link', description: 'Link a thread or pull request to an issue', options: [] },
   { name: 'issues comment', description: 'Post a comment on an issue', options: [] },

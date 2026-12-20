@@ -844,7 +844,7 @@ export function applyWorkspaceEventToQueryClient(
           (prev) => {
             if (!Array.isArray(prev)) return prev;
             return prev.map((item) =>
-              item.id === targetId ? { ...item, ...updated } : item,
+              item.id === targetId ? { ...item, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou } : item,
             );
           },
         );
@@ -859,10 +859,10 @@ export function applyWorkspaceEventToQueryClient(
             if (!matchesMain && !hasSub) return prev;
             return {
               ...prev,
-              issue: matchesMain ? { ...prev.issue, ...updated } : prev.issue,
+              issue: matchesMain ? { ...prev.issue, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou } : prev.issue,
               subIssues: hasSub
                 ? prev.subIssues.map((sub) =>
-                    sub.id === targetId ? { ...sub, ...updated } : sub,
+                    sub.id === targetId ? { ...sub, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou } : sub,
                   )
                 : prev.subIssues,
             };

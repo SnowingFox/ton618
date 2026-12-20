@@ -118,6 +118,8 @@ import type {
   UsageQuery,
 } from "../protocol/fleet";
 import type {
+  AnswerIssueAskInput,
+  AskIssueInput,
   CreateIssueInput,
   CreateIssueLinkInput,
   GitHubIssueSummary,
@@ -130,6 +132,19 @@ import type {
   ListIssuesParams,
   UpdateIssueInput,
 } from "../protocol/issues";
+import {
+  addIssueCommentReq,
+  addIssueLinkReq,
+  answerIssueAskReq,
+  askIssueReq,
+  createIssueReq,
+  deleteIssueReq,
+  getIssueReq,
+  listIssueEventsReq,
+  listIssuesReq,
+  removeIssueLinkReq,
+  updateIssueReq,
+} from "./issues";
 import type {
   AddFlowStepInput,
   ApplyFlowSpecInput,
@@ -3872,105 +3887,38 @@ export class Ton618ApiClient {
   }
 
   // Issues, sub-issues, links & comments
-  async listIssues(
-    params?: ListIssuesParams,
-    signal?: AbortSignal,
-  ): Promise<Issue[]> {
-    const data = await this.request<unknown>("/api/issues", {
-      query: params
-        ? {
-            projectId: params.projectId,
-            captainId: params.captainId,
-            status: params.status,
-            parentIssueId: params.parentIssueId,
-            rootOnly: params.rootOnly,
-            threadId: params.threadId,
-            assignee: params.assignee,
-            mentions: params.mentions,
-            q: params.q,
-            limit: params.limit,
-          }
-        : undefined,
-      signal,
-    });
-    return asArray<Issue>(data);
+  listIssues(params?: ListIssuesParams, signal?: AbortSignal): Promise<Issue[]> {
+    return listIssuesReq(this.request.bind(this), params, signal);
   }
-
-  async listIssueEvents(
-    idOrCode: string,
-    filter?: IssueEventsFilter,
-    signal?: AbortSignal,
-  ): Promise<IssueEvent[]> {
-    const data = await this.request<unknown>(
-      `/api/issues/${enc(idOrCode)}/events`,
-      {
-        query: filter && filter !== "all" ? { filter } : undefined,
-        signal,
-      },
-    );
-    return asArray<IssueEvent>(data);
+  listIssueEvents(idOrCode: string, filter?: IssueEventsFilter, signal?: AbortSignal): Promise<IssueEvent[]> {
+    return listIssueEventsReq(this.request.bind(this), idOrCode, filter, signal);
   }
-
   getIssue(idOrCode: string, signal?: AbortSignal): Promise<IssueDetail> {
-    return this.request<IssueDetail>(`/api/issues/${enc(idOrCode)}`, {
-      signal,
-    });
+    return getIssueReq(this.request.bind(this), idOrCode, signal);
   }
-
   createIssue(input: CreateIssueInput): Promise<Issue> {
-    return this.request<Issue>("/api/issues", {
-      method: "POST",
-      body: input,
-    });
+    return createIssueReq(this.request.bind(this), input);
   }
-
   updateIssue(idOrCode: string, patch: UpdateIssueInput): Promise<Issue> {
-    return this.request<Issue>(`/api/issues/${enc(idOrCode)}`, {
-      method: "PATCH",
-      body: patch,
-    });
+    return updateIssueReq(this.request.bind(this), idOrCode, patch);
   }
-
   deleteIssue(idOrCode: string): Promise<void> {
-    return this.request<void>(`/api/issues/${enc(idOrCode)}`, {
-      method: "DELETE",
-    });
+    return deleteIssueReq(this.request.bind(this), idOrCode);
   }
-
-  addIssueLink(
-    idOrCode: string,
-    input: CreateIssueLinkInput,
-  ): Promise<IssueLink> {
-    return this.request<IssueLink>(`/api/issues/${enc(idOrCode)}/links`, {
-      method: "POST",
-      body: input,
-    });
+  addIssueLink(idOrCode: string, input: CreateIssueLinkInput): Promise<IssueLink> {
+    return addIssueLinkReq(this.request.bind(this), idOrCode, input);
   }
-
   removeIssueLink(idOrCode: string, linkId: string): Promise<void> {
-    return this.request<void>(
-      `/api/issues/${enc(idOrCode)}/links/${enc(linkId)}`,
-      { method: "DELETE" },
-    );
+    return removeIssueLinkReq(this.request.bind(this), idOrCode, linkId);
   }
-
-  addIssueComment(
-    idOrCode: string,
-    body: string,
-    author?: IssueCommentAuthor,
-  ): Promise<IssueComment> {
-    return this.request<IssueComment>(
-      `/api/issues/${enc(idOrCode)}/comments`,
-      {
-        method: "POST",
-        body: {
-          body,
-          authorKind: author?.kind,
-          authorId: author?.id,
-          authorName: author?.name,
-        },
-      },
-    );
+  addIssueComment(idOrCode: string, body: string, author?: IssueCommentAuthor): Promise<IssueComment> {
+    return addIssueCommentReq(this.request.bind(this), idOrCode, body, author);
+  }
+  askIssue(idOrCode: string, input: AskIssueInput): Promise<Issue> {
+    return askIssueReq(this.request.bind(this), idOrCode, input);
+  }
+  answerIssueAsk(idOrCode: string, input: AnswerIssueAskInput): Promise<Issue> {
+    return answerIssueAskReq(this.request.bind(this), idOrCode, input);
   }
 
   async listProjectGitHubIssues(

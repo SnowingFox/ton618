@@ -89,14 +89,14 @@ function splitHeader(text: string): { header: string; body: string } {
 }
 
 const THREAD_HEADER_RE = /^\[message from ([^\s\]]+)\s*(.*)\]$/;
-const ISSUE_HEADER_RE = /^\[issue comment\]\s*(.*)$/;
+const ISSUE_HEADER_RE = /^\[issue (?:comment|answer)\]\s*(.*)$/;
 const WAKE_HEADER_RE = /^\[(automation|outcome check|wake-up|flow stale)\]\s*(.*)$/;
 const CONNECTOR_HEADER_RE = /^\[via ([^·\]]+?)\s*·\s*conversation [^·\]]*·\s*from ([^·\]]*?)\s*·\s*(.*)\]$/;
-const ISSUE_REPLY_HINT_RE = /\n*\s*Reply directly on the issue with[\s\S]*$/;
+const ISSUE_REPLY_HINT_RE = /\n*\s*(?:Reply directly on the issue with|Continue the work and update)[\s\S]*$/;
+const ISSUE_ANSWER_FENCE_RE = /\n?\[ton618: quoted answer data below[^\]]*\]\n(<{3,})\n([\s\S]*?)\n>{3,}(?=\s*$)/;
 const CREW_LINE_STATUS_RE = /^\[([^\]]+)\]\s*/;
 const CREW_LINE_BRANCH_RE = /^\(branch: ([^)]*)\)\s*/;
 const ISSUE_CODE_RE = /^([A-Z][A-Z0-9]*-\d+)(?:\s+([a-z_]+))?\s*/;
-
 /** Parses one `- TH-78 "title" [status] TON-57 in_progress (branch: x) — summary` line. */
 export function parseCrewUpdateLine(line: string): MessageSourceItem | null {
   let rest = line.replace(/^\s*-\s*/, "").trim();
@@ -183,9 +183,9 @@ function parseLegacy(text: string, hasFileAttachments = false): InboundMessage |
       out.issueStatus = status[1];
       rest = rest.slice(status[0].length);
     }
-    const author = /^—\s*(.*?)\s+commented:$/.exec(rest);
+    const author = /^—\s*(.*?)\s+(?:commented|answered(?: your question)?):$/.exec(rest);
     if (author) out.author = author[1];
-    out.body = body.replace(ISSUE_REPLY_HINT_RE, "").trim();
+    out.body = body.replace(ISSUE_REPLY_HINT_RE, "").replace(ISSUE_ANSWER_FENCE_RE, "\n$2").trim();
     return out;
   }
 
@@ -311,7 +311,7 @@ function stripAnyHeader(text: string, kind: MessageSourceKind, hasFileAttachment
   const trimmed = text.replace(/^\s+/, "");
   if (!trimmed.startsWith("[")) return text.trim();
   const { body } = splitHeader(trimmed);
-  if (kind === "issue_comment") return body.replace(ISSUE_REPLY_HINT_RE, "").trim();
+  if (kind === "issue_comment") return body.replace(ISSUE_REPLY_HINT_RE, "").replace(ISSUE_ANSWER_FENCE_RE, "\n$2").trim();
   if (kind === "connector") return stripConnectorPromptMetadata(body, hasFileAttachments);
   return body.trim();
 }

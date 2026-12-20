@@ -29,6 +29,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
+import { issueNeedsYou } from "../issue-model";
 import {
   AssigneePicker,
   BotAvatar,
@@ -36,6 +37,7 @@ import {
   type BotIdentity,
 } from "../issue-primitives";
 import { IssueActivity } from "./issue-activity";
+import { IssueAskCard } from "./issue-ask-card";
 import { IssueCommentComposer } from "./issue-comment-composer";
 import { IssueDescription } from "./issue-description";
 import { IssueDetailSkeleton } from "./issue-detail-skeleton";
@@ -312,6 +314,14 @@ export function IssueDetailTab({
             crewLoading={crewQuery.isLoading}
             onAddSubIssue={() => setAddingSub(true)}
           />
+
+          {issue.activeAsk && issueNeedsYou(issue) && (
+            <IssueAskCard
+              issue={issue}
+              ask={issue.activeAsk}
+              canAnswer={detail.canAnswer !== false}
+            />
+          )}
 
           <IssueDescription issue={issue} />
 

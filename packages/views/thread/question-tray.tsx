@@ -6,7 +6,14 @@ import {
   type QuestionAnswers,
   type QuestionBlock,
 } from "@ton618/core";
-import { Button, CollapsibleStep, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
+import { Button, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
+import {
+  AutoHeight,
+  ResolvedQuestionPill,
+  isEditable,
+  useElementWidth,
+  useIsPhone,
+} from "./question-tray-parts";
 import {
   EMPTY_DRAFT,
   allowsOther,
@@ -35,7 +42,6 @@ import {
   setOtherText,
   shouldSubmitOnPick,
   skipCurrent,
-  summarizeQuestionBlock,
   updateDraft,
   useQuestionFlow,
   type ComposerQuestionRouting,
@@ -45,7 +51,7 @@ import {
 } from "./question-model";
 
 export interface QuestionTrayProps {
-  threadId: string;
+  threadId?: string;
   block: QuestionBlock;
   /** Hidden (a pill in the dock restores it). Default false. */
   minimized?: boolean;
@@ -54,80 +60,30 @@ export interface QuestionTrayProps {
   harness?: string;
   /**
    * "dock": floating tray above the composer, a bottom sheet on phones.
-   * "inline": a plain card for embedding (e.g. the subagent side view).
+   * "inline": a plain card for embedding (e.g. the subagent side view or an issue ask).
    */
   variant?: "dock" | "inline";
+  /** Custom answer handler (e.g. issue asks). When omitted, submits to the thread question API. */
+  onSubmit?: (answers: QuestionAnswers, skipped: boolean) => void;
+  /** External pending state paired with `onSubmit`. */
+  submitting?: boolean;
+  /** Offer the Skip button / Esc skip action. Default true. */
+  allowSkip?: boolean;
+  /** Pull focus & bind document-level keys when nothing else has focus. Default true. */
+  autoFocus?: boolean;
+  /** Render the question without interactive answer controls (read-only viewers). */
+  readOnly?: boolean;
+  /** Quiet footer notice shown when `readOnly` is true. */
+  readOnlyNotice?: string;
+  /** Optional leading icon in the single-question header. */
+  headerIcon?: React.ReactNode;
+  /** Optional muted right-side metadata in the header. */
+  headerExtra?: React.ReactNode;
   className?: string;
 }
 
 const PICK_ADVANCE_DELAY_MS = 140;
 const WIDE_TRAY_PX = 620;
-
-function useIsPhone(): boolean {
-  const query = "(max-width: 639px)";
-  const [phone, setPhone] = React.useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia(query).matches
-      : false,
-  );
-  React.useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia(query);
-    const update = () => setPhone(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
-  return phone;
-}
-
-function useElementWidth<T extends HTMLElement>(
-  ref: React.RefObject<T | null>,
-  remountKey: unknown,
-): number {
-  const [width, setWidth] = React.useState(0);
-  React.useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    setWidth(el.getBoundingClientRect().width);
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      const next = entries[0]?.contentRect.width;
-      if (typeof next === "number") setWidth(next);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref, remountKey]);
-  return width;
-}
-
-/** Animates height changes between steps instead of jumping. */
-function AutoHeight({ children }: { children: React.ReactNode }): React.JSX.Element {
-  const innerRef = React.useRef<HTMLDivElement>(null);
-  const [height, setHeight] = React.useState<number | undefined>(undefined);
-  React.useLayoutEffect(() => {
-    const el = innerRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => setHeight(el.offsetHeight));
-    observer.observe(el);
-    setHeight(el.offsetHeight);
-    return () => observer.disconnect();
-  }, []);
-  return (
-    <div
-      style={{ height }}
-      className="overflow-hidden transition-[height] duration-200 ease-out motion-reduce:transition-none"
-    >
-      <div ref={innerRef}>{children}</div>
-    </div>
-  );
-}
-
-function isEditable(target: EventTarget | null): target is HTMLElement {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
-}
 
 /**
  * Floating question tray for the agent's structured questions — Claude Code
@@ -147,6 +103,14 @@ export function QuestionTray({
   onMinimizedChange,
   harness,
   variant = "dock",
+  onSubmit,
+  submitting,
+  allowSkip = true,
+  autoFocus = true,
+  readOnly = false,
+  readOnlyNotice,
+  headerIcon,
+  headerExtra,
   className,
 }: QuestionTrayProps): React.JSX.Element | null {
   const answerQuestion = useAnswerQuestion();
@@ -172,10 +136,10 @@ export function QuestionTray({
   );
   const freeText = question ? isFreeTextQuestion(question) : false;
   const otherRowIndex = rows.findIndex((row) => row.kind === "other");
-  const pending = answerQuestion.isPending;
+  const pending = submitting ?? answerQuestion.isPending;
 
-  const [highlight, setHighlight] = React.useState(0);
-  // Re-seed the highlight on each step: the picked option, "Other", or the first row
+  const [highlight, setHighlight] = React.useState(autoFocus ? 0 : -1);
+  // Re-seed the highlight on each step: the picked option, "Other", or the first row (when focused)
   React.useEffect(() => {
     if (!question) return;
     const d = questionFlowStore.get(block.questionId).drafts[question.id];
@@ -185,10 +149,10 @@ export function QuestionTray({
       const index = picked
         ? rows.findIndex((row) => row.kind === "option" && row.option.label === picked)
         : -1;
-      setHighlight(index >= 0 ? index : 0);
+      setHighlight(index >= 0 ? index : autoFocus ? 0 : -1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [block.questionId, step]);
+  }, [block.questionId, step, autoFocus]);
 
   // A pending auto-advance belongs to the step and question it was picked on: moving to
   // another step by hand, or a new question replacing this one, cancels it (TON-45).
@@ -204,13 +168,13 @@ export function QuestionTray({
 
   // One mounted tray owns the global keys (the latest one, e.g. a side view)
   React.useEffect(() => {
-    if (minimized) return;
+    if (minimized || readOnly) return;
     return claimQuestionKeyboard(instanceId);
-  }, [instanceId, minimized]);
+  }, [instanceId, minimized, readOnly]);
 
   // Pull focus into the tray only when nothing else has it (never steal the composer)
   React.useEffect(() => {
-    if (minimized) return;
+    if (minimized || !autoFocus || readOnly) return;
     const active = document.activeElement;
     const free = !active || active === document.body || trayRef.current?.contains(active);
     if (!free) return;
@@ -220,14 +184,19 @@ export function QuestionTray({
     });
     return () => window.cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [minimized, block.questionId, step]);
+  }, [minimized, autoFocus, readOnly, block.questionId, step]);
 
   // ── actions ──────────────────────────────────────────────────────────────
 
   const submitAnswers = React.useCallback(
     (answers: QuestionAnswers) => {
-      if (answerQuestion.isPending) return;
+      if (pending || readOnly) return;
       const skipped = Object.keys(answers).length === 0;
+      if (onSubmit) {
+        onSubmit(answers, skipped);
+        return;
+      }
+      if (!threadId) return;
       answerQuestion.mutate(
         {
           threadId,
@@ -240,7 +209,7 @@ export function QuestionTray({
         },
       );
     },
-    [answerQuestion, threadId, block.questionId],
+    [answerQuestion, threadId, block.questionId, onSubmit, pending, readOnly],
   );
 
   const skipAll = React.useCallback(() => submitAnswers({}), [submitAnswers]);
@@ -287,6 +256,7 @@ export function QuestionTray({
   };
 
   const activateRow = (index: number) => {
+    if (readOnly || pending) return;
     const row = rows[index];
     if (!row) return;
     setHighlight(index);
@@ -295,7 +265,7 @@ export function QuestionTray({
   };
 
   const handleSkip = () => {
-    if (pending) return;
+    if (pending || readOnly || !allowSkip) return;
     const outcome = skipCurrent(questions, flow, harness);
     if (outcome.kind === "skip-all") skipAll();
     else if (outcome.kind === "submit") submitAnswers(outcome.answers);
@@ -323,14 +293,14 @@ export function QuestionTray({
   handlersRef.current = { activateRow, handleSkip, handlePrimary, pickOption };
 
   React.useEffect(() => {
-    if (minimized) return;
+    if (minimized || readOnly) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (!ownsQuestionKeyboard(instanceId)) return;
       const tray = trayRef.current;
       const target = event.target as Node | null;
       const inTray = Boolean(tray && target && tray.contains(target));
-      const onBody = !target || target === document.body || target === document.documentElement;
+      const onBody = autoFocus && (!target || target === document.body || target === document.documentElement);
       if (!inTray && !onBody) return;
       // Typing into the tray's own inputs is handled by their onKeyDown
       if (isEditable(event.target)) return;
@@ -341,8 +311,8 @@ export function QuestionTray({
 
       const h = handlersRef.current;
       if (event.key === "Escape") {
-        // Skipping is only on purpose: focus must be inside the tray
-        if (!inTray) return;
+        // Skipping is only on purpose: focus must be inside the tray and skip must be allowed
+        if (!inTray || !allowSkip) return;
         event.preventDefault();
         h.handleSkip();
         return;
@@ -384,7 +354,7 @@ export function QuestionTray({
     // handled key can preventDefault them
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [minimized, instanceId, review, rows.length, question, harness]);
+  }, [minimized, readOnly, autoFocus, allowSkip, instanceId, review, rows.length, question, harness]);
 
   // Keep the highlighted row visible inside long lists
   React.useEffect(() => {
@@ -483,10 +453,12 @@ export function QuestionTray({
           </div>
         </>
       ) : (
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-muted-foreground-2">
-          {question?.header?.trim() || "Question"}
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-muted-foreground-2">
+          {headerIcon}
+          <span className="truncate">{question?.header?.trim() || "Question"}</span>
         </span>
       )}
+      {headerExtra}
       {onMinimizedChange && (
         <button
           type="button"
@@ -523,12 +495,13 @@ export function QuestionTray({
               role="option"
               aria-selected={open && Boolean(draft.otherText.trim())}
               data-row-index={index}
-              onMouseMove={() => !freeText && setHighlight(index)}
-              onClick={() => !open && activateRow(index)}
+              onMouseMove={() => !freeText && !readOnly && setHighlight(index)}
+              onClick={() => !open && !readOnly && activateRow(index)}
               className={cn(
                 "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors",
-                !open && "cursor-pointer",
-                isHighlighted ? "bg-secondary/70" : !open && "hover:bg-secondary/40",
+                !open && !readOnly && "cursor-pointer",
+                readOnly && "opacity-75",
+                !readOnly && isHighlighted ? "bg-secondary/70" : !open && !readOnly && "hover:bg-secondary/40",
               )}
             >
               {!freeText && (
@@ -563,7 +536,7 @@ export function QuestionTray({
                     autoComplete={question.secret ? "off" : undefined}
                     spellCheck={question.secret ? false : undefined}
                     value={draft.otherText}
-                    disabled={pending}
+                    disabled={pending || readOnly}
                     aria-label={question.secret ? "Secret answer" : "Your answer"}
                     placeholder={question.secret ? "Enter value…" : freeText ? "Type your answer…" : "Type a different answer…"}
                     onChange={(e) =>
@@ -600,11 +573,12 @@ export function QuestionTray({
             role="option"
             aria-selected={selected}
             data-row-index={index}
-            onMouseMove={() => setHighlight(index)}
-            onClick={() => activateRow(index)}
+            onMouseMove={() => !readOnly && setHighlight(index)}
+            onClick={() => !readOnly && activateRow(index)}
             className={cn(
-              "flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors",
-              isHighlighted ? "bg-secondary/70" : "hover:bg-secondary/40",
+              "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors",
+              readOnly ? "cursor-default opacity-80" : "cursor-pointer",
+              !readOnly && isHighlighted ? "bg-secondary/70" : !readOnly && "hover:bg-secondary/40",
             )}
           >
             {question.multiSelect ? (
@@ -702,10 +676,15 @@ export function QuestionTray({
     <AutoHeight>
       <div key={review ? "review" : `q:${step}`} className="glass-rise-in flex flex-col gap-2.5 pt-2">
         {question && (
-          <div className="flex flex-col gap-0.5 px-0.5">
+          <div className="flex flex-col gap-1 px-0.5">
             <p className="text-[13.5px] leading-snug font-medium break-words text-foreground">
               {question.prompt}
             </p>
+            {question.context?.trim() && (
+              <p className="text-[12.5px] leading-relaxed break-words text-muted-foreground-2">
+                {question.context.trim()}
+              </p>
+            )}
             {question.multiSelect && !freeText && (
               <p className="text-[12px] text-muted-foreground-2">Select all that apply</p>
             )}
@@ -734,55 +713,67 @@ export function QuestionTray({
   const hint = review
     ? "⏎ submit"
     : freeText
-      ? "⏎ continue"
+      ? multi
+        ? "⏎ continue"
+        : "⏎ submit"
       : question?.multiSelect
         ? "Space toggle · ⏎ continue"
         : "↑↓ move · ⏎ select";
 
-  const footer = (
-    <div className="mt-2.5 flex items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={pending}
-          onClick={handleSkip}
-        >
-          <span>Skip</span>
-          <Kbd className="hidden sm:inline-flex">Esc</Kbd>
-        </Button>
-        <span className="hidden truncate text-[11.5px] text-muted-foreground-3 md:inline">{hint}</span>
+  const showFooter = readOnly
+    ? Boolean(readOnlyNotice)
+    : allowSkip || showPrimary || (multi && step > 0);
+
+  const footer = showFooter ? (
+    readOnly ? (
+      <p className="mt-2 px-0.5 text-[12px] text-muted-foreground-2">{readOnlyNotice}</p>
+    ) : (
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {allowSkip && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              onClick={handleSkip}
+            >
+              <span>Skip</span>
+              <Kbd className="hidden sm:inline-flex">Esc</Kbd>
+            </Button>
+          )}
+          <span className="hidden truncate text-[11.5px] text-muted-foreground-3 md:inline">{hint}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {multi && step > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              onClick={() => commitFlow(goToStep(flow, questions, step - 1))}
+            >
+              Back
+            </Button>
+          )}
+          {showPrimary && (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              data-slot="question-primary"
+              className="px-3 md:px-3"
+              disabled={primaryDisabled}
+              onClick={handlePrimary}
+            >
+              <span>{primaryLabel}</span>
+              <CornerDownLeft className="size-3 opacity-70" />
+            </Button>
+          )}
+        </div>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {multi && step > 0 && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={pending}
-            onClick={() => commitFlow(goToStep(flow, questions, step - 1))}
-          >
-            Back
-          </Button>
-        )}
-        {showPrimary && (
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            data-slot="question-primary"
-            className="px-3 md:px-3"
-            disabled={primaryDisabled}
-            onClick={handlePrimary}
-          >
-            <span>{primaryLabel}</span>
-            <CornerDownLeft className="size-3 opacity-70" />
-          </Button>
-        )}
-      </div>
-    </div>
-  );
+    )
+  ) : null;
 
   const tray = (
     <div
@@ -865,59 +856,4 @@ export function useQuestionComposerRouting(
   return { ...routing, submitText, isSubmitting: answerQuestion.isPending };
 }
 
-/**
- * Transcript row for a question: "Asked: <header or prompt> → <answer(s)>",
- * expandable to every question and answer. Pending questions shimmer.
- */
-export function ResolvedQuestionPill({
-  block,
-}: {
-  block: QuestionBlock;
-}): React.JSX.Element {
-  const questions = getQuestions(block);
-  const summary = summarizeQuestionBlock(block);
-  const pendingBlock = block.status === "pending";
-
-  return (
-    <CollapsibleStep
-      action={summary.action}
-      details={summary.details}
-      loading={pendingBlock}
-      shimmerDetails={pendingBlock}
-      tone="tertiary"
-      collapsible={!pendingBlock && questions.length > 0}
-    >
-      {!pendingBlock && questions.length > 0 && (
-        <div
-          data-slot="question-summary"
-          className="flex flex-col gap-2 border-l border-border-1/75 py-0.5 pl-3 text-[12.5px]"
-        >
-          {questions.map((q) => {
-            const answer = block.answers?.[q.id];
-            const display = formatAnswer(q, answer);
-            return (
-              <div key={q.id} className="flex flex-col gap-0.5">
-                <span className="leading-snug break-words text-muted-foreground-2">
-                  {q.header?.trim() && q.header.trim() !== q.prompt.trim() && (
-                    <span className="mr-1.5 font-medium text-muted-foreground-1">{q.header}</span>
-                  )}
-                  {q.prompt}
-                </span>
-                <span
-                  className={cn(
-                    "leading-snug break-words",
-                    display ? "font-medium text-foreground" : "text-muted-foreground-3",
-                  )}
-                >
-                  {display || (block.status === "skipped" ? "Skipped" : "No answer")}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </CollapsibleStep>
-  );
-}
-
-export { allowsOther, getComposerQuestionRouting };
+export { ResolvedQuestionPill, allowsOther, getComposerQuestionRouting };

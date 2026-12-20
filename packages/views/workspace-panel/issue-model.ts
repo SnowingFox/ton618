@@ -430,6 +430,13 @@ export type ActivityEntry =
       body: string;
     }
   | {
+      kind: "answered";
+      id: string;
+      actor: ActivityActor;
+      createdAt: string;
+      event: IssueEvent;
+    }
+  | {
       kind: "events";
       id: string;
       actor: ActivityActor;
@@ -529,6 +536,19 @@ export function groupActivity(input: {
         actor,
         createdAt: item.comment.createdAt,
         body: item.comment.body,
+      });
+      continue;
+    }
+    if (item.ev.kind === "answered") {
+      open = null;
+      const actor = actorOfEvent(item.ev);
+      if (filter === "agents" && !isAgentActor(actor.kind)) continue;
+      entries.push({
+        kind: "answered",
+        id: `answered:${item.ev.id}`,
+        actor,
+        createdAt: item.ev.createdAt,
+        event: item.ev,
       });
       continue;
     }
@@ -752,6 +772,23 @@ export function describeIssueEventParts(ev: IssueEvent): IssueEventPart[] {
       }
     case "commented":
       return [{ text: "commented" }];
+    case "asked": {
+      const q = dataString(data, "question");
+      return q ? [{ text: "asked " }, { text: `“${q}”`, emphasis: true }] : [{ text: "asked a question" }];
+    }
+    case "answered": {
+      const q = dataString(data, "question");
+      const a = dataString(data, "answer");
+      if (q && a) {
+        return [
+          { text: "answered " },
+          { text: `“${q}”`, emphasis: true },
+          { text: " → " },
+          { text: a, emphasis: true },
+        ];
+      }
+      return a ? [{ text: "answered " }, { text: a, emphasis: true }] : [{ text: "answered" }];
+    }
     default:
       return [{ text: String(ev.kind).replace(/_/g, " ") }];
   }
@@ -795,69 +832,11 @@ export function findUnreadActivityIndex(
   return null;
 }
 
-export const ISSUE_ACTIVITY_SEEN_KEY = "ton618.issue-activity-seen";
-const ISSUE_ACTIVITY_SEEN_MAX = 500;
-
-function getActivitySeenStorage(): Storage | null {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return null;
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function readSeenMap(storage: Storage): Record<string, string> {
-  try {
-    const raw = storage.getItem(ISSUE_ACTIVITY_SEEN_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "string") out[k] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-/** Last ISO timestamp the owner saw activity for `issueId` in this browser, or null. */
-export function readIssueActivitySeen(issueId: string): string | null {
-  if (!issueId) return null;
-  const storage = getActivitySeenStorage();
-  if (!storage) return null;
-  return readSeenMap(storage)[issueId] ?? null;
-}
-
-/** Persist the latest seen activity timestamp for `issueId` (monotonic, LRU-capped). */
-export function writeIssueActivitySeen(issueId: string, iso: string): void {
-  if (!issueId || !iso) return;
-  const nextMs = timeMs(iso);
-  if (nextMs <= 0) return;
-  const storage = getActivitySeenStorage();
-  if (!storage) return;
-  try {
-    const map = readSeenMap(storage);
-    const prevMs = timeMs(map[issueId]);
-    if (prevMs >= nextMs) return;
-    map[issueId] = iso;
-    const keys = Object.keys(map);
-    if (keys.length > ISSUE_ACTIVITY_SEEN_MAX) {
-      keys.sort((a, b) => timeMs(map[b]) - timeMs(map[a]));
-      const trimmed: Record<string, string> = {};
-      for (const k of keys.slice(0, ISSUE_ACTIVITY_SEEN_MAX)) {
-        trimmed[k] = map[k]!;
-      }
-      storage.setItem(ISSUE_ACTIVITY_SEEN_KEY, JSON.stringify(trimmed));
-    } else {
-      storage.setItem(ISSUE_ACTIVITY_SEEN_KEY, JSON.stringify(map));
-    }
-  } catch {
-    // Storage quota or private mode; ignore silently.
-  }
-}
+export {
+  ISSUE_ACTIVITY_SEEN_KEY,
+  readIssueActivitySeen,
+  writeIssueActivitySeen,
+} from "./issue-activity-seen";
 
 /** "TON-1 · Fix login" style label for a thread reference used in pickers. */
 export function threadOptionLabel(t: Pick<Thread, "code" | "title">): string {
