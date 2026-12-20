@@ -1,0 +1,225 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// --- explicit actions (user / admin / policy) ---
+
+// Actor identifies who asked for an action.
+type Actor struct {
+	Kind string // user | policy | system
+	ID   string
+}
+
+// Pause pauses a running sandbox (filesystem or memory, as the service supports).
+// Refuses with db.ErrConflict while any turn holds a lease on the sandbox (except max-run policy).
+func (s *Service) Pause(ctx context.Context, id string, actor Actor, reason string) (db.CloudSandboxRow, error) {
+	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	if r.State != protocol.CloudSandboxRunning {
+		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
+	}
+	e := s.entry(r.ServiceID)
+	if e == nil || e.driver == nil {
+		return r, errors.New(s.serviceProblem(e))
+	}
+	if !e.driver.Capabilities().Pause {
+		killReason := protocol.CloudEndIdle
+		if reason == protocol.CloudEndMaxRun {
+			killReason = protocol.CloudEndMaxRun
+		}
+		return s.Kill(ctx, id, actor, killReason)
+	}
+	reqID := r.RequestID
+	if actor.Kind == protocol.CloudActorUser {
+		reqID = NewRequestID()
+	}
+	unlockOp := s.lockSandboxOp(id)
+	r, err = s.db.GetCloudSandbox(ctx, id)
+	if err != nil {
+		unlockOp()
+		return r, err
+	}
+	if r.State != protocol.CloudSandboxRunning {
+		unlockOp()
+		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
+	}
+	if reason != protocol.CloudEndMaxRun && s.Busy(id) {
+		unlockOp()
+		return r, fmt.Errorf("%w: sandbox is busy with an active turn", db.ErrConflict)
+	}
+	// Transition to Pausing FIRST so a CAS conflict never drops an active turn's lease/heartbeat;
+	// Service.View already gates Busy on CloudSandboxRunning so Pausing never broadcasts busy=true.
+	r, err = s.transition(ctx, r, protocol.CloudSandboxPausing, db.CloudSandboxPatch{BusyHolder: strp("")}, &db.CloudEventRow{Type: protocol.CloudEventPausing, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID})
+	if err != nil {
+		unlockOp()
+		return r, err
+	}
+	s.releaseLease(id)
+	unlockOp()
+
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	pr, res, perr := e.driver.Pause(cctx, CallMeta{RequestID: reqID}, r.ProviderRef)
+	cancel()
+	if perr != nil {
+		r, _ = s.forceTransition(ctx, id, protocol.CloudSandboxRunning, db.CloudSandboxPatch{BusyHolder: strp("")},
+			&db.CloudEventRow{Type: protocol.CloudEventPauseRefused, ActorKind: protocol.CloudActorProvider, RequestID: reqID,
+				ProviderRequestID: firstNonEmpty(ProviderRequestIDOf(perr), res.ProviderRequestID), Data: map[string]any{"error": perr.Error()}})
+		s.recordCallFailure(ctx, e, perr)
+		return r, perr
+	}
+	return s.markPaused(ctx, r.ID, pr.Mode, actor, reason, reqID, res.ProviderRequestID)
+}
+
+// markPaused records a finished pause (ours, or the provider's own auto-pause seen by the
+// reconciler) and meters the run.
+func (s *Service) markPaused(ctx context.Context, id, mode string, actor Actor, reason, reqID, provReq string) (db.CloudSandboxRow, error) {
+	unlockOp := s.lockSandboxOp(id)
+	defer unlockOp()
+
+	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	now := s.now()
+	runMS := int64(0)
+	if r.LastRunningAt != nil {
+		runMS = now.Sub(*r.LastRunningAt).Milliseconds()
+	}
+	s.meter(ctx, r, now)
+	exp := now.Add(s.cfg.PausedRetention)
+	s.releaseLease(id)
+	r, err = s.forceTransition(ctx, id, protocol.CloudSandboxPaused, db.CloudSandboxPatch{PauseMode: strp(mode), PausedAt: timepp(&now), ExpiresAt: timepp(&exp),
+		BusyHolder: strp(""), AgentConnectedAt: nilTime()},
+		&db.CloudEventRow{Type: protocol.CloudEventPaused, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID, ProviderRequestID: provReq,
+			Data: map[string]any{"pause_mode": mode, "run_ms": runMS, "vcpu": r.VCPU, "memory_mb": r.MemoryMB}})
+	s.dropConn(id)
+	return r, err
+}
+
+// Kill ends a sandbox for good.
+func (s *Service) Kill(ctx context.Context, id string, actor Actor, reason string) (db.CloudSandboxRow, error) {
+	// Refuse busy idle kills BEFORE running saveWorkBeforeKill (e.g. POST /pause falling back to
+	// Kill on a provider without pause) so a refused kill never mutates/saves work mid-turn.
+	if reason == protocol.CloudEndIdle && s.Busy(id) {
+		r, _ := s.db.GetCloudSandbox(ctx, id)
+		return r, fmt.Errorf("%w: sandbox is busy with an active turn", db.ErrConflict)
+	}
+	// Save user work before taking lockSandboxOp so up to 90s of network I/O never blocks
+	// concurrent lease transitions on this sandbox (TON-213 + TON-217).
+	if reason != protocol.CloudEndThreadDeleted && actor.Kind == protocol.CloudActorUser {
+		if pre, perr := s.db.GetCloudSandbox(ctx, id); perr == nil && pre.State == protocol.CloudSandboxRunning {
+			s.saveWorkBeforeKill(ctx, pre)
+		}
+	}
+	unlockOp := s.lockSandboxOp(id)
+	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err != nil {
+		unlockOp()
+		return r, err
+	}
+	if r.State.Terminal() {
+		unlockOp()
+		return r, nil
+	}
+	if reason == protocol.CloudEndIdle && s.Busy(id) {
+		unlockOp()
+		return r, fmt.Errorf("%w: sandbox is busy with an active turn", db.ErrConflict)
+	}
+	reqID := r.RequestID
+	if actor.Kind == protocol.CloudActorUser {
+		reqID = NewRequestID()
+	}
+	// Transition to Killing FIRST so a failed/cancelled transition never drops an active turn's
+	// lease/heartbeat; Service.View gates Busy on CloudSandboxRunning so Killing never emits busy=true.
+	r, err = s.forceTransition(ctx, id, protocol.CloudSandboxKilling, db.CloudSandboxPatch{BusyHolder: strp("")}, &db.CloudEventRow{Type: protocol.CloudEventKilling, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID})
+	if err != nil {
+		unlockOp()
+		return r, err
+	}
+	s.releaseLease(id)
+	unlockOp()
+	s.teardownNode(ctx, id)
+	e := s.entry(r.ServiceID)
+	var provReq string
+	if e != nil && e.driver != nil && r.ProviderRef != "" {
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		res, kerr := e.driver.Kill(cctx, CallMeta{RequestID: reqID}, r.ProviderRef)
+		cancel()
+		provReq = res.ProviderRequestID
+		if kerr != nil {
+			// Stay in killing; the reconciler drives it again.
+			s.logSandbox(r, "kill: %v", kerr)
+			s.recordCallFailure(ctx, e, kerr)
+			return r, kerr
+		}
+	}
+	return s.markKilled(ctx, id, reason, actor, reqID, provReq)
+}
+
+func (s *Service) markKilled(ctx context.Context, id, reason string, actor Actor, reqID, provReq string) (db.CloudSandboxRow, error) {
+	unlockOp := s.lockSandboxOp(id)
+	defer unlockOp()
+
+	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	now := s.now()
+	if r.State == protocol.CloudSandboxRunning || r.State == protocol.CloudSandboxKilling {
+		s.meter(ctx, r, now)
+	}
+	runMS := int64(0)
+	if r.LastRunningAt != nil && (r.State == protocol.CloudSandboxRunning || r.State == protocol.CloudSandboxKilling) {
+		runMS = now.Sub(*r.LastRunningAt).Milliseconds()
+	}
+	s.releaseLease(id)
+	r, err = s.forceTransition(ctx, id, protocol.CloudSandboxKilled, db.CloudSandboxPatch{EndedAt: &now, EndReason: strp(reason), BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime()},
+		&db.CloudEventRow{Type: protocol.CloudEventKilled, ActorKind: actorOr(actor.Kind, protocol.CloudActorProvider), ActorID: actor.ID, Reason: reason,
+			RequestID: reqID, ProviderRequestID: provReq, Data: map[string]any{"run_ms": runMS}})
+	s.teardownNode(ctx, id)
+	s.logSandbox(r, "killed (%s)", reason)
+	return r, err
+}
+
+func actorOr(a, def string) string {
+	if a == "" {
+		return def
+	}
+	return a
+}
+
+// EndThread ends a thread's live sandbox (thread deleted, archived, or moved to a device).
+// A running sandbox first saves uncommitted work as a WIP commit on the thread's branch (moved,
+// archived); a deleted thread has nowhere to keep it.
+func (s *Service) EndThread(ctx context.Context, threadID, reason string) {
+	s.endThread(ctx, threadID, reason, reason != protocol.CloudEndThreadDeleted)
+}
+
+// EndThreadNoSave ends a thread's live sandbox without running saveWorkBeforeKill (used when
+// the caller already captured the sandbox's work synchronously before mutating the thread).
+func (s *Service) EndThreadNoSave(ctx context.Context, threadID, reason string) {
+	s.endThread(ctx, threadID, reason, false)
+}
+
+func (s *Service) endThread(ctx context.Context, threadID, reason string, saveFirst bool) {
+	live, err := s.db.GetLiveThreadSandbox(ctx, threadID)
+	if err != nil {
+		return
+	}
+	if saveFirst {
+		s.saveWorkBeforeKill(ctx, live)
+	}
+	if _, err := s.Kill(ctx, live.ID, Actor{Kind: protocol.CloudActorSystem}, reason); err != nil {
+		s.logSandbox(live, "end thread: %v", err)
+	}
+}
