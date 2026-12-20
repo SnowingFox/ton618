@@ -33,7 +33,6 @@ import {
   PopoverContent,
   PopoverTrigger,
   Skeleton,
-  StreamingMarkdown,
   TextShimmer,
   WorkGroup,
   buildStepGroupSummary,
@@ -84,18 +83,14 @@ import { CollapsibleMessageText } from "./collapsible-message-text";
 import { SavedToDriveChip } from "./saved-to-drive-chip";
 import { ActionCardRow } from "./action-card-row";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
+import { useChatRoom } from "../workstreams/chat-presentation";
 import {
-  ChatCaptainColumn,
-  ChatHumanMessage,
-  ChatThinkingLine,
-  chatBubbleClass,
-  useChatRoom,
-} from "../workstreams/chat-presentation";
-import { ChatMessageActions } from "./chat-message-actions";
-import { MaybeAnswerBubble } from "./chat-answer-bubble";
+  WorkstreamAnswerText,
+  WorkstreamCaptainFrame,
+  WorkstreamHumanTurnRow,
+  deriveWorkstreamTurnMeta,
+} from "../workstreams/workstream-message-row";
 import {
-  formatChatTime,
-  formatChatTimeFull,
   messageOrigin,
   resolveChatPerson,
   stripConnectorMetadata,
@@ -591,43 +586,6 @@ function CheckoutFailedLine({
   );
 }
 
-/** The final answer, as a chat bubble when the turn is drawn as a chat (TON-228). */
-/**
- * The captain's side of a turn. In transcript presentation it is the plain stream column; in
- * chat presentation it gets the captain's avatar and name, and once the turn has answered its
- * steps fold behind one quiet "Show steps" row.
- */
-function ChatCaptainFrame({
-  room,
-  working,
-  showInlineThinking,
-  timestamp,
-  timestampTooltip,
-  children,
-}: {
-  room: ReturnType<typeof useChatRoom>;
-  working: boolean;
-  showInlineThinking?: boolean;
-  timestamp?: string;
-  timestampTooltip?: string;
-  children: React.ReactNode;
-}): React.JSX.Element {
-  if (!room) {
-    return <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">{children}</div>;
-  }
-  return (
-    <ChatCaptainColumn
-      room={room}
-      working={working}
-      showInlineThinking={showInlineThinking}
-      timestamp={timestamp}
-      timestampTooltip={timestampTooltip}
-    >
-      {children}
-    </ChatCaptainColumn>
-  );
-}
-
 export const TurnView = React.memo(function TurnView({
   threadId,
   targetId,
@@ -1098,23 +1056,18 @@ export const TurnView = React.memo(function TurnView({
     (seg) => (seg.finalTextBlock?.content.trim().length ?? 0) > 0 || seg.pureTextBlocks.length > 0,
   );
   const chatFolded = Boolean(room && isSettled && turn.status === "completed" && chatHasAnswer);
-  const captainWorking = Boolean(
-    isActiveTurn || turn.status === "running" || turn.status === "queued",
-  );
-  const showChatThinkingLine = Boolean(
-    room && captainWorking && !chatHasAnswer && !machineWaking && !retrying && !hasAnyErrorBlock,
-  );
-  const showChatInlineThinking = Boolean(
-    room && captainWorking && !showChatThinkingLine && !machineWaking && !retrying,
-  );
+  const chatMeta = deriveWorkstreamTurnMeta({
+    room,
+    turn,
+    isActiveTurn,
+    chatHasAnswer,
+    machineWaking,
+    retrying: Boolean(retrying),
+    hasAnyErrorBlock,
+  });
   const timestampLabel = formatRelativeTimeAgo(
     turn.completedAt ?? turn.startedAt,
   );
-  const chatHumanTime = room ? formatChatTime(turn.startedAt) : "";
-  const chatHumanTimeFull = room ? formatChatTimeFull(turn.startedAt) : "";
-  const chatAssistantIso = turn.completedAt ?? turn.startedAt;
-  const chatAssistantTime = room ? formatChatTime(chatAssistantIso) : "";
-  const chatAssistantTimeFull = room ? formatChatTimeFull(chatAssistantIso) : "";
 
   return (
     <article
@@ -1268,61 +1221,37 @@ export const TurnView = React.memo(function TurnView({
               </div>
             </div>
           ) : chatSender ? (
-            // Chat presentation (TON-228): avatar + name, others left and you right. Only your
-            // own message can be edited or rewound here: the history is the whole team's.
-            <ChatHumanMessage
+            <WorkstreamHumanTurnRow
               person={chatSender}
               origin={chatOrigin}
-              timestamp={chatHumanTime || undefined}
-              timestampTooltip={chatHumanTimeFull || undefined}
-              actions={
-                <ChatMessageActions
-                  threadId={threadId}
-                  turnId={turn.id}
-                  text={userMessageText}
-                  isMine={chatSender.isYou}
-                  readOnly={readOnly || Boolean(chatOrigin?.via)}
-                  onEdit={startEditingUser}
-                  blocks={blocks}
-                  captainName={captainTitle}
-                  timestamp={chatHumanTime || undefined}
-                  timestampTooltip={chatHumanTimeFull || undefined}
-                  showTimestamp={chatSender.isYou}
-                />
-              }
+              meta={chatMeta}
+              threadId={threadId}
+              turnId={turn.id}
+              turnStatus={turn.status}
+              text={userMessageText}
+              readOnly={readOnly}
+              onEdit={startEditingUser}
+              blocks={blocks}
+              captainName={captainTitle}
+              outcomeCommand={outcomeCommand}
             >
-              <div
-                data-slot="user-message"
-                onDoubleClick={readOnly || !chatSender.isYou || chatOrigin?.via ? undefined : startEditingUser}
-                className={chatBubbleClass(chatSender.isYou)}
-              >
-                {turn.attachments && turn.attachments.length > 0 && (
-                  <AttachmentThumbnails
-                    attachments={turn.attachments}
-                    onOpenDrivePath={handleOpenDrivePath}
-                  />
-                )}
-                {(turn.planMode || outcomeCommand || userMessageText) && (
-                  <CollapsibleMessageText>
-                    <p className="whitespace-pre-wrap break-words">
-                      {outcomeCommand ? <OutcomeCommandToken /> : turn.planMode && <PlanToken />}
-                      {userMessageText && (
-                        <InlineHighlightedText text={userMessageText} attachments={turn.attachments} />
-                      )}
-                    </p>
-                  </CollapsibleMessageText>
-                )}
-              </div>
-              {outcomeCommand && (
-                <OutcomeCommandStatus
-                  className="mt-1"
-                  captainId={threadId}
-                  captainName={captainTitle}
-                  turnId={turn.id}
-                  ended={turn.status === "failed" || turn.status === "cancelled"}
+              {turn.attachments && turn.attachments.length > 0 && (
+                <AttachmentThumbnails
+                  attachments={turn.attachments}
+                  onOpenDrivePath={handleOpenDrivePath}
                 />
               )}
-            </ChatHumanMessage>
+              {(turn.planMode || outcomeCommand || userMessageText) && (
+                <CollapsibleMessageText>
+                  <p className="whitespace-pre-wrap break-words">
+                    {outcomeCommand ? <OutcomeCommandToken /> : turn.planMode && <PlanToken />}
+                    {userMessageText && (
+                      <InlineHighlightedText text={userMessageText} attachments={turn.attachments} />
+                    )}
+                  </p>
+                </CollapsibleMessageText>
+              )}
+            </WorkstreamHumanTurnRow>
           ) : (
             <div className="flex max-w-[85%] min-w-0 flex-col items-end">
               <div
@@ -1409,12 +1338,16 @@ export const TurnView = React.memo(function TurnView({
       )}
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
-      <ChatCaptainFrame
+      <WorkstreamCaptainFrame
         room={room}
-        working={captainWorking}
-        showInlineThinking={showChatInlineThinking}
-        timestamp={chatAssistantTime || undefined}
-        timestampTooltip={chatAssistantTimeFull || undefined}
+        meta={chatMeta}
+        cancelledNote={
+          isSettled && turn.status === "cancelled" && !canRetry
+            ? interruptedByServer
+              ? SERVER_RESTARTED_LABEL
+              : "Cancelled"
+            : undefined
+        }
       >
         {machineStatus && <MachineStatusLine status={machineStatus} />}
         {sandboxStatus && <SandboxStatusLine status={sandboxStatus} />}
@@ -1434,7 +1367,6 @@ export const TurnView = React.memo(function TurnView({
           </div>
         )}
         {!machineWaking && retrying && <TurnRetryLine retrying={retrying} />}
-        {showChatThinkingLine && <ChatThinkingLine />}
         {segments.map((seg, segIdx) => {
           const isLastSegment = segIdx === segments.length - 1;
           const segIsActive = isActiveTurn && isLastSegment && !tailWaiting;
@@ -1633,56 +1565,39 @@ export const TurnView = React.memo(function TurnView({
 
               {/* Pure text response (segments without thinking/tools) */}
               {seg.pureTextBlocks.map((block) => (
-                <AgentTranscriptEnter
-                  key={block.id}
-                  animate={segIsActive && !blockKeysAtMount.has(block.id)}
-                >
-                  <MaybeAnswerBubble
-                    bubble={Boolean(room)}
-                    showActions={Boolean(room && !isActiveTurn)}
-                    text={block.content}
+                <AgentTranscriptEnter key={block.id} animate={segIsActive && !blockKeysAtMount.has(block.id)}>
+                  <WorkstreamAnswerText
+                    room={room}
+                    meta={chatMeta}
+                    isActiveTurn={isActiveTurn}
+                    content={block.content}
+                    isStreaming={Boolean(block.streaming)}
                     threadId={threadId}
                     turnId={turn.id}
                     blocks={blocks}
                     captainName={captainTitle}
-                    timestamp={chatAssistantTime || undefined}
-                    timestampTooltip={chatAssistantTimeFull || undefined}
-                  >
-                    <StreamingMarkdown
-                      content={block.content}
-                      isStreaming={Boolean(block.streaming)}
-                      mode="full"
-                      onUrlClick={handleUrlClick}
-                      onFileClick={handleFileClick}
-                      className="text-[13.5px] leading-[1.65] text-foreground"
-                    />
-                  </MaybeAnswerBubble>
+                    onUrlClick={handleUrlClick}
+                    onFileClick={handleFileClick}
+                  />
                 </AgentTranscriptEnter>
               ))}
 
               {/* Earlier messages with images: shown in full, never inside the collapsed group */}
               {seg.liftedTextBlocks.map((block) => (
                 <AgentTranscriptEnter key={block.id} animate={false}>
-                  <MaybeAnswerBubble
-                    bubble={Boolean(room)}
-                    showActions={Boolean(room && !isActiveTurn)}
-                    text={block.content}
+                  <WorkstreamAnswerText
+                    room={room}
+                    meta={chatMeta}
+                    isActiveTurn={isActiveTurn}
+                    content={block.content}
+                    isStreaming={false}
                     threadId={threadId}
                     turnId={turn.id}
                     blocks={blocks}
                     captainName={captainTitle}
-                    timestamp={chatAssistantTime || undefined}
-                    timestampTooltip={chatAssistantTimeFull || undefined}
-                  >
-                    <StreamingMarkdown
-                      content={block.content}
-                      isStreaming={false}
-                      mode="full"
-                      onUrlClick={handleUrlClick}
-                      onFileClick={handleFileClick}
-                      className="text-[13.5px] leading-[1.65] text-foreground"
-                    />
-                  </MaybeAnswerBubble>
+                    onUrlClick={handleUrlClick}
+                    onFileClick={handleFileClick}
+                  />
                 </AgentTranscriptEnter>
               ))}
 
@@ -1690,30 +1605,21 @@ export const TurnView = React.memo(function TurnView({
               {seg.finalTextBlock && (
                 <AgentTranscriptEnter
                   key={seg.finalTextBlock.id}
-                  animate={
-                    segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)
-                  }
+                  animate={segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)}
                 >
-                  <MaybeAnswerBubble
-                    bubble={Boolean(room)}
-                    showActions={Boolean(room && !isActiveTurn)}
-                    text={seg.finalTextBlock.content}
+                  <WorkstreamAnswerText
+                    room={room}
+                    meta={chatMeta}
+                    isActiveTurn={isActiveTurn}
+                    content={seg.finalTextBlock.content}
+                    isStreaming={Boolean(seg.finalTextBlock.streaming)}
                     threadId={threadId}
                     turnId={turn.id}
                     blocks={blocks}
                     captainName={captainTitle}
-                    timestamp={chatAssistantTime || undefined}
-                    timestampTooltip={chatAssistantTimeFull || undefined}
-                  >
-                    <StreamingMarkdown
-                      content={seg.finalTextBlock.content}
-                      isStreaming={Boolean(seg.finalTextBlock.streaming)}
-                      mode="full"
-                      onUrlClick={handleUrlClick}
-                      onFileClick={handleFileClick}
-                      className="text-[13.5px] leading-[1.65] text-foreground"
-                    />
-                  </MaybeAnswerBubble>
+                    onUrlClick={handleUrlClick}
+                    onFileClick={handleFileClick}
+                  />
                 </AgentTranscriptEnter>
               )}
 
@@ -2020,11 +1926,6 @@ export const TurnView = React.memo(function TurnView({
               ))}
           </div>
         )}
-        {room && isSettled && turn.status === "cancelled" && !canRetry && (
-          <div className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3">
-            <span>{interruptedByServer ? SERVER_RESTARTED_LABEL : "Cancelled"}</span>
-          </div>
-        )}
 
         {/* Idle on background work: a quiet text hint (glides smoothly without snapping height) */}
         {hintPresence.value && (
@@ -2047,7 +1948,7 @@ export const TurnView = React.memo(function TurnView({
             </div>
           </div>
         )}
-      </ChatCaptainFrame>
+      </WorkstreamCaptainFrame>
     </article>
   );
 });

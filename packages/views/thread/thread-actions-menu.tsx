@@ -65,7 +65,7 @@ import {
   ThreadUsagePopover,
   type SubagentUsageItem,
 } from "./thread-usage-popover";
-import { WorkstreamHeaderPeople } from "../workstreams/workstream-overview";
+import { WorkstreamHeaderPeople } from "../workstreams/workstream-header-people";
 
 export type { SubagentUsageItem };
 

@@ -80,6 +80,8 @@ export function SidebarWorkstreamsSection({
           <CaptainRowSkeleton nameWidth="44%" previewWidth="70%" showCrew={false} />
         </div>
       ) : rows.length === 0 ? (
+        // Multi-line clickable sidebar row (mirrors WorkstreamRow's AppLink geometry); intentionally
+        // kept as a plain element rather than a single-line Button primitive.
         <button
           type="button"
           onClick={openNewWorkstreamDialog}

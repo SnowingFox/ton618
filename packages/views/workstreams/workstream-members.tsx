@@ -1,11 +1,13 @@
 import * as React from "react";
-import { Check, Search } from "lucide-react";
 import type { WorkspaceMember } from "@ton618/core";
+import { Command, CommandInput, CommandItem, CommandList } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 
 /**
- * Searchable list of workspace members with a check on the picked ones (TON-228): used by the
- * New Workstream dialog and by Invite on the People card.
+ * Searchable list of workspace members with a check on the picked ones (TON-228 / TON-240):
+ * used inside Popovers by New Workstream and the People dialog. Built on `@ton618/ui` Command
+ * primitives (CommandItem carries the selection checkmark via `data-checked`) so it supports
+ * search typing + keyboard navigation inside a Popover without raw `<button>` elements.
  */
 export function MemberSearchList({
   members,
@@ -24,42 +26,42 @@ export function MemberSearchList({
     (m) => !q || (m.name ?? "").toLowerCase().includes(q) || (m.email ?? "").toLowerCase().includes(q),
   );
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex h-8 items-center gap-1.5 rounded-md px-2">
-        <Search className="size-3.5 text-muted-foreground-3" aria-hidden="true" />
-        <input
-          autoFocus
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search people in this workspace"
-          aria-label="Search people"
-          className="min-w-0 flex-1 bg-transparent text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
-        />
-      </div>
-      <div className="flex max-h-64 flex-col overflow-y-auto">
+    <Command shouldFilter={false} className="gap-1 bg-transparent p-0">
+      <CommandInput
+        autoFocus
+        value={query}
+        onValueChange={setQuery}
+        placeholder="Search people in this workspace"
+        aria-label="Search people"
+      />
+      <CommandList className="max-h-64 p-0.5">
         {matches.length === 0 ? (
-          <p className="px-2 py-3 text-micro text-muted-foreground-3">{members.length === 0 ? emptyHint : "No one matches."}</p>
+          <p className="px-2 py-3 text-micro text-muted-foreground-3">
+            {members.length === 0 ? emptyHint : "No one matches."}
+          </p>
         ) : (
-          matches.map((m) => (
-            <button
-              key={m.userId}
-              type="button"
-              role="menuitemcheckbox"
-              aria-checked={picked.has(m.userId)}
-              onClick={() => onToggle(m.userId)}
-              className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left outline-none transition-colors duration-100 hover:bg-secondary focus-visible:bg-secondary"
-            >
-              <PersonAvatar url={m.avatarUrl} seed={m.userId} size={20} />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-caption text-foreground">{m.name || m.email}</span>
-                <span className="truncate text-[11px] text-muted-foreground-3">{m.email}</span>
-              </span>
-              {picked.has(m.userId) && <Check className="size-3.5 text-foreground" aria-hidden="true" />}
-            </button>
-          ))
+          matches.map((m) => {
+            const checked = picked.has(m.userId);
+            return (
+              <CommandItem
+                key={m.userId}
+                value={m.userId}
+                aria-checked={checked}
+                data-checked={checked ? "true" : undefined}
+                onSelect={() => onToggle(m.userId)}
+                className="h-9 cursor-pointer"
+              >
+                <PersonAvatar url={m.avatarUrl} seed={m.userId} size={20} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-caption text-foreground">{m.name || m.email}</span>
+                  <span className="truncate text-[11px] text-muted-foreground-3">{m.email}</span>
+                </span>
+              </CommandItem>
+            );
+          })
         )}
-      </div>
-    </div>
+      </CommandList>
+    </Command>
   );
 }
 

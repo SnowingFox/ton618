@@ -19,7 +19,6 @@ import {
   EMPTY_STEER_QUEUE,
   isQueuedSendResponse,
   isSteeredTurnResponse,
-  isWorkstream,
   useRememberQueuedMessage,
   newId,
   useApi,
@@ -141,11 +140,10 @@ import {
   shouldAutoFlushLocalSteers,
   type QueuedSteer,
 } from "./steer-queue";
-import { TargetFooterPopover } from "./target-footer-popover";
+import { ComposerFooterStrip } from "./composer-footer-strip";
 import { SandboxIdleLine } from "./cloud-transcript-lines";
 import { useKeepUnreadWhileOpen } from "./keep-unread";
 import { ThreadTopBarActions } from "./thread-actions-menu";
-import { ThreadUsagePopover } from "./thread-usage-popover";
 import { isOfficialSelection } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { FundingSheet, useFundingGate, type FundingNeed } from "../billing/funding-sheet";
@@ -3031,50 +3029,22 @@ function ThreadPageContent({
                   )}
 
                   {/* 5. Below-composer environment & branch strip (with popover) + live hints */}
-                  <div className="flex items-center justify-between gap-2 px-1 text-micro text-muted-foreground-2 sm:px-0.5">
-                    <TargetFooterPopover
-                      target={target}
-                      thread={thread}
-                      project={project}
-                      branch={gitData?.branch || thread?.branch}
-                      branchPr={threadPRsQuery.data?.branchPr}
-                      loading={
-                        (isLoading && !thread) ||
-                        (Boolean(thread?.targetId) && targetsQuery.isLoading)
-                      }
-                      isStreaming={isStreaming}
-                      sandboxStatus={
-                        activeTurnId
-                          ? stream?.turnsById[activeTurnId]?.sandboxStatus
-                          : undefined
-                      }
-                    />
-
-                    {(wsStatus === "reconnecting" ||
-                      stream?.rateLimit?.message ||
-                      isWorkstream(thread)) && (
-                      <div className="flex min-w-0 items-center gap-2">
-                        {wsStatus === "reconnecting" && (
-                          <span className="truncate">Reconnecting…</span>
-                        )}
-                        {stream?.rateLimit?.message && (
-                          <span className="truncate text-muted-foreground-1">
-                            {stream.rateLimit.message}
-                          </span>
-                        )}
-                        {isWorkstream(thread) && (
-                          <ThreadUsagePopover
-                            thread={thread}
-                            usage={displayUsageTotals}
-                            ownUsage={ownUsageTotals}
-                            usageLoading={usageLoading}
-                            subagents={subagentUsage}
-                            placement="footer"
-                          />
-                        )}
-                      </div>
-                    )}
-                  </div>
+                  <ComposerFooterStrip
+                    target={target}
+                    thread={thread}
+                    project={project}
+                    branch={gitData?.branch || thread?.branch}
+                    branchPr={threadPRsQuery.data?.branchPr}
+                    loading={(isLoading && !thread) || (Boolean(thread?.targetId) && targetsQuery.isLoading)}
+                    isStreaming={isStreaming}
+                    sandboxStatus={activeTurnId ? stream?.turnsById[activeTurnId]?.sandboxStatus : undefined}
+                    reconnecting={wsStatus === "reconnecting"}
+                    rateLimitMessage={stream?.rateLimit?.message}
+                    usage={displayUsageTotals}
+                    ownUsage={ownUsageTotals}
+                    usageLoading={usageLoading}
+                    subagents={subagentUsage}
+                  />
                 </div>
               </div>
             </div>

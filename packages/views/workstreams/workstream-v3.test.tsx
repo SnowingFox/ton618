@@ -28,7 +28,9 @@ import {
   type ChatRoom,
 } from "./chat-presentation";
 import { NewWorkstreamForm } from "./new-workstream-dialog";
-import { WorkstreamHeaderPeople, WorkstreamOverviewHeader } from "./workstream-overview";
+import { WorkstreamHeaderPeople } from "./workstream-header-people";
+import { MemberSearchList } from "./workstream-members";
+import { WorkstreamOverviewHeader } from "./workstream-overview";
 
 const STUB_PLATFORM: PlatformAdapter = {
   isDesktop: false,
@@ -378,5 +380,23 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(html).toContain("rounded-full");
     expect(html).toContain("No project");
     expect(html).not.toContain("proj-uuid-1234");
+  });
+
+  test("MemberSearchList uses @ton618/ui CommandItem rows without raw buttons", () => {
+    const html = renderWithProviders(
+      <MemberSearchList
+        members={[
+          { userId: "u-ana", name: "Ana Ruiz", email: "ana@acme.dev", role: "member", joinedAt: "2026-12-01T00:00:00Z" },
+          { userId: "u-ben", name: "Ben Okafor", email: "ben@acme.dev", role: "member", joinedAt: "2026-12-01T00:00:00Z" },
+        ]}
+        picked={new Set(["u-ana"])}
+        onToggle={noop}
+      />,
+    );
+    expect(html).toContain('data-slot="command-item"');
+    expect(html).toContain('role="option"');
+    expect(html).toContain('aria-checked="true"');
+    expect(html).toContain('data-checked="true"');
+    expect(html).not.toContain("<button");
   });
 });
