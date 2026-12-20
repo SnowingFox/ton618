@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -28,6 +29,8 @@ const (
 	maxRFBFilterBuffer = 2 << 20 // 2 MiB cap for ClientCutText / SetEncodings payloads
 )
 
+var rfbVersion38 = []byte("RFB 003.008\n")
+
 // Feed appends raw client bytes from one WebSocket message and returns the filtered bytes to
 // forward upstream (which may be empty if the entire frame was dropped input or an incomplete
 // fragmented message waiting for its remainder).
@@ -44,11 +47,20 @@ func (f *rfbViewOnlyFilter) Feed(chunk []byte) ([]byte, error) {
 	for len(f.buf) > 0 {
 		switch f.stage {
 		case rfbStageVersion:
-			if len(f.buf) < 12 {
+			// Enforce exact RFB 3.8 so a view-only client cannot downgrade to RFB 3.3/3.7 and
+			// desynchronize security-handshake framing against TigerVNC (TON-256).
+			checkLen := len(f.buf)
+			if checkLen > len(rfbVersion38) {
+				checkLen = len(rfbVersion38)
+			}
+			if !bytes.Equal(f.buf[:checkLen], rfbVersion38[:checkLen]) {
+				return nil, errors.New("rfb: only RFB 003.008 is permitted in view-only mode")
+			}
+			if len(f.buf) < len(rfbVersion38) {
 				return out, nil
 			}
-			out = append(out, f.buf[:12]...)
-			f.buf = f.buf[12:]
+			out = append(out, rfbVersion38...)
+			f.buf = f.buf[len(rfbVersion38):]
 			f.stage = rfbStageSecurityType
 
 		case rfbStageSecurityType:
@@ -61,7 +73,8 @@ func (f *rfbViewOnlyFilter) Feed(chunk []byte) ([]byte, error) {
 			f.stage = rfbStageClientInit
 
 		case rfbStageClientInit:
-			out = append(out, f.buf[:1]...)
+			// Force shared-flag=1 so a read-only viewer cannot disconnect other sessions (TON-256).
+			out = append(out, 1)
 			f.buf = f.buf[1:]
 			f.stage = rfbStageMessages
 

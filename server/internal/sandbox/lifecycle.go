@@ -217,10 +217,7 @@ func (s *Service) retire(ctx context.Context, r db.CloudSandboxRow, reason, deta
 		s.logSandbox(r, "retire: %v", err)
 	}
 	unlockOp()
-	s.dropConn(r.ID)
-	if s.tokens != nil {
-		_ = s.tokens.RevokeNodeTokens(ctx, NodeIDFor(r.ID))
-	}
+	s.teardownNode(ctx, r.ID)
 	// Best effort: kill at the provider now when it is reachable.
 	if e := s.entry(r.ServiceID); e != nil && e.driver != nil && r.ProviderRef != "" && s.reachable(e, s.now()) {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -566,6 +563,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 			r, _ = s.forceTransition(ctx, r.ID, protocol.CloudSandboxKilled, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp("")},
 				&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorProvider, ProviderRequestID: res.ProviderRequestID,
 					Data: map[string]any{"error": err.Error()}})
+			s.teardownNode(context.WithoutCancel(ctx), r.ID)
 			return nil, gateErr(protocol.CloudErrUnavailable, r, err)
 		}
 		if wasPaused {
@@ -761,16 +759,17 @@ func (s *Service) AgentDisconnected(ctx context.Context, nodeID string) {
 // sandboxLease tracks all active turn holders (main + side threads) for one sandbox with a
 // single shared heartbeat goroutine while len(holders) > 0.
 type sandboxLease struct {
-	s          *Service
-	id         string
-	holders    map[uint64]string // unique lease token → holder label (turn id)
-	primary    string            // holder label currently stored in cloud_sandboxes.busy_holder
-	ctx        context.Context
-	cancel     context.CancelFunc
-	tickMu     sync.Mutex
-	tickCancel context.CancelFunc
-	once       sync.Once
-	stopped    chan struct{}
+	s           *Service
+	id          string
+	holders     map[uint64]string // unique lease token → holder label (turn id)
+	sideHolders map[uint64]bool   // subset of holders belonging to read-only side threads
+	primary     string            // holder label currently stored in cloud_sandboxes.busy_holder
+	ctx         context.Context
+	cancel      context.CancelFunc
+	tickMu      sync.Mutex
+	tickCancel  context.CancelFunc
+	once        sync.Once
+	stopped     chan struct{}
 }
 
 func (l *sandboxLease) stopHeartbeat() {
@@ -798,26 +797,6 @@ func (l *sandboxLease) cancelInflightTick() {
 	}
 }
 
-// Busy reports whether any active turn (main or side) currently holds a lease on sandboxID.
-func (s *Service) Busy(sandboxID string) bool {
-	return s.ActiveHolders(sandboxID) > 0
-}
-
-// ActiveHolders returns how many concurrent turns currently hold sandboxID.
-func (s *Service) ActiveHolders(sandboxID string) int {
-	if sandboxID == "" {
-		return 0
-	}
-	s.mu.Lock()
-	l := s.leases[sandboxID]
-	n := 0
-	if l != nil {
-		n = len(l.holders)
-	}
-	s.mu.Unlock()
-	return n
-}
-
 func (s *Service) isLeaseCurrent(l *sandboxLease) bool {
 	s.mu.Lock()
 	cur := s.leases[l.id] == l && len(l.holders) > 0
@@ -825,22 +804,7 @@ func (s *Service) isLeaseCurrent(l *sandboxLease) bool {
 	return cur
 }
 
-// Hold marks the sandbox busy for holder (a turn id) and keeps the provider TTL refreshed until
-// every concurrent holder releases. If the sandbox is no longer running, Hold does not attach a
-// lease and returns a no-op release; turn callers that need to retry should use HoldChecked.
-func (s *Service) Hold(ctx context.Context, st *Started, holder, turnID string) (release func(context.Context)) {
-	rel, err := s.HoldChecked(ctx, st, holder, turnID)
-	if err != nil {
-		return func(context.Context) {}
-	}
-	return rel
-}
-
-// HoldChecked atomically verifies under lockSandboxOp that the sandbox is still running, adds
-// holder to the refcounted lease, and on the 0 -> 1 transition refreshes the provider TTL and
-// DB ExpiresAt to TurnLeaseTTL before starting the single shared heartbeat goroutine. Returns
-// db.ErrConflict if the sandbox paused or ended before the hold could be acquired.
-func (s *Service) HoldChecked(ctx context.Context, st *Started, holder, turnID string) (release func(context.Context), err error) {
+func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID string, sideThread bool) (release func(context.Context), err error) {
 	unlockOp := s.lockSandboxOp(st.Row.ID)
 	defer unlockOp()
 
@@ -864,18 +828,22 @@ func (s *Service) HoldChecked(ctx context.Context, st *Started, holder, turnID s
 	if l == nil {
 		hbCtx, hbCancel := context.WithCancel(context.Background())
 		l = &sandboxLease{
-			s:       s,
-			id:      st.Row.ID,
-			holders: map[uint64]string{},
-			primary: label,
-			ctx:     hbCtx,
-			cancel:  hbCancel,
-			stopped: make(chan struct{}),
+			s:           s,
+			id:          st.Row.ID,
+			holders:     map[uint64]string{},
+			sideHolders: map[uint64]bool{},
+			primary:     label,
+			ctx:         hbCtx,
+			cancel:      hbCancel,
+			stopped:     make(chan struct{}),
 		}
 		s.leases[st.Row.ID] = l
 		first = true
 	}
 	l.holders[tok] = label
+	if sideThread {
+		l.sideHolders[tok] = true
+	}
 	activeHolder := l.primary
 	s.mu.Unlock()
 
@@ -902,7 +870,7 @@ func (s *Service) HoldChecked(ctx context.Context, st *Started, holder, turnID s
 					_, _ = s.forceTransition(context.WithoutCancel(ctx), cur.ID, protocol.CloudSandboxKilled,
 						db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp("")},
 						&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorProvider, Data: map[string]any{"error": serr.Error()}})
-					s.dropConn(cur.ID)
+					s.teardownNode(context.WithoutCancel(ctx), cur.ID)
 					return nil, fmt.Errorf("%w: sandbox %s is no longer at the provider", db.ErrConflict, cur.ID)
 				}
 				s.logSandbox(cur, "hold set timeout: %v", serr)
@@ -1011,6 +979,7 @@ func (s *Service) release(ctx context.Context, l *sandboxLease, tok uint64, turn
 	}
 	releasedHolder, existed := l.holders[tok]
 	delete(l.holders, tok)
+	delete(l.sideHolders, tok)
 	remaining := len(l.holders)
 	nextPrimary := ""
 	if remaining == 0 {
@@ -1085,16 +1054,6 @@ func (s *Service) release(ctx context.Context, l *sandboxLease, tok uint64, turn
 	_, _ = s.forceTransition(writeCtx, r.ID, "", patch, nil)
 	if turnID != "" {
 		_ = s.db.AppendCloudSandboxEvent(writeCtx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventTurnEnded, ActorKind: protocol.CloudActorTurn, TurnID: turnID})
-	}
-}
-
-func (s *Service) releaseLease(id string) {
-	s.mu.Lock()
-	l := s.leases[id]
-	delete(s.leases, id)
-	s.mu.Unlock()
-	if l != nil {
-		l.stopHeartbeat()
 	}
 }
 
@@ -1236,6 +1195,7 @@ func (s *Service) Kill(ctx context.Context, id string, actor Actor, reason strin
 	}
 	s.releaseLease(id)
 	unlockOp()
+	s.teardownNode(ctx, id)
 	e := s.entry(r.ServiceID)
 	var provReq string
 	if e != nil && e.driver != nil && r.ProviderRef != "" {
@@ -1273,10 +1233,7 @@ func (s *Service) markKilled(ctx context.Context, id, reason string, actor Actor
 	r, err = s.forceTransition(ctx, id, protocol.CloudSandboxKilled, db.CloudSandboxPatch{EndedAt: &now, EndReason: strp(reason), BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime()},
 		&db.CloudEventRow{Type: protocol.CloudEventKilled, ActorKind: actorOr(actor.Kind, protocol.CloudActorProvider), ActorID: actor.ID, Reason: reason,
 			RequestID: reqID, ProviderRequestID: provReq, Data: map[string]any{"run_ms": runMS}})
-	s.dropConn(id)
-	if s.tokens != nil {
-		_ = s.tokens.RevokeNodeTokens(ctx, NodeIDFor(id))
-	}
+	s.teardownNode(ctx, id)
 	s.logSandbox(r, "killed (%s)", reason)
 	return r, err
 }

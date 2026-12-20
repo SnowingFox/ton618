@@ -36,6 +36,7 @@ func (cloudTokens) RevokeNodeTokens(context.Context, string) error { return nil 
 type cloudNodesUp struct{}
 
 func (cloudNodesUp) Connected(string) bool { return true }
+func (cloudNodesUp) Disconnect(string)     {}
 
 // cloudStore adds the sandbox request id column to memStore.
 type cloudStore struct {

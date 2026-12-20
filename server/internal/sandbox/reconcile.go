@@ -85,6 +85,7 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 			reason := protocol.CloudEndCreateFailed
 			_, _ = s.forceTransition(ctx, r.ID, protocol.CloudSandboxFailed, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, Error: strp("create did not finish")},
 				&db.CloudEventRow{Type: protocol.CloudEventCreateFailed, Reason: reason, ActorKind: protocol.CloudActorSystem, Data: map[string]any{"error": "create did not finish (re-driven by the reconciler)"}})
+			s.teardownNode(ctx, r.ID)
 		}
 		return
 	case protocol.CloudSandboxKilling:
