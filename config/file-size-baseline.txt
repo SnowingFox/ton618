@@ -68,7 +68,6 @@ packages/views/thread/subagent-side-view.tsx 1431
 packages/views/thread/transcript-list.tsx 738
 packages/views/thread/transcript-model.test.ts 1517
 packages/views/thread/transcript-steps.tsx 809
-packages/views/thread/turn-view.tsx 1729
 packages/views/threads/threads-page.tsx 947
 packages/views/workspace-panel/bot-overview.tsx 924
 packages/views/workspace-panel/desktop-tab.tsx 666
