@@ -1,0 +1,110 @@
+package protocol
+
+// Project matches @ton618/core/protocol Project.
+type Project struct {
+	ID string `json:"id"`
+	// SortOrder is the user-defined sidebar position (lower first). Projects never reorder
+	// on thread activity; 0 means "unsorted" and falls back to creation order.
+	SortOrder   int    `json:"sortOrder,omitempty"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	Name        string `json:"name"`
+	Slug        string `json:"slug,omitempty"`
+	Description string `json:"description,omitempty"`
+	TargetID    string `json:"targetId"`
+	Cwd         string `json:"cwd"`
+	// RepoURL is the repository the project was created from or discovered at (projects.repo_url).
+	// Targets other than the project's own check it out at ProjectCheckoutPath.
+	RepoURL string `json:"repoUrl,omitempty"`
+	// MachineCheckoutPath is where the project is checked out on a cloud machine
+	// (MachineCheckoutPathFor); set on every read so the UI uses the server's path.
+	MachineCheckoutPath string    `json:"machineCheckoutPath,omitempty"`
+	DefaultBranch       string    `json:"defaultBranch,omitempty"`
+	DefaultHarness      HarnessID `json:"defaultHarness,omitempty"`
+	DefaultModelKey     string    `json:"defaultModelKey,omitempty"`
+	DefaultRouteID      string    `json:"defaultRouteId,omitempty"`
+	SetupScript         string    `json:"setupScript,omitempty"`
+	Instructions        string    `json:"instructions,omitempty"`
+	Color               string    `json:"color,omitempty"`
+	IssuePrefix         string    `json:"issuePrefix,omitempty"`
+	Archived            bool      `json:"archived,omitempty"`
+	CreatedAt           string    `json:"createdAt"`
+	UpdatedAt           string    `json:"updatedAt"`
+	// Locations are where the project lives on the caller's own machines (TON-161): its home
+	// (TargetID + Cwd) first, then every recorded checkout. The server keeps only the paths;
+	// the code stays on the machines. Filtered per caller (a teammate's personal device never
+	// shows); nil when the response is not caller-specific.
+	Locations []ProjectLocation `json:"locations,omitempty"`
+	// Folders are the project's local folders in order (TON-194), at most MaxProjectFolders. The
+	// first is the primary: the thread's working directory (TargetID + Cwd, Locations), the only
+	// one a worktree is made for. The others are extra roots the agent may read and edit in place.
+	// Filtered per caller like Locations; nil when the response is not caller-specific.
+	Folders []ProjectFolder `json:"folders,omitempty"`
+}
+
+// MaxProjectFolders is the most folders one project may have (owner 2026-12-18: 最多选10个).
+const MaxProjectFolders = 10
+
+// ProjectFolder is one local folder of a project (TON-194).
+type ProjectFolder struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Primary is the thread's working directory: its paths are the project's Locations.
+	Primary bool `json:"primary"`
+	// RepoURL is the repository an extra folder came from ("" for the primary: Project.RepoURL).
+	RepoURL string `json:"repoUrl,omitempty"`
+	// Paths are where the folder is on each of the caller's machines. A machine of the project
+	// that is missing here is "Not on <machine>" for this folder.
+	Paths []ProjectFolderPath `json:"paths"`
+}
+
+// ProjectFolderPath is where one project folder is on one machine.
+type ProjectFolderPath struct {
+	TargetID string `json:"targetId"`
+	Path     string `json:"path"`
+}
+
+// ProjectLocation is one machine a project is checked out on and where (TON-161).
+type ProjectLocation struct {
+	TargetID string `json:"targetId"`
+	Path     string `json:"path"`
+	// Primary is the project's own target and path (projects.target_id / cwd).
+	Primary bool `json:"primary"`
+	// Legacy: a pre-workbench checkout kept in place (TON-77).
+	Legacy    bool   `json:"legacy,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
+// ProjectCommit represents a git commit entry returned by project overview/commits endpoints.
+type ProjectCommit struct {
+	Hash        string `json:"hash"`
+	ShortHash   string `json:"shortHash"`
+	Subject     string `json:"subject"`
+	AuthorName  string `json:"authorName"`
+	AuthorEmail string `json:"authorEmail,omitempty"`
+	AuthoredAt  string `json:"authoredAt"`
+}
+
+// ProjectOverview summarizes git state, README, recent commits, and file count for a project.
+type ProjectOverview struct {
+	ProjectID     string          `json:"projectId"`
+	IsGitRepo     bool            `json:"isGitRepo"`
+	Branch        string          `json:"branch,omitempty"`
+	Dirty         bool            `json:"dirty"`
+	RemoteURL     string          `json:"remoteUrl,omitempty"`
+	ReadmePath    string          `json:"readmePath,omitempty"`
+	ReadmeContent string          `json:"readmeContent,omitempty"`
+	ReadmeExcerpt string          `json:"readmeExcerpt,omitempty"`
+	Commits       []ProjectCommit `json:"commits"`
+	TotalCommits  int             `json:"totalCommits,omitempty"`
+	FilesCount    int             `json:"filesCount,omitempty"`
+	Error         string          `json:"error,omitempty"`
+}
+
+// ProjectFileContent holds the content of a file read from a project's execution target.
+type ProjectFileContent struct {
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+	Size      int64  `json:"size"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Binary    bool   `json:"binary,omitempty"`
+}
