@@ -1,0 +1,335 @@
+package turn
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/subscriptions"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// TurnActingUser is the user a turn acts as: whoever sent it, else (crew updates, wakes, plan
+// follow-ups) the thread owner. The turn's model route, its gateway turn token and personal MCP
+// servers follow this user, never someone else's, so another member's message on your thread
+// runs on their own models and keys (TON-107). Lark-started turns use it too (TON-134).
+func TurnActingUser(thread protocol.Thread, senderUserID string) string {
+	if sender := strings.TrimSpace(senderUserID); sender != "" {
+		return sender
+	}
+	return strings.TrimSpace(thread.CreatedByUserID)
+}
+
+// preflightUser is whose access the pre-launch route check looks at: the acting user, except
+// for subscription routes, which run on the owner's sign-in or the CLI login of the computer.
+func preflightUser(route RouteInfo, threadRouteID, actingUserID, subscriptionOwner string) string {
+	if route.RouteKind == protocol.RouteKindSubscription || strings.HasPrefix(strings.TrimSpace(threadRouteID), "subscription:") {
+		return subscriptionOwner
+	}
+	return actingUserID
+}
+
+// SubscriptionCredentialUser is whose web-signed-in subscription a turn may carry: the thread
+// owner's, and only when the owner sent the turn (or nobody did: crew updates, wakes). A turn
+// another member or a linked chat user sent never gets the owner's token, which the agent could
+// otherwise read from its environment; it runs on the target's own CLI login instead.
+func SubscriptionCredentialUser(ownerUserID, senderUserID string) string {
+	owner, sender := strings.TrimSpace(ownerUserID), strings.TrimSpace(senderUserID)
+	if sender != "" && sender != owner {
+		return ""
+	}
+	return owner
+}
+
+// applySubscriptionCredential adds the owner's web-signed-in subscription to a subscription-route
+// turn: Claude gets CLAUDE_CODE_OAUTH_TOKEN, Codex a private CODEX_HOME with auth.json placed on
+// the target. Without a connection the harness uses the target's own CLI login, as before.
+// Reports whether a web sign-in was applied.
+func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID protocol.HarnessID, routeKind protocol.ModelRouteKind,
+	routeID, ownerUserID string, execTarget target.ExecutionTarget, extraEnv map[string]string, res *turnResources) bool {
+	c.cfgMu.RLock()
+	src := c.subscriptionCreds
+	c.cfgMu.RUnlock()
+	if src == nil || routeKind != protocol.RouteKindSubscription || ownerUserID == "" {
+		return false
+	}
+	credCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cred, err := src.CredentialFor(credCtx, ownerUserID, harnessID, routeID)
+	if err != nil || cred == nil {
+		if err != nil {
+			log.Printf("turn: subscription credential for %s: %v", routeID, err)
+		}
+		return false
+	}
+	env, err := subscriptions.Materialize(credCtx, execTarget, cred)
+	if err != nil {
+		log.Printf("turn: place subscription credential for %s: %v", routeID, err)
+		return false
+	}
+	for k, v := range env {
+		extraEnv[k] = v
+	}
+	if len(cred.CodexAuth) > 0 && res != nil {
+		res.cleanup = append(res.cleanup, func(ctx context.Context) {
+			if err := subscriptions.Unplace(ctx, execTarget, cred); err != nil {
+				log.Printf("turn: %v", err)
+			}
+		})
+	}
+	return true
+}
+
+// resolveNode returns the node for nodeID. A non-empty id that is not connected is offline:
+// the turn must never silently run on another machine. An empty id means the default node
+// (none under strict node tenancy). No access check: anything that runs for a thread uses
+// resolveThreadNode.
+func (c *Coordinator) resolveNode(nodeID string) (node.NodeRuntime, bool) {
+	if c.nodes == nil {
+		return nil, false
+	}
+	if strings.TrimSpace(nodeID) != "" {
+		return c.nodes.GetNode(nodeID)
+	}
+	if c.strictNodeTenancyEnabled() {
+		return nil, false
+	}
+	return c.nodes.DefaultNode()
+}
+
+// NodeStore is an optional Store extension (implemented by *db.DB): the persisted row
+// (workspace, kind, owner, access) of a node.
+type NodeStore interface {
+	GetNode(ctx context.Context, id string) (protocol.NodeInfo, error)
+}
+
+// nodeIdentityLookup is implemented by *node.NodeHub: the authenticated identity (workspace,
+// kind) a connected daemon registered with.
+type nodeIdentityLookup interface {
+	Identity(nodeID string) (node.NodeIdentity, bool)
+}
+
+// ErrSenderNotDeviceOwner: the sender of a turn or steer is not the owner of the personal
+// device the thread runs on (TON-120). Only the device's owner may run agents on it.
+var ErrSenderNotDeviceOwner = errors.New("this thread runs on a teammate's personal device; only its owner can run it")
+
+// SenderDeviceCheck reports whether senderUserID may run work on the device thread runs on.
+// It is called only for turns and steers that name a sender: a person, an agent's owner, an
+// issue comment's author, or a chat connector's linked sender (Lark messages to a bot that runs
+// on its owner's personal device are refused for everyone else, TON-134). Internal wakes
+// without a sender act as the thread's owner.
+type SenderDeviceCheck func(ctx context.Context, thread protocol.Thread, senderUserID string) bool
+
+// SetSenderDeviceCheck installs the TON-120 defense-in-depth check (the API server wires
+// it; the HTTP routes refuse first with a clear error).
+func (c *Coordinator) SetSenderDeviceCheck(fn SenderDeviceCheck) {
+	c.cfgMu.Lock()
+	c.senderDeviceCheck = fn
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) senderDeviceCheckFn() SenderDeviceCheck {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.senderDeviceCheck
+}
+
+func (c *Coordinator) checkSenderDevice(ctx context.Context, thread protocol.Thread, input StartTurnInput) error {
+	sender := strings.TrimSpace(input.UserID)
+	if sender == "" {
+		return nil
+	}
+	if fn := c.senderDeviceCheckFn(); fn != nil && !fn(ctx, thread, sender) {
+		return ErrSenderNotDeviceOwner
+	}
+	return nil
+}
+
+// ErrNodeNotAllowed: the thread's target names a node the thread may not run on (another
+// workspace's node, or someone else's personal device). Reported like an offline node.
+var ErrNodeNotAllowed = errors.New("node is not available to this thread")
+
+// SetStrictNodeTenancy turns on multi-tenant (jwt) node checks: a thread runs only on a node
+// of its own workspace (no embedded-node exception, no default node) and a node whose
+// workspace cannot be established is refused.
+func (c *Coordinator) SetStrictNodeTenancy(on bool) {
+	c.cfgMu.Lock()
+	c.strictNodeTenancy = on
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) strictNodeTenancyEnabled() bool {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.strictNodeTenancy
+}
+
+// resolveThreadNode is resolveNode for work done on behalf of thread (TON-114, defense in
+// depth behind the API's target checks): the node must belong to the thread's workspace, and
+// a personal device may only run threads its owner created.
+func (c *Coordinator) resolveThreadNode(ctx context.Context, thread protocol.Thread, nodeID string) (node.NodeRuntime, error) {
+	rt, ok := c.resolveNode(nodeID)
+	if !ok {
+		return nil, fmt.Errorf("%w: node %s is not connected", node.ErrNodeUnavailable, nodeID)
+	}
+	if err := c.nodeAllowedFor(ctx, thread, strings.TrimSpace(nodeID), rt); err != nil {
+		return nil, err
+	}
+	return rt, nil
+}
+
+func (c *Coordinator) nodeAllowedFor(ctx context.Context, thread protocol.Thread, nodeID string, rt node.NodeRuntime) error {
+	strict := c.strictNodeTenancyEnabled()
+	if nodeID == "" && rt != nil {
+		nodeID = rt.Info().ID
+	}
+	// A cloud sandbox's node runs only its own thread (TON-203).
+	if err := c.cloudNodeAllowed(ctx, thread, nodeID); err != nil {
+		return err
+	}
+	var row protocol.NodeInfo
+	haveRow := false
+	if ns, ok := c.store.(NodeStore); ok && nodeID != "" {
+		if n, err := ns.GetNode(ctx, nodeID); err == nil {
+			row, haveRow = n, true
+		}
+	}
+	nodeWS, kind := "", ""
+	if haveRow {
+		nodeWS, kind = strings.TrimSpace(row.WorkspaceID), strings.TrimSpace(row.Kind)
+	}
+	// The workspace a daemon authenticated as wins over a row it may have registered earlier.
+	if il, ok := c.nodes.(nodeIdentityLookup); ok {
+		if id, found := il.Identity(nodeID); found {
+			if ws := strings.TrimSpace(id.WorkspaceID); ws != "" {
+				nodeWS = ws
+			}
+			if kind == "" {
+				kind = strings.TrimSpace(id.Kind)
+			}
+		}
+	}
+	embedded := rt != nil && rt.Info().Embedded
+	threadWS := strings.TrimSpace(thread.WorkspaceID)
+	switch {
+	case strict && (nodeWS == "" || threadWS == ""):
+		return fmt.Errorf("%w: node %s has no workspace", ErrNodeNotAllowed, nodeID)
+	case nodeWS != "" && threadWS != "" && nodeWS != threadWS && (strict || !embedded):
+		// Local mode keeps the built-in Local Machine usable from every workspace of its owner.
+		return fmt.Errorf("%w: node %s belongs to another workspace", ErrNodeNotAllowed, nodeID)
+	}
+	if (kind == "device" || kind == "ssh") && !haveRow {
+		// A personal device's owner lives in its row; without it ownership can't be checked.
+		if strict {
+			return fmt.Errorf("%w: device %s is not registered", ErrNodeNotAllowed, nodeID)
+		}
+		return nil
+	}
+	if haveRow && (row.Kind == "device" || row.Kind == "ssh") && row.Access != "shared" && strings.TrimSpace(row.OwnerUserID) != "" {
+		actor := strings.TrimSpace(thread.CreatedByUserID)
+		if actor == "" && !strict {
+			return nil // local-mode threads from before creators were recorded
+		}
+		if actor != strings.TrimSpace(row.OwnerUserID) {
+			return fmt.Errorf("%w: %s is someone else's personal device", ErrNodeNotAllowed, nodeID)
+		}
+	}
+	return nil
+}
+
+// MachineServerURL is the server base URL as reachable from inside a machine: the target's
+// TON618_API_URL (set by the machine controller per provider), else base with loopback
+// rewritten for containers (ResolveWorkspaceAPIURL). Pass the machine listener's URL
+// (config.Config.MachineBaseURL) as base, never the main listener's.
+func MachineServerURL(serverAPIURL string, tgt protocol.ExecutionTarget) string {
+	if v := strings.TrimSpace(tgt.Env["TON618_API_URL"]); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return ResolveWorkspaceAPIURL(serverAPIURL, protocol.TargetKindDocker)
+}
+
+// MachineGatewayURL is the gateway base URL a harness on a cloud machine uses for a route.
+// Official → /gateway/official; magpie/byok → /gateway/r/<routeId> (server-side upstream).
+func MachineGatewayURL(machineServerURL string, kind protocol.ModelRouteKind, routeID string) string {
+	base := machineServerURL
+	if kind == protocol.RouteKindOfficial {
+		return strings.TrimRight(base, "/") + "/gateway/official"
+	}
+	if routeID == "" {
+		routeID = string(kind)
+	}
+	return strings.TrimRight(base, "/") + "/gateway/r/" + routeID
+}
+
+func (c *Coordinator) isCloudThread(ctx context.Context, thread protocol.Thread) bool {
+	if isCloudThreadTarget(thread) {
+		return true
+	}
+	tgt, err := c.store.GetTarget(ctx, thread.TargetID)
+	return err == nil && isCloudTarget(tgt)
+}
+
+func (c *Coordinator) resolveRouteForActor(ctx context.Context, thread protocol.Thread, senderUserID string) RouteInfo {
+	actor := TurnActingUser(thread, senderUserID)
+	c.cfgMu.RLock()
+	urf := c.userRouteFn
+	c.cfgMu.RUnlock()
+	if urf != nil {
+		return urf(ctx, thread.WorkspaceID, actor, thread.RouteID, thread.ModelKey)
+	}
+	return c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+}
+
+func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, modelKey string) RouteInfo {
+	if c.routeResolver != nil {
+		info := c.routeResolver(ctx, workspaceID, routeID, modelKey)
+		if info.RouteKind != "" || info.Meta.BaseURL != "" || info.Meta.APIKey != "" {
+			return info
+		}
+	}
+	// Fallback: inspect persisted BYOK provider configs directly by routeID.
+	if routeID != "" {
+		if configs, err := c.store.ListProviderConfigs(ctx, workspaceID); err == nil {
+			for _, cfg := range configs {
+				// Personal providers serve only their owner, which this fallback can't check.
+				if cfg.ID == routeID && cfg.Enabled && cfg.Scope != "personal" {
+					rk := cfg.RouteKind
+					if rk == "" {
+						rk = protocol.RouteKindBYOK
+					}
+					return RouteInfo{
+						RouteKind: rk,
+						Meta: harness.RouteMeta{
+							RouteID:         cfg.ID,
+							RouteLabel:      cfg.Name,
+							BaseURL:         cfg.BaseURL,
+							APIKey:          cfg.APIKey,
+							Provider:        cfg.Kind,
+							ProviderModelID: modelKey,
+							WireAPI:         cfg.WireAPI,
+							Headers:         cfg.Headers,
+						},
+					}
+				}
+			}
+		}
+	}
+	switch r := strings.ToLower(strings.TrimSpace(routeID)); {
+	case r == "magpie":
+		// No resolver gave a Magpie gateway: an unreachable Magpie route (preflight fails it).
+		return RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: harness.RouteMeta{RouteID: routeID, ProviderModelID: modelKey}}
+	}
+	return RouteInfo{
+		RouteKind: protocol.RouteKindSubscription,
+		Meta: harness.RouteMeta{
+			RouteID:         routeID,
+			ProviderModelID: modelKey,
+		},
+	}
+}

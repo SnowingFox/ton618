@@ -1,0 +1,334 @@
+package turn
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/machines"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+type managedTurn struct {
+	turnID     string
+	threadID   string
+	active     harness.ActiveTurn
+	execTarget target.ExecutionTarget
+	cancelCtx  context.CancelFunc
+	normalizer *Normalizer
+	startedAt  time.Time
+	done       chan struct{}
+	// shutdown is set when the server (not the user) is ending the turn, so still-running
+	// subagents are recorded as interrupted/resumable instead of stopped, and the turn ends as
+	// cancelled with code server_restarted ("Interrupted by a server update", TON-145).
+	shutdown atomic.Bool
+	// runNode is the node (paired device, machine) the turn's processes run on, "" for the
+	// embedded node: a draining server generation keeps that node's socket (TON-145).
+	runNode string
+	// planDecided is set when the user decided this turn's plan while the turn was still live
+	// (parked on background subagents, a pending steer or the idle grace). DecidePlan stops the
+	// harness and finishTurn records the turn as completed (stop reason "plan_decided"), not
+	// cancelled: the plan was its result and the next turn takes over.
+	planDecided atomic.Bool
+	// carried: the turn's prompt already carries the prior conversation (TON-141), so a
+	// stale-session retry doesn't add it twice.
+	carried atomic.Bool
+	// planMode: the turn runs in plan mode (read-only). Only such a turn is ended early when its
+	// plan is decided; a normal-mode turn that proposed a plan is still doing work.
+	planMode bool
+	// heldPlanID: a plan this turn proposed and is holding for review (the agent entered plan
+	// mode on its own, then stopped at ExitPlanMode). Deciding that plan may end the turn too.
+	heldPlanID atomic.Value
+	// launched is closed once the async launch has either started the harness (active set)
+	// or given up; steers that arrive during launch wait on it.
+	launched     chan struct{}
+	launchedOnce sync.Once
+	// res holds the machine lease, gateway token and trace for the turn (nil for none).
+	res *turnResources
+	// gatewayErr stores structured admission errors captured from the model gateway mid-turn
+	// (e.g. 402 out_of_credits) so opaque CLI stderr still surfaces a friendly FundingNotice.
+	gwErrMu           sync.Mutex
+	gwErrCode         string
+	gwErrMessage      string
+	isCloudMachine    bool
+	usedPlatformRelay bool
+	// beforeRelease runs when the turn ends, before its resources are released (a cloud
+	// turn pushes its branch while it still holds the sandbox).
+	beforeRelease func()
+	// targetName is the computer the turn runs on; webSignIn is set when the turn carries the
+	// owner's web-signed-in subscription (not the computer's CLI login). Both shape route errors.
+	targetName string
+	webSignIn  bool
+	// nodeID is the device node the turn runs on ("" for cloud machines and the embedded node's
+	// default); a failure while that node is gone reads "device went offline" (TON-144).
+	nodeID string
+	// actingUser is the user the turn acts as (TurnActingUser): its route, turn token and MCP
+	// servers are that user's. Set when the slot is reserved and never changed.
+	actingUser string
+	// steerSources maps a steer id to who sent it, so the turn_steered event the harness emits
+	// when it consumes the steer carries the same source as the request.
+	steerMu          sync.Mutex
+	steerSources     map[string]*protocol.MessageSource
+	steerSourceOrder []*protocol.MessageSource
+	// steerIntents maps a steer id to the command it was sent as (TON-176), like steerSources.
+	steerIntents map[string]protocol.TurnIntent
+	// Messages sent while the turn prepares its project checkout (cloning, fetching, creating
+	// the worktree): queued here and folded into the prompt once the repository is ready.
+	pendMu   sync.Mutex
+	pendOpen bool
+	pending  []pendingSend
+}
+
+func (m *managedTurn) rememberSteerSource(steerID string, src *protocol.MessageSource) {
+	if m == nil || src == nil || strings.TrimSpace(steerID) == "" {
+		return
+	}
+	m.steerMu.Lock()
+	if m.steerSources == nil {
+		m.steerSources = make(map[string]*protocol.MessageSource)
+	}
+	m.steerSources[steerID] = src
+	seen := false
+	for _, existing := range m.steerSourceOrder {
+		if existing == src {
+			seen = true
+			break
+		}
+	}
+	if !seen {
+		m.steerSourceOrder = append(m.steerSourceOrder, src)
+	}
+	m.steerMu.Unlock()
+}
+
+// forgetSteerSource removes a recorded steer source when steering failed before the harness
+// accepted the steer (so a closing turn never claims a message that fell through to a new turn).
+func (m *managedTurn) forgetSteerSource(steerID string, src *protocol.MessageSource) {
+	if m == nil {
+		return
+	}
+	m.steerMu.Lock()
+	delete(m.steerSources, steerID)
+	delete(m.steerIntents, steerID)
+	if src != nil {
+		for i, existing := range m.steerSourceOrder {
+			if existing == src {
+				m.steerSourceOrder = append(m.steerSourceOrder[:i], m.steerSourceOrder[i+1:]...)
+				break
+			}
+		}
+	}
+	m.steerMu.Unlock()
+}
+
+// allSteerSources returns every steer source recorded on this turn in arrival order.
+func (m *managedTurn) allSteerSources() []*protocol.MessageSource {
+	if m == nil {
+		return nil
+	}
+	m.steerMu.Lock()
+	defer m.steerMu.Unlock()
+	if len(m.steerSourceOrder) == 0 {
+		return nil
+	}
+	out := make([]*protocol.MessageSource, len(m.steerSourceOrder))
+	copy(out, m.steerSourceOrder)
+	return out
+}
+
+func (m *managedTurn) rememberSteerIntent(steerID string, intent protocol.TurnIntent) {
+	if m == nil || intent == "" || strings.TrimSpace(steerID) == "" {
+		return
+	}
+	m.steerMu.Lock()
+	if m.steerIntents == nil {
+		m.steerIntents = make(map[string]protocol.TurnIntent)
+	}
+	m.steerIntents[steerID] = intent
+	m.steerMu.Unlock()
+}
+
+// steerIntent is the intent recorded for steerID or, failing that, for a merged steer.
+func (m *managedTurn) steerIntent(steerID string, merged []string) protocol.TurnIntent {
+	if m == nil {
+		return ""
+	}
+	m.steerMu.Lock()
+	defer m.steerMu.Unlock()
+	if v := m.steerIntents[strings.TrimSpace(steerID)]; v != "" {
+		return v
+	}
+	for _, id := range merged {
+		if v := m.steerIntents[strings.TrimSpace(id)]; v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// steerSource returns the source recorded for steerID, falling back to the first merged steer
+// that has one (Claude Code merges steers queued between tool calls into one message).
+func (m *managedTurn) steerSource(steerID string, merged []string) *protocol.MessageSource {
+	if m == nil {
+		return nil
+	}
+	m.steerMu.Lock()
+	defer m.steerMu.Unlock()
+	if src := m.steerSources[strings.TrimSpace(steerID)]; src != nil {
+		return src
+	}
+	for _, id := range merged {
+		if src := m.steerSources[strings.TrimSpace(id)]; src != nil {
+			return src
+		}
+	}
+	return nil
+}
+
+func (m *managedTurn) markLaunched() {
+	if m.launched == nil {
+		return
+	}
+	m.launchedOnce.Do(func() { close(m.launched) })
+}
+
+// turnLaunch carries what StartTurn resolved synchronously into the async launch.
+type turnLaunch struct {
+	m               *managedTurn
+	thread          protocol.Thread
+	turnRecord      protocol.TurnRecord
+	input           StartTurnInput
+	tgtCfg          protocol.ExecutionTarget
+	execTarget      target.ExecutionTarget
+	runner          harness.Runner
+	norm            *Normalizer
+	shouldAutoTitle bool
+}
+
+// turnResources are acquired during launch and released when the turn ends.
+type turnResources struct {
+	lease   machines.TurnLease
+	token   string
+	tokens  TurnTokenIssuer
+	traceID string
+	span    func(name string, start time.Time, err error, attrs map[string]any)
+	finish  func(status, errMsg string)
+	// cleanup runs when the turn ends (e.g. removing a placed Codex sign-in).
+	cleanup   []func(ctx context.Context)
+	releaseMu sync.Once
+}
+
+func (r *turnResources) addSpan(name string, start time.Time, err error, attrs map[string]any) {
+	if r != nil && r.span != nil {
+		r.span(name, start, err, attrs)
+	}
+}
+
+func (r *turnResources) release(status, errMsg string) {
+	if r == nil {
+		return
+	}
+	r.releaseMu.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if r.token != "" && r.tokens != nil {
+			r.tokens.RevokeTurnToken(ctx, r.token)
+		}
+		for _, fn := range r.cleanup {
+			// Each cleanup gets its own budget: a slow one never leaves the next one (the
+			// sandbox lease release) with an expired context.
+			cctx, ccancel := context.WithTimeout(context.Background(), 15*time.Second)
+			fn(cctx)
+			ccancel()
+		}
+		if r.lease != nil {
+			r.lease.Release(ctx)
+		}
+		if r.finish != nil {
+			r.finish(status, errMsg)
+		}
+	})
+}
+
+// releaseSlot frees the thread's active-turn slot held by m (no-op if another turn owns it).
+func (c *Coordinator) releaseSlot(m *managedTurn) {
+	c.mu.Lock()
+	if c.active[m.threadID] == m {
+		delete(c.active, m.threadID)
+	}
+	c.mu.Unlock()
+	m.markLaunched()
+	close(m.done)
+}
+
+// failLaunch ends a turn whose async launch failed or was cancelled before the harness started:
+// it records the terminal status, emits turn_failed / turn_cancelled and releases the slot.
+func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
+	ctx := context.Background()
+	l.m.cancelCtx()
+	// Messages queued during setup were never run: the composer takes them back, and chat
+	// connectors clear any typing reactions left on them (plus on a cancelled turn itself).
+	pendingDropped := l.m.drainPending()
+	if code == "" {
+		l.m.res.release("cancelled", "")
+	} else {
+		l.m.res.release("failed", launchErr.Error())
+	}
+	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	durMS := time.Since(l.m.startedAt).Milliseconds()
+	if code == "" {
+		cCode, cMsg, reason := "", "", "cancelled"
+		if l.m.shutdown.Load() {
+			cCode, cMsg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
+		}
+		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusCancelled, cCode, cMsg, &durMS)
+		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
+			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: reason, Code: cCode, Message: cMsg, CompletedAt: completedAt,
+		})
+		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusIdle)
+	} else {
+		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusFailed, code, launchErr.Error(), &durMS)
+		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
+			Type: "turn_failed", TurnID: l.turnRecord.ID, Code: code, Message: launchErr.Error(), CompletedAt: completedAt,
+		})
+		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusError)
+	}
+	if code != "" && !l.m.shutdown.Load() && !l.thread.IsCaptain && strings.TrimSpace(l.thread.CaptainID) != "" {
+		errText := ""
+		if launchErr != nil {
+			errText = launchErr.Error()
+		}
+		c.maybeNotifyCaptainCrewEvent(ctx, l.thread, "failed", errText)
+	}
+	c.releaseSlot(l.m)
+	c.broadcastThreadSnapshot(ctx, l.thread.ID)
+	c.cfgMu.RLock()
+	onFin := c.onTurnFinished
+	onFail := c.onLaunchFailed
+	c.cfgMu.RUnlock()
+	if onFin != nil {
+		onFin(l.thread.ID)
+	}
+	if onFail != nil && code != "" && !l.m.shutdown.Load() {
+		onFail(l.thread, l.turnRecord, code, launchErr)
+	}
+	if !l.m.shutdown.Load() {
+		var droppedSources []*protocol.MessageSource
+		if code == "" && l.turnRecord.Source != nil {
+			droppedSources = append(droppedSources, l.turnRecord.Source)
+		}
+		for _, p := range pendingDropped {
+			if p.source != nil {
+				droppedSources = append(droppedSources, p.source)
+			}
+		}
+		c.notifyMessagesDropped(l.thread, droppedSources, false, "")
+	}
+	if !l.m.shutdown.Load() {
+		c.afterWorkstreamTurn(l.thread)
+	}
+}
