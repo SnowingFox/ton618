@@ -154,7 +154,6 @@ server/internal/target/target.go 604
 server/internal/telemetry/query.go 911
 server/internal/turn/bot_wake.go 808
 server/internal/turn/checkout_status.go 754
-server/internal/turn/cloud.go 1395
 server/internal/turn/cloud_sync.go 890
 server/internal/turn/continuity.go 997
 server/internal/turn/coordinator_test.go 1565
