@@ -44,12 +44,25 @@ type BotConfig struct {
 	BranchPrefix       string            `json:"branchPrefix,omitempty"`
 	PRDefaultDraft     *bool             `json:"prDefaultDraft,omitempty"`
 	AutoWakeOnCrewDone *bool             `json:"autoWakeOnCrewDone,omitempty"`
+	// AutoSaveUploadsToDrive mirrors images and files pasted/uploaded in this captain (or
+	// workstream) thread into Captain Drive under owner/YYYY-MM-DD/<name>. Unset (nil) defaults
+	// to true (TON-239).
+	AutoSaveUploadsToDrive *bool         `json:"autoSaveUploadsToDrive,omitempty"`
 	EnvVars            map[string]string `json:"envVars,omitempty"`
 	// ChatLayout is how the captain's conversation is drawn: "" (transcript) or "chat"
 	// (avatars, steps folded after the answer). Workstreams default to chat (TON-228).
 	ChatLayout string `json:"chatLayout,omitempty"`
 	// Workstream holds a workstream's goal and template (TON-228); nil for personal captains.
 	Workstream *WorkstreamConfig `json:"workstream,omitempty"`
+}
+
+// AutoSaveUploadsToDrive reports whether images/files pasted into a captain (or workstream) thread
+// should be saved automatically to Captain Drive under owner/YYYY-MM-DD/<name>. Defaults to true.
+func AutoSaveUploadsToDrive(bot Thread) bool {
+	if bot.BotConfig != nil && bot.BotConfig.AutoSaveUploadsToDrive != nil {
+		return *bot.BotConfig.AutoSaveUploadsToDrive
+	}
+	return true
 }
 
 // BotFileCategory classifies a workspace file in a bot's home folder.

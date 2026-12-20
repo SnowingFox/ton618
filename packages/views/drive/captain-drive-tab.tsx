@@ -74,14 +74,19 @@ import {
 import { formatRelativeTime } from "../common/format";
 import {
   MAX_DRIVE_TEXT_PREVIEW_BYTES,
+  OWNER_UPLOADS_DIR,
   buildDriveBreadcrumbs,
   classifyDriveEntry,
   driveCodeLanguage,
+  driveEntryDisplayName,
   driveExtensionBadge,
   driveMarkdownSnippet,
   driveParentPath,
   driveQuotaRatio,
   formatDriveBytes,
+  isOwnerUploadsEntry,
+  isVirtualOwnerUploadsEntry,
+  withOwnerUploadsFolder,
 } from "./drive-model";
 
 export interface CaptainDriveTabProps {
@@ -922,6 +927,19 @@ export function CaptainDriveTab({
   const deleteMutation = useDeleteDriveEntry();
 
   const entries = listQuery.data?.entries ?? [];
+  const isMissingOwnerDir =
+    currentDir === OWNER_UPLOADS_DIR &&
+    !trimmedQuery &&
+    Boolean(listQuery.error) &&
+    ((listQuery.error as { status?: number })?.status === 404 ||
+      /not found/i.test(listQuery.error?.message ?? ""));
+  const visibleEntries = React.useMemo(
+    () =>
+      !trimmedQuery && currentDir === "" && listQuery.data
+        ? withOwnerUploadsFolder(entries, captainId)
+        : entries,
+    [trimmedQuery, currentDir, listQuery.data, entries, captainId],
+  );
   const breadcrumbs = React.useMemo(() => buildDriveBreadcrumbs(currentDir), [currentDir]);
 
   const uploadFiles = React.useCallback(
@@ -1312,7 +1330,7 @@ export function CaptainDriveTab({
           <div className="min-h-0 flex-1 overflow-y-auto">
             {listQuery.isLoading ? (
               <DriveBrowserSkeleton mode={viewMode} />
-            ) : listQuery.error ? (
+            ) : listQuery.error && !isMissingOwnerDir ? (
               <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center">
                 <p className="text-label font-medium text-foreground">Couldn't load Drive</p>
                 <p className="text-caption text-muted-foreground-2">{listQuery.error.message}</p>
@@ -1320,7 +1338,7 @@ export function CaptainDriveTab({
                   Retry
                 </Button>
               </div>
-            ) : entries.length === 0 ? (
+            ) : visibleEntries.length === 0 ? (
               <div
                 data-slot="drive-empty-state"
                 className="flex flex-col items-center justify-center gap-2.5 px-5 py-12 text-center"
@@ -1332,14 +1350,18 @@ export function CaptainDriveTab({
                   <p className="text-label font-medium text-foreground">
                     {trimmedQuery
                       ? "No matching artifacts"
-                      : currentDir
-                        ? "This folder is empty"
-                        : "Captain Drive is empty"}
+                      : currentDir === OWNER_UPLOADS_DIR
+                        ? "No owner uploads yet"
+                        : currentDir
+                          ? "This folder is empty"
+                          : "Captain Drive is empty"}
                   </p>
                   <p className="max-w-[260px] text-caption text-muted-foreground-2">
                     {trimmedQuery
                       ? `Nothing matched "${trimmedQuery}".`
-                      : "Drop images or reports here, or upload from an agent with ton drive put."}
+                      : currentDir === OWNER_UPLOADS_DIR
+                        ? "Images and files pasted into this captain's chat land here automatically under owner/YYYY-MM-DD/."
+                        : "Drop images or reports here, or upload from an agent with ton drive put."}
                   </p>
                 </div>
                 {!trimmedQuery && canEdit && (
@@ -1359,9 +1381,12 @@ export function CaptainDriveTab({
                 data-slot="drive-grid"
                 className="grid grid-cols-[repeat(auto-fill,minmax(126px,1fr))] gap-2 p-3"
               >
-                {entries.map((entry) => {
+                {visibleEntries.map((entry) => {
                   const cat = classifyDriveEntry(entry);
                   const isFolder = cat === "folder";
+                  const isOwnerFolder = isOwnerUploadsEntry(entry);
+                  const isVirtual = isVirtualOwnerUploadsEntry(entry);
+                  const displayName = driveEntryDisplayName(entry);
                   const thumbSrc =
                     cat === "image"
                       ? api.driveFileUrl(captainId, entry.path, {
@@ -1373,6 +1398,7 @@ export function CaptainDriveTab({
                     <div
                       key={entry.id}
                       data-slot="drive-grid-card"
+                      data-owner-uploads={isOwnerFolder ? "true" : undefined}
                       className="group relative flex flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/60 transition-[border-color,background-color] duration-150 hover:border-border-2 hover:bg-card"
                     >
                       <button
@@ -1386,7 +1412,7 @@ export function CaptainDriveTab({
                             setSelectedVersion(null);
                           }
                         }}
-                        title={entry.path}
+                        title={isOwnerFolder ? `${displayName} (owner/)` : entry.path}
                         className="flex flex-1 cursor-pointer flex-col text-left outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
                       >
                         <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-secondary/40">
@@ -1424,28 +1450,34 @@ export function CaptainDriveTab({
                         </div>
                         <div className="flex flex-col gap-0.5 px-2 py-1.5">
                           <span className="truncate text-caption font-medium text-foreground">
-                            {entry.name}
+                            {displayName}
                           </span>
                           <span className="truncate text-micro text-muted-foreground-3 tabular-nums">
-                            {isFolder
-                              ? formatRelativeTime(entry.updatedAt)
-                              : `${formatDriveBytes(entry.sizeBytes)} · ${formatRelativeTime(entry.updatedAt)}`}
+                            {isOwnerFolder
+                              ? entry.updatedAt
+                                ? `owner/ · ${formatRelativeTime(entry.updatedAt)}`
+                                : "owner/"
+                              : isFolder
+                                ? formatRelativeTime(entry.updatedAt)
+                                : `${formatDriveBytes(entry.sizeBytes)} · ${formatRelativeTime(entry.updatedAt)}`}
                           </span>
                         </div>
                       </button>
 
                       {/* Quiet hover menu */}
-                      <div className="absolute top-1 right-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-                        <EntryActionMenu
-                          captainId={captainId}
-                          entry={entry}
-                          canEdit={canEdit}
-                          onCopyLink={handleCopyEntryLink}
-                          onCopyMarkdown={handleCopyEntryMarkdown}
-                          onMove={openMoveDialog}
-                          onDelete={handleDeleteEntry}
-                        />
-                      </div>
+                      {!isVirtual && (
+                        <div className="absolute top-1 right-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                          <EntryActionMenu
+                            captainId={captainId}
+                            entry={entry}
+                            canEdit={canEdit}
+                            onCopyLink={handleCopyEntryLink}
+                            onCopyMarkdown={handleCopyEntryMarkdown}
+                            onMove={openMoveDialog}
+                            onDelete={handleDeleteEntry}
+                          />
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1455,9 +1487,12 @@ export function CaptainDriveTab({
                 data-slot="drive-list"
                 className="flex flex-col divide-y-[0.5px] divide-border-1/70 px-2 py-1.5"
               >
-                {entries.map((entry) => {
+                {visibleEntries.map((entry) => {
                   const cat = classifyDriveEntry(entry);
                   const isFolder = cat === "folder";
+                  const isOwnerFolder = isOwnerUploadsEntry(entry);
+                  const isVirtual = isVirtualOwnerUploadsEntry(entry);
+                  const displayName = driveEntryDisplayName(entry);
                   const thumbSrc =
                     cat === "image"
                       ? api.driveFileUrl(captainId, entry.path, {
@@ -1469,6 +1504,7 @@ export function CaptainDriveTab({
                     <div
                       key={entry.id}
                       data-slot="drive-list-row"
+                      data-owner-uploads={isOwnerFolder ? "true" : undefined}
                       className="group flex h-10 items-center gap-2 rounded-md px-1.5 transition-colors hover:bg-row-hover"
                     >
                       <button
@@ -1482,7 +1518,7 @@ export function CaptainDriveTab({
                             setSelectedVersion(null);
                           }
                         }}
-                        title={entry.path}
+                        title={isOwnerFolder ? `${displayName} (owner/)` : entry.path}
                         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
                       >
                         {thumbSrc ? (
@@ -1504,7 +1540,7 @@ export function CaptainDriveTab({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span className="truncate text-caption font-medium text-foreground">
-                              {trimmedQuery ? entry.path : entry.name}
+                              {trimmedQuery ? entry.path : displayName}
                             </span>
                             {!isFolder && entry.version > 1 && (
                               <span className="shrink-0 rounded-[4px] bg-secondary px-1 py-px font-mono text-[10px] leading-none text-muted-foreground-2 tabular-nums">
@@ -1512,42 +1548,50 @@ export function CaptainDriveTab({
                               </span>
                             )}
                           </div>
-                          {entry.authorName && (
+                          {isOwnerFolder ? (
+                            <div className="truncate font-mono text-micro text-muted-foreground-3">
+                              owner/
+                            </div>
+                          ) : entry.authorName ? (
                             <div className="truncate text-micro text-muted-foreground-3">
                               {entry.authorName}
                             </div>
-                          )}
+                          ) : null}
                         </div>
                         <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
                           {isFolder ? "Folder" : formatDriveBytes(entry.sizeBytes)}
                         </span>
-                        <span className="hidden shrink-0 text-micro text-muted-foreground-3 tabular-nums sm:inline">
-                          {formatRelativeTime(entry.updatedAt)}
-                        </span>
+                        {entry.updatedAt && (
+                          <span className="hidden shrink-0 text-micro text-muted-foreground-3 tabular-nums sm:inline">
+                            {formatRelativeTime(entry.updatedAt)}
+                          </span>
+                        )}
                       </button>
 
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-                        {!isFolder && (
-                          <button
-                            type="button"
-                            aria-label={`Copy link for ${entry.name}`}
-                            title="Copy link"
-                            onClick={() => void handleCopyEntryLink(entry)}
-                            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
-                          >
-                            <Link2 className="size-3" />
-                          </button>
-                        )}
-                        <EntryActionMenu
-                          captainId={captainId}
-                          entry={entry}
-                          canEdit={canEdit}
-                          onCopyLink={handleCopyEntryLink}
-                          onCopyMarkdown={handleCopyEntryMarkdown}
-                          onMove={openMoveDialog}
-                          onDelete={handleDeleteEntry}
-                        />
-                      </div>
+                      {!isVirtual && (
+                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                          {!isFolder && (
+                            <button
+                              type="button"
+                              aria-label={`Copy link for ${entry.name}`}
+                              title="Copy link"
+                              onClick={() => void handleCopyEntryLink(entry)}
+                              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
+                            >
+                              <Link2 className="size-3" />
+                            </button>
+                          )}
+                          <EntryActionMenu
+                            captainId={captainId}
+                            entry={entry}
+                            canEdit={canEdit}
+                            onCopyLink={handleCopyEntryLink}
+                            onCopyMarkdown={handleCopyEntryMarkdown}
+                            onMove={openMoveDialog}
+                            onDelete={handleDeleteEntry}
+                          />
+                        </div>
+                      )}
                     </div>
                   );
                 })}

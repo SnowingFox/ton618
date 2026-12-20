@@ -332,6 +332,8 @@ function GeneralPane({
 
       <OrganizeSection captain={captain} canEdit={canEdit} />
 
+      <DriveSection captain={captain} canEdit={canEdit} />
+
       {(canEdit || canArchive || canDelete) && (
         <RemoveSection captain={captain} canEdit={canEdit} canArchive={canArchive} canDelete={canDelete} />
       )}
@@ -359,6 +361,50 @@ function OrganizeSection({ captain, canEdit }: { captain: CaptainCard; canEdit: 
                   { onError: (err) => toast.error(err.message) },
                 )
               }
+            />
+          }
+        />
+      </SettingsCard>
+    </PaneSection>
+  );
+}
+
+function DriveSection({ captain, canEdit }: { captain: CaptainCard; canEdit: boolean }): React.JSX.Element {
+  const updateCaptain = useUpdateCaptain();
+  const saved = captain.botConfig?.autoSaveUploadsToDrive ?? true;
+  const [optimistic, setOptimistic] = React.useState<boolean | null>(null);
+  const checked = optimistic ?? saved;
+
+  return (
+    <PaneSection label="Drive">
+      <SettingsCard data-slot="captain-settings-drive-card">
+        <SettingsRow
+          size="roomy"
+          title="Save uploads to Drive"
+          description="Automatically save pasted images and files to owner/YYYY-MM-DD/ in Captain Drive"
+          control={
+            <Switch
+              aria-label="Save uploads to Drive"
+              checked={checked}
+              disabled={!canEdit || updateCaptain.isPending}
+              onCheckedChange={(next) => {
+                setOptimistic(next);
+                updateCaptain.mutate(
+                  {
+                    id: captain.id,
+                    patch: {
+                      botConfig: {
+                        ...(captain.botConfig ?? {}),
+                        autoSaveUploadsToDrive: next,
+                      },
+                    },
+                  },
+                  {
+                    onSettled: () => setOptimistic(null),
+                    onError: (err) => toast.error(err.message || "Couldn’t update Drive setting"),
+                  },
+                );
+              }}
             />
           }
         />

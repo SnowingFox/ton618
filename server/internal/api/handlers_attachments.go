@@ -761,6 +761,16 @@ func (s *Server) resolveUploadedAttachments(
 	if status != 0 {
 		return nil, status, code, msg
 	}
+	// Never trust client-supplied DrivePath; only saveOwnerAttachmentsToDrive sets it.
+	for i := range atts {
+		if atts[i].DrivePath != "" {
+			atts = append([]protocol.TurnAttachment(nil), atts...)
+			for j := i; j < len(atts); j++ {
+				atts[j].DrivePath = ""
+			}
+			break
+		}
+	}
 	hasBlob := false
 	for _, a := range atts {
 		if strings.TrimSpace(a.BlobID) != "" {

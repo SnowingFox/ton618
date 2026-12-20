@@ -482,7 +482,11 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	if strings.TrimSpace(in.InitialMessage) != "" && s.coordinator != nil {
+	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
+		if boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments); status == 0 {
+			in.Attachments = boundAtts
+		}
+		in.Attachments = s.saveOwnerAttachmentsToDrive(ctx, r, created, in.Attachments)
 		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
 			Message:     in.InitialMessage,
 			Attachments: in.Attachments,

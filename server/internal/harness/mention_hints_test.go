@@ -81,3 +81,13 @@ func TestFormatPromptLeadsWithMentionToken(t *testing.T) {
 		t.Fatalf("steer content missing the captain line: %#v", content)
 	}
 }
+
+func TestFormatPromptIncludesSavedDrivePaths(t *testing.T) {
+	got := harness.FormatPromptWithFileAttachments("check these inputs", []protocol.TurnAttachment{
+		{ID: "img-1", Kind: "image", Name: "shot.png", MimeType: "image/png", DrivePath: "owner/2026-12-20/shot.png"},
+		{ID: "f-1", Kind: "file", Name: "spec.pdf", MimeType: "application/pdf", DrivePath: "owner/2026-12-20/spec.pdf"},
+	})
+	if !strings.Contains(got, "Saved in Captain Drive: owner/2026-12-20/shot.png, owner/2026-12-20/spec.pdf") {
+		t.Fatalf("expected Drive paths hint in formatted prompt, got:\n%s", got)
+	}
+}

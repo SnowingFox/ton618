@@ -1,10 +1,10 @@
 import type { HelpCommand } from './types';
 
 const DRIVE_NOTE =
-  "Captain Drive is a captain's shared, versioned, content-addressed artifact store (images, screenshots, reports, PDFs) backed by the server's storage provider. Artifacts in Drive survive stateless cloud sandbox reclaim and appear in the captain's Overview card and Drive tab.";
+  "Captain Drive is the shared context between an owner, a captain (or workstream), and all of its crew: versioned, content-addressed briefs, owner uploads (`owner/YYYY-MM-DD/`), renders, and reports that survive stateless cloud sandbox reclaim and appear in the captain's Overview card and Drive tab.";
 
 const DRIVE_WORKFLOW =
-  "Workflow: upload a render or report with `ton drive put <local> [<path>]` -> embed the returned `/api/drive/...` link in your reply (`![alt](/api/drive/...)` or `[report](/api/drive/...)`) so your owner always sees it inline, even after cloud sandboxes shut down. In cloud sandboxes, `/workspace/.drive` also syncs both ways automatically at turn end and before reclaim.";
+  "Workflow: read briefs and owner inputs with `ton drive ls` / `ton drive get <path>`; upload deliverables with `ton drive put <local> [<path>]` and embed the returned `/api/drive/...` link (`![alt](/api/drive/...)` or `[report](/api/drive/...)`). In cloud sandboxes, `/workspace/.drive` also syncs both ways automatically at turn end and before reclaim.";
 
 export const DRIVE_GROUP_COMMAND: HelpCommand = {
   name: 'drive',
@@ -61,7 +61,8 @@ export const DRIVE_GROUP_COMMAND: HelpCommand = {
   options: [],
   notes: [
     'Per-file limit is 100 MiB; workspace storage quotas are enforced on deduplicated content.',
-    'Both the captain and its crew threads default to the same captain Drive via $TON618_CAPTAIN_ID.',
+    'Both the captain and its crew threads default to the parent captain Drive without `--captain` (via `$TON618_CAPTAIN_ID` or by looking up `$TON618_THREAD_ID`).',
+    'Images and files pasted into a captain or workstream chat are saved automatically under `owner/YYYY-MM-DD/<name>` (toggle in Captain settings).',
     'In cloud sandboxes, `/workspace/.drive` syncs automatically with Captain Drive at turn start, turn end, and before idle reclaim.',
     'Alias: "drv" (e.g. `ton drv ls`).',
   ],

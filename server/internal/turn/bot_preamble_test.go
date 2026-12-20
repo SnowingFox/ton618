@@ -113,6 +113,11 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 	if !strings.Contains(got, BotDriveTool) {
 		t.Errorf("preamble missing Drive tool guidance")
 	}
+	for _, want := range []string{"shared context", "ton drive ls", "owner/", "briefs/", "ton drive put"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("captain preamble Drive guidance missing %q:\n%s", want, BotDriveTool)
+		}
+	}
 	if !strings.Contains(got, "`crew-9` \"Fix flake\" [running, codex, crew:yours]") {
 		t.Fatalf("fleet snapshot should keep BuildCaptainSystemBrief's thread lines:\n%s", got)
 	}
@@ -571,6 +576,19 @@ func TestBuildWorkspaceCLIBriefCrewAndConditionalStackLine(t *testing.T) {
 	crew := BuildWorkspaceCLIBrief(protocol.Thread{ID: "c-1", CaptainID: "bot-1", Branch: "b", WorktreePath: "/w"}, "http://x")
 	if !strings.Contains(crew, "open a PR with `ton prs create` when appropriate (unless told otherwise)") {
 		t.Fatalf("crew brief should offer PR as default when appropriate, not a rigid mandate:\n%s", crew)
+	}
+	for _, want := range []string{
+		"Captain Drive is shared context",
+		"defaults to your captain without `--captain`",
+		"`ton drive ls`",
+		"`ton drive get <path>`",
+		"`ton drive put <local> [<path>]`",
+		"`owner/`",
+		"`briefs/`",
+	} {
+		if !strings.Contains(crew, want) {
+			t.Errorf("crew brief missing %q:\n%s", want, crew)
+		}
 	}
 	if strings.Contains(crew, CrewStackLine) {
 		t.Fatalf("unstacked crew branch must not carry CrewStackLine:\n%s", crew)

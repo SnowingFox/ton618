@@ -253,7 +253,14 @@ func (s *Server) canReadCaptainDriveForImage(r *http.Request, workspaceID, capta
 		return false
 	}
 	p := auth.FromContext(r.Context())
-	return s.canAccessThread(p, bot) || s.turnThreadOwnsCaptainDrive(r, bot.ID)
+	if p.Kind == auth.PrincipalTurn {
+		if s.turnThreadOwnsCaptainDrive(r, bot) {
+			return true
+		}
+		own, ok := s.effectiveDriveCallerThread(r.Context(), p.ThreadID)
+		return ok && drive.CanShareCaptainDrive(own, bot) && s.canAccessThread(p, bot)
+	}
+	return s.canAccessThread(p, bot)
 }
 
 // tryServeDriveFallbackImage serves an image from Captain Drive when imgPath points inside

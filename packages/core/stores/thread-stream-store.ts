@@ -340,6 +340,19 @@ function closeOpenTurnStreams(
   };
 }
 
+function attachmentsDrivePathsEqual(
+  a: readonly TurnAttachment[] | undefined,
+  b: readonly TurnAttachment[] | undefined,
+): boolean {
+  const lenA = a?.length ?? 0;
+  const lenB = b?.length ?? 0;
+  if (lenA !== lenB) return false;
+  for (let i = 0; i < lenA; i += 1) {
+    if ((a?.[i]?.drivePath ?? "") !== (b?.[i]?.drivePath ?? "")) return false;
+  }
+  return true;
+}
+
 function isTurnUnchanged(a: TurnRecord | undefined, b: TurnRecord): boolean {
   if (!a) return false;
   return (
@@ -354,7 +367,7 @@ function isTurnUnchanged(a: TurnRecord | undefined, b: TurnRecord): boolean {
     a.usage?.outputTokens === b.usage?.outputTokens &&
     a.usage?.totalTokens === b.usage?.totalTokens &&
     (a.steers?.length ?? 0) === (b.steers?.length ?? 0) &&
-    (a.attachments?.length ?? 0) === (b.attachments?.length ?? 0)
+    attachmentsDrivePathsEqual(a.attachments, b.attachments)
   );
 }
 
@@ -412,7 +425,7 @@ function isBlockUnchanged(a: ChatBlock | undefined, b: ChatBlock): boolean {
       return (
         b.kind === "steer" &&
         a.text === b.text &&
-        (a.attachments?.length ?? 0) === (b.attachments?.length ?? 0)
+        attachmentsDrivePathsEqual(a.attachments, b.attachments)
       );
     case "diff":
       return b.kind === "diff" && a.files.length === b.files.length;

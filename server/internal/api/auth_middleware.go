@@ -12,6 +12,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
@@ -372,18 +373,31 @@ func (s *Server) turnScope(ctx context.Context, p auth.Principal) TurnScope {
 		if !ok {
 			return false
 		}
+		if strings.TrimSpace(self.ParentThreadID) != "" {
+			parent, ok := s.sideThreadParent(ctx, self)
+			if !ok {
+				return false
+			}
+			self = parent
+		}
 		captainID := strings.TrimSpace(captainRef)
 		if captainID == "" {
 			return false
 		}
-		if self.ID == captainID || self.CaptainID == captainID || self.IntegrationBotID == captainID {
+		if self.ID == captainID && self.IsCaptain {
 			return true
 		}
 		bot, err := s.db.GetThreadByIDOrCode(ctx, self.WorkspaceID, captainID)
 		if err != nil || !bot.IsCaptain || bot.WorkspaceID != self.WorkspaceID {
 			return false
 		}
-		return self.ID == bot.ID || self.CaptainID == bot.ID || self.IntegrationBotID == bot.ID
+		if self.ID == bot.ID {
+			return true
+		}
+		if self.CaptainID != bot.ID && self.IntegrationBotID != bot.ID {
+			return false
+		}
+		return drive.CanShareCaptainDrive(self, bot)
 	}
 	return sc
 }

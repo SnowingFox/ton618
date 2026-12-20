@@ -284,8 +284,12 @@ func withMentionToken(line, token string) string {
 func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAttachment) string {
 	var refs []string
 	var mentions []string
+	var drivePaths []string
 	for _, att := range attachments {
 		kind := strings.ToLower(strings.TrimSpace(att.Kind))
+		if dp := strings.TrimSpace(att.DrivePath); dp != "" && (kind == "image" || kind == "file") {
+			drivePaths = append(drivePaths, dp)
+		}
 		if kind == "image" || kind == "skill" {
 			continue
 		}
@@ -302,12 +306,23 @@ func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAtt
 			refs = append(refs, name)
 		}
 	}
+	if len(refs) == 0 && len(mentions) == 0 && len(drivePaths) == 0 {
+		return text
+	}
 	out := strings.TrimSpace(text)
 	if len(refs) > 0 {
 		if out == "" {
 			out = strings.Join(refs, " ")
 		} else {
 			out += "\n\n" + strings.Join(refs, "\n")
+		}
+	}
+	if len(drivePaths) > 0 {
+		block := "Saved in Captain Drive: " + strings.Join(drivePaths, ", ")
+		if out == "" {
+			out = block
+		} else {
+			out += "\n\n" + block
 		}
 	}
 	if len(mentions) > 0 {
@@ -317,9 +332,6 @@ func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAtt
 		} else {
 			out += "\n\n" + block
 		}
-	}
-	if len(refs) == 0 && len(mentions) == 0 {
-		return text
 	}
 	return out
 }

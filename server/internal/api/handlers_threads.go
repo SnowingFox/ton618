@@ -686,6 +686,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		if boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments); status == 0 {
 			in.Attachments = boundAtts
 		}
+		in.Attachments = s.saveOwnerAttachmentsToDrive(ctx, r, created, in.Attachments)
 		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
 			Message:     in.InitialMessage,
 			Attachments: in.Attachments,
@@ -1635,6 +1636,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	in.Attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, in.Attachments)
 	input := turn.StartTurnInput{
 		Message:        in.Message,
 		Attachments:    in.Attachments,
@@ -1866,6 +1868,9 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	if in.RouteID != thread.RouteID && !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
 		return
 	}
+	if attachmentsProvided && len(attachments) > 0 {
+		attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, attachments)
+	}
 	rec, err := s.coordinator.EditTurn(r.Context(), threadID, turnID, in.Message, turn.StartTurnInput{
 		Attachments:         attachments,
 		AttachmentsProvided: attachmentsProvided,
@@ -1917,7 +1922,8 @@ func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
+	thread, ok := s.loadWritableRunnableThread(w, r, threadID)
+	if !ok {
 		return
 	}
 	var in struct {
@@ -1943,6 +1949,7 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
 	}
+	in.Attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, in.Attachments)
 	steerCtx := turn.WithSteerIntent(r.Context(), protocol.NormalizeTurnIntent(in.Intent))
 	receipt, err := s.coordinator.SteerTurnWithAttachments(steerCtx, threadID, in.Text, in.Attachments)
 	if err != nil {

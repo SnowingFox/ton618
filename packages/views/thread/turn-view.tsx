@@ -81,6 +81,7 @@ import { SetupEnvironmentLine, SetupErrorLine } from "./setup-environment-block"
 import { CloudStartFailedLine, SandboxStatusLine, isCloudStartFailure } from "./cloud-transcript-lines";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
+import { SavedToDriveChip } from "./saved-to-drive-chip";
 import { ActionCardRow } from "./action-card-row";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
@@ -334,14 +335,17 @@ export function AttachmentThumbnailImage({
  */
 export function AttachmentThumbnails({
   attachments,
+  onOpenDrivePath,
 }: {
   attachments: readonly TurnAttachment[];
+  onOpenDrivePath?: (drivePath: string) => void;
 }): React.JSX.Element | null {
   const [openId, setOpenId] = React.useState<string | null>(null);
   const images = attachments.filter((a) => a.kind === "image" && a.dataUrl);
   const files = attachments.filter(isFileCardAttachment);
+  const hasSavedDrive = attachments.some((a) => Boolean(a.drivePath?.trim()));
   const open = images.find((a) => a.id === openId);
-  if (images.length === 0 && files.length === 0) return null;
+  if (images.length === 0 && files.length === 0 && !hasSavedDrive) return null;
   return (
     <>
       {images.length > 0 && (
@@ -372,6 +376,12 @@ export function AttachmentThumbnails({
             </span>
           ))}
         </div>
+      )}
+      {hasSavedDrive && (
+        <SavedToDriveChip
+          attachments={attachments}
+          onOpenDrivePath={onOpenDrivePath}
+        />
       )}
       <Dialog open={open !== undefined} onOpenChange={(next) => !next && setOpenId(null)}>
         <DialogContent
@@ -755,6 +765,7 @@ export const TurnView = React.memo(function TurnView({
           size: att.size,
           path: att.path,
           ...(att.blobId ? { blobId: att.blobId } : {}),
+          ...(att.drivePath ? { drivePath: att.drivePath } : {}),
         };
       }
       return att;
@@ -834,6 +845,13 @@ export const TurnView = React.memo(function TurnView({
   };
 
   const api = useApi();
+  const handleOpenDrivePath = React.useCallback(
+    (drivePath: string) => {
+      getWorkspacePanelStore().openDriveFile(threadId, drivePath, { isBot: true });
+      useShellStore.getState().setBotWorkspacePanelOpen(threadId, true);
+    },
+    [threadId],
+  );
   const handleUrlClick = React.useCallback(
     (url: string) => {
       const driveRef = parseDriveFileHref(url);
@@ -1247,7 +1265,10 @@ export const TurnView = React.memo(function TurnView({
                 className={chatBubbleClass(chatSender.isYou)}
               >
                 {turn.attachments && turn.attachments.length > 0 && (
-                  <AttachmentThumbnails attachments={turn.attachments} />
+                  <AttachmentThumbnails
+                    attachments={turn.attachments}
+                    onOpenDrivePath={handleOpenDrivePath}
+                  />
                 )}
                 {(turn.planMode || outcomeCommand || userMessageText) && (
                   <CollapsibleMessageText>
@@ -1278,7 +1299,10 @@ export const TurnView = React.memo(function TurnView({
                 className="max-w-full rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
               >
                 {turn.attachments && turn.attachments.length > 0 && (
-                  <AttachmentThumbnails attachments={turn.attachments} />
+                  <AttachmentThumbnails
+                    attachments={turn.attachments}
+                    onOpenDrivePath={handleOpenDrivePath}
+                  />
                 )}
                 {(turn.planMode || outcomeCommand || userMessageText) && (
                   <CollapsibleMessageText>
@@ -1776,6 +1800,7 @@ export const TurnView = React.memo(function TurnView({
                         {steerAttachments.length > 0 && (
                           <AttachmentThumbnails
                             attachments={steerAttachments}
+                            onOpenDrivePath={handleOpenDrivePath}
                           />
                         )}
                         {steerText && (

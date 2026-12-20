@@ -1383,7 +1383,10 @@ type TurnAttachment struct {
 	DataURL  string `json:"dataUrl,omitempty"`
 	// BlobID references a server-uploaded attachment in blobstore (POST /api/attachments/upload).
 	BlobID string `json:"blobId,omitempty"`
-	Size   *int64 `json:"size,omitempty"`
+	// DrivePath is the Captain Drive relative path (e.g. "owner/2026-12-20/shot.png") when this
+	// attachment was automatically saved to Captain Drive (TON-239).
+	DrivePath string `json:"drivePath,omitempty"`
+	Size      *int64 `json:"size,omitempty"`
 }
 
 // UploadedAttachment records metadata and workspace/user ownership for a blob-backed

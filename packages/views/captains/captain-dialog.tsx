@@ -496,6 +496,9 @@ export function CaptainForm({
   const [autoWakeOnCrewDone, setAutoWakeOnCrewDone] = React.useState<boolean>(
     existing?.botConfig?.autoWakeOnCrewDone ?? true,
   );
+  const [autoSaveUploadsToDrive, setAutoSaveUploadsToDrive] = React.useState<boolean>(
+    existing?.botConfig?.autoSaveUploadsToDrive ?? true,
+  );
 
   // Add project sub-dialog & edit-mode delete confirmation
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
@@ -535,6 +538,7 @@ export function CaptainForm({
       setChatLayout(cfg.chatLayout === "chat");
       setPrDefaultDraft(Boolean(cfg.prDefaultDraft));
       setAutoWakeOnCrewDone(cfg.autoWakeOnCrewDone ?? true);
+      setAutoSaveUploadsToDrive(cfg.autoSaveUploadsToDrive ?? true);
     }
   }, [existing, resolveInitialRuntime]);
 
@@ -726,6 +730,7 @@ export function CaptainForm({
       branchPrefix: branchPrefix.trim() || "ton618",
       prDefaultDraft,
       autoWakeOnCrewDone,
+      autoSaveUploadsToDrive,
     };
   };
 
@@ -1291,6 +1296,17 @@ export function CaptainForm({
                           size="sm"
                           checked={autoWakeOnCrewDone}
                           onCheckedChange={setAutoWakeOnCrewDone}
+                        />
+                      </DialogRow>
+
+                      <DialogRow
+                        label="Save uploads to Drive"
+                        hint="Save pasted images & files to owner/YYYY-MM-DD/"
+                      >
+                        <Switch
+                          size="sm"
+                          checked={autoSaveUploadsToDrive}
+                          onCheckedChange={setAutoSaveUploadsToDrive}
                         />
                       </DialogRow>
                     </div>

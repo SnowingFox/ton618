@@ -15,6 +15,7 @@ import { writeJson, writeLine } from '../cli/ai-output';
 import { SilentError } from '../errors';
 import {
   resolveCaptainRef,
+  resolveCurrentThreadId,
   type GlobalCliOptions,
   type TonCommandRuntime,
 } from '../runtime';
@@ -68,17 +69,53 @@ export function formatDriveMarkdownLink(
   return isDriveImage(name, mimeType) ? `![${label}](${url})` : `[${label}](${url})`;
 }
 
+const resolveParentCaptainFromThread = async (
+  client: ReturnType<TonCommandRuntime['createClient']>,
+  threadId: string,
+): Promise<string | undefined> => {
+  const pick = (th: {
+    id: string;
+    isCaptain?: boolean;
+    integrationBotId?: string;
+    captainId?: string;
+  }) => {
+    if (th.isCaptain) return th.id;
+    return th.integrationBotId?.trim() || th.captainId?.trim() || undefined;
+  };
+  const detail = await client.getThread(threadId, undefined, { limitTurns: 1 });
+  const direct = pick(detail.thread);
+  if (direct) return direct;
+  const parentId = detail.thread.parentThreadId?.trim();
+  if (!parentId) return undefined;
+  const parentDetail = await client.getThread(parentId, undefined, { limitTurns: 1 });
+  return pick(parentDetail.thread);
+};
+
 const resolveDriveCaptainId = async (
   options: DriveCommandOptions,
   runtime: TonCommandRuntime,
 ): Promise<string> => {
+  const client = runtime.createClient(options);
   const raw = options.bot ?? options.captain;
-  const resolved = await resolveCaptainRef(
-    runtime.createClient(options),
-    raw === undefined ? undefined : String(raw),
-    runtime,
-    options,
-  );
+  const explicit = raw === undefined ? undefined : String(raw).trim();
+  let resolved: string | undefined;
+  if (explicit && explicit !== 'me') {
+    resolved = await resolveCaptainRef(client, explicit, runtime, options);
+  } else if (runtime.resolveCaptainId(options)) {
+    resolved = await resolveCaptainRef(client, explicit, runtime, options);
+  } else {
+    const threadId = resolveCurrentThreadId(runtime);
+    if (threadId) {
+      resolved = await resolveParentCaptainFromThread(client, threadId);
+      if (!resolved) {
+        throw new SilentError(
+          `Thread ${threadId} has no parent captain. Pass --captain <id> (or set $TON618_CAPTAIN_ID).`,
+        );
+      }
+    } else {
+      resolved = await resolveCaptainRef(client, explicit, runtime, options);
+    }
+  }
   try {
     return validateDriveCaptainId(resolved);
   } catch (err) {

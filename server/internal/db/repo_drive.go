@@ -955,7 +955,8 @@ func collectEntryBlobKeysTx(ctx context.Context, tx pgx.Tx, entryIDs []string) (
 	return keys, rows.Err()
 }
 
-// FindUnreferencedDriveBlobKeys returns the subset of keys no longer referenced by any Drive entry or version.
+// FindUnreferencedDriveBlobKeys returns the subset of keys no longer referenced by any Drive entry,
+// Drive version, or uploaded attachment.
 func (d *DB) FindUnreferencedDriveBlobKeys(ctx context.Context, keys []string) ([]string, error) {
 	if len(keys) == 0 {
 		return nil, nil
@@ -965,6 +966,7 @@ func (d *DB) FindUnreferencedDriveBlobKeys(ctx context.Context, keys []string) (
 		FROM UNNEST($1::text[]) AS k
 		WHERE NOT EXISTS (SELECT 1 FROM drive_entry_versions v WHERE v.blob_key = k)
 		  AND NOT EXISTS (SELECT 1 FROM drive_entries e WHERE e.blob_key = k)
+		  AND NOT EXISTS (SELECT 1 FROM uploaded_attachments a WHERE a.blob_key = k)
 	`, keys)
 	if err != nil {
 		return nil, err
