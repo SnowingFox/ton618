@@ -89,7 +89,6 @@ server/internal/blobstore/migrate.go 694
 server/internal/blobstore/s3.go 798
 server/internal/cloudsync/upload.go 623
 server/internal/config/config.go 716
-server/internal/connectors/chat_runner.go 1052
 server/internal/connectors/lark.go 677
 server/internal/connectors/manager.go 746
 server/internal/db/repo_connectors.go 718
