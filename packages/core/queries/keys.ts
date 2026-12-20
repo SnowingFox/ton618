@@ -16,6 +16,7 @@ import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
 import type { DriveListParams } from "../protocol/drive";
+import type { ListCaptainMemoryParams } from "../protocol/memory";
 import type { ListAutomationsParams } from "../protocol/automations";
 import type { ListOutcomesParams, Outcome } from "../protocol/outcomes";
 import type {
@@ -129,6 +130,12 @@ export const queryKeys = {
     versions: (captainId: string, path: string) => ["drive", captainId, "versions", path] as const,
     text: (captainId: string, path: string, version?: number) =>
       ["drive", captainId, "text", path, version ?? 0] as const,
+  },
+  memory: {
+    all: ["memory"] as const,
+    captain: (captainId: string) => ["memory", captainId] as const,
+    list: (captainId: string, params?: ListCaptainMemoryParams) =>
+      ["memory", captainId, "list", params ?? {}] as const,
   },
   outcomes: {
     all: ["outcomes"] as const,
@@ -975,6 +982,16 @@ export function applyWorkspaceEventToQueryClient(
         void queryClient.invalidateQueries({ queryKey: queryKeys.drive.captain(event.threadId) });
       } else {
         void queryClient.invalidateQueries({ queryKey: queryKeys.drive.all });
+      }
+      break;
+    }
+
+    case "memory.updated": {
+      if (event.threadId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.memory.captain(event.threadId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bots.memory(event.threadId) });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.memory.all });
       }
       break;
     }

@@ -414,7 +414,8 @@ type Coordinator struct {
 	fleetProvider       FleetSnapshotProvider
 	openIssuesProvider  OpenIssuesProvider
 	outcomesProvider    OutcomesProvider
-	activeFlowsProvider ActiveFlowsProvider
+	activeFlowsProvider   ActiveFlowsProvider
+	captainMemoryProvider CaptainMemoryProvider
 	workstreamPeople    WorkstreamPeopleProvider
 	relatedProvider     RelatedThreadsProvider
 	relayResolver       GatewayRelayURLResolver

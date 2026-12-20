@@ -73,6 +73,7 @@ import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./o
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { IntegrationsSummarySection } from "./integrations-summary";
 import { DriveOverviewCard } from "../drive";
+import { MemoryOverviewCard } from "../memory";
 import { useBotIdentity } from "./issues-tab";
 import type { IssueTabRef } from "./workspace-panel-store";
 import {
@@ -92,7 +93,7 @@ export interface BotOverviewProps {
   onOpenSubagent: (taskId: string) => void;
   onNavigateThread?: (threadId: string) => void;
   /** Opens a panel tab (the Integrations summary links to the Integrations view). */
-  onOpenTab?: (tab: "integrations" | "flows" | "drive") => void;
+  onOpenTab?: (tab: "integrations" | "flows" | "drive" | "memory") => void;
   /** Opens the Flows tab on one request (and step). */
   onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
   onOpenOutcome?: (outcomeRef?: string) => void;
@@ -962,6 +963,12 @@ export function BotOverview({
           onOpenFile={(path) => (onOpenDrive ? onOpenDrive(path) : onOpenTab?.("drive"))}
         />
       )}
+
+      {/* Per-captain / per-workstream Memory card (TON-245). */}
+      <MemoryOverviewCard
+        captainId={botId}
+        onOpenMemory={() => onOpenTab?.("memory")}
+      />
 
       {/* A single way into conversations, regardless of the number of connections. */}
       {!hideIntegrations && (

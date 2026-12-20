@@ -1,5 +1,15 @@
 import type { DesktopDownloadInfo } from "../platform/desktop-download";
 import {
+  buildCaptainMemoryQuery,
+  type CaptainMemory,
+  type CaptainMemoryDeleteResponse,
+  type CaptainMemoryListResponse,
+  type CaptainMemoryMutationResponse,
+  type CreateCaptainMemoryInput,
+  type ListCaptainMemoryParams,
+  type UpdateCaptainMemoryInput,
+} from "../protocol/memory";
+import {
   buildDriveFilePath,
   validateDriveCaptainId,
   validateDrivePathSegments,
@@ -4051,6 +4061,59 @@ export class Ton618ApiClient {
       method: "POST",
       body: { fact, date: options.date, by: options.by },
     });
+  }
+
+  // Captain & Workstream structured Memory (TON-245)
+  listCaptainMemory(
+    captainId: string,
+    params?: ListCaptainMemoryParams,
+    signal?: AbortSignal,
+  ): Promise<CaptainMemoryListResponse> {
+    return this.request<CaptainMemoryListResponse>(
+      `/api/captains/${enc(captainId)}/memory${buildCaptainMemoryQuery(params)}`,
+      { signal },
+    );
+  }
+
+  getCaptainMemoryEntry(
+    captainId: string,
+    entryId: string,
+    signal?: AbortSignal,
+  ): Promise<CaptainMemory> {
+    return this.request<CaptainMemory>(
+      `/api/captains/${enc(captainId)}/memory/${enc(entryId)}`,
+      { signal },
+    );
+  }
+
+  createCaptainMemory(
+    input: CreateCaptainMemoryInput,
+  ): Promise<CaptainMemoryMutationResponse> {
+    const { captainId, ...body } = input;
+    return this.request<CaptainMemoryMutationResponse>(
+      `/api/captains/${enc(captainId)}/memory`,
+      { method: "POST", body },
+    );
+  }
+
+  updateCaptainMemory(
+    input: UpdateCaptainMemoryInput,
+  ): Promise<CaptainMemoryMutationResponse> {
+    const { captainId, entryId, ...body } = input;
+    return this.request<CaptainMemoryMutationResponse>(
+      `/api/captains/${enc(captainId)}/memory/${enc(entryId)}`,
+      { method: "PATCH", body },
+    );
+  }
+
+  deleteCaptainMemory(
+    captainId: string,
+    entryId: string,
+  ): Promise<CaptainMemoryDeleteResponse> {
+    return this.request<CaptainMemoryDeleteResponse>(
+      `/api/captains/${enc(captainId)}/memory/${enc(entryId)}`,
+      { method: "DELETE" },
+    );
   }
 
   // Preferences

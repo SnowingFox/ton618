@@ -694,6 +694,12 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
+      /** A captain or workstream's Memory changed (add, edit, pin, archive, delete) (TON-245). */
+      type: "memory.updated";
+      threadId?: string;
+      ts?: string;
+    }
+  | {
       /** A provider service changed (health, priority, enabled). Operator only. */
       type: "cloud_service.updated";
       cloudService?: import("./cloud").CloudService;

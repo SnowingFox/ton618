@@ -9,6 +9,7 @@ export type WorkspacePanelTab =
   | "outcomes"
   | "issues"
   | "drive"
+  | "memory"
   | "integrations"
   | "automations"
   | "files"
@@ -46,6 +47,7 @@ export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "outcomes",
   "issues",
   "drive",
+  "memory",
   "integrations",
   "automations",
   "files",
@@ -279,7 +281,7 @@ export function closeWorkspacePanelTabState(
   prev: WorkspacePanelThreadState,
   tab: WorkspacePanelTabId,
 ): WorkspacePanelThreadState {
-  if (tab === "overview" || tab === "integrations" || tab === "flows" || tab === "outcomes" || tab === "drive") return prev;
+  if (tab === "overview" || tab === "integrations" || tab === "flows" || tab === "outcomes" || tab === "drive" || tab === "memory") return prev;
   const idx = prev.openTabs.indexOf(tab);
   if (idx === -1) return prev;
   const nextTabs = prev.openTabs.filter((item) => item !== tab);
@@ -418,13 +420,14 @@ export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "flows",
   "outcomes",
   "drive",
+  "memory",
   "automations",
 ];
 
 /**
  * Resident tabs are always first, even for saved layouts predating them: Overview, Flows,
- * Outcomes, Issues, Drive, then an open Subagent tab (it ranks above Integrations), then Integrations
- * (TON-176: Outcomes is resident; TON-222: Drive is resident on captains).
+ * Outcomes, Issues, Drive, Memory, then an open Subagent tab (it ranks above Integrations), then Integrations
+ * (TON-176: Outcomes is resident; TON-222: Drive is resident; TON-245: Memory is resident on captains & workstreams).
  */
 export function visiblePanelTabs(
   tabs: readonly WorkspacePanelTabId[],
@@ -433,8 +436,8 @@ export function visiblePanelTabs(
 ): WorkspacePanelTabId[] {
   if (!isBot) return tabs.filter((tab) => !isBotOnlyWorkspacePanelTab(tab));
   const resident: WorkspacePanelTabId[] = tabs.includes("subagent")
-    ? ["overview", "flows", "outcomes", "issues", "drive", "subagent", "integrations"]
-    : ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
+    ? ["overview", "flows", "outcomes", "issues", "drive", "memory", "subagent", "integrations"]
+    : ["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"];
   // A workstream (TON-228) keeps only the core collaboration tabs.
   const own = isWorkstream ? resident.filter((tab) => tab !== "outcomes" && tab !== "integrations") : resident;
   return [...own, ...tabs.filter((tab) => !resident.includes(tab))];

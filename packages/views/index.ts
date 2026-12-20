@@ -92,6 +92,12 @@ export {
   type CaptainDriveTabProps,
 } from "./drive";
 export {
+  MemoryOverviewCard,
+  CaptainMemoryTab,
+  type MemoryOverviewCardProps,
+  type CaptainMemoryTabProps,
+} from "./memory";
+export {
   FloatingJobsIndicator,
   JobProgressBar,
   JobProgressRing,

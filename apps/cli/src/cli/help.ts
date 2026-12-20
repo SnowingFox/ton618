@@ -52,6 +52,7 @@ import {
 import { ISSUES_COMMANDS, ISSUES_GROUP_COMMAND } from './help-data/issues';
 import { FLOWS_COMMANDS, FLOWS_GROUP_COMMAND } from './help-data/flows';
 import { DRIVE_COMMANDS, DRIVE_GROUP_COMMAND } from './help-data/drive';
+import { MEMORY_COMMANDS, MEMORY_GROUP_COMMAND } from './help-data/memory';
 import { AUTOMATIONS_COMMANDS, AUTOMATIONS_GROUP_COMMAND, WAKE_GROUP_COMMAND } from './help-data/automations';
 import { OUTCOMES_COMMANDS, OUTCOMES_GROUP_COMMAND } from './help-data/outcomes';
 import { PRS_COMMANDS, PRS_GROUP_COMMAND } from './help-data/prs';
@@ -281,6 +282,7 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...ISSUES_COMMANDS,
   ...FLOWS_COMMANDS,
   ...DRIVE_COMMANDS,
+  ...MEMORY_COMMANDS,
   ...AUTOMATIONS_COMMANDS,
   ...OUTCOMES_COMMANDS,
   ...PRS_COMMANDS,
@@ -318,6 +320,8 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   fl: FLOWS_GROUP_COMMAND,
   drive: DRIVE_GROUP_COMMAND,
   drv: DRIVE_GROUP_COMMAND,
+  memory: MEMORY_GROUP_COMMAND,
+  mem: MEMORY_GROUP_COMMAND,
   automations: AUTOMATIONS_GROUP_COMMAND,
   automation: AUTOMATIONS_GROUP_COMMAND,
   auto: AUTOMATIONS_GROUP_COMMAND,

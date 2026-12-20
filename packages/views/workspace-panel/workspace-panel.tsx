@@ -31,6 +31,7 @@ import {
 } from "@ton618/ui";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
 import { CaptainDriveTab } from "../drive";
+import { CaptainMemoryTab } from "../memory";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
 import { SubagentSideView } from "../thread/subagent-side-view";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
@@ -596,6 +597,13 @@ export function WorkspacePanel({
               captainId={threadId}
               initialPath={panelState.focusedDrivePath}
               onInitialPathHandled={() => setFocusedDrivePath(threadId, null, defaults)}
+              canEdit={access.canEdit}
+            />
+          )}
+
+          {activeTab === "memory" && isBot && (
+            <CaptainMemoryTab
+              captainId={threadId}
               canEdit={access.canEdit}
             />
           )}

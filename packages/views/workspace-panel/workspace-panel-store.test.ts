@@ -505,38 +505,43 @@ describe("workspace-panel-store persistence", () => {
       "outcomes",
       "issues",
       "drive",
+      "memory",
       "integrations",
       "files",
     ]);
     expect(visiblePanelTabs(["overview", "issues", "issue:TON-3", "integrations"], true))
-      .toEqual(["overview", "flows", "outcomes", "issues", "drive", "integrations", "issue:TON-3"]);
+      .toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations", "issue:TON-3"]);
     expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
   });
 
-  test("Outcomes and Drive are always resident on a captain panel, and never close", () => {
-    // With or without an outcome, and for layouts saved before they were resident (TON-176, TON-222).
+  test("Outcomes, Drive, and Memory are always resident on a captain panel, and never close", () => {
+    // With or without an outcome, and for layouts saved before they were resident (TON-176, TON-222, TON-245).
     expect(visiblePanelTabs(["overview", "issues"], true)).toEqual([
       "overview",
       "flows",
       "outcomes",
       "issues",
       "drive",
+      "memory",
       "integrations",
     ]);
-    expect(visiblePanelTabs(["overview", "issues", "outcomes", "drive"], true)).toEqual([
+    expect(visiblePanelTabs(["overview", "issues", "outcomes", "drive", "memory"], true)).toEqual([
       "overview",
       "flows",
       "outcomes",
       "issues",
       "drive",
+      "memory",
       "integrations",
     ]);
     const opened = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "outcomes");
     expect(closeWorkspacePanelTabState(opened, "outcomes")).toBe(opened);
     const openedDrive = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "drive");
     expect(closeWorkspacePanelTabState(openedDrive, "drive")).toBe(openedDrive);
+    const openedMemory = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "memory");
+    expect(closeWorkspacePanelTabState(openedMemory, "memory")).toBe(openedMemory);
     // Never on a plain thread.
-    expect(visiblePanelTabs(["overview", "outcomes", "drive"], false)).toEqual(["overview"]);
+    expect(visiblePanelTabs(["overview", "outcomes", "drive", "memory"], false)).toEqual(["overview"]);
   });
 
   test("workstream resident tabs omit Outcomes and Integrations", () => {
@@ -545,6 +550,7 @@ describe("workspace-panel-store persistence", () => {
       "flows",
       "issues",
       "drive",
+      "memory",
     ]);
   });
 
@@ -557,6 +563,7 @@ describe("workspace-panel-store persistence", () => {
       "outcomes",
       "issues",
       "drive",
+      "memory",
       "integrations",
       "automations",
     ]);
@@ -577,6 +584,7 @@ describe("workspace-panel-store persistence", () => {
       "outcomes",
       "issues",
       "drive",
+      "memory",
       "subagent",
       "integrations",
       "files",

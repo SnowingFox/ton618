@@ -5,7 +5,7 @@ import {
   type PanelAddMenuInput,
 } from "./panel-add-menu-model";
 
-const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "drive", "integrations"];
+const CAPTAIN_STRIP = ["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"];
 
 function input(over: Partial<PanelAddMenuInput>): PanelAddMenuInput {
   return {
@@ -30,6 +30,7 @@ describe("panel + menu (UI-REVIEW B)", () => {
       "files",
       "prs",
       "drive",
+      "memory",
       "automations",
       "setup",
     ]);
@@ -50,6 +51,7 @@ describe("panel + menu (UI-REVIEW B)", () => {
       { id: "files" },
       { id: "prs", count: 3 },
       { id: "drive" },
+      { id: "memory" },
       { id: "changes" },
       { id: "automations" },
       { id: "subagent", count: 2 },

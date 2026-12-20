@@ -199,70 +199,11 @@ func (s *Server) botMemoryPayload(ctx context.Context, bot protocol.Thread, exec
 }
 
 func (s *Server) handleGetBotMemory(w http.ResponseWriter, r *http.Request) {
-	bot, execTarget, files, ok := s.botHomeContext(w, r)
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), botHomeRequestTimeout)
-	defer cancel()
-	writeJSON(w, http.StatusOK, s.botMemoryPayload(ctx, bot, execTarget, files.Dir, files.Memory))
+	s.handleGetBotMemoryLegacy(w, r)
 }
 
 func (s *Server) handleAddBotMemory(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Fact string `json:"fact"`
-		Date string `json:"date"`
-		By   string `json:"by"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-	fact := strings.TrimSpace(in.Fact)
-	if fact == "" {
-		writeError(w, http.StatusBadRequest, "validation_error", "fact is required")
-		return
-	}
-	if strings.ContainsAny(fact, "\r\n") {
-		writeError(w, http.StatusBadRequest, "validation_error", "a fact is one line; put longer notes in memory/<topic>.md")
-		return
-	}
-	date := strings.TrimSpace(in.Date)
-	if date == "" {
-		date = time.Now().Format("2006-01-02")
-	} else if _, err := time.Parse("2006-01-02", date); err != nil {
-		writeError(w, http.StatusBadRequest, "validation_error", "date must be YYYY-MM-DD")
-		return
-	}
-	bot, execTarget, files, ok := s.botHomeContext(w, r)
-	if !ok {
-		return
-	}
-	unlock := lockBotFiles(bot.ID)
-	defer unlock()
-	ctx, cancel := context.WithTimeout(r.Context(), botHomeRequestTimeout)
-	defer cancel()
-	// Re-read under the lock: Ensure's copy may predate another writer.
-	current, _, err := bothome.ReadFile(ctx, execTarget, files.Dir, bothome.MemoryFile)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "bot_home_failed", err.Error())
-		return
-	}
-	next, added := bothome.AddMemoryFact(current, fact, date)
-	if added {
-		if err := bothome.WriteFile(ctx, execTarget, files.Dir, bothome.MemoryFile, next); err != nil {
-			writeError(w, http.StatusBadGateway, "bot_home_failed", err.Error())
-			return
-		}
-		s.noteOwnerEdit(bot.ID, in.By)
-	}
-	out := s.botMemoryPayload(ctx, bot, execTarget, files.Dir, next)
-	out.Added = &added
-	status := http.StatusOK
-	if added {
-		status = http.StatusCreated
-	}
-	writeJSON(w, status, out)
+	s.handleAddBotMemoryLegacy(w, r)
 }
 
 func writeBotFileError(w http.ResponseWriter, err error) {

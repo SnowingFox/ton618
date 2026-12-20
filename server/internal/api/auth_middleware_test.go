@@ -241,6 +241,14 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"DELETE", "/api/drive/th-captain/files/renders/a.png", sc, true},
 		{"POST", "/api/drive/th-other/upload", sc, false},
 		{"DELETE", "/api/drive/th-other/files/a.png", sc, false},
+		// Captain & Workstream Memory (TON-245): read own/accessible captain, write own captain only.
+		{"GET", "/api/captains/th-captain/memory", sc, true},
+		{"GET", "/api/captains/th-captain/memory/mem-1", sc, true},
+		{"POST", "/api/captains/th-captain/memory", sc, true},
+		{"PATCH", "/api/captains/th-captain/memory/mem-1", sc, true},
+		{"DELETE", "/api/captains/th-captain/memory/mem-1", sc, true},
+		{"POST", "/api/captains/th-other/memory", sc, false},
+		{"DELETE", "/api/captains/th-other/memory/mem-1", sc, false},
 		// Configuration, credentials, billing, devices, environments: never.
 		{"POST", "/api/api-keys", sc, false},
 		{"DELETE", "/api/api-keys/k1", sc, false},

@@ -647,6 +647,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true // machine detail, events, metrics
 		case seg[0] == "captains" && len(seg) == 3 && (seg[2] == "crew" || seg[2] == "prs"):
 			return true
+		case seg[0] == "captains" && (len(seg) == 3 || len(seg) == 4) && seg[1] != "" && seg[2] == "memory":
+			return true // `ton memory ls|show`: handler enforces workspace & visibility
 		case seg[0] == "bots" && len(seg) >= 2 && seg[1] != "":
 			return true // bot detail, crew, soul, memory, files, file, prs
 		case seg[0] == "drive" && len(seg) >= 3 && seg[1] != "":
@@ -683,6 +685,10 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		return method == http.MethodPut
 	case seg[0] == "drive" && len(seg) >= 3 && seg[1] != "" && sc.driveAccess(seg[1]):
 		return method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete
+	case (seg[0] == "captains" || seg[0] == "bots") && (len(seg) == 3 || len(seg) == 4) && seg[1] != "" && seg[2] == "memory" && sc.driveAccess(seg[1]):
+		// Captain, integration threads, and crew may add to their captain's memory; PATCH/DELETE
+		// additionally enforce per-entry ownership in the handler (agents cannot delete others').
+		return method == http.MethodPost || method == http.MethodPatch || method == http.MethodDelete
 	case seg[0] == "browser" && len(seg) >= 2 && seg[1] == "tabs":
 		return method == http.MethodPost || method == http.MethodDelete
 	case seg[0] == "connectors" && len(seg) == 4 && seg[1] == "conversations" && seg[3] == "reply":
