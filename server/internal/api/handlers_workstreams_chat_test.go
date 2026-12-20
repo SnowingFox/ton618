@@ -272,3 +272,67 @@ func TestWorkspaceWorkstreamsLarkBotQRRegistration(t *testing.T) {
 		t.Fatalf("second workstreams QR register = %d %s, want 409", rec.Code, rec.Body.String())
 	}
 }
+
+func TestWorkspaceLarkBotListGroupsAuthz(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := context.Background()
+	ws := f.teamWS.ID
+
+	lark := &apiFakeLark{
+		groups: []connectors.ChatGroup{
+			{ChatID: "oc_secret_exec", Name: "Exec Room"},
+			{ChatID: "oc_team_a", Name: "Team A"},
+		},
+	}
+	mgr := connectors.NewManager(connectors.Deps{
+		Store:      f.store,
+		Sender:     nopSender{},
+		Logger:     log.New(io.Discard, "", 0),
+		NewLarkAPI: func(protocol.LarkConnectorConfig) connectors.LarkAPI { return lark },
+		NewLarkStream: func(protocol.LarkConnectorConfig, func(context.Context, *larkim.P2MessageReceiveV1) error, connectors.LarkStreamHooks) connectors.LarkStream {
+			return blockingStream{}
+		},
+	})
+	t.Cleanup(func() { mgr.Close(context.Background()) })
+	f.srv.connectors = mgr
+
+	wsBot, err := f.store.CreateConnector(ctx, protocol.Connector{
+		WorkspaceID: ws, Kind: protocol.ConnectorKindLark, Scope: protocol.ConnectorScopeWorkstreams,
+		Name: "WS Bot", Enabled: true,
+		Lark: &protocol.LarkConnectorConfig{AppID: "cli_authz", AppSecret: "sec_authz", Domain: "lark"},
+	})
+	if err != nil {
+		t.Fatalf("create wsBot: %v", err)
+	}
+	t.Cleanup(func() { _ = f.store.DeleteConnector(context.Background(), wsBot.ID) })
+
+	// 1. Workspace owner/admin can list groups (200).
+	if rec := f.do(f.creatorTok, ws, http.MethodGet, "/api/connectors/"+wsBot.ID+"/groups", nil); rec.Code != http.StatusOK {
+		t.Fatalf("workspace owner list groups = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+
+	// 2. Ordinary workspace member cannot enumerate the workspace bot's Lark groups (403).
+	if rec := f.do(f.viewerTok, ws, http.MethodGet, "/api/connectors/"+wsBot.ID+"/groups", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("ordinary member list groups = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+
+	// 3. Even a non-admin member who owns a workstream cannot enumerate all workspace Lark groups (403).
+	memberWS, err := f.store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: ws, TargetID: f.thread("private", false).TargetID,
+		Title: "Member WS", Harness: protocol.HarnessClaudeCode,
+		IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+		CreatedByUserID: f.editor.ID, Visibility: "private",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.store.DeleteThread(context.Background(), memberWS.ID) })
+	if rec := f.do(f.editorTok, ws, http.MethodGet, "/api/connectors/"+wsBot.ID+"/groups", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin workstream owner list groups = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+
+	// 4. Cross-workspace caller gets 404.
+	if rec := f.do(f.outsideTok, f.otherWS.ID, http.MethodGet, "/api/connectors/"+wsBot.ID+"/groups", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-workspace list groups = %d %s, want 404", rec.Code, rec.Body.String())
+	}
+}

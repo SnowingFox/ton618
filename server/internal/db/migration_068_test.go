@@ -119,6 +119,109 @@ func TestMigration068PromotesLegacyWorkstreamLarkConnectors(t *testing.T) {
 	}
 }
 
+func TestMigration068PreservesDifferentAppAndDuplicateGroupConflicts(t *testing.T) {
+	d := openTestDB(t)
+	ctx := context.Background()
+	sqlBytes, err := os.ReadFile("migrations/068_workspace_workstream_lark_bot.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Subcase A: two legacy connectors with DIFFERENT Lark apps in the same workspace.
+	// Neither chat_bindings row may be deleted.
+	{
+		suffix := uuid.NewString()[:8]
+		wsID := "ws-068-diff-" + suffix
+		if _, err := d.Pool().Exec(ctx, `INSERT INTO workspaces (id, name, slug) VALUES ($1, $2, $3)`, wsID, "Diff "+suffix, "diff-"+suffix); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = d.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsID) })
+		tgt, err := d.CreateTarget(ctx, protocol.ExecutionTarget{WorkspaceID: wsID, Name: "Local", Kind: "local", DefaultCwd: "/tmp"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws1, err := d.CreateThread(ctx, protocol.Thread{WorkspaceID: wsID, TargetID: tgt.ID, Title: "Pay", Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws2, err := d.CreateThread(ctx, protocol.Thread{WorkspaceID: wsID, TargetID: tgt.ID, Title: "Ops", Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c1ID, c2ID := "c1-diff-"+suffix, "c2-diff-"+suffix
+		if _, err := d.Pool().Exec(ctx, `
+			INSERT INTO connectors (id, workspace_id, kind, scope, name, bot_id, config, enabled, status, created_at)
+			VALUES
+				($1, $3, 'lark', 'bot', 'Bot A', $4, '{"appId":"cli_app_a","appSecret":"s1","domain":"lark","boundGroupId":"oc_pay","boundGroupName":"Pay"}', TRUE, 'running', NOW() - INTERVAL '2 minutes'),
+				($2, $3, 'lark', 'bot', 'Bot B', $5, '{"appId":"cli_app_b","appSecret":"s2","domain":"lark","boundGroupId":"oc_ops","boundGroupName":"Ops"}', TRUE, 'running', NOW() - INTERVAL '1 minute')
+		`, c1ID, c2ID, wsID, ws1.ID, ws2.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Pool().Exec(ctx, string(sqlBytes)); err != nil {
+			t.Fatalf("apply 068 diff-app: %v", err)
+		}
+		b1, err := d.GetChatBindingByThread(ctx, ws1.ID)
+		if err != nil || b1.ConnectorID != c1ID || b1.ExternalChatID != "oc_pay" {
+			t.Fatalf("winner binding lost/corrupted: %+v, %v", b1, err)
+		}
+		b2, err := d.GetChatBindingByThread(ctx, ws2.ID)
+		if err != nil || b2.ConnectorID != c2ID || b2.ExternalChatID != "oc_ops" {
+			t.Fatalf("different-app binding must be preserved, got %+v, %v", b2, err)
+		}
+		c2, err := d.GetConnector(ctx, c2ID)
+		if err != nil || c2.Enabled || c2.Status != protocol.ConnectorStatusDisabled || c2.LastError == "" {
+			t.Fatalf("different-app extra connector should be preserved disabled with conflict error: %+v, %v", c2, err)
+		}
+	}
+
+	// Subcase B: two legacy connectors with the SAME Lark app binding the SAME external_chat_id.
+	// The colliding binding and its extra connector must NOT be silently cascaded/deleted.
+	{
+		suffix := uuid.NewString()[:8]
+		wsID := "ws-068-dup-" + suffix
+		if _, err := d.Pool().Exec(ctx, `INSERT INTO workspaces (id, name, slug) VALUES ($1, $2, $3)`, wsID, "Dup "+suffix, "dup-"+suffix); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = d.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsID) })
+		tgt, err := d.CreateTarget(ctx, protocol.ExecutionTarget{WorkspaceID: wsID, Name: "Local", Kind: "local", DefaultCwd: "/tmp"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws1, err := d.CreateThread(ctx, protocol.Thread{WorkspaceID: wsID, TargetID: tgt.ID, Title: "WS1", Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws2, err := d.CreateThread(ctx, protocol.Thread{WorkspaceID: wsID, TargetID: tgt.ID, Title: "WS2", Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c1ID, c2ID := "c1-dup-"+suffix, "c2-dup-"+suffix
+		if _, err := d.Pool().Exec(ctx, `
+			INSERT INTO connectors (id, workspace_id, kind, scope, name, bot_id, config, enabled, status, created_at)
+			VALUES
+				($1, $3, 'lark', 'bot', 'Bot 1', $4, '{"appId":"cli_same","appSecret":"s1","domain":"lark","boundGroupId":"oc_shared","boundGroupName":"Shared"}', TRUE, 'running', NOW() - INTERVAL '2 minutes'),
+				($2, $3, 'lark', 'bot', 'Bot 2', $5, '{"appId":"cli_same","appSecret":"s1","domain":"lark","boundGroupId":"oc_shared","boundGroupName":"Shared"}', TRUE, 'running', NOW() - INTERVAL '1 minute')
+		`, c1ID, c2ID, wsID, ws1.ID, ws2.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Pool().Exec(ctx, string(sqlBytes)); err != nil {
+			t.Fatalf("apply 068 dup-group: %v", err)
+		}
+		b1, err := d.GetChatBindingByThread(ctx, ws1.ID)
+		if err != nil || b1.ConnectorID != c1ID || b1.ExternalChatID != "oc_shared" {
+			t.Fatalf("winner binding wrong: %+v, %v", b1, err)
+		}
+		b2, err := d.GetChatBindingByThread(ctx, ws2.ID)
+		if err != nil || b2.ConnectorID != c2ID || b2.ExternalChatID != "oc_shared" {
+			t.Fatalf("colliding same-app binding must be preserved, got %+v, %v", b2, err)
+		}
+		c2, err := d.GetConnector(ctx, c2ID)
+		if err != nil || c2.Enabled || c2.Status != protocol.ConnectorStatusDisabled || c2.LastError == "" {
+			t.Fatalf("colliding extra connector should be preserved disabled with conflict error: %+v, %v", c2, err)
+		}
+	}
+}
+
 func TestMigration069TurnReactionsPerMessageSafeAndIdempotent(t *testing.T) {
 	d := openTestDB(t)
 	ctx := context.Background()

@@ -6,6 +6,11 @@
 -- Personal captains keep scope = 'bot' with a non-null bot_id.
 -- A workspace's Workstreams Lark bot uses scope = 'workstreams' with bot_id IS NULL (at most one
 -- per workspace via partial unique index).
+--
+-- Non-destructive conflict preservation: existing chat_bindings rows are NEVER deleted. When a
+-- workspace has multiple legacy per-workstream connectors with different Lark apps or colliding
+-- external_chat_id bindings, the extra connector and its conflicting chat_bindings row(s) are
+-- retained in a disabled state with an explicit last_error so an operator can resolve them.
 
 ALTER TABLE connectors
     ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'bot'
@@ -28,12 +33,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_connectors_workspace_workstreams_lark
     ON connectors (workspace_id, kind)
     WHERE scope = 'workstreams';
 
--- Migrate any existing TON-229 per-workstream Lark connectors cleanly.
+-- Migrate existing TON-229 per-workstream Lark connectors without dropping any chat_bindings rows.
 DO $$
 DECLARE
     ws RECORD;
     winner RECORD;
     extra RECORD;
+    remaining_bindings INTEGER;
 BEGIN
     -- 1. Ensure any legacy config.boundGroupId on workstream Lark connectors has a chat_bindings row.
     INSERT INTO chat_bindings (id, workspace_id, thread_id, connector_id, provider, external_chat_id, external_chat_name, created_at, updated_at)
@@ -96,7 +102,7 @@ BEGIN
             updated_at = NOW()
         WHERE id = winner.id;
 
-        -- Handle any additional legacy per-workstream Lark connectors in the same workspace.
+        -- Reconcile any additional legacy per-workstream Lark connectors in the same workspace.
         FOR extra IN
             SELECT c.id, COALESCE(c.config->>'appId', '') AS app_id
             FROM connectors c
@@ -109,7 +115,7 @@ BEGIN
               AND t.captain_kind = 'workstream'
         LOOP
             IF winner.app_id <> '' AND extra.app_id = winner.app_id THEN
-                -- Same Lark app: preserve linked accounts and non-colliding bindings before removing duplicate.
+                -- Same Lark app: preserve linked accounts and move non-colliding bindings to winner.
                 UPDATE connector_identities ci
                 SET connector_id = winner.id
                 WHERE ci.connector_id = extra.id
@@ -126,17 +132,36 @@ BEGIN
                       WHERE o.connector_id = winner.id
                         AND o.external_chat_id = cb.external_chat_id
                   );
-                DELETE FROM connectors WHERE id = extra.id;
+
+                SELECT COUNT(*) INTO remaining_bindings
+                FROM chat_bindings
+                WHERE connector_id = extra.id;
+
+                IF remaining_bindings = 0 THEN
+                    DELETE FROM connectors WHERE id = extra.id;
+                ELSE
+                    -- Duplicate external_chat_id conflict: keep extra + its binding disabled for operator resolution.
+                    UPDATE connectors
+                    SET enabled = FALSE,
+                        status = 'disabled',
+                        config = config - 'boundGroupId' - 'boundGroupName',
+                        last_error = 'Migration conflict: this workstream bound the same Lark group as another workstream. Rebind it to a distinct group, then remove this legacy connector.',
+                        updated_at = NOW()
+                    WHERE id = extra.id;
+                    RAISE NOTICE 'migration 068: preserved conflicting duplicate-group connector % (% remaining binding(s)) in workspace %',
+                        extra.id, remaining_bindings, ws.workspace_id;
+                END IF;
             ELSE
-                -- Different Lark app: drop its old binding and disable it with an explanation.
-                DELETE FROM chat_bindings WHERE connector_id = extra.id;
+                -- Different Lark app: preserve existing chat_bindings rows intact and disable extra for operator resolution.
                 UPDATE connectors
                 SET enabled = FALSE,
                     status = 'disabled',
                     config = config - 'boundGroupId' - 'boundGroupName',
-                    last_error = 'Replaced by the workspace Lark bot for Workstreams. Add the workspace bot to this group and rebind it from the workstream menu.',
+                    last_error = 'Migration conflict: uses a different Lark app than the workspace Workstreams Lark bot. Add the workspace bot to this group and rebind the workstream, then remove this legacy connector.',
                     updated_at = NOW()
                 WHERE id = extra.id;
+                RAISE NOTICE 'migration 068: preserved different-app workstream connector % and its bindings in workspace %',
+                    extra.id, ws.workspace_id;
             END IF;
         END LOOP;
     END LOOP;

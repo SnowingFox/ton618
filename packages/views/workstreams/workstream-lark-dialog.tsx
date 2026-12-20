@@ -149,13 +149,17 @@ function WorkstreamLarkGroupPicker({
   const mutating = bindMutation.isPending || unbindMutation.isPending;
 
   const canManage = wsQuery.data?.canManageMembers ?? true;
+  const canBrowseGroups = wsBot ? wsBot.canManage !== false : false;
   const boundId = wsQuery.data?.chat?.externalChatId?.trim() ?? "";
   const boundName = wsQuery.data?.chat?.name?.trim() ?? "";
 
   const [manualId, setManualId] = React.useState("");
   const [manualErr, setManualErr] = React.useState("");
 
-  const groupsQuery = useConnectorGroups(wsBot?.id, Boolean(wsBot && wsBot.enabled && canManage));
+  const groupsQuery = useConnectorGroups(
+    wsBot?.id,
+    Boolean(wsBot && wsBot.enabled && canManage && canBrowseGroups),
+  );
   const fetchedGroups = groupsQuery.data ?? [];
   const groupsErr = groupsQuery.error as (Error & { code?: string }) | null;
   const missingScope =
@@ -270,7 +274,7 @@ function WorkstreamLarkGroupPicker({
             {view.label}
           </span>
         </span>
-        {canManage && wsBot.enabled && (
+        {canManage && canBrowseGroups && wsBot.enabled && (
           <Button
             type="button"
             variant="ghost"
@@ -422,6 +426,10 @@ function WorkstreamLarkGroupPicker({
           ) : groupsQuery.error ? (
             <p className="text-caption text-muted-foreground-2">
               Couldn’t load groups — refresh or paste an existing group ID below.
+            </p>
+          ) : !canBrowseGroups ? (
+            <p className="text-caption text-muted-foreground-2">
+              Paste your {cloud} group ID (<code className="font-mono text-[11px] text-foreground">oc_…</code>) below, or ask a workspace admin to browse the bot’s groups.
             </p>
           ) : (
             <p className="text-caption text-muted-foreground-2">

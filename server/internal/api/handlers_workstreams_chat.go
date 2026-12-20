@@ -232,8 +232,8 @@ func (s *Server) handlePutWorkstreamChatBinding(w http.ResponseWriter, r *http.R
 	}
 
 	chatName := strings.TrimSpace(in.ExternalChatName)
-	if chatName == "" && wsBot.Enabled {
-		// Best-effort lookup of the group's display name if the bot has im:chat:readonly.
+	if chatName == "" && wsBot.Enabled && s.canManageConnector(ctx, auth.FromContext(ctx), "") {
+		// Best-effort lookup of the group's display name for admins/owners when im:chat:readonly is granted.
 		lctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		if groups, gerr := s.connectors.ListGroups(lctx, wsBot.ID); gerr == nil {
 			for _, g := range groups {
@@ -315,12 +315,8 @@ func (s *Server) handleListConnectorGroups(w http.ResponseWriter, r *http.Reques
 		if _, ok := s.requireHumanActor(w, r); !ok {
 			return
 		}
-		if !s.canManageConnector(r.Context(), p, "") {
-			owns, oerr := s.db.UserOwnsWorkstream(r.Context(), cur.WorkspaceID, p.UserID)
-			if oerr != nil || !owns {
-				writeError(w, http.StatusForbidden, "forbidden", "Only workspace owners, admins, or a workstream owner can list workspace Lark groups")
-				return
-			}
+		if !s.requireConnectorManager(w, r, "") {
+			return
 		}
 	} else if !s.requireConnectorManager(w, r, cur.BotID) {
 		return

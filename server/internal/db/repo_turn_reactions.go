@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // DefaultReactionMessageKey is the message key used when a caller omits messageKey (also the
@@ -78,33 +80,51 @@ func (d *DB) ListTurnReactions(ctx context.Context, threadID, turnID, messageKey
 	return out, rows.Err()
 }
 
-// ToggleTurnReaction adds (turn_id, message_key, user_id, emoji) if absent or deletes it if present,
-// returning true when the reaction is now active.
+// ToggleTurnReaction atomically adds (turn_id, message_key, user_id, emoji) if absent or removes it
+// if present inside a transaction serialized by a per-message advisory lock, so concurrent toggles
+// (double-click, multi-tab, retries) always produce the exact parity while keeping human and
+// assistant message keys independent.
 func (d *DB) ToggleTurnReaction(ctx context.Context, threadID, turnID, messageKey, userID, emoji string) (bool, error) {
 	tid := strings.TrimSpace(threadID)
 	turn := strings.TrimSpace(turnID)
 	mk := normalizeReactionMessageKey(messageKey)
 	uid := strings.TrimSpace(userID)
 	em := strings.TrimSpace(emoji)
-	ct, err := d.pool.Exec(ctx, `
+
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, fmt.Errorf("begin toggle turn reaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	lockA := "turn_reaction:" + turn + ":" + mk
+	lockB := uid + ":" + em
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, lockA, lockB); err != nil {
+		return false, fmt.Errorf("lock turn reaction: %w", err)
+	}
+
+	ct, err := tx.Exec(ctx, `
 		DELETE FROM turn_reactions
 		WHERE thread_id = $1 AND turn_id = $2 AND message_key = $3 AND user_id = $4 AND emoji = $5`,
 		tid, turn, mk, uid, em)
 	if err != nil {
 		return false, fmt.Errorf("delete turn reaction: %w", err)
 	}
-	if ct.RowsAffected() > 0 {
-		return false, nil
+	active := false
+	if ct.RowsAffected() == 0 {
+		now := time.Now().UTC()
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO turn_reactions (turn_id, thread_id, message_key, user_id, emoji, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $6)`,
+			turn, tid, mk, uid, em, now); err != nil {
+			return false, fmt.Errorf("insert turn reaction: %w", err)
+		}
+		active = true
 	}
-	now := time.Now().UTC()
-	if _, err := d.pool.Exec(ctx, `
-		INSERT INTO turn_reactions (turn_id, thread_id, message_key, user_id, emoji, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $6)
-		ON CONFLICT (turn_id, message_key, user_id, emoji) DO UPDATE SET updated_at = EXCLUDED.updated_at`,
-		turn, tid, mk, uid, em, now); err != nil {
-		return false, fmt.Errorf("insert turn reaction: %w", err)
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit toggle turn reaction: %w", err)
 	}
-	return true, nil
+	return active, nil
 }
 
 // SetTurnReaction replaces userID's reaction(s) on (turnID, messageKey) with emoji (or clears all when emoji is empty).
@@ -114,22 +134,31 @@ func (d *DB) SetTurnReaction(ctx context.Context, threadID, turnID, messageKey, 
 	mk := normalizeReactionMessageKey(messageKey)
 	uid := strings.TrimSpace(userID)
 	em := strings.TrimSpace(emoji)
-	if _, err := d.pool.Exec(ctx, `
+
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin set turn reaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `
 		DELETE FROM turn_reactions
 		WHERE thread_id = $1 AND turn_id = $2 AND message_key = $3 AND user_id = $4`,
 		tid, turn, mk, uid); err != nil {
 		return fmt.Errorf("clear turn reactions: %w", err)
 	}
-	if em == "" {
-		return nil
+	if em != "" {
+		now := time.Now().UTC()
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO turn_reactions (turn_id, thread_id, message_key, user_id, emoji, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $6)
+			ON CONFLICT (turn_id, message_key, user_id, emoji) DO UPDATE SET updated_at = EXCLUDED.updated_at`,
+			turn, tid, mk, uid, em, now); err != nil {
+			return fmt.Errorf("insert turn reaction: %w", err)
+		}
 	}
-	now := time.Now().UTC()
-	if _, err := d.pool.Exec(ctx, `
-		INSERT INTO turn_reactions (turn_id, thread_id, message_key, user_id, emoji, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $6)
-		ON CONFLICT (turn_id, message_key, user_id, emoji) DO UPDATE SET updated_at = EXCLUDED.updated_at`,
-		turn, tid, mk, uid, em, now); err != nil {
-		return fmt.Errorf("insert turn reaction: %w", err)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit set turn reaction: %w", err)
 	}
 	return nil
 }
