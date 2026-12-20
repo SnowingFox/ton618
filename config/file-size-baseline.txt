@@ -120,14 +120,13 @@ server/internal/db/repo_workspaces.go 736
 server/internal/drive/sandbox_sync.go 810
 server/internal/gateway/official.go 771
 server/internal/githubapp/platform.go 660
-server/internal/harness/claude.go 632
+server/internal/harness/claude.go 612
 server/internal/harness/claude_stream.go 650
 server/internal/harness/harness_test.go 2048
 server/internal/harness/interaction.go 935
 server/internal/machines/lifecycle/lifecycle.go 949
 server/internal/machines/providers/cloudflare/cloudflare_test.go 1018
 server/internal/node/daemon_client.go 954
-server/internal/node/remote_node.go 838
 server/internal/realtime/hub.go 1045
 server/internal/sandbox/lifecycle.go 1336
 server/internal/sandbox/providers/e2b/e2b.go 1059
@@ -136,7 +135,6 @@ server/internal/sandbox/providers/e2b/envd.go 769
 server/internal/sandbox/providers/fake/fake.go 681
 server/internal/sandbox/providers/fake/vnc.go 756
 server/internal/sandbox/service_test.go 1393
-server/internal/target/ssh.go 631
 server/internal/target/target.go 604
 server/internal/telemetry/query.go 911
 server/internal/turn/bot_wake.go 808

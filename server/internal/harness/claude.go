@@ -37,7 +37,15 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		return nil, errors.New("execution target is required")
 	}
 
+	mcpPath, cleanupMCP, err := writeClaudeMCPConfigFile(ctx, execTarget, req.MCPServers)
+	if err != nil {
+		return nil, err
+	}
+
 	args := buildClaudeArgs(req)
+	if mcpPath != "" {
+		args = append(args, "--mcp-config", mcpPath)
+	}
 	env := BuildRouteEnv(protocol.HarnessClaudeCode, req)
 	if env == nil {
 		env = make(map[string]string)
@@ -56,6 +64,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 
 	userContent, err := BuildClaudeUserContent(req.Prompt, req.Attachments)
 	if err != nil {
+		cleanupMCP()
 		return nil, fmt.Errorf("build claude user content: %w", err)
 	}
 
@@ -68,6 +77,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 	})
 	if err != nil {
 		cancelCtx()
+		cleanupMCP()
 		return nil, fmt.Errorf("start claude stream: %w", err)
 	}
 
@@ -79,6 +89,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		proc:              proc,
 		turnCtx:           turnCtx,
 		cancelCtx:         cancelCtx,
+		cleanupMCP:        cleanupMCP,
 		stderr:            newCappedBuffer(DefaultStderrCapBytes),
 		doneCh:            make(chan struct{}),
 		activeBlocks:      make(map[int]*claudeBlockState),
@@ -127,6 +138,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 	if err := turn.writeJSONLines(initFrame, initialFrame); err != nil {
 		cancelCtx()
 		_ = proc.Cancel()
+		cleanupMCP()
 		return nil, fmt.Errorf("write initial frames to claude stdin: %w", err)
 	}
 
@@ -182,10 +194,6 @@ func buildClaudeArgs(req TurnRequest) []string {
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" {
 		args = append(args, "--append-system-prompt", instr)
 	}
-
-	if mcpJSON := buildClaudeMCPConfigJSON(req.MCPServers); mcpJSON != "" {
-		args = append(args, "--mcp-config", mcpJSON)
-	}
 	return args
 }
 
@@ -198,41 +206,6 @@ func resolveClaudePermissionMode(req TurnRequest) string {
 		return "bypassPermissions"
 	}
 	return permMode
-}
-
-func buildClaudeMCPConfigJSON(servers []protocol.MCPServer) string {
-	mcpMap := make(map[string]any)
-	for _, s := range servers {
-		if !s.Enabled || strings.TrimSpace(s.Name) == "" {
-			continue
-		}
-		entry := map[string]any{}
-		switch strings.ToLower(s.Transport) {
-		case "http", "sse", "streamable_http":
-			entry["type"] = s.Transport
-			entry["url"] = s.URL
-			if len(s.Headers) > 0 {
-				entry["headers"] = s.Headers
-			}
-		default:
-			entry["command"] = s.Command
-			if len(s.Args) > 0 {
-				entry["args"] = s.Args
-			}
-			if len(s.Env) > 0 {
-				entry["env"] = s.Env
-			}
-		}
-		mcpMap[s.Name] = entry
-	}
-	if len(mcpMap) == 0 {
-		return ""
-	}
-	raw, err := json.Marshal(map[string]any{"mcpServers": mcpMap})
-	if err != nil {
-		return ""
-	}
-	return string(raw)
 }
 
 type claudeBlockState struct {
@@ -279,6 +252,7 @@ type claudeActiveTurn struct {
 	proc       *target.StreamProcess
 	turnCtx    context.Context
 	cancelCtx  context.CancelFunc
+	cleanupMCP func()
 	stderr     *cappedBuffer
 
 	writeMu     sync.Mutex
@@ -474,6 +448,11 @@ func (t *claudeActiveTurn) Wait() (*TurnOutcome, error) {
 
 func (t *claudeActiveTurn) run() {
 	defer close(t.doneCh)
+	defer func() {
+		if t.cleanupMCP != nil {
+			t.cleanupMCP()
+		}
+	}()
 	defer t.cancelCtx()
 
 	scanner := bufio.NewScanner(t.proc.Stdout)
