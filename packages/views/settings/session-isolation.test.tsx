@@ -122,6 +122,7 @@ describe("SPA sign-out, sign-in & workspace switch state isolation (TON-292)", (
 
   afterEach(() => {
     globalThis.fetch = origFetch;
+    useWorkspaceStore.getState().clear();
   });
 
   test("useLogout clears QueryClient, persisted stores, workspace tabs, shellSessionCache, and navigates to /signin", async () => {

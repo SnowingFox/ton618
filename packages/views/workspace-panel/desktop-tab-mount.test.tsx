@@ -8,6 +8,7 @@ import {
   createDefaultQueryClient,
   previewQueryKeys,
   queryKeys,
+  useWorkspaceStore,
   type CloudConfig,
   type CloudSandbox,
   type PlatformAdapter,
@@ -365,6 +366,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   getWorkspacePanelStore().resetAll();
+  useWorkspaceStore.getState().clear();
 });
 
 afterEach(() => {
@@ -374,6 +376,7 @@ afterEach(() => {
   activeRoots = [];
   globalThis.fetch = origFetch;
   getWorkspacePanelStore().resetAll();
+  useWorkspaceStore.getState().clear();
 });
 
 afterAll(async () => {
