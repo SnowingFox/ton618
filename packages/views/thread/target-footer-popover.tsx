@@ -9,7 +9,6 @@ import {
   Server,
 } from "lucide-react";
 import {
-  isWorkstream,
   useTargetGit,
   useTargets,
   useUpdateThread,
@@ -115,8 +114,7 @@ export function TargetFooterSkeleton(): React.JSX.Element {
 export function TargetFooterPopover(props: TargetFooterPopoverProps): React.JSX.Element | null {
   const { thread, loading = false } = props;
   if (loading || !thread) return <TargetFooterSkeleton />;
-  // A workstream is Cloud-only (TON-228): it never shows a device, whatever its row says.
-  if (thread.runOn === "cloud" || props.target?.kind === "cloud" || isWorkstream(thread)) {
+  if (thread.runOn === "cloud" || props.target?.kind === "cloud") {
     return (
       <CloudTargetFooter
         thread={thread}

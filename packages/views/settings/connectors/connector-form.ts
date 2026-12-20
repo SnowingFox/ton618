@@ -1,6 +1,7 @@
 import type {
   Connector,
   ConnectorKind,
+  ConnectorScope,
   CreateConnectorInput,
   LarkDomain,
   UpdateConnectorInput,
@@ -10,6 +11,7 @@ import { effectiveLarkAccess, larkAccessSummary } from "./lark-integration-model
 /** Editable fields of the connector dialog (lists are newline/comma separated text). */
 export interface ConnectorDraft {
   kind: ConnectorKind;
+  scope?: ConnectorScope;
   name: string;
   botId: string;
   enabled: boolean;
@@ -24,9 +26,10 @@ export interface ConnectorDraft {
 
 export const DEFAULT_GITHUB_TRIGGER = "@ton618";
 
-export function emptyDraft(kind: ConnectorKind, botId = "", ghLogin = ""): ConnectorDraft {
+export function emptyDraft(kind: ConnectorKind, botId = "", ghLogin = "", scope?: ConnectorScope): ConnectorDraft {
   return {
     kind,
+    scope,
     name: "",
     botId,
     enabled: true,
@@ -42,6 +45,7 @@ export function emptyDraft(kind: ConnectorKind, botId = "", ghLogin = ""): Conne
 export function draftFromConnector(c: Connector): ConnectorDraft {
   return {
     kind: c.kind,
+    scope: c.scope,
     name: c.name,
     botId: c.botId,
     enabled: c.enabled,
@@ -78,7 +82,7 @@ export function normalizeRepo(raw: string): string | undefined {
 
 /** Validation message for the draft, or undefined when it can be saved. */
 export function validateDraft(draft: ConnectorDraft, editing: boolean): string | undefined {
-  if (!draft.botId) return "Pick the bot that answers these conversations.";
+  if (draft.scope !== "workstreams" && !draft.botId) return "Pick the bot that answers these conversations.";
   if (draft.kind === "lark") {
     if (!draft.larkAppId.trim()) return "App ID is required.";
     if (!editing && !draft.larkAppSecret.trim()) return "App Secret is required.";
@@ -94,8 +98,9 @@ export function validateDraft(draft: ConnectorDraft, editing: boolean): string |
 export function draftToCreateInput(draft: ConnectorDraft): CreateConnectorInput {
   const base = {
     kind: draft.kind,
+    ...(draft.scope ? { scope: draft.scope } : {}),
     name: draft.name.trim() || undefined,
-    botId: draft.botId,
+    ...(draft.scope === "workstreams" ? {} : { botId: draft.botId }),
     enabled: draft.enabled,
   };
   if (draft.kind === "lark") {
@@ -123,7 +128,7 @@ export function draftToUpdateInput(draft: ConnectorDraft): UpdateConnectorInput 
   const create = draftToCreateInput(draft);
   const patch: UpdateConnectorInput = {
     name: draft.name.trim(),
-    botId: create.botId,
+    ...(draft.scope === "workstreams" ? {} : { botId: create.botId }),
     enabled: create.enabled,
   };
   if (create.lark) {

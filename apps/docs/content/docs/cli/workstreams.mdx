@@ -7,19 +7,18 @@ description: "Workstreams: team captains several people chat with, on Cloud mach
 
 ## ton workstreams
 
-Workstreams: team captains several people chat with (Cloud only)
+Workstreams: team captains several people chat with
 
 ```bash
 workstreams <command> [options]
 
 A workstream is a team captain: several people chat with it, every message gets an answer,
-and it (and its crew) run only on Cloud machines. Its members are its creator and the people
-invited to it.
+and it runs on Cloud or on a chosen device. Its members are its creator and the people invited to it.
 
 Commands:
   list                                     Workstreams you are in
   show <id>                                Goal, people, status
-  create --name '<name>' --goal '<goal>' [--member <email|id> ...] [--project <id>]
+  create --name '<name>' [--goal '<goal>'] [--member <email|id> ...] [--project <id>]
          [--model <key> --route <id>] [--agent-model <key> --agent-route <id>]
   invite <id> <email|id> [...]             Add people (owner or admin)
   remove <id> <email|id> [...]             Remove people (owner or admin)

@@ -79,6 +79,7 @@ export function ConnectorDialog({
   const pending = create.isPending || update.isPending;
   const kindLabel = draft.kind === "lark" ? (draft.larkDomain === "lark" ? "Lark" : "Feishu") : "GitHub";
   const createdByQR = state.mode === "edit" && state.connector.lark?.createdVia === "qr";
+  const isWorkstreamsScope = draft.scope === "workstreams";
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,28 +126,30 @@ export function ConnectorDialog({
           </DialogHeader>
 
           <div className="flex flex-col gap-3">
-            <div className="grid grid-cols-2 gap-3">
+            <div className={isWorkstreamsScope ? "grid grid-cols-1 gap-3" : "grid grid-cols-2 gap-3"}>
               <Field label="Name" htmlFor="conn-name">
                 <Input id="conn-name" value={draft.name} onChange={(e) => set("name", e.target.value)} placeholder={kindLabel} />
               </Field>
-              <Field label="Bot that answers" htmlFor="conn-bot">
-                {captainsQuery.isLoading ? (
-                  <Skeleton className="h-[var(--button-height-default)] w-full" />
-                ) : (
-                  <Select value={draft.botId || null} onValueChange={(v) => v && set("botId", String(v))}>
-                    <SelectTrigger id="conn-bot" className="w-full">
-                      <SelectValue>{selectedBot?.title ?? (bots.length === 0 ? "No bots yet" : "Pick a bot")}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent className="flat-overlay">
-                      {bots.map((b) => (
-                        <SelectItem key={b.id} value={b.id}>
-                          {b.title}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </Field>
+              {!isWorkstreamsScope && (
+                <Field label="Bot that answers" htmlFor="conn-bot">
+                  {captainsQuery.isLoading ? (
+                    <Skeleton className="h-[var(--button-height-default)] w-full" />
+                  ) : (
+                    <Select value={draft.botId || null} onValueChange={(v) => v && set("botId", String(v))}>
+                      <SelectTrigger id="conn-bot" className="w-full">
+                        <SelectValue>{selectedBot?.title ?? (bots.length === 0 ? "No bots yet" : "Pick a bot")}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent className="flat-overlay">
+                        {bots.map((b) => (
+                          <SelectItem key={b.id} value={b.id}>
+                            {b.title}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </Field>
+              )}
             </div>
 
             {draft.kind === "lark" ? (

@@ -47,6 +47,7 @@ import {
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
 import { useNavigation } from "../navigation";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
+import { WorkstreamLarkSettingsPane } from "../workstreams/workstream-lark-dialog";
 import { ThreadSharePanel } from "../thread/thread-share-popover";
 import { InstructionsMemoryCard, SetupTab } from "../workspace-panel/setup-tab";
 import { CaptainAvatar, defaultCaptainAvatar } from "./captain-avatar";
@@ -154,11 +155,15 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
           </PaneSection>
         ) : pane === "integrations" ? (
           <div data-slot="captain-integrations-pane">
-            <CaptainLarkPane
-              captainId={captainId}
-              captainName={name}
-              singleGroupOnly={isWorkstream(captain)}
-            />
+            {isWorkstream(captain) ? (
+              <WorkstreamLarkSettingsPane
+                workstreamId={captainId}
+                workstreamName={name}
+                onCloseSettings={closeCaptainSettings}
+              />
+            ) : (
+              <CaptainLarkPane captainId={captainId} captainName={name} />
+            )}
           </div>
         ) : pane === "automations" ? (
           <CaptainAutomationsPane captainId={captainId} canEdit={access.canEdit} />

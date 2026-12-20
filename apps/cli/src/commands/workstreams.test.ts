@@ -71,6 +71,18 @@ describe('ton workstreams (TON-228)', () => {
     });
   });
 
+  test('create allows omitting --goal (TON-242)', async () => {
+    const { runtime, requests } = createTestRuntime(({ method, path }) => {
+      if (method === 'POST' && path === '/api/workstreams') return { status: 201, body: { ...WS, goal: '' } };
+      return { status: 404, body: { code: 'not_found', message: 'nope' } };
+    });
+    const code = await runCli(['node', 'ton', 'workstreams', 'create', '--name', 'Billing v2', '--ai'], '/repo', runtime);
+    expect(code).toBe(0);
+    const body = requests.find((r) => r.method === 'POST' && r.path === '/api/workstreams')?.body as Record<string, unknown>;
+    expect(body).toMatchObject({ name: 'Billing v2', template: 'custom', memberUserIds: [] });
+    expect(body.goal).toBeUndefined();
+  });
+
   test('invite keeps existing members and adds the new one', async () => {
     const { runtime, requests } = createTestRuntime(({ method, path }) => {
       if (method === 'GET' && path === '/api/workstreams/ws-1') return { body: WS };

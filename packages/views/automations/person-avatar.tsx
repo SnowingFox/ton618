@@ -53,10 +53,10 @@ export function PersonAvatar({
       <span
         aria-hidden="true"
         data-slot="person-face"
-        className={cn("inline-flex shrink-0 overflow-hidden rounded-full", className)}
+        className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full", className)}
         style={{ width: size, height: size, background: tint.bg }}
       >
-        <svg viewBox="0 0 32 32" width={size} height={size} fill={tint.ink} fillOpacity={0.72}>
+        <svg viewBox="0 0 32 32" width={size} height={size} className="size-full" fill={tint.ink} fillOpacity={0.72}>
           <circle cx="16" cy="13" r="5.6" />
           <path d="M5.5 31c1.2-6.4 5.4-9.6 10.5-9.6S25.3 24.6 26.5 31z" />
         </svg>

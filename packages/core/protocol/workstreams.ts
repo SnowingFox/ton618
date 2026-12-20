@@ -45,6 +45,7 @@ export interface WorkstreamMember {
 
 export interface WorkstreamCard extends CaptainCard {
   members: WorkstreamMember[];
+  chat?: WorkstreamChatBinding;
 }
 
 /** The one chat group bound to a workstream (TON-229 fills it). */
@@ -71,7 +72,6 @@ export interface WorkstreamDetail extends WorkstreamCard {
   canManageMembers?: boolean;
   /** Cloud is on, when the workstream is configured for Cloud. */
   cloudAvailable: boolean;
-  chat?: WorkstreamChatBinding;
   /** Create only: the goal's first turn couldn't start (the workstream exists; fix and resend). */
   startError?: string;
 }
@@ -79,7 +79,7 @@ export interface WorkstreamDetail extends WorkstreamCard {
 export interface CreateWorkstreamInput {
   name: string;
   avatar?: import("./fleet").CaptainAvatar;
-  goal: string;
+  goal?: string;
   template?: "custom";
   memberUserIds?: string[];
   projectId?: string;

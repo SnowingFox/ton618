@@ -321,7 +321,7 @@ func (s *Server) handleGetLarkBind(w http.ResponseWriter, r *http.Request) {
 			info.Verify = &v
 		}
 	case "linked":
-		info.BotID, info.BotName = c.BotID, c.BotName
+		info.BotID, info.BotName = c.BotID, firstNonBlank(c.BotName, connectorBotDisplayName(c))
 		if ws, err := s.db.GetWorkspace(r.Context(), c.WorkspaceID); err == nil {
 			info.WorkspaceName = ws.Name
 		}

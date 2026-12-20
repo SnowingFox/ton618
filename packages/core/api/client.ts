@@ -958,17 +958,11 @@ export interface CreateWorkspaceInput {
 }
 
 export interface TurnReaction {
-  turnId: string;
-  threadId: string;
-  userId: string;
-  emoji: string;
-  createdAt: string;
-  updatedAt: string;
+  turnId: string; threadId: string; messageKey: string; userId: string; userName?: string; emoji: string; createdAt: string; updatedAt: string;
 }
 
 export interface TurnReactionsResponse {
-  reactions: TurnReaction[];
-  viewerEmoji?: string;
+  reactions: TurnReaction[]; viewerEmoji?: string; viewerEmojis?: string[];
 }
 
 export type UpdateWorkspaceInput = Partial<{
@@ -2273,10 +2267,11 @@ export class Ton618ApiClient {
     threadId: string,
     turnId: string,
     emoji: string | null,
+    opts?: { messageKey?: string; toggle?: boolean },
   ): Promise<TurnReactionsResponse> {
     return this.request<TurnReactionsResponse>(
       `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/reactions`,
-      { method: "PUT", body: { emoji: emoji ?? "" } },
+      { method: "PUT", body: { emoji: emoji ?? "", messageKey: opts?.messageKey, toggle: opts?.toggle } },
     );
   }
 

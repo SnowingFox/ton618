@@ -94,6 +94,8 @@ type WorkstreamMember struct {
 type WorkstreamCard struct {
 	CaptainCard
 	Members []WorkstreamMember `json:"members"`
+	// Chat is the bound chat group (TON-229 / TON-242); nil when chat connectors are unavailable.
+	Chat *WorkstreamChatBinding `json:"chat,omitempty"`
 }
 
 // WorkstreamDetail is GET /api/workstreams/{id}.
@@ -105,8 +107,6 @@ type WorkstreamDetail struct {
 	CanManageMembers bool `json:"canManageMembers,omitempty"`
 	// CloudAvailable: Cloud is on, so the workstream can run.
 	CloudAvailable bool `json:"cloudAvailable"`
-	// Chat is the bound chat group (TON-229 fills it); nil when chat connectors are unavailable.
-	Chat *WorkstreamChatBinding `json:"chat,omitempty"`
 }
 
 // WorkstreamChatBinding is the one chat group (Lark now) bound to a workstream (TON-229 seam).

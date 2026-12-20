@@ -77,26 +77,6 @@ func (m *Manager) connectorOwner(ctx context.Context, c protocol.Connector) stri
 // ErrBotNotCaptain is returned when a connector's bot thread is not a captain.
 var ErrBotNotCaptain = errors.New("only captains can be connected to a chat app")
 
-// checkCaptain reports ErrBotNotCaptain when c's bot exists but is not a captain. Lookup errors
-// other than not-found are ignored (the coordinator rejects unknown threads anyway).
-func (m *Manager) checkCaptain(ctx context.Context, c protocol.Connector) error {
-	tg, ok := m.deps.Store.(ThreadGetter)
-	if !ok {
-		return nil
-	}
-	t, err := tg.GetThread(ctx, c.BotID)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return fmt.Errorf("%w: bot %s not found", ErrBotNotCaptain, c.BotID)
-		}
-		return nil
-	}
-	if !t.IsCaptain {
-		return fmt.Errorf("%w: thread %s is not a captain", ErrBotNotCaptain, c.BotID)
-	}
-	return nil
-}
-
 // Sender delivers a message into a bot thread (satisfied by *turn.Coordinator).
 type Sender interface {
 	SendOrSteer(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.SendResult, error)
@@ -112,6 +92,7 @@ type QueueSender interface {
 // ChatBindingStore reads persisted Workstream-to-chat-group bindings (satisfied by *db.DB).
 type ChatBindingStore interface {
 	GetChatBindingByConnector(ctx context.Context, connectorID string) (protocol.ChatBinding, error)
+	GetChatBindingByConnectorAndChat(ctx context.Context, connectorID, externalChatID string) (protocol.ChatBinding, error)
 	GetChatBindingByThread(ctx context.Context, threadID string) (protocol.ChatBinding, error)
 }
 
@@ -324,7 +305,9 @@ func (m *Manager) Start(ctx context.Context) {
 		mctx, cancel := context.WithTimeout(m.baseCtx, 2*time.Minute)
 		defer cancel()
 		for _, c := range list {
-			m.MigrateLegacyConversations(mctx, c)
+			if !c.IsWorkstreamsScope() {
+				m.MigrateLegacyConversations(mctx, c)
+			}
 		}
 	}(list)
 	m.broadcast("", "")
@@ -596,10 +579,10 @@ type inbound struct {
 	avatarURL string
 	// senderName is the sender's display name for the conversation log and the turn header.
 	senderName string
-	// metaSender is what the conversation remembers as its latest sender (meta.sender). For Lark
-	// it is only ever the Lark name, never a linked ton618 account's, because a DM falls back to
-	// meta.sender for its title (TON-90). Empty means use sender.
+	// metaSender is what the conversation remembers as its latest sender (meta.sender).
 	metaSender string
+	// boundGroupName is the bound group's stored display name for Workstream chats.
+	boundGroupName string
 	// onPaused runs instead of delivery when the conversation is paused.
 	onPaused func()
 }
@@ -623,11 +606,14 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	meta.LastMessageText = truncateRunes(firstNonEmpty(in.preview, in.text), 280)
 	meta.LastMessageAt = time.Now().UTC().Format(time.RFC3339Nano)
 	boundGroupID, boundGroupName := m.boundGroup(ctx, c)
+	if boundGroupName == "" {
+		boundGroupName = in.boundGroupName
+	}
 	_, isWorkstream, wsErr := m.isWorkstreamBot(ctx, c.BotID)
 	if wsErr != nil {
 		return "", wsErr
 	}
-	directToBot := boundGroupID != "" || isWorkstream
+	directToBot := boundGroupID != "" || isWorkstream || c.IsWorkstreamsScope()
 	integration := !directToBot && m.integrationsEnabled(ctx, c)
 	threadID := c.BotID
 	if integration {

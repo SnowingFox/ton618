@@ -91,7 +91,12 @@ export function WorkstreamHeaderPeople({
               data-slot="workstream-header-people"
               aria-label={`People: ${label}`}
               onClick={() => setPeopleOpen(true)}
-              className="h-7 gap-0 px-1.5 hover:bg-secondary md:px-1.5"
+              className={cn(
+                "h-7 gap-0 rounded-full hover:bg-secondary",
+                shown.length === 1 && extra === 0
+                  ? "size-7 p-0 md:px-0"
+                  : "px-0.5 md:px-0.5",
+              )}
             />
           }
         >

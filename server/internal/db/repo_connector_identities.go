@@ -161,8 +161,9 @@ func (d *DB) UnlinkOwnConnectorIdentity(ctx context.Context, workspaceID, userID
 // workspaceID, newest first.
 func (d *DB) ListLinkedAccounts(ctx context.Context, workspaceID, userID string) ([]protocol.ConnectorLinkedAccount, error) {
 	rows, err := d.pool.Query(ctx, `
-		SELECT ci.id, ci.connector_id, c.name, c.bot_id, COALESCE(t.title, ''), COALESCE(c.config->>'domain', ''),
-			ci.external_name, ci.created_at
+		SELECT ci.id, ci.connector_id, c.name, COALESCE(c.bot_id, ''),
+			CASE WHEN c.scope = 'workstreams' THEN 'Workstreams' ELSE COALESCE(t.title, '') END,
+			COALESCE(c.config->>'domain', ''), ci.external_name, ci.created_at
 		FROM connector_identities ci
 		JOIN connectors c ON c.id = ci.connector_id
 		LEFT JOIN threads t ON t.id = c.bot_id

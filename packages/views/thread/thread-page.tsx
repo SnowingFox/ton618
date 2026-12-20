@@ -169,8 +169,7 @@ import {
 } from "./workspace-tabs";
 import { ReadOnlyComposer } from "./read-only-composer";
 import { ThreadReadOnlyContext } from "./thread-read-only";
-import { ChatRoomContext, QueuedMessages } from "../workstreams/chat-presentation";
-import { useWorkstreamChatRoom } from "../workstreams/use-chat-room";
+import { ChatRoomContext, QueuedMessages, WorkstreamTitleLarkMark, useWorkstreamChatRoom } from "../workstreams";
 
 function errorCode(err: unknown): string | undefined {
   if (err && typeof err === "object" && "code" in err) {
@@ -2304,6 +2303,7 @@ function ThreadPageContent({
                 >
                   {thread?.title || (isLoading ? "Loading…" : "Thread")}
                 </span>
+                <WorkstreamTitleLarkMark thread={thread} />
                 {/* Always rendered (fades only) so switching tabs never changes this tab's width. */}
                 <Pencil
                   aria-hidden="true"

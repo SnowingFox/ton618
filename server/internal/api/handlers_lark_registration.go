@@ -60,32 +60,57 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	workspaceID, userID := s.callerWorkspaceID(r), s.callerUserID(r)
+	scope := protocol.ConnectorScope(strings.ToLower(strings.TrimSpace(string(in.Scope))))
+	if scope == "" {
+		scope = protocol.ConnectorScopeBot
+	}
+	if scope != protocol.ConnectorScopeBot && scope != protocol.ConnectorScopeWorkstreams {
+		writeError(w, http.StatusBadRequest, "validation_error", `scope must be "bot" or "workstreams"`)
+		return
+	}
 	botID := strings.TrimSpace(in.BotID)
-	if botID == "" {
-		writeError(w, http.StatusBadRequest, "validation_error", "botId is required")
-		return
-	}
-	bot, err := s.db.GetThread(r.Context(), botID)
-	if err != nil || bot.WorkspaceID != workspaceID {
-		writeError(w, http.StatusBadRequest, "validation_error", "bot "+botID+" not found")
-		return
-	}
-	if !bot.IsCaptain {
-		writeBotValidationError(w, errNotCaptain{threadID: botID})
-		return
-	}
-	if !s.requireConnectorManager(w, r, botID) {
-		return
-	}
-	if err := s.checkWorkstreamSingleLarkConnector(r.Context(), workspaceID, botID, ""); err != nil {
-		if errors.Is(err, errWorkstreamSingleLark) {
-			writeError(w, http.StatusConflict, "workstream_single_lark_group", err.Error())
+	name := strings.TrimSpace(in.Name)
+	var namePreset string
+	if scope == protocol.ConnectorScopeWorkstreams {
+		if botID != "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "botId must be empty when scope is workstreams")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
+		if !s.requireConnectorManager(w, r, "") {
+			return
+		}
+		if err := s.checkWorkspaceWorkstreamsLarkSlot(r.Context(), workspaceID, ""); err != nil {
+			if errors.Is(err, errWorkspaceWorkstreamsLarkExists) {
+				writeError(w, http.StatusConflict, "workspace_workstreams_lark_exists", err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		namePreset = connectors.LarkBotNamePreset(firstNonBlank(name, "Workstreams"))
+	} else {
+		if botID == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "botId is required")
+			return
+		}
+		bot, err := s.db.GetThread(r.Context(), botID)
+		if err != nil || bot.WorkspaceID != workspaceID {
+			writeError(w, http.StatusBadRequest, "validation_error", "bot "+botID+" not found")
+			return
+		}
+		if !bot.IsCaptain {
+			writeBotValidationError(w, errNotCaptain{threadID: botID})
+			return
+		}
+		if !s.requireConnectorManager(w, r, botID) {
+			return
+		}
+		if protocol.IsWorkstream(bot) {
+			writeError(w, http.StatusConflict, "workstream_uses_workspace_lark_bot", errWorkstreamUsesWorkspaceLarkBot.Error())
+			return
+		}
+		namePreset = connectors.LarkBotNamePreset(firstNonBlank(name, bot.Title))
 	}
-	name := strings.TrimSpace(in.Name)
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
@@ -93,10 +118,11 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 		WorkspaceID: workspaceID,
 		UserID:      userID,
 		BotID:       botID,
+		Scope:       scope,
 		Region:      region,
-		NamePreset:  connectors.LarkBotNamePreset(firstNonBlank(name, bot.Title)),
+		NamePreset:  namePreset,
 		Finish: func(ctx context.Context, res connectors.LarkRegistrationResult) (string, error) {
-			return s.saveRegisteredLarkConnector(ctx, workspaceID, userID, botID, name, res)
+			return s.saveRegisteredLarkConnector(ctx, workspaceID, userID, scope, botID, name, res)
 		},
 		// Clients refetch open setup sessions on connectors.updated, so the QR dialog flips to
 		// Connected (or the failure) at once instead of on its next poll.
@@ -140,6 +166,7 @@ func (s *Server) larkRegistrationJSON(ctx context.Context, v connectors.LarkRegi
 		Message:         v.Message,
 		Region:          v.Region,
 		BotID:           v.BotID,
+		Scope:           v.Scope,
 		QRURL:           v.QRURL,
 		ExpiresAt:       v.ExpiresAt.UTC().Format(time.RFC3339),
 		Interval:        int((v.Interval + time.Second - 1) / time.Second),
@@ -165,9 +192,17 @@ func (s *Server) larkRegistrationJSON(ctx context.Context, v connectors.LarkRegi
 // Scanning again for an app that already has a connector in this workspace refreshes that
 // connector (Feishu rotates the secret) instead of adding a second one, and starts waiting for a
 // first message again.
-func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, userID, botID, name string, res connectors.LarkRegistrationResult) (string, error) {
-	if err := s.validateBot(ctx, workspaceID, botID); err != nil {
-		return "", err
+func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, userID string, scope protocol.ConnectorScope, botID, name string, res connectors.LarkRegistrationResult) (string, error) {
+	if scope == "" {
+		scope = protocol.ConnectorScopeBot
+	}
+	if scope == protocol.ConnectorScopeBot {
+		if err := s.validateBot(ctx, workspaceID, botID); err != nil {
+			return "", err
+		}
+		if err := s.checkBotConnectorNotWorkstreamLark(ctx, botID); err != nil {
+			return "", err
+		}
 	}
 	existing, err := s.db.ListConnectors(ctx, workspaceID)
 	if err != nil {
@@ -185,12 +220,12 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		if c.Kind != protocol.ConnectorKindLark || c.Lark == nil || c.Lark.AppID != res.AppID {
 			continue
 		}
-		prevBotID := c.BotID
-		if prevBotID != botID && !s.userCanManageBot(ctx, workspaceID, userID, prevBotID) {
-			return "", errors.New("this Lark app is already connected to another captain or workstream you don't manage")
+		if c.Scope != scope {
+			return "", errors.New("this Lark app is already connected with a different scope; disconnect it first")
 		}
-		if err := s.checkWorkstreamSingleLarkConnector(ctx, workspaceID, botID, c.ID); err != nil {
-			return "", err
+		prevBotID := c.BotID
+		if scope == protocol.ConnectorScopeBot && prevBotID != botID && !s.userCanManageBot(ctx, workspaceID, userID, prevBotID) {
+			return "", errors.New("this Lark app is already connected to another captain you don't manage")
 		}
 		c.BotID = botID
 		c.Enabled = true
@@ -199,15 +234,7 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		c.Lark.InstallerOpenID = firstNonBlank(res.InstallerOpenID, c.Lark.InstallerOpenID)
 		c.Lark.BotName = firstNonBlank(res.BotName, c.Lark.BotName)
 		c.Lark.CreatedVia = "qr"
-		if prevBotID != botID {
-			c.Lark.BoundGroupID = ""
-			c.Lark.BoundGroupName = ""
-		}
-		deleteOld, bind, err := s.desiredWorkstreamChatBinding(ctx, prevBotID, c)
-		if err != nil {
-			return "", err
-		}
-		updated, err := s.db.UpdateConnectorWithChatBinding(ctx, c, deleteOld, bind)
+		updated, err := s.db.UpdateConnector(ctx, c)
 		if err != nil {
 			return "", err
 		}
@@ -217,15 +244,17 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 		return updated.ID, nil
 	}
 
-	if err := s.checkWorkstreamSingleLarkConnector(ctx, workspaceID, botID, ""); err != nil {
-		return "", err
+	if scope == protocol.ConnectorScopeWorkstreams {
+		if err := s.checkWorkspaceWorkstreamsLarkSlot(ctx, workspaceID, ""); err != nil {
+			return "", err
+		}
 	}
 	allowed := []string{}
 	enabled := true
 	connName := firstNonBlank(name, res.BotName)
-	in := connectorInput{Kind: protocol.ConnectorKindLark, Name: &connName, BotID: &botID, Enabled: &enabled}
+	in := connectorInput{Kind: protocol.ConnectorKindLark, Scope: &scope, Name: &connName, BotID: &botID, Enabled: &enabled}
 	in.Lark = &larkConnectorInput{AppID: &res.AppID, AppSecret: &res.AppSecret, Domain: &res.Region, AllowedUsers: &allowed}
-	c := protocol.Connector{Kind: protocol.ConnectorKindLark, WorkspaceID: workspaceID, Enabled: true}
+	c := protocol.Connector{Kind: protocol.ConnectorKindLark, Scope: scope, WorkspaceID: workspaceID, Enabled: true}
 	if err := applyConnectorInput(&c, in); err != nil {
 		return "", err
 	}

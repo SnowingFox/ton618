@@ -15,15 +15,11 @@ import (
 
 // --- Connectors ---
 
-const connectorColumns = `c.id, c.workspace_id, c.kind, c.name, c.bot_id, COALESCE(t.title, ''),
+const connectorColumns = `c.id, c.workspace_id, c.kind, c.scope, c.name, COALESCE(c.bot_id, ''), COALESCE(t.title, ''),
 	c.config, c.state, c.enabled, c.status, c.last_error, c.first_message_at, c.created_at, c.updated_at`
 
-// The Lark AppSecret is sealed at rest (TON-21): with a sealer configured, connectors.config
-// stores it as appSecretEnc (base64 of the sealed value, AAD "connector:<id>") and never as
-// appSecret. Rows written before sealing (or by an older binary) still carry the plaintext
-// appSecret; reads accept both, and SealConnectorSecrets moves them at startup.
-
-// larkStoredConfig is the stored shape of a Lark connector's config.
+// Lark AppSecret is sealed at rest (TON-21): stored as appSecretEnc (AAD "connector:<id>"), never
+// plaintext. Legacy plaintext reads are accepted and SealConnectorSecrets upgrades them at startup.
 type larkStoredConfig struct {
 	protocol.LarkConnectorConfig
 	AppSecretEnc string `json:"appSecretEnc,omitempty"`
@@ -57,12 +53,12 @@ func (d *DB) openLarkSecret(id string, stored larkStoredConfig) string {
 
 func (d *DB) scanConnector(row interface{ Scan(dest ...any) error }) (protocol.Connector, error) {
 	var c protocol.Connector
-	var kind string
+	var kind, scope string
 	var rawConfig, rawState []byte
 	var createdAt, updatedAt time.Time
 	var firstMessageAt *time.Time
 	if err := row.Scan(
-		&c.ID, &c.WorkspaceID, &kind, &c.Name, &c.BotID, &c.BotName,
+		&c.ID, &c.WorkspaceID, &kind, &scope, &c.Name, &c.BotID, &c.BotName,
 		&rawConfig, &rawState, &c.Enabled, &c.Status, &c.LastError, &firstMessageAt, &createdAt, &updatedAt,
 	); err != nil {
 		return protocol.Connector{}, err
@@ -71,6 +67,7 @@ func (d *DB) scanConnector(row interface{ Scan(dest ...any) error }) (protocol.C
 		c.FirstMessageAt = formatTS(*firstMessageAt)
 	}
 	c.Kind = protocol.ConnectorKind(kind)
+	c.Scope = protocol.ConnectorScope(scope)
 	switch c.Kind {
 	case protocol.ConnectorKindLark:
 		stored := larkStoredConfig{}
@@ -149,6 +146,9 @@ func (d *DB) CreateConnector(ctx context.Context, c protocol.Connector) (protoco
 	if c.WorkspaceID == "" {
 		c.WorkspaceID = DefaultWorkspaceID
 	}
+	if c.Scope == "" {
+		c.Scope = protocol.ConnectorScopeBot
+	}
 	if c.Status == "" {
 		c.Status = protocol.ConnectorStatusStopped
 	}
@@ -158,10 +158,10 @@ func (d *DB) CreateConnector(ctx context.Context, c protocol.Connector) (protoco
 	}
 	now := time.Now().UTC()
 	if _, err := d.pool.Exec(ctx, `
-		INSERT INTO connectors (id, workspace_id, kind, name, bot_id, config, state, enabled, status, last_error, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb, $7, $8, '', $9, $9)
-	`, c.ID, c.WorkspaceID, string(c.Kind), c.Name, c.BotID, cfg, c.Enabled, c.Status, now); err != nil {
-		return protocol.Connector{}, fmt.Errorf("create connector: %w", err)
+		INSERT INTO connectors (id, workspace_id, kind, scope, name, bot_id, config, state, enabled, status, last_error, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, '{}'::jsonb, $8, $9, '', $10, $10)
+	`, c.ID, c.WorkspaceID, string(c.Kind), string(c.Scope), c.Name, nullableString(c.BotID), cfg, c.Enabled, c.Status, now); err != nil {
+		return protocol.Connector{}, mapConnectorCreateError(err)
 	}
 	return d.GetConnector(ctx, c.ID)
 }
@@ -250,7 +250,7 @@ func (d *DB) UpdateConnector(ctx context.Context, c protocol.Connector) (protoco
 	ct, err := d.pool.Exec(ctx, `
 		UPDATE connectors SET name = $2, bot_id = $3, config = $4, enabled = $5, updated_at = $6
 		WHERE id = $1
-	`, c.ID, c.Name, c.BotID, cfg, c.Enabled, time.Now().UTC())
+	`, c.ID, c.Name, nullableString(c.BotID), cfg, c.Enabled, time.Now().UTC())
 	if err != nil {
 		return protocol.Connector{}, fmt.Errorf("update connector: %w", err)
 	}
@@ -303,7 +303,7 @@ func (d *DB) DeleteConnector(ctx context.Context, id string) error {
 
 // --- External conversations ---
 
-const externalConversationColumns = `e.id, e.connector_id, c.kind, c.name, c.bot_id, e.external_key,
+const externalConversationColumns = `e.id, e.connector_id, c.kind, c.name, COALESCE(c.bot_id, ''), e.external_key,
 	e.thread_id, e.meta, e.created_at, e.updated_at,
 	e.display_name, e.avatar_url, e.muted, e.paused, e.read_at, e.legacy_thread_id`
 
@@ -437,7 +437,7 @@ func (d *DB) ListExternalConversations(ctx context.Context, f ExternalConversati
 	}
 	rows, err := d.pool.Query(ctx, `SELECT `+externalConversationColumns+`
 		FROM external_conversations e JOIN connectors c ON c.id = e.connector_id
-		WHERE c.workspace_id = $1 AND ($2 = '' OR e.connector_id = $2) AND ($3 = '' OR c.bot_id = $3)
+		WHERE c.workspace_id = $1 AND ($2 = '' OR e.connector_id = $2) AND ($3 = '' OR COALESCE(c.bot_id, e.thread_id, '') = $3)
 		ORDER BY e.updated_at DESC, e.id ASC
 		LIMIT $4`, f.WorkspaceID, f.ConnectorID, f.BotID, f.Limit)
 	if err != nil {

@@ -527,7 +527,7 @@ func workstreamSection(in BotPreambleInput) string {
 			sb.WriteString("- Goal (set by the members; work toward it, report progress against it):\n" + quoteLines(collapseCaptainPreview(g, 1200)) + "\n")
 		}
 	}
-	sb.WriteString("- You and your crew run only on Cloud machines: never ask for or start crew on a device. Put renders and reports the team should see in Drive.")
+	sb.WriteString("- Put renders and reports the team should see in Drive.")
 	return sb.String()
 }
 

@@ -111,6 +111,7 @@ func (s *Server) handleListWorkstreams(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, protocol.WorkstreamCard{CaptainCard: c, Members: s.workstreamMembers(r.Context(), c.Thread)})
 	}
+	s.attachWorkstreamCardsChat(r.Context(), s.callerWorkspaceID(r), out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -137,8 +138,7 @@ func (s *Server) workstreamDetail(r *http.Request, th protocol.Thread) protocol.
 	return d
 }
 
-// WorkstreamChatFunc reports a workstream's bound chat group (TON-229 seam). Nil = no chat
-// connectors on this server (the Overview hides its Chat card).
+// WorkstreamChatFunc reports a workstream's bound chat group (TON-229 / TON-242).
 type WorkstreamChatFunc func(ctx context.Context, th protocol.Thread) *protocol.WorkstreamChatBinding
 
 // SetWorkstreamChat installs the chat-binding reporter (TON-229).
@@ -167,9 +167,6 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		return
 	case len([]rune(name)) > 80:
 		writeError(w, http.StatusBadRequest, "validation_error", "name is at most 80 characters")
-		return
-	case goal == "":
-		writeError(w, http.StatusBadRequest, "validation_error", "goal is required: say what this workstream should get done")
 		return
 	case len(goal) > maxWorkstreamGoal:
 		writeError(w, http.StatusBadRequest, "validation_error", "goal is too long")
@@ -258,18 +255,14 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	}
 	botID := uuid.NewString()
 	desc := collapseGoal(goal)
-	// The home lives in the sandbox; the first turn creates it there (seeded from the snapshot
-	// afterwards). The captain's cwd is left to the cloud turn (its sandbox workspace).
-	branch := ""
-	if strings.TrimSpace(in.ProjectID) != "" {
-		branch = s.cloudThreadBranch(ctx, strings.TrimSpace(in.ProjectID), "", name)
-	}
+	branch, cwd := s.workstreamLocation(ctx, targetID, strings.TrimSpace(in.ProjectID), name)
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		ID:                 botID,
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
 		TargetID:           targetID,
 		RunOn:              strings.TrimSpace(in.RunOn),
+		Cwd:                cwd,
 		CreatedByUserID:    uid,
 		Visibility:         visibility,
 		EditorUserIDs:      members,
@@ -305,10 +298,8 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 			s.realtimeHub.BroadcastWorkspaceEvent(ev)
 		}
 	}
-	// The goal is the creator's first message. If it can't start now (a route the cloud can't
-	// use, a quota), the workstream still exists and the error comes back, so the person sees why
-	// and can fix it and resend from the chat (the goal is in the Overview).
-	if s.coordinator != nil {
+	// Goal is optional: only fire an initial turn when the caller supplied one.
+	if goal != "" && s.coordinator != nil {
 		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{Message: goal, UserID: uid}); err != nil {
 			log.Printf("workstream %s: first turn not started: %v", created.ID, err)
 			writeJSON(w, http.StatusCreated, struct {

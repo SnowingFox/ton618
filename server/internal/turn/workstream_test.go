@@ -383,7 +383,7 @@ func TestWorkstreamPreambleNamesPeopleAndGoal(t *testing.T) {
 		BotConfig: &protocol.BotConfig{Workstream: &protocol.WorkstreamConfig{Goal: "Move every account to Billing v2.\nRetire v1."}}}
 	got := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: th, Home: "/workspace/.ton618/bots/b", APIURL: "http://x",
 		Members: []turn.WorkstreamPerson{{UserID: "u-a", Name: "Alice", Owner: true}, {UserID: "u-b", Name: "Bob"}}, Sender: "Bob"})
-	for _, want := range []string{"## Your workstream", "Alice (owner), Bob", "This message is from Bob", "> Move every account", "only on Cloud machines"} {
+	for _, want := range []string{"## Your workstream", "Alice (owner), Bob", "This message is from Bob", "> Move every account", "Drive"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("preamble lacks %q:\n%s", want, got)
 		}

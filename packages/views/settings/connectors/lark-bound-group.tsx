@@ -7,7 +7,6 @@ import {
   useUnbindWorkstreamChat,
   type ChatGroup,
   type Connector,
-  type WorkstreamDetail,
 } from "@ton618/core";
 import {
   Button,
@@ -19,7 +18,6 @@ import {
   toast,
 } from "@ton618/ui";
 import { openCaptainSettings } from "../../captains/captain-settings-store";
-import { registerWorkstreamChatCard } from "../../workstreams/workstream-overview";
 import { StatusDot } from "../settings-page-header";
 import {
   botLarkConnectors,
@@ -441,100 +439,3 @@ export function WorkstreamLarkCard({
     </section>
   );
 }
-
-/**
- * Workstream Overview "Chat group" slot card (TON-229 seam registered via
- * `registerWorkstreamChatCard` in `workstream-overview.tsx`).
- * Displays the single bound Lark group with live status and opens Workstream Settings › Integrations
- * (in single-group mode) to connect a bot, pick/change the bound group, or unbind.
- */
-export function WorkstreamLarkOverviewCard({
-  workstream,
-  className,
-}: {
-  workstream: WorkstreamDetail;
-  className?: string;
-}): React.JSX.Element {
-  const connectorsQuery = useConnectors();
-  const summary = workstreamLarkSummary(connectorsQuery.data ?? [], workstream.id);
-  const view = summary.phase ? larkConnectionView(summary.phase) : undefined;
-  const busy = summary.phase === "waiting" || summary.phase === "connecting";
-
-  const hasConnectors = connectorsQuery.data !== undefined;
-  const boundId = hasConnectors
-    ? summary.boundGroupId || ""
-    : workstream.chat?.externalChatId?.trim() || "";
-  const boundName = hasConnectors
-    ? summary.boundGroupName ||
-      (boundId && workstream.chat?.externalChatId === boundId ? workstream.chat?.name?.trim() || "" : "")
-    : workstream.chat?.name?.trim() || "";
-  const hasBot = hasConnectors ? Boolean(summary.connector) : Boolean(workstream.chat?.connectorId);
-  const label = boundName || boundId;
-  const actionLabel = boundId ? "Manage" : hasBot ? "Pick group" : "Bind";
-
-  return (
-    <section
-      data-section="workstream-chat"
-      data-slot="workstream-lark-overview-card"
-      className={cn(
-        "flex flex-col gap-2 rounded-xl border-[0.5px] border-border-1 bg-card px-3 py-2.5",
-        className,
-      )}
-    >
-      <div className="flex h-6 items-center justify-between gap-2">
-        <span className="text-micro font-medium text-muted-foreground-2">Chat group</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={() => openCaptainSettings(workstream.id, "integrations")}
-          className="h-6 px-2 text-micro text-muted-foreground-1 hover:text-foreground"
-        >
-          {actionLabel}
-        </Button>
-      </div>
-      {connectorsQuery.isLoading && !workstream.chat?.externalChatId ? (
-        <div className="flex h-6 items-center gap-2" aria-hidden="true">
-          <Skeleton className="size-4 rounded-[3px]" />
-          <Skeleton className="h-3.5 w-32 rounded-[3px]" />
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => openCaptainSettings(workstream.id, "integrations")}
-          aria-label={label ? `Lark group: ${label}. Manage` : `Lark group: ${actionLabel}`}
-          className="group -mx-1.5 flex min-h-7 cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left transition-colors outline-none hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring/25"
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <LarkLogo size={14} className="shrink-0" aria-hidden="true" />
-            <span className="truncate text-caption font-medium text-foreground">
-              {label || (hasBot ? summary.connector?.lark?.botName || workstream.chat?.botName || "Lark bot connected" : "Lark group · not connected")}
-            </span>
-          </span>
-          <span className="flex min-w-0 shrink-0 items-center gap-1.5 text-micro text-muted-foreground-2">
-            {hasBot && view && summary.phase ? (
-              <>
-                {busy ? (
-                  <DotGridLoader size={8} className="shrink-0" />
-                ) : (
-                  <StatusDot tone={boundId ? view.tone : "busy"} />
-                )}
-                <span className={cn("max-w-[110px] truncate", summary.phase === "error" && "text-destructive")}>
-                  {boundId ? (summary.phase === "connected" ? "@mention" : view.label) : "No group"}
-                </span>
-              </>
-            ) : null}
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
-          </span>
-        </button>
-      )}
-      <p className="text-micro text-muted-foreground-3">
-        {boundId
-          ? "Answers only when @mentioned in this Lark group; messages land here marked from Lark and replies go back."
-          : "Bind one Lark group. @mentions in that group land here marked from Lark and replies go back."}
-      </p>
-    </section>
-  );
-}
-
-registerWorkstreamChatCard(WorkstreamLarkOverviewCard);

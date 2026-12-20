@@ -3,12 +3,9 @@ import {
   Check,
   ChevronRight,
   Cloud,
-  ImagePlus,
   Laptop,
-  Plus,
   RotateCcw,
   Server,
-  Shuffle,
   X,
 } from "lucide-react";
 import {
@@ -32,17 +29,14 @@ import {
   type Project,
 } from "@ton618/core";
 import {
-  Button,
   Dialog,
   DialogClose,
   DialogContent,
   DialogDescription,
   DialogTitle,
+  Button,
   HarnessLogo,
   Input,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Select,
   SelectContent,
   SelectGroup,
@@ -66,16 +60,14 @@ import {
   routeProjectPick,
 } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
-import {
-  CAPTAIN_BACKGROUNDS,
-  CaptainAvatar,
-  defaultCaptainAvatar,
-} from "./captain-avatar";
-import { PIXEL_FACES } from "./pixel-faces";
+import { AvatarEditor } from "./avatar-editor";
+import { defaultCaptainAvatar } from "./captain-avatar";
 import {
   closeCaptainDialog,
   useCaptainDialogState,
 } from "./captain-dialog-store";
+
+export { AvatarEditor };
 
 const NO_PROJECT = "__none__";
 const SAME_AS_CAPTAIN = "__same__";
@@ -136,125 +128,6 @@ export function projectPickPatch(
     runtimeTargetId:
       !opts.isEdit && !opts.runtimeTouched && project?.targetId ? project.targetId : undefined,
   };
-}
-
-/* -------------------------------------------------------------------------- */
-/* Avatar editor popover (pixel faces + background swatches + shuffle)        */
-/* -------------------------------------------------------------------------- */
-
-function pickOther<T>(items: readonly T[], current: (item: T) => boolean): T {
-  const pool = items.filter((item) => !current(item));
-  const from = pool.length > 0 ? pool : items;
-  return from[Math.floor(Math.random() * from.length)]!;
-}
-
-export function AvatarEditor({
-  avatar,
-  name,
-  onChange,
-  size = 72,
-}: {
-  avatar: CaptainAvatarValue;
-  name: string;
-  onChange: (next: CaptainAvatarValue) => void;
-  /** Avatar size in px (72 in the create dialog, 48 in the settings header). */
-  size?: number;
-}): React.JSX.Element {
-  // A legacy preset/emoji avatar stays the preview until a face is picked.
-  const background = avatar.background || CAPTAIN_BACKGROUNDS[0]!.value;
-
-  const shuffle = () => {
-    const face = pickOther(
-      PIXEL_FACES,
-      (f) => avatar.kind === "pixel" && avatar.value === f.id,
-    );
-    const bg = pickOther(CAPTAIN_BACKGROUNDS, (b) => b.value === avatar.background);
-    onChange({ kind: "pixel", value: face.id, background: bg.value });
-  };
-
-  return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            aria-label="Change avatar"
-            className="group/avatar relative cursor-pointer rounded-[14px] transition-transform duration-150 outline-none hover:scale-[1.02] active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transform-none"
-          />
-        }
-      >
-        <CaptainAvatar avatar={avatar} name={name || "Captain"} size={size} />
-        <span className="absolute -right-1 -bottom-1 grid size-5 place-items-center sm:size-6 rounded-full border-[0.5px] border-border-2 bg-popover text-muted-foreground-2 shadow-plate transition-colors duration-150 group-hover/avatar:border-border-3 group-hover/avatar:text-foreground">
-          <ImagePlus className="size-3" aria-hidden="true" />
-        </span>
-      </PopoverTrigger>
-      <PopoverContent align="center" className="w-80 gap-2 p-2 flat-overlay">
-        <div className="flex h-6 items-center justify-between gap-2 pl-1">
-          <span className="text-micro text-muted-foreground-2">Face</span>
-          <Button type="button" variant="ghost" size="xs" onClick={shuffle}>
-            <Shuffle aria-hidden="true" />
-            Shuffle
-          </Button>
-        </div>
-        <div role="radiogroup" aria-label="Face" className="grid grid-cols-8 gap-1">
-          {PIXEL_FACES.map((face) => {
-            const selected = avatar.kind === "pixel" && avatar.value === face.id;
-            return (
-              <button
-                key={face.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                title={face.label}
-                onClick={() =>
-                  onChange({ kind: "pixel", value: face.id, background })
-                }
-                className={cn(
-                  "grid aspect-square cursor-pointer place-items-center rounded-md transition-colors duration-150 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40",
-                  selected && "bg-secondary-hover ring-1 ring-ring/45",
-                )}
-              >
-                <CaptainAvatar
-                  avatar={{ kind: "pixel", value: face.id, background }}
-                  name={face.label}
-                  size={28}
-                />
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-col gap-1.5 border-t-[0.5px] border-border-1 pt-2">
-          <span className="pl-1 text-micro text-muted-foreground-2">Background</span>
-          <div role="radiogroup" aria-label="Background" className="grid grid-cols-8 gap-1">
-            {CAPTAIN_BACKGROUNDS.map((bg) => {
-              const selected = avatar.background === bg.value;
-              return (
-                <button
-                  key={bg.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  title={bg.label}
-                  aria-label={bg.label}
-                  onClick={() => onChange({ ...avatar, background: bg.value })}
-                  className="grid h-6 cursor-pointer place-items-center rounded-md transition-colors duration-150 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40"
-                >
-                  <span
-                    className={cn(
-                      "size-4 rounded-[4px] shadow-[inset_0_0_0_0.5px_oklch(0%_0_0/0.16)] transition-transform duration-150",
-                      selected && "ring-2 ring-foreground/60 ring-offset-1 ring-offset-popover",
-                    )}
-                    style={{ background: bg.value }}
-                  />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -714,8 +587,8 @@ export function CaptainForm({
       ...(existing?.botConfig?.envVars ? { envVars: existing.botConfig.envVars } : {}),
       ...(existing?.botConfig?.workstream ? { workstream: existing.botConfig.workstream } : {}),
       chatLayout: teamCaptain || chatLayout ? "chat" : undefined,
-      crewTargetId: teamCaptain ? undefined : crewTargetId,
-      crewMachineId: teamCaptain ? undefined : crewMachineId,
+      crewTargetId,
+      crewMachineId,
       crewHarness: crewHarness === SAME_AS_CAPTAIN ? undefined : crewHarness,
       crewModelKey:
         crewHarness === SAME_AS_CAPTAIN && !crewModelKey
@@ -760,8 +633,8 @@ export function CaptainForm({
             description: description.trim(),
             avatar: previewAvatar,
             projectId: selectedProject?.id,
-            // A workstream stays on its Cloud target (the server refuses devices).
-            ...(teamCaptain ? {} : { targetId: selectedTargetId, machineId: selectedMachineId }),
+            targetId: selectedTargetId,
+            machineId: selectedMachineId,
             harness,
             modelKey,
             routeId,
@@ -943,15 +816,7 @@ export function CaptainForm({
               </Select>
             </DialogRow>
 
-            {/* Runtime: your devices (Local / SSH). Cloud machines are operator-only (TON-204). */}
-            {teamCaptain ? (
-              <DialogRow label="Runtime" hint="Workstreams run only on Cloud">
-                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-foreground">
-                  <Cloud className="size-3.5 text-muted-foreground-1" aria-hidden="true" />
-                  Cloud
-                </span>
-              </DialogRow>
-            ) : (
+            {/* Runtime: your devices (Local / SSH) or Cloud (switchable for captains & workstreams). */}
             <div className="flex flex-col">
               <DialogRow label="Runtime">
                 <div className="-mr-1.5 flex min-w-0 items-center justify-end gap-0.5">
@@ -1013,7 +878,6 @@ export function CaptainForm({
                 </p>
               )}
             </div>
-            )}
 
             <DialogRow label="Harness">
               <Select
@@ -1107,7 +971,6 @@ export function CaptainForm({
                 >
                   <div>
                     <div className="mt-1.5 mb-0.5 flex flex-col divide-y-[0.5px] divide-border-1/70 rounded-lg border-[0.5px] border-border-1/80 bg-section/60 px-3 py-0.5">
-                      {!teamCaptain && (
                       <div className="flex flex-col">
                         <DialogRow label="Crew runtime">
                           <Select
@@ -1158,7 +1021,6 @@ export function CaptainForm({
                           </p>
                         )}
                       </div>
-                      )}
 
                       <DialogRow label="Crew harness">
                         <Select

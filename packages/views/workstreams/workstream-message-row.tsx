@@ -3,6 +3,7 @@ import type { ChatBlock, TurnRecord } from "@ton618/core";
 import { StreamingMarkdown } from "@ton618/ui";
 import { MaybeAnswerBubble } from "../thread/chat-answer-bubble";
 import { ChatMessageActions } from "../thread/chat-message-actions";
+import { ChatReactionChips } from "../thread/chat-reaction-chips";
 import { OutcomeCommandStatus } from "../thread/outcome-command";
 import {
   ChatCaptainColumn,
@@ -110,6 +111,7 @@ export function WorkstreamHumanTurnRow({
         <ChatMessageActions
           threadId={threadId}
           turnId={turnId}
+          messageKey="user"
           text={text}
           isMine={person.isYou}
           readOnly={locked}
@@ -119,6 +121,15 @@ export function WorkstreamHumanTurnRow({
           timestamp={meta.humanTime}
           timestampTooltip={meta.humanTimeFull}
           showTimestamp={person.isYou}
+        />
+      }
+      reactions={
+        <ChatReactionChips
+          threadId={threadId}
+          turnId={turnId}
+          messageKey="user"
+          isMine={person.isYou}
+          readOnly={readOnly}
         />
       }
     >
@@ -188,6 +199,7 @@ export function WorkstreamAnswerText({
   isStreaming,
   threadId,
   turnId,
+  messageKey,
   blocks,
   captainName,
   onUrlClick,
@@ -200,6 +212,7 @@ export function WorkstreamAnswerText({
   isStreaming: boolean;
   threadId: string;
   turnId: string;
+  messageKey?: string;
   blocks: readonly ChatBlock[];
   captainName?: string;
   onUrlClick: (url: string) => void;
@@ -212,6 +225,7 @@ export function WorkstreamAnswerText({
       text={content}
       threadId={threadId}
       turnId={turnId}
+      messageKey={messageKey}
       blocks={blocks}
       captainName={captainName}
       timestamp={meta.assistantTime}

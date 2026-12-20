@@ -528,6 +528,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		Avatar             *protocol.CaptainAvatar `json:"avatar"`
 		TargetID           *string                 `json:"targetId"`
 		MachineID          *string                 `json:"machineId"`
+		RunOn              *string                 `json:"runOn"`
 		ProjectID          *string                 `json:"projectId"`
 		Harness            *protocol.HarnessID     `json:"harness"`
 		ModelKey           *string                 `json:"modelKey"`
@@ -548,7 +549,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	p := writerPrincipal(r)
 	onlyArchive := in.Archived != nil && in.Title == nil && in.Name == nil && in.CaptainDescription == nil &&
 		in.Description == nil && in.CaptainAvatar == nil && in.Avatar == nil && in.TargetID == nil &&
-		in.MachineID == nil && in.ProjectID == nil && in.Harness == nil && in.ModelKey == nil &&
+		in.MachineID == nil && in.RunOn == nil && in.ProjectID == nil && in.Harness == nil && in.ModelKey == nil &&
 		in.RouteID == nil && in.Effort == nil && in.PermissionMode == nil && in.Pinned == nil &&
 		in.BotConfig == nil && in.IsCaptain == nil
 	if !s.canWriteThread(ctx, p, existing) && !(onlyArchive && isWorkspaceAdmin(p)) {
@@ -560,7 +561,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	// description, avatar and pin. Its runtime, model, route, permission mode, project, crew
 	// config (env vars, crew placement), archive and captain flag stay its owner's call.
 	if auth.FromContext(ctx).Kind == auth.PrincipalTurn &&
-		(in.TargetID != nil || in.MachineID != nil || in.ProjectID != nil || in.Harness != nil ||
+		(in.TargetID != nil || in.MachineID != nil || in.RunOn != nil || in.ProjectID != nil || in.Harness != nil ||
 			in.ModelKey != nil || in.RouteID != nil || in.Effort != nil || in.PermissionMode != nil ||
 			in.Archived != nil || in.BotConfig != nil || in.IsCaptain != nil) {
 		s.auditDenied(r, auth.FromContext(ctx), "agent changing its own runtime settings "+existing.ID)
@@ -569,15 +570,8 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if protocol.IsWorkstream(existing) {
-		// A workstream runs only on Cloud machines (TON-228): no device target, machine or crew
-		// placement. It stays a captain (members are its people).
-		devTarget := in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" && !isCloudTargetID(strings.TrimSpace(*in.TargetID))
-		devMachine := in.MachineID != nil && strings.TrimSpace(*in.MachineID) != ""
-		crewDevice := in.BotConfig != nil && (strings.TrimSpace(in.BotConfig.CrewTargetID) != "" || strings.TrimSpace(in.BotConfig.CrewMachineID) != "")
-		if devTarget || devMachine || crewDevice {
-			writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
-			return
-		}
+		// Workstreams can run on Cloud or on a device (switchable like a captain, TON-242);
+		// they stay a captain (members are their people).
 		if in.IsCaptain != nil && !*in.IsCaptain {
 			writeError(w, http.StatusBadRequest, "validation_error", "a workstream is always a captain; archive it instead")
 			return
@@ -593,13 +587,20 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	beforeSandboxCwd := firstNonEmptyString(strings.TrimSpace(existing.WorktreePath), strings.TrimSpace(existing.Cwd))
 	var switchedRuntime bool
 	var nextMachineID string
-	if in.TargetID != nil || in.MachineID != nil {
+	toCloud := in.RunOn != nil && strings.EqualFold(strings.TrimSpace(*in.RunOn), "cloud")
+	if in.TargetID != nil || in.MachineID != nil || toCloud {
 		if s.hasActiveTurnOrSideTurn(ctx, existing) {
 			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before switching runtime")
 			return
 		}
 		var newTargetID string
-		if in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "" {
+		if toCloud {
+			ct, ok := s.cloudTargetFor(ctx, w, r, s.callerWorkspaceID(r))
+			if !ok {
+				return
+			}
+			newTargetID = ct
+		} else if in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "" {
 			mid := strings.TrimSpace(*in.MachineID)
 			mt, ok := s.machineTargetForThread(ctx, w, r, mid)
 			if !ok {
@@ -868,11 +869,6 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 	}
 	existing, ok := s.loadWritableThread(w, r, threadID)
 	if !ok {
-		return
-	}
-	// A workstream's crew run only on Cloud and are shared with its members (TON-228).
-	if protocol.IsWorkstream(captain) && !isCloudTargetID(existing.TargetID) {
-		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
 		return
 	}
 	if captain.Visibility == "private" && !drive.CanShareCaptainDrive(existing, captain) {

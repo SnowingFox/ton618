@@ -27,13 +27,12 @@ export type WorkstreamsCommandOptions = GlobalCliOptions & {
 const USAGE = `workstreams <command> [options]
 
 A workstream is a team captain: several people chat with it, every message gets an answer,
-and it (and its crew) run only on Cloud machines. Its members are its creator and the people
-invited to it.
+and it runs on Cloud or on a chosen device. Its members are its creator and the people invited to it.
 
 Commands:
   list                                     Workstreams you are in
   show <id>                                Goal, people, status
-  create --name '<name>' --goal '<goal>' [--member <email|id> ...] [--project <id>]
+  create --name '<name>' [--goal '<goal>'] [--member <email|id> ...] [--project <id>]
          [--model <key> --route <id>] [--agent-model <key> --agent-route <id>]
   invite <id> <email|id> [...]             Add people (owner or admin)
   remove <id> <email|id> [...]             Remove people (owner or admin)
@@ -157,14 +156,14 @@ export const runWorkstreamsCommand = async (
     case 'new': {
       const name = optString(options.name);
       const goal = optString(options.goal) ?? (rest.join(' ').trim() || undefined);
-      if (!name || !goal) throw new SilentError("Usage: ton workstreams create --name '<name>' --goal '<what it should get done>'");
+      if (!name) throw new SilentError("Usage: ton workstreams create --name '<name>' [--goal '<what it should get done>']");
       const refs = optList(options.member);
       const memberUserIds = refs.length > 0 ? resolveMemberRefs(refs, await membersOfWorkspace()) : [];
       const agentModel = optString(options.agentModel);
       const detail = await withApiHints(hints(), () =>
         client.createWorkstream({
           name,
-          goal,
+          ...(goal ? { goal } : {}),
           template: 'custom',
           memberUserIds,
           projectId: optString(options.project),
@@ -182,7 +181,7 @@ export const runWorkstreamsCommand = async (
         else writeLine(runtime, `Created ${detail.title} (${detail.id}), but it couldn't start: ${detail.startError}`);
         return 1;
       }
-      return printDetail(detail, 'Started');
+      return printDetail(detail, goal ? 'Started' : 'Created');
     }
     case 'invite':
     case 'add':
@@ -250,7 +249,7 @@ export const runWorkstreamsCommand = async (
 
 export const registerWorkstreamsCommand = (cli: CAC, runtime: TonCommandRuntime): void => {
   cli
-    .command('workstreams [...args]', 'Workstreams: team captains several people chat with (Cloud only)')
+    .command('workstreams [...args]', 'Workstreams: team captains several people chat with')
     .alias('workstream')
     .alias('ws')
     .usage(USAGE)

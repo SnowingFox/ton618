@@ -18,6 +18,33 @@ import (
 // bound to a different Workstream.
 var ErrChatGroupAlreadyBound = errors.New("this chat group is already bound to another workstream")
 
+// ErrWorkstreamsLarkBotExists is returned when a workspace already has its single Workstreams Lark bot.
+var ErrWorkstreamsLarkBotExists = errors.New("this workspace already has a Lark bot for Workstreams")
+
+func mapConnectorCreateError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_connectors_workspace_workstreams_lark" {
+		return ErrWorkstreamsLarkBotExists
+	}
+	return fmt.Errorf("create connector: %w", err)
+}
+
+// GetWorkstreamsLarkConnector returns the workspace's single Lark bot for Workstreams (ErrNotFound when none).
+func (d *DB) GetWorkstreamsLarkConnector(ctx context.Context, workspaceID string) (protocol.Connector, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	row := d.pool.QueryRow(ctx, `SELECT `+connectorColumns+`
+		FROM connectors c LEFT JOIN threads t ON t.id = c.bot_id
+		WHERE c.workspace_id = $1 AND c.kind = 'lark' AND c.scope = 'workstreams'
+		LIMIT 1`, workspaceID)
+	c, err := d.scanConnector(row)
+	if err != nil {
+		return protocol.Connector{}, mapNotFound(err)
+	}
+	return c, nil
+}
+
 const chatBindingColumns = `id, workspace_id, thread_id, connector_id, provider, external_chat_id, external_chat_name, created_at, updated_at`
 
 func scanChatBinding(row interface{ Scan(dest ...any) error }) (protocol.ChatBinding, error) {
@@ -54,6 +81,35 @@ func (d *DB) GetChatBindingByConnector(ctx context.Context, connectorID string) 
 		return protocol.ChatBinding{}, mapNotFound(err)
 	}
 	return b, nil
+}
+
+// GetChatBindingByConnectorAndChat returns the Workstream binding for (connectorID, externalChatID) (ErrNotFound when none).
+func (d *DB) GetChatBindingByConnectorAndChat(ctx context.Context, connectorID, externalChatID string) (protocol.ChatBinding, error) {
+	row := d.pool.QueryRow(ctx, `SELECT `+chatBindingColumns+` FROM chat_bindings WHERE connector_id = $1 AND external_chat_id = $2`,
+		strings.TrimSpace(connectorID), strings.TrimSpace(externalChatID))
+	b, err := scanChatBinding(row)
+	if err != nil {
+		return protocol.ChatBinding{}, mapNotFound(err)
+	}
+	return b, nil
+}
+
+// ListChatBindingsByConnector lists every chat group binding referencing connectorID.
+func (d *DB) ListChatBindingsByConnector(ctx context.Context, connectorID string) ([]protocol.ChatBinding, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+chatBindingColumns+` FROM chat_bindings WHERE connector_id = $1 ORDER BY created_at ASC, id ASC`, strings.TrimSpace(connectorID))
+	if err != nil {
+		return nil, fmt.Errorf("list chat bindings by connector: %w", err)
+	}
+	defer rows.Close()
+	out := make([]protocol.ChatBinding, 0)
+	for rows.Next() {
+		b, err := scanChatBinding(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan chat binding: %w", err)
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
 }
 
 // ListChatBindings lists chat group bindings in workspaceID.
@@ -154,7 +210,7 @@ func (d *DB) UpdateConnectorWithChatBinding(ctx context.Context, c protocol.Conn
 	ct, err := tx.Exec(ctx, `
 		UPDATE connectors SET name = $2, bot_id = $3, config = $4, enabled = $5, updated_at = $6
 		WHERE id = $1
-	`, c.ID, c.Name, c.BotID, cfg, c.Enabled, now)
+	`, c.ID, c.Name, nullableString(c.BotID), cfg, c.Enabled, now)
 	if err != nil {
 		return protocol.Connector{}, fmt.Errorf("update connector: %w", err)
 	}

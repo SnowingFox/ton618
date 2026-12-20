@@ -29,6 +29,7 @@ import {
 import { CaptainAvatar } from "../../captains/captain-avatar";
 import { formatRelativeTimeAgo } from "../../common/format";
 import { openCaptainSettings } from "../../captains/captain-settings-store";
+import { useNavigation } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
 import { ConnectorDialog, type ConnectorDialogState } from "./connector-dialog";
 import { connectorStatusView, connectorSummary } from "./connector-form";
@@ -246,26 +247,41 @@ function LarkBotRow({
   captain?: CaptainCard;
   captainLoading: boolean;
 }): React.JSX.Element {
+  const nav = useNavigation();
   const phase = larkConnectionPhase(c);
   const status = larkConnectionView(phase);
-  const captainName = captain?.title || c.botName || c.botId.slice(0, 8);
+  const isWorkstreamsScope = c.scope === "workstreams";
+  const captainName = isWorkstreamsScope
+    ? "Workstreams"
+    : captain?.title || c.botName || c.botId.slice(0, 8);
   const botName = c.lark?.botName || c.name;
   return (
-    <button
+    <Button
       type="button"
+      variant="ghost"
       data-slot="lark-bot-row"
-      onClick={() => openCaptainSettings(c.botId, "integrations")}
+      onClick={() =>
+        isWorkstreamsScope ? nav.push("/workstreams") : openCaptainSettings(c.botId, "integrations")
+      }
       aria-label={`${captainName}: ${botName}, ${status.label}. Open Lark settings`}
-      className="group flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-colors outline-none hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-inset"
+      className="group flex h-auto w-full items-center justify-start gap-3 rounded-none border-0 px-4 py-3 text-left font-normal hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:ring-inset"
     >
-      {captainLoading && !captain ? (
+      {isWorkstreamsScope ? (
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary">
+          <LarkLogo size={16} aria-hidden="true" />
+        </span>
+      ) : captainLoading && !captain ? (
         <Skeleton className="size-8 rounded-lg" />
       ) : (
         <CaptainAvatar avatar={captain?.captainAvatar} name={captainName} seed={c.botId} size={32} />
       )}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span data-slot="lark-bot-row-captain" className="truncate text-label font-medium text-foreground">
-          {captainLoading && !captain ? <Skeleton className="inline-block h-3.5 w-24 align-middle" /> : captainName}
+          {!isWorkstreamsScope && captainLoading && !captain ? (
+            <Skeleton className="inline-block h-3.5 w-24 align-middle" />
+          ) : (
+            captainName
+          )}
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
           <LarkLogo size={12} className="shrink-0" />
@@ -287,7 +303,7 @@ function LarkBotRow({
         </span>
       </span>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground-1" />
-    </button>
+    </Button>
   );
 }
 
