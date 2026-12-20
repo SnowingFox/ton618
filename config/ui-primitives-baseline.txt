@@ -62,7 +62,6 @@ packages/views/projects/combobox.tsx 1
 packages/views/projects/composer-project-picker.tsx 2
 packages/views/projects/github-repo-picker.tsx 2
 packages/views/projects/path-combobox.tsx 2
-packages/views/projects/project-detail-page.tsx 6
 packages/views/projects/project-environment-tab.tsx 1
 packages/views/projects/project-folders-card.tsx 3
 packages/views/projects/project-hover-card.tsx 3
