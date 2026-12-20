@@ -1,0 +1,267 @@
+package turn
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// --- end of turn: nothing may live only in a sandbox ---
+
+// pushCloudBranch pushes the thread's branch at the end of a cloud turn (never the default
+// branch). Best effort: a failure is logged and recorded as an event, never fails the turn.
+func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, cwd string) {
+	if cl == nil || cl.exec == nil || strings.TrimSpace(cwd) == "" || cl.repoPath == "" {
+		return // no checkout in the sandbox (a folder project, TON-209): nothing to push
+	}
+	if strings.TrimSpace(thread.ParentThreadID) != "" || cl.isSide {
+		return // side threads are strictly read-only (TON-163 / TON-217): never push or capture
+	}
+	if cl.folderMode || cl.gitImported {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if _, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd); err != nil {
+			log.Printf("cloud: thread %s: capture changes at end of turn: %v (request_id=%s)", thread.ID, err, cl.started.Row.RequestID)
+		}
+		return
+	}
+	branch := strings.TrimSpace(thread.Branch)
+	def := firstNonEmptyStr(cl.repo.DefaultBranch, "main")
+	if branch == "" || branch == def {
+		return
+	}
+	// The thread's next turn waits for this (the sandbox is still held): keep it short.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	script := `set -eu
+cur=$(git rev-parse --abbrev-ref HEAD)
+[ "$cur" = ` + target.ShellQuote(branch) + ` ] || { echo "on $cur, not pushing" >&2; exit 3; }
+if git rev-parse --verify -q "@{u}" >/dev/null && [ -z "$(git log @{u}.. --oneline)" ]; then echo up-to-date; exit 0; fi
+[ -n "$(git log --oneline -1 2>/dev/null)" ] || exit 0
+git push -q -u origin "HEAD:refs/heads/$cur" && echo pushed`
+	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0"}, Timeout: 60 * time.Second})
+	if err != nil || res.ExitCode != 0 {
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		} else {
+			msg = execFailure(res)
+		}
+		log.Printf("cloud: thread %s: push %s at the end of the turn: %s (request_id=%s)", thread.ID, branch, msg, cl.started.Row.RequestID)
+	}
+}
+
+// cloudWorkSaver commits uncommitted work as WIP on the thread's own branch and pushes it before
+// a policy kill (sandbox.WorkSaver). It never touches the default branch or another branch.
+type cloudWorkSaver struct{ c *Coordinator }
+
+func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threadID string) (string, string, error) {
+	c := w.c
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return "", "", err
+	}
+	if strings.TrimSpace(thread.ParentThreadID) != "" {
+		return "", "", sandbox.ErrProtectedBranch
+	}
+	rt, ok := c.resolveNode(st.NodeID)
+	if !ok {
+		return strings.TrimSpace(thread.Branch), "", fmt.Errorf("the sandbox's agent is not connected")
+	}
+	tgt, err := rt.Target(protocol.ExecutionTarget{ID: db.CloudTargetID(thread.WorkspaceID), NodeID: st.NodeID, Kind: protocol.TargetKindLocal})
+	if err != nil {
+		return strings.TrimSpace(thread.Branch), "", err
+	}
+	// Always flush /workspace/.drive -> Captain Drive first so artifacts survive reclaim even
+	// when the sandbox uses local folder sync, has no git repo, or sits on the default branch (TON-222).
+	c.saveCloudDriveBeforeKill(ctx, tgt, thread)
+
+	cwd := strings.TrimSpace(sandbox.CheckoutHint(ctx))
+	if cwd == "" {
+		cwd = strings.TrimSpace(thread.WorktreePath)
+	}
+	if cwd == "" {
+		cwd = strings.TrimSpace(thread.Cwd)
+	}
+	if cwd != "" {
+		if handled, cerr := c.CaptureCloudChanges(ctx, st.NodeID, thread, cwd); handled {
+			return "", "", cerr
+		}
+	}
+	branch := strings.TrimSpace(thread.Branch)
+	def := "main"
+	if thread.ProjectID != "" {
+		if p, err := c.store.GetProject(ctx, thread.ProjectID); err == nil && strings.TrimSpace(p.DefaultBranch) != "" {
+			def = strings.TrimSpace(p.DefaultBranch)
+		}
+	}
+	if branch == "" || branch == def {
+		return branch, "", sandbox.ErrProtectedBranch
+	}
+	if cwd == "" {
+		return branch, "", errors.New("the thread has no checkout in its sandbox")
+	}
+	argv := sandbox.WIPScript(branch, def, "saved before the cloud sandbox ended")
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: argv[0], Args: argv[1:], Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0"}, Timeout: 80 * time.Second})
+	if err != nil {
+		return branch, "", err
+	}
+	switch {
+	case res.ExitCode == 3:
+		return branch, "", sandbox.ErrProtectedBranch
+	case res.ExitCode != 0:
+		return branch, "", errors.New(execFailure(res))
+	}
+	out := strings.TrimSpace(res.Stdout)
+	if commit, ok := strings.CutPrefix(out, "pushed "); ok {
+		return branch, strings.TrimSpace(commit), nil
+	}
+	return branch, "", nil
+}
+
+// --- prebuilds (sandbox.SetupRunner) ---
+
+type cloudSetupRunner struct{ c *Coordinator }
+
+// RunSetup clones the project's repository at the branch in a prebuild sandbox and runs the
+// environment's initialize script there.
+func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job sandbox.SetupJob, logf func(string)) (sandbox.SetupResult, error) {
+	c := r.c
+	proj, err := c.store.GetProject(ctx, job.ProjectID)
+	if err != nil {
+		return sandbox.SetupResult{}, fmt.Errorf("project: %w", err)
+	}
+	// Another project can still own this row after the requesting project changed repos.
+	if job.Repo != "" && protocol.NormalizeRepoRemote(proj.RepoURL) != job.Repo {
+		return sandbox.SetupResult{}, errors.New("the project's repository changed")
+	}
+	rt, ok := c.resolveNode(st.NodeID)
+	if !ok {
+		return sandbox.SetupResult{}, errors.New("the prebuild sandbox's agent is not connected")
+	}
+	tgtCfg := protocol.ExecutionTarget{ID: db.CloudTargetID(job.WorkspaceID), WorkspaceID: job.WorkspaceID, NodeID: st.NodeID, Kind: protocol.TargetKindCloud}
+	execCfg := tgtCfg
+	execCfg.Kind = protocol.TargetKindLocal
+	tgt, err := rt.Target(execCfg)
+	if err != nil {
+		return sandbox.SetupResult{}, err
+	}
+	logf("cloning " + protocol.RepoDisplayName(proj))
+	// The build log says when the clone or fetch needed its retry.
+	co, err := c.ensureProjectCheckoutResult(ctx, tgt, tgtCfg, proj, job.WorkspaceID, func(_, step string, _ *int) {
+		if strings.Contains(step, "retrying") {
+			logf(step)
+		}
+	}, true)
+	path := co.path
+	if err != nil {
+		// The same one-line reason a thread's clone gives ("repository not found", "no access").
+		auth := c.cloneAuth(ctx, job.WorkspaceID, proj.RepoURL)
+		line, _ := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, auth, true)
+		logf(err.Error())
+		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, withRetryNote(line, co.retried))
+		return sandbox.SetupResult{}, fmt.Errorf("clone: %s", line)
+	}
+	branch := job.Branch
+	if job.Branch != "" {
+		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"checkout", "-q", "-B", job.Branch, "origin/" + job.Branch}, Cwd: path, Timeout: time.Minute})
+		if err != nil || res.ExitCode != 0 {
+			logf("branch " + job.Branch + " is not on origin; using the default branch")
+			branch = "default branch"
+		}
+	}
+	head, _ := tgt.ExecOnce(ctx, target.ExecRequest{Command: "git", Args: []string{"rev-parse", "HEAD"}, Cwd: path, Timeout: 20 * time.Second})
+	out := sandbox.SetupResult{}
+	if head != nil {
+		out.SourceCommit = strings.TrimSpace(head.Stdout)
+	}
+	cloneDetail := branch
+	if cm := shortCommit(out.SourceCommit); cm != "" {
+		cloneDetail = strings.TrimSpace(branch + " @ " + cm)
+	}
+	job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepCompleted, withRetryNote(cloneDetail, co.retried))
+	if repoEnv := c.projectEnvRepo(ctx, &proj); repoEnv != nil && strings.TrimSpace(repoEnv.Scripts.Initialize) != "" {
+		logf("running setup")
+		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepRunning, scriptHead(repoEnv.Scripts.Initialize))
+		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: repoEnv.Scripts.Initialize, Shell: true, Cwd: path, Timeout: 30 * time.Minute})
+		if res != nil {
+			for _, line := range strings.Split(strings.TrimSpace(res.Stdout+"\n"+res.Stderr), "\n") {
+				if strings.TrimSpace(line) != "" {
+					logf(line)
+				}
+			}
+		}
+		if err != nil {
+			return sandbox.SetupResult{}, err
+		}
+		if res.ExitCode != 0 {
+			return sandbox.SetupResult{}, fmt.Errorf("setup exited %d", res.ExitCode)
+		}
+		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepCompleted, "")
+	} else {
+		job.Report(protocol.SnapshotStepInit, protocol.CheckoutStepSkipped, "skipped: no initialize script")
+	}
+	if _, fn := c.cloudService(); fn != nil {
+		if info := fn(ctx, proj); info.InputsHash != nil {
+			out.InputsHash = info.InputsHash(ctx, job.Branch)
+		}
+	}
+	return out, nil
+}
+
+// CloudScrubScript removes injected secrets, sign-ins and session state from a prebuild sandbox
+// and fails (exit 1) when any credential file is still there. Prebuilds never carry a
+// subscription sign-in (no turn runs there), but the check covers every place a harness keeps
+// one (TON-209): the Codex sign-ins ton618 places, Claude's and Codex's own credential files,
+// opencode's auth store.
+const CloudScrubScript = `set -u
+creds="$HOME/.ton618/env $HOME/.ton618/env.tmp $HOME/.git-credentials $HOME/.claude/.credentials.json $HOME/.codex/auth.json $HOME/.local/share/opencode/auth.json $HOME/.config/opencode/auth.json"
+for f in $creds; do rm -f "$f" 2>/dev/null; done
+rm -rf "$HOME/.ton618/codex-subscriptions" "$HOME/.ton618/sessions" "$HOME/.claude/projects" "$HOME/.codex/sessions" /workspace/.ton618/claude/projects 2>/dev/null
+find /workspace -maxdepth 3 -name .git -type d 2>/dev/null | while read -r g; do git --git-dir="$g" config --unset-all http.extraheader 2>/dev/null || true; done
+left=""
+for f in $creds; do [ -e "$f" ] && left="$left $f"; done
+[ -e "$HOME/.ton618/codex-subscriptions" ] && left="$left $HOME/.ton618/codex-subscriptions"
+if [ -n "$left" ]; then echo "still present:$left" >&2; exit 1; fi
+echo scrubbed`
+
+// ProjectSize is the project's own cloud size ("" = none): prebuilds run at the size its
+// sandboxes start with (sandbox.BuildSizer).
+func (r cloudSetupRunner) ProjectSize(ctx context.Context, projectID string) string {
+	proj, err := r.c.store.GetProject(ctx, projectID)
+	if err != nil {
+		return ""
+	}
+	return r.c.projectCloudSize(ctx, proj)
+}
+
+// Scrub removes injected secrets and session state from a prebuild sandbox and verifies they
+// are gone; the snapshot is never taken when it fails.
+func (r cloudSetupRunner) Scrub(ctx context.Context, st *sandbox.Started, logf func(string)) error {
+	rt, ok := r.c.resolveNode(st.NodeID)
+	if !ok {
+		return errors.New("the prebuild sandbox's agent is not connected")
+	}
+	tgt, err := rt.Target(protocol.ExecutionTarget{NodeID: st.NodeID, Kind: protocol.TargetKindLocal})
+	if err != nil {
+		return err
+	}
+	script := CloudScrubScript
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Timeout: time.Minute})
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return errors.New(execFailure(res))
+	}
+	logf("secrets scrubbed and verified")
+	return nil
+}
