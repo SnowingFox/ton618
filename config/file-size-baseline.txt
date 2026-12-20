@@ -60,8 +60,8 @@ packages/views/projects/new-project-dialog.tsx 1747
 packages/views/projects/project-detail-page.tsx 1101
 packages/views/projects/project-environment-tab.tsx 935
 packages/views/settings/mcp-settings.tsx 868
-packages/views/settings/models/add-connection-sheet.tsx 1781
-packages/views/settings/models/connections-section.tsx 1104
+packages/views/settings/models/add-connection-sheet.tsx 1778
+packages/views/settings/models/connections-section.tsx 1103
 packages/views/settings/signin-page.tsx 633
 packages/views/settings/workspace-settings.tsx 647
 packages/views/shell/sidebar.tsx 1425
@@ -84,7 +84,7 @@ packages/views/workspace-panel/files-tab.tsx 637
 packages/views/workspace-panel/flow-runs.tsx 908
 packages/views/workspace-panel/integrations-tab.tsx 818
 packages/views/workspace-panel/issue-model.ts 721
-packages/views/workspace-panel/issue-primitives.tsx 837
+packages/views/workspace-panel/issue-primitives.tsx 836
 packages/views/workspace-panel/setup-tab.tsx 1027
 packages/views/workspace-panel/shell-tab.tsx 830
 packages/views/workspace-panel/workspace-panel-store.ts 833
@@ -134,7 +134,6 @@ server/internal/db/repo_github.go 602
 server/internal/db/repo_issues.go 1229
 server/internal/db/repo_outcomes.go 2046
 server/internal/db/repo_quotas.go 788
-server/internal/db/repo_threads.go 2389
 server/internal/db/repo_workspaces.go 736
 server/internal/drive/sandbox_sync.go 810
 server/internal/gateway/official.go 771
