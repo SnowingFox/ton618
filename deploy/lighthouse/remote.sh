@@ -192,10 +192,9 @@ setup_ssh() {
 }
 
 # verify_cloudflared_preview_ingress <config-path>: fail-closed ingress guard (TON-253 H-1).
-# Requires the config file to exist and be readable, and simulates Cloudflare Tunnel first-match
-# ingress evaluation for PUBLIC_HOSTNAME (default ton618.ai-skills.sh) across /sandbox-preview,
-# /sandbox-preview/<id>, and /sandbox-preview/<id>/assets/app.js so every preview path resolves to
-# a scoped ton618-server rule (http://127.0.0.1:8000) strictly BEFORE any catch-all site fallback.
+# Requires the config file to exist and be readable, and enforces an exact allowlisted complete-prefix
+# expression for /sandbox-preview on PUBLIC_HOSTNAME (default ton618.ai-skills.sh) targeting
+# http://127.0.0.1:8000 strictly BEFORE any catch-all or shadowing rule for that hostname.
 verify_cloudflared_preview_ingress() {
   local cfg="${1:-/etc/cloudflared/config.yml}"
   local host="${PUBLIC_HOSTNAME:-ton618.ai-skills.sh}"
@@ -207,19 +206,25 @@ verify_cloudflared_preview_ingress() {
 import re, sys
 
 cfg_path, prod_host = sys.argv[1], sys.argv[2].strip().lower()
-probes = [
-    "/sandbox-preview",
-    "/sandbox-preview/RandomPreviewId0123456789abcdef",
-    "/sandbox-preview/RandomPreviewId0123456789abcdef/assets/app.js",
-]
 
 def unquote(val: str) -> str:
     val = val.strip()
     if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
         return val[1:-1]
-    # Strip unquoted trailing comments (` # ...`)
     m = re.search(r"\s+#", val)
     return val[:m.start()].strip() if m else val
+
+def is_valid_preview_path(pat: str) -> bool:
+    pat = pat.strip()
+    if pat in ("^/sandbox-preview(/|$)", "^/sandbox-preview(/.*)?$"):
+        return True
+    for suffix in (r"(/|$)", r"(/.*)?$"):
+        if pat.startswith("^/(") and pat.endswith(")" + suffix):
+            inner = pat[len("^/("):-len(")" + suffix)]
+            alts = inner.split("|")
+            if alts and all(re.fullmatch(r"[a-z0-9-]+", a) for a in alts) and "sandbox-preview" in alts:
+                return True
+    return False
 
 rules = []
 in_ingress = False
@@ -261,40 +266,31 @@ if not rules:
     sys.stderr.write(f"ERROR: {cfg_path} contains no ingress rules.\n")
     sys.exit(2)
 
-# Reject any catch-all rule for prod_host appearing before a valid preview rule by simulating exact
-# first-match evaluation for all three /sandbox-preview probe paths.
-for probe in probes:
-    matched = None
-    for idx, rule in enumerate(rules):
-        rh = rule["hostname"].strip().lower()
-        if rh and rh != prod_host:
-            continue
-        pat = rule["path"].strip()
-        if pat:
-            try:
-                if not re.search(pat, probe):
-                    continue
-            except re.error as exc:
-                sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} has invalid regex {pat!r}: {exc}\n")
-                sys.exit(2)
-        matched = (idx, rule)
-        break
-    if matched is None:
-        sys.stderr.write(f"ERROR: {cfg_path} has no matching ingress rule for {prod_host}{probe}.\n")
-        sys.exit(2)
-    idx, rule = matched
+for idx, rule in enumerate(rules):
     rh = rule["hostname"].strip().lower()
-    svc = rule["service"].strip().rstrip("/")
+    if rh and rh != prod_host:
+        continue
     pat = rule["path"].strip()
-    if rh != prod_host:
-        sys.stderr.write(f"ERROR: {cfg_path} routes {prod_host}{probe} via rule #{idx+1} without hostname={prod_host!r} (got {rh!r}).\n")
-        sys.exit(2)
-    if not pat or re.search(pat, "/__ton618_unrelated_site_route__"):
-        sys.stderr.write(f"ERROR: {cfg_path} routes {prod_host}{probe} to catch-all rule #{idx+1} ({svc}) before a scoped /sandbox-preview rule.\n")
+    svc = rule["service"].strip().rstrip("/")
+    if rh == prod_host and is_valid_preview_path(pat):
+        if svc != "http://127.0.0.1:8000":
+            sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} routes /sandbox-preview to {svc!r} instead of 'http://127.0.0.1:8000'.\n")
+            sys.exit(4)
+        sys.exit(0)
+    # Any earlier catch-all (empty path or regex matching unrelated/preview paths) shadows /sandbox-preview.
+    if not pat:
+        sys.stderr.write(f"ERROR: {cfg_path} hits catch-all rule #{idx+1} ({svc}) before an allowlisted /sandbox-preview rule for {prod_host}.\n")
         sys.exit(3)
-    if svc != "http://127.0.0.1:8000":
-        sys.stderr.write(f"ERROR: {cfg_path} routes {prod_host}{probe} to {svc!r} instead of 'http://127.0.0.1:8000'.\n")
-        sys.exit(4)
+    try:
+        if re.search(pat, "/sandbox-preview") or re.search(pat, "/sandbox-preview/any"):
+            sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} ({pat!r} -> {svc!r}) shadows /sandbox-preview without matching the exact complete-prefix allowlist.\n")
+            sys.exit(3)
+    except re.error as exc:
+        sys.stderr.write(f"ERROR: {cfg_path} rule #{idx+1} has invalid regex {pat!r}: {exc}\n")
+        sys.exit(2)
+
+sys.stderr.write(f"ERROR: {cfg_path} is missing an allowlisted /sandbox-preview rule for {prod_host} targeting http://127.0.0.1:8000.\n")
+sys.exit(2)
 PY
   echo "Add this rule BEFORE http://127.0.0.1:3000 (see deploy/lighthouse/cloudflared-ingress.example.yml):" >&2
   echo "  - hostname: ${host}" >&2

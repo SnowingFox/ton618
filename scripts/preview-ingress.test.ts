@@ -105,7 +105,19 @@ ingress:
 `);
     expect(wrongService.status).not.toBe(0);
 
-    // Catch-all path `.*` pointing at 8000 -> MUST fail (must be a scoped preview rule)
+    // Sample/probe-specific regex targeting specific IDs -> MUST fail (exact complete-prefix allowlist)
+    const sampleRegex = runVerifyIngress(`
+ingress:
+  - hostname: ton618.ai-skills.sh
+    path: ^/sandbox-preview/(deploy-health-probe|RandomPreviewId0123456789abcdef)(/|$)
+    service: http://127.0.0.1:8000
+  - hostname: ton618.ai-skills.sh
+    service: http://127.0.0.1:3000
+  - service: http_status:404
+`);
+    expect(sampleRegex.status).not.toBe(0);
+
+    // Catch-all path `.*` pointing at 8000 -> MUST fail (must be an allowlisted complete-prefix rule)
     const catchAllPath = runVerifyIngress(`
 ingress:
   - hostname: ton618.ai-skills.sh
