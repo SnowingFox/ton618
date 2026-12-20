@@ -105,6 +105,40 @@ export function countSteps(blocks: readonly ChatBlock[]): number {
   return n;
 }
 
+/**
+ * Compact clock timestamp for chat hover metadata (e.g. "10:39 AM" today, "Dec 19, 10:39 AM"
+ * on earlier days). Returns empty string for missing/invalid timestamps.
+ */
+export function formatChatTime(iso: string | undefined, nowMs: number = Date.now()): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  const date = new Date(ts);
+  const now = new Date(nowMs);
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return time;
+  const day = date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return `${day}, ${time}`;
+}
+
+/** Full date + time string for hover tooltips on chat timestamps. */
+export function formatChatTimeFull(iso: string | undefined): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  return new Date(ts).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 /** Queued messages grouped by consecutive sender, the way the server sends them (one turn each). */
 export function groupQueued(queue: readonly QueuedMessage[]): QueuedMessage[][] {
   const out: QueuedMessage[][] = [];

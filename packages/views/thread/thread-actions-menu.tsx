@@ -26,6 +26,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  isWorkstream,
   useSetThreadUnread,
   useTargets,
   useThreadAccess,
@@ -64,6 +65,7 @@ import {
   ThreadUsagePopover,
   type SubagentUsageItem,
 } from "./thread-usage-popover";
+import { WorkstreamHeaderPeople } from "../workstreams/workstream-header-people";
 
 export type { SubagentUsageItem };
 
@@ -140,16 +142,22 @@ export function ThreadTopBarActions({
     }
   };
 
+  const workstream = isWorkstream(thread);
+
   return (
     <div className="flex items-center gap-1">
-      {/* Compact token & USD usage popover */}
-      <ThreadUsagePopover
-        thread={thread}
-        usage={usage}
-        ownUsage={ownUsage}
-        usageLoading={usageLoading}
-        subagents={subagentUsage}
-      />
+      {/* Workstreams place member avatars here (before Share) and move usage to the composer footer */}
+      {workstream && thread ? (
+        <WorkstreamHeaderPeople workstreamId={thread.id} />
+      ) : (
+        <ThreadUsagePopover
+          thread={thread}
+          usage={usage}
+          ownUsage={ownUsage}
+          usageLoading={usageLoading}
+          subagents={subagentUsage}
+        />
+      )}
 
       {/* Sharing: general access, editors, copy link */}
       {thread && <ThreadSharePopover key={thread.id} thread={thread} defaultOpen={shareOpen} />}

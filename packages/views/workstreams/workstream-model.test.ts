@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { QueuedMessage, WorkstreamMember } from "@ton618/core";
 import {
   countSteps,
+  formatChatTime,
+  formatChatTimeFull,
   groupQueued,
   membersLabel,
   messageOrigin,
@@ -86,5 +88,21 @@ describe("workstream chat model (TON-228)", () => {
         { id: "c", kind: "text" },
       ] as never),
     ).toBe(2);
+  });
+
+  test("formats chat hover timestamps (same-day clock vs earlier-day date+clock)", () => {
+    const now = new Date(2026, 11, 20, 14, 0, 0).getTime();
+    const sameDayIso = new Date(2026, 11, 20, 10, 39, 0).toISOString();
+    const earlierDayIso = new Date(2026, 11, 19, 10, 39, 0).toISOString();
+    const sameDay = formatChatTime(sameDayIso, now);
+    const earlier = formatChatTime(earlierDayIso, now);
+    expect(sameDay).toMatch(/10:39/);
+    expect(sameDay).not.toContain(",");
+    expect(earlier).toContain(",");
+    expect(earlier).toMatch(/10:39/);
+    expect(formatChatTime(undefined, now)).toBe("");
+    expect(formatChatTime("not-a-date", now)).toBe("");
+    expect(formatChatTimeFull(sameDayIso)).toMatch(/2026/);
+    expect(formatChatTimeFull(undefined)).toBe("");
   });
 });

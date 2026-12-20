@@ -7,16 +7,32 @@ import {
   type QueuedMessage,
   type WorkstreamMember,
 } from "@ton618/core";
-import { LarkLogo, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import {
+  Button,
+  DotGridLoader,
+  LarkLogo,
+  TextShimmer,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  cn,
+} from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { formatRelativeTimeAgo } from "../common/format";
-import { groupQueued, messageOrigin, resolveChatPerson, stripConnectorMetadata, type ChatPerson } from "./workstream-model";
+import {
+  groupQueued,
+  messageOrigin,
+  resolveChatPerson,
+  stripConnectorMetadata,
+  type ChatPerson,
+} from "./workstream-model";
 
 /**
- * Chat presentation (TON-228): the look of a workstream conversation. Every human message
- * carries its sender's avatar and name; the captain answers with its own avatar. People who are
- * not you sit on the left, you on the right, like a group chat.
+ * Chat presentation (TON-228 / TON-240): Capy captain chat layout. Agent and teammate rows sit
+ * on the left with a small name line above, a bottom-aligned avatar, and a secondary bubble; your
+ * own messages sit on the right with no avatar. Copy/actions and timestamps are hidden at rest
+ * and appear only on hover, keyboard focus, or touch tap/long-press.
  */
 
 /** What a turn in chat presentation needs to know about the room. */
@@ -33,17 +49,162 @@ export function useChatRoom(): ChatRoom | null {
   return React.useContext(ChatRoomContext);
 }
 
-/** A person's 24px face for the chat column (picture or neutral glyph, never a letter tile). */
-export function ChatPersonAvatar({ person, size = 24, className }: { person: ChatPerson; size?: number; className?: string }) {
-  return <PersonAvatar url={person.avatarUrl} seed={person.userId || person.name} size={size} className={className} />;
+/* -------------------------------------------------------------------------- */
+/* Touch reveal (tap or long-press on touch devices)                           */
+/* -------------------------------------------------------------------------- */
+
+const LONG_PRESS_MS = 450;
+const INTERACTIVE_SELECTOR =
+  'a, button, input, textarea, select, [role="button"], [role="menuitem"], [data-slot="attachment-thumbnail"]';
+
+export interface TouchRevealHandlers {
+  onClick: React.MouseEventHandler<HTMLElement>;
+  onPointerDown: React.PointerEventHandler<HTMLElement>;
+  onPointerUp: React.PointerEventHandler<HTMLElement>;
+  onPointerCancel: React.PointerEventHandler<HTMLElement>;
+  onPointerMove: React.PointerEventHandler<HTMLElement>;
+}
+
+function isTouchContext(pointerType?: string): boolean {
+  if (pointerType === "touch") return true;
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(hover: none), (pointer: coarse)").matches;
+}
+
+/**
+ * Manages tap / long-press reveal of hidden message actions + timestamps on touch devices.
+ * Mouse interactions rely on pure CSS `:hover` / `:focus-within` with zero state churn.
+ */
+export function useTouchReveal(): {
+  revealed: boolean;
+  setRevealed: React.Dispatch<React.SetStateAction<boolean>>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  bubbleTouchProps: TouchRevealHandlers;
+} {
+  const [revealed, setRevealed] = React.useState(false);
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = React.useRef<number>(0);
+  const suppressNextClickRef = React.useRef(false);
+  const lastPointerTypeRef = React.useRef<string>("");
+
+  const clearTimer = React.useCallback(() => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = 0;
+    }
+  }, []);
+
+  React.useEffect(() => () => clearTimer(), [clearTimer]);
+
+  React.useEffect(() => {
+    if (!revealed || typeof document === "undefined") return;
+    const onOutside = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target)) return;
+      if (
+        target.closest(
+          '[data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dialog-content"]',
+        )
+      ) {
+        return;
+      }
+      setRevealed(false);
+    };
+    document.addEventListener("pointerdown", onOutside, true);
+    return () => document.removeEventListener("pointerdown", onOutside, true);
+  }, [revealed]);
+
+  const onPointerDown: React.PointerEventHandler<HTMLElement> = React.useCallback(
+    (event) => {
+      lastPointerTypeRef.current = event.pointerType;
+      clearTimer();
+      if (event.pointerType !== "touch") return;
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = 0;
+        suppressNextClickRef.current = true;
+        setRevealed(true);
+      }, LONG_PRESS_MS);
+    },
+    [clearTimer],
+  );
+
+  const onClick: React.MouseEventHandler<HTMLElement> = React.useCallback((event) => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    if (!isTouchContext(lastPointerTypeRef.current)) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(INTERACTIVE_SELECTOR)) return;
+    if (typeof window !== "undefined" && window.getSelection()?.toString()) return;
+    setRevealed((prev) => !prev);
+  }, []);
+
+  const bubbleTouchProps = React.useMemo<TouchRevealHandlers>(
+    () => ({
+      onClick,
+      onPointerDown,
+      onPointerUp: clearTimer,
+      onPointerCancel: clearTimer,
+      onPointerMove: clearTimer,
+    }),
+    [onClick, onPointerDown, clearTimer],
+  );
+
+  return { revealed, setRevealed, containerRef, bubbleTouchProps };
+}
+
+interface ChatRowRevealContextValue {
+  revealed: boolean;
+  bubbleTouchProps: TouchRevealHandlers;
+}
+
+const ChatRowRevealContext = React.createContext<ChatRowRevealContextValue | null>(null);
+
+export function useChatRowReveal(): ChatRowRevealContextValue | null {
+  return React.useContext(ChatRowRevealContext);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Avatars, labels, and thinking state                                         */
+/* -------------------------------------------------------------------------- */
+
+/** A person's face for the chat column (picture or neutral glyph, never a letter tile). */
+export function ChatPersonAvatar({
+  person,
+  size = 28,
+  className,
+}: {
+  person: ChatPerson;
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <PersonAvatar
+      url={person.avatarUrl}
+      seed={person.userId || person.name}
+      size={size}
+      className={className}
+    />
+  );
 }
 
 /** Small origin mark beside a sender's name: "from Lark · Billing v2 room" (TON-229 seam). */
-export function MessageOriginMark({ via, where }: { via: "lark" | "slack" | ""; where?: string }) {
+export function MessageOriginMark({
+  via,
+  where,
+}: {
+  via: "lark" | "slack" | "";
+  where?: string;
+}) {
   if (!via) return null;
   const label = via === "lark" ? "Lark" : "Slack";
   return (
-    <span data-slot="message-origin" className="inline-flex min-w-0 items-center gap-1 text-micro text-muted-foreground-3">
+    <span
+      data-slot="message-origin"
+      className="inline-flex min-w-0 items-center gap-1 text-micro text-muted-foreground-3"
+    >
       {via === "lark" ? <LarkLogo className="size-3 shrink-0" aria-hidden="true" /> : null}
       <span className="truncate">
         from {label}
@@ -53,30 +214,71 @@ export function MessageOriginMark({ via, where }: { via: "lark" | "slack" | ""; 
   );
 }
 
-/** The name line above a chat message: name, origin mark, time (on hover). */
+/** Capy-style "Thinking ⋮⋮" row aligned beside the captain avatar while thinking/working. */
+export function ChatThinkingLine(): React.JSX.Element {
+  return (
+    <div
+      data-slot="chat-thinking"
+      className="flex h-7 items-center gap-1.5 px-0.5 text-[13.5px] leading-none"
+    >
+      <TextShimmer tone="secondary" className="font-medium">
+        Thinking
+      </TextShimmer>
+      <DotGridLoader
+        shape="braille_4x4"
+        size={13}
+        label="Thinking"
+        className="text-muted-foreground-2"
+      />
+    </div>
+  );
+}
+
+/** Compact "Thinking ⋮⋮" badge beside the captain name line while streaming or running follow-up work. */
+export function ChatThinkingInline(): React.JSX.Element {
+  return (
+    <span
+      data-slot="chat-thinking-inline"
+      className="inline-flex items-center gap-1 text-micro text-muted-foreground-2"
+    >
+      <TextShimmer tone="secondary" className="font-medium">
+        Thinking
+      </TextShimmer>
+      <DotGridLoader
+        shape="braille_4x4"
+        size={10}
+        label="Thinking"
+        className="text-muted-foreground-2"
+      />
+    </span>
+  );
+}
+
+/** The name line above a teammate's chat message: name, origin mark, hover-only timestamp. */
 function SenderLine({
   person,
   origin,
   timestamp,
-  align,
+  timestampTooltip,
 }: {
   person: ChatPerson;
   origin?: { via: "lark" | "slack" | ""; where?: string };
   timestamp?: string;
-  align: "start" | "end";
+  timestampTooltip?: string;
 }) {
   return (
     <div
       data-slot="chat-sender"
-      className={cn(
-        "flex h-5 min-w-0 items-center gap-1.5 px-1 text-micro",
-        align === "end" ? "flex-row-reverse" : "flex-row",
-      )}
+      className="mb-1 flex h-4 min-w-0 items-center gap-1.5 px-0.5 text-micro"
     >
-      <span className="min-w-0 truncate font-medium text-muted-foreground-1">{person.isYou ? "You" : person.name}</span>
+      <span className="min-w-0 truncate font-medium text-muted-foreground-2">{person.name}</span>
       {origin && <MessageOriginMark via={origin.via} where={origin.where} />}
       {timestamp && (
-        <span className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100">
+        <span
+          data-slot="chat-timestamp"
+          title={timestampTooltip || timestamp}
+          className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 group-focus-within/chatmsg:opacity-100 group-data-[revealed=true]/chatmsg:opacity-100"
+        >
           {timestamp}
         </span>
       )}
@@ -84,83 +286,169 @@ function SenderLine({
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/* Human & captain message rows                                                */
+/* -------------------------------------------------------------------------- */
+
 /**
- * A human message in a chat: avatar column + name line + the bubble (children). Others on the
- * left, you on the right. `actions` sits under the bubble (copy, edit, rewind).
+ * A human message in a chat: others sit on the left with a bottom-aligned avatar and name line
+ * above; your own messages sit on the right with no avatar or "You" header. Hover/focus/tap
+ * actions sit beside the bubble and stay hidden at rest.
  */
 export function ChatHumanMessage({
   person,
   origin,
   timestamp,
+  timestampTooltip,
   children,
   actions,
 }: {
   person: ChatPerson;
   origin?: { via: "lark" | "slack" | ""; where?: string };
   timestamp?: string;
+  timestampTooltip?: string;
   children: React.ReactNode;
   actions?: React.ReactNode;
 }) {
   const mine = person.isYou;
+  const { revealed, containerRef, bubbleTouchProps } = useTouchReveal();
+
+  if (mine) {
+    return (
+      <div
+        ref={containerRef}
+        data-slot="chat-human-message"
+        data-sender={person.userId || undefined}
+        data-revealed={revealed ? "true" : undefined}
+        className="group/chatmsg group/prompt flex min-w-0 justify-end"
+      >
+        <div className="flex w-full min-w-0 flex-col items-end">
+          {origin?.via && (
+            <div className="mb-1 flex h-4 items-center gap-1.5 px-0.5 text-micro">
+              <MessageOriginMark via={origin.via} where={origin.where} />
+            </div>
+          )}
+          <div className="flex w-full min-w-0 flex-col items-end gap-1 sm:flex-row-reverse sm:items-end sm:gap-1.5">
+            <div
+              className="min-w-0 max-w-[88%] sm:max-w-[min(80%,560px)]"
+              {...bubbleTouchProps}
+            >
+              {children}
+            </div>
+            {actions}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
+      ref={containerRef}
       data-slot="chat-human-message"
       data-sender={person.userId || undefined}
-      className={cn("group/chatmsg group/prompt flex min-w-0 items-start gap-2", mine ? "justify-end" : "justify-start")}
+      data-revealed={revealed ? "true" : undefined}
+      className="group/chatmsg group/prompt flex min-w-0 items-end gap-2.5"
     >
-      {!mine && <ChatPersonAvatar person={person} size={26} className="mt-[22px]" />}
-      <div className={cn("relative flex min-w-0 max-w-[82%] flex-col", mine ? "items-end" : "items-start")}>
-        <SenderLine person={person} origin={origin} timestamp={timestamp} align={mine ? "end" : "start"} />
-        {children}
-        {actions}
+      <ChatPersonAvatar person={person} size={28} />
+      <div className="flex min-w-0 flex-1 flex-col items-start">
+        <SenderLine
+          person={person}
+          origin={origin}
+          timestamp={timestamp}
+          timestampTooltip={timestampTooltip}
+        />
+        <div className="flex w-full min-w-0 flex-col items-start gap-1 sm:flex-row sm:items-end sm:gap-1.5">
+          <div
+            className="min-w-0 max-w-[88%] sm:max-w-[min(80%,560px)]"
+            {...bubbleTouchProps}
+          >
+            {children}
+          </div>
+          {actions}
+        </div>
       </div>
     </div>
   );
 }
 
-/** The bubble style of a human chat message (yours are a touch darker). */
+/** The bubble style of a human chat message. */
 export function chatBubbleClass(mine: boolean): string {
   return cn(
-    "max-w-full rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground",
-    mine ? "rounded-tr-md bg-secondary/80" : "rounded-tl-md bg-secondary/80",
+    "min-w-0 max-w-full rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground",
+    mine ? "rounded-br-md bg-secondary" : "rounded-bl-md bg-secondary/80",
   );
 }
 
 /**
- * The captain's side of a chat turn: its avatar beside the reply column. The column holds the
- * live work while it runs and the folded steps + answer bubble when it's done.
+ * The captain's side of a chat turn: bottom-aligned avatar beside a small name line and the
+ * secondary answer bubble (or "Thinking ⋮⋮" while working). Hover/focus/tap reveals the time.
  */
 export function ChatCaptainColumn({
   room,
   working,
+  showInlineThinking = false,
+  timestamp,
+  timestampTooltip,
   children,
 }: {
   room: ChatRoom;
   working: boolean;
+  /** Show compact "Thinking ⋮⋮" right next to the agent name line (when streaming/waking). */
+  showInlineThinking?: boolean;
+  timestamp?: string;
+  timestampTooltip?: string;
   children: React.ReactNode;
 }) {
+  const { revealed, containerRef, bubbleTouchProps } = useTouchReveal();
+  const revealContext = React.useMemo(
+    () => ({ revealed, bubbleTouchProps }),
+    [revealed, bubbleTouchProps],
+  );
+
   return (
-    <div data-slot="chat-captain" className="flex min-w-0 items-start gap-2">
-      <span className="relative mt-[22px] shrink-0">
-        <CaptainAvatar avatar={room.captain.avatar} name={room.captain.name} seed={room.captain.id} size={26} />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-5 items-center gap-1.5 px-1 text-micro">
-          <span className="font-medium text-muted-foreground-1">{room.captain.name}</span>
-          {working && <span className="size-1 rounded-full bg-muted-foreground-3 motion-safe:animate-pulse" aria-hidden="true" />}
+    <ChatRowRevealContext.Provider value={revealContext}>
+      <div
+        ref={containerRef}
+        data-slot="chat-captain"
+        data-revealed={revealed ? "true" : undefined}
+        className="group/chatrow flex min-w-0 items-end gap-2.5"
+      >
+        <span className="relative shrink-0">
+          <CaptainAvatar
+            avatar={room.captain.avatar}
+            name={room.captain.name}
+            seed={room.captain.id}
+            size={28}
+          />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col items-start">
+          <div className="mb-1 flex h-4 items-center gap-1.5 px-0.5 text-micro">
+            <span className="font-medium text-muted-foreground-2">{room.captain.name}</span>
+            {working && showInlineThinking && <ChatThinkingInline />}
+            {!working && timestamp && (
+              <span
+                data-slot="chat-timestamp"
+                title={timestampTooltip || timestamp}
+                className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatrow:opacity-100 group-focus-within/chatrow:opacity-100 group-data-[revealed=true]/chatrow:opacity-100"
+              >
+                {timestamp}
+              </span>
+            )}
+          </div>
+          <div className="flex w-full min-w-0 flex-col gap-2">{children}</div>
         </div>
-        <div className="flex min-w-0 flex-col gap-2.5">{children}</div>
       </div>
-    </div>
+    </ChatRowRevealContext.Provider>
   );
 }
 
-/** The final answer of a settled chat turn, as a bubble. */
+/** The answer bubble of a chat turn, using secondary surface and bottom-left alignment. */
 export function ChatAnswerBubble({ children }: { children: React.ReactNode }) {
   return (
     <div
       data-slot="chat-answer"
-      className="w-fit max-w-full min-w-0 rounded-2xl rounded-tl-md bg-secondary/80 px-3.5 py-2.5"
+      className="w-fit max-w-full min-w-0 rounded-2xl rounded-bl-md bg-secondary/80 px-3.5 py-2.5"
     >
       {children}
     </div>
@@ -192,7 +480,11 @@ export function QueuedMessages({
   const groups = React.useMemo(() => groupQueued(queue), [queue]);
   if (groups.length === 0) return null;
   return (
-    <div data-slot="workstream-queue" aria-live="polite" className="mx-auto flex w-full max-w-[740px] flex-col gap-1 px-0.5 pb-1.5">
+    <div
+      data-slot="workstream-queue"
+      aria-live="polite"
+      className="mx-auto flex w-full max-w-[740px] flex-col gap-1 px-0.5 pb-1.5"
+    >
       <div className="flex h-5 items-center px-1 text-micro text-muted-foreground-3">
         <span>Up next{groups.length > 1 ? ` · ${groups.length}` : ""}</span>
       </div>
@@ -210,25 +502,34 @@ export function QueuedMessages({
             <ChatPersonAvatar person={person} size={20} className="mt-px" />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex min-w-0 items-center gap-1.5 text-micro">
-                <span className="font-medium text-muted-foreground-1">{person.isYou ? "You" : person.name}</span>
+                <span className="font-medium text-muted-foreground-1">
+                  {person.isYou ? "You" : person.name}
+                </span>
                 <MessageOriginMark via={origin.via} where={origin.where} />
-                <span className="text-muted-foreground-3">· waiting · {formatRelativeTimeAgo(head.createdAt)}</span>
+                <span className="text-muted-foreground-3">
+                  · waiting · {formatRelativeTimeAgo(head.createdAt)}
+                </span>
               </div>
               {group.map((q) => (
                 <div key={q.id} className="group/queued flex min-w-0 items-start gap-1">
                   <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-caption text-foreground/85 line-clamp-3">
-                    {stripConnectorMetadata(q.message) || (q.attachments?.length ? `${q.attachments.length} attachment${q.attachments.length > 1 ? "s" : ""}` : "")}
+                    {stripConnectorMetadata(q.message) ||
+                      (q.attachments?.length
+                        ? `${q.attachments.length} attachment${q.attachments.length > 1 ? "s" : ""}`
+                        : "")}
                   </p>
                   {canWithdraw && (
                     <Tooltip>
                       <TooltipTrigger
                         render={
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon-xs"
                             aria-label="Withdraw this message"
                             disabled={withdraw.isPending}
                             onClick={() => withdraw.mutate({ threadId, queuedId: q.id })}
-                            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 transition-opacity duration-150 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover/queued:opacity-100"
+                            className="size-5 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover/queued:opacity-100"
                           />
                         }
                       >

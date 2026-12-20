@@ -2,6 +2,7 @@ import * as React from "react";
 import { Plus } from "lucide-react";
 import { useWorkstreams, type Thread, type WorkstreamCard } from "@ton618/core";
 import {
+  Button,
   DotGridLoader,
   TextShimmer,
   Tooltip,
@@ -57,11 +58,13 @@ export function SidebarWorkstreamsSection({
         <Tooltip>
           <TooltipTrigger
             render={
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 onClick={openNewWorkstreamDialog}
                 aria-label="New Workstream"
-                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                className="size-5 text-muted-foreground-2 hover:text-foreground"
               />
             }
           >
@@ -77,6 +80,8 @@ export function SidebarWorkstreamsSection({
           <CaptainRowSkeleton nameWidth="44%" previewWidth="70%" showCrew={false} />
         </div>
       ) : rows.length === 0 ? (
+        // Multi-line clickable sidebar row (mirrors WorkstreamRow's AppLink geometry); intentionally
+        // kept as a plain element rather than a single-line Button primitive.
         <button
           type="button"
           onClick={openNewWorkstreamDialog}
