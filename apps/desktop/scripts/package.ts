@@ -47,7 +47,8 @@ function run(cmd: string, args: string[], env: NodeJS.ProcessEnv = {}): void {
   if (res.status !== 0) process.exit(res.status ?? 1);
 }
 
-if (!own.includes("--skip-bins")) run("sh", ["scripts/build-bins.sh"]);
+const binVersion = version ? (version.startsWith("v") ? version : `v${version}`) : undefined;
+if (!own.includes("--skip-bins")) run("sh", ["scripts/build-bins.sh", ...(binVersion ? [binVersion] : [])]);
 run("bunx", ["electron-vite", "build"], { DESKTOP_PROFILE: profilePath });
 
 // electron-builder.yml plus the profile's overrides.

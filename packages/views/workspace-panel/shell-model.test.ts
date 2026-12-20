@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { CloudConfig } from "@ton618/core";
+import { isDesktopMenuAvailable } from "./desktop-tab-model";
 import {
   SHELL_INPUT_CHUNK_BYTES,
   SHELL_WS_CLOSE_DETACH,
   buildShellTerminalTheme,
   canOpenCloudShell,
+  canOpenDeviceShell,
   chunkShellInputBytes,
   classifyShellKeyEvent,
   closeShellSocket,
@@ -116,6 +118,90 @@ describe("canOpenCloudShell (TON-224 capability gate)", () => {
         liveSandbox: { state: "killed" },
       }),
     ).toBe(true);
+  });
+});
+
+describe("canOpenDeviceShell (TON-246 device PTY capability gate)", () => {
+  const localTarget = { id: "tgt-dev-1", kind: "local" as const, nodeId: "dev-1" };
+  const onlinePtyNode = {
+    id: "dev-1",
+    status: "online" as const,
+    capabilities: ["local", "ssh", "docker", "magpie", "worktrees", "pty"],
+  };
+
+  test("enabled for editable local/device threads when node is online and advertises pty", () => {
+    expect(
+      canOpenDeviceShell({
+        isCloud: false,
+        canEdit: true,
+        target: localTarget,
+        nodes: [onlinePtyNode],
+      }),
+    ).toBe(true);
+    // Desktop remains strictly Cloud-only even when device Shell is available (TON-246).
+    expect(
+      isDesktopMenuAvailable({
+        isCloud: false,
+        cloudConfig: makeConfig(),
+        canEdit: true,
+      }),
+    ).toBe(false);
+  });
+
+  test("hidden for cloud threads, read-only viewers, offline devices, legacy daemons, non-local targets, and hidden personal devices", () => {
+    expect(
+      canOpenDeviceShell({ isCloud: true, canEdit: true, target: localTarget, nodes: [onlinePtyNode] }),
+    ).toBe(false);
+    expect(
+      canOpenDeviceShell({ isCloud: false, canEdit: false, target: localTarget, nodes: [onlinePtyNode] }),
+    ).toBe(false);
+    expect(
+      canOpenDeviceShell({
+        isCloud: false,
+        canEdit: true,
+        target: localTarget,
+        nodes: [{ ...onlinePtyNode, status: "offline" }],
+      }),
+    ).toBe(false);
+    expect(
+      canOpenDeviceShell({
+        isCloud: false,
+        canEdit: true,
+        target: localTarget,
+        nodes: [{ ...onlinePtyNode, capabilities: ["local", "ssh", "docker", "magpie", "worktrees"] }],
+      }),
+    ).toBe(false);
+    expect(
+      canOpenDeviceShell({
+        isCloud: false,
+        canEdit: true,
+        target: { id: "tgt-ssh-1", kind: "ssh", nodeId: "ssh-1" },
+        nodes: [{ id: "ssh-1", status: "online", capabilities: ["ssh"] }],
+      }),
+    ).toBe(false);
+    expect(
+      canOpenDeviceShell({
+        isCloud: false,
+        canEdit: true,
+        target: { id: "tgt-docker-1", kind: "docker", nodeId: "dev-1" },
+        nodes: [onlinePtyNode],
+      }),
+    ).toBe(false);
+    expect(
+      canOpenDeviceShell({
+        isCloud: false,
+        canEdit: true,
+        target: { ...localTarget, machineId: "mach-1" },
+        nodes: [onlinePtyNode],
+      }),
+    ).toBe(false);
+    // Another member's personal device is omitted from the caller's visible targets/nodes.
+    expect(
+      canOpenDeviceShell({ isCloud: false, canEdit: true, target: null, nodes: [onlinePtyNode] }),
+    ).toBe(false);
+    expect(
+      canOpenDeviceShell({ isCloud: false, canEdit: true, target: localTarget, nodes: [] }),
+    ).toBe(false);
   });
 });
 

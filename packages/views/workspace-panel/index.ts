@@ -85,6 +85,7 @@ export {
   closeWorkspacePanelTabState,
   defaultWorkspacePanelState,
   desktopTabId,
+  deviceShellTabId,
   getThreadWorkspacePanelState,
   getWorkspacePanelStore,
   isDesktopTabId,
@@ -95,6 +96,7 @@ export {
   nextShellTabId,
   openBotFilePanelState,
   openDesktopTabState,
+  openDeviceShellTabState,
   openDriveFilePanelState,
   openIssuePanelState,
   openIssueTabState,
@@ -139,6 +141,7 @@ export { ShellTab, type ShellTabProps } from "./shell-tab";
 export {
   buildShellTerminalTheme,
   canOpenCloudShell,
+  canOpenDeviceShell,
   classifyShellKeyEvent,
   deriveShellTabLabel,
   deriveShellTabTooltip,

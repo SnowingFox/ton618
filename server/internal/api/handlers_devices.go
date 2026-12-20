@@ -872,33 +872,6 @@ func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 	return out
 }
 
-// personalDevice reports whether n is someone's personal device: usable, visible and
-// manageable only by the person who added it, workspace admins included (TON-89, TON-105).
-// Shared devices and pool hosts are the workspace's; a legacy device without an owner is
-// treated as the workspace's too.
-func personalDevice(n db.PairedDeviceRow) bool {
-	return n.Kind != "pool" && n.Access != deviceAccessShared && n.OwnerUserID != ""
-}
-
-// canSeeDevice: the workspace's devices are visible to every member; a personal device only
-// to its owner (sessions and API keys alike; an admin sees only their own).
-func canSeeDevice(p auth.Principal, n db.PairedDeviceRow) bool {
-	if personalDevice(n) {
-		return p.UserID != "" && n.OwnerUserID == p.UserID
-	}
-	return true
-}
-
-// canManageDevice: a personal device is renamed, shared or revoked by its owner only (an admin
-// cannot turn someone's computer into a shared one); the workspace's devices by admins (and
-// whoever added them).
-func canManageDevice(p auth.Principal, n db.PairedDeviceRow) bool {
-	if personalDevice(n) {
-		return p.UserID != "" && n.OwnerUserID == p.UserID
-	}
-	return isWorkspaceAdmin(p) || (n.OwnerUserID != "" && n.OwnerUserID == p.UserID)
-}
-
 // GET /api/devices[?includeRevoked=true]
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	caller, ok := s.requireUser(w, r)
@@ -1054,6 +1027,10 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		_ = s.db.RenameDeviceTarget(r.Context(), updated.NodeID, name)
 		s.ensureDeviceTarget(r.Context(), updated)
 	}
+	if access != "" && access != n.Access {
+		// TON-246: changing a shared device to personal immediately closes non-owner device shells.
+		go s.recheckCloudWSNode(updated.NodeID)
+	}
 	if updated.Kind == "ssh" {
 		if tgt, err := s.db.SSHTargetForNode(r.Context(), updated.NodeID); err == nil {
 			if name != "" {
@@ -1095,6 +1072,7 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	if s.nodeHub != nil {
 		s.nodeHub.Disconnect(n.NodeID)
 	}
+	go s.recheckCloudWSNode(n.NodeID)
 	s.telemetry.Audit(telemetry.AuditEntry{
 		Time: time.Now().UTC(), WorkspaceID: revoked.WorkspaceID, ActorKind: string(caller.Kind), ActorID: caller.UserID,
 		Action: "node.revoke", Resource: "node:" + n.NodeID, Outcome: "allowed",

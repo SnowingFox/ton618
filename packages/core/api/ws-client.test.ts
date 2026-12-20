@@ -6,6 +6,7 @@ import {
   buildCloudSandboxWsUrl,
   withWsToken,
 } from "./ws-client";
+import { buildThreadShellWsUrl } from "./shell-ws-url";
 
 /** A WebSocket stand-in that records the URLs it was opened with. */
 const recordingSocket = () => {
@@ -55,6 +56,23 @@ describe("WebSocket auth token", () => {
     assert.equal(
       buildCloudSandboxWsUrl("http://127.0.0.1:8618", "sbx_1", "desktop", undefined, () => null, () => null),
       "ws://127.0.0.1:8618/ws/cloud/sandboxes/sbx_1/desktop",
+    );
+  });
+
+  it("buildThreadShellWsUrl builds authenticated device shell WS URLs (TON-246)", () => {
+    assert.equal(
+      buildThreadShellWsUrl(
+        "https://app.example.com/",
+        "th_123",
+        { cols: 90, rows: 28, pid: 42 },
+        () => "ton_sk_tok",
+        () => "ws_1",
+      ),
+      "wss://app.example.com/ws/threads/th_123/shell?cols=90&rows=28&pid=42&token=ton_sk_tok&workspaceId=ws_1",
+    );
+    assert.equal(
+      buildThreadShellWsUrl("http://127.0.0.1:8618", "th_local", { cols: 80, rows: 24 }, () => null, () => null),
+      "ws://127.0.0.1:8618/ws/threads/th_local/shell?cols=80&rows=24",
     );
   });
 

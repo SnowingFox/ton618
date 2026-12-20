@@ -8,7 +8,7 @@
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(cd "$here/../.." && pwd)"
-version="${1:-$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)}"
+version="${1:-$(cat "$root/server/cmd/ton618-daemon/VERSION" 2>/dev/null || git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)}"
 out="$here/bin"
 rm -rf "$out"
 for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do

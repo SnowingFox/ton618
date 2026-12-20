@@ -1,7 +1,6 @@
 package node
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,68 +25,6 @@ const (
 	wsWriteTimeout       = 10 * time.Second
 	maxAsyncPipeBufBytes = 16 << 20 // 16 MiB safety cap per stream pipe
 )
-
-// asyncPipe is a non-blocking-write, blocking-read io.ReadCloser so the WebSocket
-// readLoop never deadlocks when a caller ignores stderr or reads slowly.
-type asyncPipe struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	buf    bytes.Buffer
-	closed bool
-	err    error
-}
-
-func newAsyncPipe() *asyncPipe {
-	p := &asyncPipe{}
-	p.cond = sync.NewCond(&p.mu)
-	return p
-}
-
-func (p *asyncPipe) push(data []byte) {
-	if len(data) == 0 {
-		return
-	}
-	p.mu.Lock()
-	if !p.closed {
-		if p.buf.Len()+len(data) <= maxAsyncPipeBufBytes {
-			_, _ = p.buf.Write(data)
-		} else if remain := maxAsyncPipeBufBytes - p.buf.Len(); remain > 0 {
-			_, _ = p.buf.Write(data[:remain])
-		}
-		p.cond.Broadcast()
-	}
-	p.mu.Unlock()
-}
-
-func (p *asyncPipe) closeWithError(err error) {
-	p.mu.Lock()
-	if !p.closed {
-		p.closed = true
-		p.err = err
-		p.cond.Broadcast()
-	}
-	p.mu.Unlock()
-}
-
-func (p *asyncPipe) Read(dst []byte) (int, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for p.buf.Len() == 0 && !p.closed {
-		p.cond.Wait()
-	}
-	if p.buf.Len() > 0 {
-		return p.buf.Read(dst)
-	}
-	if p.err != nil {
-		return 0, p.err
-	}
-	return 0, io.EOF
-}
-
-func (p *asyncPipe) Close() error {
-	p.closeWithError(io.ErrClosedPipe)
-	return nil
-}
 
 type remoteStream struct {
 	id     string
@@ -199,6 +136,7 @@ type RemoteDaemonNode struct {
 	mu           sync.Mutex
 	pending      map[string]chan Frame
 	streams      map[string]*remoteStream
+	ptys         map[string]*remotePTY
 	proxyStreams map[string]*proxyStream
 	closed       bool
 	doneCh       chan struct{}
@@ -252,6 +190,7 @@ func NewRemoteDaemonNode(conn *websocket.Conn, info protocol.NodeInfo, onDisconn
 		info:         info,
 		pending:      make(map[string]chan Frame),
 		streams:      make(map[string]*remoteStream),
+		ptys:         make(map[string]*remotePTY),
 		proxyStreams: make(map[string]*proxyStream),
 		doneCh:       make(chan struct{}),
 		onDisconnect: onDisconnect,
@@ -286,6 +225,8 @@ func (n *RemoteDaemonNode) Close() error {
 		n.pending = make(map[string]chan Frame)
 		streams := n.streams
 		n.streams = make(map[string]*remoteStream)
+		ptys := n.ptys
+		n.ptys = make(map[string]*remotePTY)
 		proxyStreams := n.proxyStreams
 		n.proxyStreams = make(map[string]*proxyStream)
 		n.mu.Unlock()
@@ -300,6 +241,7 @@ func (n *RemoteDaemonNode) Close() error {
 		for _, st := range streams {
 			st.finish(errors.New("remote daemon disconnected"))
 		}
+		n.closeAllPTYs(ptys)
 		for _, ps := range proxyStreams {
 			ps.abort(errors.New("remote daemon disconnected"))
 		}
@@ -438,6 +380,10 @@ func (n *RemoteDaemonNode) readLoop() {
 				}
 				st.finish(err)
 			}
+		case FramePTYOutput:
+			n.handlePTYOutput(f)
+		case FramePTYExit:
+			n.handlePTYExit(f)
 		case FrameHTTPProxyHead, FrameHTTPProxyChunk, FrameHTTPProxyEnd, FrameHTTPProxyResult:
 			n.deliverProxyStream(f)
 		case FrameNodeMetrics, FrameNodeEvent, FrameCredential, FrameGitIdentity:

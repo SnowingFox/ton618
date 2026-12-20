@@ -167,3 +167,27 @@ func (s *Server) visibleTargets(ctx context.Context, p auth.Principal, items []p
 	}
 	return out
 }
+
+// personalDevice reports whether n is someone's personal device: usable, visible and
+// manageable only by the person who added it, workspace admins included (TON-89, TON-105).
+func personalDevice(n db.PairedDeviceRow) bool {
+	return n.Kind != "pool" && n.Access != deviceAccessShared && n.OwnerUserID != ""
+}
+
+// canSeeDevice: the workspace's devices are visible to every member; a personal device only
+// to its owner (sessions and API keys alike; an admin sees only their own).
+func canSeeDevice(p auth.Principal, n db.PairedDeviceRow) bool {
+	if personalDevice(n) {
+		return p.UserID != "" && n.OwnerUserID == p.UserID
+	}
+	return true
+}
+
+// canManageDevice: a personal device is renamed, shared or revoked by its owner only; the
+// workspace's devices by admins (and whoever added them).
+func canManageDevice(p auth.Principal, n db.PairedDeviceRow) bool {
+	if personalDevice(n) {
+		return p.UserID != "" && n.OwnerUserID == p.UserID
+	}
+	return isWorkspaceAdmin(p) || (n.OwnerUserID != "" && n.OwnerUserID == p.UserID)
+}

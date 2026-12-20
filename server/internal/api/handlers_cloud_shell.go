@@ -6,10 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,58 +19,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
-// Interactive Shell PTY WebSocket bridge (TON-224): browser ⇄ server ⇄ envd.
-//
-// Wire framing on GET /ws/cloud/sandboxes/{id}/shell:
-//   - Binary frames: raw PTY bytes (server → browser output, browser → server input).
-//   - Text frames: JSON control messages:
-//       server → browser:
-//         {"type":"status","stage":"waking"|"connecting","message":"..."}
-//         {"type":"ready","pid":123,"cols":80,"rows":24,"cwd":"/workspace","readOnly":false,"reattached":false}
-//         {"type":"exit","exitCode":0,"status":"..."}
-//         {"type":"error","code":"...","message":"..."}
-//         {"type":"pong"}
-//       browser → server:
-//         {"type":"input","data":"..."}          (UTF-8 convenience; ignored when readOnly)
-//         {"type":"resize","cols":120,"rows":40} (ignored when readOnly)
-//         {"type":"signal","signal":"SIGTERM"}   (ignored when readOnly)
-//         {"type":"terminate"}                   (sends SIGTERM on tab close; ignored when readOnly)
-//         {"type":"ping"}
-
-type shellControlMsg struct {
-	Type       string `json:"type"`
-	Stage      string `json:"stage,omitempty"`
-	Message    string `json:"message,omitempty"`
-	Code       string `json:"code,omitempty"`
-	PID        uint32 `json:"pid,omitempty"`
-	Cols       uint32 `json:"cols,omitempty"`
-	Rows       uint32 `json:"rows,omitempty"`
-	Cwd        string `json:"cwd,omitempty"`
-	ReadOnly   bool   `json:"readOnly,omitempty"`
-	Reattached bool   `json:"reattached,omitempty"`
-	ExitCode   int    `json:"exitCode,omitempty"`
-	Status     string `json:"status,omitempty"`
-}
-
-type shellClientMsg struct {
-	Type   string `json:"type"`
-	Data   string `json:"data,omitempty"`
-	Cols   uint32 `json:"cols,omitempty"`
-	Rows   uint32 `json:"rows,omitempty"`
-	Signal string `json:"signal,omitempty"`
-}
-
-const (
-	defaultShellDetachGrace         = 30 * time.Second
-	defaultShellKillEscalationGrace = 1 * time.Second
-	defaultShellMaxQueuedInput      = 2 << 20
-)
-
-var (
-	shellDetachGrace         = defaultShellDetachGrace
-	shellKillEscalationGrace = defaultShellKillEscalationGrace
-	shellMaxQueuedInput      = defaultShellMaxQueuedInput
-)
+// Interactive Cloud Shell PTY WebSocket bridge (TON-224): browser ⇄ server ⇄ envd.
+// Shared wire types, WS liveness, and input coalescing live in shell_ws_bridge.go.
 
 type shellSessionRecord struct {
 	sandboxID  string
@@ -93,6 +41,7 @@ type shellSessionTracker struct {
 	mu      sync.Mutex
 	nextGen uint64
 	byBox   map[string][]*shellSessionRecord // sandboxID → active editor-started sessions (newest last)
+	device  deviceShellManager               // TON-246: active device shell sessions (1 per thread+user)
 }
 
 func (t *shellSessionTracker) findLocked(sandboxID string, pid uint32) (*shellSessionRecord, int) {
@@ -434,32 +383,6 @@ func sanitizeShellCwd(raw string) string {
 	return path.Clean(raw)
 }
 
-func parseUintQuery(raw string, def uint32) uint32 {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return def
-	}
-	n, err := strconv.ParseUint(raw, 10, 32)
-	if err != nil {
-		return def
-	}
-	return uint32(n)
-}
-
-func clampShellSize(cols, rows uint32) (uint32, uint32) {
-	if cols < 1 {
-		cols = 80
-	} else if cols > 500 {
-		cols = 500
-	}
-	if rows < 1 {
-		rows = 24
-	} else if rows > 200 {
-		rows = 200
-	}
-	return cols, rows
-}
-
 func (s *Server) recordShellClosed(rec *shellSessionRecord, ec *int, reason string) {
 	if rec == nil || s.db == nil {
 		return
@@ -528,113 +451,12 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	}
 	defer wsConn.Close()
 
-	var writeMu sync.Mutex
-	writeJSONMsg := func(msg shellControlMsg) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = wsConn.SetWriteDeadline(time.Now().Add(cloudWSWriteDeadline))
-		return wsConn.WriteJSON(msg)
-	}
-	writeBinary := func(b []byte) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = wsConn.SetWriteDeadline(time.Now().Add(cloudWSWriteDeadline))
-		return wsConn.WriteMessage(websocket.BinaryMessage, b)
-	}
-	writeClose := func(code int, text string) {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = wsConn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-		_ = wsConn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(code, text))
-	}
-
-	ctx, cancel := context.WithCancel(r.Context())
-
-	// Configure WS read limits & pong liveness immediately so browser disconnects or half-open
-	// sockets during wake/startup cancel ctx right away instead of hanging provider calls or revalidators.
-	wsConn.SetReadLimit(cloudWSReadLimit)
-	_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
-	wsConn.SetPongHandler(func(string) error {
-		_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
-		return nil
-	})
-
-	type shellWSFrame struct {
-		msgType int
-		payload []byte
-	}
-	clientFrames := make(chan shellWSFrame, 32)
-	var readyForFrames atomic.Bool
-	pingDone := make(chan struct{})
-	readDone := make(chan struct{})
-	defer func() {
-		cancel()
-		_ = wsConn.Close()
-		<-pingDone
-		<-readDone
-	}()
-
-	// Periodic WebSocket ping to detect half-open browser connections from the moment WS upgrades.
-	go func() {
-		defer close(pingDone)
-		t := time.NewTicker(cloudWSPingPeriod)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				writeMu.Lock()
-				_ = wsConn.SetWriteDeadline(time.Now().Add(cloudWSWriteDeadline))
-				err := wsConn.WriteMessage(websocket.PingMessage, nil)
-				writeMu.Unlock()
-				if err != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-
-	// Read browser frames immediately so tab closes during wake/PTY startup cancel ctx immediately.
-	go func() {
-		defer close(readDone)
-		defer close(clientFrames)
-		for {
-			msgType, payload, rerr := wsConn.ReadMessage()
-			if rerr != nil {
-				cancel()
-				return
-			}
-			_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
-			if msgType == websocket.TextMessage {
-				var peek struct {
-					Type string `json:"type"`
-				}
-				if json.Unmarshal(payload, &peek) == nil {
-					if peek.Type == "ping" {
-						_ = writeJSONMsg(shellControlMsg{Type: "pong"})
-						continue
-					}
-					if !readyForFrames.Load() {
-						if peek.Type == "terminate" && canEdit {
-							cancel()
-							return
-						}
-						continue
-					}
-				}
-			}
-			if !readyForFrames.Load() {
-				continue
-			}
-			select {
-			case clientFrames <- shellWSFrame{msgType: msgType, payload: payload}:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
+	sc := newShellWSConn(r.Context(), wsConn, canEdit)
+	defer sc.close()
+	ctx, cancel := sc.ctx, sc.cancel
+	writeJSONMsg := sc.writeJSON
+	writeBinary := sc.writeBinary
+	writeClose := sc.writeClose
 
 	onRevoked := func() {
 		writeClose(realtime.CloseAccessRevoked, "access revoked")
@@ -851,7 +673,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Accept interactive client frames before sending "ready" so no post-ready input is missed.
-	readyForFrames.Store(true)
+	sc.markReady()
 
 	if err := writeJSONMsg(shellControlMsg{
 		Type:       "ready",
@@ -917,81 +739,30 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		}
 	}()
 
-	// Input coalescer: the first keystroke dispatches immediately (0ms added latency); any
-	// bytes arriving while a SendInput HTTP round-trip is in flight coalesce into the next
-	// single SendInput call in strict FIFO order without blocking WS reads.
-	maxQueuedInput := shellMaxQueuedInput
-	if maxQueuedInput <= 0 {
-		maxQueuedInput = defaultShellMaxQueuedInput
-	}
-	var (
-		inMu             sync.Mutex
-		inBuf            []byte
-		overflowNotified bool
-		inWake           = make(chan struct{}, 1)
+	// Input coalescer: 0ms latency on first keystroke, coalescing bursts while SendInput is in flight.
+	coalescer := newShellInputCoalescer(
+		ctx,
+		ptySess.Write,
+		func(err error) {
+			_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "write_failed", Message: err.Error()})
+		},
+		func() {
+			_ = writeJSONMsg(shellControlMsg{
+				Type:    "error",
+				Code:    "input_buffer_full",
+				Message: "Terminal input buffer full — paste too large",
+			})
+		},
 	)
-	enqueueInput := func(b []byte) {
-		if len(b) == 0 {
-			return
-		}
-		inMu.Lock()
-		if len(inBuf)+len(b) > maxQueuedInput {
-			notify := !overflowNotified
-			overflowNotified = true
-			inMu.Unlock()
-			if notify && ctx.Err() == nil {
-				_ = writeJSONMsg(shellControlMsg{
-					Type:    "error",
-					Code:    "input_buffer_full",
-					Message: "Terminal input buffer full — paste too large",
-				})
-			}
-			return
-		}
-		inBuf = append(inBuf, b...)
-		inMu.Unlock()
-		select {
-		case inWake <- struct{}{}:
-		default:
-		}
-	}
-	inDone := make(chan struct{})
-	go func() {
-		defer close(inDone)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-inWake:
-				for {
-					inMu.Lock()
-					if len(inBuf) == 0 {
-						inMu.Unlock()
-						break
-					}
-					chunk := inBuf
-					inBuf = nil
-					overflowNotified = false
-					inMu.Unlock()
-					wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
-					err := ptySess.Write(wctx, chunk)
-					wcancel()
-					if err != nil && ctx.Err() == nil {
-						_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "write_failed", Message: err.Error()})
-					}
-				}
-			}
-		}
-	}()
 
 	// Pump browser input / control → envd PTY.
-	for frame := range clientFrames {
+	for frame := range sc.clientFrames {
 		switch frame.msgType {
 		case websocket.BinaryMessage:
 			if !canEdit || len(frame.payload) == 0 {
 				continue
 			}
-			enqueueInput(frame.payload)
+			coalescer.enqueue(frame.payload)
 
 		case websocket.TextMessage:
 			var msg shellClientMsg
@@ -1005,7 +776,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 				if !canEdit || msg.Data == "" {
 					continue
 				}
-				enqueueInput([]byte(msg.Data))
+				coalescer.enqueue([]byte(msg.Data))
 			case "resize":
 				if !canEdit {
 					continue
@@ -1042,5 +813,5 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 done:
 	cancel()
 	<-ptyDone
-	<-inDone
+	coalescer.wait()
 }
