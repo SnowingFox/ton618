@@ -554,8 +554,7 @@ export function ConnectionsSection({
                 <Button
                   type="button"
                   onClick={() => openAddSheet()}
-                  variant="outline"
-                  size="sm"
+                  variant="outline" size="sm"
                 >
                   <Plus />
                   <span>Add connection</span>
@@ -729,8 +728,7 @@ function SubscriptionConnectionRow({
                 type="button"
                 disabled={reconnecting}
                 onClick={onReconnect}
-                variant="outline"
-                size="sm"
+                variant="outline" size="sm"
               >
                 {reconnecting && <DotGridLoader size={9} />}
                 <span>{reconnecting ? "…" : "Connect"}</span>
@@ -824,8 +822,7 @@ function SubscriptionConnectionRow({
               type="button"
               disabled={reconnecting}
               onClick={onReconnect}
-              variant="outline"
-              size="sm"
+              variant="outline" size="sm"
             >
               {reconnecting && <DotGridLoader size={10} />}
               <span>{reconnecting ? "…" : "Connect"}</span>
@@ -892,8 +889,7 @@ function SubscriptionConnectionRow({
               type="button"
               disabled={found && reconnecting}
               onClick={found ? onReconnect : onManage}
-              variant={found ? "outline" : "ghost"}
-              size="sm"
+              variant={found ? "outline" : "ghost"} size="sm"
             >
               {found && reconnecting && <DotGridLoader size={10} />}
               {signedOut ? "Sign in" : "Connect"}
