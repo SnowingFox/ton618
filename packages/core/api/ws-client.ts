@@ -42,7 +42,7 @@ const workspaceEventEnvelopeSchema = z.object({
   type: z.enum(WORKSPACE_EVENT_TYPES),
 });
 
-function normalizeWsBaseUrl(wsBaseUrl: string): string {
+export function normalizeWsBaseUrl(wsBaseUrl: string): string {
   const trimmed = wsBaseUrl.replace(/\/+$/, "");
   if (trimmed.startsWith("http://")) {
     return `ws://${trimmed.slice("http://".length)}`;

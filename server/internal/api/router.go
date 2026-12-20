@@ -112,7 +112,7 @@ type Server struct {
 	machines *lifecycle.Controller
 	// TON-203: cloud sandboxes (nil = Cloud off). SetCloud.
 	cloud *sandbox.Service
-	// TON-224/225: active interactive cloud WS sessions (tracked for immediate revoke/removal disconnect).
+	// TON-224/225/246: active interactive Cloud & Device WS sessions (tracked for immediate revoke/removal disconnect).
 	cloudWS       cloudWSRegistry
 	shellSessions shellSessionTracker
 	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.

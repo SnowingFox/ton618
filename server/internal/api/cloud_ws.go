@@ -42,6 +42,7 @@ type cloudWSEntry struct {
 	workspaceID string
 	userID      string
 	threadID    string
+	nodeID      string
 	credential  string
 	recheck     func(context.Context) error
 	revoke      func()
@@ -59,6 +60,7 @@ func (r *cloudWSRegistry) add(e *cloudWSEntry) func() {
 	e.workspaceID = strings.TrimSpace(e.workspaceID)
 	e.userID = strings.TrimSpace(e.userID)
 	e.threadID = strings.TrimSpace(e.threadID)
+	e.nodeID = strings.TrimSpace(e.nodeID)
 	e.credential = strings.TrimSpace(e.credential)
 	r.mu.Lock()
 	if r.entries == nil {
@@ -189,10 +191,11 @@ func (r *cloudWSRegistry) recheckThread(ctx context.Context, threadID string) in
 	return closed
 }
 
-// mountCloudWSRoutes mounts interactive sandbox WebSocket endpoints behind wsAuthMiddleware.
+// mountCloudWSRoutes mounts interactive sandbox & device shell WebSocket endpoints behind wsAuthMiddleware.
 func (s *Server) mountCloudWSRoutes(ws chi.Router) {
 	ws.Get("/ws/cloud/sandboxes/{id}/shell", s.handleCloudSandboxShellWS)
 	ws.Get("/ws/cloud/sandboxes/{id}/desktop", s.handleCloudDesktopWS)
+	ws.Get("/ws/threads/{id}/shell", s.handleDeviceThreadShellWS)
 }
 
 // cloudWSUpgrader returns a gorilla/websocket Upgrader using the server's WebSocket origin policy.

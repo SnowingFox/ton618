@@ -18,9 +18,11 @@ import {
   parseDesktopTabId,
   parseFlowTabId,
   desktopTabId,
+  deviceShellTabId,
   isDesktopTabId,
   isFlowTabId,
   openDesktopTabState,
+  openDeviceShellTabState,
   replaceDesktopTabState,
   isIssueTabId,
   isShellTabId,
@@ -404,9 +406,12 @@ describe("workspace-panel-store persistence", () => {
     expect(shellTabId("sbx_1")).toBe("shell:sbx_1");
     expect(shellTabId("sbx_1", 2)).toBe("shell:sbx_1:2");
     expect(isShellTabId("shell:sbx_1")).toBe(true);
-    expect(parseShellTabId("shell:sbx_1")).toEqual({ sandboxId: "sbx_1", instance: 1, pending: false });
-    expect(parseShellTabId("shell:sbx_1:2")).toEqual({ sandboxId: "sbx_1", instance: 2, pending: false });
-    expect(parseShellTabId("shell:pending:1")).toEqual({ sandboxId: "", instance: 1, pending: true });
+    expect(parseShellTabId("shell:sbx_1")).toEqual({ mode: "cloud", sandboxId: "sbx_1", nodeId: "", instance: 1, pending: false });
+    expect(parseShellTabId("shell:sbx_1:2")).toEqual({ mode: "cloud", sandboxId: "sbx_1", nodeId: "", instance: 2, pending: false });
+    expect(parseShellTabId("shell:pending:1")).toEqual({ mode: "cloud", sandboxId: "", nodeId: "", instance: 1, pending: true });
+    expect(deviceShellTabId("dev-1")).toBe("shell:device:dev-1");
+    expect(parseShellTabId("shell:device:dev-1")).toEqual({ mode: "device", sandboxId: "", nodeId: "dev-1", instance: 1, pending: false });
+    expect(parseShellTabId("shell:device:")).toBeNull();
 
     let state = DEFAULT_WORKSPACE_PANEL_MINIMAL;
     const first = openShellTabState(state, null);
@@ -442,6 +447,26 @@ describe("workspace-panel-store persistence", () => {
     });
     expect(sanitized.bot1?.openTabs).toEqual(["overview", "shell:sbx_abc"]);
     expect(sanitized.bot1?.activeTab).toBe("overview");
+
+    // Device shell tabs (TON-246): single session per thread+user — reuses existing tab instead of opening Shell 2.
+    let devState = DEFAULT_WORKSPACE_PANEL_MINIMAL;
+    const d1 = openDeviceShellTabState(devState, "dev-mac-1");
+    expect(d1.tabId).toBe("shell:device:dev-mac-1");
+    expect(d1.state.openTabs).toEqual(["overview", "shell:device:dev-mac-1"]);
+    expect(d1.state.activeTab).toBe("shell:device:dev-mac-1");
+
+    // Clicking Shell again while on Overview focuses the existing device shell tab instead of duplicating.
+    devState = setActiveWorkspacePanelTabState(d1.state, "overview");
+    const d2 = openDeviceShellTabState(devState, "dev-mac-1");
+    expect(d2.tabId).toBe("shell:device:dev-mac-1");
+    expect(d2.state.openTabs).toEqual(["overview", "shell:device:dev-mac-1"]);
+    expect(d2.state.activeTab).toBe("shell:device:dev-mac-1");
+
+    // Switching device node re-keys the single device shell tab in place.
+    const d3 = openDeviceShellTabState(d2.state, "dev-mac-2");
+    expect(d3.tabId).toBe("shell:device:dev-mac-2");
+    expect(d3.state.openTabs).toEqual(["overview", "shell:device:dev-mac-2"]);
+    expect(d3.state.activeTab).toBe("shell:device:dev-mac-2");
   });
 
   test("side chat tab helpers open, close, and survive persistence sanitization", () => {

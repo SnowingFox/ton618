@@ -35,6 +35,10 @@ func NewEmbeddedLocalNode(nodeID, workspaceID, sshControlDir, worktreeRoot strin
 		hostname = "localhost"
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	caps := []string{"local", "ssh", "docker", "magpie", "worktrees"}
+	if ptySupportedOnOS() {
+		caps = append(caps, CapabilityPTY)
+	}
 	return &EmbeddedLocalNode{
 		info: protocol.NodeInfo{
 			ID:           nodeID,
@@ -45,7 +49,7 @@ func NewEmbeddedLocalNode(nodeID, workspaceID, sshControlDir, worktreeRoot strin
 			Arch:         runtime.GOARCH,
 			Embedded:     true,
 			Status:       protocol.NodeStatusOnline,
-			Capabilities: []string{"local", "ssh", "docker", "magpie", "worktrees"},
+			Capabilities: caps,
 			LastSeenAt:   nowStr,
 			CreatedAt:    nowStr,
 		},
@@ -84,6 +88,22 @@ func (e *EmbeddedLocalNode) Target(cfg protocol.ExecutionTarget) (target.Executi
 // CloudSync handles TON-213 device-side folder/git handoff locally (never in sandbox mode).
 func (e *EmbeddedLocalNode) CloudSync(ctx context.Context, req cloudsync.Request) (cloudsync.Response, error) {
 	return e.cloudSync.Handle(ctx, req, false)
+}
+
+// SupportsPTY reports whether this embedded local node supports interactive PTY shell sessions.
+func (e *EmbeddedLocalNode) SupportsPTY() bool {
+	return ptySupportedOnOS() && HasCapability(e.info, CapabilityPTY)
+}
+
+// StartPTY opens a local interactive PTY shell on the host OS (TON-246).
+func (e *EmbeddedLocalNode) StartPTY(ctx context.Context, spec PTYSpec) (PTYSession, error) {
+	if !e.SupportsPTY() {
+		return nil, ErrPTYUnsupported
+	}
+	if spec.HomeDirOverride == "" && e.homeDirOverride != "" {
+		spec.HomeDirOverride = e.homeDirOverride
+	}
+	return StartLocalPTY(ctx, spec)
 }
 
 func (e *EmbeddedLocalNode) ReadFile(ctx context.Context, rawPath string) ([]byte, error) {

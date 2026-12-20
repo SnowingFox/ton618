@@ -132,7 +132,9 @@ func isServerPrivateEnv(k string) bool {
 	return false
 }
 
-func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
+// SanitizedHostEnv returns os.Environ() with server/daemon secrets stripped (isServerPrivateEnv),
+// PATH augmented for standard CLI locations, and optional overrides applied.
+func SanitizedHostEnv(overrides map[string]string) []string {
 	envMap := make(map[string]string)
 	for _, entry := range os.Environ() {
 		if k, v, ok := strings.Cut(entry, "="); ok {
@@ -143,9 +145,6 @@ func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
 		}
 	}
 	envMap["PATH"] = AugmentedPath(envMap["PATH"])
-	for k, v := range l.BaseEnv {
-		envMap[k] = v
-	}
 	for k, v := range overrides {
 		envMap[k] = v
 	}
@@ -156,29 +155,48 @@ func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
 	return out
 }
 
-func (l *LocalTarget) resolveCwd(reqCwd string) string {
-	if strings.TrimSpace(reqCwd) != "" {
-		return expandLocalHome(reqCwd)
+func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
+	merged := make(map[string]string, len(l.BaseEnv)+len(overrides))
+	for k, v := range l.BaseEnv {
+		merged[k] = v
 	}
-	return expandLocalHome(l.WorkDir)
+	for k, v := range overrides {
+		merged[k] = v
+	}
+	return SanitizedHostEnv(merged)
 }
 
-// expandLocalHome expands a leading "~" / "~/" / "$HOME/" in a working directory the way SSH and
+func (l *LocalTarget) resolveCwd(reqCwd string) string {
+	if strings.TrimSpace(reqCwd) != "" {
+		return ExpandLocalHome(reqCwd)
+	}
+	return ExpandLocalHome(l.WorkDir)
+}
+
+// ExpandLocalHome expands a leading "~" / "~/" / "$HOME/" in a working directory the way SSH and
 // device targets do in their shell (ShellPathExpr), so a folder picked as "~/dev/web" runs there
 // on the local machine too (TON-194: the folder browser keeps paths in their ~ form).
-func expandLocalHome(p string) string {
-	t := strings.TrimSpace(p)
+func ExpandLocalHome(p string) string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return p
 	}
+	return ExpandLocalHomeFor(home, p)
+}
+
+// ExpandLocalHomeFor expands a leading "~" / "~/" / "$HOME/" using homeDir.
+func ExpandLocalHomeFor(homeDir, p string) string {
+	t := strings.TrimSpace(p)
+	if homeDir == "" {
+		return p
+	}
 	switch {
 	case t == "~" || t == "~/" || t == "$HOME" || t == "$HOME/":
-		return home
+		return homeDir
 	case strings.HasPrefix(t, "~/"):
-		return filepath.Join(home, t[2:])
+		return filepath.Join(homeDir, t[2:])
 	case strings.HasPrefix(t, "$HOME/"):
-		return filepath.Join(home, t[len("$HOME/"):])
+		return filepath.Join(homeDir, t[len("$HOME/"):])
 	}
 	return p
 }

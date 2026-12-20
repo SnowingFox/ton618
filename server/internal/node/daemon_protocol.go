@@ -66,6 +66,17 @@ const (
 	FrameCloudSync       = "node.cloud_sync"
 	FrameCloudSyncResult = "node.cloud_sync.result"
 
+	// Interactive device PTY frames (TON-246): server ⇄ daemon interactive terminal over /ws/nodes.
+	// Frame.ID identifies one PTY session; payloads carrying terminal bytes are NEVER logged.
+	FramePTYStart   = "node.pty.start"
+	FramePTYStarted = "node.pty.started"
+	FramePTYInput   = "node.pty.input"
+	FramePTYOutput  = "node.pty.output"
+	FramePTYResize  = "node.pty.resize"
+	FramePTYSignal  = "node.pty.signal"
+	FramePTYClose   = "node.pty.close"
+	FramePTYExit    = "node.pty.exit"
+
 	FramePing  = "ping"
 	FramePong  = "pong"
 	FrameError = "error"

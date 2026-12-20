@@ -3,6 +3,8 @@ import {
   type CloudConfig,
   type CloudProviderInfo,
   type CloudSandbox,
+  type ExecutionTarget,
+  type NodeInfo,
 } from "@ton618/core";
 
 export interface ShellTerminalTheme {
@@ -105,6 +107,32 @@ export function canOpenCloudShell(input: {
       : Boolean(input.liveSandbox) && !isCloudSandboxTerminal(input.liveSandbox!.state);
   const provider = (liveActive ? input.sandboxProvider : null) ?? input.cloudConfig?.provider;
   return provider?.pty === true;
+}
+
+/**
+ * Capability gate for `+ > Shell` on non-cloud (device / local) threads (TON-246):
+ * visible only when:
+ *   - the thread runs on a local/device target (not Cloud, not SSH/Docker, not a retired machine);
+ *   - the caller can edit the thread (server enforces `can_edit` + personal device owner);
+ *   - the target's node is visible to the caller, currently online, and advertises `"pty"` in its
+ *     node capabilities (ton618-daemon v0.2.6+ or embedded local node).
+ */
+export function canOpenDeviceShell(input: {
+  isCloud: boolean;
+  canEdit: boolean;
+  target?: Pick<ExecutionTarget, "id" | "kind" | "nodeId" | "machineId"> | null;
+  nodes?: readonly Pick<NodeInfo, "id" | "status" | "capabilities">[] | null;
+}): boolean {
+  if (input.isCloud) return false;
+  if (!input.canEdit) return false;
+  const tgt = input.target;
+  if (!tgt || tgt.machineId) return false;
+  if (tgt.kind && tgt.kind !== "local") return false;
+  const nodeId = tgt.nodeId?.trim();
+  if (!nodeId || !input.nodes?.length) return false;
+  const node = input.nodes.find((n) => n.id === nodeId);
+  if (!node || node.status !== "online") return false;
+  return Array.isArray(node.capabilities) && node.capabilities.includes("pty");
 }
 
 /** Browser WebSocket.close() only permits code 1000 or 3000–4999 (WHATWG spec; 1001 throws InvalidAccessError). */

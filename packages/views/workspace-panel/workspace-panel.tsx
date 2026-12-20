@@ -2,11 +2,8 @@ import * as React from "react";
 import {
   isWorkstream,
   WORKSPACE_PANEL_WIDTH_DEFAULT,
-  isCloudSandboxTerminal,
   useBotIntegrations,
   useBotPRs,
-  useCloudConfig,
-  useCloudSandbox,
   useIssues,
   useMachines,
   useProjectPRs,
@@ -15,7 +12,6 @@ import {
   useTargets,
   useThreadAccess,
   useThreadPRs,
-  useThreadSandbox,
   type Flow,
   type PullRequestInfo,
   type QuestionBlock,
@@ -37,7 +33,6 @@ import { collectThreadTasks } from "../thread/transcript-model";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
 import { DesktopTab } from "./desktop-tab";
-import { isDesktopMenuAvailable } from "./desktop-tab-model";
 import { FilesTab } from "./files-tab";
 import { FlowsTab } from "./flows-tab";
 import { OutcomesTab } from "./outcomes-tab";
@@ -50,8 +45,8 @@ import type { PanelAddMenuPage } from "./panel-add-menu-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
-import { canOpenCloudShell } from "./shell-model";
 import { ShellTab } from "./shell-tab";
+import { usePanelShell } from "./use-panel-shell";
 import { isLegacySideChatId } from "./side-chat-store";
 import { SideChatTab } from "./side-chat-tab";
 import { SideThreadView } from "./side-thread-view";
@@ -72,7 +67,6 @@ import {
   parseSideTabId,
   useThreadWorkspacePanelState,
   type IssueTabRef,
-  type ShellTabId,
   useWorkspacePanelStore,
   type WorkspacePanelTabId,
 } from "./workspace-panel-store";
@@ -161,21 +155,12 @@ export function WorkspacePanel({
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
   const openFlowTab = useWorkspacePanelStore((s) => s.openFlowTab);
   const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
-  const openShellTab = useWorkspacePanelStore((s) => s.openShellTab);
-  const replaceShellTab = useWorkspacePanelStore((s) => s.replaceShellTab);
-  const closeShellTab = useWorkspacePanelStore((s) => s.closeShellTab);
   const openDesktopTab = useWorkspacePanelStore((s) => s.openDesktopTab);
   const replaceDesktopTab = useWorkspacePanelStore((s) => s.replaceDesktopTab);
   const closeDesktopTab = useWorkspacePanelStore((s) => s.closeDesktopTab);
 
   /** Expand the panel to fullscreen when viewing a remote desktop from a docked layout. */
   const [desktopExpanded, setDesktopExpanded] = React.useState(false);
-  /** Live cwd tooltips reported by Shell tabs ("Shell · /workspace"), keyed by `${threadId}:${tabId}`. */
-  const [shellTooltips, setShellTooltips] = React.useState<Record<string, string>>({});
-  /** Shell tabs activated at least once (`${threadId}:${tabId}`): inactive persisted tabs never wake sleeping sandboxes in the background. */
-  const [activatedShellKeys, setActivatedShellKeys] = React.useState<Record<string, true>>({});
-  /** Explicit terminate hooks invoked only when the user closes a Shell tab with X, keyed by `${threadId}:${tabId}`. */
-  const shellTerminateRef = React.useRef<Map<string, () => void>>(new Map());
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   /** Outcome open in the Outcomes tab's detail view (null = the list). */
@@ -254,67 +239,35 @@ export function WorkspacePanel({
   const threadReadOnly = useThreadReadOnly();
   const shellReadOnly = threadReadOnly || !access.canEdit;
 
-  // Cloud sandbox + provider capabilities for Shell (TON-224) and Desktop (TON-225) tab gating.
+  // Execution targets + Cloud/Device shell & Desktop capability gating (TON-224, TON-225, TON-246).
   const isCloudThread = Boolean(isCloud || thread?.runOn === "cloud");
-  const cloudConfigQuery = useCloudConfig({ enabled: mounted && isCloudThread });
-  const threadSandboxQuery = useThreadSandbox(isCloudThread ? threadId : undefined, {
-    enabled: mounted && isCloudThread,
-  });
-  const liveSandbox = threadSandboxQuery.data ?? null;
-  const sandboxDetailQuery = useCloudSandbox(liveSandbox?.id, {
-    enabled: mounted && isCloudThread && Boolean(liveSandbox?.id),
-  });
-  const shellAvailable = canOpenCloudShell({
-    isCloud: isCloudThread,
-    cloudConfig: cloudConfigQuery.data,
-    sandboxProvider: sandboxDetailQuery.data?.provider,
+  const targetsQuery = useTargets({ enabled: mounted && Boolean(thread?.targetId) });
+  const machinesQuery = useMachines(undefined, { enabled: mounted });
+  const {
     liveSandbox,
-  });
-  const desktopAvailable = isDesktopMenuAvailable({
-    isCloud: isCloudThread,
-    cloudConfig: cloudConfigQuery.data,
-    sandboxProvider: sandboxDetailQuery.data?.provider,
-    liveSandbox,
+    sandboxLoaded,
+    deviceOnline,
+    deviceLoaded,
+    shellAvailable,
+    desktopAvailable,
+    shellTooltips,
+    activatedShellKeys,
+    handleOpenShell,
+    handleShellSandboxResolved,
+    handleShellTooltipChange,
+    handleRegisterShellTerminate,
+    handleCloseShellTab,
+  } = usePanelShell({
+    mounted,
+    threadId,
+    thread,
+    isCloudThread,
     canEdit: access.canEdit,
+    shellReadOnly,
+    activeTab: panelState.activeTab,
+    defaults,
+    targets: targetsQuery.data,
   });
-
-  const handleOpenShell = React.useCallback(() => {
-    const live = threadSandboxQuery.data;
-    const liveId = live && !isCloudSandboxTerminal(live.state) ? live.id : null;
-    openShellTab(threadId, liveId, defaults);
-  }, [threadSandboxQuery.data, openShellTab, threadId, defaults]);
-
-  const handleShellSandboxResolved = React.useCallback(
-    (fromTab: ShellTabId, sandboxId: string) => {
-      replaceShellTab(threadId, fromTab, sandboxId, defaults);
-    },
-    [replaceShellTab, threadId, defaults],
-  );
-
-  const handleShellTooltipChange = React.useCallback(
-    (tabId: ShellTabId, tooltip: string) => {
-      const k = `${threadId}:${tabId}`;
-      setShellTooltips((prev) => (prev[k] === tooltip ? prev : { ...prev, [k]: tooltip }));
-    },
-    [threadId],
-  );
-
-  const handleRegisterShellTerminate = React.useCallback(
-    (tabId: ShellTabId, fn: (() => void) | null) => {
-      const k = `${threadId}:${tabId}`;
-      if (fn) shellTerminateRef.current.set(k, fn);
-      else shellTerminateRef.current.delete(k);
-    },
-    [threadId],
-  );
-
-  // Mark a shell tab as activated only once the user selects it (prevents hidden persisted tabs
-  // from waking sleeping sandboxes on reload).
-  React.useEffect(() => {
-    if (!mounted || !isShellTabId(panelState.activeTab)) return;
-    const k = `${threadId}:${panelState.activeTab}`;
-    setActivatedShellKeys((prev) => (prev[k] ? prev : { ...prev, [k]: true }));
-  }, [mounted, threadId, panelState.activeTab]);
 
   // Same count the Overview's Subagents section shows (lineages collapsed).
   const subagentCount = React.useMemo(
@@ -323,10 +276,6 @@ export function WorkspacePanel({
         .length,
     [stream],
   );
-
-  // Cloud machine resolution for `+` menu status & Wake action
-  const targetsQuery = useTargets({ enabled: mounted && Boolean(thread?.targetId) });
-  const machinesQuery = useMachines(undefined, { enabled: mounted });
 
   const boundMachine = React.useMemo(() => {
     if (!thread?.targetId) return undefined;
@@ -374,20 +323,7 @@ export function WorkspacePanel({
     else if (sideRef) closeSideTab(threadId, sideRef, defaults);
     else if (flowRef) closeFlowTab(threadId, flowRef, defaults);
     else if (shellRef && isShellTabId(tab)) {
-      const k = `${threadId}:${tab}`;
-      shellTerminateRef.current.get(k)?.();
-      shellTerminateRef.current.delete(k);
-      setShellTooltips((prev) => {
-        if (!(k in prev)) return prev;
-        const { [k]: _removed, ...rest } = prev;
-        return rest;
-      });
-      setActivatedShellKeys((prev) => {
-        if (!(k in prev)) return prev;
-        const { [k]: _removed, ...rest } = prev;
-        return rest;
-      });
-      closeShellTab(threadId, tab, defaults);
+      handleCloseShellTab(tab);
     } else if (desktopRef) {
       setDesktopExpanded(false);
       closeDesktopTab(threadId, desktopRef, defaults);
@@ -483,15 +419,20 @@ export function WorkspacePanel({
               <ShellTab
                 tabId={tab}
                 threadId={threadId}
-                sandboxId={parsed.pending ? null : parsed.sandboxId}
+                mode={parsed.mode}
+                sandboxId={parsed.mode === "cloud" && !parsed.pending ? parsed.sandboxId : null}
                 sandbox={liveSandbox}
-                sandboxLoaded={!threadSandboxQuery.isLoading}
+                sandboxLoaded={sandboxLoaded}
+                nodeId={parsed.mode === "device" ? parsed.nodeId : undefined}
+                deviceOnline={deviceOnline}
+                deviceLoaded={deviceLoaded}
+                defaultCwd={effectiveCwd || cwd}
                 instance={parsed.instance}
                 active={isCurrent}
                 readOnly={shellReadOnly}
                 onSandboxResolved={handleShellSandboxResolved}
                 onTooltipChange={handleShellTooltipChange}
-                onNewShell={shellAvailable && !shellReadOnly ? handleOpenShell : undefined}
+                onNewShell={parsed.mode === "cloud" && shellAvailable && !shellReadOnly ? handleOpenShell : undefined}
                 onRegisterTerminate={handleRegisterShellTerminate}
               />
             </ErrorBoundary>
@@ -704,7 +645,7 @@ export function WorkspacePanel({
                 threadId={threadId}
                 sandboxId={activeDesktopId}
                 sandbox={liveSandbox}
-                sandboxLoaded={!threadSandboxQuery.isLoading}
+                sandboxLoaded={sandboxLoaded}
                 canEdit={access.canEdit}
                 onSandboxResolved={(id) => replaceDesktopTab(threadId, activeDesktopId, id, defaults)}
                 expanded={desktopExpanded}

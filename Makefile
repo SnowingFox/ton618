@@ -94,7 +94,7 @@ build-server:
 # Self-updating daemons (TON-198) install these and check that `version` prints the release, so
 # build them from the tagged commit.
 DAEMON_DIST := dist/daemon
-DAEMON_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+DAEMON_VERSION ?= $(shell cat server/cmd/ton618-daemon/VERSION 2>/dev/null || git describe --tags --always --dirty 2>/dev/null || echo dev)
 release-daemon:
 	rm -rf $(DAEMON_DIST) && mkdir -p $(DAEMON_DIST)
 	for os in darwin linux; do for arch in arm64 amd64; do \
