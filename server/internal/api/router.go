@@ -333,13 +333,7 @@ func NewServer(deps Dependencies) *Server {
 		if deps.DB != nil {
 			s.coordinator.SetSkillsStore(deps.DB)
 		}
-		if s.db != nil {
-			s.coordinator.SetOpenIssuesProvider(s.listOpenIssuesForBot)
-			s.coordinator.SetOutcomesProvider(s.listOutcomesForBot)
-			s.coordinator.SetActiveFlowsProvider(s.listActiveFlowsForBot)
-			s.coordinator.SetRelatedThreadsProvider(s.RelatedThreadsForTurn)
-			s.coordinator.SetWorkstreamPeopleProvider(s.workstreamPeople)
-		}
+		s.wireBotPreambleProviders()
 	}
 	return s
 }
@@ -888,8 +882,7 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/bots/{id}/crew/{threadId}", s.handleReleaseCaptainCrew)
 		api.Get("/bots/{id}/soul", s.handleGetBotSoul)
 		api.Put("/bots/{id}/soul", s.handlePutBotSoul)
-		api.Get("/bots/{id}/memory", s.handleGetBotMemory)
-		api.Post("/bots/{id}/memory", s.handleAddBotMemory)
+		s.registerMemoryRoutes(api)
 		api.Get("/bots/{id}/files", s.handleListBotFiles)
 		api.Get("/bots/{id}/file", s.handleGetBotFile)
 		api.Put("/bots/{id}/file", s.handlePutBotFile)

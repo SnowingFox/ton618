@@ -36,60 +36,10 @@ const wsServerMessageEnvelopeSchema = z.object({
   ]),
 });
 
+import { WORKSPACE_EVENT_TYPES } from "./ws-event-types";
+
 const workspaceEventEnvelopeSchema = z.object({
-  type: z.enum([
-    "thread.created",
-    "thread.updated",
-    "thread.deleted",
-    // Clone / prepare progress of a thread's project checkout (TON-77).
-    "thread.checkout",
-    "target.status",
-    "node.status",
-    "quota.updated",
-    "providers.updated",
-    // Background jobs (harness installs) — previously dropped here,
-    // so the jobs indicator never saw live progress.
-    "job.started",
-    "job.progress",
-    "job.completed",
-    "job.failed",
-    "git.changed",
-    "projects.updated",
-    "machine.updated",
-    "machine.deleted",
-    "prebuild.updated",
-    "billing.updated",
-    "device.pairing",
-    // Desktop browser tab list (`ton browser`), so thread views follow agent tabs live.
-    "browser.tabs",
-    // Connector runner status (Settings → Connectors follows it live).
-    "connectors.updated",
-    // A chat account was linked to / unlinked from me (TON-131).
-    "connector.account_linked",
-    "connector.account_unlinked",
-    // Issues (board / sub-issues / links / comments).
-    "issue.created",
-    "issue.updated",
-    "issue.deleted",
-    // Captain flows (Overview flow graph).
-    "flow.created",
-    "flow.updated",
-    "flow.deleted",
-    // Automations and wake-ups (TON-168).
-    "automation.created",
-    "automation.updated",
-    "automation.deleted",
-    "automation.run",
-    "wakeup.changed",
-    // Captain outcomes (board cards, Outcomes tab, proposal cards).
-    "outcome.created",
-    "outcome.updated",
-    "outcome.deleted",
-    // Captain Drive (Overview card, Drive tab) (TON-222).
-    "drive.updated",
-    // Keepalive reply to our ping, not a workspace event (see the pong deadline below).
-    "pong",
-  ]),
+  type: z.enum(WORKSPACE_EVENT_TYPES),
 });
 
 function normalizeWsBaseUrl(wsBaseUrl: string): string {

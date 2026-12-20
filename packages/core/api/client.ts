@@ -1,4 +1,5 @@
 import type { DesktopDownloadInfo } from "../platform/desktop-download";
+import { createCaptainMemoryApi } from "./memory";
 import {
   buildDriveFilePath,
   validateDriveCaptainId,
@@ -4037,21 +4038,9 @@ export class Ton618ApiClient {
     });
   }
 
-  getBotMemory(id: string, signal?: AbortSignal): Promise<BotMemory> {
-    return this.request<BotMemory>(`/api/bots/${enc(id)}/memory`, { signal });
-  }
-
-  /** Add one dated fact to MEMORY.md (newest first; a fact already there is not repeated). */
-  addBotMemory(
-    id: string,
-    fact: string,
-    options: { date?: string; by?: string } = {},
-  ): Promise<BotMemory> {
-    return this.request<BotMemory>(`/api/bots/${enc(id)}/memory`, {
-      method: "POST",
-      body: { fact, date: options.date, by: options.by },
-    });
-  }
+  readonly memory = createCaptainMemoryApi((path, options) => this.request(path, options));
+  getBotMemory(id: string, signal?: AbortSignal): Promise<BotMemory> { return this.memory.getLegacy(id, signal); }
+  addBotMemory(id: string, fact: string, options: { date?: string; by?: string } = {}): Promise<BotMemory> { return this.memory.addLegacy(id, fact, options); }
 
   // Preferences
   getPreferences(signal?: AbortSignal): Promise<UserPreferences> {

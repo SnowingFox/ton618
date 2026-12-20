@@ -16,6 +16,7 @@ import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
 import type { DriveListParams } from "../protocol/drive";
+import { invalidateSharedContextWorkspaceEvent } from "./memory-keys";
 import type { ListAutomationsParams } from "../protocol/automations";
 import type { ListOutcomesParams, Outcome } from "../protocol/outcomes";
 import type {
@@ -970,12 +971,9 @@ export function applyWorkspaceEventToQueryClient(
       break;
     }
 
-    case "drive.updated": {
-      if (event.threadId) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.drive.captain(event.threadId) });
-      } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.drive.all });
-      }
+    case "drive.updated":
+    case "memory.updated": {
+      invalidateSharedContextWorkspaceEvent(queryClient, event);
       break;
     }
 

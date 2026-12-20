@@ -130,18 +130,26 @@ func (c *Coordinator) prepareIntegrationTurn(
 	if err != nil {
 		in.Home = persona.BotHome
 		in.FilesErr = err.Error()
+		if dbMem, ok := c.loadCaptainMemoryText(ctx, persona, ""); ok {
+			in.Memory = dbMem
+			in.HasStructuredMemory = true
+		}
 		out.brief = BuildBotPreamble(in) + "\n\n" + rules
 		return out
 	}
 	in.Home = files.Dir
 	in.Soul = files.Soul
 	in.Memory = files.Memory
+	if dbMem, ok := c.loadCaptainMemoryText(ctx, persona, files.Memory); ok {
+		in.Memory = dbMem
+		in.HasStructuredMemory = true
+	}
 	in.CrewRules = files.CrewRules
 	in.Notes = files.Notes
 	out.brief = BuildBotPreamble(in) + "\n\n" + rules
 
-	ch := c.botFiles.observeAll(thread.ID, files.Soul, files.Memory, files.CrewRules, files.Notes, freshSession)
-	out.promptPrefix = botFilesChangedPrefixAll(ch, files.Soul, files.Memory, files.CrewRules, files.Notes)
+	ch := c.botFiles.observeAll(thread.ID, files.Soul, in.Memory, files.CrewRules, files.Notes, freshSession)
+	out.promptPrefix = botFilesChangedPrefixAllMode(ch, files.Soul, in.Memory, files.CrewRules, files.Notes, in.HasStructuredMemory)
 	_ = turnIndex
 	return out
 }
@@ -158,7 +166,11 @@ func (c *Coordinator) absorbIntegrationFiles(thread, persona protocol.Thread, ex
 	if err != nil {
 		return
 	}
-	c.botFiles.absorbAll(thread.ID, files.Soul, files.Memory, files.CrewRules, files.Notes)
+	memoryText := files.Memory
+	if dbMem, ok := c.loadCaptainMemoryText(ctx, persona, files.Memory); ok {
+		memoryText = dbMem
+	}
+	c.botFiles.absorbAll(thread.ID, files.Soul, memoryText, files.CrewRules, files.Notes)
 }
 
 // lastIntegrationSender is the person the latest human-started turn of an integration thread

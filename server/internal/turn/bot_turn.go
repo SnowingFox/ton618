@@ -150,7 +150,11 @@ func (c *Coordinator) absorbBotFiles(thread protocol.Thread, execTarget target.E
 	if err != nil {
 		return
 	}
-	c.botFiles.absorbAll(thread.ID, files.Soul, files.Memory, files.CrewRules, files.Notes)
+	memoryText := files.Memory
+	if dbMem, ok := c.loadCaptainMemoryText(ctx, thread, files.Memory); ok {
+		memoryText = dbMem
+	}
+	c.botFiles.absorbAll(thread.ID, files.Soul, memoryText, files.CrewRules, files.Notes)
 	// A cloud captain's sandbox is reclaimed when idle: keep its home text (TON-228).
 	c.snapshotCloudBotHome(thread, files)
 }
@@ -278,6 +282,10 @@ func (c *Coordinator) prepareBotTurn(
 	if err != nil {
 		in.Home = thread.BotHome
 		in.FilesErr = err.Error()
+		if dbMem, ok := c.loadCaptainMemoryText(ctx, thread, ""); ok {
+			in.Memory = dbMem
+			in.HasStructuredMemory = true
+		}
 		out.brief = BuildBotPreamble(in)
 		return out
 	}
@@ -290,13 +298,17 @@ func (c *Coordinator) prepareBotTurn(
 	in.Home = files.Dir
 	in.Soul = files.Soul
 	in.Memory = files.Memory
+	if dbMem, ok := c.loadCaptainMemoryText(ctx, thread, files.Memory); ok {
+		in.Memory = dbMem
+		in.HasStructuredMemory = true
+	}
 	in.CrewRules = files.CrewRules
 	in.Notes = files.Notes
 	in.FirstRun = freshSession && turnIndex <= 1
 	out.brief = BuildBotPreamble(in)
 
-	ch := c.botFiles.observeAll(thread.ID, files.Soul, files.Memory, files.CrewRules, files.Notes, freshSession)
-	out.promptPrefix = botFilesChangedPrefixAll(ch, files.Soul, files.Memory, files.CrewRules, files.Notes)
+	ch := c.botFiles.observeAll(thread.ID, files.Soul, in.Memory, files.CrewRules, files.Notes, freshSession)
+	out.promptPrefix = botFilesChangedPrefixAllMode(ch, files.Soul, in.Memory, files.CrewRules, files.Notes, in.HasStructuredMemory)
 	return out
 }
 

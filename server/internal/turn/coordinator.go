@@ -414,7 +414,8 @@ type Coordinator struct {
 	fleetProvider       FleetSnapshotProvider
 	openIssuesProvider  OpenIssuesProvider
 	outcomesProvider    OutcomesProvider
-	activeFlowsProvider ActiveFlowsProvider
+	activeFlowsProvider   ActiveFlowsProvider
+	captainMemoryProvider CaptainMemoryProvider
 	workstreamPeople    WorkstreamPeopleProvider
 	relatedProvider     RelatedThreadsProvider
 	relayResolver       GatewayRelayURLResolver
@@ -656,27 +657,6 @@ func (c *Coordinator) SetCaptainConfig(serverAPIURL string, fleetProvider FleetS
 	c.serverAPIURL = strings.TrimRight(strings.TrimSpace(serverAPIURL), "/")
 	c.fleetProvider = fleetProvider
 	c.cfgMu.Unlock()
-}
-
-// SetOpenIssuesProvider configures an optional provider of open issues injected into bot preambles.
-func (c *Coordinator) SetOpenIssuesProvider(fn OpenIssuesProvider) {
-	c.cfgMu.Lock()
-	c.openIssuesProvider = fn
-	c.cfgMu.Unlock()
-}
-
-// SetOutcomesProvider wires the captain preamble's "Your outcome" section.
-func (c *Coordinator) SetOutcomesProvider(fn OutcomesProvider) {
-	c.cfgMu.Lock()
-	defer c.cfgMu.Unlock()
-	c.outcomesProvider = fn
-}
-
-// SetActiveFlowsProvider wires the captain preamble's "Active flows" section (TON-218).
-func (c *Coordinator) SetActiveFlowsProvider(fn ActiveFlowsProvider) {
-	c.cfgMu.Lock()
-	defer c.cfgMu.Unlock()
-	c.activeFlowsProvider = fn
 }
 
 // SetRelatedThreadsProvider configures the provider of related threads injected into crew turn

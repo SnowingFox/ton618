@@ -11,6 +11,7 @@ import {
 } from '../runtime';
 import { formatBytes, renderTable } from '../ui/format';
 import { readTextFile } from './captains';
+import { runMemoryCommand, type MemoryCommandOptions } from './memory';
 
 export type BotCommandOptions = GlobalCliOptions & {
   bot?: string;
@@ -165,6 +166,12 @@ export const runBotCommand = async (
 
     case 'memory': {
       const [action, ...factWords] = rest;
+      if (action === 'ls' || action === 'edit' || action === 'update' || action === 'rm' || action === 'delete') {
+        return runMemoryCommand(rest, options as MemoryCommandOptions, runtime);
+      }
+      if (action === 'show' && factWords.length > 0) {
+        return runMemoryCommand(rest, options as MemoryCommandOptions, runtime);
+      }
       const botId = await resolveBotId(options, runtime);
       if (action === undefined || action === 'show' || action === 'list') {
         const memory = await client.getBotMemory(botId);
@@ -180,7 +187,7 @@ export const runBotCommand = async (
       }
       if (action !== 'add') {
         throw new SilentError(
-          `Unknown bot memory action "${action}". Usage: ton bot memory [add "<fact>"]`
+          `Unknown bot memory action "${action}". Usage: ton bot memory [ls|add "<fact>"|edit <id>|rm <id>|show <id>]`
         );
       }
       const fact = factWords.join(' ').trim();

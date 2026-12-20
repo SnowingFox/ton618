@@ -649,8 +649,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true
 		case seg[0] == "bots" && len(seg) >= 2 && seg[1] != "":
 			return true // bot detail, crew, soul, memory, files, file, prs
-		case seg[0] == "drive" && len(seg) >= 3 && seg[1] != "":
-			return true // `ton drive ls|get|stat|history|link`: handler enforces workspace & visibility
+		case turnTokenMayReadSharedContext(seg):
+			return true // `ton drive ...` / `ton memory ls|show`: handler enforces workspace & visibility
 		case seg[0] == "connectors" && len(seg) == 5 && seg[1] == "conversations" && seg[3] == "files":
 			return true // `ton connectors file`: the handler allows only the token's own conversation
 		}
@@ -681,8 +681,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		return method == http.MethodPut || method == http.MethodPost
 	case seg[0] == "bots" && len(seg) == 3 && seg[2] == "file" && sc.controls(seg[1]):
 		return method == http.MethodPut
-	case seg[0] == "drive" && len(seg) >= 3 && seg[1] != "" && sc.driveAccess(seg[1]):
-		return method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete
+	case turnTokenMayWriteSharedContext(method, seg, sc):
+		return true
 	case seg[0] == "browser" && len(seg) >= 2 && seg[1] == "tabs":
 		return method == http.MethodPost || method == http.MethodDelete
 	case seg[0] == "connectors" && len(seg) == 4 && seg[1] == "conversations" && seg[3] == "reply":

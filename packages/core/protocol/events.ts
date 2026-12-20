@@ -687,12 +687,7 @@ export type WorkspaceEvent =
       deleted?: boolean;
       ts?: string;
     }
-  | {
-      /** A captain's Drive changed (upload, folder, move, restore, delete, or sandbox sync) (TON-222). */
-      type: "drive.updated";
-      threadId?: string;
-      ts?: string;
-    }
+  | import("./memory").SharedContextWorkspaceEvent
   | {
       /** A provider service changed (health, priority, enabled). Operator only. */
       type: "cloud_service.updated";

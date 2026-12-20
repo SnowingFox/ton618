@@ -55,6 +55,7 @@ export function panelAddMenuGroups(input: PanelAddMenuInput): PanelAddMenuGroup[
         { id: "files" },
         prs,
         { id: "drive" },
+        { id: "memory" },
         ...changes,
         { id: "automations" },
         ...subagents,

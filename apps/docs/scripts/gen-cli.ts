@@ -85,6 +85,12 @@ const GROUPS: Group[] = [
     commands: ["drive"],
   },
   {
+    slug: "memory",
+    title: "ton memory",
+    description: "Per-captain and per-workstream Memory: durable decisions, conventions, preferences, learnings, and facts.",
+    commands: ["memory"],
+  },
+  {
     slug: "issues",
     title: "ton issues",
     description: "The native ton618 issue tracker.",

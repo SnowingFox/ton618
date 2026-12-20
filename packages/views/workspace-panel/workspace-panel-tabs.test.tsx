@@ -61,10 +61,10 @@ function tabTags(strip: string, tab: string): string[] {
 }
 
 describe("WorkspacePanel tab strip accessibility", () => {
-  test("captain strip order: Overview, Flows, Outcomes, Issues, Drive, Integrations, none closable", () => {
+  test("captain strip order: Overview, Flows, Outcomes, Issues, Drive, Memory, Integrations, none closable", () => {
     const strip = tablist(renderPanel("th-order-bot", true));
     const order = [...strip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
-    expect(order).toEqual(["overview", "flows", "outcomes", "issues", "drive", "integrations"]);
+    expect(order).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"]);
     expect(strip).not.toContain("Close ");
     // The strip scrolls sideways with the edge fade on narrow widths, never collapses Integrations
     // to icon-only, and renders consistent icon + truncated title anatomy on every tab.
@@ -90,7 +90,7 @@ describe("WorkspacePanel tab strip accessibility", () => {
     expect(overviewSelect).toContain('aria-selected="true"');
     expect(overviewSelect).toContain('tabindex="0"');
 
-    for (const tab of ["flows", "outcomes", "issues", "drive", "integrations"]) {
+    for (const tab of ["flows", "outcomes", "issues", "drive", "memory", "integrations"]) {
       const [wrapper, select] = tabTags(strip, tab);
       expect(wrapper).toContain('role="presentation"');
       expect(select).toStartWith("<button");
@@ -102,7 +102,7 @@ describe("WorkspacePanel tab strip accessibility", () => {
 
     // Every role="tab" in the strip is a button, and exactly one is a Tab stop.
     const tabRoles = strip.match(/<[a-z]+\b[^>]*role="tab"[^>]*>/g) ?? [];
-    expect(tabRoles).toHaveLength(6);
+    expect(tabRoles).toHaveLength(7);
     for (const tag of tabRoles) expect(tag).toStartWith("<button");
     expect(tabRoles.filter((tag) => tag.includes('tabindex="0"'))).toHaveLength(1);
   });

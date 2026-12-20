@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  BookMarked,
   Bot,
   CalendarClock,
   ChevronLeft,
@@ -90,6 +91,7 @@ export const TAB_META: Record<
   outcomes: { label: "Outcomes", Icon: Target },
   issues: { label: "Issues", Icon: CircleDot },
   drive: { label: "Drive", Icon: HardDrive },
+  memory: { label: "Memory", Icon: BookMarked },
   integrations: { label: "Integrations", Icon: Plug },
   automations: { label: "Automations", Icon: CalendarClock },
   files: { label: "Files", Icon: FolderTree },
@@ -110,6 +112,7 @@ const NON_CLOSABLE_TABS: readonly string[] = [
   "outcomes",
   "issues",
   "drive",
+  "memory",
   "integrations",
 ];
 

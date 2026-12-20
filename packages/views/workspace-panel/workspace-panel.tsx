@@ -29,8 +29,7 @@ import {
   usePresence,
   type SideSheetPresentation,
 } from "@ton618/ui";
-import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
-import { CaptainDriveTab } from "../drive";
+import { CaptainSharedContextTabs } from "./captain-shared-context-tabs";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
 import { SubagentSideView } from "../thread/subagent-side-view";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
@@ -591,20 +590,14 @@ export function WorkspacePanel({
             </div>
           )}
 
-          {activeTab === "drive" && isBot && (
-            <CaptainDriveTab
-              captainId={threadId}
-              initialPath={panelState.focusedDrivePath}
-              onInitialPathHandled={() => setFocusedDrivePath(threadId, null, defaults)}
-              canEdit={access.canEdit}
-            />
-          )}
-
-          {activeTab === "automations" && isBot && (
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-              <CaptainAutomationsPane captainId={threadId} canEdit={access.canEdit} />
-            </div>
-          )}
+          <CaptainSharedContextTabs
+            activeTab={activeTab}
+            isBot={isBot}
+            captainId={threadId}
+            focusedDrivePath={panelState.focusedDrivePath}
+            onDrivePathHandled={() => setFocusedDrivePath(threadId, null, defaults)}
+            canEdit={access.canEdit}
+          />
 
           {(activeTab === "flows" || activeFlowId) && isBot && (
             <FlowsTab
