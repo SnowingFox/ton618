@@ -377,8 +377,10 @@ func (s *SSHTarget) mergedReq(req ExecRequest) ExecRequest {
 }
 
 // RemoteCommand is the command line the host's login shell runs for req.
+// Environment variables are never inlined into the returned command string (see ssh_env.go).
 func (s *SSHTarget) RemoteCommand(req ExecRequest) string {
-	return "sh -lc " + ShellQuote(BuildShellCommand(s.mergedReq(req), remoteExtraPath))
+	cmd, _ := prepareSSHRemoteCommand(s.mergedReq(req), remoteExtraPath)
+	return cmd
 }
 
 func (s *SSHTarget) dial(ctx context.Context) (*ssh.Client, error) {
@@ -422,6 +424,10 @@ func SSHErrorMessage(err error) string {
 	return ErrSSHUnreachable.Error()
 }
 
+// sshCancelWaitTimeout bounds how long SSHTarget.ExecOnce waits for sess.Wait() after ctx.Done()
+// so a blackholed TCP link or hung remote server cannot wedge ExecOnce indefinitely.
+var sshCancelWaitTimeout = 2 * time.Second
+
 func (s *SSHTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResult, error) {
 	if req.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -433,25 +439,42 @@ func (s *SSHTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResult,
 	if err != nil {
 		return nil, err
 	}
-	defer release()
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr lockedBuffer
 	sess.Stdout = &stdout
 	sess.Stderr = &stderr
-	if len(req.Stdin) > 0 {
+
+	remoteCmd, envPrelude := prepareSSHRemoteCommand(s.mergedReq(req), remoteExtraPath)
+	switch {
+	case len(envPrelude) > 0 && len(req.Stdin) > 0:
+		sess.Stdin = io.MultiReader(bytes.NewReader(envPrelude), bytes.NewReader(req.Stdin))
+	case len(envPrelude) > 0:
+		sess.Stdin = bytes.NewReader(envPrelude)
+	case len(req.Stdin) > 0:
 		sess.Stdin = bytes.NewReader(req.Stdin)
 	}
-	if err := sess.Start(s.RemoteCommand(req)); err != nil {
+	if err := sess.Start(remoteCmd); err != nil {
+		release()
 		return nil, fmt.Errorf("start ssh command: %w", err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- sess.Wait() }()
 	select {
 	case waitErr := <-done:
+		release()
 		return &ExecResult{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: sshExitCode(waitErr), Duration: time.Since(start)}, nil
 	case <-ctx.Done():
-		_ = sess.Signal(ssh.SIGTERM)
-		_ = sess.Close()
-		<-done
+		go func() {
+			_ = sess.Signal(ssh.SIGTERM)
+			_ = sess.Close()
+		}()
+		timer := time.NewTimer(sshCancelWaitTimeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+			release()
+		case <-timer.C:
+			go release()
+		}
 		return &ExecResult{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: -1, Duration: time.Since(start)}, ctx.Err()
 	}
 }
@@ -490,9 +513,21 @@ func (s *SSHTarget) ExecStream(ctx context.Context, req ExecRequest) (*StreamPro
 	stderrR, stderrW := io.Pipe()
 	sess.Stdout = stdoutW
 	sess.Stderr = stderrW
-	if err := sess.Start(s.RemoteCommand(req)); err != nil {
+	remoteCmd, envPrelude := prepareSSHRemoteCommand(s.mergedReq(req), remoteExtraPath)
+	if err := sess.Start(remoteCmd); err != nil {
+		_ = stdoutW.Close()
+		_ = stderrW.Close()
 		release()
 		return nil, fmt.Errorf("start ssh stream: %w", err)
+	}
+	if len(envPrelude) > 0 {
+		if err := writeAllWithContext(ctx, stdin, envPrelude, func() { _ = sess.Close() }); err != nil {
+			_ = stdin.Close()
+			_ = stdoutW.Close()
+			_ = stderrW.Close()
+			release()
+			return nil, fmt.Errorf("write ssh env prelude: %w", err)
+		}
 	}
 
 	done := make(chan struct{})
@@ -509,9 +544,11 @@ func (s *SSHTarget) ExecStream(ctx context.Context, req ExecRequest) (*StreamPro
 		stopOnce.Do(func() {
 			_ = stdin.Close()
 			_ = sess.Signal(ssh.SIGTERM)
+			timer := time.NewTimer(DefaultGracePeriod)
+			defer timer.Stop()
 			select {
 			case <-done:
-			case <-time.After(DefaultGracePeriod):
+			case <-timer.C:
 				_ = sess.Signal(ssh.SIGKILL)
 				_ = sess.Close()
 			}
@@ -564,172 +601,4 @@ func (s *SSHTarget) ListBranches(ctx context.Context, cwd string) (*protocol.Bra
 
 func (s *SSHTarget) GitStatusAndDiff(ctx context.Context, cwd string) (*protocol.GitStatusAndDiff, error) {
 	return GitStatusAndDiffViaExec(ctx, s.ExecOnce, cwd)
-}
-
-// CloseSSHConnections drops pooled connections (after a host's key or address changes, or it
-// is removed). Running sessions finish on their own connection.
-func CloseSSHConnections() { defaultSSHPool.closeIdle(true) }
-
-// --- connection pool ---
-
-// sshMaxSessionsPerConn stays under OpenSSH's default MaxSessions (10).
-const sshMaxSessionsPerConn = 8
-
-const sshIdleTimeout = 5 * time.Minute
-
-type sshConn struct {
-	client   *ssh.Client
-	active   int
-	lastUsed time.Time
-	dead     bool
-}
-
-type sshPool struct {
-	mu    sync.Mutex
-	conns map[string][]*sshConn
-	once  sync.Once
-}
-
-var defaultSSHPool = &sshPool{conns: map[string][]*sshConn{}}
-
-func (p *sshPool) session(ctx context.Context, key string, dial func(context.Context) (*ssh.Client, error)) (*ssh.Session, func(), error) {
-	p.once.Do(func() { go p.reaper() })
-	for attempt := 0; attempt < 2; attempt++ {
-		c, err := p.acquire(ctx, key, dial)
-		if err != nil {
-			return nil, nil, err
-		}
-		sess, err := c.client.NewSession()
-		if err == nil {
-			var once sync.Once
-			return sess, func() {
-				once.Do(func() {
-					_ = sess.Close()
-					p.release(c)
-				})
-			}, nil
-		}
-		// A connection the host dropped: forget it and dial a fresh one once.
-		p.markDead(key, c)
-	}
-	return nil, nil, fmt.Errorf("%w: could not open a session", ErrSSHUnreachable)
-}
-
-func (p *sshPool) acquire(ctx context.Context, key string, dial func(context.Context) (*ssh.Client, error)) (*sshConn, error) {
-	p.mu.Lock()
-	for _, c := range p.conns[key] {
-		if !c.dead && c.active < sshMaxSessionsPerConn {
-			c.active++
-			c.lastUsed = time.Now()
-			p.mu.Unlock()
-			return c, nil
-		}
-	}
-	p.mu.Unlock()
-	client, err := dial(ctx)
-	if err != nil {
-		return nil, err
-	}
-	c := &sshConn{client: client, active: 1, lastUsed: time.Now()}
-	p.mu.Lock()
-	p.conns[key] = append(p.conns[key], c)
-	p.mu.Unlock()
-	go func() {
-		_ = client.Wait()
-		p.markDead(key, c)
-	}()
-	return c, nil
-}
-
-func (p *sshPool) release(c *sshConn) {
-	p.mu.Lock()
-	if c.active > 0 {
-		c.active--
-	}
-	c.lastUsed = time.Now()
-	p.mu.Unlock()
-}
-
-func (p *sshPool) markDead(key string, c *sshConn) {
-	p.mu.Lock()
-	c.dead = true
-	kept := p.conns[key][:0]
-	for _, x := range p.conns[key] {
-		if x != c {
-			kept = append(kept, x)
-		}
-	}
-	if len(kept) == 0 {
-		delete(p.conns, key)
-	} else {
-		p.conns[key] = kept
-	}
-	p.mu.Unlock()
-	_ = c.client.Close()
-}
-
-func (p *sshPool) closeIdle(all bool) {
-	var closing []*sshConn
-	p.mu.Lock()
-	for key, list := range p.conns {
-		kept := list[:0]
-		for _, c := range list {
-			if c.active == 0 && (all || time.Since(c.lastUsed) > sshIdleTimeout) {
-				c.dead = true
-				closing = append(closing, c)
-				continue
-			}
-			kept = append(kept, c)
-		}
-		if len(kept) == 0 {
-			delete(p.conns, key)
-		} else {
-			p.conns[key] = kept
-		}
-	}
-	p.mu.Unlock()
-	for _, c := range closing {
-		_ = c.client.Close()
-	}
-}
-
-func (p *sshPool) reaper() {
-	t := time.NewTicker(time.Minute)
-	defer t.Stop()
-	for range t.C {
-		p.closeIdle(false)
-		p.keepalive()
-	}
-}
-
-// keepalive pings busy connections so a dead peer is noticed and dropped.
-func (p *sshPool) keepalive() {
-	p.mu.Lock()
-	var busy []*sshConn
-	for _, list := range p.conns {
-		for _, c := range list {
-			if c.active > 0 {
-				busy = append(busy, c)
-			}
-		}
-	}
-	p.mu.Unlock()
-	for _, c := range busy {
-		c := c
-		go func() {
-			done := make(chan error, 1)
-			go func() {
-				_, _, err := c.client.SendRequest("keepalive@openssh.com", true, nil)
-				done <- err
-			}()
-			select {
-			case err := <-done:
-				if err != nil {
-					_ = c.client.Close()
-				}
-			case <-time.After(15 * time.Second):
-				_ = c.client.Close()
-			}
-		}()
-	}
 }

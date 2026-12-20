@@ -124,6 +124,9 @@ func ShellQuote(s string) string {
 }
 
 // BuildShellCommand builds a POSIX shell command string with optional cwd, env vars, and args.
+// Callers executing on multi-user hosts (such as SSHTarget) must leave req.Env empty here and
+// pass sensitive environment variables out-of-band (e.g. mode-0600 temp file over stdin) so
+// secrets never appear in ps / /proc/pid/cmdline.
 func BuildShellCommand(req ExecRequest, extraPathPrefix string) string {
 	var parts []string
 	if extraPathPrefix != "" {

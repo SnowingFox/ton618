@@ -280,6 +280,7 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	conn.SetReadLimit(nodeRegisterReadLimit)
 
 	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
 	var regFrame Frame
