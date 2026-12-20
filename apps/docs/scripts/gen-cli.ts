@@ -119,7 +119,7 @@ const GROUPS: Group[] = [
   {
     slug: "workstreams",
     title: "ton workstreams",
-    description: "Workstreams: team captains several people chat with, on Cloud machines only.",
+    description: "Workstreams: team captains several people chat with, on Cloud machines or a selected device.",
     commands: ["workstreams"],
   },
   {
