@@ -1,0 +1,465 @@
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+type queuedOpenCodeSteer struct {
+	steerID     string
+	text        string
+	attachments []protocol.TurnAttachment
+	cancelled   bool
+}
+
+type openCodeACPTurn struct {
+	runner     *OpenCodeRunner
+	req        TurnRequest
+	cb         Callbacks
+	conn       *jsonRPCConn
+	sessionID  string
+	turnCtx    context.Context
+	cancelTurn context.CancelFunc
+
+	mu               sync.Mutex
+	finalText        strings.Builder
+	activeThinkingID string
+	thinkingStart    time.Time
+	thinkingBuf      strings.Builder
+	thinkingTitle    string
+	blockSeq         int
+	started          map[string]bool
+	toolNames        map[string]string
+	toolInputs       map[string]map[string]any
+	activeTasks      map[string]*protocol.BackgroundTask
+	usage            *protocol.TurnUsage
+	// ctxPercent / ctxTokens / ctxWindow: the latest ACP usage_update reading (TON-159).
+	ctxPercent   *float64
+	ctxTokens    *int64
+	ctxWindow    int
+	steers       []string
+	queuedSteers []*queuedOpenCodeSteer
+	cancelled    atomic.Bool
+	// sessionFallback: req.ProviderSessionID could not be loaded (TON-141).
+	sessionFallback bool
+
+	doneCh  chan struct{}
+	outcome *TurnOutcome
+}
+
+func (t *openCodeACPTurn) Steer(ctx context.Context, text string) error {
+	_, err := t.SteerWithOptions(ctx, SteerInput{
+		SteerID: uuid.NewString(),
+		Text:    text,
+	})
+	return err
+}
+
+func (t *openCodeACPTurn) SteerWithOptions(ctx context.Context, input SteerInput) (SteerReceipt, error) {
+	if err := ctx.Err(); err != nil {
+		return SteerReceipt{}, err
+	}
+	if t.cancelled.Load() {
+		return SteerReceipt{}, errors.New("turn cancelled")
+	}
+	if !t.conn.Alive() {
+		return SteerReceipt{}, errors.New("opencode acp connection closed")
+	}
+	if err := ValidateAttachments(input.Attachments); err != nil {
+		return SteerReceipt{}, err
+	}
+	steerID := strings.TrimSpace(input.SteerID)
+	if steerID == "" {
+		steerID = uuid.NewString()
+	}
+	t.mu.Lock()
+	t.steers = append(t.steers, input.Text)
+	t.queuedSteers = append(t.queuedSteers, &queuedOpenCodeSteer{
+		steerID:     steerID,
+		text:        input.Text,
+		attachments: input.Attachments,
+	})
+	t.mu.Unlock()
+	return SteerReceipt{
+		SteerID: steerID,
+		Status:  "queued",
+	}, nil
+}
+
+func (t *openCodeACPTurn) CancelSteer(_ context.Context, steerID string) error {
+	steerID = strings.TrimSpace(steerID)
+	if steerID == "" {
+		return ErrSteerNotFound
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i, s := range t.queuedSteers {
+		if s.steerID == steerID {
+			if s.cancelled {
+				return nil
+			}
+			t.queuedSteers = append(t.queuedSteers[:i], t.queuedSteers[i+1:]...)
+			return nil
+		}
+	}
+	return ErrSteerAlreadyDelivered
+}
+
+func (t *openCodeACPTurn) popQueuedSteer() *queuedOpenCodeSteer {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for len(t.queuedSteers) > 0 {
+		next := t.queuedSteers[0]
+		t.queuedSteers = t.queuedSteers[1:]
+		if !next.cancelled {
+			return next
+		}
+	}
+	return nil
+}
+
+func (t *openCodeACPTurn) Cancel(ctx context.Context) error {
+	t.cancelled.Store(true)
+	t.cancelTurn()
+
+	if t.conn.Alive() && t.sessionID != "" {
+		_ = t.conn.Notify("session/cancel", map[string]any{
+			"sessionId": t.sessionID,
+		})
+	}
+
+	timer := time.NewTimer(target.DefaultGracePeriod)
+	defer timer.Stop()
+	select {
+	case <-t.doneCh:
+	case <-timer.C:
+		_ = t.conn.Close()
+	case <-ctx.Done():
+		_ = t.conn.Close()
+	}
+	return nil
+}
+
+func (t *openCodeACPTurn) Wait() (*TurnOutcome, error) {
+	<-t.doneCh
+	return t.outcome, nil
+}
+
+// runPrompt drives the turn. There is no turn_waiting signal for OpenCode: `session/prompt`
+// only returns after the task tool's subagent sessions finish (they run synchronously inside
+// the prompt), so the main agent is never idle while tracked background work is still running.
+func (t *openCodeACPTurn) runPrompt() {
+	defer close(t.doneCh)
+	defer t.cancelTurn()
+
+	promptText := t.req.Prompt
+	if instr := strings.TrimSpace(t.req.SystemInstructions); instr != "" {
+		promptText = "<system_instructions>\n" + instr + "\n</system_instructions>\n\n" + promptText
+	}
+	promptBlocks, err := buildOpenCodeACPPrompt(promptText, t.req.Attachments)
+	var promptRes json.RawMessage
+	if err == nil {
+		promptRes, err = t.conn.Call(t.turnCtx, "session/prompt", map[string]any{
+			"sessionId": t.sessionID,
+			"prompt":    promptBlocks,
+		})
+	}
+
+	// Drain any steers queued while the prompt ran, sending each as the next `session/prompt`.
+	for err == nil && !t.cancelled.Load() && t.turnCtx.Err() == nil && t.conn.Alive() {
+		next := t.popQueuedSteer()
+		if next == nil {
+			break
+		}
+		t.cb.emit(protocol.StreamEvent{
+			Type:        "turn_steered",
+			TurnID:      t.req.TurnID,
+			SteerID:     next.steerID,
+			Text:        next.text,
+			SteerText:   next.text,
+			Attachments: next.attachments,
+			TS:          nowRFC3339(),
+		})
+		steerBlocks, bErr := buildOpenCodeACPPrompt(next.text, next.attachments)
+		if bErr != nil {
+			err = bErr
+			break
+		}
+		promptRes, err = t.conn.Call(t.turnCtx, "session/prompt", map[string]any{
+			"sessionId": t.sessionID,
+			"prompt":    steerBlocks,
+		})
+	}
+
+	t.closeThinkingIfOpen()
+	t.conn.SetHandlers(nil, nil)
+
+	cancelled := t.cancelled.Load() || errors.Is(t.turnCtx.Err(), context.Canceled)
+	out := &TurnOutcome{
+		SessionID:       t.sessionID,
+		FinalText:       t.finalText.String(),
+		Cancelled:       cancelled,
+		SessionFallback: t.sessionFallback,
+	}
+
+	if err == nil && len(promptRes) > 0 {
+		var res struct {
+			StopReason string `json:"stopReason"`
+			Usage      *struct {
+				InputTokens      int64   `json:"inputTokens"`
+				OutputTokens     int64   `json:"outputTokens"`
+				CacheReadTokens  int64   `json:"cacheReadTokens"`
+				CacheWriteTokens int64   `json:"cacheWriteTokens"`
+				ReasoningTokens  int64   `json:"reasoningTokens"`
+				TotalTokens      int64   `json:"totalTokens"`
+				CostUSD          float64 `json:"costUsd"`
+				InputSnake       int64   `json:"input_tokens"`
+				OutputSnake      int64   `json:"output_tokens"`
+				CacheReadSnake   int64   `json:"cache_read_tokens"`
+				CacheWriteSnake  int64   `json:"cache_write_tokens"`
+				ReasoningSnake   int64   `json:"reasoning_tokens"`
+				TotalSnake       int64   `json:"total_tokens"`
+				CostSnake        float64 `json:"cost_usd"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal(promptRes, &res) == nil {
+			out.StopReason = firstNonEmpty(res.StopReason, "end_turn")
+			if strings.EqualFold(res.StopReason, "cancelled") {
+				out.Cancelled = true
+			}
+			if res.Usage != nil {
+				inTok := res.Usage.InputTokens
+				if inTok == 0 {
+					inTok = res.Usage.InputSnake
+				}
+				outTok := res.Usage.OutputTokens
+				if outTok == 0 {
+					outTok = res.Usage.OutputSnake
+				}
+				cacheRead := res.Usage.CacheReadTokens
+				if cacheRead == 0 {
+					cacheRead = res.Usage.CacheReadSnake
+				}
+				cacheWrite := res.Usage.CacheWriteTokens
+				if cacheWrite == 0 {
+					cacheWrite = res.Usage.CacheWriteSnake
+				}
+				reasoning := res.Usage.ReasoningTokens
+				if reasoning == 0 {
+					reasoning = res.Usage.ReasoningSnake
+				}
+				total := res.Usage.TotalTokens
+				if total == 0 {
+					total = res.Usage.TotalSnake
+				}
+				cost := res.Usage.CostUSD
+				if cost == 0 {
+					cost = res.Usage.CostSnake
+				}
+				u := &protocol.TurnUsage{
+					InputTokens:      inTok,
+					OutputTokens:     outTok,
+					CacheReadTokens:  cacheRead,
+					CacheWriteTokens: cacheWrite,
+					ReasoningTokens:  reasoning,
+					TotalTokens:      total,
+					CostUSD:          cost,
+				}
+				if u.TotalTokens == 0 {
+					u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheWriteTokens + u.ReasoningTokens
+				}
+				applyListPricing(u, t.req.RouteMeta.Pricing)
+				if u.TotalTokens > 0 || u.CostUSD > 0 {
+					t.mu.Lock()
+					t.withContextLocked(u)
+					t.usage = u
+					t.mu.Unlock()
+					out.Usage = u
+					t.emitUsage(u)
+				}
+			}
+		}
+	}
+	if out.Usage == nil {
+		t.mu.Lock()
+		out.Usage = t.usage
+		t.mu.Unlock()
+	}
+
+	if err != nil && !out.Cancelled {
+		out.ErrorCode = "opencode_acp_error"
+		out.ErrorMessage = err.Error()
+	}
+
+	if !out.Cancelled && out.ErrorMessage == "" && t.conn.Alive() && t.runner.pool != nil && t.sessionID != "" {
+		t.runner.pool.Release(&WarmSession{
+			Key: WarmSessionKey{
+				Harness:   protocol.HarnessOpenCode,
+				SessionID: t.sessionID,
+				TargetID:  t.req.TargetID,
+			},
+			Process: t.conn.proc,
+			Handle:  t.conn,
+			AliveFn: t.conn.Alive,
+			CloseFn: t.conn.Close,
+		})
+	} else {
+		_ = t.conn.Close()
+	}
+
+	t.outcome = out
+}
+
+func (t *openCodeACPTurn) closeThinkingIfOpen() {
+	t.mu.Lock()
+	blkID := t.activeThinkingID
+	if blkID == "" {
+		t.mu.Unlock()
+		return
+	}
+	dur := time.Since(t.thinkingStart).Milliseconds()
+	title := t.thinkingTitle
+	if title == "" {
+		title = ExtractThinkingTitle(t.thinkingBuf.String())
+	}
+	t.activeThinkingID = ""
+	t.thinkingBuf.Reset()
+	t.thinkingTitle = ""
+	t.mu.Unlock()
+
+	t.cb.emit(protocol.StreamEvent{
+		Type:       "thinking_done",
+		TurnID:     t.req.TurnID,
+		BlockID:    blkID,
+		DurationMS: &dur,
+		Title:      title,
+	})
+}
+
+func (t *openCodeACPTurn) handleServerRequest(id json.RawMessage, method string, params json.RawMessage) {
+	switch method {
+	case "elicitation/create":
+		form, items, ok := ParseACPElicitationForm(params)
+		if !ok || len(items) == 0 || t.cb.OnQuestion == nil {
+			_ = t.conn.Respond(id, map[string]any{"action": "decline"}, nil)
+			return
+		}
+		answers, skipped, err := t.cb.OnQuestion(t.turnCtx, QuestionRequest{
+			QuestionID: uuid.NewString(),
+			Questions:  items,
+		})
+		cancelled := err != nil || t.cancelled.Load() || t.turnCtx.Err() != nil
+		_ = t.conn.Respond(id, BuildACPElicitationResponse(form, answers, skipped, cancelled), nil)
+		return
+
+	case "session/request_user_input", "question.asked", "session/ask_user":
+		items := NormalizeQuestionItems(params)
+		if t.cb.OnQuestion == nil {
+			_ = t.conn.Respond(id, map[string]any{"answers": map[string]any{}, "skipped": true}, nil)
+			return
+		}
+		answers, skipped, err := t.cb.OnQuestion(t.turnCtx, QuestionRequest{
+			QuestionID: uuid.NewString(),
+			Questions:  items,
+		})
+		if err != nil || skipped {
+			_ = t.conn.Respond(id, map[string]any{"answers": map[string]any{}, "skipped": true}, nil)
+			return
+		}
+		respAnswers := make(map[string]any, len(answers))
+		for k, vals := range answers {
+			respAnswers[k] = vals
+		}
+		_ = t.conn.Respond(id, map[string]any{
+			"answers": respAnswers,
+			"skipped": false,
+		}, nil)
+		return
+
+	case "session/request_permission":
+		var p struct {
+			ToolCall struct {
+				ToolCallID string `json:"toolCallId"`
+				Title      string `json:"title"`
+				ToolName   string `json:"toolName"`
+				Kind       string `json:"kind"`
+				RawInput   any    `json:"rawInput"`
+			} `json:"toolCall"`
+			Reason  string `json:"reason"`
+			Options []struct {
+				OptionID string `json:"optionId"`
+				Name     string `json:"name"`
+				Kind     string `json:"kind"` // "allow_once" | "allow_always" | "reject_once" | "reject_always"
+			} `json:"options"`
+		}
+		_ = json.Unmarshal(params, &p)
+
+		toolName := firstNonEmpty(p.ToolCall.ToolName, p.ToolCall.Title, p.ToolCall.Kind, "Tool")
+		input := toMapAny(p.ToolCall.RawInput)
+
+		decision := string(protocol.ApprovalDecisionApprove)
+		switch {
+		case t.req.ReadOnly:
+			// Read-only turn (side thread, TON-163): refuse every permission request.
+			decision = string(protocol.ApprovalDecisionDeny)
+		case t.req.Mode != "plan" && IsAutoApprovePermissionMode(t.req.PermissionMode):
+			decision = string(protocol.ApprovalDecisionApproveForSession)
+		case t.cb.OnApproval != nil:
+			var err error
+			decision, err = t.cb.OnApproval(t.turnCtx, ApprovalRequest{
+				ApprovalID: uuid.NewString(),
+				CallID:     p.ToolCall.ToolCallID,
+				ToolName:   toolName,
+				Reason:     NormalizeApprovalSummary(toolName, input, firstNonEmpty(p.Reason, p.ToolCall.Title)),
+				Input:      input,
+			})
+			if err != nil {
+				decision = string(protocol.ApprovalDecisionDeny)
+			}
+		}
+
+		wantKind := "reject_once"
+		switch decision {
+		case string(protocol.ApprovalDecisionApprove):
+			wantKind = "allow_once"
+		case string(protocol.ApprovalDecisionApproveForSession):
+			wantKind = "allow_always"
+		}
+
+		chosenOptionID := wantKind
+		for _, opt := range p.Options {
+			if strings.EqualFold(opt.Kind, wantKind) && opt.OptionID != "" {
+				chosenOptionID = opt.OptionID
+				break
+			}
+		}
+		if chosenOptionID == wantKind && wantKind == "allow_always" {
+			for _, opt := range p.Options {
+				if strings.EqualFold(opt.Kind, "allow_once") && opt.OptionID != "" {
+					chosenOptionID = opt.OptionID
+					break
+				}
+			}
+		}
+
+		_ = t.conn.Respond(id, map[string]any{
+			"outcome": map[string]any{
+				"outcome":  "selected",
+				"optionId": chosenOptionID,
+			},
+		}, nil)
+
+	default:
+		_ = t.conn.Respond(id, map[string]any{}, nil)
+	}
+}
