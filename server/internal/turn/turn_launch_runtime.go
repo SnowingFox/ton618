@@ -79,7 +79,7 @@ func (c *Coordinator) prepareCloudLaunch(
 	if !ok {
 		return nil, machineCLIPath{}, false
 	}
-	res.cleanup = append(res.cleanup, func(ctx context.Context) { cl.release(ctx) })
+	res.addCleanup(func(ctx context.Context) { cl.release(ctx) })
 	tgtCfg = cl.tgtCfg
 	l.execTarget = cl.exec
 	l.tgtCfg = cl.tgtCfg

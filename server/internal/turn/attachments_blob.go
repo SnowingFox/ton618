@@ -11,6 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -175,19 +179,21 @@ func attachmentBlobAllowedForTurn(thread protocol.Thread, senderUserID string, r
 	return true
 }
 
-// hydrateAttachmentsForHarness returns an ephemeral copy of atts ready for harness execution:
+// hydrateAttachmentsForHarness returns an ephemeral copy of atts ready for harness execution along
+// with an idempotent cleanup function that removes any staged file attachments on execTarget:
 //   - Blob-backed images have their bytes read from blobstore into an inline data URL (never persisted).
-//   - Blob-backed files are streamed directly onto execTarget (zero full-file RAM buffering) so the
-//     agent receives a real @<path> it can inspect.
+//   - Blob-backed files are streamed directly onto execTarget (zero full-file RAM buffering, never
+//     leaked into server /tmp for remote targets) so the agent receives a real @<path> it can inspect.
 func (c *Coordinator) hydrateAttachmentsForHarness(
 	ctx context.Context,
 	thread protocol.Thread,
 	senderUserID string,
 	execTarget target.ExecutionTarget,
 	atts []protocol.TurnAttachment,
-) ([]protocol.TurnAttachment, error) {
+) ([]protocol.TurnAttachment, func(context.Context), error) {
+	noop := func(context.Context) {}
 	if len(atts) == 0 {
-		return atts, nil
+		return atts, noop, nil
 	}
 	needs := false
 	for _, att := range atts {
@@ -197,9 +203,18 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 		}
 	}
 	if !needs {
-		return atts, nil
+		return atts, noop, nil
 	}
 	blobs := c.blobStore()
+
+	var cleanups []func(context.Context)
+	runCleanups := func(cctx context.Context) {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if cleanups[i] != nil {
+				cleanups[i](cctx)
+			}
+		}
+	}
 
 	out := append([]protocol.TurnAttachment(nil), atts...)
 	for i := range out {
@@ -216,7 +231,8 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 		row, inline, err := c.resolveAttachmentBlob(ctx, thread.ID, out[i])
 		if err != nil {
 			if isImage {
-				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
+				runCleanups(context.Background())
+				return nil, noop, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
 			continue
 		}
@@ -228,15 +244,17 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 		// Defense in depth: never read a blob outside the thread's workspace, belonging to another
 		// thread, or uploaded as another user's unattached draft.
 		if !attachmentBlobAllowedForTurn(thread, senderUserID, row) {
+			runCleanups(context.Background())
 			if isImage {
-				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
+				return nil, noop, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
-			return nil, fmt.Errorf("invalid attachment %s: attachment not accessible", label)
+			return nil, noop, fmt.Errorf("invalid attachment %s: attachment not accessible", label)
 		}
 		out[i].BlobID = row.ID
 		if blobs == nil {
 			if isImage {
-				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
+				runCleanups(context.Background())
+				return nil, noop, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
 			continue
 		}
@@ -244,15 +262,18 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 		if isImage {
 			rc, err := blobs.Get(ctx, row.BlobKey)
 			if err != nil {
-				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
+				runCleanups(context.Background())
+				return nil, noop, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
 			raw, readErr := io.ReadAll(io.LimitReader(rc, harness.MaxImageAttachmentBytes+1))
 			_ = rc.Close()
 			if readErr != nil || len(raw) == 0 {
-				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
+				runCleanups(context.Background())
+				return nil, noop, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
 			if int64(len(raw)) > harness.MaxImageAttachmentBytes {
-				return nil, fmt.Errorf("image %s exceeds maximum size of 10 MB", label)
+				runCleanups(context.Background())
+				return nil, noop, fmt.Errorf("image %s exceeds maximum size of 10 MB", label)
 			}
 			mimeType := strings.TrimSpace(row.MimeType)
 			if mimeType == "" {
@@ -267,17 +288,29 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 		}
 
 		if kind == "file" && strings.TrimSpace(out[i].Path) == "" && execTarget != nil {
-			materializedPath, matErr := materializeBlobOnTarget(ctx, blobs, row, thread.ID, execTarget)
+			materializedPath, cleanup, matErr := materializeBlobOnTarget(ctx, blobs, row, thread.ID, execTarget)
 			if matErr != nil {
 				log.Printf("attachments: failed to materialize %s on target %s: %v", row.ID, execTarget.Kind(), matErr)
 				continue
+			}
+			if cleanup != nil {
+				cleanups = append(cleanups, cleanup)
 			}
 			if materializedPath != "" {
 				out[i].Path = materializedPath
 			}
 		}
 	}
-	return out, nil
+
+	if len(cleanups) == 0 {
+		return out, noop, nil
+	}
+	var once sync.Once
+	return out, func(cctx context.Context) {
+		once.Do(func() {
+			runCleanups(cctx)
+		})
+	}, nil
 }
 
 // hydrateForThread loads threadID and hydrates atts for it (see hydrateAttachmentsForHarness).
@@ -288,9 +321,9 @@ func (c *Coordinator) hydrateForThread(
 	senderUserID string,
 	execTarget target.ExecutionTarget,
 	atts []protocol.TurnAttachment,
-) ([]protocol.TurnAttachment, error) {
+) ([]protocol.TurnAttachment, func(context.Context), error) {
 	if len(atts) == 0 {
-		return atts, nil
+		return atts, func(context.Context) {}, nil
 	}
 	thr, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
@@ -305,10 +338,10 @@ func materializeBlobOnTarget(
 	row protocol.UploadedAttachment,
 	threadID string,
 	execTarget target.ExecutionTarget,
-) (string, error) {
+) (string, func(context.Context), error) {
 	rc, err := blobs.Get(ctx, row.BlobKey)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer rc.Close()
 
@@ -319,67 +352,32 @@ func materializeBlobOnTarget(
 	}
 	fileName := shortID + "-" + baseName
 	threadSeg := safePathSegment(threadID)
+	stageSeg := "stage-" + uuid.NewString()[:8]
 
-	if execTarget.Kind() == string(protocol.TargetKindLocal) {
-		dir := filepath.Join(os.TempDir(), "ton618-attachments", threadSeg)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return "", err
-		}
-		dstPath := filepath.Join(dir, fileName)
-		tmp, err := os.CreateTemp(dir, ".tmp-*")
-		if err != nil {
-			return "", err
-		}
-		_, copyErr := io.Copy(tmp, rc)
-		closeErr := tmp.Close()
-		if copyErr != nil || closeErr != nil {
-			_ = os.Remove(tmp.Name())
-			if copyErr != nil {
-				return "", copyErr
-			}
-			return "", closeErr
-		}
-		if err := os.Rename(tmp.Name(), dstPath); err != nil {
-			_ = os.Remove(tmp.Name())
-			return "", err
-		}
-		return dstPath, nil
+	baseDir := "/tmp"
+	if target.IsHostLocal(execTarget) {
+		baseDir = os.TempDir()
 	}
+	subDirs := []string{"ton618-attachments", threadSeg, stageSeg}
 
-	remoteDir := "/tmp/ton618-attachments/" + threadSeg
-	remotePath := remoteDir + "/" + fileName
-	cmd := fmt.Sprintf("mkdir -p %s && cat > %s", target.ShellQuote(remoteDir), target.ShellQuote(remotePath))
-	proc, err := execTarget.ExecStream(ctx, target.ExecRequest{
-		Command: "sh",
-		Args:    []string{"-c", cmd},
-	})
+	dstPath, err := target.WriteFileStreamUnder(ctx, execTarget, baseDir, subDirs, fileName, rc)
 	if err != nil {
-		return "", err
+		if !errors.Is(err, target.ErrSymlinkRejected) {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_ = target.RemoveDirUnder(cleanCtx, execTarget, baseDir, subDirs, true)
+			cancel()
+		}
+		return "", nil, err
 	}
-	if proc == nil || proc.Stdin == nil {
-		return "", fmt.Errorf("target %s does not support streaming stdin", execTarget.Kind())
+	var once sync.Once
+	cleanup := func(cleanCtx context.Context) {
+		once.Do(func() {
+			if err := target.RemoveDirUnder(cleanCtx, execTarget, baseDir, subDirs, true); err != nil {
+				log.Printf("attachments: cleanup staged dir %s on target %s: %v", strings.Join(subDirs, "/"), execTarget.Kind(), err)
+			}
+		})
 	}
-	_, copyErr := io.Copy(proc.Stdin, rc)
-	closeErr := proc.Stdin.Close()
-	if proc.Stdout != nil {
-		_, _ = io.Copy(io.Discard, proc.Stdout)
-		_ = proc.Stdout.Close()
-	}
-	if proc.Stderr != nil {
-		_, _ = io.Copy(io.Discard, proc.Stderr)
-		_ = proc.Stderr.Close()
-	}
-	waitErr := proc.Wait()
-	if copyErr != nil {
-		return "", copyErr
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	if waitErr != nil {
-		return "", waitErr
-	}
-	return remotePath, nil
+	return dstPath, cleanup, nil
 }
 
 // compactBlobAttachmentsForEvent ensures ephemeral hydrated base64 image data on blob-backed

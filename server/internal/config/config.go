@@ -48,6 +48,7 @@ type Config struct {
 	BlobDriver             string // TON618_STORAGE_DRIVER (fallback TON618_BLOB_DRIVER): local (default) | s3
 	BlobDir                string // TON618_STORAGE_LOCAL_DIR (fallback TON618_BLOB_DIR): local blob root (default ~/.ton618/blobs)
 	DriveQuotaBytes        int64  // TON618_DRIVE_QUOTA_BYTES: default per-workspace Drive quota (default 10 GiB)
+	AttachmentQuotaBytes   int64  // TON618_ATTACHMENT_QUOTA_BYTES: default per-workspace attachment quota (default 10 GiB)
 	R2                     R2Config
 	Storage                StorageConfig
 	Machines               MachinesConfig
@@ -461,6 +462,7 @@ func Load() Config {
 	cfg.BlobDriver = cfg.Storage.Driver
 	cfg.BlobDir = cfg.Storage.LocalDir
 	cfg.DriveQuotaBytes = envInt64("TON618_DRIVE_QUOTA_BYTES", 10<<30)
+	cfg.AttachmentQuotaBytes = envInt64("TON618_ATTACHMENT_QUOTA_BYTES", 10<<30)
 	cfg.R2 = R2Config{
 		AccountID:       strings.TrimSpace(os.Getenv("TON618_R2_ACCOUNT_ID")),
 		AccessKeyID:     strings.TrimSpace(os.Getenv("TON618_R2_ACCESS_KEY_ID")),

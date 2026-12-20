@@ -403,10 +403,12 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			// The turn lives on a draining older server process (hot reload). It may predate
 			// uploaded attachments and would base64-decode a blob reference, so send it the image
 			// bytes inline (TON-87).
-			peerAtts, err := c.hydrateForThread(ctx, threadID, sender, nil, attachments)
+			peerAtts, cleanupPeer, err := c.hydrateForThread(ctx, threadID, sender, nil, attachments)
 			if err != nil {
+				cleanupPeer(context.Background())
 				return protocol.SteerReceipt{}, err
 			}
+			defer cleanupPeer(context.Background())
 			return p.SteerTurn(ctx, threadID, trimmed, peerAtts)
 		}
 		return protocol.SteerReceipt{}, ErrNoActiveTurn
@@ -425,15 +427,18 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	}()
 	if steerable, ok := active.(harness.SteerableTurn); ok {
 		harnessAtts := attachments
+		var cleanupSteerAtts func(context.Context)
 		if len(attachments) > 0 {
 			c.mu.RLock()
 			execTgt := m.execTarget
 			c.mu.RUnlock()
-			hydrated, hErr := c.hydrateForThread(ctx, threadID, sender, execTgt, attachments)
+			hydrated, cleanup, hErr := c.hydrateForThread(ctx, threadID, sender, execTgt, attachments)
 			if hErr != nil {
+				cleanup(context.Background())
 				return protocol.SteerReceipt{}, hErr
 			}
 			harnessAtts = hydrated
+			cleanupSteerAtts = cleanup
 		}
 		receipt, err := steerable.SteerWithOptions(ctx, harness.SteerInput{
 			SteerID:     steerID,
@@ -442,10 +447,23 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			FromPerson:  sentByPerson(source),
 		})
 		if err != nil {
+			if cleanupSteerAtts != nil {
+				cleanupSteerAtts(context.Background())
+			}
 			if isClosedInputErr(err) {
 				return protocol.SteerReceipt{}, ErrNoActiveTurn
 			}
 			return protocol.SteerReceipt{}, err
+		}
+		if cleanupSteerAtts != nil {
+			c.mu.RLock()
+			res := m.res
+			c.mu.RUnlock()
+			if res != nil {
+				res.addCleanup(cleanupSteerAtts)
+			} else {
+				cleanupSteerAtts(context.Background())
+			}
 		}
 		steerAccepted = true
 		status := receipt.Status

@@ -85,7 +85,7 @@ func (s *Server) botHomeContext(w http.ResponseWriter, r *http.Request) (protoco
 		writeReadOnly(w)
 		return protocol.Thread{}, nil, bothome.Files{}, false
 	}
-	_, execTarget, err := s.execTargetFor(r.Context(), bot.TargetID)
+	_, execTarget, err := s.execTargetForThread(r.Context(), bot)
 	if err != nil {
 		writeTargetResolveError(w, err)
 		return protocol.Thread{}, nil, bothome.Files{}, false
@@ -99,11 +99,7 @@ func (s *Server) botHomeContext(w http.ResponseWriter, r *http.Request) (protoco
 		Description: bot.CaptainDescription,
 	})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			writeError(w, http.StatusGatewayTimeout, "bot_home_timeout", "the bot's machine did not answer in time")
-			return protocol.Thread{}, nil, bothome.Files{}, false
-		}
-		writeError(w, http.StatusBadGateway, "bot_home_failed", err.Error())
+		writeBotFileError(w, err)
 		return protocol.Thread{}, nil, bothome.Files{}, false
 	}
 	if files.Dir != bot.BotHome {
@@ -177,7 +173,7 @@ func (s *Server) handlePutBotSoul(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), botHomeRequestTimeout)
 	defer cancel()
 	if err := bothome.WriteFile(ctx, execTarget, files.Dir, bothome.SoulFile, text); err != nil {
-		writeError(w, http.StatusBadGateway, "bot_home_failed", err.Error())
+		writeBotFileError(w, err)
 		return
 	}
 	s.noteOwnerEdit(bot.ID, in.By)

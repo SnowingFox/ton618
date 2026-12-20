@@ -16,8 +16,9 @@ import (
 )
 
 type codexAppServerTurn struct {
-	runner    *CodexRunner
-	req       TurnRequest
+	runner     *CodexRunner
+	execTarget target.ExecutionTarget
+	req        TurnRequest
 	cb        Callbacks
 	conn      *jsonRPCConn
 	sessionID string
@@ -49,6 +50,7 @@ type codexAppServerTurn struct {
 	completeSignalOnce sync.Once
 	turnCompleteCh     chan struct{}
 	tempCleanups       []func()
+	tempsCleaned       bool
 
 	doneCh  chan struct{}
 	outcome *TurnOutcome
@@ -58,6 +60,7 @@ func (t *codexAppServerTurn) cleanupTemps() {
 	t.mu.Lock()
 	fns := t.tempCleanups
 	t.tempCleanups = nil
+	t.tempsCleaned = true
 	t.mu.Unlock()
 	for _, fn := range fns {
 		if fn != nil {
@@ -88,15 +91,22 @@ func (t *codexAppServerTurn) SteerWithOptions(ctx context.Context, input SteerIn
 	if steerID == "" {
 		steerID = uuid.NewString()
 	}
-	items, cleanup, err := buildCodexUserInput(input.Text, input.Attachments)
+	items, cleanup, err := buildCodexUserInput(ctx, t.execTarget, input.Text, input.Attachments)
 	if err != nil {
 		return SteerReceipt{}, err
 	}
 	t.mu.Lock()
 	tid := t.codexTurnID
 	sid := t.sessionID
-	t.tempCleanups = append(t.tempCleanups, cleanup)
+	alreadyCleaned := t.tempsCleaned
+	if !alreadyCleaned {
+		t.tempCleanups = append(t.tempCleanups, cleanup)
+	}
 	t.mu.Unlock()
+	if alreadyCleaned {
+		cleanup()
+		return SteerReceipt{}, errors.New("turn completed")
+	}
 
 	params := map[string]any{
 		"threadId":            sid,
@@ -107,6 +117,7 @@ func (t *codexAppServerTurn) SteerWithOptions(ctx context.Context, input SteerIn
 		params["expectedTurnId"] = tid
 	}
 	if _, err := t.conn.Call(ctx, "turn/steer", params); err != nil {
+		cleanup()
 		return SteerReceipt{}, err
 	}
 	t.cb.emit(protocol.StreamEvent{

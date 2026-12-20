@@ -16,6 +16,9 @@ import (
 // ErrAttachmentInUse is returned when attempting to delete an attachment already bound to a thread.
 var ErrAttachmentInUse = errors.New("attachment is already attached to a thread")
 
+// ErrAttachmentQuotaExceeded is returned when an upload would exceed the workspace's attachment storage quota (TON-276).
+var ErrAttachmentQuotaExceeded = errors.New("workspace attachment storage quota exceeded")
+
 func scanUploadedAttachment(row pgx.Row) (protocol.UploadedAttachment, error) {
 	var (
 		out        protocol.UploadedAttachment
@@ -294,6 +297,61 @@ func (d *DB) CreateUploadedAttachmentWithBlobLock(
 	att protocol.UploadedAttachment,
 	ensureBlob func(ctx context.Context, existingRefs int64) error,
 ) (protocol.UploadedAttachment, error) {
+	return d.CreateUploadedAttachmentWithQuotaAndBlobLock(ctx, att, 0, ensureBlob)
+}
+
+// CheckAttachmentWorkspaceQuota performs a lock-free preflight check against the workspace's
+// deduplicated uploaded_attachments byte usage so obviously over-quota uploads fail before
+// writing to remote blob storage. CreateUploadedAttachmentWithQuotaAndBlobLock enforces the
+// authoritative serialized check inside a workspace advisory lock.
+func (d *DB) CheckAttachmentWorkspaceQuota(ctx context.Context, workspaceID, blobKey string, addBytes, quotaBytes int64) error {
+	if quotaBytes <= 0 || addBytes <= 0 {
+		return nil
+	}
+	workspaceID = strings.TrimSpace(workspaceID)
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	blobKey = strings.TrimSpace(blobKey)
+	if blobKey != "" {
+		var alreadyHeld bool
+		if err := d.pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM uploaded_attachments WHERE workspace_id = $1 AND blob_key = $2
+			)
+		`, workspaceID, blobKey).Scan(&alreadyHeld); err != nil {
+			return fmt.Errorf("check existing attachment blob: %w", err)
+		}
+		if alreadyHeld {
+			return nil
+		}
+	}
+	var used int64
+	if err := d.pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(size_bytes), 0)
+		FROM (
+			SELECT DISTINCT ON (blob_key) blob_key, size_bytes
+			FROM uploaded_attachments
+			WHERE workspace_id = $1 AND blob_key <> ''
+			ORDER BY blob_key, size_bytes DESC
+		) dedup
+	`, workspaceID).Scan(&used); err != nil {
+		return fmt.Errorf("sum workspace attachment usage: %w", err)
+	}
+	if used+addBytes > quotaBytes {
+		return fmt.Errorf("%w: %d + %d exceeds %d bytes", ErrAttachmentQuotaExceeded, used, addBytes, quotaBytes)
+	}
+	return nil
+}
+
+// CreateUploadedAttachmentWithQuotaAndBlobLock atomically enforces workspaceQuotaBytes (when > 0)
+// and serializes blob presence + metadata insert under advisory locks (lock order: blob -> quota -> rows).
+func (d *DB) CreateUploadedAttachmentWithQuotaAndBlobLock(
+	ctx context.Context,
+	att protocol.UploadedAttachment,
+	workspaceQuotaBytes int64,
+	ensureBlob func(ctx context.Context, existingRefs int64) error,
+) (protocol.UploadedAttachment, error) {
 	if strings.TrimSpace(att.ID) == "" {
 		att.ID = "att-" + uuid.NewString()
 	}
@@ -330,6 +388,39 @@ func (d *DB) CreateUploadedAttachmentWithBlobLock(
 
 	if err := lockBlobKeyTx(ctx, tx, att.BlobKey); err != nil {
 		return protocol.UploadedAttachment{}, err
+	}
+
+	// Serialize workspace quota accounting per workspace inside the same transaction so concurrent
+	// uploads cannot race past workspaceQuotaBytes (TON-276). Lock order: blob -> quota -> rows.
+	if workspaceQuotaBytes > 0 && att.SizeBytes > 0 {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:attachment_quota:' || $1))`, att.WorkspaceID); err != nil {
+			return protocol.UploadedAttachment{}, fmt.Errorf("lock attachment quota: %w", err)
+		}
+		var alreadyHeld bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM uploaded_attachments WHERE workspace_id = $1 AND blob_key = $2
+			)
+		`, att.WorkspaceID, att.BlobKey).Scan(&alreadyHeld); err != nil {
+			return protocol.UploadedAttachment{}, fmt.Errorf("check existing attachment blob: %w", err)
+		}
+		if !alreadyHeld {
+			var used int64
+			if err := tx.QueryRow(ctx, `
+				SELECT COALESCE(SUM(size_bytes), 0)
+				FROM (
+					SELECT DISTINCT ON (blob_key) blob_key, size_bytes
+					FROM uploaded_attachments
+					WHERE workspace_id = $1 AND blob_key <> ''
+					ORDER BY blob_key, size_bytes DESC
+				) dedup
+			`, att.WorkspaceID).Scan(&used); err != nil {
+				return protocol.UploadedAttachment{}, fmt.Errorf("sum workspace attachment usage: %w", err)
+			}
+			if used+att.SizeBytes > workspaceQuotaBytes {
+				return protocol.UploadedAttachment{}, fmt.Errorf("%w: %d + %d exceeds %d bytes", ErrAttachmentQuotaExceeded, used, att.SizeBytes, workspaceQuotaBytes)
+			}
+		}
 	}
 
 	attRefs, driveRefs, err := countSharedBlobRefsTx(ctx, tx, att.BlobKey)
@@ -457,4 +548,111 @@ func (d *DB) ListOrphanUploadedAttachments(ctx context.Context, olderThan time.T
 		out = append(out, att)
 	}
 	return out, rows.Err()
+}
+
+// ListDanglingThreadAttachments returns uploaded_attachments bound to a thread_id that no longer
+// exists in threads (e.g. rows left behind by historical thread deletions before TON-276).
+func (d *DB) ListDanglingThreadAttachments(ctx context.Context, limit int) ([]protocol.UploadedAttachment, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT ua.id, ua.workspace_id, ua.user_id, ua.blob_key, ua.filename, ua.mime_type, ua.size_bytes, ua.sha256, ua.thread_id, ua.attached_at, ua.created_at
+		FROM uploaded_attachments ua
+		WHERE ua.thread_id IS NOT NULL
+		  AND ua.thread_id <> ''
+		  AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = ua.thread_id)
+		ORDER BY ua.created_at ASC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list dangling thread attachments: %w", err)
+	}
+	defer rows.Close()
+
+	var out []protocol.UploadedAttachment
+	for rows.Next() {
+		att, err := scanUploadedAttachment(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, att)
+	}
+	return out, rows.Err()
+}
+
+// DeleteDanglingThreadAttachmentWithBlobLock removes an attachment row whose thread no longer exists
+// under the shared per-blob advisory lock, deleting the underlying blob when this row is its sole
+// remaining reference across uploaded_attachments and Captain Drive.
+func (d *DB) DeleteDanglingThreadAttachmentWithBlobLock(
+	ctx context.Context,
+	id string,
+	blobKey string,
+	deleteBlob func(ctx context.Context) error,
+) error {
+	id = strings.TrimSpace(id)
+	blobKey = strings.TrimSpace(blobKey)
+	if id == "" || blobKey == "" {
+		return ErrNotFound
+	}
+
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin dangling attachment delete tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	if err := lockBlobKeyTx(ctx, tx, blobKey); err != nil {
+		return err
+	}
+
+	var (
+		actualKey string
+		threadID  *string
+	)
+	if err := tx.QueryRow(ctx, `
+		SELECT blob_key, thread_id
+		FROM uploaded_attachments
+		WHERE id = $1
+		FOR UPDATE
+	`, id).Scan(&actualKey, &threadID); err != nil {
+		return mapNotFound(err)
+	}
+	if threadID == nil || strings.TrimSpace(*threadID) == "" {
+		return ErrAttachmentInUse
+	}
+	var threadExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM threads WHERE id = $1)`, strings.TrimSpace(*threadID)).Scan(&threadExists); err != nil {
+		return fmt.Errorf("check dangling attachment thread: %w", err)
+	}
+	if threadExists {
+		return ErrAttachmentInUse
+	}
+	if actualKey != blobKey {
+		if err := lockBlobKeyTx(ctx, tx, actualKey); err != nil {
+			return fmt.Errorf("lock actual blob key: %w", err)
+		}
+	}
+
+	attRefs, driveRefs, err := countSharedBlobRefsTx(ctx, tx, actualKey)
+	if err != nil {
+		return err
+	}
+	if attRefs <= 1 && driveRefs == 0 && deleteBlob != nil {
+		if err := deleteBlob(ctx); err != nil {
+			return err
+		}
+	}
+
+	tag, err := tx.Exec(ctx, `DELETE FROM uploaded_attachments WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete dangling uploaded attachment: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit dangling attachment delete: %w", err)
+	}
+	return nil
 }
