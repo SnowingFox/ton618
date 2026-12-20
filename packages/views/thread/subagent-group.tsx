@@ -299,9 +299,7 @@ export function SubagentGroup({
   turnSettledAbnormally = false,
   isCloud = false,
 }: SubagentGroupProps): React.JSX.Element | null {
-  const compact = Boolean(
-    useChatRoom() && tasks.some((task) => isTaskActive(task.task)),
-  );
+  const chatRoom = useChatRoom();
   const rightPanel = useShellStore((s) => s.rightPanel);
   const openRightPanel = useShellStore((s) => s.openRightPanel);
   const prsQuery = useThreadPRs(threadId);
@@ -327,6 +325,7 @@ export function SubagentGroup({
       e.status === "waiting" ||
       hasActiveSubagentDescendant(e.block.id, childrenByParent, turnSettledAbnormally),
   );
+  const compact = Boolean(chatRoom && anyRunning);
   const nowMs = useLiveClock(anyRunning);
   const keysAtMount = useKeysAtMount(entries.map((e) => e.block.id));
 
@@ -341,6 +340,8 @@ export function SubagentGroup({
 
   const openTask = (taskId: string) =>
     openRightPanel({ kind: "subagent", threadId, taskId });
+
+  if (chatRoom && !anyRunning) return null;
 
   if (compact) {
     const activeEntries = entries.filter(

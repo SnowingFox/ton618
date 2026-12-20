@@ -933,10 +933,12 @@ export const TurnView = React.memo(function TurnView({
   );
   // Idle on background work: the main agent's group settles and a quiet
   // "Waiting for N subagents" line sits at the bottom of the turn.
-  const tailWaiting = shouldShowWaitingHint(waitingHint, {
-    mainAgentBusy,
-    waitingOnTasks: turn.waitingOnTasks,
-  });
+  const tailWaiting =
+    !room &&
+    shouldShowWaitingHint(waitingHint, {
+      mainAgentBusy,
+      waitingOnTasks: turn.waitingOnTasks,
+    });
   const hintPresence = usePresence(
     tailWaiting && waitingHint
       ? formatWaitingLabel(waitingHint.subagents, waitingHint.shells)
