@@ -107,9 +107,12 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			writeTooManyFolders(w)
 			return
 		}
-		for _, f := range extraFolders {
-			if err := target.ValidateTargetPath(f); err != nil {
-				writeError(w, http.StatusBadRequest, "validation_error", "folders: "+err.Error())
+		if len(extraFolders) > 0 && !s.requireWorkspaceConfigAdmin(w, r) {
+			return
+		}
+		for _, f := range folders {
+			if err := target.ValidateProjectFolderPath(f); err != nil {
+				writeProjectFolderPathError(w, "folders", err)
 				return
 			}
 		}
@@ -315,9 +318,12 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		add, ferr := resolveExtraFolders(ctx, execTarget, targetID, cwd, extraFolders)
 		if ferr != nil {
-			if execTarget == nil {
+			switch {
+			case errors.Is(ferr, target.ErrUnsafeFolderPath):
+				writeProjectFolderPathError(w, "folders", ferr)
+			case execTarget == nil:
 				writeError(w, http.StatusServiceUnavailable, "node_unavailable", ferr.Error())
-			} else {
+			default:
 				writeError(w, http.StatusBadRequest, "path_missing", ferr.Error())
 			}
 			return

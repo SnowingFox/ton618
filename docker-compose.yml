@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ton618}
       POSTGRES_DB: ${POSTGRES_DB:-ton618}
     ports:
-      - "${POSTGRES_PORT:-5438}:5432"
+      - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5438}:5432"
     volumes:
       - ton618_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -49,7 +49,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "${TON618_PORT:-8618}:8618"
+      - "${TON618_BIND:-127.0.0.1}:${TON618_PORT:-8618}:8618"
     volumes:
       - ton618_worktrees:/root/.ton618/worktrees
       # Local owner secret and connector key survive container re-creation.

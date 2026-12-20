@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 // Project folders (TON-194): a project is an ordered list of at most protocol.MaxProjectFolders
@@ -163,6 +164,16 @@ func (d *DB) AddProjectFolders(ctx context.Context, projectID string, folders []
 	if len(folders) == 0 {
 		return nil, nil
 	}
+	for _, f := range folders {
+		if err := target.ValidateProjectFolderName(f.Name); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(f.Path) != "" {
+			if err := target.ValidateProjectFolderPath(f.Path); err != nil {
+				return nil, err
+			}
+		}
+	}
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -215,6 +226,9 @@ func (d *DB) AddProjectFolders(ctx context.Context, projectID string, folders []
 func (d *DB) PutProjectFolderPath(ctx context.Context, folderID, targetID, path string) error {
 	if strings.TrimSpace(folderID) == "" || strings.TrimSpace(targetID) == "" || strings.TrimSpace(path) == "" {
 		return errors.New("a folder path needs a folder, a target and a path")
+	}
+	if err := target.ValidateProjectFolderPath(path); err != nil {
+		return err
 	}
 	_, err := d.pool.Exec(ctx, `
 		INSERT INTO project_folder_paths (folder_id, target_id, path)
@@ -384,14 +398,14 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTar
 	return tx.Commit(ctx)
 }
 
-// FolderNameFromPath is a folder's default display name: the last path segment, else fallback.
+// FolderNameFromPath is a folder's default display name: the sanitized last path segment, else fallback.
 func FolderNameFromPath(path, fallback string) string {
 	p := strings.TrimRight(strings.TrimSpace(path), "/")
 	if i := strings.LastIndex(p, "/"); i >= 0 {
 		p = p[i+1:]
 	}
 	if p == "" || p == "~" {
-		return strings.TrimSpace(fallback)
+		return target.SanitizeProjectFolderName(fallback, "folder")
 	}
-	return p
+	return target.SanitizeProjectFolderName(p, fallback)
 }

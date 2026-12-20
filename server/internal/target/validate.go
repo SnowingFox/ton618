@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -25,8 +26,19 @@ import (
 // ErrInvalidInput wraps every validation failure, so callers can answer 400.
 var ErrInvalidInput = errors.New("invalid input")
 
+// ErrUnsafeFolderPath is returned when a project folder path targets a sensitive root, home,
+// system, or credential directory (TON-262), so API callers can answer 422.
+var ErrUnsafeFolderPath = errors.New("sensitive folder path is not allowed")
+
+// MaxProjectFolderNameRunes is the maximum rune length of a project folder display name (TON-262).
+const MaxProjectFolderNameRunes = 120
+
 func invalidf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidInput, fmt.Sprintf(format, args...))
+}
+
+func unsafeFolderPathf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrUnsafeFolderPath, fmt.Sprintf(format, args...))
 }
 
 // hasUnsafeRune reports invalid UTF-8, ASCII control characters (NUL, newline, tab, ...), DEL,
@@ -262,6 +274,159 @@ func ValidateTargetPath(p string) error {
 		return nil
 	}
 	return invalidf("path %q must be absolute or start with ~/", p)
+}
+
+var (
+	// sensitiveTopDirs are OS/system roots that must never be registered as project folders
+	// (granting --add-dir / writableRoots to agent harnesses, TON-262).
+	sensitiveTopDirs = map[string]bool{
+		"etc": true, "proc": true, "sys": true, "root": true,
+		"var": true, "usr": true, "system": true, "library": true,
+	}
+	// sensitiveHomeDotDirs are credential/config directories that must never be exposed as project folders.
+	sensitiveHomeDotDirs = map[string]bool{
+		".ssh": true, ".ton618": true, ".aws": true, ".gnupg": true, ".kube": true,
+	}
+)
+
+// ValidateProjectFolderName rejects folder display names containing newlines, control characters,
+// non-printable Unicode, backticks, or exceeding MaxProjectFolderNameRunes (TON-262).
+func ValidateProjectFolderName(raw string) error {
+	if hasUnsafeRune(raw) {
+		return invalidf("folder name must be single-line printable text without control characters")
+	}
+	if strings.ContainsRune(raw, '`') {
+		return invalidf("folder name must not contain backticks")
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return invalidf("folder name must not be empty")
+	}
+	if utf8.RuneCountInString(trimmed) > MaxProjectFolderNameRunes {
+		return invalidf("folder name must be at most %d characters", MaxProjectFolderNameRunes)
+	}
+	return nil
+}
+
+// SanitizeProjectFolderName coerces an arbitrary string (such as a directory basename or legacy DB
+// row) into safe single-line printable text bounded to MaxProjectFolderNameRunes without backticks
+// or control characters, falling back to fallback (or "folder") if empty (TON-262).
+func SanitizeProjectFolderName(raw, fallback string) string {
+	clean := sanitizeSingleLineName(raw)
+	if clean != "" {
+		return clean
+	}
+	if clean = sanitizeSingleLineName(fallback); clean != "" {
+		return clean
+	}
+	return "folder"
+}
+
+func sanitizeSingleLineName(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range strings.ToValidUTF8(raw, "") {
+		switch {
+		case r == '`':
+			continue
+		case r < 0x20 || r == 0x7f || unicode.IsSpace(r):
+			b.WriteByte(' ')
+		case r >= 0x80 && !unicode.IsPrint(r):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	joined := strings.Join(strings.Fields(b.String()), " ")
+	if utf8.RuneCountInString(joined) <= MaxProjectFolderNameRunes {
+		return joined
+	}
+	runes := []rune(joined)
+	return strings.TrimSpace(string(runes[:MaxProjectFolderNameRunes]))
+}
+
+// ValidateProjectFolderPath checks a path being registered or mounted as a project folder (TON-262):
+// syntax must pass ValidateTargetPath (ErrInvalidInput -> 400), and normalized paths must not
+// target sensitive root, bare home, system, or credential directories (ErrUnsafeFolderPath -> 422).
+func ValidateProjectFolderPath(raw string) error {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return invalidf("path is required")
+	}
+	if err := ValidateTargetPath(p); err != nil {
+		return err
+	}
+	if p == "~" || p == "$HOME" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "$HOME/") {
+		var rem string
+		switch {
+		case strings.HasPrefix(p, "~/"):
+			rem = p[2:]
+		case strings.HasPrefix(p, "$HOME/"):
+			rem = p[6:]
+		}
+		rem = strings.TrimLeft(rem, "/")
+		if rem == "" {
+			return unsafeFolderPathf("bare home directory is not allowed as a project folder")
+		}
+		cleaned := path.Clean(rem)
+		if cleaned == "." {
+			return unsafeFolderPathf("bare home directory is not allowed as a project folder")
+		}
+		if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+			return unsafeFolderPathf("project folder path must not escape the home directory")
+		}
+		for _, seg := range strings.Split(cleaned, "/") {
+			if sensitiveHomeDotDirs[strings.ToLower(seg)] {
+				return unsafeFolderPathf("sensitive directory %q is not allowed as a project folder", seg)
+			}
+		}
+		return nil
+	}
+	cleaned := path.Clean(p)
+	if cleaned == "/" {
+		return unsafeFolderPathf("root directory \"/\" is not allowed as a project folder")
+	}
+	segs := strings.Split(strings.TrimPrefix(cleaned, "/"), "/")
+	top := strings.ToLower(segs[0])
+	if sensitiveTopDirs[top] {
+		return unsafeFolderPathf("system directory \"/%s\" is not allowed as a project folder", segs[0])
+	}
+	// macOS resolves /etc -> /private/etc and /var -> /private/var (keep /private/tmp allowed).
+	if top == "private" {
+		if len(segs) == 1 {
+			return unsafeFolderPathf("system directory \"/private\" is not allowed as a project folder")
+		}
+		if sub := strings.ToLower(segs[1]); sub == "etc" || sub == "var" {
+			return unsafeFolderPathf("system directory \"/private/%s\" is not allowed as a project folder", segs[1])
+		}
+	}
+	if (top == "home" || top == "users") && len(segs) <= 2 {
+		return unsafeFolderPathf("home directory %q is not allowed as a project folder", cleaned)
+	}
+	for _, seg := range segs {
+		if sensitiveHomeDotDirs[strings.ToLower(seg)] {
+			return unsafeFolderPathf("sensitive directory %q is not allowed as a project folder", seg)
+		}
+	}
+	return nil
+}
+
+// ValidateProjectFolderPathWithHome applies ValidateProjectFolderPath and also refuses a path
+// that resolves to the target's own $HOME directory (even when $HOME is not under /home or /Users).
+func ValidateProjectFolderPathWithHome(raw, targetHome string) error {
+	if err := ValidateProjectFolderPath(raw); err != nil {
+		return err
+	}
+	cleanHome := path.Clean(strings.TrimSpace(targetHome))
+	if cleanHome != "" && cleanHome != "." && cleanHome != "/" {
+		if path.Clean(strings.TrimSpace(raw)) == cleanHome {
+			return unsafeFolderPathf("home directory %q is not allowed as a project folder", cleanHome)
+		}
+	}
+	return nil
 }
 
 // ValidateGitUsername allowlists an HTTPS git credential username (never leading "-", no shell
