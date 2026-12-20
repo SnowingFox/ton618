@@ -84,7 +84,6 @@ server/internal/api/handlers_git.go 673
 server/internal/api/handlers_github_auth.go 830
 server/internal/api/handlers_integrations.go 778
 server/internal/api/handlers_issues.go 911
-server/internal/api/handlers_nodes_providers.go 1124
 server/internal/api/handlers_projects_overview.go 618
 server/internal/api/handlers_prs.go 775
 server/internal/api/handlers_targets.go 668
