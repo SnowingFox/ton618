@@ -1,0 +1,607 @@
+import * as React from "react";
+import {
+  MAX_CONCURRENT_CREW,
+  useCaptains,
+  useComposerStore,
+  useCreateCaptain,
+  useDeleteBot,
+  useMachines,
+  useModels,
+  useProjects,
+  useTargets,
+  useUpdateCaptain,
+  type BotConfig,
+  type CaptainAvatar as CaptainAvatarValue,
+  type EffortLevel,
+  type HarnessId,
+  type Project,
+} from "@ton618/core";
+import { toast } from "@ton618/ui";
+import { useNavigation } from "../navigation";
+import { defaultCaptainAvatar } from "./captain-avatar";
+import {
+  MACHINE_PREFIX,
+  NO_PROJECT,
+  SAME_AS_CAPTAIN,
+  TARGET_PREFIX,
+  buildCreateCaptainInput,
+  compatibleModel,
+  isHarnessInstalled,
+  projectPickPatch,
+} from "./captain-dialog-model";
+import { closeCaptainDialog } from "./captain-dialog-store";
+
+export function useCaptainForm(captainId: string | null) {
+  const nav = useNavigation();
+  const isEdit = captainId !== null;
+
+  const captainsQuery = useCaptains({ enabled: isEdit });
+  const existing = React.useMemo(
+    () =>
+      isEdit
+        ? (captainsQuery.data ?? []).find((c) => c.id === captainId)
+        : undefined,
+    [captainsQuery.data, captainId, isEdit],
+  );
+
+  const projectsQuery = useProjects();
+  const targetsQuery = useTargets();
+  const machinesQuery = useMachines();
+  const modelsQuery = useModels();
+
+  const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
+  const targets = targetsQuery.data ?? [];
+  const standaloneTargets = React.useMemo(
+    () => targets.filter((t) => !t.machineId),
+    [targets],
+  );
+  const machines = React.useMemo(
+    () =>
+      (machinesQuery.data ?? []).filter(
+        (m) => m.state !== "deleted" && m.state !== "deleting",
+      ),
+    [machinesQuery.data],
+  );
+  const models = modelsQuery.data ?? [];
+
+  const composer = useComposerStore();
+  const createCaptain = useCreateCaptain();
+  const updateCaptain = useUpdateCaptain();
+  const deleteBot = useDeleteBot();
+
+  const resolveInitialRuntime = React.useCallback(
+    (targetIdCandidate?: string): string => {
+      if (targetIdCandidate) {
+        const t = targets.find((item) => item.id === targetIdCandidate);
+        if (t?.machineId) return `${MACHINE_PREFIX}${t.machineId}`;
+        const m = machines.find((item) => item.targetId === targetIdCandidate);
+        if (m) return `${MACHINE_PREFIX}${m.id}`;
+        return `${TARGET_PREFIX}${targetIdCandidate}`;
+      }
+      const def =
+        standaloneTargets.find((t) => t.isDefault) ??
+        standaloneTargets[0] ??
+        targets[0];
+      if (def) {
+        return def.machineId
+          ? `${MACHINE_PREFIX}${def.machineId}`
+          : `${TARGET_PREFIX}${def.id}`;
+      }
+      if (machines[0]) return `${MACHINE_PREFIX}${machines[0].id}`;
+      return "";
+    },
+    [targets, standaloneTargets, machines],
+  );
+
+  const [name, setName] = React.useState(existing?.title ?? "");
+  const [description, setDescription] = React.useState(
+    existing?.captainDescription ?? "",
+  );
+  const [avatar, setAvatar] = React.useState<CaptainAvatarValue | null>(
+    existing?.captainAvatar ?? null,
+  );
+  const [projectId, setProjectId] = React.useState<string>(
+    existing?.projectId || composer.selectedProjectId || NO_PROJECT,
+  );
+  const [runtimeValue, setRuntimeValue] = React.useState<string>(() =>
+    resolveInitialRuntime(
+      existing?.targetId || composer.selectedTargetId || undefined,
+    ),
+  );
+  const [runtimeTouched, setRuntimeTouched] = React.useState(false);
+
+  const [harness, setHarness] = React.useState<HarnessId>(
+    existing?.harness ?? composer.harness,
+  );
+  const [modelKey, setModelKey] = React.useState(
+    existing?.modelKey ?? composer.modelKey,
+  );
+  const [routeId, setRouteId] = React.useState(
+    existing?.routeId ?? composer.routeId,
+  );
+  const [effort, setEffort] = React.useState<EffortLevel>(
+    (existing?.effort as EffortLevel | undefined) ?? composer.effort,
+  );
+  const [fastMode, setFastMode] = React.useState(
+    existing?.fastMode ?? composer.fastMode,
+  );
+
+  // Edit-mode collapsible Crew & Environment section
+  const [crewSectionOpen, setCrewSectionOpen] = React.useState(false);
+  const [crewRuntime, setCrewRuntime] = React.useState<string>(() => {
+    const cfg = existing?.botConfig;
+    if (cfg?.crewMachineId) return `${MACHINE_PREFIX}${cfg.crewMachineId}`;
+    if (cfg?.crewTargetId) return `${TARGET_PREFIX}${cfg.crewTargetId}`;
+    return SAME_AS_CAPTAIN;
+  });
+  const [crewHarness, setCrewHarness] = React.useState<
+    HarnessId | typeof SAME_AS_CAPTAIN
+  >(existing?.botConfig?.crewHarness ?? SAME_AS_CAPTAIN);
+  const [crewModelKey, setCrewModelKey] = React.useState(
+    existing?.botConfig?.crewModelKey ?? "",
+  );
+  const [crewRouteId, setCrewRouteId] = React.useState(
+    existing?.botConfig?.crewRouteId ?? "",
+  );
+  const [crewEffort, setCrewEffort] = React.useState<EffortLevel>(
+    (existing?.botConfig?.crewEffort as EffortLevel | undefined) ?? "high",
+  );
+  // Crew effort is pinned independently of the crew model (empty = the captain's effort).
+  const [crewEffortPinned, setCrewEffortPinned] = React.useState<boolean>(
+    Boolean(existing?.botConfig?.crewEffort),
+  );
+  const [maxConcurrentCrew, setMaxConcurrentCrew] = React.useState<number>(
+    existing?.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW,
+  );
+  const [branchPrefix, setBranchPrefix] = React.useState<string>(
+    existing?.botConfig?.branchPrefix ?? "ton618",
+  );
+  const [prDefaultDraft, setPrDefaultDraft] = React.useState<boolean>(
+    Boolean(existing?.botConfig?.prDefaultDraft),
+  );
+  // Workstreams (TON-228) run only on Cloud: no runtime or crew placement rows, and their chat
+  // layout is fixed. Personal captains can opt into the chat layout (default off).
+  const teamCaptain = existing?.captainKind === "workstream";
+  const [chatLayout, setChatLayout] = React.useState<boolean>(
+    existing?.botConfig?.chatLayout === "chat",
+  );
+  const [autoWakeOnCrewDone, setAutoWakeOnCrewDone] = React.useState<boolean>(
+    existing?.botConfig?.autoWakeOnCrewDone ?? true,
+  );
+  const [autoSaveUploadsToDrive, setAutoSaveUploadsToDrive] =
+    React.useState<boolean>(
+      existing?.botConfig?.autoSaveUploadsToDrive ?? true,
+    );
+
+  // Add project sub-dialog & edit-mode delete confirmation
+  const [addProjectOpen, setAddProjectOpen] = React.useState(false);
+  const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
+
+  // Hydrate once the edited captain loads (dialog may open before the query resolves).
+  const hydratedRef = React.useRef(Boolean(existing));
+  React.useEffect(() => {
+    if (!existing || hydratedRef.current) return;
+    hydratedRef.current = true;
+    setName(existing.title ?? "");
+    setDescription(existing.captainDescription ?? "");
+    setAvatar(existing.captainAvatar ?? null);
+    setProjectId(existing.projectId || NO_PROJECT);
+    setRuntimeValue(resolveInitialRuntime(existing.targetId));
+    setHarness(existing.harness);
+    setModelKey(existing.modelKey);
+    setRouteId(existing.routeId);
+    if (existing.effort) setEffort(existing.effort as EffortLevel);
+    setFastMode(Boolean(existing.fastMode));
+
+    const cfg = existing.botConfig;
+    if (cfg) {
+      if (cfg.crewMachineId)
+        setCrewRuntime(`${MACHINE_PREFIX}${cfg.crewMachineId}`);
+      else if (cfg.crewTargetId)
+        setCrewRuntime(`${TARGET_PREFIX}${cfg.crewTargetId}`);
+      else setCrewRuntime(SAME_AS_CAPTAIN);
+      setCrewHarness(cfg.crewHarness ?? SAME_AS_CAPTAIN);
+      setCrewModelKey(cfg.crewModelKey ?? "");
+      setCrewRouteId(cfg.crewRouteId ?? "");
+      if (cfg.crewEffort) setCrewEffort(cfg.crewEffort as EffortLevel);
+      setCrewEffortPinned(Boolean(cfg.crewEffort));
+      if (typeof cfg.maxConcurrentCrew === "number") {
+        setMaxConcurrentCrew(cfg.maxConcurrentCrew);
+      }
+      if (cfg.branchPrefix !== undefined) setBranchPrefix(cfg.branchPrefix);
+      setChatLayout(cfg.chatLayout === "chat");
+      setPrDefaultDraft(Boolean(cfg.prDefaultDraft));
+      setAutoWakeOnCrewDone(cfg.autoWakeOnCrewDone ?? true);
+      setAutoSaveUploadsToDrive(cfg.autoSaveUploadsToDrive ?? true);
+    }
+  }, [existing, resolveInitialRuntime]);
+
+  // Default runtime once targets / machines load, and upgrade target -> machine if bound to a cloud machine.
+  React.useEffect(() => {
+    if (targets.length === 0 && machines.length === 0) return;
+    if (!runtimeValue) {
+      setRuntimeValue(
+        resolveInitialRuntime(
+          existing?.targetId || composer.selectedTargetId || undefined,
+        ),
+      );
+      return;
+    }
+    if (!runtimeTouched && runtimeValue.startsWith(TARGET_PREFIX)) {
+      const rawTargetId = runtimeValue.slice(TARGET_PREFIX.length);
+      const t = targets.find((item) => item.id === rawTargetId);
+      const machineId =
+        t?.machineId ?? machines.find((m) => m.targetId === rawTargetId)?.id;
+      if (machineId) {
+        setRuntimeValue(`${MACHINE_PREFIX}${machineId}`);
+      }
+    }
+  }, [
+    runtimeValue,
+    runtimeTouched,
+    targets,
+    machines,
+    existing?.targetId,
+    composer.selectedTargetId,
+    resolveInitialRuntime,
+  ]);
+
+  const selectedProject = projects.find((p) => p.id === projectId);
+  // Only once the list has loaded, so the hint never flashes while projects are loading.
+  const noProjectsYet = projectsQuery.isSuccess && projects.length === 0;
+
+  const applyProject = (value: string, project?: Project) => {
+    const patch = projectPickPatch(
+      project ?? projects.find((p) => p.id === value),
+      value,
+      { isEdit, runtimeTouched },
+    );
+    setProjectId(patch.projectId);
+    if (patch.harness) setHarness(patch.harness);
+    if (patch.runtimeTargetId)
+      setRuntimeValue(resolveInitialRuntime(patch.runtimeTargetId));
+  };
+
+  const selectedMachineId = runtimeValue.startsWith(MACHINE_PREFIX)
+    ? runtimeValue.slice(MACHINE_PREFIX.length)
+    : undefined;
+  const selectedTargetId = runtimeValue.startsWith(TARGET_PREFIX)
+    ? runtimeValue.slice(TARGET_PREFIX.length)
+    : undefined;
+  const selectedMachine = selectedMachineId
+    ? machines.find((m) => m.id === selectedMachineId)
+    : undefined;
+  const selectedTarget = selectedTargetId
+    ? targets.find((t) => t.id === selectedTargetId)
+    : selectedMachine?.targetId
+      ? targets.find((t) => t.id === selectedMachine.targetId)
+      : undefined;
+
+  // Keep the captain model compatible with the selected harness.
+  React.useEffect(() => {
+    if (models.length === 0) return;
+    const current = models.find(
+      (m) => m.key === modelKey && (!routeId || m.routeId === routeId),
+    );
+    if (current && current.harnesses.includes(harness)) return;
+    const next = compatibleModel(models, harness);
+    if (next) {
+      setModelKey(next.key);
+      setRouteId(next.routeId);
+    }
+  }, [harness, models, modelKey, routeId]);
+
+  const effectiveCrewHarness: HarnessId =
+    crewHarness === SAME_AS_CAPTAIN ? harness : crewHarness;
+
+  // Keep crew model compatible when a custom crew harness is selected.
+  React.useEffect(() => {
+    if (models.length === 0 || crewHarness === SAME_AS_CAPTAIN) return;
+    const current = models.find(
+      (m) =>
+        m.key === crewModelKey && (!crewRouteId || m.routeId === crewRouteId),
+    );
+    if (current && current.harnesses.includes(effectiveCrewHarness)) return;
+    const next = compatibleModel(models, effectiveCrewHarness);
+    if (next) {
+      setCrewModelKey(next.key);
+      setCrewRouteId(next.routeId);
+    }
+  }, [crewHarness, effectiveCrewHarness, models, crewModelKey, crewRouteId]);
+
+  // A crew model pinned while inheriting the harness must stay usable with the captain's
+  // harness; when it no longer is, fall back to inheriting the captain's model.
+  React.useEffect(() => {
+    if (models.length === 0 || crewHarness !== SAME_AS_CAPTAIN || !crewModelKey)
+      return;
+    const current = models.find(
+      (m) =>
+        m.key === crewModelKey && (!crewRouteId || m.routeId === crewRouteId),
+    );
+    if (current && !current.harnesses.includes(harness)) {
+      setCrewModelKey("");
+      setCrewRouteId("");
+    }
+  }, [crewHarness, harness, models, crewModelKey, crewRouteId]);
+
+  // Crew model inherits the captain's model when unset (empty = inherit, server-side too).
+  const crewModelInherited = !crewModelKey;
+  const findModel = (key: string, route: string) =>
+    models.find((m) => m.key === key && (!route || m.routeId === route)) ??
+    models.find((m) => m.key === key);
+  const captainModelLabel =
+    findModel(modelKey, routeId)?.name ?? (modelKey || "the captain's model");
+  const effectiveCrewModelLabel = crewModelInherited
+    ? captainModelLabel
+    : (findModel(crewModelKey, crewRouteId)?.name ?? crewModelKey);
+  const captainRuntimeLabel =
+    selectedMachine?.name ?? selectedTarget?.name ?? "the captain's runtime";
+
+  // Project <-> runtime: a cloud machine made for another project still works; the
+  // captain's project is checked out next to it.
+  const allProjects = projectsQuery.data ?? [];
+  const machineProjectMismatch =
+    selectedMachine?.projectId &&
+    selectedProject &&
+    selectedMachine.projectId !== selectedProject.id
+      ? {
+          machineProject:
+            allProjects.find((p) => p.id === selectedMachine.projectId)?.name ??
+            "another project",
+          project: selectedProject.name,
+          checkoutPath:
+            selectedProject.machineCheckoutPath ||
+            `/workspace/${selectedProject.name}`,
+        }
+      : null;
+
+  const buildBotConfig = (): BotConfig => {
+    const crewTargetId = crewRuntime.startsWith(TARGET_PREFIX)
+      ? crewRuntime.slice(TARGET_PREFIX.length)
+      : undefined;
+    const crewMachineId = crewRuntime.startsWith(MACHINE_PREFIX)
+      ? crewRuntime.slice(MACHINE_PREFIX.length)
+      : undefined;
+    const clampedMax = Math.min(
+      MAX_CONCURRENT_CREW,
+      Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)),
+    );
+
+    return {
+      ...(existing?.botConfig?.envVars
+        ? { envVars: existing.botConfig.envVars }
+        : {}),
+      ...(existing?.botConfig?.workstream
+        ? { workstream: existing.botConfig.workstream }
+        : {}),
+      chatLayout: teamCaptain || chatLayout ? "chat" : undefined,
+      crewTargetId,
+      crewMachineId,
+      crewHarness: crewHarness === SAME_AS_CAPTAIN ? undefined : crewHarness,
+      crewModelKey:
+        crewHarness === SAME_AS_CAPTAIN && !crewModelKey
+          ? undefined
+          : crewModelKey || undefined,
+      crewRouteId:
+        crewHarness === SAME_AS_CAPTAIN && !crewRouteId
+          ? undefined
+          : crewRouteId || undefined,
+      crewEffort: crewEffortPinned ? crewEffort : undefined,
+      maxConcurrentCrew: clampedMax,
+      branchPrefix: branchPrefix.trim() || "ton618",
+      prDefaultDraft,
+      autoWakeOnCrewDone,
+      autoSaveUploadsToDrive,
+    };
+  };
+
+  // Edit mode seeds the default with the captain id, like every other avatar of this captain.
+  const previewAvatar =
+    avatar ?? defaultCaptainAvatar((isEdit && captainId) || name || "captain");
+  const trimmedName = name.trim();
+  const pending =
+    createCaptain.isPending || updateCaptain.isPending || deleteBot.isPending;
+  // Don't block cloud machines before they're awake/probed.
+  const harnessBlocked =
+    !selectedMachineId && !isHarnessInstalled(selectedTarget, harness);
+  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked;
+
+  const submit = (event?: React.FormEvent) => {
+    event?.preventDefault();
+    if (!canSubmit) return;
+
+    const botConfig = buildBotConfig();
+
+    if (isEdit && captainId) {
+      updateCaptain.mutate(
+        {
+          id: captainId,
+          patch: {
+            name: trimmedName,
+            description: description.trim(),
+            avatar: previewAvatar,
+            projectId: selectedProject?.id,
+            targetId: selectedTargetId,
+            machineId: selectedMachineId,
+            harness,
+            modelKey,
+            routeId,
+            effort,
+            botConfig,
+          },
+        },
+        {
+          onSuccess: () => {
+            toast.success("Captain updated");
+            closeCaptainDialog();
+          },
+          onError: (err) =>
+            toast.error(err.message || "Could not update Captain"),
+        },
+      );
+      return;
+    }
+
+    createCaptain.mutate(
+      buildCreateCaptainInput({
+        name: trimmedName,
+        description,
+        avatar: previewAvatar,
+        projectId: selectedProject?.id,
+        targetId: selectedTargetId,
+        machineId: selectedMachineId,
+        cwd: selectedTarget?.defaultCwd,
+        harness,
+        modelKey,
+        routeId,
+        effort,
+        fastMode,
+        permissionMode: composer.permissionMode,
+        botConfig,
+      }),
+      {
+        onSuccess: (card) => {
+          toast.success("Captain created", { description: card.title });
+          closeCaptainDialog();
+          nav.push(`/bots/${card.id}`);
+        },
+        onError: (err) =>
+          toast.error(err.message || "Could not create Captain"),
+      },
+    );
+  };
+
+  const deleteExisting = () => {
+    if (!existing) return;
+    deleteBot.mutate(existing.id, {
+      onSuccess: () => {
+        toast.success("Captain deleted");
+        closeCaptainDialog();
+        if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
+      },
+      onError: (err) => toast.error(err.message || "Could not delete Captain"),
+    });
+  };
+
+  const demoteExisting = () => {
+    if (!existing) return;
+    updateCaptain.mutate(
+      { id: existing.id, patch: { isCaptain: false } },
+      {
+        onSuccess: () => {
+          toast.success("Demoted to thread");
+          closeCaptainDialog();
+          if (nav.pathname === `/bots/${existing.id}`) {
+            nav.push(`/threads/${existing.id}`);
+          }
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const archiveExisting = () => {
+    if (!existing) return;
+    updateCaptain.mutate(
+      { id: existing.id, patch: { archived: true } },
+      {
+        onSuccess: () => {
+          toast.success("Captain archived");
+          closeCaptainDialog();
+          if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const crewSummaryHint = [
+    crewRuntime === SAME_AS_CAPTAIN ? "Same runtime" : "Custom runtime",
+    `Max ${Math.min(MAX_CONCURRENT_CREW, Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)))}`,
+    prDefaultDraft ? "Draft PRs" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return {
+    isEdit,
+    existing,
+    projects,
+    targets,
+    standaloneTargets,
+    machines,
+    name,
+    setName,
+    trimmedName,
+    description,
+    setDescription,
+    previewAvatar,
+    setAvatar,
+    projectId,
+    selectedProject,
+    noProjectsYet,
+    applyProject,
+    runtimeValue,
+    setRuntimeValue,
+    setRuntimeTouched,
+    selectedMachineId,
+    selectedTarget,
+    machineProjectMismatch,
+    harness,
+    setHarness,
+    modelKey,
+    setModelKey,
+    routeId,
+    setRouteId,
+    effort,
+    setEffort,
+    fastMode,
+    setFastMode,
+    crewSectionOpen,
+    setCrewSectionOpen,
+    crewSummaryHint,
+    crewRuntime,
+    setCrewRuntime,
+    crewHarness,
+    setCrewHarness,
+    effectiveCrewHarness,
+    crewModelKey,
+    setCrewModelKey,
+    crewRouteId,
+    setCrewRouteId,
+    crewModelInherited,
+    crewEffort,
+    setCrewEffort,
+    crewEffortPinned,
+    setCrewEffortPinned,
+    effectiveCrewModelLabel,
+    captainRuntimeLabel,
+    maxConcurrentCrew,
+    setMaxConcurrentCrew,
+    branchPrefix,
+    setBranchPrefix,
+    teamCaptain,
+    chatLayout,
+    setChatLayout,
+    prDefaultDraft,
+    setPrDefaultDraft,
+    autoWakeOnCrewDone,
+    setAutoWakeOnCrewDone,
+    autoSaveUploadsToDrive,
+    setAutoSaveUploadsToDrive,
+    addProjectOpen,
+    setAddProjectOpen,
+    projectTriggerRef,
+    confirmDelete,
+    setConfirmDelete,
+    deletePending: deleteBot.isPending,
+    pending,
+    harnessBlocked,
+    canSubmit,
+    submit,
+    deleteExisting,
+    demoteExisting,
+    archiveExisting,
+  };
+}
