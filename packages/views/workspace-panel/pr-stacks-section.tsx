@@ -16,7 +16,7 @@ import {
   type PullRequestState,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -240,13 +240,13 @@ function FlatList({
         <PRRow key={`${pr.fullRepo ?? pr.repo ?? ""}#${pr.number}`} pr={pr} />
       ))}
       {(hidden > 0 || (showAll && pullRequests.length > limit)) && (
-        <button
+        <Pressable
           type="button"
           onClick={() => setShowAll((v) => !v)}
           className="ml-6 inline-flex h-7 w-fit cursor-pointer items-center rounded-md px-2 text-caption text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
         >
           {showAll ? "Show less" : `Show ${hidden} more`}
-        </button>
+        </Pressable>
       )}
     </div>
   );
@@ -271,7 +271,7 @@ function StatusGroup({
   const hidden = pullRequests.length - visible.length;
   return (
     <section data-slot="pr-status-group" className="flex flex-col gap-0.5">
-      <button
+      <Pressable
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
@@ -286,20 +286,20 @@ function StatusGroup({
             !open && "-rotate-90",
           )}
         />
-      </button>
+      </Pressable>
       {open && (
         <div className="flex flex-col">
           {visible.map((pr) => (
             <PRRow key={`${pr.fullRepo ?? pr.repo ?? ""}#${pr.number}`} pr={pr} />
           ))}
           {(hidden > 0 || (showAll && pullRequests.length > limit)) && (
-            <button
+            <Pressable
               type="button"
               onClick={() => setShowAll((v) => !v)}
               className="ml-6 inline-flex h-7 w-fit cursor-pointer items-center rounded-md px-2 text-caption text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
             >
               {showAll ? "Show less" : `Show ${hidden} more`}
-            </button>
+            </Pressable>
           )}
         </div>
       )}
@@ -351,7 +351,7 @@ export function PRStacksSection({
           .map((chip) => {
             const active = filter === chip.id;
             return (
-              <button
+              <Pressable
                 key={chip.id}
                 type="button"
                 aria-pressed={active}
@@ -365,7 +365,7 @@ export function PRStacksSection({
               >
                 <span>{chip.label}</span>
                 <span className="text-muted-foreground-2 tabular-nums">{counts[chip.id]}</span>
-              </button>
+              </Pressable>
             );
           })}
       </div>
@@ -401,14 +401,14 @@ export function PRStacksSection({
         className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
       />
       {query && (
-        <button
+        <Pressable
           type="button"
           aria-label="Clear search"
           onClick={() => setQuery("")}
           className="absolute right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
         >
           <X className="size-3" />
-        </button>
+        </Pressable>
       )}
     </div>
   );
@@ -510,7 +510,7 @@ export function PRStacksSection({
       <div className="flex items-center justify-between gap-2">
         <CollapsibleTrigger
           render={
-            <button
+            <Pressable
               type="button"
               className="group/prhead inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-micro font-medium text-muted-foreground-1 outline-none transition-colors hover:text-foreground"
             />

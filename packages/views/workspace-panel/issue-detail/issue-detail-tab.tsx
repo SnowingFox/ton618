@@ -19,7 +19,7 @@ import {
   type Issue,
 } from "@ton618/core";
 import {
-  DropdownMenu,
+  Pressable, DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -147,13 +147,13 @@ export function IssueDetailTab({
         <p className="text-micro text-muted-foreground-2">
           {detailQuery.error.message || "The issue may have been deleted."}
         </p>
-        <button
+        <Pressable
           type="button"
           onClick={onClose}
           className="mt-1 inline-flex h-6 cursor-pointer items-center rounded-md px-1.5 text-micro font-medium text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
         >
           Close tab
-        </button>
+        </Pressable>
       </div>
     );
   }
@@ -195,7 +195,7 @@ export function IssueDetailTab({
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <button
+                  <Pressable
                     type="button"
                     aria-label="Owning captain"
                     title="Owning captain"

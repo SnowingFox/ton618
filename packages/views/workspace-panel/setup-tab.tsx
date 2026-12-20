@@ -32,7 +32,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   DotGridLoader,
   HarnessLogo,
   Input,
@@ -211,7 +211,7 @@ export function InstructionsMemoryCard({ botId }: { botId: string }): React.JSX.
       {/* Tab strip */}
       <div className="grid grid-cols-4 gap-0.5 rounded-md bg-secondary p-0.5">
         {INSTRUCTION_FILES.map((file) => (
-          <button
+          <Pressable
             key={file}
             type="button"
             aria-pressed={activeFile === file}
@@ -224,7 +224,7 @@ export function InstructionsMemoryCard({ botId }: { botId: string }): React.JSX.
             )}
           >
             {file}
-          </button>
+          </Pressable>
         ))}
       </div>
 
@@ -644,7 +644,7 @@ export function SetupTab({
               <span>{activeBotMachineMeta.label}</span>
               {(isMachineAsleep(activeBotMachineStatus) ||
                 activeBotMachineStatus === "error") && (
-                <button
+                <Pressable
                   type="button"
                   disabled={wakeMachine.isPending}
                   onClick={() =>
@@ -658,7 +658,7 @@ export function SetupTab({
                 >
                   <Play className="size-2.5 fill-current" />
                   <span>Wake</span>
-                </button>
+                </Pressable>
               )}
             </span>
           )}
@@ -866,7 +866,7 @@ export function SetupTab({
                     Non-secret defaults passed to crew runs
                   </span>
                 </div>
-                <button
+                <Pressable
                   type="button"
                   onClick={() => {
                     setEnvEntries((prev) => [
@@ -879,7 +879,7 @@ export function SetupTab({
                 >
                   <Plus className="size-3" />
                   <span>Add</span>
-                </button>
+                </Pressable>
               </div>
 
               {envEntries.length > 0 && (
@@ -916,7 +916,7 @@ export function SetupTab({
                         aria-label="Variable value"
                         className="h-7 min-w-0 flex-1 font-mono text-[11px]"
                       />
-                      <button
+                      <Pressable
                         type="button"
                         aria-label="Remove variable"
                         onClick={() => {
@@ -928,7 +928,7 @@ export function SetupTab({
                         className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
                       >
                         <Trash2 className="size-3" />
-                      </button>
+                      </Pressable>
                     </div>
                   ))}
                 </div>

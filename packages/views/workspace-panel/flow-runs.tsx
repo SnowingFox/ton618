@@ -26,7 +26,7 @@ import {
   type FlowStep,
   type PullRequestInfo,
 } from "@ton618/core";
-import { DotGridLoader, DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, toast } from "@ton618/ui";
+import { Pressable, DotGridLoader, DurationRoll, PreviewCard, PreviewCardContent, PreviewCardTrigger, cn, toast } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { IssueStatusGlyph } from "../entities";
 import { useNow } from "../machines/use-live-ui";
@@ -1001,13 +1001,13 @@ export function FlowRuns({
         </SortableContext>
         {!limit && finished.length > 0 && (
           <div className="flex flex-col gap-1 border-t-[0.5px] border-border-1 pt-2">
-            <button
+            <Pressable
               type="button"
               onClick={() => setShowFinished((v) => !v)}
               className="self-start rounded-md px-3 py-1 text-caption text-muted-foreground-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               {showFinished ? "Hide" : "Show"} {finished.length} finished
-            </button>
+            </Pressable>
             {showFinished && finished.map((f) => <div key={f.id}>{row(f)}</div>)}
           </div>
         )}

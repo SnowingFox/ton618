@@ -254,7 +254,7 @@ describe("step hover (TON-151)", () => {
       />,
     );
     // The issue row is a button that opens the issue.
-    expect(html).toContain('<button type="button" data-slot="step-issue" title="Open TON-95"');
+    expect(html).toContain('data-slot="step-issue" title="Open TON-95"');
     expect(html).toContain("TON-95");
     expect(html).toContain("Support HEIC uploads");
     expect(html).toContain("In progress");

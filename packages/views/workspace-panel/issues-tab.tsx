@@ -18,7 +18,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import {
-  Popover,
+  Pressable, Popover,
   PopoverContent,
   PopoverTrigger,
   Switch,
@@ -235,7 +235,7 @@ export function IssuesTab({
           ).map((pill) => {
             const active = scope === pill.id;
             return (
-              <button
+              <Pressable
                 key={pill.id}
                 type="button"
                 aria-pressed={active}
@@ -254,7 +254,7 @@ export function IssuesTab({
                     {assignedCount}
                   </span>
                 )}
-              </button>
+              </Pressable>
             );
           })}
         </div>
@@ -328,14 +328,14 @@ export function IssuesTab({
             className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
           />
           {search && (
-            <button
+            <Pressable
               type="button"
               aria-label="Clear search"
               onClick={() => setSearch("")}
               className="absolute right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
             >
               <X className="size-3" />
-            </button>
+            </Pressable>
           )}
         </div>
       )}
@@ -441,19 +441,19 @@ function FilterPopover({
         <div className="flex items-center justify-between px-1">
           <span className="text-caption font-medium text-foreground">Filter</span>
           {count > 0 && (
-            <button
+            <Pressable
               type="button"
               onClick={() => onChange(EMPTY_FILTERS)}
               className="cursor-pointer text-micro text-muted-foreground-2 hover:text-foreground"
             >
               Clear
-            </button>
+            </Pressable>
           )}
         </div>
         <div className="flex flex-col">
           <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Status</span>
           {ISSUE_STATUS_ORDER.map((st) => (
-            <button
+            <Pressable
               key={st}
               type="button"
               onClick={() => onChange({ ...filters, statuses: toggleIn(filters.statuses, st) })}
@@ -462,13 +462,13 @@ function FilterPopover({
               <IssueStatusIcon status={st} size={13} />
               <span className="flex-1">{ISSUE_STATUS_LABEL[st]}</span>
               {filters.statuses.has(st) && <Check className="size-3 text-muted-foreground-1" />}
-            </button>
+            </Pressable>
           ))}
         </div>
         <div className="flex flex-col">
           <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Priority</span>
           {ISSUE_PRIORITY_ORDER.map((p) => (
-            <button
+            <Pressable
               key={p}
               type="button"
               onClick={() => onChange({ ...filters, priorities: toggleIn(filters.priorities, p) })}
@@ -477,14 +477,14 @@ function FilterPopover({
               <PriorityBars priority={p} />
               <span className="flex-1">{ISSUE_PRIORITY_LABEL[p]}</span>
               {filters.priorities.has(p) && <Check className="size-3 text-muted-foreground-1" />}
-            </button>
+            </Pressable>
           ))}
         </div>
         {labelOptions.length > 0 && (
           <div className="flex flex-col">
             <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Labels</span>
             {labelOptions.map((l) => (
-              <button
+              <Pressable
                 key={l}
                 type="button"
                 onClick={() => onChange({ ...filters, labels: toggleIn(filters.labels, l) })}
@@ -493,7 +493,7 @@ function FilterPopover({
                 <span className="size-2 shrink-0 rounded-full bg-muted-foreground-3" />
                 <span className="min-w-0 flex-1 truncate">{l}</span>
                 {filters.labels.has(l) && <Check className="size-3 text-muted-foreground-1" />}
-              </button>
+              </Pressable>
             ))}
           </div>
         )}

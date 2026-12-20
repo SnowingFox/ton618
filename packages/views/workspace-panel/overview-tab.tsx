@@ -12,7 +12,7 @@ import {
   type ThreadStreamState,
 } from "@ton618/core";
 import {
-  DotGridLoader,
+  Pressable, DotGridLoader,
   SubagentStatusIndicator,
   TextShimmer,
   cn,
@@ -179,7 +179,7 @@ function ThreadSubagentRow({
     getSubagentStatusText(status);
 
   return (
-    <button
+    <Pressable
       type="button"
       onClick={() => onOpenSubagent(entry.task.taskId)}
       className="group/sub flex w-full cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
@@ -218,7 +218,7 @@ function ThreadSubagentRow({
           </span>
         )}
       </span>
-    </button>
+    </Pressable>
   );
 }
 
@@ -353,14 +353,14 @@ function ThreadOverview({
                 <span className="truncate">{inferredThreadNeedsYou.label}</span>
               </span>
               {inferredThreadNeedsYou.onJump && (
-                <button
+                <Pressable
                   type="button"
                   onClick={inferredThreadNeedsYou.onJump}
                   className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-card px-2 text-micro font-medium text-foreground transition-colors hover:bg-secondary"
                 >
                   <span>Jump</span>
                   <ArrowRight className="size-3" />
-                </button>
+                </Pressable>
               )}
             </div>
           </CollapsibleGroup>
@@ -419,13 +419,13 @@ function ThreadOverview({
           onToggle={() => toggle("subagents")}
           actions={
             subagents.ordered.length > 0 ? (
-              <button
+              <Pressable
                 type="button"
                 onClick={() => onOpenTab("subagent")}
                 className="cursor-pointer rounded-md px-1.5 py-0.5 text-micro text-muted-foreground-2 transition-colors hover:bg-card-hover hover:text-foreground"
               >
                 Inspect all
-              </button>
+              </Pressable>
             ) : undefined
           }
         />
@@ -460,7 +460,7 @@ function ThreadOverview({
                     ))}
                     {(hiddenCompletedSubagents > 0 || showAllCompleted) &&
                       subagents.completed.length > COMPLETED_SUBAGENTS_LIMIT && (
-                        <button
+                        <Pressable
                           type="button"
                           onClick={() => setShowAllCompleted((v) => !v)}
                           className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
@@ -468,7 +468,7 @@ function ThreadOverview({
                           {showAllCompleted
                             ? "Show less"
                             : `Show ${hiddenCompletedSubagents} more`}
-                        </button>
+                        </Pressable>
                       )}
                   </>
                 )}

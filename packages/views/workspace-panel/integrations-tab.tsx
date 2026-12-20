@@ -29,7 +29,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
@@ -83,9 +83,9 @@ function Retry({ what, retry }: { what: string; retry: () => void }) {
   return (
     <p role="alert" className="px-1.5 py-2 text-caption text-muted-foreground-2">
       Couldn’t load {what}.{" "}
-      <button type="button" className="cursor-pointer text-foreground hover:underline" onClick={retry}>
+      <Pressable type="button" className="cursor-pointer text-foreground hover:underline" onClick={retry}>
         Retry
-      </button>
+      </Pressable>
     </p>
   );
 }
@@ -212,7 +212,7 @@ function Connection(props: ConnectionProps) {
     <>
       <div className="flex items-center gap-1">
         {INTEGRATION_VIEWS.map((v) => (
-          <button
+          <Pressable
             key={v}
             type="button"
             aria-pressed={view === v}
@@ -220,7 +220,7 @@ function Connection(props: ConnectionProps) {
             className={cn(ACTION, "justify-center", VIEW_WIDTH[v], view === v && "bg-secondary text-foreground")}
           >
             {v}
-          </button>
+          </Pressable>
         ))}
         {view === "Conversations" && (
           <DropdownMenu>
@@ -247,13 +247,13 @@ function Connection(props: ConnectionProps) {
       ) : visible.length === 0 ? (
         <p className="px-1.5 py-2 text-caption text-muted-foreground-2">
           No matches.{" "}
-          <button
+          <Pressable
             type="button"
             className="cursor-pointer text-foreground hover:underline"
             onClick={() => setFilter("all")}
           >
             Show all
-          </button>
+          </Pressable>
         </p>
       ) : (
         <Paged key={filter} list={visible} slot="integration-conversations">
@@ -284,13 +284,13 @@ const VIEW_WIDTH: Record<IntegrationView, string> = {
 function ShowMore({ remaining, onMore }: { remaining: number; onMore: () => void }) {
   if (remaining <= 0) return null;
   return (
-    <button
+    <Pressable
       type="button"
       onClick={onMore}
       className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
     >
       Show {Math.min(remaining, INTEGRATION_PAGE_SIZE)} more
-    </button>
+    </Pressable>
   );
 }
 
@@ -383,14 +383,14 @@ function Progress({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
                 return issue ? (
                   <IssueLine key={code} issue={issue} onOpenIssue={onOpenIssue} />
                 ) : (
-                  <button
+                  <Pressable
                     key={code}
                     type="button"
                     className="block w-full cursor-pointer rounded-md px-1.5 py-1.5 text-left font-mono text-caption hover:bg-secondary/50"
                     onClick={() => onOpenIssue(code)}
                   >
                     {code}
-                  </button>
+                  </Pressable>
                 );
               }}
             </Paged>
@@ -510,7 +510,7 @@ function FinishedRow({
   }
   const { issue } = item;
   return (
-    <button
+    <Pressable
       type="button"
       onClick={() => onOpenIssue(issue)}
       className="flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary/50"
@@ -526,7 +526,7 @@ function FinishedRow({
         </span>
       </span>
       {age}
-    </button>
+    </Pressable>
   );
 }
 
@@ -587,7 +587,7 @@ function Finished({ botId, provider, data, onNavigateThread, onOpenIssue }: Conn
 
 function IssueLine({ issue, onOpenIssue }: { issue: Issue; onOpenIssue: (issue: Issue) => void }) {
   return (
-    <button
+    <Pressable
       type="button"
       onClick={() => onOpenIssue(issue)}
       className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-secondary/50"
@@ -598,7 +598,7 @@ function IssueLine({ issue, onOpenIssue }: { issue: Issue; onOpenIssue: (issue: 
       />
       <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">{issue.code}</span>
       <span className="min-w-0 flex-1 truncate text-label text-foreground">{issue.title}</span>
-    </button>
+    </Pressable>
   );
 }
 

@@ -10,7 +10,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   Input,
   Popover,
   PopoverContent,
@@ -68,7 +68,7 @@ export function RecruitPopover({
   const trigger = iconOnly ? (
     <PanelIconButton aria-label="Recruit a thread" title="Recruit a thread" />
   ) : (
-    <button type="button" className={TEXT_TRIGGER_CLASS} />
+    <Pressable type="button" className={TEXT_TRIGGER_CLASS} />
   );
 
   return (
@@ -99,7 +99,7 @@ export function RecruitPopover({
             <div className="px-2 py-3 text-micro text-muted-foreground-3">No threads to recruit</div>
           ) : (
             candidates.map((t) => (
-              <button
+              <Pressable
                 key={t.id}
                 type="button"
                 disabled={recruit.isPending}
@@ -130,7 +130,7 @@ export function RecruitPopover({
                 <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
                   {t.captainId ? "Other crew" : formatRelativeTime(t.lastActivityAt)}
                 </span>
-              </button>
+              </Pressable>
             ))
           )}
         </div>
@@ -218,7 +218,7 @@ export function SpawnCrewPopover({
   const trigger = iconOnly ? (
     <PanelIconButton aria-label="Spawn crew thread" title="Spawn crew thread" />
   ) : (
-    <button
+    <Pressable
       type="button"
       className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-button px-1.5 text-micro font-medium text-foreground shadow-plate transition-colors hover:bg-button-hover"
     />

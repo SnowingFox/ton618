@@ -18,7 +18,7 @@ import {
   type Thread,
   type TurnAttachment,
 } from "@ton618/core";
-import { cn, toast } from "@ton618/ui";
+import { Pressable, cn, toast } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
 import { isCheckoutPreparing } from "../thread/checkout-status-model";
@@ -321,14 +321,14 @@ export function SideThreadDivider({
         <GitFork aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />
         <span className="shrink-0">Side thread of</span>
         {parent ? (
-          <button
+          <Pressable
             type="button"
             onClick={onOpenParent}
             title={parent.title}
             className="min-w-0 cursor-pointer truncate text-[var(--text-link)] outline-none hover:underline focus-visible:underline"
           >
             {parent.title || parent.code || "the main thread"}
-          </button>
+          </Pressable>
         ) : (
           <span className="inline-block h-3 w-24 animate-pulse rounded-sm bg-secondary" />
         )}
