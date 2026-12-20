@@ -88,42 +88,132 @@ func (s *Service) recordRefusedCreate(
 	return row
 }
 
-// retireFailedBootstrap immediately kills and retires a freshly created sandbox whose bootstrap
-// failed, freeing billing, MaxRunning slots, and thread ownership (TON-272).
+// killProviderRef best-effort terminates providerRef at e.driver with a bounded timeout.
+func (s *Service) killProviderRef(ctx context.Context, r db.CloudSandboxRow, e *svcEntry, providerRef, op string) {
+	if e == nil || e.driver == nil || providerRef == "" {
+		return
+	}
+	kctx, kcancel := context.WithTimeout(ctx, 15*time.Second)
+	defer kcancel()
+	if _, kerr := e.driver.Kill(kctx, CallMeta{RequestID: r.RequestID}, providerRef); kerr != nil {
+		s.logSandbox(r, "%s: %v", op, kerr)
+	}
+}
+
+// retireFailedBootstrap immediately kills and retires a sandbox whose bootstrap failed, freeing
+// billing, MaxRunning slots, cached connection, live node, and thread ownership (TON-272).
 func (s *Service) retireFailedBootstrap(r db.CloudSandboxRow, e *svcEntry, providerRef, detail string) {
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	unlockOp := s.lockSandboxOp(r.ID)
+	cur, cerr := s.db.GetCloudSandbox(cleanupCtx, r.ID)
+	if cerr == nil && cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID)) {
+		unlockOp()
+		return
+	}
 	s.releaseLease(r.ID)
-	end := s.now()
-	reason := protocol.CloudEndCreateFailed
-	_, err := s.forceTransition(cleanupCtx, r.ID, protocol.CloudSandboxKilled,
-		db.CloudSandboxPatch{
-			EndedAt:          &end,
-			EndReason:        &reason,
-			BusyHolder:       strp(""),
-			ExpiresAt:        nilTime(),
-			AgentConnectedAt: nilTime(),
-			Error:            strp(detail),
-		},
-		&db.CloudEventRow{
-			Type:      protocol.CloudEventKilled,
-			Reason:    reason,
-			ActorKind: protocol.CloudActorSystem,
-			Data:      map[string]any{"detail": detail},
-		})
-	if err != nil {
-		s.logSandbox(r, "retire failed bootstrap: %v", err)
+	if cerr != nil || !cur.State.Terminal() {
+		end := s.now()
+		if cerr == nil && cur.State == protocol.CloudSandboxRunning {
+			s.meter(cleanupCtx, cur, end)
+		}
+		reason := protocol.CloudEndCreateFailed
+		_, err := s.forceTransition(cleanupCtx, r.ID, protocol.CloudSandboxKilled,
+			db.CloudSandboxPatch{
+				EndedAt:          &end,
+				EndReason:        &reason,
+				BusyHolder:       strp(""),
+				ExpiresAt:        nilTime(),
+				AgentConnectedAt: nilTime(),
+				Error:            strp(detail),
+			},
+			&db.CloudEventRow{
+				Type:      protocol.CloudEventKilled,
+				Reason:    reason,
+				ActorKind: protocol.CloudActorSystem,
+				Data:      map[string]any{"detail": detail},
+			})
+		if err != nil {
+			s.logSandbox(r, "retire failed bootstrap: %v", err)
+		}
 	}
 	unlockOp()
 
 	s.teardownNode(cleanupCtx, r.ID)
-	if e != nil && e.driver != nil && providerRef != "" {
-		kctx, kcancel := context.WithTimeout(cleanupCtx, 15*time.Second)
-		defer kcancel()
-		if _, kerr := e.driver.Kill(kctx, CallMeta{RequestID: r.RequestID}, providerRef); kerr != nil {
-			s.logSandbox(r, "kill after failed bootstrap: %v", kerr)
+	s.killProviderRef(cleanupCtx, r, e, providerRef, "kill after failed bootstrap")
+}
+
+// cleanupFailedPausedResume cleans up after a paused/pausing/resuming sandbox's provider Connect
+// succeeded but the DB transition to 'running' or daemon bootstrap failed (TON-272 / YM-1).
+// Uses an independent bounded context so caller cancellation cannot abort cleanup: tears down
+// cached conn & node, and either pauses & restores 'paused' (when !forceRetire and Pause is
+// supported) or retires & kills the sandbox so no billed running sandbox or MaxRunning slot leaks.
+func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, providerRef, detail string, forceRetire bool) {
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	fresh, gerr := s.db.GetCloudSandbox(cleanupCtx, r.ID)
+	if gerr == nil && fresh.State == protocol.CloudSandboxRunning && (fresh.BusyHolder != "" || s.Busy(r.ID)) {
+		return
+	}
+	s.releaseLease(r.ID)
+	s.teardownNode(cleanupCtx, r.ID)
+
+	if gerr == nil && (fresh.State.Terminal() || fresh.State == protocol.CloudSandboxKilling) {
+		s.killProviderRef(cleanupCtx, r, e, providerRef, "kill after failed resume")
+		return
+	}
+
+	if !forceRetire && e != nil && e.driver != nil && e.driver.Capabilities().Pause && providerRef != "" {
+		pctx, pcancel := context.WithTimeout(cleanupCtx, 15*time.Second)
+		pr, pres, perr := e.driver.Pause(pctx, CallMeta{RequestID: r.RequestID}, providerRef)
+		pcancel()
+		if perr == nil {
+			unlockOp := s.lockSandboxOp(r.ID)
+			cur, cerr := s.db.GetCloudSandbox(cleanupCtx, r.ID)
+			if cerr == nil && (cur.State.Terminal() || cur.State == protocol.CloudSandboxKilling) {
+				unlockOp()
+				s.killProviderRef(cleanupCtx, r, e, providerRef, "kill after concurrent end during resume cleanup")
+				return
+			}
+			if cerr == nil && cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID)) {
+				unlockOp()
+				return
+			}
+			if cerr == nil {
+				s.releaseLease(r.ID)
+				now := s.now()
+				if cur.State == protocol.CloudSandboxRunning {
+					s.meter(cleanupCtx, cur, now)
+				}
+				exp := now.Add(s.cfg.PausedRetention)
+				_, terr := s.transition(cleanupCtx, cur, protocol.CloudSandboxPaused,
+					db.CloudSandboxPatch{
+						PauseMode:        strp(pr.Mode),
+						PausedAt:         timepp(&now),
+						ExpiresAt:        timepp(&exp),
+						BusyHolder:       strp(""),
+						AgentConnectedAt: nilTime(),
+					},
+					&db.CloudEventRow{
+						Type:              protocol.CloudEventPaused,
+						ActorKind:         protocol.CloudActorSystem,
+						Reason:            "resume_failed",
+						RequestID:         r.RequestID,
+						ProviderRequestID: pres.ProviderRequestID,
+						Data:              map[string]any{"pause_mode": pr.Mode, "error": detail},
+					})
+				unlockOp()
+				if terr == nil {
+					s.teardownNode(cleanupCtx, r.ID)
+					return
+				}
+			} else {
+				unlockOp()
+			}
 		}
 	}
+
+	s.retireFailedBootstrap(r, e, providerRef, detail)
 }

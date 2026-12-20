@@ -661,12 +661,18 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		}
 	}
 	if err != nil {
+		if wasPaused {
+			s.cleanupFailedPausedResume(r, e, conn.Ref, err.Error(), false)
+		}
 		return nil, err
 	}
 	s.setConn(r.ID, conn)
 	started := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: wasPaused, Reused: !wasPaused}
-	if err := s.bootstrap(ctx, req, started); err != nil {
-		return nil, err
+	if berr := s.bootstrap(ctx, req, started); berr != nil {
+		if wasPaused {
+			s.cleanupFailedPausedResume(r, e, conn.Ref, berr.Error(), ctx.Err() == nil)
+		}
+		return nil, berr
 	}
 	return started, nil
 }
