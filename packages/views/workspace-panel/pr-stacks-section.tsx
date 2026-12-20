@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  safeHttpUrl,
   usePlatform,
   type PullRequestInfo,
   type PullRequestState,
@@ -133,22 +134,18 @@ function PRRow({ pr }: { pr: PullRequestInfo }): React.JSX.Element {
   const layer = stackChip(pr);
   const age = formatRelativeTime(pr.updatedAt);
 
+  const safeUrl = safeHttpUrl(pr.url);
+
   const handleOpen = (e: React.MouseEvent) => {
     e.preventDefault();
-    void platform.openExternal(pr.url);
+    if (safeUrl) void platform.openExternal(safeUrl);
   };
 
-  return (
-    <a
-      href={pr.url}
-      target="_blank"
-      rel="noreferrer"
-      onClick={handleOpen}
-      title={pr.headBranch ? `${pr.baseBranch ? `${pr.baseBranch} ← ` : ""}${pr.headBranch}` : undefined}
-      data-slot="pr-stack-row"
-      data-pr-state={state}
-      className="group/pr flex min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/60 focus-visible:bg-secondary/60"
-    >
+  const rowTitle = pr.headBranch ? `${pr.baseBranch ? `${pr.baseBranch} ← ` : ""}${pr.headBranch}` : undefined;
+  const rowClass =
+    "group/pr flex min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/60 focus-visible:bg-secondary/60";
+  const rowBody = (
+    <>
       <Tooltip>
         <TooltipTrigger render={<span className="mt-px flex h-[18px] shrink-0 items-center" />}>
           <Icon className={cn("size-3.5 shrink-0", iconClass)} aria-hidden="true" />
@@ -196,6 +193,34 @@ function PRRow({ pr }: { pr: PullRequestInfo }): React.JSX.Element {
           )}
         </span>
       </span>
+    </>
+  );
+
+  if (!safeUrl) {
+    return (
+      <div
+        title={rowTitle}
+        data-slot="pr-stack-row"
+        data-pr-state={state}
+        className={rowClass}
+      >
+        {rowBody}
+      </div>
+    );
+  }
+
+  return (
+    <a
+      href={safeUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={handleOpen}
+      title={rowTitle}
+      data-slot="pr-stack-row"
+      data-pr-state={state}
+      className={rowClass}
+    >
+      {rowBody}
     </a>
   );
 }

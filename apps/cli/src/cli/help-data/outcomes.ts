@@ -20,7 +20,7 @@ export const OUTCOMES_GROUP_COMMAND: HelpCommand = {
     ["outcomes set-tasks <OC-n> --task 'key:Title:effect:cost' ... [--after key=dep,dep]", 'The task plan, kept as a flow (crew join with --flow --step); mark tasks that wait on others'],
     ["outcomes request-budget <OC-n> --amount N --reason '...'", 'Captain: ask for more budget once running or paused on budget'],
     ["outcomes complete <OC-n> --report '...' [--evidence <url|path> ...]", 'Captain: the acceptance report (fills the completion card of a one-time goal at its target; the owner confirms)'],
-    ['outcomes readings <OC-n> [--edit <id> <value>] [--delete <id>]', 'List, edit or delete readings'],
+    ['outcomes readings <OC-n> [--edit <id> <value>] [--delete <id> [--yes]]', 'List, edit or delete readings'],
     ['outcomes link|unlink <OC-n> --thread <TH-n> | --issue <code>', 'Attach work done for it outside the plan'],
     ['outcomes update <OC-n> [--title] [--unit] [--kind] [--cadence] [--target] [--proof] [--machine] [--models]', 'Adjust the goal or measuring method'],
     ['outcomes dismiss|pause|resume|stop <OC-n>', 'Owner decisions (the cards do the same); stop keeps the history'],

@@ -33,6 +33,7 @@ import { PersonAvatar } from "../automations/person-avatar";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import { MemberSearchList } from "./workstream-members";
+import { useWorkstreamMemberEditor } from "./workstream-member-queue";
 import { membersLabel } from "./workstream-model";
 
 const MAX_HEADER_AVATARS = 3;
@@ -152,15 +153,31 @@ function WorkstreamPeopleDialog({
   );
   const memberIds = React.useMemo(() => new Set(members.map((m) => m.userId)), [members]);
   const invitable = (workspaceMembers.data ?? []).filter((m) => m.userId !== ws.createdByUserId);
-  const editorIds = members.filter((m) => !m.owner).map((m) => m.userId);
+  const serverEditorIds = React.useMemo(
+    () => members.filter((m) => !m.owner).map((m) => m.userId),
+    [members],
+  );
+  const { activeEditorIds, toggle: toggleMember, remove: removeMember } =
+    useWorkstreamMemberEditor({
+      workstreamId: ws.id,
+      serverEditorIds,
+      save: (ids, callbacks) =>
+        setMembers.mutate(
+          { id: ws.id, userIds: ids },
+          { onSuccess: () => callbacks.onSuccess(), onError: callbacks.onError },
+        ),
+      onError: (err) => toast.error(err.message || "Could not change who's in it"),
+    });
+  const pickedIds = React.useMemo(() => {
+    const next = new Set(activeEditorIds);
+    if (ws.createdByUserId) next.add(ws.createdByUserId);
+    for (const m of members) {
+      if (m.owner) next.add(m.userId);
+    }
+    return next;
+  }, [activeEditorIds, members, ws.createdByUserId]);
   const amMember = Boolean(viewerId && memberIds.has(viewerId));
   const amOwner = viewerId === ws.createdByUserId;
-
-  const save = (ids: string[]) =>
-    setMembers.mutate(
-      { id: ws.id, userIds: ids },
-      { onError: (err) => toast.error(err.message || "Could not change who's in it") },
-    );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -190,10 +207,8 @@ function WorkstreamPeopleDialog({
               <PopoverContent align="end" className="w-72 gap-1 p-1.5 flat-overlay">
                 <MemberSearchList
                   members={invitable}
-                  picked={memberIds}
-                  onToggle={(id) =>
-                    save(memberIds.has(id) ? editorIds.filter((x) => x !== id) : [...editorIds, id])
-                  }
+                  picked={pickedIds}
+                  onToggle={toggleMember}
                 />
               </PopoverContent>
             </Popover>
@@ -229,7 +244,7 @@ function WorkstreamPeopleDialog({
               member={member}
               isYou={member.userId === viewerId}
               canRemove={Boolean(ws.canManageMembers && !member.owner)}
-              onRemove={() => save(editorIds.filter((x) => x !== member.userId))}
+              onRemove={() => removeMember(member.userId)}
             />
           ))}
         </ul>

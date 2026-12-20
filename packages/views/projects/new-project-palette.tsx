@@ -4,7 +4,7 @@ import {
   useTargetBranches,
   type ExecutionTarget,
 } from "@ton618/core";
-import { Input, Kbd, Pressable, Skeleton, SpinningLoader, cn } from "@ton618/ui";
+import { DotGridLoader, Input, Kbd, Pressable, Skeleton, cn } from "@ton618/ui";
 import { basenameOfPath, type NewProjectSource } from "./new-project-model";
 
 /** ton618's own clones on a device live here (TON-77); ~ is expanded on the device. */
@@ -212,7 +212,7 @@ export function PrimaryButton({
       // in foreground text, with a hairline that shows on hover and keyboard focus.
       className="inline-flex h-7 max-w-[60%] cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] border-transparent px-2 text-caption font-medium text-foreground transition-colors outline-none hover:border-border-2 hover:bg-row-hover focus-visible:border-border-2 focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-40 max-sm:h-10 max-sm:max-w-none max-sm:flex-1 max-sm:justify-center max-sm:border-border-2"
     >
-      {pending && <SpinningLoader size={11} />}
+      {pending && <DotGridLoader size={10} label="Working" />}
       <span className="truncate">{children}</span>
       <Kbd className="max-sm:hidden">{shortcut}</Kbd>
     </Pressable>

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, type QueryCacheNotifyEvent } from "@tanstack/react-query";
 import type { FleetSummary } from "../protocol/fleet";
 import type { Thread, ThreadDetail } from "../protocol/targets";
 import { queryKeys } from "./keys";
 import {
   countWorkingThreads,
   helloDisagreesWithDetail,
+  isLiveStatusCacheEvent,
+  isLiveStatusQueryKey,
   isThreadStatusWorking,
   readThreadLiveStatus,
   readThreadLiveStatuses,
@@ -118,5 +120,88 @@ describe("readThreadLiveStatuses (TON-151: a flow's crew threads at once)", () =
       ["c", "idle"],
     ]);
     assert.equal(readThreadLiveStatuses(undefined, ["a"]).size, 0);
+  });
+});
+
+describe("QueryCache.subscribe filtering (TON-307)", () => {
+  it("matches only live-status query keys and scopes thread detail keys to watched ids", () => {
+    assert.equal(isLiveStatusQueryKey(queryKeys.threads.list(), "thr-1"), true);
+    assert.equal(isLiveStatusQueryKey(queryKeys.threads.sideThreads("thr-p"), "thr-1"), true);
+    assert.equal(isLiveStatusQueryKey(queryKeys.threads.detail("thr-1"), "thr-1"), true);
+    assert.equal(isLiveStatusQueryKey(queryKeys.threads.detail("thr-2"), "thr-1"), false);
+    assert.equal(
+      isLiveStatusQueryKey(queryKeys.threads.detail("thr-2"), new Set(["thr-1", "thr-2"])),
+      true,
+    );
+    assert.equal(isLiveStatusQueryKey(queryKeys.fleet.summary(), "thr-1"), true);
+    assert.equal(isLiveStatusQueryKey(queryKeys.captains.all, "thr-1"), true);
+    assert.equal(isLiveStatusQueryKey(queryKeys.captains.crew("cap-1"), "thr-1"), true);
+
+    // Unrelated query keys (including non-status sub-keys under threads/captains) are ignored.
+    assert.equal(isLiveStatusQueryKey(queryKeys.threads.git("thr-1"), "thr-1"), false);
+    assert.equal(isLiveStatusQueryKey(queryKeys.threads.context("thr-1"), "thr-1"), false);
+    assert.equal(isLiveStatusQueryKey(queryKeys.threads.prs("thr-1"), "thr-1"), false);
+    assert.equal(isLiveStatusQueryKey(queryKeys.captains.crewUsage("cap-1"), "thr-1"), false);
+    assert.equal(isLiveStatusQueryKey(queryKeys.projects.all, "thr-1"), false);
+    assert.equal(isLiveStatusQueryKey(queryKeys.issues.list(), "thr-1"), false);
+    assert.equal(isLiveStatusQueryKey(queryKeys.drive.summary("cap-1"), "thr-1"), false);
+  });
+
+  it("ignores observer lifecycle events, empty added queries, and non-data actions", () => {
+    const client = new QueryClient();
+    const events: QueryCacheNotifyEvent[] = [];
+    const unsub = client.getQueryCache().subscribe((ev) => {
+      events.push(ev);
+    });
+
+    // Unrelated query update.
+    client.setQueryData(queryKeys.projects.all, [{ id: "p1" }]);
+    // Another thread's detail update.
+    client.setQueryData<ThreadDetail>(queryKeys.threads.detail("thr-other"), {
+      thread: { ...thread("running"), id: "thr-other" },
+    } as unknown as ThreadDetail);
+    // Invalidate & observer-style events should not trigger live-status changes.
+    void client.invalidateQueries({ queryKey: queryKeys.threads.detail("thr-1") });
+
+    assert.equal(
+      events.some((ev) => isLiveStatusCacheEvent(ev, "thr-1")),
+      false,
+    );
+
+    // Synthetic observerAdded / empty added events (which fire during render) are ignored.
+    const detailQuery = client.getQueryCache().build(client, {
+      queryKey: queryKeys.threads.detail("thr-1"),
+    });
+    assert.equal(
+      isLiveStatusCacheEvent(
+        { type: "observerAdded", query: detailQuery, observer: {} as never },
+        "thr-1",
+      ),
+      false,
+    );
+    assert.equal(
+      isLiveStatusCacheEvent({ type: "added", query: detailQuery }, "thr-1"),
+      false,
+    );
+
+    // Updating the watched thread's detail DOES match.
+    events.length = 0;
+    client.setQueryData<ThreadDetail>(queryKeys.threads.detail("thr-1"), {
+      thread: thread("running"),
+      liveActive: true,
+    } as unknown as ThreadDetail);
+    assert.equal(
+      events.some((ev) => isLiveStatusCacheEvent(ev, "thr-1")),
+      true,
+    );
+
+    // Removing the watched query DOES match.
+    events.length = 0;
+    client.removeQueries({ queryKey: queryKeys.threads.detail("thr-1") });
+    assert.equal(
+      events.some((ev) => isLiveStatusCacheEvent(ev, "thr-1")),
+      true,
+    );
+    unsub();
   });
 });

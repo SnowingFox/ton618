@@ -1,6 +1,7 @@
 import * as React from "react";
 import { GitPullRequest } from "lucide-react";
 import {
+  safeHttpUrl,
   usePlatform,
   type CaptainAvatar as CaptainAvatarValue,
   type Issue,
@@ -196,17 +197,18 @@ export function IssueHoverCardBody({
             </span>
           )}
 
-          {linkedPRs.slice(0, 4).map((item) =>
-            item.url ? (
+          {linkedPRs.slice(0, 4).map((item) => {
+            const safeUrl = safeHttpUrl(item.url);
+            return safeUrl ? (
               <a
                 key={item.key}
-                href={item.url}
+                href={safeUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  onOpenExternal(item.url!);
+                  onOpenExternal(safeUrl);
                 }}
                 className="inline-flex cursor-pointer items-center gap-1 font-mono text-micro text-[var(--text-link)] tabular-nums outline-none hover:underline"
               >
@@ -227,8 +229,8 @@ export function IssueHoverCardBody({
                 />
                 <span>{item.label}</span>
               </span>
-            ),
-          )}
+            );
+          })}
           {linkedPRs.length > 4 && (
             <span className="text-micro text-muted-foreground-3 tabular-nums">
               +{linkedPRs.length - 4}
@@ -296,10 +298,11 @@ export function IssueEntityChip({
             ? `${repoShort}#${link.prNumber}`
             : `#${link.prNumber}`
           : "PR";
-      const key = link.prUrl || `${link.repo ?? ""}#${link.prNumber ?? link.id}`;
+      const safeUrl = safeHttpUrl(link.prUrl);
+      const key = safeUrl || `${link.repo ?? ""}#${link.prNumber ?? link.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ key, label, url: link.prUrl });
+      out.push({ key, label, url: safeUrl ?? undefined });
     }
     return out;
   }, [issue.links]);
@@ -322,7 +325,8 @@ export function IssueEntityChip({
 
   const handleOpenExternal = (url: string) => {
     setOpen(false);
-    void platform.openExternal(url);
+    const safeUrl = safeHttpUrl(url);
+    if (safeUrl) void platform.openExternal(safeUrl);
   };
 
   return (

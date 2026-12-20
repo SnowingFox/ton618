@@ -602,6 +602,51 @@ describe("flat hover card bodies", () => {
     expect(html).toContain("border-t-[0.5px] border-border-1/70");
     expect(html).not.toContain("bg-success/12");
   });
+
+  test("IssueHoverCardBody, PRHoverCardBody, and PREntityChip drop non-http(s) prUrl schemes", () => {
+    const issueHtml = renderToStaticMarkup(
+      React.createElement(IssueHoverCardBody, {
+        issue: makeIssue(),
+        linkedThreads: [],
+        linkedPRs: [
+          { key: "bad-js", label: "repo#1", url: "javascript:alert(1)" },
+          { key: "bad-data", label: "repo#2", url: "data:text/html,<script>alert(1)</script>" },
+          { key: "ok", label: "repo#3", url: "https://github.com/acme/repo/pull/3" },
+        ],
+        onNavigateThread: () => undefined,
+        onOpenExternal: () => undefined,
+      }),
+    );
+    expect(issueHtml).not.toContain("javascript:");
+    expect(issueHtml).not.toContain("data:text/html");
+    expect(issueHtml).toContain("repo#1");
+    expect(issueHtml).toContain("repo#2");
+    expect(issueHtml).toContain('href="https://github.com/acme/repo/pull/3"');
+
+    const unsafePr: PullRequestInfo = {
+      number: 9,
+      repo: "ton618",
+      title: "Untrusted PR",
+      url: "javascript:alert(document.cookie)",
+      state: "open",
+    };
+    const prCardHtml = renderToStaticMarkup(
+      React.createElement(PRHoverCardBody, {
+        pr: unsafePr,
+        onOpenExternal: () => undefined,
+      }),
+    );
+    expect(prCardHtml).not.toContain("javascript:");
+    expect(prCardHtml).not.toContain("href=");
+    expect(prCardHtml).not.toContain("Open on GitHub");
+    expect(prCardHtml).toContain("Untrusted PR");
+
+    const prChipHtml = renderWithCore(
+      React.createElement(PREntityChip, { pr: unsafePr }),
+    );
+    expect(prChipHtml).not.toContain("javascript:");
+    expect(prChipHtml).not.toContain("href=");
+  });
 });
 
 describe("resolveIssueAssignee", () => {

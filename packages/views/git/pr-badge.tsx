@@ -6,7 +6,7 @@ import {
   GitPullRequestDraft,
   Layers,
 } from "lucide-react";
-import { usePlatform, type PullRequestInfo, type PullRequestState } from "@ton618/core";
+import { safeHttpUrl, usePlatform, type PullRequestInfo, type PullRequestState } from "@ton618/core";
 import { Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { formatPRLabel } from "./pr-refs";
 
@@ -159,32 +159,44 @@ export function PullRequestBadge({
   );
   const stackLabel = hasStack ? `${pr.stackPosition}/${pr.stackSize}` : null;
   const text = formatPRLabel(pr, compact);
+  const safeUrl = safeHttpUrl(pr.url);
 
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    void platform.openExternal(pr.url);
+    if (safeUrl) void platform.openExternal(safeUrl);
   };
+
+  const triggerClass = cn(
+    "inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono tabular-nums outline-none transition-colors",
+    safeUrl && "cursor-pointer",
+    variant === "pill"
+      ? "h-6 rounded-md border-[0.5px] border-border-1 bg-secondary/50 px-1.5 text-[11.5px] text-foreground/85 hover:border-border-2 hover:bg-secondary hover:text-foreground"
+      : "rounded-sm px-0.5 text-[11.5px] text-muted-foreground-2 hover:text-foreground hover:underline",
+    className,
+  );
 
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <a
-            href={pr.url}
-            target="_blank"
-            rel="noreferrer"
-            onClick={handleClick}
-            data-slot="pr-badge"
-            data-pr-state={pr.state}
-            className={cn(
-              "inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap font-mono tabular-nums outline-none transition-colors",
-              variant === "pill"
-                ? "h-6 rounded-md border-[0.5px] border-border-1 bg-secondary/50 px-1.5 text-[11.5px] text-foreground/85 hover:border-border-2 hover:bg-secondary hover:text-foreground"
-                : "rounded-sm px-0.5 text-[11.5px] text-muted-foreground-2 hover:text-foreground hover:underline",
-              className,
-            )}
-          />
+          safeUrl ? (
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleClick}
+              data-slot="pr-badge"
+              data-pr-state={pr.state}
+              className={triggerClass}
+            />
+          ) : (
+            <span
+              data-slot="pr-badge"
+              data-pr-state={pr.state}
+              className={triggerClass}
+            />
+          )
         }
       >
         <Icon aria-hidden="true" className={cn("size-3 shrink-0", iconClass)} />

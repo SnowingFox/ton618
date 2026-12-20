@@ -15,6 +15,7 @@ import { optInt, optList, optString } from '../cli/args';
 import { SilentError } from '../errors';
 import { resolveCaptainRef, type GlobalCliOptions, type TonCommandRuntime } from '../runtime';
 import { formatRelativeTime, truncate } from '../ui/format';
+import { runOutcomeReadings } from './outcome-readings';
 
 export type OutcomesCommandOptions = GlobalCliOptions & {
   metric?: string;
@@ -54,6 +55,8 @@ export type OutcomesCommandOptions = GlobalCliOptions & {
   range?: string;
   edit?: string;
   delete?: string;
+  yes?: boolean;
+  y?: boolean;
   limit?: number | string;
 };
 
@@ -76,7 +79,7 @@ Commands (the captain's sequence):
           with --flow --step). Mark only real dependencies; independent tasks run in parallel.
   request-budget <OC-n> --amount N --reason '...'   More budget (paused, or running low)
   complete <OC-n> --report '...' [--evidence <url|path> ...]   Acceptance report (the owner confirms)
-  readings <OC-n> [--edit <id> <value>] [--delete <id>]
+  readings <OC-n> [--edit <id> <value>] [--delete <id> [--yes]]
   link <OC-n> --thread <TH-n> | --issue <code> [--unlink]
   update <OC-n> [--title] [--unit] [--kind] [--cadence] [--proof] [--machine] [--models]
 
@@ -644,38 +647,18 @@ export const runOutcomesCommand = async (
     }
 
     case 'readings': {
-      const ref = outcomeRef(rest[0], 'readings <OC-n> [--edit <id> <value>] [--delete <id>]');
-      const editId = optString(options.edit);
-      const delId = optString(options.delete);
-      if (editId || delId) {
-        const id = (editId ?? delId)!;
-        const detail = await withApiHints(hints(ref), () => client.getOutcome(ref));
-        const match = detail.readings.find((r) => r.id === id || r.id.startsWith(id));
-        if (!match) throw new SilentError(`No reading ${id} on ${ref}`);
-        if (delId) {
-          await client.editOutcomeReading(detail.outcome.id, match.id, { delete: true });
-          writeLine(runtime, `Deleted reading ${match.id.slice(0, 8)}`);
-          return 0;
-        }
-        const value = parseNumber(rest[1], '<value>');
-        await client.editOutcomeReading(detail.outcome.id, match.id, { value, note: optString(options.note) });
-        writeLine(runtime, `Edited reading ${match.id.slice(0, 8)}`);
-        return 0;
-      }
-      const detail = await withApiHints(hints(ref), () => client.getOutcome(ref));
-      const list = readingsInRange(detail.readings, optString(options.range) ?? 'all', now);
-      if (isJsonMode(options)) {
-        writeJson(runtime, list);
-        return 0;
-      }
-      if (list.length === 0) {
-        writeLine(runtime, `No readings on ${ref} yet.`);
-        return 0;
-      }
-      for (const r of list) {
-        writeLine(runtime, `${r.id.slice(0, 8)}  ${r.measuredAt.slice(0, 16).replace('T', ' ')}  ${fmtValue(r.value, detail.outcome.unit).padEnd(12)} ${r.note ?? ''}`);
-      }
-      return 0;
+      const ref = outcomeRef(rest[0], 'readings <OC-n> [--edit <id> <value>] [--delete <id> [--yes]]');
+      return runOutcomeReadings({
+        client,
+        runtime,
+        options,
+        ref,
+        valueArg: rest[1],
+        now,
+        formatValue: fmtValue,
+        filterByRange: readingsInRange,
+        parseValue: parseNumber,
+      });
     }
 
     case 'set-goal':
@@ -853,6 +836,7 @@ export const registerOutcomesCommand = (cli: CAC, runtime: TonCommandRuntime): v
     .option('--range <r>', '7d | 30d | 90d | all (show, readings)')
     .option('--edit <readingId>', 'Edit a reading (readings)')
     .option('--delete <readingId>', 'Delete a reading (readings)')
+    .option('-y, --yes', 'Skip delete confirmation (readings --delete; required with --ai or without a TTY)')
     .option('--limit <n>', 'Max outcomes (list)')
     .action((args: string[] | undefined, options: OutcomesCommandOptions) =>
       runOutcomesCommand((args ?? []).map(String), options, runtime)

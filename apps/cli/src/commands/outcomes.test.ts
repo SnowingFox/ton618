@@ -394,4 +394,118 @@ describe('ton outcomes', () => {
     expect(code).not.toBe(0);
     expect(stripAnsi(output.stderr + output.stdout)).toContain("agents can't decide on outcomes");
   });
+
+  test('readings --edit and --delete reject ambiguous prefixes and require confirmation / --yes on delete (TON-308)', async () => {
+    const detailWithSharedPrefix: OutcomeDetail = {
+      ...DETAIL,
+      readings: [
+        { id: 'abc11111-0000-4000-8000-000000000001', value: 7.9, measuredAt: '2026-12-02T09:00:00Z' },
+        { id: 'abc12222-0000-4000-8000-000000000002', value: 6.9, measuredAt: '2026-12-09T09:00:00Z' },
+        { id: 'def99999-0000-4000-8000-000000000003', value: 5.9, measuredAt: '2026-12-16T09:00:00Z' },
+      ],
+    };
+
+    const handler = ({ method, path }: { method: string; path: string }) => {
+      if (method === 'GET' && path === '/api/outcomes/OC-1') {
+        return { status: 200, body: detailWithSharedPrefix };
+      }
+      if (
+        (method === 'PATCH' || method === 'DELETE') &&
+        path.startsWith('/api/outcomes/oc-1/readings/')
+      ) {
+        return { status: 200, body: { ok: true } };
+      }
+      return { status: 404, body: { message: 'not found' } };
+    };
+
+    const mutated = (reqs: Array<{ method: string }>) =>
+      reqs.some((r) => r.method === 'PATCH' || r.method === 'DELETE');
+
+    // Ambiguous prefix fails on both --edit and --delete without calling PATCH/DELETE.
+    {
+      const { runtime, output, requests } = createTestRuntime(handler);
+      const code = await runCli(['node', 'ton', 'outcomes', 'readings', 'OC-1', '--edit', 'abc1', '6.1', '--ai'], '/repo', runtime);
+      expect(code).not.toBe(0);
+      expect(stripAnsi(output.stderr + output.stdout)).toContain('Ambiguous reading "abc1"');
+      expect(mutated(requests)).toBe(false);
+    }
+    {
+      const { runtime, output, requests } = createTestRuntime(handler);
+      const code = await runCli(['node', 'ton', 'outcomes', 'readings', 'OC-1', '--delete', 'abc1', '--yes', '--ai'], '/repo', runtime);
+      expect(code).not.toBe(0);
+      expect(stripAnsi(output.stderr + output.stdout)).toContain('Ambiguous reading "abc1"');
+      expect(mutated(requests)).toBe(false);
+    }
+
+    // Passing both --edit and --delete is rejected.
+    {
+      const { runtime, output, requests } = createTestRuntime(handler);
+      const code = await runCli(['node', 'ton', 'outcomes', 'readings', 'OC-1', '--edit', 'def9', '6.0', '--delete', 'def9', '--yes', '--ai'], '/repo', runtime);
+      expect(code).not.toBe(0);
+      expect(stripAnsi(output.stderr + output.stdout)).toContain('not both');
+      expect(mutated(requests)).toBe(false);
+    }
+
+    // Unique prefix succeeds on --edit.
+    {
+      const { runtime, output, requests } = createTestRuntime(handler);
+      const code = await runCli(['node', 'ton', 'outcomes', 'readings', 'OC-1', '--edit', 'abc12', '6.5', '--note', 'fixed', '--ai'], '/repo', runtime);
+      expect(code).toBe(0);
+      expect(requests.at(-1)).toMatchObject({
+        method: 'PATCH',
+        path: '/api/outcomes/oc-1/readings/abc12222-0000-4000-8000-000000000002',
+        body: { value: 6.5, note: 'fixed' },
+      });
+      expect(stripAnsi(output.stdout)).toContain('Edited reading abc12222');
+    }
+
+    // --delete refuses without --yes in non-interactive / --ai mode.
+    {
+      const { runtime, output, requests } = createTestRuntime(handler);
+      const code = await runCli(['node', 'ton', 'outcomes', 'readings', 'OC-1', '--delete', 'def9', '--ai'], '/repo', runtime);
+      expect(code).not.toBe(0);
+      expect(stripAnsi(output.stderr + output.stdout)).toContain('--yes');
+      expect(mutated(requests)).toBe(false);
+    }
+
+    // --delete with --yes succeeds in --ai mode.
+    {
+      const { runtime, output, requests } = createTestRuntime(handler);
+      const code = await runCli(['node', 'ton', 'outcomes', 'readings', 'OC-1', '--delete', 'def9', '--yes', '--ai'], '/repo', runtime);
+      expect(code).toBe(0);
+      expect(requests.at(-1)).toMatchObject({
+        method: 'DELETE',
+        path: '/api/outcomes/oc-1/readings/def99999-0000-4000-8000-000000000003',
+      });
+      expect(stripAnsi(output.stdout)).toContain('Deleted reading def99999');
+    }
+
+    // Interactive TTY prompts confirmDestructive: decline cancels, accept deletes.
+    {
+      let asked = '';
+      const { runtime, requests } = createTestRuntime(handler, {
+        isTTY: true,
+        confirm: async (q) => {
+          asked = q;
+          return false;
+        },
+      });
+      const code = await runCli(['node', 'ton', 'outcomes', 'readings', 'OC-1', '--delete', 'def9'], '/repo', runtime);
+      expect(code).not.toBe(0);
+      expect(asked).toContain('Delete reading def99999 on OC-1');
+      expect(mutated(requests)).toBe(false);
+    }
+    {
+      const { runtime, requests } = createTestRuntime(handler, {
+        isTTY: true,
+        confirm: async () => true,
+      });
+      const code = await runCli(['node', 'ton', 'outcomes', 'readings', 'OC-1', '--delete', 'def9'], '/repo', runtime);
+      expect(code).toBe(0);
+      expect(requests.at(-1)).toMatchObject({
+        method: 'DELETE',
+        path: '/api/outcomes/oc-1/readings/def99999-0000-4000-8000-000000000003',
+      });
+    }
+  });
 });

@@ -1,3 +1,4 @@
+import { safeHttpUrl } from "../external-url";
 import { createIndexedDbSnapshotCache } from "../snapshot-cache";
 import type { PlatformAdapter, PlatformOS } from "../types";
 import { createWebUpdaterBridge } from "./updater";
@@ -60,8 +61,9 @@ export function createWebPlatformAdapter(options: WebPlatformOptions = {}): Plat
     updater,
     snapshotCache: createIndexedDbSnapshotCache(),
     openExternal(url: string): void {
-      if (typeof window !== "undefined") {
-        window.open(url, "_blank", "noopener,noreferrer");
+      const safe = safeHttpUrl(url);
+      if (safe && typeof window !== "undefined") {
+        window.open(safe, "_blank", "noopener,noreferrer");
       }
     },
     notify(options): void {

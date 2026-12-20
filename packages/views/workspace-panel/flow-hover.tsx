@@ -1,6 +1,7 @@
 import * as React from "react";
 import { GitPullRequest } from "lucide-react";
 import {
+  safeHttpUrl,
   useBotPRs,
   useThreadLiveStatus,
   type Flow,
@@ -50,16 +51,11 @@ function PRRef({ refPR, pr }: { refPR: FlowPRRef; pr?: PullRequestInfo }) {
   const state = pr ? prStateMeta(pr.state) : null;
   const checks = prChecksMeta(pr?.checksState);
   const Icon = state?.Icon ?? GitPullRequest;
-  return (
-    <a
-      href={refPR.url}
-      target="_blank"
-      rel="noreferrer"
-      title={pr?.title}
-      className="inline-flex min-w-0 items-center gap-1 text-micro outline-none hover:underline"
-    >
+  const safeUrl = safeHttpUrl(refPR.url);
+  const body = (
+    <>
       <Icon aria-hidden="true" className={cn("size-3 shrink-0", state?.iconClass ?? "text-muted-foreground-2")} />
-      <span className={cn(MONO, "text-[var(--text-link)]")}>#{refPR.number ?? "?"}</span>
+      <span className={cn(MONO, safeUrl ? "text-[var(--text-link)]" : "text-muted-foreground-1")}>#{refPR.number ?? "?"}</span>
       {state && <span className={state.iconClass}>{state.label}</span>}
       {checks && (
         <span className="inline-flex items-center gap-1 text-muted-foreground-2">
@@ -67,6 +63,27 @@ function PRRef({ refPR, pr }: { refPR: FlowPRRef; pr?: PullRequestInfo }) {
           {checks.shortLabel}
         </span>
       )}
+    </>
+  );
+  if (!safeUrl) {
+    return (
+      <span
+        title={pr?.title}
+        className="inline-flex min-w-0 items-center gap-1 text-micro"
+      >
+        {body}
+      </span>
+    );
+  }
+  return (
+    <a
+      href={safeUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={pr?.title}
+      className="inline-flex min-w-0 items-center gap-1 text-micro outline-none hover:underline"
+    >
+      {body}
     </a>
   );
 }

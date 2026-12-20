@@ -35,7 +35,7 @@ function createFakeDaemon(): {
   connectCalls: Array<{
     wsUrl: string;
     nodeToken: string;
-    options?: { nodeId?: string; workspaceId?: string };
+    options?: { nodeId?: string; workspaceId?: string; canAdopt?: (nodeId: string) => Promise<boolean> };
   }>;
   stopCount: () => number;
 } {
@@ -44,7 +44,7 @@ function createFakeDaemon(): {
   const connectCalls: Array<{
     wsUrl: string;
     nodeToken: string;
-    options?: { nodeId?: string; workspaceId?: string };
+    options?: { nodeId?: string; workspaceId?: string; canAdopt?: (nodeId: string) => Promise<boolean> };
   }> = [];
 
   return {
@@ -414,6 +414,78 @@ describe("AuthManager device enrollment (TON-143)", () => {
 
       await again.signOut();
       assert.equal(removed, 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes canAdopt into connectRemote on enrollRelay and startSavedRelayOrEnroll (TON-308)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ton618-auth-can-adopt-"));
+    try {
+      const { daemon, connectCalls } = createFakeDaemon();
+      daemon.adoptExisting = async () => null;
+      const fakeFetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/auth/desktop/exchange")) {
+          return new Response(
+            JSON.stringify({ sessionToken: "ton_ss_bob", user: { id: "u-bob" } }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/api/devices/enroll")) {
+          return new Response(
+            JSON.stringify({
+              nodeId: "node-bob",
+              nodeToken: "ton_nt_bob",
+              wsUrl: "wss://ton618.ai-skills.sh/ws/nodes",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/api/devices")) {
+          return new Response(
+            JSON.stringify([
+              { nodeId: "node-bob-cli", ownerUserId: "u-bob", access: "personal" },
+              { nodeId: "node-shared", ownerUserId: "u-admin", access: "shared" },
+              { nodeId: "node-alice-leaked", ownerUserId: "u-alice", access: "personal" },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof globalThis.fetch;
+
+      const opened: string[] = [];
+      const mgr = new AuthManager({
+        userDataDir: dir,
+        daemonManager: daemon,
+        safeStorage: createFakeSafeStorage(true),
+        openExternal: async (u) => {
+          opened.push(u);
+        },
+        fetchImpl: fakeFetch,
+      });
+      await mgr.startBrowserSignIn();
+      const nonce = new URL(opened[0]!).searchParams.get("desktop_nonce");
+      await mgr.handleDeepLink(`ton618://auth/callback?code=goodcode&nonce=${nonce}`);
+
+      const enrolled = await mgr.enrollRelay();
+      assert.equal(enrolled.ok, true);
+      assert.equal(connectCalls.length, 1);
+      const enrollCanAdopt = connectCalls[0]!.options?.canAdopt;
+      assert.equal(typeof enrollCanAdopt, "function");
+      assert.equal(await enrollCanAdopt!("node-bob-cli"), true);
+      assert.equal(await enrollCanAdopt!("node-shared"), true);
+      assert.equal(await enrollCanAdopt!("node-alice-leaked"), false);
+      assert.equal(await enrollCanAdopt!("node-unknown"), false);
+
+      // Saved relay reconnect also passes canAdopt into connectRemote.
+      await mgr.startSavedRelayOrEnroll();
+      assert.equal(connectCalls.length, 2);
+      const savedCanAdopt = connectCalls[1]!.options?.canAdopt;
+      assert.equal(typeof savedCanAdopt, "function");
+      assert.equal(await savedCanAdopt!("node-alice-leaked"), false);
+      assert.equal(await savedCanAdopt!("node-bob-cli"), true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
