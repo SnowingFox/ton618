@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowUp, ImageIcon, Pencil, X } from "lucide-react";
 import type { ChatBlock, TurnAttachment } from "@ton618/core";
-import {
+import { Pressable,
   TextShimmer,
   Tooltip,
   TooltipContent,
@@ -233,7 +233,7 @@ function QueueIconButton({
     <Tooltip>
       <TooltipTrigger
         render={
-          <button
+          <Pressable
             type="button"
             aria-label={label}
             disabled={disabled}

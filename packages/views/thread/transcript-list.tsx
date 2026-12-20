@@ -6,7 +6,7 @@ import type {
   ThreadStreamState,
   TurnRecord,
 } from "@ton618/core";
-import { cn, DotGridLoader } from "@ton618/ui";
+import { Pressable, cn, DotGridLoader } from "@ton618/ui";
 import {
   SCROLL_KEYS,
   SCROLL_UP_KEYS,
@@ -817,7 +817,7 @@ export function TranscriptList({
                       <span>Loading earlier turns…</span>
                     </span>
                   ) : (
-                    <button
+                    <Pressable
                       type="button"
                       onClick={handleLoadEarlierClick}
                       className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border-2/80 bg-transparent px-2.5 text-caption text-muted-foreground-1 transition-colors hover:bg-secondary/70 hover:text-foreground"
@@ -828,7 +828,7 @@ export function TranscriptList({
                           ({remainingEarlierCount})
                         </span>
                       )}
-                    </button>
+                    </Pressable>
                   )}
                 </div>
               )}
@@ -886,14 +886,14 @@ export function TranscriptList({
       {/* Fallback Jump-to-Latest button only when parent does not manage the dock pill strip */}
       {!onPinnedChange && !pinnedToBottom && turns.length > 0 && (
         <div className="pointer-events-none absolute right-5 bottom-3 z-20 flex justify-end">
-          <button
+          <Pressable
             type="button"
             onClick={() => scrollToBottom("smooth")}
             aria-label="Jump to latest"
             className="pointer-events-auto inline-flex size-7 cursor-pointer items-center justify-center rounded-full border border-border-2 bg-popover/95 text-foreground shadow-overlay backdrop-blur-xs transition-colors hover:bg-card-hover"
           >
             <ArrowDown className="size-3.5" />
-          </button>
+          </Pressable>
         </div>
       )}
     </div>

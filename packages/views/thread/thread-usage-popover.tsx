@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useCaptainCrewUsage, type Thread } from "@ton618/core";
-import {
+import { Pressable,
   Button,
   Popover,
   PopoverContent,
@@ -249,7 +249,7 @@ export function ThreadUsagePopover({
       ) : (
         <PopoverTrigger
           render={
-            <button
+            <Pressable
               type="button"
               data-slot="thread-usage-summary"
               aria-label={ariaLabel}

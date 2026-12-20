@@ -38,7 +38,7 @@ import {
   type PullRequestInfo,
   type Thread,
 } from "@ton618/core";
-import {
+import { Pressable,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -191,7 +191,7 @@ export function ThreadTopBarActions({
         <Tooltip>
           <TooltipTrigger
             render={
-              <button
+              <Pressable
                 type="button"
                 onClick={onToggleWorkspacePanel}
                 aria-pressed={workspacePanelOpen}
@@ -328,7 +328,7 @@ function ThreadOverflowMenu({
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
         render={
-          <button
+          <Pressable
             type="button"
             aria-label="Thread actions"
             data-slot="thread-actions-trigger"

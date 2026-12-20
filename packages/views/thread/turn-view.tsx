@@ -23,7 +23,7 @@ import {
   type Thread,
   type TurnRecord,
 } from "@ton618/core";
-import {
+import { Pressable,
   AgentTranscriptEnter,
   Dialog,
   DialogContent,
@@ -293,7 +293,7 @@ export function AttachmentThumbnailImage({
   }, [src]);
 
   return (
-    <button
+    <Pressable
       type="button"
       onClick={onOpen}
       aria-label={`Open ${alt}`}
@@ -323,7 +323,7 @@ export function AttachmentThumbnailImage({
           loaded ? "opacity-100" : "opacity-0",
         )}
       />
-    </button>
+    </Pressable>
   );
 }
 
@@ -437,7 +437,7 @@ function RewindAction({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button
+          <Pressable
             type="button"
             disabled={disabled}
             aria-label="Rewind to here"
@@ -453,7 +453,7 @@ function RewindAction({
         <p className="px-2 pt-1 pb-1.5 text-[12px] leading-snug text-muted-foreground-2">
           Remove this message and everything after it, then edit and resend.
         </p>
-        <button
+        <Pressable
           type="button"
           disabled={rewind.isPending}
           onClick={() => run(false)}
@@ -461,8 +461,8 @@ function RewindAction({
         >
           <span className="text-[13px] font-medium text-foreground">Rewind conversation</span>
           <span className="text-[11.5px] text-muted-foreground-3">Files stay as they are</span>
-        </button>
-        <button
+        </Pressable>
+        <Pressable
           type="button"
           disabled={rewind.isPending}
           onClick={() => run(true)}
@@ -474,7 +474,7 @@ function RewindAction({
           <span className="text-[11.5px] text-muted-foreground-3">
             Undo file changes made since this message
           </span>
-        </button>
+        </Pressable>
       </PopoverContent>
     </Popover>
   );
@@ -1301,7 +1301,7 @@ export const TurnView = React.memo(function TurnView({
                   </span>
                 )}
                 {!readOnly && (
-                  <button
+                  <Pressable
                     type="button"
                     onClick={startEditingUser}
                     aria-label="Edit message"
@@ -1309,9 +1309,9 @@ export const TurnView = React.memo(function TurnView({
                     className={MESSAGE_ACTION_CLASS}
                   >
                     <Pencil className="size-[13px]" />
-                  </button>
+                  </Pressable>
                 )}
-                <button
+                <Pressable
                   type="button"
                   onClick={handleCopyPrompt}
                   aria-label="Copy message"
@@ -1323,7 +1323,7 @@ export const TurnView = React.memo(function TurnView({
                   ) : (
                     <Copy className="size-[13px]" />
                   )}
-                </button>
+                </Pressable>
                 {!readOnly && (
                   <RewindAction
                     threadId={threadId}
@@ -1857,7 +1857,7 @@ export const TurnView = React.memo(function TurnView({
             data-slot="turn-retry"
             className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3"
           >
-            <button
+            <Pressable
               type="button"
               onClick={retryTurn}
               disabled={editTurn.isPending}
@@ -1873,7 +1873,7 @@ export const TurnView = React.memo(function TurnView({
               ) : (
                 <span>Retry</span>
               )}
-            </button>
+            </Pressable>
             {interruptedByServer && <span>{SERVER_RESTARTED_LABEL}</span>}
             {timestampLabel && <span>{timestampLabel}</span>}
           </div>
@@ -1883,7 +1883,7 @@ export const TurnView = React.memo(function TurnView({
         {!room && isSettled && (fullAssistantText || timestampLabel) && (
           <div className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3">
             {fullAssistantText && (
-              <button
+              <Pressable
                 type="button"
                 onClick={handleCopyAssistant}
                 aria-label="Copy response"
@@ -1895,7 +1895,7 @@ export const TurnView = React.memo(function TurnView({
                 ) : (
                   <Copy className="size-3.5" />
                 )}
-              </button>
+              </Pressable>
             )}
             {/* The Retry row above already carries the time and the interruption note. */}
             {timestampLabel && !canRetry && <span>{timestampLabel}</span>}

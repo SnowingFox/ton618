@@ -27,7 +27,7 @@ import {
   type GitFileChange,
   type GitFileStatus,
 } from "@ton618/core";
-import {
+import { Pressable,
   Button,
   DiffCodeLine,
   NumberRoll,
@@ -511,7 +511,7 @@ function FileDiffCard({
     >
       {/* Sticky file header */}
       <div className="sticky top-0 z-[2] flex h-9 items-center justify-between gap-2 border-b-[0.5px] border-border-1 bg-card/95 px-2.5 backdrop-blur-xs">
-        <button
+        <Pressable
           type="button"
           onClick={onToggleCollapse}
           aria-expanded={!collapsed}
@@ -531,7 +531,7 @@ function FileDiffCard({
             {dir && <span className="text-muted-foreground-2">{dir}</span>}
             <span className="font-semibold text-foreground">{name}</span>
           </span>
-        </button>
+        </Pressable>
 
         <div className="flex shrink-0 items-center gap-2">
           {/* +add -del ~mod stats */}
@@ -562,7 +562,7 @@ function FileDiffCard({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <Pressable
                   type="button"
                   onClick={handleCopyPath}
                   aria-label="Copy file path"
@@ -583,7 +583,7 @@ function FileDiffCard({
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
+                <Pressable
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -757,7 +757,7 @@ export function GitDiffDrawer({
           {hasStaged && hasUnstaged && (
             <div className="ml-1 hidden items-center rounded-md border border-border-1 bg-section/60 p-0.5 text-[11px] sm:inline-flex">
               {(["all", "unstaged", "staged"] as const).map((s) => (
-                <button
+                <Pressable
                   key={s}
                   type="button"
                   onClick={() => setScope(s)}
@@ -769,7 +769,7 @@ export function GitDiffDrawer({
                   )}
                 >
                   {s}
-                </button>
+                </Pressable>
               ))}
             </div>
           )}
@@ -778,7 +778,7 @@ export function GitDiffDrawer({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
+                  <Pressable
                     type="button"
                     onClick={() => setShowFileRail((v) => !v)}
                     aria-pressed={showFileRail}
@@ -998,7 +998,7 @@ export function GitDiffDrawer({
                   const isReviewed = Boolean(reviewedMap[item.path]);
                   const isActive = activePath === item.path;
                   return (
-                    <button
+                    <Pressable
                       key={item.path}
                       type="button"
                       title={item.path}
@@ -1038,7 +1038,7 @@ export function GitDiffDrawer({
                           )}
                         </span>
                       )}
-                    </button>
+                    </Pressable>
                   );
                 })}
               </div>

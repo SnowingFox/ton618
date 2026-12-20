@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Skeleton, cn, ModelName } from "@ton618/ui";
+import { Pressable, Skeleton, cn, ModelName } from "@ton618/ui";
 import { formatTokens } from "../common/format";
 import {
   formatCompactCost,
@@ -182,7 +182,7 @@ export function ThreadUsageBreakdown({
           aria-label="Usage breakdown views"
           className="mt-3 grid grid-cols-2 items-center gap-0.5 rounded-lg bg-secondary p-0.5"
         >
-          <button
+          <Pressable
             type="button"
             role="tab"
             aria-selected={activeTab === "breakdown"}
@@ -195,8 +195,8 @@ export function ThreadUsageBreakdown({
             )}
           >
             Breakdown
-          </button>
-          <button
+          </Pressable>
+          <Pressable
             type="button"
             role="tab"
             aria-selected={activeTab === "secondary"}
@@ -216,7 +216,7 @@ export function ThreadUsageBreakdown({
             ) : (
               <span className="text-[11px] text-muted-foreground-2">{subagentCount}</span>
             )}
-          </button>
+          </Pressable>
         </div>
       )}
 
@@ -312,7 +312,7 @@ export function ThreadUsageBreakdown({
 
             if (row.navigable) {
               return (
-                <button
+                <Pressable
                   key={row.id}
                   type="button"
                   title={row.archived ? `${row.title} (archived)` : row.title}
@@ -320,7 +320,7 @@ export function ThreadUsageBreakdown({
                   className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors outline-none hover:bg-popover-hover focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
                   {content}
-                </button>
+                </Pressable>
               );
             }
 

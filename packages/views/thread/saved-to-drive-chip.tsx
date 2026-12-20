@@ -1,3 +1,4 @@
+import { Pressable } from "@ton618/ui";
 import * as React from "react";
 import { HardDrive } from "lucide-react";
 import type { TurnAttachment } from "@ton618/core";
@@ -60,7 +61,7 @@ export function SavedToDriveChip({
 
   return (
     <div className="mb-1.5 flex flex-wrap items-center gap-1">
-      <button
+      <Pressable
         type="button"
         data-slot="saved-to-drive-chip"
         title={title}
@@ -72,7 +73,7 @@ export function SavedToDriveChip({
       >
         <HardDrive className="size-2.5 shrink-0" aria-hidden="true" />
         <span className="truncate">{label}</span>
-      </button>
+      </Pressable>
     </div>
   );
 }

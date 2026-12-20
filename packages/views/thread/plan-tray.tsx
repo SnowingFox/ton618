@@ -19,7 +19,7 @@ import {
   hasLeadingPlanToken,
   stripLeadingPlanToken,
 } from "../composer/composer-logic";
-import {
+import { Pressable,
   Button,
   CollapsibleStep,
   Dialog,
@@ -213,7 +213,7 @@ export function PlanTray({
             <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
               {plan.title || "Implementation Plan"}
             </h3>
-            <button
+            <Pressable
               type="button"
               onClick={() => onMinimizedChange(true)}
               aria-label="Hide plan"
@@ -221,7 +221,7 @@ export function PlanTray({
               className="-mr-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
             >
               <X className="size-3.5" />
-            </button>
+            </Pressable>
           </div>
 
           {/* Overview excerpt */}
