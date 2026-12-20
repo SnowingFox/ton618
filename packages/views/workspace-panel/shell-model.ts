@@ -7,6 +7,61 @@ import {
   type NodeInfo,
 } from "@ton618/core";
 
+export const SHELL_TERMINAL_FONT_FAMILY =
+  '"JetBrainsMono Nerd Font Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+/** Crisp 12px monospace terminal typography (TON-250). */
+export const SHELL_TERMINAL_FONT_SIZE = 12;
+/**
+ * JetBrainsMono Nerd Font Mono at 12px carries a 16px native cell height (1.33x em);
+ * 1.05 yields crisp ~16-17px rows without bloated vertical spacing.
+ */
+export const SHELL_TERMINAL_LINE_HEIGHT = 1.05;
+
+export interface ShellTerminalLike {
+  cols: number;
+  rows: number;
+  clearTextureAtlas?: () => void;
+  _core?: {
+    _charSizeService?: {
+      measure?: () => void;
+    };
+  };
+}
+
+export interface ShellFitAddonLike {
+  fit: () => void;
+}
+
+export interface ShellContainerLike {
+  clientWidth: number;
+  clientHeight: number;
+}
+
+/**
+ * Fit an xterm instance into a zero-padding container, optionally forcing a fresh font-metric
+ * measurement after webfont loading (`document.fonts.ready` / `loadingdone`).
+ */
+export function fitShellTerminal(
+  term: ShellTerminalLike | null | undefined,
+  fitAddon: ShellFitAddonLike | null | undefined,
+  container: ShellContainerLike | null | undefined,
+  opts?: { reMeasure?: boolean },
+): { cols: number; rows: number } | null {
+  if (!term || !fitAddon || !container) return null;
+  if (container.clientWidth <= 0 || container.clientHeight <= 0) return null;
+  try {
+    if (opts?.reMeasure) {
+      term._core?._charSizeService?.measure?.();
+      term.clearTextureAtlas?.();
+    }
+    fitAddon.fit();
+  } catch {
+    return null;
+  }
+  if (term.cols < 1 || term.rows < 1) return null;
+  return { cols: term.cols, rows: term.rows };
+}
+
 export interface ShellTerminalTheme {
   background: string;
   foreground: string;

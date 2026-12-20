@@ -422,3 +422,23 @@ func TestEmbeddedLocalNodePTYClosedOnBeginDrain(t *testing.T) {
 	hub.BeginDrain(nil, 50*time.Millisecond)
 	waitForPIDGone(t, pid, 2*time.Second)
 }
+
+func TestResolveLocalShellPrefersZshWhenShellUnset(t *testing.T) {
+	t.Setenv("SHELL", "")
+	shellPath, args := resolveLocalShell()
+	hasZsh := false
+	for _, p := range []string{"/bin/zsh", "/usr/bin/zsh"} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			hasZsh = true
+			break
+		}
+	}
+	if hasZsh {
+		if filepath.Base(shellPath) != "zsh" {
+			t.Fatalf("expected zsh when installed and SHELL unset, got %q", shellPath)
+		}
+		if len(args) != 1 || args[0] != "-l" {
+			t.Fatalf("expected login flag [-l] for zsh, got %v", args)
+		}
+	}
+}

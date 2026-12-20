@@ -215,6 +215,22 @@ func TestCloudShellPTYEndToEndAndAuth(t *testing.T) {
 	if readyMsg.PID == 0 || readyMsg.ReadOnly || readyMsg.Cwd != "/workspace" {
 		t.Fatalf("unexpected ready frame: %+v", readyMsg)
 	}
+	// Verify StartPTY launched the zsh-preferred command with bash fallback (TON-250).
+	fakeSB := e2bSrv.Sandbox(sb.ProviderRef)
+	if fakeSB == nil {
+		t.Fatalf("expected fake sandbox %q in e2bSrv", sb.ProviderRef)
+	}
+	foundZshCmd := false
+	wantCmd := defaultCloudShellCmd()
+	for _, argv := range fakeSB.Execs {
+		if len(argv) == len(wantCmd) && argv[0] == wantCmd[0] && argv[1] == wantCmd[1] && argv[2] == wantCmd[2] {
+			foundZshCmd = true
+			break
+		}
+	}
+	if !foundZshCmd {
+		t.Fatalf("expected StartPTY to use defaultCloudShellCmd(), got execs: %#v", fakeSB.Execs)
+	}
 
 	// Editor sends binary input + resize + stty size check.
 	if err := edConn.WriteMessage(websocket.BinaryMessage, []byte("pwd\n")); err != nil {

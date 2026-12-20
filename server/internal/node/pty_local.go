@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -409,15 +408,11 @@ func resolveLocalPTYCwd(homeDir, raw string) string {
 }
 
 func resolveLocalShell() (string, []string) {
-	candidates := make([]string, 0, 4)
+	candidates := make([]string, 0, 5)
 	if envShell := strings.TrimSpace(os.Getenv("SHELL")); envShell != "" && filepath.IsAbs(envShell) && !strings.ContainsAny(envShell, "\x00\r\n") {
 		candidates = append(candidates, envShell)
 	}
-	if runtime.GOOS == "darwin" {
-		candidates = append(candidates, "/bin/zsh", "/bin/bash", "/bin/sh")
-	} else {
-		candidates = append(candidates, "/bin/bash", "/bin/zsh", "/bin/sh")
-	}
+	candidates = append(candidates, "/bin/zsh", "/usr/bin/zsh", "/bin/bash", "/bin/sh")
 	for _, c := range candidates {
 		st, err := os.Stat(c)
 		if err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {

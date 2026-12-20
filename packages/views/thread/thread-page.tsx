@@ -40,9 +40,7 @@ import {
   useTargetGit,
   useTargets,
   useThread,
-  useThreadSandbox,
-  useCloudConfig,
-  useCloudSandboxes,
+  clearCloudThreadManuallySlept,
   useThreadInteractionStore,
   useThreadPRs,
   useThreadStream,
@@ -142,6 +140,7 @@ import {
 } from "./steer-queue";
 import { ComposerFooterStrip } from "./composer-footer-strip";
 import { SandboxIdleLine } from "./cloud-transcript-lines";
+import { useThreadCloudSandbox } from "./use-auto-wake-cloud";
 import { useKeepUnreadWhileOpen } from "./keep-unread";
 import { ThreadTopBarActions } from "./thread-actions-menu";
 import { isOfficialSelection } from "../billing/credits-model";
@@ -429,18 +428,6 @@ function ThreadPageContent({
     () => targets.find((t) => t.id === thread?.targetId),
     [targets, thread?.targetId],
   );
-  // A thread in the cloud runs in a sandbox (TON-204); its virtual target is never listed.
-  // Side threads share their parent's sandbox (TON-217).
-  const onCloud = thread?.runOn === "cloud";
-  const sandboxOwnerId = thread?.parentThreadId || thread?.id;
-  const threadSandboxQuery = useThreadSandbox(onCloud ? sandboxOwnerId : undefined);
-  // No live sandbox: the newest record says whether it ended (and why) for the quiet idle line.
-  const lastSandboxQuery = useCloudSandboxes(
-    { threadId: sandboxOwnerId, limit: 1 },
-    { enabled: onCloud && Boolean(sandboxOwnerId) && threadSandboxQuery.data === null },
-  );
-  const idleSandbox = threadSandboxQuery.data ?? lastSandboxQuery.data?.sandboxes[0] ?? null;
-  const cloudConfigQuery = useCloudConfig({ enabled: onCloud });
   const projects = projectsQuery.data ?? [];
   const project = React.useMemo(
     () =>
@@ -689,6 +676,13 @@ function ThreadPageContent({
     hasActiveTasks ||
     (!turnIsStale &&
       (effectiveStatus === "running" || Boolean(rawActiveTurnId) || serverConfirmsLive));
+  const { onCloud, idleSandbox, cloudConfig } = useThreadCloudSandbox({
+    thread,
+    target,
+    canEdit: access.canEdit,
+    isStreaming,
+    sandboxStatus: activeTurnId ? stream?.turnsById[activeTurnId]?.sandboxStatus : undefined,
+  });
   const statusMeta = getThreadStatusMeta(effectiveStatus);
   const subagentPanel =
     rightPanel?.kind === "subagent" && rightPanel.threadId === threadId
@@ -860,6 +854,7 @@ function ThreadPageContent({
     ) => {
       if (!threadId) return;
       const targetThreadId = threadId;
+      clearCloudThreadManuallySlept(detail?.thread.parentThreadId || targetThreadId);
       const composer = useComposerStore.getState();
 
       // Pre-send funding check for Cloud / official model turns.
@@ -2692,7 +2687,7 @@ function ThreadPageContent({
                     onCloud ? (
                       <SandboxIdleLine
                         sandbox={idleSandbox}
-                        retentionSeconds={cloudConfigQuery.data?.limits.pausedRetentionSeconds}
+                        retentionSeconds={cloudConfig?.limits.pausedRetentionSeconds}
                       />
                     ) : undefined
                   }
