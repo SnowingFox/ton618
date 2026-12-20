@@ -56,7 +56,6 @@ packages/views/projects/new-project-dialog.tsx 1698
 packages/views/projects/project-detail-page.tsx 1101
 packages/views/projects/project-environment-tab.tsx 935
 packages/views/settings/mcp-settings.tsx 868
-packages/views/settings/models/add-connection-sheet.tsx 1778
 packages/views/settings/models/connections-section.tsx 1103
 packages/views/settings/signin-page.tsx 633
 packages/views/settings/workspace-settings.tsx 647
