@@ -73,6 +73,30 @@ func TestPasswordUserCommand(t *testing.T) {
 	if code, _, _ := run("", "enable", "--username", name); code != 0 {
 		t.Fatal("enable failed")
 	}
+	// TON-269: disabling an account must also revoke all of its active sessions (matching reset).
+	userRow, err := store.GetUser(ctx, acct.UserID)
+	if err != nil {
+		t.Fatalf("get user: %v", err)
+	}
+	tokHash := auth.HashSecret("ton_ss_disable_test_" + uuid.NewString())
+	if _, err := store.CreateSession(ctx, db.SessionRow{
+		WorkspaceID: userRow.WorkspaceID,
+		UserID:      acct.UserID,
+		TokenHash:   tokHash,
+		ExpiresAt:   time.Now().UTC().Add(24 * time.Hour),
+	}); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if code, _, stderr := run("", "disable", "--username", name); code != 0 {
+		t.Fatalf("disable with active session failed: %d %q", code, stderr)
+	}
+	sessAfter, err := store.GetSessionByTokenHash(ctx, tokHash)
+	if err != nil {
+		t.Fatalf("get session after disable: %v", err)
+	}
+	if sessAfter.RevokedAt == nil {
+		t.Fatal("SECURITY VIOLATION: password-user disable left active session unrevoked")
+	}
 	if code, _, _ := run("", "reset", "--username", "missing"+name); code == 0 {
 		t.Fatal("reset of a missing account succeeded")
 	}

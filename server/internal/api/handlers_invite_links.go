@@ -298,7 +298,7 @@ func (s *Server) allowInviteLinkAttempt(w http.ResponseWriter, r *http.Request, 
 		n, err := counters.Incr(r.Context(), "ratelimit:invitelink:"+kind+":"+key+":"+window, inviteLinkLimitWindow)
 		return err != nil || n <= limit
 	}
-	if !check("user:"+p.UserID, perUser) || !check("ip:"+clientIP(r), perIP) {
+	if !check("user:"+p.UserID, perUser) || !check("ip:"+s.clientIP(r), perIP) {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many tries with invite links. Wait a few minutes and try again.")
 		return false

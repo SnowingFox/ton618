@@ -47,24 +47,23 @@ func machinePathAllowed(p string) bool {
 	if clean != p {
 		return false
 	}
+	// Fail closed on all /api/auth/* routes except /api/auth/whoami so newly added sign-in,
+	// password, or session-management endpoints are never exposed to untrusted machines (TON-268).
+	if (p == "/api/auth" || strings.HasPrefix(p, "/api/auth/")) && p != "/api/auth/whoami" {
+		return false
+	}
 	if strings.HasPrefix(p, "/api/devices/pair/") ||
 		p == "/api/devices/enroll" ||
-		strings.HasPrefix(p, "/api/auth/github/") ||
-		strings.HasPrefix(p, "/api/auth/google/") ||
-		strings.HasPrefix(p, "/api/auth/email/") ||
-		strings.HasPrefix(p, "/api/auth/desktop/") ||
-		strings.HasPrefix(p, "/api/auth/cli/") ||
-		p == "/api/auth/onboarding/complete" ||
-		p == "/api/auth/logout" ||
 		p == "/api/workspaces" || strings.HasPrefix(p, "/api/workspaces/") ||
-		strings.HasPrefix(p, "/api/invitations/") ||
+		p == "/api/invitations" || strings.HasPrefix(p, "/api/invitations/") ||
+		p == "/api/invite-links" || strings.HasPrefix(p, "/api/invite-links/") ||
 		p == "/api/dev" || strings.HasPrefix(p, "/api/dev/") ||
 		p == "/api/integrations" || strings.HasPrefix(p, "/api/integrations/") ||
 		p == "/api/git-hosts/tokens" || strings.HasPrefix(p, "/api/git-hosts/tokens/") ||
 		p == "/api/git-hosts/detect" ||
 		p == "/api/webhooks/github" ||
 		p == "/api/webhooks/stripe" {
-		return false // device pairing/enrollment, user sign-in (real and developer mock), workspace admin, integrations and webhooks are never for machines
+		return false // device pairing/enrollment, user sign-in (real and developer mock), workspace admin, invite links, integrations and webhooks are never for machines
 	}
 	return p == "/ws/nodes" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/gateway/")
 }

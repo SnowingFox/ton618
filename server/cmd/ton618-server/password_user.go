@@ -100,6 +100,12 @@ func passwordUser(ctx context.Context, store *db.DB, cmd, rawUsername, email, na
 		if err := store.SetPasswordAccountDisabled(ctx, acct.UserID, cmd == "disable"); err != nil {
 			return err
 		}
+		if cmd == "disable" {
+			// Disabling an account revokes all of its active sessions (TON-269), matching reset.
+			if _, err := store.RevokeOtherUserSessions(ctx, acct.UserID, "", time.Now()); err != nil {
+				return err
+			}
+		}
 		fmt.Fprintf(stdout, "%s %sd\n", username, cmd)
 		return nil
 	case "create", "reset":

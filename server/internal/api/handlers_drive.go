@@ -25,18 +25,6 @@ import (
 
 const driveMultipartOverhead int64 = 1 << 20
 
-func (s *Server) broadcastDriveUpdated(workspaceID, captainID string) {
-	if s.realtimeHub == nil || workspaceID == "" || captainID == "" {
-		return
-	}
-	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		WorkspaceID: workspaceID,
-		Type:        protocol.DriveUpdatedEvent,
-		ThreadID:    captainID,
-		TS:          time.Now().UTC().Format(time.RFC3339Nano),
-	})
-}
-
 func (s *Server) effectiveDriveCallerThread(ctx context.Context, threadID string) (protocol.Thread, bool) {
 	if s.db == nil || strings.TrimSpace(threadID) == "" {
 		return protocol.Thread{}, false
