@@ -20,7 +20,8 @@
     "build:docs": "bun --filter @ton618/docs build",
     "typecheck": "bun --filter '@ton618/*' typecheck",
     "check:file-size": "bun scripts/check-file-size.mjs",
-    "check": "bun run check:file-size",
+    "check:ui-primitives": "bun scripts/check-ui-primitives.mjs",
+    "check": "bun run check:file-size && bun run check:ui-primitives",
     "test": "bun test packages/ui packages/core packages/views apps/cli scripts"
   },
   "devDependencies": {
