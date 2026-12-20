@@ -67,7 +67,6 @@ packages/views/projects/cloud-snapshots-list.tsx 1
 packages/views/projects/combobox.tsx 1
 packages/views/projects/composer-project-picker.tsx 2
 packages/views/projects/github-repo-picker.tsx 2
-packages/views/projects/new-project-dialog.tsx 10
 packages/views/projects/path-combobox.tsx 2
 packages/views/projects/project-detail-page.tsx 6
 packages/views/projects/project-environment-tab.tsx 1
@@ -83,7 +82,6 @@ packages/views/settings/integrations/github-integration-page.tsx 2
 packages/views/settings/local-dev-skip.tsx 1
 packages/views/settings/mcp-settings.tsx 4
 packages/views/settings/models-settings.tsx 1
-packages/views/settings/models/add-connection-sheet.tsx 18
 packages/views/settings/models/connections-section.tsx 2
 packages/views/settings/models/gateway-section.tsx 3
 packages/views/settings/models/model-catalog-section.tsx 1
@@ -103,7 +101,6 @@ packages/views/thread/plan-tray.tsx 2
 packages/views/thread/question-tray.tsx 1
 packages/views/thread/subagent-side-view.tsx 2
 packages/views/thread/target-footer-popover.tsx 1
-packages/views/thread/turn-view.tsx 6
 packages/views/threads/new-thread-palette.tsx 3
 packages/views/threads/threads-page.tsx 7
 packages/views/updates/update-notification.tsx 6
