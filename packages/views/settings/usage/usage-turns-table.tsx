@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowDown, ChevronLeft, ChevronRight } from "lucide-react";
 import type { UsageTurnRow } from "@ton618/core";
-import { Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@ton618/ui";
+import { Pressable, Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@ton618/ui";
 import { formatDurationMs } from "../../common/format";
 import { AppLink } from "../../navigation";
 import { formatTokenCount, formatUsd } from "./usage-model";
@@ -61,7 +61,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
       )}
     >
       {key ? (
-        <button
+        <Pressable
           type="button"
           onClick={() => {
             setSort(key);
@@ -74,7 +74,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
         >
           {label}
           {sort === key && <ArrowDown className="size-3" />}
-        </button>
+        </Pressable>
       ) : (
         label
       )}
@@ -102,7 +102,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
           <div className="flex items-center gap-1 border-b-[0.5px] border-border-1 px-3 py-1.5 text-micro text-muted-foreground-2">
             <span className="mr-1">Sort</span>
             {(["time", "tokens", "cost"] as const).map((key) => (
-              <button
+              <Pressable
                 key={key}
                 type="button"
                 aria-pressed={sort === key}
@@ -116,7 +116,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
                 )}
               >
                 {key}
-              </button>
+              </Pressable>
             ))}
           </div>
           {rows.map(({ turn, index }) => (

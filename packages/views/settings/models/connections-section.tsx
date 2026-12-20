@@ -48,7 +48,6 @@ import {
   formatResetTime,
   toast,
   ModelName,
-  buttonVariants,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import {
@@ -552,14 +551,14 @@ export function ConnectionsSection({
                 <span className="text-caption text-muted-foreground-2">
                   Sign in to Codex or Claude on the web, or connect an API key or custom endpoint.
                 </span>
-                <button
+                <Button
                   type="button"
                   onClick={() => openAddSheet()}
-                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                  variant="outline" size="sm"
                 >
                   <Plus />
                   <span>Add connection</span>
-                </button>
+                </Button>
               </div>
             )}
           </>
@@ -725,15 +724,15 @@ function SubscriptionConnectionRow({
           {/* Mobile right actions */}
           <div className="flex shrink-0 items-center gap-1.5 sm:hidden">
             {disconnected ? (
-              <button
+              <Button
                 type="button"
                 disabled={reconnecting}
                 onClick={onReconnect}
-                className={buttonVariants({ variant: "outline", size: "sm" })}
+                variant="outline" size="sm"
               >
                 {reconnecting && <DotGridLoader size={9} />}
                 <span>{reconnecting ? "…" : "Connect"}</span>
-              </button>
+              </Button>
             ) : connected ? (
               <>
                 <DropdownMenu>
@@ -819,15 +818,15 @@ function SubscriptionConnectionRow({
         {/* Desktop trailing actions */}
         <div className="hidden sm:flex sm:items-center sm:justify-end sm:gap-1.5">
           {disconnected ? (
-            <button
+            <Button
               type="button"
               disabled={reconnecting}
               onClick={onReconnect}
-              className={buttonVariants({ variant: "outline", size: "sm" })}
+              variant="outline" size="sm"
             >
               {reconnecting && <DotGridLoader size={10} />}
               <span>{reconnecting ? "…" : "Connect"}</span>
-            </button>
+            </Button>
           ) : connected ? (
             <>
               <DropdownMenu>
@@ -886,15 +885,15 @@ function SubscriptionConnectionRow({
               )}
             </>
           ) : (
-            <button
+            <Button
               type="button"
               disabled={found && reconnecting}
               onClick={found ? onReconnect : onManage}
-              className={buttonVariants({ variant: found ? "outline" : "ghost", size: "sm" })}
+              variant={found ? "outline" : "ghost"} size="sm"
             >
               {found && reconnecting && <DotGridLoader size={10} />}
               {signedOut ? "Sign in" : "Connect"}
-            </button>
+            </Button>
           )}
         </div>
 

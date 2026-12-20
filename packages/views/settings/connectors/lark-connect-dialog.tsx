@@ -9,7 +9,7 @@ import {
   type LarkDomain,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   buttonVariants,
   cn,
   Dialog,
@@ -394,7 +394,7 @@ export function CaptainPicker({
         </div>
       )}
       {onCreate && (
-        <button
+        <Pressable
           type="button"
           onClick={onCreate}
           className="flex items-center gap-3 rounded-[var(--radius-card)] px-3 py-2 text-left text-muted-foreground-1 transition-colors outline-none hover:bg-secondary/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30"
@@ -403,7 +403,7 @@ export function CaptainPicker({
             <Plus className="size-3.5" />
           </span>
           <span className="text-label font-medium">New captain</span>
-        </button>
+        </Pressable>
       )}
     </div>
   );

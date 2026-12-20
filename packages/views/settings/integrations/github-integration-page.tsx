@@ -25,7 +25,7 @@ import {
   type GitHubIntegrationRepo,
 } from "@ton618/core";
 import {
-  Button,
+  Pressable, Button,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -515,7 +515,7 @@ function SelfHostAppDisclosure(): React.JSX.Element {
       <SettingsCard>
         <CollapsibleTrigger
           render={
-            <button
+            <Pressable
               type="button"
               className="flex h-11 w-full items-center gap-2 px-4 text-left text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
             />

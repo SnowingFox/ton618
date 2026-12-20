@@ -2,7 +2,7 @@ import * as React from "react";
 import { Search, X } from "lucide-react";
 import { useGatewayStatus, useModels, type ModelCatalogEntry } from "@ton618/core";
 import {
-  HarnessLogo,
+  Pressable, HarnessLogo,
   ProviderLogo,
   SettingsSection,
   Skeleton,
@@ -66,14 +66,14 @@ export function ModelCatalogSection(): React.JSX.Element {
               className="h-full min-w-0 flex-1 bg-transparent text-caption text-foreground outline-none placeholder:text-muted-foreground-2"
             />
             {query && (
-              <button
+              <Pressable
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setQuery("")}
                 className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground-2 hover:text-foreground"
               >
                 <X className="size-3" />
-              </button>
+              </Pressable>
             )}
           </div>
           <div
@@ -136,7 +136,7 @@ function RailChip({
   children: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <button
+    <Pressable
       type="button"
       aria-pressed={active}
       onClick={onClick}
@@ -148,7 +148,7 @@ function RailChip({
       )}
     >
       {children}
-    </button>
+    </Pressable>
   );
 }
 
@@ -181,22 +181,22 @@ function RouteGroupBlock({
         ))}
       </div>
       {hidden > 0 && (
-        <button
+        <Pressable
           type="button"
           onClick={() => setExpanded(true)}
           className="w-full cursor-pointer px-4 py-2 text-left text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
         >
           Show {hidden} more
-        </button>
+        </Pressable>
       )}
       {expanded && !expandAll && group.models.length > COLLAPSED_ROWS && (
-        <button
+        <Pressable
           type="button"
           onClick={() => setExpanded(false)}
           className="w-full cursor-pointer px-4 py-2 text-left text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
         >
           Show less
-        </button>
+        </Pressable>
       )}
     </div>
   );

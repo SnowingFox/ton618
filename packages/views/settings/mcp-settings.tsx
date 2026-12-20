@@ -29,7 +29,7 @@ import {
   type MCPTransport,
 } from "@ton618/core";
 import {
-  Badge,
+  Pressable, Badge,
   Button,
   Dialog,
   DialogContent,
@@ -579,7 +579,7 @@ export function McpSettings(): React.JSX.Element {
                     ).map((opt) => {
                       const off = opt.id === "workspace" && !canShare;
                       return (
-                        <button
+                        <Pressable
                           key={opt.id}
                           type="button"
                           disabled={off}
@@ -593,7 +593,7 @@ export function McpSettings(): React.JSX.Element {
                           )}
                         >
                           {opt.label}
-                        </button>
+                        </Pressable>
                       );
                     })}
                   </div>

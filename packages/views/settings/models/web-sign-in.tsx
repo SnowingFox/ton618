@@ -11,7 +11,7 @@ import {
   type ModelConnectionProvider,
 } from "@ton618/core";
 import {
-  DotGridLoader,
+  Pressable, DotGridLoader,
   Input,
   ProviderLogo,
   Skeleton,
@@ -167,7 +167,7 @@ function CopyButton({
   const resetTimer = React.useRef<number | undefined>(undefined);
   React.useEffect(() => () => window.clearTimeout(resetTimer.current), []);
   return (
-    <button
+    <Pressable
       type="button"
       aria-label={label}
       onClick={async () => {
@@ -189,7 +189,7 @@ function CopyButton({
       ) : (
         <Copy className={iconClassName} />
       )}
-    </button>
+    </Pressable>
   );
 }
 

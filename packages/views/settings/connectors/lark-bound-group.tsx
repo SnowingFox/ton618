@@ -9,6 +9,7 @@ import {
   type Connector,
 } from "@ton618/core";
 import {
+  Pressable,
   Button,
   DotGridLoader,
   Input,
@@ -397,7 +398,7 @@ export function WorkstreamLarkCard({
           <Skeleton className="h-3.5 w-28 rounded-[3px]" />
         </div>
       ) : (
-        <button
+        <Pressable
           type="button"
           onClick={openManage}
           aria-label={
@@ -434,7 +435,7 @@ export function WorkstreamLarkCard({
             )}
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
           </span>
-        </button>
+        </Pressable>
       )}
     </section>
   );
