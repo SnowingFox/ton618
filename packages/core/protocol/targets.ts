@@ -550,6 +550,8 @@ export interface TurnAttachment {
   dataUrl?: string;
   /** Server-side uploaded blob identifier (`POST /api/attachments/upload`). */
   blobId?: string;
+  /** Captain Drive path (e.g. `owner/2026-12-20/shot.png`) when auto-saved to Drive (TON-239). */
+  drivePath?: string;
   size?: number;
 }
 

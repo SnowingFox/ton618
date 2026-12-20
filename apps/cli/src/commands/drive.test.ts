@@ -224,4 +224,71 @@ describe('ton drive commands', () => {
     expect(code).toBe(0);
     expect(harness.output.stdout).toContain('renders/home.png');
   });
+
+  test('crew defaults to parent captain without --captain (via $TON618_THREAD_ID fallback when $TON618_CAPTAIN_ID is unset)', async () => {
+    const CREW_ID = '33333333-3333-4333-8333-333333333333';
+    const SIDE_ID = '44444444-4444-4444-8444-444444444444';
+    const SOLO_ID = '55555555-5555-4555-8555-555555555555';
+    const handler: MockRouteHandler = (req) => {
+      if (req.method === 'GET' && req.path === `/api/threads/${CREW_ID}`) {
+        return {
+          body: {
+            thread: { id: CREW_ID, title: 'Crew', captainId: CAP_ID, isCaptain: false },
+            turns: [],
+            blocks: [],
+          },
+        };
+      }
+      if (req.method === 'GET' && req.path === `/api/threads/${SIDE_ID}`) {
+        return {
+          body: {
+            thread: { id: SIDE_ID, title: 'Side', parentThreadId: CREW_ID, isCaptain: false },
+            turns: [],
+            blocks: [],
+          },
+        };
+      }
+      if (req.method === 'GET' && req.path === `/api/threads/${SOLO_ID}`) {
+        return {
+          body: {
+            thread: { id: SOLO_ID, title: 'Solo', isCaptain: false },
+            turns: [],
+            blocks: [],
+          },
+        };
+      }
+      if (req.method === 'GET' && req.path === `/api/drive/${CAP_ID}/entries`) {
+        return {
+          body: {
+            captainId: CAP_ID,
+            path: '',
+            entries: [SAMPLE_ENTRY],
+            usedBytes: 2048,
+            workspaceUsedBytes: 2048,
+            quotaBytes: 10 * 1024 * 1024 * 1024,
+            maxFileBytes: 100 * 1024 * 1024,
+          },
+        };
+      }
+      return { status: 404, body: { error: `unexpected ${req.method} ${req.path}` } };
+    };
+
+    // Crew with only $TON618_THREAD_ID resolves parent captainId automatically.
+    const crewHarness = createTestRuntime(handler, { env: { TON618_THREAD_ID: CREW_ID } });
+    const crewCode = await runCli(['node', 'ton', 'drive', 'ls', '--ai'], '/tmp', crewHarness.runtime);
+    expect(crewCode).toBe(0);
+    expect(crewHarness.output.stdout).toContain('renders/home.png');
+
+    // Side thread of crew follows parentThreadId -> captainId automatically.
+    const sideHarness = createTestRuntime(handler, { env: { TON618_THREAD_ID: SIDE_ID } });
+    const sideCode = await runCli(['node', 'ton', 'drive', 'ls', '--ai'], '/tmp', sideHarness.runtime);
+    expect(sideCode).toBe(0);
+    expect(sideHarness.output.stdout).toContain('renders/home.png');
+
+    // Solo thread with no parent captain reports a clear hint.
+    const soloHarness = createTestRuntime(handler, { env: { TON618_THREAD_ID: SOLO_ID } });
+    const soloCode = await runCli(['node', 'ton', 'drive', 'ls', '--ai'], '/tmp', soloHarness.runtime);
+    expect(soloCode).not.toBe(0);
+    expect(soloHarness.output.stderr).toContain('has no parent captain');
+  });
 });

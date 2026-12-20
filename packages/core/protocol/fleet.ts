@@ -35,6 +35,8 @@ export interface BotConfig {
   branchPrefix?: string;
   prDefaultDraft?: boolean;
   autoWakeOnCrewDone?: boolean;
+  /** Save pasted/uploaded images and files to Captain Drive under owner/YYYY-MM-DD/<name> (default: true). */
+  autoSaveUploadsToDrive?: boolean;
   envVars?: Record<string, string>;
   /** How the conversation is drawn: "" (transcript) or "chat" (TON-228; workstreams default). */
   chatLayout?: ChatLayout;

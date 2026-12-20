@@ -155,6 +155,26 @@ func safePathSegment(raw string) string {
 	return out
 }
 
+// attachmentBlobAllowedForTurn enforces workspace, thread, and draft-owner isolation on a
+// blob-backed attachment before hydrating its bytes for a harness (defense in depth, TON-239).
+func attachmentBlobAllowedForTurn(thread protocol.Thread, senderUserID string, row protocol.UploadedAttachment) bool {
+	if thread.WorkspaceID != "" && row.WorkspaceID != "" && row.WorkspaceID != thread.WorkspaceID {
+		return false
+	}
+	if row.ThreadID != "" {
+		return thread.ID == "" || row.ThreadID == thread.ID
+	}
+	// Unattached draft blob: only the uploader may hydrate it.
+	if row.UserID != "" {
+		actor := strings.TrimSpace(senderUserID)
+		if actor == "" {
+			actor = strings.TrimSpace(thread.CreatedByUserID)
+		}
+		return actor != "" && row.UserID == actor
+	}
+	return true
+}
+
 // hydrateAttachmentsForHarness returns an ephemeral copy of atts ready for harness execution:
 //   - Blob-backed images have their bytes read from blobstore into an inline data URL (never persisted).
 //   - Blob-backed files are streamed directly onto execTarget (zero full-file RAM buffering) so the
@@ -162,6 +182,7 @@ func safePathSegment(raw string) string {
 func (c *Coordinator) hydrateAttachmentsForHarness(
 	ctx context.Context,
 	thread protocol.Thread,
+	senderUserID string,
 	execTarget target.ExecutionTarget,
 	atts []protocol.TurnAttachment,
 ) ([]protocol.TurnAttachment, error) {
@@ -204,12 +225,13 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 			out[i].DataURL = inline
 			continue
 		}
-		// Defense in depth: never read a blob outside the thread's workspace.
-		if thread.WorkspaceID != "" && row.WorkspaceID != "" && row.WorkspaceID != thread.WorkspaceID {
+		// Defense in depth: never read a blob outside the thread's workspace, belonging to another
+		// thread, or uploaded as another user's unattached draft.
+		if !attachmentBlobAllowedForTurn(thread, senderUserID, row) {
 			if isImage {
 				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
-			continue
+			return nil, fmt.Errorf("invalid attachment %s: attachment not accessible", label)
 		}
 		out[i].BlobID = row.ID
 		if blobs == nil {
@@ -263,6 +285,7 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 func (c *Coordinator) hydrateForThread(
 	ctx context.Context,
 	threadID string,
+	senderUserID string,
 	execTarget target.ExecutionTarget,
 	atts []protocol.TurnAttachment,
 ) ([]protocol.TurnAttachment, error) {
@@ -273,7 +296,7 @@ func (c *Coordinator) hydrateForThread(
 	if err != nil {
 		thr = protocol.Thread{ID: threadID}
 	}
-	return c.hydrateAttachmentsForHarness(ctx, thr, execTarget, atts)
+	return c.hydrateAttachmentsForHarness(ctx, thr, senderUserID, execTarget, atts)
 }
 
 func materializeBlobOnTarget(

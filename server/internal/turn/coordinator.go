@@ -2220,7 +2220,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	turnRecord := l.turnRecord
 	norm := l.norm
 
-	harnessAttachments, hydErr := c.hydrateAttachmentsForHarness(ctx, thread, execTarget, input.Attachments)
+	harnessAttachments, hydErr := c.hydrateAttachmentsForHarness(ctx, thread, actingUserID, execTarget, input.Attachments)
 	if hydErr != nil {
 		c.failLaunch(l, "invalid_attachment", hydErr)
 		return
@@ -3265,7 +3265,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			// The turn lives on a draining older server process (hot reload). It may predate
 			// uploaded attachments and would base64-decode a blob reference, so send it the image
 			// bytes inline (TON-87).
-			peerAtts, err := c.hydrateForThread(ctx, threadID, nil, attachments)
+			peerAtts, err := c.hydrateForThread(ctx, threadID, sender, nil, attachments)
 			if err != nil {
 				return protocol.SteerReceipt{}, err
 			}
@@ -3291,7 +3291,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			c.mu.RLock()
 			execTgt := m.execTarget
 			c.mu.RUnlock()
-			hydrated, hErr := c.hydrateForThread(ctx, threadID, execTgt, attachments)
+			hydrated, hErr := c.hydrateForThread(ctx, threadID, sender, execTgt, attachments)
 			if hErr != nil {
 				return protocol.SteerReceipt{}, hErr
 			}
@@ -3670,7 +3670,7 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 		}
 	} else if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
 		// A draining older server may not resolve uploaded blobs: send it inline image bytes.
-		if peerAtts, hErr := c.hydrateForThread(btwCtx, threadID, nil, attachments); hErr == nil {
+		if peerAtts, hErr := c.hydrateForThread(btwCtx, threadID, SenderFrom(btwCtx), nil, attachments); hErr == nil {
 			if ans, err := p.AskBtw(btwCtx, threadID, question, peerAtts); err == nil && strings.TrimSpace(ans.Answer) != "" {
 				return ans, nil
 			}
@@ -3693,7 +3693,7 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 			// reused when there is one.
 			turnReq.SystemInstructions = c.buildCarryover(btwCtx, thread, "", turnReq.RouteMeta.ContextWindow, carryoverReasonSideChat, nil).Section
 		}
-		hydratedAtts, hydErr := c.hydrateAttachmentsForHarness(btwCtx, thread, execTarget, attachments)
+		hydratedAtts, hydErr := c.hydrateAttachmentsForHarness(btwCtx, thread, SenderFrom(btwCtx), execTarget, attachments)
 		if hydErr != nil {
 			return protocol.BtwAnswer{}, hydErr
 		}

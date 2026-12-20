@@ -37,24 +37,47 @@ func (s *Server) broadcastDriveUpdated(workspaceID, captainID string) {
 	})
 }
 
-func (s *Server) turnThreadOwnsCaptainDrive(r *http.Request, captainID string) bool {
+func (s *Server) effectiveDriveCallerThread(ctx context.Context, threadID string) (protocol.Thread, bool) {
+	if s.db == nil || strings.TrimSpace(threadID) == "" {
+		return protocol.Thread{}, false
+	}
+	own, err := s.db.GetThread(ctx, threadID)
+	if err != nil {
+		return protocol.Thread{}, false
+	}
+	if strings.TrimSpace(own.ParentThreadID) != "" {
+		parent, ok := s.sideThreadParent(ctx, own)
+		if !ok {
+			return protocol.Thread{}, false
+		}
+		return parent, true
+	}
+	return own, true
+}
+
+func (s *Server) turnThreadOwnsCaptainDrive(r *http.Request, bot protocol.Thread) bool {
 	p := auth.FromContext(r.Context())
 	if p.Kind != auth.PrincipalTurn || p.ThreadID == "" || s.db == nil {
 		return false
 	}
-	if p.ThreadID == captainID {
-		return true
-	}
-	own, err := s.db.GetThread(r.Context(), p.ThreadID)
-	if err != nil {
+	own, ok := s.effectiveDriveCallerThread(r.Context(), p.ThreadID)
+	if !ok {
 		return false
 	}
-	return own.CaptainID == captainID || own.IntegrationBotID == captainID
+	if own.ID == bot.ID {
+		return true
+	}
+	if own.CaptainID != bot.ID && own.IntegrationBotID != bot.ID {
+		return false
+	}
+	return drive.CanShareCaptainDrive(own, bot)
 }
 
 // loadDriveBot loads captain {captainId} (UUID or TH-n code) and enforces Drive access rules:
 //   - humans: canAccessThread for reads; canWriteThread for writes;
-//   - turn tokens: own captain, integration thread, or crew of that captain for writes (and reads).
+//   - turn tokens: own captain, integration thread, or crew of that captain whose readers are a
+//     subset of the captain's readers (drive.CanShareCaptainDrive). A private captain's Drive can
+//     never be read or written from a thread with wider visibility (TON-239).
 func (s *Server) loadDriveBot(w http.ResponseWriter, r *http.Request, write bool) (protocol.Thread, bool) {
 	if s.drive == nil || !s.drive.Ready() || s.db == nil {
 		writeError(w, http.StatusServiceUnavailable, "drive_unavailable", "Drive storage is not configured")
@@ -77,16 +100,20 @@ func (s *Server) loadDriveBot(w http.ResponseWriter, r *http.Request, write bool
 		return protocol.Thread{}, false
 	}
 	if p.Kind == auth.PrincipalTurn {
-		owns := s.turnThreadOwnsCaptainDrive(r, bot.ID)
+		owns := s.turnThreadOwnsCaptainDrive(r, bot)
 		if write {
 			if !owns {
-				s.auditDenied(r, p, "turn token writing another captain's drive "+bot.ID)
+				s.auditDenied(r, p, "turn token writing captain drive "+bot.ID)
 				writeError(w, http.StatusForbidden, "forbidden", "agents may only write to their own captain's Drive")
 				return protocol.Thread{}, false
 			}
 			return bot, true
 		}
-		if !owns && !s.canAccessThread(p, bot) {
+		if owns {
+			return bot, true
+		}
+		own, ok := s.effectiveDriveCallerThread(r.Context(), p.ThreadID)
+		if !ok || !drive.CanShareCaptainDrive(own, bot) || !s.canAccessThread(p, bot) {
 			writeError(w, http.StatusNotFound, "not_found", "captain not found")
 			return protocol.Thread{}, false
 		}
@@ -97,8 +124,8 @@ func (s *Server) loadDriveBot(w http.ResponseWriter, r *http.Request, write bool
 		return protocol.Thread{}, false
 	}
 	if write && !s.canWriteThread(r.Context(), writerPrincipal(r), bot) {
-		// Allow local-owner agent CLI calls acting on behalf of a crew thread of this captain.
-		if acting, ok := s.actingThread(r); ok && (acting.ID == bot.ID || acting.CaptainID == bot.ID || acting.IntegrationBotID == bot.ID) {
+		// Allow local-owner agent CLI calls acting on behalf of an eligible crew thread of this captain.
+		if acting, ok := s.actingThread(r); ok && (acting.ID == bot.ID || ((acting.CaptainID == bot.ID || acting.IntegrationBotID == bot.ID) && drive.CanShareCaptainDrive(acting, bot))) {
 			return bot, true
 		}
 		writeReadOnly(w)

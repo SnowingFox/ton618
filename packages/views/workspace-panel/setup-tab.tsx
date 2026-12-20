@@ -419,6 +419,9 @@ export function SetupTab({
   const [autoWakeOnCrewDone, setAutoWakeOnCrewDone] = React.useState<boolean>(
     bot?.botConfig?.autoWakeOnCrewDone ?? true,
   );
+  const [autoSaveUploadsToDrive, setAutoSaveUploadsToDrive] = React.useState<boolean>(
+    bot?.botConfig?.autoSaveUploadsToDrive ?? true,
+  );
   const [envEntries, setEnvEntries] = React.useState<EnvEntry[]>(() =>
     recordToEnvEntries(bot?.botConfig?.envVars),
   );
@@ -448,6 +451,7 @@ export function SetupTab({
     setBranchPrefix(bot.botConfig?.branchPrefix ?? "ton618");
     setPrDefaultDraft(Boolean(bot.botConfig?.prDefaultDraft));
     setAutoWakeOnCrewDone(bot.botConfig?.autoWakeOnCrewDone ?? true);
+    setAutoSaveUploadsToDrive(bot.botConfig?.autoSaveUploadsToDrive ?? true);
     setEnvEntries(recordToEnvEntries(bot.botConfig?.envVars));
     setDirty(false);
   }, [bot, initialBotRuntime, initialCrewRuntime, dirty]);
@@ -522,6 +526,8 @@ export function SetupTab({
       : undefined;
 
     const nextConfig: BotConfig = {
+      ...(bot?.botConfig?.chatLayout ? { chatLayout: bot.botConfig.chatLayout } : {}),
+      ...(bot?.botConfig?.workstream ? { workstream: bot.botConfig.workstream } : {}),
       crewTargetId,
       crewMachineId,
       crewHarness: crewHarnessPinned ? crewHarness : undefined,
@@ -532,6 +538,7 @@ export function SetupTab({
       branchPrefix: branchPrefix.trim() || undefined,
       prDefaultDraft,
       autoWakeOnCrewDone,
+      autoSaveUploadsToDrive,
       envVars: envEntriesToRecord(envEntries),
     };
 
@@ -829,6 +836,20 @@ export function SetupTab({
                 checked={autoWakeOnCrewDone}
                 onCheckedChange={(checked) => {
                   setAutoWakeOnCrewDone(checked);
+                  setDirty(true);
+                }}
+              />
+            </SetupFieldRow>
+
+            <SetupFieldRow
+              label="Save uploads to Drive"
+              hint="Save pasted images & files under owner/YYYY-MM-DD/"
+            >
+              <Switch
+                size="sm"
+                checked={autoSaveUploadsToDrive}
+                onCheckedChange={(checked) => {
+                  setAutoSaveUploadsToDrive(checked);
                   setDirty(true);
                 }}
               />

@@ -149,15 +149,76 @@ export function driveQuotaRatio(usedBytes: number, quotaBytes: number): number {
   return Math.max(0, Math.min(1, usedBytes / quotaBytes));
 }
 
+/** Top-level folder where owner chat pastes/uploads land (`owner/YYYY-MM-DD/<name>`, TON-239). */
+export const OWNER_UPLOADS_DIR = "owner";
+export const OWNER_UPLOADS_LABEL = "Owner uploads";
+export const VIRTUAL_OWNER_UPLOADS_ID = "__virtual_owner_uploads__";
+
+export function isOwnerUploadsEntry(
+  entry: Pick<DriveEntry, "kind" | "path">,
+): boolean {
+  return entry.kind === "folder" && entry.path === OWNER_UPLOADS_DIR;
+}
+
+export function isVirtualOwnerUploadsEntry(
+  entry: Pick<DriveEntry, "id">,
+): boolean {
+  return entry.id === VIRTUAL_OWNER_UPLOADS_ID;
+}
+
+export function driveEntryDisplayName(
+  entry: Pick<DriveEntry, "kind" | "path" | "name">,
+): string {
+  if (isOwnerUploadsEntry(entry)) return OWNER_UPLOADS_LABEL;
+  return entry.name;
+}
+
+/**
+ * Ensure the root Drive view always surfaces an "Owner uploads" (`owner/`) folder first, using the
+ * real server folder when present or a lightweight virtual placeholder before the first paste.
+ */
+export function withOwnerUploadsFolder(
+  entries: readonly DriveEntry[],
+  captainId: string,
+): DriveEntry[] {
+  const existingIdx = entries.findIndex(isOwnerUploadsEntry);
+  if (existingIdx === 0) return [...entries];
+  if (existingIdx > 0) {
+    const ownerEntry = entries[existingIdx]!;
+    return [
+      ownerEntry,
+      ...entries.slice(0, existingIdx),
+      ...entries.slice(existingIdx + 1),
+    ];
+  }
+  const placeholder: DriveEntry = {
+    id: VIRTUAL_OWNER_UPLOADS_ID,
+    workspaceId: "",
+    scope: "captain",
+    captainId,
+    path: OWNER_UPLOADS_DIR,
+    parentPath: "",
+    name: OWNER_UPLOADS_DIR,
+    kind: "folder",
+    sizeBytes: 0,
+    version: 0,
+    createdAt: "",
+    updatedAt: "",
+  };
+  return [placeholder, ...entries];
+}
+
 export function buildDriveBreadcrumbs(dirPath: string): DriveBreadcrumb[] {
   const crumbs: DriveBreadcrumb[] = [{ label: "Drive", path: "" }];
   const clean = dirPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   if (!clean) return crumbs;
   const parts = clean.split("/").filter(Boolean);
   let acc = "";
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
     acc = acc ? `${acc}/${part}` : part;
-    crumbs.push({ label: part, path: acc });
+    const label = i === 0 && part === OWNER_UPLOADS_DIR ? OWNER_UPLOADS_LABEL : part;
+    crumbs.push({ label, path: acc });
   }
   return crumbs;
 }

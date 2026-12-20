@@ -1,14 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import type { DriveEntry } from "@ton618/core";
 import {
+  OWNER_UPLOADS_DIR,
+  OWNER_UPLOADS_LABEL,
   buildDriveBreadcrumbs,
   classifyDriveEntry,
+  driveEntryDisplayName,
   driveExtensionBadge,
   driveMarkdownSnippet,
   driveParentPath,
   driveQuotaRatio,
   formatDriveBytes,
+  isOwnerUploadsEntry,
+  isVirtualOwnerUploadsEntry,
   partitionOverviewDrive,
+  withOwnerUploadsFolder,
 } from "./drive-model";
 
 function makeEntry(overrides: Partial<DriveEntry>): DriveEntry {
@@ -86,5 +92,27 @@ describe("drive-model", () => {
     const { images, rows } = partitionOverviewDrive(items);
     expect(images.map((i) => i.id)).toEqual(["1", "3", "5"]);
     expect(rows.map((i) => i.id)).toEqual(["1", "2", "3", "4"]);
+  });
+
+  test("Owner uploads folder label, breadcrumbs, and root placement", () => {
+    expect(buildDriveBreadcrumbs("owner/2026-12-20")).toEqual([
+      { label: "Drive", path: "" },
+      { label: OWNER_UPLOADS_LABEL, path: OWNER_UPLOADS_DIR },
+      { label: "2026-12-20", path: "owner/2026-12-20" },
+    ]);
+
+    const renders = makeEntry({ id: "f-renders", kind: "folder", path: "renders", parentPath: "", name: "renders" });
+    const withVirtual = withOwnerUploadsFolder([renders], "cap-1");
+    expect(withVirtual).toHaveLength(2);
+    expect(isOwnerUploadsEntry(withVirtual[0]!)).toBe(true);
+    expect(isVirtualOwnerUploadsEntry(withVirtual[0]!)).toBe(true);
+    expect(driveEntryDisplayName(withVirtual[0]!)).toBe("Owner uploads");
+    expect(driveEntryDisplayName(renders)).toBe("renders");
+
+    const realOwner = makeEntry({ id: "f-owner", kind: "folder", path: "owner", parentPath: "", name: "owner" });
+    const withReal = withOwnerUploadsFolder([renders, realOwner], "cap-1");
+    expect(withReal.map((e) => e.id)).toEqual(["f-owner", "f-renders"]);
+    expect(isVirtualOwnerUploadsEntry(withReal[0]!)).toBe(false);
+    expect(driveEntryDisplayName(withReal[0]!)).toBe("Owner uploads");
   });
 });

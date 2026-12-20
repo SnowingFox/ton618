@@ -323,8 +323,9 @@ const botWakeRule = "- To check back later, `ton wake` and end the turn. Create 
 const BotOutcomesTool = "- Outcomes: research & fix the method first; `ton outcomes propose --metric ... --kind one-time|ongoing --budget-tiers ... --machine cloud|local --proof ... --summary '<plain sentence: what approving starts, no jargon>'` " +
 	"(AI picks tiers & machine; owner approves); mark tasks that depend on others (`'key<dep:Title'`); the rest run in parallel (`ton help outcomes`)."
 
-// BotDriveTool is the Tools entry for Captain Drive: shared artifacts that survive sandbox reclaim (TON-222).
-const BotDriveTool = "- Drive (shared artifacts surviving sandbox reclaim): `ton drive put <local> [<path>]`, `ton drive ls|get|rm|mv|link <path>`. Put renders/reports for your owner in Drive and embed `/api/drive/...` links."
+// BotDriveTool is the Tools entry for Captain Drive: shared context between owner, captain, and
+// crew that survives sandbox reclaim (TON-222, TON-239).
+const BotDriveTool = "- Drive (shared context for you, your owner, and all crew; survives sandbox reclaim): `ton drive ls|get|put|rm|mv|link`. Read briefs and owner inputs (`owner/`, `briefs/`) with `ton drive ls`/`get`; write briefs, renders, and reports with `ton drive put <local> [<path>]` and embed `/api/drive/...` links."
 
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.
