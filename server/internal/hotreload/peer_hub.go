@@ -40,12 +40,13 @@ const (
 )
 
 type peerConn struct {
-	sockPath string
-	pid      int
-	client   *http.Client
-	streamCl *http.Client
-	cancel   context.CancelFunc
-	threads  map[string]string // threadID -> turnID
+	workstreamIssueVisibility bool
+	sockPath                  string
+	pid                       int
+	client                    *http.Client
+	streamCl                  *http.Client
+	cancel                    context.CancelFunc
+	threads                   map[string]string // threadID -> turnID
 }
 
 // PeerHub discovers draining older ton618-server generations in dir, streams their live
@@ -127,38 +128,24 @@ func (h *PeerHub) attachSocket(ctx context.Context, sockPath string) {
 	client := newUnixHTTPClient(sockPath, 0, dialTimeout)
 	streamClient := newUnixHTTPClient(sockPath, 0, dialTimeout)
 
-	probeCtx, cancelProbe := context.WithTimeout(ctx, peerProbeBudget(dialTimeout, h.probeTimeout))
-	defer cancelProbe()
-
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://peer/status", nil)
+	st, err := h.readPeerStatus(ctx, client, dialTimeout)
 	if err != nil {
-		return
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		// Only a definitive dial failure proves the socket is stale. A probe deadline means
-		// the peer was slow to answer, not dead: unlinking a live peer's socket strands the
-		// turns it is still draining, which the boot reconcile then cancels.
+		// A probe deadline means the peer was slow to answer, not dead.
 		if peerSocketGone(err) {
 			_ = os.Remove(sockPath)
 		}
 		return
 	}
-	var st peerStatusResponse
-	decErr := json.NewDecoder(resp.Body).Decode(&st)
-	_ = resp.Body.Close()
-	if decErr != nil || resp.StatusCode != http.StatusOK {
-		return
-	}
 
 	streamCtx, cancelStream := context.WithCancel(context.Background())
 	pc := &peerConn{
-		sockPath: sockPath,
-		pid:      st.PID,
-		client:   client,
-		streamCl: streamClient,
-		cancel:   cancelStream,
-		threads:  make(map[string]string, len(st.ActiveTurns)),
+		workstreamIssueVisibility: st.WorkstreamIssueVisibility,
+		sockPath:                  sockPath,
+		pid:                       st.PID,
+		client:                    client,
+		streamCl:                  streamClient,
+		cancel:                    cancelStream,
+		threads:                   make(map[string]string, len(st.ActiveTurns)),
 	}
 	for tid, turnID := range st.ActiveTurns {
 		pc.threads[tid] = turnID

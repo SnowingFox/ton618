@@ -34,8 +34,9 @@ type TurnController interface {
 
 // peerStatusResponse is returned by GET /status on a draining peer socket.
 type peerStatusResponse struct {
-	PID         int               `json:"pid"`
-	ActiveTurns map[string]string `json:"activeTurns"`
+	WorkstreamIssueVisibility bool              `json:"workstreamIssueVisibility,omitempty"`
+	PID                       int               `json:"pid"`
+	ActiveTurns               map[string]string `json:"activeTurns"`
 }
 
 // peerStreamFrame is an NDJSON frame emitted by GET /events on a draining peer socket.
@@ -282,8 +283,9 @@ func (d *DrainServer) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		active = d.ctrl.ActiveTurns()
 	}
 	writePeerJSON(w, http.StatusOK, peerStatusResponse{
-		PID:         d.pid,
-		ActiveTurns: active,
+		WorkstreamIssueVisibility: true,
+		PID:                       d.pid,
+		ActiveTurns:               active,
 	})
 }
 

@@ -159,6 +159,11 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusForbidden, "forbidden", "workstreams are created by people")
 		return
 	}
+	if !s.workstreamTrackingAvailable() {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, "workstream_upgrading", "Workstream creation is paused during a server upgrade. Try again shortly.")
+		return
+	}
 	var in createWorkstreamInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
