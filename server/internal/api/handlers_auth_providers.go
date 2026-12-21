@@ -207,7 +207,7 @@ func (s *Server) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(in.DesktopNonce) != "" {
-		deepLink, err := s.mintDesktopAuthRedirect(r.Context(), user.ID, activeWS, strings.TrimSpace(in.DesktopNonce))
+		deepLink, err := s.mintDesktopAuthRedirect(r.Context(), "email", user.ID, activeWS, strings.TrimSpace(in.DesktopNonce))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "session_failed", err.Error())
 			return
@@ -317,7 +317,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st.DesktopNonce != "" {
-		deepLink, err := s.mintDesktopAuthRedirect(ctx, user.ID, activeWS, st.DesktopNonce)
+		deepLink, err := s.mintDesktopAuthRedirect(ctx, "google", user.ID, activeWS, st.DesktopNonce)
 		if err != nil {
 			loginFailed(w, r, "session_failed")
 			return
@@ -433,14 +433,17 @@ type desktopAuthCodeRecord struct {
 	UserID      string `json:"userId"`
 	WorkspaceID string `json:"workspaceId"`
 	Nonce       string `json:"nonce"`
+	// Provider that authenticated the person (github, google, sso, email, password). The
+	// redeem applies the sign-in policy in force at that moment (desktopHandoffRefusal, TON-351).
+	Provider string `json:"provider,omitempty"`
 }
 
-func (s *Server) mintDesktopAuthRedirect(ctx context.Context, userID, workspaceID, nonce string) (string, error) {
+func (s *Server) mintDesktopAuthRedirect(ctx context.Context, provider, userID, workspaceID, nonce string) (string, error) {
 	code, err := secureRandomHex(24)
 	if err != nil {
 		return "", err
 	}
-	raw, _ := json.Marshal(desktopAuthCodeRecord{UserID: userID, WorkspaceID: workspaceID, Nonce: nonce})
+	raw, _ := json.Marshal(desktopAuthCodeRecord{UserID: userID, WorkspaceID: workspaceID, Nonce: nonce, Provider: provider})
 	if err := s.kvValues().SetValue(ctx, kvDesktopCodePrefix+code, raw, desktopCodeTTL); err != nil {
 		return "", err
 	}
@@ -481,6 +484,10 @@ func (s *Server) handleDesktopAuthExchange(w http.ResponseWriter, r *http.Reques
 	// Redeem atomically: of concurrent exchanges with the right nonce, only one gets a session.
 	if _, ok, err := s.takeFlowValue(r.Context(), key); err != nil || !ok {
 		writeError(w, http.StatusUnauthorized, "invalid_code", "desktop sign-in code is invalid or expired")
+		return
+	}
+	if err := s.desktopHandoffRefusal(rec.Provider); err != nil { // spent above: sign in again
+		writeError(w, http.StatusForbidden, "github_signin_off", err.Error())
 		return
 	}
 

@@ -166,6 +166,13 @@ describe('ton auth', () => {
     expect(plain(output.stderr)).toContain('ton github-app create');
   });
 
+  test('login with the app but GitHub sign-in off points to Integrations (TON618_GITHUB_SIGNIN=off)', async () => {
+    const { runtime, output } = createTestRuntime(() => ({ body: { github: false, installUrl: app.installUrl, localMode: false } }));
+    expect(await runCli(ton('auth', 'login'), '/repo', runtime)).not.toBe(0);
+    expect(plain(output.stderr)).toContain('GitHub sign-in is turned off');
+    expect(plain(output.stderr)).not.toContain('github-app create');
+  });
+
   test('status, logout and whoami show the GitHub login', async () => {
     const linked = me({ githubLogin: 'SnowingFox', githubId: 26035718, name: 'Snow' });
     const { runtime, output, requests } = createTestRuntime(({ method, path }) => {

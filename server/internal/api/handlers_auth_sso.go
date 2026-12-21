@@ -261,7 +261,7 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st.DesktopNonce != "" {
-		deepLink, err := s.mintDesktopAuthRedirect(ctx, user.ID, activeWS, st.DesktopNonce)
+		deepLink, err := s.mintDesktopAuthRedirect(ctx, "sso", user.ID, activeWS, st.DesktopNonce)
 		if err != nil {
 			loginFailed(w, r, "session_failed")
 			return
@@ -294,6 +294,10 @@ func (s *Server) findOrProvisionUserByScopedIdentity(
 	}
 	if provider == "sso" && strings.TrimSpace(providerNamespace) == "" {
 		return protocol.User{}, "", errors.New("sso identity requires a non-empty provider namespace")
+	}
+	// TON618_GITHUB_SIGNIN=off: no GitHub identity signs in, links or becomes a user (TON-351).
+	if provider == "github" && !s.cfg.GitHubSignInEnabled() {
+		return protocol.User{}, "", errGitHubSignInOff
 	}
 
 	// 1. Lookup by exact external identity (provider + providerNamespace + providerUserID).

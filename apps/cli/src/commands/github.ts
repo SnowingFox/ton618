@@ -224,7 +224,12 @@ export const runAuthCommand = async (
       case 'login': {
         const providers = await client.getAuthProviders();
         if (!providers.github) {
-          throw new SilentError('GitHub sign-in is not set up on this server. Run `ton github-app create` first.');
+          // An App without sign-in: TON618_GITHUB_SIGNIN=off (it still serves repositories and PRs).
+          throw new SilentError(
+            providers.installUrl
+              ? 'GitHub sign-in is turned off on this server. Sign in another way, then connect GitHub in Settings → Integrations → GitHub.'
+              : 'GitHub sign-in is not set up on this server. Run `ton github-app create` first.',
+          );
         }
         const before = await client.authMe().catch(() => undefined);
         const url = `${base}/api/auth/github/login?return=${encodeURIComponent('/settings/github')}`;

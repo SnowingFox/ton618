@@ -44,6 +44,8 @@ export function signInErrorMessage(code: string | null | undefined): string | nu
       return "The sign-in link expired. Try again.";
     case "github_access_denied":
       return "GitHub sign-in was cancelled.";
+    case "github_signin_off":
+      return "GitHub sign-in is turned off on this server. Use another sign-in method.";
     case "browser_mismatch":
       return "That sign-in link was started in a different browser, so it can't sign you in here. Try again.";
     default:
