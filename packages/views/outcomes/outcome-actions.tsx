@@ -32,7 +32,8 @@ import { formatMetricValue } from "./outcome-model";
  * dialog; Complete and Stop arrive already confirmed (the card asked).
  */
 export function useOutcomeActionHandler(outcome: Outcome | undefined): {
-  onAction: (action: OutcomeDetailAction) => void;
+  /** Resolves true once the server confirmed the action, false on failure or when it only opened a dialog. */
+  onAction: (action: OutcomeDetailAction) => Promise<boolean>;
   pending: OutcomeDetailAction | null;
   dialogs: React.ReactNode;
 } {
@@ -45,52 +46,48 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
   const [dialog, setDialog] = React.useState<"budget" | "adjust" | "complete" | "stop" | null>(null);
   const nav = useOptionalNavigation();
 
-  const run = React.useCallback(
-    (action: OutcomeDetailAction, p: Promise<unknown>) => {
-      setPending(action);
-      p.catch((err: Error) => toast.error(err.message || "That didn't work")).finally(() => setPending(null));
-    },
-    [],
-  );
+  const run = React.useCallback((action: OutcomeDetailAction, p: Promise<unknown>): Promise<boolean> => {
+    setPending(action);
+    return p
+      .then(() => true)
+      .catch((err: Error) => (toast.error(err.message || "That didn't work"), false))
+      .finally(() => setPending(null));
+  }, []);
 
   const onAction = React.useCallback(
-    (action: OutcomeDetailAction) => {
-      if (!outcome) return;
+    async (action: OutcomeDetailAction): Promise<boolean> => {
+      if (!outcome) return false;
       const id = outcome.id;
       switch (action) {
         case "stop":
           if (!confirmedRef.current) {
             setDialog("stop");
-            return;
+            return false;
           }
           confirmedRef.current = false;
-          run(action, act.mutateAsync({ id, action }));
-          return;
+          return run(action, act.mutateAsync({ id, action }));
         case "track":
         case "dismiss":
         case "pause":
         case "resume":
         case "approve-plan":
         case "reject-plan":
-          run(action, act.mutateAsync({ id, action }));
-          return;
+          return run(action, act.mutateAsync({ id, action }));
         case "approve-budget":
-          run(action, decide.mutateAsync({ id, input: { approve: true } }));
-          return;
+          return run(action, decide.mutateAsync({ id, input: { approve: true } }));
         case "reject-budget":
-          run(action, decide.mutateAsync({ id, input: { approve: false } }));
-          return;
+          return run(action, decide.mutateAsync({ id, input: { approve: false } }));
         case "edit-in-chat":
           // Plain text (no leading slash: harnesses answer unknown `/words` themselves).
           nav?.push(`${captainRoutePath(outcome.captainId)}?draft=${encodeURIComponent(`About ${outcome.code} (${outcome.metric}): `)}`);
-          return;
+          return false;
         case "complete":
           if (!confirmedRef.current && !outcome.pendingCompletion) {
             setDialog("complete");
-            return;
+            return false;
           }
           confirmedRef.current = false;
-          run(
+          return run(
             action,
             complete.mutateAsync({
               id,
@@ -102,14 +99,14 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
               },
             }),
           );
-          return;
         case "request-budget":
           setDialog("budget");
-          return;
+          return false;
         case "adjust":
           setDialog("adjust");
-          return;
+          return false;
       }
+      return false;
     },
     [outcome, act, decide, complete, run, nav],
   );
@@ -118,7 +115,7 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
     (action: "complete" | "stop") => {
       confirmedRef.current = true;
       setDialog(null);
-      onAction(action);
+      void onAction(action);
     },
     [onAction],
   );

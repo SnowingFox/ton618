@@ -238,9 +238,21 @@ export function budgetDecisionQa(
     prompt = `${who} asked for ${shape}${request.summary ? ` · ${request.summary}` : ""}`;
   }
   if (ev.kind === "budget_rejected") return { prompt, answer: budgetAnswer({ approve: false, asked: "", note: ev.summary }) };
+  // The approval event carries the resulting schedule: a one-time top-up keeps the existing rate
+  // (server: rec 0 → the budget's own). Only a rate the request asked for is part of the answer;
+  // a carried one is labelled as such (TON-341 L2).
   const period = String(ev.data?.recurringPeriod ?? "");
-  const got = formatBudgetShape(num(ev, "oneTimeUsd") ?? 0, num(ev, "recurringUsd"), period);
-  const askedOne = num(ev, "askedOneTimeUsd");
-  const asked = askedOne != null ? formatBudgetShape(askedOne, num(ev, "askedRecurringUsd"), period) : got;
-  return { prompt, answer: budgetAnswer({ approve: true, asked, granted: got, note: ev.summary }) };
+  const oneTime = num(ev, "oneTimeUsd") ?? 0;
+  const rate = num(ev, "recurringUsd") ?? 0;
+  const askedRate = num(ev, "askedRecurringUsd") ?? (request ? (num(request, "recurringUsd") ?? 0) : undefined);
+  const rateAsked = askedRate !== undefined && askedRate > 0;
+  const askedOne = num(ev, "askedOneTimeUsd") ?? oneTime;
+  const asked = formatBudgetShape(askedOne, rateAsked ? askedRate : undefined, period);
+  const granted = formatBudgetShape(oneTime, rateAsked ? rate : undefined, period);
+  let answer = budgetAnswer({ approve: true, asked, granted, note: ev.summary });
+  if (rate > 0 && !rateAsked) {
+    const carried = `${formatBudgetShape(0, rate, period)} ${askedRate === undefined ? "schedule" : "unchanged"}`;
+    answer = answer.replace(/^(Approved [^·]+?)( · |$)/, (_, head: string, tail: string) => `${head} · ${carried}${tail}`);
+  }
+  return { prompt, answer };
 }

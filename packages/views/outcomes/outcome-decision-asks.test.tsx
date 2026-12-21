@@ -174,6 +174,24 @@ describe("outcome decision asks (TON-341)", () => {
     expect(budgetDecisionQa(events[6]!)).toEqual({ prompt: "Budget request", answer: "Declined · “not now”" });
     expect(budgetDecisionQa(events[0]!)).toBeNull();
 
+    // A one-time top-up keeps an existing $8/mo schedule: the answer is the $5, the rate is carried.
+    const topUp = [
+      ev("t1", "budget_requested", "2026-12-21T13:00:00Z", { actorKind: "bot", actorName: "Nora", data: { oneTimeUsd: 5, recurringUsd: 0 } }),
+      ev("t2", "budget_approved", "2026-12-21T13:01:00Z", { actorName: "Local Owner", data: { oneTimeUsd: 5, recurringUsd: 8, recurringPeriod: "monthly" } }),
+    ];
+    expect(budgetDecisionQa(topUp[1]!, topUp[0])).toEqual({
+      prompt: "Nora asked for $5",
+      answer: "Approved $5 · $8/mo unchanged",
+    });
+    // A request that asked for a new rate shows the granted rate as part of the answer.
+    const newRate = [
+      ev("n1", "budget_requested", "2026-12-21T14:00:00Z", { actorKind: "bot", actorName: "Nora", data: { oneTimeUsd: 5, recurringUsd: 10, recurringPeriod: "monthly" } }),
+      ev("n2", "budget_approved", "2026-12-21T14:01:00Z", { actorName: "Local Owner", data: { oneTimeUsd: 5, recurringUsd: 10, recurringPeriod: "monthly" } }),
+    ];
+    expect(budgetDecisionQa(newRate[1]!, newRate[0])?.answer).toBe("Approved $5 + $10/mo");
+    // Without the request (outside the loaded events) a rate is never claimed as newly granted.
+    expect(budgetDecisionQa(topUp[1]!)?.answer).toBe("Approved $5 · $8/mo schedule");
+
     const rows = activityRows(events.slice().reverse(), outcome({ status: "running" }, { approved: true }), []);
     const approved = rows.find((r) => r.id === "e2");
     expect(approved?.answered).toEqual({ actorKind: "user", actorName: "Local Owner", prompt: "outcomes asked for $5 · triage", answer: "Approved $5" });

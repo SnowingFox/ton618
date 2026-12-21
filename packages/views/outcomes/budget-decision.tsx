@@ -8,6 +8,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  Textarea,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -141,6 +142,14 @@ export function useBudgetDecision(outcomeId: string, ask: BudgetAsk) {
   const [recurring, setRecurring] = React.useState(hasRecurring ? String(ask.recurringUsd) : "");
   const [noteOpen, setNoteOpen] = React.useState(false);
   const [note, setNote] = React.useState("");
+  /** A note belongs to its choice: switching between Change amount and Decline drops it (TON-341 L1). */
+  const switchMode = (next: Mode) => {
+    if (next !== mode) {
+      setNote("");
+      setNoteOpen(false);
+    }
+    setMode(next);
+  };
   const [busy, setBusy] = React.useState(false);
   const reset = React.useCallback(() => {
     setMode("idle");
@@ -174,11 +183,15 @@ export function useBudgetDecision(outcomeId: string, ask: BudgetAsk) {
   const grantedShape = valid ? formatBudgetShape(o!, hasRecurring ? r! : undefined, String(ask.recurringPeriod ?? "")) : "";
   const approveLabel = mode === "change" && valid ? `Approve ${grantedShape}` : "Approve";
   return {
-    mode, setMode, reset, hasRecurring, oneTime, setOneTime, recurring, setRecurring,
+    mode, setMode: switchMode, reset, hasRecurring, oneTime, setOneTime, recurring, setRecurring,
     noteOpen, setNoteOpen, note, setNote, busy, valid, changed, submit, approveLabel, grantedShape,
   };
 }
 export type BudgetDecision = ReturnType<typeof useBudgetDecision>;
+
+/** The chat cards' note: borderless, one line, no field frame. */
+const INLINE_NOTE =
+  "min-h-0 rounded-none border-0 bg-transparent p-0 text-caption placeholder:text-muted-foreground-3 focus-visible:shadow-none";
 
 /** The optional note: a quiet "Add a note" link that becomes a borderless one-line field. */
 export function DecisionNote({
@@ -188,7 +201,7 @@ export function DecisionNote({
 }: {
   d: BudgetDecision;
   placeholder: string;
-  /** Field look for the open note (the outcome ask card frames it like the tray's text input). */
+  /** Replaces the borderless chat look (the outcome ask card keeps the Textarea field frame). */
   className?: string;
 }): React.JSX.Element | null {
   if (d.mode === "idle") return null;
@@ -204,29 +217,28 @@ export function DecisionNote({
     );
   }
   return (
-    <textarea
+    <Textarea
       data-slot="budget-note"
       autoFocus
       rows={1}
       maxLength={280}
       value={d.note}
       placeholder={placeholder}
-      onChange={(e) => {
-        d.setNote(e.target.value.replace(/\n/g, " "));
-        e.target.style.height = "auto";
-        e.target.style.height = `${e.target.scrollHeight}px`;
-      }}
+      onChange={(e) => d.setNote(e.target.value.replace(/\n/g, " "))}
       onKeyDown={(e) => {
+        // Enter that confirms an IME composition (Chinese input) is never a decision (TON-341 M2).
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter") {
           e.preventDefault();
-          d.submit(d.mode !== "decline");
+          e.stopPropagation();
+          void d.submit(d.mode !== "decline");
         }
-        if (e.key === "Escape") d.reset();
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          d.reset();
+        }
       }}
-      className={cn(
-        "field-sizing-content w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-caption text-foreground outline-none placeholder:text-muted-foreground-3",
-        className,
-      )}
+      className={cn("resize-none overflow-hidden", className ?? INLINE_NOTE)}
     />
   );
 }

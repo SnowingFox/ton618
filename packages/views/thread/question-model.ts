@@ -504,3 +504,28 @@ export function claimQuestionKeyboard(id: string): () => void {
 export function ownsQuestionKeyboard(id: string): boolean {
   return keyboardOwners[keyboardOwners.length - 1] === id;
 }
+
+/**
+ * Whether a tray handles a keydown (TON-341 review M1): a tray with focus inside it always
+ * does, so several inline cards on one page each answer their own keys; keys on the page body
+ * go only to the latest tray that takes body shortcuts (the thread dock), never to inline cards.
+ */
+export function trayHandlesKey({
+  inTray,
+  onBody,
+  bodyShortcuts,
+  owner,
+}: {
+  inTray: boolean;
+  onBody: boolean;
+  bodyShortcuts: boolean;
+  owner: boolean;
+}): boolean {
+  if (inTray) return true;
+  return onBody && bodyShortcuts && owner;
+}
+
+/** Enter / Escape that confirms an IME composition (Chinese, Japanese…), never a command. */
+export function isImeComposing(event: { isComposing?: boolean; keyCode?: number }): boolean {
+  return Boolean(event.isComposing) || event.keyCode === 229;
+}

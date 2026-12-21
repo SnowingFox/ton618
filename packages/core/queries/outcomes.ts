@@ -5,6 +5,7 @@ import {
   type QueryKey,
   type UseQueryOptions,
 } from "@tanstack/react-query";
+import { Ton618ApiError } from "../api/client-transport";
 import { useApi } from "../platform/context";
 import type {
   ApproveOutcomeInput,
@@ -89,6 +90,12 @@ function useOutcomeMutation<TVars>(fn: (vars: TVars) => Promise<Outcome>) {
     onSuccess: (outcome) => {
       writeOutcome(queryClient, outcome);
       void queryClient.invalidateQueries({ queryKey: queryKeys.outcomes.all });
+    },
+    onError: (error) => {
+      // Someone else decided first (409): refetch so the page shows the real state (TON-341 M3).
+      if (error instanceof Ton618ApiError && error.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.outcomes.all });
+      }
     },
   });
 }

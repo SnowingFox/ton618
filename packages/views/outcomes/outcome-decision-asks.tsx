@@ -3,7 +3,7 @@ import type { Outcome, OutcomeBudgetRequest, QuestionAnswers, QuestionBlock } fr
 import { Button, DotGridLoader } from "@ton618/ui";
 import { formatRelativeTime, formatRelativeTimeAgo } from "../common/format";
 import { QuestionCard } from "../thread/question-card";
-import { questionFlowStore } from "../thread/question-model";
+import { isImeComposing, questionFlowStore } from "../thread/question-model";
 import { ActorAvatar, IssueStatusIcon } from "../workspace-panel/issue-primitives";
 import { BudgetFigures, DecisionNote, type BudgetDecision } from "./budget-decision";
 import { PendingOutcomeApprovalCard, useBoundBudgetDecision } from "./outcome-action-card";
@@ -38,7 +38,8 @@ export function OutcomeDecisionCards({
   pending,
 }: {
   outcome: Outcome;
-  onAction: (action: OutcomeAskAction) => void;
+  /** Resolves true only once the server confirmed it; the card records an answer only then (M3). */
+  onAction: (action: OutcomeAskAction) => void | Promise<boolean>;
   pending: string | null;
 }): React.JSX.Element | null {
   const asks = React.useMemo(() => outcomeDecisionAsks(outcome), [outcome]);
@@ -175,6 +176,8 @@ function BudgetAskEditor({
       data-slot="outcome-ask-editor"
       className="flex flex-col gap-3 px-2.5 pt-2.5"
       onKeyDown={(e) => {
+        // Enter or Escape that confirms an IME composition is never a command (TON-341 M2).
+        if (isImeComposing(e.nativeEvent)) return;
         if (e.key === "Escape") {
           e.preventDefault();
           d.reset();
@@ -188,7 +191,7 @@ function BudgetAskEditor({
       <DecisionNote
         d={d}
         placeholder={declining ? "Why not? (optional)" : "A note for the captain (optional)"}
-        className="min-h-8 rounded-md border-[0.5px] border-border-2 bg-field-bg px-2.5 py-1.5 text-[13px] focus:border-border-3"
+        className="min-h-8 py-1.5 text-[13px]"
       />
       <div className="flex items-center justify-end gap-1.5">
         <Button variant="ghost" size="sm" disabled={d.busy} onClick={d.reset}>
@@ -225,7 +228,7 @@ function ActionAskCard({
   onResolved,
 }: {
   ask: OutcomeAsk;
-  onAction: (action: OutcomeAskAction) => void;
+  onAction: (action: OutcomeAskAction) => void | Promise<boolean>;
   pending: string | null;
   onResolved: (ask: OutcomeAsk, answer: string) => void;
 }): React.JSX.Element {
@@ -236,13 +239,17 @@ function ActionAskCard({
   React.useEffect(() => {
     if (!busy) questionFlowStore.clear(block.questionId);
   }, [busy, block.questionId]);
+  React.useEffect(() => () => questionFlowStore.clear(block.questionId), [block.questionId]);
   const onSubmit = (answers: QuestionAnswers, skipped: boolean) => {
     const option = skipped ? null : outcomeAskChoice(ask, answers);
     const action = option ? ACTION_FOR[option.choice] : undefined;
     if (!option || !action || busy) return;
-    onAction(action);
-    if (option.answer) onResolved(ask, option.answer);
-    else questionFlowStore.clear(block.questionId);
+    // Only a confirmed success becomes "Asked … → Completed"; a failure (409: someone else decided)
+    // leaves the page to the refetched outcome, never an optimistic answer (TON-341 M3).
+    void Promise.resolve(onAction(action)).then((ok) => {
+      if (ok === true && option.answer) onResolved(ask, option.answer);
+      else questionFlowStore.clear(block.questionId);
+    });
   };
   return (
     <div data-slot="outcome-ask" data-kind={ask.kind}>

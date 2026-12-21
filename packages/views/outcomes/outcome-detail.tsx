@@ -104,7 +104,8 @@ export interface OutcomeDetailViewProps {
   readings?: readonly OutcomeReading[];
   events?: readonly OutcomeEvent[];
   loadingHistory?: boolean;
-  onAction?: (action: OutcomeDetailAction) => void;
+  /** Runs an action; may resolve whether the server confirmed it (decision cards record answers only then). */
+  onAction?: (action: OutcomeDetailAction) => void | Promise<boolean>;
   /** Which action is in flight (its button shows the loader). */
   pendingAction?: OutcomeDetailAction | null;
   onNavigateThread?: (threadId: string) => void;

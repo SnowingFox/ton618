@@ -41,7 +41,7 @@ packages/views/outcomes/outcome-detail.tsx 814
 packages/views/projects/project-environment-tab.tsx 935
 packages/views/settings/mcp-settings.tsx 868
 packages/views/thread/cloud-footer.tsx 662
-packages/views/thread/question-tray.tsx 764
+packages/views/thread/question-tray.tsx 763
 packages/views/thread/transcript-list.tsx 738
 packages/views/thread/transcript-model.test.ts 1517
 packages/views/thread/transcript-steps.tsx 809

@@ -15,9 +15,11 @@ import {
   getQuestionRows,
   getQuestions,
   goToStep,
+  isImeComposing,
   isReviewStep,
   lastStep,
   moveHighlight,
+  trayHandlesKey,
   questionFlowStore,
   rowIndexForDigit,
   setOtherOpen,
@@ -237,6 +239,27 @@ describe("transcript summary", () => {
   test("secret answers are masked", () => {
     expect(formatAnswer(TOKEN, "hunter2")).toBe("••••••");
     expect(formatAnswer(DB, undefined)).toBe("");
+  });
+});
+
+describe("tray key routing (TON-341 review M1)", () => {
+  test("a focused tray handles its own keys; body keys go only to the owning dock tray", () => {
+    // Focus inside this tray: it handles the key, whoever owns the body shortcuts.
+    expect(trayHandlesKey({ inTray: true, onBody: false, bodyShortcuts: false, owner: false })).toBe(true);
+    expect(trayHandlesKey({ inTray: true, onBody: false, bodyShortcuts: true, owner: false })).toBe(true);
+    // Keys on the page body: only the latest dock tray with body shortcuts.
+    expect(trayHandlesKey({ inTray: false, onBody: true, bodyShortcuts: true, owner: true })).toBe(true);
+    expect(trayHandlesKey({ inTray: false, onBody: true, bodyShortcuts: true, owner: false })).toBe(false);
+    // Inline cards (no body shortcuts) never react to body keys.
+    expect(trayHandlesKey({ inTray: false, onBody: true, bodyShortcuts: false, owner: true })).toBe(false);
+    // Focus elsewhere (another card, the composer): never.
+    expect(trayHandlesKey({ inTray: false, onBody: false, bodyShortcuts: true, owner: true })).toBe(false);
+  });
+
+  test("Enter or Escape while an IME composes is never a command", () => {
+    expect(isImeComposing({ isComposing: true, keyCode: 13 })).toBe(true);
+    expect(isImeComposing({ isComposing: false, keyCode: 229 })).toBe(true);
+    expect(isImeComposing({ isComposing: false, keyCode: 13 })).toBe(false);
   });
 });
 
