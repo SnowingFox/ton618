@@ -65,6 +65,19 @@ describe("TON-349 crew update model", () => {
     expect(replies[0]).toMatchObject({ threadId: "c7", via: "tell" });
   });
 
+  test("M6 v3: only the DELIVERED tell line counts; queued and bare lines don't; unique prefixes resolve", () => {
+    const got = collectCrewReplies([
+      bash("ton threads tell 3c34c340 'x'", "Told thread 3c34c340 (steered running turn t-1, status=queued)."),
+      bash("ton threads tell 3c34c340 'x'", "Told thread 3c34c340: queued until the running turn ends."),
+      bash("ton threads tell 3c34c340 'x'", "Told thread 3c34c340"),
+      bash("ton threads tell 3c34c340-67d5 'x'", "Told thread 3c34c340: started turn t-9  status=running"),
+    ]);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ idPrefix: "3c34c340-67d5", shortId: "3c34c340" });
+    expect(replyMatches(got[0]!, { threadId: "3c34c340-67d5-4768-bf09-f68fb8944117" })).toBe(true);
+    expect(replyMatches(got[0]!, { threadId: "3c34c340-0000-0000-0000-000000000000" })).toBe(false);
+  });
+
   test("M6 v2: only an unambiguous single send with its own success line counts", () => {
     const got = collectCrewReplies([
       // Compound: first tell failed, second succeeded for another crew -> nothing.

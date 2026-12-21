@@ -1,6 +1,10 @@
 package turn
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 // ErrPlanNeedsIdle: a message asking for a plan (planMode=true) reached a thread whose turn is
 // still running (TON-349 review H2). A plan is a new read-only turn: it is never folded into a
@@ -8,9 +12,25 @@ import "errors"
 // The caller sends it again once the thread is idle.
 var ErrPlanNeedsIdle = errors.New("plan mode starts a new turn; send it again once the current turn ends")
 
-// planNeedsIdle reports whether input asks for a plan while the thread has a live (or
-// preparing) turn here or on a draining server generation. Checked before any steer or
-// preparing-queue path in SendOrSteer and steerActiveOnly.
-func (c *Coordinator) planNeedsIdle(threadID string, input StartTurnInput) bool {
-	return input.PlanMode != nil && *input.PlanMode && c.IsTurnActive(threadID)
+func isPlanInput(input StartTurnInput) bool {
+	return input.PlanMode != nil && *input.PlanMode
+}
+
+// startPlanTurn is the only path a plan request takes (review v3 H2): straight to StartTurn,
+// whose exclusive slot reservation (under c.mu) is the one atomic "is a turn live" decision. A
+// plan never reaches a steer, the preparing queue, or the active-only helper, so a turn that
+// starts at any point before the reservation (typed-mention resolution included) makes the plan
+// fail with ErrPlanNeedsIdle instead of joining that turn.
+func (c *Coordinator) startPlanTurn(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
+	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
+		return SendResult{}, ErrMessageRequired
+	}
+	rec, err := c.StartTurn(ctx, threadID, input)
+	if err == nil {
+		return SendResult{Turn: &rec}, nil
+	}
+	if errors.Is(err, ErrTurnAlreadyActive) {
+		return SendResult{}, ErrPlanNeedsIdle
+	}
+	return SendResult{}, err
 }

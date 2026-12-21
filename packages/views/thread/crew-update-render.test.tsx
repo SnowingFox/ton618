@@ -49,13 +49,17 @@ function render(turn: TurnRecord, blocks: ChatBlock[], room: ChatRoom | null, th
               entries={[
                 [queryKeys.auth.me(), VIEWER],
                 [queryKeys.threads.detail("crew-7"), { thread: { id: "crew-7", captainId: "cap-1", title: "Fix migrations" }, turns: [], blocks: [], latestSeq: 0 }],
-                ...[...REPLY_TEXT].map(([callId, t]) => [
+                ...[...REPLY_TEXT].filter(([, t]) => t !== LOADING).map(([callId, t]) => [
                   ["crew-replies", "u-owner", "cap-1", callId],
                   t === null
-                    ? { threadId: "crew-7", via: "tell", private: true }
+                    ? { threadId: "crew-7", via: "tell", status: "private", private: true }
                     : t === PENDING
-                      ? { threadId: "crew-7", via: "tell", pending: true }
-                      : { threadId: "crew-7", via: "tell", text: `[message from TH-1 "aaa"]\n${t}` },
+                      ? { threadId: "crew-7", via: "tell", status: "pending", pending: true }
+                      : t === CANCELLED
+                        ? { threadId: "crew-7", via: "tell", status: "cancelled" }
+                        : t === LOADING
+                          ? undefined
+                          : { threadId: "crew-7", via: "tell", status: "delivered", text: `[message from TH-1 "aaa"]\n${t}` },
                 ] as [readonly unknown[], unknown]),
               ]}
             />
@@ -105,6 +109,9 @@ const reply = (text: string, threadId = "crew-7"): ToolCallBlock => {
 /** callId -> reply text (null = the viewer can't read the crew; PENDING = not delivered yet). */
 const REPLY_TEXT = new Map<string, string | null>();
 const PENDING = "\u0000pending";
+const CANCELLED = "\u0000cancelled";
+/** Not read yet (loading): never seeded into the cache. */
+const LOADING = "\u0000loading";
 const text = (content: string): ChatBlock => ({ id: `b${++seq}`, turnId: CREW_TURN.id, seq, kind: "text", content, createdAt: at });
 
 const ROW = 'data-slot="crew-update-row"';
@@ -372,5 +379,41 @@ describe("TON-349 review v2", () => {
     const html = render(live, [text("Merged TON-342 — next up")], ROOM);
     expect(html).not.toContain(ROW);
     expect(html).toContain("Merged TON-342");
+  });
+});
+
+// Review v3 of #314 (TH-2784).
+describe("TON-349 review v3", () => {
+  const crewSteer = () => {
+    const s: SteerBlock = {
+      id: `s-${++seq}`, turnId: CREW_TURN.id, seq, kind: "steer", steerId: `st-${seq}`, createdAt: at,
+      text: '[message from TH-7 "Fix migrations"]\nAlso the base branch?',
+      source: { kind: "thread", threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations" },
+    };
+    return s;
+  };
+
+  for (const [label, md] of [
+    ["a reference-style image", "See the plot: ![plot][img]\n\n[img]: /api/drive/cap-1/files/renders/plot.png"],
+    ["an image with bracketed alt text", "See ![plot [north]](https://example.org/p.png)"],
+    ["a bare file reference", "Rendered renders/plot.png for review."],
+  ] as const) {
+    test(`M2: ${label} anywhere in the turn keeps the full turn`, () => {
+      const html = render(CREW_TURN, [text(md), crewSteer(), text("[no-reply]")], ROOM);
+      expect(html).not.toContain(ROW);
+    });
+  }
+
+  test("M8: a reply read still loading is not Answered", () => {
+    const html = render(CREW_TURN, [reply(LOADING), text("[no-reply]")], ROOM);
+    expect(html).toContain(ROW);
+    expect(html).toContain('data-label="needs_captain"');
+    expect(html).not.toContain('data-label="answered"');
+  });
+
+  test("M10: a cancelled reply is not Answered", () => {
+    const html = render(CREW_TURN, [reply(CANCELLED), text("[no-reply]")], ROOM);
+    expect(html).toContain('data-label="needs_captain"');
+    expect(html).not.toContain('data-label="answered"');
   });
 });

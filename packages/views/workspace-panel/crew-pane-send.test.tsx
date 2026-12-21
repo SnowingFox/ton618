@@ -187,4 +187,30 @@ describe("crew pane send (TON-349 H2)", () => {
       }
     });
   }
+
+  // v3 H2: a pane that closed before the refusal still gets its draft back as `/plan …`, and the
+  // optimistic turn is dropped (the restore lives in the mutation hook, not the pane).
+  test("a plan refused after the pane closed restores '/plan …' and drops the optimistic turn", async () => {
+    const thread = crewThread();
+    let releaseTurn: (() => void) | null = null;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/threads/th-crew/turns") && init?.method === "POST") {
+        turnBodies.push(JSON.parse(String(init.body)));
+        await new Promise<void>((r) => (releaseTurn = r));
+        return json({ code: "plan_needs_idle", error: "plan_needs_idle", message: "plan_needs_idle" }, 409);
+      }
+      return json({});
+    }) as typeof fetch;
+    const { get, root } = mount(thread, { thread, turns: [], blocks: [], latestSeq: 1, liveActive: false }, true);
+    const action = resolveComposerSubmitAction({ value: "/plan Assess the change", isStreaming: false, hasAttachments: false });
+    if (action.type !== "submit") throw new Error("expected submit");
+    flushSync(() => get().handleSubmit(action.text, { planMode: action.planMode, skills: action.skills }));
+    await wait(20);
+    expect(Object.keys(useThreadStreamStore.getState().threads[thread.id]?.turnsById ?? {}).some((id) => id.startsWith("optimistic-"))).toBe(true);
+    root.unmount();
+    releaseTurn!();
+    await wait(40);
+    expect(useComposerStore.getState().draftsByThread[thread.id]).toBe("/plan Assess the change");
+    expect(Object.keys(useThreadStreamStore.getState().threads[thread.id]?.turnsById ?? {}).some((id) => id.startsWith("optimistic-"))).toBe(false);
+  });
 });

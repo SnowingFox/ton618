@@ -19,13 +19,9 @@ import {
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
+import { planRefusedMessage } from "../thread/plan-send-refusal";
 import { errorCode, type SendMessageOptions } from "../thread/use-thread-send";
 import { useThreadSteerQueue } from "../thread/use-thread-steer-queue";
-
-/** The composer text for a restored plan request: `/plan <text>` (never doubled). */
-function withPlanToken(text: string): string {
-  return /^\s*\/plan\b/i.test(text) ? text : `/plan ${text}`;
-}
 
 const NOOP_QUESTION_ROUTING = {
   answerAsOther: false,
@@ -172,6 +168,7 @@ export function useSideThreadSend({
             planMode,
             intent: options.intent,
           },
+          optimisticId: tempId ?? undefined,
         },
         {
           onSuccess: (res) => {
@@ -224,12 +221,10 @@ export function useSideThreadSend({
             if (tempId) {
               useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId);
             }
-            // A plan request is never queued or steered as plain text (TON-349 H2): whatever went
-            // wrong, it goes back to the composer still marked `/plan`, so a retry plans again.
+            // A refused plan request is restored as `/plan …` for this thread by the send hook
+            // itself, even if this pane closed meanwhile (TON-349 H2); never queued or steered.
             if (planMode) {
-              restoreToComposer(withPlanToken(text), outgoing.length > 0 ? outgoing : undefined, errorCode(err) === "invalid_reply_to" ? undefined : replyTo);
-              const busy = errorCode(err) === "plan_needs_idle" || errorCode(err) === "turn_already_active" || errorCode(err) === "turn_owner_only";
-              toast.info(busy ? "Plan mode starts with a new turn. Send /plan once the thread is idle." : err.message);
+              toast.info(planRefusedMessage(err));
               return;
             }
             if (errorCode(err) === "turn_owner_only") {

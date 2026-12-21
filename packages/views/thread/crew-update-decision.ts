@@ -36,15 +36,19 @@ function crewSteer(steer: SteerBlock): InboundMessage | null {
   return isCrewTraffic(inbound) ? inbound : null;
 }
 
-/** Markdown or HTML image anywhere in the text (review v2 M2: images keep the full view). */
-const IMAGE_RE = /!\[[^\]]*\]\([^)]+\)|<img\b/i;
+/**
+ * Anything that MAY be an image or a file reference in captain text keeps the full view (review
+ * v3 M2, conservative on purpose): any `![` (inline, reference-style or with bracketed alt),
+ * `<img`, a reference definition line, a Drive/attachment URL, or an image file name.
+ */
+const MAYBE_MEDIA_RE = /!\[|<img\b|^\s*\[[^\]]+\]:\s*\S|\/api\/(?:drive|threads\/[^/\s]+\/attachments)\/|\.(?:png|jpe?g|gif|webp|svg|avif|bmp|pdf|mp4|mov)\b/im;
 
 /** True when a segment holds something only the full turn shows. */
 function segmentHasExtras(seg: TurnSegment): boolean {
   if (seg.actionCardBlocks.length > 0 || seg.errorBlocks.length > 0 || seg.endDiffBlocks.length > 0) return true;
   if (seg.subagentTasks.length > 0 || seg.liftedTextBlocks.length > 0) return true;
   const texts = [...seg.pureTextBlocks, ...(seg.finalTextBlock ? [seg.finalTextBlock] : [])];
-  if (texts.some((b) => IMAGE_RE.test(b.content))) return true;
+  if (texts.some((b) => MAYBE_MEDIA_RE.test(b.content))) return true;
   // Pending gates and proposed plans of the captain's own turn live in trays; keep the full view.
   return seg.blocks.some((b) => b.kind === "approval" || b.kind === "question" || b.kind === "plan");
 }

@@ -40,6 +40,8 @@ export interface CrewReplyEntry {
   seq: number;
   /** Fallback only: the 8-char thread id the CLI confirmed (matches a full id by prefix). */
   shortId?: string;
+  /** Fallback only: the id prefix the command named (the CLI resolved it uniquely). */
+  idPrefix?: string;
 }
 
 /** A request and the reply that answered it (paired in order). */
@@ -118,12 +120,16 @@ function isShellCall(block: ToolCallBlock): boolean {
 /** One `ton threads <verb> <target>` and nothing else: no `;`, `&&`, `||`, pipes or new lines. */
 const SINGLE_SEND_RE = /^\s*ton\s+threads\s+(tell|answer|approve|plan)\s+["']?([A-Za-z][A-Za-z0-9]*-\d+|[0-9a-f]{8}[0-9a-f-]{0,28})["']?(?:\s[^;&|\n]*)?$/;
 
-/** The CLI's success line for each verb, naming the target's short id (apps/cli threads). */
+/**
+ * The CLI's COMPLETE delivered-success line for each verb (apps/cli threads), naming the target's
+ * short id (review v3 M6). A tell counts only when it started a turn: "steered running turn …
+ * status=queued" and "queued until the running turn ends" are accepted but not delivered yet.
+ */
 const SUCCESS_RE: Record<string, RegExp> = {
-  tell: /^Told thread ([0-9a-f]{8})\b/,
-  answer: /^(?:Answered|Skipped) question \S+ on thread ([0-9a-f]{8})\b/,
-  approve: /^Resolved approval \S+ on thread ([0-9a-f]{8})\b/,
-  plan: /^Submitted plan decision "[^"]*" for plan \S+ on thread ([0-9a-f]{8})\b/,
+  tell: /^Told thread ([0-9a-f]{8}): started turn \S+\s+status=\S+$/,
+  answer: /^(?:Answered|Skipped) question \S+ on thread ([0-9a-f]{8})\.$/,
+  approve: /^Resolved approval \S+ on thread ([0-9a-f]{8}) with "[^"]+"\.$/,
+  plan: /^Submitted plan decision "[^"]+" for plan \S+ on thread ([0-9a-f]{8})\.$/,
 };
 
 function outputText(block: ToolCallBlock): string {
@@ -136,7 +142,7 @@ function outputText(block: ToolCallBlock): string {
  * that verb. The success line names the thread's short id; a code target (TH-7) is taken from
  * the command, an id target must match the confirmed short id.
  */
-function confirmedShellSend(block: ToolCallBlock): { via: string; threadId?: string; threadCode?: string; shortId: string } | null {
+function confirmedShellSend(block: ToolCallBlock): { via: string; threadId?: string; threadCode?: string; idPrefix?: string; shortId: string } | null {
   if (block.kind !== "tool_call" || block.status !== "completed" || !isShellCall(block)) return null;
   const m = SINGLE_SEND_RE.exec(str(inputOf(block).command));
   if (!m) return null;
@@ -147,8 +153,10 @@ function confirmedShellSend(block: ToolCallBlock): { via: string; threadId?: str
   const ref = m[2]!;
   const shortId = ok[1]!;
   if (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(ref)) return { via: m[1]!, threadCode: ref.toUpperCase(), shortId };
-  if (!ref.startsWith(shortId)) return null;
-  return { via: m[1]!, threadId: ref.length > 8 ? ref : undefined, shortId };
+  // An id or id prefix: the CLI resolved it to the thread whose id starts with it, and printed
+  // that thread's first 8 characters. Both must agree; full-length ids are kept as-is.
+  if (!(ref.startsWith(shortId) || shortId.startsWith(ref))) return null;
+  return { via: m[1]!, threadId: ref.length >= 36 ? ref : undefined, idPrefix: ref.length < 36 ? ref : undefined, shortId };
 }
 
 /**
@@ -168,14 +176,15 @@ export function collectCrewReplies(blocks: readonly ChatBlock[]): CrewReplyEntry
   for (const block of blocks) {
     if (block.kind !== "tool_call") continue;
     const sent = confirmedShellSend(block);
-    if (sent) fallback.push({ threadId: sent.threadId, threadCode: sent.threadCode, shortId: sent.shortId, via: sent.via, seq: block.seq });
+    if (sent) fallback.push({ threadId: sent.threadId, threadCode: sent.threadCode, idPrefix: sent.idPrefix, shortId: sent.shortId, via: sent.via, seq: block.seq });
   }
   return fallback;
 }
 
 /** True when `reply` went to `item`'s crew thread: by id when both have one, else by code. */
-export function replyMatches(reply: Pick<CrewReplyEntry, "threadId" | "threadCode" | "shortId">, item: Pick<CrewUpdateItem, "threadId" | "threadCode">): boolean {
+export function replyMatches(reply: Pick<CrewReplyEntry, "threadId" | "threadCode" | "shortId" | "idPrefix">, item: Pick<CrewUpdateItem, "threadId" | "threadCode">): boolean {
   if (reply.threadId && item.threadId) return reply.threadId === item.threadId;
+  if (reply.idPrefix && item.threadId && !item.threadId.startsWith(reply.idPrefix)) return false;
   // A confirmed short id must agree with the item's full id whenever both are known (M6).
   if (reply.shortId && item.threadId) {
     if (!item.threadId.startsWith(reply.shortId)) return false;

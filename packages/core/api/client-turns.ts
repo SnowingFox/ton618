@@ -73,6 +73,8 @@ export function isQueuedSendResponse(res: SendTurnResult | undefined): res is Qu
 export interface CrewReplyView {
   threadId: string;
   via: string;
+  /** delivered (an answer) | pending (not taken yet) | cancelled (never will be) | private. */
+  status?: "delivered" | "pending" | "cancelled" | "private";
   private?: boolean;
   /** A queued steer the crew hasn't taken yet: no text yet, and not an answer (M8). */
   pending?: boolean;

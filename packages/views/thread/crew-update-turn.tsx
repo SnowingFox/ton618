@@ -1,5 +1,5 @@
 import * as React from "react";
-import { usePendingCrewReplies, type ChatBlock, type TurnRecord } from "@ton618/core";
+import { useDeliveredCrewReplyIds, type ChatBlock, type TurnRecord } from "@ton618/core";
 import { StreamingMarkdown } from "@ton618/ui";
 import { ChatAnswerBubble, ChatCaptainColumn, type ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
@@ -67,17 +67,19 @@ export function useCrewTurnView(args: {
 }
 
 /**
- * The captain's replies in a turn, with the ones the crew hasn't taken yet left out of `replies`
- * (they don't count as answers, review v2 M8); `all` keeps them to show as waiting.
+ * The captain's replies in a turn. `replies` holds only the ones that count as answers (review
+ * v3 M8): a server record with an affirmative delivered (or private) read, or a shell fallback
+ * the CLI confirmed as delivered. Loading, failed, pending and cancelled reads never count;
+ * `all` keeps every reply to show it (as waiting or cancelled).
  */
 export function useDeliveredCrewReplies(captainId: string | undefined, blocks: readonly ChatBlock[]) {
   const all = React.useMemo(() => collectCrewReplies(blocks), [blocks]);
-  const pendingIds = usePendingCrewReplies(captainId, all.flatMap((r) => (r.callId ? [r.callId] : [])));
-  const pendingKey = [...pendingIds].sort().join(",");
+  const deliveredIds = useDeliveredCrewReplyIds(captainId, all.flatMap((r) => (r.callId ? [r.callId] : [])));
+  const deliveredKey = [...deliveredIds].sort().join(",");
   const replies = React.useMemo(
-    () => all.filter((r) => !r.callId || !pendingIds.has(r.callId)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the pending ids' value
-    [all, pendingKey],
+    () => all.filter((r) => !r.callId || deliveredIds.has(r.callId)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the delivered ids' value
+    [all, deliveredKey],
   );
   return { all, replies };
 }

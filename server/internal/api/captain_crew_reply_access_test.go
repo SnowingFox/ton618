@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -90,5 +91,62 @@ func TestThreadMessageSourceRelation(t *testing.T) {
 	}
 	if got := threadMessageSource(capA, capB).Relation; got != "" {
 		t.Fatalf("captain -> captain relation = %q, want none", got)
+	}
+}
+
+// TestCrewReplyStatusFollowsDelivery (TON-349 review v3 M8/M10): a queued steer reads "pending"
+// until delivered; once its turn_steered event lands it is "delivered" with the text; a steer
+// withdrawn before delivery (steer_cancelled), or whose crew turn ended without taking it, is a
+// final "cancelled" with no text (the client stops polling).
+func TestCrewReplyStatusFollowsDelivery(t *testing.T) {
+	f := newSharingFixture(t)
+	captain := f.thread("workspace", true)
+	crew, err := f.store.CreateThread(f.ctx, protocol.Thread{
+		WorkspaceID: f.teamWS.ID, TargetID: "tgt-" + f.teamWS.ID, CreatedByUserID: f.creator.ID,
+		Visibility: "workspace", Title: "Crew", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: captain.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capTurn, _ := f.store.CreateTurn(f.ctx, protocol.TurnRecord{ID: "tu-cap-m8-" + crew.ID[:6], ThreadID: captain.ID, UserMessage: "[crew update]", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted})
+	crewTurn, _ := f.store.CreateTurn(f.ctx, protocol.TurnRecord{ID: "tu-crew-m8-" + crew.ID[:6], ThreadID: crew.ID, UserMessage: "work", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusRunning})
+	record := func(callID, steerID string, seq int64) string {
+		if _, err := f.store.UpsertBlock(f.ctx, protocol.ChatBlock{
+			ID: "b-" + callID + crew.ID[:6], ThreadID: captain.ID, TurnID: capTurn.ID, Seq: seq, Kind: protocol.BlockKindToolCall,
+			CallID: callID, ToolName: protocol.CrewReplyToolName, Status: string(protocol.ToolCallCompleted),
+			Input: map[string]any{"threadId": crew.ID, "via": "tell", "turnId": crewTurn.ID, "steerId": steerID},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return "/api/threads/" + captain.ID + "/crew-replies/" + callID
+	}
+	status := func(path string) (string, string) {
+		rec := f.do(f.creatorTok, f.teamWS.ID, http.MethodGet, path, nil)
+		var v struct{ Status, Text string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &v)
+		return v.Status, v.Text
+	}
+
+	delivered := record("cr-deliv", "st-deliv", 1)
+	if st, _ := status(delivered); st != "pending" {
+		t.Fatalf("queued steer status = %q, want pending", st)
+	}
+	_, _ = f.store.AppendEvent(f.ctx, crew.ID, crewTurn.ID, "turn_steered", map[string]any{"steerId": "st-deliv", "text": "Use 087."})
+	if st, text := status(delivered); st != "delivered" || text != "Use 087." {
+		t.Fatalf("after delivery: status=%q text=%q", st, text)
+	}
+
+	cancelled := record("cr-cancel", "st-cancel", 2)
+	_, _ = f.store.AppendEvent(f.ctx, crew.ID, crewTurn.ID, "steer_cancelled", map[string]any{"steerId": "st-cancel"})
+	if st, text := status(cancelled); st != "cancelled" || text != "" {
+		t.Fatalf("withdrawn steer: status=%q text=%q, want cancelled", st, text)
+	}
+
+	orphan := record("cr-orphan", "st-orphan", 3)
+	if _, err := f.store.UpdateTurnStatus(f.ctx, crewTurn.ID, protocol.TurnStatusCompleted, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := status(orphan); st != "cancelled" {
+		t.Fatalf("steer whose turn ended without taking it: status=%q, want cancelled", st)
 	}
 }

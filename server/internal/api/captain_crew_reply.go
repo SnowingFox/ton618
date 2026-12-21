@@ -47,14 +47,23 @@ func (s *Server) recordCaptainCrewDecision(r *http.Request, threadID, via string
 	s.recordCaptainCrewReply(r, target, via, nil)
 }
 
-// crewReplyView is what GET /api/threads/{id}/crew-replies/{callId} answers: the reply's text and
-// attachments when the caller may read the crew thread now, else only `private: true`.
+// Reply delivery states (TON-349 review v3 M8/M10). Only "delivered" is an answer; "pending" is
+// worth re-reading; "cancelled" (the steer was withdrawn, or its turn ended without taking it)
+// and "private" are final.
+const (
+	crewReplyDelivered = "delivered"
+	crewReplyPending   = "pending"
+	crewReplyCancelled = "cancelled"
+	crewReplyPrivate   = "private"
+)
+
+// crewReplyView is what GET /api/threads/{id}/crew-replies/{callId} answers: the reply's status,
+// and its text and attachments only when delivered and the caller may read the crew thread now.
 type crewReplyView struct {
-	ThreadID string `json:"threadId"`
-	Via      string `json:"via"`
-	Private  bool   `json:"private,omitempty"`
-	// Pending: a steer the crew has not taken yet (queued). Its text appears once delivered;
-	// until then it does not count as an answer (TON-349 review v2 M8).
+	ThreadID    string                    `json:"threadId"`
+	Via         string                    `json:"via"`
+	Status      string                    `json:"status"`
+	Private     bool                      `json:"private,omitempty"`
 	Pending     bool                      `json:"pending,omitempty"`
 	Text        string                    `json:"text,omitempty"`
 	Attachments []protocol.TurnAttachment `json:"attachments,omitempty"`
@@ -62,7 +71,7 @@ type crewReplyView struct {
 
 // handleGetCrewReply resolves one ton618_crew_reply record of a captain's turn to the message it
 // sent, read from the crew thread with the caller's current access to that crew (TON-349 H1). A
-// caller who can see the captain but not the crew gets `private: true` and no text.
+// caller who can see the captain but not the crew gets status "private" and no text.
 func (s *Server) handleGetCrewReply(w http.ResponseWriter, r *http.Request) {
 	captain, ok := s.loadAccessibleThread(w, r, chi.URLParam(r, "id"))
 	if !ok {
@@ -78,37 +87,42 @@ func (s *Server) handleGetCrewReply(w http.ResponseWriter, r *http.Request) {
 	view := crewReplyView{ThreadID: str("threadId"), Via: str("via")}
 	crew, err := s.db.GetThread(r.Context(), view.ThreadID)
 	if err != nil || crew.CaptainID != captain.ID || !s.canAccessThread(auth.FromContext(r.Context()), crew) {
-		view.Private = true
+		view.Status, view.Private = crewReplyPrivate, true
 		writeJSON(w, http.StatusOK, view)
 		return
 	}
-	var delivered bool
-	view.Text, view.Attachments, delivered = s.crewReplyMessage(r, crew.ID, str("turnId"), str("steerId"))
-	view.Pending = !delivered
+	view.Status, view.Text, view.Attachments = s.crewReplyMessage(r, crew.ID, str("turnId"), str("steerId"))
+	view.Pending = view.Status == crewReplyPending
 	writeJSON(w, http.StatusOK, view)
 }
 
-// crewReplyMessage is the message a captain's tell became in the crew thread: the steer it sent
-// into a live turn, else the turn it started. The agent-facing `[message from …]` envelope is left
-// for the client to strip, exactly as on the crew thread's own page.
-// delivered is false while a steer still waits for the crew to take it, or when nothing was
-// recorded yet (a gate decision has no message and counts as delivered).
-func (s *Server) crewReplyMessage(r *http.Request, crewID, turnID, steerID string) (string, []protocol.TurnAttachment, bool) {
+// crewReplyMessage is what a captain's tell became in the crew thread: the steer it sent into a
+// live turn, else the turn it started. The agent-facing `[message from …]` envelope is left for
+// the client to strip, exactly as on the crew thread's own page. A gate decision (no turn id) is
+// delivered by definition. A steer is pending until its turn_steered event, cancelled once it
+// was withdrawn (steer_cancelled) or its turn ended without taking it.
+func (s *Server) crewReplyMessage(r *http.Request, crewID, turnID, steerID string) (string, string, []protocol.TurnAttachment) {
 	if turnID == "" {
-		return "", nil, true
+		return crewReplyDelivered, "", nil
 	}
 	if steerID != "" {
 		if text, atts, ok := s.db.FindSteerMessage(r.Context(), crewID, turnID, steerID); ok {
-			return text, atts, true
+			return crewReplyDelivered, text, atts
 		}
-		return "", nil, false
+		if s.db.SteerWasCancelled(r.Context(), crewID, turnID, steerID) {
+			return crewReplyCancelled, "", nil
+		}
+		if tr, err := s.db.GetTurn(r.Context(), turnID); err == nil && tr.ThreadID == crewID && tr.Status != protocol.TurnStatusRunning && tr.Status != protocol.TurnStatusQueued {
+			return crewReplyCancelled, "", nil
+		}
+		return crewReplyPending, "", nil
 	}
 	tr, err := s.db.GetTurn(r.Context(), turnID)
 	if err != nil || tr.ThreadID != crewID {
-		return "", nil, false
+		return crewReplyCancelled, "", nil
 	}
 	db.CompactAttachmentRefs(crewID, tr.Attachments)
-	return tr.UserMessage, tr.Attachments, true
+	return crewReplyDelivered, tr.UserMessage, tr.Attachments
 }
 
 // threadMessageSource is the structured sender of a thread-to-thread message. Relation names

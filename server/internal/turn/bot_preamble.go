@@ -342,9 +342,9 @@ const botWakeRule = "- To check back later, `ton wake` and end the turn. Create 
 
 // botCrewReplyRule (TON-349): a crew-triggered turn shows in the owner's chat as one update
 // line; what the captain tells the crew shows in that crew thread as the captain's message.
-const botCrewReplyRule = "- Answer crew in its thread (`ton threads tell <TH-n>`, `ton threads answer|approve|plan`); a crew wake shows your owner one line, so end `[no-reply]` unless they must know."
+const botCrewReplyRule = "- Answer crew in its thread (`ton threads tell|answer|approve|plan <TH-n>`); your owner sees crew wakes as one line: `[no-reply]` unless needed."
 
-const botReactRule = "- Reactions: for brief acknowledgments ('cool', 'ok', 'thanks', '收到', '好的') where no reply or action is needed, react via `ton threads react 👍` (👍 ❤️ 🎉 👀 ✅ 😂) and end silently (no text or `[no-reply]`) instead of writing filler."
+const botReactRule = "- For bare acknowledgments ('ok', 'thanks', '收到') react via `ton threads react 👍` (👍 🎉 👀 ✅) and end silently (`[no-reply]`)."
 
 // BotOutcomesTool is the Tools entry for outcomes: a measurable goal you own (TON-169), one-time
 // or ongoing (TON-179), proposed in one approval card after researching & fixing the method (TON-226).

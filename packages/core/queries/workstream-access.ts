@@ -9,8 +9,9 @@ import { resetCrewReplies } from "./crew-replies";
 // invalidation would leave stale details visible after the refetch returns 404.
 // Reset affected queries immediately, including events keyed by code or UUID.
 export function resetThreadIssueAccess(client: QueryClient, id: string): void {
-  // Crew reply texts are access-scoped too (TON-349 H1): any access change re-reads them.
-  resetCrewReplies(client);
+  // Crew reply texts are access-scoped too (TON-349 H1): re-read the ones this thread is part of
+  // (as captain or crew). An id-only notice can't say more, so it never waits on a compare.
+  resetCrewReplies(client, id);
   const streams = client.getQueryData<WorkstreamCard[]>(queryKeys.workstreams.all);
   const room = streams?.find((item) => item.id === id) ??
     client.getQueryData<WorkstreamCard>(queryKeys.workstreams.detail(id));

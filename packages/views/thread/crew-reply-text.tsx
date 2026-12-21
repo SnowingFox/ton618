@@ -1,6 +1,6 @@
 import * as React from "react";
 import { CornerDownRight, Lock } from "lucide-react";
-import { useCrewReply, type TurnAttachment } from "@ton618/core";
+import { crewReplyStatus, useCrewReply, type TurnAttachment } from "@ton618/core";
 import { Skeleton, StreamingMarkdown } from "@ton618/ui";
 import { firstLine, type CrewReplyEntry } from "./crew-update-model";
 import { resolveInboundMessage } from "./inbound-message-model";
@@ -44,9 +44,13 @@ export function CrewReplyRow({
         <div className="ml-4 min-w-0">
           {q.isLoading ? (
             <Skeleton className="h-8 w-2/3 rounded-xl" />
-          ) : q.data?.pending ? (
+          ) : crewReplyStatus(q.data) === "pending" || (q.isError && !q.data) ? (
             <p data-slot="crew-update-reply-pending" className="text-[12px] text-muted-foreground-3">
               Waiting for the crew thread to take it
+            </p>
+          ) : crewReplyStatus(q.data) === "cancelled" ? (
+            <p data-slot="crew-update-reply-cancelled" className="text-[12px] text-muted-foreground-3">
+              Not delivered (withdrawn before the crew took it)
             </p>
           ) : q.data?.private ? (
             <p data-slot="crew-update-reply-private" className="inline-flex items-center gap-1 text-[12px] text-muted-foreground-3">
@@ -91,6 +95,7 @@ export function CrewReplyPreview({
       </p>
     );
   }
+  if (crewReplyStatus(q.data) !== "delivered") return null;
   const line = firstLine(replyBody(q.data?.text));
   if (!line) return null;
   return (

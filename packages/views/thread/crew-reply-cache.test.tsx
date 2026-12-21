@@ -8,6 +8,7 @@ import {
   createDefaultQueryClient,
   queryKeys,
   useCrewReply,
+  useDeliveredCrewReplyIds,
   type PlatformAdapter,
 } from "@ton618/core";
 
@@ -136,6 +137,97 @@ describe("crew reply cache follows access (TON-349 H1)", () => {
       await wait(40);
       expect(reads).toBeGreaterThanOrEqual(2);
       expect(seen).toMatchObject({ text: "Use 087." });
+    } finally {
+      root.unmount();
+    }
+  });
+
+  // Review v3 M11: ordinary snapshots during activity never reset replies; only a sharing change.
+  test("unrelated status snapshots never reset replies; a real sharing change does", async () => {
+    let reads = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).includes("/crew-replies/")) {
+        reads += 1;
+        return json({ threadId: "crew-7", via: "tell", status: "delivered", text: "Use 087." });
+      }
+      return json({});
+    }) as unknown as typeof fetch;
+    const client = createDefaultQueryClient();
+    client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
+    client.setQueryData(queryKeys.threads.detail("crew-7"), { thread: { id: "crew-7", visibility: "workspace", editorUserIds: [], captainId: "cap-1" }, turns: [], blocks: [], latestSeq: 0 });
+    function Readers(): null {
+      for (let i = 0; i < 5; i++) useCrewReply("cap-1", `r-${i}`); // eslint-disable-line react-hooks/rules-of-hooks
+      return null;
+    }
+    const root = mountHeadless(
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <Readers />
+      </CoreProvider>,
+    );
+    try {
+      await wait(40);
+      expect(reads).toBe(5);
+      for (let i = 0; i < 5; i++) {
+        applyWorkspaceEventToQueryClient(client, {
+          type: "thread.updated", workspaceId: "ws", threadId: "crew-7",
+          thread: { id: "crew-7", status: i % 2 ? "running" : "idle", visibility: "workspace", editorUserIds: [], captainId: "cap-1" },
+        } as never);
+      }
+      await wait(60);
+      expect(reads).toBe(5);
+      // An editor removed: that is an access change -> the replies are re-read.
+      applyWorkspaceEventToQueryClient(client, {
+        type: "thread.updated", workspaceId: "ws", threadId: "crew-7",
+        thread: { id: "crew-7", visibility: "private", editorUserIds: [], captainId: "cap-1" },
+      } as never);
+      await wait(60);
+      expect(reads).toBe(10);
+    } finally {
+      root.unmount();
+    }
+  });
+
+  // Review v3 M10 + M8: cancelled stops polling at once; a 503 never counts as delivered.
+  test("a cancelled reply is final (no polling); loading and 503 reads are never delivered", async () => {
+    let reads = 0;
+    let mode: "cancelled" | "error" = "cancelled";
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).includes("/crew-replies/")) {
+        reads += 1;
+        return mode === "cancelled"
+          ? json({ threadId: "crew-7", via: "tell", status: "cancelled" })
+          : json({ code: "unavailable", error: "unavailable", message: "unavailable" }, 503);
+      }
+      return json({});
+    }) as unknown as typeof fetch;
+    const client = createDefaultQueryClient();
+    client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
+    let delivered: ReadonlySet<string> = new Set(["x"]);
+    function Reader({ id }: { id: string }): null {
+      delivered = useDeliveredCrewReplyIds("cap-1", [id]);
+      return null;
+    }
+    let root = mountHeadless(
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <Reader id="r-cancel" />
+      </CoreProvider>,
+    );
+    try {
+      expect(delivered.size).toBe(0); // loading: not delivered
+      await wait(3_500);
+      expect(reads).toBe(1); // cancelled: never polled again
+      expect(delivered.size).toBe(0);
+      root.unmount();
+      mode = "error";
+      reads = 0;
+      root = mountHeadless(
+        <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+          <Reader id="r-503" />
+        </CoreProvider>,
+      );
+      await wait(80);
+      expect(reads).toBe(1);
+      expect(delivered.size).toBe(0); // a 503 is not an answer
     } finally {
       root.unmount();
     }

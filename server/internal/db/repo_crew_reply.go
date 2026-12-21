@@ -82,3 +82,14 @@ func (d *DB) FindSteerMessage(ctx context.Context, threadID, turnID, steerID str
 func CompactAttachmentRefs(threadID string, atts []protocol.TurnAttachment) {
 	compactAttachmentList(threadID, atts)
 }
+
+// SteerWasCancelled reports whether steerID was withdrawn from turnID before the harness took it
+// (a steer_cancelled event), so a reply that will never arrive stops reading as pending.
+func (d *DB) SteerWasCancelled(ctx context.Context, threadID, turnID, steerID string) bool {
+	var n int
+	err := d.pool.QueryRow(ctx, `
+		SELECT count(*) FROM thread_events
+		WHERE thread_id = $1 AND turn_id = $2 AND event_type = 'steer_cancelled' AND payload->>'steerId' = $3
+	`, threadID, turnID, steerID).Scan(&n)
+	return err == nil && n > 0
+}
