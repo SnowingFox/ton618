@@ -96,6 +96,12 @@ export interface ComposerCardProps {
    * quiet "Read-only" hint instead of the harness menu.
    */
   sideThread?: boolean;
+  /**
+   * Render the context-window ring inside the composer toolbar. Defaults to `true` (used by side
+   * threads and non-captain threads whose usage lives in the header); captains and workstreams
+   * pass `false` because `ComposerFooterStrip` renders the ring beside their token usage (TON-318).
+   */
+  showContextUsage?: boolean;
   className?: string;
 }
 
@@ -152,6 +158,7 @@ export function ComposerCard({
   onRemoveAttachment,
   autoFocus = false,
   sideThread = false,
+  showContextUsage = true,
   className,
 }: ComposerCardProps): React.JSX.Element {
   const { threadId: routeThreadId } = useParams<{ threadId?: string }>();
@@ -623,6 +630,7 @@ export function ComposerCard({
         onFastModeChange={stableFastModeChange}
         resolvedThreadId={resolvedThreadId}
         onCompact={onCompact ? stableCompact : undefined}
+        showContextUsage={showContextUsage}
         showRunningIndicator={showRunningIndicator}
         primaryControl={primaryControl}
         onCancel={onCancel}
