@@ -45,6 +45,7 @@ import { IssueDetailSkeleton } from "./issue-detail-skeleton";
 import { IssueProperties, useIssuePatch } from "./issue-properties";
 import { IssueSubIssues } from "./issue-sub-issues";
 import { IssueWorkstreamSection } from "./issue-workstream-section";
+import { PanelScrollArea } from "../panel-scroll-area";
 
 export interface IssueDetailTabProps {
   issueIdOrCode: string;
@@ -54,6 +55,11 @@ export interface IssueDetailTabProps {
   onClose: () => void;
   onSpawnCrew: (issue: Issue) => void;
   spawningIssueId: string | null;
+  /**
+   * Offer "Add sub-issue" (TON-338). The thread right panel creates no issues and passes false;
+   * the /issues page keeps the default. Editing this issue, asks and comments are unaffected.
+   */
+  allowCreate?: boolean;
 }
 
 function TitleEditor({ issue }: { issue: Issue }) {
@@ -114,6 +120,7 @@ export function IssueDetailTab({
   onClose,
   onSpawnCrew,
   spawningIssueId,
+  allowCreate = true,
 }: IssueDetailTabProps): React.JSX.Element {
   const platform = usePlatform();
   const detailQuery = useIssue(issueIdOrCode);
@@ -162,9 +169,9 @@ export function IssueDetailTab({
 
   if (!detail || !issue) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <PanelScrollArea>
         <IssueDetailSkeleton />
-      </div>
+      </PanelScrollArea>
     );
   }
 
@@ -193,7 +200,7 @@ export function IssueDetailTab({
 
   return (
     <div data-slot="issue-detail-tab" data-issue-code={issue.code} className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <PanelScrollArea>
         <div className="flex flex-col gap-4 px-4 pt-3 pb-6">
           {/* Owner · assignee · more */}
           <div className="flex h-7 items-center justify-end gap-1">
@@ -317,7 +324,7 @@ export function IssueDetailTab({
             bot={ownerBot}
             crew={crew}
             crewLoading={crewQuery.isLoading}
-            onAddSubIssue={() => setAddingSub(true)}
+            onAddSubIssue={allowCreate ? () => setAddingSub(true) : undefined}
           />
 
           {issue.activeAsk && issueNeedsYou(issue) && (
@@ -337,8 +344,8 @@ export function IssueDetailTab({
             subIssues={detail.subIssues}
             bot={ownerBot}
             crew={crew}
-            adding={addingSub}
-            onAddingChange={setAddingSub}
+            adding={allowCreate && addingSub}
+            onAddingChange={allowCreate ? setAddingSub : undefined}
             onOpenIssue={onOpenIssue}
           />
 
@@ -350,7 +357,7 @@ export function IssueDetailTab({
             crew={crew}
           />
         </div>
-      </div>
+      </PanelScrollArea>
 
       <IssueCommentComposer issue={issue} bots={bots} crew={crew} />
     </div>

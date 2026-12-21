@@ -35,6 +35,19 @@ type IssueFilter struct {
 	// title and code.
 	MentionTokens []string
 	Query         string
+	// Panel filters (TON-338, repo_issues_panel.go): Group is one status group (needs_you includes
+	// a derived needs-you), Groups any of several, Priorities and Labels match any listed value,
+	// PanelQuery searches code, title, labels and the pending ask's question.
+	Group  string
+	Groups []string
+	// After continues the list after this row (keyset paging, repo_issues_cursor.go).
+	After *IssueCursor
+	// PanelRoots keeps issues whose parent is outside the same captain/project (or absent), the
+	// way the panel lists roots: a sub-issue of another captain's issue still shows.
+	PanelRoots bool
+	Priorities []string
+	Labels     []string
+	PanelQuery string
 	// EnforceVisibility filters out issues owned by a private captain or assigned to a private
 	// thread the viewer cannot access (TON-261).
 	EnforceVisibility bool
@@ -42,6 +55,8 @@ type IssueFilter struct {
 	ViewerThreadID    string
 	Limit             int
 	Offset            int
+	// LimitExact reads exactly Limit rows (a paged read's lookahead row may exceed the 500 cap by one).
+	LimitExact bool
 }
 
 const issueSelectCols = `id, workspace_id, project_id, captain_id, code, number,
@@ -225,21 +240,74 @@ func (d *DB) listDirectSubIssues(ctx context.Context, workspaceID, parentIssueID
 	return out, nil
 }
 
+// IssueListLimit is the page size ListIssues reads for a requested limit: 200 when unset or
+// out of range, at most 500.
+func IssueListLimit(requested int) int {
+	if requested <= 0 || requested > 500 {
+		return 200
+	}
+	return requested
+}
+
 // ListIssues queries issues matching f and batch-hydrates Links and SubIssueCount/SubIssueDoneCount
 // without N+1 queries.
 func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, error) {
 	if f.WorkspaceID == "" {
 		f.WorkspaceID = DefaultWorkspaceID
 	}
-	limit := f.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 200
+	limit := IssueListLimit(f.Limit)
+	if f.LimitExact && f.Limit > 0 {
+		limit = f.Limit // a paged read's lookahead row (limit+1) past the 500-row page cap
 	}
 	offset := f.Offset
 	if offset < 0 {
 		offset = 0
 	}
+	conds, args, err := d.issueFilterConds(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	addArg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
 
+	limitP := addArg(limit)
+	offsetP := addArg(offset)
+	query := "SELECT " + issueSelectColsAliased +
+		" FROM issues i WHERE " + strings.Join(conds, " AND ") +
+		" ORDER BY i.created_at DESC, i.number DESC, i.id ASC" +
+		" LIMIT " + limitP + " OFFSET " + offsetP
+
+	rows, err := d.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list issues: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]protocol.Issue, 0)
+	for rows.Next() {
+		iss, err := scanIssue(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan issue: %w", err)
+		}
+		out = append(out, iss)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.hydrateIssues(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// issueFilterConds builds the WHERE conditions (and their args) for f, shared by ListIssues and
+// CountIssuesByGroup so a count always matches the rows a list would return.
+func (d *DB) issueFilterConds(ctx context.Context, f IssueFilter) ([]string, []any, error) {
+	if f.WorkspaceID == "" {
+		f.WorkspaceID = DefaultWorkspaceID
+	}
 	conds := []string{"i.workspace_id = $1"}
 	args := []any{f.WorkspaceID}
 	addArg := func(v any) string {
@@ -252,7 +320,7 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 		// applying issue pagination. Recent unrelated issues cannot evict a room.
 		threads, err := d.ListThreads(ctx, ThreadFilter{WorkspaceID: f.WorkspaceID, ViewerUserID: f.ViewerUserID, Limit: 500})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ids := make([]string, 0)
 		for _, th := range threads {
@@ -313,36 +381,9 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 			p, p, p,
 		))
 	}
+	conds = appendIssuePanelConds(conds, addArg, f)
 	conds = appendIssueVisibilityCond(conds, addArg, f)
-
-	limitP := addArg(limit)
-	offsetP := addArg(offset)
-	query := "SELECT " + issueSelectColsAliased +
-		" FROM issues i WHERE " + strings.Join(conds, " AND ") +
-		" ORDER BY i.created_at DESC, i.number DESC, i.id ASC" +
-		" LIMIT " + limitP + " OFFSET " + offsetP
-
-	rows, err := d.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list issues: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]protocol.Issue, 0)
-	for rows.Next() {
-		iss, err := scanIssue(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan issue: %w", err)
-		}
-		out = append(out, iss)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := d.hydrateIssues(ctx, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return conds, args, nil
 }
 
 // ListIssuesForThread returns all issues assigned to or linked to threadID inside workspaceID.

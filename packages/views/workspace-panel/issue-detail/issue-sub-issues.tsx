@@ -28,7 +28,8 @@ export function IssueSubIssues({
   bot: BotIdentity | null;
   crew: readonly Thread[];
   adding: boolean;
-  onAddingChange: (adding: boolean) => void;
+  /** Absent where issues can't be created (the thread right panel): no add button, link or composer. */
+  onAddingChange?: (adding: boolean) => void;
   onOpenIssue: (issue: Issue) => void;
 }): React.JSX.Element {
   const prefetchIssue = usePrefetchIssue();
@@ -49,16 +50,18 @@ export function IssueSubIssues({
                 {closed}/{subIssues.length} closed
               </span>
             )}
-            <PanelIconButton
-              aria-label="Add sub-issue"
-              title="Add sub-issue"
-              onClick={() => {
-                setOpen(true);
-                onAddingChange(!adding);
-              }}
-            >
-              <Plus />
-            </PanelIconButton>
+            {onAddingChange && (
+              <PanelIconButton
+                aria-label="Add sub-issue"
+                title="Add sub-issue"
+                onClick={() => {
+                  setOpen(true);
+                  onAddingChange(!adding);
+                }}
+              >
+                <Plus />
+              </PanelIconButton>
+            )}
           </>
         }
       />
@@ -106,7 +109,7 @@ export function IssueSubIssues({
               </div>
             );
           })}
-          {subIssues.length === 0 && !adding && (
+          {subIssues.length === 0 && !adding && onAddingChange && (
             <Pressable
               type="button"
               onClick={() => onAddingChange(true)}
@@ -115,7 +118,10 @@ export function IssueSubIssues({
               Add a sub-issue…
             </Pressable>
           )}
-          {adding && (
+          {subIssues.length === 0 && !onAddingChange && (
+            <p className="px-1.5 py-1 text-caption text-muted-foreground-3">No sub-issues</p>
+          )}
+          {adding && onAddingChange && (
             <div className="pt-1">
               <InlineIssueComposer
                 compact

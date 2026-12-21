@@ -3,7 +3,21 @@ import type { WorkspaceEvent } from "../protocol/events";
 import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
 import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type { Outcome } from "../protocol/outcomes";
+import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { queryKeys } from "./query-key-factory";
+
+/**
+ * Refetch issue queries after an issue event. Lists and details refetch as before; the panel
+ * queries (counts, group windows, flat lists) refetch once, debounced and coalesced (TON-338),
+ * re-reading the rows already shown, instead of being patched by hand.
+ */
+function invalidateIssueQueries(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({
+    queryKey: queryKeys.issues.all,
+    predicate: (q) => !isPanelIssueQuery(q),
+  });
+  schedulePanelIssueRefresh(queryClient);
+}
 
 function issueMatchesListParams(
   issue: Issue,
@@ -129,7 +143,7 @@ export function applyWorkWorkspaceEvent(
           );
         }
       }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+      invalidateIssueQueries(queryClient);
       return true;
     }
 
@@ -167,7 +181,7 @@ export function applyWorkWorkspaceEvent(
           },
         );
       }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+      invalidateIssueQueries(queryClient);
       invalidateFlowsShowing(queryClient, { issueId: event.issueId ?? event.issue?.id });
       return true;
     }
@@ -223,7 +237,7 @@ export function applyWorkWorkspaceEvent(
           },
         );
       }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+      invalidateIssueQueries(queryClient);
       return true;
     }
 

@@ -4,7 +4,7 @@ import {
   WORKSPACE_PANEL_WIDTH_DEFAULT,
   useBotIntegrations,
   useBotPRs,
-  useIssues,
+  useIssueCounts,
   useMachines,
   useProjectPRs,
   useShellStore,
@@ -40,11 +40,13 @@ import { OutcomesTab } from "./outcomes-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
 import { integrationAttentionCount } from "./integrations-model";
 import { IntegrationsTab } from "./integrations-tab";
-import { IssuesTab, issueListParamsFor, useBotIdentity } from "./issues-tab";
+import { IssuesTab, useBotIdentity } from "./issues-tab";
+import { openIssueCountQuery } from "./issues-tab-model";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import type { PanelAddMenuPage } from "./panel-add-menu-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PanelPRsTab } from "./panel-prs-tab";
+import { PanelScrollArea } from "./panel-scroll-area";
 import { workspacePanelTabBodyKey } from "./panel-tab-ids";
 import { SetupTab } from "./setup-tab";
 import { ShellTab } from "./shell-tab";
@@ -173,11 +175,8 @@ export function WorkspacePanel({
 
   const mounted = presence.value !== null;
 
-  // Lightweight badge counts (only enabled while panel is mounted). Bots count only their own issues.
-  const issueParams = React.useMemo(() => {
-    const { limit: _limit, ...base } = issueListParamsFor(threadId, thread, isBot);
-    return { ...base, status: "open" as const };
-  }, [threadId, thread, isBot]);
+  // Badge: one count request (no rows) while the panel is mounted. Bots count only their own issues.
+  const issueParams = React.useMemo(() => openIssueCountQuery(threadId, thread, isBot), [threadId, thread, isBot]);
 
   const bot = useBotIdentity(threadId, thread, isBot);
   const handleOpenIssue = React.useCallback(
@@ -202,8 +201,7 @@ export function WorkspacePanel({
     integrationsQuery.data?.conversations ?? [],
   );
 
-  const openIssuesQuery = useIssues(issueParams, { enabled: mounted });
-  const openIssueCount = openIssuesQuery.data?.length ?? 0;
+  const openIssueCount = useIssueCounts(issueParams, { enabled: mounted }).data?.total ?? 0;
   const threadPreviewsQuery = useThreadPreviews(threadId, { enabled: mounted });
   const activePreviews = threadPreviewsQuery.data?.previews ?? [];
 
@@ -460,7 +458,7 @@ export function WorkspacePanel({
       >
         <div key={activeTabBodyKey} className="ton-tab-enter flex min-h-0 flex-1 flex-col overflow-hidden">
           {activeTab === "overview" && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea>
               <OverviewTab
                 threadId={threadId}
                 thread={thread}
@@ -492,11 +490,11 @@ export function WorkspacePanel({
                 }}
                 onJumpToRequest={handleJumpToRequest}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           {activeTab === "issues" && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea key={`issues:${threadId}`}>
               <IssuesTab
                 threadId={threadId}
                 thread={thread}
@@ -504,18 +502,18 @@ export function WorkspacePanel({
                 onOpenIssue={handleOpenIssue}
                 onNavigateThread={onNavigateThread}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           {activeTab === "integrations" && isBot && !teamCaptain && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea>
               <IntegrationsTab
                 botId={threadId}
                 thread={thread}
                 onOpenIssue={handleOpenIssue}
                 onNavigateThread={onNavigateThread}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           {activeIssueId && (
@@ -527,11 +525,12 @@ export function WorkspacePanel({
               onClose={() => closeIssueTab(threadId, activeIssueId, defaults)}
               onSpawnCrew={spawnCrewForIssue}
               spawningIssueId={spawningIssueId}
+              allowCreate={false}
             />
           )}
 
           {activeTab === "outcomes" && isBot && !teamCaptain && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea>
               <OutcomesTab
                 captainId={threadId}
                 focus={outcomeFocus}
@@ -539,7 +538,7 @@ export function WorkspacePanel({
                 onNavigateThread={onNavigateThread}
                 onOpenIssue={handleOpenIssue}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           <CaptainSharedContextTabs
@@ -599,13 +598,13 @@ export function WorkspacePanel({
           )}
 
           {activeTab === "setup" && isBot && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea>
               <SetupTab
                 botId={threadId}
                 thread={thread}
                 onOpenEditDialog={onOpenEditBotDialog}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           {activeTab === "prs" && (

@@ -5,6 +5,7 @@ import { applyFlowOrder, orderFlows } from "./flow-model";
 import { useCaptainPRIndex } from "./flow-hover";
 import { useWorkingStepCount } from "./flow-live";
 import { FlowRuns } from "./flow-runs";
+import { PanelScrollArea } from "./panel-scroll-area";
 import type { IssueTabRef } from "./workspace-panel-store";
 
 const ORDER_KEY = (captainId: string) => `ton618.flows-order.${captainId}`;
@@ -136,8 +137,8 @@ export function FlowsTab({ captainId, captainName = "the captain", onOpenThread,
     );
   }
   return (
-    <div ref={scroller} data-slot="flows-tab" className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex flex-col gap-3 px-4 pt-5 pb-8">
+    <PanelScrollArea>
+      <div ref={scroller} data-slot="flows-tab" className="flex flex-col gap-3 px-4 pt-5 pb-8">
         <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3">
           <h2 className="text-[15px] leading-6 font-semibold tracking-[-0.01em] text-foreground">Flows</h2>
           <FlowsSituation flows={active} captainName={captainName} />
@@ -152,6 +153,6 @@ export function FlowsTab({ captainId, captainName = "the captain", onOpenThread,
           onOpenIssue={onOpenIssue}
         />
       </div>
-    </div>
+    </PanelScrollArea>
   );
 }

@@ -8,7 +8,12 @@ import type {
   IssueDetail,
   IssueEvent,
   IssueEventsFilter,
+  IssueCounts,
+  IssueGroupPage,
+  IssueGroups,
   IssueLink,
+  IssuePanelQuery,
+  IssueStatus,
   ListIssuesParams,
   UpdateIssueInput,
 } from "../protocol/issues";
@@ -38,24 +43,98 @@ export async function listIssuesReq(
   signal?: AbortSignal,
 ): Promise<Issue[]> {
   const data = await req<unknown>("/api/issues", {
-    query: params
-      ? {
-          projectId: params.projectId,
-          captainId: params.captainId,
-          status: params.status,
-          parentIssueId: params.parentIssueId,
-          rootOnly: params.rootOnly,
-          ownedWorkstreams: params.ownedWorkstreams,
-          threadId: params.threadId,
-          assignee: params.assignee,
-          mentions: params.mentions,
-          q: params.q,
-          limit: params.limit,
-        }
-      : undefined,
+    query: params ? { ...listIssuesQuery(params), limit: params.limit } : undefined,
     signal,
   });
   return asArr<Issue>(data);
+}
+
+function listIssuesQuery(params: Omit<ListIssuesParams, "limit">) {
+  return {
+    projectId: params.projectId,
+    captainId: params.captainId,
+    status: params.status,
+    parentIssueId: params.parentIssueId,
+    rootOnly: params.rootOnly,
+    ownedWorkstreams: params.ownedWorkstreams,
+    threadId: params.threadId,
+    assignee: params.assignee,
+    mentions: params.mentions,
+    q: params.q,
+  };
+}
+
+/** Rows per status group the panel shows first and adds per "Show more" (TON-338). */
+export const ISSUE_GROUP_PAGE_SIZE = 30;
+
+function panelQuery(q: IssuePanelQuery) {
+  const csv = (list?: readonly string[]) => (list && list.length > 0 ? list.join(",") : undefined);
+  return {
+    projectId: q.projectId,
+    captainId: q.captainId,
+    threadId: q.threadId,
+    assignee: q.assignee,
+    mentions: q.mentions,
+    roots: q.rootOnly || undefined,
+    status: q.status,
+    search: q.search?.trim() || undefined,
+    groups: csv(q.groups),
+    priorities: csv(q.priorities),
+    labels: csv(q.labels),
+  };
+}
+
+/** Issues per status group for a panel query (one request, one SQL statement per answer). */
+export async function issueCountsReq(
+  req: IssueRequestFn,
+  q: IssuePanelQuery,
+  signal?: AbortSignal,
+  opts: { labels?: boolean } = {},
+): Promise<IssueCounts> {
+  const data = await req<IssueCounts>("/api/issues/counts", {
+    query: { ...panelQuery(q), facets: opts.labels ? "labels" : undefined },
+    signal,
+  });
+  return { total: data?.total ?? 0, groups: asArr(data?.groups), ...(opts.labels ? { labels: asArr<string>(data?.labels) } : {}) };
+}
+
+/**
+ * The panel Issues tab in one request: each status group's count and first rows. `windows`
+ * overrides the row count per group (a group the reader expanded keeps its rows on refresh).
+ */
+export async function issueGroupsReq(
+  req: IssueRequestFn,
+  q: IssuePanelQuery,
+  opts: { limit?: number; windows?: Partial<Record<IssueStatus, number>>; signal?: AbortSignal } = {},
+): Promise<IssueGroups> {
+  const windows = Object.entries(opts.windows ?? {})
+    .filter(([, n]) => typeof n === "number")
+    .map(([st, n]) => `${st}:${n}`)
+    .join(",");
+  const data = await req<IssueGroups>("/api/issues/groups", {
+    query: { ...panelQuery(q), limit: opts.limit ?? ISSUE_GROUP_PAGE_SIZE, windows: windows || undefined },
+    signal: opts.signal,
+  });
+  return { total: data?.total ?? 0, groups: asArr(data?.groups), labels: asArr(data?.labels) };
+}
+
+/**
+ * A page of one status group, or of the whole (ungrouped) list. `after` is the cursor of the last
+ * row already shown ("Show N more"); without it the page starts at the top.
+ */
+export async function issueGroupPageReq(
+  req: IssueRequestFn,
+  q: IssuePanelQuery,
+  group: IssueStatus | undefined,
+  after: string | undefined,
+  { limit = ISSUE_GROUP_PAGE_SIZE, signal }: { limit?: number; signal?: AbortSignal } = {},
+): Promise<IssueGroupPage> {
+  const data = await req<IssueGroupPage | Issue[]>("/api/issues", {
+    query: { ...panelQuery(q), group, limit, after: after || undefined, paged: true },
+    signal,
+  });
+  if (Array.isArray(data)) return { issues: data };
+  return { issues: asArr(data?.issues), ...(data?.nextCursor ? { nextCursor: data.nextCursor } : {}) };
 }
 
 export async function listIssueEventsReq(

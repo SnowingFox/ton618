@@ -146,6 +146,17 @@ export {
   SheetTitle,
   SheetDescription,
 } from "./sheet"
+export {
+  EdgeFadeScrollArea,
+  EDGE_FADE_RAMP_PX,
+  applyEdgeFade,
+  calculateEdgeFade,
+  edgeFadeVars,
+  type EdgeFadeMetrics,
+  type EdgeFadeScrollAreaProps,
+  type EdgeFadeState,
+  type EdgeFadeStyleTarget,
+} from "./edge-fade-scroll-area"
 export { Skeleton } from "./skeleton"
 export { Slider } from "./slider"
 export { Toaster, toast } from "./sonner"

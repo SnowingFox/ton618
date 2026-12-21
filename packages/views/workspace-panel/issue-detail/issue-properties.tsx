@@ -85,7 +85,8 @@ export function IssueProperties({
   bot: BotIdentity | null;
   crew: readonly Thread[];
   crewLoading?: boolean;
-  onAddSubIssue: () => void;
+  /** Absent in the thread right panel (TON-338): the + menu only links PRs and threads. */
+  onAddSubIssue?: () => void;
 }): React.JSX.Element {
   const { patch } = useIssuePatch(issue);
   const priority = normalizeIssuePriority(issue.priority);
@@ -189,7 +190,7 @@ export function IssueProperties({
             <Pressable
               type="button"
               aria-label="Add to issue"
-              title="Add sub-issue, PR or thread"
+              title={onAddSubIssue ? "Add sub-issue, PR or thread" : "Link a PR or thread"}
               className={cn(PROPERTY_CHIP, "w-7 justify-center px-0")}
             />
           }
@@ -197,10 +198,12 @@ export function IssueProperties({
           <Plus className="size-3.5" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-44 flat-overlay">
-          <DropdownMenuItem onClick={onAddSubIssue} className="text-caption">
-            <ListPlus className="size-3.5" />
-            Add sub-issue
-          </DropdownMenuItem>
+          {onAddSubIssue && (
+            <DropdownMenuItem onClick={onAddSubIssue} className="text-caption">
+              <ListPlus className="size-3.5" />
+              Add sub-issue
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={() => setLinkMode("pr")} className="text-caption">
             <GitPullRequest className="size-3.5" />
             Link pull request

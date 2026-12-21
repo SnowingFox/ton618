@@ -448,7 +448,7 @@ describe("TON-294 cold Cloud Desktop tab mount stability", () => {
     });
     qc.setQueryData(queryKeys.cloud.config(), CLOUD_CONFIG);
     qc.setQueryData(queryKeys.cloud.thread(threadId), null);
-    qc.setQueryData(queryKeys.issues.list({ threadId, status: "open" }), []);
+    qc.setQueryData([...queryKeys.issues.counts({ threadId, status: "open" }), "plain"], { total: 0, groups: [] });
     qc.setQueryData(queryKeys.threads.prs(threadId), { pullRequests: [] });
     qc.setQueryData(previewQueryKeys.byThread(threadId), { previews: [] });
 
@@ -564,7 +564,7 @@ describe("TON-294 cold Cloud Desktop tab mount stability", () => {
       queryKeys.cloud.thread(threadId),
       makeSandbox("sbx_old_paused", threadId, "paused"),
     );
-    qc.setQueryData(queryKeys.issues.list({ threadId, status: "open" }), []);
+    qc.setQueryData([...queryKeys.issues.counts({ threadId, status: "open" }), "plain"], { total: 0, groups: [] });
     qc.setQueryData(queryKeys.threads.prs(threadId), { pullRequests: [] });
     qc.setQueryData(previewQueryKeys.byThread(threadId), { previews: [] });
 
@@ -665,7 +665,7 @@ describe("TON-294 cold Cloud Desktop tab mount stability", () => {
     qc.setQueryData(queryKeys.cloud.config(), CLOUD_CONFIG);
     for (const id of [threadA, threadB]) {
       qc.setQueryData(queryKeys.cloud.thread(id), null);
-      qc.setQueryData(queryKeys.issues.list({ threadId: id, status: "open" }), []);
+      qc.setQueryData([...queryKeys.issues.counts({ threadId: id, status: "open" }), "plain"], { total: 0, groups: [] });
       qc.setQueryData(queryKeys.threads.prs(id), { pullRequests: [] });
       qc.setQueryData(previewQueryKeys.byThread(id), { previews: [] });
       getWorkspacePanelStore().openDesktopTab(id, null, { isBot: false, hasProject: false });

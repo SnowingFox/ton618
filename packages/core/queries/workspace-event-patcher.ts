@@ -11,6 +11,7 @@ import type {
 } from "../protocol/targets";
 import { invalidateSharedContextWorkspaceEvent } from "./memory-keys";
 import { queryKeys } from "./query-key-factory";
+import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { resetThreadIssueAccess } from "./workstream-access";
 import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
 import {
@@ -96,7 +97,8 @@ export function applyWorkspaceEventToQueryClient(
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
       if (event.thread?.captainKind === "workstream") {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all, predicate: (q) => !isPanelIssueQuery(q) });
+        schedulePanelIssueRefresh(queryClient);
       }
       if (event.thread?.captainKind === "workstream" || event.thread?.isCaptain) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });

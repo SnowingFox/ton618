@@ -30,3 +30,4 @@ export * from "./rewind";
 export * from "./thread-access";
 export * from "./workstreams";
 export * from "./session-isolation";
+export * from "./issue-panel";

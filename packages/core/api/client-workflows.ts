@@ -19,7 +19,12 @@ import type {
   IssueDetail,
   IssueEvent,
   IssueEventsFilter,
+  IssueCounts,
+  IssueGroupPage,
+  IssueGroups,
   IssueLink,
+  IssuePanelQuery,
+  IssueStatus,
   ListIssuesParams,
   UpdateIssueInput,
 } from "../protocol/issues";
@@ -31,6 +36,9 @@ import {
   createIssueReq,
   deleteIssueReq,
   getIssueReq,
+  issueCountsReq,
+  issueGroupPageReq,
+  issueGroupsReq,
   listIssueEventsReq,
   listIssuesReq,
   removeIssueLinkReq,
@@ -335,6 +343,28 @@ export const workflowClientMethods = {
   // Issues, sub-issues, links & comments
   listIssues(this: Ton618ApiTransport, params?: ListIssuesParams, signal?: AbortSignal): Promise<Issue[]> {
     return listIssuesReq(this.request.bind(this), params, signal);
+  },
+
+  issueCounts(this: Ton618ApiTransport, query: IssuePanelQuery, signal?: AbortSignal, opts?: { labels?: boolean }): Promise<IssueCounts> {
+    return issueCountsReq(this.request.bind(this), query, signal, opts);
+  },
+
+  issueGroups(
+    this: Ton618ApiTransport,
+    query: IssuePanelQuery,
+    opts?: { limit?: number; windows?: Partial<Record<IssueStatus, number>>; signal?: AbortSignal },
+  ): Promise<IssueGroups> {
+    return issueGroupsReq(this.request.bind(this), query, opts);
+  },
+
+  issueGroupPage(
+    this: Ton618ApiTransport,
+    query: IssuePanelQuery,
+    group: IssueStatus | undefined,
+    after: string | undefined,
+    opts?: { limit?: number; signal?: AbortSignal },
+  ): Promise<IssueGroupPage> {
+    return issueGroupPageReq(this.request.bind(this), query, group, after, opts);
   },
 
   listIssueEvents(this: Ton618ApiTransport, idOrCode: string, filter?: IssueEventsFilter, signal?: AbortSignal): Promise<IssueEvent[]> {
