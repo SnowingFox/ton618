@@ -116,6 +116,8 @@ export interface BotOverviewProps {
   hideDrive?: boolean;
   /** Workstreams bind one Lark group in their Overview Chat group card (TON-229): drop the multi-conversation Integrations row. */
   hideIntegrations?: boolean;
+  /** A workstream, known from the route before `thread` loads (TON-345): the pinned issue row waits for it. */
+  isWorkstream?: boolean;
   className?: string;
 }
 
@@ -546,8 +548,10 @@ export function BotOverview({
   hideOutcomes = false,
   hideDrive = false,
   hideIntegrations = false,
+  isWorkstream: isWorkstreamProp,
   className,
 }: BotOverviewProps): React.JSX.Element {
+  const team = isWorkstreamProp ?? isWorkstream(thread);
   const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
   const [showAllProgress, setShowAllProgress] = React.useState(false);
   const [showAllCompletedThreads, setShowAllCompletedThreads] = React.useState(false);
@@ -602,7 +606,7 @@ export function BotOverview({
   );
 
   const issues = React.useMemo(() => issuesQuery.data ?? [], [issuesQuery.data]);
-  const pinned = useWorkstreamPinnedIssue(thread, botId, issues, issuesQuery.isLoading); // TON-342: by id when off the page
+  const pinned = useWorkstreamPinnedIssue(team, botId, issues, issuesQuery.isLoading); // TON-342: by id when off the page
   const sections = React.useMemo(() => overviewSectionsWithoutPinned(issues, crewList, pinned.issue), [issues, crewList, pinned.issue]);
   const pullRequests = React.useMemo(() => prsQuery.data?.pullRequests ?? [], [prsQuery.data]);
   // Overview is "recent activity": open PRs plus anything merged/closed in the last 24 h. The
@@ -685,7 +689,7 @@ export function BotOverview({
   // One placeholder until every section query settles, then one swap: empty sections never
   // collapse after paint (TON-345). Revisits read the cache and skip it. A Workstream also waits
   // for its pinned tracking issue (TON-342), so that row never pops in above the work.
-  if (overviewSettling || (isWorkstream(thread) && pinned.loading)) {
+  if (overviewSettling || (team && pinned.loading)) {
     return (
       <div className={className}>
         {header}
@@ -697,7 +701,7 @@ export function BotOverview({
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
       {header}
-      {isWorkstream(thread) && <WorkstreamPinnedIssue issue={pinned.issue} loading={pinned.loading} ctx={rowCtx} />}
+      {team && <WorkstreamPinnedIssue issue={pinned.issue} loading={pinned.loading} ctx={rowCtx} />}
       {/* Outcome: the captain's open measurable goal, one line */}
       {!hideOutcomes && <OutcomesSummaryRow captainId={botId} onOpen={(ref) => onOpenOutcome?.(ref)} />}
 

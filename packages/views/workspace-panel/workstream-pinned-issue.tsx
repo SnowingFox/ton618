@@ -1,5 +1,5 @@
 import * as React from "react";
-import { isWorkstream, useIssue, useWorkstream, type Issue, type Thread } from "@ton618/core";
+import { useIssue, useWorkstream, type Issue } from "@ton618/core";
 import { IssueOverviewRow, IssueOverviewRowSkeleton, type IssueRowContext } from "./issue-row";
 import { pinnedTrackingIssue } from "./workstream-pinned-issue-model";
 
@@ -8,12 +8,12 @@ import { pinnedTrackingIssue } from "./workstream-pinned-issue-model";
  * fetched by the id the room reports when the page no longer holds it (TON-342 review L2).
  */
 export function useWorkstreamPinnedIssue(
-  thread: Thread | undefined,
+  workstream: boolean,
   botId: string,
   issues: readonly Issue[],
   issuesLoading: boolean,
 ): { issue: Issue | undefined; loading: boolean } {
-  const room = isWorkstream(thread) ? botId : undefined;
+  const room = workstream ? botId : undefined;
   const onPage = pinnedTrackingIssue(issues, room, undefined);
   const needFetch = Boolean(room && !issuesLoading && !onPage);
   const detail = useWorkstream(needFetch ? room : undefined, { staleTime: 30_000 });

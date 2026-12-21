@@ -135,6 +135,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenDrive={props.onOpenDrive}
         hideOutcomes
         hideIntegrations
+        isWorkstream
         className={props.className}
       />
     );
