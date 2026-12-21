@@ -133,7 +133,7 @@ export function WorkstreamLarkSettingsPane({
   );
 }
 
-function WorkstreamLarkGroupPicker({
+export function WorkstreamLarkGroupPicker({
   workstreamId,
   onNavigateToWorkstreams,
 }: {
@@ -168,24 +168,40 @@ function WorkstreamLarkGroupPicker({
       groupsErr?.message?.includes("im:chat:readonly") ||
       groupsErr?.message?.includes("missing_scope"));
 
-  const displayGroups: ChatGroup[] = React.useMemo(() => {
-    const out: ChatGroup[] = [];
-    const matchedBound = boundId ? fetchedGroups.find((g) => g.chatId === boundId) : undefined;
-    if (boundId) {
-      out.push(
-        matchedBound ?? {
-          chatId: boundId,
-          name: boundName || boundId,
-          bound: true,
-          boundWorkstreamId: workstreamId,
-        },
-      );
-    }
-    for (const g of fetchedGroups) {
-      if (g.chatId !== boundId) out.push(g);
-    }
-    return out;
+  const [groupFilter, setGroupFilter] = React.useState("");
+  const boundGroup = React.useMemo<ChatGroup | undefined>(() => {
+    if (!boundId) return undefined;
+    return fetchedGroups.find((g) => g.chatId === boundId) ?? {
+      chatId: boundId,
+      name: boundName || boundId,
+      bound: true,
+      boundWorkstreamId: workstreamId,
+    };
   }, [boundId, boundName, fetchedGroups, workstreamId]);
+  const availableGroups = React.useMemo(
+    () => fetchedGroups
+      .filter((g) => g.chatId !== boundId && !g.bound)
+      .sort((a, b) => (a.name || a.chatId).localeCompare(b.name || b.chatId, undefined, { sensitivity: "base" })),
+    [boundId, fetchedGroups],
+  );
+  const elsewhereGroups = React.useMemo(
+    () => fetchedGroups
+      .filter((g) => g.chatId !== boundId && g.bound)
+      .sort((a, b) => (a.name || a.chatId).localeCompare(b.name || b.chatId, undefined, { sensitivity: "base" })),
+    [boundId, fetchedGroups],
+  );
+  const searchableGroups = availableGroups.length + elsewhereGroups.length;
+  const visibleAvailableGroups = React.useMemo(() => {
+    const needle = groupFilter.trim().toLocaleLowerCase();
+    if (!needle) return availableGroups;
+    return availableGroups.filter((g) => `${g.name} ${g.chatId}`.toLocaleLowerCase().includes(needle));
+  }, [availableGroups, groupFilter]);
+  const visibleElsewhereGroups = React.useMemo(() => {
+    const needle = groupFilter.trim().toLocaleLowerCase();
+    if (!needle) return elsewhereGroups;
+    return elsewhereGroups.filter((g) => `${g.name} ${g.chatId}`.toLocaleLowerCase().includes(needle));
+  }, [elsewhereGroups, groupFilter]);
+  const noFilteredGroups = Boolean(groupFilter.trim()) && visibleAvailableGroups.length === 0 && visibleElsewhereGroups.length === 0;
 
   const goToWorkstreams = () => {
     onNavigateToWorkstreams?.();
@@ -265,8 +281,8 @@ function WorkstreamLarkGroupPicker({
   return (
     <div data-slot="workstream-lark-picker" className="flex flex-col gap-3">
       {/* Workspace bot status strip */}
-      <div className="flex items-center justify-between gap-2 rounded-lg border-[0.5px] border-border-1 bg-section/60 px-3 py-2 text-caption">
-        <span className="flex min-w-0 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-[0.5px] border-border-1 bg-section/60 px-3 py-2 text-caption">
+        <span className="flex min-w-0 flex-1 items-center gap-2">
           <LarkLogo size={14} className="shrink-0" aria-hidden="true" />
           <span className="truncate font-medium text-foreground">{botName}</span>
           <span className="inline-flex shrink-0 items-center gap-1 text-micro text-muted-foreground-2">
@@ -274,19 +290,28 @@ function WorkstreamLarkGroupPicker({
             {view.label}
           </span>
         </span>
-        {canManage && canBrowseGroups && wsBot.enabled && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Refresh groups"
-            disabled={groupsQuery.isFetching}
-            onClick={() => void groupsQuery.refetch()}
-            className="text-muted-foreground-2 hover:text-foreground"
-          >
-            <RefreshCw className={cn("size-3.5", groupsQuery.isFetching && "animate-spin")} />
-          </Button>
-        )}
+        <span className="flex shrink-0 items-center gap-1 max-sm:basis-full max-sm:justify-end">
+          {!groupsQuery.isLoading && !groupsQuery.error && canBrowseGroups && wsBot.enabled && (
+            <span className="text-micro tabular-nums text-muted-foreground-3">
+              {fetchedGroups.length === 0
+                ? "0 groups"
+                : `${fetchedGroups.length} ${fetchedGroups.length === 1 ? "group" : "groups"} · ${availableGroups.length} available`}
+            </span>
+          )}
+          {canManage && canBrowseGroups && wsBot.enabled && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Refresh groups"
+              disabled={groupsQuery.isFetching}
+              onClick={() => void groupsQuery.refetch()}
+              className="text-muted-foreground-2 hover:text-foreground"
+            >
+              <RefreshCw className={cn("size-3.5", groupsQuery.isFetching && "animate-spin")} />
+            </Button>
+          )}
+        </span>
       </div>
 
       {!canManage ? (
@@ -321,7 +346,7 @@ function WorkstreamLarkGroupPicker({
             </Button>
           </div>
         </div>
-      ) : groupsQuery.isLoading && displayGroups.length === 0 ? (
+      ) : groupsQuery.isLoading && fetchedGroups.length === 0 && !boundGroup ? (
         <div aria-hidden="true" className="flex flex-col gap-1.5">
           {[0, 1].map((i) => (
             <div key={i} className="flex items-center gap-2.5 px-2 py-2">
@@ -335,77 +360,39 @@ function WorkstreamLarkGroupPicker({
         </div>
       ) : (
         <>
-          {displayGroups.length > 0 ? (
-            <ul data-slot="lark-group-list" className="flex max-h-56 flex-col gap-1 overflow-y-auto">
-              {displayGroups.map((g) => {
-                const isMine = g.chatId === boundId;
-                const boundElsewhere = Boolean(g.bound && !isMine && g.boundWorkstreamId !== workstreamId);
-                return (
-                  <li
-                    key={g.chatId}
-                    className={cn(
-                      "flex items-center justify-between gap-2.5 rounded-md border-[0.5px] px-2.5 py-2 transition-colors",
-                      isMine
-                        ? "border-border-2 bg-secondary/60 text-foreground"
-                        : boundElsewhere
-                          ? "border-transparent opacity-65"
-                          : "border-transparent hover:border-border-1 hover:bg-secondary/35",
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      {g.avatarUrl ? (
-                        <img src={g.avatarUrl} alt="" className="size-6 shrink-0 rounded-md object-cover" />
-                      ) : (
-                        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground-2">
-                          <Users className="size-3.5" aria-hidden="true" />
-                        </span>
-                      )}
-                      <span className="flex min-w-0 flex-col">
-                        <span className="truncate text-label font-medium text-foreground">
-                          {g.name || g.chatId}
-                        </span>
-                        <span className="truncate text-micro text-muted-foreground-3">
-                          {boundElsewhere
-                            ? g.boundWorkstreamName
-                              ? `Bound to ${g.boundWorkstreamName}`
-                              : "Bound to another workstream"
-                            : g.chatId}
-                        </span>
-                      </span>
-                    </span>
-                    {isMine ? (
-                      <span className="flex shrink-0 items-center gap-1">
-                        <Check className="size-3.5 text-foreground" aria-label="Bound" />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          disabled={mutating}
-                          onClick={unbindGroup}
-                          className="text-muted-foreground-2 hover:text-foreground"
-                        >
-                          <Unlink className="size-3" aria-hidden="true" />
-                          Unbind
-                        </Button>
-                      </span>
-                    ) : boundElsewhere ? (
-                      <span className="shrink-0 text-micro text-muted-foreground-3">In use</span>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        disabled={mutating}
-                        onClick={() => bindGroup(g.chatId, g.name)}
-                        className="shrink-0"
-                      >
-                        Bind
+          {fetchedGroups.length > 0 || boundGroup ? (
+            <>
+              {searchableGroups >= 5 && (
+                <Input value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} placeholder="Filter groups…" aria-label="Filter Lark groups" className="h-7 text-caption" />
+              )}
+              <div data-slot="lark-group-list" className="flex max-h-72 flex-col gap-3 overflow-y-auto">
+              {boundGroup && (
+                <GroupSection title="Bound to this workstream" count={1}>
+                  <GroupRow group={boundGroup} action={
+                    <span className="flex shrink-0 items-center gap-1">
+                      <Check className="size-3.5 text-foreground" aria-label="Bound" />
+                      <Button type="button" variant="ghost" size="xs" disabled={mutating} onClick={unbindGroup} className="text-muted-foreground-2 hover:text-foreground">
+                        <Unlink className="size-3" aria-hidden="true" /> Unbind
                       </Button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                    </span>
+                  } highlighted />
+                </GroupSection>
+              )}
+              <GroupSection title="Available" count={availableGroups.length} subtitle="Not bound to any workstream">
+                {visibleAvailableGroups.length > 0 ? visibleAvailableGroups.map((g) => (
+                  <GroupRow key={g.chatId} group={g} action={<Button type="button" variant="outline" size="xs" disabled={mutating} onClick={() => bindGroup(g.chatId, g.name)}>Bind</Button>} />
+                )) : noFilteredGroups ? null : <p className="px-2 text-caption text-muted-foreground-2">{groupFilter.trim() ? "No available groups match this filter." : availableGroups.length === 0 && elsewhereGroups.length > 0 ? `No unbound groups left — add ${botName} to another ${cloud} group to bind it here.` : "No available groups."}</p>}
+              </GroupSection>
+              {visibleElsewhereGroups.length > 0 && (
+                <GroupSection title="Bound to other workstreams" count={visibleElsewhereGroups.length} muted>
+                  {visibleElsewhereGroups.map((g) => <GroupRow key={g.chatId} group={g} muted action={<span className="shrink-0 text-micro text-muted-foreground-3">In use</span>} />)}
+                </GroupSection>
+              )}
+              {groupFilter.trim() && visibleAvailableGroups.length === 0 && visibleElsewhereGroups.length === 0 && (
+                <p className="px-2 text-caption text-muted-foreground-2">No groups match this filter.</p>
+              )}
+              </div>
+            </>
           ) : missingScope ? (
             <p className="text-caption text-muted-foreground-2">
               Grant{" "}
@@ -433,7 +420,7 @@ function WorkstreamLarkGroupPicker({
             </p>
           ) : (
             <p className="text-caption text-muted-foreground-2">
-              Add {botName} to an existing {cloud} group, then click refresh.
+              {fetchedGroups.length === 0 ? `${botName} isn’t in any ${cloud} groups yet. Add ${botName} to an existing group — it will appear here automatically, or click refresh.` : `Add ${botName} to an existing ${cloud} group, then click refresh.`}
             </p>
           )}
 
@@ -464,6 +451,59 @@ function WorkstreamLarkGroupPicker({
           )}
         </>
       )}
+    </div>
+  );
+}
+
+function GroupSection({
+  title,
+  count,
+  subtitle,
+  muted,
+  children,
+}: {
+  title: string;
+  count: number;
+  subtitle?: string;
+  muted?: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <section className={cn("flex flex-col gap-1.5", muted && "opacity-75")}>
+      <div className="flex items-baseline justify-between gap-2 px-1">
+        <div className="flex min-w-0 items-baseline gap-1.5">
+          <h4 className="text-micro font-medium uppercase tracking-[0.08em] text-muted-foreground-2">{title} · {count}</h4>
+          {subtitle && <span className="truncate text-micro text-muted-foreground-3">{subtitle}</span>}
+        </div>
+      </div>
+      <div className="flex flex-col gap-1">{children}</div>
+    </section>
+  );
+}
+
+function GroupRow({
+  group,
+  action,
+  highlighted,
+  muted,
+}: {
+  group: ChatGroup;
+  action: React.ReactNode;
+  highlighted?: boolean;
+  muted?: boolean;
+}): React.JSX.Element {
+  return (
+    <div className={cn("flex items-center justify-between gap-2.5 rounded-md border-[0.5px] border-transparent px-2.5 py-2", highlighted && "border-border-2 bg-secondary/60", !highlighted && !muted && "hover:border-border-1 hover:bg-secondary/35")}>
+      <span className="flex min-w-0 items-center gap-2">
+        {group.avatarUrl ? <img src={group.avatarUrl} alt="" className="size-6 shrink-0 rounded-md object-cover" /> : <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground-2"><Users className="size-3.5" aria-hidden="true" /></span>}
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate text-label font-medium text-foreground">{group.name || group.chatId}</span>
+          <span className={cn("truncate text-micro text-muted-foreground-3", (!group.bound || highlighted) && "font-mono")}>
+            {highlighted ? group.chatId : group.bound && group.boundWorkstreamName ? `Bound to ${group.boundWorkstreamName}` : group.bound ? "Bound to another workstream" : group.chatId}
+          </span>
+        </span>
+      </span>
+      {action}
     </div>
   );
 }

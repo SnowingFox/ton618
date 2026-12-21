@@ -1,9 +1,11 @@
 import * as React from "react";
-import { ExternalLink, MoreHorizontal, Pause, Pencil, Play, Unplug, Zap } from "lucide-react";
+import { ExternalLink, MoreHorizontal, Pause, Pencil, Play, RefreshCw, Unplug, Users, Zap } from "lucide-react";
 import {
   isAdminPrincipal,
+  useBindWorkstreamChatFromList,
   useAuthMe,
   useConnectors,
+  useConnectorGroups,
   useDeleteConnector,
   useTestConnector,
   useUpdateConnector,
@@ -136,7 +138,7 @@ export function WorkstreamsLarkBlock({
         <ConnectedWorkspaceLarkCard
           connector={bot}
           canManage={canManage}
-          boundWorkstreams={boundWorkstreams}
+          workstreams={workstreams}
         />
       )}
 
@@ -153,11 +155,11 @@ export function WorkstreamsLarkBlock({
 function ConnectedWorkspaceLarkCard({
   connector: c,
   canManage,
-  boundWorkstreams,
+  workstreams,
 }: {
   connector: Connector;
   canManage: boolean;
-  boundWorkstreams: readonly WorkstreamCard[];
+  workstreams: readonly WorkstreamCard[];
 }): React.JSX.Element {
   const region = c.lark?.domain ?? "feishu";
   const cloud = larkRegionLabel(region);
@@ -173,6 +175,14 @@ function ConnectedWorkspaceLarkCard({
   const remove = useDeleteConnector();
   const [editing, setEditing] = React.useState(false);
   const [confirmRemove, setConfirmRemove] = React.useState(false);
+  const groupsQuery = useConnectorGroups(c.id, Boolean(c.enabled && canManage));
+  const bindFromList = useBindWorkstreamChatFromList();
+  const boundWorkstreams = React.useMemo(() => workstreams.filter((w) => Boolean(w.chat?.externalChatId)), [workstreams]);
+  const unboundWorkstreams = React.useMemo(() => workstreams.filter((w) => !w.chat?.externalChatId), [workstreams]);
+  const unboundGroups = React.useMemo(
+    () => (groupsQuery.data ?? []).filter((group) => !group.bound).sort((a, b) => (a.name || a.chatId).localeCompare(b.name || b.chatId, undefined, { sensitivity: "base" })),
+    [groupsQuery.data],
+  );
 
   const runTest = () =>
     test.mutate(c.id, {
@@ -214,18 +224,26 @@ function ConnectedWorkspaceLarkCard({
                 <span className={cn(phase === "error" && "text-destructive")}>{view.label}</span>
               )}
               <span className="text-muted-foreground-3">· {cloud}</span>
-              {boundWorkstreams.length > 0 && (
+              {groupsQuery.data ? (
                 <span className="text-muted-foreground-3 tabular-nums">
-                  · {boundWorkstreams.length}{" "}
-                  {boundWorkstreams.length === 1 ? "workstream bound" : "workstreams bound"}
+                  · {groupsQuery.data.length} {groupsQuery.data.length === 1 ? "group" : "groups"} · {unboundGroups.length} available
                 </span>
-              )}
+              ) : boundWorkstreams.length > 0 ? (
+                <span className="text-muted-foreground-3 tabular-nums">
+                  · {boundWorkstreams.length} {boundWorkstreams.length === 1 ? "workstream bound" : "workstreams bound"}
+                </span>
+              ) : null}
             </div>
           </div>
         </div>
 
         {canManage && (
           <div className="flex shrink-0 items-center gap-1">
+            {c.enabled && (
+              <Button type="button" variant="ghost" size="icon-xs" aria-label="Refresh groups" disabled={groupsQuery.isFetching} onClick={() => void groupsQuery.refetch()} className="text-muted-foreground-2 hover:text-foreground">
+                <RefreshCw className={cn("size-3.5", groupsQuery.isFetching && "animate-spin")} aria-hidden="true" />
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -313,10 +331,35 @@ function ConnectedWorkspaceLarkCard({
             </AppLink>
           ))}
         </div>
-      ) : (
+      ) : unboundGroups.length === 0 ? (
         <div className="border-t-[0.5px] border-border-1 px-4 py-2.5 text-caption text-muted-foreground-2 sm:px-5">
           Add {botName} to an existing {cloud} group, then open any workstream’s ⋯ menu and choose{" "}
           <span className="text-foreground">Bind a Lark group…</span>
+        </div>
+      ) : null}
+
+      {c.enabled && canManage && unboundGroups.length > 0 && (
+        <div data-slot="workstreams-lark-available-list" className="flex flex-col divide-y-[0.5px] divide-border-1 border-t-[0.5px] border-border-1">
+          <div className="flex items-baseline gap-2 px-4 py-2.5 sm:px-5">
+            <h3 className="text-micro font-medium uppercase tracking-[0.08em] text-muted-foreground-2">Available groups · {unboundGroups.length}</h3>
+            <span className="text-micro text-muted-foreground-3">Not bound to a workstream</span>
+          </div>
+          {unboundGroups.map((group) => (
+            <div key={group.chatId} className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5">
+              <span className="flex min-w-0 items-center gap-2">
+                {group.avatarUrl ? <img src={group.avatarUrl} alt="" className="size-6 shrink-0 rounded-md object-cover" /> : <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground-2"><Users className="size-3.5" aria-hidden="true" /></span>}
+                <span className="flex min-w-0 flex-col"><span className="truncate text-caption font-medium text-foreground">{group.name || group.chatId}</span><span className="truncate font-mono text-micro text-muted-foreground-3">{group.chatId}</span></span>
+              </span>
+              {unboundWorkstreams.length > 0 ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger render={<Button type="button" variant="outline" size="xs" disabled={bindFromList.isPending}>Bind to…</Button>} />
+                  <DropdownMenuContent align="end" className="w-56 flat-overlay">
+                    {unboundWorkstreams.map((ws) => <DropdownMenuItem key={ws.id} onClick={() => bindFromList.mutate({ workstreamId: ws.id, connectorId: c.id, externalChatId: group.chatId, externalChatName: group.name }, { onSuccess: () => toast.success(`Bound ${group.name || group.chatId} to ${ws.title}`), onError: (err) => toast.error(err.message) })}>{ws.title}</DropdownMenuItem>)}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : <span className="text-micro text-muted-foreground-3">Available</span>}
+            </div>
+          ))}
         </div>
       )}
 

@@ -402,7 +402,7 @@ func newLarkHarnessWith(t *testing.T, cfg protocol.LarkConnectorConfig, extra fu
 		Logger:      log.New(io.Discard, "", 0),
 		NewLarkAPI:  func(protocol.LarkConnectorConfig) LarkAPI { return h.api },
 		NewLarkStream: func(_ protocol.LarkConnectorConfig, onMessage func(context.Context, *larkim.P2MessageReceiveV1) error, hooks LarkStreamHooks) LarkStream {
-			d := newLarkEventDispatcher(onMessage)
+			d := newLarkEventDispatcher(onMessage, hooks.OnMembershipChanged)
 			s := &fakeLarkStream{handler: d, hooks: hooks, ready: make(chan struct{})}
 			h.stream <- s
 			return s
@@ -896,5 +896,39 @@ func TestLarkDispatcherAcceptsReactionEvents(t *testing.T) {
 	}
 	if delivered != 0 {
 		t.Fatalf("reactions must not be delivered as messages, got %d", delivered)
+	}
+}
+
+func TestLarkDispatcherRefreshesOnBotMembershipChanges(t *testing.T) {
+	changed := 0
+	d := newLarkEventDispatcher(func(context.Context, *larkim.P2MessageReceiveV1) error { return nil }, func() { changed++ })
+	for _, typ := range []string{"im.chat.member.bot.added_v1", "im.chat.member.bot.deleted_v1"} {
+		payload := `{"schema":"2.0","header":{"event_id":"ev-` + typ + `","event_type":"` + typ + `","app_id":"cli_x","tenant_key":"t"},"event":{}}`
+		if _, err := d.Do(context.Background(), []byte(payload)); err != nil {
+			t.Fatalf("%s: %v", typ, err)
+		}
+	}
+	if changed != 2 {
+		t.Fatalf("membership callback count = %d, want 2", changed)
+	}
+}
+
+func TestLarkProviderMembershipChangeBroadcastsConnectorWorkspace(t *testing.T) {
+	h, c := newLarkHarness(t, protocol.LarkConnectorConfig{AppID: "cli_test", AppSecret: "s3cret"})
+	stream := h.start(t)
+	for _, typ := range []string{"im.chat.member.bot.added_v1", "im.chat.member.bot.deleted_v1"} {
+		payload := `{"schema":"2.0","header":{"event_id":"ev-` + typ + `","event_type":"` + typ + `","app_id":"cli_x","tenant_key":"t"},"event":{}}`
+		stream.push(t, payload)
+	}
+	h.bc.mu.Lock()
+	defer h.bc.mu.Unlock()
+	seen := 0
+	for _, event := range h.bc.events {
+		if event.Type == protocol.ConnectorsUpdatedEvent && event.WorkspaceID == c.WorkspaceID {
+			seen++
+		}
+	}
+	if seen < 2 {
+		t.Fatalf("membership broadcasts for %q = %d, want at least 2", c.WorkspaceID, seen)
 	}
 }

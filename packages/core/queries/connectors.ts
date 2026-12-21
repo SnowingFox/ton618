@@ -133,7 +133,29 @@ export function useBindWorkstreamChat(workstreamId: string) {
     mutationFn: (input) => api.putWorkstreamChatBinding(workstreamId, input),
     onSuccess: (binding) => {
       queryClient.setQueryData(connectorIdentityKeys.workstreamBinding(workstreamId), binding);
+      if (binding.connectorId) {
+        void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.groups(binding.connectorId) });
+      }
       void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.detail(workstreamId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
+    },
+  });
+}
+
+/** Bind a group from a workspace-level list where the target workstream is selected at call time. */
+export function useBindWorkstreamChatFromList() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<WorkstreamChatBinding, Error, PutWorkstreamChatBindingInput & { workstreamId: string }>({
+    mutationFn: ({ workstreamId, ...input }) => api.putWorkstreamChatBinding(workstreamId, input),
+    onSuccess: (binding, input) => {
+      queryClient.setQueryData(connectorIdentityKeys.workstreamBinding(input.workstreamId), binding);
+      const connectorId = binding.connectorId ?? input.connectorId;
+      if (connectorId) {
+        void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.groups(connectorId) });
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.detail(input.workstreamId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
     },
@@ -147,6 +169,7 @@ export function useUnbindWorkstreamChat(workstreamId: string) {
     mutationFn: () => api.deleteWorkstreamChatBinding(workstreamId),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.workstreamBinding(workstreamId) });
+      void queryClient.invalidateQueries({ queryKey: ["connectors", "groups"] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.detail(workstreamId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });

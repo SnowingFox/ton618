@@ -243,6 +243,7 @@ export function applyWorkspaceEventToQueryClient(
 
     case "connectors.updated": {
       void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
+      void queryClient.invalidateQueries({ queryKey: ["connectors", "groups"] });
       // The server also sends this when a QR setup session finishes: re-read open sessions so
       // the dialog flips at once instead of on its next poll.
       void queryClient.invalidateQueries({ queryKey: queryKeys.larkRegistration.all });
