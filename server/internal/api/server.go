@@ -90,8 +90,11 @@ type Server struct {
 	grants    grants.Broker
 	pairing   *pairingState
 	metrics   *metricsCache
-	// setupKeyMu serializes setup-key consumption when no shared kv store is wired.
+	// setupKeyMu serializes legacy KV setup-key consumption when no ValueTaker is wired.
 	setupKeyMu sync.Mutex
+	// setupKeyClock and setupKeyBeforeClaim are optional test hooks for controlled expiry and concurrency tests.
+	setupKeyClock       func() time.Time
+	setupKeyBeforeClaim func(context.Context)
 	// Machines round (W5): billing ledger and permission grants.
 	ledger     *billing.Ledger
 	grantStore *grants.Store

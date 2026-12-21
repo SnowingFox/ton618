@@ -53,6 +53,7 @@ func machinePathAllowed(p string) bool {
 		return false
 	}
 	if strings.HasPrefix(p, "/api/devices/pair/") ||
+		p == "/api/devices/setup-keys" || strings.HasPrefix(p, "/api/devices/setup-keys/") ||
 		p == "/api/devices/enroll" ||
 		p == "/api/workspaces" || strings.HasPrefix(p, "/api/workspaces/") ||
 		p == "/api/invitations" || strings.HasPrefix(p, "/api/invitations/") ||

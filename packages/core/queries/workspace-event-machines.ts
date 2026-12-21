@@ -110,6 +110,7 @@ function applyPairingEvent(
     );
   }
   void queryClient.invalidateQueries({ queryKey: queryKeys.devices.pairings() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.devices.setupKeys() });
   if (!pairing || pairing.status === "approved" || pairing.status === "claimed") {
     void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
     void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });

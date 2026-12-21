@@ -377,6 +377,113 @@ cp "$src" "$out"
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("parses --force and --force=* flags and forwards --force to ton618-daemon pair (TON-334)", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ton-install-force-test-"));
+    try {
+      const fixtures = path.join(dir, "fixtures");
+      const stubBin = path.join(dir, "stub-bin");
+      const installDir = path.join(dir, "install");
+      const pairLog = path.join(dir, "pair.log");
+      mkdirSync(fixtures, { recursive: true });
+      mkdirSync(stubBin, { recursive: true });
+      mkdirSync(installDir, { recursive: true });
+
+      const { os, arch } = hostPlatform();
+      const assetName = `ton618-daemon-${os}-${arch}`;
+      // Stub daemon prints v0.2.6 for `version`, and logs args + TON618_SETUP_KEY for `pair`.
+      const binPayload = `#!/bin/sh
+if [ "\${1:-}" = "version" ]; then
+  echo v0.2.6
+  exit 0
+fi
+printf 'ARGS=%s|KEY=%s\n' "$*" "\${TON618_SETUP_KEY:-}" > "${pairLog}"
+`;
+      const checksums = `${sha256Hex(binPayload)}  ${assetName}\n`;
+      writeFileSync(path.join(fixtures, assetName), binPayload);
+      writeFileSync(path.join(fixtures, "ton618-daemon-checksums.txt"), checksums);
+
+      const stubCurl = `#!/bin/sh
+set -eu
+out=""
+write_fmt=""
+url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w) write_fmt="$2"; shift 2 ;;
+    --proto|--proto-redir|--max-redirs|--retry) shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+cp "${fixtures}/\${url##*/}" "$out"
+if [ -n "$write_fmt" ]; then
+  printf '%s' "$url"
+fi
+`;
+      writeFileSync(path.join(stubBin, "curl"), stubCurl);
+      chmodSync(path.join(stubBin, "curl"), 0o755);
+
+      const scriptPath = path.join(REPO_ROOT, "apps/site/public/install.sh");
+      const scriptText = readRepo("apps/site/public/install.sh");
+      expect(scriptText).toContain("#   --force");
+
+      const baseEnv = {
+        ...process.env,
+        PATH: `${stubBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        TON618_INSTALL_DIR: installDir,
+        TON618_DOWNLOAD_BASE: "https://ton618.example/downloads/daemon",
+      };
+
+      const run = (args: string[]) => {
+        rmSync(pairLog, { force: true });
+        return spawnSync("sh", [scriptPath, ...args], { env: baseEnv, encoding: "utf8" });
+      };
+
+      // 1. Bare --force forwards --force along with --server, --name, and TON618_SETUP_KEY.
+      const resForce = run(["--server", "https://ton618.example", "--key", "ton_dk_abc", "--name", "Studio Mac", "--force"]);
+      expect(resForce.status).toBe(0);
+      expect(readFileSync(pairLog, "utf8").trim()).toBe(
+        "ARGS=pair --server https://ton618.example --name Studio Mac --force|KEY=ton_dk_abc",
+      );
+
+      // 2. --force=true / 1 / YES / on forward --force.
+      for (const val of ["true", "1", "YES", "on", "t"]) {
+        const r = run(["--server=https://ton618.example", "--key=ton_dk_xyz", `--force=${val}`]);
+        expect(r.status).toBe(0);
+        expect(readFileSync(pairLog, "utf8").trim()).toBe(
+          "ARGS=pair --server https://ton618.example --force|KEY=ton_dk_xyz",
+        );
+      }
+
+      // 3. --force=false / 0 / no / off (and omitting --force) do NOT forward --force.
+      for (const args of [
+        ["--server", "https://ton618.example", "--key", "ton_dk_xyz"],
+        ["--server", "https://ton618.example", "--key", "ton_dk_xyz", "--force=false"],
+        ["--server", "https://ton618.example", "--key", "ton_dk_xyz", "--force=0"],
+        ["--server", "https://ton618.example", "--key", "ton_dk_xyz", "--force=off"],
+      ]) {
+        const r = run(args);
+        expect(r.status).toBe(0);
+        expect(readFileSync(pairLog, "utf8").trim()).toBe(
+          "ARGS=pair --server https://ton618.example|KEY=ton_dk_xyz",
+        );
+      }
+
+      // 4. Invalid --force=* value fails before downloading.
+      const badVal = run(["--server", "https://ton618.example", "--force=maybe"]);
+      expect(badVal.status).not.toBe(0);
+      expect(badVal.stderr).toContain("invalid value for --force");
+
+      // 5. --force without --server fails cleanly.
+      const noServer = run(["--force"]);
+      expect(noServer.status).not.toBe(0);
+      expect(noServer.stderr).toContain("--force needs --server");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
 });
 
 describe("deploy/lighthouse/remote.sh pinned SHA-256 installs (TON-300)", () => {

@@ -230,7 +230,9 @@ func (p pairer) pair(ctx context.Context, start pairStartRequest) (pairPollRespo
 // ~/.ton618/daemon.json, installs the background service and returns once it is connected
 // (TON-143). On a computer that is already paired with that server it only makes sure the
 // service is installed and running.
-func runPair(args []string) int {
+func runPair(args []string) int { return runPairTo(args, os.Stdout) }
+
+func runPairTo(args []string, out io.Writer) int {
 	hostname, _ := os.Hostname()
 	fs := flag.NewFlagSet("ton618-daemon pair", flag.ContinueOnError)
 	server := fs.String("server", "", "Server URL, e.g. https://ton618.example.com or http://192.168.1.5:8618")
@@ -264,19 +266,22 @@ func runPair(args []string) int {
 	ctx, stop := signalContext()
 	defer stop()
 
-	// Already paired with this server: keep the pairing, just make sure it runs.
-	if existing, err := loadSavedConfig(*configPath); err == nil && !*force && sameServer(existing.Server, serverURL) && existing.Kind == kind {
-		fmt.Printf("This computer is already paired with %s as %s.\n", existing.Server, existing.NodeID)
-		if *noRun {
-			return 0
+	p := pairer{server: serverURL, http: &http.Client{Timeout: 20 * time.Second}, out: out}
+
+	// Already paired with this server: keep the pairing (redeeming --key if given so the dialog
+	// resolves instead of waiting), or pair fresh if revoked / owned by someone else (TON-334).
+	if existing, err := loadSavedConfig(*configPath); err == nil && !*force && sameServer(existing.Server, serverURL) && (existing.Kind == "" || existing.Kind == kind) {
+		if code, keep := tryKeepExistingPairing(ctx, p, existing, strings.TrimSpace(*key), out); keep {
+			if code != 0 || *noRun {
+				return code
+			}
+			if *foreground {
+				return runForeground(ctx, *configPath, existing)
+			}
+			return installAndWait(ctx, svcLabel, *configPath, existing, false, out)
 		}
-		if *foreground {
-			return runForeground(ctx, *configPath, existing)
-		}
-		return installAndWait(ctx, svcLabel, *configPath, existing, false, os.Stdout)
 	}
 
-	p := pairer{server: serverURL, http: &http.Client{Timeout: 20 * time.Second}, out: os.Stdout}
 	res, err := p.pair(ctx, pairStartRequest{
 		Hostname: hostname,
 		OS:       runtime.GOOS,
@@ -299,19 +304,14 @@ func runPair(args []string) int {
 	if err := writeSavedConfig(*configPath, saved); err != nil {
 		return fatalf("pair: save %s: %v", *configPath, err)
 	}
-	fmt.Printf("Paired as %s. Saved to %s.\n", res.NodeID, *configPath)
+	fmt.Fprintf(out, "Paired as %s. Saved to %s.\n", res.NodeID, *configPath)
 	if *noRun {
 		return 0
 	}
 	if *foreground {
 		return runForeground(ctx, *configPath, saved)
 	}
-	return installAndWait(ctx, svcLabel, *configPath, saved, true, os.Stdout)
-}
-
-func sameServer(a, b string) bool {
-	norm := func(s string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), "/")) }
-	return norm(a) == norm(b)
+	return installAndWait(ctx, svcLabel, *configPath, saved, true, out)
 }
 
 // runForeground runs the saved pairing in this terminal (pair --foreground, run).

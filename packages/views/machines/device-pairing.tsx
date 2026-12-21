@@ -16,12 +16,15 @@ import * as React from "react";
 import {
   DEVICE_FACTS_POLL_LIMIT,
   deviceFactsPending,
+  isTerminalSetupKeyStatusError,
   useComposerStore,
   useDeviceFacts,
+  useDeviceSetupKeyStatus,
   useDevices,
   useAuthMe,
   useWorkspaceStore,
   type DeviceFacts,
+  type DeviceSetupKeyStatus,
   type PairedDevice,
 } from "@ton618/core";
 import { Button, DotGridLoader, Skeleton, cn } from "@ton618/ui";
@@ -71,6 +74,124 @@ export function useNewDevice(
 
   if (!active || watch?.session !== session || !watch.freshId) return null;
   return devices?.find((d) => d.nodeId === watch.freshId && !d.revokedAt && d.ownerUserId === userId) ?? null;
+}
+
+export interface PairingResolution {
+  device: PairedDevice;
+  /** True when the setup key matched a computer already registered in this workspace (TON-334). */
+  alreadyConnected: boolean;
+}
+
+/** Pure derivation from a setup-key status response and the live device list. */
+export function resolveSetupKeyStatus(
+  statusData: DeviceSetupKeyStatus | undefined,
+  devices: ReadonlyArray<PairedDevice> | undefined,
+): PairingResolution | null {
+  if (!statusData) return null;
+  if (statusData.status !== "already_paired" && statusData.status !== "paired") {
+    return null;
+  }
+  const live = statusData.nodeId
+    ? devices?.find((d) => d.nodeId === statusData.nodeId && !d.revokedAt)
+    : undefined;
+  const device = live ?? statusData.device;
+  if (!device) return null;
+  return {
+    device,
+    alreadyConnected:
+      statusData.status === "already_paired" || Boolean(statusData.alreadyPaired),
+  };
+}
+
+export interface SetupKeyWatchState {
+  resolution: PairingResolution | null;
+  /** Terminal status failure (key expired, failed on server, or non-retryable 4xx lookup error). */
+  terminalError: "expired" | "failed" | "error" | null;
+  retryStatus: () => void;
+}
+
+/**
+ * Watches a minted setup key (`GET /api/devices/setup-keys/{id}`) so an already-paired or newly
+ * paired computer resolves the dialog exclusively for that key (TON-334, H2, M4, M6).
+ * Resets immediately on session/workspace switch or when `setupKeyId` changes to a new key, and
+ * prefers the live copy from `useDevices()` once listed.
+ */
+export function useSetupKeyWatch(
+  active: boolean,
+  setupKeyId: string | null | undefined,
+): SetupKeyWatchState {
+  const session = useDeviceSessionKey();
+  const [latched, setLatched] = React.useState<{
+    session: string;
+    keyId: string;
+    resolution: PairingResolution;
+  } | null>(null);
+  const activeLatched =
+    setupKeyId && latched?.session === session && latched.keyId === setupKeyId
+      ? latched.resolution
+      : null;
+  const statusQuery = useDeviceSetupKeyStatus(setupKeyId, {
+    enabled: active && Boolean(setupKeyId) && !activeLatched,
+  });
+  const current =
+    active && setupKeyId ? resolveSetupKeyStatus(statusQuery.data, undefined) : null;
+  const targetNodeId = activeLatched?.device.nodeId ?? current?.device.nodeId ?? null;
+  const devicesQuery = useDevices({ enabled: active && Boolean(targetNodeId) });
+
+  React.useEffect(() => {
+    if (!active || !setupKeyId) {
+      setLatched(null);
+      return;
+    }
+    setLatched((prev) =>
+      prev && (prev.session !== session || prev.keyId !== setupKeyId) ? null : prev,
+    );
+  }, [active, session, setupKeyId]);
+
+  React.useEffect(() => {
+    if (!active || !setupKeyId || activeLatched || !current) return;
+    setLatched({ session, keyId: setupKeyId, resolution: current });
+  }, [active, setupKeyId, activeLatched, current, session]);
+
+  const refetchStatus = statusQuery.refetch;
+  const retryStatus = React.useCallback(() => {
+    void refetchStatus();
+  }, [refetchStatus]);
+
+  const resolved = active && setupKeyId ? (activeLatched ?? current) : null;
+  if (resolved) {
+    const live = devicesQuery.data?.find(
+      (d) => d.nodeId === resolved.device.nodeId && !d.revokedAt,
+    );
+    return {
+      resolution: {
+        device: live ?? resolved.device,
+        alreadyConnected: resolved.alreadyConnected,
+      },
+      terminalError: null,
+      retryStatus,
+    };
+  }
+
+  let terminalError: SetupKeyWatchState["terminalError"] = null;
+  if (active && setupKeyId) {
+    if (statusQuery.data?.status === "expired") {
+      terminalError = "expired";
+    } else if (statusQuery.data?.status === "failed") {
+      terminalError = "failed";
+    } else if (statusQuery.isError && isTerminalSetupKeyStatusError(statusQuery.error)) {
+      terminalError = "error";
+    }
+  }
+  return { resolution: null, terminalError, retryStatus };
+}
+
+/** Convenience wrapper returning just the resolved device for `setupKeyId`. */
+export function useSetupKeyResolution(
+  active: boolean,
+  setupKeyId: string | null | undefined,
+): PairingResolution | null {
+  return useSetupKeyWatch(active, setupKeyId).resolution;
 }
 
 const AGENT_NAMES: Record<string, string> = {
@@ -163,10 +284,17 @@ export function ConnectedCheck({ className }: { className?: string }): React.JSX
 export function PairingWaiting({
   title = "Waiting for your device…",
   help,
+  errorText,
+  onRetry,
+  retryLabel = "Try again",
   className,
 }: {
   title?: string;
   help: React.ReactNode;
+  /** Shown when waiting stopped on a terminal error (expired/failed key or 4xx status, M6). */
+  errorText?: string | null;
+  onRetry?: () => void;
+  retryLabel?: string;
   className?: string;
 }): React.JSX.Element {
   return (
@@ -174,15 +302,30 @@ export function PairingWaiting({
       data-slot="pairing-waiting"
       role="status"
       aria-live="polite"
-      className={cn("flex min-h-[52px] min-w-0 items-center gap-3 rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-2.5", className)}
+      className={cn("flex min-h-[52px] min-w-0 items-center justify-between gap-3 rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-2.5", className)}
     >
-      <span className="grid size-7 shrink-0 place-items-center">
-        <DotGridLoader size={12} className="text-muted-foreground-2" label="Waiting" />
-      </span>
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="ton-shimmer w-fit text-caption font-medium">{title}</span>
-        <span className="text-micro text-muted-foreground-2">{help}</span>
-      </span>
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="grid size-7 shrink-0 place-items-center">
+          {errorText ? (
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground-3" />
+          ) : (
+            <DotGridLoader size={12} className="text-muted-foreground-2" label="Waiting" />
+          )}
+        </span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          {errorText ? (
+            <span className="text-caption font-medium text-foreground">{errorText}</span>
+          ) : (
+            <span className="ton-shimmer w-fit text-caption font-medium">{title}</span>
+          )}
+          <span className="text-micro text-muted-foreground-2">{help}</span>
+        </span>
+      </div>
+      {errorText && onRetry && (
+        <Button type="button" variant="outline" size="xs" onClick={onRetry} className="shrink-0">
+          {retryLabel}
+        </Button>
+      )}
     </div>
   );
 }
@@ -190,6 +333,7 @@ export function PairingWaiting({
 /** "<name> is connected" with the device's facts and the two actions. */
 export function PairingConnected({
   device,
+  alreadyConnected = false,
   onStartThread,
   onDone,
   doneLabel = "Done",
@@ -197,6 +341,8 @@ export function PairingConnected({
   className,
 }: {
   device: PairedDevice;
+  /** The setup key resolved to a computer already registered in this workspace (TON-334). */
+  alreadyConnected?: boolean;
   /** Omit to hide "Start a thread on …" (onboarding continues instead). */
   onStartThread?: () => void;
   onDone?: () => void;
@@ -221,6 +367,7 @@ export function PairingConnected({
     <div
       data-slot="pairing-connected"
       data-online={online ? "true" : "false"}
+      data-already-connected={alreadyConnected ? "true" : undefined}
       role="status"
       aria-live="polite"
       className={cn("flex min-w-0 flex-col gap-3 rounded-lg border-[0.5px] border-border-2 px-3 py-3", className)}
@@ -235,7 +382,13 @@ export function PairingConnected({
         )}
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-caption font-medium text-foreground">
-            {online ? `${device.name} is connected` : `${device.name} was added`}
+            {alreadyConnected
+              ? online
+                ? `This computer is already connected as ${device.name}`
+                : `This computer is already paired as ${device.name}`
+              : online
+                ? `${device.name} is connected`
+                : `${device.name} was added`}
           </span>
           <span className="text-micro text-muted-foreground-2">
             {!online
@@ -298,15 +451,23 @@ export function useStartThreadOnDevice(navigate: (to: string) => void): (device:
 /** Waiting until `device` arrives, then Connected. One slot, so the panel only grows once. */
 export function PairingStatus({
   device,
+  alreadyConnected = false,
   waitingHelp,
   waitingTitle,
+  waitingError,
+  onRetryWaiting,
+  retryWaitingLabel,
   onStartThread,
   onDone,
   doneLabel,
 }: {
   device: PairedDevice | null;
+  alreadyConnected?: boolean;
   waitingHelp: React.ReactNode;
   waitingTitle?: string;
+  waitingError?: string | null;
+  onRetryWaiting?: () => void;
+  retryWaitingLabel?: string;
   onStartThread?: (device: PairedDevice) => void;
   onDone?: () => void;
   doneLabel?: string;
@@ -315,12 +476,20 @@ export function PairingStatus({
     <div key="connected" className="ton-step-forward">
       <PairingConnected
         device={device}
+        alreadyConnected={alreadyConnected}
         onStartThread={onStartThread ? () => onStartThread(device) : undefined}
         onDone={onDone}
         doneLabel={doneLabel}
       />
     </div>
   ) : (
-    <PairingWaiting key="waiting" title={waitingTitle} help={waitingHelp} />
+    <PairingWaiting
+      key="waiting"
+      title={waitingTitle}
+      help={waitingHelp}
+      errorText={waitingError}
+      onRetry={onRetryWaiting}
+      retryLabel={retryWaitingLabel}
+    />
   );
 }

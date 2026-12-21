@@ -28,9 +28,19 @@ const deviceAudience = `
    (NOT n.selected_members AND (n.access='shared' OR n.kind='pool' OR n.owner_user_id=w.user_id))
  )`
 
-func (d *DB) DeviceAllows(ctx context.Context, nodeID, workspaceID, userID string) bool {
+// DeviceAllowsChecked checks whether userID is currently authorized to access nodeID in
+// workspaceID, surfacing database errors distinctly from a false authorization result.
+func (d *DB) DeviceAllowsChecked(ctx context.Context, nodeID, workspaceID, userID string) (bool, error) {
 	var allowed bool
 	err := d.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 "+deviceAudience+" AND w.user_id=$3 AND n.revoked_at IS NULL)", nodeID, workspaceID, userID).Scan(&allowed)
+	if err != nil {
+		return false, err
+	}
+	return allowed, nil
+}
+
+func (d *DB) DeviceAllows(ctx context.Context, nodeID, workspaceID, userID string) bool {
+	allowed, err := d.DeviceAllowsChecked(ctx, nodeID, workspaceID, userID)
 	return err == nil && allowed
 }
 

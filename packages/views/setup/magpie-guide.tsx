@@ -34,7 +34,12 @@ import {
 import { useNavigation } from "../navigation";
 import { CommandBox, usePairCommand } from "../machines/add-device-picker";
 import { DesktopDownloadCard } from "../machines/devices-section";
-import { PairingStatus, useNewDevice } from "../machines/device-pairing";
+import {
+  PairingStatus,
+  useDeviceSessionKey,
+  useNewDevice,
+  useSetupKeyWatch,
+} from "../machines/device-pairing";
 import { RelayIllustration } from "../machines/device-illustrations";
 import { openModelPicker } from "../model-picker/model-picker";
 import {
@@ -200,14 +205,65 @@ function ExternalLink({ href, children }: { href: string; children: React.ReactN
 }
 
 /** Step 1 when there is no device: Desktop (recommended) or one CLI command, then waiting. */
-function DeviceFirst({ onConnected }: { onConnected: (d: PairedDevice) => void }): React.JSX.Element {
+function DeviceFirst({
+  onConnected,
+  onPendingCliChange,
+}: {
+  onConnected: (resolved: { device: PairedDevice; alreadyConnected: boolean }) => void;
+  onPendingCliChange?: (pending: boolean) => void;
+}): React.JSX.Element {
   const platform = usePlatform();
   const [way, setWay] = React.useState<"desktop" | "cli">("desktop");
-  const fresh = useNewDevice(true, "personal");
-  const { command, error, renew } = usePairCommand("personal");
+  const [resolved, setResolved] = React.useState(false);
+  const { command, key, error, renew } = usePairCommand("personal", { paused: way !== "cli" || resolved });
+  const allowListFallback = way === "desktop" || Boolean(way === "cli" && key && !key.id);
+  const fresh = useNewDevice(allowListFallback, "personal");
+  const watch = useSetupKeyWatch(way === "cli", key?.id ?? null);
+  const device = way === "cli"
+    ? watch.resolution?.device ?? (allowListFallback ? fresh : null)
+    : fresh;
+  const alreadyConnected = way === "cli" && Boolean(watch.resolution?.alreadyConnected);
+  const holdCliStep = way === "cli" && !allowListFallback && !device;
+  const notifiedRef = React.useRef<string | null>(null);
+
   React.useEffect(() => {
-    if (fresh) onConnected(fresh);
-  }, [fresh, onConnected]);
+    onPendingCliChange?.(holdCliStep);
+    return () => onPendingCliChange?.(false);
+  }, [holdCliStep, onPendingCliChange]);
+
+  React.useEffect(() => {
+    if (!device) return;
+    const marker = `${way}:${key?.id ?? "list"}:${device.nodeId}`;
+    if (notifiedRef.current === marker) return;
+    notifiedRef.current = marker;
+    setResolved(true);
+    onConnected({ device, alreadyConnected });
+  }, [device, alreadyConnected, way, key?.id, onConnected]);
+
+  const handleRenew = React.useCallback(() => {
+    setResolved(false);
+    renew();
+  }, [renew]);
+
+  const waitingError =
+    way === "cli"
+      ? watch.terminalError === "expired"
+        ? "This setup key expired."
+        : watch.terminalError === "failed"
+          ? "Pairing didn't finish for this setup key."
+          : watch.terminalError === "error"
+            ? "Couldn't check pairing status."
+            : null
+      : null;
+  const retryHandler =
+    watch.terminalError === "expired" || watch.terminalError === "failed"
+      ? handleRenew
+      : watch.retryStatus;
+  const retryLabel =
+    watch.terminalError === "expired" || watch.terminalError === "failed"
+      ? "New command"
+      : "Try again";
+
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <p className="text-caption text-muted-foreground-1">
@@ -242,11 +298,21 @@ function DeviceFirst({ onConnected }: { onConnected: (d: PairedDevice) => void }
           <DesktopDownloadCard />
         )
       ) : (
-        <CommandBox command={command} error={error} onRetry={renew} />
+        <CommandBox command={command} error={error} onRetry={handleRenew} />
       )}
       <PairingStatus
-        device={fresh}
-        waitingHelp={way === "desktop" ? "Sign in to the app; this computer shows up here." : "Run the command on the machine you want to add."}
+        device={device}
+        alreadyConnected={alreadyConnected}
+        waitingHelp={
+          waitingError
+            ? "Copy a fresh command and run it on the machine you want to add."
+            : way === "desktop"
+              ? "Sign in to the app; this computer shows up here."
+              : "Run the command on the machine you want to add."
+        }
+        waitingError={waitingError}
+        onRetryWaiting={waitingError ? retryHandler : undefined}
+        retryWaitingLabel={retryLabel}
       />
     </div>
   );
@@ -350,19 +416,52 @@ export function MagpieGuideSheet({
 }): React.JSX.Element {
   const setup = useSetupState({ enabled: open });
   const devices = useDevices({ enabled: open });
+  const session = useDeviceSessionKey();
   const nav = useNavigation();
-  const [connected, setConnected] = React.useState<PairedDevice | null>(null);
-  const hasDevice = setup.hasDevice || Boolean(connected);
-  const stage = magpieGuideStage({ hasDevice, magpieFound: setup.magpieFound });
+  const [connected, setConnected] = React.useState<{
+    session: string;
+    device: PairedDevice;
+    alreadyConnected: boolean;
+  } | null>(null);
+  const [pendingCli, setPendingCli] = React.useState<{ session: string; active: boolean }>({
+    session,
+    active: false,
+  });
+  const activeConnected = connected?.session === session ? connected : null;
+  const cliKeyPending = pendingCli.session === session && pendingCli.active && !activeConnected;
+  const hasDevice = cliKeyPending ? false : setup.hasDevice || Boolean(activeConnected);
+  // While an identified CLI setup key is outstanding, keep Step 1 mounted across both
+  // device-list and gateway/quota refreshes so unrelated devices never preempt it (M4).
+  const stage = cliKeyPending
+    ? "device"
+    : magpieGuideStage({ hasDevice, magpieFound: setup.magpieFound });
+  const liveConnectedDevice = activeConnected
+    ? (devices.data ?? []).find((d) => d.nodeId === activeConnected.device.nodeId && !d.revokedAt) ??
+      activeConnected.device
+    : undefined;
   const device =
-    connected ??
+    liveConnectedDevice ??
     (devices.data ?? []).find((d) => !d.revokedAt && d.kind === "device" && d.online) ??
     (devices.data ?? []).find((d) => !d.revokedAt && d.kind === "device");
-  const onConnected = React.useCallback((d: PairedDevice) => setConnected(d), []);
+  const onConnected = React.useCallback(
+    (resolved: { device: PairedDevice; alreadyConnected: boolean }) =>
+      setConnected({ session, ...resolved }),
+    [session],
+  );
+  const onPendingCliChange = React.useCallback(
+    (active: boolean) => setPendingCli({ session, active }),
+    [session],
+  );
 
   React.useEffect(() => {
-    if (!open) setConnected(null);
-  }, [open]);
+    if (!open) {
+      setConnected(null);
+      setPendingCli({ session, active: false });
+      return;
+    }
+    setConnected((prev) => (prev && prev.session !== session ? null : prev));
+    setPendingCli((prev) => (prev.session !== session ? { session, active: false } : prev));
+  }, [open, session]);
 
   const pickModel = () => {
     onOpenChange(false);
@@ -411,7 +510,15 @@ export function MagpieGuideSheet({
                 done={hasDevice}
                 active={stage === "device"}
               >
-                {stage === "device" && <DeviceFirst onConnected={onConnected} />}
+                {stage === "device" ? (
+                  <DeviceFirst key={session} onConnected={onConnected} onPendingCliChange={onPendingCliChange} />
+                ) : activeConnected?.alreadyConnected && device ? (
+                  <p data-slot="magpie-already-paired" className="text-caption text-muted-foreground-1">
+                    {device.online
+                      ? `This computer is already connected as ${device.name}.`
+                      : `This computer is already paired as ${device.name} (offline right now).`}
+                  </p>
+                ) : null}
               </GuideStep>
               <GuideStep n={2} title="Install Magpie" done={stage === "found"} active={stage === "install"}>
                 {stage === "install" && <InstallMagpie deviceName={device?.name} />}

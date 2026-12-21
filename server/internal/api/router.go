@@ -151,6 +151,8 @@ func (s *Server) Router() http.Handler {
 		api.Post("/devices/pair/start", s.handlePairStart)
 		api.Post("/devices/pair/poll", s.handlePairPoll)
 		api.Post("/devices/setup-keys", s.handleCreateSetupKey)
+		api.Get("/devices/setup-keys/{id}", s.handleGetSetupKeyStatus)
+		api.Post("/devices/setup-keys/redeem", s.handleRedeemSetupKey)
 		api.Get("/devices/pairings", s.handleListPairings)
 		api.Post("/devices/pairings/{id}/approve", s.handleApprovePairing)
 		api.Post("/devices/pairings/{id}/reject", s.handleRejectPairing)

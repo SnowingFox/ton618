@@ -17,6 +17,7 @@
 #   --server <url>      the server to pair with
 #   --key <setup key>   single-use setup key from Add a device (pairs without approval)
 #   --name <name>       display name for this computer (default: its hostname)
+#   --force             pair again even if this computer is already paired with the server
 #
 # Environment:
 #   TON618_VERSION            release tag to install (default: latest), e.g. v0.2.1
@@ -39,6 +40,7 @@ VERIFY_SIG="${TON618_VERIFY_SIG:-0}"
 PAIR_SERVER="${TON618_PAIR_SERVER:-}"
 SETUP_KEY="${TON618_SETUP_KEY:-}"
 PAIR_NAME=""
+PAIR_FORCE=0
 BIN=ton618-daemon
 
 say() { printf '%s\n' "$*"; }
@@ -52,11 +54,23 @@ while [ $# -gt 0 ]; do
     --key=*) SETUP_KEY="${1#--key=}"; shift ;;
     --name) [ $# -ge 2 ] || fail "--name needs a name"; PAIR_NAME="$2"; shift 2 ;;
     --name=*) PAIR_NAME="${1#--name=}"; shift ;;
-    *) fail "unknown option $1 (use --server, --key, --name)" ;;
+    --force) PAIR_FORCE=1; shift ;;
+    --force=*)
+      case "${1#--force=}" in
+        1 | [Tt] | [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn]) PAIR_FORCE=1 ;;
+        0 | [Ff] | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo] | [Oo][Ff][Ff]) PAIR_FORCE=0 ;;
+        *) fail "invalid value for --force: ${1#--force=} (use true or false)" ;;
+      esac
+      shift
+      ;;
+    *) fail "unknown option $1 (use --server, --key, --name, --force)" ;;
   esac
 done
 if [ -n "$SETUP_KEY" ] && [ -z "$PAIR_SERVER" ]; then
   fail "--key needs --server"
+fi
+if [ "$PAIR_FORCE" -eq 1 ] && [ -z "$PAIR_SERVER" ]; then
+  fail "--force needs --server"
 fi
 
 case "$(uname -s)" in
@@ -383,7 +397,12 @@ if [ -n "$PAIR_SERVER" ]; then
   say ""
   say "Connecting this computer to $PAIR_SERVER..."
   set -- pair --server "$PAIR_SERVER"
-  [ -n "$PAIR_NAME" ] && set -- "$@" --name "$PAIR_NAME"
+  if [ -n "$PAIR_NAME" ]; then
+    set -- "$@" --name "$PAIR_NAME"
+  fi
+  if [ "$PAIR_FORCE" -eq 1 ]; then
+    set -- "$@" --force
+  fi
   # The key goes through the environment, not argv (other users can read process lists).
   TON618_SETUP_KEY="$SETUP_KEY" exec "$dir/$BIN" "$@" </dev/null
 fi

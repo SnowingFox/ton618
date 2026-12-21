@@ -88,6 +88,7 @@ export type {
   ApprovePairingInput,
   ApprovedPairing,
   DeviceSetupKey,
+  DeviceSetupKeyStatus,
   ListMachinesParams,
   MachineMetricsRange,
   UpdateDeviceInput,

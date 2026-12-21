@@ -11,6 +11,7 @@ import {
   type DesktopArch,
   type DesktopDownload,
   type DesktopOS,
+  type PairedDevice,
   type PlatformDesktopConnection,
 } from "@ton618/core";
 import {
@@ -27,7 +28,13 @@ import { useNavigation } from "../navigation";
 import { resolveThisComputerView } from "./add-device-model";
 import { AddDevicePicker } from "./add-device-picker";
 import { DeviceInvites, useCanShareDevices, type DeviceAccess } from "./device-access-controls";
-import { PairingStatus, useDeviceSessionKey, useNewDevice, useStartThreadOnDevice } from "./device-pairing";
+import {
+  PairingStatus,
+  useDeviceSessionKey,
+  useNewDevice,
+  useSetupKeyWatch,
+  useStartThreadOnDevice,
+} from "./device-pairing";
 
 /** Desktop download for this browser: OS from the user agent, CPU refined by client hints. */
 function useDesktopDownload(): DesktopDownload | null {
@@ -279,29 +286,112 @@ export function AddDeviceDialog({
           <DesktopDownloadCard />
         )
       }
-      watcher={(access, close, way) => {
+      watcher={(access, close, way, cli) => {
         if (way === "desktop" && !desktop && fresh?.access === "personal" && access !== "personal") {
           return <ConfirmDesktopShare device={fresh} access={access} onClose={close} />;
+        }
+        const onStart = (device: PairedDevice) => {
+          close();
+          startThread(device);
+        };
+        if (way === "cli") {
+          return (
+            <CliPairingWatcher
+              open={open}
+              setupKeyId={cli?.setupKeyId ?? null}
+              allowListFallback={cli?.allowListFallback ?? false}
+              fresh={fresh}
+              onResolved={cli?.onResolved}
+              onRenewKey={cli?.onRenewKey}
+              onDone={close}
+              onStartThread={onStart}
+            />
+          );
         }
         return (
           <PairingStatus
             device={fresh}
             waitingTitle={way === "desktop" && desktop ? "Waiting for a computer…" : undefined}
             waitingHelp={
-              way === "cli"
-                ? "Run the command on the machine you want to add."
-                : desktop
-                  ? "Add this computer above, or sign in to the app on another one."
-                  : "Open the app and sign in with this account."
+              desktop
+                ? "Add this computer above, or sign in to the app on another one."
+                : "Open the app and sign in with this account."
             }
             onDone={close}
-            onStartThread={(device) => {
-              close();
-              startThread(device);
-            }}
+            onStartThread={onStart}
           />
         );
       }}
+    />
+  );
+}
+
+/**
+ * Watches the Command line step: when the server minted a key with an ID, resolves exclusively
+ * from that setup key so unrelated devices in the list cannot complete it (M4). Reserves list
+ * fallback for older servers that issue no setup-key ID, and surfaces terminal errors with a
+ * recovery action (M6).
+ */
+export function CliPairingWatcher({
+  open,
+  setupKeyId,
+  allowListFallback = false,
+  fresh,
+  onResolved,
+  onRenewKey,
+  onDone,
+  onStartThread,
+}: {
+  open: boolean;
+  setupKeyId: string | null;
+  allowListFallback?: boolean;
+  fresh: PairedDevice | null;
+  onResolved?: () => void;
+  onRenewKey?: () => void;
+  onDone?: () => void;
+  onStartThread?: (device: PairedDevice) => void;
+}): React.JSX.Element {
+  const watch = useSetupKeyWatch(open, setupKeyId);
+  const device = watch.resolution?.device ?? (allowListFallback ? fresh : null);
+  const alreadyConnected = Boolean(watch.resolution?.alreadyConnected);
+
+  React.useEffect(() => {
+    if (device) onResolved?.();
+  }, [device, onResolved]);
+
+  const waitingError =
+    watch.terminalError === "expired"
+      ? "This setup key expired."
+      : watch.terminalError === "failed"
+        ? "Pairing didn't finish for this setup key."
+        : watch.terminalError === "error"
+          ? "Couldn't check pairing status."
+          : null;
+  const retryHandler =
+    watch.terminalError === "expired" || watch.terminalError === "failed"
+      ? onRenewKey ?? watch.retryStatus
+      : watch.retryStatus;
+  const retryLabel =
+    watch.terminalError === "expired" || watch.terminalError === "failed"
+      ? onRenewKey
+        ? "New command"
+        : "Try again"
+      : "Try again";
+
+  return (
+    <PairingStatus
+      device={device}
+      alreadyConnected={alreadyConnected}
+      waitingHelp={
+        waitingError
+          ? "Copy a fresh command and run it on the machine you want to add."
+          : "Run the command on the machine you want to add."
+      }
+      waitingError={waitingError}
+      onRetryWaiting={waitingError ? retryHandler : undefined}
+      retryWaitingLabel={retryLabel}
+      onDone={onDone}
+      onStartThread={onStartThread}
     />
   );
 }
