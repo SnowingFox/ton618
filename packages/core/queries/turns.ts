@@ -17,7 +17,9 @@ import {
   type Ton618ApiClient,
 } from "../api/client";
 import {
+  confirmLocalSteer,
   convertLocalSendToSteer,
+  releaseLocalSteer,
   settleParkedSend,
   settleUnconvertedSend,
 } from "../stores/local-send-registry";
@@ -158,10 +160,30 @@ export function useSteerTurn() {
   return useMutation<
     SteerReceipt | undefined,
     Error,
-    { threadId: string; text: string; attachments?: TurnAttachment[]; intent?: TurnIntent; replyTo?: TurnReplyRef }
+    {
+      threadId: string;
+      text: string;
+      attachments?: TurnAttachment[];
+      intent?: TurnIntent;
+      replyTo?: TurnReplyRef;
+      /**
+       * Client only, never sent: when this steer is the 409 fallback of a /turns send, its local
+       * steer id and the send's optimistic id (TON-355). The receipt links or the failure releases
+       * that identity here, in the hook-level callbacks, which run even after the view unmounted.
+       */
+      fallbackOf?: { localSteerId: string; tempId: string };
+    }
   >({
     mutationFn: ({ threadId, text, attachments, intent, replyTo }) =>
       api.steerTurn(threadId, text, attachments, intent, replyTo),
+    onSuccess: (receipt, { fallbackOf }) => {
+      if (!fallbackOf) return;
+      if (receipt?.steerId) confirmLocalSteer(fallbackOf.localSteerId, receipt.steerId);
+      else releaseLocalSteer(fallbackOf.localSteerId);
+    },
+    onError: (_err, { fallbackOf }) => {
+      if (fallbackOf) releaseLocalSteer(fallbackOf.localSteerId);
+    },
   });
 }
 

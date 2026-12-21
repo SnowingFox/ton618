@@ -1,8 +1,6 @@
 import * as React from "react";
 import {
-  confirmLocalSteer,
   convertLocalSendToSteer,
-  settleParkedSend,
   EMPTY_ATTACHMENTS,
   clearCloudThreadManuallySlept,
   isQueuedSendResponse,
@@ -323,11 +321,19 @@ export function useThreadSend({
                 createdAt: Date.now(),
               });
               steerTurn.mutate(
-                { threadId: targetThreadId, text: trimmed, attachments: att, replyTo },
+                {
+                  threadId: targetThreadId,
+                  text: trimmed,
+                  attachments: att,
+                  replyTo,
+                  // The hook links or releases this fallback's identity, even after unmount.
+                  fallbackOf:
+                    fallbackSteerId && tempTurnId
+                      ? { localSteerId: fallbackSteerId, tempId: tempTurnId }
+                      : undefined,
+                },
                 {
                   onSuccess: (receipt) => {
-                    // The receipt names the fallback steer: it keeps the original send's time.
-                    if (receipt?.steerId) confirmLocalSteer(queueId, receipt.steerId);
                     if (att && receipt?.steerId) {
                       useThreadStreamStore
                         .getState()
@@ -344,8 +350,6 @@ export function useThreadSend({
                     });
                   },
                   onError: (steerErr) => {
-                    // The fallback did not become a steer: release its unclaimed candidate.
-                    if (tempTurnId) settleParkedSend(tempTurnId);
                     // Turn is closing/draining its stdin: keep it queued locally so it
                     // auto-merges with any other queued messages and sends once idle.
                     if (

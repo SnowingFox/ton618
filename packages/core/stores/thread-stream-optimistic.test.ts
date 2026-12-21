@@ -8,6 +8,7 @@ import {
   parkLocalSendAsSteer,
   registerLocalSend,
   registerLocalSteer,
+  releaseLocalSteer,
   resetLocalSends,
   confirmLocalSteer,
   sendAgeMs,
@@ -550,5 +551,32 @@ describe("TON-355: settling a send after the view is gone", () => {
     settleUnconvertedSend("optimistic-b");
     confirmLocalSteer(localId, "st-fallback");
     assert.equal(sendAgeMs(steerEnterKey("st-fallback")!, 1_060), 60);
+  });
+});
+
+describe("TON-355 L5a: the 409 fallback identity settles in the steer hook", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+    resetLocalSends();
+  });
+
+  it("a failed fallback releases its candidate, so a same-text retry matches alone", () => {
+    registerLocalSend("th-1", "optimistic-a", "Retry me", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-a");
+    const localId = convertLocalSendToSteer("th-1", "optimistic-a", "Retry me");
+    releaseLocalSteer(localId);
+    registerLocalSteer("th-1", "retry-1", "Retry me", 2_200);
+    claimLocalSteerByText("th-1", "st-retry", "Retry me", 2_230);
+    assert.equal(sendAgeMs(steerEnterKey("st-retry")!, 2_260), 60);
+    // An unrelated equal-text steer never takes the dead fallback.
+    claimLocalSteerByText("th-1", "st-other", "Retry me", 2_300);
+    assert.equal(sendAgeMs(steerEnterKey("st-other")!, 2_310), undefined);
+  });
+
+  it("releasing a steer that already has a server id keeps it", () => {
+    registerLocalSteer("th-1", "local-1", "Kept", 1_000);
+    confirmLocalSteer("local-1", "st-kept");
+    releaseLocalSteer("local-1");
+    assert.equal(sendAgeMs(steerEnterKey("st-kept")!, 1_050), 50);
   });
 });

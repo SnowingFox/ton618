@@ -226,6 +226,14 @@ export function convertLocalSendToSteer(threadId: string, tempId: string, text: 
   return localId;
 }
 
+/**
+ * A local steer that never reached the server (its request failed): forget it, unless it already
+ * has a server id (then the message exists and keeps its timing).
+ */
+export function releaseLocalSteer(localId: string): void {
+  if (!localSteers.get(localId)?.steerId) localSteers.delete(localId);
+}
+
 /** The HTTP reply names the steer's server id: always wins over an earlier text match. */
 export function confirmLocalSteer(localId: string, steerId: string): void {
   const steer = localSteers.get(localId);
