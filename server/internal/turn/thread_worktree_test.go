@@ -191,7 +191,8 @@ func TestPrepareThreadCheckoutSkipsMainCheckoutWorktreeStep(t *testing.T) {
 	}
 }
 
-// The reporter previews a pending worktree step only for a branch that will get one.
+// The reporter previews a pending worktree step only while a fresh clone runs, for a branch that
+// will get one.
 func TestCheckoutReporterPreviewsWorktreeOnlyWhenOneWillBeCreated(t *testing.T) {
 	proj := protocol.Project{ID: "p1", Name: "web", RepoURL: "https://github.com/acme/web.git", DefaultBranch: "main"}
 	tgt := protocol.ExecutionTarget{ID: "t1", Name: "MacBook"}
@@ -219,10 +220,13 @@ func TestCheckoutReporterPreviewsWorktreeOnlyWhenOneWillBeCreated(t *testing.T) 
 			if got := hasCheckoutStep(st.Steps, "worktree"); got != tc.want {
 				t.Fatalf("worktree preview = %v, want %v (steps %+v)", got, tc.want, st.Steps)
 			}
-			rep.progress(protocol.CheckoutPhasePreparing, "Fetching", nil)
-			st = store.threads[tc.thread.ID].CheckoutStatus
-			if got := hasCheckoutStep(st.Steps, "worktree"); got != tc.want {
-				t.Fatalf("worktree preview while fetching = %v, want %v", got, tc.want)
+			// A fetch of an existing checkout never previews: it may already have the branch.
+			fetchOnly := newCheckoutTestStore()
+			fetchOnly.threads[tc.thread.ID] = tc.thread
+			rep2 := NewCoordinator(fetchOnly, nil, harness.NewRegistry(nil), nil, nil).newCheckoutReporter(tc.thread, proj, tgt)
+			rep2.progress(protocol.CheckoutPhasePreparing, "Fetching", nil)
+			if st := fetchOnly.threads[tc.thread.ID].CheckoutStatus; st == nil || hasCheckoutStep(st.Steps, "worktree") {
+				t.Fatalf("worktree preview while fetching: %+v", st)
 			}
 		})
 	}

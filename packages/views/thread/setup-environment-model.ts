@@ -225,9 +225,8 @@ function synthesizeSteps(
         status: "running",
         detail: "Updating origin refs",
       });
-      if (branch) {
-        steps.push({ id: "worktree", label: "Create worktree", status: "pending", detail: branch });
-      }
+      // No worktree preview on a fetch: the existing checkout may already have the branch
+      // (TON-346). Only a fresh clone (above) previews one.
       if (setupCmd) {
         steps.push({ id: "setup", label: "Run setup", status: "pending", command: setupCmd });
       }
@@ -260,11 +259,8 @@ function synthesizeSteps(
     const steps: SetupEnvironmentStep[] = [
       { id: "clone", label: `Clone ${repo}`, status: "completed" },
     ];
-    // Only a checkout under a worktree root was created as one: a branch alone may be the main
-    // checkout's own (TON-346: "Created worktree main" on every turn, nothing created).
-    if (status.path?.includes("/worktrees/")) {
-      steps.push({ id: "worktree", label: "Create worktree", status: "completed", detail: branch });
-    }
+    // No worktree row is guessed for a settled status without server steps: neither the branch
+    // nor the path says one was created (TON-346: "Created worktree main" on every turn).
     if (setupCmd) {
       steps.push({ id: "setup", label: "Run setup", status: "completed", command: setupCmd });
     }

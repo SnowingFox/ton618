@@ -29,8 +29,8 @@ type checkoutReporter struct {
 	project protocol.Project
 	base    protocol.ThreadCheckoutStatus
 	started time.Time
-	// previewWorktree lists a pending Create worktree step while the repository is cloned or
-	// fetched: only when this setup will create one (previewsWorktree).
+	// previewWorktree lists a pending Create worktree step while a fresh clone runs: only when
+	// the thread's branch isn't the one the clone checks out (previewsWorktree).
 	previewWorktree bool
 
 	mu  sync.Mutex
@@ -229,9 +229,9 @@ func (r *checkoutReporter) updateStepsLocked(st *protocol.ThreadCheckoutStatus, 
 		st.Steps[idx].Percent = nil
 	}
 
-	// Preview the upcoming worktree step when this thread will get one so the timeline doesn't
-	// jump (never for the branch the checkout itself is on: TON-346).
-	if r.previewWorktree && stepID != "worktree" && !hasCheckoutStep(st.Steps, "worktree") {
+	// While a fresh clone runs, preview the worktree step it will need so the timeline doesn't
+	// jump. Never during a fetch: the existing checkout may already have the branch (TON-346).
+	if r.previewWorktree && phase == protocol.CheckoutPhaseCloning && !hasCheckoutStep(st.Steps, "worktree") {
 		st.Steps = append(st.Steps, protocol.CheckoutStep{
 			ID:     "worktree",
 			Label:  "Create worktree",
@@ -534,20 +534,18 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 	}
 	ready := path
 	if thread.Branch != "" && thread.WorktreePath == "" {
-		unlock := c.checkouts.locks.lock("wt\x00" + thread.ID)
-		wt, wtErr := ensureThreadWorktree(ctx, execTarget, path, thread.Branch, rep)
-		unlock()
+		wt, wtErr := c.pinThreadWorktree(ctx, &thread, execTarget, path, rep)
 		if wtErr != nil {
-			log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, path, wtErr)
-		}
-		if wtErr == nil && wt != "" {
-			ready = wt
-			if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && latest.WorktreePath == "" {
-				latest.WorktreePath = wt
-				if _, err := c.store.UpdateThread(ctx, latest); err == nil {
-					c.broadcastThreadSnapshot(ctx, thread.ID)
-				}
+			if ctx.Err() != nil {
+				rep.cancelled()
+				return
 			}
+			log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, path, wtErr)
+			failThreadWorktree(rep, thread.Branch, wtErr)
+			return
+		}
+		if wt != "" {
+			ready = wt
 		}
 	}
 	rep.ready(ready)

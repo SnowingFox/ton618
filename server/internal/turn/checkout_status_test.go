@@ -277,6 +277,12 @@ func (doneTurn) Wait() (*harness.TurnOutcome, error) { return &harness.TurnOutco
 
 func setupDeviceThread(t *testing.T, repoURL string) (*checkoutTestStore, *gatedTarget, *promptRunner, *Coordinator) {
 	t.Helper()
+	return setupDeviceThreadWith(t, repoURL, nil)
+}
+
+// setupDeviceThreadWith is setupDeviceThread with the device target wrapped (wrap may be nil).
+func setupDeviceThreadWith(t *testing.T, repoURL string, wrap func(*gatedTarget) target.ExecutionTarget) (*checkoutTestStore, *gatedTarget, *promptRunner, *Coordinator) {
+	t.Helper()
 	store := newCheckoutTestStore()
 	store.targets["laptop"] = protocol.ExecutionTarget{ID: "laptop", NodeID: "dev-node", Name: "MacBook", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline}
 	store.projects["p1"] = protocol.Project{ID: "p1", WorkspaceID: "ws", Name: "web", RepoURL: repoURL, DefaultBranch: "main"}
@@ -301,7 +307,11 @@ func setupDeviceThread(t *testing.T, repoURL string) (*checkoutTestStore, *gated
 	run := &promptRunner{}
 	reg := harness.NewRegistry(nil)
 	reg.Register(run)
-	c := NewCoordinator(store, testNodes{rt: testNodeRuntime{tgt: gt}}, reg, nil, nil)
+	var tgt target.ExecutionTarget = gt
+	if wrap != nil {
+		tgt = wrap(gt)
+	}
+	c := NewCoordinator(store, testNodes{rt: testNodeRuntime{tgt: tgt}}, reg, nil, nil)
 	return store, gt, run, c
 }
 
@@ -421,7 +431,7 @@ func TestCheckoutReporterStepsAndCancel(t *testing.T) {
 	store := newCheckoutTestStore()
 	thread := protocol.Thread{ID: "thr-steps", ProjectID: "p1", TargetID: "t1", Branch: "feat/setup"}
 	store.threads[thread.ID] = thread
-	proj := protocol.Project{ID: "p1", Name: "web", RepoURL: "https://github.com/acme/web.git"}
+	proj := protocol.Project{ID: "p1", Name: "web", RepoURL: "https://github.com/acme/web.git", DefaultBranch: "main"}
 	tgt := protocol.ExecutionTarget{ID: "t1", Name: "MacBook"}
 	c := NewCoordinator(store, nil, harness.NewRegistry(nil), nil, nil)
 	rep := c.newCheckoutReporter(thread, proj, tgt)
