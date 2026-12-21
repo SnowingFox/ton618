@@ -45,7 +45,6 @@ packages/views/home/home-page.tsx 10
 packages/views/issues/issues-page.tsx 6
 packages/views/jobs/jobs-indicator.tsx 5
 packages/views/machines/add-device-picker.tsx 6
-packages/views/machines/devices-section.tsx 1
 packages/views/machines/machine-card.tsx 1
 packages/views/machines/machines-page.tsx 1
 packages/views/machines/new-machine-dialog.tsx 2
