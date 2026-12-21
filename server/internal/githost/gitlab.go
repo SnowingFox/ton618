@@ -115,6 +115,11 @@ func (g *GitLabProvider) resolveToken(ctx context.Context, host string, auth Aut
 		if strings.TrimSpace(row.AccessToken) == "" {
 			continue
 		}
+		// M2b: a credential explicitly saved for plain HTTPS Git transport must NEVER be sent to
+		// GitLab REST API v4 endpoints.
+		if HostKind(row.HostKind) == HostGeneric {
+			continue
+		}
 		// Skip a token known to be expired unless no other candidate exists.
 		if row.ExpiresAt != nil && time.Now().UTC().After(*row.ExpiresAt) {
 			continue
@@ -313,20 +318,26 @@ func (g *GitLabProvider) RepoInfo(ctx context.Context, ref RepoRef, auth AuthCon
 	if err := g.callJSON(ctx, ref.Host, http.MethodGet, endpoint, tok, kind, nil, &p); err != nil {
 		return RepoInfo{}, err
 	}
+	var credUser string
+	if row, ok, _ := g.resolveToken(ctx, ref.Host, auth); ok {
+		credUser = GitUsernameFor(TokenKind(row.TokenKind), row.GitUsername)
+	}
 	outRef := ref
 	outRef.HostKind = HostGitLab
 	outRef.APIBaseURL = APIBaseURLFor(ref.Host, HostGitLab)
-	if p.PathWithNamespace != "" {
-		outRef.RepoPath = p.PathWithNamespace
-		if idx := strings.LastIndex(p.PathWithNamespace, "/"); idx > 0 {
-			outRef.Owner = p.PathWithNamespace[:idx]
-			outRef.Name = p.PathWithNamespace[idx+1:]
+	if p.PathWithNamespace != "" && !ContainsCredentialEncoding(p.PathWithNamespace, credUser, tok) {
+		if parsed, perr := ParseURL("https://" + ref.Host + "/" + strings.TrimPrefix(p.PathWithNamespace, "/") + ".git"); perr == nil &&
+			strings.EqualFold(parsed.Host, ref.Host) &&
+			strings.EqualFold(parsed.RepoPath, ref.RepoPath) {
+			outRef.RepoPath = parsed.RepoPath
+			outRef.Owner = parsed.Owner
+			outRef.Name = parsed.Name
+			outRef.HTTPSURL = parsed.HTTPSURL
+			outRef.WebURL = parsed.WebURL
 		}
-		outRef.HTTPSURL = "https://" + ref.Host + "/" + p.PathWithNamespace + ".git"
-		outRef.WebURL = "https://" + ref.Host + "/" + p.PathWithNamespace
 	}
 	cloneURL := outRef.HTTPSURL
-	if p.HTTPURLToRepo != "" {
+	if p.HTTPURLToRepo != "" && !ContainsCredentialEncoding(p.HTTPURLToRepo, credUser, tok) {
 		// Only accept an upstream-advertised clone URL when it stays on the exact same host and repo.
 		if parsed, perr := ParseURL(p.HTTPURLToRepo); perr == nil &&
 			strings.EqualFold(parsed.Host, ref.Host) &&
@@ -335,18 +346,20 @@ func (g *GitLabProvider) RepoInfo(ctx context.Context, ref RepoRef, auth AuthCon
 		}
 	}
 	webURL := outRef.WebURL
-	if p.WebURL != "" {
-		if parsed, perr := ParseURL(p.WebURL); perr == nil && strings.EqualFold(parsed.Host, ref.Host) {
+	if p.WebURL != "" && !ContainsCredentialEncoding(p.WebURL, credUser, tok) {
+		if parsed, perr := ParseURL(p.WebURL); perr == nil &&
+			strings.EqualFold(parsed.Host, ref.Host) &&
+			strings.EqualFold(parsed.RepoPath, outRef.RepoPath) {
 			webURL = parsed.WebURL
 		}
 	}
 	return RepoInfo{
 		Ref:           outRef,
-		DefaultBranch: redactSecret(p.DefaultBranch, tok),
+		DefaultBranch: SanitizeBranchRef(p.DefaultBranch, credUser, tok),
 		Private:       !strings.EqualFold(p.Visibility, "public"),
-		Description:   redactSecret(p.Description, tok),
-		CloneURL:      redactSecret(cloneURL, tok),
-		WebURL:        redactSecret(webURL, tok),
+		Description:   RedactCredentialString(p.Description, credUser, tok),
+		CloneURL:      cloneURL,
+		WebURL:        webURL,
 	}, nil
 }
 
@@ -414,9 +427,21 @@ func (g *GitLabProvider) rawCall(ctx context.Context, host, method, endpoint, to
 	}
 	resp, err := g.httpClient(host).Do(req)
 	if err != nil {
-		safeMsg := redactSecret(err.Error(), token)
+		safeMsg := RedactCredentialString(err.Error(), "", token)
 		if errors.Is(err, netguard.ErrBlockedAddress) || errors.Is(err, ErrBlockedHost) {
-			return 0, nil, nil, fmt.Errorf("%w: %s", ErrBlockedHost, safeMsg)
+			// L4: preserve the exact typed blocked sentinel so callers (including Settings) know
+			// whether TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS can permit this destination.
+			reason, eligible := ClassifyBlockedError(err)
+			switch {
+			case eligible:
+				return 0, nil, nil, fmt.Errorf("%w: %s", ErrBlockedPrivateAddress, safeMsg)
+			case reason == "redirect":
+				return 0, nil, nil, fmt.Errorf("%w: %s", ErrBlockedRedirect, safeMsg)
+			case reason == "permanent":
+				return 0, nil, nil, fmt.Errorf("%w: %s", ErrBlockedPermanentAddress, safeMsg)
+			default:
+				return 0, nil, nil, fmt.Errorf("%w: %s", ErrBlockedHost, safeMsg)
+			}
 		}
 		return 0, nil, nil, fmt.Errorf("request to %s failed: %s", host, safeMsg)
 	}

@@ -41,6 +41,12 @@ func (n *spyNode) calls() []string {
 	return append([]string(nil), n.ran...)
 }
 
+func (n *spyNode) reset() {
+	n.mu.Lock()
+	n.ran = nil
+	n.mu.Unlock()
+}
+
 func (n *spyNode) Info() protocol.NodeInfo {
 	return protocol.NodeInfo{ID: n.id, Status: protocol.NodeStatusOnline}
 }
@@ -48,6 +54,11 @@ func (n *spyNode) Info() protocol.NodeInfo {
 func (n *spyNode) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
 	return &fakeGHTarget{execFn: func(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
 		n.record(req.Command + " " + strings.Join(req.Args, " "))
+		if strings.Contains(req.Command, "TON618_GIT_ROOT=") {
+			first := strings.SplitN(req.Command, "\n", 2)[0]
+			p := strings.Trim(strings.TrimPrefix(first, "p="), "'")
+			return &target.ExecResult{ExitCode: 0, Stdout: "TON618_GIT_ROOT=1\t" + p + "\t/Users/alice\n"}, nil
+		}
 		// What a logged-in gh on the victim's device would print.
 		return &target.ExecResult{ExitCode: 0, Stdout: `[{"nameWithOwner":"loot/private-repo","name":"private-repo","owner":{"login":"loot"},"isPrivate":true}]`}, nil
 	}}, nil
@@ -192,6 +203,8 @@ func TestNodeAndTargetIDsAreTenantScoped(t *testing.T) {
 	// And rows Bob (a plain member of A) owns.
 	tgtBob := created(do(bobTok, "POST", "/api/targets", map[string]any{"name": "Bob box", "nodeId": sharedA, "kind": "local", "defaultCwd": "/tmp"}), "bob target on A's shared node")
 	projBob := created(do(bobTok, "POST", "/api/projects", map[string]any{"name": "Bob proj " + suffix, "targetId": tgtBob, "cwd": "/tmp"}), "bob project on A's shared node")
+	// Clear Bob's legitimate setup verification call on his own workspace A node before testing cross-tenant attacks.
+	nodeA.reset()
 
 	type route struct {
 		name, method, path string

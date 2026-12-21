@@ -8,12 +8,13 @@ import {
   useUpdateThread,
   type Thread,
 } from "@ton618/core";
-import { Pressable, CollapsibleStep, NumberRoll, ShellToolView, cn, toast } from "@ton618/ui";
+import { Pressable, CollapsibleStep, NumberRoll, ShellToolView, cn, formatDuration, toast } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import { CopyableId } from "../cloud/cloud-state";
 import { runtimeSwitchError, shortRequestId } from "../cloud/cloud-model";
 import {
   formatSettledSetupDuration,
+  liveRunningSteps,
   setupStepPhrase,
   splitSetupError,
   type SetupEnvironmentStep,
@@ -60,12 +61,28 @@ export function SetupEnvironmentLine(props: SetupEnvironmentLineProps): React.JS
   }
 }
 
+function useLiveSetupElapsed(startedAt: string | undefined, active: boolean): string | undefined {
+  const startMs = startedAt ? Date.parse(startedAt) : NaN;
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    if (!active || !Number.isFinite(startMs)) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [active, startMs]);
+  if (!active || !Number.isFinite(startMs)) return undefined;
+  const ms = Math.max(0, now - startMs);
+  return ms >= 1000 ? formatDuration(ms) : undefined;
+}
+
 function SetupRunningLine({
   view,
   defaultOpen = false,
   className,
 }: SetupEnvironmentLineProps): React.JSX.Element {
   const [open, setOpen] = React.useState(defaultOpen);
+  const elapsed = useLiveSetupElapsed(view.startedAt, true);
+  const displaySteps = React.useMemo(() => liveRunningSteps(view), [view]);
   const announcement = view.activeLabel ? `${view.title}: ${view.activeLabel}` : view.title;
 
   return (
@@ -81,13 +98,26 @@ function SetupRunningLine({
       </span>
       <CollapsibleStep
         action={view.title}
-        details={open ? undefined : <RunningDetails view={view} />}
+        details={
+          open ? (
+            elapsed ? (
+              <span
+                data-slot="setup-environment-elapsed"
+                className="shrink-0 text-muted-foreground-3 tabular-nums"
+              >
+                {elapsed}
+              </span>
+            ) : undefined
+          ) : (
+            <RunningDetails view={view} elapsed={elapsed} />
+          )
+        }
         loading
         tone="secondary"
         open={open}
         onOpenChange={setOpen}
       >
-        <SetupStepRows steps={view.steps} />
+        <SetupStepRows steps={displaySteps} />
       </CollapsibleStep>
       <SnapshotBuildLine view={view} />
     </div>
@@ -140,15 +170,44 @@ function SnapshotBuildStatus({
   );
 }
 
-function RunningDetails({ view }: { view: SetupEnvironmentView }): React.JSX.Element | null {
-  if (!view.activeLabel) return null;
+function RunningDetails({
+  view,
+  elapsed,
+}: {
+  view: SetupEnvironmentView;
+  elapsed?: string;
+}): React.JSX.Element | null {
+  if (!view.activeLabel && !elapsed) return null;
   return (
-    <span data-slot="setup-environment-current" aria-hidden="true" className="inline-flex min-w-0 items-baseline gap-1.5">
-      <span className="text-muted-foreground-3">·</span>
-      <span className="min-w-0 truncate">{view.activeLabel}</span>
+    <span data-slot="setup-environment-current" aria-hidden="true" className="inline-flex min-w-0 items-center gap-1.5">
+      {view.activeLabel && (
+        <>
+          <span className="text-muted-foreground-3">·</span>
+          <span className="min-w-0 truncate">{view.activeLabel}</span>
+        </>
+      )}
       {view.percent !== undefined && (
-        <span className="inline-block min-w-[4ch] shrink-0 text-muted-foreground-3 tabular-nums">
-          <NumberRoll value={view.percent} suffix="%" className="font-sans" />
+        <span className="inline-flex shrink-0 items-center gap-1.5">
+          <span
+            data-slot="setup-progress-bar"
+            className="inline-block h-1 w-14 overflow-hidden rounded-full bg-border-1"
+          >
+            <span
+              className="block h-full rounded-full bg-muted-foreground-2 transition-[width] duration-200"
+              style={{ width: `${view.percent}%` }}
+            />
+          </span>
+          <span className="inline-block min-w-[4ch] shrink-0 text-muted-foreground-3 tabular-nums">
+            <NumberRoll value={view.percent} suffix="%" className="font-sans" />
+          </span>
+        </span>
+      )}
+      {elapsed && (
+        <span
+          data-slot="setup-environment-elapsed"
+          className="shrink-0 text-muted-foreground-3 tabular-nums"
+        >
+          {elapsed}
         </span>
       )}
     </span>
@@ -242,13 +301,13 @@ function SetupErrorLineForView({
         fullMessage={view.error}
         action={
           view.requestId ? (
-            <span className="inline-flex min-w-0 items-center gap-1.5">
-              <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground-2">
+            <span className="inline-flex shrink-0 flex-wrap items-center gap-1.5">
+              <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground-2">
                 <span className="shrink-0">Request ID</span>
                 <CopyableId value={view.requestId} display={shortRequestId(view.requestId)} label="Request ID" iconAlways className="shrink-0 text-[12px]" />
               </span>
               {action && (
-                <span aria-hidden="true" className="text-muted-foreground-3">
+                <span aria-hidden="true" className="shrink-0 text-muted-foreground-3">
                   ·
                 </span>
               )}
@@ -297,33 +356,36 @@ export function SetupErrorLine({
   className?: string;
 }): React.JSX.Element {
   const split = title ? { title, reason } : splitSetupError(message || "Couldn't check out the repository");
+  const safeTooltip = [split.title, split.reason].filter(Boolean).join(": ");
   return (
     <div
       data-slot="setup-error-line"
       role={live ? "status" : undefined}
       aria-live={live ? "polite" : undefined}
-      title={fullMessage ?? message}
+      title={safeTooltip || fullMessage || message}
       className={cn(
-        "flex min-h-6 min-w-0 items-center gap-1.5 text-[13px] leading-[18px]",
+        "flex min-h-6 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] leading-[18px]",
         className,
       )}
     >
-      <span
-        aria-hidden="true"
-        data-slot="setup-error-dot"
-        className="size-1.5 shrink-0 rounded-full bg-destructive/60"
-      />
-      <span className="shrink-0 font-medium text-foreground/85">{split.title}</span>
-      {split.reason && (
-        <span className="min-w-0 truncate text-muted-foreground-2">{split.reason}</span>
-      )}
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+        <span
+          aria-hidden="true"
+          data-slot="setup-error-dot"
+          className="size-1.5 shrink-0 rounded-full bg-destructive/60"
+        />
+        <span className="shrink-0 font-medium text-foreground/85">{split.title}</span>
+        {split.reason && (
+          <span className="min-w-0 truncate text-muted-foreground-2">{split.reason}</span>
+        )}
+      </span>
       {action && (
-        <>
+        <span className="inline-flex shrink-0 flex-wrap items-center gap-1.5 whitespace-nowrap">
           <span aria-hidden="true" className="shrink-0 text-muted-foreground-3">
             ·
           </span>
           {action}
-        </>
+        </span>
       )}
     </div>
   );
@@ -396,8 +458,19 @@ function SetupStepRow({ step }: { step: SetupEnvironmentStep }): React.JSX.Eleme
         </span>
       )}
       {isRunning && step.percent !== undefined && (
-        <span className="inline-block min-w-[4ch] shrink-0 text-muted-foreground-3 tabular-nums">
-          <NumberRoll value={step.percent} suffix="%" className="font-sans" />
+        <span className="inline-flex shrink-0 items-center gap-1.5">
+          <span
+            data-slot="setup-step-progress-bar"
+            className="inline-block h-1 w-14 overflow-hidden rounded-full bg-border-1"
+          >
+            <span
+              className="block h-full rounded-full bg-muted-foreground-2 transition-[width] duration-200"
+              style={{ width: `${step.percent}%` }}
+            />
+          </span>
+          <span className="inline-block min-w-[4ch] shrink-0 text-muted-foreground-3 tabular-nums">
+            <NumberRoll value={step.percent} suffix="%" className="font-sans" />
+          </span>
         </span>
       )}
       {duration && <span className="shrink-0 text-muted-foreground-3 tabular-nums">{duration}</span>}

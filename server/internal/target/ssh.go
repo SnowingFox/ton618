@@ -26,7 +26,7 @@ import (
 // when the host is added (the user confirms its fingerprint) and every later connection must
 // present the same key.
 
-const remoteExtraPath = "$HOME/.local/bin:$HOME/.bun/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin"
+const remoteExtraPath = "$HOME/.local/bin:$HOME/.bun/bin:$HOME/.claude/local:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin"
 
 // MaxSSHPrivateKeyBytes bounds a pasted or uploaded private key.
 const MaxSSHPrivateKeyBytes = 16 << 10

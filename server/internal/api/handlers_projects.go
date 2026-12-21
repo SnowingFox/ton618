@@ -138,10 +138,19 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
-	// Cloud-first (TON-74): a GitHub repository with no device ("cloud", or no target at all
-	// when cloning from GitHub) is a cloud project. Nothing is cloned now: each cloud machine a
-	// thread runs on checks it out under /workspace with the App's short-lived tokens.
-	cloud := strings.EqualFold(targetID, "cloud") || (targetID == "" && repoURL != "" && in.Clone)
+	// Cloud-first / machine-free repo projects (TON-74, TON-323, M12):
+	//   - targetId == "cloud", or legacy omitted targetId with repoUrl + clone:true -> Cloud project
+	//     (preserves the legacy Cloud contract even when a caller supplies cwd).
+	//   - omitted targetId + empty cwd + repoUrl + !empty -> machine-free repository project.
+	//   - omitted targetId + non-empty cwd + repoUrl + clone:false -> ambiguous; reject explicitly
+	//     rather than silently falling through to the default local machine.
+	if targetID == "" && repoURL != "" && cwd != "" && !in.Clone && !in.Empty {
+		writeError(w, http.StatusBadRequest, "validation_error", "targetId is required when specifying a local folder path")
+		return
+	}
+	explicitCloud := strings.EqualFold(targetID, "cloud") || (targetID == "" && repoURL != "" && in.Clone)
+	repoOnly := targetID == "" && cwd == "" && repoURL != "" && !in.Empty
+	cloud := explicitCloud || repoOnly
 	if in.Empty {
 		if cloud || targetID == "" {
 			writeError(w, http.StatusBadRequest, "validation_error", "an empty project needs one of your devices")
@@ -186,19 +195,22 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		if slug := githubapp.RepoSlugFromURL(repoURL); slug != "" {
 			if s.appRepoReady(ctx, wsID, slug) {
 				if info, err := s.github.RepoInfo(ctx, wsID, slug); err == nil {
-					repoURL = "https://github.com/" + info.FullName + ".git"
+					// Preserve explicit SSH URLs for device checkouts when clone:false (L1).
+					if in.Clone || strings.HasPrefix(strings.ToLower(repoURL), "https://") {
+						repoURL = "https://github.com/" + info.FullName + ".git"
+					}
 					if defaultBranch == "" {
 						defaultBranch = info.DefaultBranch
 					}
 				}
-			} else if s.github != nil && s.github.Configured(ctx) {
+			} else if in.Clone && s.github != nil && s.github.Configured(ctx) {
 				writeError(w, http.StatusConflict, "github_app_missing",
 					"The ton618 GitHub App doesn't cover "+slug+" yet. Connect GitHub, or add the repository to the installation.")
 				return
 			}
 		} else {
-			// TON-230: GitLab.com and self-hosted GitLab-compatible hosts run in cloud sandboxes
-			// via native git over HTTPS + the project creator's sealed token.
+			// TON-230 / TON-323: GitLab.com and self-hosted Git hosts work machine-free via native
+			// git over HTTPS + sealed tokens, or on devices with the user's own credentials.
 			authCtx := githost.AuthContext{
 				WorkspaceID:          wsID,
 				ProjectCreatorUserID: s.callerUserID(r),
@@ -207,21 +219,26 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			}
 			ref, prov, rerr := s.gitHostRegistry().Resolve(ctx, repoURL, authCtx)
 			if rerr != nil {
-				writeError(w, http.StatusBadRequest, "validation_error",
-					"a cloud project needs a github.com repository, a gitlab.com repository, or a self-hosted git host with a saved token")
-				return
-			}
-			// Always canonicalize cloud checkouts to HTTPS (sandboxes authenticate via HTTPS credential broker).
-			repoURL = ref.HTTPSURL
-			if prov != nil && ref.HostKind == githost.HostGitLab {
-				if info, ierr := prov.RepoInfo(ctx, ref, authCtx); ierr == nil {
-					if info.CloneURL != "" {
-						repoURL = info.CloneURL
-					}
-					if defaultBranch == "" && info.DefaultBranch != "" {
-						defaultBranch = info.DefaultBranch
-					}
+				if in.Clone {
+					writeError(w, http.StatusBadRequest, "validation_error",
+						"a cloud project needs a github.com repository, a gitlab.com repository, or a self-hosted git host with a saved token")
+					return
 				}
+				parsed, perr := githost.ParseURL(repoURL)
+				if perr != nil {
+					writeError(w, http.StatusBadRequest, "validation_error", "invalid git repository URL")
+					return
+				}
+				// Preserve explicit SSH URLs for device-side SSH checkouts; canonicalize HTTPS URLs.
+				if parsed.Scheme == "https" {
+					repoURL = parsed.HTTPSURL
+				}
+			} else {
+				// Canonicalize to HTTPS unless the user explicitly created a machine-free SSH project.
+				if in.Clone || ref.Scheme == "https" {
+					repoURL = ref.HTTPSURL
+				}
+				s.enrichGitLabProjectMetadata(ctx, r, ref, prov, authCtx, in.Clone || ref.Scheme == "https", &repoURL, &defaultBranch)
 			}
 		}
 		cwd = ""
@@ -265,6 +282,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		cwd = made
 	}
 
+	clonedFresh := false
 	if !cloud && repoURL != "" {
 		shouldClone := in.Clone
 		if !shouldClone && execTarget != nil {
@@ -295,7 +313,20 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			cwd = clonedPath
+			clonedFresh = true
 		}
+	}
+
+	// New existing-folder machine projects must verify every canonical path (primary + extras) as
+	// a real Git repository root on the authorized target, independent of repoUrl, failing closed
+	// if unavailable (M6).
+	isNewExistingFolderProject := !cloud && !in.Empty && !clonedFresh
+	if isNewExistingFolderProject {
+		resolvedCwd, ok := verifyPrimaryGitFolderForCreate(ctx, w, execTarget, cwd)
+		if !ok {
+			return
+		}
+		cwd = resolvedCwd
 	}
 
 	// Auto-detect defaultBranch from git repository when omitted.
@@ -318,11 +349,13 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", "a cloud project has no local folders")
 			return
 		}
-		add, ferr := resolveExtraFolders(ctx, execTarget, targetID, cwd, extraFolders)
+		add, ferr := resolveExtraFolders(ctx, execTarget, targetID, cwd, extraFolders, isNewExistingFolderProject)
 		if ferr != nil {
 			switch {
 			case errors.Is(ferr, target.ErrUnsafeFolderPath):
 				writeProjectFolderPathError(w, "folders", ferr)
+			case errors.Is(ferr, errProjectFolderNotGitRepo):
+				writeError(w, http.StatusBadRequest, "not_a_git_repo", ferr.Error())
 			case execTarget == nil:
 				writeError(w, http.StatusServiceUnavailable, "node_unavailable", ferr.Error())
 			default:

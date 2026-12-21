@@ -111,7 +111,7 @@ func (d *DockerTarget) buildExecCmd(req ExecRequest) *exec.Cmd {
 	if req.Shell {
 		args = append(args, "sh", "-lc", req.Command)
 	} else {
-		args = append(args, req.Command)
+		args = append(args, SanitizeRemoteCommand(req.Command))
 		args = append(args, req.Args...)
 	}
 

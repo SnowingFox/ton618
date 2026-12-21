@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -59,7 +60,7 @@ func (l *LocalTarget) CheckHealth(ctx context.Context) HealthStatus {
 }
 
 // AugmentedPath prepends standard CLI install locations ($HOME/.local/bin, $HOME/.bun/bin,
-// $HOME/.claude/local, /opt/homebrew/bin, /usr/local/bin) without duplicating entries.
+// $HOME/.claude/local, $HOME/.npm-global/bin, /opt/homebrew/bin, /usr/local/bin) without duplicating entries.
 func AugmentedPath(basePath string) string {
 	// A fake cloud sandbox pins PATH to stub CLIs (TON618_FAKE_SANDBOX_PATH, docs/cloud/LOCAL.md):
 	// never add the host's install locations back (TON-209).
@@ -73,6 +74,7 @@ func AugmentedPath(basePath string) string {
 			filepath.Join(home, ".local", "bin"),
 			filepath.Join(home, ".bun", "bin"),
 			filepath.Join(home, ".claude", "local"),
+			filepath.Join(home, ".npm-global", "bin"),
 		)
 	}
 	extras = append(extras, "/opt/homebrew/bin", "/usr/local/bin")
@@ -167,10 +169,18 @@ func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
 }
 
 func (l *LocalTarget) resolveCwd(reqCwd string) string {
+	dir := ExpandLocalHome(l.WorkDir)
 	if strings.TrimSpace(reqCwd) != "" {
-		return ExpandLocalHome(reqCwd)
+		dir = ExpandLocalHome(reqCwd)
 	}
-	return ExpandLocalHome(l.WorkDir)
+	// M8b: resolve relative working directories once to an absolute directory so explicit
+	// project-relative commands (`./scripts/tool`) never have cmd.Dir applied twice.
+	if dir != "" && !filepath.IsAbs(dir) {
+		if abs, err := filepath.Abs(dir); err == nil {
+			return abs
+		}
+	}
+	return dir
 }
 
 // ExpandLocalHome expands a leading "~" / "~/" / "$HOME/" in a working directory the way SSH and
@@ -201,19 +211,45 @@ func ExpandLocalHomeFor(homeDir, p string) string {
 	return p
 }
 
-func (l *LocalTarget) buildCmd(req ExecRequest) *exec.Cmd {
+func (l *LocalTarget) buildCmdWithEnv(req ExecRequest, env []string, resolvedPath string) *exec.Cmd {
 	var cmd *exec.Cmd
 	if req.Shell {
-		cmd = exec.Command("sh", "-c", req.Command)
+		shPath := findFirstTrustedRegularExec("sh", extractEnvVar(env, "PATH"), runtime.GOOS)
+		if shPath == "" {
+			shPath = "/bin/sh"
+		}
+		cmd = &exec.Cmd{
+			Path: shPath,
+			Args: []string{"sh", "-c", req.Command},
+		}
 	} else {
-		cmd = exec.Command(req.Command, req.Args...)
+		argv := make([]string, 0, 1+len(req.Args))
+		argv = append(argv, req.Command)
+		argv = append(argv, req.Args...)
+		cmd = &exec.Cmd{
+			Path: resolvedPath,
+			Args: argv,
+		}
 	}
 	if cwd := l.resolveCwd(req.Cwd); cwd != "" {
 		cmd.Dir = cwd
 	}
-	cmd.Env = l.buildEnv(req.Env)
+	// M8a: for non-shell commands (including `/usr/bin/env <runtime>` scripts), pass the exact same
+	// trusted absolute-only PATH to the child so `env` can never execute a relative binary from cwd.
+	if !req.Shell {
+		cmd.Env = withTrustedAbsolutePathEnv(env, runtime.GOOS)
+	} else {
+		cmd.Env = env
+	}
 	ConfigureProcessGroup(cmd)
 	return cmd
+}
+
+func (l *LocalTarget) missingCommandErr(req ExecRequest) error {
+	if hasPathSeparator(req.Command) && !IsKnownHarnessBinary(req.Command) {
+		return &os.PathError{Op: "exec", Path: req.Command, Err: os.ErrNotExist}
+	}
+	return &exec.Error{Name: safeCommandDisplayLabel(req.Command), Err: exec.ErrNotFound}
 }
 
 func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResult, error) {
@@ -224,20 +260,50 @@ func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResul
 	}
 
 	start := time.Now()
-	cmd := l.buildCmd(req)
-	if err := checkWorkDir(cmd.Dir); err != nil {
+	cwd := l.resolveCwd(req.Cwd)
+	if err := checkWorkDir(cwd); err != nil {
 		return nil, err
 	}
+	env := l.buildEnv(req.Env)
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if len(req.Stdin) > 0 {
-		cmd.Stdin = bytes.NewReader(req.Stdin)
+	var (
+		cmd     *exec.Cmd
+		stdout  bytes.Buffer
+		stderr  bytes.Buffer
+		lastErr error
+		started bool
+	)
+
+	startOne := func(resolvedPath string) bool {
+		stdout.Reset()
+		stderr.Reset()
+		c := l.buildCmdWithEnv(req, env, resolvedPath)
+		c.Stdout = &stdout
+		c.Stderr = &stderr
+		if len(req.Stdin) > 0 {
+			c.Stdin = bytes.NewReader(req.Stdin)
+		}
+		err := c.Start()
+		if err == nil {
+			cmd = c
+			started = true
+			return true
+		}
+		lastErr = err
+		// Continue to fallback candidate only on ENOENT (e.g. broken loader or auto-update swap).
+		return !errors.Is(err, os.ErrNotExist)
 	}
 
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start local command %q: %w", req.Command, err)
+	if req.Shell {
+		startOne("")
+	} else {
+		sawAny := visitCommandCandidatesWithDir(req.Command, extractEnvVar(env, "PATH"), cwd, startOne)
+		if !sawAny && lastErr == nil {
+			lastErr = l.missingCommandErr(req)
+		}
+	}
+	if !started {
+		return nil, fmt.Errorf("start local command %q: %w", safeCommandDisplayLabel(req.Command), formatMissingCommandError(req.Command, lastErr))
 	}
 
 	done := make(chan struct{})
@@ -269,13 +335,42 @@ func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResul
 }
 
 func (l *LocalTarget) ExecStream(ctx context.Context, req ExecRequest) (*StreamProcess, error) {
-	cmd := l.buildCmd(req)
 	// A missing cmd.Dir makes exec report "fork/exec <binary>: no such file or directory", which
 	// reads as a missing program (TON-209): say which directory is missing instead.
-	if err := checkWorkDir(cmd.Dir); err != nil {
+	cwd := l.resolveCwd(req.Cwd)
+	if err := checkWorkDir(cwd); err != nil {
 		return nil, err
 	}
-	return startStreamingCmd(ctx, cmd)
+	env := l.buildEnv(req.Env)
+
+	var (
+		proc    *StreamProcess
+		lastErr error
+	)
+
+	startOne := func(resolvedPath string) bool {
+		c := l.buildCmdWithEnv(req, env, resolvedPath)
+		p, err := startStreamingCmd(ctx, c)
+		if err == nil {
+			proc = p
+			return true
+		}
+		lastErr = err
+		return !errors.Is(err, os.ErrNotExist)
+	}
+
+	if req.Shell {
+		startOne("")
+	} else {
+		sawAny := visitCommandCandidatesWithDir(req.Command, extractEnvVar(env, "PATH"), cwd, startOne)
+		if !sawAny && lastErr == nil {
+			lastErr = l.missingCommandErr(req)
+		}
+	}
+	if proc != nil {
+		return proc, nil
+	}
+	return nil, formatMissingCommandError(req.Command, lastErr)
 }
 
 // ErrWorkDirMissing marks a command whose working directory doesn't exist on the target.

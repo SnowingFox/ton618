@@ -118,8 +118,10 @@ type Server struct {
 	modelGateway *gateway.ModelGateway
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP & Mailer; flow state lives in kv (or flowState).
 	github      *githubapp.Platform
-	gitHostsMu  sync.RWMutex
-	gitHosts    *githost.Registry // TON-230: GitHub first-class + GitLab / self-hosted GitLab-compatible hosts
+	gitHostsMu     sync.RWMutex
+	gitHosts       *githost.Registry // TON-230: GitHub first-class + GitLab / self-hosted GitLab-compatible hosts
+	probeLimiterMu sync.Mutex
+	probeLimiter   *gitProbeLimiter
 	googleOAuth    *auth.GoogleOAuth
 	ssoOAuth       *auth.SSOOAuth
 	ssoExchSemOnce sync.Once

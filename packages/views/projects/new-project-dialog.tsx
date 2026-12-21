@@ -64,7 +64,7 @@ export interface NewProjectDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultTargetId?: string | null;
-  onCreated?: (project: Project) => void;
+  onCreated?: (project: Project, meta?: { cloudReady?: boolean }) => void;
   /** Where focus goes on close (e.g. the project picker that opened it from another dialog). */
   finalFocus?: React.RefObject<HTMLElement | null>;
   /**
@@ -178,7 +178,7 @@ interface FlowProps {
   folderTargetId?: string;
   locateFolder: LocateFolderTarget | null;
   onClose: () => void;
-  onCreated?: (project: Project) => void;
+  onCreated?: (project: Project, meta?: { cloudReady?: boolean }) => void;
 }
 
 const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
@@ -235,14 +235,23 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
         body = (
           <GitUrlStep
             value={f.draft.gitUrl ?? ""}
+            name={f.draft.name}
+            nameTouched={f.draft.nameTouched}
+            pending={f.pending}
             onChange={(gitUrl) => f.patch({ gitUrl })}
-            onNext={() => f.go({ kind: "machine", purpose: "git-url" })}
+            onNameChange={(name) => f.patch({ name, nameTouched: true })}
+            onCreate={(payload) => void f.createFromGitUrl(payload)}
             onBack={f.back}
             inputSlot={PaletteInput}
-            footerSlot={({ hints, onBack: onStepBack }) => (
+            footerSlot={({ hints, action, onBack: onStepBack }) => (
               <PaletteFooter
                 hints={hints}
-                action={<MobileBack onBack={onStepBack} />}
+                action={
+                  <>
+                    <MobileBack onBack={onStepBack} />
+                    {action}
+                  </>
+                }
               />
             )}
           />
@@ -321,7 +330,10 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
             }
             subject={locateFolder?.folderName ?? addFoldersFor?.name}
             initialPicks={
-              !addFoldersFor && !locateFolder && !addLocationFor
+              !addFoldersFor &&
+              !locateFolder &&
+              !addLocationFor &&
+              f.draft.targetId === target.id
                 ? f.draft.folders
                 : undefined
             }

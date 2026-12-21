@@ -117,6 +117,8 @@ export interface SaveGitHostTokenInput {
   gitUsername?: string;
   allowSandbox?: boolean;
   verify?: boolean;
+  /** Optional HTTPS repository URL on the same host to verify generic HTTPS Git tokens before saving. */
+  probeRepoUrl?: string;
 }
 
 export interface SaveGitHostTokenResult {

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -28,6 +31,8 @@ type Registry struct {
 	gitlab  *GitLabProvider
 	generic *GenericGitProvider
 	store   TokenStore
+	policy  DialPolicy
+	baseOvr func(host string) string
 }
 
 // NewRegistry creates a Registry with GitHub (first-class) and GitLab / self-hosted GitLab-compatible providers.
@@ -41,6 +46,8 @@ func NewRegistry(opts RegistryOptions) *Registry {
 		}),
 		generic: NewGenericGitProvider(opts.Store),
 		store:   opts.Store,
+		policy:  opts.Policy,
+		baseOvr: opts.GitLabBaseURLOverride,
 	}
 }
 
@@ -49,6 +56,34 @@ func (r *Registry) GitHub() *GitHubProvider { return r.github }
 
 // GitLab returns the underlying GitLabProvider.
 func (r *Registry) GitLab() *GitLabProvider { return r.gitlab }
+
+// Policy returns the DialPolicy enforced by this registry.
+func (r *Registry) Policy() DialPolicy { return r.policy }
+
+// ProbeTargetURL builds the HTTPS Smart Git info/refs endpoint and an SSRF-guarded HTTP client
+// honoring this registry's DialPolicy (and any test-only base URL override).
+func (r *Registry) ProbeTargetURL(ref RepoRef, timeout time.Duration) (string, *http.Client) {
+	base := "https://" + ref.Host
+	targetHost := ref.Host
+	if r.baseOvr != nil {
+		if ovr := strings.TrimRight(strings.TrimSpace(r.baseOvr(ref.Host)), "/"); ovr != "" {
+			base = ovr
+			if u, err := url.Parse(ovr); err == nil && u.Host != "" {
+				targetHost = u.Host
+			}
+		}
+	}
+	client := r.gitlab.httpClient(ref.Host)
+	if timeout > 0 {
+		cp := *client
+		cp.Timeout = timeout
+		client = &cp
+	}
+	if targetHost != ref.Host && r.policy.AllowAllForTests {
+		client = r.policy.NewHTTPClient(targetHost, timeout)
+	}
+	return base + "/" + ref.RepoPath + ".git/info/refs?service=git-upload-pack", client
+}
 
 // Resolve parses repoURL and refines its HostKind using any saved per-user token configuration
 // for the candidate users in auth (so a self-hosted host like "code.example.org" registered as
@@ -144,7 +179,12 @@ func (r *Registry) Detect(ctx context.Context, workspaceID, userID, repoURL stri
 		}
 	}
 	if probe && res.Ref.HostKind != HostGitHub {
-		pr, perr := r.gitlab.ProbeHost(ctx, ref.Host, savedTok, savedKind)
+		// M2b: never send a plain/generic HTTPS Git token to GitLab's /api/v4/version endpoint.
+		probeTok := ""
+		if res.Ref.HostKind == HostGitLab {
+			probeTok = savedTok
+		}
+		pr, perr := r.gitlab.ProbeHost(ctx, ref.Host, probeTok, savedKind)
 		if perr != nil {
 			if errors.Is(perr, ErrBlockedHost) {
 				return DetectResult{}, perr

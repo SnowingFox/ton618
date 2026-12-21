@@ -23,10 +23,11 @@ import (
 // dirNode is a connected device whose shell knows a fixed set of folders: "[ -d $p ]" checks
 // pass for them (printing the path), mkdir/git init creates one, everything else fails.
 type dirNode struct {
-	id   string
-	mu   sync.Mutex
-	dirs map[string]bool
-	ran  []string
+	id     string
+	mu     sync.Mutex
+	dirs   map[string]bool
+	nonGit map[string]bool
+	ran    []string
 }
 
 func (n *dirNode) Info() protocol.NodeInfo {
@@ -47,6 +48,15 @@ func (n *dirNode) Target(protocol.ExecutionTarget) (target.ExecutionTarget, erro
 		p = strings.ReplaceAll(p, "''", "")
 		p = strings.ReplaceAll(p, "'", "")
 		switch {
+		case strings.Contains(req.Command, "TON618_GIT_ROOT="):
+			if !n.dirs[p] {
+				return &target.ExecResult{ExitCode: 2}, nil
+			}
+			isGit := "1"
+			if n.nonGit[p] {
+				isGit = "0"
+			}
+			return &target.ExecResult{ExitCode: 0, Stdout: "TON618_GIT_ROOT=" + isGit + "\t" + p + "\t/home/me\n"}, nil
 		case strings.Contains(req.Command, "mkdir -p"):
 			n.dirs[p] = true
 			return &target.ExecResult{ExitCode: 0, Stdout: p + "\n"}, nil

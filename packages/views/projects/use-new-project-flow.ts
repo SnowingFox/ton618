@@ -53,7 +53,7 @@ export interface UseNewProjectFlowParams {
   folderTargetId?: string;
   locateFolder: LocateFolderTarget | null;
   onClose: () => void;
-  onCreated?: (project: Project) => void;
+  onCreated?: (project: Project, meta?: { cloudReady?: boolean }) => void;
 }
 
 function initialStack(
@@ -139,10 +139,14 @@ export function useNewProjectFlow({
   const withName = (d: NewProjectDraft, name: string): NewProjectDraft =>
     d.nameTouched ? d : { ...d, name };
 
-  const finish = (project: Project) => {
-    toast.success(`Created ${project.name}`);
+  const finish = (project: Project, meta?: { cloudReady?: boolean }) => {
+    toast.success(
+      meta?.cloudReady === false
+        ? `Created ${project.name} (devices only — enable Cloud access in Git host settings to use Cloud sandboxes)`
+        : `Created ${project.name}`,
+    );
     onClose();
-    onCreated?.(project);
+    onCreated?.(project, meta);
   };
 
   const fail = (err: unknown) => {
@@ -176,11 +180,19 @@ export function useNewProjectFlow({
           targetId: d.targetId!,
           empty: true,
         });
+      } else if (d.source === "git-url") {
+        created = await createProject.mutateAsync({
+          name,
+          cwd: "",
+          targetId: "",
+          repoUrl: d.gitUrl!.trim(),
+          clone: false,
+          defaultBranch: d.branch?.trim() || undefined,
+        });
       } else {
-        const repoUrl = d.source === "github" ? d.repo!.cloneUrl : d.gitUrl!;
+        const repoUrl = d.repo!.cloneUrl;
         const branch = d.branch?.trim();
-        const knownBranch =
-          d.source === "github" ? d.repo?.defaultBranch : undefined;
+        const knownBranch = d.repo?.defaultBranch;
         created = await createProject.mutateAsync({
           name,
           cwd: onCloud ? "" : (d.path ?? "").trim(),
@@ -206,6 +218,34 @@ export function useNewProjectFlow({
       }
       setPending(false);
       finish(created);
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  /** Direct machine-free Git URL project creation (TON-323): no destination step required. */
+  const createFromGitUrl = async (input: {
+    repoUrl: string;
+    name: string;
+    defaultBranch?: string;
+    cloudReady?: boolean;
+  }) => {
+    const name = input.name.trim();
+    const repoUrl = input.repoUrl.trim();
+    if (!name || !repoUrl || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const created = await createProject.mutateAsync({
+        name,
+        cwd: "",
+        targetId: "",
+        repoUrl,
+        clone: false,
+        defaultBranch: input.defaultBranch?.trim() || undefined,
+      });
+      setPending(false);
+      finish(created, { cloudReady: input.cloudReady });
     } catch (err) {
       fail(err);
     }
@@ -293,7 +333,12 @@ export function useNewProjectFlow({
     const t = target === "cloud" ? undefined : target;
     switch (purpose) {
       case "folder":
-        patch({ targetId });
+        // Clear any picks from a previously selected machine so paths never cross targets (M6).
+        setDraft((d) =>
+          d.targetId === targetId
+            ? { ...d, targetId }
+            : { ...d, targetId, path: undefined, folders: undefined },
+        );
         go({ kind: "folder", targetId });
         return;
       case "git-url": {
@@ -434,6 +479,7 @@ export function useNewProjectFlow({
     back,
     patch,
     create,
+    createFromGitUrl,
     addLocation,
     pickSource,
     pickMachine,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -179,8 +180,9 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 		Token        string `json:"token"`        // write-only secret
 		RefreshToken string `json:"refreshToken"`
 		GitUsername  string `json:"gitUsername"`  // optional override for HTTPS basic-auth user
-		AllowSandbox *bool  `json:"allowSandbox"` // opt-in for cloud sandboxes (auto-true for project-scoped bot tokens)
-		Verify       *bool  `json:"verify"`       // default true for gitlab
+		AllowSandbox *bool  `json:"allowSandbox"` // opt-in for cloud sandboxes (auto-true for project-scoped bot tokens when omitted)
+		Verify       *bool  `json:"verify"`       // default true for gitlab, or for generic when probeRepoUrl is given
+		ProbeRepoURL string `json:"probeRepoUrl"` // optional repo URL on host to verify a generic HTTPS Git token before saving (M3)
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -225,7 +227,8 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	shouldVerify := hostKind == string(githost.HostGitLab)
+	probeRepoURL := strings.TrimSpace(in.ProbeRepoURL)
+	shouldVerify := hostKind == string(githost.HostGitLab) || (hostKind == string(githost.HostGeneric) && probeRepoURL != "")
 	if in.Verify != nil {
 		shouldVerify = *in.Verify
 	}
@@ -242,6 +245,34 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var version string
+	if shouldVerify && hostKind == string(githost.HostGeneric) && probeRepoURL != "" {
+		ref, perr := githost.ParseURL(probeRepoURL)
+		if perr != nil || ref.Scheme != "https" || ref.Host != host {
+			writeError(w, http.StatusBadRequest, "validation_error", "probeRepoUrl must be an HTTPS repository URL on the same host")
+			return
+		}
+		// M2a: share the exact same concurrency and rate budget as POST /api/projects/probe-git-url.
+		principalKey := "local-owner"
+		if uid != "" {
+			principalKey = "user:" + uid
+		}
+		release, retryAfter, limitReason, ok := s.getProbeLimiter().acquire(principalKey)
+		if !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			writeError(w, http.StatusTooManyRequests, "rate_limited", limitReason)
+			return
+		}
+		vctx, cancel := context.WithTimeout(r.Context(), gitURLProbeTimeout)
+		verr := s.verifyGenericGitTokenAgainstRepo(vctx, ref, githost.GitUsernameFor(githost.TokenKind(tokenKind), gitUser), token)
+		cancel()
+		release()
+		if verr != nil {
+			s.writeGitHostError(w, verr)
+			return
+		}
+		now := time.Now().UTC()
+		row.LastVerifiedAt = &now
+	}
 	if shouldVerify && hostKind == string(githost.HostGitLab) {
 		vctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		vr, verr := s.gitHostRegistry().GitLab().VerifyToken(vctx, host, token, githost.TokenKind(tokenKind))

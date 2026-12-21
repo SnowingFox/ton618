@@ -561,8 +561,9 @@ func (s *Server) handleDeleteProjectFolderPath(w http.ResponseWriter, r *http.Re
 
 // resolveExtraFolders checks the extra folders given at create time (POST /api/projects
 // folders[1:]) on the project's machine before the project exists, so a missing one creates
-// nothing. Duplicates of the primary or of each other are dropped.
-func resolveExtraFolders(ctx context.Context, execTarget target.ExecutionTarget, targetID, primary string, extra []string) ([]db.ProjectFolderInput, error) {
+// nothing. Duplicates of the primary or of each other are dropped. When requireGitRoot is true,
+// every folder must be verified as a real Git repository root (M6).
+func resolveExtraFolders(ctx context.Context, execTarget target.ExecutionTarget, targetID, primary string, extra []string, requireGitRoot bool) ([]db.ProjectFolderInput, error) {
 	if len(extra) == 0 {
 		return nil, nil
 	}
@@ -576,9 +577,23 @@ func resolveExtraFolders(ctx context.Context, execTarget target.ExecutionTarget,
 		if path == "" || taken.has(path, "") {
 			continue
 		}
-		resolved, physical, remote, rerr := resolveFolderOnTarget(ctx, execTarget, path)
+		var (
+			resolved, physical, remote string
+			rerr                       error
+		)
+		if requireGitRoot {
+			resolved, physical, rerr = verifyGitRootOnTarget(ctx, execTarget, path)
+			if rerr == nil {
+				remote = folderRemote(ctx, execTarget, resolved)
+			}
+		} else {
+			resolved, physical, remote, rerr = resolveFolderOnTarget(ctx, execTarget, path)
+		}
 		if errors.Is(rerr, errProjectFolderMissing) {
 			return nil, fmt.Errorf("No folder at %s", path)
+		}
+		if errors.Is(rerr, errProjectFolderNotGitRepo) {
+			return nil, fmt.Errorf("%w: %s", errProjectFolderNotGitRepo, path)
 		}
 		if rerr != nil {
 			return nil, rerr

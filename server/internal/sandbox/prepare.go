@@ -80,9 +80,10 @@ type HarnessResult struct {
 	Installed bool
 }
 
-// EnsureHarness checks that the harness CLI is in the sandbox and installs it (root, global,
-// through the template's npm registry) when it is missing (TON-209: a missing CLI must fail the
-// turn early with a clear line, never with "fork/exec …: no such file or directory").
+// EnsureHarness verifies that the harness CLI is runnable under the sandbox daemon's own execution
+// identity (`User: ""` — matching lifecycle_resume.go:223 / envd default user) and installs it
+// globally (as root, through the template's npm registry) only when missing, then re-verifies
+// readiness under the daemon's execution identity (TON-209, L2).
 func (s *Service) EnsureHarness(ctx context.Context, st *Started, harness string) (HarnessResult, error) {
 	h, ok := HarnessInstall[harness]
 	if !ok {
@@ -93,32 +94,66 @@ func (s *Service) EnsureHarness(ctx context.Context, st *Started, harness string
 	if e == nil || e.driver == nil || e.driver.Capabilities().Isolation == IsolationNone {
 		return out, nil
 	}
-	script := harnessScript(h[0], h[1])
-	cctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
-	defer cancel()
-	res, err := e.driver.Exec(cctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn,
-		ExecSpec{Cmd: []string{"/bin/bash", "-c", script}, User: "root", Cwd: "/", Timeout: 6 * time.Minute})
-	if err != nil {
-		return out, err
+	meta := CallMeta{RequestID: st.Row.RequestID}
+
+	// Step 1: check readiness directly under the daemon's own execution identity (User: "").
+	checkCtx, cancelCheck := context.WithTimeout(ctx, 30*time.Second)
+	checkRes, checkErr := e.driver.Exec(checkCtx, meta, st.Conn,
+		ExecSpec{Cmd: []string{"/bin/bash", "-c", harnessReadinessScript(h[0])}, Cwd: "/workspace", Timeout: 30 * time.Second})
+	cancelCheck()
+	if checkErr == nil && checkRes.ExitCode == 0 && strings.Contains(checkRes.Stdout, "present") {
+		return out, nil
 	}
-	if res.ExitCode != 0 {
-		return out, fmt.Errorf("install %s: exit %d: %s", h[0], res.ExitCode, lastLine(firstNonEmpty(res.Stderr, res.Stdout, "failed")))
+
+	// Step 2: link an existing global install or install globally as root.
+	installCtx, cancelInstall := context.WithTimeout(ctx, 6*time.Minute)
+	instRes, instErr := e.driver.Exec(installCtx, meta, st.Conn,
+		ExecSpec{Cmd: []string{"/bin/bash", "-c", harnessInstallScript(h[0], h[1])}, User: "root", Cwd: "/", Timeout: 6 * time.Minute})
+	cancelInstall()
+	if instErr != nil {
+		return out, instErr
 	}
-	out.Installed = strings.Contains(res.Stdout, "installed")
+	if instRes.ExitCode != 0 {
+		return out, fmt.Errorf("install %s: exit %d: %s", h[0], instRes.ExitCode, lastLine(firstNonEmpty(instRes.Stderr, instRes.Stdout, "failed")))
+	}
+	out.Installed = strings.Contains(instRes.Stdout, "installed")
+
+	// Step 3: re-verify readiness under the daemon's actual execution identity (User: "").
+	verifyCtx, cancelVerify := context.WithTimeout(ctx, 30*time.Second)
+	verifyRes, verifyErr := e.driver.Exec(verifyCtx, meta, st.Conn,
+		ExecSpec{Cmd: []string{"/bin/bash", "-c", harnessReadinessScript(h[0])}, Cwd: "/workspace", Timeout: 30 * time.Second})
+	cancelVerify()
+	if verifyErr != nil {
+		return out, fmt.Errorf("verify %s as sandbox agent user: %w", h[0], verifyErr)
+	}
+	if verifyRes.ExitCode != 0 || !strings.Contains(verifyRes.Stdout, "present") {
+		return out, fmt.Errorf("%s is not runnable under sandbox agent execution user: %s", h[0], lastLine(firstNonEmpty(verifyRes.Stderr, verifyRes.Stdout, "not ready")))
+	}
 	return out, nil
 }
 
-// harnessScript finds bin (PATH, /usr/local/bin, npm's global bin), else installs it with
-// install and checks it runs. Prints "present" or "installed"; exit 4 = no npm, 5 = install
-// failed, 6 = installed but not runnable.
-func harnessScript(bin, install string) string {
-	return `find_bin() { command -v ` + bin + ` >/dev/null 2>&1 && return 0; [ -x /usr/local/bin/` + bin + ` ] && return 0
-  p=$(npm prefix -g 2>/dev/null) && [ -x "$p/bin/` + bin + `" ] && { ln -sf "$p/bin/` + bin + `" /usr/local/bin/` + bin + `; return 0; }
-  return 1; }
-if find_bin; then echo present; exit 0; fi
+// harnessReadinessScript runs under the daemon's own execution identity (User: "") and verifies
+// bin is both discoverable and runnable (`--version`) with the agent's standard PATH.
+func harnessReadinessScript(bin string) string {
+	return `export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.claude/local:$HOME/.npm-global/bin:/usr/local/bin:$PATH"
+command -v ` + bin + ` >/dev/null 2>&1 && ` + bin + ` --version >/dev/null 2>&1 && echo present`
+}
+
+// harnessInstallScript runs as root ONLY when the agent-identity readiness check failed: links a
+// global/npm install into /usr/local/bin when present, else installs globally via npm. Prints
+// "linked" or "installed"; exit 4 = no npm, 5 = install failed, 6 = binary missing after install.
+func harnessInstallScript(bin, install string) string {
+	return `link_existing() {
+  if [ -f /usr/local/bin/` + bin + ` ] && [ -x /usr/local/bin/` + bin + ` ]; then return 0; fi
+  p=$(npm prefix -g 2>/dev/null) && [ -f "$p/bin/` + bin + `" ] && [ -x "$p/bin/` + bin + `" ] && {
+    ln -sf "$p/bin/` + bin + `" /usr/local/bin/` + bin + ` && [ -f /usr/local/bin/` + bin + ` ] && [ -x /usr/local/bin/` + bin + ` ] && return 0
+  }
+  return 1
+}
+if link_existing; then echo linked; exit 0; fi
 command -v npm >/dev/null 2>&1 || { echo "npm is not in this template" >&2; exit 4; }
 ` + install + ` >/tmp/ton618-harness-install.log 2>&1 || { tail -n 5 /tmp/ton618-harness-install.log >&2; exit 5; }
-find_bin || { echo "` + bin + ` is not on PATH after the install" >&2; exit 6; }
+link_existing || command -v ` + bin + ` >/dev/null 2>&1 || { echo "` + bin + ` is not on PATH after the install" >&2; exit 6; }
 echo installed`
 }
 

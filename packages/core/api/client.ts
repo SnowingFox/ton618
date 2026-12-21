@@ -52,6 +52,9 @@ export type {
   AddProjectFoldersInput,
   AddProjectLocationInput,
   CreateProjectInput,
+  ProjectGitUrlProbeHostKind,
+  ProjectGitUrlProbeResult,
+  ProjectGitUrlProbeStatus,
   StartPrebuildInput,
   UpdateProjectInput,
 } from "./client-projects";

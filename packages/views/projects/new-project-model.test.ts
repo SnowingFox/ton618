@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   asDir,
+  canonicalGitOrigin,
   emptyProjectDir,
   filterByLabel,
   filterFolders,
   filterProjects,
+  gitUrlValidationError,
   homeFromEntries,
   locationOnTarget,
   locationSummary,
@@ -23,6 +25,7 @@ import {
   splitBrowseInput,
   targetForPickedProject,
   threadCreateCwd,
+  userCloudReadinessForProject,
   validateGitUrl,
   type NewProjectStep,
 } from "./new-project-model";
@@ -76,7 +79,7 @@ describe("source rows", () => {
           { name: "b", status: "offline" },
         ],
       }).map((r) => r.hint),
-    ).toEqual(["Connect", "2 machines", "Clone onto a machine", "No repository yet"]);
+    ).toEqual(["Connect", "2 machines", "Any Git repository", "No repository yet"]);
   });
 
   test("search filters by label", () => {
@@ -87,13 +90,28 @@ describe("source rows", () => {
 });
 
 describe("git URLs", () => {
-  test("accepts https, ssh and scp-style URLs; rejects the rest", () => {
+  test("accepts https, ssh and scp-style URLs; rejects userinfo, http, queries, fragments, and the rest (M4)", () => {
     expect(validateGitUrl(" https://github.com/acme/web.git ")).toBe("https://github.com/acme/web.git");
     expect(validateGitUrl("git@gitlab.com:group/sub/app.git")).toBe("git@gitlab.com:group/sub/app.git");
     expect(validateGitUrl("ssh://git@host.example:2222/acme/web")).toBe("ssh://git@host.example:2222/acme/web");
+    expect(validateGitUrl("http://git.example.org/acme/web.git")).toBeNull();
+    expect(validateGitUrl("https://user:secret@git.example.org/acme/web.git")).toBeNull();
+    expect(validateGitUrl("https://git.example.org/acme/web.git?token=abc")).toBeNull();
+    expect(validateGitUrl("https://git.example.org/acme/web.git#main")).toBeNull();
     expect(validateGitUrl("acme/web")).toBeNull();
     expect(validateGitUrl("not a url")).toBeNull();
     expect(validateGitUrl("")).toBeNull();
+    expect(gitUrlValidationError("https://user:secret@git.example.org/acme/web.git")).toContain("embedded credentials");
+    expect(gitUrlValidationError("http://git.example.org/acme/web.git")).toContain("Plain http://");
+    expect(gitUrlValidationError("https://git.example.org/acme/web.git?foo=1")).toContain("query");
+  });
+
+  test("canonicalGitOrigin binds scheme, host, and non-default port for credential draft isolation (H2)", () => {
+    expect(canonicalGitOrigin("https://git.example.org/acme/a.git")).toBe("https://git.example.org");
+    expect(canonicalGitOrigin("https://git.example.org:443/acme/b.git")).toBe("https://git.example.org");
+    expect(canonicalGitOrigin("https://git.example.org:8443/acme/b.git")).toBe("https://git.example.org:8443");
+    expect(canonicalGitOrigin("git@git.example.org:acme/a.git")).toBe("scp://git.example.org");
+    expect(canonicalGitOrigin("ssh://git@git.example.org:2222/acme/a.git")).toBe("ssh://git.example.org:2222");
   });
 
   test("name and owner come from the path", () => {
@@ -198,9 +216,60 @@ describe("composer project ↔ machine", () => {
     expect(targetForPickedProject(folder, { onCloud: true }, CLOUD)).toBe("tgt-a");
   });
 
-  test("switches to the primary machine, or cloud for a cloud project", () => {
+  test("preserves chosen device unless positive repo readiness is established; host flags, expired or unverified tokens keep device (M5a)", () => {
+    const NOW = Date.parse("2026-12-21T12:00:00Z");
+    const privHttps = { targetId: "", cwd: "", repoUrl: "https://git.example.org/acme/private.git" };
+    const sshProj = { targetId: "", cwd: "", repoUrl: "git@git.example.org:acme/private.git" };
+
+    // Ordinary selection from both picker dropdown and quick-selection pill (no meta.cloudReady):
+    const selectFromUI = (
+      proj: typeof privHttps,
+      tokens: Parameters<typeof userCloudReadinessForProject>[1],
+      metaCloudReady?: boolean,
+      current = { onCloud: false, targetId: "laptop-a" as string | null },
+    ) => {
+      const readiness = metaCloudReady ?? userCloudReadinessForProject(proj, tokens, NOW);
+      return targetForPickedProject(proj, current, CLOUD, { cloudReady: readiness, fallbackDeviceId: "laptop-a" });
+    };
+
+    // 1. Absent token -> unknown -> keeps Laptop A.
+    expect(userCloudReadinessForProject(privHttps, [], NOW)).toBeUndefined();
+    expect(selectFromUI(privHttps, [])).toBeNull();
+
+    // 2. Disabled (allowSandbox: false, non-expired) -> false -> keeps Laptop A and shows "Devices only".
+    const disabledTok = [{ host: "git.example.org", allowSandbox: false, lastVerifiedAt: "2026-12-20T00:00:00Z" }];
+    expect(userCloudReadinessForProject(privHttps, disabledTok, NOW)).toBe(false);
+    expect(selectFromUI(privHttps, disabledTok)).toBeNull();
+    expect(locationSummary(privHttps, () => undefined, { cloudReady: false })).toBe("Devices only");
+    expect(selectFromUI(privHttps, disabledTok, undefined, { onCloud: true, targetId: null })).toBe("laptop-a");
+
+    // 3. Expired token (even with allowSandbox: true) -> unknown -> keeps Laptop A.
+    const expiredTok = [{ host: "git.example.org", allowSandbox: true, expiresAt: "2026-12-20T00:00:00Z", lastVerifiedAt: "2026-12-19T00:00:00Z" }];
+    expect(userCloudReadinessForProject(privHttps, expiredTok, NOW)).toBeUndefined();
+    expect(selectFromUI(privHttps, expiredTok)).toBeNull();
+
+    // 4. Never-verified token with allowSandbox: true -> unknown -> keeps Laptop A.
+    const unverifiedTok = [{ host: "git.example.org", allowSandbox: true }];
+    expect(userCloudReadinessForProject(privHttps, unverifiedTok, NOW)).toBeUndefined();
+    expect(selectFromUI(privHttps, unverifiedTok)).toBeNull();
+
+    // 5. Previously verified host-level token with allowSandbox: true (no current repo probe) -> unknown -> keeps Laptop A.
+    const verifiedHostTok = [{ host: "git.example.org", allowSandbox: true, lastVerifiedAt: "2026-12-20T00:00:00Z" }];
+    expect(userCloudReadinessForProject(privHttps, verifiedHostTok, NOW)).toBeUndefined();
+    expect(selectFromUI(privHttps, verifiedHostTok)).toBeNull();
+
+    // 6. Explicit positive repo-level probe readiness (meta.cloudReady === true) -> switches to Cloud.
+    expect(selectFromUI(privHttps, verifiedHostTok, true)).toBe(CLOUD);
+    expect(targetForPickedProject(cloud, { onCloud: false, targetId: null }, CLOUD)).toBe(CLOUD);
+
+    // 7. SSH project -> always false (device-only), keeps Laptop A and shows "Device (SSH)".
+    expect(userCloudReadinessForProject(sshProj, verifiedHostTok, NOW)).toBe(false);
+    expect(locationSummary(sshProj, () => undefined)).toBe("Device (SSH)");
+    expect(selectFromUI(sshProj, verifiedHostTok)).toBeNull();
+
+    // 8. Primary device project still switches to its primary machine; Cloud without fallback device stays null.
     expect(targetForPickedProject(repo, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe("tgt-a");
-    expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe(CLOUD);
+    expect(targetForPickedProject(privHttps, { onCloud: true }, CLOUD, { cloudReady: false })).toBeNull();
   });
 
   test("thread cwd: a repo project off its primary sends none; folders send their path", () => {

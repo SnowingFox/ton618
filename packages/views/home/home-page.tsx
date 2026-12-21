@@ -27,6 +27,7 @@ import {
   useComposerStore,
   useCloudConfig,
   useCreateThread,
+  useGitHostTokens,
   useModels,
   useProjects,
   useShellStore,
@@ -86,12 +87,7 @@ import { AddDeviceDialog } from "../machines/devices-section";
 import { getDevboxSubtitle } from "../devboxes/devbox-utils";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import { ComposerProjectPicker } from "../projects/composer-project-picker";
-import {
-  machineSubtitleForProject,
-  projectCwdOnTarget,
-  targetForPickedProject,
-  threadCreateCwd,
-} from "../projects/new-project-model";
+import { machineSubtitleForProject, projectCwdOnTarget, targetForPickedProject, threadCreateCwd, userCloudReadinessForProject } from "../projects/new-project-model";
 import { TopBar } from "../shell/topbar";
 
 
@@ -336,21 +332,14 @@ export function HomePage(): React.JSX.Element {
     selectedModelEntry?.routeKind,
   );
 
-  const handleSelectProject = (project: Project | null) => {
-    if (!project) {
-      setSelectedProjectId(null);
-      setSelectedBranch(null);
-      return;
-    }
+  const gitHostTokens = useGitHostTokens({ retry: false, staleTime: 30_000 }).data;
+  const handleSelectProject = (project: Project | null, meta?: { cloudReady?: boolean }) => {
+    if (!project) { setSelectedProjectId(null); setSelectedBranch(null); return; }
     setSelectedProjectId(project.id);
-    // Keep the place when the project already lives there; otherwise its home device
-    // (a cloud project runs in the cloud).
-    const next = targetForPickedProject(
-      project,
-      { onCloud: isCloudAuto, targetId: activeTarget?.id },
-      CLOUD_AUTO_TARGET_ID,
-    );
+    const cloudReady = meta?.cloudReady ?? userCloudReadinessForProject(project, gitHostTokens);
+    const next = targetForPickedProject(project, { onCloud: isCloudAuto, targetId: activeTarget?.id }, CLOUD_AUTO_TARGET_ID, { cloudReady, fallbackDeviceId: defaultLocalTarget?.id });
     if (next) setSelectedTargetId(next);
+    else if (cloudReady === false && isCloudAuto) toast.message("This repository is set up for devices only — select a device or enable Cloud access in Git host settings.");
     setSelectedBranch(project.defaultBranch ?? null);
     if (project.defaultHarness) {
       setHarness(project.defaultHarness);
@@ -946,7 +935,7 @@ export function HomePage(): React.JSX.Element {
         open={addProjectOpen}
         onOpenChange={setAddProjectOpen}
         defaultTargetId={activeTarget?.id ?? defaultLocalTarget?.id}
-        onCreated={(project) => handleSelectProject(project)}
+        onCreated={(project, meta) => handleSelectProject(project, meta)}
       />
 
       <FundingSheet

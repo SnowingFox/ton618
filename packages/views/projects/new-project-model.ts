@@ -111,7 +111,7 @@ export function sourceRows(input: SourceHintInput): SourceRow[] {
   return [
     { id: "github", label: "GitHub repository", hint: githubHint },
     { id: "folder", label: "Folder on a machine", hint: machineHint },
-    { id: "git-url", label: "Git URL", hint: "Clone onto a machine" },
+    { id: "git-url", label: "Git URL", hint: "Any Git repository" },
     { id: "empty", label: "Empty project", hint: "No repository yet" },
   ];
 }
@@ -126,44 +126,147 @@ export function filterByLabel<T extends { label: string }>(rows: readonly T[], q
 /* Git URLs                                                                    */
 /* -------------------------------------------------------------------------- */
 
-const HTTPS_GIT = /^https?:\/\/(?:[^/@\s]+@)?([^/\s:]+(?::\d+)?)\/([^\s]+?)\/?$/i;
-const SSH_SCHEME_GIT = /^ssh:\/\/(?:[^@/\s]+@)?([^/\s:]+)(?::\d+)?\/([^\s]+?)\/?$/i;
-const SCP_GIT = /^[\w.-]+@([\w.-]+):([^\s]+?)\/?$/;
+const HTTPS_GIT_STRICT = /^https:\/\/([^/@\s:?#]+(?::\d+)?)\/([^\s?#]+?)\/?$/i;
+const HTTPS_GIT_DISPLAY = /^https?:\/\/(?:[^/@\s]+@)?([^/\s:?#]+(?::\d+)?)\/([^\s?#]+?)\/?$/i;
+const SSH_SCHEME_GIT = /^ssh:\/\/(?:([^@/\s:]+)@)?([^/\s:?#]+)(?::(\d+))?\/([^\s?#]+?)\/?$/i;
+const SCP_GIT = /^(?:[\w.-]+@)?([\w.-]+):([^\s?#]+?)\/?$/;
+const SCP_GIT_STRICT = /^[\w.-]+@([\w.-]+):([^\s?#]+?)\/?$/;
 
 interface ParsedGitUrl {
+  scheme: "https" | "ssh" | "scp";
   host: string;
+  /** Non-default port when present (omitted for https:443). */
+  port?: string;
   /** Repository path without a leading slash or trailing .git: "owner/repo" or "group/sub/repo". */
   path: string;
 }
 
-function parseGitUrl(raw: string): ParsedGitUrl | null {
+function hasControlOrUnsafe(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return /[\\\s]/.test(s) || s.startsWith("-") || /^[a-z][a-z0-9+.-]*::/i.test(s);
+}
+
+function parseGitUrlStrict(raw: string): ParsedGitUrl | null {
+  const text = raw.trim();
+  if (!text || hasControlOrUnsafe(text) || /[?#]/.test(text)) return null;
+
+  const httpsMatch = HTTPS_GIT_STRICT.exec(text);
+  if (httpsMatch) {
+    const rawHost = httpsMatch[1]!.toLowerCase();
+    const [hostname, port] = rawHost.includes(":") ? rawHost.split(":", 2) : [rawHost, ""];
+    if (!hostname) return null;
+    if (port) {
+      const p = Number(port);
+      if (!Number.isInteger(p) || p < 1 || p > 65535) return null;
+    }
+    const path = httpsMatch[2]!.replace(/^\/+/, "").replace(/\.git$/i, "");
+    if (!path || path.includes("..")) return null;
+    const normPort = port && port !== "443" ? port : undefined;
+    return {
+      scheme: "https",
+      host: normPort ? `${hostname}:${normPort}` : hostname,
+      port: normPort,
+      path,
+    };
+  }
+
+  const sshMatch = SSH_SCHEME_GIT.exec(text);
+  if (sshMatch) {
+    const hostname = sshMatch[2]!.toLowerCase();
+    const port = sshMatch[3] || undefined;
+    if (port) {
+      const p = Number(port);
+      if (!Number.isInteger(p) || p < 1 || p > 65535) return null;
+    }
+    const path = sshMatch[4]!.replace(/^\/+/, "").replace(/\.git$/i, "");
+    if (!path || path.includes("..")) return null;
+    return { scheme: "ssh", host: hostname, port, path };
+  }
+
+  const scpMatch = SCP_GIT_STRICT.exec(text);
+  if (scpMatch) {
+    const hostname = scpMatch[1]!.toLowerCase();
+    const path = scpMatch[2]!.replace(/^\/+/, "").replace(/\.git$/i, "");
+    if (!path || path.includes("..")) return null;
+    return { scheme: "scp", host: hostname, path };
+  }
+
+  return null;
+}
+
+/** Lenient parser for display-only shortening of legacy stored remotes (strips any userinfo). */
+function parseGitUrlForDisplay(raw: string): { host: string; path: string } | null {
+  const strict = parseGitUrlStrict(raw);
+  if (strict) return { host: strict.host, path: strict.path };
   const text = raw.trim();
   if (!text || /\s/.test(text)) return null;
-  for (const re of [HTTPS_GIT, SSH_SCHEME_GIT, SCP_GIT]) {
+  for (const re of [HTTPS_GIT_DISPLAY, SCP_GIT]) {
     const m = re.exec(text);
     if (!m) continue;
     const host = m[1]!.toLowerCase();
     const path = m[2]!.replace(/^\/+/, "").replace(/\.git$/i, "");
-    return path ? { host, path } : null;
+    if (path) return { host, path };
   }
   return null;
 }
 
-/** A clone URL we accept: https://…, ssh://… or git@host:path. Returns it trimmed, else null. */
+/**
+ * A clone URL we accept for new project creation and probing: https://… (without credentials,
+ * query, or fragment), ssh://… (without password), or git@host:path. Returns trimmed URL or null.
+ */
 export function validateGitUrl(raw: string): string | null {
-  return parseGitUrl(raw) ? raw.trim() : null;
+  return parseGitUrlStrict(raw) ? raw.trim() : null;
+}
+
+/** Explain locally why a typed Git URL was rejected before any network probe runs (M4). */
+export function gitUrlValidationError(raw: string): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  if (validateGitUrl(text)) return null;
+  if (/^http:\/\//i.test(text)) {
+    return "Plain http:// URLs are not supported — use https://, ssh://, or git@host:owner/repo.";
+  }
+  if (/^https?:\/\/[^/\s]*@/i.test(text) || /^ssh:\/\/[^/\s]*:[^/\s]*@/i.test(text)) {
+    return "Remove embedded credentials from the URL — configure tokens securely below instead.";
+  }
+  if (/[?#]/.test(text)) {
+    return "Remove query parameters or fragments from the repository URL.";
+  }
+  return "That doesn’t look like a valid https://, ssh://, or git@host:owner/repo URL.";
+}
+
+/**
+ * Canonical origin (`scheme://host[:port]`) for scoping credential drafts and probe results (H2).
+ * Always includes any non-default port so switching `host:443` ↔ `host:8443` clears draft secrets.
+ */
+export function canonicalGitOrigin(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const parsed = parseGitUrlStrict(raw);
+  if (!parsed) return null;
+  if (parsed.scheme === "https") {
+    return `https://${parsed.host}`;
+  }
+  if (parsed.scheme === "ssh") {
+    return parsed.port && parsed.port !== "22"
+      ? `ssh://${parsed.host}:${parsed.port}`
+      : `ssh://${parsed.host}`;
+  }
+  return `scp://${parsed.host}`;
 }
 
 /** Repository name from a clone URL ("…/acme/web.git" → "web"). */
 export function repoNameFromUrl(raw: string): string {
-  const parsed = parseGitUrl(raw);
+  const parsed = parseGitUrlForDisplay(raw);
   if (!parsed) return "";
   return parsed.path.split("/").filter(Boolean).pop() ?? "";
 }
 
 /** Owner (first path segment) of a clone URL, "" for a single-segment path. */
 export function repoOwnerFromUrl(raw: string): string {
-  const parsed = parseGitUrl(raw);
+  const parsed = parseGitUrlForDisplay(raw);
   if (!parsed) return "";
   const parts = parsed.path.split("/").filter(Boolean);
   return parts.length > 1 ? parts[parts.length - 2]! : "";
@@ -175,7 +278,7 @@ export function repoOwnerFromUrl(raw: string): string {
  */
 export function shortRemote(raw: string | undefined): string {
   if (!raw) return "";
-  const parsed = parseGitUrl(raw);
+  const parsed = parseGitUrlForDisplay(raw);
   if (!parsed) return raw.replace(/^[a-z]+:\/\/[^@/]*@/i, "").replace(/\.git$/i, "");
   return parsed.host === "github.com" ? parsed.path : `${parsed.host}/${parsed.path}`;
 }
@@ -187,11 +290,11 @@ export function detectGitHostFromUrl(raw: string | undefined): {
   path: string;
 } | null {
   if (!raw) return null;
-  const parsed = parseGitUrl(raw);
+  const parsed = parseGitUrlForDisplay(raw);
   if (!parsed) return null;
   const hostNoPort = parsed.host.replace(/:\d+$/, "");
   if (hostNoPort === "github.com" || hostNoPort === "www.github.com") {
-    return { kind: "github", host: "github.com", path: parsed.path };
+    return { kind: "github", host: parsed.host === "www.github.com" ? "github.com" : parsed.host, path: parsed.path };
   }
   if (
     hostNoPort === "gitlab.com" ||
@@ -332,21 +435,82 @@ export function locationOnTarget(
   return projectLocations(project).find((l) => l.targetId === targetId);
 }
 
-export function isCloudProject(project: Pick<Project, "targetId" | "repoUrl">): boolean {
-  return !project.targetId && Boolean(project.repoUrl?.trim());
+/** True when a repository URL uses SSH (`ssh://…` or SCP `git@host:path`), which runs on devices rather than Cloud. */
+export function isSSHRepoUrl(raw: string | undefined): boolean {
+  const s = raw?.trim();
+  if (!s) return false;
+  return /^ssh:\/\//i.test(s) || /^[\w.-]+@[\w.-]+:/.test(s);
+}
+
+export interface UserGitHostTokenLike {
+  host: string;
+  allowSandbox?: boolean;
+  expiresAt?: string | null;
+  lastVerifiedAt?: string | null;
 }
 
 /**
- * One line for where a project lives: "Cloud", "MacBook · ~/dev/web", "2 machines" (the hover
- * lists them), "No machine".
+ * Per-user Cloud readiness hint derived from the current user's own saved git host tokens (never
+ * persisted on the shared project row, M5a/M5b).
+ *
+ * Host-level metadata can ONLY prove a negative (Cloud denied -> `false`). It NEVER returns `true`
+ * on its own: an expired token, an unverified token, or a host-level `allowSandbox: true` flag does
+ * not establish current repository-level Cloud access, so ordinary selection keeps the user's
+ * chosen device (`undefined`). Positive Cloud switching requires a current repository probe result
+ * (`meta.cloudReady === true`) or an explicit Cloud choice by the user.
+ */
+export function userCloudReadinessForProject(
+  project: Pick<Project, "targetId" | "repoUrl">,
+  userTokens: readonly UserGitHostTokenLike[] | undefined,
+  nowMs: number = Date.now(),
+): boolean | undefined {
+  const url = project.repoUrl?.trim();
+  if (!url) return undefined;
+  if (isSSHRepoUrl(url)) return false;
+  if (!userTokens || userTokens.length === 0) return undefined;
+  const det = detectGitHostFromUrl(url);
+  if (!det || det.kind === "github") return undefined;
+  const tok = userTokens.find((t) => t.host.toLowerCase() === det.host.toLowerCase());
+  if (!tok) return undefined;
+  if (tok.expiresAt) {
+    const expMs = Date.parse(tok.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowMs) {
+      // Server ignores expired tokens (gitlab.go:123-126); treat as unknown.
+      return undefined;
+    }
+  }
+  if (!tok.allowSandbox) return false;
+  return undefined;
+}
+
+export function isCloudProject(
+  project: Pick<Project, "targetId" | "repoUrl">,
+  opts?: { cloudReady?: boolean },
+): boolean {
+  const url = project.repoUrl?.trim();
+  if (opts?.cloudReady === false) return false;
+  return !project.targetId && Boolean(url) && !isSSHRepoUrl(url);
+}
+
+/**
+ * One line for where a project lives: "Cloud", "Device (SSH)", "Devices only", "MacBook · ~/dev/web",
+ * "2 machines" (the hover lists them), "No machine".
  */
 export function locationSummary(
   project: ProjectWithLocations & Pick<Project, "repoUrl">,
   targetName: (id: string) => string | undefined,
+  opts?: { cloudReady?: boolean },
 ): string {
   const locs = projectLocations(project);
-  const cloud = isCloudProject(project);
-  if (locs.length === 0) return cloud ? "Cloud" : "No machine";
+  const cloud = isCloudProject(project, opts);
+  if (locs.length === 0) {
+    if (cloud) return "Cloud";
+    if (!project.targetId && isSSHRepoUrl(project.repoUrl)) return "Device (SSH)";
+    if (!project.targetId && project.repoUrl?.trim() && opts?.cloudReady === false) {
+      return "Devices only";
+    }
+    return "No machine";
+  }
   if (locs.length === 1 && !cloud) {
     const l = locs[0]!;
     const name = targetName(l.targetId) ?? "Machine";
@@ -364,19 +528,34 @@ export function locationSummary(
 /**
  * Picking a project in the composer: keep the machine when the project already lives there (or
  * the run is on cloud / a cloud machine); otherwise switch to the project's primary machine, or
- * to cloud for a cloud project. Returns the target to select, or null to keep the current one.
+ * to cloud ONLY when Cloud readiness is verified (`opts?.cloudReady === true`) or when no device
+ * is currently selected and the project is not device-only. When a targetless HTTPS repo's Cloud
+ * readiness is negative or unknown (ordinary reselection / reload, M5), NEVER switch a user's
+ * chosen device over to Cloud. Returns the target to select, or null to keep the current one.
  */
 export function targetForPickedProject(
   project: ProjectWithLocations & Pick<Project, "repoUrl">,
   current: { onCloud: boolean; targetId?: string | null },
   cloudTargetId: string,
+  opts?: { cloudReady?: boolean; fallbackDeviceId?: string },
 ): string | null {
-  // Cloud stays a deliberate choice, except for a project with no repository: a folder lives
-  // only on its machines, so it moves to one of them.
-  if (current.onCloud && project.repoUrl?.trim()) return null;
+  const deviceOnly = isSSHRepoUrl(project.repoUrl) || opts?.cloudReady === false;
+  // Cloud stays a deliberate choice for cloud-ready repo projects, except for folder-only or
+  // device-only projects which belong on a device.
+  if (current.onCloud && project.repoUrl?.trim() && !deviceOnly) return null;
   if (!current.onCloud && current.targetId && locationOnTarget(project, current.targetId)) return null;
   if (project.targetId) return project.targetId;
-  if (isCloudProject(project)) return cloudTargetId;
+  if (deviceOnly) {
+    // Keep the user's selected device; on Cloud, switch to a known/fallback device when available.
+    if (!current.onCloud && current.targetId) return null;
+    return projectLocations(project)[0]?.targetId ?? opts?.fallbackDeviceId ?? null;
+  }
+  // Targetless HTTPS repo: preserve an already-selected device unless Cloud readiness was
+  // explicitly confirmed for this user (M5).
+  if (!current.onCloud && current.targetId && opts?.cloudReady !== true) {
+    return null;
+  }
+  if (isCloudProject(project, opts)) return cloudTargetId;
   return projectLocations(project)[0]?.targetId ?? null;
 }
 
