@@ -13,7 +13,7 @@ import {
   stripConnectorMetadata,
   type ChatPerson,
 } from "../workstreams/workstream-model";
-import { splitCoalescedSteer } from "./coalesced-steer-model";
+import { legacySteerPresentation, steerPresentation } from "./coalesced-steer-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
@@ -22,6 +22,7 @@ import {
   isOutcomeCommand,
   outcomeCommandGoal,
 } from "./outcome-command";
+import { SteerReceivedGroup } from "./steer-received-group";
 import { AttachmentThumbnails, InlineHighlightedText } from "./turn-attachments";
 import { TurnReplyHeader } from "./turn-reply-header";
 
@@ -52,37 +53,25 @@ export interface TurnSteerBlockRowProps {
 }
 
 /**
- * Renders one chronological mid-turn steer block. A block folded from several senders before
- * TON-332 (an owner's message + a crew `[message from TH-n]`, a crew update or a wake-up) is
- * split back into its messages first, so what a person wrote always renders as their bubble with
- * its images, and each inbound part keeps its quiet row.
+ * Renders one chronological mid-turn steer block. Who it is drawn as comes only from what the
+ * server stored (`steerPresentation`, TON-332): a person's steer is their bubble, a single agent
+ * or integration steer is the quiet inbound row, and a block folded from several senders by an
+ * older server (or a steer whose sender was lost) is one neutral, fully visible group.
  */
 export function TurnSteerBlockRow(props: TurnSteerBlockRowProps): React.JSX.Element | null {
-  const { steer } = props;
-  const parts = splitCoalescedSteer(steer);
-  if (parts.length === 1) return <TurnSteerMessage {...props} />;
-  return (
-    <>
-      {parts.map((part) => (
-        <TurnSteerMessage
-          key={part.key}
-          {...props}
-          steer={{
-            ...steer,
-            id: part.key,
-            text: part.text,
-            steerText: part.text,
-            source: part.source,
-            attachments: part.attachments,
-            // Owner's commands and reply headers belong to the owner's own part only.
-            intent: part.origin === "person" ? steer.intent : undefined,
-            replyTo: part.origin === "person" ? steer.replyTo : undefined,
-          }}
-          steerKeysAtMount={props.steerKeysAtMount.has(steer.id) ? new Set([part.key]) : props.steerKeysAtMount}
-        />
-      ))}
-    </>
-  );
+  const { steer, isActiveTurn, steerKeysAtMount, onOpenDrivePath } = props;
+  if (steerPresentation(steer) === "group") {
+    return (
+      <SteerReceivedGroup
+        text={(steer.steerText || steer.text || "").trim()}
+        attachments={steer.attachments}
+        createdAt={steer.createdAt}
+        animate={isActiveTurn && !steerKeysAtMount.has(steer.id)}
+        onOpenDrivePath={onOpenDrivePath}
+      />
+    );
+  }
+  return <TurnSteerMessage {...props} />;
 }
 
 /**
@@ -114,13 +103,15 @@ function TurnSteerMessage({
   const steerText = fromConnector
     ? stripConnectorMetadata(rawSteerText)
     : rawSteerText;
-  const inboundSteer = fromConnector
-    ? null
-    : resolveInboundMessage(
-        rawSteerText,
-        steer.source,
-        steerAttachments.some((a) => a.kind === "file"),
-      );
+  // A person's steer is never collapsed into the inbound row, whatever its text looks like.
+  const inboundSteer =
+    fromConnector || steerPresentation(steer) !== "inbound"
+      ? null
+      : resolveInboundMessage(
+          rawSteerText,
+          steer.source,
+          steerAttachments.some((a) => a.kind === "file"),
+        );
 
   if (inboundSteer) {
     if (room) {
@@ -275,63 +266,37 @@ export function TurnLegacySteers({
 }: TurnLegacySteersProps): React.JSX.Element | null {
   const nonEmpty = steers.filter((steerText) => steerText.trim().length > 0);
   if (nonEmpty.length === 0) return null;
+  const person = room ? resolveSteerPerson(room, chatSender) : null;
 
-  if (room) {
-    const person = resolveSteerPerson(room, chatSender);
-    return (
-      <>
-        {nonEmpty.map((steerText, idx) => {
-          const inboundSteer = resolveInboundMessage(steerText);
-          if (inboundSteer) {
-            return (
-              <div key={`steer-${idx}`} className="flex min-w-0 justify-end">
-                <div className="flex min-w-0 max-w-full justify-end sm:max-w-[85%]">
-                  <InboundMessageBubble message={inboundSteer} />
-                </div>
-              </div>
-            );
-          }
-          return (
-            <ChatHumanMessage key={`steer-${idx}`} person={person}>
-              <div
-                data-slot="turn-steer-message"
-                data-mine={person.isYou ? "true" : undefined}
-                className={chatBubbleClass(person.isYou)}
-              >
-                <CollapsibleMessageText>
-                  <p className="whitespace-pre-wrap break-words">{steerText}</p>
-                </CollapsibleMessageText>
-              </div>
-            </ChatHumanMessage>
-          );
-        })}
-      </>
-    );
-  }
-
-  return (
-    <div className="flex flex-col items-end gap-2 py-1">
-      {nonEmpty.map((steerText, idx) => {
-        const inboundSteer = resolveInboundMessage(steerText);
-        if (inboundSteer) {
-          return (
-            <div key={`steer-${idx}`} className="flex w-full justify-end">
-              <InboundMessageBubble message={inboundSteer} className="max-w-[85%]" />
-            </div>
-          );
+  // Text-only history has no sender at all: plain text is the owner's; anything carrying an
+  // inbound header (one crew message, or several messages folded together) is shown whole in
+  // the neutral group, never collapsed and never attributed (TON-332).
+  const rows = nonEmpty.map((steerText, idx) => {
+    if (legacySteerPresentation(steerText) === "group") {
+      return <SteerReceivedGroup key={`steer-${idx}`} text={steerText} />;
+    }
+    const bubble = (
+      <div
+        data-slot="turn-steer-message"
+        data-mine={person?.isYou ? "true" : undefined}
+        className={
+          person
+            ? chatBubbleClass(person.isYou)
+            : "max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
         }
-        return (
-          <div
-            key={`steer-${idx}`}
-            data-slot="turn-steer-message"
-            className="max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
-          >
-            <CollapsibleMessageText>
-              <p className="whitespace-pre-wrap break-words">{steerText}</p>
-            </CollapsibleMessageText>
-          </div>
-        );
-      })}
-    </div>
-  );
+      >
+        <CollapsibleMessageText>
+          <p className="whitespace-pre-wrap break-words">{steerText}</p>
+        </CollapsibleMessageText>
+      </div>
+    );
+    return person ? (
+      <ChatHumanMessage key={`steer-${idx}`} person={person}>
+        {bubble}
+      </ChatHumanMessage>
+    ) : (
+      <React.Fragment key={`steer-${idx}`}>{bubble}</React.Fragment>
+    );
+  });
+  return room ? <>{rows}</> : <div className="flex flex-col items-end gap-2 py-1">{rows}</div>;
 }

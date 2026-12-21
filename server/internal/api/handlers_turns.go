@@ -121,7 +121,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		// turn runs it waits on the server (202 queued) and is sent when that turn ends. A
 		// queued message keeps the thread's settings: per-send overrides apply to own turns only.
 		var qr turn.QueueResult
-		qr, err = s.coordinator.SendOrQueue(r.Context(), threadID, input)
+		qr, err = s.coordinator.SendOrQueue(s.withSteerSenderOf(r.Context(), r), threadID, input)
 		if err == nil && qr.Queued != nil {
 			writeJSON(w, http.StatusAccepted, struct {
 				Queued *protocol.QueuedMessage `json:"queued"`
@@ -130,7 +130,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		}
 		res = qr.SendResult
 	} else {
-		res, err = s.coordinator.SendOrSteer(r.Context(), threadID, input)
+		res, err = s.coordinator.SendOrSteer(s.withSteerSenderOf(r.Context(), r), threadID, input)
 	}
 	if err != nil {
 		writeSendTurnError(w, err)
@@ -437,6 +437,7 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, in.Attachments)
 	steerCtx := turn.WithSteerReplyTo(turn.WithSteerIntent(r.Context(), protocol.NormalizeTurnIntent(in.Intent)), replyTo)
+	steerCtx = s.withSteerSenderOf(steerCtx, r)
 	receipt, err := s.coordinator.SteerTurnWithAttachments(steerCtx, threadID, in.Text, in.Attachments)
 	if err != nil {
 		if errors.Is(err, turn.ErrTurnOwnerOnly) {

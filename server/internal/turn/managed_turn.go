@@ -81,6 +81,8 @@ type managedTurn struct {
 	// injected for steers so emitted turn_steered events carry ReplyTo with clean display text (TON-316).
 	steerReplyTos      map[string]*protocol.TurnReplyRef
 	steerReplyPrefixes map[string]string
+	// steerPersons marks steer ids a person sent (steer_sender.go), for turn_steered.FromPerson.
+	steerPersons map[string]bool
 	// Messages sent while the turn prepares its project checkout (cloning, fetching, creating
 	// the worktree): queued here and folded into the prompt once the repository is ready.
 	pendMu   sync.Mutex

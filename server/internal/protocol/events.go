@@ -65,6 +65,9 @@ type StreamEvent struct {
 	MergedSteerIDs []string         `json:"mergedSteerIds,omitempty"`
 	Attachments    []TurnAttachment `json:"attachments,omitempty"`
 	TS             string           `json:"ts,omitempty"`
+	// FromPerson (turn_steered): a person typed this steer (no Source). The transcript draws a
+	// steer as a person's message only when this is set or Source names a person (TON-332).
+	FromPerson bool `json:"fromPerson,omitempty"`
 
 	// thread_rewound
 	RemovedTurnIDs []string `json:"removedTurnIds,omitempty"`

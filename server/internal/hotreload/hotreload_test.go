@@ -23,6 +23,8 @@ type fakeTurnController struct {
 	activeTurns    map[string]string
 	steeredText    string
 	steeredIntent  protocol.TurnIntent
+	steeredSource  *protocol.MessageSource
+	steeredPerson  bool
 	steerDelay     time.Duration
 	btwDelay       time.Duration
 	cancelledID    string
@@ -73,6 +75,8 @@ func (f *fakeTurnController) SteerTurnWithAttachments(ctx context.Context, threa
 	}
 	f.steeredText = text
 	f.steeredIntent = turn.SteerIntentFrom(ctx)
+	f.steeredSource = turn.SteerSourceFrom(ctx)
+	f.steeredPerson = turn.SteerFromPersonFrom(ctx)
 	return protocol.SteerReceipt{SteerID: "steer-1", TurnID: turnID, Status: "queued"}, nil
 }
 
@@ -726,5 +730,46 @@ func TestPeerHubNoFixedClientTimeoutAndPreservesSteerIntent(t *testing.T) {
 	ans, err := hub.AskBtw(btwCtx, "thread-1", "status?", nil)
 	if err != nil || ans.Answer != "peer-answer" {
 		t.Fatalf("AskBtw: ans=%+v err=%v", ans, err)
+	}
+}
+
+// TON-332 M2: a steer forwarded to a draining older server keeps who sent it. Losing the source
+// made a crew message look like the owner's (or the owner's look like an inbound row).
+func TestPeerHubPreservesSteerSourceAndPerson(t *testing.T) {
+	dir, err := os.MkdirTemp("", "t618hr-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	ctrl := &fakeTurnController{activeTurns: map[string]string{"thread-1": "turn-1"}}
+	sockPath := filepath.Join(dir, "p-7332.sock")
+	drainSrv, err := StartDrainServer(sockPath, ctrl)
+	if err != nil {
+		t.Fatalf("StartDrainServer: %v", err)
+	}
+	defer drainSrv.Close()
+	hub := NewPeerHub(PeerHubConfig{Dir: dir})
+	defer hub.Close()
+	hub.DiscoverAndAttach(context.Background())
+
+	src := &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadID: "crew-1", ThreadCode: "TH-2783", Title: "Review"}
+	if _, err := hub.SteerTurn(turn.WithSteerSource(context.Background(), src, false), "thread-1", "[message from TH-2783 \"Review\"]\nbody", nil); err != nil {
+		t.Fatalf("crew SteerTurn: %v", err)
+	}
+	ctrl.mu.Lock()
+	gotSrc, gotPerson := ctrl.steeredSource, ctrl.steeredPerson
+	ctrl.mu.Unlock()
+	if gotSrc == nil || gotSrc.Kind != protocol.MessageSourceThread || gotSrc.ThreadCode != "TH-2783" || gotPerson {
+		t.Fatalf("crew steer forwarded as source=%+v person=%v", gotSrc, gotPerson)
+	}
+
+	if _, err := hub.SteerTurn(turn.WithSteerSource(context.Background(), nil, true), "thread-1", "[message from TH-9] copied by me", nil); err != nil {
+		t.Fatalf("owner SteerTurn: %v", err)
+	}
+	ctrl.mu.Lock()
+	gotSrc, gotPerson = ctrl.steeredSource, ctrl.steeredPerson
+	ctrl.mu.Unlock()
+	if gotSrc != nil || !gotPerson {
+		t.Fatalf("owner steer forwarded as source=%+v person=%v", gotSrc, gotPerson)
 	}
 }

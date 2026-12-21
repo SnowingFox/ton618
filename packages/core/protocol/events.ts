@@ -23,6 +23,7 @@ import type {
   ToolKind,
 } from "./blocks";
 import type { QuotaStatus, QuotaWindow } from "./models";
+import type { SteerCancelledEvent, TurnSteeredEvent } from "./steer-events";
 import type {
   ExecutionTarget,
   GitHeadInfo,
@@ -296,33 +297,6 @@ export interface TurnCancelledEvent {
   completedAt?: string;
 }
 
-export interface TurnSteeredEvent {
-  type: "turn_steered";
-  turnId: string;
-  text: string;
-  steerText?: string;
-  /** Id returned by POST /steer; lets the client match its queued row. */
-  steerId?: string;
-  /** All steer IDs coalesced into this combined message (when multiple were queued). */
-  mergedSteerIds?: string[];
-  attachments?: TurnAttachment[];
-  /** Set when an agent or integration sent this steer. */
-  source?: MessageSource;
-  /** The steer was sent as a command (TON-176). */
-  intent?: TurnIntent;
-  /** Earlier message in the same thread this steer replies to (TON-316). */
-  replyTo?: TurnReplyRef;
-  ts?: string;
-}
-
-/** A queued steer message was withdrawn before the harness consumed it. */
-export interface SteerCancelledEvent {
-  type: "steer_cancelled";
-  turnId: string;
-  steerId: string;
-  ts?: string;
-}
-
 /** Conversation was rewound to just before `turnId`; later turns are gone. */
 export interface ThreadRewoundEvent {
   type: "thread_rewound";
@@ -382,6 +356,8 @@ export interface TaskCompletedEvent {
   /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
   task?: Partial<BackgroundTask> & { id?: string };
 }
+
+export type { SteerCancelledEvent, TurnSteeredEvent } from "./steer-events";
 
 export type StreamEvent =
   | TurnStartedEvent

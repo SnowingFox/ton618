@@ -165,6 +165,9 @@ func TestOwnerSteerAndCrewMessageStayTwoSteerBlocks(t *testing.T) {
 		}
 	}
 	bc.mu.Unlock()
+	if len(live) == 2 && (!live[0].FromPerson || live[1].FromPerson) {
+		t.Fatalf("live: the owner's steer must carry fromPerson and the crew steer must not: %v / %v", live[0].FromPerson, live[1].FromPerson)
+	}
 	assertOwnerAndCrewSteers(t, "live turn_steered", humanText, crewText, human.Steer.SteerID, crew.Steer.SteerID,
 		func(i int) (string, string, []protocol.TurnAttachment, *protocol.MessageSource, []string) {
 			ev := live[i]
@@ -181,6 +184,9 @@ func TestOwnerSteerAndCrewMessageStayTwoSteerBlocks(t *testing.T) {
 		if b.Kind == protocol.BlockKindSteer && b.TurnID == rec.ID {
 			blocks = append(blocks, b)
 		}
+	}
+	if len(blocks) == 2 && (!blocks[0].FromPerson || blocks[1].FromPerson) {
+		t.Fatalf("reload: the owner's block must carry fromPerson and the crew block must not: %v / %v", blocks[0].FromPerson, blocks[1].FromPerson)
 	}
 	assertOwnerAndCrewSteers(t, "persisted steer blocks", humanText, crewText, human.Steer.SteerID, crew.Steer.SteerID,
 		func(i int) (string, string, []protocol.TurnAttachment, *protocol.MessageSource, []string) {

@@ -1,5 +1,4 @@
 import type { MessageSource, MessageSourceItem, MessageSourceKind } from "@ton618/core";
-import { hidesPersonText } from "./coalesced-steer-model";
 
 /**
  * A message a thread received from an agent or an integration rather than its owner:
@@ -194,13 +193,10 @@ function parseLegacy(text: string, hasFileAttachments = false): InboundMessage |
 }
 
 /**
- * Returns the inbound-message view of a turn or steer message, or `null` when a person typed
+ * Returns the inbound-message view of a turn or steer message, or `null` when the owner typed
  * it. Prefers the server's structured `source`; falls back to parsing the agent-facing header
- * so history written before `source` existed renders the same way. Header markers only count
- * at the very start of the text: a person's message that merely quotes or is followed by one
- * stays the person's. And a `source` never hides what a person wrote: text that starts with a
- * person's words before an inbound header (a coalesced steer, TON-332) is not drawn as the
- * one-line inbound row; split it with `splitCoalescedSteer` first.
+ * so history written before `source` existed renders the same way. Steers are classified first
+ * (`steerPresentation`, TON-332): only a single steer with a stored source reaches this row.
  */
 export function resolveInboundMessage(
   text: string,
@@ -209,7 +205,6 @@ export function resolveInboundMessage(
 ): InboundMessage | null {
   const legacy = parseLegacy(text ?? "", hasFileAttachments);
   if (!source) return legacy;
-  if (hidesPersonText(text ?? "", source)) return null;
 
   const base: InboundMessage = {
     kind: source.kind,

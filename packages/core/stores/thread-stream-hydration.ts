@@ -412,10 +412,11 @@ export function hydrateThreadState(
       const blk = blocksById[id];
       if (blk?.kind !== "steer") continue;
       if (blk.attachments && blk.attachments.length > 0) continue;
+      // Identified steers match by id only (TON-332 M4); turn + text is for legacy blocks.
       const textKey = `${blk.turnId}:${(blk.steerText || blk.text).trim()}`;
-      const cached =
-        (blk.steerId ? steerAttachmentsByKey[blk.steerId] : undefined) ??
-        steerAttachmentsByKey[textKey];
+      const cached = blk.steerId
+        ? steerAttachmentsByKey[blk.steerId]
+        : steerAttachmentsByKey[textKey];
       if (cached && cached.length > 0) {
         blocksById[id] = { ...blk, attachments: cached };
       }

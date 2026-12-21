@@ -403,15 +403,18 @@ export function reduceBlockEvent(
           if (list) mergedAtt.push(...list);
         }
       }
+      // An identified steer only takes attachments recorded for its own id: matching by turn +
+      // text would hand an earlier same-text steer's image to it (TON-332 M4). Text matching is
+      // kept for legacy events without a steer id.
+      const cachedAttachments = event.steerId
+        ? prev.steerAttachmentsByKey[event.steerId]
+        : prev.steerAttachmentsByKey[textKey];
       const resolvedAttachments =
         event.attachments && event.attachments.length > 0
           ? event.attachments
           : mergedAtt.length > 0
             ? mergedAtt
-            : (event.steerId
-                ? prev.steerAttachmentsByKey[event.steerId]
-                : undefined) ??
-              prev.steerAttachmentsByKey[textKey] ??
+            : cachedAttachments ??
               (existingSteer?.kind === "steer"
                 ? existingSteer.attachments
                 : undefined);
@@ -440,6 +443,10 @@ export function reduceBlockEvent(
         replyTo:
           event.replyTo ??
           (existingSteer?.kind === "steer" ? existingSteer.replyTo : undefined),
+        fromPerson:
+          event.fromPerson ||
+          (existingSteer?.kind === "steer" ? existingSteer.fromPerson : undefined) ||
+          undefined,
         createdAt: existingSteer?.createdAt ?? ts,
         updatedAt: ts,
       };

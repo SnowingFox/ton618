@@ -315,6 +315,7 @@ func synthesizeSteerBlocks(threadID string, blocks []protocol.ChatBlock, steerEv
 			Attachments: se.attachments,
 			Source:      se.source,
 			ReplyTo:     se.replyTo,
+			FromPerson:  se.fromPerson && se.source == nil,
 			CreatedAt:   se.createdAt,
 			UpdatedAt:   se.createdAt,
 		})
@@ -377,6 +378,7 @@ type turnSteerEvent struct {
 	attachments []protocol.TurnAttachment
 	source      *protocol.MessageSource
 	replyTo     *protocol.TurnReplyRef
+	fromPerson  bool
 	createdAt   string
 }
 
@@ -428,6 +430,7 @@ func scanTurnSteerEvents(rows pgx.Rows) ([]turnSteerEvent, error) {
 			Attachments []protocol.TurnAttachment `json:"attachments"`
 			Source      *protocol.MessageSource   `json:"source"`
 			ReplyTo     *protocol.TurnReplyRef    `json:"replyTo"`
+			FromPerson  bool                      `json:"fromPerson"`
 		}
 		if json.Unmarshal(rawPayload, &ev) == nil {
 			txt := strings.TrimSpace(ev.SteerText)
@@ -443,6 +446,7 @@ func scanTurnSteerEvents(rows pgx.Rows) ([]turnSteerEvent, error) {
 					attachments: ev.Attachments,
 					source:      ev.Source,
 					replyTo:     ev.ReplyTo,
+					fromPerson:  ev.FromPerson,
 					createdAt:   createdAt.UTC().Format(time.RFC3339Nano),
 				})
 			}
