@@ -9,7 +9,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { SettingsLayout } from "./settings-layout";
 import {
-  SETTINGS_PAGES, activeSettingsPage, settingsIndex, settingsNavigation, settingsScope,
+  SETTINGS_PAGES, activeSettingsPage, legacySettingsRedirect, settingsIndex, settingsNavigation, settingsScope,
 } from "./settings-registry";
 import { settingsWorkspace } from "./settings-workspace";
 import { monthlyBudgetKey } from "./usage/budget-store";
@@ -50,6 +50,20 @@ describe("Settings routes", () => {
     }
     expect(settingsScope("/settings/devboxes")).toBe("workspace");
     expect(activeSettingsPage("/settings/models-other")).toBeUndefined();
+  });
+
+  test("legacy links preserve the exact query and fragment and leave the callback alone", () => {
+    const search = "?installed=1&next=a%20b&next=%2Fsetup";
+    const hash = "#link%2Faccount";
+    for (const [from, to] of [
+      ["connectors", "integrations/lark"], ["devboxes", "machines"],
+      ["github", "integrations/github"], ["github-app", "integrations/github"],
+    ]) {
+      expect(legacySettingsRedirect({ pathname: `/settings/${from}/`, search, hash })).toEqual({
+        pathname: `/settings/${to}`, search, hash,
+      });
+    }
+    expect(legacySettingsRedirect({ pathname: "/settings/github-app/callback", search, hash })).toBeUndefined();
   });
 
   test("compact list keeps the originating scope without overriding a page's own scope", () => {

@@ -238,13 +238,19 @@ const ALIASES: Readonly<Record<string, string>> = {
   "/settings/connectors": "/settings/integrations/lark",
   "/settings/github": "/settings/integrations/github",
   "/settings/github-app": "/settings/integrations/github",
-  "/settings/github-app/callback": "/settings/integrations/github",
 };
+
+/** Rewrite only the pathname. Keep raw encoding, repeated parameters and anchors intact. */
+export function legacySettingsRedirect({ pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">) {
+  const target = ALIASES[pathname.replace(/\/+$/, "").toLowerCase()];
+  return target ? { pathname: target, search, hash } : undefined;
+}
 
 /** Nested integration pages and legacy URLs highlight their parent. */
 export function activeSettingsPage(pathname: string): SettingsPageEntry | undefined {
   const path = pathname.replace(/\/+$/, "").toLowerCase();
-  const target = ALIASES[path] ?? path;
+  // The callback must execute in place, even though it highlights Integrations.
+  const target = path === "/settings/github-app/callback" ? "/settings/integrations/github" : ALIASES[path] ?? path;
   return SETTINGS_PAGES.find((page) => target === page.path || target.startsWith(`${page.path}/`));
 }
 

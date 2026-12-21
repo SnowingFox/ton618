@@ -1,5 +1,5 @@
 import type * as React from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ArrowLeft, ChevronLeft } from "lucide-react";
 import { usePlatform } from "@ton618/core";
 import { cn } from "@ton618/ui";
@@ -25,7 +25,7 @@ import { ShortcutsSettings } from "./shortcuts-settings";
 import { UpdatesSettings } from "./updates-settings";
 import { UsageSettings } from "./usage-settings";
 import { SettingsNavigation } from "./settings-navigation";
-import { activeSettingsPage, settingsIndex, settingsScope } from "./settings-registry";
+import { activeSettingsPage, legacySettingsRedirect, settingsIndex, settingsScope } from "./settings-registry";
 import { SettingsScopeSwitcher } from "./settings-scope-switcher";
 import { useSettingsWorkspace } from "./settings-workspace";
 import { WorkspaceSettings } from "./workspace-settings";
@@ -34,6 +34,7 @@ export { activeSettingsPage } from "./settings-registry";
 
 export function SettingsLayout(): React.JSX.Element {
   const nav = useNavigation();
+  const location = useLocation();
   const platform = usePlatform();
   const compact = useMediaQuery(COMPACT_QUERY);
   const path = nav.pathname.toLowerCase().replace(/\/+$/, "");
@@ -41,6 +42,9 @@ export function SettingsLayout(): React.JSX.Element {
   const scope = settingsScope(nav.pathname, nav.searchParams.get("scope"));
   const page = activeSettingsPage(nav.pathname);
   const workspace = useSettingsWorkspace();
+  const redirect = legacySettingsRedirect(location);
+  if (redirect) return <Navigate to={redirect} replace />;
+
   const nested = page && path !== page.path;
   const wideContent = page?.slug === "usage" || page?.slug === "billing";
   const showList = compact && atIndex;
@@ -52,10 +56,11 @@ export function SettingsLayout(): React.JSX.Element {
   const paneKey = scope === "workspace" && path !== "/settings/github-app/callback"
     ? workspace.id
     : scope;
+  const { search, hash } = location;
   const routes = (
     <SettingsErrorBoundary key={paneKey} resetKey={nav.pathname}>
       <Routes>
-        <Route index element={<Navigate to={scope === "workspace" ? "workspace" : "general"} replace />} />
+        <Route index element={<Navigate to={{ pathname: scope === "workspace" ? "workspace" : "general", search, hash }} replace />} />
         <Route path="general" element={<GeneralSettings />} />
         <Route path="account" element={<AccountSettings />} />
         <Route path="workspace" element={<WorkspaceSettings />} />
@@ -68,19 +73,15 @@ export function SettingsLayout(): React.JSX.Element {
         <Route path="integrations/github" element={<GitHubIntegrationPage />} />
         <Route path="integrations/git-hosts" element={<GitHostsIntegrationPage />} />
         <Route path="integrations/lark" element={<LarkIntegrationPage />} />
-        <Route path="connectors" element={<Navigate to="/settings/integrations/lark" replace />} />
         <Route path="machines" element={<MachinesSettings />} />
-        <Route path="devboxes" element={<Navigate to="/settings/machines" replace />} />
         <Route path="git" element={<GitSettings />} />
         <Route path="api-keys" element={<ApiKeysSettings />} />
-        <Route path="github" element={<GitHubSettingsRedirect />} />
         <Route path="github-app/callback" element={<GitHubAppCallback />} />
-        <Route path="github-app" element={<Navigate to="/settings/integrations/github" replace />} />
         <Route path="usage" element={<UsageSettings />} />
         <Route path="billing" element={<BillingSettings />} />
         <Route path="diagnostics" element={<DiagnosticsSettings />} />
         <Route path="updates" element={<UpdatesSettings />} />
-        <Route path="*" element={<Navigate to="general" replace />} />
+        <Route path="*" element={<Navigate to={{ pathname: "general", search, hash }} replace />} />
       </Routes>
     </SettingsErrorBoundary>
   );
@@ -143,14 +144,4 @@ export function SettingsLayout(): React.JSX.Element {
       </div>
     </div>
   );
-}
-
-/**
- * Old /settings/github links (and a self-hosted app's setup URL, ?installed=1) land on the
- * GitHub integration page with their query.
- */
-function GitHubSettingsRedirect(): React.JSX.Element {
-  const nav = useNavigation();
-  const qs = nav.searchParams.toString();
-  return <Navigate to={`/settings/integrations/github${qs ? `?${qs}` : ""}`} replace />;
 }

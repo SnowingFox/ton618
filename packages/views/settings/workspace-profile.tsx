@@ -124,7 +124,7 @@ export function WorkspaceProfile({
           />
           <SettingsRow
             title="Allow private threads"
-            description="Private threads are visible only to their creator."
+            description="Only the creator and invited editors can see a private thread."
             control={!workspace ? <Skeleton className="h-4 w-7" /> : (
               <Switch
                 aria-label="Allow private threads"
