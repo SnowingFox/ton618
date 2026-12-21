@@ -1,6 +1,6 @@
 import * as React from "react";
-import { Check, ImagePlus, Shuffle } from "lucide-react";
-import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
+import { Check, ImagePlus, Shuffle, Sparkles } from "lucide-react";
+import { newId, type CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import {
   Button,
   Popover,
@@ -15,14 +15,9 @@ import {
   CAPTAIN_BACKGROUNDS,
   CaptainAvatar,
   captainAvatarRadius,
+  defaultCaptainAvatar,
 } from "./captain-avatar";
-import { PIXEL_FACE_GROUPS, PIXEL_FACES, getPixelFace } from "./pixel-faces";
-
-function pickOther<T>(items: readonly T[], current: (item: T) => boolean): T {
-  const pool = items.filter((item) => !current(item));
-  const from = pool.length > 0 ? pool : items;
-  return from[Math.floor(Math.random() * from.length)]!;
-}
+import { PIXEL_FACE_GROUPS, getPixelFace } from "./pixel-faces";
 
 function AvatarChoice({
   label,
@@ -68,11 +63,17 @@ export function AvatarEditor({
   avatar,
   name,
   onChange,
+  onMatchName,
+  matchingName,
+  onBackgroundChange,
   size = 72,
 }: {
   avatar: CaptainAvatarValue;
   name: string;
   onChange: (next: CaptainAvatarValue) => void;
+  onMatchName?: () => void;
+  matchingName?: boolean;
+  onBackgroundChange?: (color: string) => void;
   /** Avatar size in px (80 in New Workstream, 72 in New Captain, 48 in settings header). */
   size?: number;
 }): React.JSX.Element {
@@ -80,11 +81,9 @@ export function AvatarEditor({
   const selectedFace = avatar.kind === "pixel" ? getPixelFace(avatar.value) : undefined;
   const radius = captainAvatarRadius(size);
 
-  const shuffle = () => {
-    const face = pickOther(PIXEL_FACES, (f) => f === selectedFace);
-    const bg = pickOther(CAPTAIN_BACKGROUNDS, (b) => b.value === background);
-    onChange({ kind: "pixel", value: face.id, background: bg.value });
-  };
+  const byName = { ...defaultCaptainAvatar(name), background };
+  const matches = matchingName ?? (avatar.kind === "pixel" && avatar.value === byName.value);
+  const shuffle = () => onChange({ ...defaultCaptainAvatar(newId()), background });
 
   return (
     <Popover>
@@ -109,17 +108,25 @@ export function AvatarEditor({
         align="center"
         className="flat-overlay w-[358px] max-w-[calc(100vw-1rem)] max-h-[var(--available-height)] gap-4 overflow-y-auto p-3.5"
       >
-        {PIXEL_FACE_GROUPS.map(({ label, faces }, index) => (
+        <div className="flex items-center justify-between border-b-[0.5px] border-border-1 pb-2">
+          <Button
+            type="button"
+            variant={matches ? "soft" : "ghost"}
+            size="sm"
+            aria-pressed={matches}
+            onClick={onMatchName ?? (() => onChange(byName))}
+          >
+            {matches ? <Check aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
+            Match name
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={shuffle}>
+            <Shuffle aria-hidden="true" />
+            Shuffle
+          </Button>
+        </div>
+        {PIXEL_FACE_GROUPS.map(({ label, faces }) => (
           <div key={label} role="group" aria-label={label} className="flex flex-col gap-2">
-            <div className="flex items-center justify-between px-1 text-caption font-medium">
-              {label}
-              {index === 0 && (
-                <Button type="button" variant="ghost" size="xs" className="-mr-2" onClick={shuffle}>
-                  <Shuffle aria-hidden="true" />
-                  Shuffle
-                </Button>
-              )}
-            </div>
+            <span className="px-1 text-caption font-medium">{label}</span>
             <div className="grid grid-cols-8 gap-y-3 max-[368px]:grid-cols-4">
               {faces.map((face) => (
                 <AvatarChoice
@@ -150,7 +157,10 @@ export function AvatarEditor({
                 key={bg.id}
                 label={bg.label}
                 selected={background === bg.value}
-                onClick={() => onChange({ ...avatar, background: bg.value })}
+                onClick={() => onBackgroundChange
+                  ? onBackgroundChange(bg.value)
+                  : onChange({ ...avatar, background: bg.value })
+                }
               >
                 <span className="grid h-6 w-full place-items-center rounded-lg" style={{ background: bg.value }}>
                   {background === bg.value && <Check className="size-3.5 text-white" aria-hidden="true" />}

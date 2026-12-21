@@ -29,7 +29,6 @@ import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import {
   PIXEL_BACKGROUNDS,
-  PIXEL_FACES,
   PIXEL_GRID,
   getPixelFace,
   pixelBackground,
@@ -84,14 +83,15 @@ function hashString(input: string): number {
 }
 
 /**
- * Deterministic default avatar for a Bot (used until the user picks one). Seed it with the
- * bot id so renaming a bot does not change its face; the name works as a fallback.
+ * New drafts follow the name. Save the resulting seed so later renames keep
+ * the same drawing. Existing captains without a saved avatar use their ID.
  */
 export function defaultCaptainAvatar(seed: string): CaptainAvatarValue {
-  const h = hashString(seed || "captain");
-  const face = PIXEL_FACES[h % PIXEL_FACES.length]!;
-  const bg = PIXEL_BACKGROUNDS[(h >>> 8) % PIXEL_BACKGROUNDS.length]!;
-  return { kind: "pixel", value: face.id, background: bg.value };
+  const h = hashString(seed.trim().normalize("NFC") || "captain");
+  const value = `celestial:${h.toString(16).padStart(8, "0")}`;
+  // Midnight gives the full range of generated palettes a consistent contrast.
+  const bg = PIXEL_BACKGROUNDS[0]!;
+  return { kind: "pixel", value, background: bg.value };
 }
 
 /** Parse the lightness of an `oklch(L% …)` / hex color to choose glyph ink. */
@@ -177,6 +177,11 @@ export function CaptainAvatar({
   if (resolved.kind === "pixel") {
     const face = getPixelFace(resolved.value) ?? getPixelFace(fallback().value)!;
     content = <PixelFaceSvg face={face} size={size} />;
+  } else if (
+    resolved.kind === "image" &&
+    /^(?:data:image\/(?:png|jpeg|webp|gif|avif);base64,|\/api\/attachments\/[\w-]+$)/i.test(resolved.value)
+  ) {
+    content = <img src={resolved.value} alt="" className="size-full object-cover" />;
   } else if (resolved.kind === "emoji") {
     content = (
       <span

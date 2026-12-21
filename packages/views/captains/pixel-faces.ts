@@ -1,3 +1,5 @@
+import { generateCelestialSprite } from "./celestial-generator";
+
 /**
  * Original 16×16 sprites. The margin is part of each drawing, leaving extra
  * room for rings, flares and tails. Dots reveal the sky, 1–4 index the palette.
@@ -440,8 +442,21 @@ for (const [legacy, id] of Object.entries(legacyFaces)) {
   FACE_BY_ID.set(legacy, FACE_BY_ID.get(id)!);
 }
 
+// Share generated geometry across sidebar, chat and previews. Typing generates
+// transient seeds, so cap the cache independently of the permanent catalog.
+const generatedFaces = new Map<string, PixelFace>();
+
 export function getPixelFace(id: string | undefined | null): PixelFace | undefined {
-  return id ? FACE_BY_ID.get(id) : undefined;
+  if (!id) return undefined;
+  const known = FACE_BY_ID.get(id) ?? generatedFaces.get(id);
+  if (known) return known;
+  const match = /^celestial:([0-9a-f]{8})$/.exec(id);
+  if (!match) return undefined;
+
+  const face = compileSprite({ id, ...generateCelestialSprite(Number.parseInt(match[1]!, 16)) });
+  if (generatedFaces.size >= 128) generatedFaces.delete(generatedFaces.keys().next().value!);
+  generatedFaces.set(id, face);
+  return face;
 }
 
 /** Dark skies keep the sprites' highlights bright in both themes. */
