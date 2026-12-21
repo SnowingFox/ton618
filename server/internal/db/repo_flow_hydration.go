@@ -188,10 +188,16 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 		}
 		act := stepActivityOf(r.updated, issues[r.issueID], issueActivity[r.issueID], r.threadID, captainID, threads, threadActivity)
 		// Crew that set a `ton wake` comes back by itself, and crew that never finished a turn may
-		// not have started: the long window still applies to both.
-		assignee := issues[r.issueID].AssignedThreadID
-		if act.Quiet && (waking[r.threadID] || waking[assignee] || !(worked[r.threadID] || worked[assignee])) {
-			act.Quiet = false
+		// not have started: the long window still applies to both. Only the step's crew counts
+		// (its own thread and its issue's assignee, never the captain), the same set
+		// stepActivityOf watches.
+		if act.Quiet {
+			anyWaking, anyWorked := false, false
+			for _, tid := range stepCrewIDs(r.threadID, issues[r.issueID].AssignedThreadID, captainID) {
+				anyWaking = anyWaking || waking[tid]
+				anyWorked = anyWorked || worked[tid]
+			}
+			act.Quiet = !anyWaking && anyWorked
 		}
 		stepActivity[st.ID] = act
 		if a := afterByStep[st.ID]; len(a) > 0 {
@@ -268,10 +274,7 @@ func stepActivityOf(stepUpdated time.Time, iss protocol.Issue, issueEvent time.T
 		bump(issueEvent)
 	}
 	crew, released, waiting := 0, 0, 0
-	for i, tid := range []string{threadID, iss.AssignedThreadID} {
-		if tid == "" || tid == captainID || (i == 1 && tid == threadID) {
-			continue
-		}
+	for _, tid := range stepCrewIDs(threadID, iss.AssignedThreadID, captainID) {
 		th, ok := threads[tid]
 		if !ok {
 			continue
@@ -292,6 +295,18 @@ func stepActivityOf(stepUpdated time.Time, iss protocol.Issue, issueEvent time.T
 	// shorter window applies; crew waiting on the owner, and steps with no crew, keep the long one.
 	act.Quiet = crew > 0 && !act.Live && waiting == 0 && !act.Released
 	return act
+}
+
+// stepCrewIDs is a step's crew: its own thread and its issue's assignee, each once, never the
+// captain (it runs for many reasons, so its activity says nothing about this step).
+func stepCrewIDs(threadID, assigneeID, captainID string) []string {
+	var out []string
+	for _, tid := range []string{threadID, assigneeID} {
+		if tid != "" && tid != captainID && (len(out) == 0 || out[0] != tid) {
+			out = append(out, tid)
+		}
+	}
+	return out
 }
 
 // readyActivity starts a ready gate step's clock when its last predecessor moved (TON-350): the

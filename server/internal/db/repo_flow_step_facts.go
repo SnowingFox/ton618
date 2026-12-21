@@ -18,15 +18,22 @@ const flowStepJoinsSQL = `FROM flow_steps s
 	LEFT JOIN threads t ON t.id = s.thread_id
 	LEFT JOIN threads a ON a.id = i.assigned_thread_id`
 
+// issueClosedAtSQL is when issue i last became done or cancelled, from immutable evidence only: its
+// latest status_changed event into a closed status, else its creation when it was created closed
+// (no status event since). NULL when unknown. updated_at is never used: ordinary edits move it.
+const issueClosedAtSQL = `COALESCE(
+	(SELECT MAX(ie.created_at) FROM issue_events ie
+		WHERE ie.issue_id = i.id AND ie.kind = 'status_changed' AND ie.to_value IN ('done', 'cancelled')),
+	CASE WHEN NOT EXISTS (SELECT 1 FROM issue_events ie WHERE ie.issue_id = i.id AND ie.kind = 'status_changed')
+		THEN i.created_at END)`
+
 // stepPinStaleSQL: the step's open manual status was set by its captain or crew (never a person)
-// before its linked issue last closed. Only such a pin may be dropped; a person's pin, or one set
-// after the close, is a decision and stands.
+// before its linked issue last closed. Only such a pin may be dropped; a person's pin, one set
+// after the close, or one whose order against the close is unknown is a decision and stands.
 const stepPinStaleSQL = `(s.status_override IS NOT NULL AND s.status_override NOT IN ('done', 'cancelled')
 	AND i.status IN ('done', 'cancelled')
 	AND COALESCE((
-		SELECT e.actor_kind IN ('bot', 'thread') AND e.created_at < COALESCE((
-			SELECT MAX(ie.created_at) FROM issue_events ie
-			WHERE ie.issue_id = i.id AND ie.kind = 'status_changed' AND ie.to_value IN ('done', 'cancelled')), i.updated_at)
+		SELECT e.actor_kind IN ('bot', 'thread') AND e.created_at < ` + issueClosedAtSQL + `
 		FROM flow_events e
 		WHERE e.flow_id = s.flow_id AND e.step_key = s.key AND e.kind IN ('step_status', 'step_added')
 		ORDER BY e.created_at DESC LIMIT 1), FALSE))`
@@ -57,17 +64,21 @@ const stepFactColsSQL = `s.id AS sid, s.flow_id AS fid, s.status_override AS ov,
 	i.id AS iid, i.status AS ist, t.archived AS tarch, a.status AS ast`
 
 // flowAutoCloseBlockedSQL: a finished flow f stays open while a proposal waits, while it is an
-// open outcome's plan, or after a person reopened it until a step changed status since (title
-// and note edits never count).
+// open outcome's plan, or after a person reopened it until a step's shown status changed since.
+// Progress is event data only: an explicit step status change (set, cleared, added, removed), or
+// a status change on a linked issue whose step follows it (no pin, or a stale one). An issue
+// change hidden by a pin, and title or note edits, never count. Needs the steps CTE
+// (stepFactColsSQL) in scope.
 const flowAutoCloseBlockedSQL = `(
 	EXISTS (SELECT 1 FROM flow_proposals p WHERE p.flow_id = f.id AND p.state = 'pending')
 	OR EXISTS (SELECT 1 FROM outcomes o WHERE o.flow_id = f.id AND o.status NOT IN ('completed', 'stopped', 'dismissed'))
 	OR COALESCE((
 		SELECT r.actor_kind <> 'system'
 			AND NOT EXISTS (SELECT 1 FROM flow_events x WHERE x.flow_id = f.id AND x.created_at > r.created_at
-				AND x.kind IN ('step_status', 'step_added', 'step_removed'))
-			AND NOT EXISTS (SELECT 1 FROM flow_steps s2 JOIN issue_events ie ON ie.issue_id = s2.issue_id
-				WHERE s2.flow_id = f.id AND ie.kind = 'status_changed' AND ie.created_at > r.created_at)
+				AND x.kind IN ('step_status', 'step_added', 'step_removed', 'step_unpinned'))
+			AND NOT EXISTS (SELECT 1 FROM steps st JOIN issue_events ie ON ie.issue_id = st.iid
+				WHERE st.fid = f.id AND (st.ov IS NULL OR st.ps)
+				  AND ie.kind = 'status_changed' AND ie.created_at > r.created_at)
 		FROM flow_events r WHERE r.flow_id = f.id AND r.kind = 'state_changed' AND r.to_value = 'active'
 		ORDER BY r.created_at DESC LIMIT 1), FALSE))`
 
@@ -133,15 +144,16 @@ func (d *DB) threadsWithFinishedTurn(ctx context.Context, threadIDs []string) (m
 }
 
 // flowNudgesDelivered returns, per flow and step key, when ton618 last delivered an idle nudge
-// to the captain (TON-350 L2). A claim still in flight ("claimed") is not a delivery; rows older
-// binaries wrote (empty from_value) were written with their delivery.
+// to the captain (TON-350 L2). Only a "delivered" record counts: a claim still in flight, a wake
+// that was refused, and rows older binaries wrote (empty marker, delivery unknown) do not. Every
+// step_idle row still spends its window (ClaimFlowIdleNudges).
 func (d *DB) flowNudgesDelivered(ctx context.Context, flowIDs []string) (map[string]time.Time, error) {
 	out := make(map[string]time.Time)
 	if len(flowIDs) == 0 {
 		return out, nil
 	}
 	rows, err := d.pool.Query(ctx, `SELECT flow_id, step_key, MAX(created_at) FROM flow_events
-		WHERE flow_id = ANY($1) AND kind = 'step_idle' AND from_value IN ('', 'delivered')
+		WHERE flow_id = ANY($1) AND kind = 'step_idle' AND from_value = 'delivered'
 		GROUP BY flow_id, step_key`, flowIDs)
 	if err != nil {
 		return nil, fmt.Errorf("load delivered flow nudges: %w", err)

@@ -233,11 +233,21 @@ func TestSettleFlowGuards(t *testing.T) {
 		t.Fatalf("a person's close stands: %+v %v", res, err)
 	}
 
-	// The sweep's candidates: a captain pin made stale behind ton618's back (a raw write closing
-	// the issue later) is one; flows a guard keeps open, and a person's close, are not.
+	// The sweep's candidates: a captain pin made stale behind ton618's back (an older writer that
+	// closed the issue and recorded the close, but did not settle) is one; a bare status write
+	// with no close event is not evidence of a close, so that pin stands (v2 M1). Flows a guard
+	// keeps open, and a person's close, are never candidates.
 	iss := fx.issue("Behind the back", protocol.IssueStatusInProgress)
 	stale := fx.flow("Stale pin", []db.FlowStepInput{{Key: "x", Title: "X", IssueID: iss.ID, Status: "in_progress"}, {Key: "y", Title: "Y"}})
-	if _, err := fx.store.Pool().Exec(fx.ctx, `UPDATE issues SET status = 'done', updated_at = NOW() + interval '1 second' WHERE id = $1`, iss.ID); err != nil {
+	if _, err := fx.store.Pool().Exec(fx.ctx, `UPDATE issues SET status = 'done' WHERE id = $1`, iss.ID); err != nil {
+		t.Fatal(err)
+	}
+	if fx.candidate(stale.ID) {
+		t.Error("a raw status write with no close event made the pin stale")
+	}
+	if _, err := fx.store.Pool().Exec(fx.ctx, `INSERT INTO issue_events (id, issue_id, workspace_id, kind, actor_kind, from_value, to_value, created_at)
+		VALUES ($1, $2, $3, 'status_changed', 'user', 'in_progress', 'done', NOW() + interval '1 second')`,
+		uuid.NewString(), iss.ID, db.DefaultWorkspaceID); err != nil {
 		t.Fatal(err)
 	}
 	if !fx.candidate(stale.ID) {

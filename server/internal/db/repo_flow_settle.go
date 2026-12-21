@@ -52,8 +52,19 @@ type FlowSettleResult struct {
 func (r FlowSettleResult) Changed() bool { return len(r.Unpinned) > 0 || r.Closed || r.Reopened }
 
 // SettleFlow brings one flow up to date under its row lock (waiting at most
-// flowSettleLockTimeout; ErrFlowBusy when someone else holds it). See the rules above.
+// flowSettleLockTimeout; ErrFlowBusy when someone else holds it). See the rules above. The sweep
+// uses it; follow-ups after a committed write use settleFlowNow, which never waits.
 func (d *DB) SettleFlow(ctx context.Context, flowID string) (FlowSettleResult, error) {
+	return d.settleFlow(ctx, flowID, false)
+}
+
+// settleFlowNow is SettleFlow without waiting for the flow row: when anyone holds it, it returns
+// ErrFlowBusy at once and the sweep settles the flow later (TON-350 review v2 M6).
+func (d *DB) settleFlowNow(ctx context.Context, flowID string) (FlowSettleResult, error) {
+	return d.settleFlow(ctx, flowID, true)
+}
+
+func (d *DB) settleFlow(ctx context.Context, flowID string, nowait bool) (FlowSettleResult, error) {
 	var res FlowSettleResult
 	ctx = WithIssueActor(ctx, flowSystemActor)
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -64,8 +75,12 @@ func (d *DB) SettleFlow(ctx context.Context, flowID string) (FlowSettleResult, e
 	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+flowSettleLockTimeout+"'"); err != nil {
 		return res, err
 	}
+	lock := `SELECT workspace_id, state FROM flows WHERE id = $1 FOR UPDATE`
+	if nowait {
+		lock += ` NOWAIT`
+	}
 	var wsID, state string
-	if err := tx.QueryRow(ctx, `SELECT workspace_id, state FROM flows WHERE id = $1 FOR UPDATE`, flowID).Scan(&wsID, &state); err != nil {
+	if err := tx.QueryRow(ctx, lock, flowID).Scan(&wsID, &state); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
 			return res, ErrFlowBusy
@@ -164,21 +179,31 @@ type FlowSettledFunc func(flowID string, res FlowSettleResult)
 func (d *DB) SetOnFlowSettled(fn FlowSettledFunc) { d.onFlowSettled.Store(&fn) }
 
 // settleFlowsAfterIssueStatus settles the issue's flows when its status entered or left done or
-// cancelled. Best effort and bounded: the issue change already committed, so this follow-up gets
-// its own short deadline (never the caller's cancellation, never longer than
-// flowSettleTimeout); a busy or failed flow is left to the sweep.
+// cancelled. Best effort, after the issue change committed: it never waits for a flow someone
+// else holds (busy flows go to the sweep), never returns an error, and stops before the next flow
+// once the caller is gone or flowSettleTimeout passed. A settle already running finishes on its
+// own short deadline, so the caller's cancellation never leaves half a transaction behind.
 func (d *DB) settleFlowsAfterIssueStatus(ctx context.Context, issueID string, before, after protocol.IssueStatus) {
 	if before == after || (!isClosedIssueStatus(before) && !isClosedIssueStatus(after)) {
 		return
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowSettleTimeout)
 	defer cancel()
-	d.SettleFlowsForIssue(sctx, issueID)
+	d.settleFlowsForIssue(sctx, ctx, issueID, true)
 }
 
 // SettleFlowsForIssue settles every flow with a step linked to issueID and reports the changed
 // ones to the SetOnFlowSettled callback. It stops when ctx ends.
 func (d *DB) SettleFlowsForIssue(ctx context.Context, issueID string) {
+	d.settleFlowsForIssue(ctx, ctx, issueID, false)
+}
+
+// settleFlowsForIssue runs settles under ctx and stops before the next flow once ctx or caller
+// ends. nowait: never wait for a busy flow (follow-ups after a committed write).
+func (d *DB) settleFlowsForIssue(ctx, caller context.Context, issueID string, nowait bool) {
 	rows, err := d.pool.Query(ctx, `SELECT DISTINCT flow_id FROM flow_steps WHERE issue_id = $1`, issueID)
 	if err != nil {
 		log.Printf("flows: settle after issue %s: %v", issueID, err)
@@ -193,17 +218,21 @@ func (d *DB) SettleFlowsForIssue(ctx context.Context, issueID string) {
 	}
 	rows.Close()
 	for _, id := range ids {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || caller.Err() != nil {
 			return
 		}
-		d.settleAndNotify(ctx, id)
+		d.settleAndNotify(ctx, id, nowait)
 	}
 }
 
 // settleAndNotify settles one flow and tells the SetOnFlowSettled callback when it changed. A
 // busy flow is skipped quietly: the sweep catches it up.
-func (d *DB) settleAndNotify(ctx context.Context, flowID string) {
-	res, err := d.SettleFlow(ctx, flowID)
+func (d *DB) settleAndNotify(ctx context.Context, flowID string, nowait bool) {
+	settle := d.SettleFlow
+	if nowait {
+		settle = d.settleFlowNow
+	}
+	res, err := settle(ctx, flowID)
 	if err != nil {
 		if !errors.Is(err, ErrFlowBusy) && ctx.Err() == nil {
 			log.Printf("flows: settle %s: %v", flowID, err)
@@ -222,9 +251,12 @@ func (d *DB) commitAndSettleFlow(ctx context.Context, tx pgx.Tx, flowID string) 
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	if ctx.Err() != nil {
+		return nil // the caller is gone; the sweep settles it
+	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowSettleTimeout)
 	defer cancel()
-	d.settleAndNotify(sctx, flowID)
+	d.settleAndNotify(sctx, flowID, true)
 	return nil
 }
 
