@@ -22,6 +22,7 @@ import {
   outcomeCommandGoal,
 } from "./outcome-command";
 import { AttachmentThumbnails, InlineHighlightedText } from "./turn-attachments";
+import { TurnReplyHeader } from "./turn-reply-header";
 
 function resolveSteerPerson(
   room: ChatRoom,
@@ -155,6 +156,15 @@ export function TurnSteerBlockRow({
         timestamp={timestamp}
         timestampTooltip={timestampTooltip}
         timestampIso={steer.createdAt || undefined}
+        replyHeader={
+          steer.replyTo ? (
+            <TurnReplyHeader
+              threadId={threadId}
+              replyTo={steer.replyTo}
+              align={person.isYou ? "end" : "start"}
+            />
+          ) : undefined
+        }
       >
         <div
           data-slot="turn-steer-message"
@@ -182,6 +192,14 @@ export function TurnSteerBlockRow({
 
   return (
     <div className="flex flex-col items-end gap-1 py-1.5">
+      {steer.replyTo && (
+        <TurnReplyHeader
+          threadId={threadId}
+          replyTo={steer.replyTo}
+          align="end"
+          className="mb-0 max-w-[85%]"
+        />
+      )}
       <div
         data-slot="turn-steer-message"
         className={cn(

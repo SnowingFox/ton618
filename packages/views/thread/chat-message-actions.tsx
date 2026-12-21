@@ -35,6 +35,10 @@ import {
   copyText,
   toast,
 } from "@ton618/ui";
+import {
+  formatReplyPreview,
+  requestFocusComposer,
+} from "../composer/composer-reply-banner";
 import { useChatRoom } from "../workstreams/chat-presentation";
 import { ChatTraceDialog } from "./chat-trace-dialog";
 
@@ -46,6 +50,8 @@ export interface ChatMessageActionsProps {
   /** Per-bubble reaction key (e.g. "user", "assistant", or "assistant:<blockId>"). */
   messageKey?: string;
   text: string;
+  /** Display name of the bubble's sender (used for structured reply references, TON-316). */
+  senderName?: string;
   isMine?: boolean;
   readOnly?: boolean;
   onEdit?: () => void;
@@ -71,6 +77,7 @@ export function ChatMessageActions({
   turnId,
   messageKey = DEFAULT_REACTION_MESSAGE_KEY,
   text,
+  senderName,
   isMine = false,
   readOnly = false,
   onEdit,
@@ -81,7 +88,7 @@ export function ChatMessageActions({
   timestampIso,
   showTimestamp = false,
 }: ChatMessageActionsProps): React.JSX.Element {
-  const restoreDraft = useComposerStore((state) => state.restoreDraft);
+  const setReplyTo = useComposerStore((state) => state.setReplyTo);
   const reactionsQuery = useTurnReactions(threadId, turnId);
   const reactionMutation = useSetTurnReaction();
   const me = useAuthMe({ staleTime: 60_000 });
@@ -104,6 +111,7 @@ export function ChatMessageActions({
   }, [reactionsQuery.data?.reactions, messageKey, viewerId]);
   const isPendingTurn = isOptimisticTurnId(turnId);
   const canReact = !readOnly && !isPendingTurn && !isMine;
+  const canReply = !readOnly && !isPendingTurn;
   const popupOpen = reactOpen || menuOpen;
 
   const toggleReaction = (emoji: string) => {
@@ -123,13 +131,19 @@ export function ChatMessageActions({
   };
 
   const reply = () => {
-    const quote = text
-      .trim()
-      .split("\n")
-      .map((line) => (line ? `> ${line}` : ">"))
-      .join("\n");
-    restoreDraft(threadId, `${quote}\n\n`);
-    toast.success("Quote added to composer");
+    if (!canReply) return;
+    const resolvedSender =
+      senderName?.trim() ||
+      (messageKey === "user"
+        ? (isMine ? me.data?.name?.trim() || "You" : "Member")
+        : captainName?.trim() || room?.captain.name?.trim() || "Assistant");
+    setReplyTo(threadId, {
+      turnId,
+      messageKey,
+      senderName: resolvedSender,
+      preview: formatReplyPreview(text, "Attachment"),
+    });
+    requestFocusComposer(threadId);
   };
 
   const copyLink = async () => {
@@ -212,23 +226,25 @@ export function ChatMessageActions({
             </Popover>
           ) : null}
 
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Reply to message"
-                  onClick={reply}
-                  className="text-muted-foreground-2 hover:text-foreground"
-                />
-              }
-            >
-              <Reply aria-hidden="true" />
-            </TooltipTrigger>
-            <TooltipContent side="top">Reply</TooltipContent>
-          </Tooltip>
+          {canReply ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Reply to message"
+                    onClick={reply}
+                    className="text-muted-foreground-2 hover:text-foreground"
+                  />
+                }
+              >
+                <Reply aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent side="top">Reply</TooltipContent>
+            </Tooltip>
+          ) : null}
 
           <Tooltip>
             <TooltipTrigger
@@ -284,10 +300,12 @@ export function ChatMessageActions({
               <Ellipsis aria-hidden="true" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align={isMine ? "end" : "start"} className="w-44 flat-overlay">
-              <DropdownMenuItem onClick={reply}>
-                <Reply className="size-3.5" />
-                Reply
-              </DropdownMenuItem>
+              {canReply ? (
+                <DropdownMenuItem onClick={reply}>
+                  <Reply className="size-3.5" />
+                  Reply
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem onClick={() => void copyMessage()}>
                 <Copy className="size-3.5" />
                 Copy message

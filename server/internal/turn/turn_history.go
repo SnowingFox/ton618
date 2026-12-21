@@ -200,6 +200,17 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 		onFin(threadID)
 	}
 
+	var rewoundReplyTo *protocol.TurnReplyRef
+	if targetTurn.ReplyTo != nil {
+		removedSet := make(map[string]bool, len(removedIDs))
+		for _, rid := range removedIDs {
+			removedSet[rid] = true
+		}
+		if !removedSet[targetTurn.ReplyTo.TurnID] {
+			rewoundReplyTo = cloneTurnReplyRef(targetTurn.ReplyTo)
+		}
+	}
+
 	return protocol.RewindTurnResult{
 		ThreadID:       threadID,
 		TurnID:         turnID,
@@ -209,6 +220,7 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 		Attachments:    RewoundAttachments(targetTurn.Attachments),
 		PlanMode:       targetTurn.PlanMode,
 		Intent:         targetTurn.Intent,
+		ReplyTo:        rewoundReplyTo,
 	}, nil
 }
 
@@ -374,6 +386,11 @@ func (c *Coordinator) EditTurn(
 	// 5. Broadcast updated thread snapshot and launch the replacement turn.
 	c.broadcastThreadSnapshot(ctx, threadID)
 
+	if input.ReplyTo == nil && targetTurn.ReplyTo != nil {
+		if ref, err := c.store.GetTurn(ctx, targetTurn.ReplyTo.TurnID); err == nil && ref.ThreadID == threadID {
+			input.ReplyTo = cloneTurnReplyRef(targetTurn.ReplyTo)
+		}
+	}
 	input.Message = newMessage
 	return c.StartTurn(ctx, threadID, input)
 }

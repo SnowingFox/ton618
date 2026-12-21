@@ -10,6 +10,7 @@ import {
   type ModelCatalogEntry,
   type PermissionMode,
   type TurnAttachment,
+  type TurnReplyRef,
 } from "@ton618/core";
 import { cn, toast } from "@ton618/ui";
 import {
@@ -29,6 +30,7 @@ import {
   ComposerAttachmentStrip,
 } from "./composer-attachments";
 import { ComposerEditorSurface } from "./composer-editor-surface";
+import { ComposerReplyShell, useComposerReply } from "./composer-reply-banner";
 import {
   hasLeadingPlanToken,
   prependLeadingPlanToken,
@@ -89,6 +91,9 @@ export interface ComposerCardProps {
   attachments?: TurnAttachment[];
   onAddAttachment?: (attachment: TurnAttachment) => void;
   onRemoveAttachment?: (id: string) => void;
+  /** Controlled reply target; omit to read per-thread `replyToByThread` from `useComposerStore`. */
+  replyTo?: TurnReplyRef | null;
+  onClearReplyTo?: () => void;
   autoFocus?: boolean;
   /**
    * A side thread's composer (TON-163): the harness is its parent's and can't change, the turn
@@ -156,6 +161,8 @@ export function ComposerCard({
   attachments = [],
   onAddAttachment,
   onRemoveAttachment,
+  replyTo: replyToProp,
+  onClearReplyTo,
   autoFocus = false,
   sideThread = false,
   showContextUsage = true,
@@ -163,6 +170,7 @@ export function ComposerCard({
 }: ComposerCardProps): React.JSX.Element {
   const { threadId: routeThreadId } = useParams<{ threadId?: string }>();
   const resolvedThreadId = threadId !== undefined ? threadId : routeThreadId;
+  const replyKey = resolvedThreadId || draftKey || null;
   const nav = useNavigation();
   const enterToSend = useThemeStore((s) => s.enterToSend);
   const favorites = useComposerStore((s) => s.favorites);
@@ -185,6 +193,7 @@ export function ComposerCard({
   const models = modelsQuery.data;
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const slashMenuRef = React.useRef<HTMLDivElement>(null);
+  const { replyTo, clearReply } = useComposerReply(replyKey, textareaRef, replyToProp, onClearReplyTo);
 
   const [caretPos, setCaretPos] = React.useState(0);
   const [lightboxId, setLightboxId] = React.useState<string | null>(null);
@@ -488,6 +497,12 @@ export function ComposerCard({
       return;
     }
 
+    if (event.key === "Escape" && replyTo && !value.trim()) {
+      event.preventDefault();
+      clearReply();
+      return;
+    }
+
     const isModEnter =
       event.key === "Enter" && (event.metaKey || event.ctrlKey);
     const isPlainEnter =
@@ -519,7 +534,7 @@ export function ComposerCard({
     primaryControl,
   });
 
-  return (
+  const card = (
     <div
       data-slot="composer-card"
       data-plan-mode={hasPlanText || undefined}
@@ -533,7 +548,7 @@ export function ComposerCard({
         // the fast duration on ease-out-quint; instant under reduced motion.
         "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-[var(--composer-surface,var(--card))] shadow-composer transition-[border-color,box-shadow] duration-fast ease-out-quint focus-within:border-(--focus-border) focus-within:shadow-(--sh-composer-focus) motion-reduce:transition-none",
         "max-sm:rounded-2xl",
-        className,
+        !replyTo && className,
       )}
     >
       {/* Hidden file picker for "+" attach button */}
@@ -651,5 +666,13 @@ export function ComposerCard({
         onRemove={canRemoveAttachments ? intake.remove : undefined}
       />
     </div>
+  );
+
+  if (!replyTo) return card;
+
+  return (
+    <ComposerReplyShell replyTo={replyTo} onClear={clearReply} className={className}>
+      {card}
+    </ComposerReplyShell>
   );
 }

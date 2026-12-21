@@ -1,5 +1,5 @@
 import * as React from "react";
-import { X } from "lucide-react";
+import { Reply, X } from "lucide-react";
 import {
   useAuthMe,
   useWithdrawQueuedMessage,
@@ -293,6 +293,7 @@ export function ChatHumanMessage({
   timestamp,
   timestampTooltip,
   timestampIso,
+  replyHeader,
   children,
   actions,
   reactions,
@@ -302,6 +303,7 @@ export function ChatHumanMessage({
   timestamp?: string;
   timestampTooltip?: string;
   timestampIso?: string;
+  replyHeader?: React.ReactNode;
   children: React.ReactNode;
   actions?: React.ReactNode;
   reactions?: React.ReactNode;
@@ -324,6 +326,7 @@ export function ChatHumanMessage({
               <MessageOriginMark via={origin.via} where={origin.where} />
             </div>
           )}
+          {replyHeader}
           <div
             data-slot="chat-bubble-anchor"
             className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-end"
@@ -363,6 +366,7 @@ export function ChatHumanMessage({
         />
       </span>
       <div className="col-start-2 row-start-2 flex min-w-0 flex-col items-start">
+        {replyHeader}
         <div
           data-slot="chat-bubble-anchor"
           className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-start"
@@ -523,12 +527,28 @@ export function QueuedMessages({
               </div>
               {group.map((q) => (
                 <div key={q.id} className="group/queued flex min-w-0 items-start gap-1">
-                  <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-caption text-foreground/85 line-clamp-3">
-                    {stripConnectorMetadata(q.message) ||
-                      (q.attachments?.length
-                        ? `${q.attachments.length} attachment${q.attachments.length > 1 ? "s" : ""}`
-                        : "")}
-                  </p>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    {q.replyTo && (
+                      <div
+                        data-slot="queued-reply-ref"
+                        className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-3"
+                      >
+                        <Reply className="size-3 shrink-0" aria-hidden="true" />
+                        <span className="shrink-0 font-medium text-muted-foreground-2">
+                          {q.replyTo.senderName}
+                        </span>
+                        {q.replyTo.preview ? (
+                          <span className="min-w-0 truncate">{q.replyTo.preview}</span>
+                        ) : null}
+                      </div>
+                    )}
+                    <p className="min-w-0 whitespace-pre-wrap break-words text-caption text-foreground/85 line-clamp-3">
+                      {stripConnectorMetadata(q.message) ||
+                        (q.attachments?.length
+                          ? `${q.attachments.length} attachment${q.attachments.length > 1 ? "s" : ""}`
+                          : "")}
+                    </p>
+                  </div>
                   {canWithdraw && (
                     <Tooltip>
                       <TooltipTrigger

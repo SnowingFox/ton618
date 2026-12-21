@@ -77,6 +77,10 @@ type managedTurn struct {
 	steerSourceOrder []*protocol.MessageSource
 	// steerIntents maps a steer id to the command it was sent as (TON-176), like steerSources.
 	steerIntents map[string]protocol.TurnIntent
+	// steerReplyTos & steerReplyPrefixes track structured reply references and prompt prefixes
+	// injected for steers so emitted turn_steered events carry ReplyTo with clean display text (TON-316).
+	steerReplyTos      map[string]*protocol.TurnReplyRef
+	steerReplyPrefixes map[string]string
 	// Messages sent while the turn prepares its project checkout (cloning, fetching, creating
 	// the worktree): queued here and folded into the prompt once the repository is ready.
 	pendMu   sync.Mutex
@@ -115,6 +119,8 @@ func (m *managedTurn) forgetSteerSource(steerID string, src *protocol.MessageSou
 	m.steerMu.Lock()
 	delete(m.steerSources, steerID)
 	delete(m.steerIntents, steerID)
+	delete(m.steerReplyTos, steerID)
+	delete(m.steerReplyPrefixes, steerID)
 	if src != nil {
 		for i, existing := range m.steerSourceOrder {
 			if existing == src {
@@ -188,6 +194,59 @@ func (m *managedTurn) steerSource(steerID string, merged []string) *protocol.Mes
 		}
 	}
 	return nil
+}
+
+func (m *managedTurn) rememberSteerReplyTo(steerID string, replyTo *protocol.TurnReplyRef, promptPrefix string) {
+	if m == nil || replyTo == nil || strings.TrimSpace(steerID) == "" {
+		return
+	}
+	m.steerMu.Lock()
+	if m.steerReplyTos == nil {
+		m.steerReplyTos = make(map[string]*protocol.TurnReplyRef)
+	}
+	m.steerReplyTos[steerID] = cloneTurnReplyRef(replyTo)
+	if promptPrefix != "" {
+		if m.steerReplyPrefixes == nil {
+			m.steerReplyPrefixes = make(map[string]string)
+		}
+		m.steerReplyPrefixes[steerID] = promptPrefix
+	}
+	m.steerMu.Unlock()
+}
+
+func (m *managedTurn) steerReplyTo(steerID string, merged []string) *protocol.TurnReplyRef {
+	if m == nil {
+		return nil
+	}
+	m.steerMu.Lock()
+	defer m.steerMu.Unlock()
+	if ref := m.steerReplyTos[strings.TrimSpace(steerID)]; ref != nil {
+		return cloneTurnReplyRef(ref)
+	}
+	for _, id := range merged {
+		if ref := m.steerReplyTos[strings.TrimSpace(id)]; ref != nil {
+			return cloneTurnReplyRef(ref)
+		}
+	}
+	return nil
+}
+
+func (m *managedTurn) steerReplyPrefixesFor(steerID string, merged []string) []string {
+	if m == nil {
+		return nil
+	}
+	m.steerMu.Lock()
+	defer m.steerMu.Unlock()
+	var out []string
+	if p := m.steerReplyPrefixes[strings.TrimSpace(steerID)]; p != "" {
+		out = append(out, p)
+	}
+	for _, id := range merged {
+		if p := m.steerReplyPrefixes[strings.TrimSpace(id)]; p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (m *managedTurn) markLaunched() {

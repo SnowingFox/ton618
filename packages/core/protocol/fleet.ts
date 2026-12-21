@@ -432,6 +432,8 @@ export interface RewindTurnResult {
   planMode?: boolean;
   /** The rewound message was a command (TON-176): it goes back as `/outcomes new <goal>`. */
   intent?: TurnIntent;
+  /** The rewound message replied to an earlier surviving turn (TON-316). */
+  replyTo?: import("./targets").TurnReplyRef;
 }
 
 export interface BtwQuestionInput {

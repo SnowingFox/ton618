@@ -76,6 +76,7 @@ type QueuedMessage struct {
 	Attachments  []TurnAttachment `json:"attachments,omitempty"`
 	Source       *MessageSource   `json:"source,omitempty"`
 	Intent       TurnIntent       `json:"intent,omitempty"`
+	ReplyTo      *TurnReplyRef    `json:"replyTo,omitempty"`
 	CreatedAt    string           `json:"createdAt"`
 }
 

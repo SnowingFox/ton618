@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowUp, ImageIcon, Pencil, X } from "lucide-react";
-import type { ChatBlock, TurnAttachment } from "@ton618/core";
+import type { ChatBlock, TurnAttachment, TurnReplyRef } from "@ton618/core";
 import { Pressable,
   TextShimmer,
   Tooltip,
@@ -17,6 +17,8 @@ export interface QueuedSteer {
   id: string;
   text: string;
   attachments?: TurnAttachment[];
+  /** Earlier message this steer replies to (TON-316). */
+  replyTo?: TurnReplyRef;
   /** Turn the message was sent into. */
   turnId: string | null;
   /** How many identical steers that turn already had when this one was queued. */
@@ -40,13 +42,17 @@ export interface QueuedSteer {
  * concatenated attachments) so they are delivered together instead of one by one.
  */
 export function mergeQueuedSteers(
-  items: readonly Pick<QueuedSteer, "text" | "attachments">[],
-): { text: string; attachments?: TurnAttachment[] } {
+  items: readonly Pick<QueuedSteer, "text" | "attachments" | "replyTo">[],
+): { text: string; attachments?: TurnAttachment[]; replyTo?: TurnReplyRef } {
   const texts = items
     .map((item) => item.text.trim())
     .filter((t) => t.length > 0);
   const attachments: TurnAttachment[] = [];
+  let replyTo: TurnReplyRef | undefined;
   for (const item of items) {
+    if (!replyTo && item.replyTo) {
+      replyTo = item.replyTo;
+    }
     if (item.attachments && item.attachments.length > 0) {
       attachments.push(...item.attachments);
     }
@@ -54,6 +60,7 @@ export function mergeQueuedSteers(
   return {
     text: texts.join("\n\n"),
     attachments: attachments.length > 0 ? attachments : undefined,
+    ...(replyTo ? { replyTo } : {}),
   };
 }
 

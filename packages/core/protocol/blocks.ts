@@ -1,4 +1,4 @@
-import type { MessageSource, TurnAttachment, TurnIntent, TurnUsage } from "./targets";
+import type { MessageSource, TurnAttachment, TurnIntent, TurnReplyRef, TurnUsage } from "./targets";
 
 export type HarnessId = "claude-code" | "codex" | "opencode";
 
@@ -270,6 +270,8 @@ export interface SteerBlock extends ChatBlockBase {
   source?: MessageSource;
   /** The steer was sent as a command (TON-176: `/outcomes new` while a turn runs). */
   intent?: TurnIntent;
+  /** Earlier message in the same thread this steer replies to (TON-316). */
+  replyTo?: TurnReplyRef;
 }
 
 export interface ErrorBlock extends ChatBlockBase {

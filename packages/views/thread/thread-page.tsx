@@ -140,6 +140,7 @@ function ThreadPageContent({
   const addAttachment = useComposerStore((s) => s.addAttachment);
   const removeAttachment = useComposerStore((s) => s.removeAttachment);
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
+  const clearReplyTo = useComposerStore((s) => s.clearReplyTo);
   const setActiveWorkspaceTab = useThreadWorkspaceStore((s) => s.setActiveTab);
 
   const d = useThreadDerived({ threadId, isBotRoute, detail, stream });
@@ -512,6 +513,7 @@ function ThreadPageContent({
                         if (threadId) {
                           clearDraft(threadId);
                           clearAttachments(threadId);
+                          clearReplyTo(threadId);
                         }
                       }}
                       displayUsageTotals={d.displayUsageTotals}

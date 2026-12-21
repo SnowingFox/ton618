@@ -111,9 +111,9 @@ func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, inpu
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
 	}
-	steerCtx := WithSteerIntent(WithSender(ctx, input.UserID), input.Intent)
+	steerCtx := WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo)
 	atts := c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
-	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, atts, input.Source, input.Intent); ok {
+	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	if !c.canSteer(ctx, threadID) {
@@ -145,6 +145,7 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 		Attachments:  input.Attachments,
 		Source:       input.Source,
 		Intent:       input.Intent,
+		ReplyTo:      cloneTurnReplyRef(input.ReplyTo),
 	}, thread.WorkspaceID)
 	if err != nil {
 		return QueueResult{}, err
@@ -366,7 +367,7 @@ func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
 		}
 		src = &cp
 	}
-	in := StartTurnInput{UserID: head.SenderUserID, Source: src, Intent: head.Intent}
+	in := StartTurnInput{UserID: head.SenderUserID, Source: src, Intent: head.Intent, ReplyTo: cloneTurnReplyRef(head.ReplyTo)}
 	parts := make([]string, 0, len(run))
 	for _, q := range run {
 		if t := strings.TrimSpace(q.Message); t != "" {
