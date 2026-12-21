@@ -43,7 +43,7 @@ export function SharedContext() {
     <div className={styles.layer}>
       <h3 className={styles.label}>Shared context</h3>
       <div className={styles.context}>
-        <ContextPills title="Captain Drive" items={["Specs", "Plans", "Renders", "Reports"]} />
+        <ContextPills title="Captain Drive" items={["Briefs", "Plans", "Renders", "Reports"]} />
         <div>
           <h4 className={styles.label}>Connectors &amp; tools</h4>
           <TooltipProvider>

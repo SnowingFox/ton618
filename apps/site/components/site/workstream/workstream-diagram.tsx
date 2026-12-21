@@ -6,9 +6,9 @@ import { SharedContext } from "./shared-context"
 import styles from "./workstream.module.css"
 
 const teammates = [
-  { name: "Priya", role: "Engineer", color: "bg-[#f7d8c2] text-[#713c2a]" },
-  { name: "Jon", role: "Designer", color: "bg-[#c6e5df] text-[#24524f]" },
-  { name: "Marcus", role: "PM", color: "bg-[#ded9f8] text-[#493a77]" },
+  { name: "Priya", role: "Engineer", portrait: "/images/priya.webp" },
+  { name: "Jon", role: "Designer", portrait: "/images/jon.webp" },
+  { name: "Marcus", role: "PM", portrait: "/images/marcus.webp" },
 ]
 
 function Teammates() {
@@ -16,11 +16,17 @@ function Teammates() {
     <div className={styles.layer}>
       <h3 className={styles.label}>Teammates</h3>
       <ul className="grid grid-cols-3 gap-1.5 sm:gap-3 min-[800px]:px-[11px]">
-        {teammates.map(({ name, role, color }) => (
+        {teammates.map(({ name, role, portrait }) => (
           <li key={name} className="relative flex flex-col items-center rounded-[10px] border border-border-2 bg-card px-1 py-2.5 sm:flex-row sm:gap-2 sm:px-3">
-            <span aria-hidden className={`mb-1 grid size-6 place-items-center rounded-full text-[12px] font-semibold sm:mb-0 ${color}`}>
-              {name[0]}
-            </span>
+            <img
+              src={portrait}
+              alt=""
+              width={24}
+              height={24}
+              loading="lazy"
+              decoding="async"
+              className="mb-1 size-6 shrink-0 rounded-full object-cover ring-[0.5px] ring-border-2 sm:mb-0"
+            />
             <span className="font-[550]">{name}</span>
             <span className="text-[12px] text-muted-foreground sm:text-[13px]">{role}</span>
             <span aria-hidden className={styles.wire}><span /></span>
