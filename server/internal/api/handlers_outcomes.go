@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -76,8 +75,6 @@ func writeOutcomeError(w http.ResponseWriter, err error, notFound string) {
 	switch {
 	case db.IsOutcomeValidationError(err):
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
-	case errors.Is(err, db.ErrOutcomeOpen):
-		writeError(w, http.StatusConflict, "outcome_open", "this captain already has an open outcome; complete or stop it first")
 	case db.IsFlowValidationError(err):
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 	default:

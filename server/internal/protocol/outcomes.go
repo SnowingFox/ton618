@@ -51,7 +51,7 @@ const (
 	OutcomeDismissed OutcomeStatus = "dismissed"
 )
 
-// OpenOutcomeStatuses are tracked and not closed (a captain has at most one; proposals don't count).
+// OpenOutcomeStatuses are tracked and not closed (proposals don't count).
 var OpenOutcomeStatuses = []OutcomeStatus{
 	OutcomeScoping, OutcomeAwaitingApproval, OutcomeRunning, OutcomeMetMonitoring, OutcomePausedBudget, OutcomePaused,
 }

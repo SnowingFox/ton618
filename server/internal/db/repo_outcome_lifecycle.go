@@ -66,9 +66,9 @@ func (d *DB) UpdateOutcome(ctx context.Context, outcomeID string, u OutcomeUpdat
 }
 
 func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u OutcomeUpdate) error {
-	var ws, captainID, status string
-	if err := tx.QueryRow(ctx, `SELECT workspace_id, captain_id, status FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
-		Scan(&ws, &captainID, &status); err != nil {
+	var ws string
+	if err := tx.QueryRow(ctx, `SELECT workspace_id FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
+		Scan(&ws); err != nil {
 		return mapNotFound(err)
 	}
 	sets := []string{"updated_at = NOW()"}
@@ -211,11 +211,6 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		if !protocol.IsValidOutcomeStatus(next) {
 			return outcomeInvalid("unknown status %q", next)
 		}
-		if protocol.IsOpenOutcome(next) && !protocol.IsOpenOutcome(protocol.OutcomeStatus(status)) {
-			if err := ensureNoOpenOutcome(ctx, tx, captainID, outcomeID); err != nil {
-				return err
-			}
-		}
 		set("status", string(next))
 		if protocol.IsClosedOutcome(next) {
 			sets = append(sets, "closed_at = COALESCE(closed_at, NOW())")
@@ -224,9 +219,6 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE outcomes SET `+strings.Join(sets, ", ")+` WHERE id = $1`, args...); err != nil {
-		if isUniqueViolation(err) {
-			return ErrOutcomeOpen
-		}
 		return fmt.Errorf("update outcome: %w", err)
 	}
 	// Keep any pending unified approval request payload in sync with updated goal/proof/machine/models fields (TON-226).

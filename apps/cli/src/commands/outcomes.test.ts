@@ -386,6 +386,32 @@ describe('ton outcomes', () => {
     expect(stripAnsi(output.stdout)).toContain('OC-1');
   });
 
+  test('ton outcomes lists multiple open outcomes on the same captain (TON-336)', async () => {
+    const second: Outcome = {
+      ...OUTCOME,
+      id: 'oc-2',
+      code: 'OC-2',
+      title: 'Clear review queue',
+      metric: 'Open in_review issues',
+      unit: '',
+      current: 12,
+      target: 5,
+      status: 'paused_budget',
+      budget: { oneTimeUsd: 15, totalUsd: 15, spentUsd: 15.5, leftUsd: 0, approved: true },
+    };
+    const { runtime, output } = createTestRuntime(({ method, path }) => {
+      if (method === 'GET' && path === '/api/outcomes') return { body: [OUTCOME, second] };
+      return { status: 404, body: { message: 'not found' } };
+    });
+    expect(await runCli(['node', 'ton', 'outcomes', '--ai'], '/repo', runtime)).toBe(0);
+    const plain = stripAnsi(output.stdout);
+    expect(plain).toContain('OC-1');
+    expect(plain).toContain('PR required-CI p90');
+    expect(plain).toContain('OC-2');
+    expect(plain).toContain('Open in_review issues');
+    expect(plain).toContain('paused · budget');
+  });
+
   test('a refused decision surfaces the server message', async () => {
     const { runtime, output } = createTestRuntime(() => ({
       status: 403, body: { code: 'forbidden', message: "agents can't decide on outcomes; the owner confirms on the card" },

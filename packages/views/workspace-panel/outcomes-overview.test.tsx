@@ -1,0 +1,293 @@
+import { describe, expect, test } from "bun:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import {
+  CoreProvider,
+  createDefaultQueryClient,
+  queryKeys,
+  type FleetSummary,
+  type Outcome,
+  type PlatformAdapter,
+} from "@ton618/core";
+import { TooltipProvider } from "@ton618/ui";
+import { WebNavigationProvider } from "../navigation/web";
+import { CaptainsCanvas } from "../outcomes/captains-page";
+import { needsYouItems } from "../thread/needs-you-ask-model";
+import { OutcomesSummaryRow, OutcomesTab, outcomeDecisions } from "./outcomes-tab";
+
+const PLATFORM: PlatformAdapter = {
+  isDesktop: false,
+  os: "web",
+  apiBaseUrl: "http://127.0.0.1:1",
+  wsBaseUrl: "ws://127.0.0.1:1",
+  openExternal: () => undefined,
+};
+
+const AT = "2026-12-21T10:00:00Z";
+
+function makeOutcome(over: Partial<Outcome>): Outcome {
+  return {
+    id: over.id ?? over.code ?? "oc-1",
+    code: "OC-1",
+    captainId: "cap-1",
+    title: "Keep required CI under 5 minutes",
+    metric: "PR required-CI p90",
+    unit: "min",
+    direction: "lower",
+    kind: "one_time",
+    baseline: 7.9,
+    target: 5,
+    current: 6.4,
+    weekChange: -1.5,
+    progress: 0.52,
+    status: "running",
+    budget: {
+      oneTimeUsd: 40,
+      totalUsd: 40,
+      spentUsd: 12,
+      leftUsd: 28,
+      approved: true,
+    },
+    tasks: [],
+    readings: [],
+    links: [],
+    createdAt: AT,
+    updatedAt: AT,
+    canManage: true,
+    ...over,
+  };
+}
+
+function renderWithOutcomes(outcomes: Outcome[], node: React.ReactElement): string {
+  const client = createDefaultQueryClient();
+  client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "all" }), outcomes);
+  client.setQueryData(queryKeys.outcomes.list({ status: "open" }), outcomes);
+  return renderToStaticMarkup(
+    <MemoryRouter>
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <WebNavigationProvider>
+          <TooltipProvider>{node}</TooltipProvider>
+        </WebNavigationProvider>
+      </CoreProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe("Overview OutcomesSummaryRow with multiple open outcomes (TON-336)", () => {
+  test("hides section when there are no open outcomes", () => {
+    const html = renderWithOutcomes(
+      [makeOutcome({ id: "oc-1", code: "OC-1", status: "completed" })],
+      <OutcomesSummaryRow captainId="cap-1" onOpen={() => undefined} />,
+    );
+    expect(html).toBe("");
+  });
+
+  test("renders singular Outcome header and 1 row for a single open outcome", () => {
+    const html = renderWithOutcomes(
+      [makeOutcome({ id: "oc-1", code: "OC-1", metric: "PR required-CI p90" })],
+      <OutcomesSummaryRow captainId="cap-1" onOpen={() => undefined} />,
+    );
+    expect(html).toContain('data-slot="outcomes-overview"');
+    expect(html).toContain(">Outcome<");
+    expect(html).toContain('data-outcome="OC-1"');
+    expect(html).toContain("PR required-CI p90");
+    expect(html).toContain("spent $12 of $40");
+  });
+
+  test("renders Outcomes count and every open outcome row while excluding closed and proposed outcomes", () => {
+    const oc1 = makeOutcome({
+      id: "oc-1",
+      code: "OC-1",
+      metric: "PR required-CI p90",
+      current: 6.4,
+      target: 5,
+      unit: "min",
+      status: "running",
+      updatedAt: "2026-12-21T10:00:00Z",
+    });
+    const oc2 = makeOutcome({
+      id: "oc-2",
+      code: "OC-2",
+      metric: "Open in_review issues",
+      current: 19,
+      target: 5,
+      unit: "issues",
+      status: "paused_budget",
+      budget: {
+        oneTimeUsd: 15,
+        totalUsd: 15,
+        spentUsd: 16,
+        leftUsd: 0,
+        approved: true,
+        pendingRequest: { id: "req-b2", oneTimeUsd: 20, requestedAt: AT },
+      },
+      tasks: [
+        { key: "t1", title: "Triage", status: "done" },
+        { key: "t2", title: "Review", status: "in_progress" },
+      ],
+      updatedAt: "2026-12-21T11:00:00Z",
+    });
+    const oc3Proposed = makeOutcome({
+      id: "oc-3",
+      code: "OC-3",
+      metric: "Proposed only",
+      status: "proposed",
+    });
+    const oc4Closed = makeOutcome({
+      id: "oc-4",
+      code: "OC-4",
+      metric: "Completed goal",
+      status: "completed",
+    });
+
+    const html = renderWithOutcomes(
+      [oc1, oc2, oc3Proposed, oc4Closed],
+      <OutcomesSummaryRow captainId="cap-1" onOpen={() => undefined} />,
+    );
+    expect(html).toContain(">Outcomes<");
+    expect(html).toContain(">2<");
+    expect(html).toContain('data-outcome="OC-1"');
+    expect(html).toContain('data-outcome="OC-2"');
+    expect(html).toContain("PR required-CI p90");
+    expect(html).toContain("Open in_review issues");
+    expect(html).toContain("1/2 plan");
+    expect(html).toContain("Paused · budget");
+    expect(html).not.toContain('data-outcome="OC-3"');
+    expect(html).not.toContain('data-outcome="OC-4"');
+  });
+});
+
+describe("OutcomesTab with multiple open outcomes (TON-336)", () => {
+  test("renders cards for every open outcome and keeps Track a goal visible", () => {
+    const oc1 = makeOutcome({ id: "oc-1", code: "OC-1", metric: "PR required-CI p90" });
+    const oc2 = makeOutcome({ id: "oc-2", code: "OC-2", metric: "Open in_review issues", unit: "issues", current: 12, target: 3 });
+    const html = renderWithOutcomes(
+      [oc1, oc2],
+      <OutcomesTab captainId="cap-1" focus={null} onFocus={() => undefined} />,
+    );
+    expect(html).toContain("PR required-CI p90");
+    expect(html).toContain("Open in_review issues");
+    expect(html).toContain('data-slot="outcomes-track-goal"');
+    expect(html).toContain("Track a goal");
+  });
+});
+
+describe("Needs you with multiple outcomes having pending decisions (TON-336)", () => {
+  test("outcomeDecisions and needsYouItems surface every pending decision across multiple outcomes", () => {
+    const oc1 = makeOutcome({
+      id: "oc-1",
+      code: "OC-1",
+      title: "CI speed",
+      metric: "PR required-CI p90",
+      status: "paused_budget",
+      budget: {
+        oneTimeUsd: 20,
+        totalUsd: 20,
+        spentUsd: 22,
+        leftUsd: 0,
+        approved: true,
+        pendingRequest: { id: "req-paused", oneTimeUsd: 20, requestedAt: AT, threadId: "cap-1", turnId: "turn-1" },
+      },
+    });
+    const oc2 = makeOutcome({
+      id: "oc-2",
+      code: "OC-2",
+      title: "Clear review queue",
+      metric: "in_review issues",
+      status: "proposed",
+      budget: { oneTimeUsd: 0, totalUsd: 0, spentUsd: 0, leftUsd: 0, approved: false },
+      pendingApproval: {
+        id: "req-approve-2",
+        tiers: [{ oneTimeUsd: 15, label: "Full", suggested: true }],
+        requestedAt: AT,
+        threadId: "cap-1",
+        turnId: "turn-2",
+      },
+    });
+    const oc3 = makeOutcome({
+      id: "oc-3",
+      code: "OC-3",
+      title: "Drop flaky tests",
+      metric: "Flaky tests",
+      status: "met_monitoring",
+      pendingCompletion: { summary: "Down to 0 flakes", at: AT },
+    });
+
+    const decisions = outcomeDecisions([oc1, oc2, oc3]);
+    expect(decisions.map((d) => `${d.code}:${d.kind}`)).toEqual([
+      "OC-1:paused",
+      "OC-2:approve",
+      "OC-3:complete",
+    ]);
+    expect(decisions[0]?.card).toEqual({ threadId: "cap-1", turnId: "turn-1" });
+    expect(decisions[1]?.card).toEqual({ threadId: "cap-1", turnId: "turn-2" });
+
+    const dockItems = needsYouItems({ outcomes: decisions });
+    expect(dockItems).toHaveLength(3);
+    expect(new Set(dockItems.map((i) => i.key)).size).toBe(3);
+    expect(dockItems.map((i) => i.title)).toEqual([
+      "PR required-CI p90: paused, budget used up",
+      "Approve goal: Clear review queue",
+      "Flaky tests: ready to complete",
+    ]);
+  });
+});
+
+describe("CaptainsCanvas shows every open outcome on a captain card (TON-336)", () => {
+  test("renders both open outcomes under the same captain", () => {
+    const client = createDefaultQueryClient();
+    const fleet: FleetSummary = {
+      captains: [
+        {
+          id: "cap-1",
+          code: "TH-1",
+          workspaceId: "ws-1",
+          targetId: "tgt-1",
+          cwd: "/tmp",
+          title: "Ops",
+          harness: "claude-code",
+          modelKey: "claude-opus-5-5",
+          routeId: "magpie",
+          effort: "high",
+          status: "idle",
+          isCaptain: true,
+          createdAt: AT,
+          updatedAt: AT,
+          lastActivityAt: AT,
+          crewCount: 0,
+          openCrewCount: 0,
+          needsYou: false,
+        },
+      ],
+      threads: [],
+      totalThreads: 1,
+      workingCount: 0,
+      waitingCount: 0,
+      needsAttentionCount: 0,
+      idleCount: 1,
+      activeTasks: [],
+    };
+    const outcomes = [
+      makeOutcome({ id: "oc-1", code: "OC-1", metric: "PR required-CI p90" }),
+      makeOutcome({ id: "oc-2", code: "OC-2", metric: "Open in_review issues", unit: "issues", current: 10, target: 3 }),
+    ];
+    client.setQueryData(queryKeys.fleet.summary(), fleet);
+    client.setQueryData(queryKeys.outcomes.list({ status: "open" }), outcomes);
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+          <WebNavigationProvider>
+            <TooltipProvider>
+              <CaptainsCanvas />
+            </TooltipProvider>
+          </WebNavigationProvider>
+        </CoreProvider>
+      </MemoryRouter>,
+    );
+    expect(html.match(/data-slot="captain-canvas-outcome"/g)?.length).toBe(2);
+    expect(html).toContain("PR required-CI p90");
+    expect(html).toContain("Open in_review issues");
+  });
+});

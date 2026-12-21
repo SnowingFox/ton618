@@ -420,10 +420,13 @@ export function CaptainsCanvas(): React.JSX.Element {
     return map;
   }, [fleet.data]);
 
-  const outcomeByCaptain = React.useMemo(() => {
-    const map = new Map<string, Outcome>();
-    for (const o of outcomes.data ?? []) {
-      if (isOpenOutcome(o.status) && o.status !== "proposed" && !map.has(o.captainId)) map.set(o.captainId, o);
+  const outcomesByCaptain = React.useMemo(() => {
+    const map = new Map<string, Outcome[]>();
+    for (const o of sortOutcomes(outcomes.data ?? [])) {
+      if (!isOpenOutcome(o.status) || o.status === "proposed") continue;
+      const list = map.get(o.captainId) ?? [];
+      list.push(o);
+      map.set(o.captainId, list);
     }
     return map;
   }, [outcomes.data]);
@@ -456,7 +459,7 @@ export function CaptainsCanvas(): React.JSX.Element {
           key={c.id}
           captain={c}
           crew={crewByCaptain.get(c.id) ?? []}
-          outcome={outcomeByCaptain.get(c.id)}
+          outcomes={outcomesByCaptain.get(c.id) ?? []}
         />
       ))}
     </div>
@@ -466,11 +469,11 @@ export function CaptainsCanvas(): React.JSX.Element {
 function CaptainCanvasCard({
   captain,
   crew,
-  outcome,
+  outcomes,
 }: {
   captain: CaptainCard;
   crew: readonly FleetThreadStatus[];
-  outcome?: Outcome;
+  outcomes: readonly Outcome[];
 }): React.JSX.Element {
   const working = captain.status === "running";
   const shown = crew.slice(0, CANVAS_CREW);
@@ -504,23 +507,28 @@ function CaptainCanvasCard({
         </span>
       </AppLink>
 
-      {outcome && (
-        <AppLink
-          to={`/captains/outcomes/${encodeURIComponent(outcome.code || outcome.id)}`}
-          data-slot="captain-canvas-outcome"
-          className="mx-3 mb-2 flex min-w-0 items-center gap-2 rounded-md bg-secondary/55 px-2.5 py-1.5 text-caption transition-colors hover:bg-secondary"
-        >
-          <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
-          <span className="min-w-0 truncate text-muted-foreground-1">{outcome.metric}</span>
-          <span className="ml-auto shrink-0 font-medium text-foreground tabular-nums">
-            {formatMetricValue(outcome.current, outcome.unit)}
-          </span>
-          {outcome.target != null && (
-            <span className="shrink-0 text-muted-foreground-3 tabular-nums">
-              → {formatMetricValue(outcome.target, outcome.unit)}
-            </span>
-          )}
-        </AppLink>
+      {outcomes.length > 0 && (
+        <div className="mx-3 mb-2 flex flex-col gap-1">
+          {outcomes.map((outcome) => (
+            <AppLink
+              key={outcome.id}
+              to={`/captains/outcomes/${encodeURIComponent(outcome.code || outcome.id)}`}
+              data-slot="captain-canvas-outcome"
+              className="flex min-w-0 items-center gap-2 rounded-md bg-secondary/55 px-2.5 py-1.5 text-caption transition-colors hover:bg-secondary"
+            >
+              <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <span className="min-w-0 truncate text-muted-foreground-1">{outcome.metric}</span>
+              <span className="ml-auto shrink-0 font-medium text-foreground tabular-nums">
+                {formatMetricValue(outcome.current, outcome.unit)}
+              </span>
+              {outcome.target != null && (
+                <span className="shrink-0 text-muted-foreground-3 tabular-nums">
+                  → {formatMetricValue(outcome.target, outcome.unit)}
+                </span>
+              )}
+            </AppLink>
+          ))}
+        </div>
       )}
 
       <div className="flex flex-col border-t-[0.5px] border-border-1 py-1">

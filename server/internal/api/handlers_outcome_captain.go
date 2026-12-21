@@ -75,9 +75,9 @@ func (s *Server) outcomeGateMessage(ctx context.Context, st db.OutcomeState) (st
 }
 
 // outcomeCrewGate refuses crew work for an outcome that may not spend: checks explicit --outcome
-// references (including proposed outcomes), --flow plan references, and issues linked to the
-// outcome's plan flow, using live spend checks (TON-288). Any non-ErrNotFound DB lookup error is
-// returned so callers fail closed (503) rather than bypassing the budget gate.
+// references (including proposed outcomes), --flow plan references, and issues linked to any
+// non-closed outcome's plan flow, using live spend checks (TON-288). Any non-ErrNotFound DB lookup
+// error is returned so callers fail closed (503) rather than bypassing the budget gate.
 func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef, outcomeRef, issueID string) (string, error) {
 	if s.db == nil || captainID == "" {
 		return "", nil
@@ -86,6 +86,20 @@ func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef, outcom
 	outcomeRef = strings.TrimSpace(outcomeRef)
 	issueID = strings.TrimSpace(issueID)
 	if flowRef == "" && outcomeRef == "" && issueID == "" {
+		return "", nil
+	}
+	checked := map[string]bool{}
+	checkList := func(list []db.OutcomeState) (string, error) {
+		for _, st := range list {
+			if checked[st.Outcome.ID] {
+				continue
+			}
+			checked[st.Outcome.ID] = true
+			msg, err := s.outcomeGateMessage(ctx, st)
+			if err != nil || msg != "" {
+				return msg, err
+			}
+		}
 		return "", nil
 	}
 	if outcomeRef != "" {
@@ -98,44 +112,8 @@ func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef, outcom
 			if !errors.Is(err, db.ErrNotFound) {
 				return "", err
 			}
-		} else {
-			msg, gErr := s.outcomeGateMessage(ctx, st)
-			if gErr != nil || msg != "" {
-				return msg, gErr
-			}
-		}
-	}
-	if flowRef == "" && issueID == "" {
-		return "", nil
-	}
-	st, err := s.db.GetOpenOutcomeForCaptainSpendCheck(ctx, captainID)
-	if err != nil {
-		if !errors.Is(err, db.ErrNotFound) {
-			return "", err
-		}
-	} else if st.FlowID != "" {
-		belongs := false
-		if flowRef != "" {
-			f, fErr := s.db.GetFlow(ctx, st.Outcome.WorkspaceID, flowRef)
-			if fErr != nil {
-				if !errors.Is(fErr, db.ErrNotFound) {
-					return "", fErr
-				}
-			} else if f.ID == st.FlowID {
-				belongs = true
-			}
-		}
-		if !belongs && issueID != "" {
-			ok, iErr := s.db.FlowHasIssue(ctx, st.FlowID, issueID)
-			if iErr != nil {
-				return "", iErr
-			}
-			if ok {
-				belongs = true
-			}
-		}
-		if belongs {
-			return s.outcomeGateMessage(ctx, st)
+		} else if msg, gErr := checkList([]db.OutcomeState{st}); gErr != nil || msg != "" {
+			return msg, gErr
 		}
 	}
 	if flowRef != "" {
@@ -151,28 +129,23 @@ func (s *Server) outcomeCrewGate(ctx context.Context, captainID, flowRef, outcom
 					return "", fErr
 				}
 			} else {
-				pst, oErr := s.db.GetNonClosedOutcomeForCaptainByFlow(ctx, captainID, f.ID)
+				list, oErr := s.db.ListNonClosedOutcomesForCaptainByFlow(ctx, captainID, f.ID)
 				if oErr != nil {
-					if !errors.Is(oErr, db.ErrNotFound) {
-						return "", oErr
-					}
-				} else {
-					msg, gErr := s.outcomeGateMessage(ctx, pst)
-					if gErr != nil || msg != "" {
-						return msg, gErr
-					}
+					return "", oErr
+				}
+				if msg, gErr := checkList(list); gErr != nil || msg != "" {
+					return msg, gErr
 				}
 			}
 		}
 	}
 	if issueID != "" {
-		pst, iErr := s.db.GetNonClosedOutcomeForCaptainByIssue(ctx, captainID, issueID)
+		list, iErr := s.db.ListNonClosedOutcomesForCaptainByIssue(ctx, captainID, issueID)
 		if iErr != nil {
-			if !errors.Is(iErr, db.ErrNotFound) {
-				return "", iErr
-			}
-		} else {
-			return s.outcomeGateMessage(ctx, pst)
+			return "", iErr
+		}
+		if msg, gErr := checkList(list); gErr != nil || msg != "" {
+			return msg, gErr
 		}
 	}
 	return "", nil
@@ -188,28 +161,31 @@ func (s *Server) isAgentRequest(r *http.Request) bool {
 	return p.Kind == auth.PrincipalLocalOwner && strings.TrimSpace(r.Header.Get(ActingThreadHeader)) != ""
 }
 
-// outcomeThreadGate checks whether sending to an existing non-captain thread linked to an outcome
-// is blocked by that outcome's status or live budget (TON-288). Returns ("", err) on DB errors so
-// callers fail closed instead of bypassing the gate.
+// outcomeThreadGate checks whether sending to an existing non-captain thread linked to one or more
+// non-closed outcomes is blocked by any of those outcomes' status or live budget (TON-288).
+// Returns ("", err) on DB errors so callers fail closed instead of bypassing the gate.
 func (s *Server) outcomeThreadGate(ctx context.Context, th protocol.Thread) (string, error) {
 	if s.db == nil || th.ID == "" || th.IsCaptain {
 		return "", nil
 	}
-	oid, err := s.db.OutcomeForThread(ctx, th.ID)
+	oids, err := s.db.OutcomesForThread(ctx, th.ID)
 	if err != nil {
 		return "", err
 	}
-	if oid == "" {
+	if len(oids) == 0 {
 		return "", nil
 	}
-	st, err := s.db.GetOutcomeForSpendCheck(ctx, oid)
+	list, err := s.db.GetOutcomesForSpendCheck(ctx, oids)
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return "", nil
-		}
 		return "", err
 	}
-	return s.outcomeGateMessage(ctx, st)
+	for _, st := range list {
+		msg, err := s.outcomeGateMessage(ctx, st)
+		if err != nil || msg != "" {
+			return msg, err
+		}
+	}
+	return "", nil
 }
 
 // enforceOutcomeGate writes the fail-closed HTTP response for an outcome gate evaluation:
@@ -238,10 +214,10 @@ func (s *Server) enforceOutcomeThreadGate(w http.ResponseWriter, r *http.Request
 	return s.enforceOutcomeGate(w, msg, err)
 }
 
-// linkCrewToOutcome records a crew thread that works for its captain's open outcome (TON-185):
-// one started on the outcome's plan flow (it also links through the flow step), or one named
-// explicitly with --outcome. Any other crew of the captain is not the outcome's and never counts
-// toward its budget (TON-169 linked every crew, so unrelated work ate the budget).
+// linkCrewToOutcome records a crew thread that works for one of its captain's open outcomes
+// (TON-185, TON-336): one started on an outcome's plan flow (it also links through the flow step),
+// or one named explicitly with --outcome. Any other crew of the captain is not linked and never
+// counts toward any outcome's budget.
 func (s *Server) linkCrewToOutcome(ctx context.Context, created protocol.Thread, flowRef, outcomeRef string) {
 	if s.db == nil || created.CaptainID == "" || created.IsCaptain {
 		return
@@ -250,32 +226,41 @@ func (s *Server) linkCrewToOutcome(ctx context.Context, created protocol.Thread,
 	if flowRef == "" && outcomeRef == "" {
 		return
 	}
-	st, err := s.db.GetOpenOutcomeForCaptain(ctx, created.CaptainID)
-	if err != nil || !protocol.MayStartCrewWork(st.Outcome.Status) {
+	list, err := s.db.ListOpenOutcomesForCaptainSpendCheck(ctx, created.CaptainID)
+	if err != nil || len(list) == 0 {
 		return
 	}
-	belongs := false
-	if outcomeRef != "" {
-		o := st.Outcome
-		belongs = strings.EqualFold(outcomeRef, o.Code) || outcomeRef == o.ID ||
-			(isDigits(outcomeRef) && strings.EqualFold("OC-"+outcomeRef, o.Code))
-	}
-	if !belongs && flowRef != "" && st.FlowID != "" {
-		if f, err := s.db.GetFlow(ctx, st.Outcome.WorkspaceID, flowRef); err == nil && f.ID == st.FlowID {
-			belongs = true
+	resolvedFlowID := ""
+	if flowRef != "" {
+		if f, err := s.db.GetFlow(ctx, list[0].Outcome.WorkspaceID, flowRef); err == nil {
+			resolvedFlowID = f.ID
 		}
 	}
-	if !belongs {
-		return
+	for _, st := range list {
+		if !protocol.MayStartCrewWork(st.Outcome.Status) {
+			continue
+		}
+		belongs := false
+		if outcomeRef != "" {
+			o := st.Outcome
+			belongs = strings.EqualFold(outcomeRef, o.Code) || outcomeRef == o.ID ||
+				(isDigits(outcomeRef) && strings.EqualFold("OC-"+outcomeRef, o.Code))
+		}
+		if !belongs && resolvedFlowID != "" && st.FlowID == resolvedFlowID {
+			belongs = true
+		}
+		if !belongs {
+			continue
+		}
+		if err := s.db.LinkOutcome(ctx, st.Outcome.ID, created.ID, "", "started", false); err != nil {
+			log.Printf("outcomes: link crew %s to %s: %v", created.ID, st.Outcome.Code, err)
+			continue
+		}
+		_ = s.db.AddOutcomeEvent(ctx, st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{
+			Kind: "crew_started", Summary: firstNonEmpty(created.Title, created.Code),
+			Data: map[string]any{"threadId": created.ID, "threadCode": created.Code},
+		})
 	}
-	if err := s.db.LinkOutcome(ctx, st.Outcome.ID, created.ID, "", "started", false); err != nil {
-		log.Printf("outcomes: link crew %s to %s: %v", created.ID, st.Outcome.Code, err)
-		return
-	}
-	_ = s.db.AddOutcomeEvent(ctx, st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{
-		Kind: "crew_started", Summary: firstNonEmpty(created.Title, created.Code),
-		Data: map[string]any{"threadId": created.ID, "threadCode": created.Code},
-	})
 }
 
 func isDigits(s string) bool {
@@ -359,7 +344,7 @@ func (s *Server) removeOutcomeCheck(ctx context.Context, o protocol.Outcome) {
 	}
 }
 
-// listOutcomesForBot feeds the captain preamble: its open (or proposed) outcome with numbers.
+// listOutcomesForBot feeds the captain preamble: every open (or proposed) outcome with live numbers.
 func (s *Server) listOutcomesForBot(ctx context.Context, captainID string) ([]protocol.Outcome, error) {
 	if s.db == nil {
 		return nil, nil
@@ -368,16 +353,21 @@ func (s *Server) listOutcomesForBot(ctx context.Context, captainID string) ([]pr
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.db.ListOutcomes(ctx, db.OutcomeFilter{WorkspaceID: th.WorkspaceID, CaptainID: captainID, Status: "any", Limit: 5})
+	statuses := make([]protocol.OutcomeStatus, 0, len(protocol.OpenOutcomeStatuses)+1)
+	statuses = append(statuses, protocol.OutcomeProposed)
+	statuses = append(statuses, protocol.OpenOutcomeStatuses...)
+	list, err := s.db.ListOutcomes(ctx, db.OutcomeFilter{
+		WorkspaceID: th.WorkspaceID,
+		CaptainID:   captainID,
+		Statuses:    statuses,
+		Limit:       100,
+	})
 	if err != nil {
 		return nil, err
 	}
-	out := []protocol.Outcome{}
+	out := make([]protocol.Outcome, 0, len(list))
 	for _, st := range list {
 		o := st.Outcome
-		if !protocol.IsOpenOutcome(o.Status) && o.Status != protocol.OutcomeProposed {
-			continue
-		}
 		// The same per-cycle numbers the cards show (a recurring budget's "left" is this cycle's).
 		if b, _, err := s.outcomeBudgetNow(ctx, st, time.Now()); err == nil {
 			o.Budget = b

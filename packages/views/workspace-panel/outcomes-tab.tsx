@@ -32,7 +32,7 @@ export function useCaptainOutcomes(captainId: string, enabled = true) {
 }
 
 /**
- * The captain's Outcomes tab: its open outcome as a card (one at a time), earlier ones below,
+ * The captain's Outcomes tab: every open outcome as a card, earlier ones below,
  * and the detail view in place when a card is opened.
  */
 export function OutcomesTab({
@@ -88,7 +88,7 @@ export function OutcomesTab({
     <div data-slot="outcomes-tab" className="flex flex-col gap-4 px-3 py-3">
       <div className="flex min-h-7 items-center justify-between gap-2 px-0.5">
         <h2 className="text-[15px] leading-6 font-semibold text-foreground">Outcomes</h2>
-        {!query.isLoading && open.length === 0 && trackButton}
+        {!query.isLoading && trackButton}
       </div>
       {query.isLoading ? (
         <OutcomeCardSkeleton />
@@ -185,8 +185,8 @@ function OutcomeRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void 
 }
 
 /**
- * Overview summary: one quiet line for the captain's open outcome (metric, value, weekly change,
- * budget left) that opens the Outcomes tab. Hidden when there is no open outcome.
+ * Overview summary: one quiet row per open outcome (metric, value, weekly change, plan/budget)
+ * that opens the Outcomes tab. Hidden when there is no open outcome.
  */
 /** "4/5 plan · 1 needs you": done (or skipped) items over all items; null without a plan. */
 export function planProgress(tasks: readonly Outcome["tasks"][number][]): { done: number; total: number; needsYou: number } | null {
@@ -209,11 +209,19 @@ export function OutcomesSummaryRow({
 }): React.JSX.Element | null {
   const { query, open } = useCaptainOutcomes(captainId);
   if (query.error || (!query.isLoading && open.length === 0)) return null;
-  const o = open[0];
-  const change = o ? formatWeekChange(o.weekChange, o.unit) : null;
-  const toward = o?.weekChange != null && isTowardTarget(o.weekChange, o.direction);
-  const needsYou = o ? outcomeNeedsYou(o) : false;
-  const plan = o ? planProgress(o.tasks) : null;
+  return <OutcomesOverviewList outcomes={open} isLoading={query.isLoading} onOpen={onOpen} />;
+}
+
+export function OutcomesOverviewList({
+  outcomes,
+  isLoading = false,
+  onOpen,
+}: {
+  outcomes: readonly Outcome[];
+  isLoading?: boolean;
+  onOpen: (ref?: string) => void;
+}): React.JSX.Element | null {
+  if (!isLoading && outcomes.length === 0) return null;
   return (
     <section data-slot="outcomes-overview" className="flex flex-col gap-0.5">
       <Pressable
@@ -222,53 +230,67 @@ export function OutcomesSummaryRow({
         className="group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-transparent pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/50"
       >
         <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
-        Outcome
+        {outcomes.length > 1 ? "Outcomes" : "Outcome"}
+        {outcomes.length > 1 && (
+          <span className="text-caption font-normal text-muted-foreground-3 tabular-nums">
+            {outcomes.length}
+          </span>
+        )}
         <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground-2" />
       </Pressable>
-      {query.isLoading || !o ? (
+      {isLoading ? (
         <div className="flex h-[52px] items-center gap-3 px-2.5" aria-hidden="true">
           <Skeleton className="h-4 w-40 rounded-[3px]" />
           <Skeleton className="ml-auto h-4 w-16 rounded-[3px]" />
         </div>
       ) : (
-        <Pressable
-          type="button"
-          onClick={() => onOpen(o.code || o.id)}
-          data-outcome={o.code}
-          className="flex min-h-[52px] w-full min-w-0 cursor-pointer flex-col justify-center gap-0.5 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50"
-        >
-          <span className="flex min-w-0 items-baseline gap-2">
-            <span className="min-w-0 truncate text-label text-foreground">{o.metric}</span>
-            <span className="ml-auto shrink-0 text-label font-medium text-foreground tabular-nums">
-              {formatMetricValue(o.current, o.unit)}
-            </span>
-            {o.target != null && (
-              <span className="shrink-0 text-caption text-muted-foreground-3 tabular-nums">
-                → {formatMetricValue(o.target, o.unit)}
+        outcomes.map((o) => {
+          const change = formatWeekChange(o.weekChange, o.unit);
+          const toward = o.weekChange != null && isTowardTarget(o.weekChange, o.direction);
+          const needsYou = outcomeNeedsYou(o);
+          const plan = planProgress(o.tasks);
+          return (
+            <Pressable
+              key={o.id}
+              type="button"
+              onClick={() => onOpen(o.code || o.id)}
+              data-outcome={o.code}
+              className="flex min-h-[52px] w-full min-w-0 cursor-pointer flex-col justify-center gap-0.5 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50"
+            >
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="min-w-0 truncate text-label text-foreground">{o.metric}</span>
+                <span className="ml-auto shrink-0 text-label font-medium text-foreground tabular-nums">
+                  {formatMetricValue(o.current, o.unit)}
+                </span>
+                {o.target != null && (
+                  <span className="shrink-0 text-caption text-muted-foreground-3 tabular-nums">
+                    → {formatMetricValue(o.target, o.unit)}
+                  </span>
+                )}
               </span>
-            )}
-          </span>
-          <span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground-2 tabular-nums">
-            <span className={cn("inline-flex items-center gap-1.5", needsYou && "font-medium text-foreground")}>
-              <StatusDot tone={outcomeStatusMeta(o.status).tone} needsYou={needsYou} />
-              {outcomeStatusMeta(o.status).label}
-            </span>
-            {change && (
-              <span className={cn(toward ? "text-[var(--chart-6)]" : "")}>
-                {change.arrow} {change.text}
+              <span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground-2 tabular-nums">
+                <span className={cn("inline-flex items-center gap-1.5", needsYou && "font-medium text-foreground")}>
+                  <StatusDot tone={outcomeStatusMeta(o.status).tone} needsYou={needsYou} />
+                  {outcomeStatusMeta(o.status).label}
+                </span>
+                {change && (
+                  <span className={cn(toward ? "text-[var(--chart-6)]" : "")}>
+                    {change.arrow} {change.text}
+                  </span>
+                )}
+                {plan && (
+                  <span data-slot="outcome-plan-progress" className="ml-auto shrink-0">
+                    {plan.done}/{plan.total} plan
+                    {plan.needsYou > 0 && <span className="text-foreground"> · {plan.needsYou} needs you</span>}
+                  </span>
+                )}
+                {!plan && o.budget.approved && (
+                  <span className="ml-auto shrink-0">{formatBudgetSpent(o.budget).text}</span>
+                )}
               </span>
-            )}
-            {plan && (
-              <span data-slot="outcome-plan-progress" className="ml-auto shrink-0">
-                {plan.done}/{plan.total} plan
-                {plan.needsYou > 0 && <span className="text-foreground"> · {plan.needsYou} needs you</span>}
-              </span>
-            )}
-            {!plan && o.budget.approved && (
-              <span className="ml-auto shrink-0">{formatBudgetSpent(o.budget).text}</span>
-            )}
-          </span>
-        </Pressable>
+            </Pressable>
+          );
+        })
       )}
     </section>
   );

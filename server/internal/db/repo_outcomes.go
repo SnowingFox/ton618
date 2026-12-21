@@ -32,9 +32,6 @@ func IsOutcomeValidationError(err error) bool {
 	return errors.As(err, &v)
 }
 
-// ErrOutcomeOpen: the captain already has an open outcome.
-var ErrOutcomeOpen = errors.New("this captain already has an open outcome")
-
 // MaxOutcomeReadings bounds one outcome's history (hourly checks for ~2 years).
 const MaxOutcomeReadings = 20000
 
@@ -47,6 +44,8 @@ type OutcomeFilter struct {
 	CaptainID   string
 	// Status: "" / all (everything but dismissed), open, closed, or one status.
 	Status string
+	// Statuses, when non-empty, filters to this exact set of statuses (overrides Status).
+	Statuses []protocol.OutcomeStatus
 	// CreatedByID / NotCreatedByID: "Started by you" / "by others".
 	CreatedByID    string
 	NotCreatedByID string
@@ -233,16 +232,20 @@ func (d *DB) ListOutcomes(ctx context.Context, f OutcomeFilter) ([]OutcomeState,
 	if f.CaptainID != "" {
 		add("o.captain_id = $%d", f.CaptainID)
 	}
-	switch s := strings.TrimSpace(f.Status); s {
-	case "", "all":
-		where = append(where, "o.status <> 'dismissed'")
-	case "open":
-		add("o.status = ANY($%d)", outcomeStatusStrings(protocol.OpenOutcomeStatuses))
-	case "closed":
-		where = append(where, "o.status IN ('completed', 'stopped')")
-	case "any":
-	default:
-		add("o.status = $%d", s)
+	if len(f.Statuses) > 0 {
+		add("o.status = ANY($%d)", outcomeStatusStrings(f.Statuses))
+	} else {
+		switch s := strings.TrimSpace(f.Status); s {
+		case "", "all":
+			where = append(where, "o.status <> 'dismissed'")
+		case "open":
+			add("o.status = ANY($%d)", outcomeStatusStrings(protocol.OpenOutcomeStatuses))
+		case "closed":
+			where = append(where, "o.status IN ('completed', 'stopped')")
+		case "any":
+		default:
+			add("o.status = $%d", s)
+		}
 	}
 	if f.CreatedByID != "" {
 		add("o.created_by_id = $%d", f.CreatedByID)
@@ -309,15 +312,35 @@ func (d *DB) GetOutcome(ctx context.Context, workspaceID, ref string) (OutcomeSt
 	return r.state(), nil
 }
 
-// GetOpenOutcomeForCaptain returns the captain's open outcome, ErrNotFound when none.
-func (d *DB) GetOpenOutcomeForCaptain(ctx context.Context, captainID string) (OutcomeState, error) {
-	var id, ws string
-	err := d.pool.QueryRow(ctx, `SELECT id, workspace_id FROM outcomes WHERE captain_id = $1 AND status = ANY($2)
-		ORDER BY updated_at DESC LIMIT 1`, captainID, outcomeStatusStrings(protocol.OpenOutcomeStatuses)).Scan(&id, &ws)
+// ListOpenOutcomesForCaptain returns every open outcome owned by the captain, newest activity first.
+func (d *DB) ListOpenOutcomesForCaptain(ctx context.Context, captainID string) ([]OutcomeState, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+outcomeCols+` `+outcomeFrom+`
+		WHERE o.captain_id = $1 AND o.status = ANY($2)
+		ORDER BY o.updated_at DESC`, strings.TrimSpace(captainID), outcomeStatusStrings(protocol.OpenOutcomeStatuses))
 	if err != nil {
-		return OutcomeState{}, mapNotFound(err)
+		return nil, fmt.Errorf("list open outcomes for captain: %w", err)
 	}
-	return d.GetOutcome(ctx, ws, id)
+	var out []*outcomeRow
+	for rows.Next() {
+		r, err := scanOutcomeRow(rows)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan outcome: %w", err)
+		}
+		out = append(out, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.hydrateOutcomes(ctx, out, 2000); err != nil {
+		return nil, err
+	}
+	res := make([]OutcomeState, len(out))
+	for i, r := range out {
+		res[i] = r.state()
+	}
+	return res, nil
 }
 
 // DeleteOutcome removes an outcome and its history (the plan flow stays).
@@ -355,7 +378,7 @@ func (d *DB) LatestOutcomeKickoff(ctx context.Context, captainID string) (*Outco
 		) k
 		WHERE NOT EXISTS (
 			SELECT 1 FROM outcomes o WHERE o.captain_id = $1 AND o.kickoff_turn_id = k.turn_id
-				AND o.kickoff_steer_id = k.steer_id AND o.status NOT IN ('proposed', 'dismissed'))
+				AND o.kickoff_steer_id = k.steer_id AND o.status <> 'dismissed')
 		ORDER BY at DESC LIMIT 1`,
 		captainID, string(protocol.TurnIntentOutcomeNew), since).Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At)
 	if errors.Is(err, pgx.ErrNoRows) {

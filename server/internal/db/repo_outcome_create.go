@@ -126,21 +126,6 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 		return OutcomeState{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if in.Status == protocol.OutcomeScoping {
-		if err := ensureNoOpenOutcome(ctx, tx, in.CaptainID, ""); err != nil {
-			return OutcomeState{}, err
-		}
-	} else {
-		// A captain proposes again: the previous unanswered proposal is superseded.
-		if _, err := tx.Exec(ctx, `UPDATE outcomes SET status = 'dismissed', closed_at = NOW(), updated_at = NOW()
-			WHERE captain_id = $1 AND status = 'proposed'`, in.CaptainID); err != nil {
-			return OutcomeState{}, err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = 'superseded'
-			WHERE state = 'pending' AND outcome_id IN (SELECT id FROM outcomes WHERE captain_id = $1 AND status = 'dismissed')`, in.CaptainID); err != nil {
-			return OutcomeState{}, err
-		}
-	}
 	code, num, err := nextOutcomeCode(ctx, tx, in.WorkspaceID)
 	if err != nil {
 		return OutcomeState{}, err
@@ -163,9 +148,6 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 		strings.TrimSpace(in.Unit), in.Direction, in.Baseline, in.Target, string(in.Status), in.Cadence,
 		string(actor.Kind), actor.ID, actor.Name, approvedID, approvedName, approvedAt, spendSince, now, in.Kind,
 		in.Proof, in.Machine, in.MachineLabel, in.Models); err != nil {
-		if isUniqueViolation(err) {
-			return OutcomeState{}, ErrOutcomeOpen
-		}
 		return OutcomeState{}, fmt.Errorf("insert outcome: %w", err)
 	}
 	if in.Baseline != nil && in.Status == protocol.OutcomeScoping {
@@ -329,18 +311,6 @@ func truncateUTF8(s string, maxRunes int) string {
 func validNumber(v *float64, name string) error {
 	if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 		return outcomeInvalid("%s must be a number", name)
-	}
-	return nil
-}
-
-func ensureNoOpenOutcome(ctx context.Context, tx pgx.Tx, captainID, exceptID string) error {
-	var n int
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM outcomes WHERE captain_id = $1 AND status = ANY($2) AND id <> $3`,
-		captainID, outcomeStatusStrings(protocol.OpenOutcomeStatuses), exceptID).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return ErrOutcomeOpen
 	}
 	return nil
 }

@@ -266,12 +266,11 @@ func (d *DB) SetOutcomeTaskMeta(ctx context.Context, outcomeID string, tasks []p
 	return tx.Commit(ctx)
 }
 
-// OutcomeForThread returns the non-closed outcome a non-captain thread works for: one it is linked
-// to via outcome_links, else the outcome whose plan flow has a step on the thread or on an issue
-// assigned to the thread. "" when none.
-func (d *DB) OutcomeForThread(ctx context.Context, threadID string) (string, error) {
-	var id string
-	err := d.pool.QueryRow(ctx, `
+// OutcomesForThread returns every non-closed outcome a non-captain thread works for: ones it is
+// linked to via outcome_links, or whose plan flow has a step on the thread or on an issue assigned
+// to the thread. Empty slice when none.
+func (d *DB) OutcomesForThread(ctx context.Context, threadID string) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `
 		SELECT o.id FROM outcomes o
 		WHERE o.status NOT IN ('completed', 'stopped', 'dismissed')
 			AND o.captain_id <> $1
@@ -285,14 +284,20 @@ func (d *DB) OutcomeForThread(ctx context.Context, threadID string) (string, err
 					WHERE s.flow_id = o.flow_id AND i.assigned_thread_id = $1
 				))
 			)
-		ORDER BY o.updated_at DESC LIMIT 1`, threadID).Scan(&id)
+		ORDER BY o.updated_at DESC`, threadID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", nil
-		}
-		return "", err
+		return nil, err
 	}
-	return id, nil
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // FlowHasIssue reports whether any step of flowID is linked to issueID.

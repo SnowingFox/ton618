@@ -656,6 +656,49 @@ func TestBuildBotPreambleOutcomeSection(t *testing.T) {
 	}
 }
 
+func TestBuildBotPreambleMultipleOutcomes(t *testing.T) {
+	b1, t1, c1 := 19.0, 5.0, 8.0
+	b2, t2, c2 := 7.9, 5.0, 6.4
+	b3, t3 := 14.0, 2.0
+	got := BuildBotPreamble(BotPreambleInput{
+		Bot:  testBot(),
+		Home: "/home/dev/.ton618/bots/ops-cap1",
+		Outcomes: []protocol.Outcome{
+			{
+				Code: "OC-1", Title: "Clear in_review issues", Metric: "in_review issues", Direction: "lower",
+				Kind: protocol.OutcomeKindOneTime, Baseline: &b1, Target: &t1, Current: &c1, Status: protocol.OutcomeRunning,
+				Budget:            protocol.OutcomeBudget{Approved: true, TotalUSD: 45, SpentUSD: 12.5, LeftUSD: 32.5},
+				PendingCompletion: &protocol.OutcomeReport{Summary: "Down to 5 issues"},
+			},
+			{
+				Code: "OC-2", Title: "Keep required CI under 5 minutes", Metric: "PR required-CI p90", Unit: "min", Direction: "lower",
+				Kind: protocol.OutcomeKindOngoing, Baseline: &b2, Target: &t2, Current: &c2, Status: protocol.OutcomePausedBudget,
+				Cadence: "daily",
+				Budget: protocol.OutcomeBudget{
+					Approved: true, TotalUSD: 20, SpentUSD: 21.5, LeftUSD: 0,
+					PendingRequest: &protocol.OutcomeBudgetRequest{ID: "req-b", OneTimeUSD: 20},
+				},
+			},
+			{
+				Code: "OC-3", Title: "Drop flaky tests", Metric: "Flaky tests", Direction: "lower",
+				Kind: protocol.OutcomeKindOneTime, Baseline: &b3, Target: &t3, Status: protocol.OutcomeProposed,
+				PendingApproval: &protocol.OutcomeApprovalRequest{ID: "req-a"},
+			},
+		},
+	})
+	for _, want := range []string{
+		"## Your outcomes\n",
+		"You own these outcomes; how you reach each target is your call.",
+		`- OC-1 "Clear in_review issues" [one-time, running]: in_review issues now 8, baseline 19, target 5 (lower is better); spent $12.50 of $45.00; completion proposal waits for the owner`,
+		`- OC-2 "Keep required CI under 5 minutes" [ongoing, paused_budget]: PR required-CI p90 now 6.4 min, baseline 7.9 min, target 5 min (lower is better), checks daily; spent $21.50 of $20.00; your budget request waits for the owner; PAUSED: no new crew work until the owner adds budget; ` + OutcomeOngoingHold,
+		`- OC-3 "Drop flaky tests" [one-time, proposed]: Flaky tests now ?, baseline 14, target 2 (lower is better); no budget approved yet (research, measure and propose only); proposed, waiting for owner approval`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("multi-outcome preamble missing %q:\n%s", want, got)
+		}
+	}
+}
+
 // TON-179: the outcome section trusts the captain's judgment. It says it owns the outcome and
 // names what is wrong (pacing to a cadence/budget/date, waiting for the next check, holding back
 // spend, measuring differently from earlier readings (TON-192), leaving a met one-time goal open). It sets no pace or cost rules and never frames the

@@ -518,10 +518,22 @@ const OutcomeOwnership = "## Your outcome\n" +
 	"- measuring differently from earlier readings (another window, statistic or population); keep the same or a comparable method, and say so in the note if it had to change;\n" +
 	"- leaving a one-time outcome open after its target is met (`ton outcomes complete` with a report)."
 
+// OutcomeOwnershipPlural opens the "Your outcomes" section when a captain owns more than one
+// open or proposed outcome (TON-336).
+const OutcomeOwnershipPlural = "## Your outcomes\n" +
+	"You own these outcomes; how you reach each target is your call. Only measure and plan until the owner approves a budget. " +
+	"Only crew working for an outcome count toward its budget: start them on its plan (`--flow <plan> --step <key>`) or with `--outcome <OC-n>`; crew for other work never use its plan flow. What's wrong:\n" +
+	"- stretching the work to fill the check cadence, a budget period or a date (they are limits, not a schedule);\n" +
+	"- waiting for the next check when you already know the next step;\n" +
+	"- holding back spend that would reach the target sooner;\n" +
+	"- measuring differently from earlier readings (another window, statistic or population); keep the same or a comparable method, and say so in the note if it had to change;\n" +
+	"- leaving a one-time outcome open after its target is met (`ton outcomes complete` with a report)."
+
 // OutcomeOngoingHold is the one line an ongoing outcome gets.
 const OutcomeOngoingHold = "ongoing: once the target is met, hold it and act when it drifts"
 
-// outcomesSection lists the bot's open outcome: its numbers, budget and what the owner must decide.
+// outcomesSection lists every open (or proposed) outcome of the bot: its numbers, budget and what
+// the owner must decide.
 func outcomesSection(list []protocol.Outcome) string {
 	if len(list) == 0 {
 		return ""
@@ -537,7 +549,11 @@ func outcomesSection(list []protocol.Outcome) string {
 		return s
 	}
 	var sb strings.Builder
-	sb.WriteString(OutcomeOwnership + "\n")
+	if len(list) > 1 {
+		sb.WriteString(OutcomeOwnershipPlural + "\n")
+	} else {
+		sb.WriteString(OutcomeOwnership + "\n")
+	}
 	for _, o := range list {
 		kind := "one-time"
 		if protocol.IsOngoingOutcome(o.Kind) {
@@ -561,8 +577,14 @@ func outcomesSection(list []protocol.Outcome) string {
 		} else {
 			sb.WriteString("; no budget approved yet (research, measure and propose only)")
 		}
+		if o.PendingApproval != nil && o.Status != protocol.OutcomeProposed {
+			sb.WriteString("; approval request waits for the owner")
+		}
 		if o.Budget.PendingRequest != nil {
 			sb.WriteString("; your budget request waits for the owner")
+		}
+		if o.PendingPlan != nil {
+			sb.WriteString("; plan change waits for the owner")
 		}
 		switch o.Status {
 		case protocol.OutcomeProposed:
@@ -574,6 +596,12 @@ func outcomesSection(list []protocol.Outcome) string {
 		case protocol.OutcomeMetMonitoring:
 			if !protocol.IsOngoingOutcome(o.Kind) && o.PendingCompletion != nil && strings.TrimSpace(o.PendingCompletion.Summary) == "" {
 				sb.WriteString("; at target: write the report into its completion card (`ton outcomes complete`)")
+			} else if o.PendingCompletion != nil && strings.TrimSpace(o.PendingCompletion.Summary) != "" {
+				sb.WriteString("; completion proposal waits for the owner")
+			}
+		default:
+			if o.PendingCompletion != nil {
+				sb.WriteString("; completion proposal waits for the owner")
 			}
 		}
 		if protocol.IsOngoingOutcome(o.Kind) {

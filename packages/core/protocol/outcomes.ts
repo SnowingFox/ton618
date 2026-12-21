@@ -2,8 +2,8 @@
 // Outcomes — a captain's measurable goal, one-time or ongoing (mirrors server/internal/protocol/outcomes.go)
 //
 // One metric with a baseline and a target, readings the captain records on its own cadence,
-// a USD budget (estimated cost of the turns in linked threads) and a task plan. A captain has
-// at most one open outcome. Nothing is created or spent before the owner says yes.
+// a USD budget (estimated cost of the turns in linked threads) and a task plan. A captain or
+// workstream can run multiple open outcomes at once. Nothing is created or spent before the owner says yes.
 // ---------------------------------------------------------------------------
 
 import type { IssueActorKind, IssueStatus } from "./issues";
