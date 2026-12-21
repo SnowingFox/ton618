@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { KeyRound, Trash2 } from "lucide-react";
 import {
   useAuthMe,
@@ -40,7 +41,7 @@ import { SshKeyForm } from "./ssh-host-form";
 
 export function DeviceSheet({ onClose, children }: React.PropsWithChildren<{ onClose: () => void }>) {
   const phone = useIsPhone();
-  return (
+  const sheet = (
     <SideSheet label="Device settings" onClose={onClose} presentation={phone ? "fullscreen" : "overlay"}>
       <SideSheetHeader className="min-h-11 items-center px-4 py-2">
         <SideSheetBack />
@@ -50,6 +51,10 @@ export function DeviceSheet({ onClose, children }: React.PropsWithChildren<{ onC
       <SideSheetBody className="flex flex-col gap-5 p-5 text-caption">{children}</SideSheetBody>
     </SideSheet>
   );
+  // Fullscreen sheets already portal. Give the overlay and its backdrop a
+  // viewport-sized container outside the app panel's clipped stacking context.
+  if (phone || typeof document === "undefined") return sheet;
+  return createPortal(<div className="fixed inset-0 z-40">{sheet}</div>, document.body);
 }
 
 function Fact({ label, children }: React.PropsWithChildren<{ label: string }>) {
