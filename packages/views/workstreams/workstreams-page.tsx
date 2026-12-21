@@ -1,264 +1,176 @@
 import * as React from "react";
-import { Layers, Plus } from "lucide-react";
-import { useWorkstreams, type WorkstreamCard } from "@ton618/core";
-import { Button, DotGridLoader, LarkLogo, Skeleton, TextShimmer, cn } from "@ton618/ui";
-import { PersonAvatar } from "../automations/person-avatar";
-import { CaptainAvatar } from "../captains/captain-avatar";
-import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
-import { AppLink, workstreamRoutePath } from "../navigation";
-import { HeaderIconButton, TopBar } from "../shell/topbar";
+import { Plus, Search, Workflow, X } from "lucide-react";
+import { useAuthMe, useWorkstreams, type IssueStatus, type WorkstreamCard } from "@ton618/core";
+import { Button, Input, Skeleton, ViewTabs } from "@ton618/ui";
+import { TopBar } from "../shell/topbar";
+import { ISSUE_STATUS_LABEL } from "../workspace-panel/issue-model";
+import { CollapsibleGroup, IssueStatusIcon, PanelIconButton, SectionHeader } from "../workspace-panel/issue-primitives";
 import { openNewWorkstreamDialog } from "./workstream-dialog-store";
-import { WorkstreamsLarkBlock } from "./workstreams-lark-block";
+import { WorkstreamListRow } from "./workstreams-list-row";
+import { WorkstreamsToolbar } from "./workstreams-toolbar";
+import { isWorkstreamMember, NO_FILTERS, workstreamsPageModel, type WorkstreamScope } from "./workstreams-page-model";
 
-/** A Fleet-like top-level index of every active workstream in the workspace. */
 export function WorkstreamsPage(): React.JSX.Element {
   const query = useWorkstreams();
-  const rows = React.useMemo(() => {
-    const workstreams = [...(query.data ?? [])].filter(
-      (workstream) => !workstream.archived,
-    );
-    return workstreams.sort((a, b) => {
-      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-      return Date.parse(a.createdAt) - Date.parse(b.createdAt);
-    });
-  }, [query.data]);
-
-  const working = rows.filter(
-    (workstream) => workstream.status === "running",
-  ).length;
-  const needsYou = rows.filter((workstream) => workstream.needsYou).length;
+  const me = useAuthMe();
+  const viewer = me.data?.userId;
+  const [scope, setScope] = React.useState<WorkstreamScope>("for_you");
+  const [search, setSearch] = React.useState("");
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [filters, setFilters] = React.useState(NO_FILTERS);
+  const [grouped, setGrouped] = React.useState(true);
+  const [people, setPeople] = React.useState(true);
+  const [collapsed, setCollapsed] = React.useState<readonly IssueStatus[]>(["cancelled"]);
+  const { all, tabs, rows, groups } = React.useMemo(
+    () => workstreamsPageModel(query.data ?? [], viewer, scope, search, filters),
+    [query.data, viewer, scope, search, filters],
+  );
+  const loading = query.isPending || me.isPending;
+  const toggleSearch = () => {
+    if (searchOpen) setSearch("");
+    setSearchOpen(!searchOpen);
+  };
+  const renderRows = (items: readonly WorkstreamCard[]) => items.map((row) => (
+    <WorkstreamListRow
+      key={row.id}
+      row={row}
+      people={people}
+      editable={me.data?.kind === "local_owner" || isWorkstreamMember(row, viewer)}
+    />
+  ));
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div data-slot="workstreams-page" className="flex h-full min-h-0 min-w-0 flex-col bg-panel">
       <TopBar
-        title="Workstreams"
+        title={
+          <span className="flex items-center gap-2">
+            <Workflow className="size-4 shrink-0 text-muted-foreground-1" />
+            <span>Workstreams</span>
+            {loading ? (
+              <Skeleton data-slot="workstreams-count-skeleton" className="h-3.5 w-6 rounded-[3px]" />
+            ) : (
+              <span className="text-caption font-normal text-muted-foreground-2 tabular-nums">{all.length}</span>
+            )}
+          </span>
+        }
         actions={
-          <HeaderIconButton label="New workstream" onClick={openNewWorkstreamDialog}>
-            <Plus aria-hidden="true" />
-          </HeaderIconButton>
+          <WorkstreamsToolbar
+            all={all} filters={filters} setFilters={setFilters}
+            searchOpen={searchOpen} toggleSearch={toggleSearch}
+            people={people} setPeople={setPeople}
+            grouped={grouped} setGrouped={setGrouped}
+          />
         }
       />
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-          <div className="flex min-h-4 items-center justify-end gap-2 text-micro text-muted-foreground-2 tabular-nums">
-            {query.isPending ? (
-              <Skeleton
-                data-slot="workstreams-count-skeleton"
-                className="h-3.5 w-24 rounded-[3px]"
-              />
-            ) : rows.length > 0 ? (
+      <div className="flex shrink-0 items-center border-b-[0.5px] border-border-1 px-3 py-0.5 sm:px-4">
+        <ViewTabs<WorkstreamScope>
+          label="Workstream scope"
+          value={scope}
+          onValueChange={setScope}
+          className="flex-1 max-sm:gap-1 max-sm:[&_[role=tab]]:gap-1 max-sm:[&_[role=tab]]:px-1.5"
+          items={tabs.map(({ id, label, count }) => ({
+            id,
+            label: (
               <>
-                <span>
-                  {rows.length} {rows.length === 1 ? "workstream" : "workstreams"}
-                </span>
-                {working > 0 && <span>· {working} working</span>}
-                {needsYou > 0 && (
-                  <span className="font-medium text-foreground">
-                    · {needsYou} need you
-                  </span>
-                )}
+                {id === "assigned" || id === "created" ? (
+                  <>
+                    <span className="sm:hidden">{id === "assigned" ? "Mine" : "Created"}</span>
+                    <span className="hidden sm:inline">{label}</span>
+                  </>
+                ) : label}
+                <span className="min-w-[1ch] text-muted-foreground-3 tabular-nums">{loading ? "–" : count}</span>
               </>
-            ) : null}
-          </div>
-
-          {query.isPending ? (
-            <section
-              data-slot="workstreams-loading-panel"
-              className="overflow-hidden rounded-(--radius-panel) border-[0.5px] border-card-hairline bg-card shadow-card"
-              aria-label="Loading workstreams"
-            >
-              {[0, 1, 2].map((index) => (
-                <WorkstreamRowSkeleton key={index} />
-              ))}
-            </section>
-          ) : rows.length === 0 ? (
-            <EmptyWorkstreams />
-          ) : (
-            <section
-              className="overflow-hidden rounded-(--radius-panel) border-[0.5px] border-card-hairline bg-card shadow-card"
-              aria-label="All workstreams"
-            >
-              {rows.map((workstream) => (
-                <WorkstreamListRow
-                  key={workstream.id}
-                  workstream={workstream}
-                />
-              ))}
-            </section>
+            ),
+          }))}
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3 sm:px-4">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-2.5">
+          {searchOpen && (
+            <div className="relative">
+              <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground-2" />
+              <Input
+                autoFocus
+                aria-label="Search workstreams"
+                placeholder="Search by title, issue code, member or group…"
+                className="h-8 pr-8 pl-8 text-caption"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Escape") toggleSearch(); }}
+              />
+              <PanelIconButton aria-label="Close search" className="absolute top-1 right-1" onClick={toggleSearch}>
+                <X />
+              </PanelIconButton>
+            </div>
           )}
-
-          {/* Lower on the Workstreams page: workspace-level Lark bot for all workstreams (TON-242) */}
-          <div className="pt-2">
-            <WorkstreamsLarkBlock workstreams={rows} />
-          </div>
+          {loading ? (
+            <LoadingWorkstreams />
+          ) : query.isError || me.isError ? (
+            <div role="alert" className="flex items-center justify-center gap-2 py-10 text-caption text-muted-foreground-2">
+              Could not load workstreams.
+              <Button variant="outline" size="xs" onClick={() => { void query.refetch(); void me.refetch(); }}>Retry</Button>
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 py-12 text-center text-caption text-muted-foreground-2">
+              <Workflow className="size-5 text-muted-foreground-3" />
+              {all.length === 0 ? (
+                <>
+                  Create a workstream to track a task on your own or with your team.
+                  <Button variant="outline" size="sm" onClick={openNewWorkstreamDialog}><Plus />New workstream</Button>
+                </>
+              ) : (
+                <>
+                  No workstreams match this view.
+                  <Button variant="outline" size="sm" onClick={() => {
+                    setScope("all"); setFilters(NO_FILTERS); setSearch(""); setSearchOpen(false);
+                  }}>Show all workstreams</Button>
+                </>
+              )}
+            </div>
+          ) : grouped ? groups.map((group) => {
+            const { status } = group;
+            const open = !collapsed.includes(status);
+            return (
+              <section key={status} data-status={status} className="flex flex-col gap-0.5">
+                <SectionHeader
+                  data-section={status}
+                  icon={<IssueStatusIcon status={status} size={13} />}
+                  label={ISSUE_STATUS_LABEL[status]}
+                  count={group.rows.length}
+                  open={open}
+                  onToggle={() => setCollapsed(open ? [...collapsed, status] : collapsed.filter((s) => s !== status))}
+                />
+                <CollapsibleGroup open={open}>
+                  <div className="flex flex-col pt-0.5">{renderRows(group.rows)}</div>
+                </CollapsibleGroup>
+              </section>
+            );
+          }) : <div className="flex flex-col">{renderRows(rows)}</div>}
         </div>
       </div>
     </div>
   );
 }
 
-function WorkstreamListRow({
-  workstream,
-}: {
-  workstream: WorkstreamCard;
-}): React.JSX.Element {
-  const meta = getThreadStatusMeta(workstream.status);
-  const name = workstream.title || "Untitled workstream";
-  const owner =
-    workstream.members.find((member) => member.owner) ?? workstream.members[0];
-  const people = workstream.members.slice(0, 4);
-  const extraPeople = Math.max(0, workstream.members.length - people.length);
-  const working = workstream.status === "running";
-
+function LoadingWorkstreams() {
   return (
-    <AppLink
-      to={workstreamRoutePath(workstream.id)}
-      data-slot="workstreams-list-row"
-      className="group/workstream flex min-w-0 items-center gap-3 border-b-[0.5px] border-border-1 px-4 py-3.5 outline-none transition-colors last:border-b-0 hover:bg-card-hover focus-visible:bg-card-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/25 sm:px-5"
-    >
-      <span className="relative shrink-0">
-        <CaptainAvatar
-          avatar={workstream.captainAvatar}
-          name={name}
-          seed={workstream.id}
-          size={42}
-        />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex min-w-0 items-center gap-2">
-          {working ? (
-            <TextShimmer
-              tone="primary"
-              className="min-w-0 truncate text-label font-medium"
-            >
-              {name}
-            </TextShimmer>
-          ) : (
-            <span className="min-w-0 truncate text-label font-medium text-foreground">
-              {name}
-            </span>
-          )}
-          {workstream.chat?.externalChatId && (
-            <span
-              data-slot="workstream-row-lark-mark"
-              title={`Bound to Lark group: ${workstream.chat.name || workstream.chat.externalChatId}`}
-              className="inline-flex shrink-0 items-center"
-            >
-              <LarkLogo size={12} aria-hidden="true" />
-            </span>
-          )}
-          {workstream.pinned && (
-            <span className="shrink-0 rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground-1">
-              Pinned
-            </span>
-          )}
-        </span>
-        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-micro text-muted-foreground-2">
-          <span className="inline-flex shrink-0 items-center gap-1">
-            {meta.tone === "working" ? (
-              <DotGridLoader
-                size={9}
-                label="Working"
-                className="text-foreground/70"
-              />
-            ) : (
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  workstream.needsYou
-                    ? "bg-foreground"
-                    : "bg-muted-foreground-3",
-                )}
-              />
-            )}
-            <span
-              className={cn(
-                workstream.needsYou && "font-medium text-foreground",
-              )}
-            >
-              {meta.label}
-            </span>
-          </span>
-          <span className="text-muted-foreground-3">·</span>
-          <span className="inline-flex min-w-0 items-center gap-1">
-            <PersonAvatar url={owner?.avatarUrl} seed={owner?.userId || workstream.id} size={16} />
-            <span className="truncate">{owner?.name || "a teammate"}</span>
-          </span>
-          <span className="text-muted-foreground-3">·</span>
-          <span>{workstream.members.length} {workstream.members.length === 1 ? "person" : "people"}</span>
-          <span className="text-muted-foreground-3">·</span>
-          <span className="tabular-nums">{formatRelativeTime(workstream.lastActivityAt)}</span>
-          {workstream.needsYou && <span className="font-medium text-foreground">· Needs you</span>}
-        </span>
-      </span>
-      <span className="flex shrink-0 items-center gap-2">
-        <span
-          className="flex items-center pl-2"
-          aria-label={`${workstream.members.length} people`}
-        >
-          {people.map((member, index) => (
-            <PersonAvatar
-              key={member.userId}
-              url={member.avatarUrl}
-              seed={member.userId}
-              size={24}
-              className={cn(
-                "-ml-2 border-2 border-card",
-                index === 0 && "ml-0",
-              )}
-            />
+    <section aria-label="Loading workstreams" data-slot="workstreams-loading-panel" className="flex flex-col gap-2.5">
+      {[0, 1].map((group) => (
+        <div key={group} className="flex flex-col" aria-hidden="true">
+          <div className="mb-1 flex h-8 items-center rounded-lg bg-secondary/65 px-2.5">
+            <Skeleton className="h-3 w-24 rounded-[3px]" />
+          </div>
+          {[0, 1, 2].map((row) => (
+            <div key={row} data-slot="workstreams-row-skeleton" className="flex h-10 items-center gap-2 px-2 sm:h-8">
+              <Skeleton className="size-3.5 rounded-full" />
+              <Skeleton className="h-3 w-12 rounded-sm" />
+              <Skeleton className="size-4 rounded-sm" />
+              <Skeleton className="h-3 w-1/3 rounded-sm" />
+              <Skeleton className="ml-auto h-3 w-14 rounded-sm" />
+            </div>
           ))}
-          {extraPeople > 0 && (
-            <span className="-ml-2 grid size-6 place-items-center rounded-full border-2 border-card bg-secondary text-[10px] font-medium text-muted-foreground-1">
-              +{extraPeople}
-            </span>
-          )}
-        </span>
-      </span>
-    </AppLink>
-  );
-}
-
-function WorkstreamRowSkeleton(): React.JSX.Element {
-  return (
-    <div
-      data-slot="workstreams-row-skeleton"
-      aria-hidden="true"
-      className="flex min-w-0 items-center gap-3 border-b-[0.5px] border-border-1 px-4 py-3.5 last:border-b-0 sm:px-5"
-    >
-      <Skeleton className="size-[42px] shrink-0 rounded-[var(--radius-card)]" />
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex h-5 items-center">
-          <Skeleton className="h-3.5 w-40 rounded-[3px]" />
-        </span>
-        <span className="flex h-4 items-center">
-          <Skeleton className="h-3 w-56 rounded-[3px]" />
-        </span>
-      </span>
-      <span className="flex shrink-0 items-center pl-2">
-        <Skeleton className="size-6 rounded-full border-2 border-card" />
-        <Skeleton className="-ml-2 size-6 rounded-full border-2 border-card" />
-      </span>
-    </div>
-  );
-}
-
-function EmptyWorkstreams(): React.JSX.Element {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-(--radius-panel) border-[0.5px] border-dashed border-border-2 bg-card px-6 py-14 text-center">
-      <Layers className="size-4 text-muted-foreground-3" aria-hidden="true" />
-      <p className="mt-2.5 text-caption text-muted-foreground-2">
-        No workstreams yet. Create a shared captain for your team.
-      </p>
-      <Button
-        variant="outline"
-        size="sm"
-        className="mt-3.5"
-        onClick={openNewWorkstreamDialog}
-      >
-        <Plus aria-hidden="true" />
-        New workstream
-      </Button>
-    </div>
+        </div>
+      ))}
+    </section>
   );
 }

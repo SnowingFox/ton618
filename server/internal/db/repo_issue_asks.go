@@ -211,7 +211,7 @@ func (d *DB) CreateIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 	before, err := scanIssue(tx.QueryRow(ctx, `
 		SELECT `+issueSelectCols+`
 		FROM issues
-		WHERE workspace_id = $1 AND (id = $2 OR UPPER(code) = UPPER($2))
+		WHERE workspace_id = $1 AND deleted_private_thread_id IS NULL AND (id = $2 OR UPPER(code) = UPPER($2))
 		ORDER BY (id = $2) DESC
 		LIMIT 1
 		FOR UPDATE
@@ -333,7 +333,7 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 	before, err := scanIssue(tx.QueryRow(ctx, `
 		SELECT `+issueSelectCols+`
 		FROM issues
-		WHERE workspace_id = $1 AND (id = $2 OR UPPER(code) = UPPER($2))
+		WHERE workspace_id = $1 AND deleted_private_thread_id IS NULL AND (id = $2 OR UPPER(code) = UPPER($2))
 		ORDER BY (id = $2) DESC
 		LIMIT 1
 		FOR UPDATE

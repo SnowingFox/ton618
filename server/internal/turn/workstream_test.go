@@ -382,7 +382,8 @@ func TestWorkstreamPreambleNamesPeopleAndGoal(t *testing.T) {
 	th := protocol.Thread{ID: "b1", Title: "Billing v2", TargetID: "tgt-cloud-ws", RunOn: "cloud", IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
 		BotConfig: &protocol.BotConfig{Workstream: &protocol.WorkstreamConfig{Goal: "Move every account to Billing v2.\nRetire v1."}}}
 	got := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: th, Home: "/workspace/.ton618/bots/b", APIURL: "http://x",
-		Members: []turn.WorkstreamPerson{{UserID: "u-a", Name: "Alice", Owner: true}, {UserID: "u-b", Name: "Bob"}}, Sender: "Bob"})
+		WorkstreamIssueCode: "TON-327",
+		Members:             []turn.WorkstreamPerson{{UserID: "u-a", Name: "Alice", Owner: true}, {UserID: "u-b", Name: "Bob"}}, Sender: "Bob"})
 	for _, want := range []string{
 		"## Your workstream",
 		"Alice (owner), Bob",
@@ -390,6 +391,15 @@ func TestWorkstreamPreambleNamesPeopleAndGoal(t *testing.T) {
 		"> Move every account",
 		`this workstream and its crew run on cloud target "Cloud"`,
 		"Drive",
+		"isolated worktrees",
+		"Flows",
+		"Memory",
+		"Outcomes",
+		"one-time requests and long-running work",
+		"human budget approval",
+		"primary tracking issue is `TON-327`",
+		"in_progress to in_review to done",
+		"Do not interfere with other Workstreams or personal Captains unless explicitly asked by a human",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("preamble lacks %q:\n%s", want, got)

@@ -77,6 +77,8 @@ export interface Issue {
   workspaceId?: string;
   projectId?: string;
   captainId?: string;
+  /** Set only on the primary tracking issue for a Workstream. */
+  workstreamId?: string;
   code: string;
   number: number;
   title: string;

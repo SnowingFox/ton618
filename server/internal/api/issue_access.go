@@ -17,6 +17,9 @@ import (
 func (s *Server) issueEvent(ctx context.Context, evType, issueID string, iss *protocol.Issue, scopeThread *protocol.Thread, workspaceID ...string) (protocol.WorkspaceEvent, bool) {
 	ws := ""
 	if iss != nil {
+		if !validIssueScope(*iss) {
+			return protocol.WorkspaceEvent{}, false
+		}
 		ws = iss.WorkspaceID
 	}
 	if ws == "" && len(workspaceID) > 0 {
@@ -52,8 +55,17 @@ func (s *Server) issueEvent(ctx context.Context, evType, issueID string, iss *pr
 	}
 	if evType != "issue.deleted" && iss != nil {
 		cp := *iss
-		if ev.OnlyUserIDs == nil && s.db != nil && len(cp.Links) > 0 {
-			cp.Links = s.filterPublicIssueLinks(ctx, cp.Links)
+		// A shared event has no single viewer. Lists refetch viewer-specific
+		// counts and related issue references after the notification.
+		cp.SubIssueCount, cp.SubIssueDoneCount = 0, 0
+		if s.db != nil && cp.ParentIssueID != "" {
+			visible, _ := s.db.VisibleIssueIDs(db.WithIssueViewer(ctx, "", ""), []string{cp.ParentIssueID})
+			if !visible[cp.ParentIssueID] {
+				cp.ParentIssueID = ""
+			}
+		}
+		if s.db != nil && len(cp.Links) > 0 {
+			cp.Links = s.filterBroadcastIssueLinks(ctx, cp.Links, cp.CaptainID)
 		}
 		ev.Issue = &cp
 	}
@@ -92,13 +104,19 @@ func (s *Server) broadcastIssueDeleted(existing protocol.Issue) {
 	}
 }
 
+// A draining older writer might try to reassign an issue without knowing
+// its primary relationship. Never fall back to a broader audience.
+func validIssueScope(iss protocol.Issue) bool {
+	return iss.WorkstreamID == "" || (iss.CaptainID == iss.WorkstreamID && iss.AssignedThreadID == iss.WorkstreamID)
+}
+
 // canAccessIssue reports whether p may view iss (TON-261):
 //   - workspace must match p's workspace;
 //   - when iss belongs to a captain, p must be able to access that captain (or p is a turn token
 //     whose own thread is explicitly assigned to iss);
 //   - when iss has no captain but has an assigned thread, p must be able to access that thread.
 func (s *Server) canAccessIssue(ctx context.Context, p auth.Principal, iss protocol.Issue) bool {
-	if !s.inCallerWorkspace(p, iss.WorkspaceID) {
+	if !validIssueScope(iss) || !s.inCallerWorkspace(p, iss.WorkspaceID) {
 		return false
 	}
 	if s.db == nil {
@@ -306,6 +324,14 @@ func (s *Server) resolveWritableIssueThread(w http.ResponseWriter, r *http.Reque
 	return th.ID, true
 }
 
+func (s *Server) withIssueViewer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var viewer db.IssueFilter
+		s.issueListVisibilityFilter(r, &viewer)
+		next.ServeHTTP(w, r.WithContext(db.WithIssueViewer(r.Context(), viewer.ViewerUserID, viewer.ViewerThreadID)))
+	})
+}
+
 func (s *Server) issueListVisibilityFilter(r *http.Request, f *db.IssueFilter) {
 	p := auth.FromContext(r.Context())
 	f.EnforceVisibility = true
@@ -385,7 +411,7 @@ func (s *Server) redactInaccessibleIssueLinks(ctx context.Context, p auth.Princi
 	}
 }
 
-func (s *Server) filterPublicIssueLinks(ctx context.Context, links []protocol.IssueLink) []protocol.IssueLink {
+func (s *Server) filterBroadcastIssueLinks(ctx context.Context, links []protocol.IssueLink, captainID string) []protocol.IssueLink {
 	seen := make(map[string]bool)
 	var ids []string
 	for _, lk := range links {
@@ -410,7 +436,7 @@ func (s *Server) filterPublicIssueLinks(ctx context.Context, links []protocol.Is
 	for _, lk := range links {
 		if lk.Kind == protocol.IssueLinkThread && strings.TrimSpace(lk.ThreadID) != "" {
 			th, ok := byID[lk.ThreadID]
-			if !ok || th.Visibility == "private" {
+			if !ok || (th.Visibility == "private" && th.ID != captainID) {
 				continue
 			}
 		}
@@ -433,18 +459,23 @@ func (s *Server) listOpenIssuesForBot(ctx context.Context, workspaceID, projectI
 	out := make([]protocol.Issue, 0, maxBotOpenIssues)
 	appendUnique := func(items []protocol.Issue) {
 		for _, iss := range items {
-			if seen[iss.ID] || len(out) >= maxBotOpenIssues {
+			if seen[iss.ID] || len(out) >= maxBotOpenIssues || (iss.WorkstreamID != "" && iss.WorkstreamID != captainID) {
 				continue
 			}
 			seen[iss.ID] = true
 			out = append(out, iss)
 		}
 	}
+	isWorkstream := false
 	viewerUserID := ""
 	if cid := strings.TrimSpace(captainID); cid != "" {
-		if capTh, err := s.db.GetThread(ctx, cid); err == nil {
-			viewerUserID = strings.TrimSpace(capTh.CreatedByUserID)
+		capTh, err := s.db.GetThread(ctx, cid)
+		if err != nil {
+			return nil, err
 		}
+		viewerUserID = strings.TrimSpace(capTh.CreatedByUserID)
+		isWorkstream = protocol.IsWorkstream(capTh)
+		ctx = db.WithIssueViewer(ctx, viewerUserID, cid)
 		if items, err := s.db.ListIssues(ctx, db.IssueFilter{
 			WorkspaceID: workspaceID,
 			CaptainID:   cid,
@@ -453,6 +484,10 @@ func (s *Server) listOpenIssuesForBot(ctx context.Context, workspaceID, projectI
 		}); err == nil {
 			appendUnique(items)
 		}
+	}
+	// A team conversation must not receive the creator's personal project backlog.
+	if isWorkstream {
+		return out, nil
 	}
 	if pid := strings.TrimSpace(projectID); pid != "" && len(out) < maxBotOpenIssues {
 		if items, err := s.db.ListIssues(ctx, db.IssueFilter{
@@ -544,7 +579,10 @@ func (s *Server) filterAccessibleIssueEvents(ctx context.Context, p auth.Princip
 		if ev.Kind == protocol.IssueEventAssigneeChanged && (!thOK(ev.From) || !thOK(ev.To)) {
 			continue
 		}
-		if sid, _ := ev.Data["subIssueId"].(string); sid != "" && !subOK(sid) {
+		sid, _ := ev.Data["subIssueId"].(string)
+		pid, _ := ev.Data["parentIssueId"].(string)
+		prev, _ := ev.Data["fromParentIssueId"].(string)
+		if !subOK(sid) || !subOK(pid) || !subOK(prev) {
 			continue
 		}
 		out = append(out, ev)

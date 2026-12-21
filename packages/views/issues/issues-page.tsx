@@ -1,29 +1,27 @@
 import * as React from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  Check,
   CircleDashed,
-  ListFilter,
-  Maximize2,
-  Minimize2,
   Plus,
   Search,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import {
+  useAuthMe,
   useCaptains,
+  isWorkstream,
   useCreateThread,
-  useIssue,
   useIssues,
   useThreads,
   type EffortLevel,
   type Issue,
-  type IssuePriority,
   type IssueStatus,
 } from "@ton618/core";
 import {
   Button,
+  Input,
+  Pressable,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -40,14 +38,10 @@ import { TopBar } from "../shell/topbar";
 import { InlineIssueComposer } from "../workspace-panel/issue-composer";
 import { IssueDetailTab } from "../workspace-panel/issue-detail/issue-detail-tab";
 import {
-  ISSUE_PRIORITY_LABEL,
-  ISSUE_PRIORITY_ORDER,
   ISSUE_STATUS_LABEL,
   groupIssues,
-  isIssueClosed,
   isStatusCollapsedByDefault,
   issueGroupStatus,
-  issueNeedsYou,
   normalizeIssuePriority,
   splitIssueTree,
 } from "../workspace-panel/issue-model";
@@ -55,31 +49,22 @@ import {
   CollapsibleGroup,
   IssueStatusIcon,
   PanelIconButton,
-  PriorityBars,
   SectionHeader,
-  type BotIdentity,
 } from "../workspace-panel/issue-primitives";
 import {
   IssueListRow,
   IssueListRowSkeleton,
+  type IssueRowBot,
   type IssueRowContext,
 } from "../workspace-panel/issue-row";
 
-export type GlobalIssuesScope =
-  | "for_you"
-  | "assigned"
-  | "created"
-  | "mentioned"
-  | "all";
-
-export const GLOBAL_ISSUE_STATUS_ORDER: readonly IssueStatus[] = [
-  "needs_you",
-  "in_progress",
-  "in_review",
-  "todo",
-  "done",
-  "cancelled",
-];
+import { SplitPaneHeader } from "./issues-pane-header";
+import { GlobalFilterPopover } from "./issues-filter-popover";
+import {
+  activeFilterCount, EMPTY_FILTERS, filterIssuesByScope, GLOBAL_ISSUE_STATUS_ORDER,
+  toggleIn, type GlobalIssueFilters, type GlobalIssuesScope,
+} from "./issues-scope";
+export { filterIssuesByScope, GLOBAL_ISSUE_STATUS_ORDER, type GlobalIssueFilters, type GlobalIssuesScope } from "./issues-scope";
 
 const SCOPE_PILLS: readonly { id: GlobalIssuesScope; label: string }[] = [
   { id: "for_you", label: "For you" },
@@ -88,29 +73,6 @@ const SCOPE_PILLS: readonly { id: GlobalIssuesScope; label: string }[] = [
   { id: "mentioned", label: "Mentioned" },
   { id: "all", label: "All" },
 ];
-
-export interface GlobalIssueFilters {
-  statuses: Set<IssueStatus>;
-  priorities: Set<IssuePriority>;
-  labels: Set<string>;
-}
-
-const EMPTY_FILTERS: GlobalIssueFilters = {
-  statuses: new Set(),
-  priorities: new Set(),
-  labels: new Set(),
-};
-
-function toggleIn<T>(set: Set<T>, value: T): Set<T> {
-  const next = new Set(set);
-  if (next.has(value)) next.delete(value);
-  else next.add(value);
-  return next;
-}
-
-function activeFilterCount(f: GlobalIssueFilters): number {
-  return f.statuses.size + f.priorities.size + f.labels.size;
-}
 
 /** Parse `?pane=issue:<CODE>` search param into the issue code/id, or null. */
 export function parseIssuePaneParam(pane: string | null | undefined): string | null {
@@ -124,94 +86,6 @@ export function parseIssuePaneParam(pane: string | null | undefined): string | n
 /** Build the `?pane=...` value for an issue code/id. */
 export function formatIssuePaneParam(codeOrId: string): string {
   return `issue:${codeOrId.trim()}`;
-}
-
-/** Filter global workspace issues by scope pill. */
-export function filterIssuesByScope(
-  issues: readonly Issue[],
-  scope: GlobalIssuesScope,
-): Issue[] {
-  switch (scope) {
-    case "for_you":
-      return issues.filter(
-        (i) =>
-          !isIssueClosed(i) &&
-          (issueNeedsYou(i) ||
-            i.status === "in_progress" ||
-            i.status === "in_review"),
-      );
-    case "assigned":
-      return issues.filter((i) => !isIssueClosed(i) && Boolean(i.assignedThreadId));
-    case "mentioned":
-      return issues.filter((i) => {
-        const desc = i.description ?? "";
-        return /@[A-Za-z0-9_.-]+/.test(desc) || issueNeedsYou(i);
-      });
-    case "created":
-    case "all":
-    default:
-      return [...issues];
-  }
-}
-
-function SplitPaneHeader({
-  issueCodeOrId,
-  expanded,
-  onToggleExpand,
-  onClose,
-}: {
-  issueCodeOrId: string;
-  expanded: boolean;
-  onToggleExpand: () => void;
-  onClose: () => void;
-}): React.JSX.Element {
-  const detailQuery = useIssue(issueCodeOrId);
-  const issue = detailQuery.data?.issue;
-
-  return (
-    <div
-      data-slot="issues-pane-header"
-      className="flex h-11 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border-1 bg-panel px-3"
-    >
-      {issue ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <IssueStatusIcon
-            status={issueNeedsYou(issue) ? "needs_you" : issue.status}
-            size={14}
-          />
-          <span className="shrink-0 font-mono text-caption text-muted-foreground-2 tabular-nums">
-            {issue.code}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-label font-medium text-foreground">
-            {issue.title}
-          </span>
-        </div>
-      ) : (
-        <div className="flex min-w-0 flex-1 items-center gap-2" aria-hidden="true">
-          <Skeleton className="size-3.5 rounded-full" />
-          <Skeleton className="h-3 w-14 rounded-[3px]" />
-          <Skeleton className="h-3 w-40 rounded-[3px]" />
-        </div>
-      )}
-      <div className="flex shrink-0 items-center gap-0.5">
-        <PanelIconButton
-          aria-label={expanded ? "Restore detail width" : "Expand detail pane"}
-          title={expanded ? "Restore width" : "Expand"}
-          onClick={onToggleExpand}
-          className="hidden lg:inline-flex"
-        >
-          {expanded ? <Minimize2 /> : <Maximize2 />}
-        </PanelIconButton>
-        <PanelIconButton
-          aria-label="Close issue detail"
-          title="Close (Esc)"
-          onClick={onClose}
-        >
-          <X />
-        </PanelIconButton>
-      </div>
-    </div>
-  );
 }
 
 /** `/issues` — Capy-inspired flat split-pane issue workspace. */
@@ -235,17 +109,19 @@ export function IssuesPage(): React.JSX.Element {
 
   const issuesQuery = useIssues({ limit: 300 });
   const captainsQuery = useCaptains();
+  const viewer = useAuthMe().data?.userId;
   const threadsQuery = useThreads({ archived: false, limit: 200 });
   const createThread = useCreateThread();
 
   const captains = React.useMemo(() => captainsQuery.data ?? [], [captainsQuery.data]);
   const botsById = React.useMemo(() => {
-    const map = new Map<string, BotIdentity>();
+    const map = new Map<string, IssueRowBot>();
     for (const c of captains) {
       map.set(c.id, {
         id: c.id,
         name: c.title || "Captain",
         avatar: c.captainAvatar,
+        workstream: isWorkstream(c),
       });
     }
     return map;
@@ -262,11 +138,11 @@ export function IssuesPage(): React.JSX.Element {
     [allIssues],
   );
 
-  // If "For you" is empty once loaded and user hasn't explicitly narrowed, keep it clean & offer switching to All.
-  const scopedIssues = React.useMemo(
-    () => filterIssuesByScope(allIssues, scope),
-    [allIssues, scope],
-  );
+  // Membership grants collaboration. Only the owner created the room and owns its assignment.
+  const scopedIssues = React.useMemo(() => {
+    const owned = captains.filter((c) => viewer && isWorkstream(c) && c.createdByUserId === viewer);
+    return filterIssuesByScope(allIssues, scope, new Set(owned.map((c) => c.id)));
+  }, [allIssues, scope, captains, viewer]);
 
   const labelOptions = React.useMemo(() => {
     const set = new Set<string>();
@@ -557,7 +433,7 @@ export function IssuesPage(): React.JSX.Element {
             {searchOpen && (
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground-3" />
-                <input
+                <Input
                   autoFocus
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -572,14 +448,14 @@ export function IssuesPage(): React.JSX.Element {
                   className={cn("h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card pr-7 pl-8 text-caption text-foreground outline-none placeholder:text-muted-foreground-3", fieldFocus)}
                 />
                 {search && (
-                  <button
+                  <Pressable
                     type="button"
                     aria-label="Clear search"
                     onClick={() => setSearch("")}
                     className="absolute right-2 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
                   >
                     <X className="size-3" />
-                  </button>
+                  </Pressable>
                 )}
               </div>
             )}
@@ -707,116 +583,5 @@ export function IssuesPage(): React.JSX.Element {
         </aside>
       )}
     </div>
-  );
-}
-
-function GlobalFilterPopover({
-  filters,
-  onChange,
-  labelOptions,
-}: {
-  filters: GlobalIssueFilters;
-  onChange: (next: GlobalIssueFilters) => void;
-  labelOptions: readonly string[];
-}): React.JSX.Element {
-  const count = activeFilterCount(filters);
-  const row =
-    "flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-caption text-foreground/90 transition-colors hover:bg-popover-hover";
-  return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <PanelIconButton
-            aria-label={count > 0 ? `Filter (${count} active)` : "Filter"}
-            title="Filter"
-            active={count > 0}
-            className="relative"
-          />
-        }
-      >
-        <ListFilter />
-        {count > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 grid size-3 place-items-center rounded-full bg-foreground text-[8px] font-semibold text-background tabular-nums">
-            {count}
-          </span>
-        )}
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="max-h-[min(28rem,var(--available-height))] w-60 gap-2 overflow-y-auto p-2"
-      >
-        <div className="flex items-center justify-between px-1">
-          <span className="text-caption font-medium text-foreground">Filter</span>
-          {count > 0 && (
-            <button
-              type="button"
-              onClick={() => onChange(EMPTY_FILTERS)}
-              className="cursor-pointer text-micro text-muted-foreground-2 hover:text-foreground"
-            >
-              Clear
-            </button>
-          )}
-        </div>
-        <div className="flex flex-col">
-          <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Status</span>
-          {GLOBAL_ISSUE_STATUS_ORDER.map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() =>
-                onChange({ ...filters, statuses: toggleIn(filters.statuses, st) })
-              }
-              className={row}
-            >
-              <IssueStatusIcon status={st} size={13} />
-              <span className="flex-1">{ISSUE_STATUS_LABEL[st]}</span>
-              {filters.statuses.has(st) && (
-                <Check className="size-3 text-muted-foreground-1" />
-              )}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-col">
-          <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Priority</span>
-          {ISSUE_PRIORITY_ORDER.map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() =>
-                onChange({ ...filters, priorities: toggleIn(filters.priorities, p) })
-              }
-              className={row}
-            >
-              <PriorityBars priority={p} />
-              <span className="flex-1">{ISSUE_PRIORITY_LABEL[p]}</span>
-              {filters.priorities.has(p) && (
-                <Check className="size-3 text-muted-foreground-1" />
-              )}
-            </button>
-          ))}
-        </div>
-        {labelOptions.length > 0 && (
-          <div className="flex flex-col">
-            <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Labels</span>
-            {labelOptions.map((l) => (
-              <button
-                key={l}
-                type="button"
-                onClick={() =>
-                  onChange({ ...filters, labels: toggleIn(filters.labels, l) })
-                }
-                className={row}
-              >
-                <span className="size-2 shrink-0 rounded-full bg-muted-foreground-3" />
-                <span className="min-w-0 flex-1 truncate">{l}</span>
-                {filters.labels.has(l) && (
-                  <Check className="size-3 text-muted-foreground-1" />
-                )}
-              </button>
-            ))}
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
   );
 }

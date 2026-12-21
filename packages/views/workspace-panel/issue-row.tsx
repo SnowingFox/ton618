@@ -1,6 +1,7 @@
 import { ThreadEntityChip } from "../entities";
 import * as React from "react";
-import { GitPullRequest } from "lucide-react";
+import { AppLink, workstreamRoutePath } from "../navigation";
+import { GitPullRequest, Workflow } from "lucide-react";
 import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
 import { Pressable, Skeleton, cn, toast } from "@ton618/ui";
 import {
@@ -25,11 +26,13 @@ import {
 } from "./issue-primitives";
 import { issueNeedsYouQuestion } from "./issue-detail/issue-ask-model";
 
+export type IssueRowBot = BotIdentity & { workstream?: boolean };
+
 export interface IssueRowContext {
   /** The captain that owns the panel (or null on the global Issues page). */
   bot: BotIdentity | null;
   /** Other captains by id, for issues owned by a different captain (Mentioned / global list). */
-  botsById?: ReadonlyMap<string, BotIdentity>;
+  botsById?: ReadonlyMap<string, IssueRowBot>;
   crew: CrewLookup;
   onOpenIssue: (issue: Issue) => void;
   /** Currently selected issue id or code (e.g. active split-pane on /issues). */
@@ -38,7 +41,7 @@ export interface IssueRowContext {
   prefetchByCode?: boolean;
 }
 
-function ownerBot(issue: Issue, ctx: IssueRowContext): BotIdentity | null {
+function ownerBot(issue: Issue, ctx: IssueRowContext): IssueRowBot | null {
   if (issue.captainId) {
     if (ctx.bot && issue.captainId === ctx.bot.id) return ctx.bot;
     return ctx.botsById?.get(issue.captainId) ?? ctx.bot;
@@ -242,6 +245,9 @@ export function IssueListRow({
   const crewLink = crewAssigned
     ? (issue.links ?? []).find((l) => l.kind === "thread" && l.threadId === issue.assignedThreadId)
     : undefined;
+  const workstreamId = issue.workstreamId ?? (
+    bot?.workstream && bot.id === issue.captainId && issue.labels?.includes("workstream") ? bot.id : undefined
+  );
   const closed = isIssueClosed(issue);
   const needsYou = issueNeedsYou(issue);
   const askQuestion = issueNeedsYouQuestion(issue);
@@ -332,6 +338,17 @@ export function IssueListRow({
         </Pressable>
 
         <span className={cn("flex shrink-0 items-center gap-1.5", askQuestion && "h-5")}>
+          {workstreamId && (
+            <AppLink
+              to={workstreamRoutePath(workstreamId)}
+              title="Open Workstream chat"
+              aria-label={`Open Workstream for ${issue.code}`}
+              className={cn(PILL, "hover:border-border-3 hover:text-foreground")}
+            >
+              <Workflow className="size-3" aria-hidden="true" />
+              <span className="hidden sm:inline">Workstream</span>
+            </AppLink>
+          )}
           {progress.total > 0 && (
             <Pressable
               type="button"

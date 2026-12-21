@@ -87,12 +87,12 @@ describe("TargetFooterPopover & ComposerFooterStrip (TON-307 no 24px shift)", ()
 });
 
 describe("WorkstreamsPage loading state (TON-307)", () => {
-  test("does not flash '0 workstreams' while pending and renders skeletons inside unified panel card", () => {
+  test("does not flash '0 workstreams' while pending and reserves the grouped list footprint", () => {
     const html = renderWithCore(<WorkstreamsPage />);
     expect(html).not.toContain("0 workstreams");
     expect(html).toContain('data-slot="workstreams-count-skeleton"');
     expect(html).toContain('data-slot="workstreams-loading-panel"');
     expect(html).toContain('data-slot="workstreams-row-skeleton"');
-    expect(html).toContain("border-card-hairline bg-card shadow-card");
+    expect(html).toContain("bg-secondary/65");
   });
 });

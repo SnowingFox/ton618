@@ -37,7 +37,6 @@ packages/views/composer/attachment-intake.ts 682
 packages/views/composer/attachments.ts 690
 packages/views/composer/composer-attachments.tsx 666
 packages/views/home/home-page.tsx 904
-packages/views/issues/issues-page.tsx 772
 packages/views/machines/machine-detail-sheet.tsx 737
 packages/views/outcomes/outcome-action-card.tsx 827
 packages/views/outcomes/outcome-detail.tsx 940
@@ -87,7 +86,7 @@ server/internal/cloudsync/upload.go 623
 server/internal/config/config.go 716
 server/internal/connectors/lark.go 677
 server/internal/connectors/manager.go 746
-server/internal/db/repo_connectors.go 718
+server/internal/db/repo_connectors.go 689
 server/internal/db/repo_drive.go 857
 server/internal/db/repo_github.go 602
 server/internal/db/repo_quotas.go 788

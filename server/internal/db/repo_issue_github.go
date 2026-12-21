@@ -53,7 +53,7 @@ func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (proto
 	existing, lookupErr := scanIssue(tx.QueryRow(ctx, `
 		SELECT `+issueSelectCols+`
 		FROM issues
-		WHERE workspace_id = $1 AND github_issue_url = $2
+		WHERE workspace_id = $1 AND github_issue_url = $2 AND deleted_private_thread_id IS NULL
 		FOR UPDATE
 	`, issue.WorkspaceID, issue.GitHubIssueURL))
 

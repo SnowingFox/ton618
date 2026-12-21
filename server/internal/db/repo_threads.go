@@ -103,6 +103,22 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 }
 
 func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thread, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.Thread{}, fmt.Errorf("begin create thread tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	created, err := insertThreadTx(ctx, tx, t)
+	if err != nil {
+		return protocol.Thread{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.Thread{}, fmt.Errorf("commit create thread tx: %w", err)
+	}
+	return created, nil
+}
+
+func insertThreadTx(ctx context.Context, tx pgx.Tx, t protocol.Thread) (protocol.Thread, error) {
 	if t.ID == "" {
 		t.ID = uuid.NewString()
 	}
@@ -161,12 +177,6 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		}
 	}
 
-	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return protocol.Thread{}, fmt.Errorf("begin create thread tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	t.Code = strings.TrimSpace(t.Code)
 	if t.Code == "" {
 		var threadNum int
@@ -212,9 +222,6 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		normalizeCaptainKind(t.IsCaptain, t.CaptainKind)))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return protocol.Thread{}, fmt.Errorf("commit create thread tx: %w", err)
 	}
 	return created, nil
 }

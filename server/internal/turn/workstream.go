@@ -564,7 +564,7 @@ func (c *Coordinator) SetWorkstreamPeopleProvider(fn WorkstreamPeopleProvider) {
 }
 
 // workstreamSection is "## Your workstream" (TON-228): you are a team's captain, who is in it,
-// who wrote this message, the goal, and its configured runtime. Empty for personal captains.
+// who wrote this message, the goal, runtime and primary issue. Empty for personal captains.
 func workstreamSection(in BotPreambleInput, setup BotSetup) string {
 	if !protocol.IsWorkstream(in.Bot) {
 		return ""
@@ -598,7 +598,11 @@ func workstreamSection(in BotPreambleInput, setup BotSetup) string {
 	} else {
 		sb.WriteString("- Runtime: this workstream and its crew run on " + setup.where() + "; omit `--target`/`--machine` when starting crew so they inherit this runtime.\n")
 	}
-	sb.WriteString("- Put renders and reports the team should see in Drive.")
+	sb.WriteString("- You have full Captain capabilities for one-time requests and long-running work. Use crew in isolated worktrees, Flows, Drive, Memory and Outcomes. Wait for human budget approval before spending on an Outcome. Put renders and reports the team should see in Drive.\n")
+	sb.WriteString("- Explore and execute independently. Do not interfere with other Workstreams or personal Captains unless explicitly asked by a human. Keep your work, messages and files within this team.\n")
+	if code := in.WorkstreamIssueCode; code != "" {
+		sb.WriteString("- Your primary tracking issue is `" + code + "`. Keep its status accurate with `ton issues update " + code + " --status <status>` as work progresses from in_progress to in_review to done. Use needs_you when waiting on a human. Mark done only when the agreed work is complete.")
+	}
 	return sb.String()
 }
 

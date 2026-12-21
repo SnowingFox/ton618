@@ -125,6 +125,28 @@ func upsertAssignedThreadLinkTx(ctx context.Context, tx pgx.Tx, issueID, threadI
 // sub_issue_added for a parent and assignee_changed for an assignee, attributed to the actor
 // from WithIssueActor.
 func (d *DB) CreateIssue(ctx context.Context, issue protocol.Issue) (protocol.Issue, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.Issue{}, fmt.Errorf("begin create issue tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	issue.WorkstreamID = "" // Only CreateWorkstream can create a primary tracker.
+	created, err := insertIssueTx(ctx, tx, issue)
+	if err != nil {
+		return protocol.Issue{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.Issue{}, fmt.Errorf("commit create issue tx: %w", err)
+	}
+
+	batch := []protocol.Issue{created}
+	if err := d.hydrateIssues(ctx, batch); err != nil {
+		return protocol.Issue{}, err
+	}
+	return batch[0], nil
+}
+
+func insertIssueTx(ctx context.Context, tx pgx.Tx, issue protocol.Issue) (protocol.Issue, error) {
 	if issue.ID == "" {
 		issue.ID = uuid.NewString()
 	}
@@ -164,12 +186,6 @@ func (d *DB) CreateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		return protocol.Issue{}, fmt.Errorf("marshal issue labels: %w", err)
 	}
 
-	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return protocol.Issue{}, fmt.Errorf("begin create issue tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	now := time.Now().UTC()
 	wsID, code, num, err := allocateIssueCodeTx(ctx, tx, issue.WorkspaceID, issue.ProjectID, now)
 	if err != nil {
@@ -183,18 +199,18 @@ func (d *DB) CreateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		INSERT INTO issues (
 			id, workspace_id, project_id, captain_id, code, number,
 			title, description, status, priority, parent_issue_id, assigned_thread_id,
-			labels, github_issue_url, github_issue_number, due_at, created_at, updated_at
+			labels, github_issue_url, github_issue_number, due_at, created_at, updated_at, workstream_id
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11, $12,
-			$13, $14, $15, $17, $16, $16
+			$13, $14, $15, $17, $16, $16, $18
 		)
 		RETURNING `+issueSelectCols+`
 	`, issue.ID, issue.WorkspaceID, nullableString(issue.ProjectID), nullableString(issue.CaptainID),
 		issue.Code, issue.Number, issue.Title, issue.Description, string(issue.Status), string(issue.Priority),
 		nullableString(issue.ParentIssueID), nullableString(issue.AssignedThreadID),
-		labelsJSON, strings.TrimSpace(issue.GitHubIssueURL), issue.GitHubIssueNumber, now, dueAt))
+		labelsJSON, strings.TrimSpace(issue.GitHubIssueURL), issue.GitHubIssueNumber, now, dueAt, nullableString(issue.WorkstreamID)))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return protocol.Issue{}, fmt.Errorf("create issue conflict: %w", ErrConflict)
@@ -209,15 +225,7 @@ func (d *DB) CreateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		return protocol.Issue{}, err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return protocol.Issue{}, fmt.Errorf("commit create issue tx: %w", err)
-	}
-
-	batch := []protocol.Issue{created}
-	if err := d.hydrateIssues(ctx, batch); err != nil {
-		return protocol.Issue{}, err
-	}
-	return batch[0], nil
+	return created, nil
 }
 
 // IssuePatch is a partial issue update: nil fields keep the stored value. String fields set to
@@ -296,7 +304,7 @@ func (d *DB) UpdateIssueWith(ctx context.Context, workspaceID, idOrCode string, 
 		return scanIssue(tx.QueryRow(ctx, `
 			SELECT `+issueSelectCols+`
 			FROM issues
-			WHERE workspace_id = $1 AND (id = $2 OR UPPER(code) = UPPER($2))
+			WHERE workspace_id = $1 AND deleted_private_thread_id IS NULL AND (id = $2 OR UPPER(code) = UPPER($2))
 			ORDER BY (id = $2) DESC
 			LIMIT 1
 			FOR UPDATE
@@ -320,7 +328,7 @@ func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		return scanIssue(tx.QueryRow(ctx, `
 			SELECT `+issueSelectCols+`
 			FROM issues
-			WHERE id = $1
+			WHERE id = $1 AND deleted_private_thread_id IS NULL
 			FOR UPDATE
 		`, issue.ID))
 	}, func(protocol.Issue) protocol.Issue {
@@ -344,6 +352,12 @@ func (d *DB) updateIssueLocked(ctx context.Context, lock func(pgx.Tx) (protocol.
 	}
 	issue := next(before)
 	issue.ID = before.ID
+	if before.WorkstreamID != "" {
+		if issue.CaptainID != before.WorkstreamID || issue.AssignedThreadID != before.WorkstreamID {
+			return protocol.Issue{}, ErrWorkstreamTracker
+		}
+		issue.Labels = append(issue.Labels, "workstream") // normalizeIssueLabels deduplicates the reserved label.
+	}
 
 	issue.Title = strings.TrimSpace(issue.Title)
 	if issue.Title == "" {
@@ -438,15 +452,23 @@ func (d *DB) DeleteIssue(ctx context.Context, workspaceID, idOrCode string) erro
 	if idOrCode == "" {
 		return ErrNotFound
 	}
-	ct, err := d.pool.Exec(ctx, `
-		DELETE FROM issues
-		WHERE workspace_id = $1 AND (id = $2 OR UPPER(code) = UPPER($2))
-	`, workspaceID, idOrCode)
+	var primary bool
+	err := d.pool.QueryRow(ctx, `
+        WITH target AS (
+            SELECT id, workstream_id FROM issues
+            WHERE workspace_id = $1 AND deleted_private_thread_id IS NULL AND (id = $2 OR UPPER(code) = UPPER($2))
+            ORDER BY (id = $2) DESC LIMIT 1
+        ), removed AS (
+            DELETE FROM issues USING target
+            WHERE issues.id = target.id AND target.workstream_id IS NULL
+        )
+        SELECT workstream_id IS NOT NULL FROM target
+    `, workspaceID, idOrCode).Scan(&primary)
 	if err != nil {
-		return fmt.Errorf("delete issue: %w", err)
+		return mapNotFound(err)
 	}
-	if ct.RowsAffected() == 0 {
-		return ErrNotFound
+	if primary {
+		return ErrWorkstreamTracker
 	}
 	return nil
 }

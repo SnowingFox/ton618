@@ -1,3 +1,4 @@
+import type { IssueAsk, IssuePriority, IssueStatus } from "./issues";
 import type { CaptainCard } from "./fleet";
 import type { MessageSource, TurnAttachment, TurnIntent } from "./targets";
 
@@ -59,7 +60,24 @@ export interface WorkstreamMember {
   lastMessageAt?: string;
 }
 
+export interface WorkstreamTrackingIssue {
+  id: string;
+  code: string;
+  status: IssueStatus;
+  priority: IssuePriority;
+  subIssueCounts?: { done: number; total: number };
+  assigneeUserId?: string;
+  creatorUserId?: string;
+  activeAsk?: IssueAsk;
+  needsYou?: boolean;
+  prCount?: number;
+  updatedAt: string;
+}
+
 export interface WorkstreamCard extends CaptainCard {
+  issue?: WorkstreamTrackingIssue;
+  /** Open Outcomes, including those on legacy Workstreams without an issue. */
+  outcomesCount?: number;
   members: WorkstreamMember[];
   chat?: WorkstreamChatBinding;
 }

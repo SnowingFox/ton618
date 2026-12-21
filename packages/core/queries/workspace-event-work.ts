@@ -94,6 +94,10 @@ export function applyWorkWorkspaceEvent(
   queryClient: QueryClient,
   event: WorkspaceEvent,
 ): boolean {
+  if ((event.type === "issue.created" || event.type === "issue.updated") &&
+      (event.issue?.workstreamId || event.issue?.parentIssueId)) {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
+  }
   switch (event.type) {
     case "issue.created": {
       if (event.issue) {
@@ -281,6 +285,7 @@ export function applyWorkWorkspaceEvent(
       // Patch the cards in place (no flash), then refetch: lists filter by status and starter,
       // and details carry readings and the event timeline the event does not include.
       const outcome = event.outcome;
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
       if (outcome && event.type !== "outcome.deleted") {
         queryClient.setQueriesData<Outcome[]>({ queryKey: ["outcomes", "list"] }, (prev) =>
           Array.isArray(prev) ? prev.map((item) => (item.id === outcome.id ? outcome : item)) : prev,

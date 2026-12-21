@@ -84,10 +84,11 @@ func (s *Server) workstreamMembers(ctx context.Context, th protocol.Thread) []pr
 }
 
 func (s *Server) workstreamCard(ctx context.Context, th protocol.Thread, viewer string) protocol.WorkstreamCard {
-	return protocol.WorkstreamCard{
-		CaptainCard: s.buildCaptainCard(ctx, th, viewer),
-		Members:     s.workstreamMembers(ctx, th),
+	cards := []protocol.WorkstreamCard{{CaptainCard: s.buildCaptainCard(ctx, th, viewer), Members: s.workstreamMembers(ctx, th)}}
+	if err := s.db.AttachWorkstreamTracking(ctx, th.WorkspaceID, cards); err != nil {
+		log.Printf("workstream %s: load tracking: %v", th.ID, err)
 	}
+	return cards[0]
 }
 
 func workstreamGoal(th protocol.Thread) string {
@@ -110,6 +111,10 @@ func (s *Server) handleListWorkstreams(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		out = append(out, protocol.WorkstreamCard{CaptainCard: c, Members: s.workstreamMembers(r.Context(), c.Thread)})
+	}
+	if err := s.db.AttachWorkstreamTracking(r.Context(), s.callerWorkspaceID(r), out); err != nil {
+		handleDBError(w, err, "list workstream tracking failed")
+		return
 	}
 	s.attachWorkstreamCardsChat(r.Context(), s.callerWorkspaceID(r), out)
 	writeJSON(w, http.StatusOK, out)
@@ -260,7 +265,8 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		resolvedRunOn = "cloud"
 	}
 	branch, cwd := s.workstreamLocation(ctx, targetID, strings.TrimSpace(in.ProjectID), name)
-	created, err := s.db.CreateThread(ctx, protocol.Thread{
+	actorCtx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorUser, ID: uid})
+	created, issue, err := s.db.CreateWorkstream(actorCtx, protocol.Thread{
 		ID:                 botID,
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
@@ -284,17 +290,12 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		CaptainDescription: desc,
 		CaptainAvatar:      in.Avatar,
 		BotConfig:          cfg,
-	})
+	}, machineID)
 	if err != nil {
 		handleDBError(w, err, "create workstream failed")
 		return
 	}
-	if machineID != "" {
-		if err := s.db.SetThreadMachineID(ctx, created.ID, machineID); err != nil {
-			handleDBError(w, err, "bind workstream to machine failed")
-			return
-		}
-	}
+	s.broadcastIssueEvent("issue.created", issue.ID, &issue)
 	if s.realtimeHub != nil {
 		cp := created
 		ev := protocol.WorkspaceEvent{WorkspaceID: wsID, Type: "thread.created", ThreadID: created.ID, Thread: &cp}
