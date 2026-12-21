@@ -27,7 +27,7 @@ import { useNavigation } from "../navigation";
 import { resolveThisComputerView } from "./add-device-model";
 import { AddDevicePicker } from "./add-device-picker";
 import { DeviceInvites, useCanShareDevices, type DeviceAccess } from "./device-access-controls";
-import { PairingStatus, useNewDevice, useStartThreadOnDevice } from "./device-pairing";
+import { PairingStatus, useDeviceSessionKey, useNewDevice, useStartThreadOnDevice } from "./device-pairing";
 
 /** Desktop download for this browser: OS from the user agent, CPU refined by client hints. */
 function useDesktopDownload(): DesktopDownload | null {
@@ -158,8 +158,13 @@ export function ThisComputerRow({
       setConn(null);
     }
   }, [desktopAuth]);
+  const mounted = React.useRef(false);
   React.useEffect(() => {
+    mounted.current = true;
     void refresh();
+    return () => {
+      mounted.current = false;
+    };
   }, [refresh]);
 
   if (!desktopAuth) return null;
@@ -173,19 +178,29 @@ export function ThisComputerRow({
     setBusy(true);
     try {
       const res = await desktopAuth.enrollRelay();
+      if (!mounted.current) return;
       if (!res.ok || !res.nodeId) {
         toast.error(res.error || `Couldn't add ${computer}`);
         return;
       }
       if (access !== "personal") {
         try {
-          await update.mutateAsync({ nodeId: res.nodeId, patch: { access, memberUserIds } });
+          const devices = await devicesQuery.refetch({ throwOnError: true });
+          if (!mounted.current) return;
+          const enrolled = devices.data?.find((d) => d.nodeId === res.nodeId);
+          if (enrolled?.access !== "personal") throw new Error("Review its current access in Device settings.");
+          await update.mutateAsync({
+            nodeId: res.nodeId,
+            patch: { access, memberUserIds, sharingVersion: enrolled.sharingVersion },
+          });
         } catch (err) {
-          toast.error(
-            `Added ${computer} as Personal. ${err instanceof Error ? err.message : "Couldn't share it."}`,
-          );
+          if (!mounted.current) return;
+          toast.error(`Added ${computer}. ${err instanceof Error ? err.message : "Couldn't share it."}`);
+          await refresh();
+          return;
         }
       }
+      if (!mounted.current) return;
       toast.success(`Added ${computer}`);
       await refresh();
       onAdded();
@@ -240,6 +255,7 @@ export function AddDeviceDialog({
   const platform = usePlatform();
   const canShare = useCanShareDevices();
   const desktop = platform.isDesktop && Boolean(platform.desktopAuth);
+  const session = useDeviceSessionKey();
   const fresh = useNewDevice(open, "personal");
   const info = useDesktopDownloadInfo();
   const nav = useNavigation();
@@ -247,6 +263,7 @@ export function AddDeviceDialog({
 
   return (
     <AddDevicePicker
+      key={session}
       open={open}
       onOpenChange={onOpenChange}
       initialWay={initialMode === "ssh" ? "ssh" : initialMode === "cli" ? "cli" : undefined}
@@ -327,7 +344,7 @@ function ConfirmDesktopShare({ device, access, onClose }: {
       <span>Share {device.name} with {access === "selected" ? "the selected people" : "everyone in the workspace"}?</span>
       <div className="flex items-center gap-2">
         <Button variant="plate" size="sm" disabled={update.isPending}
-          onClick={() => update.mutate({ nodeId: device.nodeId, patch: { access, memberUserIds } },
+          onClick={() => update.mutate({ nodeId: device.nodeId, patch: { access, memberUserIds, sharingVersion: device.sharingVersion } },
             { onError: (err) => toast.error(err.message) })}>Share device</Button>
         <Button variant="ghost" size="sm" disabled={update.isPending} onClick={onClose}>Keep personal</Button>
       </div>

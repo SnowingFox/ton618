@@ -11,6 +11,8 @@ import {
 } from "@ton618/core";
 import { DeviceConfigDrawer } from "./device-config-drawer";
 import { deviceScopeLabel } from "./device-row";
+import { currentSharingDraft } from "./device-access-controls";
+import { observePairing } from "./pairing-watch";
 
 const platform: PlatformAdapter = {
   isDesktop: false,
@@ -87,5 +89,41 @@ describe("Device access", () => {
     expect(deviceScopeLabel(device)).toBe("2 people");
     expect(deviceScopeLabel({ ...device, memberCount: 1 })).toBe("1 person");
     expect(deviceScopeLabel({ ...device, memberCount: 0 })).toBe("Admins only");
+  });
+});
+
+describe("Mounted device state", () => {
+  test("a refreshed roster discards the old access draft instead of restoring a removed invitation", () => {
+    const draft = { access: "selected" as const, sharingVersion: 5, memberUserIds: ["removed", "new"] };
+    expect(currentSharingDraft({ sharingVersion: 5 }, draft)).toBe(draft);
+    expect(currentSharingDraft({ sharingVersion: 6 }, draft)).toBeUndefined();
+    expect(
+      currentSharingDraft({ sharingVersion: 6 }, { ...draft, sharingVersion: 6, memberUserIds: ["new"] })
+        ?.memberUserIds,
+    ).toEqual(["new"]);
+  });
+
+  test("a successful empty refresh clears the connected card while loading preserves the watch", () => {
+    const kinds = ["device"];
+    const baseline = observePairing(null, "team", "owner", [], kinds);
+    const connected = observePairing(baseline, "team", "owner", [device], kinds);
+    expect(connected?.freshId).toBe(device.nodeId);
+    expect(observePairing(connected, "team", "owner", undefined, kinds)).toBe(connected);
+    expect(observePairing(connected, "team", "owner", [], kinds)?.freshId).toBeUndefined();
+    expect(
+      observePairing(connected, "team", "owner", [{ ...device, revokedAt: "now" }], kinds)?.freshId,
+    ).toBeUndefined();
+  });
+
+  test("a mounted watcher forgets the old workspace and treats the first new list as its baseline", () => {
+    const kinds = ["device"];
+    const first = observePairing(null, "owner/w1", "owner", [], kinds);
+    const connected = observePairing(first, "owner/w1", "owner", [device], kinds);
+    expect(observePairing(connected, "owner/w2", "owner", undefined, kinds)).toBeNull();
+    expect(observePairing(connected, "owner/w2", "owner", [], kinds)?.freshId).toBeUndefined();
+    expect(observePairing(connected, "owner/w2", "owner", [device], kinds)?.freshId).toBeUndefined();
+    expect(
+      observePairing(connected, "other/w1", "other", [{ ...device, ownerUserId: "other" }], kinds)?.freshId,
+    ).toBeUndefined();
   });
 });

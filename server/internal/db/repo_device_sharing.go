@@ -42,6 +42,8 @@ func (d *DB) DeviceAudience(ctx context.Context, nodeID, workspaceID string) ([]
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+var ErrDeviceSharingConflict = errors.New("device sharing changed, refresh and review the current access list")
+
 var ErrDeviceMembers = errors.New("choose current workspace members only, without duplicates")
 
 func (d *DB) ValidateDeviceMembers(ctx context.Context, workspaceID string, ids []string) error {
@@ -89,9 +91,14 @@ func (d *DB) ConfigureDevice(ctx context.Context, before PairedDeviceRow, actor,
 	defer tx.Rollback(ctx)
 	n, err := scanPairedDevice(tx.QueryRow(ctx, `UPDATE nodes SET
  name=COALESCE(NULLIF($2,''),name), access=COALESCE(NULLIF($3,''),access),
- selected_members=CASE WHEN $3='' THEN selected_members ELSE $4 END, updated_at=NOW()
+ selected_members=CASE WHEN $3='' THEN selected_members ELSE $4 END,
+ sharing_version=sharing_version + CASE WHEN $3='' THEN 0 ELSE 1 END, updated_at=NOW()
  WHERE id=$1 AND workspace_id=$5 AND owner_user_id=$6 AND `+deviceAccessSQL+`=$7 AND revoked_at IS NULL
- RETURNING `+pairedDeviceColumns, before.NodeID, name, legacyDeviceAccess(access), access == DeviceSelected, before.WorkspaceID, before.OwnerUserID, before.Access))
+ AND ($3='' OR sharing_version=$8)
+ RETURNING `+pairedDeviceColumns, before.NodeID, name, legacyDeviceAccess(access), access == DeviceSelected, before.WorkspaceID, before.OwnerUserID, before.Access, before.SharingVersion))
+	if access != "" && errors.Is(err, ErrNotFound) {
+		return PairedDeviceRow{}, ErrDeviceSharingConflict
+	}
 	if err != nil {
 		return PairedDeviceRow{}, err
 	}

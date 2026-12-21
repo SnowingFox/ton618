@@ -372,7 +372,20 @@ func (s *Server) probeSSHHostAsync(targetID string) {
 	_, _ = s.probeAndPersistTarget(ctx, targetID)
 }
 
-// sshHostDeviceJSON adds what an SSH host row shows: its address and whether it has a key.
+// SSH nodes are virtual. Only the persisted probe and key state tell us
+// whether a host is reachable, independent of the connected daemon list.
+func (s *Server) sshNodeStatus(ctx context.Context, n protocol.NodeInfo) protocol.NodeInfo {
+	view := pairedDevice{LastSeenAt: n.LastSeenAt}
+	s.sshHostDeviceFields(ctx, &view, db.PairedDeviceRow{NodeID: n.ID, Kind: n.Kind})
+	n.Status = protocol.NodeStatusOffline
+	if view.Online {
+		n.Status = protocol.NodeStatusOnline
+	}
+	n.LastSeenAt = view.LastSeenAt
+	return n
+}
+
+// sshHostDeviceFields adds what an SSH host row shows: its address and whether it has a key.
 func (s *Server) sshHostDeviceFields(ctx context.Context, out *pairedDevice, n db.PairedDeviceRow) {
 	if n.Kind != "ssh" || s.db == nil {
 		return
@@ -408,7 +421,7 @@ func (s *Server) sshHostDeviceFields(ctx context.Context, out *pairedDevice, n d
 		out.Online = false
 		ssh.Error = strings.TrimSpace(tgt.Error)
 	}
-	if tgt.LastProbedAt != "" && tgt.Status == protocol.TargetStatusOnline {
+	if tgt.LastProbedAt != "" && out.Online {
 		out.LastSeenAt = tgt.LastProbedAt
 	}
 }

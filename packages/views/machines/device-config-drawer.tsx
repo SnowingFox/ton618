@@ -1,7 +1,7 @@
 import * as React from "react";
-import { createPortal } from "react-dom";
 import { KeyRound, Trash2 } from "lucide-react";
 import {
+  Ton618ApiError,
   useAuthMe,
   useRevokeDevice,
   useUpdateDevice,
@@ -34,6 +34,7 @@ import {
   useCanManageDevice,
   useCanShareDevices,
   type DeviceSharing,
+  currentSharingDraft,
 } from "./device-access-controls";
 import { deviceOfflineHint } from "./device-offline-hint";
 import { osLabel } from "./device-pairing";
@@ -41,8 +42,8 @@ import { SshKeyForm } from "./ssh-host-form";
 
 export function DeviceSheet({ onClose, children }: React.PropsWithChildren<{ onClose: () => void }>) {
   const phone = useIsPhone();
-  const sheet = (
-    <SideSheet label="Device settings" onClose={onClose} presentation={phone ? "fullscreen" : "overlay"}>
+  return (
+    <SideSheet modal label="Device settings" onClose={onClose} presentation={phone ? "fullscreen" : "overlay"}>
       <SideSheetHeader className="min-h-11 items-center px-4 py-2">
         <SideSheetBack />
         <span className="flex-1 text-label font-medium">Device settings</span>
@@ -51,10 +52,6 @@ export function DeviceSheet({ onClose, children }: React.PropsWithChildren<{ onC
       <SideSheetBody className="flex flex-col gap-5 p-5 text-caption">{children}</SideSheetBody>
     </SideSheet>
   );
-  // Fullscreen sheets already portal. Give the overlay and its backdrop a
-  // viewport-sized container outside the app panel's clipped stacking context.
-  if (phone || typeof document === "undefined") return sheet;
-  return createPortal(<div className="fixed inset-0 z-40">{sheet}</div>, document.body);
 }
 
 function Fact({ label, children }: React.PropsWithChildren<{ label: string }>) {
@@ -154,12 +151,16 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
   const update = useUpdateDevice();
   const remove = useRevokeDevice();
   const [name, setName] = React.useState<string>();
-  const [draft, setDraft] = React.useState<DeviceSharing>();
+  const [draft, setDraft] = React.useState<DeviceSharing & { sharingVersion?: number }>();
+  const [conflict, setConflict] = React.useState(false);
   const [dialog, setDialog] = React.useState<"remove" | "share" | "key" | null>(null);
   const ssh = device.kind === "ssh";
   const nextName = (name ?? device.name).trim();
   const renamed = nextName !== device.name;
-  const sharing = draft ?? device;
+  // Keep the first edit's revision. A live refresh must never rebase the old roster.
+  const current = currentSharingDraft(device, draft);
+  const stale = draft !== undefined && current === undefined;
+  const sharing = current ?? device;
   const sharingChanged =
     sharing.access !== device.access ||
     (sharing.access === "selected" &&
@@ -168,16 +169,25 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
     update.mutate(
       {
         nodeId: device.nodeId,
-        patch: { ...(renamed ? { name: nextName } : {}), ...(sharingChanged ? draft : {}) },
+        patch: { ...(renamed ? { name: nextName } : {}), ...(sharingChanged ? current : {}) },
       },
       {
         onSuccess: () => {
           setName(undefined);
           setDraft(undefined);
           setDialog(null);
+          setConflict(false);
           toast.success("Device settings saved");
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => {
+          if (err instanceof Ton618ApiError && err.status === 409) {
+            setDraft(undefined);
+            setDialog(null);
+            setConflict(true);
+            return;
+          }
+          toast.error(err.message);
+        },
       },
     );
   };
@@ -209,11 +219,23 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
       <section className="flex flex-col gap-3 border-t-[0.5px] border-border-1 pt-4">
         <h2 className="text-label font-medium">Access &amp; visibility</h2>
         {editable && canShare && device.kind !== "pool" ? (
-          <DeviceScope
-            value={sharing}
-            onChange={(next) => !busy && setDraft(next)}
-            allowPersonal={Boolean(me?.userId && me.userId === device.ownerUserId)}
-          />
+          <>
+            {(stale || conflict) && (
+              <p role="status" className="text-caption text-muted-foreground-1">
+                Sharing changed elsewhere. Review the current list before editing again.
+              </p>
+            )}
+            <DeviceScope
+              key={device.sharingVersion}
+              value={sharing}
+              onChange={(next) => {
+                if (busy) return;
+                setConflict(false);
+                setDraft({ ...next, sharingVersion: device.sharingVersion });
+              }}
+              allowPersonal={Boolean(me?.userId && me.userId === device.ownerUserId)}
+            />
+          </>
         ) : (
           <p className="text-muted-foreground-1">{summary(device)}</p>
         )}
@@ -256,7 +278,7 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
         </div>
       )}
       <Dialog
-        open={dialog !== null}
+        open={dialog !== null && !(dialog === "share" && stale)}
         onOpenChange={(open) => {
           if (!open) setDialog(null);
         }}

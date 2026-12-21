@@ -290,9 +290,14 @@ func (ds *deviceShellSession) runPump() {
 	ds.terminate(reason, nil, code, msg)
 }
 
+// A reservation exists before the WebSocket upgrade and becomes a session
+// in place. Revocation can therefore cancel a start or terminate its PTY,
+// including when there is no longer a socket registered for the session.
 type deviceShellSlot struct {
-	starting bool
-	session  *deviceShellSession
+	workspaceID string
+	nodeID      string
+	cancelStart context.CancelFunc
+	session     *deviceShellSession
 }
 
 // deviceShellManager enforces the one-session cap per (thread, user) atomically across concurrent
@@ -303,7 +308,7 @@ type deviceShellManager struct {
 	byKey   map[deviceShellKey]*deviceShellSlot
 }
 
-func (m *deviceShellManager) acquire(key deviceShellKey, reqPID uint32) (reattach *deviceShellSession, evicted *deviceShellSession, ok bool) {
+func (m *deviceShellManager) acquire(key deviceShellKey, reqPID uint32, reservation *deviceShellSlot) (reattach *deviceShellSession, evicted *deviceShellSession, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.byKey == nil {
@@ -311,20 +316,16 @@ func (m *deviceShellManager) acquire(key deviceShellKey, reqPID uint32) (reattac
 	}
 	slot, exists := m.byKey[key]
 	if !exists {
-		m.byKey[key] = &deviceShellSlot{starting: true}
+		m.byKey[key] = reservation
 		return nil, nil, true
-	}
-	if slot.starting {
-		return nil, nil, false
 	}
 	sess := slot.session
 	if sess == nil {
-		m.byKey[key] = &deviceShellSlot{starting: true}
-		return nil, nil, true
+		return nil, nil, false
 	}
 	sess.mu.Lock()
 	busy := sess.closed || sess.attached != nil || sess.reattaching
-	if !busy && reqPID != 0 && sess.pid == reqPID {
+	if !busy && reqPID != 0 && sess.pid == reqPID && slot.nodeID == reservation.nodeID && slot.workspaceID == reservation.workspaceID {
 		if sess.detachTimer != nil {
 			sess.detachTimer.Stop()
 			sess.detachTimer = nil
@@ -340,13 +341,13 @@ func (m *deviceShellManager) acquire(key deviceShellKey, reqPID uint32) (reattac
 	}
 	// Detached session with different or absent reqPID (e.g. browser reload): evict orphaned
 	// detached session cleanly and reserve the slot for a fresh shell.
-	m.byKey[key] = &deviceShellSlot{starting: true}
+	m.byKey[key] = reservation
 	return nil, sess, true
 }
 
-func (m *deviceShellManager) abortStart(key deviceShellKey) {
+func (m *deviceShellManager) abortStart(key deviceShellKey, reservation *deviceShellSlot) {
 	m.mu.Lock()
-	if slot, ok := m.byKey[key]; ok && slot.starting {
+	if m.byKey[key] == reservation {
 		delete(m.byKey, key)
 	}
 	m.mu.Unlock()
@@ -377,13 +378,48 @@ func (m *deviceShellManager) abortReattach(sess *deviceShellSession, grace time.
 	sess.mu.Unlock()
 }
 
-func (m *deviceShellManager) install(key deviceShellKey, sess *deviceShellSession) {
+func (m *deviceShellManager) install(key deviceShellKey, reservation *deviceShellSlot, sess *deviceShellSession) bool {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.byKey[key] != reservation {
+		return false // revoked or drained while StartPTY was in flight
+	}
 	m.nextGen++
 	sess.gen = m.nextGen
 	sess.manager = m
-	m.byKey[key] = &deviceShellSlot{session: sess}
+	reservation.session = sess
+	reservation.cancelStart = nil
+	return true
+}
+
+// revokeWhere snapshots identities under the lock. Permission lookups and
+// process shutdown must never block unrelated shell reservations.
+func (m *deviceShellManager) revokeWhere(deny func(workspaceID, nodeID, userID string) bool) {
+	m.mu.Lock()
+	snapshot := make(map[deviceShellKey]*deviceShellSlot, len(m.byKey))
+	for key, slot := range m.byKey {
+		snapshot[key] = slot
+	}
 	m.mu.Unlock()
+	for key, slot := range snapshot {
+		if !deny(slot.workspaceID, slot.nodeID, key.userID) {
+			continue
+		}
+		m.mu.Lock()
+		if m.byKey[key] != slot {
+			m.mu.Unlock()
+			continue
+		}
+		delete(m.byKey, key)
+		sess, cancel := slot.session, slot.cancelStart
+		m.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if sess != nil {
+			sess.terminate("access_revoked", nil, "", "")
+		}
+	}
 }
 
 func (m *deviceShellManager) remove(key deviceShellKey, gen uint64) {
@@ -399,8 +435,10 @@ func (m *deviceShellManager) closeAll(reason string) {
 	m.mu.Lock()
 	var list []*deviceShellSession
 	for k, slot := range m.byKey {
-		if slot != nil && slot.session != nil {
+		if slot.session != nil {
 			list = append(list, slot.session)
+		} else if slot.cancelStart != nil {
+			slot.cancelStart()
 		}
 		delete(m.byKey, k)
 	}

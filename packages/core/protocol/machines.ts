@@ -227,6 +227,7 @@ export interface PairedDevice {
   access: "personal" | "shared" | "selected";
   memberUserIds?: string[];
   memberCount?: number;
+  sharingVersion?: number;
   ownerUserId?: string;
   online: boolean;
   lastSeenAt?: string;

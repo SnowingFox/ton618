@@ -20,10 +20,13 @@ import {
   useDeviceFacts,
   useDevices,
   useAuthMe,
+  useWorkspaceStore,
   type DeviceFacts,
   type PairedDevice,
 } from "@ton618/core";
 import { Button, DotGridLoader, Skeleton, cn } from "@ton618/ui";
+
+import { observePairing, type PairingWatch } from "./pairing-watch";
 
 type Access = PairedDevice["access"];
 
@@ -33,6 +36,13 @@ const DEVICE_FACTS_SETTLE_MS = DEVICE_FACTS_POLL_LIMIT * 3_000;
 /** The device target id of a paired computer (or the SSH host's own target). */
 export function deviceTargetId(device: Pick<PairedDevice, "nodeId" | "ssh">): string {
   return device.ssh?.targetId || `tgt-${device.nodeId}`;
+}
+
+/** Remount transient forms, setup keys and device selections across identity changes. */
+export function useDeviceSessionKey() {
+  const { data: me } = useAuthMe();
+  const workspace = useWorkspaceStore((state) => state.activeWorkspaceId);
+  return JSON.stringify([me?.userId, me?.activeWorkspaceId || me?.workspaceId, workspace]);
 }
 
 /**
@@ -46,37 +56,20 @@ export function useNewDevice(
 ): PairedDevice | null {
   const devicesQuery = useDevices({ enabled: active });
   const { data: me } = useAuthMe();
-  const known = React.useRef<Set<string> | null>(null);
-  // The device as first seen: kept, so a refetch without it (revoked elsewhere, a failed
-  // request) doesn't send the panel back to "Waiting"; the live copy wins while listed.
-  const [fresh, setFresh] = React.useState<PairedDevice | null>(null);
-  const freshId = fresh?.nodeId ?? null;
+  const session = useDeviceSessionKey();
+  const [watch, setWatch] = React.useState<PairingWatch | null>(null);
   const devices = devicesQuery.data;
   const kindsKey = kinds.join(",");
+  const userId = me?.userId;
 
   React.useEffect(() => {
-    if (!active) {
-      known.current = null;
-      setFresh(null);
-    }
-  }, [active]);
+    setWatch((previous) => active
+      ? observePairing(previous, session, userId, devices, kindsKey.split(","))
+      : null);
+  }, [active, devices, userId, session, kindsKey]);
 
-  React.useEffect(() => {
-    if (!active || !devices || freshId) return;
-    const live = devices.filter((d) => !d.revokedAt && kindsKey.split(",").includes(d.kind));
-    const ids = new Set(live.map((d) => d.nodeId));
-    if (known.current === null) {
-      known.current = ids;
-      return;
-    }
-    const added = live.find((d) => !known.current?.has(d.nodeId) && (!me?.userId || d.ownerUserId === me.userId));
-    known.current = ids;
-    if (!added) return;
-    setFresh(added);
-  }, [active, devices, me?.userId, freshId, kindsKey]);
-
-  if (!fresh) return null;
-  return devices?.find((d) => d.nodeId === fresh.nodeId) ?? fresh;
+  if (!active || watch?.session !== session || !watch.freshId) return null;
+  return devices?.find((d) => d.nodeId === watch.freshId && !d.revokedAt && d.ownerUserId === userId) ?? null;
 }
 
 const AGENT_NAMES: Record<string, string> = {

@@ -232,7 +232,7 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 	if !listed {
 		t.Fatalf("device missing from list: %+v", devices)
 	}
-	if rec := doJSON(t, h, http.MethodPatch, "/api/devices/"+nodeID, map[string]string{"access": "shared"}); rec.Code != http.StatusOK {
+	if rec := doJSON(t, h, http.MethodPatch, "/api/devices/"+nodeID, map[string]any{"access": "shared", "sharingVersion": 1}); rec.Code != http.StatusOK {
 		t.Fatalf("share the device: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = doJSON(t, h, http.MethodPatch, "/api/devices/"+nodeID, map[string]string{"name": "Pool B"})

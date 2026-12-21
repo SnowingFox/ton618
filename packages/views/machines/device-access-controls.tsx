@@ -8,6 +8,13 @@ export type DeviceAccess = PairedDevice["access"];
 export type DeviceSharing = { access: DeviceAccess; memberUserIds?: string[] };
 export const PERSONAL: DeviceSharing = { access: "personal" };
 
+export function currentSharingDraft(
+  device: Pick<PairedDevice, "sharingVersion">,
+  draft: (DeviceSharing & { sharingVersion?: number }) | undefined,
+) {
+  return draft?.sharingVersion === device.sharingVersion ? draft : undefined;
+}
+
 // Mounted inside Add Device. Every method, including the SSH command fallback,
 // gets the exact same list without putting invitation state in a global store.
 export const DeviceInvites = React.createContext<string[] | undefined>(undefined);

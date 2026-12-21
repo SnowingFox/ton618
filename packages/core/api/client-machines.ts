@@ -42,6 +42,7 @@ export interface ApprovePairingInput {
 }
 
 export interface UpdateDeviceInput {
+  sharingVersion?: number;
   memberUserIds?: string[];
   name?: string;
   access?: PairedDevice["access"];

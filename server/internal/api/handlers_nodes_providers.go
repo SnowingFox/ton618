@@ -41,6 +41,10 @@ func (s *Server) mergedNodesForScope(ctx context.Context, p auth.Principal) []pr
 		if !s.canAccessNode(ctx, p, n) {
 			continue
 		}
+		if n.Kind == "ssh" {
+			out = append(out, s.sshNodeStatus(ctx, n))
+			continue
+		}
 		live, online := liveByID[n.ID]
 		out = append(out, nodeWithStatus(n, live, online))
 	}
@@ -69,6 +73,10 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 	n, err := s.db.GetNode(ctx, chi.URLParam(r, "nodeId"))
 	if err != nil || n.Kind == "cloud" || n.Kind == "sandbox" || !s.canAccessNode(ctx, auth.FromContext(ctx), n) {
 		writeError(w, http.StatusNotFound, "not_found", "node not found")
+		return
+	}
+	if n.Kind == "ssh" {
+		writeJSON(w, http.StatusOK, s.sshNodeStatus(ctx, n))
 		return
 	}
 	var live protocol.NodeInfo

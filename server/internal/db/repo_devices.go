@@ -201,20 +201,21 @@ func (d *DB) ClaimDevicePairing(ctx context.Context, id string) (DevicePairing, 
 
 // PairedDeviceRow is a node registered through pairing (nodes.kind device|pool).
 type PairedDeviceRow struct {
-	NodeID        string
-	WorkspaceID   string
-	Name          string
-	Hostname      string
-	OS            string
-	Arch          string
-	Kind          string
-	Access        string
-	MemberUserIDs []string
-	OwnerUserID   string
-	Status        string
-	LastSeenAt    time.Time
-	CreatedAt     time.Time
-	RevokedAt     *time.Time
+	NodeID         string
+	WorkspaceID    string
+	Name           string
+	Hostname       string
+	OS             string
+	Arch           string
+	Kind           string
+	Access         string
+	SharingVersion int64
+	MemberUserIDs  []string
+	OwnerUserID    string
+	Status         string
+	LastSeenAt     time.Time
+	CreatedAt      time.Time
+	RevokedAt      *time.Time
 	// Desktop: added by the desktop app's sign-in (has an enrollment fingerprint), so the
 	// desktop app is what keeps it online (TON-143).
 	Desktop bool
@@ -223,14 +224,14 @@ type PairedDeviceRow struct {
 }
 
 const pairedDeviceColumns = `id, workspace_id, name, hostname, os, arch, kind, ` + deviceAccessSQL + `, owner_user_id, status,
-	last_seen_at, created_at, revoked_at, (fingerprint <> ''), version,
+	last_seen_at, created_at, revoked_at, (fingerprint <> ''), version, sharing_version,
  CASE WHEN selected_members THEN ARRAY(SELECT m.user_id FROM node_members m
  WHERE m.node_id=nodes.id AND m.workspace_id=nodes.workspace_id ORDER BY m.user_id) END`
 
 func scanPairedDevice(row pgx.Row) (PairedDeviceRow, error) {
 	var n PairedDeviceRow
 	err := row.Scan(&n.NodeID, &n.WorkspaceID, &n.Name, &n.Hostname, &n.OS, &n.Arch, &n.Kind, &n.Access,
-		&n.OwnerUserID, &n.Status, &n.LastSeenAt, &n.CreatedAt, &n.RevokedAt, &n.Desktop, &n.Version, &n.MemberUserIDs)
+		&n.OwnerUserID, &n.Status, &n.LastSeenAt, &n.CreatedAt, &n.RevokedAt, &n.Desktop, &n.Version, &n.SharingVersion, &n.MemberUserIDs)
 	if err != nil {
 		return PairedDeviceRow{}, mapNotFound(err)
 	}
@@ -293,7 +294,7 @@ func insertPairedDevice(ctx context.Context, tx pgx.Tx, n PairedDeviceRow) (Pair
 		VALUES ($1, $2, $3, $4, $5, $6, FALSE, 'offline', '', $7::jsonb, $8, $9, $10, $11, NULL, NOW(), NOW(), NOW())
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name, hostname = EXCLUDED.hostname, os = EXCLUDED.os, arch = EXCLUDED.arch,
-			kind = EXCLUDED.kind, owner_user_id = EXCLUDED.owner_user_id, access = EXCLUDED.access, selected_members = EXCLUDED.selected_members,
+			kind = EXCLUDED.kind, owner_user_id = EXCLUDED.owner_user_id, access = EXCLUDED.access, selected_members = EXCLUDED.selected_members, sharing_version = nodes.sharing_version + 1,
 			revoked_at = NULL, updated_at = NOW()
 		RETURNING `+pairedDeviceColumns,
 		n.NodeID, n.WorkspaceID, n.Name, n.Hostname, n.OS, n.Arch, caps, n.Kind, n.OwnerUserID, legacyDeviceAccess(n.Access), n.Access == DeviceSelected)

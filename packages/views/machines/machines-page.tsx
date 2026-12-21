@@ -24,7 +24,7 @@ import { DeviceConfigDrawer, DeviceSheet } from "./device-config-drawer";
 import { isPersonalDevice } from "./device-access-controls";
 import { DeviceRow, DeviceRowSkeleton, LocalRow } from "./device-row";
 import { DeviceIllustration } from "./device-illustrations";
-import { osLabel } from "./device-pairing";
+import { osLabel, useDeviceSessionKey } from "./device-pairing";
 
 const scopes = ["All", "Your devices", "Workspace", "Cloud"] as const;
 type Scope = (typeof scopes)[number];
@@ -37,7 +37,7 @@ function Group({ title, count, children }: React.PropsWithChildren<{ title: stri
       <Pressable
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex h-9 w-full items-center gap-2 rounded-(--radius-card) bg-section px-2 text-left text-label font-medium"
+        className="flex h-9 w-full items-center gap-2 rounded-(--radius-card) px-2 text-left text-label font-medium hover:bg-section focus-visible:bg-section"
       >
         <ChevronRight
           className={cn("size-3.5 text-muted-foreground-2 transition-transform", open && "rotate-90")}
@@ -53,6 +53,11 @@ function Group({ title, count, children }: React.PropsWithChildren<{ title: stri
 }
 
 export function MachinesPage(): React.JSX.Element {
+  const session = useDeviceSessionKey();
+  return <DeviceList key={session} />;
+}
+
+function DeviceList(): React.JSX.Element {
   const targets = useTargets();
   const nodes = useNodes();
   const devices = useDevices();

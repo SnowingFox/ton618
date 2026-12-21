@@ -81,13 +81,13 @@ func TestDeviceSharingPermissions(t *testing.T) {
 	}
 	id, target := create(f.owner.ID)
 	patch := "/api/devices/" + id
-	req(admin, "PATCH", patch, map[string]any{"access": "workspace"}, 200)
+	req(admin, "PATCH", patch, map[string]any{"access": "workspace", "sharingVersion": 1}, 200)
 	visible(other, id, true)
 	visible(member, id, true)
 	req(member, "PATCH", patch, map[string]any{"name": "forbidden"}, 403)
 	req(member, "PATCH", "/api/targets/"+target, map[string]any{"name": "forbidden"}, 403)
 	req(member, "PUT", patch+"/members", map[string]any{"memberUserIds": []string{f.member.ID}}, 403)
-	req(admin, "PUT", patch+"/members", map[string]any{"memberUserIds": []string{f.member.ID}}, 200)
+	req(admin, "PUT", patch+"/members", map[string]any{"memberUserIds": []string{f.member.ID}, "sharingVersion": 2}, 200)
 	visible(member, id, true)
 	visible(other, id, false)
 	visible(admin, id, true)
@@ -98,7 +98,7 @@ func TestDeviceSharingPermissions(t *testing.T) {
 	req(other, "GET", patch+"/facts", nil, 404)
 	req(other, "POST", "/api/threads", map[string]string{"title": "test", "targetId": target}, 404)
 	req(other, "POST", "/api/workstreams", map[string]string{"name": "test", "runOn": "target", "targetId": target}, 404)
-	req(admin, "PUT", patch+"/members", map[string]any{"memberUserIds": []string{"unknown"}}, 400)
+	req(admin, "PUT", patch+"/members", map[string]any{"memberUserIds": []string{"unknown"}, "sharingVersion": 3}, 400)
 	th := protocol.Thread{TargetID: target, WorkspaceID: f.team.ID}
 	if !f.srv.turnSenderMayUseThreadDevice(ctx, th, f.member.ID) || f.srv.turnSenderMayUseThreadDevice(ctx, th, f.erin.ID) {
 		t.Fatal("sender authorization")
@@ -126,6 +126,8 @@ func TestDeviceSharingPermissions(t *testing.T) {
 	if err := f.store.RemoveWorkspaceMember(ctx, f.team.ID, f.member.ID, f.owner.ID); err != nil {
 		t.Fatal(err)
 	}
+	stale := map[string]any{"memberUserIds": []string{f.member.ID}, "sharingVersion": 3}
+	req(admin, "PUT", patch+"/members", stale, 409)
 	p := auth.Principal{UserID: f.member.ID, WorkspaceID: f.team.ID, Role: auth.RoleAdmin}
 	if f.srv.nodeUsableBy(ctx, p, id) || f.srv.turnSenderMayUseThreadDevice(ctx, th, f.member.ID) {
 		t.Fatal("stale principal retained access")
@@ -133,10 +135,11 @@ func TestDeviceSharingPermissions(t *testing.T) {
 	if err := f.store.AddWorkspaceMember(ctx, f.team.ID, f.member.ID, "member"); err != nil {
 		t.Fatal(err)
 	}
+	req(admin, "PUT", patch+"/members", stale, 409)
 	if f.srv.nodeUsableBy(ctx, p, id) {
 		t.Fatal("rejoining resurrected an invitation")
 	}
-	req(admin, "PATCH", patch, map[string]any{"access": "personal"}, 200)
+	req(admin, "PATCH", patch, map[string]any{"access": "personal", "sharingVersion": 4}, 200)
 	visible(other, id, false)
 	req(admin, "DELETE", "/api/nodes/"+id, nil, 200)
 	visible(admin, id, false)
@@ -179,7 +182,11 @@ func TestDeviceSharingRevokesLiveShell(t *testing.T) {
 	path := "/ws/threads/" + th.ID + "/shell"
 	allow := func(ids ...string) {
 		t.Helper()
-		r := f.do(f.aliceTok, f.wsA.ID, "PUT", "/api/nodes/"+f.sharedNodeID+"/members", map[string]any{"memberUserIds": ids})
+		n, err := f.store.GetPairedDevice(context.Background(), f.sharedNodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := f.do(f.aliceTok, f.wsA.ID, "PUT", "/api/nodes/"+f.sharedNodeID+"/members", map[string]any{"memberUserIds": ids, "sharingVersion": n.SharingVersion})
 		defer r.Body.Close()
 		if r.StatusCode != 200 {
 			t.Fatalf("sharing: %d", r.StatusCode)

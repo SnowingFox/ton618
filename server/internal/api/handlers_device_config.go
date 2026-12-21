@@ -56,20 +56,21 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 
 // pairedDevice is the PairedDevice wire shape (packages/core/protocol/machines.ts).
 type pairedDevice struct {
-	NodeID        string   `json:"nodeId"`
-	Name          string   `json:"name"`
-	Hostname      string   `json:"hostname"`
-	OS            string   `json:"os"`
-	Arch          string   `json:"arch"`
-	Kind          string   `json:"kind"`
-	Access        string   `json:"access"`
-	MemberUserIDs []string `json:"memberUserIds,omitempty"`
-	MemberCount   int      `json:"memberCount,omitempty"`
-	OwnerUserID   string   `json:"ownerUserId,omitempty"`
-	Online        bool     `json:"online"`
-	LastSeenAt    string   `json:"lastSeenAt,omitempty"`
-	CreatedAt     string   `json:"createdAt"`
-	RevokedAt     string   `json:"revokedAt,omitempty"`
+	NodeID         string   `json:"nodeId"`
+	Name           string   `json:"name"`
+	Hostname       string   `json:"hostname"`
+	OS             string   `json:"os"`
+	Arch           string   `json:"arch"`
+	Kind           string   `json:"kind"`
+	Access         string   `json:"access"`
+	MemberUserIDs  []string `json:"memberUserIds,omitempty"`
+	SharingVersion int64    `json:"sharingVersion"`
+	MemberCount    int      `json:"memberCount,omitempty"`
+	OwnerUserID    string   `json:"ownerUserId,omitempty"`
+	Online         bool     `json:"online"`
+	LastSeenAt     string   `json:"lastSeenAt,omitempty"`
+	CreatedAt      string   `json:"createdAt"`
+	RevokedAt      string   `json:"revokedAt,omitempty"`
 	// RunsAs is how the device is kept online (TON-143): what its daemon reports while
 	// connected (service | desktop | terminal); while offline, "desktop" for a computer the
 	// desktop app added, else empty. "ssh" for an SSH host (TON-160).
@@ -97,17 +98,18 @@ type pairedDeviceSSH struct {
 
 func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 	out := pairedDevice{
-		NodeID:        n.NodeID,
-		Name:          n.Name,
-		Hostname:      n.Hostname,
-		OS:            n.OS,
-		Arch:          n.Arch,
-		Kind:          n.Kind,
-		Access:        n.Access,
-		MemberUserIDs: n.MemberUserIDs,
-		MemberCount:   len(n.MemberUserIDs),
-		OwnerUserID:   n.OwnerUserID,
-		CreatedAt:     n.CreatedAt.UTC().Format(time.RFC3339Nano),
+		NodeID:         n.NodeID,
+		Name:           n.Name,
+		Hostname:       n.Hostname,
+		OS:             n.OS,
+		Arch:           n.Arch,
+		Kind:           n.Kind,
+		Access:         n.Access,
+		MemberUserIDs:  n.MemberUserIDs,
+		MemberCount:    len(n.MemberUserIDs),
+		SharingVersion: n.SharingVersion,
+		OwnerUserID:    n.OwnerUserID,
+		CreatedAt:      n.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}
 	if !n.LastSeenAt.IsZero() {
 		out.LastSeenAt = n.LastSeenAt.UTC().Format(time.RFC3339Nano)
@@ -275,9 +277,10 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name          *string  `json:"name"`
-		Access        *string  `json:"access"`
-		MemberUserIDs []string `json:"memberUserIds"`
+		Name           *string  `json:"name"`
+		Access         *string  `json:"access"`
+		SharingVersion int64    `json:"sharingVersion"`
+		MemberUserIDs  []string `json:"memberUserIds"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -316,7 +319,14 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", "pool hosts are always shared")
 			return
 		}
-		if !s.validateDeviceSharing(w, r, n.WorkspaceID, isWorkspaceAdmin(caller), a, in.MemberUserIDs) {
+		// Check the draft before validating its members. A workspace departure
+		// invalidates the revision and removes that user from the allowed list.
+		admin := isWorkspaceAdmin(caller)
+		if (admin || a == deviceAccessPrivate) && in.SharingVersion != n.SharingVersion {
+			writeError(w, http.StatusConflict, "sharing_conflict", db.ErrDeviceSharingConflict.Error())
+			return
+		}
+		if !s.validateDeviceSharing(w, r, n.WorkspaceID, admin, a, in.MemberUserIDs) {
 			return
 		}
 		if a == deviceAccessPrivate && n.OwnerUserID != caller.UserID {
@@ -336,6 +346,10 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := s.db.ConfigureDevice(r.Context(), n, caller.UserID, name, access, in.MemberUserIDs)
 	if err != nil {
+		if errors.Is(err, db.ErrDeviceSharingConflict) {
+			writeError(w, http.StatusConflict, "sharing_conflict", err.Error())
+			return
+		}
 		if errors.Is(err, db.ErrDeviceMembers) {
 			writeError(w, 400, "validation_error", err.Error())
 			return
@@ -406,6 +420,14 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 // Recheck active shells and invalidate previous viewers without exposing
 // the device ID or status to anyone who just lost access.
 func (s *Server) deviceAccessChanged(n db.PairedDeviceRow, previous []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s.shellSessions.device.revokeWhere(func(ws, nodeID, uid string) bool {
+		if ws != n.WorkspaceID || nodeID != n.NodeID {
+			return false
+		}
+		return !s.nodeUsableBy(ctx, auth.Principal{WorkspaceID: ws, UserID: uid}, nodeID)
+	})
 	go s.recheckCloudWSNode(n.NodeID)
 	if s.realtimeHub != nil && len(previous) > 0 {
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
