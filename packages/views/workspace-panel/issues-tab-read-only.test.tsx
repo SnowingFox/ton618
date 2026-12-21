@@ -14,6 +14,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { nextShowMoreLimit, showMoreWindow } from "../common/show-more-paging";
 import { ISSUES_TAB_PAGE_SIZE, IssuesTab, issueListParamsFor } from "./issues-tab";
+import { clearIssuesTabViews, writeIssuesTabView } from "./issues-tab-view-cache";
 
 /*
  * TON-338: the Issues tab in a thread's right panel is read-only (search, filter and display stay;
@@ -53,9 +54,12 @@ const captain = {
   projectId: "proj-1",
 } as unknown as Thread;
 
-function renderTab(issues: Issue[], thread: Thread = captain, isBot = true): string {
+function renderTab(issues: Issue[], thread: Thread = captain, isBot = true, truncated = false): string {
   const queryClient = createDefaultQueryClient();
-  queryClient.setQueryData(queryKeys.issues.list(issueListParamsFor(CAPTAIN, thread, isBot)), issues);
+  queryClient.setQueryData(queryKeys.issues.allPages(issueListParamsFor(CAPTAIN, thread, isBot)), {
+    issues,
+    truncated,
+  });
   return renderToStaticMarkup(
     <MemoryRouter>
       <WebNavigationProvider>
@@ -161,5 +165,82 @@ describe("show-more paging window", () => {
     expect(showMoreWindow(items, 3, 30).visible).toHaveLength(30);
     expect(showMoreWindow(items, undefined, 0).visible).toHaveLength(1);
     expect(nextShowMoreLimit(1000, items.length, 30)).toBe(65);
+  });
+});
+
+describe("Issues tab reads every issue (L2)", () => {
+  test("a captain with more than 250 issues counts, pages and lists past the old ceiling", () => {
+    const total = 251;
+    const html = renderTab(Array.from({ length: total }, (_, i) => makeIssue(i + 1, "todo")));
+    const header = html.split('data-section="todo"')[1]?.split("</button>")[0] ?? "";
+    expect(header).toContain(`tabular-nums">${total}</span>`);
+    expect(rowCount(html, "todo")).toBe(ISSUES_TAB_PAGE_SIZE);
+    expect(html).toContain('data-slot="issues-show-more"');
+  });
+
+  test("issue list params ask for every page, not a 250-row slice", () => {
+    expect(issueListParamsFor(CAPTAIN, captain, true)).toEqual({ captainId: CAPTAIN });
+    const thread = { id: "t", projectId: "proj-1" } as unknown as Thread;
+    expect(issueListParamsFor("t", thread, false)).toEqual({ projectId: "proj-1" });
+    expect(issueListParamsFor("t", undefined, false)).toEqual({ threadId: "t" });
+  });
+
+  test("past the client cap the tab says the list stops and points to the Issues page", () => {
+    const html = renderTab([makeIssue(1, "todo")], captain, true, true);
+    expect(html).toContain('data-slot="issues-truncated"');
+    expect(html).toContain('href="/issues"');
+  });
+});
+
+describe("Issues tab keeps its place across an issue round trip (L1)", () => {
+  test("revealed pages and the view come back from the per-thread cache", () => {
+    clearIssuesTabViews();
+    const issues = Array.from({ length: 75 }, (_, i) => makeIssue(i + 1, "todo"));
+    const pagingKey = JSON.stringify([CAPTAIN, "all", "", [], [], [], false, true]);
+    writeIssuesTabView(CAPTAIN, {
+      pagingKey,
+      limits: { todo: ISSUES_TAB_PAGE_SIZE * 2 },
+      scrollTop: 2433,
+      anchorCode: "TON-48",
+      anchorOffset: 4,
+      scope: "all",
+      search: "",
+      searchOpen: false,
+      statuses: [],
+      priorities: [],
+      labels: [],
+      groupByStatus: true,
+      showSubIssues: false,
+      collapsed: ["cancelled"],
+    });
+    const html = renderTab(issues);
+    expect(rowCount(html, "todo")).toBe(ISSUES_TAB_PAGE_SIZE * 2);
+    expect(html).toContain("Show 15 more");
+    clearIssuesTabViews();
+  });
+
+  test("a cached search and filter come back with their own paging", () => {
+    clearIssuesTabViews();
+    const issues = Array.from({ length: 40 }, (_, i) => makeIssue(i + 1, i % 2 ? "todo" : "in_progress"));
+    writeIssuesTabView(CAPTAIN, {
+      pagingKey: "stale",
+      limits: { todo: 90 },
+      scrollTop: 0,
+      scope: "all",
+      search: "Issue",
+      searchOpen: true,
+      statuses: ["todo"],
+      priorities: [],
+      labels: [],
+      groupByStatus: true,
+      showSubIssues: false,
+      collapsed: [],
+    });
+    const html = renderTab(issues);
+    expect(html).toContain('value="Issue"');
+    expect(rowCount(html, "in_progress")).toBe(0);
+    // Limits saved under another paging key do not leak into this view.
+    expect(rowCount(html, "todo")).toBe(20);
+    clearIssuesTabViews();
   });
 });

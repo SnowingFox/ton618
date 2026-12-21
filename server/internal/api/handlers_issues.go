@@ -231,7 +231,7 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list issues failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.filterAccessibleIssues(r.Context(), p, items))
+	writeJSON(w, http.StatusOK, issueListResponse(r, filter, len(items), s.filterAccessibleIssues(r.Context(), p, items)))
 }
 
 func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {

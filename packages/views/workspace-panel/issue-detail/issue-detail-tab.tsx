@@ -55,6 +55,11 @@ export interface IssueDetailTabProps {
   onClose: () => void;
   onSpawnCrew: (issue: Issue) => void;
   spawningIssueId: string | null;
+  /**
+   * Offer "Add sub-issue" (TON-338). The thread right panel creates no issues and passes false;
+   * the /issues page keeps the default. Editing this issue, asks and comments are unaffected.
+   */
+  allowCreate?: boolean;
 }
 
 function TitleEditor({ issue }: { issue: Issue }) {
@@ -115,6 +120,7 @@ export function IssueDetailTab({
   onClose,
   onSpawnCrew,
   spawningIssueId,
+  allowCreate = true,
 }: IssueDetailTabProps): React.JSX.Element {
   const platform = usePlatform();
   const detailQuery = useIssue(issueIdOrCode);
@@ -318,7 +324,7 @@ export function IssueDetailTab({
             bot={ownerBot}
             crew={crew}
             crewLoading={crewQuery.isLoading}
-            onAddSubIssue={() => setAddingSub(true)}
+            onAddSubIssue={allowCreate ? () => setAddingSub(true) : undefined}
           />
 
           {issue.activeAsk && issueNeedsYou(issue) && (
@@ -338,8 +344,8 @@ export function IssueDetailTab({
             subIssues={detail.subIssues}
             bot={ownerBot}
             crew={crew}
-            adding={addingSub}
-            onAddingChange={setAddingSub}
+            adding={allowCreate && addingSub}
+            onAddingChange={allowCreate ? setAddingSub : undefined}
             onOpenIssue={onOpenIssue}
           />
 

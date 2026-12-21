@@ -195,6 +195,13 @@ export interface ListIssuesParams {
   limit?: number;
 }
 
+/** Every issue matching a list query, read page by page (TON-338). */
+export interface IssueListAll {
+  issues: Issue[];
+  /** More issues match than the client cap; the list stops there. */
+  truncated: boolean;
+}
+
 export interface CreateIssueInput {
   projectId?: string;
   captainId?: string;

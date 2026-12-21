@@ -227,14 +227,20 @@ func (d *DB) listDirectSubIssues(ctx context.Context, workspaceID, parentIssueID
 
 // ListIssues queries issues matching f and batch-hydrates Links and SubIssueCount/SubIssueDoneCount
 // without N+1 queries.
+// IssueListLimit is the page size ListIssues reads for a requested limit: 200 when unset or
+// out of range, at most 500.
+func IssueListLimit(requested int) int {
+	if requested <= 0 || requested > 500 {
+		return 200
+	}
+	return requested
+}
+
 func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, error) {
 	if f.WorkspaceID == "" {
 		f.WorkspaceID = DefaultWorkspaceID
 	}
-	limit := f.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
+	limit := IssueListLimit(f.Limit)
 	offset := f.Offset
 	if offset < 0 {
 		offset = 0

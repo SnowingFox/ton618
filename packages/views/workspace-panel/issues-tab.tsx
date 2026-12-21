@@ -1,9 +1,9 @@
 import * as React from "react";
-import { Check, ListFilter, Search, SlidersHorizontal, X } from "lucide-react";
+import { Search, SlidersHorizontal, X } from "lucide-react";
 import {
+  useAllIssues,
   useCaptainCrew,
   useCaptains,
-  useIssues,
   type Issue,
   type IssuePriority,
   type IssueStatus,
@@ -21,9 +21,9 @@ import {
 } from "@ton618/ui";
 import { ShowMoreButton } from "../common/show-more-button";
 import { nextShowMoreLimit, showMoreWindow } from "../common/show-more-paging";
+import { AppLink } from "../navigation";
+import { useDebouncedValue } from "../projects/combobox";
 import {
-  ISSUE_PRIORITY_LABEL,
-  ISSUE_PRIORITY_ORDER,
   ISSUE_STATUS_LABEL,
   ISSUE_STATUS_ORDER,
   groupIssues,
@@ -37,11 +37,19 @@ import {
   CollapsibleGroup,
   IssueStatusIcon,
   PanelIconButton,
-  PriorityBars,
   SectionHeader,
   type BotIdentity,
 } from "./issue-primitives";
 import { IssueListRow, IssueListRowSkeleton, type IssueRowContext } from "./issue-row";
+import {
+  EMPTY_FILTERS,
+  FilterPopover,
+  filterCount,
+  toggleIn,
+  type IssueFilters,
+} from "./issues-filter-popover";
+import { readIssuesTabView, type IssuesTabViewState } from "./issues-tab-view-cache";
+import { useIssuesTabViewMemory } from "./use-issues-tab-view-memory";
 
 export interface IssuesTabProps {
   threadId: string;
@@ -55,38 +63,18 @@ export interface IssuesTabProps {
 
 type Scope = "all" | "assigned" | "mentioned";
 
-interface IssueFilters {
-  statuses: Set<IssueStatus>;
-  priorities: Set<IssuePriority>;
-  labels: Set<string>;
-}
-
-const EMPTY_FILTERS: IssueFilters = {
-  statuses: new Set(),
-  priorities: new Set(),
-  labels: new Set(),
-};
-
-function toggleIn<T>(set: Set<T>, value: T): Set<T> {
-  const next = new Set(set);
-  if (next.has(value)) next.delete(value);
-  else next.add(value);
-  return next;
-}
-
-function filterCount(f: IssueFilters): number {
-  return f.statuses.size + f.priorities.size + f.labels.size;
-}
-
-/** Issue list params: bots are scoped to their own issues, never the project's. */
+/**
+ * Issue list params: bots are scoped to their own issues, never the project's. No row limit: the
+ * Issues tab reads every page (TON-338), so counts, paging and search cover all of them.
+ */
 export function issueListParamsFor(
   threadId: string,
   thread: Thread | undefined,
   isBot: boolean,
-): ListIssuesParams {
-  if (isBot) return { captainId: threadId, limit: 250 };
-  if (thread?.projectId) return { projectId: thread.projectId, limit: 250 };
-  return { threadId, limit: 250 };
+): Omit<ListIssuesParams, "limit"> {
+  if (isBot) return { captainId: threadId };
+  if (thread?.projectId) return { projectId: thread.projectId };
+  return { threadId };
 }
 
 export function useBotIdentity(
@@ -123,25 +111,36 @@ export function IssuesTab({
   onOpenIssue,
   className,
 }: IssuesTabProps): React.JSX.Element {
-  const [scope, setScope] = React.useState<Scope>("all");
-  const [searchOpen, setSearchOpen] = React.useState(false);
-  const [search, setSearch] = React.useState("");
-  const [filters, setFilters] = React.useState<IssueFilters>(EMPTY_FILTERS);
-  const [groupByStatus, setGroupByStatus] = React.useState(true);
-  const [showSubIssues, setShowSubIssues] = React.useState(false);
+  // Returning from an issue remounts this tab: start from the view the reader left (L1).
+  const [restored] = React.useState<IssuesTabViewState | undefined>(() => readIssuesTabView(threadId));
+  const [scope, setScope] = React.useState<Scope>(() => (restored?.scope as Scope | undefined) ?? "all");
+  const [searchOpen, setSearchOpen] = React.useState(restored?.searchOpen ?? false);
+  const [search, setSearch] = React.useState(restored?.search ?? "");
+  const [filters, setFilters] = React.useState<IssueFilters>(() =>
+    restored
+      ? {
+          statuses: new Set(restored.statuses as IssueStatus[]),
+          priorities: new Set(restored.priorities as IssuePriority[]),
+          labels: new Set(restored.labels),
+        }
+      : EMPTY_FILTERS,
+  );
+  const [groupByStatus, setGroupByStatus] = React.useState(restored?.groupByStatus ?? true);
+  const [showSubIssues, setShowSubIssues] = React.useState(restored?.showSubIssues ?? false);
   const [collapsed, setCollapsed] = React.useState<Set<IssueStatus>>(
-    () => new Set(ISSUE_STATUS_ORDER.filter(isStatusCollapsedByDefault)),
+    () =>
+      new Set(
+        (restored?.collapsed as IssueStatus[] | undefined) ??
+          ISSUE_STATUS_ORDER.filter(isStatusCollapsedByDefault),
+      ),
   );
 
   const baseParams = React.useMemo(
     () => issueListParamsFor(threadId, thread, isBot),
     [threadId, thread, isBot],
   );
-  const issuesQuery = useIssues(baseParams);
-  const mentionsQuery = useIssues(
-    { mentions: threadId, limit: 250 },
-    { enabled: scope === "mentioned" },
-  );
+  const issuesQuery = useAllIssues(baseParams);
+  const mentionsQuery = useAllIssues({ mentions: threadId }, { enabled: scope === "mentioned" });
   const crewQuery = useCaptainCrew(isBot ? threadId : undefined, { enabled: isBot });
   const captainsQuery = useCaptains({ enabled: scope === "mentioned" });
 
@@ -161,17 +160,22 @@ export function IssuesTab({
     [captainsQuery.data],
   );
 
-  const allIssues = issuesQuery.data ?? [];
+  // Past the client cap a search runs on the server, so it still covers every issue (L2).
+  const truncated = Boolean(issuesQuery.data?.truncated);
+  const serverSearch = useDebouncedValue(truncated ? search.trim() : "", 250);
+  const searchQuery = useAllIssues({ ...baseParams, q: serverSearch }, { enabled: Boolean(serverSearch) });
+  const allIssues = issuesQuery.data?.issues ?? [];
   const assignedCount = React.useMemo(
     () => (isBot ? allIssues.filter((i) => isIssueAssignedToBot(i, threadId)).length : 0),
     [allIssues, isBot, threadId],
   );
 
   const scopedIssues: Issue[] = React.useMemo(() => {
-    if (scope === "mentioned") return mentionsQuery.data ?? [];
-    if (scope === "assigned") return allIssues.filter((i) => isIssueAssignedToBot(i, threadId));
-    return allIssues;
-  }, [scope, mentionsQuery.data, allIssues, threadId]);
+    if (scope === "mentioned") return mentionsQuery.data?.issues ?? [];
+    const pool = serverSearch && searchQuery.data ? searchQuery.data.issues : allIssues;
+    if (scope === "assigned") return pool.filter((i) => isIssueAssignedToBot(i, threadId));
+    return pool;
+  }, [scope, mentionsQuery.data, allIssues, serverSearch, searchQuery.data, threadId]);
 
   const labelOptions = React.useMemo(() => {
     const set = new Set<string>();
@@ -213,7 +217,10 @@ export function IssuesTab({
     groupByStatus,
   ]);
   const [paging, setPaging] = React.useState<{ key: string; limits: Partial<Record<PageKey, number>> }>(
-    () => ({ key: pagingKey, limits: {} }),
+    () => ({
+      key: pagingKey,
+      limits: restored?.pagingKey === pagingKey ? (restored.limits as Partial<Record<PageKey, number>>) : {},
+    }),
   );
   const limits = paging.key === pagingKey ? paging.limits : {};
   const showMore = (page: PageKey, total: number) =>
@@ -223,12 +230,33 @@ export function IssuesTab({
     });
 
   const rowCtx: IssueRowContext = React.useMemo(
-    () => ({ bot, botsById, crew: crewLookup, onOpenIssue }),
+    () => ({ bot, botsById, crew: crewLookup, onOpenIssue, readOnly: true }),
     [bot, botsById, crewLookup, onOpenIssue],
   );
 
   const loading =
-    issuesQuery.isLoading || (scope === "mentioned" && mentionsQuery.isLoading);
+    issuesQuery.isLoading ||
+    (scope === "mentioned" && mentionsQuery.isLoading) ||
+    (Boolean(serverSearch) && searchQuery.isLoading);
+
+  const rootRef = useIssuesTabViewMemory(
+    threadId,
+    {
+      pagingKey,
+      limits: limits as Record<string, number>,
+      scope,
+      search,
+      searchOpen,
+      statuses: [...filters.statuses],
+      priorities: [...filters.priorities],
+      labels: [...filters.labels],
+      groupByStatus,
+      showSubIssues,
+      collapsed: [...collapsed],
+    },
+    restored,
+    !loading,
+  );
   const activeFilters = filterCount(filters);
   const narrowed = Boolean(search.trim()) || activeFilters > 0;
 
@@ -260,7 +288,7 @@ export function IssuesTab({
   };
 
   return (
-    <div data-slot="workspace-issues-tab" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
+    <div ref={rootRef} data-slot="workspace-issues-tab" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
       {/* Scope pills + tools */}
       <div className="flex items-center gap-1">
         <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -361,6 +389,16 @@ export function IssuesTab({
         </div>
       )}
 
+      {truncated && !serverSearch && (
+        <p data-slot="issues-truncated" className="px-1.5 text-micro text-muted-foreground-2">
+          Showing the newest {allIssues.length.toLocaleString()} issues. Search reaches all of them, or open{" "}
+          <AppLink to="/issues" className="underline underline-offset-2 hover:text-foreground">
+            Issues
+          </AppLink>
+          .
+        </p>
+      )}
+
       {loading ? (
         <div className="flex flex-col gap-2" aria-hidden="true">
           {[3, 2].map((n, gi) => (
@@ -416,101 +454,5 @@ export function IssuesTab({
         <div className="flex flex-col">{renderRows(visible, FLAT_PAGE)}</div>
       )}
     </div>
-  );
-}
-
-function FilterPopover({
-  filters,
-  onChange,
-  labelOptions,
-}: {
-  filters: IssueFilters;
-  onChange: (next: IssueFilters) => void;
-  labelOptions: readonly string[];
-}): React.JSX.Element {
-  const count = filterCount(filters);
-  const row =
-    "flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-caption text-foreground/90 transition-colors hover:bg-popover-hover";
-  return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <PanelIconButton
-            aria-label={count > 0 ? `Filter (${count} active)` : "Filter"}
-            title="Filter"
-            active={count > 0}
-            className="relative"
-          />
-        }
-      >
-        <ListFilter />
-        {count > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 grid size-3 place-items-center rounded-full bg-foreground text-[8px] font-semibold text-background tabular-nums">
-            {count}
-          </span>
-        )}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[min(28rem,var(--available-height))] w-60 gap-2 overflow-y-auto p-2 flat-overlay">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-caption font-medium text-foreground">Filter</span>
-          {count > 0 && (
-            <Pressable
-              type="button"
-              onClick={() => onChange(EMPTY_FILTERS)}
-              className="cursor-pointer text-micro text-muted-foreground-2 hover:text-foreground"
-            >
-              Clear
-            </Pressable>
-          )}
-        </div>
-        <div className="flex flex-col">
-          <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Status</span>
-          {ISSUE_STATUS_ORDER.map((st) => (
-            <Pressable
-              key={st}
-              type="button"
-              onClick={() => onChange({ ...filters, statuses: toggleIn(filters.statuses, st) })}
-              className={row}
-            >
-              <IssueStatusIcon status={st} size={13} />
-              <span className="flex-1">{ISSUE_STATUS_LABEL[st]}</span>
-              {filters.statuses.has(st) && <Check className="size-3 text-muted-foreground-1" />}
-            </Pressable>
-          ))}
-        </div>
-        <div className="flex flex-col">
-          <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Priority</span>
-          {ISSUE_PRIORITY_ORDER.map((p) => (
-            <Pressable
-              key={p}
-              type="button"
-              onClick={() => onChange({ ...filters, priorities: toggleIn(filters.priorities, p) })}
-              className={row}
-            >
-              <PriorityBars priority={p} />
-              <span className="flex-1">{ISSUE_PRIORITY_LABEL[p]}</span>
-              {filters.priorities.has(p) && <Check className="size-3 text-muted-foreground-1" />}
-            </Pressable>
-          ))}
-        </div>
-        {labelOptions.length > 0 && (
-          <div className="flex flex-col">
-            <span className="px-1.5 pb-0.5 text-micro text-muted-foreground-3">Labels</span>
-            {labelOptions.map((l) => (
-              <Pressable
-                key={l}
-                type="button"
-                onClick={() => onChange({ ...filters, labels: toggleIn(filters.labels, l) })}
-                className={row}
-              >
-                <span className="size-2 shrink-0 rounded-full bg-muted-foreground-3" />
-                <span className="min-w-0 flex-1 truncate">{l}</span>
-                {filters.labels.has(l) && <Check className="size-3 text-muted-foreground-1" />}
-              </Pressable>
-            ))}
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
   );
 }

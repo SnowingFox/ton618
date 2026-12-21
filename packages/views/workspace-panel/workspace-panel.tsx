@@ -4,7 +4,7 @@ import {
   WORKSPACE_PANEL_WIDTH_DEFAULT,
   useBotIntegrations,
   useBotPRs,
-  useIssues,
+  useAllIssues,
   useMachines,
   useProjectPRs,
   useShellStore,
@@ -176,8 +176,7 @@ export function WorkspacePanel({
 
   // Lightweight badge counts (only enabled while panel is mounted). Bots count only their own issues.
   const issueParams = React.useMemo(() => {
-    const { limit: _limit, ...base } = issueListParamsFor(threadId, thread, isBot);
-    return { ...base, status: "open" as const };
+    return { ...issueListParamsFor(threadId, thread, isBot), status: "open" as const };
   }, [threadId, thread, isBot]);
 
   const bot = useBotIdentity(threadId, thread, isBot);
@@ -203,8 +202,8 @@ export function WorkspacePanel({
     integrationsQuery.data?.conversations ?? [],
   );
 
-  const openIssuesQuery = useIssues(issueParams, { enabled: mounted });
-  const openIssueCount = openIssuesQuery.data?.length ?? 0;
+  const openIssuesQuery = useAllIssues(issueParams, { enabled: mounted });
+  const openIssueCount = openIssuesQuery.data?.issues.length ?? 0;
   const threadPreviewsQuery = useThreadPreviews(threadId, { enabled: mounted });
   const activePreviews = threadPreviewsQuery.data?.previews ?? [];
 
@@ -528,6 +527,7 @@ export function WorkspacePanel({
               onClose={() => closeIssueTab(threadId, activeIssueId, defaults)}
               onSpawnCrew={spawnCrewForIssue}
               spawningIssueId={spawningIssueId}
+              allowCreate={false}
             />
           )}
 

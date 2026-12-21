@@ -20,6 +20,7 @@ import type {
   IssueEvent,
   IssueEventsFilter,
   IssueLink,
+  IssueListAll,
   ListIssuesParams,
   UpdateIssueInput,
 } from "../protocol/issues";
@@ -31,6 +32,7 @@ import {
   createIssueReq,
   deleteIssueReq,
   getIssueReq,
+  listAllIssuesReq,
   listIssueEventsReq,
   listIssuesReq,
   removeIssueLinkReq,
@@ -335,6 +337,10 @@ export const workflowClientMethods = {
   // Issues, sub-issues, links & comments
   listIssues(this: Ton618ApiTransport, params?: ListIssuesParams, signal?: AbortSignal): Promise<Issue[]> {
     return listIssuesReq(this.request.bind(this), params, signal);
+  },
+
+  listAllIssues(this: Ton618ApiTransport, params?: Omit<ListIssuesParams, "limit">, signal?: AbortSignal): Promise<IssueListAll> {
+    return listAllIssuesReq(this.request.bind(this), params, { signal });
   },
 
   listIssueEvents(this: Ton618ApiTransport, idOrCode: string, filter?: IssueEventsFilter, signal?: AbortSignal): Promise<IssueEvent[]> {

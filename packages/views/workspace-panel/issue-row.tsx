@@ -39,6 +39,8 @@ export interface IssueRowContext {
   selectedIssueKey?: string | null;
   /** When true, hover prefetch warms the cache under `issue.code` as well as `issue.id`. */
   prefetchByCode?: boolean;
+  /** Read-only list (the thread right panel, TON-338): a status glyph, not a status picker. */
+  readOnly?: boolean;
 }
 
 function ownerBot(issue: Issue, ctx: IssueRowContext): IssueRowBot | null {
@@ -49,7 +51,23 @@ function ownerBot(issue: Issue, ctx: IssueRowContext): IssueRowBot | null {
   return ctx.bot;
 }
 
-function StatusButton({ issue, size = 14 }: { issue: Issue; size?: number }) {
+function StatusButton({ issue, size = 14, readOnly = false }: { issue: Issue; size?: number; readOnly?: boolean }) {
+  if (readOnly) {
+    const status = issueNeedsYou(issue) ? "needs_you" : issue.status;
+    return (
+      <span
+        data-slot="issue-row-status"
+        title={ISSUE_STATUS_LABEL[status] ?? status}
+        className="inline-flex size-5 shrink-0 items-center justify-center"
+      >
+        <IssueStatusIcon status={status} size={size} />
+      </span>
+    );
+  }
+  return <StatusPickerButton issue={issue} size={size} />;
+}
+
+function StatusPickerButton({ issue, size }: { issue: Issue; size: number }) {
   const updateIssue = useUpdateIssue();
   return (
     <StatusPicker
@@ -297,7 +315,7 @@ export function IssueListRow({
         )}
       >
         <span className={askQuestion ? "mt-px" : undefined}>
-          <StatusButton issue={issue} />
+          <StatusButton issue={issue} readOnly={ctx.readOnly} />
         </span>
         <Pressable
           type="button"

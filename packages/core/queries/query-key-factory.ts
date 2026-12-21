@@ -69,6 +69,9 @@ export const queryKeys = {
     all: ["issues"] as const,
     list: (params?: ListIssuesParams) =>
       ["issues", "list", params ?? {}] as const,
+    /** Every matching issue, read page by page (kept out of ["issues","list"]: not an array). */
+    allPages: (params?: Omit<ListIssuesParams, "limit">) =>
+      ["issues", "all-pages", params ?? {}] as const,
     detail: (idOrCode: string) => ["issues", "detail", idOrCode] as const,
     events: (idOrCode: string, filter?: string) =>
       ["issues", "events", idOrCode, filter ?? "all"] as const,
