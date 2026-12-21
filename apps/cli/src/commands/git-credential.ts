@@ -67,6 +67,9 @@ export const runGitCredential = async (
   deps: GitCredentialDeps = {}
 ): Promise<number> => {
   const stdin = deps.readStdin ?? readAll;
+  if (op === 'probe') {
+    return 0; // the server checks a runtime's CLI can serve as the helper before relying on it
+  }
   if (op === 'store' || op === 'erase') {
     await stdin().catch(() => '');
     return 0;

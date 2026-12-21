@@ -80,6 +80,7 @@ describe('ton git-credential', () => {
     expect(await runGitCredential('get', runtime, { readStdin: gitInput('') })).toBe(1);
     expect(output.stderr).toContain('without a repository path');
     expect(await runGitCredential('nope', runtime, { readStdin: async () => '' })).toBe(2);
+    expect(await runGitCredential('probe', runtime, { readStdin: async () => '' })).toBe(0);
   });
 });
 

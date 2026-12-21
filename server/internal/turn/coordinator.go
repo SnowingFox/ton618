@@ -49,6 +49,7 @@ type Coordinator struct {
 	onThreadSnapshot      func(thread protocol.Thread)
 	peers                 PeerProxy
 	tonProbe              tonCLIProbe
+	gitCredProbe          gitCredentialProbe // TON-348: the runtime's ton can serve as the git helper
 	cliBundle             cliBundleSource         // `ton` CLI synced to cloud machines (SetCLIBundlePath)
 	cliSync               cliSyncer               // per machine: which CLI bundle is installed
 	checkouts             projectCheckouts        // per foreign target: where a project's repo is checked out

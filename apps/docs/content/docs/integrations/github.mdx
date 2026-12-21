@@ -72,6 +72,8 @@ Nobody has to authorize anything before agents can push: once the App covers a r
 
 How a push gets its token: the turn's environment sets a git credential helper (`ton git-credential`) for `https://github.com/<owner>/<repo>` only. Other repositories and hosts keep the computer's own helpers. On `git push`, the helper asks the server, which checks that the turn is still running, that the repository is exactly the thread's project repository (no forks or sibling repositories), and limits how many tokens a turn can mint per minute. It then returns a write installation token for that one repository: it lasts at most an hour, includes `contents`, `pull_requests` and `issues` but never `workflows`, and is handed to git on stdout only. It is never stored on the computer, written to `.git/config` or a keychain, or printed in the transcript. A checkout whose origin uses SSH pushes over https through the same helper.
 
+A computer whose `ton` CLI is too old to act as that helper keeps its own git login under **Automatic** (run `ton update`). Under **GitHub App bot** its pushes fail until it is updated.
+
 The host's `gh` login is used only on the thread owner's own personal computer, for a turn the owner sent, when the App doesn't cover the repository. Cloud sandboxes, shared devices, another member's turns and unattended runs (automations, wake-ups, flows) never use it. GitLab and self-hosted git hosts are unchanged.
 
 The server handles these API requests with the selected GitHub identity. Official model routes never use your GitHub credentials.

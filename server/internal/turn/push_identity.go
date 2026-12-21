@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 // PushIdentity is how a turn's agent pushes to and opens pull requests on its project's GitHub
@@ -24,6 +25,9 @@ type PushIdentity struct {
 	// CoAuthor: the triggering human's linked GitHub identity as a trailer value
 	// ("login <id+login@users.noreply.github.com>"); empty when they never linked GitHub.
 	CoAuthor string
+	// Required: the workspace insists on the App ("app"), so the helper is set even when the
+	// runtime's CLI can't be confirmed; Automatic keeps the device's git login in that case.
+	Required bool
 }
 
 // PushIdentityInput is what the server needs to decide a turn's push identity.
@@ -53,6 +57,16 @@ func (c *Coordinator) pushIdentityFor(ctx context.Context, in PushIdentityInput)
 		return PushIdentity{}
 	}
 	return fn(ctx, in)
+}
+
+// confirmHelper keeps an Automatic-mode turn on the device's own git login when the runtime's
+// `ton` can't serve as the credential helper (an older CLI): switching it would break a push
+// that works today. A required App identity keeps the helper either way.
+func (c *Coordinator) confirmHelper(ctx context.Context, id PushIdentity, targetID string, execTarget target.ExecutionTarget, env map[string]string) PushIdentity {
+	if !id.UseApp || id.Required || c.gitCredProbe.available(ctx, targetID, execTarget, env) {
+		return id
+	}
+	return PushIdentity{Repo: id.Repo}
 }
 
 // unattendedSource reports whether a turn's message came from no person (TON-348: unattended

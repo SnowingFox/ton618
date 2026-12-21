@@ -23,7 +23,7 @@ func (s *Server) pushIdentityFor(ctx context.Context, in turn.PushIdentityInput)
 		return turn.PushIdentity{}
 	}
 	id := s.resolveRepoIdentity(ctx, in.Thread.WorkspaceID, repo)
-	out := turn.PushIdentity{Repo: repo, UseApp: id.UseApp}
+	out := turn.PushIdentity{Repo: repo, UseApp: id.UseApp, Required: id.Setting == PRIdentityApp}
 	if !id.UseApp {
 		return out
 	}

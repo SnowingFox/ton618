@@ -1,6 +1,7 @@
 package turn
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 func TestAppPushEnvDeviceModeAddsNothing(t *testing.T) {
@@ -135,5 +137,53 @@ func TestAppPushEnvRoutesOnlyTheRepoThroughTheHelper(t *testing.T) {
 		!strings.Contains(string(out), "origin\tgit@github.com:Acme/Api.git (fetch)") ||
 		!strings.Contains(string(out), "other\tgit@github.com:Acme/Other.git (push)") {
 		t.Fatalf("pushInsteadOf: %s", out)
+	}
+}
+
+// probeTarget answers `ton git-credential probe` with a fixed exit code and counts probes.
+type probeTarget struct {
+	target.ExecutionTarget
+	exit  int
+	calls int
+}
+
+func (p *probeTarget) ExecOnce(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+	if strings.Contains(req.Command, "ton git-credential probe") {
+		p.calls++
+	}
+	return &target.ExecResult{ExitCode: p.exit}, nil
+}
+
+// An Automatic-mode turn on a runtime whose ton predates `git-credential` keeps the device's
+// own git login (switching would break a push that works today); a required App keeps the
+// helper; answers are cached per target and dropped when the CLI is synced.
+func TestConfirmHelperKeepsDeviceGitForOlderCLI(t *testing.T) {
+	c := &Coordinator{}
+	app := PushIdentity{Repo: "acme/api", UseApp: true, BotName: "b[bot]", BotEmail: "1+b[bot]@users.noreply.github.com"}
+	old := &probeTarget{exit: 127}
+	if got := c.confirmHelper(context.Background(), app, "t-old", old, nil); got.UseApp || got.Repo != "acme/api" {
+		t.Fatalf("older CLI in Automatic must keep device git: %+v", got)
+	}
+	req := app
+	req.Required = true
+	if got := c.confirmHelper(context.Background(), req, "t-old", old, nil); !got.UseApp {
+		t.Fatalf("a required App keeps the helper: %+v", got)
+	}
+	cur := &probeTarget{exit: 0}
+	for i := 0; i < 3; i++ {
+		if got := c.confirmHelper(context.Background(), app, "t-new", cur, map[string]string{"PATH": "/x"}); !got.UseApp {
+			t.Fatalf("current CLI: %+v", got)
+		}
+	}
+	if cur.calls != 1 {
+		t.Fatalf("probe must be cached per target, ran %d times", cur.calls)
+	}
+	c.gitCredProbe.invalidate("t-new")
+	c.confirmHelper(context.Background(), app, "t-new", cur, nil)
+	if cur.calls != 2 {
+		t.Fatalf("invalidate must re-probe, ran %d times", cur.calls)
+	}
+	if got := c.confirmHelper(context.Background(), PushIdentity{Repo: "acme/api"}, "t-x", old, nil); got.UseApp || old.calls != 1 {
+		t.Fatalf("device identity never probes: %+v calls=%d", got, old.calls)
 	}
 }
