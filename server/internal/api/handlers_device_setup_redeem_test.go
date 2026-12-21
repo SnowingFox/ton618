@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,11 +39,10 @@ type setupKeyStatusResp struct {
 }
 
 type setupKeyRedeemResp struct {
-	SetupKeyID    string        `json:"setupKeyId"`
-	NodeID        string        `json:"nodeId"`
-	Name          string        `json:"name"`
-	AlreadyPaired bool          `json:"alreadyPaired"`
-	Device        *pairedDevice `json:"device"`
+	SetupKeyID    string `json:"setupKeyId"`
+	NodeID        string `json:"nodeId"`
+	Name          string `json:"name"`
+	AlreadyPaired bool   `json:"alreadyPaired"`
 }
 
 type apiErrorBody struct {
@@ -53,9 +54,23 @@ type apiErrorBody struct {
 // new node id, and node bearer token.
 func pairDeviceWithSetupKey(t *testing.T, f *jwtDeviceFixture, userTok, hostname, name string) (keyID, nodeID, nodeToken string) {
 	t.Helper()
-	keyRec := f.do(t, userTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"})
+	return pairDeviceWithSetupKeyAccess(t, f, userTok, hostname, name, "personal", nil)
+}
+
+func pairDeviceWithSetupKeyAccess(
+	t *testing.T,
+	f *jwtDeviceFixture,
+	userTok, hostname, name, access string,
+	members []string,
+) (keyID, nodeID, nodeToken string) {
+	t.Helper()
+	body := map[string]any{"access": access}
+	if len(members) > 0 {
+		body["memberUserIds"] = members
+	}
+	keyRec := f.do(t, userTok, "", http.MethodPost, "/api/devices/setup-keys", body)
 	if keyRec.Code != http.StatusCreated {
-		t.Fatalf("create setup key: %d %s", keyRec.Code, keyRec.Body.String())
+		t.Fatalf("create setup key (%s): %d %s", access, keyRec.Code, keyRec.Body.String())
 	}
 	sk := decodeBody[setupKeyRespWithID](t, keyRec)
 	if sk.ID == "" || !strings.HasPrefix(sk.Key, setupKeyPrefix) {
@@ -116,13 +131,23 @@ func TestSetupKeyRedeemAlreadyPairedResolves(t *testing.T) {
 		t.Fatalf("mallory GET setup key status = %d, want 404", foreignGet.Code)
 	}
 
-	// Already-paired daemon redeems the key using its node token.
+	// Already-paired daemon redeems the key using its node token and gets a minimal ack (M3).
 	redeemRec := f.do(t, nodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": sk.Key})
 	if redeemRec.Code != http.StatusOK {
 		t.Fatalf("redeem: %d %s", redeemRec.Code, redeemRec.Body.String())
 	}
+	var rawRedeem map[string]any
+	if err := json.Unmarshal(redeemRec.Body.Bytes(), &rawRedeem); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasDevice := rawRedeem["device"]; hasDevice {
+		t.Fatalf("redeem response must be minimal (no full device payload): %v", rawRedeem)
+	}
+	if _, hasMembers := rawRedeem["memberUserIds"]; hasMembers {
+		t.Fatalf("redeem response must not expose memberUserIds: %v", rawRedeem)
+	}
 	redeemed := decodeBody[setupKeyRedeemResp](t, redeemRec)
-	if redeemed.SetupKeyID != sk.ID || redeemed.NodeID != nodeID || redeemed.Name != "Work Mac" || !redeemed.AlreadyPaired || redeemed.Device == nil || redeemed.Device.NodeID != nodeID {
+	if redeemed.SetupKeyID != sk.ID || redeemed.NodeID != nodeID || redeemed.Name != "Work Mac" || !redeemed.AlreadyPaired {
 		t.Fatalf("redeemed = %+v", redeemed)
 	}
 
@@ -159,10 +184,8 @@ func TestSetupKeyRedeemRejectsExpiredUsedAndForeignKeys(t *testing.T) {
 	f := newJWTDeviceFixture(t)
 	ctx := context.Background()
 
-	_, victimNodeID, victimNodeTok := pairDeviceWithSetupKey(t, f, f.victimTok, "mbp-victim", "Victim Mac")
-	_, malloryNodeID, malloryNodeTok := pairDeviceWithSetupKey(t, f, f.malloryTok, "mbp-mallory", "Mallory Mac")
-	_ = victimNodeID
-	_ = malloryNodeID
+	_, _, victimNodeTok := pairDeviceWithSetupKey(t, f, f.victimTok, "mbp-victim", "Victim Mac")
+	_, _, malloryNodeTok := pairDeviceWithSetupKey(t, f, f.malloryTok, "mbp-mallory", "Mallory Mac")
 
 	// 1. Expired setup key is rejected on redeem and reads expired on status check.
 	expiredGrant := setupKeyGrant{
@@ -176,6 +199,9 @@ func TestSetupKeyRedeemRejectsExpiredUsedAndForeignKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint expired key: %v", err)
 	}
+	t.Cleanup(func() {
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM device_setup_keys WHERE id = $1`, expiredGrant.ID)
+	})
 	expRec := f.do(t, victimNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": expiredKey})
 	if expRec.Code != http.StatusUnauthorized || decodeBody[apiErrorBody](t, expRec).Code != "invalid_setup_key" {
 		t.Fatalf("expired redeem = %d %s", expRec.Code, expRec.Body.String())
@@ -202,21 +228,18 @@ func TestSetupKeyRedeemRejectsExpiredUsedAndForeignKeys(t *testing.T) {
 		t.Fatalf("used key redeem = %d %s", usedRedeem.Code, usedRedeem.Body.String())
 	}
 
-	// 4. Foreign workspace key is rejected with 403 setup_key_mismatch WITHOUT consuming it,
-	// so the daemon can immediately pair fresh into that workspace.
+	// 4. Foreign workspace key is rejected with 403 setup_key_mismatch WITHOUT consuming it.
 	malloryKeyRec := f.do(t, f.malloryTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"})
 	malloryKey := decodeBody[setupKeyRespWithID](t, malloryKeyRec)
 	crossWS := f.do(t, victimNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": malloryKey.Key})
 	if crossWS.Code != http.StatusForbidden || decodeBody[apiErrorBody](t, crossWS).Code != "setup_key_mismatch" {
 		t.Fatalf("cross-workspace redeem = %d %s", crossWS.Code, crossWS.Body.String())
 	}
-	// Key is still valid for pairing fresh into mallory's workspace.
 	if rec := f.do(t, "", "", http.MethodPost, "/api/devices/pair/start", map[string]string{"hostname": "fresh-ws", "setupKey": malloryKey.Key}); rec.Code != http.StatusCreated {
 		t.Fatalf("fresh pair after cross-workspace mismatch = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 5. Foreign user in the SAME workspace (mate in wsMallory) is also rejected with 403
-	// setup_key_mismatch WITHOUT consuming the key.
+	// 5. Foreign user in the SAME workspace (mate in wsMallory) is rejected with 403 setup_key_mismatch WITHOUT consuming it.
 	mateKeyRec := f.do(t, f.mateTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"})
 	if mateKeyRec.Code != http.StatusCreated {
 		t.Fatalf("mate setup key: %d %s", mateKeyRec.Code, mateKeyRec.Body.String())
@@ -226,11 +249,9 @@ func TestSetupKeyRedeemRejectsExpiredUsedAndForeignKeys(t *testing.T) {
 	if crossUser.Code != http.StatusForbidden || decodeBody[apiErrorBody](t, crossUser).Code != "setup_key_mismatch" {
 		t.Fatalf("cross-user redeem = %d %s", crossUser.Code, crossUser.Body.String())
 	}
-	// Mate cannot be spied on by mallory either.
 	if spy := f.do(t, f.malloryTok, "", http.MethodGet, "/api/devices/setup-keys/"+mateKey.ID, nil); spy.Code != http.StatusNotFound {
 		t.Fatalf("mallory GET mate setup key status = %d, want 404", spy.Code)
 	}
-	// Key is still unconsumed and pairs fresh for mate.
 	if rec := f.do(t, "", "", http.MethodPost, "/api/devices/pair/start", map[string]string{"hostname": "fresh-mate", "setupKey": mateKey.Key}); rec.Code != http.StatusCreated {
 		t.Fatalf("fresh pair after cross-user mismatch = %d %s", rec.Code, rec.Body.String())
 	}
@@ -255,6 +276,263 @@ func TestSetupKeyRedeemRejectsExpiredUsedAndForeignKeys(t *testing.T) {
 	}
 }
 
+// TestSetupKeyAtomicClaimAcrossExpiryAndDelay verifies H1: controlled clock expiry during a
+// delayed membership check rejects both consumers, and a concurrent redeem vs pair/start race
+// yields strictly one winner whose resolution status is never overwritten by the loser.
+func TestSetupKeyAtomicClaimAcrossExpiryAndDelay(t *testing.T) {
+	t.Run("redeem expires during delayed validation", func(t *testing.T) {
+		f := newJWTDeviceFixture(t)
+		var clockMu sync.Mutex
+		now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		f.srv.setupKeyClock = func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		}
+		_, _, nodeTok := pairDeviceWithSetupKey(t, f, f.victimTok, "mbp-clk", "Clock Mac")
+		sk := decodeBody[setupKeyRespWithID](t, f.do(t, f.victimTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"}))
+
+		// Simulate slow DB work where the setup key expires just before the final atomic claim.
+		f.srv.setupKeyBeforeClaim = func(context.Context) {
+			clockMu.Lock()
+			now = now.Add(setupKeyTTL + time.Minute)
+			clockMu.Unlock()
+		}
+		rec := f.do(t, nodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": sk.Key})
+		if rec.Code != http.StatusUnauthorized || decodeBody[apiErrorBody](t, rec).Code != "invalid_setup_key" {
+			t.Fatalf("expired-during-validation redeem = %d %s, want 401 invalid_setup_key", rec.Code, rec.Body.String())
+		}
+		st := decodeBody[setupKeyStatusResp](t, f.do(t, f.victimTok, "", http.MethodGet, "/api/devices/setup-keys/"+sk.ID, nil))
+		if st.Status != setupKeyStatusExpired || st.NodeID != "" {
+			t.Fatalf("status after expired claim = %+v, want expired with no node", st)
+		}
+	})
+
+	t.Run("pair/start expires during delayed validation", func(t *testing.T) {
+		f := newJWTDeviceFixture(t)
+		var clockMu sync.Mutex
+		now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		f.srv.setupKeyClock = func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		}
+		sk := decodeBody[setupKeyRespWithID](t, f.do(t, f.victimTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"}))
+
+		f.srv.setupKeyBeforeClaim = func(context.Context) {
+			clockMu.Lock()
+			now = now.Add(setupKeyTTL + time.Minute)
+			clockMu.Unlock()
+		}
+		rec := f.do(t, "", "", http.MethodPost, "/api/devices/pair/start", map[string]string{
+			"hostname": "mbp-late", "os": "darwin", "arch": "arm64", "name": "Late Mac", "setupKey": sk.Key,
+		})
+		if rec.Code != http.StatusUnauthorized || decodeBody[apiErrorBody](t, rec).Code != "invalid_setup_key" {
+			t.Fatalf("expired-during-validation pair/start = %d %s, want 401 invalid_setup_key", rec.Code, rec.Body.String())
+		}
+		st := decodeBody[setupKeyStatusResp](t, f.do(t, f.victimTok, "", http.MethodGet, "/api/devices/setup-keys/"+sk.ID, nil))
+		if st.Status != setupKeyStatusExpired || st.NodeID != "" {
+			t.Fatalf("status after expired pair/start = %+v", st)
+		}
+	})
+
+	t.Run("concurrent redeem vs pair/start race has one winner and preserves winning status", func(t *testing.T) {
+		f := newJWTDeviceFixture(t)
+		_, existingNodeID, nodeTok := pairDeviceWithSetupKey(t, f, f.victimTok, "mbp-race2", "Existing Mac")
+		sk := decodeBody[setupKeyRespWithID](t, f.do(t, f.victimTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"}))
+
+		// Barrier ensures BOTH consumers complete peek + DB validation before either executes
+		// the atomic final claim (simulating an arbitrarily slow membership check / lock expiry).
+		var arrived atomic.Int32
+		release := make(chan struct{})
+		f.srv.setupKeyBeforeClaim = func(context.Context) {
+			if arrived.Add(1) == 2 {
+				close(release)
+			}
+			<-release
+		}
+
+		var redeemCode, pairCode int
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			redeemCode = f.do(t, nodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": sk.Key}).Code
+		}()
+		go func() {
+			defer wg.Done()
+			pairCode = f.do(t, "", "", http.MethodPost, "/api/devices/pair/start", map[string]string{
+				"hostname": "mbp-rival", "os": "darwin", "arch": "arm64", "name": "Rival Mac", "setupKey": sk.Key,
+			}).Code
+		}()
+		wg.Wait()
+
+		redeemWon := redeemCode == http.StatusOK && pairCode == http.StatusUnauthorized
+		pairWon := pairCode == http.StatusCreated && redeemCode == http.StatusUnauthorized
+		if !redeemWon && !pairWon {
+			t.Fatalf("expected strictly one winner, got redeem=%d pair=%d", redeemCode, pairCode)
+		}
+
+		st := decodeBody[setupKeyStatusResp](t, f.do(t, f.victimTok, "", http.MethodGet, "/api/devices/setup-keys/"+sk.ID, nil))
+		if redeemWon {
+			if st.Status != setupKeyStatusAlreadyPaired || st.NodeID != existingNodeID {
+				t.Fatalf("redeem won but status = %+v (want already_paired %s)", st, existingNodeID)
+			}
+		} else {
+			if st.Status != setupKeyStatusPaired || st.NodeID == "" || st.NodeID == existingNodeID {
+				t.Fatalf("pair/start won but status = %+v (want paired new node != %s)", st, existingNodeID)
+			}
+		}
+	})
+}
+
+// TestSetupKeyRedeemScopeAndLiveRole verifies M2 & M3: live admin demotion, selected-member
+// validation, scope conflict preservation, and role-based deviceForCaller projection.
+func TestSetupKeyRedeemScopeAndLiveRole(t *testing.T) {
+	f := newJWTDeviceFixture(t)
+	ctx := context.Background()
+
+	// Promote mate to admin temporarily so we can test admin->member demotion cleanly on their owned device.
+	if _, err := f.store.Pool().Exec(ctx,
+		`UPDATE workspace_members SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2`,
+		f.wsMallory.ID, f.mate.ID); err != nil {
+		t.Fatalf("promote mate: %v", err)
+	}
+	// Mint fresh sessions after role promotion.
+	mateAdminTok, _, _, err := f.authSvc.CreateSessionWithKind(ctx, f.wsMallory.ID, f.mate.ID, "test", "desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Personal device + shared key -> 409 setup_key_scope_conflict (device stays personal, key unconsumed).
+	_, persNodeID, persNodeTok := pairDeviceWithSetupKeyAccess(t, f, mateAdminTok, "mate-pers", "Mate Personal", "personal", nil)
+	sharedKey := decodeBody[setupKeyRespWithID](t, f.do(t, mateAdminTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "shared"}))
+	if rec := f.do(t, persNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": sharedKey.Key}); rec.Code != http.StatusConflict || decodeBody[apiErrorBody](t, rec).Code != "setup_key_scope_conflict" {
+		t.Fatalf("shared key on personal device = %d %s, want 409 setup_key_scope_conflict", rec.Code, rec.Body.String())
+	}
+	if dev, err := f.store.GetPairedDevice(ctx, persNodeID); err != nil || dev.Access != "personal" {
+		t.Fatalf("personal device scope mutated: %+v (%v)", dev, err)
+	}
+
+	// 2. Shared device + personal key -> 409 setup_key_scope_conflict; shared device + shared key -> 200 OK.
+	_, sharedNodeID, sharedNodeTok := pairDeviceWithSetupKeyAccess(t, f, mateAdminTok, "mate-shared", "Mate Shared", "shared", nil)
+	persKey := decodeBody[setupKeyRespWithID](t, f.do(t, mateAdminTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"}))
+	if rec := f.do(t, sharedNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": persKey.Key}); rec.Code != http.StatusConflict || decodeBody[apiErrorBody](t, rec).Code != "setup_key_scope_conflict" {
+		t.Fatalf("personal key on shared device = %d %s, want 409 setup_key_scope_conflict", rec.Code, rec.Body.String())
+	}
+	// The unconsumed sharedKey from step 1 now matches the shared device!
+	if rec := f.do(t, sharedNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": sharedKey.Key}); rec.Code != http.StatusOK {
+		t.Fatalf("shared key on shared device = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	_ = sharedNodeID
+
+	// 3. Selected device ([mallory, mate]):
+	//    - matching selected key ([mallory, mate]) -> 200 OK
+	//    - different member set ([mallory]) -> 409 setup_key_scope_conflict
+	//    - status projection matches GET /api/devices/{nodeId} for admin (includes memberUserIds)
+	//      and omits memberUserIds after demotion to member (M3)!
+	_, selNodeID, selNodeTok := pairDeviceWithSetupKeyAccess(t, f, mateAdminTok, "mate-sel", "Mate Selected", "selected", []string{f.mallory.ID, f.mate.ID})
+
+	diffSelKey := decodeBody[setupKeyRespWithID](t, f.do(t, mateAdminTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]any{
+		"access": "selected", "memberUserIds": []string{f.mallory.ID},
+	}))
+	if rec := f.do(t, selNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": diffSelKey.Key}); rec.Code != http.StatusConflict || decodeBody[apiErrorBody](t, rec).Code != "setup_key_scope_conflict" {
+		t.Fatalf("changed selected invites = %d %s, want 409 setup_key_scope_conflict", rec.Code, rec.Body.String())
+	}
+
+	matchSelKey := decodeBody[setupKeyRespWithID](t, f.do(t, mateAdminTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]any{
+		"access": "selected", "memberUserIds": []string{f.mate.ID, f.mallory.ID}, // order-insensitive set match
+	}))
+	if rec := f.do(t, selNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": matchSelKey.Key}); rec.Code != http.StatusOK {
+		t.Fatalf("matching selected key = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+
+	// Admin caller sees memberUserIds on both GET /devices/{id} and GET /setup-keys/{id}.
+	adminDetail := decodeBody[pairedDevice](t, f.do(t, mateAdminTok, "", http.MethodGet, "/api/devices/"+selNodeID, nil))
+	adminStatus := decodeBody[setupKeyStatusResp](t, f.do(t, mateAdminTok, "", http.MethodGet, "/api/devices/setup-keys/"+matchSelKey.ID, nil))
+	if len(adminDetail.MemberUserIDs) != 2 || len(adminStatus.Device.MemberUserIDs) != 2 {
+		t.Fatalf("admin should see memberUserIds on both detail (%v) and status (%v)", adminDetail.MemberUserIDs, adminStatus.Device.MemberUserIDs)
+	}
+
+	// Mint another shared key BEFORE demoting mate to member, then demote mate.
+	preDemoteSharedKey := decodeBody[setupKeyRespWithID](t, f.do(t, mateAdminTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "shared"}))
+	if _, err := f.store.Pool().Exec(ctx,
+		`UPDATE workspace_members SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`,
+		f.wsMallory.ID, f.mate.ID); err != nil {
+		t.Fatalf("demote mate: %v", err)
+	}
+
+	// Demoted member's pre-demotion shared key is rejected with 403 forbidden (NOT setup_key_mismatch, NOT 200).
+	demoteRec := f.do(t, sharedNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": preDemoteSharedKey.Key})
+	if demoteRec.Code != http.StatusForbidden || decodeBody[apiErrorBody](t, demoteRec).Code != "forbidden" {
+		t.Fatalf("demoted admin shared key = %d %s, want 403 forbidden", demoteRec.Code, demoteRec.Body.String())
+	}
+
+	// Demoted member (still in node_members) sees the selected device without memberUserIds (M3).
+	memberDetail := decodeBody[pairedDevice](t, f.do(t, f.mateTok, "", http.MethodGet, "/api/devices/"+selNodeID, nil))
+	memberStatus := decodeBody[setupKeyStatusResp](t, f.do(t, f.mateTok, "", http.MethodGet, "/api/devices/setup-keys/"+matchSelKey.ID, nil))
+	if len(memberDetail.MemberUserIDs) != 0 || memberStatus.Device == nil || len(memberStatus.Device.MemberUserIDs) != 0 {
+		t.Fatalf("non-admin must NOT see memberUserIds: detail=%v status=%+v", memberDetail.MemberUserIDs, memberStatus.Device)
+	}
+}
+
+// TestSetupKeyRedeemDBLookupErrorNotMismatch verifies M1 & M7: a DB lookup error during selected
+// device verification returns a retryable 500 with a generic message, never 403 setup_key_mismatch.
+func TestSetupKeyRedeemDBLookupErrorNotMismatch(t *testing.T) {
+	f := newJWTDeviceFixture(t)
+	ctx := context.Background()
+
+	_, selNodeID, _ := pairDeviceWithSetupKeyAccess(t, f, f.malloryTok, "err-sel", "Err Selected", "selected", []string{f.mallory.ID})
+	sk := decodeBody[setupKeyRespWithID](t, f.do(t, f.malloryTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]any{
+		"access": "selected", "memberUserIds": []string{f.mallory.ID},
+	}))
+	dev, err := f.store.GetPairedDevice(ctx, selNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := f.srv.redeemSetupKeyForDevice(canceled, sk.Key, dev); err == nil || errors.Is(err, errSetupKeyMismatch) {
+		t.Fatalf("cancelled DB lookup must return a storage error, not mismatch: err=%v", err)
+	}
+	if _, err := f.store.DeviceAllowsChecked(canceled, selNodeID, f.wsMallory.ID, f.mallory.ID); err == nil {
+		t.Fatal("DeviceAllowsChecked must propagate DB errors instead of returning false")
+	}
+}
+
+// failingStatusKV fails SetValue for status keys to verify M5 (KV fallback never discards status write errors).
+type failingStatusKV struct {
+	*kv.Memory
+}
+
+func (f *failingStatusKV) SetValue(ctx context.Context, key string, val []byte, ttl time.Duration) error {
+	if strings.HasPrefix(key, setupKeyStatusKV) {
+		return errors.New("injected kv status failure")
+	}
+	return f.Memory.SetValue(ctx, key, val, ttl)
+}
+
+func TestSetupKeyKVStatusWriteFailureSurfaced(t *testing.T) {
+	fkv := &failingStatusKV{Memory: kv.NewMemory()}
+	srv := NewServer(Dependencies{KV: fkv})
+	ctx := context.Background()
+	grant := setupKeyGrant{
+		ID:          "sk-kv-fail",
+		WorkspaceID: "ws-1",
+		UserID:      "u-1",
+		Access:      deviceAccessPrivate,
+		ExpiresAt:   time.Now().UTC().Add(10 * time.Minute),
+	}
+	key := setupKeyPrefix + "kvfailsecret"
+	raw, _ := json.Marshal(grant)
+	if err := fkv.Memory.SetValue(ctx, setupKeyKV+sha256Hex(key), raw, 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.claimSetupKeyAtomic(ctx, key, setupKeySourceKV, setupKeyStatusAlreadyPaired, "device-1"); err == nil {
+		t.Fatal("expected KV status write failure to be surfaced, not silently discarded")
+	}
+}
+
 func TestSetupKeyRedeemRevokedNodeAllowsFreshPair(t *testing.T) {
 	f := newJWTDeviceFixture(t)
 	ctx := context.Background()
@@ -272,7 +550,7 @@ func TestSetupKeyRedeemRevokedNodeAllowsFreshPair(t *testing.T) {
 	if decodeBody[apiErrorBody](t, redeemRec).Code == "invalid_setup_key" {
 		t.Fatalf("revoked node must not report invalid_setup_key: %s", redeemRec.Body.String())
 	}
-	// The setup key was NOT consumed, so pairing fresh succeeds with the same key.
+	// The setup key was NOT consumed, so pairing fresh (e.g. with --force) succeeds with the same key.
 	startRec := f.do(t, "", "", http.MethodPost, "/api/devices/pair/start", map[string]string{
 		"hostname": "mbp-revoked", "os": "darwin", "arch": "arm64", "name": "Re-paired Mac", "setupKey": freshKey.Key,
 	})
@@ -348,16 +626,14 @@ func TestSetupKeyRedeemSwitchAccountKeepsOldNodeUntouched(t *testing.T) {
 	// Old account (victim) paired this Mac previously.
 	_, oldNodeID, oldNodeTok := pairDeviceWithSetupKey(t, f, f.victimTok, "shared-mac", "Old Account Mac")
 
-	// New account (mallory, modeling a fresh SSO signup on the same server) mints a setup key
-	// during onboarding or Add a device.
+	// New account (mallory, modeling a fresh SSO signup on the same server) mints a setup key.
 	ssoKeyRec := f.do(t, f.malloryTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"})
 	if ssoKeyRec.Code != http.StatusCreated {
 		t.Fatalf("new account setup key: %d %s", ssoKeyRec.Code, ssoKeyRec.Body.String())
 	}
 	ssoKey := decodeBody[setupKeyRespWithID](t, ssoKeyRec)
 
-	// Daemon first tries to redeem with the old account's node token -> rejected with 403
-	// setup_key_mismatch, and the key stays pending & unconsumed.
+	// Daemon first tries to redeem with old account's node token -> 403 setup_key_mismatch, key unconsumed.
 	redeemRec := f.do(t, oldNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": ssoKey.Key})
 	if redeemRec.Code != http.StatusForbidden || decodeBody[apiErrorBody](t, redeemRec).Code != "setup_key_mismatch" {
 		t.Fatalf("cross-account redeem = %d %s, want 403 setup_key_mismatch", redeemRec.Code, redeemRec.Body.String())
@@ -402,7 +678,6 @@ func TestSetupKeyRedeemBroadcastsToMinterOnly(t *testing.T) {
 	f := newWSFixture(t)
 	ctx := context.Background()
 
-	// Pair a personal device owned by f.owner inside f.team.
 	nodeID, err := newDeviceNodeID("device")
 	if err != nil {
 		t.Fatal(err)
@@ -426,7 +701,6 @@ func TestSetupKeyRedeemBroadcastsToMinterOnly(t *testing.T) {
 	ownerWS := f.events(f.ownerSess)
 	memberWS := f.events(f.memberSess)
 
-	// Mint setup key as owner in team workspace.
 	reqKey, _ := http.NewRequest(http.MethodPost, f.ts.URL+"/api/devices/setup-keys", strings.NewReader(`{"access":"personal"}`))
 	reqKey.Header.Set("Authorization", "Bearer "+f.ownerSess)
 	reqKey.Header.Set("Content-Type", "application/json")
@@ -444,7 +718,6 @@ func TestSetupKeyRedeemBroadcastsToMinterOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Redeem with the device's node token.
 	body, _ := json.Marshal(map[string]string{"setupKey": sk.Key})
 	reqRedeem, _ := http.NewRequest(http.MethodPost, f.ts.URL+"/api/devices/setup-keys/redeem", bytes.NewReader(body))
 	reqRedeem.Header.Set("Authorization", "Bearer "+nodeTok)
@@ -458,7 +731,6 @@ func TestSetupKeyRedeemBroadcastsToMinterOnly(t *testing.T) {
 		t.Fatalf("redeem = %d", respRedeem.StatusCode)
 	}
 
-	// Owner receives the device.pairing wake event immediately; teammate does not.
 	ev := readFrame(t, ownerWS)
 	if ev["type"] != "device.pairing" || ev["status"] != setupKeyStatusAlreadyPaired || ev["nodeId"] != nodeID {
 		t.Fatalf("owner ws event = %v", ev)
@@ -507,7 +779,6 @@ func TestSetupKeyRedeemLocalMode(t *testing.T) {
 		return rec
 	}
 
-	// Mint setup key as local owner, pair device, get real node token.
 	sk1Rec := localReq(http.MethodPost, "/api/devices/setup-keys", "", map[string]string{"access": "personal"})
 	if sk1Rec.Code != http.StatusCreated {
 		t.Fatalf("local setup key 1: %d %s", sk1Rec.Code, sk1Rec.Body.String())
@@ -529,18 +800,21 @@ func TestSetupKeyRedeemLocalMode(t *testing.T) {
 	polled := decodeBody[pollResp](t, pollRec)
 	t.Cleanup(func() {
 		c := context.Background()
+		_, _ = store.Pool().Exec(c, `DELETE FROM device_setup_keys WHERE id = $1`, sk1.ID)
 		_, _ = store.Pool().Exec(c, `DELETE FROM device_pairings WHERE id = $1`, started.PairingID)
 		_, _ = store.Pool().Exec(c, `DELETE FROM execution_targets WHERE id = $1`, db.DeviceTargetID(polled.NodeID))
 		_, _ = store.Pool().Exec(c, `DELETE FROM node_tokens WHERE node_id = $1`, polled.NodeID)
 		_, _ = store.Pool().Exec(c, `DELETE FROM nodes WHERE id = $1`, polled.NodeID)
 	})
 
-	// Mint second setup key and redeem it using the device's node token on loopback.
 	sk2Rec := localReq(http.MethodPost, "/api/devices/setup-keys", "", map[string]string{"access": "personal"})
 	if sk2Rec.Code != http.StatusCreated {
 		t.Fatalf("local setup key 2: %d %s", sk2Rec.Code, sk2Rec.Body.String())
 	}
 	sk2 := decodeBody[setupKeyRespWithID](t, sk2Rec)
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM device_setup_keys WHERE id = $1`, sk2.ID)
+	})
 	redeem := localReq(http.MethodPost, "/api/devices/setup-keys/redeem", polled.Token, map[string]string{"setupKey": sk2.Key})
 	if redeem.Code != http.StatusOK {
 		t.Fatalf("local redeem: %d %s", redeem.Code, redeem.Body.String())

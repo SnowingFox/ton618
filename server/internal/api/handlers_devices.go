@@ -195,27 +195,38 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	// which workspace and with what scope: the pairing is approved on the spot. A keyless
 	// pairing is parked in the server's own workspace (the row needs one) but belongs to no
 	// tenant: it is never listed to anyone in jwt mode and is approved only by its code.
-	var key *setupKeyGrant
+	var (
+		key       *setupKeyGrant
+		keySource setupKeySource
+		keyNodeID string
+	)
 	pairWS := s.workspaceID
 	if raw := strings.TrimSpace(in.SetupKey); raw != "" {
-		grant, err := s.consumeSetupKey(ctx, raw)
+		grant, source, err := s.peekSetupKey(ctx, raw)
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key expired or was already used; copy a fresh command from Add a device")
+			if errors.Is(err, errSetupKeyInvalid) {
+				writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key expired or was already used; copy a fresh command from Add a device")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to verify setup key")
 			return
 		}
-		// The grant is re-checked against the minter's membership now (TON-105): a key minted
-		// by someone removed since, or demoted from admin, does not add their device.
-		role, err := s.db.GetWorkspaceMemberRole(ctx, grant.WorkspaceID, grant.UserID)
-		if err != nil && !(errors.Is(err, db.ErrNotFound) && s.cfg.AuthMode != "jwt" && grant.UserID == s.userID) {
+		// The grant is re-checked against the minter's live membership before claiming (TON-105, H1):
+		// a key minted by someone removed since, or demoted from admin, does not add their device.
+		isMember, liveAdmin, err := s.resolveLiveSetupKeyRole(ctx, grant)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to verify workspace membership")
+			return
+		}
+		if !isMember {
+			s.invalidateSetupKeyForRemovedMember(ctx, grant, source, raw)
 			writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key's owner is no longer a member of the workspace; copy a fresh command from Add a device")
 			return
 		}
-		if err == nil && !auth.Role(role).AtLeast(auth.RoleAdmin) {
-			grant.Admin = false
-			if grant.Access != deviceAccessPrivate {
-				writeError(w, http.StatusForbidden, "forbidden", "only admins can share devices")
-				return
-			}
+		grant.Admin = liveAdmin
+		if !liveAdmin && grant.Access != deviceAccessPrivate {
+			writeError(w, http.StatusForbidden, "forbidden", "only admins can share devices")
+			return
 		}
 		if kind == "pool" && !grant.Admin {
 			writeError(w, http.StatusForbidden, "forbidden", "only admins can add hosts for cloud machines")
@@ -224,8 +235,29 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		if !s.validateDeviceSharing(w, r, grant.WorkspaceID, grant.Admin, grant.Access, grant.MemberUserIDs) {
 			return
 		}
-		key = &grant
-		pairWS = grant.WorkspaceID
+		nodeID, err := newDeviceNodeID(kind)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to allocate device id")
+			return
+		}
+		claimStatus := db.SetupKeyClaiming
+		if source == setupKeySourceKV {
+			claimStatus = setupKeyStatusPaired
+		}
+		claimed, err := s.claimSetupKeyAtomic(ctx, raw, source, claimStatus, nodeID)
+		if err != nil {
+			if errors.Is(err, errSetupKeyInvalid) {
+				writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key expired or was already used; copy a fresh command from Add a device")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to claim setup key")
+			return
+		}
+		claimed.Admin = liveAdmin
+		key = &claimed
+		keySource = source
+		keyNodeID = nodeID
+		pairWS = claimed.WorkspaceID
 	} else if pending, err := s.db.ListPendingDevicePairings(ctx, s.workspaceID, now); err == nil && len(pending) >= maxPendingPairings {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many pending pairings")
 		return
@@ -233,14 +265,20 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 
 	pollSecret, err := randomToken(32)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		if key != nil {
+			s.markSetupKeyFailed(ctx, *key, keySource)
+		}
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to create pairing")
 		return
 	}
 	var created db.DevicePairing
 	for attempt := 0; ; attempt++ {
 		code, err := newPairingCode()
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			if key != nil {
+				s.markSetupKeyFailed(ctx, *key, keySource)
+			}
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to create pairing")
 			return
 		}
 		created, err = s.db.CreateDevicePairing(ctx, db.DevicePairing{
@@ -259,7 +297,10 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			if key != nil {
+				s.markSetupKeyFailed(ctx, *key, keySource)
+			}
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to create pairing")
 			return
 		}
 		break
@@ -270,12 +311,15 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			access = deviceAccessShared // pool hosts run everyone's machines
 		}
 		caller := auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: key.WorkspaceID, UserID: key.UserID}
-		approved, err := s.approvePairing(ctx, caller, created, key.WorkspaceID, "", access, key.MemberUserIDs)
-		if err != nil {
+		setupKeyID := ""
+		if keySource == setupKeySourceDB {
+			setupKeyID = key.ID
+		}
+		if _, err := s.approvePairingForNode(ctx, caller, created, key.WorkspaceID, "", access, key.MemberUserIDs, keyNodeID, setupKeyID); err != nil {
+			s.markSetupKeyFailed(ctx, *key, keySource)
 			writePairingDecisionError(w, err)
 			return
 		}
-		s.recordSetupKeyResolution(ctx, *key, setupKeyStatusPaired, approved.Device.NodeID)
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"pairingId":  created.ID,
 			"code":       created.Code,
@@ -540,14 +584,17 @@ type approvedPairing struct {
 // (held in memory until the daemon's next poll), registers the device node and, for a device
 // (not a pool host), its execution target. Callers check permissions and the access first.
 func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string, ids []string) (approvedPairing, error) {
-	now := time.Now().UTC()
-	if p.Status != db.PairingPending || !now.Before(p.ExpiresAt) {
-		return approvedPairing{}, db.ErrPairingNotPending
-	}
-
 	nodeID, err := newDeviceNodeID(p.Kind)
 	if err != nil {
 		return approvedPairing{}, err
+	}
+	return s.approvePairingForNode(ctx, caller, p, targetWS, requestedName, access, ids, nodeID, "")
+}
+
+func (s *Server) approvePairingForNode(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string, ids []string, nodeID, setupKeyID string) (approvedPairing, error) {
+	now := time.Now().UTC()
+	if p.Status != db.PairingPending || !now.Before(p.ExpiresAt) {
+		return approvedPairing{}, db.ErrPairingNotPending
 	}
 	token, err := s.auth.IssueNodeToken(ctx, targetWS, nodeID, p.Kind, "", 0, 0)
 	if err != nil {
@@ -563,7 +610,7 @@ func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db
 	if name == "" {
 		name = nodeID
 	}
-	decided, device, err := s.db.ApproveDevicePairing(ctx, p.ID, now, db.PairedDeviceRow{
+	decided, device, err := s.db.ApproveDevicePairingWithSetupKey(ctx, p.ID, now, db.PairedDeviceRow{
 		NodeID:        nodeID,
 		WorkspaceID:   targetWS,
 		Name:          name,
@@ -574,7 +621,7 @@ func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db
 		Access:        access,
 		MemberUserIDs: ids,
 		OwnerUserID:   caller.UserID,
-	})
+	}, setupKeyID)
 	if err != nil {
 		_ = s.auth.RevokeNodeTokens(context.WithoutCancel(ctx), nodeID)
 		return approvedPairing{}, err

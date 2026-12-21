@@ -22,6 +22,7 @@ import type {
   UpdateDeviceInput,
 } from "../api/client";
 import { useApi, useWorkspaceWsStatus } from "../platform/context";
+import { useWorkspaceStore } from "../stores/workspace-store";
 import type { MachineMetricsSeries, TelemetryEvent } from "../protocol/admin";
 import type {
   ApiKey,
@@ -265,28 +266,68 @@ export function useCreateDeviceSetupKey(memberUserIds?: string[]) {
 
 /** Fallback poll while waiting on a minted setup key (live WS `device.pairing` flips it immediately). */
 export const SETUP_KEY_POLL_MS = 3_000;
+/** Cap for transient-error polling backoff when WS is unavailable (M6). */
+export const SETUP_KEY_ERROR_MAX_BACKOFF_MS = 15_000;
+
+/** Permanent 4xx errors (except 408/429) stop fallback polling; 5xx/network/429 keep retrying. */
+export function isTerminalSetupKeyStatusError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const status = (error as { status?: unknown }).status;
+  return (
+    typeof status === "number" &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 408 &&
+    status !== 429
+  );
+}
+
+/** Next polling interval for a setup-key status query (bounded backoff on transient failures, M6). */
+export function setupKeyPollInterval(query: {
+  state: {
+    status: string;
+    data?: DeviceSetupKeyStatus;
+    error?: unknown;
+    errorUpdateCount: number;
+  };
+}): number | false {
+  const status = query.state.data?.status;
+  if (status && status !== "pending") return false;
+  if (query.state.status === "error") {
+    if (isTerminalSetupKeyStatusError(query.state.error)) return false;
+    const step = Math.max(0, query.state.errorUpdateCount - 1);
+    return Math.min(
+      SETUP_KEY_ERROR_MAX_BACKOFF_MS,
+      SETUP_KEY_POLL_MS * 2 ** Math.min(step, 3),
+    );
+  }
+  return SETUP_KEY_POLL_MS;
+}
 
 /**
  * Watches a minted setup key (`GET /api/devices/setup-keys/{id}`) until it resolves to a new
- * or already-paired device or expires (TON-334).
+ * or already-paired device, expires, or fails terminally (TON-334, M6).
  */
 export function useDeviceSetupKeyStatus(
   id: string | null | undefined,
   options?: Overrides<DeviceSetupKeyStatus, ReturnType<typeof queryKeys.devices.setupKey>>,
 ) {
   const api = useApi();
+  const scopeRevision = useWorkspaceStore((s) => s.scopeRevision);
   return useQuery({
-    refetchInterval: (query) => {
-      if (query.state.status === "error") return false;
-      const status = query.state.data?.status;
-      if (status && status !== "pending") return false;
-      return SETUP_KEY_POLL_MS;
-    },
+    refetchInterval: setupKeyPollInterval,
     staleTime: 0,
     ...options,
     enabled: enabledWhen(Boolean(id), options?.enabled),
     queryKey: queryKeys.devices.setupKey(id ?? ""),
-    queryFn: ({ signal }) => api.getDeviceSetupKeyStatus(id!, signal),
+    queryFn: ({ signal }) => {
+      // resetClientStateForWorkspaceSwitch bumps scopeRevision synchronously before React
+      // unmounts the old workspace's key watcher; skip polling the old key under the new workspace.
+      if (useWorkspaceStore.getState().scopeRevision !== scopeRevision) {
+        return Promise.reject(new DOMException("Workspace switched", "AbortError"));
+      }
+      return api.getDeviceSetupKeyStatus(id!, signal);
+    },
   });
 }
 

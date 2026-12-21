@@ -3,10 +3,14 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   CoreProvider,
+  SETUP_KEY_ERROR_MAX_BACKOFF_MS,
+  SETUP_KEY_POLL_MS,
   applyWorkspaceEventToQueryClient,
   createDefaultQueryClient,
   deviceFactsPending,
+  isTerminalSetupKeyStatusError,
   queryKeys,
+  setupKeyPollInterval,
   type DeviceFacts,
   type DeviceSetupKeyStatus,
   type PairedDevice,
@@ -254,6 +258,70 @@ describe("pairing feedback (TON-196)", () => {
     );
     expect(onboardingSwitchedHtml).toContain("Studio Mac is connected");
     expect(onboardingSwitchedHtml).not.toContain("already connected");
+
+    // M4: unrelated fresh device must NOT complete a pending CLI dialog when setupKeyId is present.
+    const unrelated: PairedDevice = { ...MAC, nodeId: "device-other", name: "Other Mac" };
+    const cliUnrelatedHtml = render(
+      <CliPairingWatcher open setupKeyId="sk-pending" allowListFallback={false} fresh={unrelated} />,
+      FACTS,
+      [[queryKeys.devices.setupKey("sk-pending"), pendingStatus]],
+    );
+    expect(cliUnrelatedHtml).toContain("Waiting for your device…");
+    expect(cliUnrelatedHtml).not.toContain("Other Mac");
+
+    const onboardingUnrelatedHtml = render(
+      <OnboardingCliPairing device={unrelated} allowListFallback={false} setupKeyId="sk-pending" />,
+      FACTS,
+      [[queryKeys.devices.setupKey("sk-pending"), pendingStatus]],
+    );
+    expect(onboardingUnrelatedHtml).toContain("Waiting for your device…");
+    expect(onboardingUnrelatedHtml).not.toContain("Other Mac");
+
+    // L2: offline already-paired device says "already paired", never contradicting "Offline right now".
+    const offlineAlreadyHtml = render(
+      <PairingConnected device={{ ...MAC, online: false }} alreadyConnected onDone={() => undefined} />,
+      { ...FACTS, online: false },
+    );
+    expect(offlineAlreadyHtml).toContain("This computer is already paired as Studio Mac");
+    expect(offlineAlreadyHtml).not.toContain("already connected");
+    expect(offlineAlreadyHtml).toContain("Offline right now");
+
+    // M6: transient 5xx/429/network errors keep bounded polling backoff; terminal 4xx stops polling
+    // and expired/failed status renders an explicit recovery action.
+    expect(isTerminalSetupKeyStatusError({ status: 503 })).toBe(false);
+    expect(isTerminalSetupKeyStatusError({ status: 429 })).toBe(false);
+    expect(isTerminalSetupKeyStatusError(new Error("network down"))).toBe(false);
+    expect(isTerminalSetupKeyStatusError({ status: 404 })).toBe(true);
+    expect(isTerminalSetupKeyStatusError({ status: 403 })).toBe(true);
+
+    expect(
+      setupKeyPollInterval({ state: { status: "error", error: { status: 503 }, errorUpdateCount: 1 } }),
+    ).toBe(SETUP_KEY_POLL_MS);
+    expect(
+      setupKeyPollInterval({ state: { status: "error", error: { status: 503 }, errorUpdateCount: 2 } }),
+    ).toBe(SETUP_KEY_POLL_MS * 2);
+    expect(
+      setupKeyPollInterval({ state: { status: "error", error: { status: 503 }, errorUpdateCount: 10 } }),
+    ).toBe(SETUP_KEY_ERROR_MAX_BACKOFF_MS);
+    expect(
+      setupKeyPollInterval({ state: { status: "error", error: { status: 404 }, errorUpdateCount: 1 } }),
+    ).toBe(false);
+    expect(
+      setupKeyPollInterval({ state: { status: "success", data: alreadyStatus, errorUpdateCount: 0 } }),
+    ).toBe(false);
+
+    const expiredHtml = render(
+      <CliPairingWatcher
+        open
+        setupKeyId="sk-expired"
+        fresh={null}
+        onRenewKey={() => undefined}
+      />,
+      FACTS,
+      [[queryKeys.devices.setupKey("sk-expired"), { ...pendingStatus, id: "sk-expired", status: "expired" }]],
+    );
+    expect(expiredHtml).toContain("This setup key expired.");
+    expect(expiredHtml).toContain("New command");
 
     // Realtime device.pairing event invalidates open setup-key status queries immediately.
     const qc = createDefaultQueryClient();

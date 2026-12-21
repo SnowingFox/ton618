@@ -62,7 +62,7 @@ export interface DeviceSetupKey {
 /** `GET /api/devices/setup-keys/{id}`: resolution state of a minted setup key (TON-334). */
 export interface DeviceSetupKeyStatus {
   id: string;
-  status: "pending" | "paired" | "already_paired" | "expired";
+  status: "pending" | "paired" | "already_paired" | "expired" | "failed";
   nodeId?: string;
   alreadyPaired?: boolean;
   device?: PairedDevice;

@@ -32,7 +32,7 @@ import {
   PairingStatus,
   useDeviceSessionKey,
   useNewDevice,
-  useSetupKeyResolution,
+  useSetupKeyWatch,
   useStartThreadOnDevice,
 } from "./device-pairing";
 
@@ -286,7 +286,7 @@ export function AddDeviceDialog({
           <DesktopDownloadCard />
         )
       }
-      watcher={(access, close, way, setupKeyId) => {
+      watcher={(access, close, way, cli) => {
         if (way === "desktop" && !desktop && fresh?.access === "personal" && access !== "personal") {
           return <ConfirmDesktopShare device={fresh} access={access} onClose={close} />;
         }
@@ -298,8 +298,11 @@ export function AddDeviceDialog({
           return (
             <CliPairingWatcher
               open={open}
-              setupKeyId={setupKeyId ?? null}
+              setupKeyId={cli?.setupKeyId ?? null}
+              allowListFallback={cli?.allowListFallback ?? false}
               fresh={fresh}
+              onResolved={cli?.onResolved}
+              onRenewKey={cli?.onRenewKey}
               onDone={close}
               onStartThread={onStart}
             />
@@ -324,30 +327,69 @@ export function AddDeviceDialog({
 }
 
 /**
- * Watches the Command line step: resolves either to a brand-new device (`fresh`) or to an
- * already-registered device that redeemed the minted setup key (TON-334).
+ * Watches the Command line step: when the server minted a key with an ID, resolves exclusively
+ * from that setup key so unrelated devices in the list cannot complete it (M4). Reserves list
+ * fallback for older servers that issue no setup-key ID, and surfaces terminal errors with a
+ * recovery action (M6).
  */
 export function CliPairingWatcher({
   open,
   setupKeyId,
+  allowListFallback = false,
   fresh,
+  onResolved,
+  onRenewKey,
   onDone,
   onStartThread,
 }: {
   open: boolean;
   setupKeyId: string | null;
+  allowListFallback?: boolean;
   fresh: PairedDevice | null;
+  onResolved?: () => void;
+  onRenewKey?: () => void;
   onDone?: () => void;
   onStartThread?: (device: PairedDevice) => void;
 }): React.JSX.Element {
-  const keyResolution = useSetupKeyResolution(open, setupKeyId);
-  const device = fresh ?? keyResolution?.device ?? null;
-  const alreadyConnected = !fresh && Boolean(keyResolution?.alreadyConnected);
+  const watch = useSetupKeyWatch(open, setupKeyId);
+  const device = watch.resolution?.device ?? (allowListFallback ? fresh : null);
+  const alreadyConnected = Boolean(watch.resolution?.alreadyConnected);
+
+  React.useEffect(() => {
+    if (device) onResolved?.();
+  }, [device, onResolved]);
+
+  const waitingError =
+    watch.terminalError === "expired"
+      ? "This setup key expired."
+      : watch.terminalError === "failed"
+        ? "Pairing didn't finish for this setup key."
+        : watch.terminalError === "error"
+          ? "Couldn't check pairing status."
+          : null;
+  const retryHandler =
+    watch.terminalError === "expired" || watch.terminalError === "failed"
+      ? onRenewKey ?? watch.retryStatus
+      : watch.retryStatus;
+  const retryLabel =
+    watch.terminalError === "expired" || watch.terminalError === "failed"
+      ? onRenewKey
+        ? "New command"
+        : "Try again"
+      : "Try again";
+
   return (
     <PairingStatus
       device={device}
       alreadyConnected={alreadyConnected}
-      waitingHelp="Run the command on the machine you want to add."
+      waitingHelp={
+        waitingError
+          ? "Copy a fresh command and run it on the machine you want to add."
+          : "Run the command on the machine you want to add."
+      }
+      waitingError={waitingError}
+      onRetryWaiting={waitingError ? retryHandler : undefined}
+      retryWaitingLabel={retryLabel}
       onDone={onDone}
       onStartThread={onStartThread}
     />

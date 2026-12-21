@@ -20,6 +20,7 @@ type fakeRedeemPairServer struct {
 	lastSetupKey string
 	redeemStatus int
 	redeemBody   string
+	redirectTo   string
 	nextNodeID   string
 	nextToken    string
 }
@@ -28,6 +29,11 @@ func (f *fakeRedeemPairServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
+	if r.URL.Path == "/api/devices/setup-keys/redeem" && f.redirectTo != "" {
+		f.redeemCalls++
+		http.Redirect(w, r, f.redirectTo, http.StatusFound)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/api/devices/setup-keys/redeem":
@@ -130,53 +136,51 @@ func TestRunPairAlreadyPairedEnvSetupKey(t *testing.T) {
 	}
 }
 
-func TestRunPairAlreadyPairedRejectsInvalidSetupKey(t *testing.T) {
-	fake := &fakeRedeemPairServer{
-		redeemStatus: http.StatusUnauthorized,
-		redeemBody:   `{"code":"invalid_setup_key","message":"this setup key expired or was already used"}`,
-	}
-	srv := httptest.NewServer(fake)
-	defer srv.Close()
-
-	cfgPath := seedDaemonConfig(t, srv.URL)
-	t.Setenv("TON618_SETUP_KEY", "")
-
-	var out bytes.Buffer
-	code := runPairTo([]string{"--server", srv.URL, "--key", "ton_dk_expired", "--config", cfgPath, "--no-run"}, &out)
-	if code == 0 {
-		t.Fatalf("expected non-zero exit for expired/used setup key")
-	}
-	if fake.redeemCalls != 1 || fake.pairCalls != 0 {
-		t.Fatalf("redeemCalls=%d pairCalls=%d, want 1, 0", fake.redeemCalls, fake.pairCalls)
-	}
-	loaded, err := loadSavedConfig(cfgPath)
-	if err != nil || loaded.NodeID != "device-existing" || loaded.Token != "ton_nt_existing" {
-		t.Fatalf("existing config must not be overwritten on invalid key: %+v (%v)", loaded, err)
-	}
-}
-
-func TestRunPairAlreadyPairedRevokedOrForeignRePairs(t *testing.T) {
+func TestRunPairAlreadyPairedRejectsInvalidAndAmbiguousResponses(t *testing.T) {
 	cases := []struct {
-		name       string
-		status     int
-		body       string
-		wantSwitch bool
+		name   string
+		status int
+		body   string
 	}{
 		{
-			name:   "revoked node token",
+			name:   "expired or used setup key",
+			status: http.StatusUnauthorized,
+			body:   `{"code":"invalid_setup_key","message":"expired"}`,
+		},
+		{
+			name:   "revoked node requires --force (M1)",
+			status: http.StatusUnauthorized,
+			body:   `{"code":"node_revoked","message":"revoked"}`,
+		},
+		{
+			name:   "generic unauthorized must not auto re-pair (M1)",
 			status: http.StatusUnauthorized,
 			body:   `{"code":"unauthorized","message":"token revoked"}`,
 		},
 		{
-			name:   "revoked node row",
+			name:   "non-JSON proxy 401 must not auto re-pair (M1)",
 			status: http.StatusUnauthorized,
-			body:   `{"code":"node_revoked","message":"this computer's pairing was revoked"}`,
+			body:   `<html><body>401 Unauthorized from proxy</body></html>`,
 		},
 		{
-			name:       "foreign workspace or user switches computer",
-			status:     http.StatusForbidden,
-			body:       `{"code":"setup_key_mismatch","message":"this setup key belongs to another workspace or user"}`,
-			wantSwitch: true,
+			name:   "scope conflict must not auto re-pair (M2)",
+			status: http.StatusConflict,
+			body:   `{"code":"setup_key_scope_conflict","message":"different sharing"}`,
+		},
+		{
+			name:   "incomplete 200 without alreadyPaired rejected (L1)",
+			status: http.StatusOK,
+			body:   `{"nodeId":"device-existing"}`,
+		},
+		{
+			name:   "200 with mismatched nodeId rejected (L1)",
+			status: http.StatusOK,
+			body:   `{"nodeId":"device-other","alreadyPaired":true}`,
+		},
+		{
+			name:   "204 empty success rejected (L1)",
+			status: http.StatusNoContent,
+			body:   ``,
 		},
 	}
 
@@ -185,8 +189,6 @@ func TestRunPairAlreadyPairedRevokedOrForeignRePairs(t *testing.T) {
 			fake := &fakeRedeemPairServer{
 				redeemStatus: tc.status,
 				redeemBody:   tc.body,
-				nextNodeID:   "device-repaired",
-				nextToken:    "ton_nt_repaired",
 			}
 			srv := httptest.NewServer(fake)
 			defer srv.Close()
@@ -195,25 +197,49 @@ func TestRunPairAlreadyPairedRevokedOrForeignRePairs(t *testing.T) {
 			t.Setenv("TON618_SETUP_KEY", "")
 
 			var out bytes.Buffer
-			code := runPairTo([]string{"--server", srv.URL, "--key", "ton_dk_fresh", "--config", cfgPath, "--no-run"}, &out)
-			if code != 0 {
-				t.Fatalf("runPair exit = %d, want 0", code)
+			code := runPairTo([]string{"--server", srv.URL, "--key", "ton_dk_test", "--config", cfgPath, "--no-run"}, &out)
+			if code == 0 {
+				t.Fatalf("expected non-zero exit for %s", tc.name)
 			}
-			if fake.redeemCalls != 1 || fake.pairCalls != 1 {
-				t.Fatalf("redeemCalls=%d pairCalls=%d, want 1, 1", fake.redeemCalls, fake.pairCalls)
-			}
-			wantLine := "Switching this computer from device-existing (" + srv.URL + ") to the new account"
-			if tc.wantSwitch && !strings.Contains(out.String(), wantLine) {
-				t.Fatalf("stdout missing switch line %q: %q", wantLine, out.String())
-			}
-			if !tc.wantSwitch && strings.Contains(out.String(), "Switching this computer") {
-				t.Fatalf("revoked re-pair should not print switch line: %q", out.String())
+			if fake.redeemCalls != 1 || fake.pairCalls != 0 {
+				t.Fatalf("redeemCalls=%d pairCalls=%d, want 1, 0 (must not auto re-pair)", fake.redeemCalls, fake.pairCalls)
 			}
 			loaded, err := loadSavedConfig(cfgPath)
-			if err != nil || loaded.NodeID != "device-repaired" || loaded.Token != "ton_nt_repaired" {
-				t.Fatalf("expected fresh pairing saved, got %+v (%v)", loaded, err)
+			if err != nil || loaded.NodeID != "device-existing" || loaded.Token != "ton_nt_existing" {
+				t.Fatalf("existing config must be preserved: %+v (%v)", loaded, err)
 			}
 		})
+	}
+}
+
+func TestRunPairAlreadyPairedForeignKeySwitchesAccount(t *testing.T) {
+	fake := &fakeRedeemPairServer{
+		redeemStatus: http.StatusForbidden,
+		redeemBody:   `{"code":"setup_key_mismatch","message":"this setup key belongs to another workspace or user"}`,
+		nextNodeID:   "device-repaired",
+		nextToken:    "ton_nt_repaired",
+	}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	cfgPath := seedDaemonConfig(t, srv.URL)
+	t.Setenv("TON618_SETUP_KEY", "")
+
+	var out bytes.Buffer
+	code := runPairTo([]string{"--server", srv.URL, "--key", "ton_dk_fresh", "--config", cfgPath, "--no-run"}, &out)
+	if code != 0 {
+		t.Fatalf("runPair exit = %d, want 0", code)
+	}
+	if fake.redeemCalls != 1 || fake.pairCalls != 1 {
+		t.Fatalf("redeemCalls=%d pairCalls=%d, want 1, 1", fake.redeemCalls, fake.pairCalls)
+	}
+	wantLine := "Switching this computer from device-existing (" + srv.URL + ") to the new account"
+	if !strings.Contains(out.String(), wantLine) {
+		t.Fatalf("stdout missing switch line %q: %q", wantLine, out.String())
+	}
+	loaded, err := loadSavedConfig(cfgPath)
+	if err != nil || loaded.NodeID != "device-repaired" || loaded.Token != "ton_nt_repaired" {
+		t.Fatalf("expected fresh pairing saved, got %+v (%v)", loaded, err)
 	}
 }
 
@@ -239,6 +265,48 @@ func TestRunPairForceRePairsDirectly(t *testing.T) {
 	loaded, err := loadSavedConfig(cfgPath)
 	if err != nil || loaded.NodeID != "device-forced" || loaded.Token != "ton_nt_forced" {
 		t.Fatalf("expected forced fresh pairing saved, got %+v (%v)", loaded, err)
+	}
+}
+
+func TestRunPairRedeemDeclinesRedirectsAndPreservesPathCase(t *testing.T) {
+	// M7: sameServer preserves path case while lowercasing scheme and host.
+	if !sameServer("HTTPS://Ton.Example/App/", "https://ton.example/App") {
+		t.Fatal("sameServer should treat scheme/host case-insensitively and trim trailing slash")
+	}
+	if sameServer("https://ton.example/App", "https://ton.example/app") {
+		t.Fatal("sameServer must preserve base path case")
+	}
+
+	// M7: redirects on the authenticated redeem request must never be followed with the node token.
+	redirectHits := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectHits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	fake := &fakeRedeemPairServer{redirectTo: target.URL + "/steal"}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	cfgPath := seedDaemonConfig(t, srv.URL)
+	t.Setenv("TON618_SETUP_KEY", "")
+
+	var out bytes.Buffer
+	code := runPairTo([]string{"--server", srv.URL, "--key", "ton_dk_redir", "--config", cfgPath, "--no-run"}, &out)
+	if code == 0 {
+		t.Fatal("expected non-zero exit when server redirects authenticated redeem request")
+	}
+	if redirectHits != 0 {
+		t.Fatalf("redirect target received %d hits (node token must never follow redirects)", redirectHits)
+	}
+	if fake.pairCalls != 0 {
+		t.Fatalf("redirect must not trigger fresh pairing: pairCalls=%d", fake.pairCalls)
+	}
+
+	// M7: control characters in server-returned device name are sanitized.
+	if got := sanitizeDisplayLabel("Studio\x1b[31m\nMac\r\t"); got != "Studio[31mMac" {
+		t.Fatalf("sanitizeDisplayLabel = %q", got)
 	}
 }
 

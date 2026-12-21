@@ -40,10 +40,18 @@ import { DeviceInvites, DeviceScope, PERSONAL, type DeviceSharing } from "./devi
 import { PHONE_SHEET } from "../settings/responsive";
 import { SshHostForm } from "./ssh-host-form";
 import { DeviceIllustration } from "./device-illustrations";
-import { PairingConnected } from "./device-pairing";
+import { PairingConnected, useDeviceSessionKey } from "./device-pairing";
 
 type Access = PairedDevice["access"];
 export type AddDeviceWay = "desktop" | "cli" | "ssh";
+
+export interface CliWatcherContext {
+  setupKeyId: string | null;
+  /** True only when an older server minted a setup key without an id (M4). */
+  allowListFallback: boolean;
+  onResolved: () => void;
+  onRenewKey: () => void;
+}
 
 export interface AddDeviceRow {
   id: AddDeviceWay;
@@ -96,7 +104,7 @@ export function AddDevicePicker({
   /** The Desktop step (download card on the web, "Add this Mac" in the app). */
   renderDesktop: (access: Access, close: () => void) => React.ReactNode;
   /** Waiting → connected (TON-196) under the Desktop and Command line steps. */
-  watcher: (access: Access, close: () => void, way: "desktop" | "cli", setupKeyId?: string | null) => React.ReactNode;
+  watcher: (access: Access, close: () => void, way: "desktop" | "cli", cli?: CliWatcherContext) => React.ReactNode;
   /** "Start a thread on <device>" after a device connects. */
   onStartThread?: (device: PairedDevice) => void;
 }): React.JSX.Element {
@@ -173,7 +181,7 @@ export function AddDevicePicker({
                           {watcher(access, close, "desktop")}
                         </div>
                       ) : way === "cli" ? (
-                        <CliStep access={access} renderWatcher={(setupKeyId) => watcher(access, close, "cli", setupKeyId)} />
+                        <CliStep access={access} renderWatcher={(cli) => watcher(access, close, "cli", cli)} />
                       ) : (
                         <SshStep access={access} onClose={close} onBack={back} onStartThread={onStartThread} />
                       )}
@@ -299,31 +307,64 @@ const STEP_LEDE: Record<AddDeviceWay, string> = {
   ssh: "This server connects to the host with a key you add. Nothing is installed on it.",
 };
 
-/** A single-use key for this server, minted when the step opens and again after expiry. */
-function useSetupKey(access: Access): { key: DeviceSetupKey | null; error: string | null; renew: () => void } {
+/**
+ * A single-use key for this server, minted when the step opens and renewed before expiry while
+ * still waiting. Keyed by identity/workspace session so workspace switches immediately drop any
+ * prior command and discard late in-flight responses (H2, M4).
+ */
+function useSetupKey(
+  access: Access,
+  opts: { paused?: boolean } = {},
+): { key: DeviceSetupKey | null; error: string | null; renew: () => void } {
+  const paused = opts.paused ?? false;
+  const session = useDeviceSessionKey();
   const mint = useCreateDeviceSetupKey(React.useContext(DeviceInvites));
   const mutate = mint.mutate;
-  const [key, setKey] = React.useState<DeviceSetupKey | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [state, setState] = React.useState<{
+    session: string;
+    access: Access;
+    key: DeviceSetupKey | null;
+    error: string | null;
+  }>(() => ({ session, access, key: null, error: null }));
+  const seqRef = React.useRef(0);
+  const sessionRef = React.useRef(session);
+  sessionRef.current = session;
+
   const renew = React.useCallback(() => {
-    setError(null);
+    const reqSeq = ++seqRef.current;
+    const reqSession = sessionRef.current;
+    setState({ session: reqSession, access, key: null, error: null });
     mutate(access, {
-      onSuccess: setKey,
-      onError: (err) => setError(err.message),
+      onSuccess: (next) => {
+        if (seqRef.current !== reqSeq || sessionRef.current !== reqSession) return;
+        setState({ session: reqSession, access, key: next, error: null });
+      },
+      onError: (err) => {
+        if (seqRef.current !== reqSeq || sessionRef.current !== reqSession) return;
+        setState({ session: reqSession, access, key: null, error: err.message });
+      },
     });
   }, [access, mutate]);
+
   React.useEffect(() => {
-    setKey(null);
     renew();
-  }, [renew]);
+    return () => {
+      seqRef.current += 1;
+    };
+  }, [session, renew]);
+
+  const currentKey = state.session === session && state.access === access ? state.key : null;
+  const currentError = state.session === session && state.access === access ? state.error : null;
+
   React.useEffect(() => {
-    if (!key) return;
-    const ms = new Date(key.expiresAt).getTime() - Date.now();
+    if (!currentKey || paused) return;
+    const ms = new Date(currentKey.expiresAt).getTime() - Date.now();
     if (!Number.isFinite(ms)) return;
     const t = window.setTimeout(renew, Math.max(5_000, ms - 5_000));
     return () => window.clearTimeout(t);
-  }, [key, renew]);
-  return { key, error, renew };
+  }, [currentKey, paused, renew]);
+
+  return { key: currentKey, error: currentError, renew };
 }
 
 function minutesLeft(expiresAt: string): number {
@@ -388,9 +429,9 @@ export function CommandBox({
   );
 }
 
-export function usePairCommand(access: Access) {
+export function usePairCommand(access: Access, opts?: { paused?: boolean }) {
   const info = useDesktopDownloadInfo();
-  const { key, error, renew } = useSetupKey(access);
+  const { key, error, renew } = useSetupKey(access, opts);
   const serverUrl = key?.serverUrl?.replace(/\/+$/, "") || info.data?.serverUrl;
   const command =
     key && serverUrl
@@ -404,9 +445,15 @@ function CliStep({
   renderWatcher,
 }: {
   access: Access;
-  renderWatcher: (setupKeyId: string | null) => React.ReactNode;
+  renderWatcher: (cli: CliWatcherContext) => React.ReactNode;
 }): React.JSX.Element {
-  const { command, key, error, renew, serverUrl } = usePairCommand(access);
+  const [resolved, setResolved] = React.useState(false);
+  const { command, key, error, renew, serverUrl } = usePairCommand(access, { paused: resolved });
+  const handleResolved = React.useCallback(() => setResolved(true), []);
+  const handleRenew = React.useCallback(() => {
+    setResolved(false);
+    renew();
+  }, [renew]);
   return (
     <>
       <p className="text-caption text-muted-foreground-1">
@@ -414,11 +461,16 @@ function CliStep({
         <code className="font-mono">ton618-daemon</code> and pairs with{" "}
         <span className="text-foreground">{serverUrl ? hostOf(serverUrl) : "this server"}</span>.
       </p>
-      <CommandBox command={command} error={error} onRetry={renew} />
+      <CommandBox command={command} error={error} onRetry={handleRenew} />
       <p className="min-h-[1lh] text-micro text-muted-foreground-2 tabular-nums">
         {key ? `Single-use pair code, expires in ${minutesLeft(key.expiresAt)} min. No approval step.` : " "}
       </p>
-      {renderWatcher(key?.id ?? null)}
+      {renderWatcher({
+        setupKeyId: key?.id ?? null,
+        allowListFallback: Boolean(key && !key.id),
+        onResolved: handleResolved,
+        onRenewKey: handleRenew,
+      })}
     </>
   );
 }
