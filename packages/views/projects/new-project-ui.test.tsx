@@ -9,7 +9,8 @@ import {
   type PlatformAdapter,
 } from "@ton618/core";
 import { CloneToStep, CreateStep } from "./new-project-create-steps";
-import { PrimaryButton } from "./new-project-palette";
+import { GitUrlStep } from "./new-project-git-url-step";
+import { PaletteFooter, PaletteInput, PrimaryButton } from "./new-project-palette";
 import { LarkBoundGroupSection } from "../settings/connectors/lark-bound-group";
 
 const PLATFORM: PlatformAdapter = {
@@ -98,5 +99,99 @@ describe("CLAUDE.md DotGridLoader compliance (TON-307)", () => {
 
     const html = renderWithCore(<LarkBoundGroupSection connector={connector} />);
     expect(html).not.toContain("animate-spin");
+  });
+});
+
+describe("Machine-free GitUrlStep (TON-323)", () => {
+  const renderGitUrlStep = (props: Partial<React.ComponentProps<typeof GitUrlStep>>) =>
+    renderWithCore(
+      <GitUrlStep
+        value="https://git.example.org/acme/service.git"
+        name=""
+        onChange={() => undefined}
+        onNameChange={() => undefined}
+        onCreate={() => undefined}
+        onBack={() => undefined}
+        inputSlot={PaletteInput}
+        footerSlot={({ hints, action }) => <PaletteFooter hints={hints} action={action} />}
+        {...props}
+      />,
+    );
+
+  test("probed ok shows detected branch, clickable Create button, and no machine destination prompt", () => {
+    const html = renderGitUrlStep({
+      initialProbe: {
+        status: "ok",
+        host: "git.example.org",
+        hostKind: "generic",
+        repoName: "service",
+        repoPath: "acme/service",
+        defaultBranch: "main",
+        hasSavedToken: false,
+        message: "Repository reachable · default branch main",
+      },
+    });
+    expect(html).toContain('data-slot="git-url-probe-status"');
+    expect(html).toContain('data-status="ok"');
+    expect(html).toContain("Repository reachable");
+    expect(html).toContain("main");
+    expect(html).toContain('data-slot="git-url-create-button"');
+    expect(html).toContain("Create service");
+    expect(html).not.toContain("Next: pick destination");
+    expect(html).not.toContain("animate-spin");
+  });
+
+  test("probed auth_required renders inline token guide with Plain HTTPS Git default and explicit cloud opt-in off", () => {
+    const html = renderGitUrlStep({
+      initialProbe: {
+        status: "auth_required",
+        host: "git.example.org",
+        hostKind: "generic",
+        repoName: "service",
+        repoPath: "acme/service",
+        hasSavedToken: false,
+        message: "Authentication is required for git.example.org.",
+      },
+    });
+    expect(html).toContain('data-slot="git-url-cred-guide"');
+    expect(html).toContain("Configure token for git.example.org");
+    expect(html).toContain("Plain HTTPS Git");
+    expect(html).toContain("Allow in cloud machines");
+    expect(html).toContain("Save &amp; verify");
+    expect(html).toContain("Create anyway");
+  });
+
+  test("probed blocked_host explains TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS and keeps Create anyway", () => {
+    const html = renderGitUrlStep({
+      initialProbe: {
+        status: "blocked_host",
+        host: "git.internal.example",
+        hostKind: "generic",
+        repoName: "service",
+        hasSavedToken: false,
+        message: "git.internal.example resolves to a private network address.",
+      },
+    });
+    expect(html).toContain('data-status="blocked_host"');
+    expect(html).toContain("TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS=git.internal.example");
+    expect(html).toContain("Create anyway");
+  });
+
+  test("probed unsupported_ssh offers one-click Use HTTPS URL plus clickable Create", () => {
+    const html = renderGitUrlStep({
+      value: "git@git.example.org:acme/service.git",
+      initialProbe: {
+        status: "unsupported_ssh",
+        host: "git.example.org",
+        hostKind: "generic",
+        repoName: "service",
+        httpsUrl: "https://git.example.org/acme/service.git",
+        hasSavedToken: false,
+        message: "Server-side probing uses HTTPS.",
+      },
+    });
+    expect(html).toContain('data-status="unsupported_ssh"');
+    expect(html).toContain("Use HTTPS URL");
+    expect(html).toContain("Create service");
   });
 });

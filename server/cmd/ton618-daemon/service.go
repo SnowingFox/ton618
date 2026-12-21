@@ -192,6 +192,7 @@ func captureEnv(getenv func(string) string, home string) map[string]string {
 	dirs := strings.Split(getenv("PATH"), string(os.PathListSeparator))
 	dirs = append(dirs,
 		filepath.Join(home, ".local", "bin"), filepath.Join(home, ".bun", "bin"),
+		filepath.Join(home, ".claude", "local"), filepath.Join(home, ".npm-global", "bin"),
 		"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 	seen := map[string]bool{}
 	var path []string

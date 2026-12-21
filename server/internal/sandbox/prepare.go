@@ -113,6 +113,7 @@ func (s *Service) EnsureHarness(ctx context.Context, st *Started, harness string
 // failed, 6 = installed but not runnable.
 func harnessScript(bin, install string) string {
 	return `find_bin() { command -v ` + bin + ` >/dev/null 2>&1 && return 0; [ -x /usr/local/bin/` + bin + ` ] && return 0
+  [ -x "$HOME/.local/bin/` + bin + `" ] && { ln -sf "$HOME/.local/bin/` + bin + `" /usr/local/bin/` + bin + ` 2>/dev/null || true; return 0; }
   p=$(npm prefix -g 2>/dev/null) && [ -x "$p/bin/` + bin + `" ] && { ln -sf "$p/bin/` + bin + `" /usr/local/bin/` + bin + `; return 0; }
   return 1; }
 if find_bin; then echo present; exit 0; fi

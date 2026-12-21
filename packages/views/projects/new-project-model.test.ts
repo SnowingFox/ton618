@@ -76,7 +76,7 @@ describe("source rows", () => {
           { name: "b", status: "offline" },
         ],
       }).map((r) => r.hint),
-    ).toEqual(["Connect", "2 machines", "Clone onto a machine", "No repository yet"]);
+    ).toEqual(["Connect", "2 machines", "Any Git repository", "No repository yet"]);
   });
 
   test("search filters by label", () => {

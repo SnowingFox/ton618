@@ -170,6 +170,7 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 	}
 
 	rep := in.cl.rep
+	rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepRunning, "Checking workspace", "", "Checking workspace")
 	sandboxRoot := sandboxWorkspaceRoot(ctx, in.cl.exec)
 	if sandboxRoot == "" {
 		sandboxRoot = protocol.MachineWorkspaceRoot
@@ -244,16 +245,7 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 					}
 					return "", "", false
 				},
-				OnProgress: func(pct int) {
-					rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
-						for i := range st.Steps {
-							if st.Steps[i].ID == protocol.CheckoutStepFolderSync && st.Steps[i].Status == protocol.CheckoutStepRunning {
-								v := pct
-								st.Steps[i].Percent = &v
-							}
-						}
-					})
-				},
+				OnProgress: cloudStepPercentReporter(rep, protocol.CheckoutStepFolderSync),
 			})
 			if perr != nil {
 				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, perr.Error(), "", "")
@@ -536,6 +528,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 					Default: in.cl.repo.DefaultBranch,
 					Limits:  cloudsync.Policy(),
 				},
+				OnProgress: cloudStepPercentReporter(rep, protocol.CheckoutStepLocalChanges),
 			})
 			if perr != nil {
 				// Keep HandoffPending = true on transient upload errors so retries resume from saved parts!

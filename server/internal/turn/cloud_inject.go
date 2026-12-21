@@ -113,7 +113,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			return skip(protocol.CheckoutStepGitFetch, "Fetch code", note.skip)
 		}
 		repoName := protocol.RepoDisplayName(*proj)
-		rep.cloudStep(protocol.CheckoutStepGitFetch, "Fetch "+repoName, protocol.CheckoutStepRunning, "", "", "Fetching "+repoName)
+		rep.cloudStep(protocol.CheckoutStepGitFetch, "Fetch "+repoName, protocol.CheckoutStepRunning, "Checking repository", "", "Fetching "+repoName)
 		progress := func(phase, step string, pct *int) {
 			line := step
 			if line == "" && phase == protocol.CheckoutPhaseCloning {
@@ -168,13 +168,14 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		case branch == "":
 			return skip(protocol.CheckoutStepGitCheckout, "Checkout branch", "the thread has no branch; using the default branch")
 		}
+		rep.cloudStep(protocol.CheckoutStepGitCheckout, "Switch to "+branch, protocol.CheckoutStepRunning, "Checking branch", "", "Switching to "+branch)
 		detail := ""
 		if exists, err := target.Git(cl.exec).BranchExists(ctx, in.repoPath, branch); err == nil && !exists {
 			if def := firstNonEmptyStr(cl.repo.DefaultBranch, "main"); def != "" {
 				detail = "new from " + def
+				rep.cloudStep(protocol.CheckoutStepGitCheckout, "Switch to "+branch, protocol.CheckoutStepRunning, detail, "", "Switching to "+branch)
 			}
 		}
-		rep.cloudStep(protocol.CheckoutStepGitCheckout, "Switch to "+branch, protocol.CheckoutStepRunning, detail, "", "Switching to "+branch)
 		wt, err := cl.exec.EnsureWorktree(ctx, in.repoPath, branch)
 		if err != nil {
 			rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepError, err.Error(), "", "")
@@ -192,7 +193,14 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 				}
 			}
 		}
-		rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepCompleted, "", "", "")
+		rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+			for i := range st.Steps {
+				if st.Steps[i].ID == protocol.CheckoutStepGitCheckout {
+					st.Steps[i].Detail = detail
+				}
+			}
+		})
+		rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepCompleted, detail, "", "")
 		return nil
 	case sandbox.StepLocalChanges:
 		return c.cloudApplyLocalChangesStep(ctx, in)
@@ -209,7 +217,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		rep.cloudStep(protocol.CheckoutStepEnvInject, "", protocol.CheckoutStepCompleted, fmt.Sprintf("%d variables", len(vars)), "", "")
 		return nil
 	case sandbox.StepHarnessConfig:
-		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "Configure harness", protocol.CheckoutStepRunning, "", "", "Configuring the harness")
+		rep.cloudStep(protocol.CheckoutStepHarnessConfig, "Configure harness", protocol.CheckoutStepRunning, "Checking "+harnessLabel(in.thread.Harness), "", "Checking "+harnessLabel(in.thread.Harness))
 		t0 := time.Now()
 		detail := "skills · instructions"
 		if in.isSide {
@@ -235,6 +243,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		}
 		actingUser := TurnActingUser(*in.thread, in.l.input.UserID)
 		if !in.isSide || !cl.reused || c.personalSkillsUserForThread(ctx, *owner, actingUser) == "" {
+			rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepRunning, "Syncing skills", "", "Syncing skills")
 			if serr := c.syncSkillsToMachine(ctx, cl.exec, *owner, actingUser); serr != nil {
 				rep.cloudStep(protocol.CheckoutStepHarnessConfig, "", protocol.CheckoutStepError, "couldn't sync skills", "", "")
 				return serr
@@ -263,6 +272,36 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		return c.cloudStartup(ctx, cl)
 	}
 	return nil
+}
+
+// cloudStepPercentReporter returns an OnProgress callback that updates a running setup step's percentage.
+func cloudStepPercentReporter(rep *checkoutReporter, stepID string) func(int) {
+	return func(pct int) {
+		rep.publish(func(st *protocol.ThreadCheckoutStatus, _ time.Time) {
+			for i := range st.Steps {
+				if st.Steps[i].ID == stepID && st.Steps[i].Status == protocol.CheckoutStepRunning {
+					v := pct
+					st.Steps[i].Percent = &v
+				}
+			}
+		})
+	}
+}
+
+// cleanCloudInjectError strips internal sandbox.InjectStep prefixes ("git_fetch: ", "git_checkout: ",
+// etc.) so user-visible setup error headlines show the real message rather than an internal slug.
+func cleanCloudInjectError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	for _, step := range sandbox.InjectionOrder {
+		prefix := string(step) + ": "
+		if strings.HasPrefix(msg, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(msg, prefix))
+		}
+	}
+	return msg
 }
 
 // cloudNoCode says why a sandbox gets no project code: skip is the Setup block reason, brief the

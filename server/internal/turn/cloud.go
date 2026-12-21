@@ -305,12 +305,9 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		_, _ = l.norm.Emit(context.Background(), protocol.StreamEvent{Type: "sandbox_status", TurnID: turnID, Status: protocol.SandboxStageFailed,
 			Message: cloudGateMessage(err), RequestID: requestIDOf(ge)})
 		line := cloudGateMessage(err)
-		if id := requestIDOf(ge); id != "" {
-			line += " · Request ID " + id
-		}
 		rep.fail(line, "")
 		rep.saveOnTurn(l.turnRecord.ID)
-		c.failLaunch(l, cloudGateCode(err), errors.New(cloudGateMessage(err)))
+		c.failLaunch(l, cloudGateCode(err), errors.New(line))
 		return nil, false
 	}
 	c.recordTurnSandboxRequest(l.turnRecord.ID, st.Row.RequestID)
@@ -371,8 +368,9 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, detail, "", "")
 		}
 		if st.Reused {
-			// A later turn on the running sandbox: say so instead of a start that didn't happen.
-			rep.cloudStep(protocol.CheckoutStepSandboxReuse, "Use running sandbox", protocol.CheckoutStepCompleted, shortSandboxID(st.Row.ID), "", "")
+			// A later turn on the running sandbox: say so instead of a start that didn't happen,
+			// and advertise the upcoming workspace check so the header never stalls blank.
+			rep.cloudStep(protocol.CheckoutStepSandboxReuse, "Use running sandbox", protocol.CheckoutStepCompleted, shortSandboxID(st.Row.ID), "", "Checking workspace")
 		}
 		c.reportSnapshotStep(rep, st, repo, svc)
 		switch {
@@ -393,7 +391,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 	rt, nerr := c.resolveThreadNode(ctx, thread, st.NodeID)
 	if nerr != nil {
 		release(context.Background())
-		line := "The cloud sandbox's agent is not connected · Request ID " + st.Row.RequestID
+		line := "The cloud sandbox's agent is not connected"
 		rep.fail(line, "")
 		c.failLaunch(l, protocol.CloudErrSandboxStartFailed, errors.New(line))
 		return nil, false

@@ -100,15 +100,15 @@ export function CloudStartFailedLine({
         fullMessage={message}
         action={
           requestId || fix ? (
-            <span className="inline-flex min-w-0 items-center gap-1.5">
+            <span className="inline-flex shrink-0 flex-wrap items-center gap-1.5">
               {requestId && (
-                <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground-2">
+                <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground-2">
                   <span className="shrink-0">Request ID</span>
                   <CopyableId value={requestId} display={shortRequestId(requestId)} label="Request ID" iconAlways className="shrink-0 text-[12px]" />
                 </span>
               )}
               {requestId && fix && (
-                <span aria-hidden="true" className="text-muted-foreground-3">
+                <span aria-hidden="true" className="shrink-0 text-muted-foreground-3">
                   ·
                 </span>
               )}

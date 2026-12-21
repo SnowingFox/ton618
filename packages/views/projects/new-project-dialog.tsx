@@ -235,14 +235,23 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
         body = (
           <GitUrlStep
             value={f.draft.gitUrl ?? ""}
+            name={f.draft.name}
+            nameTouched={f.draft.nameTouched}
+            pending={f.pending}
             onChange={(gitUrl) => f.patch({ gitUrl })}
-            onNext={() => f.go({ kind: "machine", purpose: "git-url" })}
+            onNameChange={(name) => f.patch({ name, nameTouched: true })}
+            onCreate={(payload) => void f.createFromGitUrl(payload)}
             onBack={f.back}
             inputSlot={PaletteInput}
-            footerSlot={({ hints, onBack: onStepBack }) => (
+            footerSlot={({ hints, action, onBack: onStepBack }) => (
               <PaletteFooter
                 hints={hints}
-                action={<MobileBack onBack={onStepBack} />}
+                action={
+                  <>
+                    <MobileBack onBack={onStepBack} />
+                    {action}
+                  </>
+                }
               />
             )}
           />

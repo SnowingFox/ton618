@@ -111,7 +111,7 @@ export function sourceRows(input: SourceHintInput): SourceRow[] {
   return [
     { id: "github", label: "GitHub repository", hint: githubHint },
     { id: "folder", label: "Folder on a machine", hint: machineHint },
-    { id: "git-url", label: "Git URL", hint: "Clone onto a machine" },
+    { id: "git-url", label: "Git URL", hint: "Any Git repository" },
     { id: "empty", label: "Empty project", hint: "No repository yet" },
   ];
 }

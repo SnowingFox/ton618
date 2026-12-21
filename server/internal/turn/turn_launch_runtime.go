@@ -99,13 +99,13 @@ func (c *Coordinator) prepareCloudLaunch(
 				c.failLaunch(*l, "", nil)
 				return nil, machineCLIPath{}, false
 			}
-			line := aerr.Error()
+			line := cleanCloudInjectError(aerr)
 			code := ErrorCodeCheckoutFailed
 			var he *cloudHarnessError
 			if errors.As(aerr, &he) {
 				line, code = he.line, protocol.CloudErrHarnessMissing
 			}
-			cl.rep.fail(line+" · Request ID "+cl.started.Row.RequestID, "")
+			cl.rep.fail(line, "")
 			cl.rep.saveOnTurn(l.turnRecord.ID)
 			c.failLaunch(*l, code, errors.New(line))
 			return nil, machineCLIPath{}, false
@@ -155,13 +155,13 @@ func (c *Coordinator) prepareCloudLaunch(
 				c.failLaunch(*l, "", nil)
 				return nil, machineCLIPath{}, false
 			}
-			line := ierr.Error()
+			line := cleanCloudInjectError(ierr)
 			code := ErrorCodeCheckoutFailed
 			var he *cloudHarnessError
 			if errors.As(ierr, &he) {
 				line, code = he.line, protocol.CloudErrHarnessMissing
 			}
-			cl.rep.fail(line+" · Request ID "+cl.started.Row.RequestID, "")
+			cl.rep.fail(line, "")
 			cl.rep.saveOnTurn(l.turnRecord.ID)
 			c.failLaunch(*l, code, errors.New(line))
 			return nil, machineCLIPath{}, false

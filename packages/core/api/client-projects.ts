@@ -81,6 +81,30 @@ export interface UpdateProjectInput {
   sortOrder?: number;
 }
 
+/** POST /api/projects/probe-git-url: live server-side reachability & auth probe for a Git URL. */
+export type ProjectGitUrlProbeStatus =
+  | "ok"
+  | "auth_required"
+  | "blocked_host"
+  | "not_found"
+  | "network_error"
+  | "unsupported_ssh";
+
+export type ProjectGitUrlProbeHostKind = "github" | "gitlab" | "generic";
+
+export interface ProjectGitUrlProbeResult {
+  status: ProjectGitUrlProbeStatus;
+  host: string;
+  hostKind: ProjectGitUrlProbeHostKind;
+  repoName: string;
+  repoPath?: string;
+  httpsUrl?: string;
+  defaultBranch?: string;
+  hasSavedToken: boolean;
+  accountLogin?: string;
+  message: string;
+}
+
 /** POST /api/environments/{id}/prebuilds (`test` builds don't become current). */
 export interface StartPrebuildInput {
   test?: boolean;
@@ -131,6 +155,18 @@ export const projectClientMethods = {
     return this.request<Project>("/api/projects", {
       method: "POST",
       body: input,
+    });
+  },
+
+  probeProjectGitUrl(
+    this: Ton618ApiTransport,
+    repoUrl: string,
+    signal?: AbortSignal,
+  ): Promise<ProjectGitUrlProbeResult> {
+    return this.request<ProjectGitUrlProbeResult>("/api/projects/probe-git-url", {
+      method: "POST",
+      body: { repoUrl },
+      signal,
     });
   },
 

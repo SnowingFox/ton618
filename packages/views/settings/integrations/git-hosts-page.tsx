@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Trash2 } from "lucide-react";
+import { Check, ShieldAlert, Trash2 } from "lucide-react";
 import {
   useDeleteGitHostToken,
   useDetectGitHost,
@@ -43,6 +43,17 @@ function looksLikeGitUrl(raw: string): boolean {
   return s.includes("://") || /^[\w.-]+@[\w.-]+:/.test(s);
 }
 
+function isBlockedHostError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as { code?: string }).code;
+  const msg = (err as { message?: string }).message ?? "";
+  return (
+    code === "blocked_host" ||
+    /blocked by network policy/i.test(msg) ||
+    /TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS/.test(msg)
+  );
+}
+
 /** Settings → Integrations → GitLab & Self-Hosted Git (TON-230 prototype). */
 export function GitHostsIntegrationPage(): React.JSX.Element {
   const tokensQuery = useGitHostTokens();
@@ -61,6 +72,7 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
   const [testingId, setTestingId] = React.useState<string | null>(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [probed, setProbed] = React.useState<GitHostDetectResult | null>(null);
+  const [blockedHostNotice, setBlockedHostNotice] = React.useState<string | null>(null);
 
   const staticDetected = React.useMemo(() => {
     const raw = hostInput.trim();
@@ -75,6 +87,7 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
   const handleHostChange = (next: string) => {
     setHostInput(next);
     setProbed(null);
+    setBlockedHostNotice(null);
     const trimmed = next.trim();
     if (!trimmed) return;
     const parsed = looksLikeGitUrl(trimmed)
@@ -88,6 +101,7 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
   const handleDetect = () => {
     const raw = hostInput.trim();
     if (!raw) return;
+    setBlockedHostNotice(null);
     const repoUrl = looksLikeGitUrl(raw)
       ? raw
       : `https://${raw.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}/group/repo.git`;
@@ -96,6 +110,7 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
       {
         onSuccess: (res) => {
           setProbed(res);
+          setBlockedHostNotice(null);
           if (res.ref.hostKind === "gitlab") {
             setHostKind("gitlab");
           } else if (res.ref.hostKind === "git") {
@@ -104,6 +119,9 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
         },
         onError: (err) => {
           setProbed(null);
+          if (isBlockedHostError(err)) {
+            setBlockedHostNotice(resolvedHost || raw);
+          }
           toast.error(err.message);
         },
       },
@@ -118,6 +136,7 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
       toast.error("Host and token are required.");
       return;
     }
+    setBlockedHostNotice(null);
     saveToken.mutate(
       {
         host: h,
@@ -134,10 +153,16 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
           setHostInput("");
           setAllowSandbox(false);
           setProbed(null);
+          setBlockedHostNotice(null);
           const who = res.token.accountLogin ? ` as @${res.token.accountLogin}` : "";
           toast.success(`Saved sealed token for ${res.token.host}${who}`);
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => {
+          if (isBlockedHostError(err)) {
+            setBlockedHostNotice(h);
+          }
+          toast.error(err.message);
+        },
       },
     );
   };
@@ -315,6 +340,28 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
                   <span className="font-mono">{staticDetected.path}</span>
                 </p>
               ) : null}
+              {blockedHostNotice && (
+                <div
+                  role="alert"
+                  data-slot="git-host-blocked-notice"
+                  className="mt-1 flex items-start gap-2 rounded-lg border-[0.5px] border-border-2 bg-section/45 px-3 py-2 text-micro text-muted-foreground-1"
+                >
+                  <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-warning-fg" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="font-medium text-foreground">
+                      {blockedHostNotice} resolves to a private network address
+                    </span>
+                    <span className="text-muted-foreground-2">
+                      To prevent SSRF, private-network Git hosts are blocked by default. Ask your
+                      server operator to allow this host via{" "}
+                      <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px] text-foreground">
+                        TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS={blockedHostNotice}
+                      </code>
+                      , or turn off &ldquo;Verify token&rdquo; / choose Plain HTTPS Git if only local devices need it.
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

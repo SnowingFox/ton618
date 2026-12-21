@@ -1,11 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   fixtureCheckoutFromScratch,
   fixtureCheckoutFromSnapshot,
   fixtureCheckoutResumedFsOnly,
   fixtureCheckoutSnapshotUnavailable,
 } from "@ton618/core/fixtures/cloud";
-import { sandboxSetupNote, setupEnvironmentView, setupStepPhrase } from "./setup-environment-model";
+import { SetupEnvironmentLine } from "./setup-environment-block";
+import {
+  liveRunningSteps,
+  sandboxSetupNote,
+  setupEnvironmentView,
+  setupStepPhrase,
+  stripEmbeddedRequestId,
+} from "./setup-environment-model";
 
 const NOW = Date.parse("2026-12-18T14:20:00Z");
 
@@ -75,5 +84,81 @@ describe("cloud setup steps (TON-204)", () => {
   test("a device thread has no sandbox note", () => {
     const { sandbox: _sandbox, ...device } = fixtureCheckoutFromSnapshot;
     expect(setupEnvironmentView(device, { now: NOW })?.sandboxNote).toBeUndefined();
+  });
+
+  test("TON-323: git_fetch error strips internal slug, deduplicates Request ID, and keeps Request ID + Retry non-overlapping", () => {
+    const view = setupEnvironmentView(
+      {
+        phase: "error",
+        repo: "acme/story",
+        error: "git_fetch: Couldn't clone acme/story: network error · Request ID req_tnu3btbkd123zxn",
+        fix: "retry",
+        sandbox: {
+          sandboxId: "sbx_123",
+          requestId: "req_tnu3btbkd123zxn",
+          startedFrom: "template",
+        },
+        steps: [{ id: "git_fetch", label: "Fetch acme/story", status: "error", detail: "network error" }],
+      },
+      { isCloud: true, now: NOW },
+    );
+    expect(view?.phase).toBe("error");
+    expect(view?.title).toBe("Couldn't clone acme/story");
+    expect(view?.errorReason).toBe("network error");
+    expect(view?.requestId).toBe("req_tnu3btbkd123zxn");
+    expect(stripEmbeddedRequestId("failed · Request ID req_abc123")).toEqual({
+      message: "failed",
+      embeddedRequestId: "req_abc123",
+    });
+
+    const html = renderToStaticMarkup(React.createElement(SetupEnvironmentLine, { view: view!, onFix: () => undefined }));
+    expect(html.match(/>Request ID</g)?.length).toBe(1);
+    expect(html).not.toContain("network error · Request ID");
+    expect(html).not.toContain("git_fetch");
+    expect(html).toContain(">Retry<");
+    expect(html).toContain("flex-wrap");
+    expect(html).toContain("shrink-0");
+  });
+
+  test("TON-323: reused sandbox while running always surfaces a live active step and progress bar", () => {
+    const reused = setupEnvironmentView(
+      {
+        phase: "preparing",
+        repo: "acme/web",
+        step: "Checking workspace",
+        startedAt: new Date(NOW - 5_000).toISOString(),
+        updatedAt: new Date(NOW - 500).toISOString(),
+        sandbox: { sandboxId: "sbx_aqyzk6im", requestId: "req_123", startedFrom: "template" },
+        steps: [
+          { id: "sandbox_reuse", label: "Use running sandbox", status: "completed", detail: "sbx_aqyzk6im" },
+        ],
+      },
+      { isCloud: true, now: NOW },
+    );
+    expect(reused?.phase).toBe("running");
+    const steps = liveRunningSteps(reused!);
+    expect(steps).toHaveLength(2);
+    expect(steps[1]).toMatchObject({ label: "Checking workspace", status: "running" });
+
+    const html = renderToStaticMarkup(React.createElement(SetupEnvironmentLine, { view: reused!, defaultOpen: true }));
+    expect(html).toContain("Used");
+    expect(html).toContain("sbx_aqyzk6im");
+    expect(html).toContain("Checking");
+    expect(html).toContain("workspace");
+
+    // Determinate percentage renders the hairline progress bar on running steps.
+    const cloning = setupEnvironmentView(
+      {
+        phase: "cloning",
+        repo: "acme/web",
+        step: "Receiving objects",
+        percent: 64,
+        updatedAt: new Date(NOW - 500).toISOString(),
+      },
+      { isCloud: true, now: NOW },
+    );
+    const cloningHtml = renderToStaticMarkup(React.createElement(SetupEnvironmentLine, { view: cloning!, defaultOpen: true }));
+    expect(cloningHtml).toContain('data-slot="setup-step-progress-bar"');
+    expect(cloningHtml).toContain("width:64%");
   });
 });

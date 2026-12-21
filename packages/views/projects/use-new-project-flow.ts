@@ -176,11 +176,19 @@ export function useNewProjectFlow({
           targetId: d.targetId!,
           empty: true,
         });
+      } else if (d.source === "git-url") {
+        created = await createProject.mutateAsync({
+          name,
+          cwd: "",
+          targetId: "",
+          repoUrl: d.gitUrl!.trim(),
+          clone: false,
+          defaultBranch: d.branch?.trim() || undefined,
+        });
       } else {
-        const repoUrl = d.source === "github" ? d.repo!.cloneUrl : d.gitUrl!;
+        const repoUrl = d.repo!.cloneUrl;
         const branch = d.branch?.trim();
-        const knownBranch =
-          d.source === "github" ? d.repo?.defaultBranch : undefined;
+        const knownBranch = d.repo?.defaultBranch;
         created = await createProject.mutateAsync({
           name,
           cwd: onCloud ? "" : (d.path ?? "").trim(),
@@ -204,6 +212,33 @@ export function useNewProjectFlow({
             .catch(() => created);
         }
       }
+      setPending(false);
+      finish(created);
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  /** Direct machine-free Git URL project creation (TON-323): no destination step required. */
+  const createFromGitUrl = async (input: {
+    repoUrl: string;
+    name: string;
+    defaultBranch?: string;
+  }) => {
+    const name = input.name.trim();
+    const repoUrl = input.repoUrl.trim();
+    if (!name || !repoUrl || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const created = await createProject.mutateAsync({
+        name,
+        cwd: "",
+        targetId: "",
+        repoUrl,
+        clone: false,
+        defaultBranch: input.defaultBranch?.trim() || undefined,
+      });
       setPending(false);
       finish(created);
     } catch (err) {
@@ -434,6 +469,7 @@ export function useNewProjectFlow({
     back,
     patch,
     create,
+    createFromGitUrl,
     addLocation,
     pickSource,
     pickMachine,

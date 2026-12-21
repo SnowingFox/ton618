@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-query";
 import type {
   CreateProjectInput,
+  ProjectGitUrlProbeResult,
   UpdateProjectInput,
   AddProjectFoldersInput,
   AddProjectLocationInput,
@@ -152,6 +153,14 @@ export function useCreateProject() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
     },
+  });
+}
+
+/** Live server-side reachability & credential probe for a Git URL during project creation. */
+export function useProbeProjectGitUrl() {
+  const api = useApi();
+  return useMutation<ProjectGitUrlProbeResult, Error, string>({
+    mutationFn: (repoUrl) => api.probeProjectGitUrl(repoUrl),
   });
 }
 

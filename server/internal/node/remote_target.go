@@ -58,6 +58,9 @@ func (r *remoteExecutionTarget) CheckHealth(ctx context.Context) target.HealthSt
 }
 
 func (r *remoteExecutionTarget) ExecOnce(ctx context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+	if !req.Shell {
+		req.Command = target.SanitizeRemoteCommand(req.Command)
+	}
 	if req.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, req.Timeout+5*time.Second)
@@ -78,6 +81,9 @@ func (r *remoteExecutionTarget) ExecOnce(ctx context.Context, req target.ExecReq
 }
 
 func (r *remoteExecutionTarget) ExecStream(ctx context.Context, req target.ExecRequest) (*target.StreamProcess, error) {
+	if !req.Shell {
+		req.Command = target.SanitizeRemoteCommand(req.Command)
+	}
 	streamID := uuid.NewString()
 	st := &remoteStream{
 		id:     streamID,

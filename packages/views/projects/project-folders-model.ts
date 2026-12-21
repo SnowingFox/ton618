@@ -95,6 +95,55 @@ export function projectNameForPicks(picks: readonly string[]): string {
   return first ? basenameOfPath(first) || first : "";
 }
 
+/** Whether a listed directory row may be selected in the Git-only machine folder picker (TON-323). */
+export function isSelectableGitFolder(entry: { isGitRepo?: boolean } | null | undefined): boolean {
+  return entry?.isGitRepo === true;
+}
+
+/** Find a directory entry matching `path` (handling `~` vs absolute home paths). */
+export function findDirEntryByPath<T extends { path: string }>(
+  entries: readonly T[] | undefined,
+  path: string,
+  home?: string,
+): T | undefined {
+  if (!entries || entries.length === 0) return undefined;
+  const want = folderKey(path, home);
+  return entries.find((e) => folderKey(e.path, home) === want);
+}
+
+/**
+ * Resolve what confirming the machine folder picker would select, enforcing Git-repo-only selection.
+ * Returns `paths` when selection is allowed, or `null` when nothing valid (isGitRepo === true)
+ * is picked or browsed.
+ */
+export function resolveGitOnlyFolderSelection(input: {
+  picks: readonly string[];
+  filter: string;
+  activeRow?: { path: string; isGitRepo?: boolean } | "up";
+  browsedDir: string;
+  browsedIsGitRepo: boolean;
+  isTaken?: (path: string) => boolean;
+}): { paths: string[]; labelTarget: string } | null {
+  if (input.picks.length > 0) {
+    return {
+      paths: [...input.picks],
+      labelTarget: input.picks[0]!,
+    };
+  }
+  const active = input.activeRow;
+  if (input.filter && active && active !== "up") {
+    if (!isSelectableGitFolder(active) || input.isTaken?.(active.path)) {
+      return null;
+    }
+    return { paths: [active.path], labelTarget: active.path };
+  }
+  const cleanDir = input.browsedDir.replace(/\/+$/, "") || "/";
+  if (!input.browsedIsGitRepo || input.isTaken?.(cleanDir)) {
+    return null;
+  }
+  return { paths: [cleanDir], labelTarget: cleanDir };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Folders card                                                                */
 /* -------------------------------------------------------------------------- */

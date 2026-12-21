@@ -4,13 +4,16 @@ import {
   MAX_PROJECT_FOLDERS,
   addPicks,
   extraFoldersOnTarget,
+  findDirEntryByPath,
   folderMachineRows,
   foldersLeft,
+  isSelectableGitFolder,
   makePrimaryPick,
   nestedPicks,
   pickCounter,
   projectFolders,
   projectNameForPicks,
+  resolveGitOnlyFolderSelection,
   togglePick,
 } from "./project-folders-model";
 
@@ -74,5 +77,89 @@ describe("Folders card (TON-194)", () => {
     ]);
     expect(extraFoldersOnTarget(project, "linux")).toEqual([{ name: "api", path: undefined }]);
     expect(extraFoldersOnTarget(project, "mac")).toEqual([{ name: "api", path: "~/dev/api" }]);
+  });
+});
+
+describe("Git-only machine folder selection (TON-323)", () => {
+  test("only entries with isGitRepo === true are selectable", () => {
+    expect(isSelectableGitFolder({ isGitRepo: true })).toBe(true);
+    expect(isSelectableGitFolder({ isGitRepo: false })).toBe(false);
+    expect(isSelectableGitFolder({})).toBe(false);
+    expect(isSelectableGitFolder(undefined)).toBe(false);
+  });
+
+  test("findDirEntryByPath normalizes ~ and absolute home paths", () => {
+    const entries = [
+      { path: "/Users/alice/dev/web", isGitRepo: true },
+      { path: "/Users/alice/dev/notes", isGitRepo: false },
+    ];
+    expect(findDirEntryByPath(entries, "~/dev/web/", "/Users/alice")?.isGitRepo).toBe(true);
+    expect(findDirEntryByPath(entries, "~/dev/notes", "/Users/alice")?.isGitRepo).toBe(false);
+    expect(findDirEntryByPath(entries, "~/dev/missing", "/Users/alice")).toBeUndefined();
+  });
+
+  test("blocks confirming non-git browsed folders and non-git filtered rows while allowing git repos", () => {
+    // Browsing ~/dev (not a git repo) with nothing ticked: selection disallowed.
+    expect(
+      resolveGitOnlyFolderSelection({
+        picks: [],
+        filter: "",
+        browsedDir: "~/dev/",
+        browsedIsGitRepo: false,
+      }),
+    ).toBeNull();
+
+    // Filtering onto a non-git row: selection disallowed (user must open to drill down).
+    expect(
+      resolveGitOnlyFolderSelection({
+        picks: [],
+        filter: "notes",
+        activeRow: { path: "/Users/alice/dev/notes", isGitRepo: false },
+        browsedDir: "~/dev/",
+        browsedIsGitRepo: false,
+      }),
+    ).toBeNull();
+
+    // Filtering onto a verified git repo row: allowed.
+    expect(
+      resolveGitOnlyFolderSelection({
+        picks: [],
+        filter: "web",
+        activeRow: { path: "/Users/alice/dev/web", isGitRepo: true },
+        browsedDir: "~/dev/",
+        browsedIsGitRepo: false,
+      }),
+    ).toEqual({ paths: ["/Users/alice/dev/web"], labelTarget: "/Users/alice/dev/web" });
+
+    // Inside a verified git repo directory: allowed.
+    expect(
+      resolveGitOnlyFolderSelection({
+        picks: [],
+        filter: "",
+        browsedDir: "~/dev/web/",
+        browsedIsGitRepo: true,
+      }),
+    ).toEqual({ paths: ["~/dev/web"], labelTarget: "~/dev/web" });
+
+    // Already-taken git repo directory: disallowed.
+    expect(
+      resolveGitOnlyFolderSelection({
+        picks: [],
+        filter: "",
+        browsedDir: "~/dev/web/",
+        browsedIsGitRepo: true,
+        isTaken: (p) => p === "~/dev/web",
+      }),
+    ).toBeNull();
+
+    // Explicit ticked git picks always take precedence.
+    expect(
+      resolveGitOnlyFolderSelection({
+        picks: ["~/dev/web", "~/dev/api"],
+        filter: "",
+        browsedDir: "~/dev/",
+        browsedIsGitRepo: false,
+      }),
+    ).toEqual({ paths: ["~/dev/web", "~/dev/api"], labelTarget: "~/dev/web" });
   });
 });

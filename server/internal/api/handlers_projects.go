@@ -138,10 +138,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
-	// Cloud-first (TON-74): a GitHub repository with no device ("cloud", or no target at all
-	// when cloning from GitHub) is a cloud project. Nothing is cloned now: each cloud machine a
-	// thread runs on checks it out under /workspace with the App's short-lived tokens.
-	cloud := strings.EqualFold(targetID, "cloud") || (targetID == "" && repoURL != "" && in.Clone)
+	// Cloud-first / machine-free repo projects (TON-74, TON-323): a repository with targetId "cloud"
+	// or with no target and no local folder creates a pure repo project (TargetID="", Cwd="") that
+	// threads check out on Cloud or any device on demand.
+	repoOnly := targetID == "" && cwd == "" && repoURL != "" && !in.Empty
+	cloud := strings.EqualFold(targetID, "cloud") || repoOnly
 	if in.Empty {
 		if cloud || targetID == "" {
 			writeError(w, http.StatusBadRequest, "validation_error", "an empty project needs one of your devices")
@@ -191,14 +192,14 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 						defaultBranch = info.DefaultBranch
 					}
 				}
-			} else if s.github != nil && s.github.Configured(ctx) {
+			} else if in.Clone && s.github != nil && s.github.Configured(ctx) {
 				writeError(w, http.StatusConflict, "github_app_missing",
 					"The ton618 GitHub App doesn't cover "+slug+" yet. Connect GitHub, or add the repository to the installation.")
 				return
 			}
 		} else {
-			// TON-230: GitLab.com and self-hosted GitLab-compatible hosts run in cloud sandboxes
-			// via native git over HTTPS + the project creator's sealed token.
+			// TON-230 / TON-323: GitLab.com and self-hosted Git hosts work machine-free via native
+			// git over HTTPS + sealed tokens, or on devices with the user's own credentials.
 			authCtx := githost.AuthContext{
 				WorkspaceID:          wsID,
 				ProjectCreatorUserID: s.callerUserID(r),
@@ -207,19 +208,33 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			}
 			ref, prov, rerr := s.gitHostRegistry().Resolve(ctx, repoURL, authCtx)
 			if rerr != nil {
-				writeError(w, http.StatusBadRequest, "validation_error",
-					"a cloud project needs a github.com repository, a gitlab.com repository, or a self-hosted git host with a saved token")
-				return
-			}
-			// Always canonicalize cloud checkouts to HTTPS (sandboxes authenticate via HTTPS credential broker).
-			repoURL = ref.HTTPSURL
-			if prov != nil && ref.HostKind == githost.HostGitLab {
-				if info, ierr := prov.RepoInfo(ctx, ref, authCtx); ierr == nil {
-					if info.CloneURL != "" {
-						repoURL = info.CloneURL
-					}
-					if defaultBranch == "" && info.DefaultBranch != "" {
-						defaultBranch = info.DefaultBranch
+				if in.Clone {
+					writeError(w, http.StatusBadRequest, "validation_error",
+						"a cloud project needs a github.com repository, a gitlab.com repository, or a self-hosted git host with a saved token")
+					return
+				}
+				parsed, perr := githost.ParseURL(repoURL)
+				if perr != nil {
+					writeError(w, http.StatusBadRequest, "validation_error", "invalid git repository URL")
+					return
+				}
+				// Preserve explicit SSH URLs for device-side SSH checkouts; canonicalize HTTPS URLs.
+				if parsed.Scheme == "https" {
+					repoURL = parsed.HTTPSURL
+				}
+			} else {
+				// Canonicalize to HTTPS unless the user explicitly created a machine-free SSH project.
+				if in.Clone || ref.Scheme == "https" {
+					repoURL = ref.HTTPSURL
+				}
+				if prov != nil && ref.HostKind == githost.HostGitLab {
+					if info, ierr := prov.RepoInfo(ctx, ref, authCtx); ierr == nil {
+						if info.CloneURL != "" && (in.Clone || ref.Scheme == "https") {
+							repoURL = info.CloneURL
+						}
+						if defaultBranch == "" && info.DefaultBranch != "" {
+							defaultBranch = info.DefaultBranch
+						}
 					}
 				}
 			}

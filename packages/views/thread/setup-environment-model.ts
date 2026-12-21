@@ -437,19 +437,23 @@ export function setupEnvironmentView(
       const last = steps[steps.length - 1];
       if (last) last.status = "error";
     }
-    const error = status.error?.trim() || `Couldn't clone ${repo}`;
-    const { title, reason } = splitSetupError(error);
+    const rawError = status.error?.trim() || `Couldn't clone ${repo}`;
+    const { message: noReqError, embeddedRequestId } = stripEmbeddedRequestId(rawError);
+    const cleanedError = noReqError.replace(INTERNAL_STEP_PREFIX_RE, "");
+    const resolvedRequestId = requestId ?? embeddedRequestId;
+    const { title, reason } = splitSetupError(cleanedError);
     return {
       phase: "error",
       rawPhase: "error",
       repo,
       targetName,
       title,
-      error,
+      error: cleanedError,
       errorReason: reason,
       fix: { kind, label: FIX_LABELS[kind] },
       ...(opts.isSideThread ? { isSideThread: true } : {}),
       ...cloudExtras,
+      ...(resolvedRequestId ? { requestId: resolvedRequestId } : {}),
       ...(status.continued ? { continued: true } : {}),
       startedAt: status.startedAt,
       updatedAt: status.updatedAt,
@@ -486,15 +490,52 @@ export function setupEnvironmentView(
   };
 }
 
+const EMBEDDED_REQUEST_ID_RE = /\s*(?:·\s*)?Request ID\s+([A-Za-z0-9._-]+)\s*$/i;
+const INTERNAL_STEP_PREFIX_RE = /^(?:git_fetch|git_checkout|local_changes|harness_config|env_inject|refresh|startup):\s*/i;
+
+/**
+ * Strip a trailing "· Request ID req_…" from an error string so Request ID never renders twice
+ * alongside the copyable Request ID chip (TON-323).
+ */
+export function stripEmbeddedRequestId(message: string): {
+  message: string;
+  embeddedRequestId?: string;
+} {
+  const m = EMBEDDED_REQUEST_ID_RE.exec(message);
+  if (!m) return { message };
+  const stripped = message.slice(0, m.index).replace(/\s*·\s*$/, "").trim();
+  return { message: stripped || message, embeddedRequestId: m[1] };
+}
+
 /**
  * Split a checkout error into its headline and reason:
  * "Couldn't clone acme/web: permission denied" → "Couldn't clone acme/web" + "permission denied".
+ * Strips internal cloud step slugs ("git_fetch: Couldn't clone…") so the headline stays human.
  */
 export function splitSetupError(message: string): { title: string; reason?: string } {
-  const text = message.trim();
+  const text = message.trim().replace(INTERNAL_STEP_PREFIX_RE, "");
   const at = text.indexOf(": ");
   if (at <= 0 || at >= text.length - 2) return { title: text };
   return { title: text.slice(0, at), reason: text.slice(at + 2).trim() || undefined };
+}
+
+/**
+ * Steps shown inside the expanded "Starting environment" list while running: if the server only
+ * reported completed steps so far (e.g. right after reusing a running sandbox), appends one live
+ * active step row so the user always sees what is running right now (TON-323).
+ */
+export function liveRunningSteps(view: SetupEnvironmentView): SetupEnvironmentStep[] {
+  if (view.phase !== "running") return view.steps;
+  if (view.steps.some((s) => s.status === "running")) return view.steps;
+  return [
+    ...view.steps,
+    {
+      id: "active_progress",
+      label: view.activeLabel?.trim() || "Preparing environment",
+      status: "running",
+      percent: view.percent,
+    },
+  ];
 }
 
 /** Present and past tense of the verbs setup steps start with ("Clone", "Boot", "Run"). */
