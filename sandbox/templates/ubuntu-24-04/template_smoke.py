@@ -6,6 +6,8 @@ Env:
   E2B_SANDBOX_URL   Optional single-endpoint sandbox URL (header routing); omit to use E2B_DOMAIN
   E2B_DOMAIN        Optional sandbox domain when E2B_SANDBOX_URL is unset
   TEMPLATE          Template alias to test (default: ton618-agent)
+  EXPECT_TON        "0" for an image built without the `ton` fallback (TON_CLI_NPM_VERSION= and
+                    no ton-cli/cli.js); default "1" fails the smoke when `ton` is missing or broken
 """
 import base64
 import json
@@ -22,6 +24,17 @@ API_URL = os.environ["E2B_API_URL"].rstrip("/")
 API_KEY = os.environ["E2B_API_KEY"]
 SANDBOX_URL = os.environ.get("E2B_SANDBOX_URL", "").rstrip("/")
 TEMPLATE = os.environ.get("TEMPLATE", "ton618-agent")
+EXPECT_TON = os.environ.get("EXPECT_TON", "1") != "0"
+
+# The baked `ton` fallback (TON-347), run as the sandbox user: it must resolve, exit 0 and print
+# a version. Fails loudly on "command not found" (a pipe would hide that exit status).
+TON_CHECK = r"""
+set -u
+p="$(command -v ton)" || { echo "ton: not on PATH" >&2; exit 1; }
+v="$(ton --version 2>/dev/null)" || { echo "ton --version failed ($p)" >&2; exit 1; }
+printf '%s\n' "$v" | grep -Eq '^ton v[0-9]+\.[0-9]+\.[0-9]+' || { echo "ton --version printed no version: $v" >&2; exit 1; }
+printf '%s\n' "$v"
+"""
 
 
 def step(name, t0, extra=""):
@@ -102,8 +115,7 @@ for pair in \
   "chrome:google-chrome --version" \
   "claude:claude --version | head -1" \
   "codex:codex --version | head -1" \
-  "opencode:opencode --version | head -1" \
-  "ton:ton --version | head -1"
+  "opencode:opencode --version | head -1"
 do
   name="${pair%%:*}"; cmd="${pair#*:}"
   ver="$(bash -c "$cmd" 2>&1 | tr '\\n' ' ' | cut -c1-80)"
@@ -114,6 +126,15 @@ done
     print(r.stdout.rstrip())
     assert "zsh " in r.stdout and "v24." in r.stdout and "Python 3.12" in r.stdout and "go1." in r.stdout and "rustc" in r.stdout, r.stdout
     step("full toolchain present & runnable", t)
+
+    # 3b. The baked `ton` fallback (TON-347): resolvable, runnable, prints a version.
+    t = time.time()
+    if EXPECT_TON:
+        r = sbx.commands.run(TON_CHECK, timeout=30)
+        assert r.exit_code == 0 and r.stdout.strip().startswith("ton v"), (r.exit_code, r.stdout, r.stderr)
+        step("ton CLI fallback", t, r.stdout.strip())
+    else:
+        step("ton CLI fallback (EXPECT_TON=0: not baked)", t)
 
     # 4. Verify headless Chrome works inside the sandbox (no sandbox crash).
     t = time.time()

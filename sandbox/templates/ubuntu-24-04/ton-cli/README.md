@@ -5,3 +5,5 @@
 Without `cli.js` here, the build installs the published `@ton618io/cli@${TON_CLI_NPM_VERSION}` instead. Pass `--build-arg TON_CLI_NPM_VERSION=` to bake no CLI at all.
 
 This is only a fallback. At turn start, the ton618 server syncs its own bundle to `$HOME/.ton618/cli` and puts it first on the agent's PATH. Sandboxes therefore run the server's CLI whenever the server ships one.
+
+The version actually baked is written to `/opt/ton618/cli/VERSION`. `template_smoke.py` fails if `ton` is missing or prints no version. For an image built without the fallback, run it with `EXPECT_TON=0`.

@@ -51,7 +51,9 @@ const (
 //
 //  1. $TON618_CLI_BUNDLE;
 //  2. the packaged layout, <binary dir>/../share/ton618/cli.js, when that file exists
-//     (container image, Lighthouse, `make release-server`);
+//     (container image, Lighthouse, `make release-server`). A link there is resolved now:
+//     Lighthouse points it at the bundle inside each release, and a server keeps syncing its own
+//     release's CLI while a newer release is rolled out or rolled back (TON-347);
 //  3. apps/cli/dist/cli.js of the repository the server binary was built in
 //     (server/bin/ton618-server → ../../apps/cli/dist/cli.js). That bundle may not be built yet:
 //     the path is returned whenever the repository layout is found, and is stat'ed again on every
@@ -70,6 +72,9 @@ func LocateCLIBundle(execPath string) string {
 	}
 	dir := filepath.Dir(execPath)
 	if p := filepath.Clean(filepath.Join(dir, PackagedCLIBundleRel)); regularFile(p) {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			return resolved
+		}
 		return p
 	}
 	cliDir := filepath.Join(dir, "..", "..", "apps", "cli")
@@ -99,9 +104,12 @@ func DescribeCLIBundle(path string) string {
 	return fmt.Sprintf("ton CLI bundle: %s (%d bytes, sha256 %s); synced to cloud sandboxes and machines at turn start", path, len(b.data), shortSHA(b.sha))
 }
 
-// SetCLIBundlePath sets the `ton` CLI bundle synced to cloud machines at turn start ("" disables the sync).
+// SetCLIBundlePath sets the `ton` CLI bundle synced to cloud machines at turn start ("" disables
+// the sync). It reads the bundle right away, so a server whose release directory is pruned later
+// still has the CLI it booted with.
 func (c *Coordinator) SetCLIBundlePath(path string) {
 	c.cliBundle.setPath(strings.TrimSpace(path))
+	_, _ = c.cliBundle.current()
 }
 
 type cliBundle struct {
@@ -433,7 +441,7 @@ func (c *Coordinator) syncCLI(ctx context.Context, execTarget target.ExecutionTa
 		log.Printf("machine %s: synced ton CLI %s", where, shortSHA(b.sha))
 	}
 	if err != nil {
-		log.Printf("machine %s: ton CLI sync failed (keeping the image CLI): %v", where, err)
+		log.Printf("machine %s: ton CLI sync failed (keeping the image CLI): %s", where, sanitizeSetupDetail(err.Error()))
 	}
 	return cliSyncReport{path: cliPath, uploaded: uploaded, sha: b.sha, err: err}
 }

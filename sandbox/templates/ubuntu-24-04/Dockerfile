@@ -41,7 +41,8 @@ ARG CLAUDE_CODE_VERSION=2.1.352
 ARG CODEX_VERSION=0.179.0
 ARG OPENCODE_VERSION=1.19.5
 # Published `ton` CLI baked when ton-cli/cli.js is absent; empty = bake no CLI (the server's
-# per-turn sync still installs its own).
+# per-turn sync still installs its own). The version actually baked is in /opt/ton618/cli/VERSION;
+# the e2b.build.ton_cli_npm_fallback label only records this setting.
 ARG TON_CLI_NPM_VERSION=0.2.1
 # Optional GitHub-only HTTPS CONNECT proxy (empty = direct). Never sets global http(s)_proxy.
 ARG GIT_GITHUB_PROXY=
@@ -206,7 +207,8 @@ RUN set -eux; \
     rm -rf /tmp/ton-cli; \
     if [ -e /opt/ton618/cli/cli.js ]; then \
       ln -sf /opt/ton618/cli/cli.js /usr/local/bin/ton; \
-      ton --version; \
+      ton --version 2>/dev/null | tee /opt/ton618/cli/VERSION; \
+      grep -Eq '^ton v[0-9]' /opt/ton618/cli/VERSION; \
     fi
 
 # envd does not start login shells, so global defaults go through ENV.
@@ -235,7 +237,7 @@ LABEL e2b.template="ton618-agent" \
       e2b.cli.claude="${CLAUDE_CODE_VERSION}" \
       e2b.cli.codex="${CODEX_VERSION}" \
       e2b.cli.opencode="${OPENCODE_VERSION}" \
-      e2b.cli.ton="${TON_CLI_NPM_VERSION}"
+      e2b.build.ton_cli_npm_fallback="${TON_CLI_NPM_VERSION}"
 
 # Final stage for Docker fallback (sandbox/e2bd): bundles patched static `envd`.
 # Run `./build-envd.sh` beforehand to build `./envd` from `sandbox/e2b-runtime/packages/envd`.

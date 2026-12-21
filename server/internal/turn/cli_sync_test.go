@@ -348,7 +348,10 @@ func TestLocateCLIBundle(t *testing.T) {
 // <binary dir>/../share/ton618/cli.js; there is no source checkout beside them.
 func TestLocateCLIBundlePackagedLayout(t *testing.T) {
 	t.Setenv(CLIBundleEnv, "")
-	root := t.TempDir() // stands in for /usr/local or /opt/ton618
+	root, err := filepath.EvalSymlinks(t.TempDir()) // stands in for /usr/local or /opt/ton618 (macOS: /var -> /private/var)
+	if err != nil {
+		t.Fatal(err)
+	}
 	exe := filepath.Join(root, "bin", "ton618-server")
 	if got := LocateCLIBundle(exe); got != "" {
 		t.Fatalf("no bundle shipped: got %q, want empty", got)
@@ -365,7 +368,10 @@ func TestLocateCLIBundlePackagedLayout(t *testing.T) {
 	}
 
 	// The packaged bundle wins over a source checkout's (possibly unbuilt) dist path.
-	repo := t.TempDir()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	repoExe := filepath.Join(repo, "server", "bin", "ton618-server")
 	writeBundle(t, filepath.Join(repo, "apps", "cli", "package.json"), "{}")
 	writeBundle(t, filepath.Join(repo, "server", "share", "ton618", "cli.js"), testBundleV2)
@@ -376,6 +382,59 @@ func TestLocateCLIBundlePackagedLayout(t *testing.T) {
 	t.Setenv(CLIBundleEnv, "/srv/ton/cli.js")
 	if got := LocateCLIBundle(exe); got != "/srv/ton/cli.js" {
 		t.Fatalf("env override = %q", got)
+	}
+}
+
+// TON-347 review M1: Lighthouse points share/ton618/cli.js at the release's own bundle. The
+// server resolves that link at boot, so a running (or draining) server keeps syncing its own
+// release's CLI while a newer release is rolled out or rolled back.
+func TestLocateCLIBundleResolvesThePackagedLinkAtBoot(t *testing.T) {
+	t.Setenv(CLIBundleEnv, "")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(root, "bin", "ton618-server")
+	relA := filepath.Join(root, "releases", "a", "apps", "cli", "dist", "cli.js")
+	relB := filepath.Join(root, "releases", "b", "apps", "cli", "dist", "cli.js")
+	writeBundle(t, relA, testBundleV1)
+	writeBundle(t, relB, testBundleV2)
+	link := filepath.Join(root, "share", "ton618", "cli.js")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(relA, link); err != nil {
+		t.Fatal(err)
+	}
+	got := LocateCLIBundle(exe)
+	if got != relA {
+		t.Fatalf("LocateCLIBundle = %q, want the release bundle %q", got, relA)
+	}
+	c := NewCoordinator(nil, nil, nil, nil, nil)
+	c.SetCLIBundlePath(got)
+	before, _ := c.cliBundle.current()
+
+	// A new release switches the link; the running server keeps its own bundle.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(relB, link); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := c.cliBundle.current()
+	if after.sha != before.sha || string(after.data) != testBundleV1 {
+		t.Fatal("the running server picked up the next release's CLI through the link")
+	}
+	// The server booted from the new release resolves the new bundle.
+	if got := LocateCLIBundle(exe); got != relB {
+		t.Fatalf("after the switch LocateCLIBundle = %q, want %q", got, relB)
+	}
+	// Release a is pruned later: the server that booted from it still has its CLI (read at boot).
+	if err := os.RemoveAll(filepath.Join(root, "releases", "a")); err != nil {
+		t.Fatal(err)
+	}
+	if kept, ok := c.cliBundle.current(); !ok || kept.sha != before.sha {
+		t.Fatal("a pruned release dir took the running server's CLI with it")
 	}
 }
 
