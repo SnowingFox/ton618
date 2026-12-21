@@ -1,6 +1,7 @@
 package turn
 
 import (
+	"context"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -85,5 +86,44 @@ func (r *checkoutReporter) completeRunningLocked(st *protocol.ThreadCheckoutStat
 		if started, ok := r.stepStarted[s.ID]; ok {
 			s.DurationMS = now.Sub(started).Milliseconds()
 		}
+	}
+}
+
+// clearStaleFailure clears the thread's checkout status when it is still the failure this
+// reporter's thread showed when the setup began (a Retry or a later turn found the checkout
+// ready with nothing to do). A newer status, from another attempt, is left alone: the stored one
+// must match the snapshot taken when the reporter was made.
+func (r *checkoutReporter) clearStaleFailure() {
+	old := r.thread.CheckoutStatus
+	if old == nil || old.Phase != protocol.CheckoutPhaseError {
+		return
+	}
+	store, ok := r.c.store.(CheckoutStore)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	latest, err := r.c.store.GetThread(ctx, r.thread.ID)
+	if err != nil || latest.CheckoutStatus == nil || !sameCheckoutStatus(*latest.CheckoutStatus, *old) {
+		return
+	}
+	_ = store.SetThreadCheckoutStatus(ctx, r.thread.ID, nil)
+	r.broadcastCheckout(nil)
+}
+
+// sameCheckoutStatus: the same published status (each publish stamps a new UpdatedAt).
+func sameCheckoutStatus(a, b protocol.ThreadCheckoutStatus) bool {
+	return a.Phase == b.Phase && a.UpdatedAt == b.UpdatedAt && a.StartedAt == b.StartedAt && a.Error == b.Error
+}
+
+// broadcastCheckout sends the thread's checkout status (nil = cleared) to its viewers.
+func (r *checkoutReporter) broadcastCheckout(st *protocol.ThreadCheckoutStatus) {
+	if r.c.broadcaster == nil {
+		return
+	}
+	ev := protocol.WorkspaceEvent{WorkspaceID: r.thread.WorkspaceID, Type: "thread.checkout", ThreadID: r.thread.ID, Checkout: st}
+	if ev.ScopeToThread(r.thread) {
+		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
 	}
 }

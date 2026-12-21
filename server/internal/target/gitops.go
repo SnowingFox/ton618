@@ -283,15 +283,18 @@ func resolveAgainst(toplevel, cwd, p string) string {
 // --- Worktrees --------------------------------------------------------------
 
 // ListWorktrees lists the worktrees of the repository containing cwd.
-// A plain folder returns IsRepo=false and no worktrees.
+// A plain folder (or a missing one) returns IsRepo=false and no worktrees. Any other git failure,
+// such as a broken repository config (also exit 128), is a GitError: a caller must never mistake
+// an unreadable repository for a plain folder (TON-346).
 func (g GitOps) ListWorktrees(ctx context.Context, cwd string) (*protocol.WorktreeList, error) {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
 		return nil, errors.New("cwd is required")
 	}
 	res, err := g.exec(ctx, ExecRequest{
-		Command: "cd " + shellPathExpr(cwd) + " 2>/dev/null || exit 128\ngit worktree list --porcelain -z",
-		Env:     gitNoPromptEnv,
+		Command: "cd " + shellPathExpr(cwd) + " 2>/dev/null || { echo 'not a git repository: no such folder' >&2; exit 128; }\ngit worktree list --porcelain -z",
+		// English messages, so "not a git repository" is recognised on any device locale.
+		Env:     withEnv(gitNoPromptEnv, "LC_ALL", "C"),
 		Shell:   true,
 		Timeout: 8 * time.Second,
 	})
@@ -302,7 +305,7 @@ func (g GitOps) ListWorktrees(ctx context.Context, cwd string) (*protocol.Worktr
 		return nil, errors.New("git worktree list: empty exec result")
 	}
 	if res.ExitCode != 0 {
-		if isNotRepoStderr(res.Stderr) || res.ExitCode == 128 {
+		if isNotRepoStderr(res.Stderr) {
 			return &protocol.WorktreeList{IsRepo: false, Worktrees: []protocol.WorktreeInfo{}}, nil
 		}
 		return nil, &GitError{Op: "worktree list", ExitCode: res.ExitCode, Stderr: res.Stderr}
@@ -373,6 +376,16 @@ func ParseWorktreePorcelain(out string) []protocol.WorktreeInfo {
 		wts[0].IsMain = true
 	}
 	return wts
+}
+
+// withEnv is base plus one variable (base is never modified).
+func withEnv(base map[string]string, key, value string) map[string]string {
+	out := make(map[string]string, len(base)+1)
+	for k, v := range base {
+		out[k] = v
+	}
+	out[key] = value
+	return out
 }
 
 func isNotRepoStderr(stderr string) bool {

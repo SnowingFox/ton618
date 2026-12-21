@@ -85,7 +85,13 @@ func (r *checkoutReporter) progress(phase, step string, pct *int) {
 }
 
 func (r *checkoutReporter) ready(path string) {
-	if r == nil || !r.reported() {
+	if r == nil {
+		return
+	}
+	if !r.reported() {
+		// Nothing to do this time (a reused checkout): only a failure left by an earlier
+		// attempt goes away, since it no longer holds (TON-346).
+		r.clearStaleFailure()
 		return
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {

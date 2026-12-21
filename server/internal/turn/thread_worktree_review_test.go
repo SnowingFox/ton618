@@ -3,6 +3,7 @@ package turn
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -315,4 +316,155 @@ func TestFetchOfCheckoutWithLinkedBranchPreviewsNothing(t *testing.T) {
 			t.Fatalf("worktree row on a fetch that reused a checkout: %+v", st.Steps)
 		}
 	}
+}
+
+// --- review v2 ---
+
+// M2: git exits 128 on a broken repository config too. A pinned feat/x must fail the turn with
+// the reason, not run on the main checkout as if the folder were not a repository.
+func TestBrokenRepoConfigFailsPinnedTurn(t *testing.T) {
+	store, lf, run, c := setupFaultyDeviceThread(t)
+	runTurnAndWait(t, c, "clone it")
+	ran := promptCount(run)
+	appendToFile(t, filepath.Join(lf.workbenchCheckout(), ".git", "config"), "[broken\n")
+	setThreadBranch(store, "feat/x")
+
+	runTurnAndWait(t, c, "work on x")
+	if n := promptCount(run); n != ran {
+		t.Fatalf("the agent ran on a repository whose worktrees couldn't be read (prompts %d -> %d)", ran, n)
+	}
+	last := latestTurn(store)
+	if last.Status != protocol.TurnStatusFailed || last.ErrorCode != ErrorCodeCheckoutFailed {
+		t.Fatalf("turn = %s/%s, want failed/%s", last.Status, last.ErrorCode, ErrorCodeCheckoutFailed)
+	}
+	got, _ := store.GetThread(context.Background(), "thr")
+	st := got.CheckoutStatus
+	if st == nil || st.Phase != protocol.CheckoutPhaseError || st.Fix != protocol.CheckoutFixRetry || !strings.Contains(st.Error, "Couldn't check out feat/x") {
+		t.Fatalf("status = %+v, want the listing failure with Retry", st)
+	}
+	if lf.listCount() < 2 {
+		t.Fatalf("lists = %d, want the failed listing retried once", lf.listCount())
+	}
+}
+
+// L4: Retry after a failed listing finds the main checkout ready with no work to do. The old
+// error and its Retry must not stay on the thread.
+func TestRetryThatReusesMainClearsTheFailure(t *testing.T) {
+	store, lf, run, c := setupFaultyDeviceThread(t)
+	setThreadBranch(store, "main")
+	runTurnAndWait(t, c, "clone it")
+	lf.set(func(f *listFaultTarget) { f.failLists = 2 })
+	runTurnAndWait(t, c, "hi")
+	if got, _ := store.GetThread(context.Background(), "thr"); got.CheckoutStatus == nil || got.CheckoutStatus.Phase != protocol.CheckoutPhaseError {
+		t.Fatalf("status before retry = %+v, want the failure", got.CheckoutStatus)
+	}
+	ran := promptCount(run)
+
+	if _, err := c.RetryCheckout(context.Background(), "thr", StartTurnInput{}); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if err := c.WaitThreadIdle(context.Background(), "thr"); err != nil {
+		t.Fatal(err)
+	}
+	if n := promptCount(run); n != ran+1 {
+		t.Fatalf("prompts = %d, want the retried turn to run", n)
+	}
+	got, _ := store.GetThread(context.Background(), "thr")
+	if st := got.CheckoutStatus; st != nil && st.Phase == protocol.CheckoutPhaseError {
+		t.Fatalf("the old failure stayed after a successful retry: %+v", st)
+	}
+}
+
+// L4: the branch was repaired outside (a linked worktree made by hand) before Retry. Retry
+// adopts it and records it; the old error goes away without inventing a Created row.
+func TestRetryThatAdoptsARepairedCheckoutClearsTheFailure(t *testing.T) {
+	store, lf, run, c := setupFaultyDeviceThread(t)
+	runTurnAndWait(t, c, "clone it")
+	checkout := lf.workbenchCheckout()
+	runGit(t, checkout, "branch", "topic")
+	setThreadBranch(store, "topic/probe")
+	runTurnAndWait(t, c, "work on the probe")
+	if got, _ := store.GetThread(context.Background(), "thr"); got.CheckoutStatus == nil || got.CheckoutStatus.Phase != protocol.CheckoutPhaseError {
+		t.Fatalf("status before repair = %+v, want the failure", got.CheckoutStatus)
+	}
+
+	runGit(t, checkout, "branch", "-m", "topic", "topic-old")
+	repaired := filepath.Join(t.TempDir(), "probe")
+	runGit(t, checkout, "worktree", "add", "-b", "topic/probe", repaired)
+	repaired, _ = filepath.EvalSymlinks(repaired)
+	if _, err := c.RetryCheckout(context.Background(), "thr", StartTurnInput{}); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if err := c.WaitThreadIdle(context.Background(), "thr"); err != nil {
+		t.Fatal(err)
+	}
+	if cwd := lastCwd(run); cwd != repaired {
+		t.Fatalf("cwd = %q, want the repaired worktree %q", cwd, repaired)
+	}
+	got, _ := store.GetThread(context.Background(), "thr")
+	if got.WorktreePath != repaired {
+		t.Fatalf("recorded worktree = %q, want %q", got.WorktreePath, repaired)
+	}
+	if st := got.CheckoutStatus; st != nil {
+		if st.Phase == protocol.CheckoutPhaseError {
+			t.Fatalf("the old failure stayed after a successful retry: %+v", st)
+		}
+		if wt := stepByID(st, "worktree"); wt != nil && wt.Status == protocol.CheckoutStepCompleted {
+			t.Fatalf("a Created worktree row for a worktree made outside: %+v", st.Steps)
+		}
+	}
+}
+
+// L4, the other entry point: PrepareThreadCheckout (Retry with no failed turn) that finds the
+// checkout ready clears the failure too.
+func TestPrepareThatFindsCheckoutReadyClearsTheFailure(t *testing.T) {
+	store, lf, _, c := setupFaultyDeviceThread(t)
+	setThreadBranch(store, "main")
+	runTurnAndWait(t, c, "clone it")
+	lf.set(func(f *listFaultTarget) { f.failLists = 2 })
+	c.PrepareThreadCheckout(context.Background(), "thr")
+	if got, _ := store.GetThread(context.Background(), "thr"); got.CheckoutStatus == nil || got.CheckoutStatus.Phase != protocol.CheckoutPhaseError {
+		t.Fatalf("status before = %+v, want the failure", got.CheckoutStatus)
+	}
+	c.PrepareThreadCheckout(context.Background(), "thr")
+	if got, _ := store.GetThread(context.Background(), "thr"); got.CheckoutStatus != nil && got.CheckoutStatus.Phase == protocol.CheckoutPhaseError {
+		t.Fatalf("the old failure stayed after a prepare that found the checkout ready: %+v", got.CheckoutStatus)
+	}
+}
+
+// A newer failure is never cleared by an older success: clearing only applies to the failure
+// this thread still shows, and only when no other setup is reporting.
+func TestReadyWithoutWorkKeepsAFreshFailureOfAnotherReporter(t *testing.T) {
+	store := newCheckoutTestStore()
+	thread := protocol.Thread{ID: "thr-x", ProjectID: "p1", TargetID: "t1", Branch: "main"}
+	store.threads[thread.ID] = thread
+	c := NewCoordinator(store, nil, nil, nil, nil)
+	proj := protocol.Project{ID: "p1", Name: "web", DefaultBranch: "main"}
+	tgt := protocol.ExecutionTarget{ID: "t1"}
+	quiet := c.newCheckoutReporter(thread, proj, tgt) // took its snapshot before the failure
+	other := c.newCheckoutReporter(thread, proj, tgt)
+	other.progress(protocol.CheckoutPhasePreparing, "Fetching", nil)
+	other.fail("Couldn't clone web: network error", protocol.CheckoutFixRetry)
+	quiet.ready("/repo")
+	if st := store.threads[thread.ID].CheckoutStatus; st == nil || st.Phase != protocol.CheckoutPhaseError {
+		t.Fatalf("a quiet ready cleared another reporter's newer failure: %+v", st)
+	}
+}
+
+func appendToFile(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *listFaultTarget) listCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lists
 }
