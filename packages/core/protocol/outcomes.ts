@@ -2,8 +2,8 @@
 // Outcomes — a captain's measurable goal, one-time or ongoing (mirrors server/internal/protocol/outcomes.go)
 //
 // One metric with a baseline and a target, readings the captain records on its own cadence,
-// a USD budget (estimated cost of the turns in linked threads) and a task plan. A captain has
-// at most one open outcome. Nothing is created or spent before the owner says yes.
+// a USD budget (estimated cost of the turns in linked threads) and a task plan. A captain or
+// workstream can run multiple open outcomes at once. Nothing is created or spent before the owner says yes.
 // ---------------------------------------------------------------------------
 
 import type { IssueActorKind, IssueStatus } from "./issues";
@@ -311,10 +311,13 @@ export function isOpenOutcome(status: OutcomeStatus): boolean {
 
 export interface ListOutcomesParams {
   captainId?: string;
-  /** open | closed | all | a single status (default all but dismissed). */
-  status?: OutcomeStatus | "open" | "closed" | "all";
+  /** open | active (open + proposed) | closed | all | a single status (default all but dismissed). */
+  status?: OutcomeStatus | "open" | "active" | "closed" | "all";
   /** mine = started by me; others = started by someone else. */
   startedBy?: "mine" | "others";
+  /** Filter by the kickoff chat turn (and optional steer) that started an outcome. */
+  kickoffTurnId?: string;
+  kickoffSteerId?: string;
   limit?: number;
 }
 
@@ -356,6 +359,8 @@ export interface ApproveOutcomeInput {
 export interface CreateOutcomeInput extends OutcomeProposalInput {
   /** proposed (card in chat, default for agents) or scoping (tracked right away, people only). */
   status?: "proposed" | "scoping";
+  kickoffTurnId?: string;
+  kickoffSteerId?: string;
 }
 
 export interface UpdateOutcomeInput {

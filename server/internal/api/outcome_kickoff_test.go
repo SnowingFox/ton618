@@ -42,13 +42,15 @@ func TestOutcomeKickoffLinksTheCommandTurn(t *testing.T) {
 		t.Fatalf("stored turn intent=%q source=%v err=%v (an intent never makes it someone else's)", got.Intent, got.Source, err)
 	}
 	// A later plain message doesn't count as a kickoff.
-	if _, err := f.store.CreateTurn(ctx, protocol.TurnRecord{
+	plainTurn, err := f.store.CreateTurn(ctx, protocol.TurnRecord{
 		ThreadID: captain.ID, UserID: f.creator.ID, UserMessage: "thanks", Status: protocol.TurnStatusCompleted,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	capTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, "tu-kick-"+randomHex(3), "", "", 0)
+	// Token bound strictly to the kickoff command turn claims that turn's kickoff (TON-336).
+	capTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, kick.ID, "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,14 +78,18 @@ func TestOutcomeKickoffLinksTheCommandTurn(t *testing.T) {
 		t.Fatalf("started_from_chat time = %q", first.CreatedAt)
 	}
 
-	// Tracked: the kickoff is spent, so the next proposal links nothing.
+	// Tracked and stopped: a proposal from a separate plain turn never reuses kick's command.
 	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/track", nil); rec.Code != http.StatusOK {
 		t.Fatalf("track: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+o.ID+"/stop", nil); rec.Code != http.StatusOK {
 		t.Fatalf("stop: %d %s", rec.Code, rec.Body)
 	}
-	rec = f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "Flaky tests", Direction: "lower"})
+	plainTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, plainTurn.ID, "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = f.do(plainTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "Flaky tests", Direction: "lower"})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("second propose: %d %s", rec.Code, rec.Body)
 	}

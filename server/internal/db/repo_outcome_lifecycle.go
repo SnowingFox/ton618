@@ -47,9 +47,14 @@ type OutcomeUpdate struct {
 	BudgetPeriod    *string
 	BudgetApproved  bool
 	Approved        bool // Track goal: approved_by/at
-	WarnedNow       bool
-	ClearWarned     bool
-	Events          []OutcomeEventInput
+	WarnedNow   bool
+	ClearWarned bool
+	// AllowedStatuses, when non-empty, requires the outcome's current status (checked atomically
+	// under the row lock AND in the UPDATE WHERE clause) to be one of these, else returns ErrConflict.
+	AllowedStatuses []protocol.OutcomeStatus
+	// CancelPendingReason, when non-empty, declines pending outcome_requests inside the same tx.
+	CancelPendingReason string
+	Events              []OutcomeEventInput
 }
 
 // UpdateOutcome applies u in one transaction with its events.
@@ -66,10 +71,22 @@ func (d *DB) UpdateOutcome(ctx context.Context, outcomeID string, u OutcomeUpdat
 }
 
 func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u OutcomeUpdate) error {
-	var ws, captainID, status string
-	if err := tx.QueryRow(ctx, `SELECT workspace_id, captain_id, status FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
-		Scan(&ws, &captainID, &status); err != nil {
+	var ws, currentStatus string
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, status FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).
+		Scan(&ws, &currentStatus); err != nil {
 		return mapNotFound(err)
+	}
+	if len(u.AllowedStatuses) > 0 {
+		allowed := false
+		for _, s := range u.AllowedStatuses {
+			if string(s) == currentStatus {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return ErrConflict
+		}
 	}
 	sets := []string{"updated_at = NOW()"}
 	args := []any{outcomeID}
@@ -211,11 +228,6 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 		if !protocol.IsValidOutcomeStatus(next) {
 			return outcomeInvalid("unknown status %q", next)
 		}
-		if protocol.IsOpenOutcome(next) && !protocol.IsOpenOutcome(protocol.OutcomeStatus(status)) {
-			if err := ensureNoOpenOutcome(ctx, tx, captainID, outcomeID); err != nil {
-				return err
-			}
-		}
 		set("status", string(next))
 		if protocol.IsClosedOutcome(next) {
 			sets = append(sets, "closed_at = COALESCE(closed_at, NOW())")
@@ -223,11 +235,26 @@ func updateOutcomeTx(ctx context.Context, tx pgx.Tx, outcomeID string, u Outcome
 			sets = append(sets, "closed_at = NULL")
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE outcomes SET `+strings.Join(sets, ", ")+` WHERE id = $1`, args...); err != nil {
+	whereSQL := ` WHERE id = $1`
+	if len(u.AllowedStatuses) > 0 {
+		args = append(args, outcomeStatusStrings(u.AllowedStatuses))
+		whereSQL += fmt.Sprintf(` AND status = ANY($%d)`, len(args))
+	}
+	var updatedID string
+	if err := tx.QueryRow(ctx, `UPDATE outcomes SET `+strings.Join(sets, ", ")+whereSQL+` RETURNING id`, args...).Scan(&updatedID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrConflict
+		}
 		if isUniqueViolation(err) {
-			return ErrOutcomeOpen
+			return fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 		return fmt.Errorf("update outcome: %w", err)
+	}
+	if u.CancelPendingReason != "" {
+		if _, err := tx.Exec(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = $2
+			WHERE outcome_id = $1 AND state = 'pending'`, outcomeID, u.CancelPendingReason); err != nil {
+			return fmt.Errorf("cancel pending outcome requests: %w", err)
+		}
 	}
 	// Keep any pending unified approval request payload in sync with updated goal/proof/machine/models fields (TON-226).
 	if u.Status == nil {

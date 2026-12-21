@@ -42,8 +42,8 @@ func TestWorkstreamTrackingIssue(t *testing.T) {
 		t.Fatalf("actor: %+v %v", events, err)
 	}
 
-	if _, err := f.store.GetOpenOutcomeForCaptainSpendCheck(ctx, detail.ID); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("unexpected automatic outcome: %v", err)
+	if openOutcomes, err := f.store.ListOpenOutcomesForCaptainSpendCheck(ctx, detail.ID); err != nil || len(openOutcomes) != 0 {
+		t.Fatalf("unexpected automatic outcome: %+v %v", openOutcomes, err)
 	}
 	parent, err := f.store.CreateIssue(ctx, protocol.Issue{Title: "Public release", WorkspaceID: ws})
 	if err != nil {

@@ -67,8 +67,13 @@ export function OutcomeCommandStatus({
   ended?: boolean;
   className?: string;
 }): React.JSX.Element | null {
-  const query = useOutcomes({ captainId, status: "all" }, { enabled: Boolean(captainId) });
-  const outcome = kickoffOutcome(query.data ?? [], turnId, steerId);
+  const activeQuery = useOutcomes({ captainId, status: "active" }, { enabled: Boolean(captainId) });
+  const activeMatch = kickoffOutcome(activeQuery.data ?? [], turnId, steerId);
+  const byKickoffQuery = useOutcomes(
+    { captainId, status: "all", kickoffTurnId: turnId, kickoffSteerId: steerId ?? "" },
+    { enabled: Boolean(captainId && turnId) && !activeMatch && !activeQuery.isLoading },
+  );
+  const outcome = activeMatch ?? kickoffOutcome(byKickoffQuery.data ?? [], turnId, steerId);
   const who = captainName?.trim() || "The captain";
   if (!outcome && ended) return null;
   return (

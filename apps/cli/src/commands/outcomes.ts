@@ -91,7 +91,7 @@ People (cards do the same in the UI):
   approve <OC-n> [--amount N | --tier 1|2|3] [--machine <spec>] [--note '...']
   dismiss | pause | resume | stop <OC-n>`;
 
-const STATUSES = ['proposed', 'scoping', 'awaiting_approval', 'running', 'met_monitoring', 'paused_budget', 'paused', 'completed', 'stopped', 'open', 'closed', 'all'];
+const STATUSES = ['proposed', 'scoping', 'awaiting_approval', 'running', 'met_monitoring', 'paused_budget', 'paused', 'completed', 'stopped', 'open', 'active', 'closed', 'all'];
 
 const STATUS_LABEL: Record<string, string> = {
   proposed: 'proposed',

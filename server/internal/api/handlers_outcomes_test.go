@@ -101,10 +101,13 @@ func TestOutcomesProposalBudgetAndAuth(t *testing.T) {
 	if o.Status != protocol.OutcomeScoping || o.ApprovedByName != "Editor" || !o.CanManage {
 		t.Fatalf("tracked = status %s approved by %q canManage %v", o.Status, o.ApprovedByName, o.CanManage)
 	}
-	// Only one open outcome per captain.
-	if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{CaptainID: captain.ID, Metric: "Other", Status: "scoping"}); rec.Code != http.StatusConflict {
-		t.Fatalf("second open outcome: %d, want 409", rec.Code)
+	// A captain may own more than one open outcome at a time (TON-336).
+	recOther := f.do(f.creatorTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{CaptainID: captain.ID, Metric: "Other", Status: "scoping"})
+	if recOther.Code != http.StatusCreated {
+		t.Fatalf("second open outcome: %d %s, want 201", recOther.Code, recOther.Body)
 	}
+	otherOutcome := decode(recOther.Body.Bytes())
+	_ = f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+otherOutcome.ID+"/stop", nil)
 
 	// 3. Before approval the captain measures and plans, but its plan's crew are refused.
 	for _, val := range []float64{7.6, 7.1} {

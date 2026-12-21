@@ -32,9 +32,6 @@ func IsOutcomeValidationError(err error) bool {
 	return errors.As(err, &v)
 }
 
-// ErrOutcomeOpen: the captain already has an open outcome.
-var ErrOutcomeOpen = errors.New("this captain already has an open outcome")
-
 // MaxOutcomeReadings bounds one outcome's history (hourly checks for ~2 years).
 const MaxOutcomeReadings = 20000
 
@@ -47,10 +44,16 @@ type OutcomeFilter struct {
 	CaptainID   string
 	// Status: "" / all (everything but dismissed), open, closed, or one status.
 	Status string
+	// Statuses, when non-empty, filters to this exact set of statuses (overrides Status).
+	Statuses []protocol.OutcomeStatus
 	// CreatedByID / NotCreatedByID: "Started by you" / "by others".
 	CreatedByID    string
 	NotCreatedByID string
-	Limit          int
+	// HasKickoffFilter matches outcomes linked to a specific chat command turn (and optional steer).
+	HasKickoffFilter bool
+	KickoffTurnID    string
+	KickoffSteerID   string
+	Limit            int
 }
 
 // NewOutcome is what CreateOutcome stores.
@@ -83,6 +86,20 @@ type NewOutcome struct {
 	TurnID   string
 	// Kickoff: the person's "new outcome" message on the captain thread (TON-176), if any.
 	Kickoff *OutcomeKickoff
+	// KickoffSource binds kickoff lookup strictly to the calling turn (and optional steer) that
+	// issued the `/outcomes new` command, never scanning older turns by recency (TON-336).
+	KickoffSource *OutcomeKickoffSource
+	// IdempotentKickoff, when true and a resolved kickoff source is already claimed by a live
+	// (non-dismissed) outcome on this captain, returns that existing outcome instead of creating a
+	// second one.
+	IdempotentKickoff bool
+}
+
+// OutcomeKickoffSource identifies the exact captain turn (and optional steer) that issued a
+// `/outcomes new` command.
+type OutcomeKickoffSource struct {
+	TurnID  string
+	SteerID string
 }
 
 // OutcomeKickoff is a person's "new outcome" command message: a turn, or a steer inside one.
@@ -233,16 +250,27 @@ func (d *DB) ListOutcomes(ctx context.Context, f OutcomeFilter) ([]OutcomeState,
 	if f.CaptainID != "" {
 		add("o.captain_id = $%d", f.CaptainID)
 	}
-	switch s := strings.TrimSpace(f.Status); s {
-	case "", "all":
-		where = append(where, "o.status <> 'dismissed'")
-	case "open":
-		add("o.status = ANY($%d)", outcomeStatusStrings(protocol.OpenOutcomeStatuses))
-	case "closed":
-		where = append(where, "o.status IN ('completed', 'stopped')")
-	case "any":
-	default:
-		add("o.status = $%d", s)
+	uncapped := false
+	if len(f.Statuses) > 0 {
+		add("o.status = ANY($%d)", outcomeStatusStrings(f.Statuses))
+		uncapped = true
+	} else {
+		switch s := strings.TrimSpace(f.Status); s {
+		case "", "all":
+			where = append(where, "o.status <> 'dismissed'")
+		case "open":
+			add("o.status = ANY($%d)", outcomeStatusStrings(protocol.OpenOutcomeStatuses))
+			uncapped = true
+		case "active":
+			statuses := append([]protocol.OutcomeStatus{protocol.OutcomeProposed}, protocol.OpenOutcomeStatuses...)
+			add("o.status = ANY($%d)", outcomeStatusStrings(statuses))
+			uncapped = true
+		case "closed":
+			where = append(where, "o.status IN ('completed', 'stopped')")
+		case "any":
+		default:
+			add("o.status = $%d", s)
+		}
 	}
 	if f.CreatedByID != "" {
 		add("o.created_by_id = $%d", f.CreatedByID)
@@ -250,12 +278,35 @@ func (d *DB) ListOutcomes(ctx context.Context, f OutcomeFilter) ([]OutcomeState,
 	if f.NotCreatedByID != "" {
 		add("o.created_by_id <> $%d", f.NotCreatedByID)
 	}
-	limit := f.Limit
-	if limit <= 0 || limit > 200 {
-		limit = 100
+	if f.HasKickoffFilter {
+		add("o.kickoff_turn_id = $%d", f.KickoffTurnID)
+		add("o.kickoff_steer_id = $%d", f.KickoffSteerID)
 	}
-	q := `SELECT ` + outcomeCols + ` ` + outcomeFrom + ` WHERE ` + strings.Join(where, " AND ") +
-		fmt.Sprintf(` ORDER BY o.updated_at DESC LIMIT %d`, limit)
+	limitSQL := ""
+	if uncapped {
+		if f.Limit > 0 {
+			limit := f.Limit
+			if limit > 2000 {
+				limit = 2000
+			}
+			limitSQL = fmt.Sprintf(` LIMIT %d`, limit)
+		}
+	} else {
+		limit := f.Limit
+		if limit <= 0 || limit > 200 {
+			limit = 100
+		}
+		limitSQL = fmt.Sprintf(` LIMIT %d`, limit)
+	}
+	orderSQL := ` ORDER BY CASE
+		WHEN o.status IN ('proposed', 'awaiting_approval', 'paused_budget')
+			OR EXISTS (SELECT 1 FROM outcome_requests r WHERE r.outcome_id = o.id AND r.state = 'pending')
+			THEN 0
+		WHEN o.status IN ('scoping', 'running', 'met_monitoring', 'paused')
+			THEN 1
+		ELSE 2
+	END ASC, o.updated_at DESC`
+	q := `SELECT ` + outcomeCols + ` ` + outcomeFrom + ` WHERE ` + strings.Join(where, " AND ") + orderSQL + limitSQL
 	rows, err := d.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list outcomes: %w", err)
@@ -309,15 +360,35 @@ func (d *DB) GetOutcome(ctx context.Context, workspaceID, ref string) (OutcomeSt
 	return r.state(), nil
 }
 
-// GetOpenOutcomeForCaptain returns the captain's open outcome, ErrNotFound when none.
-func (d *DB) GetOpenOutcomeForCaptain(ctx context.Context, captainID string) (OutcomeState, error) {
-	var id, ws string
-	err := d.pool.QueryRow(ctx, `SELECT id, workspace_id FROM outcomes WHERE captain_id = $1 AND status = ANY($2)
-		ORDER BY updated_at DESC LIMIT 1`, captainID, outcomeStatusStrings(protocol.OpenOutcomeStatuses)).Scan(&id, &ws)
+// ListOpenOutcomesForCaptain returns every open outcome owned by the captain, newest activity first.
+func (d *DB) ListOpenOutcomesForCaptain(ctx context.Context, captainID string) ([]OutcomeState, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+outcomeCols+` `+outcomeFrom+`
+		WHERE o.captain_id = $1 AND o.status = ANY($2)
+		ORDER BY o.updated_at DESC`, strings.TrimSpace(captainID), outcomeStatusStrings(protocol.OpenOutcomeStatuses))
 	if err != nil {
-		return OutcomeState{}, mapNotFound(err)
+		return nil, fmt.Errorf("list open outcomes for captain: %w", err)
 	}
-	return d.GetOutcome(ctx, ws, id)
+	var out []*outcomeRow
+	for rows.Next() {
+		r, err := scanOutcomeRow(rows)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan outcome: %w", err)
+		}
+		out = append(out, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.hydrateOutcomes(ctx, out, 2000); err != nil {
+		return nil, err
+	}
+	res := make([]OutcomeState, len(out))
+	for i, r := range out {
+		res[i] = r.state()
+	}
+	return res, nil
 }
 
 // DeleteOutcome removes an outcome and its history (the plan flow stays).
@@ -336,33 +407,68 @@ func (d *DB) DeleteOutcome(ctx context.Context, outcomeID string) error {
 // still counts as its answer.
 const OutcomeKickoffWindow = 7 * 24 * time.Hour
 
-// LatestOutcomeKickoff is the newest "new outcome" command (TON-176) on a captain thread within
-// OutcomeKickoffWindow: a turn marked intent=outcome_new, or a steer block carrying it. A kickoff
-// already claimed by a tracked outcome (anything past proposed/dismissed) is skipped, so a later
-// unrelated proposal never links back to an old request. Nil when there is none.
-func (d *DB) LatestOutcomeKickoff(ctx context.Context, captainID string) (*OutcomeKickoff, error) {
-	since := time.Now().UTC().Add(-OutcomeKickoffWindow)
-	var k OutcomeKickoff
-	err := d.pool.QueryRow(ctx, `
+// resolveOutcomeKickoffForTurnTx looks up the `/outcomes new` command strictly on (captainID, turnID)
+// (and optional steerID). It NEVER scans earlier turns by recency. When steerID is empty and the
+// turn has more than one outcome_new command (e.g. multiple steers), it returns nil so ambiguous
+// proposals stay unlinked instead of misattributing to the wrong command (TON-336).
+func resolveOutcomeKickoffForTurnTx(ctx context.Context, tx pgx.Tx, captainID, turnID, steerID string) (*OutcomeKickoff, error) {
+	captainID = strings.TrimSpace(captainID)
+	turnID = strings.TrimSpace(turnID)
+	steerID = strings.TrimSpace(steerID)
+	if captainID == "" || turnID == "" {
+		return nil, nil
+	}
+	if steerID != "" {
+		var k OutcomeKickoff
+		err := tx.QueryRow(ctx, `
+			SELECT b.thread_id, b.turn_id, COALESCE(b.payload->>'steerId', ''), b.created_at
+			FROM thread_blocks b
+			WHERE b.thread_id = $1 AND b.turn_id = $2 AND b.kind = 'steer'
+				AND b.payload->>'intent' = $3 AND COALESCE(b.payload->>'steerId', '') = $4
+			ORDER BY b.created_at DESC LIMIT 1`,
+			captainID, turnID, string(protocol.TurnIntentOutcomeNew), steerID).
+			Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("find outcome steer kickoff: %w", err)
+		}
+		return &k, nil
+	}
+
+	rows, err := tx.Query(ctx, `
 		SELECT thread_id, turn_id, steer_id, at FROM (
 			SELECT t.thread_id, t.id AS turn_id, '' AS steer_id, t.started_at AS at
-			FROM turns t WHERE t.thread_id = $1 AND t.intent = $2 AND t.started_at >= $3
+			FROM turns t
+			WHERE t.id = $2 AND t.thread_id = $1 AND t.intent = $3
 			UNION ALL
 			SELECT b.thread_id, b.turn_id, COALESCE(b.payload->>'steerId', ''), b.created_at
 			FROM thread_blocks b
-			WHERE b.thread_id = $1 AND b.kind = 'steer' AND b.turn_id IS NOT NULL
-				AND b.payload->>'intent' = $2 AND b.created_at >= $3
+			WHERE b.thread_id = $1 AND b.turn_id = $2 AND b.kind = 'steer'
+				AND b.payload->>'intent' = $3
 		) k
-		WHERE NOT EXISTS (
-			SELECT 1 FROM outcomes o WHERE o.captain_id = $1 AND o.kickoff_turn_id = k.turn_id
-				AND o.kickoff_steer_id = k.steer_id AND o.status NOT IN ('proposed', 'dismissed'))
-		ORDER BY at DESC LIMIT 1`,
-		captainID, string(protocol.TurnIntentOutcomeNew), since).Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At)
-	if errors.Is(err, pgx.ErrNoRows) {
+		ORDER BY at ASC`,
+		captainID, turnID, string(protocol.TurnIntentOutcomeNew))
+	if err != nil {
+		return nil, fmt.Errorf("find outcome turn kickoff: %w", err)
+	}
+	defer rows.Close()
+	var matches []OutcomeKickoff
+	for rows.Next() {
+		var k OutcomeKickoff
+		if err := rows.Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At); err != nil {
+			return nil, err
+		}
+		matches = append(matches, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(matches) != 1 {
+		// 0 = regular turn without an outcome_new command; >1 = ambiguous multi-steer turn.
 		return nil, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("find outcome kickoff: %w", err)
-	}
+	k := matches[0]
 	return &k, nil
 }

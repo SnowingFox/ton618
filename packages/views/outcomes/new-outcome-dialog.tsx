@@ -54,16 +54,20 @@ export function NewOutcomeDialog({
     }
   }, [open, fixedCaptainId]);
 
-  const busyCaptains = React.useMemo(() => {
-    const set = new Set<string>();
-    for (const o of openOutcomes.data ?? []) if (isOpenOutcome(o.status) && o.status !== "proposed") set.add(o.captainId);
-    return set;
+  const openCountByCaptain = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const o of openOutcomes.data ?? []) {
+      if (isOpenOutcome(o.status) && o.status !== "proposed") {
+        counts.set(o.captainId, (counts.get(o.captainId) ?? 0) + 1);
+      }
+    }
+    return counts;
   }, [openOutcomes.data]);
 
   const list = (captains.data ?? []).filter((c) => !fixedCaptainId || c.id === fixedCaptainId);
-  const firstFree = list.find((c) => !busyCaptains.has(c.id));
-  const selected = picked ?? firstFree?.id ?? null;
-  const canSend = Boolean(selected) && goal.trim().length > 0 && !send.isPending && !busyCaptains.has(selected ?? "");
+  const defaultCaptain = list.find((c) => !openCountByCaptain.has(c.id)) ?? list[0];
+  const selected = picked ?? defaultCaptain?.id ?? null;
+  const canSend = Boolean(selected) && goal.trim().length > 0 && !send.isPending;
 
   const submit = () => {
     if (!canSend || !selected) return;
@@ -115,7 +119,7 @@ export function NewOutcomeDialog({
                 <CaptainChoice
                   key={c.id}
                   captain={c}
-                  busy={busyCaptains.has(c.id)}
+                  openCount={openCountByCaptain.get(c.id) ?? 0}
                   selected={selected === c.id}
                   onSelect={() => setPicked(c.id)}
                 />
@@ -139,12 +143,12 @@ export function NewOutcomeDialog({
 
 function CaptainChoice({
   captain,
-  busy,
+  openCount,
   selected,
   onSelect,
 }: {
   captain: CaptainCard;
-  busy: boolean;
+  openCount: number;
   selected: boolean;
   onSelect: () => void;
 }): React.JSX.Element {
@@ -153,27 +157,29 @@ function CaptainChoice({
       type="button"
       role="radio"
       aria-checked={selected}
-      disabled={busy}
       onClick={onSelect}
       className={cn(
-        "flex min-h-11 items-center gap-2.5 border-b-[0.5px] border-border-1 px-3 py-2 text-left outline-none transition-colors last:border-b-0",
-        busy ? "cursor-not-allowed opacity-55" : "cursor-pointer hover:bg-card-hover",
-        selected && !busy && "bg-row-active",
+        "flex min-h-11 cursor-pointer items-center gap-2.5 border-b-[0.5px] border-border-1 px-3 py-2 text-left outline-none transition-colors last:border-b-0 hover:bg-card-hover",
+        selected && "bg-row-active",
       )}
     >
       <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} seed={captain.id} size={22} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-label text-foreground">{captain.title || "Captain"}</span>
-        {busy && <span className="text-micro text-muted-foreground-2">Already working on an outcome</span>}
+        {openCount > 0 && (
+          <span className="text-micro text-muted-foreground-2 tabular-nums">
+            {openCount} open {openCount === 1 ? "outcome" : "outcomes"}
+          </span>
+        )}
       </span>
       <span
         aria-hidden="true"
         className={cn(
           "grid size-3.5 shrink-0 place-items-center rounded-full border-[0.5px]",
-          selected && !busy ? "border-foreground bg-foreground" : "border-border-3",
+          selected ? "border-foreground bg-foreground" : "border-border-3",
         )}
       >
-        {selected && !busy && <span className="size-1.5 rounded-full bg-card" />}
+        {selected && <span className="size-1.5 rounded-full bg-card" />}
       </span>
     </Pressable>
   );

@@ -51,7 +51,7 @@ const (
 	OutcomeDismissed OutcomeStatus = "dismissed"
 )
 
-// OpenOutcomeStatuses are tracked and not closed (a captain has at most one; proposals don't count).
+// OpenOutcomeStatuses are tracked and not closed (proposals don't count).
 var OpenOutcomeStatuses = []OutcomeStatus{
 	OutcomeScoping, OutcomeAwaitingApproval, OutcomeRunning, OutcomeMetMonitoring, OutcomePausedBudget, OutcomePaused,
 }
@@ -528,6 +528,9 @@ type CreateOutcomeRequest struct {
 	Summary      string              `json:"summary,omitempty"`
 	// proposed (default) | scoping (people only: tracked right away)
 	Status string `json:"status,omitempty"`
+	// Optional explicit chat command source (validated against the calling turn on the captain).
+	KickoffTurnID  string `json:"kickoffTurnId,omitempty"`
+	KickoffSteerID string `json:"kickoffSteerId,omitempty"`
 }
 
 // ApproveOutcomeRequest approves a proposed outcome and its budget in one decision (TON-226).

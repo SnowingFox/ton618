@@ -71,18 +71,19 @@ func (d *DB) GetOutcomeForSpendCheck(ctx context.Context, outcomeID string) (Out
 	return list[0], nil
 }
 
-// GetOpenOutcomeForCaptainSpendCheck loads the captain's open outcome with lean spend-check fields.
-func (d *DB) GetOpenOutcomeForCaptainSpendCheck(ctx context.Context, captainID string) (OutcomeState, error) {
-	list, err := d.loadOutcomesForSpendCheck(ctx,
-		`WHERE captain_id = $1 AND status = ANY($2) ORDER BY updated_at DESC LIMIT 1`,
+// GetOutcomesForSpendCheck loads outcomes by ID with lean spend-check fields in one batched pass.
+func (d *DB) GetOutcomesForSpendCheck(ctx context.Context, outcomeIDs []string) ([]OutcomeState, error) {
+	if len(outcomeIDs) == 0 {
+		return nil, nil
+	}
+	return d.loadOutcomesForSpendCheck(ctx, `WHERE id = ANY($1) ORDER BY updated_at DESC`, outcomeIDs)
+}
+
+// ListOpenOutcomesForCaptainSpendCheck loads all of the captain's open outcomes with lean spend-check fields.
+func (d *DB) ListOpenOutcomesForCaptainSpendCheck(ctx context.Context, captainID string) ([]OutcomeState, error) {
+	return d.loadOutcomesForSpendCheck(ctx,
+		`WHERE captain_id = $1 AND status = ANY($2) ORDER BY updated_at DESC`,
 		strings.TrimSpace(captainID), outcomeStatusStrings(protocol.OpenOutcomeStatuses))
-	if err != nil {
-		return OutcomeState{}, err
-	}
-	if len(list) == 0 {
-		return OutcomeState{}, ErrNotFound
-	}
-	return list[0], nil
 }
 
 // GetNonClosedOutcomeForCaptainByRef loads a non-closed outcome of captainID by id or code (OC-n)
@@ -106,46 +107,32 @@ func (d *DB) GetNonClosedOutcomeForCaptainByRef(ctx context.Context, captainID, 
 	return list[0], nil
 }
 
-// GetNonClosedOutcomeForCaptainByFlow loads a non-closed outcome of captainID bound to flowID
+// ListNonClosedOutcomesForCaptainByFlow loads every non-closed outcome of captainID bound to flowID
 // with lean spend-check fields.
-func (d *DB) GetNonClosedOutcomeForCaptainByFlow(ctx context.Context, captainID, flowID string) (OutcomeState, error) {
+func (d *DB) ListNonClosedOutcomesForCaptainByFlow(ctx context.Context, captainID, flowID string) ([]OutcomeState, error) {
 	flowID = strings.TrimSpace(flowID)
 	if flowID == "" {
-		return OutcomeState{}, ErrNotFound
+		return nil, nil
 	}
-	list, err := d.loadOutcomesForSpendCheck(ctx,
+	return d.loadOutcomesForSpendCheck(ctx,
 		`WHERE captain_id = $1 AND flow_id = $2 AND status NOT IN ('completed', 'stopped', 'dismissed')
-		ORDER BY updated_at DESC LIMIT 1`,
+		ORDER BY updated_at DESC`,
 		strings.TrimSpace(captainID), flowID)
-	if err != nil {
-		return OutcomeState{}, err
-	}
-	if len(list) == 0 {
-		return OutcomeState{}, ErrNotFound
-	}
-	return list[0], nil
 }
 
-// GetNonClosedOutcomeForCaptainByIssue loads a non-closed outcome of captainID whose plan flow has
-// a step linked to issueID, with lean spend-check fields.
-func (d *DB) GetNonClosedOutcomeForCaptainByIssue(ctx context.Context, captainID, issueID string) (OutcomeState, error) {
+// ListNonClosedOutcomesForCaptainByIssue loads every non-closed outcome of captainID whose plan
+// flow has a step linked to issueID, with lean spend-check fields.
+func (d *DB) ListNonClosedOutcomesForCaptainByIssue(ctx context.Context, captainID, issueID string) ([]OutcomeState, error) {
 	issueID = strings.TrimSpace(issueID)
 	if issueID == "" {
-		return OutcomeState{}, ErrNotFound
+		return nil, nil
 	}
-	list, err := d.loadOutcomesForSpendCheck(ctx,
+	return d.loadOutcomesForSpendCheck(ctx,
 		`WHERE captain_id = $1 AND status NOT IN ('completed', 'stopped', 'dismissed')
 			AND flow_id IS NOT NULL
 			AND EXISTS (SELECT 1 FROM flow_steps s WHERE s.flow_id = outcomes.flow_id AND s.issue_id = $2)
-		ORDER BY updated_at DESC LIMIT 1`,
+		ORDER BY updated_at DESC`,
 		strings.TrimSpace(captainID), issueID)
-	if err != nil {
-		return OutcomeState{}, err
-	}
-	if len(list) == 0 {
-		return OutcomeState{}, ErrNotFound
-	}
-	return list[0], nil
 }
 
 func (d *DB) loadOutcomesForSpendCheck(ctx context.Context, filterSQL string, args ...any) ([]OutcomeState, error) {

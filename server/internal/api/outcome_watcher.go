@@ -38,8 +38,8 @@ func (s *Server) StartOutcomeBudgetWatcher(ctx context.Context) {
 	}()
 }
 
-// OnOutcomeTurnFinished re-checks the budget of the outcome a thread works for (cheap no-op for
-// threads outside any outcome).
+// OnOutcomeTurnFinished re-checks the budget of every non-closed outcome a thread works for
+// (cheap no-op for threads outside any outcome).
 func (s *Server) OnOutcomeTurnFinished(threadID string) {
 	if s.db == nil {
 		return
@@ -47,15 +47,17 @@ func (s *Server) OnOutcomeTurnFinished(threadID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		id, err := s.db.OutcomeForThread(ctx, threadID)
-		if err != nil || id == "" {
+		ids, err := s.db.OutcomesForThread(ctx, threadID)
+		if err != nil || len(ids) == 0 {
 			return
 		}
-		st, err := s.db.GetOutcomeForSpendCheck(ctx, id)
+		list, err := s.db.GetOutcomesForSpendCheck(ctx, ids)
 		if err != nil {
 			return
 		}
-		s.applyOutcomeBudget(ctx, st)
+		for _, st := range list {
+			s.applyOutcomeBudget(ctx, st)
+		}
 	}()
 }
 
