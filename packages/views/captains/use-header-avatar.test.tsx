@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { act } from "react";
 import { useCaptains, type CaptainAvatar } from "@ton618/core";
 import { CAPTAIN_ID, useCaptainHookFixture } from "./captain-hook-fixtures";
-import { useHeaderAvatar } from "./use-header-avatar";
+import { headerAvatarPending, useHeaderAvatar } from "./use-header-avatar";
 
 // The Settings header saves every pick at once (TON-337 review v2 M1, auto-save surface).
 const fixture = useCaptainHookFixture();
@@ -17,7 +17,17 @@ function useHeader() {
 
 async function mountHeader(stored: CaptainAvatar | undefined) {
   const box = await fixture.mount(useHeader, stored);
-  return { get header() { return box.value; } };
+  return {
+    get header() { return box.value; },
+    remount: box.remount,
+    close: box.unmountProbe,
+  };
+}
+
+/** The most PATCHes ever waiting at once, sampled whenever the test checks. */
+let peakInFlight = 0;
+function sampleInFlight() {
+  peakInFlight = Math.max(peakInFlight, fixture.state.held.length);
 }
 
 describe("Settings header avatar", () => {
@@ -148,5 +158,99 @@ describe("Settings header writes in quick succession (TON-337 review v3 M3)", ()
     await act(async () => box.header.onBackgroundChange(IRIS));
     await fixture.flush();
     expect(fixture.state.patches.at(-1)).toEqual({ avatar: { kind: "pixel", value: "sleepy", background: IRIS } });
+  });
+});
+
+describe("one writer per captain across header mounts (TON-337 review v4 M4)", () => {
+  const NEPTUNE: CaptainAvatar = { kind: "pixel", value: "neptune", background: PLUM };
+  const SATURN: CaptainAvatar = { kind: "pixel", value: "saturn", background: PLUM };
+  const MARS: CaptainAvatar = { kind: "pixel", value: "mars", background: PLUM };
+
+  async function drainAll() {
+    for (let i = 0; i < 8; i++) {
+      await fixture.flush();
+      sampleInFlight();
+      if (!fixture.state.held.length) break;
+      await fixture.settleHeld();
+    }
+  }
+
+  for (const how of ["pane switch", "close and reopen"] as const) {
+    test(`${how}: a pick after remounting wins over the older queue`, async () => {
+      peakInFlight = 0;
+      const box = await mountHeader({ kind: "pixel", value: "sleepy", background: PLUM });
+      fixture.state.holdPatches = true;
+      await act(async () => box.header.onChange(NEPTUNE));
+      await act(async () => box.header.onChange(SATURN));
+      await fixture.flush();
+      sampleInFlight();
+      if (how === "close and reopen") await box.close();
+      await box.remount();
+      // The new header shows the pending choice, not the last fetched card.
+      expect(box.header.shown).toEqual(SATURN);
+      await act(async () => box.header.onChange(MARS));
+      expect(box.header.shown).toEqual(MARS);
+      await drainAll();
+      expect(peakInFlight).toBe(1);
+      const sent = fixture.state.patches.map((p) => (p.avatar as CaptainAvatar).value);
+      expect(sent).toEqual(["neptune", "mars"]);
+      expect(fixture.state.serverAvatar).toEqual(MARS);
+      expect(box.header.shown).toEqual(MARS);
+    });
+
+    test(`${how}: a sky after remounting builds on the pending body`, async () => {
+      peakInFlight = 0;
+      const box = await mountHeader({ kind: "pixel", value: "sleepy", background: PLUM });
+      fixture.state.holdPatches = true;
+      await act(async () => box.header.onChange(NEPTUNE));
+      await act(async () => box.header.onChange(SATURN));
+      await fixture.flush();
+      if (how === "close and reopen") await box.close();
+      await box.remount();
+      await act(async () => box.header.onBackgroundChange(IRIS));
+      await drainAll();
+      expect(peakInFlight).toBe(1);
+      expect(fixture.state.patches.at(-1)).toEqual({ avatar: { ...SATURN, background: IRIS } });
+      expect(fixture.state.serverAvatar).toEqual({ ...SATURN, background: IRIS });
+      expect(box.header.shown).toEqual({ ...SATURN, background: IRIS });
+    });
+  }
+
+  test("closing with a pick queued and never reopening still saves the latest pick", async () => {
+    const box = await mountHeader({ kind: "pixel", value: "sleepy", background: PLUM });
+    fixture.state.holdPatches = true;
+    await act(async () => box.header.onChange(NEPTUNE));
+    await act(async () => box.header.onChange(SATURN));
+    await act(async () => box.header.onChange(MARS));
+    await fixture.flush();
+    await box.close();
+    await drainAll();
+    expect(fixture.state.patches.map((p) => (p.avatar as CaptainAvatar).value)).toEqual(["neptune", "mars"]);
+    expect(fixture.state.serverAvatar).toEqual(MARS);
+  });
+
+  test("a failed write after reopening falls back and keeps working", async () => {
+    const box = await mountHeader({ kind: "pixel", value: "sleepy", background: PLUM });
+    fixture.state.holdPatches = true;
+    await act(async () => box.header.onChange(NEPTUNE));
+    await fixture.flush();
+    await box.remount();
+    expect(box.header.shown).toEqual(NEPTUNE);
+    await fixture.settleHeld("fail");
+    expect(box.header.shown.value).toMatch(/^celestial2:/);
+    expect(headerAvatarPending(CAPTAIN_ID)).toBe(false);
+    fixture.state.holdPatches = false;
+    await act(async () => box.header.onChange(SATURN));
+    await fixture.flush();
+    expect(fixture.state.patches.at(-1)).toEqual({ avatar: SATURN });
+  });
+
+  test("once the card catches up the shared state is released", async () => {
+    const box = await mountHeader({ kind: "pixel", value: "sleepy", background: PLUM });
+    await act(async () => box.header.onChange(NEPTUNE));
+    await fixture.flush();
+    await fixture.releaseLists();
+    expect(headerAvatarPending(CAPTAIN_ID)).toBe(false);
+    expect(box.header.shown).toEqual(NEPTUNE);
   });
 });

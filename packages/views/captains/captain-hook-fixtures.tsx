@@ -11,6 +11,7 @@ import {
   type PlatformAdapter,
 } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
+import { clearAvatarWriters } from "./captain-avatar-writer";
 
 /*
  * Mounts captain hooks for real in Bun without a browser: a seeded query cache, a stubbed
@@ -108,9 +109,12 @@ export function useCaptainHookFixture() {
     state.clients = [];
     state.patches = [];
     state.holdPatches = false;
-    state.held = [];
     state.holdLists = false;
-    state.heldLists = [];
+    // Answer anything still held so no write loop outlives its test, then reset the writers.
+    for (const release of state.heldLists.splice(0)) release();
+    for (const job of state.held.splice(0)) job.fail();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    clearAvatarWriters();
     globalThis.fetch = realFetch;
   });
 
@@ -170,11 +174,30 @@ export function useCaptainHookFixture() {
     }
     if (!deferred) client.setQueryData(queryKeys.captains.all, [captainCard(avatar)]);
 
-    const box: { value?: T } = {};
+    const box: { value?: T; remount: () => Promise<void>; unmountProbe: () => Promise<void> } = {
+      remount: async () => {},
+      unmountProbe: async () => {},
+    };
     function Probe() {
       box.value = useHook();
       return null;
     }
+    // Same providers and cache, a fresh Probe instance: what switching a Settings pane or
+    // closing and reopening Settings does to the header.
+    let setProbe: (next: { key: number; shown: boolean }) => void = () => {};
+    function Host() {
+      const [probe, set] = React.useState({ key: 0, shown: true });
+      setProbe = set;
+      return probe.shown ? <Probe key={probe.key} /> : null;
+    }
+    let probeKey = 0;
+    box.remount = async () => {
+      probeKey += 1;
+      await act(async () => setProbe({ key: probeKey, shown: true }));
+    };
+    box.unmountProbe = async () => {
+      await act(async () => setProbe({ key: probeKey, shown: false }));
+    };
     const container = Object.assign(new FakeNode(), {
       nodeType: 1,
       nodeName: "DIV",
@@ -189,7 +212,7 @@ export function useCaptainHookFixture() {
       root.render(
         <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
           <NavigationProvider adapter={NAV}>
-            <Probe />
+            <Host />
           </NavigationProvider>
         </CoreProvider>,
       );
@@ -206,7 +229,7 @@ export function useCaptainHookFixture() {
         await new Promise((resolve) => setTimeout(resolve, 5));
       });
     }
-    return box as { value: T };
+    return box as { value: T; remount: () => Promise<void>; unmountProbe: () => Promise<void> };
   }
 
   /** Let a fired mutation reach the stubbed fetch, then return the PATCH bodies so far. */
