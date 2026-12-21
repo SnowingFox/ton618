@@ -187,7 +187,7 @@ func (s *Server) scopeWorkspaceEvent(ev *protocol.WorkspaceEvent) bool {
 			return true
 		}
 		dev, err := s.db.GetPairedDevice(ctx, p.NodeID)
-		if err == nil && !personalDevice(dev) {
+		if err == nil && dev.Access == deviceAccessShared {
 			return true
 		}
 		ev.Pairing = &db.DevicePairing{ID: p.ID, Kind: p.Kind, Status: p.Status, ExpiresAt: p.ExpiresAt, CreatedAt: p.CreatedAt}
@@ -197,6 +197,9 @@ func (s *Server) scopeWorkspaceEvent(ev *protocol.WorkspaceEvent) bool {
 	nodeID := strings.TrimSpace(ev.NodeID)
 	if nodeID == "" && ev.Node != nil {
 		nodeID = strings.TrimSpace(ev.Node.ID)
+	}
+	if nodeID == "" && ev.Quota != nil {
+		nodeID = strings.TrimSpace(ev.Quota.NodeID)
 	}
 	if targetID := eventTargetID(ev); targetID != "" {
 		var tgt protocol.ExecutionTarget
@@ -211,6 +214,9 @@ func (s *Server) scopeWorkspaceEvent(ev *protocol.WorkspaceEvent) bool {
 			if eventWorkspaceHint(ev) == "" {
 				ev.WorkspaceID = tgt.WorkspaceID
 			}
+			if nodeID != "" && tgt.NodeID != "" && nodeID != tgt.NodeID {
+				return false
+			}
 			if nodeID == "" {
 				nodeID = strings.TrimSpace(tgt.NodeID)
 			}
@@ -218,6 +224,9 @@ func (s *Server) scopeWorkspaceEvent(ev *protocol.WorkspaceEvent) bool {
 			// A deleted target: a device target's id still names its device.
 			if n, ok := strings.CutPrefix(targetID, "tgt-"); ok && nodeID == "" {
 				nodeID = n
+			}
+			if nodeID == "" && (ev.Type == "target.status" || ev.Type == "target.updated") {
+				return false
 			}
 		default:
 			return false
@@ -228,19 +237,54 @@ func (s *Server) scopeWorkspaceEvent(ev *protocol.WorkspaceEvent) bool {
 	}
 	dev, err := s.db.GetPairedDevice(ctx, nodeID)
 	if errors.Is(err, db.ErrNotFound) {
-		return true // not a paired device (the embedded node, a machine, a daemon)
+		// A late probe after deletion has no safe audience. A persisted
+		// non-device (embedded, machine, daemon) can still broadcast.
+		_, err = s.db.GetNode(ctx, nodeID)
+		return err == nil
 	}
 	if err != nil {
 		return false
 	}
-	if !personalDevice(dev) {
-		return true
+	if hint := eventWorkspaceHint(ev); hint != "" && hint != dev.WorkspaceID {
+		return false
 	}
-	if only := strings.TrimSpace(ev.OnlyUserID); only != "" && only != dev.OwnerUserID {
-		return false // meant for someone else, but about the owner's personal device
+	ev.WorkspaceID = dev.WorkspaceID
+	if s.cfg.AuthMode != "jwt" && dev.Access != db.DeviceSelected {
+		if !personalDevice(dev) {
+			return true
+		}
+		return intersectDeviceAudience(ev, []string{dev.OwnerUserID})
 	}
-	ev.OnlyUserID = dev.OwnerUserID
-	return true
+	audience, err := s.db.DeviceAudience(ctx, nodeID, dev.WorkspaceID)
+	return err == nil && intersectDeviceAudience(ev, audience)
+}
+
+// The hub unions explicit recipients. Intersect them here so an event which
+// already has a narrower audience (e.g. a private job) never gains recipients.
+func intersectDeviceAudience(ev *protocol.WorkspaceEvent, allowed []string) bool {
+	only := map[string]bool{}
+	for _, id := range ev.OnlyUserIDs {
+		only[id] = true
+	}
+	if ev.OnlyUserID != "" {
+		only[ev.OnlyUserID] = true
+	}
+	if len(only) == 0 && ev.Thread != nil && ev.Thread.Visibility == "private" {
+		for _, id := range protocol.ThreadAudience(*ev.Thread) {
+			only[id] = true
+		}
+		if len(only) == 0 {
+			return false
+		}
+	}
+	ev.OnlyUserID = ""
+	ev.OnlyUserIDs = nil
+	for _, id := range allowed {
+		if id != "" && (len(only) == 0 || only[id]) {
+			ev.OnlyUserIDs = append(ev.OnlyUserIDs, id)
+		}
+	}
+	return len(ev.OnlyUserIDs) > 0
 }
 
 // eventWorkspaceHint is the workspace the hub would route ev to without help (the same

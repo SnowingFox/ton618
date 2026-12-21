@@ -18,6 +18,8 @@ import {
   toast,
 } from "@ton618/ui";
 
+import { DeviceInvites } from "./device-access-controls";
+
 type Access = PairedDevice["access"];
 
 /** Largest key file read from disk (the server refuses more). */
@@ -63,6 +65,7 @@ export function SshHostForm({
     privateKey: key.value,
     passphrase: key.passphrase || undefined,
     access,
+    memberUserIds: React.useContext(DeviceInvites),
   };
 
   const runTest = () => {
@@ -316,7 +319,7 @@ function KeyField({ keyInput, autoFocus }: { keyInput: KeyInput; autoFocus?: boo
         >
           {keyInput.fileName ? keyInput.fileName : "Choose file"}
         </SetupStateAction>
-        <input
+        <Input
           ref={fileRef}
           type="file"
           className="hidden"

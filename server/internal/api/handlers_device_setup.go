@@ -35,11 +35,13 @@ var errSetupKeyInvalid = errors.New("setup key is invalid, expired or already us
 
 // setupKeyGrant is what a setup key stands for.
 type setupKeyGrant struct {
-	WorkspaceID string    `json:"workspaceId"`
-	UserID      string    `json:"userId"`
-	Access      string    `json:"access"`
-	Admin       bool      `json:"admin"`
-	ExpiresAt   time.Time `json:"expiresAt"`
+	WorkspaceID   string    `json:"workspaceId"`
+	UserID        string    `json:"userId"`
+	Access        string    `json:"access"`
+	MemberUserIDs []string  `json:"memberUserIds,omitempty"`
+	Selected      bool      `json:"selected,omitempty"`
+	Admin         bool      `json:"admin"`
+	ExpiresAt     time.Time `json:"expiresAt"`
 }
 
 // mintSetupKey stores a fresh single-use key for grant and returns its plaintext.
@@ -49,6 +51,12 @@ func (s *Server) mintSetupKey(ctx context.Context, grant setupKeyGrant) (string,
 		return "", err
 	}
 	key := setupKeyPrefix + secret
+	// Old binaries do not understand invitation lists. They may consume
+	// the same single-use key while draining, so give them a private grant.
+	if grant.Access == "selected" {
+		grant.Access = deviceAccessPrivate
+		grant.Selected = true
+	}
 	raw, err := json.Marshal(grant)
 	if err != nil {
 		return "", err
@@ -91,6 +99,9 @@ func (s *Server) consumeSetupKey(ctx context.Context, key string) (setupKeyGrant
 	}
 	if !time.Now().Before(grant.ExpiresAt) {
 		return setupKeyGrant{}, errSetupKeyInvalid
+	}
+	if grant.Selected {
+		grant.Access = "selected"
 	}
 	return grant, nil
 }
@@ -187,7 +198,8 @@ func (s *Server) handleCreateSetupKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Access string `json:"access"`
+		Access        string   `json:"access"`
+		MemberUserIDs []string `json:"memberUserIds"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -195,14 +207,10 @@ func (s *Server) handleCreateSetupKey(w http.ResponseWriter, r *http.Request) {
 	}
 	access, valid := normalizeAccess(in.Access)
 	if !valid {
-		writeError(w, http.StatusBadRequest, "validation_error", "access must be personal or shared")
+		writeError(w, http.StatusBadRequest, "validation_error", "access must be personal, shared or selected")
 		return
 	}
 	admin := isWorkspaceAdmin(caller)
-	if access == deviceAccessShared && !admin {
-		writeError(w, http.StatusForbidden, "forbidden", "only admins can share devices")
-		return
-	}
 	wsID := s.callerWorkspaceID(r)
 	if wsID == "" {
 		wsID = caller.WorkspaceID
@@ -218,12 +226,16 @@ func (s *Server) handleCreateSetupKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "sign in to add a device")
 		return
 	}
+	if !s.validateDeviceSharing(w, r, wsID, admin, access, in.MemberUserIDs) {
+		return
+	}
 	grant := setupKeyGrant{
-		WorkspaceID: wsID,
-		UserID:      userID,
-		Access:      access,
-		Admin:       admin,
-		ExpiresAt:   time.Now().UTC().Add(setupKeyTTL),
+		MemberUserIDs: in.MemberUserIDs,
+		WorkspaceID:   wsID,
+		UserID:        userID,
+		Access:        access,
+		Admin:         admin,
+		ExpiresAt:     time.Now().UTC().Add(setupKeyTTL),
 	}
 	key, err := s.mintSetupKey(r.Context(), grant)
 	if err != nil {

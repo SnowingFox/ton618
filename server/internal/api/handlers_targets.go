@@ -218,8 +218,8 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	// TON-126: a shared target's env, connection and folder decide where and how every member's
 	// agents run on it (its owner, or an admin, changes them); the workspace default is where
 	// everyone's new threads land, so only admins move it, even onto their own device.
-	// Renaming stays open to members.
-	if (in.DefaultCwd != nil || in.SSH != nil || in.Docker != nil || in.Env != nil) &&
+	// Members can still rename non-device targets.
+	if (in.DefaultCwd != nil || in.SSH != nil || in.Docker != nil || in.Env != nil || (in.Name != nil && s.workspaceDeviceTarget(r.Context(), before))) &&
 		!s.callerMayChangeTarget(w, r, before) {
 		return
 	}

@@ -117,7 +117,7 @@ type nodeIdentityLookup interface {
 
 // ErrSenderNotDeviceOwner: the sender of a turn or steer is not the owner of the personal
 // device the thread runs on (TON-120). Only the device's owner may run agents on it.
-var ErrSenderNotDeviceOwner = errors.New("this thread runs on a teammate's personal device; only its owner can run it")
+var ErrSenderNotDeviceOwner = fmt.Errorf("%w: the sender does not have access to this device", ErrNodeNotAllowed)
 
 // SenderDeviceCheck reports whether senderUserID may run work on the device thread runs on.
 // It is called only for turns and steers that name a sender: a person, an agent's owner, an
@@ -231,6 +231,15 @@ func (c *Coordinator) nodeAllowedFor(ctx context.Context, thread protocol.Thread
 		// A personal device's owner lives in its row; without it ownership can't be checked.
 		if strict {
 			return fmt.Errorf("%w: device %s is not registered", ErrNodeNotAllowed, nodeID)
+		}
+		return nil
+	}
+	if haveRow && (row.Kind == "device" || row.Kind == "ssh") && (row.Access == "selected" || (strict && row.Access == "shared")) {
+		policy, ok := c.store.(interface {
+			DeviceAllows(context.Context, string, string, string) bool
+		})
+		if (ok && !policy.DeviceAllows(ctx, nodeID, row.WorkspaceID, thread.CreatedByUserID)) || (!ok && row.Access == "selected") {
+			return fmt.Errorf("%w: device unavailable", ErrNodeNotAllowed)
 		}
 		return nil
 	}

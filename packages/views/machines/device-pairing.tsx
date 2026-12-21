@@ -19,11 +19,11 @@ import {
   useComposerStore,
   useDeviceFacts,
   useDevices,
-  useUpdateDevice,
+  useAuthMe,
   type DeviceFacts,
   type PairedDevice,
 } from "@ton618/core";
-import { Button, DotGridLoader, Skeleton, cn, toast } from "@ton618/ui";
+import { Button, DotGridLoader, Skeleton, cn } from "@ton618/ui";
 
 type Access = PairedDevice["access"];
 
@@ -37,17 +37,15 @@ export function deviceTargetId(device: Pick<PairedDevice, "nodeId" | "ssh">): st
 
 /**
  * Watches the device list while `active`: the first device that wasn't there when watching
- * started is the one being added. A shared scope chosen in the dialog is applied to it.
+ * started is the one being added. Scope is persisted by the creating method, never inferred from list order.
  */
 export function useNewDevice(
   active: boolean,
-  access: Access,
+  _access: Access,
   kinds: ReadonlyArray<PairedDevice["kind"]> = ["device", "pool"],
 ): PairedDevice | null {
   const devicesQuery = useDevices({ enabled: active });
-  const update = useUpdateDevice();
-  const updateRef = React.useRef(update.mutate);
-  updateRef.current = update.mutate;
+  const { data: me } = useAuthMe();
   const known = React.useRef<Set<string> | null>(null);
   // The device as first seen: kept, so a refetch without it (revoked elsewhere, a failed
   // request) doesn't send the panel back to "Waiting"; the live copy wins while listed.
@@ -71,17 +69,11 @@ export function useNewDevice(
       known.current = ids;
       return;
     }
-    const added = live.find((d) => !known.current?.has(d.nodeId));
+    const added = live.find((d) => !known.current?.has(d.nodeId) && (!me?.userId || d.ownerUserId === me.userId));
     known.current = ids;
     if (!added) return;
     setFresh(added);
-    if (access === "shared" && added.access !== "shared" && added.kind !== "pool") {
-      updateRef.current(
-        { nodeId: added.nodeId, patch: { access: "shared" } },
-        { onError: (err) => toast.error(err.message) },
-      );
-    }
-  }, [active, devices, access, freshId, kindsKey]);
+  }, [active, devices, me?.userId, freshId, kindsKey]);
 
   if (!fresh) return null;
   return devices?.find((d) => d.nodeId === fresh.nodeId) ?? fresh;
@@ -256,7 +248,7 @@ export function PairingConnected({
               ? device.kind === "ssh"
                 ? "Can't reach it yet; check the host and its key on Devices"
                 : "Offline right now; it connects when it's back"
-              : device.access === "shared"
+              : device.access === "selected" ? "Shared with specific people" : device.access === "shared"
                 ? "Shared with the workspace"
                 : "Personal, only you can use it"}
           </span>

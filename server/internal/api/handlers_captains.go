@@ -93,7 +93,7 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 
 	targets, _ := s.db.ListTargets(ctx, workspaceID)
 	targetNames := make(map[string]string, len(targets))
-	for _, tgt := range targets {
+	for _, tgt := range s.visibleTargets(ctx, auth.Principal{WorkspaceID: workspaceID, UserID: viewerUserID}, targets) {
 		targetNames[tgt.ID] = tgt.Name
 	}
 

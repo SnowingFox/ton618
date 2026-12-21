@@ -23,6 +23,7 @@ export const WORKSPACE_EVENT_TYPES = [
   "prebuild.updated",
   "billing.updated",
   "device.pairing",
+  "devices.changed",
   "browser.tabs",
   "connectors.updated",
   "connector.account_linked",

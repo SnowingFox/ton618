@@ -36,11 +36,13 @@ export interface UpdateMachineInput {
 }
 
 export interface ApprovePairingInput {
+  memberUserIds?: string[];
   name: string;
   access: PairedDevice["access"];
 }
 
 export interface UpdateDeviceInput {
+  memberUserIds?: string[];
   name?: string;
   access?: PairedDevice["access"];
 }
@@ -182,10 +184,10 @@ export const machineClientMethods = {
   },
 
   /** Mint a single-use setup key: `pair --key` then connects with this scope, no approval step. */
-  createDeviceSetupKey(this: Ton618ApiTransport, access: PairedDevice["access"]): Promise<DeviceSetupKey> {
+  createDeviceSetupKey(this: Ton618ApiTransport, access: PairedDevice["access"], memberUserIds?: string[]): Promise<DeviceSetupKey> {
     return this.request<DeviceSetupKey>("/api/devices/setup-keys", {
       method: "POST",
-      body: { access },
+      body: { access, memberUserIds },
     });
   },
 

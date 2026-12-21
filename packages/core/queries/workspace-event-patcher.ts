@@ -152,7 +152,15 @@ export function applyWorkspaceEventToQueryClient(
       break;
     }
 
+    case "devices.changed": {
+      for (const queryKey of [queryKeys.devices.list(), queryKeys.targets.all, queryKeys.nodes.all, queryKeys.bootstrap()]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+      break;
+    }
+
     case "target.status": {
+      if (event.target?.nodeId) void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
       queryClient.setQueryData<ExecutionTarget[]>(
         queryKeys.targets.all,
         (prev) => {

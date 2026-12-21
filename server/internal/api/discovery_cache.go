@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -54,9 +55,9 @@ func (s *Server) nodeVisibleTo(ctx context.Context, workspaceID, userID, nodeID 
 	}
 	n, err := s.db.GetNode(ctx, nodeID)
 	if err != nil {
-		return s.cfg.AuthMode != "jwt"
+		return s.cfg.AuthMode != "jwt" && errors.Is(err, db.ErrNotFound)
 	}
-	return s.canAccessNode(auth.Principal{WorkspaceID: workspaceID, UserID: userID}, n)
+	return s.canAccessNode(ctx, auth.Principal{WorkspaceID: workspaceID, UserID: userID}, n)
 }
 
 // resolveTargetNode returns the node hosting a persisted target. See node.ResolveTargetNode.
@@ -115,7 +116,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	} else if s.cfg.AuthMode == "jwt" && s.nodeHub != nil && s.db != nil {
 		if dbNodes, err := s.db.ListNodes(ctx, workspaceID); err == nil {
 			for _, n := range dbNodes {
-				if n.Kind == "device" && n.OwnerUserID == userID {
+				if n.Kind == "device" && n.OwnerUserID == userID && s.nodeVisibleTo(ctx, workspaceID, userID, n.ID) {
 					if candidate, online := s.nodeHub.GetNode(n.ID); online {
 						rt, ok = candidate, true
 						break

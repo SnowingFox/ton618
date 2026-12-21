@@ -34,46 +34,52 @@ func (s *Server) mergedNodesForScope(ctx context.Context, p auth.Principal) []pr
 
 	dbNodes, err := s.db.ListNodes(ctx, wsID)
 	if err != nil {
-		out := make([]protocol.NodeInfo, 0, len(liveByID))
-		for _, n := range liveByID {
-			if n.Kind != "sandbox" && s.canAccessNode(p, n) {
-				out = append(out, n)
-			}
-		}
-		return out
+		return []protocol.NodeInfo{}
 	}
-
-	seen := make(map[string]bool, len(dbNodes))
 	out := make([]protocol.NodeInfo, 0, len(dbNodes))
 	for _, n := range dbNodes {
-		seen[n.ID] = true
-		if !s.canAccessNode(p, n) {
+		if !s.canAccessNode(ctx, p, n) {
 			continue
 		}
-		if live, ok := liveByID[n.ID]; ok {
-			n.Status = protocol.NodeStatusOnline
-			n.LastSeenAt = live.LastSeenAt
-			if len(live.Capabilities) > 0 {
-				n.Capabilities = live.Capabilities
-			}
-		} else {
-			n.Status = protocol.NodeStatusOffline
-		}
-		out = append(out, n)
+		live, online := liveByID[n.ID]
+		out = append(out, nodeWithStatus(n, live, online))
 	}
-	for id, live := range liveByID {
-		if live.Kind == "sandbox" {
-			continue // cloud sandboxes are not devices (TON-203)
-		}
-		if !seen[id] && live.WorkspaceID == wsID && s.canAccessNode(p, live) {
-			out = append(out, live)
-		}
-	}
+	// Never use an unpersisted daemon's self-reported kind, owner or access.
 	return out
 }
 
 func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.mergedNodesForRequest(r))
+}
+
+func nodeWithStatus(n, live protocol.NodeInfo, online bool) protocol.NodeInfo {
+	n.Status = protocol.NodeStatusOffline
+	if online {
+		n.Status = protocol.NodeStatusOnline
+		n.LastSeenAt = live.LastSeenAt
+		if len(live.Capabilities) > 0 {
+			n.Capabilities = live.Capabilities
+		}
+	}
+	return n
+}
+
+func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	n, err := s.db.GetNode(ctx, chi.URLParam(r, "nodeId"))
+	if err != nil || n.Kind == "cloud" || n.Kind == "sandbox" || !s.canAccessNode(ctx, auth.FromContext(ctx), n) {
+		writeError(w, http.StatusNotFound, "not_found", "node not found")
+		return
+	}
+	var live protocol.NodeInfo
+	online := false
+	if s.nodeHub != nil {
+		if rt, ok := s.nodeHub.GetNode(n.ID); ok {
+			live = rt.Info()
+			online = live.Status == protocol.NodeStatusOnline
+		}
+	}
+	writeJSON(w, http.StatusOK, nodeWithStatus(n, live, online))
 }
 
 func (s *Server) handleListProviders(w http.ResponseWriter, r *http.Request) {

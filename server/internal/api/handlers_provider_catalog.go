@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -201,11 +202,21 @@ func (s *Server) filterQuotasForCaller(ctx context.Context, workspaceID, userID 
 	}
 	connected := s.connectedSubscriptionKeys(ctx, workspaceID, userID)
 	disabled := s.disconnectedProviderKeys(ctx, workspaceID, userID)
-	if len(disabled) == 0 {
-		return markQuotaConnections(quotas, connected)
-	}
+
 	out := make([]protocol.QuotaStatus, 0, len(quotas))
 	for _, q := range quotas {
+		if q.NodeID != "" && !s.nodeVisibleTo(ctx, workspaceID, userID, q.NodeID) {
+			continue
+		}
+		if q.TargetID != "" && s.db != nil {
+			tgt, err := s.db.GetTarget(ctx, q.TargetID)
+			if err == nil && !s.canAccessTarget(ctx, auth.Principal{WorkspaceID: workspaceID, UserID: userID}, tgt) {
+				continue
+			}
+			if err != nil && q.TargetID != db.DefaultLocalTargetID {
+				continue
+			}
+		}
 		if q.Source == protocol.QuotaSourceMagpie && disabled["magpie"] {
 			continue
 		}
@@ -258,9 +269,12 @@ func (s *Server) handleProbeQuotas(w http.ResponseWriter, r *http.Request) {
 	nodeID := ""
 	targetID := strings.TrimSpace(in.TargetID)
 	if targetID != "" && s.db != nil {
-		if tgt, err := s.db.GetTarget(r.Context(), targetID); err == nil && tgt.WorkspaceID == wsID {
-			nodeID = tgt.NodeID
+		tgt, err := s.db.GetTarget(r.Context(), targetID)
+		if err != nil || !s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt) {
+			writeError(w, 404, "not_found", "target not found")
+			return
 		}
+		nodeID = tgt.NodeID
 	} else {
 		targetID = db.DefaultLocalTargetID
 	}

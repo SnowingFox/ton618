@@ -121,11 +121,6 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		captains = summary.Captains
 	}
 
-	jobList := []protocol.BackgroundJob{}
-	if s.jobs != nil {
-		jobList = s.jobs.List()
-	}
-
 	var gwStatus *protocol.GatewayRelayStatus
 	if s.gateway != nil {
 		st := s.gateway.StatusFor(ctx, wsID, uid)
@@ -150,10 +145,10 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Projects:      projects,
 		Providers:     providers,
 		Models:        models,
-		Quotas:        quotas,
+		Quotas:        s.filterQuotasForCaller(ctx, wsID, uid, quotas),
 		Preferences:   s.preferencesWithoutOfficial(prefs),
 		Captains:      captains,
-		Jobs:          jobList,
+		Jobs:          s.visibleJobs(r),
 		GatewayStatus: gwStatus,
 	})
 }

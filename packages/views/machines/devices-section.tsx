@@ -9,4 +9,3 @@ export {
   PairingRequestsBanner,
   normalizePairCode,
 } from "./device-pairing-dialogs";
-export { ConnectedDeviceRows, PairedDevicesList } from "./device-row";

@@ -64,7 +64,7 @@ export function hasUsableDevice(
   userId?: string,
 ): boolean {
   return (devices ?? []).some(
-    (d) => !d.revokedAt && d.kind !== "pool" && (d.access === "shared" || !d.ownerUserId || !userId || d.ownerUserId === userId),
+    (d) => !d.revokedAt && d.kind !== "pool" && (d.access === "selected" || d.access === "shared" || !d.ownerUserId || !userId || d.ownerUserId === userId),
   );
 }
 

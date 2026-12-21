@@ -14,7 +14,7 @@ import (
 
 // --- Nodes ---
 
-const nodeColumns = `id, workspace_id, name, hostname, os, arch, embedded, kind, owner_user_id, access, status, version, capabilities, last_seen_at, created_at, revoked_at`
+const nodeColumns = `id, workspace_id, name, hostname, os, arch, embedded, kind, owner_user_id, ` + deviceAccessSQL + `, status, version, capabilities, last_seen_at, created_at, revoked_at`
 
 func scanNode(row pgx.Row) (protocol.NodeInfo, error) {
 	var n protocol.NodeInfo
@@ -76,12 +76,12 @@ func (d *DB) UpsertNode(ctx context.Context, n protocol.NodeInfo) (protocol.Node
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14)
 		ON CONFLICT (id) DO UPDATE SET
-			name = EXCLUDED.name,
+			name = CASE WHEN nodes.kind IN ('device','ssh') THEN nodes.name ELSE EXCLUDED.name END,
 			hostname = EXCLUDED.hostname,
 			os = EXCLUDED.os,
 			arch = EXCLUDED.arch,
 			embedded = EXCLUDED.embedded,
-			kind = CASE WHEN nodes.kind IN ('device', 'pool', 'machine') THEN nodes.kind ELSE EXCLUDED.kind END,
+			kind = CASE WHEN nodes.kind IN ('device', 'ssh', 'pool', 'machine') THEN nodes.kind ELSE EXCLUDED.kind END,
 			owner_user_id = CASE WHEN nodes.owner_user_id <> '' THEN nodes.owner_user_id ELSE EXCLUDED.owner_user_id END,
 			status = CASE WHEN nodes.revoked_at IS NOT NULL THEN 'offline' ELSE EXCLUDED.status END,
 			version = EXCLUDED.version,

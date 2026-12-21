@@ -157,6 +157,12 @@ func collectPairings(rows pgx.Rows) ([]DevicePairing, error) {
 	return out, rows.Err()
 }
 
+const decidePairingSQL = `
+		UPDATE device_pairings SET status = $2, node_id = $3, approved_by = $4, updated_at = NOW(),
+			workspace_id = COALESCE(NULLIF($6, ''), workspace_id)
+		WHERE id = $1 AND status = 'pending' AND expires_at > $5
+		RETURNING ` + pairingColumns
+
 // DecideDevicePairing moves a pending, unexpired pairing to approved (with nodeID) or
 // rejected. Anything else returns ErrPairingNotPending (or ErrNotFound). workspaceID, when
 // set, moves the pairing into the workspace the device was approved into (a keyless pairing
@@ -165,11 +171,7 @@ func (d *DB) DecideDevicePairing(ctx context.Context, id, status, nodeID, decide
 	if status != PairingApproved && status != PairingRejected {
 		return DevicePairing{}, fmt.Errorf("invalid pairing decision %q", status)
 	}
-	row := d.pool.QueryRow(ctx, `
-		UPDATE device_pairings SET status = $2, node_id = $3, approved_by = $4, updated_at = NOW(),
-			workspace_id = COALESCE(NULLIF($6, ''), workspace_id)
-		WHERE id = $1 AND status = 'pending' AND expires_at > $5
-		RETURNING `+pairingColumns, id, status, nodeID, decidedBy, now.UTC(), strings.TrimSpace(workspaceID))
+	row := d.pool.QueryRow(ctx, decidePairingSQL, id, status, nodeID, decidedBy, now.UTC(), strings.TrimSpace(workspaceID))
 	p, err := scanPairing(row)
 	if errors.Is(err, ErrNotFound) {
 		if _, getErr := d.GetDevicePairing(ctx, id); getErr != nil {
@@ -199,19 +201,20 @@ func (d *DB) ClaimDevicePairing(ctx context.Context, id string) (DevicePairing, 
 
 // PairedDeviceRow is a node registered through pairing (nodes.kind device|pool).
 type PairedDeviceRow struct {
-	NodeID      string
-	WorkspaceID string
-	Name        string
-	Hostname    string
-	OS          string
-	Arch        string
-	Kind        string
-	Access      string
-	OwnerUserID string
-	Status      string
-	LastSeenAt  time.Time
-	CreatedAt   time.Time
-	RevokedAt   *time.Time
+	NodeID        string
+	WorkspaceID   string
+	Name          string
+	Hostname      string
+	OS            string
+	Arch          string
+	Kind          string
+	Access        string
+	MemberUserIDs []string
+	OwnerUserID   string
+	Status        string
+	LastSeenAt    time.Time
+	CreatedAt     time.Time
+	RevokedAt     *time.Time
 	// Desktop: added by the desktop app's sign-in (has an enrollment fingerprint), so the
 	// desktop app is what keeps it online (TON-143).
 	Desktop bool
@@ -219,13 +222,15 @@ type PairedDeviceRow struct {
 	Version string
 }
 
-const pairedDeviceColumns = `id, workspace_id, name, hostname, os, arch, kind, access, owner_user_id, status,
-	last_seen_at, created_at, revoked_at, (fingerprint <> ''), version`
+const pairedDeviceColumns = `id, workspace_id, name, hostname, os, arch, kind, ` + deviceAccessSQL + `, owner_user_id, status,
+	last_seen_at, created_at, revoked_at, (fingerprint <> ''), version,
+ CASE WHEN selected_members THEN ARRAY(SELECT m.user_id FROM node_members m
+ WHERE m.node_id=nodes.id AND m.workspace_id=nodes.workspace_id ORDER BY m.user_id) END`
 
 func scanPairedDevice(row pgx.Row) (PairedDeviceRow, error) {
 	var n PairedDeviceRow
 	err := row.Scan(&n.NodeID, &n.WorkspaceID, &n.Name, &n.Hostname, &n.OS, &n.Arch, &n.Kind, &n.Access,
-		&n.OwnerUserID, &n.Status, &n.LastSeenAt, &n.CreatedAt, &n.RevokedAt, &n.Desktop, &n.Version)
+		&n.OwnerUserID, &n.Status, &n.LastSeenAt, &n.CreatedAt, &n.RevokedAt, &n.Desktop, &n.Version, &n.MemberUserIDs)
 	if err != nil {
 		return PairedDeviceRow{}, mapNotFound(err)
 	}
@@ -246,21 +251,60 @@ func (d *DB) CreatePairedDevice(ctx context.Context, n PairedDeviceRow) (PairedD
 	if n.Access == "" {
 		n.Access = "personal"
 	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return PairedDeviceRow{}, err
+	}
+	defer tx.Rollback(ctx)
+	dev, err := insertPairedDevice(ctx, tx, n)
+	if err != nil {
+		return PairedDeviceRow{}, err
+	}
+	return dev, tx.Commit(ctx)
+}
+
+// ApproveDevicePairing makes approval, the node and its invitations visible in
+// one commit. A concurrent daemon poll cannot claim a half-created device.
+func (d *DB) ApproveDevicePairing(ctx context.Context, id string, now time.Time, n PairedDeviceRow) (DevicePairing, PairedDeviceRow, error) {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return DevicePairing{}, PairedDeviceRow{}, err
+	}
+	defer tx.Rollback(ctx)
+	p, err := scanPairing(tx.QueryRow(ctx, decidePairingSQL, id, PairingApproved, n.NodeID, n.OwnerUserID, now.UTC(), n.WorkspaceID))
+	if errors.Is(err, ErrNotFound) {
+		err = ErrPairingNotPending
+	}
+	if err != nil {
+		return DevicePairing{}, PairedDeviceRow{}, err
+	}
+	dev, err := insertPairedDevice(ctx, tx, n)
+	if err != nil {
+		return DevicePairing{}, PairedDeviceRow{}, err
+	}
+	return p, dev, tx.Commit(ctx)
+}
+
+func insertPairedDevice(ctx context.Context, tx pgx.Tx, n PairedDeviceRow) (PairedDeviceRow, error) {
 	caps := `["local","ssh","docker","magpie","worktrees"]`
-	row := d.pool.QueryRow(ctx, `
+	row := tx.QueryRow(ctx, `
 		INSERT INTO nodes (id, workspace_id, name, hostname, os, arch, embedded, status, version,
-			capabilities, kind, owner_user_id, access, revoked_at, last_seen_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, FALSE, 'offline', '', $7::jsonb, $8, $9, $10, NULL, NOW(), NOW(), NOW())
+			capabilities, kind, owner_user_id, access, selected_members, revoked_at, last_seen_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, FALSE, 'offline', '', $7::jsonb, $8, $9, $10, $11, NULL, NOW(), NOW(), NOW())
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name, hostname = EXCLUDED.hostname, os = EXCLUDED.os, arch = EXCLUDED.arch,
-			kind = EXCLUDED.kind, owner_user_id = EXCLUDED.owner_user_id, access = EXCLUDED.access,
+			kind = EXCLUDED.kind, owner_user_id = EXCLUDED.owner_user_id, access = EXCLUDED.access, selected_members = EXCLUDED.selected_members,
 			revoked_at = NULL, updated_at = NOW()
 		RETURNING `+pairedDeviceColumns,
-		n.NodeID, n.WorkspaceID, n.Name, n.Hostname, n.OS, n.Arch, caps, n.Kind, n.OwnerUserID, n.Access)
+		n.NodeID, n.WorkspaceID, n.Name, n.Hostname, n.OS, n.Arch, caps, n.Kind, n.OwnerUserID, legacyDeviceAccess(n.Access), n.Access == DeviceSelected)
 	out, err := scanPairedDevice(row)
 	if err != nil {
 		return PairedDeviceRow{}, fmt.Errorf("create paired device: %w", err)
 	}
+	if err = replaceDeviceMembers(ctx, tx, n.NodeID, n.WorkspaceID, n.OwnerUserID, n.MemberUserIDs); err != nil {
+		return PairedDeviceRow{}, err
+	}
+	out.MemberUserIDs = n.MemberUserIDs
 	return out, nil
 }
 
@@ -296,13 +340,11 @@ func (d *DB) GetPairedDevice(ctx context.Context, nodeID string) (PairedDeviceRo
 
 // UpdatePairedDevice changes a device's name and/or access ("" keeps the current value).
 func (d *DB) UpdatePairedDevice(ctx context.Context, nodeID, name, access string) (PairedDeviceRow, error) {
-	return scanPairedDevice(d.pool.QueryRow(ctx, `
-		UPDATE nodes SET
-			name = COALESCE(NULLIF($2, ''), name),
-			access = COALESCE(NULLIF($3, ''), access),
-			updated_at = NOW()
-		WHERE id = $1 AND kind IN ('device', 'pool', 'ssh')
-		RETURNING `+pairedDeviceColumns, nodeID, name, access))
+	before, err := d.GetPairedDevice(ctx, nodeID)
+	if err != nil {
+		return PairedDeviceRow{}, err
+	}
+	return d.ConfigureDevice(ctx, before, "", name, access, nil)
 }
 
 // RevokePairedDevice marks a device revoked and offline (idempotent; keeps the first revoked_at).
@@ -328,10 +370,14 @@ func (d *DB) EnrollDesktopDevice(ctx context.Context, workspaceID, ownerUserID, 
 		LIMIT 1
 	`, workspaceID, ownerUserID, fingerprint))
 	if err == nil {
-		// Refresh metadata.
+		// Re-enrollment must not rename or otherwise reconfigure a device
+		// promoted to workspace scope. Authorization is checked before token rotation.
+		if existing.Access != "personal" {
+			return existing, nil
+		}
 		updated, upErr := scanPairedDevice(d.pool.QueryRow(ctx, `
 			UPDATE nodes SET
-				name = COALESCE(NULLIF($2, ''), name),
+				name = COALESCE(NULLIF(name, ''), $2),
 				hostname = COALESCE(NULLIF($3, ''), hostname),
 				os = COALESCE(NULLIF($4, ''), os),
 				arch = COALESCE(NULLIF($5, ''), arch),

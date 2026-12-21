@@ -19,10 +19,10 @@ import {
   toast,
 } from "@ton618/ui";
 import {
-  AccessToggle,
-  SCOPE_HINT,
+  DeviceScope,
+  PERSONAL,
   useCanShareDevices,
-  type DeviceAccess,
+  type DeviceSharing,
 } from "./device-access-controls";
 import { LineStrut } from "./machine-status";
 import { useSkeletonCount } from "./use-live-ui";
@@ -155,13 +155,13 @@ export function ApproveCodeDialog({
   const canShare = useCanShareDevices();
   const [code, setCode] = React.useState("");
   const [name, setName] = React.useState("");
-  const [access, setAccess] = React.useState<DeviceAccess>("personal");
+  const [sharing, setSharing] = React.useState<DeviceSharing>(PERSONAL);
 
   React.useEffect(() => {
     if (open) {
       setCode(initialCode);
       setName("");
-      setAccess("personal");
+      setSharing(PERSONAL);
     }
   }, [open, initialCode]);
 
@@ -171,7 +171,7 @@ export function ApproveCodeDialog({
     if (!valid) return;
     const formatted = `${normalized.slice(0, 4)}-${normalized.slice(4)}`;
     approve.mutate(
-      { id: formatted, input: { name: name.trim(), access } },
+      { id: formatted, input: { name: name.trim(), ...(canShare ? sharing : PERSONAL) } },
       {
         onSuccess: (res) => {
           toast.success(`Paired ${res?.device?.name || formatted}`);
@@ -224,16 +224,7 @@ export function ApproveCodeDialog({
               onChange={(e) => setName(e.target.value)}
             />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-caption text-muted-foreground-1">Scope</span>
-            <AccessToggle
-              value={access}
-              onChange={setAccess}
-              size="md"
-              sharedDisabled={!canShare}
-            />
-            <span className="text-micro text-muted-foreground-2">{SCOPE_HINT[access]}</span>
-          </div>
+          {canShare && <DeviceScope value={sharing} onChange={setSharing} />}
         </form>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>
@@ -293,13 +284,13 @@ function ApprovePairingDialog({
   const approve = useApprovePairing();
   const canShare = useCanShareDevices();
   const [name, setName] = React.useState("");
-  const [access, setAccess] = React.useState<DeviceAccess>("personal");
+  const [sharing, setSharing] = React.useState<DeviceSharing>(PERSONAL);
   const [confirmed, setConfirmed] = React.useState(false);
 
   React.useEffect(() => {
     if (pairing) {
       setName(pairing.requestedName || pairing.hostname);
-      setAccess(pairing.kind === "pool" ? "shared" : "personal");
+      setSharing(pairing.kind === "pool" ? { access: "shared" } : PERSONAL);
       setConfirmed(false);
     }
   }, [pairing]);
@@ -307,7 +298,7 @@ function ApprovePairingDialog({
   const handleApprove = () => {
     if (!pairing) return;
     approve.mutate(
-      { id: pairing.id, input: { name: name.trim() || pairing.hostname, access } },
+      { id: pairing.id, input: { name: name.trim() || pairing.hostname, ...(canShare ? sharing : PERSONAL) } },
       {
         onSuccess: () => {
           toast.success(`Paired ${name.trim() || pairing.hostname}`);
@@ -334,22 +325,7 @@ function ApprovePairingDialog({
             </Label>
             <Input id="pair-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-caption text-muted-foreground-1">Scope</span>
-            {pairing?.kind === "pool" ? (
-              <span className="text-caption text-foreground">Shared device</span>
-            ) : (
-              <>
-                <AccessToggle
-                  value={access}
-                  onChange={setAccess}
-                  size="md"
-                  sharedDisabled={!canShare}
-                />
-                <span className="text-micro text-muted-foreground-2">{SCOPE_HINT[access]}</span>
-              </>
-            )}
-          </div>
+          {canShare && <DeviceScope value={sharing} onChange={setSharing} />}
           <label className="flex cursor-pointer items-start gap-2 text-caption text-foreground">
             <Input
               type="checkbox"

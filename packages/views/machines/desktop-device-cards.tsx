@@ -26,7 +26,7 @@ import {
 import { useNavigation } from "../navigation";
 import { resolveThisComputerView } from "./add-device-model";
 import { AddDevicePicker } from "./add-device-picker";
-import { useCanShareDevices, type DeviceAccess } from "./device-access-controls";
+import { DeviceInvites, useCanShareDevices, type DeviceAccess } from "./device-access-controls";
 import { PairingStatus, useNewDevice, useStartThreadOnDevice } from "./device-pairing";
 
 /** Desktop download for this browser: OS from the user agent, CPU refined by client hints. */
@@ -143,6 +143,7 @@ export function ThisComputerRow({
   const desktopAuth = platform.desktopAuth;
   const devicesQuery = useDevices();
   const update = useUpdateDevice();
+  const memberUserIds = React.useContext(DeviceInvites);
   const [conn, setConn] = React.useState<PlatformDesktopConnection | null | undefined>(undefined);
   const [busy, setBusy] = React.useState(false);
   const isMac = platform.os === "macos";
@@ -176,9 +177,9 @@ export function ThisComputerRow({
         toast.error(res.error || `Couldn't add ${computer}`);
         return;
       }
-      if (access === "shared") {
+      if (access !== "personal") {
         try {
-          await update.mutateAsync({ nodeId: res.nodeId, patch: { access } });
+          await update.mutateAsync({ nodeId: res.nodeId, patch: { access, memberUserIds } });
         } catch (err) {
           toast.error(
             `Added ${computer} as Personal. ${err instanceof Error ? err.message : "Couldn't share it."}`,
@@ -239,8 +240,7 @@ export function AddDeviceDialog({
   const platform = usePlatform();
   const canShare = useCanShareDevices();
   const desktop = platform.isDesktop && Boolean(platform.desktopAuth);
-  const [watchAccess, setWatchAccess] = React.useState<DeviceAccess>("personal");
-  const fresh = useNewDevice(open, watchAccess);
+  const fresh = useNewDevice(open, "personal");
   const info = useDesktopDownloadInfo();
   const nav = useNavigation();
   const startThread = useStartThreadOnDevice(nav.push);
@@ -263,7 +263,9 @@ export function AddDeviceDialog({
         )
       }
       watcher={(access, close, way) => {
-        if (access !== watchAccess) queueMicrotask(() => setWatchAccess(access));
+        if (way === "desktop" && !desktop && fresh?.access === "personal" && access !== "personal") {
+          return <ConfirmDesktopShare device={fresh} access={access} onClose={close} />;
+        }
         return (
           <PairingStatus
             device={fresh}
@@ -307,6 +309,28 @@ function AnotherComputerLine({ url, name }: { url?: string; name?: string }): Re
       >
         {copied ? "Link copied" : "Copy link"}
       </SetupStateAction>
+    </div>
+  );
+}
+
+// A browser download cannot carry an enrollment ID. Confirm the actual device
+// before promotion so another concurrent enrollment can never be silently shared.
+function ConfirmDesktopShare({ device, access, onClose }: {
+  device: import("@ton618/core").PairedDevice;
+  access: DeviceAccess;
+  onClose: () => void;
+}) {
+  const update = useUpdateDevice();
+  const memberUserIds = React.useContext(DeviceInvites);
+  return (
+    <div className="flex flex-col gap-2 text-caption">
+      <span>Share {device.name} with {access === "selected" ? "the selected people" : "everyone in the workspace"}?</span>
+      <div className="flex items-center gap-2">
+        <Button variant="plate" size="sm" disabled={update.isPending}
+          onClick={() => update.mutate({ nodeId: device.nodeId, patch: { access, memberUserIds } },
+            { onError: (err) => toast.error(err.message) })}>Share device</Button>
+        <Button variant="ghost" size="sm" disabled={update.isPending} onClick={onClose}>Keep personal</Button>
+      </div>
     </div>
   );
 }

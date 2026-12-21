@@ -20,7 +20,7 @@ apps/site/components/site/hero-app/app-window.tsx 755
 apps/site/components/site/mini-ui.tsx 657
 packages/core/protocol/targets.ts 663
 packages/core/queries/issues.ts 683
-packages/core/queries/machines.ts 689
+packages/core/queries/machines.ts 674
 packages/core/stores/thread-stream-store.test.ts 1495
 packages/ui/components/widgets/effort-slider.tsx 646
 packages/ui/icons/file-type-icons.tsx 676
@@ -70,7 +70,6 @@ server/internal/api/handlers_automations.go 956
 server/internal/api/handlers_captains.go 886
 server/internal/api/handlers_cloud.go 847
 server/internal/api/handlers_cloud_shell.go 736
-server/internal/api/handlers_devices.go 925
 server/internal/api/handlers_drive.go 775
 server/internal/api/handlers_git.go 673
 server/internal/api/handlers_github_auth.go 830
