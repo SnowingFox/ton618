@@ -154,6 +154,7 @@ export function TurnSteerBlockRow({
         origin={steerOrigin}
         timestamp={timestamp}
         timestampTooltip={timestampTooltip}
+        timestampIso={steer.createdAt || undefined}
       >
         <div
           data-slot="turn-steer-message"

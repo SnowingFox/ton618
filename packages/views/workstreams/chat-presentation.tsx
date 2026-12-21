@@ -249,11 +249,13 @@ function SenderLine({
   origin,
   timestamp,
   timestampTooltip,
+  timestampIso,
 }: {
   person: ChatPerson;
   origin?: { via: "lark" | "slack" | ""; where?: string };
   timestamp?: string;
   timestampTooltip?: string;
+  timestampIso?: string;
 }) {
   return (
     <div
@@ -263,13 +265,14 @@ function SenderLine({
       <span className="min-w-0 truncate font-medium text-muted-foreground-2">{person.name}</span>
       {origin && <MessageOriginMark via={origin.via} where={origin.where} />}
       {timestamp && (
-        <span
+        <time
           data-slot="chat-timestamp"
+          dateTime={timestampIso}
           title={timestampTooltip || timestamp}
-          className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 group-focus-within/chatmsg:opacity-100 group-data-[revealed=true]/chatmsg:opacity-100"
+          className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 group-focus-within/chatmsg:opacity-100 group-data-[revealed=true]/chatmsg:opacity-100 group-has-[[data-open=true]]/chatmsg:opacity-100"
         >
           {timestamp}
-        </span>
+        </time>
       )}
     </div>
   );
@@ -289,6 +292,7 @@ export function ChatHumanMessage({
   origin,
   timestamp,
   timestampTooltip,
+  timestampIso,
   children,
   actions,
   reactions,
@@ -297,6 +301,7 @@ export function ChatHumanMessage({
   origin?: { via: "lark" | "slack" | ""; where?: string };
   timestamp?: string;
   timestampTooltip?: string;
+  timestampIso?: string;
   children: React.ReactNode;
   actions?: React.ReactNode;
   reactions?: React.ReactNode;
@@ -321,7 +326,7 @@ export function ChatHumanMessage({
           )}
           <div
             data-slot="chat-bubble-anchor"
-            className="relative w-fit max-w-[77%]"
+            className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-end"
             {...bubbleTouchProps}
           >
             {children}
@@ -347,6 +352,7 @@ export function ChatHumanMessage({
           origin={origin}
           timestamp={timestamp}
           timestampTooltip={timestampTooltip}
+          timestampIso={timestampIso}
         />
       </div>
       <span className="col-start-1 row-start-2 flex w-6 self-end pb-0.5">
@@ -359,7 +365,7 @@ export function ChatHumanMessage({
       <div className="col-start-2 row-start-2 flex min-w-0 flex-col items-start">
         <div
           data-slot="chat-bubble-anchor"
-          className="relative w-fit max-w-[77%]"
+          className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-start"
           {...bubbleTouchProps}
         >
           {children}
@@ -374,7 +380,7 @@ export function ChatHumanMessage({
 /** The bubble style of a human chat message. */
 export function chatBubbleClass(mine: boolean): string {
   return cn(
-    "min-w-0 max-w-full rounded-2xl px-2.5 py-1.5 text-[13px] leading-[1.55]",
+    "w-fit min-w-0 max-w-full rounded-2xl px-2.5 py-1.5 text-[13px] leading-[1.55]",
     mine
       ? "rounded-br-md bg-chat-bubble-mine text-chat-bubble-mine-foreground"
       : "rounded-bl-md bg-secondary/80 text-foreground",
@@ -391,6 +397,7 @@ export function ChatCaptainColumn({
   showInlineThinking = false,
   timestamp,
   timestampTooltip,
+  timestampIso,
   children,
 }: {
   room: ChatRoom;
@@ -399,6 +406,7 @@ export function ChatCaptainColumn({
   showInlineThinking?: boolean;
   timestamp?: string;
   timestampTooltip?: string;
+  timestampIso?: string;
   children: React.ReactNode;
 }) {
   const { revealed, containerRef, bubbleTouchProps } = useTouchReveal();
@@ -419,13 +427,14 @@ export function ChatCaptainColumn({
           <span className="font-medium text-muted-foreground-2">{room.captain.name}</span>
           {working && showInlineThinking && <ChatThinkingInline />}
           {!working && timestamp && (
-            <span
+            <time
               data-slot="chat-timestamp"
+              dateTime={timestampIso}
               title={timestampTooltip || timestamp}
-              className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatrow:opacity-100 group-focus-within/chatrow:opacity-100 group-data-[revealed=true]/chatrow:opacity-100"
+              className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatrow:opacity-100 group-focus-within/chatrow:opacity-100 group-data-[revealed=true]/chatrow:opacity-100 group-has-[[data-open=true]]/chatrow:opacity-100"
             >
               {timestamp}
-            </span>
+            </time>
           )}
         </div>
         <span className="col-start-1 row-start-2 flex w-6 self-end pb-0.5">

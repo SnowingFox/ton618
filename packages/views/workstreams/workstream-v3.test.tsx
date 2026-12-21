@@ -396,7 +396,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(otherHtml).toContain("rounded-(--radius-inner)");
     expect(otherHtml).toContain('data-slot="person-face"');
     expect(otherHtml).toContain("Ben Okafor");
-    expect(otherHtml).toContain('data-slot="chat-timestamp"');
+    expect(otherHtml).toContain('<time data-slot="chat-timestamp"');
     expect(otherHtml).toContain("opacity-0");
   });
 
@@ -420,7 +420,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(settledHtml).toContain("width:24px;height:24px");
     expect(settledHtml).not.toContain("shadow-[inset_0_0_0_0.5px");
     expect(settledHtml).toContain("Billing v2");
-    expect(settledHtml).toContain('data-slot="chat-timestamp"');
+    expect(settledHtml).toContain('<time data-slot="chat-timestamp"');
     expect(settledHtml).toContain("opacity-0");
 
     const thinkingHtml = renderWithProviders(
@@ -525,8 +525,14 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(chatHtml).toContain("px-2.5 py-1.5");
     expect(chatHtml).toContain('data-slot="chat-answer"');
     expect(chatHtml).toContain('data-slot="chat-message-actions"');
+    expect(chatHtml).toContain('data-bubble-actions="true"');
+    expect(chatHtml).toContain("sm:left-full sm:pl-1");
+    expect(chatHtml).toContain("sm:right-full sm:justify-end sm:pr-1");
+    expect(chatHtml).toContain("sm:*:sticky");
+    expect(chatHtml).toContain("md:*:top-(--scroll-fade-ramp,32px)");
     expect(chatHtml).toContain("sm:opacity-0");
     expect(chatHtml).toContain("max-sm:hidden");
+    expect(chatHtml).not.toContain("bg-popover/95");
     // No permanent copy footer under messages in chat layout
     expect(chatHtml).not.toContain('aria-label="Copy response"');
 

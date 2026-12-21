@@ -241,6 +241,8 @@ export function TurnSegmentStream({
         const segHasAnswer = Boolean(
           segHasFinalAnswer || segHasVisiblePureText || segHasVisibleLiftedText,
         );
+        const segEndIso =
+          seg.endedAtMs !== undefined ? new Date(seg.endedAtMs).toISOString() : undefined;
         const segMeta: WorkstreamTurnMeta =
           room && !isLastSegment
             ? {
@@ -249,14 +251,12 @@ export function TurnSegmentStream({
                 showInlineThinking: false,
                 humanTime: chatMeta.humanTime,
                 humanTimeFull: chatMeta.humanTimeFull,
+                humanTimeIso: chatMeta.humanTimeIso,
                 assistantTime:
-                  (seg.endedAtMs !== undefined
-                    ? formatChatTime(new Date(seg.endedAtMs).toISOString())
-                    : "") || chatMeta.assistantTime,
+                  (segEndIso ? formatChatTime(segEndIso) : "") || chatMeta.assistantTime,
                 assistantTimeFull:
-                  (seg.endedAtMs !== undefined
-                    ? formatChatTimeFull(new Date(seg.endedAtMs).toISOString())
-                    : "") || chatMeta.assistantTimeFull,
+                  (segEndIso ? formatChatTimeFull(segEndIso) : "") || chatMeta.assistantTimeFull,
+                assistantTimeIso: segEndIso ?? chatMeta.assistantTimeIso,
               }
             : room
               ? deriveWorkstreamTurnMeta({

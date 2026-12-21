@@ -53,14 +53,18 @@ export interface ChatMessageActionsProps {
   captainName?: string;
   timestamp?: string;
   timestampTooltip?: string;
+  /** ISO-8601 timestamp for semantic `<time dateTime>`. */
+  timestampIso?: string;
   /** Render the hover timestamp inside the action row (e.g. for right-aligned user messages without a name line). */
   showTimestamp?: boolean;
 }
 
 /**
- * Capy-style hover/focus/tap actions attached to a bubble's top-right edge: React, Reply, Copy,
- * (Edit), More. Hidden at rest on both desktop and touch; revealed on hover, focus, open popup,
- * or touch tap/long-press without overlapping the next message (TON-242).
+ * Capy-style borderless side-mounted sticky hover actions attached beside a chat bubble (TON-315):
+ * - Left-aligned captain/teammate bubbles: right-side sticky rail with React, Reply, Copy, More.
+ * - Right-aligned own bubbles: left-side sticky rail with Reply, Copy, (Edit), More + inline `<time>`.
+ * Hidden at rest on both desktop and touch; revealed on hover, keyboard focus, open popup, or
+ * mobile tap/long-press without overlapping adjacent messages or causing horizontal overflow.
  */
 export function ChatMessageActions({
   threadId,
@@ -74,6 +78,7 @@ export function ChatMessageActions({
   captainName,
   timestamp,
   timestampTooltip,
+  timestampIso,
   showTimestamp = false,
 }: ChatMessageActionsProps): React.JSX.Element {
   const restoreDraft = useComposerStore((state) => state.restoreDraft);
@@ -98,7 +103,7 @@ export function ChatMessageActions({
     return out;
   }, [reactionsQuery.data?.reactions, messageKey, viewerId]);
   const isPendingTurn = isOptimisticTurnId(turnId);
-  const canReact = !readOnly && !isPendingTurn;
+  const canReact = !readOnly && !isPendingTurn && !isMine;
   const popupOpen = reactOpen || menuOpen;
 
   const toggleReaction = (emoji: string) => {
@@ -138,109 +143,75 @@ export function ChatMessageActions({
 
   const timestampNode =
     showTimestamp && timestamp ? (
-      <span
+      <time
         data-slot="chat-action-timestamp"
+        dateTime={timestampIso}
         title={timestampTooltip || timestamp}
-        className="px-1 text-micro text-muted-foreground-3 tabular-nums whitespace-nowrap"
+        className="px-1 text-micro text-muted-foreground-3 tabular-nums whitespace-nowrap select-none"
       >
         {timestamp}
-      </span>
+      </time>
     ) : null;
 
   return (
-    <div
-      data-slot="chat-message-actions"
-      data-open={popupOpen ? "true" : undefined}
-      className={cn(
-        "z-10 shrink-0 items-center transition-opacity duration-150",
-        // Mobile / touch: inline below the bubble only when tapped/focused
-        "max-sm:hidden max-sm:mt-1 max-sm:group-data-[revealed=true]/chatmsg:flex max-sm:focus-within:flex max-sm:data-[open=true]:flex",
-        // Desktop: attached to the bubble's top-right edge with a 4px hover bridge (pb-1),
-        // never covering bubble text or overlapping the next message below.
-        "sm:absolute sm:right-0 sm:bottom-full sm:flex sm:pb-1 sm:opacity-0 sm:pointer-events-none",
-        "group-hover/chatmsg:opacity-100 group-hover/chatmsg:pointer-events-auto",
-        "group-focus-within/chatmsg:opacity-100 group-focus-within/chatmsg:pointer-events-auto",
-        "group-data-[revealed=true]/chatmsg:opacity-100 group-data-[revealed=true]/chatmsg:pointer-events-auto",
-        "data-[open=true]:opacity-100 data-[open=true]:pointer-events-auto",
-      )}
-    >
-      <div className="flex items-center gap-0.5 rounded-lg border-[0.5px] border-border-2 bg-popover/95 px-1 py-0.5 shadow-plate backdrop-blur-xs">
-        {isMine && timestampNode}
+    <>
+      <div
+        data-slot="chat-message-actions"
+        data-bubble-actions="true"
+        data-open={popupOpen ? "true" : undefined}
+        className={cn(
+          "z-10 flex w-max items-start transition-opacity duration-150",
+          // Mobile / touch (< sm): revealed inline below the bubble without horizontal overflow.
+          "max-sm:hidden max-sm:mt-1 max-sm:w-auto max-sm:max-w-full max-sm:group-data-[revealed=true]/chatmsg:flex max-sm:focus-within:flex max-sm:data-[open=true]:flex",
+          isMine ? "max-sm:justify-end" : "max-sm:justify-start",
+          // Desktop (sm+): Capy borderless side-mounted sticky rail (no border, bg-popover, or shadow).
+          "sm:pointer-events-none sm:absolute sm:inset-y-0 sm:flex sm:opacity-0",
+          "sm:*:pointer-events-auto sm:*:sticky sm:*:top-0 md:*:top-(--scroll-fade-ramp,32px)",
+          isMine ? "sm:right-full sm:justify-end sm:pr-1" : "sm:left-full sm:pl-1",
+          "group-hover/chatmsg:opacity-100",
+          "group-focus-within/chatmsg:opacity-100",
+          "group-data-[revealed=true]/chatmsg:opacity-100",
+          "data-[open=true]:opacity-100",
+        )}
+      >
+        <div className="flex items-center gap-0.5 py-1 max-sm:flex-wrap max-sm:py-0">
+          {canReact ? (
+            <Popover open={reactOpen} onOpenChange={setReactOpen}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="React to message"
+                    title="React"
+                    className="text-muted-foreground-2 hover:text-foreground"
+                  />
+                }
+              >
+                <SmilePlus aria-hidden="true" />
+              </PopoverTrigger>
+              <PopoverContent
+                className="w-auto flex-row gap-1 p-1.5 flat-overlay"
+                align={isMine ? "end" : "start"}
+              >
+                {EMOJIS.map((emoji) => (
+                  <Button
+                    key={emoji}
+                    type="button"
+                    aria-label={`React ${emoji}`}
+                    size="icon-xs"
+                    variant={myEmojis.has(emoji) ? "secondary" : "ghost"}
+                    className="text-[13px]"
+                    onClick={() => toggleReaction(emoji)}
+                  >
+                    <span aria-hidden="true">{emoji}</span>
+                  </Button>
+                ))}
+              </PopoverContent>
+            </Popover>
+          ) : null}
 
-        {canReact ? (
-          <Popover open={reactOpen} onOpenChange={setReactOpen}>
-            <PopoverTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="React to message"
-                  title="React"
-                  className="text-muted-foreground-2 hover:text-foreground"
-                />
-              }
-            >
-              <SmilePlus aria-hidden="true" />
-            </PopoverTrigger>
-            <PopoverContent
-              className="w-auto flex-row gap-1 p-1.5 flat-overlay"
-              align={isMine ? "end" : "start"}
-            >
-              {EMOJIS.map((emoji) => (
-                <Button
-                  key={emoji}
-                  type="button"
-                  aria-label={`React ${emoji}`}
-                  size="icon-xs"
-                  variant={myEmojis.has(emoji) ? "secondary" : "ghost"}
-                  className="text-[13px]"
-                  onClick={() => toggleReaction(emoji)}
-                >
-                  <span aria-hidden="true">{emoji}</span>
-                </Button>
-              ))}
-            </PopoverContent>
-          </Popover>
-        ) : null}
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Reply to message"
-                onClick={reply}
-                className="text-muted-foreground-2 hover:text-foreground"
-              />
-            }
-          >
-            <Reply aria-hidden="true" />
-          </TooltipTrigger>
-          <TooltipContent side="top">Reply</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Copy message"
-                onClick={() => void copyMessage()}
-                className="text-muted-foreground-2 hover:text-foreground"
-              />
-            }
-          >
-            {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-          </TooltipTrigger>
-          <TooltipContent side="top">{copied ? "Copied" : "Copy"}</TooltipContent>
-        </Tooltip>
-
-        {!readOnly && isMine && onEdit ? (
           <Tooltip>
             <TooltipTrigger
               render={
@@ -248,66 +219,104 @@ export function ChatMessageActions({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label="Edit message"
-                  onClick={onEdit}
+                  aria-label="Reply to message"
+                  onClick={reply}
                   className="text-muted-foreground-2 hover:text-foreground"
                 />
               }
             >
-              <Pencil aria-hidden="true" />
+              <Reply aria-hidden="true" />
             </TooltipTrigger>
-            <TooltipContent side="top">Edit</TooltipContent>
+            <TooltipContent side="top">Reply</TooltipContent>
           </Tooltip>
-        ) : null}
 
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label="More message actions"
-                title="More"
-                className="text-muted-foreground-2 hover:text-foreground"
-              />
-            }
-          >
-            <Ellipsis aria-hidden="true" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align={isMine ? "end" : "start"} className="w-44 flat-overlay">
-            <DropdownMenuItem onClick={reply}>
-              <Reply className="size-3.5" />
-              Reply
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void copyMessage()}>
-              <Copy className="size-3.5" />
-              Copy message
-            </DropdownMenuItem>
-            {!readOnly && isMine && onEdit ? (
-              <DropdownMenuItem onClick={onEdit}>
-                <Pencil className="size-3.5" />
-                Edit message
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem onClick={() => void copyLink()}>
-              <Copy className="size-3.5" />
-              Copy link
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void copyId()}>
-              <Hash className="size-3.5" />
-              Copy message ID
-            </DropdownMenuItem>
-            {canViewTrace ? (
-              <DropdownMenuItem onClick={() => setTraceOpen(true)}>
-                <Activity className="size-3.5" />
-                View trace
-              </DropdownMenuItem>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Copy message"
+                  onClick={() => void copyMessage()}
+                  className="text-muted-foreground-2 hover:text-foreground"
+                />
+              }
+            >
+              {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+            </TooltipTrigger>
+            <TooltipContent side="top">{copied ? "Copied" : "Copy"}</TooltipContent>
+          </Tooltip>
 
-        {!isMine && timestampNode}
+          {!readOnly && isMine && onEdit ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Edit message"
+                    onClick={onEdit}
+                    className="text-muted-foreground-2 hover:text-foreground"
+                  />
+                }
+              >
+                <Pencil aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent side="top">Edit</TooltipContent>
+            </Tooltip>
+          ) : null}
+
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="More message actions"
+                  title="More"
+                  className="text-muted-foreground-2 hover:text-foreground"
+                />
+              }
+            >
+              <Ellipsis aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align={isMine ? "end" : "start"} className="w-44 flat-overlay">
+              <DropdownMenuItem onClick={reply}>
+                <Reply className="size-3.5" />
+                Reply
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void copyMessage()}>
+                <Copy className="size-3.5" />
+                Copy message
+              </DropdownMenuItem>
+              {!readOnly && isMine && onEdit ? (
+                <DropdownMenuItem onClick={onEdit}>
+                  <Pencil className="size-3.5" />
+                  Edit message
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuItem onClick={() => void copyLink()}>
+                <Copy className="size-3.5" />
+                Copy link
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void copyId()}>
+                <Hash className="size-3.5" />
+                Copy message ID
+              </DropdownMenuItem>
+              {canViewTrace ? (
+                <DropdownMenuItem onClick={() => setTraceOpen(true)}>
+                  <Activity className="size-3.5" />
+                  View trace
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {timestampNode}
+        </div>
       </div>
 
       <ChatTraceDialog
@@ -319,6 +328,6 @@ export function ChatMessageActions({
         open={traceOpen}
         onOpenChange={setTraceOpen}
       />
-    </div>
+    </>
   );
 }
