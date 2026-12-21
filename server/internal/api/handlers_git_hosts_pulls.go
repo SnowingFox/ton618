@@ -242,8 +242,21 @@ func (s *Server) writeGitHostError(w http.ResponseWriter, err error) {
 	case errors.Is(err, githost.ErrInvalidURL):
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid git repository URL")
 	case errors.Is(err, githost.ErrBlockedHost):
-		writeError(w, http.StatusBadRequest, "blocked_host",
-			"This git host resolves to a private network address and is blocked by network policy. Ask your server operator to allow it via TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS.")
+		reason, eligible := githost.ClassifyBlockedError(err)
+		switch {
+		case eligible:
+			writeError(w, http.StatusBadRequest, "blocked_host",
+				"This git host resolves to a private network address and is blocked by network policy. Ask your server operator to allow it via TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS.")
+		case reason == "redirect":
+			writeError(w, http.StatusBadRequest, "blocked_host",
+				"This git host redirected to a disallowed destination or downgraded from HTTPS and was refused by network policy.")
+		case reason == "permanent":
+			writeError(w, http.StatusBadRequest, "blocked_host",
+				"This git host resolves to a loopback, link-local, or metadata address that is permanently blocked by network policy.")
+		default:
+			writeError(w, http.StatusBadRequest, "blocked_host",
+				"This git host address is blocked by network policy.")
+		}
 	case errors.Is(err, githost.ErrSandboxTokenNotAllowed):
 		writeError(w, http.StatusForbidden, "sandbox_token_disallowed", githost.ErrSandboxTokenNotAllowed.Error())
 	case errors.Is(err, githost.ErrAuthRequired):

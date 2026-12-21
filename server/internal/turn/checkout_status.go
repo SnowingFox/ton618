@@ -313,12 +313,7 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 	r.mergeBuildLocked(r.cur)
 	r.cur.UpdatedAt = now.Format(time.RFC3339Nano)
 	r.cur.ElapsedMS = now.Sub(r.started).Milliseconds()
-	snap := *r.cur
-	if snap.Percent != nil {
-		v := *snap.Percent
-		snap.Percent = &v
-	}
-	snap.Steps = cloneCheckoutSteps(r.cur.Steps)
+	snap := cloneCheckoutStatusSnapshot(*r.cur)
 	persist := snap.Phase != r.persistedPh || now.Sub(r.persistedAt) >= checkoutStatusPersistEvery
 	if persist {
 		r.persistedPh, r.persistedAt = snap.Phase, now
@@ -743,6 +738,8 @@ func (r *checkoutReporter) cloudStep(id, label, status, detail, command, line st
 				s.StartedAt = nowStr
 				r.stepStarted[id] = now
 			}
+			// Clear any stale percentage from a prior phase or attempt whenever a step starts/switches (L3).
+			s.Percent = nil
 			s.Status = status
 		case protocol.CheckoutStepSkipped:
 			s.Status, s.Percent, s.CompletedAt, s.DurationMS = status, nil, nowStr, 0

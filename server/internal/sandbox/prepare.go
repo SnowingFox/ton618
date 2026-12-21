@@ -112,10 +112,17 @@ func (s *Service) EnsureHarness(ctx context.Context, st *Started, harness string
 // install and checks it runs. Prints "present" or "installed"; exit 4 = no npm, 5 = install
 // failed, 6 = installed but not runnable.
 func harnessScript(bin, install string) string {
-	return `find_bin() { command -v ` + bin + ` >/dev/null 2>&1 && return 0; [ -x /usr/local/bin/` + bin + ` ] && return 0
-  [ -x "$HOME/.local/bin/` + bin + `" ] && { ln -sf "$HOME/.local/bin/` + bin + `" /usr/local/bin/` + bin + ` 2>/dev/null || true; return 0; }
-  p=$(npm prefix -g 2>/dev/null) && [ -x "$p/bin/` + bin + `" ] && { ln -sf "$p/bin/` + bin + `" /usr/local/bin/` + bin + `; return 0; }
-  return 1; }
+	return `find_bin() {
+  if command -v ` + bin + ` >/dev/null 2>&1; then return 0; fi
+  if [ -f /usr/local/bin/` + bin + ` ] && [ -x /usr/local/bin/` + bin + ` ]; then return 0; fi
+  if [ -f "$HOME/.local/bin/` + bin + `" ] && [ -x "$HOME/.local/bin/` + bin + `" ]; then
+    ln -sf "$HOME/.local/bin/` + bin + `" /usr/local/bin/` + bin + ` && [ -f /usr/local/bin/` + bin + ` ] && [ -x /usr/local/bin/` + bin + ` ] && return 0
+  fi
+  p=$(npm prefix -g 2>/dev/null) && [ -f "$p/bin/` + bin + `" ] && [ -x "$p/bin/` + bin + `" ] && {
+    ln -sf "$p/bin/` + bin + `" /usr/local/bin/` + bin + ` && [ -f /usr/local/bin/` + bin + ` ] && [ -x /usr/local/bin/` + bin + ` ] && return 0
+  }
+  return 1
+}
 if find_bin; then echo present; exit 0; fi
 command -v npm >/dev/null 2>&1 || { echo "npm is not in this template" >&2; exit 4; }
 ` + install + ` >/tmp/ton618-harness-install.log 2>&1 || { tail -n 5 /tmp/ton618-harness-install.log >&2; exit 5; }

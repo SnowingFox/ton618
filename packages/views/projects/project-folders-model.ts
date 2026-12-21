@@ -112,9 +112,10 @@ export function findDirEntryByPath<T extends { path: string }>(
 }
 
 /**
- * Resolve what confirming the machine folder picker would select, enforcing Git-repo-only selection.
- * Returns `paths` when selection is allowed, or `null` when nothing valid (isGitRepo === true)
- * is picked or browsed.
+ * Resolve what confirming the machine folder picker would select.
+ * When `gitOnly` is true (new machine-folder project creation, M6/M7), enforces verified
+ * Git-repository-only selection (`isGitRepo === true`). When `gitOnly` is false (locating,
+ * mapping, or repairing legacy plain-folder projects), allows any existing folder.
  */
 export function resolveGitOnlyFolderSelection(input: {
   picks: readonly string[];
@@ -122,8 +123,11 @@ export function resolveGitOnlyFolderSelection(input: {
   activeRow?: { path: string; isGitRepo?: boolean } | "up";
   browsedDir: string;
   browsedIsGitRepo: boolean;
+  /** True for new machine-folder project creation; false for legacy locate/add/location repair. */
+  gitOnly?: boolean;
   isTaken?: (path: string) => boolean;
 }): { paths: string[]; labelTarget: string } | null {
+  const requireGit = input.gitOnly ?? true;
   if (input.picks.length > 0) {
     return {
       paths: [...input.picks],
@@ -132,13 +136,13 @@ export function resolveGitOnlyFolderSelection(input: {
   }
   const active = input.activeRow;
   if (input.filter && active && active !== "up") {
-    if (!isSelectableGitFolder(active) || input.isTaken?.(active.path)) {
+    if ((requireGit && !isSelectableGitFolder(active)) || input.isTaken?.(active.path)) {
       return null;
     }
     return { paths: [active.path], labelTarget: active.path };
   }
   const cleanDir = input.browsedDir.replace(/\/+$/, "") || "/";
-  if (!input.browsedIsGitRepo || input.isTaken?.(cleanDir)) {
+  if ((requireGit && !input.browsedIsGitRepo) || input.isTaken?.(cleanDir)) {
     return null;
   }
   return { paths: [cleanDir], labelTarget: cleanDir };

@@ -2,6 +2,7 @@ package githost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,6 +12,15 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/netguard"
+)
+
+// Specific blocked-host reasons (all wrap ErrBlockedHost so callers checking ErrBlockedHost keep
+// working while UI/probe responses only recommend TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS when an
+// allowlist entry can actually permit the destination).
+var (
+	ErrBlockedRedirect         = fmt.Errorf("%w: redirect refused", ErrBlockedHost)
+	ErrBlockedPermanentAddress = fmt.Errorf("%w: loopback, link-local, or metadata address is permanently blocked", ErrBlockedHost)
+	ErrBlockedPrivateAddress   = fmt.Errorf("%w: private network address requires operator allowlist", ErrBlockedHost)
 )
 
 // DialPolicy controls which network destinations server-side HTTP calls to self-hosted git hosts
@@ -75,6 +85,70 @@ func (p DialPolicy) AllowsPrivateHost(host string) bool {
 	return false
 }
 
+// AllowsProbePort enforces an explicit destination port policy for server-side HTTPS probes:
+// standard HTTPS port 443 is always allowed; alternate HTTPS ports (8443, 4443, 9443) are allowed
+// only for explicitly allowlisted private hosts; arbitrary service ports (e.g. 22, 6379) are refused.
+func (p DialPolicy) AllowsProbePort(hostWithPort string) bool {
+	if p.AllowAllForTests {
+		return true
+	}
+	h := strings.ToLower(strings.TrimSpace(hostWithPort))
+	_, port, err := net.SplitHostPort(h)
+	if err != nil || port == "" || port == "443" {
+		return true
+	}
+	if !p.AllowsPrivateHost(h) {
+		return false
+	}
+	switch port {
+	case "8443", "4443", "9443":
+		return true
+	default:
+		return false
+	}
+}
+
+// ClassifyBlockedError distinguishes allowlist-eligible private-network addresses (RFC1918, ULA,
+// CGNAT) from permanently prohibited addresses (loopback, link-local/metadata, unspecified) and
+// refused redirects.
+func ClassifyBlockedError(err error) (reason string, allowlistEligible bool) {
+	switch {
+	case errors.Is(err, ErrBlockedRedirect):
+		return "redirect", false
+	case errors.Is(err, ErrBlockedPermanentAddress):
+		return "permanent", false
+	case errors.Is(err, ErrBlockedPrivateAddress):
+		return "private", true
+	case errors.Is(err, netguard.ErrBlockedAddress):
+		if addr, ok := extractBlockedAddr(err.Error()); ok && isAllowedPrivateOrPublic(addr) {
+			return "private", true
+		}
+		return "permanent", false
+	case errors.Is(err, ErrBlockedHost):
+		return "policy", false
+	default:
+		return "", false
+	}
+}
+
+// extractBlockedAddr parses the "(ip)" or "(ip:port)" suffix netguard appends to ErrBlockedAddress.
+func extractBlockedAddr(msg string) (netip.Addr, bool) {
+	open := strings.LastIndexByte(msg, '(')
+	closeIdx := strings.LastIndexByte(msg, ')')
+	if open < 0 || closeIdx <= open+1 {
+		return netip.Addr{}, false
+	}
+	raw := strings.TrimSpace(msg[open+1 : closeIdx])
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return addr, true
+}
+
 // NewTransport returns the appropriate http.Transport for targetHost under p.
 // Callers should reuse long-lived transports rather than calling this per request.
 func (p DialPolicy) NewTransport(targetHost string) *http.Transport {
@@ -110,13 +184,13 @@ func (p DialPolicy) NewHTTPClientWithTransport(targetHost string, timeout time.D
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
-				return fmt.Errorf("%w: too many redirects", ErrBlockedHost)
+				return fmt.Errorf("%w: too many redirects", ErrBlockedRedirect)
 			}
 			if !allowHTTP && !strings.EqualFold(req.URL.Scheme, "https") {
-				return fmt.Errorf("%w: redirect scheme downgrade to %s refused", ErrBlockedHost, req.URL.Scheme)
+				return fmt.Errorf("%w: redirect scheme downgrade to %s refused", ErrBlockedRedirect, req.URL.Scheme)
 			}
 			if canonicalHostPort(req.URL.Host) != wantHostPort {
-				return fmt.Errorf("%w: cross-host redirect to %s refused", ErrBlockedHost, req.URL.Host)
+				return fmt.Errorf("%w: cross-host redirect to %s refused", ErrBlockedRedirect, req.URL.Host)
 			}
 			return nil
 		},
@@ -148,11 +222,11 @@ func newPrivateAllowedTransport() *http.Transport {
 		Control: func(_, address string, _ syscall.RawConn) error {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
-				return fmt.Errorf("%w (%s)", ErrBlockedHost, address)
+				return fmt.Errorf("%w (%s)", ErrBlockedPermanentAddress, address)
 			}
 			addr, err := netip.ParseAddr(host)
 			if err != nil || !isAllowedPrivateOrPublic(addr) {
-				return fmt.Errorf("%w (%s)", ErrBlockedHost, host)
+				return fmt.Errorf("%w (%s)", ErrBlockedPermanentAddress, host)
 			}
 			return nil
 		},

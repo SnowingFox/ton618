@@ -126,44 +126,147 @@ export function filterByLabel<T extends { label: string }>(rows: readonly T[], q
 /* Git URLs                                                                    */
 /* -------------------------------------------------------------------------- */
 
-const HTTPS_GIT = /^https?:\/\/(?:[^/@\s]+@)?([^/\s:]+(?::\d+)?)\/([^\s]+?)\/?$/i;
-const SSH_SCHEME_GIT = /^ssh:\/\/(?:[^@/\s]+@)?([^/\s:]+)(?::\d+)?\/([^\s]+?)\/?$/i;
-const SCP_GIT = /^[\w.-]+@([\w.-]+):([^\s]+?)\/?$/;
+const HTTPS_GIT_STRICT = /^https:\/\/([^/@\s:?#]+(?::\d+)?)\/([^\s?#]+?)\/?$/i;
+const HTTPS_GIT_DISPLAY = /^https?:\/\/(?:[^/@\s]+@)?([^/\s:?#]+(?::\d+)?)\/([^\s?#]+?)\/?$/i;
+const SSH_SCHEME_GIT = /^ssh:\/\/(?:([^@/\s:]+)@)?([^/\s:?#]+)(?::(\d+))?\/([^\s?#]+?)\/?$/i;
+const SCP_GIT = /^(?:[\w.-]+@)?([\w.-]+):([^\s?#]+?)\/?$/;
+const SCP_GIT_STRICT = /^[\w.-]+@([\w.-]+):([^\s?#]+?)\/?$/;
 
 interface ParsedGitUrl {
+  scheme: "https" | "ssh" | "scp";
   host: string;
+  /** Non-default port when present (omitted for https:443). */
+  port?: string;
   /** Repository path without a leading slash or trailing .git: "owner/repo" or "group/sub/repo". */
   path: string;
 }
 
-function parseGitUrl(raw: string): ParsedGitUrl | null {
+function hasControlOrUnsafe(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return /[\\\s]/.test(s) || s.startsWith("-") || /^[a-z][a-z0-9+.-]*::/i.test(s);
+}
+
+function parseGitUrlStrict(raw: string): ParsedGitUrl | null {
+  const text = raw.trim();
+  if (!text || hasControlOrUnsafe(text) || /[?#]/.test(text)) return null;
+
+  const httpsMatch = HTTPS_GIT_STRICT.exec(text);
+  if (httpsMatch) {
+    const rawHost = httpsMatch[1]!.toLowerCase();
+    const [hostname, port] = rawHost.includes(":") ? rawHost.split(":", 2) : [rawHost, ""];
+    if (!hostname) return null;
+    if (port) {
+      const p = Number(port);
+      if (!Number.isInteger(p) || p < 1 || p > 65535) return null;
+    }
+    const path = httpsMatch[2]!.replace(/^\/+/, "").replace(/\.git$/i, "");
+    if (!path || path.includes("..")) return null;
+    const normPort = port && port !== "443" ? port : undefined;
+    return {
+      scheme: "https",
+      host: normPort ? `${hostname}:${normPort}` : hostname,
+      port: normPort,
+      path,
+    };
+  }
+
+  const sshMatch = SSH_SCHEME_GIT.exec(text);
+  if (sshMatch) {
+    const hostname = sshMatch[2]!.toLowerCase();
+    const port = sshMatch[3] || undefined;
+    if (port) {
+      const p = Number(port);
+      if (!Number.isInteger(p) || p < 1 || p > 65535) return null;
+    }
+    const path = sshMatch[4]!.replace(/^\/+/, "").replace(/\.git$/i, "");
+    if (!path || path.includes("..")) return null;
+    return { scheme: "ssh", host: hostname, port, path };
+  }
+
+  const scpMatch = SCP_GIT_STRICT.exec(text);
+  if (scpMatch) {
+    const hostname = scpMatch[1]!.toLowerCase();
+    const path = scpMatch[2]!.replace(/^\/+/, "").replace(/\.git$/i, "");
+    if (!path || path.includes("..")) return null;
+    return { scheme: "scp", host: hostname, path };
+  }
+
+  return null;
+}
+
+/** Lenient parser for display-only shortening of legacy stored remotes (strips any userinfo). */
+function parseGitUrlForDisplay(raw: string): { host: string; path: string } | null {
+  const strict = parseGitUrlStrict(raw);
+  if (strict) return { host: strict.host, path: strict.path };
   const text = raw.trim();
   if (!text || /\s/.test(text)) return null;
-  for (const re of [HTTPS_GIT, SSH_SCHEME_GIT, SCP_GIT]) {
+  for (const re of [HTTPS_GIT_DISPLAY, SCP_GIT]) {
     const m = re.exec(text);
     if (!m) continue;
     const host = m[1]!.toLowerCase();
     const path = m[2]!.replace(/^\/+/, "").replace(/\.git$/i, "");
-    return path ? { host, path } : null;
+    if (path) return { host, path };
   }
   return null;
 }
 
-/** A clone URL we accept: https://…, ssh://… or git@host:path. Returns it trimmed, else null. */
+/**
+ * A clone URL we accept for new project creation and probing: https://… (without credentials,
+ * query, or fragment), ssh://… (without password), or git@host:path. Returns trimmed URL or null.
+ */
 export function validateGitUrl(raw: string): string | null {
-  return parseGitUrl(raw) ? raw.trim() : null;
+  return parseGitUrlStrict(raw) ? raw.trim() : null;
+}
+
+/** Explain locally why a typed Git URL was rejected before any network probe runs (M4). */
+export function gitUrlValidationError(raw: string): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  if (validateGitUrl(text)) return null;
+  if (/^http:\/\//i.test(text)) {
+    return "Plain http:// URLs are not supported — use https://, ssh://, or git@host:owner/repo.";
+  }
+  if (/^https?:\/\/[^/\s]*@/i.test(text) || /^ssh:\/\/[^/\s]*:[^/\s]*@/i.test(text)) {
+    return "Remove embedded credentials from the URL — configure tokens securely below instead.";
+  }
+  if (/[?#]/.test(text)) {
+    return "Remove query parameters or fragments from the repository URL.";
+  }
+  return "That doesn’t look like a valid https://, ssh://, or git@host:owner/repo URL.";
+}
+
+/**
+ * Canonical origin (`scheme://host[:port]`) for scoping credential drafts and probe results (H2).
+ * Always includes any non-default port so switching `host:443` ↔ `host:8443` clears draft secrets.
+ */
+export function canonicalGitOrigin(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const parsed = parseGitUrlStrict(raw);
+  if (!parsed) return null;
+  if (parsed.scheme === "https") {
+    return `https://${parsed.host}`;
+  }
+  if (parsed.scheme === "ssh") {
+    return parsed.port && parsed.port !== "22"
+      ? `ssh://${parsed.host}:${parsed.port}`
+      : `ssh://${parsed.host}`;
+  }
+  return `scp://${parsed.host}`;
 }
 
 /** Repository name from a clone URL ("…/acme/web.git" → "web"). */
 export function repoNameFromUrl(raw: string): string {
-  const parsed = parseGitUrl(raw);
+  const parsed = parseGitUrlForDisplay(raw);
   if (!parsed) return "";
   return parsed.path.split("/").filter(Boolean).pop() ?? "";
 }
 
 /** Owner (first path segment) of a clone URL, "" for a single-segment path. */
 export function repoOwnerFromUrl(raw: string): string {
-  const parsed = parseGitUrl(raw);
+  const parsed = parseGitUrlForDisplay(raw);
   if (!parsed) return "";
   const parts = parsed.path.split("/").filter(Boolean);
   return parts.length > 1 ? parts[parts.length - 2]! : "";
@@ -175,7 +278,7 @@ export function repoOwnerFromUrl(raw: string): string {
  */
 export function shortRemote(raw: string | undefined): string {
   if (!raw) return "";
-  const parsed = parseGitUrl(raw);
+  const parsed = parseGitUrlForDisplay(raw);
   if (!parsed) return raw.replace(/^[a-z]+:\/\/[^@/]*@/i, "").replace(/\.git$/i, "");
   return parsed.host === "github.com" ? parsed.path : `${parsed.host}/${parsed.path}`;
 }
@@ -187,11 +290,11 @@ export function detectGitHostFromUrl(raw: string | undefined): {
   path: string;
 } | null {
   if (!raw) return null;
-  const parsed = parseGitUrl(raw);
+  const parsed = parseGitUrlForDisplay(raw);
   if (!parsed) return null;
   const hostNoPort = parsed.host.replace(/:\d+$/, "");
   if (hostNoPort === "github.com" || hostNoPort === "www.github.com") {
-    return { kind: "github", host: "github.com", path: parsed.path };
+    return { kind: "github", host: parsed.host === "www.github.com" ? "github.com" : parsed.host, path: parsed.path };
   }
   if (
     hostNoPort === "gitlab.com" ||

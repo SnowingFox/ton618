@@ -356,12 +356,13 @@ export function SetupErrorLine({
   className?: string;
 }): React.JSX.Element {
   const split = title ? { title, reason } : splitSetupError(message || "Couldn't check out the repository");
+  const safeTooltip = [split.title, split.reason].filter(Boolean).join(": ");
   return (
     <div
       data-slot="setup-error-line"
       role={live ? "status" : undefined}
       aria-live={live ? "polite" : undefined}
-      title={fullMessage ?? message}
+      title={safeTooltip || fullMessage || message}
       className={cn(
         "flex min-h-6 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] leading-[18px]",
         className,

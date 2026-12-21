@@ -101,6 +101,9 @@ export interface ProjectGitUrlProbeResult {
   httpsUrl?: string;
   defaultBranch?: string;
   hasSavedToken: boolean;
+  tokenAllowsSandbox?: boolean;
+  cloudReady?: boolean;
+  allowlistEligible?: boolean;
   accountLogin?: string;
   message: string;
 }

@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   asDir,
+  canonicalGitOrigin,
   emptyProjectDir,
   filterByLabel,
   filterFolders,
   filterProjects,
+  gitUrlValidationError,
   homeFromEntries,
   locationOnTarget,
   locationSummary,
@@ -87,13 +89,28 @@ describe("source rows", () => {
 });
 
 describe("git URLs", () => {
-  test("accepts https, ssh and scp-style URLs; rejects the rest", () => {
+  test("accepts https, ssh and scp-style URLs; rejects userinfo, http, queries, fragments, and the rest (M4)", () => {
     expect(validateGitUrl(" https://github.com/acme/web.git ")).toBe("https://github.com/acme/web.git");
     expect(validateGitUrl("git@gitlab.com:group/sub/app.git")).toBe("git@gitlab.com:group/sub/app.git");
     expect(validateGitUrl("ssh://git@host.example:2222/acme/web")).toBe("ssh://git@host.example:2222/acme/web");
+    expect(validateGitUrl("http://git.example.org/acme/web.git")).toBeNull();
+    expect(validateGitUrl("https://user:secret@git.example.org/acme/web.git")).toBeNull();
+    expect(validateGitUrl("https://git.example.org/acme/web.git?token=abc")).toBeNull();
+    expect(validateGitUrl("https://git.example.org/acme/web.git#main")).toBeNull();
     expect(validateGitUrl("acme/web")).toBeNull();
     expect(validateGitUrl("not a url")).toBeNull();
     expect(validateGitUrl("")).toBeNull();
+    expect(gitUrlValidationError("https://user:secret@git.example.org/acme/web.git")).toContain("embedded credentials");
+    expect(gitUrlValidationError("http://git.example.org/acme/web.git")).toContain("Plain http://");
+    expect(gitUrlValidationError("https://git.example.org/acme/web.git?foo=1")).toContain("query");
+  });
+
+  test("canonicalGitOrigin binds scheme, host, and non-default port for credential draft isolation (H2)", () => {
+    expect(canonicalGitOrigin("https://git.example.org/acme/a.git")).toBe("https://git.example.org");
+    expect(canonicalGitOrigin("https://git.example.org:443/acme/b.git")).toBe("https://git.example.org");
+    expect(canonicalGitOrigin("https://git.example.org:8443/acme/b.git")).toBe("https://git.example.org:8443");
+    expect(canonicalGitOrigin("git@git.example.org:acme/a.git")).toBe("scp://git.example.org");
+    expect(canonicalGitOrigin("ssh://git@git.example.org:2222/acme/a.git")).toBe("ssh://git.example.org:2222");
   });
 
   test("name and owner come from the path", () => {

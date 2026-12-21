@@ -248,8 +248,9 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 				OnProgress: cloudStepPercentReporter(rep, protocol.CheckoutStepFolderSync),
 			})
 			if perr != nil {
-				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, perr.Error(), "", "")
-				return true, perr
+				safe := safeSyncStepError("Couldn't upload folder from "+deviceName, perr)
+				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, safe, "", "")
+				return true, errors.New(safe)
 			}
 			if pull.OverCap {
 				// Nothing was uploaded; explain why and what to do in the Setup block & agent brief.
@@ -425,8 +426,9 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 	// with a sandbox-only git baseline commit. Only clear HandoffPending after unpack succeeds!
 	sbSync, err := c.resolveSandboxSyncNode(ctx, *in.thread, in.cl.started.NodeID)
 	if err != nil {
-		rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, err.Error(), "", "")
-		return true, err
+		safe := safeSyncStepError("Couldn't reach sandbox for folder sync", err)
+		rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, safe, "", "")
+		return true, errors.New(safe)
 	}
 	rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepRunning, "Unpacking into "+folderName, "", "Unpacking "+folderName)
 	if _, err := cloudsync.PushToNode(ctx, sbSync.CloudSync, blobs, baseKey, changesKey, cloudsync.Request{
@@ -434,8 +436,9 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 		Dir:    sandboxDir,
 		Limits: cloudsync.Policy(),
 	}); err != nil {
-		rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, err.Error(), "", "")
-		return true, err
+		safe := safeSyncStepError("Couldn't unpack folder in sandbox", err)
+		rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, safe, "", "")
+		return true, errors.New(safe)
 	}
 	if pendingPersist != nil {
 		if _, serr := ss.UpsertCloudThreadSync(ctx, *pendingPersist); serr != nil {
@@ -532,8 +535,9 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			})
 			if perr != nil {
 				// Keep HandoffPending = true on transient upload errors so retries resume from saved parts!
-				rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, perr.Error(), "", "")
-				return perr
+				safe := safeSyncStepError("Couldn't pack local changes from "+deviceName, perr)
+				rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, safe, "", "")
+				return errors.New(safe)
 			}
 			if pull.Empty {
 				row.HandoffPending = false
@@ -600,17 +604,20 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 
 	sbSync, err := c.resolveSandboxSyncNode(ctx, *in.thread, in.cl.started.NodeID)
 	if err != nil {
-		rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, err.Error(), "", "")
-		return err
+		safe := safeSyncStepError("Couldn't reach sandbox for local changes", err)
+		rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, safe, "", "")
+		return errors.New(safe)
 	}
+	rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepRunning, "Applying in sandbox", "", "Applying local changes")
 	if _, err := cloudsync.PushToNode(ctx, sbSync.CloudSync, blobs, bundleKey, "", cloudsync.Request{
 		Kind:   cloudsync.Git,
 		Dir:    workdir,
 		Branch: branch,
 		Limits: cloudsync.Policy(),
 	}); err != nil {
-		rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, err.Error(), "", "")
-		return err
+		safe := safeSyncStepError("Couldn't apply local changes in sandbox", err)
+		rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, safe, "", "")
+		return errors.New(safe)
 	}
 	if pendingPersist != nil {
 		if _, serr := ss.UpsertCloudThreadSync(ctx, *pendingPersist); serr != nil {

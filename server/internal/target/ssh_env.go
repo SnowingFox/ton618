@@ -71,6 +71,9 @@ func newSSHEnvSentinel() string {
 // /proc/pid/cmdline: instead they are streamed over stdin into a mode-0600 temp file created
 // under umask 077, sourced, and rm -f'd before the target command executes.
 func prepareSSHRemoteCommand(merged ExecRequest, extraPath string) (string, []byte) {
+	if !merged.Shell {
+		merged.Command = SanitizeRemoteCommand(merged.Command)
+	}
 	noEnv := merged
 	noEnv.Env = nil
 

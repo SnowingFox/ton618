@@ -27,23 +27,33 @@ const INLINE_HOST_KIND_LABELS: Record<"gitlab" | "git", string> = {
 };
 
 export interface GitUrlCredentialGuideProps {
+  /** Canonical origin (`scheme://host[:port]`) this guide instance is bound to (H2). */
+  origin: string;
+  /** Target repository URL on `origin` used to verify generic HTTPS tokens before saving (M3). */
+  repoUrl: string;
   host: string;
   hostKind: ProjectGitUrlProbeHostKind;
   hasSavedToken: boolean;
-  onTokenSaved: () => void;
+  /** Optional initial state for the Cloud machines opt-in toggle (defaults to false). */
+  initialAllowSandbox?: boolean;
+  onTokenSaved: (savedOrigin: string) => void;
   onRetryProbe: () => void;
   probing?: boolean;
 }
 
 /**
- * Inline credential configuration guide shown inside GitUrlStep when probing a repository reports
- * `auth_required` (or when the user opens it for a private 404). Supports GitHub App connect/access
- * and per-user sealed tokens for GitLab and generic HTTPS Git hosts.
+ * Inline credential configuration guide shown inside GitUrlStep when probing reports
+ * `auth_required`, when the user opts into Cloud access (M5), or when opened on a private 404.
+ *
+ * Mount keyed by `origin` so changing host or port synchronously resets every draft secret (H2).
  */
 export function GitUrlCredentialGuide({
+  origin,
+  repoUrl,
   host,
   hostKind,
   hasSavedToken,
+  initialAllowSandbox = false,
   onTokenSaved,
   onRetryProbe,
   probing,
@@ -59,9 +69,12 @@ export function GitUrlCredentialGuide({
   }
   return (
     <TokenHostInlineGuide
+      origin={origin}
+      repoUrl={repoUrl}
       host={host}
       detectedKind={hostKind}
       hasSavedToken={hasSavedToken}
+      initialAllowSandbox={initialAllowSandbox}
       onTokenSaved={onTokenSaved}
     />
   );
@@ -156,15 +169,21 @@ function GitHubInlineGuide({
 }
 
 function TokenHostInlineGuide({
+  origin,
+  repoUrl,
   host,
   detectedKind,
   hasSavedToken,
+  initialAllowSandbox,
   onTokenSaved,
 }: {
+  origin: string;
+  repoUrl: string;
   host: string;
   detectedKind: "gitlab" | "generic";
   hasSavedToken: boolean;
-  onTokenSaved: () => void;
+  initialAllowSandbox: boolean;
+  onTokenSaved: (savedOrigin: string) => void;
 }): React.JSX.Element {
   const saveToken = useSaveGitHostToken();
   const [selectedKind, setSelectedKind] = React.useState<"gitlab" | "git">(
@@ -172,19 +191,26 @@ function TokenHostInlineGuide({
   );
   const [token, setToken] = React.useState("");
   const [gitUsername, setGitUsername] = React.useState("");
-  // Cloud credentials always stay an explicit user opt-in (default off).
-  const [allowSandbox, setAllowSandbox] = React.useState(false);
+  // Explicit opt-in for Cloud sandboxes; always serialized as an explicit boolean (H3).
+  const [allowSandbox, setAllowSandbox] = React.useState<boolean>(initialAllowSandbox);
   const [saveErr, setSaveErr] = React.useState<string | null>(null);
+  const activeOriginRef = React.useRef(origin);
+  activeOriginRef.current = origin;
 
+  // Defense-in-depth alongside parent `key={origin}`: wipe draft secrets if origin ever changes (H2).
   React.useEffect(() => {
     setSelectedKind(detectedKind === "gitlab" ? "gitlab" : "git");
+    setToken("");
+    setGitUsername("");
+    setAllowSandbox(initialAllowSandbox);
     setSaveErr(null);
-  }, [host, detectedKind]);
+  }, [origin, detectedKind, initialAllowSandbox]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const tok = token.trim();
     if (!tok || saveToken.isPending) return;
+    const boundOrigin = origin;
     setSaveErr(null);
     saveToken.mutate(
       {
@@ -193,17 +219,22 @@ function TokenHostInlineGuide({
         tokenKind: "pat",
         token: tok,
         gitUsername: gitUsername.trim() || undefined,
-        allowSandbox: allowSandbox ? true : undefined,
-        verify: selectedKind === "gitlab",
+        // Always send explicit boolean true/false so unchecked never falls back to server defaults (H3).
+        allowSandbox: Boolean(allowSandbox),
+        verify: true,
+        // For plain HTTPS Git, verify candidate against the target repository BEFORE saving (M3).
+        ...(selectedKind === "git" && repoUrl ? { probeRepoUrl: repoUrl } : {}),
       },
       {
         onSuccess: () => {
+          if (activeOriginRef.current !== boundOrigin) return;
           setToken("");
           setSaveErr(null);
-          toast.success(`Saved token for ${host}`);
-          onTokenSaved();
+          toast.success(`Verified and saved token for ${host}`);
+          onTokenSaved(boundOrigin);
         },
         onError: (err) => {
+          if (activeOriginRef.current !== boundOrigin) return;
           setSaveErr(err.message);
         },
       },
@@ -215,6 +246,7 @@ function TokenHostInlineGuide({
       onSubmit={handleSave}
       data-slot="git-url-cred-guide"
       data-host-kind={detectedKind}
+      data-origin={origin}
       className="flex flex-col gap-2.5 rounded-lg border-[0.5px] border-border-2 bg-section/40 p-3"
     >
       <div className="flex items-center justify-between gap-2">
@@ -279,7 +311,7 @@ function TokenHostInlineGuide({
           disabled={saveToken.isPending || !token.trim()}
         >
           {saveToken.isPending ? (
-            <DotGridLoader size={10} label="Saving token" />
+            <DotGridLoader size={10} label="Verifying token" />
           ) : (
             "Save & verify"
           )}

@@ -99,11 +99,11 @@ func (c *Coordinator) prepareCloudLaunch(
 				c.failLaunch(*l, "", nil)
 				return nil, machineCLIPath{}, false
 			}
-			line := cleanCloudInjectError(aerr)
+			line := sanitizeSetupDetail(cleanCloudInjectError(aerr))
 			code := ErrorCodeCheckoutFailed
 			var he *cloudHarnessError
 			if errors.As(aerr, &he) {
-				line, code = he.line, protocol.CloudErrHarnessMissing
+				line, code = sanitizeSetupDetail(he.line), protocol.CloudErrHarnessMissing
 			}
 			cl.rep.fail(line, "")
 			cl.rep.saveOnTurn(l.turnRecord.ID)
@@ -155,11 +155,11 @@ func (c *Coordinator) prepareCloudLaunch(
 				c.failLaunch(*l, "", nil)
 				return nil, machineCLIPath{}, false
 			}
-			line := cleanCloudInjectError(ierr)
+			line := sanitizeSetupDetail(cleanCloudInjectError(ierr))
 			code := ErrorCodeCheckoutFailed
 			var he *cloudHarnessError
 			if errors.As(ierr, &he) {
-				line, code = he.line, protocol.CloudErrHarnessMissing
+				line, code = sanitizeSetupDetail(he.line), protocol.CloudErrHarnessMissing
 			}
 			cl.rep.fail(line, "")
 			cl.rep.saveOnTurn(l.turnRecord.ID)

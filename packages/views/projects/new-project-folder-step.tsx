@@ -84,6 +84,9 @@ export function FolderStep({
 }): React.JSX.Element {
   const api = useApi();
   const platform = usePlatform();
+  // Scope the Git-only restriction strictly to new machine-folder project creation so legacy
+  // plain-folder projects can still be located, mapped, or repaired across devices (M7).
+  const gitOnly = mode === "create";
   const [input, setInput] = React.useState("~/");
   const [picks, setPicks] = React.useState<string[]>(() => [
     ...(initialPicks ?? []),
@@ -95,6 +98,18 @@ export function FolderStep({
   const [gitStatusByKey, setGitStatusByKey] = React.useState<
     Record<string, boolean>
   >({});
+  const prevTargetIdRef = React.useRef(target.id);
+  React.useEffect(() => {
+    if (prevTargetIdRef.current !== target.id) {
+      prevTargetIdRef.current = target.id;
+      // Clear picks and cached git status when switching targets so Machine A picks never leak to B (M6).
+      setPicks([]);
+      setGitStatusByKey({});
+      setHome(undefined);
+      setInput("~/");
+      setGitOnlyNotice(null);
+    }
+  }, [target.id]);
   const listRef = React.useRef<HTMLDivElement>(null);
   const { dir, filter } = splitBrowseInput(input);
   const cleanDir = dir.replace(/\/+$/, "") || "/";
@@ -209,9 +224,10 @@ export function FolderStep({
         activeRow: rows[cursor.active],
         browsedDir: dir,
         browsedIsGitRepo,
+        gitOnly,
         isTaken,
       }),
-    [picks, filter, rows, cursor.active, dir, browsedIsGitRepo, isTaken],
+    [picks, filter, rows, cursor.active, dir, browsedIsGitRepo, gitOnly, isTaken],
   );
   const canSelect = selection !== null && !offline && !verifying;
 
@@ -227,7 +243,7 @@ export function FolderStep({
 
   const toggle = (row: DirEntry | "up" | undefined) => {
     if (!multi || !row || row === "up" || isTaken(row.path)) return;
-    if (!isSelectableGitFolder(row)) {
+    if (gitOnly && !isSelectableGitFolder(row)) {
       setGitOnlyNotice("Only Git repository folders can be selected.");
       return;
     }
@@ -243,9 +259,18 @@ export function FolderStep({
     if (!platform.pickDirectories || verifying) return;
     const picked = await platform.pickDirectories({
       defaultPath: home ? `${home}/${dir.replace(/^~\/?/, "")}` : undefined,
-      title: "Select Git repository folders",
+      title: gitOnly ? "Select Git repository folders" : "Add folders",
     });
     if (picked.length === 0) return;
+    if (!gitOnly) {
+      const fresh = picked
+        .map((p) => compactHome(p, home))
+        .filter((p) => !isTaken(p));
+      const r = addPicks(picks, fresh, max, home);
+      setPicks(r.picks);
+      setLimitHint(r.skipped > 0);
+      return;
+    }
     setVerifying(true);
     setGitOnlyNotice(null);
     try {
@@ -285,7 +310,7 @@ export function FolderStep({
   const select = () => {
     if (pending || verifying || offline) return;
     if (!selection) {
-      setGitOnlyNotice("Select a Git repository folder.");
+      if (gitOnly) setGitOnlyNotice("Select a Git repository folder.");
       return;
     }
     onPick(selection.paths);
@@ -426,18 +451,19 @@ export function FolderStep({
               const shown = compactHome(row.path, home);
               const already = isTaken(row.path);
               const gitRepo = isSelectableGitFolder(row);
+              const rowSelectable = !gitOnly || gitRepo;
               const pickIdx = picks.findIndex(
                 (p) => folderKey(p, home) === folderKey(shown, home),
               );
               const isChecked = pickIdx >= 0;
-              const blocked = !isChecked && (already || atLimit || !gitRepo);
+              const blocked = !isChecked && (already || atLimit || !rowSelectable);
               const remote = shortRemote(row.remoteUrl);
               return (
                 <div
                   key={row.path}
                   role="option"
                   aria-selected={active}
-                  aria-checked={multi && gitRepo ? isChecked : undefined}
+                  aria-checked={multi && rowSelectable ? isChecked : undefined}
                   data-index={i}
                   data-git-repo={gitRepo ? "true" : "false"}
                   onMouseMove={() => !active && cursor.setActive(i)}
@@ -452,7 +478,7 @@ export function FolderStep({
                   <span
                     className={cn(
                       "min-w-0 flex-1 truncate",
-                      gitRepo ? "text-foreground" : "text-muted-foreground-1",
+                      rowSelectable ? "text-foreground" : "text-muted-foreground-1",
                     )}
                   >
                     {row.name}
@@ -462,9 +488,11 @@ export function FolderStep({
                       ? "In this project"
                       : gitRepo
                         ? remote || (row.branch ? `git · ${row.branch}` : "git")
-                        : "Not a git repository"}
+                        : gitOnly
+                          ? "Not a git repository"
+                          : "No git remote"}
                   </span>
-                  {multi && gitRepo ? (
+                  {multi && rowSelectable ? (
                     <Pressable
                       type="button"
                       role="checkbox"
@@ -515,7 +543,7 @@ export function FolderStep({
           </>
         )}
       </div>
-      {(gitOnlyNotice || (!canSelect && !offline && !loading)) && (
+      {(gitOnlyNotice || (gitOnly && !canSelect && !offline && !loading)) && (
         <div
           role="status"
           data-slot="folder-git-only-hint"

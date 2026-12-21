@@ -17,6 +17,10 @@ import (
 // directory on the target machine.
 var errProjectFolderMissing = errors.New("project folder missing on target")
 
+// errProjectFolderNotGitRepo is returned when a new machine-folder project points at a directory
+// that is not a Git repository root (M6).
+var errProjectFolderNotGitRepo = errors.New("folder is not a Git repository")
+
 // writeProjectFolderPathError answers 422 for sensitive root/system/credential paths and 400 for
 // malformed path syntax (TON-262).
 func writeProjectFolderPathError(w http.ResponseWriter, field string, err error) {
@@ -68,6 +72,131 @@ func resolveFolderOnTarget(ctx context.Context, execTarget target.ExecutionTarge
 		}
 	}
 	return path, physical, folderRemote(ctx, execTarget, path), nil
+}
+
+// verifyGitRootOnTarget proves in one target shell call that path exists, resolves to a safe
+// physical path (not a sensitive root, home, system, or credential directory), and is a real Git
+// repository root (supporting normal repos, empty newly-git-init repos, and linked worktrees,
+// while rejecting plain folders, repo subdirectories, and decoy `.git` files) (M6).
+func verifyGitRootOnTarget(ctx context.Context, execTarget target.ExecutionTarget, path string) (string, string, error) {
+	if execTarget == nil {
+		return "", "", errors.New("Your device is offline")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	script := `p=` + target.ShellPathExpr(path) + `
+[ -d "$p" ] || exit 2
+phys=$(cd -- "$p" && pwd -P) || exit 2
+home_phys=""
+[ -n "$HOME" ] && [ -d "$HOME" ] && home_phys=$(cd -- "$HOME" && pwd -P) || true
+is_git=0
+if command -v git >/dev/null 2>&1; then
+  top=$(git -C "$phys" rev-parse --show-toplevel 2>/dev/null || true)
+  if [ -n "$top" ] && [ -d "$top" ]; then
+    top_phys=$(cd -- "$top" && pwd -P 2>/dev/null || true)
+    [ "$top_phys" = "$phys" ] && is_git=1
+  fi
+elif [ -d "$phys/.git" ] && [ -f "$phys/.git/HEAD" ]; then
+  is_git=1
+elif [ -f "$phys/.git" ]; then
+  IFS= read -r gd < "$phys/.git" 2>/dev/null || gd=""
+  case "$gd" in
+    "gitdir: "*)
+      gpath="${gd#gitdir: }"
+      case "$gpath" in /*) ;; *) gpath="$phys/$gpath" ;; esac
+      [ -d "$gpath" ] && [ -f "$gpath/HEAD" ] && is_git=1 ;;
+  esac
+fi
+printf 'TON618_GIT_ROOT=%s\t%s\t%s\n' "$is_git" "$phys" "$home_phys"`
+	res, err := execTarget.ExecOnce(cctx, target.ExecRequest{
+		Command: script,
+		Shell:   true,
+		Timeout: 8 * time.Second,
+	})
+	if err != nil || res == nil {
+		return "", "", errors.New("Your device is offline")
+	}
+	if res.ExitCode == 2 {
+		return "", "", errProjectFolderMissing
+	}
+	if res.ExitCode != 0 {
+		return "", "", errProjectFolderMissing
+	}
+	var isGit, physical, targetHome string
+	found := false
+	for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "TON618_GIT_ROOT="); ok {
+			parts := strings.Split(rest, "\t")
+			if len(parts) >= 2 {
+				isGit = strings.TrimSpace(parts[0])
+				physical = strings.TrimSpace(parts[1])
+				if len(parts) >= 3 {
+					targetHome = strings.TrimSpace(parts[2])
+				}
+				found = true
+				break
+			}
+		}
+	}
+	if !found || physical == "" {
+		return "", "", errProjectFolderNotGitRepo
+	}
+	if err := target.ValidateProjectFolderPathWithHome(physical, targetHome); err != nil {
+		return "", "", err
+	}
+	if isGit != "1" {
+		return "", "", errProjectFolderNotGitRepo
+	}
+	recorded := path
+	if !strings.HasPrefix(path, "~") && !strings.HasPrefix(path, "/") {
+		recorded = physical
+	}
+	return recorded, physical, nil
+}
+
+// verifyPrimaryGitFolderForCreate validates and resolves the primary folder of a new
+// existing-folder project, writing the appropriate HTTP error on failure (M6).
+func verifyPrimaryGitFolderForCreate(ctx context.Context, w http.ResponseWriter, execTarget target.ExecutionTarget, cwd string) (string, bool) {
+	if err := target.ValidateProjectFolderPath(cwd); err != nil {
+		writeProjectFolderPathError(w, "cwd", err)
+		return "", false
+	}
+	if execTarget == nil {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline — reconnect it so ton618 can verify that this folder is a Git repository.")
+		return "", false
+	}
+	resolvedCwd, _, gerr := verifyGitRootOnTarget(ctx, execTarget, cwd)
+	if gerr == nil {
+		return resolvedCwd, true
+	}
+	switch {
+	case errors.Is(gerr, target.ErrUnsafeFolderPath):
+		writeProjectFolderPathError(w, "cwd", gerr)
+	case errors.Is(gerr, errProjectFolderMissing):
+		writeError(w, http.StatusBadRequest, "path_missing", "No folder at "+cwd)
+	case errors.Is(gerr, errProjectFolderNotGitRepo):
+		writeError(w, http.StatusBadRequest, "not_a_git_repo", cwd+" is not a Git repository")
+	default:
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", gerr.Error())
+	}
+	return "", false
+}
+
+// cloudProjectOverviewError returns provider-appropriate preview guidance for targetless repo projects (L1).
+func cloudProjectOverviewError(proj protocol.Project) string {
+	if projectRepoSlug(proj) == "" {
+		return "Repository preview isn't available without a checkout for this Git host; threads check it out on Cloud or a device on demand."
+	}
+	return "Connect GitHub to preview this repository; threads check it out on a cloud machine."
+}
+
+// writeCloudProjectFilesUnavailable writes provider-appropriate 409 guidance for /file and /files (L1).
+func writeCloudProjectFilesUnavailable(w http.ResponseWriter, proj protocol.Project, verb string) {
+	if projectRepoSlug(proj) == "" {
+		writeError(w, http.StatusConflict, "checkout_required", "Files for this Git host can be "+verb+" from a thread or a local device checkout.")
+		return
+	}
+	writeError(w, http.StatusConflict, "github_app_missing", "Connect GitHub to "+verb+" this repository's files.")
 }
 
 // authorizeProjectFolderTarget checks that targetID belongs to the caller's workspace and that

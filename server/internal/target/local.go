@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -205,8 +206,15 @@ func ExpandLocalHomeFor(homeDir, p string) string {
 func (l *LocalTarget) buildCmdWithEnv(req ExecRequest, env []string, resolvedPath string) *exec.Cmd {
 	var cmd *exec.Cmd
 	if req.Shell {
-		cmd = exec.Command("sh", "-c", req.Command)
-	} else if resolvedPath != "" {
+		shPath := findFirstTrustedRegularExec("sh", extractEnvVar(env, "PATH"), runtime.GOOS)
+		if shPath == "" {
+			shPath = "/bin/sh"
+		}
+		cmd = &exec.Cmd{
+			Path: shPath,
+			Args: []string{"sh", "-c", req.Command},
+		}
+	} else {
 		argv := make([]string, 0, 1+len(req.Args))
 		argv = append(argv, req.Command)
 		argv = append(argv, req.Args...)
@@ -214,8 +222,6 @@ func (l *LocalTarget) buildCmdWithEnv(req ExecRequest, env []string, resolvedPat
 			Path: resolvedPath,
 			Args: argv,
 		}
-	} else {
-		cmd = exec.Command(req.Command, req.Args...)
 	}
 	if cwd := l.resolveCwd(req.Cwd); cwd != "" {
 		cmd.Dir = cwd
@@ -225,15 +231,11 @@ func (l *LocalTarget) buildCmdWithEnv(req ExecRequest, env []string, resolvedPat
 	return cmd
 }
 
-func (l *LocalTarget) commandCandidates(req ExecRequest, env []string) []string {
-	if req.Shell {
-		return []string{""}
+func (l *LocalTarget) missingCommandErr(req ExecRequest) error {
+	if hasPathSeparator(req.Command) && !IsKnownHarnessBinary(req.Command) {
+		return &os.PathError{Op: "exec", Path: req.Command, Err: os.ErrNotExist}
 	}
-	cands := resolveCommandCandidates(req.Command, extractEnvVar(env, "PATH"))
-	if len(cands) == 0 {
-		return []string{""}
-	}
-	return cands
+	return &exec.Error{Name: safeCommandDisplayLabel(req.Command), Err: exec.ErrNotFound}
 }
 
 func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResult, error) {
@@ -249,31 +251,45 @@ func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResul
 		return nil, err
 	}
 	env := l.buildEnv(req.Env)
-	candidates := l.commandCandidates(req, env)
 
 	var (
-		cmd    *exec.Cmd
-		stdout bytes.Buffer
-		stderr bytes.Buffer
-		err    error
+		cmd     *exec.Cmd
+		stdout  bytes.Buffer
+		stderr  bytes.Buffer
+		lastErr error
+		started bool
 	)
-	for i, cand := range candidates {
+
+	startOne := func(resolvedPath string) bool {
 		stdout.Reset()
 		stderr.Reset()
-		cmd = l.buildCmdWithEnv(req, env, cand)
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
+		c := l.buildCmdWithEnv(req, env, resolvedPath)
+		c.Stdout = &stdout
+		c.Stderr = &stderr
 		if len(req.Stdin) > 0 {
-			cmd.Stdin = bytes.NewReader(req.Stdin)
+			c.Stdin = bytes.NewReader(req.Stdin)
 		}
-		err = cmd.Start()
+		err := c.Start()
 		if err == nil {
-			break
+			cmd = c
+			started = true
+			return true
 		}
-		if i+1 < len(candidates) && errors.Is(err, os.ErrNotExist) {
-			continue
+		lastErr = err
+		// Continue to fallback candidate only on ENOENT (e.g. broken loader or auto-update swap).
+		return !errors.Is(err, os.ErrNotExist)
+	}
+
+	if req.Shell {
+		startOne("")
+	} else {
+		sawAny := visitCommandCandidates(req.Command, extractEnvVar(env, "PATH"), startOne)
+		if !sawAny && lastErr == nil {
+			lastErr = l.missingCommandErr(req)
 		}
-		return nil, fmt.Errorf("start local command %q: %w", req.Command, formatMissingCommandError(req.Command, err))
+	}
+	if !started {
+		return nil, fmt.Errorf("start local command %q: %w", safeCommandDisplayLabel(req.Command), formatMissingCommandError(req.Command, lastErr))
 	}
 
 	done := make(chan struct{})
@@ -311,20 +327,33 @@ func (l *LocalTarget) ExecStream(ctx context.Context, req ExecRequest) (*StreamP
 		return nil, err
 	}
 	env := l.buildEnv(req.Env)
-	candidates := l.commandCandidates(req, env)
 
-	var lastErr error
-	for i, cand := range candidates {
-		cmd := l.buildCmdWithEnv(req, env, cand)
-		proc, err := startStreamingCmd(ctx, cmd)
+	var (
+		proc    *StreamProcess
+		lastErr error
+	)
+
+	startOne := func(resolvedPath string) bool {
+		c := l.buildCmdWithEnv(req, env, resolvedPath)
+		p, err := startStreamingCmd(ctx, c)
 		if err == nil {
-			return proc, nil
+			proc = p
+			return true
 		}
 		lastErr = err
-		if i+1 < len(candidates) && errors.Is(err, os.ErrNotExist) {
-			continue
+		return !errors.Is(err, os.ErrNotExist)
+	}
+
+	if req.Shell {
+		startOne("")
+	} else {
+		sawAny := visitCommandCandidates(req.Command, extractEnvVar(env, "PATH"), startOne)
+		if !sawAny && lastErr == nil {
+			lastErr = l.missingCommandErr(req)
 		}
-		break
+	}
+	if proc != nil {
+		return proc, nil
 	}
 	return nil, formatMissingCommandError(req.Command, lastErr)
 }

@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func writeFakeExecutable(t *testing.T, dir, name, body string) string {
@@ -123,6 +125,9 @@ func TestBinaryResolveForeignOSPathDetection(t *testing.T) {
 	if !isForeignOSPath("/Users/alice/.local/bin/claude", "linux") {
 		t.Fatal("expected /Users/... to be foreign on linux")
 	}
+	if !isForeignOSPath("/opt/homebrew/bin/claude", "linux") {
+		t.Fatal("L2: expected /opt/homebrew/... to be foreign on linux")
+	}
 	if isForeignOSPath("/Users/alice/.local/bin/claude", "darwin") {
 		t.Fatal("expected /Users/... not to be foreign on darwin")
 	}
@@ -142,6 +147,9 @@ func TestSanitizeRemoteCommand(t *testing.T) {
 		{"/Users/alice/.local/bin/claude", "claude"},
 		{"/home/bob/.npm-global/bin/codex", "codex"},
 		{"/opt/homebrew/bin/opencode", "opencode"},
+		{`C:\Users\alice\claude.exe`, "claude"},
+		{`C:\Tools\codex.cmd`, "codex"},
+		{"claude.exe", "claude"},
 		{"claude", "claude"},
 		{"/usr/bin/git", "/usr/bin/git"},
 		{"", ""},
@@ -151,13 +159,23 @@ func TestSanitizeRemoteCommand(t *testing.T) {
 			t.Errorf("SanitizeRemoteCommand(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
+	// L2: SSH and Docker boundaries also normalize managed harness paths.
+	sshCmd, _ := prepareSSHRemoteCommand(ExecRequest{Command: "/Users/alice/.local/bin/claude", Args: []string{"--version"}}, remoteExtraPath)
+	if strings.Contains(sshCmd, "/Users/alice") || !strings.Contains(sshCmd, "'claude'") {
+		t.Fatalf("L2: prepareSSHRemoteCommand did not sanitize harness path: %s", sshCmd)
+	}
+	dt := &DockerTarget{Container: "devbox"}
+	dcmd := dt.buildExecCmd(ExecRequest{Command: "/Users/alice/.local/bin/claude", Args: []string{"--version"}})
+	joined := strings.Join(dcmd.Args, " ")
+	if strings.Contains(joined, "/Users/alice") || !strings.Contains(joined, " claude ") {
+		t.Fatalf("L2: DockerTarget did not sanitize harness path: %v", dcmd.Args)
+	}
 }
 
 func TestBinaryResolveMissingHarnessReturnsActionableError(t *testing.T) {
 	emptyDir := t.TempDir()
 	t.Setenv("HOME", emptyDir)
 	t.Setenv("PATH", emptyDir)
-	// Pin PATH via BaseEnv so /opt/homebrew/bin on the test host isn't searched.
 	t.Setenv("TON618_SANDBOX_ROOT", emptyDir)
 	t.Setenv("TON618_FAKE_SANDBOX_PATH_PINNED", "1")
 
@@ -168,5 +186,85 @@ func TestBinaryResolveMissingHarnessReturnsActionableError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "Claude Code CLI (claude) not found") {
 		t.Fatalf("expected actionable error message, got: %v", err)
+	}
+	// L2: Foreign source path must not be repeated verbatim in the returned error.
+	if strings.Contains(err.Error(), "/Users/alice") {
+		t.Fatalf("L2: error message repeated foreign source path: %v", err)
+	}
+}
+
+func TestBinaryResolveM8NoNonHarnessSubstitutionNoRelativePathAndFailClosed(t *testing.T) {
+	pathDir := t.TempDir()
+	procOnlyDir := t.TempDir()
+	writeFakeExecutable(t, pathDir, "customtool", "#!/bin/sh\necho hijacked\n")
+	writeFakeExecutable(t, procOnlyDir, "proconly", "#!/bin/sh\necho from-process-path\n")
+
+	// 1. Missing explicit non-harness path MUST NOT substitute a PATH binary of the same basename.
+	lt := NewLocalTarget("", "", map[string]string{"PATH": pathDir + ":/usr/bin:/bin"})
+	if _, err := lt.ExecOnce(context.Background(), ExecRequest{Command: filepath.Join(t.TempDir(), "missing", "customtool")}); err == nil {
+		t.Fatal("M8: missing explicit non-harness path must fail rather than substitute PATH binary")
+	}
+	if _, err := lt.ExecStream(context.Background(), ExecRequest{Command: filepath.Join(t.TempDir(), "missing", "customtool")}); err == nil {
+		t.Fatal("M8: ExecStream missing explicit non-harness path must fail")
+	}
+
+	// 2. Relative PATH entry (`.`) MUST be ignored even when executable exists in current working directory.
+	relWork := t.TempDir()
+	writeFakeExecutable(t, relWork, "reltool", "#!/bin/sh\necho relative-hijack\n")
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(relWork); err == nil {
+		t.Cleanup(func() { _ = os.Chdir(origWD) })
+		ltRel := NewLocalTarget(relWork, "", map[string]string{"PATH": ".:./:" + t.TempDir()})
+		t.Setenv("TON618_SANDBOX_ROOT", relWork)
+		t.Setenv("TON618_FAKE_SANDBOX_PATH_PINNED", "1")
+		if _, err := ltRel.ExecOnce(context.Background(), ExecRequest{Command: "reltool"}); err == nil {
+			t.Fatal("M8: relative PATH entry must be ignored")
+		}
+	}
+
+	// 3. Binary present ONLY on process os.Getenv("PATH") but excluded from effective PATH MUST fail closed!
+	emptyPinned := t.TempDir()
+	t.Setenv("PATH", procOnlyDir+":/usr/bin:/bin")
+	t.Setenv("TON618_SANDBOX_ROOT", emptyPinned)
+	t.Setenv("TON618_FAKE_SANDBOX_PATH_PINNED", "1")
+	ltPinned := NewLocalTarget("", "", map[string]string{"PATH": emptyPinned})
+	if _, err := ltPinned.ExecOnce(context.Background(), ExecRequest{Command: "proconly"}); err == nil {
+		t.Fatal("M8: command excluded from effective PATH must fail closed, never fall back to os.Getenv(PATH)")
+	}
+	if _, err := ltPinned.ExecStream(context.Background(), ExecRequest{Command: "proconly"}); err == nil {
+		t.Fatal("M8: ExecStream excluded from effective PATH must fail closed")
+	}
+}
+
+func TestBinaryResolveM9FIFONeverHangsAndL2EnvAndCRLFShebangs(t *testing.T) {
+	fifoDir := t.TempDir()
+	crlfDir := t.TempDir()
+	badEnvDir := t.TempDir()
+	goodDir := t.TempDir()
+
+	// M9: Executable FIFO in PATH must NOT hang open() or be selected as a runnable binary.
+	fifoPath := filepath.Join(fifoDir, "claude")
+	if err := syscall.Mkfifo(fifoPath, 0o755); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	_ = os.Chmod(fifoPath, 0o755)
+
+	// L2: CRLF shebang (`#!/bin/sh\r\n`) and `/usr/bin/env <missing-runtime>` must be skipped.
+	writeFakeExecutable(t, crlfDir, "claude", "#!/bin/sh\r\necho crlf\n")
+	writeFakeExecutable(t, badEnvDir, "claude", "#!/usr/bin/env nonexistent-runtime-ton323\nconsole.log('bad')\n")
+	writeFakeExecutable(t, goodDir, "claude", "#!/bin/sh\necho safe-regular-ok\n")
+
+	lt := NewLocalTarget("", "", map[string]string{
+		"PATH": strings.Join([]string{fifoDir, crlfDir, badEnvDir, goodDir, "/usr/bin", "/bin"}, string(os.PathListSeparator)),
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	res, err := lt.ExecOnce(ctx, ExecRequest{Command: "claude"})
+	if err != nil {
+		t.Fatalf("M9/L2 ExecOnce failed: %v", err)
+	}
+	if strings.TrimSpace(res.Stdout) != "safe-regular-ok" {
+		t.Fatalf("stdout = %q, want safe-regular-ok", res.Stdout)
 	}
 }

@@ -138,11 +138,19 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
-	// Cloud-first / machine-free repo projects (TON-74, TON-323): a repository with targetId "cloud"
-	// or with no target and no local folder creates a pure repo project (TargetID="", Cwd="") that
-	// threads check out on Cloud or any device on demand.
+	// Cloud-first / machine-free repo projects (TON-74, TON-323, M12):
+	//   - targetId == "cloud", or legacy omitted targetId with repoUrl + clone:true -> Cloud project
+	//     (preserves the legacy Cloud contract even when a caller supplies cwd).
+	//   - omitted targetId + empty cwd + repoUrl + !empty -> machine-free repository project.
+	//   - omitted targetId + non-empty cwd + repoUrl + clone:false -> ambiguous; reject explicitly
+	//     rather than silently falling through to the default local machine.
+	if targetID == "" && repoURL != "" && cwd != "" && !in.Clone && !in.Empty {
+		writeError(w, http.StatusBadRequest, "validation_error", "targetId is required when specifying a local folder path")
+		return
+	}
+	explicitCloud := strings.EqualFold(targetID, "cloud") || (targetID == "" && repoURL != "" && in.Clone)
 	repoOnly := targetID == "" && cwd == "" && repoURL != "" && !in.Empty
-	cloud := strings.EqualFold(targetID, "cloud") || repoOnly
+	cloud := explicitCloud || repoOnly
 	if in.Empty {
 		if cloud || targetID == "" {
 			writeError(w, http.StatusBadRequest, "validation_error", "an empty project needs one of your devices")
@@ -187,7 +195,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		if slug := githubapp.RepoSlugFromURL(repoURL); slug != "" {
 			if s.appRepoReady(ctx, wsID, slug) {
 				if info, err := s.github.RepoInfo(ctx, wsID, slug); err == nil {
-					repoURL = "https://github.com/" + info.FullName + ".git"
+					// Preserve explicit SSH URLs for device checkouts when clone:false (L1).
+					if in.Clone || strings.HasPrefix(strings.ToLower(repoURL), "https://") {
+						repoURL = "https://github.com/" + info.FullName + ".git"
+					}
 					if defaultBranch == "" {
 						defaultBranch = info.DefaultBranch
 					}
@@ -313,6 +324,17 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// New existing-folder machine projects must verify every canonical path (primary + extras) as
+	// a real Git repository root on the authorized target, failing closed if unavailable (M6).
+	isNewExistingFolderProject := !cloud && !in.Empty && repoURL == ""
+	if isNewExistingFolderProject {
+		resolvedCwd, ok := verifyPrimaryGitFolderForCreate(ctx, w, execTarget, cwd)
+		if !ok {
+			return
+		}
+		cwd = resolvedCwd
+	}
+
 	// Auto-detect defaultBranch from git repository when omitted.
 	if defaultBranch == "" && execTarget != nil && cwd != "" {
 		branchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -333,11 +355,13 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", "a cloud project has no local folders")
 			return
 		}
-		add, ferr := resolveExtraFolders(ctx, execTarget, targetID, cwd, extraFolders)
+		add, ferr := resolveExtraFolders(ctx, execTarget, targetID, cwd, extraFolders, isNewExistingFolderProject)
 		if ferr != nil {
 			switch {
 			case errors.Is(ferr, target.ErrUnsafeFolderPath):
 				writeProjectFolderPathError(w, "folders", ferr)
+			case errors.Is(ferr, errProjectFolderNotGitRepo):
+				writeError(w, http.StatusBadRequest, "not_a_git_repo", ferr.Error())
 			case execTarget == nil:
 				writeError(w, http.StatusServiceUnavailable, "node_unavailable", ferr.Error())
 			default:

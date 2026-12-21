@@ -17,23 +17,38 @@ var knownHarnessBinaries = map[string]string{
 	"opencode": "OpenCode",
 }
 
-// IsKnownHarnessBinary reports whether name (or its basename) is one of the managed coding harness CLIs.
+// canonicalHarnessName strips any directory path and Windows executable suffix (`.exe`, `.cmd`,
+// `.bat`, `.com`) and returns the canonical lowercase harness binary name when recognized.
+func canonicalHarnessName(name string) (string, string, bool) {
+	base := strings.ToLower(pathBaseAnyOS(name))
+	for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
+		base = strings.TrimSuffix(base, ext)
+	}
+	label, ok := knownHarnessBinaries[base]
+	return base, label, ok
+}
+
+// IsKnownHarnessBinary reports whether name (or its basename, with or without OS extension) is
+// one of the managed coding harness CLIs.
 func IsKnownHarnessBinary(name string) bool {
-	_, ok := knownHarnessBinaries[strings.ToLower(pathBaseAnyOS(name))]
+	_, _, ok := canonicalHarnessName(name)
 	return ok
 }
 
-// SanitizeRemoteCommand ensures a host-specific absolute path for a known harness CLI
-// (e.g. "/Users/alice/.local/bin/claude") is never forwarded verbatim to another machine or cloud
-// sandbox, where it would fail with ENOENT. Non-harness paths and bare names are left unchanged.
+// SanitizeRemoteCommand ensures a host-specific absolute path or OS-suffixed name for a managed
+// harness CLI (e.g. "/Users/alice/.local/bin/claude", "/opt/homebrew/bin/codex",
+// `C:\Users\alice\claude.exe`) is normalized to its bare canonical binary name ("claude", "codex",
+// "opencode") before crossing any remote execution boundary (daemon RPC, SSH, Docker). Non-harness
+// paths and bare names are left unchanged (L2).
 func SanitizeRemoteCommand(command string) string {
 	trimmed := strings.TrimSpace(command)
-	if trimmed == "" || !hasPathSeparator(trimmed) {
+	if trimmed == "" {
 		return command
 	}
-	base := pathBaseAnyOS(trimmed)
-	if _, ok := knownHarnessBinaries[strings.ToLower(base)]; ok {
-		return base
+	if canon, _, ok := canonicalHarnessName(trimmed); ok {
+		if hasPathSeparator(trimmed) || strings.ToLower(trimmed) != canon {
+			return canon
+		}
 	}
 	return command
 }
@@ -55,8 +70,9 @@ func pathBaseAnyOS(p string) string {
 	return trimmed[idx+1:]
 }
 
-// isForeignOSPath reports whether p is unmistakably an absolute home/drive path from a different OS
-// (e.g. macOS "/Users/..." on Linux, Linux "/home/..." on macOS, or Windows "C:\..." on Unix).
+// isForeignOSPath reports whether p is unmistakably an absolute host/drive path from a different OS
+// (e.g. macOS "/Users/..." or "/opt/homebrew/..." on Linux, Linux "/home/..." on macOS, or Windows
+// "C:\..." / "\\server\..." on Unix) (L2).
 func isForeignOSPath(p, goos string) bool {
 	s := strings.TrimSpace(p)
 	if s == "" {
@@ -65,11 +81,12 @@ func isForeignOSPath(p, goos string) bool {
 	isWindowsDrive := len(s) >= 3 &&
 		((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) &&
 		s[1] == ':' && (s[2] == '\\' || s[2] == '/')
+	isUNC := strings.HasPrefix(s, `\\`)
 	switch goos {
 	case "linux":
-		return strings.HasPrefix(s, "/Users/") || isWindowsDrive
+		return strings.HasPrefix(s, "/Users/") || strings.HasPrefix(s, "/opt/homebrew/") || isWindowsDrive || isUNC
 	case "darwin":
-		return strings.HasPrefix(s, "/home/") || isWindowsDrive
+		return strings.HasPrefix(s, "/home/") || isWindowsDrive || isUNC
 	case "windows":
 		return strings.HasPrefix(s, "/")
 	default:
@@ -77,38 +94,43 @@ func isForeignOSPath(p, goos string) bool {
 	}
 }
 
-// isRunnableBinary reports whether p exists on disk as a regular executable file and, when it is a
-// script starting with a `#!` shebang, that its declared interpreter also exists and is executable.
-// A broken symlink or a script pointing at a removed node/python interpreter fails execve with
-// ENOENT even though os.Stat on the script succeeds.
-func isRunnableBinary(p string) bool {
-	return isRunnableBinaryWithGOOS(p, runtime.GOOS)
-}
-
-func isRunnableBinaryWithGOOS(p, goos string) bool {
-	st, err := os.Stat(p)
-	if err != nil || st.IsDir() {
-		return false
-	}
-	if goos != "windows" && (st.Mode()&0o111) == 0 {
+// isTrustedPathDir requires absolute directories when searching PATH so relative entries (`.` or
+// `./bin`) can never hijack execution relative to the daemon's cwd (M8).
+func isTrustedPathDir(dir, goos string) bool {
+	if dir == "" {
 		return false
 	}
 	if goos == "windows" {
-		return true
+		return len(dir) >= 3 && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/')
 	}
-	return shebangInterpreterOK(p)
+	return strings.HasPrefix(dir, "/")
 }
 
-// shebangInterpreterOK checks that if file p begins with "#!", the interpreter binary exists and is
-// executable. Binary executables (ELF, Mach-O, etc.) pass immediately.
-func shebangInterpreterOK(p string) bool {
-	f, err := os.Open(p)
+// isRegularExecutableFile checks without blocking on FIFOs that p is an executable regular file
+// (and when it is a `#!` script, that its interpreter — including `/usr/bin/env <runtime>` — is
+// also a runnable regular file) (M9, L2).
+func isRegularExecutableFile(p, effectivePath, goos string) bool {
+	if goos == "windows" {
+		st, err := os.Stat(p)
+		return err == nil && st.Mode().IsRegular()
+	}
+	f, _, err := openRegularExecutableNonBlock(p)
 	if err != nil {
-		// Unreadable executable (e.g. --x only): let the kernel decide.
+		return false
+	}
+	if f == nil {
+		// Unreadable executable regular file (e.g. 0111): kernel can execute it.
 		return true
 	}
 	defer f.Close()
+	return shebangInterpreterOK(f, effectivePath, goos)
+}
 
+// shebangInterpreterOK inspects an open regular file for `#!`. It preserves `\r` (matching the
+// kernel's exact interpreter lookup — CRLF shebangs fail execve with ENOENT) and when the
+// interpreter is `env`, checks that the declared target runtime exists on trusted absolute PATH
+// directories (L2).
+func shebangInterpreterOK(f *os.File, effectivePath, goos string) bool {
 	var buf [256]byte
 	n, _ := f.Read(buf[:])
 	if n < 2 || buf[0] != '#' || buf[1] != '!' {
@@ -118,80 +140,149 @@ func shebangInterpreterOK(p string) bool {
 	if nl := bytes.IndexByte(line, '\n'); nl >= 0 {
 		line = line[:nl]
 	}
-	line = bytes.TrimRight(line, "\r")
-	fields := strings.Fields(string(line))
-	if len(fields) == 0 {
+	// Do NOT strip '\r' from the interpreter token: Unix kernels include '\r' in argv[0] of `#!`,
+	// causing ENOENT on CRLF scripts.
+	s := strings.TrimLeft(string(line), " \t")
+	if s == "" {
 		return false
 	}
-	interp := fields[0]
+	interpEnd := strings.IndexAny(s, " \t")
+	interp := s
+	rest := ""
+	if interpEnd >= 0 {
+		interp = s[:interpEnd]
+		rest = strings.TrimSpace(s[interpEnd+1:])
+	}
+	if strings.ContainsRune(interp, '\r') {
+		return false
+	}
 	st, err := os.Stat(interp)
-	return err == nil && !st.IsDir() && (st.Mode()&0o111) != 0
+	if err != nil || !st.Mode().IsRegular() || (st.Mode()&0o111) == 0 {
+		return false
+	}
+
+	// If shebang uses `/usr/bin/env <runtime>`, verify the runtime itself exists in effectivePath.
+	if filepath.Base(interp) == "env" && rest != "" {
+		if strings.ContainsRune(rest, '\r') {
+			return false
+		}
+		runtimeName := parseEnvShebangRuntime(rest)
+		if runtimeName == "" {
+			return true
+		}
+		if hasPathSeparator(runtimeName) {
+			rst, rerr := os.Stat(runtimeName)
+			return rerr == nil && rst.Mode().IsRegular() && (rst.Mode()&0o111) != 0
+		}
+		return findFirstTrustedRegularExec(runtimeName, effectivePath, goos) != ""
+	}
+	return true
 }
 
-// resolveCommandCandidates returns the ordered, deduplicated list of runnable executable paths on
-// the current machine for command, searching effectivePath (built from the command's target Env,
-// which includes AugmentedPath) rather than the process's stale os.Getenv("PATH").
+func parseEnvShebangRuntime(rest string) string {
+	fields := strings.Fields(rest)
+	for _, tok := range fields {
+		if tok == "--" || strings.HasPrefix(tok, "-") {
+			continue
+		}
+		if strings.ContainsRune(tok, '=') {
+			continue
+		}
+		return tok
+	}
+	return ""
+}
+
+func findFirstTrustedRegularExec(name, effectivePath, goos string) string {
+	for _, dir := range filepath.SplitList(effectivePath) {
+		if !isTrustedPathDir(dir, goos) {
+			continue
+		}
+		cand := filepath.Join(dir, name)
+		st, err := os.Stat(cand)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		if goos != "windows" && (st.Mode()&0o111) == 0 {
+			continue
+		}
+		return cand
+	}
+	return ""
+}
+
+// visitCommandCandidates lazily yields runnable executable candidates for command on the current
+// target using effectivePath (cmd.Env["PATH"], NEVER process os.Getenv("PATH")).
 //
-// When command is a stale, broken, or foreign-OS absolute path (such as "/Users/alice/.local/bin/claude"
-// on a Linux sandbox or a Mac where claude moved to /opt/homebrew/bin/claude), resolution falls back
-// to locating filepath.Base(command) across effectivePath.
-func resolveCommandCandidates(command, effectivePath string) []string {
-	return resolveCommandCandidatesForGOOS(command, effectivePath, runtime.GOOS)
+// Security invariants (M8, M9, L2):
+//   - Lazy: stops immediately as soon as visit returns true (a later FIFO or broken file is never touched).
+//   - Managed harness CLIs (`claude`, `codex`, `opencode`): stale, broken, or foreign-OS absolute
+//     paths fall back across trusted absolute directories in effectivePath.
+//   - Non-harness explicit paths: NEVER substituted by basename from PATH.
+//   - Relative PATH entries are ignored.
+//   - Exhausted search fails closed (returns sawAny=false; callers never fall back to os.Getenv("PATH")).
+func visitCommandCandidates(command, effectivePath string, visit func(path string) (done bool)) (sawAny bool) {
+	return visitCommandCandidatesForGOOS(command, effectivePath, runtime.GOOS, visit)
 }
 
-func resolveCommandCandidatesForGOOS(command, effectivePath, goos string) []string {
+func visitCommandCandidatesForGOOS(command, effectivePath, goos string, visit func(path string) (done bool)) (sawAny bool) {
 	cmd := strings.TrimSpace(command)
 	if cmd == "" {
-		return nil
+		return false
 	}
 
 	seen := make(map[string]bool, 4)
-	var out []string
-	add := func(p string) {
-		if p == "" {
-			return
-		}
+	tryCandidate := func(p string) (stop bool) {
 		clean := filepath.Clean(p)
 		if seen[clean] {
-			return
+			return false
 		}
 		seen[clean] = true
-		out = append(out, clean)
+		if !isRegularExecutableFile(clean, effectivePath, goos) {
+			return false
+		}
+		sawAny = true
+		return visit(clean)
 	}
 
-	searchPath := func(name string) {
+	searchTrustedPath := func(name string) bool {
 		if name == "" || name == "." || name == ".." {
-			return
+			return false
 		}
 		for _, dir := range filepath.SplitList(effectivePath) {
-			if dir == "" {
+			if !isTrustedPathDir(dir, goos) {
 				continue
 			}
-			cand := filepath.Join(dir, name)
-			if isRunnableBinaryWithGOOS(cand, goos) {
-				add(cand)
+			if tryCandidate(filepath.Join(dir, name)) {
+				return true
 			}
 		}
+		return false
 	}
 
 	if hasPathSeparator(cmd) {
-		directOK := !isForeignOSPath(cmd, goos) && isRunnableBinaryWithGOOS(cmd, goos)
-		if directOK {
-			add(cmd)
+		canonHarness, _, isHarness := canonicalHarnessName(cmd)
+		if !isForeignOSPath(cmd, goos) {
+			if tryCandidate(cmd) {
+				return sawAny
+			}
 		}
-		base := pathBaseAnyOS(cmd)
-		// If the explicit path is foreign, missing, or broken, resolve its basename dynamically on
-		// this node's PATH. For managed harness CLIs, always include fallback candidates in PATH so
-		// an ENOENT at execve time (e.g. an in-flight auto-update or missing dynamic loader) can
-		// fall back to another installed copy seamlessly.
-		if !directOK || IsKnownHarnessBinary(base) {
-			searchPath(base)
+		// Only managed harness CLIs fall back by basename across effectivePath (M8).
+		if isHarness {
+			searchTrustedPath(canonHarness)
 		}
-		return out
+		return sawAny
 	}
 
-	searchPath(cmd)
-	return out
+	if canonHarness, _, isHarness := canonicalHarnessName(cmd); isHarness && canonHarness != cmd {
+		if searchTrustedPath(cmd) {
+			return sawAny
+		}
+		searchTrustedPath(canonHarness)
+		return sawAny
+	}
+	searchTrustedPath(cmd)
+	return sawAny
 }
 
 func extractEnvVar(env []string, key string) string {
@@ -204,19 +295,25 @@ func extractEnvVar(env []string, key string) string {
 	return ""
 }
 
-// formatMissingCommandError turns a raw ENOENT / ErrNotFound for a known harness binary into a
-// clear actionable error while still wrapping startErr.
+// formatMissingCommandError turns ENOENT / ErrNotFound for a managed harness CLI into a clean,
+// actionable message using only the canonical harness name (never repeating foreign source paths) (L2).
 func formatMissingCommandError(reqCommand string, startErr error) error {
 	if startErr == nil {
 		return nil
 	}
-	base := strings.ToLower(pathBaseAnyOS(reqCommand))
-	label, known := knownHarnessBinaries[base]
-	if !known {
-		return startErr
-	}
-	if errors.Is(startErr, os.ErrNotExist) || errors.Is(startErr, exec.ErrNotFound) {
-		return fmt.Errorf("%s CLI (%s) not found on this machine — install it or ensure it is on PATH: %w", label, base, startErr)
+	if base, label, known := canonicalHarnessName(reqCommand); known {
+		if errors.Is(startErr, os.ErrNotExist) || errors.Is(startErr, exec.ErrNotFound) {
+			return fmt.Errorf("%s CLI (%s) not found on this machine — install it or ensure it is on PATH: %w", label, base, exec.ErrNotFound)
+		}
 	}
 	return startErr
+}
+
+// safeCommandDisplayLabel returns the canonical basename for managed harness CLIs (so foreign
+// source paths are not repeated in error messages) or the original command for other binaries (L2).
+func safeCommandDisplayLabel(reqCommand string) string {
+	if base, _, known := canonicalHarnessName(reqCommand); known {
+		return base
+	}
+	return reqCommand
 }

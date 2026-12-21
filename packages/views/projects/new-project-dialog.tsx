@@ -330,7 +330,10 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
             }
             subject={locateFolder?.folderName ?? addFoldersFor?.name}
             initialPicks={
-              !addFoldersFor && !locateFolder && !addLocationFor
+              !addFoldersFor &&
+              !locateFolder &&
+              !addLocationFor &&
+              f.draft.targetId === target.id
                 ? f.draft.folders
                 : undefined
             }

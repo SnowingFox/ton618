@@ -161,20 +161,65 @@ describe("Machine-free GitUrlStep (TON-323)", () => {
     expect(html).toContain("Create anyway");
   });
 
-  test("probed blocked_host explains TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS and keeps Create anyway", () => {
-    const html = renderGitUrlStep({
+  test("probed blocked_host shows allowlist snippet ONLY when allowlistEligible is true (L4)", () => {
+    const eligibleHtml = renderGitUrlStep({
       initialProbe: {
         status: "blocked_host",
         host: "git.internal.example",
         hostKind: "generic",
         repoName: "service",
         hasSavedToken: false,
+        allowlistEligible: true,
         message: "git.internal.example resolves to a private network address.",
       },
     });
-    expect(html).toContain('data-status="blocked_host"');
-    expect(html).toContain("TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS=git.internal.example");
-    expect(html).toContain("Create anyway");
+    expect(eligibleHtml).toContain('data-status="blocked_host"');
+    expect(eligibleHtml).toContain("TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS=git.internal.example");
+    expect(eligibleHtml).toContain("Create anyway");
+
+    const permanentHtml = renderGitUrlStep({
+      initialProbe: {
+        status: "blocked_host",
+        host: "127.0.0.1",
+        hostKind: "generic",
+        repoName: "service",
+        hasSavedToken: false,
+        allowlistEligible: false,
+        message: "127.0.0.1 resolves to a loopback address that is permanently blocked.",
+      },
+    });
+    expect(permanentHtml).toContain('data-status="blocked_host"');
+    expect(permanentHtml).not.toContain("TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS");
+  });
+
+  test("M4: unprobed URL shows Check & continue and embedded credentials are rejected locally", () => {
+    const unprobedHtml = renderGitUrlStep({});
+    expect(unprobedHtml).toContain("Check &amp; continue");
+    expect(unprobedHtml).not.toContain("Create service");
+
+    const credUrlHtml = renderGitUrlStep({
+      value: "https://alice:secret@git.example.org/acme/service.git",
+    });
+    expect(credUrlHtml).toContain('data-slot="git-url-validation-message"');
+    expect(credUrlHtml).toContain("embedded credentials");
+    expect(credUrlHtml).not.toContain('data-slot="git-url-probe-status"');
+  });
+
+  test("M5: ok probe with device-only token (cloudReady=false) surfaces explicit Cloud opt-in notice", () => {
+    const html = renderGitUrlStep({
+      initialProbe: {
+        status: "ok",
+        host: "git.example.org",
+        hostKind: "generic",
+        repoName: "service",
+        hasSavedToken: true,
+        tokenAllowsSandbox: false,
+        cloudReady: false,
+        message: "Repository reachable",
+      },
+    });
+    expect(html).toContain('data-slot="git-url-device-only-notice"');
+    expect(html).toContain("Enable for Cloud");
   });
 
   test("probed unsupported_ssh offers one-click Use HTTPS URL plus clickable Create", () => {

@@ -152,9 +152,9 @@ func TestProbeProjectGitURLAndMachineFreeCreate(t *testing.T) {
 		t.Fatalf("unauthenticated probe: got %d, want 401", rec.Code)
 	}
 
-	// 1. Public HTTPS repo: reachable + default branch parsed from symref.
+	// 1. Public HTTPS repo: reachable + default branch parsed from symref + fixed message (H1).
 	res := probe("https://git.example.org/public/web.git")
-	if res.Status != "ok" || res.DefaultBranch != "main" || res.RepoName != "web" || res.Host != "git.example.org" || res.HostKind != "generic" {
+	if res.Status != "ok" || res.DefaultBranch != "main" || res.RepoName != "web" || res.Host != "git.example.org" || res.HostKind != "generic" || res.Message != "Repository reachable" || !res.CloudReady {
 		t.Fatalf("unexpected public probe: %+v", res)
 	}
 
@@ -253,7 +253,8 @@ func TestProbeProjectGitURLBlocksPrivateHostByDefault(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if out.Status != "blocked_host" || !strings.Contains(out.Message, "TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS") {
-		t.Fatalf("expected blocked_host with operator guidance, got %+v", out)
+	// L4: Loopback (127.0.0.1) is permanently blocked — must NOT recommend TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS!
+	if out.Status != "blocked_host" || out.AllowlistEligible == nil || *out.AllowlistEligible || strings.Contains(out.Message, "TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS") {
+		t.Fatalf("expected permanent blocked_host without allowlist advice for loopback, got %+v", out)
 	}
 }

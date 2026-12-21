@@ -161,5 +161,26 @@ describe("Git-only machine folder selection (TON-323)", () => {
         browsedIsGitRepo: false,
       }),
     ).toEqual({ paths: ["~/dev/web", "~/dev/api"], labelTarget: "~/dev/web" });
+
+    // M7: Legacy locate/repair mode (gitOnly: false) allows relocating an existing plain folder,
+    // while new project creation (gitOnly: true) rejects the exact same path.
+    expect(
+      resolveGitOnlyFolderSelection({
+        picks: [],
+        filter: "",
+        browsedDir: "~/dev/legacy-plain/",
+        browsedIsGitRepo: false,
+        gitOnly: false,
+      }),
+    ).toEqual({ paths: ["~/dev/legacy-plain"], labelTarget: "~/dev/legacy-plain" });
+    expect(
+      resolveGitOnlyFolderSelection({
+        picks: [],
+        filter: "",
+        browsedDir: "~/dev/legacy-plain/",
+        browsedIsGitRepo: false,
+        gitOnly: true,
+      }),
+    ).toBeNull();
   });
 });

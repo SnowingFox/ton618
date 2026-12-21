@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,20 +21,33 @@ import (
 const (
 	gitURLProbeTimeout      = 10 * time.Second
 	gitURLProbeMaxBodyBytes = 256 * 1024
+	gitURLProbeMaxReqBytes  = 16 * 1024
 )
 
 // ProjectGitURLProbeResponse is returned by POST /api/projects/probe-git-url.
 type ProjectGitURLProbeResponse struct {
-	Status        string `json:"status"` // ok | auth_required | blocked_host | not_found | network_error | unsupported_ssh
-	Host          string `json:"host"`
-	HostKind      string `json:"hostKind"` // github | gitlab | generic
-	RepoName      string `json:"repoName"`
-	RepoPath      string `json:"repoPath,omitempty"`
-	HTTPSURL      string `json:"httpsUrl,omitempty"`
-	DefaultBranch string `json:"defaultBranch,omitempty"`
-	HasSavedToken bool   `json:"hasSavedToken"`
-	AccountLogin  string `json:"accountLogin,omitempty"`
-	Message       string `json:"message"`
+	Status             string `json:"status"` // ok | auth_required | blocked_host | not_found | network_error | unsupported_ssh
+	Host               string `json:"host"`
+	HostKind           string `json:"hostKind"` // github | gitlab | generic
+	RepoName           string `json:"repoName"`
+	RepoPath           string `json:"repoPath,omitempty"`
+	HTTPSURL           string `json:"httpsUrl,omitempty"`
+	DefaultBranch      string `json:"defaultBranch,omitempty"`
+	HasSavedToken      bool   `json:"hasSavedToken"`
+	TokenAllowsSandbox *bool  `json:"tokenAllowsSandbox,omitempty"`
+	CloudReady         bool   `json:"cloudReady"`
+	AllowlistEligible  *bool  `json:"allowlistEligible,omitempty"`
+	AccountLogin       string `json:"accountLogin,omitempty"`
+	Message            string `json:"message"`
+}
+
+func (s *Server) getProbeLimiter() *gitProbeLimiter {
+	s.probeLimiterMu.Lock()
+	defer s.probeLimiterMu.Unlock()
+	if s.probeLimiter == nil {
+		s.probeLimiter = newGitProbeLimiter()
+	}
+	return s.probeLimiter
 }
 
 func probeHostKindString(k githost.HostKind) string {
@@ -55,13 +68,34 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
+	if s.cfg.AuthMode == "jwt" {
+		if wsID == "" || uid == "" || s.db == nil {
+			writeError(w, http.StatusForbidden, "forbidden", "workspace membership is required to probe a git repository URL")
+			return
+		}
+		if ok, err := s.db.IsWorkspaceMember(r.Context(), wsID, uid); err != nil || !ok {
+			writeError(w, http.StatusForbidden, "forbidden", "workspace membership is required to probe a git repository URL")
+			return
+		}
+	}
+
+	// Cap JSON request body strictly to 16 KiB before decoding (M2).
+	r.Body = http.MaxBytesReader(w, r.Body, gitURLProbeMaxReqBytes)
 	var in struct {
 		RepoURL string `json:"repoUrl"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", "request body exceeds 16 KiB limit")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+
 	rawURL := strings.TrimSpace(in.RepoURL)
 	if rawURL == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "repoUrl is required")
@@ -77,11 +111,9 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), gitURLProbeTimeout)
-	defer cancel()
-
-	wsID := s.callerWorkspaceID(r)
-	uid := s.callerUserID(r)
+	// Explicit policy (M1): only interactive human sessions or local owner may mint GitHub App
+	// tokens or attach personal saved git host credentials; full-scope user API keys probe
+	// anonymously without touching personal or App secrets.
 	humanSession := p.Kind == auth.PrincipalLocalOwner || (p.Kind == auth.PrincipalUser && p.APIKeyID == "" && uid != "")
 
 	resp := ProjectGitURLProbeResponse{
@@ -92,33 +124,64 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 		HTTPSURL: ref.HTTPSURL,
 	}
 
-	credUser, credSecret := s.lookupProbeCredential(ctx, wsID, uid, humanSession, &ref, &resp)
-
+	// Return SSH guidance BEFORE any credential lookup or GitHub App token mint (M1).
 	if ref.Scheme == "ssh" || ref.Scheme == "scp" {
+		if humanSession && ref.HostKind != githost.HostGitHub && s.db != nil && uid != "" {
+			if row, gerr := s.db.GetUserGitHostToken(r.Context(), uid, ref.Host); gerr == nil &&
+				(row.ExpiresAt == nil || !time.Now().UTC().After(*row.ExpiresAt)) &&
+				strings.TrimSpace(row.AccessToken) != "" {
+				if row.HostKind != "" {
+					resp.HostKind = probeHostKindString(githost.HostKind(row.HostKind))
+				}
+				resp.HasSavedToken = true
+				resp.AccountLogin = row.AccountLogin
+				allow := row.AllowSandbox
+				resp.TokenAllowsSandbox = &allow
+			}
+		}
 		resp.Status = "unsupported_ssh"
+		resp.CloudReady = false
 		resp.Message = "Server-side probing uses HTTPS. Switch to the HTTPS URL to verify access and enable Cloud sandboxes, or create the project with this SSH URL for devices with SSH keys."
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
 	reg := s.gitHostRegistry()
-	probeURL, client := reg.ProbeTargetURL(ref, gitURLProbeTimeout)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
-	if err != nil {
-		resp.Status = "network_error"
-		resp.Message = "Couldn't build probe request for " + ref.Host + "."
+
+	// Enforce destination port policy BEFORE any credential mint or outbound dial (M1, M2).
+	if !reg.Policy().AllowsProbePort(ref.Host) {
+		eligible := false
+		resp.Status = "blocked_host"
+		resp.CloudReady = false
+		resp.AllowlistEligible = &eligible
+		resp.Message = fmt.Sprintf("Non-standard port on %s is blocked by network policy.", ref.Host)
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	httpReq.Header.Set("User-Agent", "git/2.40")
-	httpReq.Header.Set("Accept", "application/x-git-upload-pack-advertisement, */*")
-	if credSecret != "" {
-		httpReq.SetBasicAuth(credUser, credSecret)
-	}
 
-	httpResp, err := client.Do(httpReq)
+	principalKey := "local-owner"
+	if uid != "" {
+		principalKey = "user:" + uid
+	}
+	release, retryAfter, limitReason, ok := s.getProbeLimiter().acquire(principalKey)
+	if !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeError(w, http.StatusTooManyRequests, "rate_limited", limitReason)
+		return
+	}
+	defer release()
+
+	ctx, cancel := context.WithTimeout(r.Context(), gitURLProbeTimeout)
+	defer cancel()
+
+	credUser, credSecret, tokenAllowsSandbox := s.lookupProbeCredential(ctx, wsID, uid, humanSession, &ref, &resp)
+
+	httpResp, err := s.doSmartHTTPInfoRefs(ctx, reg, ref, credUser, credSecret)
 	if err != nil {
-		resp.Status, resp.Message = classifyGitProbeError(ref.Host, err)
+		var eligible *bool
+		resp.Status, resp.Message, eligible = classifyGitProbeError(ref.Host, err)
+		resp.AllowlistEligible = eligible
+		resp.CloudReady = false
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
@@ -130,38 +193,58 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 
 	switch httpResp.StatusCode {
 	case http.StatusOK:
-		body, _ := io.ReadAll(io.LimitReader(httpResp.Body, gitURLProbeMaxBodyBytes))
-		okGit, branch := parseGitSmartHTTPProbe(httpResp.Header.Get("Content-Type"), body)
+		body, readErr := io.ReadAll(io.LimitReader(httpResp.Body, gitURLProbeMaxBodyBytes+1))
+		if readErr != nil {
+			resp.Status = "network_error"
+			resp.CloudReady = false
+			resp.Message = fmt.Sprintf("Interrupted while reading repository advertisement from %s.", ref.Host)
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+		truncated := len(body) > gitURLProbeMaxBodyBytes
+		if truncated {
+			body = body[:gitURLProbeMaxBodyBytes]
+		}
+		okGit, branch := parseGitSmartHTTPProbe(httpResp.Header.Get("Content-Type"), body, truncated)
 		if !okGit {
-			s.maybeRefineGenericHostKind(ctx, &ref, &resp, credSecret)
+			s.maybeRefineGenericHostKind(ctx, &ref, &resp)
 			resp.Status = "auth_required"
+			resp.CloudReady = false
 			resp.Message = probeAuthRequiredMessage(ref.Host, resp.HostKind, resp.HasSavedToken)
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
+		branch = sanitizeProbeDefaultBranch(branch, credUser, credSecret)
 		if branch == "" {
-			branch = s.fallbackProbeDefaultBranch(ctx, wsID, uid, humanSession, ref, resp.HostKind)
+			fb := s.fallbackProbeDefaultBranch(ctx, wsID, uid, humanSession, ref, resp.HostKind)
+			branch = sanitizeProbeDefaultBranch(fb, credUser, credSecret)
 		}
 		resp.Status = "ok"
 		resp.DefaultBranch = branch
-		if branch != "" {
-			resp.Message = fmt.Sprintf("Repository reachable · default branch %s", branch)
+		// Fixed generic success message — never reflect upstream text (H1).
+		resp.Message = "Repository reachable"
+		if resp.HasSavedToken {
+			allow := tokenAllowsSandbox
+			resp.TokenAllowsSandbox = &allow
+			resp.CloudReady = allow
 		} else {
-			resp.Message = "Repository reachable"
+			resp.CloudReady = true
 		}
 		writeJSON(w, http.StatusOK, resp)
 		return
 
 	case http.StatusUnauthorized, http.StatusForbidden:
-		s.maybeRefineGenericHostKind(ctx, &ref, &resp, credSecret)
+		s.maybeRefineGenericHostKind(ctx, &ref, &resp)
 		resp.Status = "auth_required"
+		resp.CloudReady = false
 		resp.Message = probeAuthRequiredMessage(ref.Host, resp.HostKind, resp.HasSavedToken)
 		writeJSON(w, http.StatusOK, resp)
 		return
 
 	case http.StatusNotFound:
-		s.maybeRefineGenericHostKind(ctx, &ref, &resp, credSecret)
+		s.maybeRefineGenericHostKind(ctx, &ref, &resp)
 		resp.Status = "not_found"
+		resp.CloudReady = false
 		if resp.HasSavedToken {
 			resp.Message = fmt.Sprintf("Repository %s was not found on %s, or your saved credentials lack access.", ref.RepoPath, ref.Host)
 		} else {
@@ -172,9 +255,65 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 
 	default:
 		resp.Status = "network_error"
+		resp.CloudReady = false
 		resp.Message = fmt.Sprintf("%s returned HTTP %d.", ref.Host, httpResp.StatusCode)
 		writeJSON(w, http.StatusOK, resp)
 		return
+	}
+}
+
+func (s *Server) doSmartHTTPInfoRefs(
+	ctx context.Context,
+	reg *githost.Registry,
+	ref githost.RepoRef,
+	credUser, credSecret string,
+) (*http.Response, error) {
+	probeURL, client := reg.ProbeTargetURL(ref, gitURLProbeTimeout)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("User-Agent", "git/2.40")
+	httpReq.Header.Set("Accept", "application/x-git-upload-pack-advertisement, */*")
+	if credSecret != "" {
+		httpReq.SetBasicAuth(credUser, credSecret)
+	}
+	return client.Do(httpReq)
+}
+
+// verifyGenericGitTokenAgainstRepo validates a candidate generic HTTPS Git token against a target
+// repository's Smart HTTP info/refs endpoint BEFORE overwriting any saved token row (M3).
+func (s *Server) verifyGenericGitTokenAgainstRepo(ctx context.Context, ref githost.RepoRef, username, secret string) error {
+	reg := s.gitHostRegistry()
+	if !reg.Policy().AllowsProbePort(ref.Host) {
+		return fmt.Errorf("%w: non-standard port refused", githost.ErrBlockedHost)
+	}
+	httpResp, err := s.doSmartHTTPInfoRefs(ctx, reg, ref, username, secret)
+	if err != nil {
+		return err
+	}
+	defer httpResp.Body.Close()
+
+	switch httpResp.StatusCode {
+	case http.StatusOK:
+		body, readErr := io.ReadAll(io.LimitReader(httpResp.Body, gitURLProbeMaxBodyBytes+1))
+		if readErr != nil {
+			return &githost.APIError{Host: ref.Host, StatusCode: http.StatusBadGateway, Message: "interrupted while reading git advertisement"}
+		}
+		truncated := len(body) > gitURLProbeMaxBodyBytes
+		if truncated {
+			body = body[:gitURLProbeMaxBodyBytes]
+		}
+		if okGit, _ := parseGitSmartHTTPProbe(httpResp.Header.Get("Content-Type"), body, truncated); !okGit {
+			return &githost.APIError{Host: ref.Host, StatusCode: http.StatusUnauthorized, Message: "credentials rejected"}
+		}
+		return nil
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return &githost.APIError{Host: ref.Host, StatusCode: httpResp.StatusCode, Message: "credentials rejected"}
+	case http.StatusNotFound:
+		return &githost.APIError{Host: ref.Host, StatusCode: http.StatusNotFound, Message: "repository not found or inaccessible"}
+	default:
+		return &githost.APIError{Host: ref.Host, StatusCode: httpResp.StatusCode, Message: "unexpected response"}
 	}
 }
 
@@ -184,48 +323,58 @@ func (s *Server) lookupProbeCredential(
 	humanSession bool,
 	ref *githost.RepoRef,
 	resp *ProjectGitURLProbeResponse,
-) (username, secret string) {
+) (username, secret string, allowsSandbox bool) {
+	if !humanSession {
+		return "", "", false
+	}
+	// M1: mint/attach a GitHub App token ONLY for the exact canonical https://github.com origin
+	// (default port 443; never nondefault ports like github.com:8443).
 	if ref.HostKind == githost.HostGitHub {
+		if ref.Scheme != "https" || ref.Host != "github.com" {
+			return "", "", false
+		}
 		if s.github != nil && s.github.Configured(ctx) {
 			if inst, err := s.github.InstallationForRepo(ctx, wsID, ref.RepoPath); err == nil {
 				if tok, _, terr := s.github.RepoToken(ctx, wsID, ref.RepoPath, false); terr == nil && strings.TrimSpace(tok.Value) != "" {
 					resp.HasSavedToken = true
 					resp.AccountLogin = inst.AccountLogin
-					return "x-access-token", tok.Value
+					return "x-access-token", tok.Value, true
 				}
 			}
 		}
-		return "", ""
+		return "", "", false
 	}
-	if !humanSession || s.db == nil || uid == "" {
-		return "", ""
+	if s.db == nil || uid == "" {
+		return "", "", false
 	}
 	row, err := s.db.GetUserGitHostToken(ctx, uid, ref.Host)
 	if err != nil {
-		return "", ""
+		return "", "", false
 	}
 	if row.HostKind != "" {
 		ref.HostKind = githost.HostKind(row.HostKind)
 		resp.HostKind = probeHostKindString(ref.HostKind)
 	}
 	if row.ExpiresAt != nil && time.Now().UTC().After(*row.ExpiresAt) {
-		return "", ""
+		return "", "", false
 	}
 	if strings.TrimSpace(row.AccessToken) == "" {
-		return "", ""
+		return "", "", false
 	}
 	resp.HasSavedToken = true
 	resp.AccountLogin = row.AccountLogin
-	return githost.GitUsernameFor(githost.TokenKind(row.TokenKind), row.GitUsername), row.AccessToken
+	return githost.GitUsernameFor(githost.TokenKind(row.TokenKind), row.GitUsername), row.AccessToken, row.AllowSandbox
 }
 
-func (s *Server) maybeRefineGenericHostKind(ctx context.Context, ref *githost.RepoRef, resp *ProjectGitURLProbeResponse, token string) {
+// maybeRefineGenericHostKind performs strictly UNAUTHENTICATED GitLab API v4 detection so a
+// generic HTTPS Git token is never sent as PRIVATE-TOKEN to an unrelated `/api/v4/version` path (M2).
+func (s *Server) maybeRefineGenericHostKind(ctx context.Context, ref *githost.RepoRef, resp *ProjectGitURLProbeResponse) {
 	if resp.HostKind != "generic" {
 		return
 	}
 	pctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
-	pr, err := s.gitHostRegistry().GitLab().ProbeHost(pctx, ref.Host, token, githost.TokenPAT)
+	pr, err := s.gitHostRegistry().GitLab().ProbeHost(pctx, ref.Host, "", githost.TokenPAT)
 	if err == nil && pr.Detected && pr.HostKind == githost.HostGitLab {
 		ref.HostKind = githost.HostGitLab
 		resp.HostKind = "gitlab"
@@ -233,7 +382,8 @@ func (s *Server) maybeRefineGenericHostKind(ctx context.Context, ref *githost.Re
 }
 
 func (s *Server) fallbackProbeDefaultBranch(ctx context.Context, wsID, uid string, humanSession bool, ref githost.RepoRef, hostKind string) string {
-	if hostKind == "github" && s.github != nil && s.appRepoReady(ctx, wsID, ref.RepoPath) {
+	if hostKind == "github" && humanSession && ref.Scheme == "https" && ref.Host == "github.com" &&
+		s.github != nil && s.appRepoReady(ctx, wsID, ref.RepoPath) {
 		if info, err := s.github.RepoInfo(ctx, wsID, ref.RepoPath); err == nil {
 			return strings.TrimSpace(info.DefaultBranch)
 		}
@@ -274,101 +424,49 @@ func looksLikeGitLabHeaders(h http.Header) bool {
 	return false
 }
 
-func classifyGitProbeError(host string, err error) (status, message string) {
-	switch {
-	case errors.Is(err, githost.ErrBlockedHost), errors.Is(err, netguard.ErrBlockedAddress):
-		return "blocked_host", fmt.Sprintf(
-			"%s resolves to a private network address and is blocked by network policy. Ask your server operator to allow it via TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS, or create the project anyway for local devices.",
-			host,
-		)
-	case errors.Is(err, context.DeadlineExceeded):
-		return "network_error", fmt.Sprintf("Timed out connecting to %s.", host)
+func classifyGitProbeError(host string, err error) (status, message string, allowlistEligible *bool) {
+	if errors.Is(err, githost.ErrBlockedHost) || errors.Is(err, netguard.ErrBlockedAddress) {
+		reason, eligible := githost.ClassifyBlockedError(err)
+		el := eligible
+		switch reason {
+		case "private":
+			return "blocked_host", fmt.Sprintf(
+				"%s resolves to a private network address and is blocked by network policy. Ask your server operator to allow it via TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS, or create the project anyway for local devices.",
+				host,
+			), &el
+		case "redirect":
+			return "blocked_host", fmt.Sprintf(
+				"%s redirected to a disallowed destination or downgraded from HTTPS and was refused by network policy.",
+				host,
+			), &el
+		case "permanent":
+			return "blocked_host", fmt.Sprintf(
+				"%s resolves to a loopback, link-local, or metadata address that is permanently blocked by network policy.",
+				host,
+			), &el
+		default:
+			return "blocked_host", fmt.Sprintf(
+				"%s is blocked by server network policy.",
+				host,
+			), &el
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "network_error", fmt.Sprintf("Timed out connecting to %s.", host), nil
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
-		return "network_error", fmt.Sprintf("Couldn't resolve %s. Check the hostname or network connection.", host)
+		return "network_error", fmt.Sprintf("Couldn't resolve %s. Check the hostname or network connection.", host), nil
 	}
 	var certErr x509.UnknownAuthorityError
 	var hostErr x509.HostnameError
 	var tlsErr *tls.RecordHeaderError
 	if errors.As(err, &certErr) || errors.As(err, &hostErr) || errors.As(err, &tlsErr) {
-		return "network_error", fmt.Sprintf("TLS certificate verification failed for %s.", host)
+		return "network_error", fmt.Sprintf("TLS certificate verification failed for %s.", host), nil
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return "network_error", fmt.Sprintf("Timed out connecting to %s.", host)
+		return "network_error", fmt.Sprintf("Timed out connecting to %s.", host), nil
 	}
-	return "network_error", fmt.Sprintf("Couldn't reach %s. Check network connectivity or try again.", host)
-}
-
-// parseGitSmartHTTPProbe verifies a 200 OK /info/refs?service=git-upload-pack payload is a real
-// Git ref advertisement (not an HTML SSO/login page) and extracts HEAD's symref branch when advertised.
-func parseGitSmartHTTPProbe(contentType string, body []byte) (ok bool, defaultBranch string) {
-	ct := strings.ToLower(strings.TrimSpace(contentType))
-	trimmed := bytes.TrimSpace(body)
-
-	// Smart HTTP advertisement header: 4-hex pkt-line length + "# service=git-upload-pack".
-	isSmartCT := strings.Contains(ct, "application/x-git-upload-pack-advertisement")
-	isSmartBody := bytes.Contains(trimmed, []byte("# service=git-upload-pack"))
-	if isSmartCT || isSmartBody {
-		return true, extractDefaultBranchFromGitRefs(body)
-	}
-
-	// Reject HTML login pages returned with HTTP 200 by private/SSO git portals.
-	if strings.Contains(ct, "text/html") ||
-		bytes.HasPrefix(bytes.ToLower(trimmed), []byte("<!doctype html")) ||
-		bytes.HasPrefix(bytes.ToLower(trimmed), []byte("<html")) {
-		return false, ""
-	}
-
-	// Dumb HTTP info/refs: lines of "<40-or-64-hex>\trefs/..."
-	if looksLikeDumbGitRefs(trimmed) {
-		return true, extractDefaultBranchFromGitRefs(body)
-	}
-	return false, ""
-}
-
-func looksLikeDumbGitRefs(trimmed []byte) bool {
-	if len(trimmed) == 0 {
-		return false
-	}
-	firstLine := trimmed
-	if idx := bytes.IndexByte(trimmed, '\n'); idx >= 0 {
-		firstLine = trimmed[:idx]
-	}
-	tab := bytes.IndexByte(firstLine, '\t')
-	if tab != 40 && tab != 64 {
-		return false
-	}
-	for _, b := range firstLine[:tab] {
-		if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) {
-			return false
-		}
-	}
-	return bytes.HasPrefix(firstLine[tab+1:], []byte("refs/")) || bytes.Equal(firstLine[tab+1:], []byte("HEAD"))
-}
-
-func extractDefaultBranchFromGitRefs(body []byte) string {
-	// 1. Prefer explicit Git Smart HTTP capability: symref=HEAD:refs/heads/<branch>.
-	const symrefPrefix = "symref=HEAD:refs/heads/"
-	if idx := bytes.Index(body, []byte(symrefPrefix)); idx >= 0 {
-		rest := body[idx+len(symrefPrefix):]
-		end := bytes.IndexAny(rest, " \t\r\n\x00")
-		if end > 0 {
-			rest = rest[:end]
-		}
-		if branch := strings.TrimSpace(string(rest)); branch != "" {
-			return branch
-		}
-	}
-	// 2. Fallback: if HEAD wasn't advertised with symref, check for refs/heads/main or master.
-	hasMain := bytes.Contains(body, []byte("refs/heads/main\n")) || bytes.HasSuffix(bytes.TrimSpace(body), []byte("refs/heads/main"))
-	if hasMain {
-		return "main"
-	}
-	hasMaster := bytes.Contains(body, []byte("refs/heads/master\n")) || bytes.HasSuffix(bytes.TrimSpace(body), []byte("refs/heads/master"))
-	if hasMaster {
-		return "master"
-	}
-	return ""
+	return "network_error", fmt.Sprintf("Couldn't reach %s. Check network connectivity or try again.", host), nil
 }

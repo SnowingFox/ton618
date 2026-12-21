@@ -128,6 +128,9 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 							if pct != nil {
 								v := *pct
 								st.Steps[i].Percent = &v
+							} else {
+								// Clear stale percentage on clone retry or indeterminate phase transition (L3).
+								st.Steps[i].Percent = nil
 							}
 						}
 					}
@@ -178,8 +181,9 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		}
 		wt, err := cl.exec.EnsureWorktree(ctx, in.repoPath, branch)
 		if err != nil {
-			rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepError, err.Error(), "", "")
-			return err
+			safeErr := sanitizeSetupDetail(err.Error())
+			rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepError, safeErr, "", "")
+			return errors.New(safeErr)
 		}
 		if wt != "" {
 			in.worktree = wt
@@ -354,16 +358,13 @@ func harnessMissingLine(h protocol.HarnessID) string {
 	return harnessLabel(h) + " isn't available in this cloud sandbox"
 }
 
-// harnessMissingDetail is the step detail (the install's last line, never a raw exec error).
+// harnessMissingDetail is the step detail (the install's last line, sanitized & bounded, never a raw secret) (M10).
 func harnessMissingDetail(err error) string {
 	msg := strings.TrimSpace(err.Error())
 	if i := strings.LastIndex(msg, ": "); i >= 0 && i+2 < len(msg) {
 		msg = msg[i+2:]
 	}
-	if len(msg) > 160 {
-		msg = msg[:160] + "…"
-	}
-	return "couldn't install: " + msg
+	return "couldn't install: " + sanitizeSetupDetail(msg)
 }
 
 // cloudEnvVars is the project's environment variables for the sandbox (non-secret env from the
@@ -458,16 +459,21 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 		}
 		return skip("Run setup", "no setup script")
 	}
-	rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepRunning, "", scriptHead(script), label)
+	secrets := envVarSecretValues(c.cloudEnvVars(ctx, cl.project))
+	rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepRunning, "", sanitizeSetupCommand(script, secrets...), label)
 	timeout := 15 * time.Minute
 	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: `[ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"; ` + script, Shell: true, Cwd: cwd, Timeout: timeout})
 	switch {
 	case err != nil:
-		rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepError, err.Error(), "", "")
-		return err
+		safe := sanitizeSetupDetail(err.Error(), secrets...)
+		if safe == "" {
+			safe = "setup command failed"
+		}
+		rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepError, safe, "", "")
+		return errors.New(safe)
 	case res.ExitCode != 0:
 		detail := fmt.Sprintf("exit %d", res.ExitCode)
-		if tail := lastLines(res.Stderr+"\n"+res.Stdout, 2); tail != "" {
+		if tail := sanitizeSetupDetail(lastLines(res.Stderr+"\n"+res.Stdout, 2), secrets...); tail != "" {
 			detail += ": " + tail
 		}
 		rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepError, detail, "", "")

@@ -328,7 +328,12 @@ export function useNewProjectFlow({
     const t = target === "cloud" ? undefined : target;
     switch (purpose) {
       case "folder":
-        patch({ targetId });
+        // Clear any picks from a previously selected machine so paths never cross targets (M6).
+        setDraft((d) =>
+          d.targetId === targetId
+            ? { ...d, targetId }
+            : { ...d, targetId, path: undefined, folders: undefined },
+        );
         go({ kind: "folder", targetId });
         return;
       case "git-url": {

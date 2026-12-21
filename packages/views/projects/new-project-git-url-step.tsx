@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  CloudOff,
   FolderGit2,
   GitBranch,
   Link2,
@@ -15,7 +16,9 @@ import {
 import { Button, DotGridLoader, Input } from "@ton618/ui";
 import { useDebouncedValue } from "./combobox";
 import {
+  canonicalGitOrigin,
   detectGitHostFromUrl,
+  gitUrlValidationError,
   repoNameFromUrl,
   shortRemote,
   validateGitUrl,
@@ -58,10 +61,16 @@ function hostBadgeLabel(
   return null;
 }
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && (err.name === "AbortError" || /aborted/i.test(err.message));
+}
+
 /**
- * Machine-free Git URL step: validates the URL, probes reachability & authentication live via
- * POST /api/projects/probe-git-url, guides inline credential setup when required, and creates the
- * repository project directly with an explicit clickable button (and Enter).
+ * Machine-free Git URL step: validates the URL strictly on the client before any request (M4),
+ * probes reachability & authentication live via POST /api/projects/probe-git-url with request
+ * cancellation (M2), isolates draft credentials strictly per canonical origin (H2), surfaces
+ * Cloud vs device-only readiness (M5), and creates the project via an explicit clickable button
+ * or Enter after checking the current URL.
  */
 export function GitUrlStep({
   value,
@@ -77,56 +86,138 @@ export function GitUrlStep({
   footerSlot: FooterSlot,
 }: GitUrlStepProps): React.JSX.Element {
   const valid = validateGitUrl(value);
+  const validationErr = value.trim() ? gitUrlValidationError(value) : null;
+  const origin = valid ? canonicalGitOrigin(valid) : null;
   const detected = valid ? detectGitHostFromUrl(valid) : null;
   const debouncedValid = useDebouncedValue(valid, 350);
 
   const probeMutation = useProbeProjectGitUrl();
   const [probe, setProbe] = React.useState<ProjectGitUrlProbeResult | null>(initialProbe);
   const [probeUrl, setProbeUrl] = React.useState<string | null>(initialProbe ? valid : null);
+  const [probeOrigin, setProbeOrigin] = React.useState<string | null>(initialProbe ? origin : null);
   const [probeTransportErr, setProbeTransportErr] = React.useState<string | null>(null);
-  const [showCredOverride, setShowCredOverride] = React.useState(false);
+  // Origin-bound override state (H2): changing host or port synchronously clears manual guide open.
+  const [credOverride, setCredOverride] = React.useState<{
+    origin: string;
+    preferCloud: boolean;
+  } | null>(null);
   const [tried, setTried] = React.useState(false);
+
   const seqRef = React.useRef(0);
+  const abortRef = React.useRef<AbortController | null>(null);
+  const currentUrlRef = React.useRef(valid);
+  currentUrlRef.current = valid;
+  const currentOriginRef = React.useRef(origin);
+  currentOriginRef.current = origin;
   const probeMutateRef = React.useRef(probeMutation.mutate);
   probeMutateRef.current = probeMutation.mutate;
 
-  const activeProbe = valid && probeUrl === valid ? probe : null;
-  const probing = Boolean(valid) && probeMutation.isPending && probeUrl !== valid;
-  const reProbing = Boolean(valid) && probeMutation.isPending && probeUrl === valid;
+  const activeProbe =
+    valid && origin && probeUrl === valid && probeOrigin === origin ? probe : null;
+  const activeTransportErr =
+    valid && origin && probeUrl === valid && probeOrigin === origin
+      ? probeTransportErr
+      : null;
+  const checkedCurrentUrl = Boolean(activeProbe || activeTransportErr);
+  const probing = Boolean(valid) && probeMutation.isPending && !checkedCurrentUrl;
+  const reProbing = Boolean(valid) && probeMutation.isPending && checkedCurrentUrl;
 
-  const runProbe = React.useCallback((url: string) => {
-    const seq = ++seqRef.current;
-    setProbeTransportErr(null);
-    probeMutateRef.current(url, {
-      onSuccess: (res) => {
-        if (seqRef.current !== seq) return;
-        setProbe(res);
-        setProbeUrl(url);
-        setProbeTransportErr(null);
-        if (res.status === "ok") setShowCredOverride(false);
-      },
-      onError: (err) => {
-        if (seqRef.current !== seq) return;
-        setProbe(null);
-        setProbeUrl(url);
-        setProbeTransportErr(err.message || "Couldn't check repository right now.");
-      },
-    });
+  const cancelInFlight = React.useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
   }, []);
+
+  // Abort any in-flight probe on unmount (M2).
+  React.useEffect(() => () => cancelInFlight(), [cancelInFlight]);
+
+  // Synchronously drop origin-bound override and cancel stale probes when origin changes (H2).
+  const prevOriginRef = React.useRef(origin);
+  if (prevOriginRef.current !== origin) {
+    prevOriginRef.current = origin;
+    if (credOverride && credOverride.origin !== origin) {
+      setCredOverride(null);
+    }
+  }
+
+  const runProbe = React.useCallback(
+    (url: string) => {
+      const targetOrigin = canonicalGitOrigin(url);
+      if (!targetOrigin) return;
+      cancelInFlight();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const seq = ++seqRef.current;
+      setProbeTransportErr(null);
+      probeMutateRef.current(
+        { repoUrl: url, signal: controller.signal },
+        {
+          onSuccess: (res) => {
+            if (
+              seqRef.current !== seq ||
+              currentUrlRef.current !== url ||
+              currentOriginRef.current !== targetOrigin
+            ) {
+              return;
+            }
+            setProbe(res);
+            setProbeUrl(url);
+            setProbeOrigin(targetOrigin);
+            setProbeTransportErr(null);
+            if (res.status === "ok" && res.cloudReady !== false) {
+              setCredOverride(null);
+            }
+          },
+          onError: (err) => {
+            if (
+              isAbortError(err) ||
+              seqRef.current !== seq ||
+              currentUrlRef.current !== url ||
+              currentOriginRef.current !== targetOrigin
+            ) {
+              return;
+            }
+            setProbe(null);
+            setProbeUrl(url);
+            setProbeOrigin(targetOrigin);
+            setProbeTransportErr(err.message || "Couldn't check repository right now.");
+          },
+        },
+      );
+    },
+    [cancelInFlight],
+  );
 
   React.useEffect(() => {
     if (!debouncedValid) {
       seqRef.current += 1;
+      cancelInFlight();
       setProbe(null);
       setProbeUrl(null);
+      setProbeOrigin(null);
       setProbeTransportErr(null);
-      setShowCredOverride(false);
+      setCredOverride(null);
       return;
     }
-    if (initialProbe && probeUrl === debouncedValid) return;
-    if (probeUrl === debouncedValid && (probe || probeTransportErr)) return;
+    const debouncedOrigin = canonicalGitOrigin(debouncedValid);
+    if (initialProbe && probeUrl === debouncedValid && probeOrigin === debouncedOrigin) return;
+    if (
+      probeUrl === debouncedValid &&
+      probeOrigin === debouncedOrigin &&
+      (probe || probeTransportErr)
+    ) {
+      return;
+    }
     runProbe(debouncedValid);
-  }, [debouncedValid, initialProbe, probe, probeTransportErr, probeUrl, runProbe]);
+  }, [
+    cancelInFlight,
+    debouncedValid,
+    initialProbe,
+    probe,
+    probeOrigin,
+    probeTransportErr,
+    probeUrl,
+    runProbe,
+  ]);
 
   const effectiveName = (
     nameTouched
@@ -135,16 +226,25 @@ export function GitUrlStep({
   ).trim();
   const badge = hostBadgeLabel(activeProbe, detected?.kind ?? null);
 
-  const canCreate = Boolean(valid && effectiveName && !pending);
   const isVerifiedOk = activeProbe?.status === "ok";
   const isSsh = activeProbe?.status === "unsupported_ssh";
+  const isDeviceOnlyToken = Boolean(
+    isVerifiedOk && activeProbe?.hasSavedToken && activeProbe.cloudReady === false,
+  );
   const isProblem =
-    Boolean(probeTransportErr) ||
+    Boolean(activeTransportErr) ||
     (activeProbe !== null && !isVerifiedOk && !isSsh);
 
-  const submitCreate = () => {
+  // Unified submit/check path (M4): every submit trigger (button click, URL Enter, Name Enter)
+  // verifies the current URL first before creating a project.
+  const handleSubmitOrCheck = () => {
     setTried(true);
-    if (!valid || !effectiveName || pending) return;
+    if (!valid || pending) return;
+    if (!checkedCurrentUrl) {
+      if (!probing) runProbe(valid);
+      return;
+    }
+    if (!effectiveName) return;
     onCreate({
       repoUrl: valid,
       name: effectiveName,
@@ -152,19 +252,10 @@ export function GitUrlStep({
     });
   };
 
-  const handleEnter = () => {
-    setTried(true);
-    if (!valid) return;
-    if (!activeProbe && !probeTransportErr) {
-      runProbe(valid);
-      return;
-    }
-    submitCreate();
-  };
-
+  const overrideActiveForOrigin = Boolean(origin && credOverride?.origin === origin);
   const showInlineGuide =
-    activeProbe?.status === "auth_required" ||
-    (showCredOverride && Boolean(activeProbe || detected));
+    Boolean(origin && valid) &&
+    (activeProbe?.status === "auth_required" || overrideActiveForOrigin);
 
   const guideHost = activeProbe?.host ?? detected?.host ?? "";
   const guideHostKind =
@@ -175,11 +266,21 @@ export function GitUrlStep({
         ? "gitlab"
         : "generic");
 
-  const primaryLabel = isProblem
-    ? "Create anyway"
-    : effectiveName
-      ? `Create ${effectiveName}`
-      : "Create project";
+  const primaryDisabled =
+    !valid ||
+    pending ||
+    probing ||
+    (checkedCurrentUrl && !effectiveName);
+
+  const primaryLabel = !checkedCurrentUrl
+    ? probing
+      ? "Checking…"
+      : "Check & continue"
+    : isProblem
+      ? "Create anyway"
+      : effectiveName
+        ? `Create ${effectiveName}`
+        : "Create project";
 
   return (
     <>
@@ -192,7 +293,7 @@ export function GitUrlStep({
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            handleEnter();
+            handleSubmitOrCheck();
           }
         }}
         placeholder="https://gitlab.com/group/repo.git or git@host:owner/repo.git"
@@ -202,10 +303,15 @@ export function GitUrlStep({
 
       <div className="flex flex-col gap-3 px-4 py-3 text-caption">
         {!valid ? (
-          <p className="text-muted-foreground-2">
-            {tried && value.trim()
-              ? "That doesn’t look like a git URL."
-              : "Paste a GitHub, GitLab, or self-hosted Git URL. No machine required — threads check it out on Cloud or any device on demand."}
+          <p
+            data-slot="git-url-validation-message"
+            className={validationErr ? "text-destructive" : "text-muted-foreground-2"}
+          >
+            {validationErr
+              ? validationErr
+              : tried && value.trim()
+                ? "That doesn’t look like a valid git URL."
+                : "Paste a GitHub, GitLab, or self-hosted Git URL. No machine required — threads check it out on Cloud or any device on demand."}
           </p>
         ) : (
           <>
@@ -254,20 +360,43 @@ export function GitUrlStep({
               <div
                 data-slot="git-url-probe-status"
                 data-status="ok"
-                className="flex flex-wrap items-center gap-2 rounded-lg border-[0.5px] border-border-1 bg-section/35 px-3 py-2"
+                className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-section/35 px-3 py-2"
               >
-                <CheckCircle2 className="size-3.5 shrink-0 text-success" />
-                <span className="text-foreground">Repository reachable</span>
-                {activeProbe.defaultBranch && (
-                  <span className="inline-flex items-center gap-1 rounded-full border-[0.5px] border-border-2 px-2 py-0.5 font-mono text-micro text-muted-foreground-1">
-                    <GitBranch className="size-3" />
-                    {activeProbe.defaultBranch}
-                  </span>
-                )}
-                {activeProbe.accountLogin && (
-                  <span className="text-micro text-muted-foreground-2">
-                    as @{activeProbe.accountLogin}
-                  </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+                  <span className="text-foreground">Repository reachable</span>
+                  {activeProbe.defaultBranch && (
+                    <span className="inline-flex items-center gap-1 rounded-full border-[0.5px] border-border-2 px-2 py-0.5 font-mono text-micro text-muted-foreground-1">
+                      <GitBranch className="size-3" />
+                      {activeProbe.defaultBranch}
+                    </span>
+                  )}
+                  {activeProbe.accountLogin && (
+                    <span className="text-micro text-muted-foreground-2">
+                      as @{activeProbe.accountLogin}
+                    </span>
+                  )}
+                </div>
+                {isDeviceOnlyToken && origin && (
+                  <div
+                    data-slot="git-url-device-only-notice"
+                    className="flex flex-wrap items-center justify-between gap-2 border-t-[0.5px] border-border-1 pt-2 text-micro text-muted-foreground-2"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <CloudOff className="size-3.5 shrink-0 text-muted-foreground-2" />
+                      Devices only — saved token is not enabled for Cloud sandboxes.
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() =>
+                        setCredOverride({ origin, preferCloud: true })
+                      }
+                    >
+                      Enable for Cloud
+                    </Button>
+                  </div>
                 )}
               </div>
             )}
@@ -293,14 +422,18 @@ export function GitUrlStep({
                   <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-warning-fg" />
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <span className="font-medium text-foreground">
-                      Private network host blocked by server policy
+                      {activeProbe.allowlistEligible
+                        ? "Private network host blocked by server policy"
+                        : "Host blocked by server network policy"}
                     </span>
                     <span className="text-micro text-muted-foreground-2">
                       {activeProbe.message}
                     </span>
-                    <code className="w-fit rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                      TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS={activeProbe.host}
-                    </code>
+                    {activeProbe.allowlistEligible && (
+                      <code className="w-fit rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                        TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS={activeProbe.host}
+                      </code>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 pl-5">
@@ -346,7 +479,7 @@ export function GitUrlStep({
 
             {(activeProbe?.status === "not_found" ||
               activeProbe?.status === "network_error" ||
-              probeTransportErr) && (
+              activeTransportErr) && (
               <div
                 data-slot="git-url-probe-status"
                 data-status={activeProbe?.status ?? "network_error"}
@@ -355,7 +488,7 @@ export function GitUrlStep({
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2" />
                   <span className="min-w-0 flex-1">
-                    {activeProbe?.message ?? probeTransportErr}
+                    {activeProbe?.message ?? activeTransportErr}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pl-5">
@@ -368,28 +501,40 @@ export function GitUrlStep({
                   >
                     Retry
                   </Button>
-                  {activeProbe?.status === "not_found" && !showCredOverride && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => setShowCredOverride(true)}
-                    >
-                      Configure token
-                    </Button>
-                  )}
+                  {activeProbe?.status === "not_found" &&
+                    origin &&
+                    !overrideActiveForOrigin && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() =>
+                          setCredOverride({ origin, preferCloud: false })
+                        }
+                      >
+                        Configure token
+                      </Button>
+                    )}
                 </div>
               </div>
             )}
 
-            {/* Inline credential setup guide */}
-            {showInlineGuide && guideHost && (
+            {/* Inline credential setup guide — keyed strictly by canonical origin (H2). */}
+            {showInlineGuide && guideHost && origin && (
               <GitUrlCredentialGuide
+                key={`${origin}:${credOverride?.preferCloud ? "cloud" : "default"}`}
+                origin={origin}
+                repoUrl={valid}
                 host={guideHost}
                 hostKind={guideHostKind}
                 hasSavedToken={Boolean(activeProbe?.hasSavedToken)}
+                initialAllowSandbox={Boolean(credOverride?.preferCloud)}
                 probing={probing || reProbing}
-                onTokenSaved={() => runProbe(valid)}
+                onTokenSaved={(savedOrigin) => {
+                  if (savedOrigin !== currentOriginRef.current) return;
+                  setCredOverride(null);
+                  runProbe(valid);
+                }}
                 onRetryProbe={() => runProbe(valid)}
               />
             )}
@@ -410,7 +555,7 @@ export function GitUrlStep({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    submitCreate();
+                    handleSubmitOrCheck();
                   }
                 }}
                 placeholder="Project name"
@@ -423,7 +568,7 @@ export function GitUrlStep({
 
       <FooterSlot
         hints={[
-          { keys: "↵", label: activeProbe ? "Create" : "Check" },
+          { keys: "↵", label: checkedCurrentUrl ? "Create" : "Check" },
           { keys: "Esc", label: "Back" },
         ]}
         action={
@@ -432,10 +577,15 @@ export function GitUrlStep({
             size="sm"
             variant={isProblem ? "outline" : "default"}
             data-slot="git-url-create-button"
-            disabled={!canCreate}
-            onClick={submitCreate}
+            disabled={primaryDisabled}
+            onClick={handleSubmitOrCheck}
           >
-            {pending && <DotGridLoader size={10} label="Creating project" />}
+            {(pending || probing) && (
+              <DotGridLoader
+                size={10}
+                label={pending ? "Creating project" : "Checking repository"}
+              />
+            )}
             <span className="max-w-[200px] truncate">{primaryLabel}</span>
           </Button>
         }

@@ -86,7 +86,7 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 		}
 		if errors.Is(err, errCloudProject) {
 			writeJSON(w, http.StatusOK, protocol.ProjectOverview{ProjectID: proj.ID, Commits: []protocol.ProjectCommit{},
-				RemoteURL: proj.RepoURL, Error: "Connect GitHub to preview this repository; threads check it out on a cloud machine."})
+				RemoteURL: proj.RepoURL, Error: cloudProjectOverviewError(proj)})
 			return
 		}
 		writeNoProjectDevice(w, err)
@@ -371,7 +371,7 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errCloudProject) {
-			writeError(w, http.StatusConflict, "github_app_missing", "Connect GitHub to read this repository's files.")
+			writeCloudProjectFilesUnavailable(w, proj, "read")
 			return
 		}
 		writeNoProjectDevice(w, err)
@@ -662,7 +662,7 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if errors.Is(err, errCloudProject) {
-			writeError(w, http.StatusConflict, "github_app_missing", "Connect GitHub to browse this repository's files.")
+			writeCloudProjectFilesUnavailable(w, proj, "browse")
 			return
 		}
 		writeNoProjectDevice(w, err)

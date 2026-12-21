@@ -54,6 +54,12 @@ function isBlockedHostError(err: unknown): boolean {
   );
 }
 
+function isAllowlistEligibleBlockedError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const msg = (err as { message?: string }).message ?? "";
+  return /TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS/.test(msg);
+}
+
 /** Settings → Integrations → GitLab & Self-Hosted Git (TON-230 prototype). */
 export function GitHostsIntegrationPage(): React.JSX.Element {
   const tokensQuery = useGitHostTokens();
@@ -72,7 +78,11 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
   const [testingId, setTestingId] = React.useState<string | null>(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [probed, setProbed] = React.useState<GitHostDetectResult | null>(null);
-  const [blockedHostNotice, setBlockedHostNotice] = React.useState<string | null>(null);
+  const [blockedHostNotice, setBlockedHostNotice] = React.useState<{
+    host: string;
+    message: string;
+    allowlistEligible: boolean;
+  } | null>(null);
 
   const staticDetected = React.useMemo(() => {
     const raw = hostInput.trim();
@@ -120,7 +130,11 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
         onError: (err) => {
           setProbed(null);
           if (isBlockedHostError(err)) {
-            setBlockedHostNotice(resolvedHost || raw);
+            setBlockedHostNotice({
+              host: resolvedHost || raw,
+              message: err.message,
+              allowlistEligible: isAllowlistEligibleBlockedError(err),
+            });
           }
           toast.error(err.message);
         },
@@ -144,7 +158,8 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
         tokenKind,
         token: tok,
         gitUsername: gitUsername.trim() || undefined,
-        allowSandbox: allowSandbox ? true : undefined,
+        // Always send an explicit boolean so leaving the toggle off never inherits server defaults (H3).
+        allowSandbox: Boolean(allowSandbox),
         verify: hostKind === "gitlab" ? verify : false,
       },
       {
@@ -159,7 +174,11 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
         },
         onError: (err) => {
           if (isBlockedHostError(err)) {
-            setBlockedHostNotice(h);
+            setBlockedHostNotice({
+              host: h,
+              message: err.message,
+              allowlistEligible: isAllowlistEligibleBlockedError(err),
+            });
           }
           toast.error(err.message);
         },
@@ -349,15 +368,24 @@ export function GitHostsIntegrationPage(): React.JSX.Element {
                   <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-warning-fg" />
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <span className="font-medium text-foreground">
-                      {blockedHostNotice} resolves to a private network address
+                      {blockedHostNotice.allowlistEligible
+                        ? `${blockedHostNotice.host} resolves to a private network address`
+                        : `${blockedHostNotice.host} is blocked by server network policy`}
                     </span>
                     <span className="text-muted-foreground-2">
-                      To prevent SSRF, private-network Git hosts are blocked by default. Ask your
-                      server operator to allow this host via{" "}
-                      <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px] text-foreground">
-                        TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS={blockedHostNotice}
-                      </code>
-                      , or turn off &ldquo;Verify token&rdquo; / choose Plain HTTPS Git if only local devices need it.
+                      {blockedHostNotice.allowlistEligible ? (
+                        <>
+                          To prevent SSRF, private-network Git hosts are blocked by default. Ask
+                          your server operator to allow this host via{" "}
+                          <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px] text-foreground">
+                            TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS={blockedHostNotice.host}
+                          </code>
+                          , or turn off &ldquo;Verify token&rdquo; / choose Plain HTTPS Git if only
+                          local devices need it.
+                        </>
+                      ) : (
+                        blockedHostNotice.message
+                      )}
                     </span>
                   </div>
                 </div>
