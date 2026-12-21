@@ -343,5 +343,6 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
     assert.equal(isWorkspaceScopedQuery({ queryKey: ["workspaces"] }), false);
     assert.equal(isWorkspaceScopedQuery({ queryKey: queryKeys.health() }), false);
     assert.equal(isWorkspaceScopedQuery({ queryKey: queryKeys.auth.me() }), false);
+    assert.equal(isWorkspaceScopedQuery({ queryKey: queryKeys.auth.whoami() }), true);
   });
 });
