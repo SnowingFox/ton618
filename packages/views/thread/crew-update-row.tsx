@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ChevronRight, CornerDownRight } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { useShellStore, type ChatBlock, type TurnRecord } from "@ton618/core";
 import {
   DotGridLoader,
@@ -15,15 +15,18 @@ import { ThreadEntityChip } from "../entities/entity-chips";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
 import { ChatTraceDialog } from "./chat-trace-dialog";
+import { CrewReplyPreview, CrewReplyRow } from "./crew-reply-text";
 import {
   crewStatusWord,
-  firstLine,
-  replyMatches,
+  isCrewReplyBlock,
   type CrewReplyEntry,
+  type CrewRequestPair,
   type CrewUpdateItem,
   type CrewUpdateLabel,
 } from "./crew-update-model";
 import { useResolvedThreadRef } from "./inbound-message";
+import { presentToolCall } from "./tool-presentation";
+import { AttachmentThumbnails } from "./turn-attachments";
 
 /** Opens a crew thread in the captain's right pane (TON-349); the captain page routes it. */
 export function openCrewInPane(captainId: string, crewId: string): void {
@@ -32,12 +35,12 @@ export function openCrewInPane(captainId: string, crewId: string): void {
 }
 
 /** A crew thread chip that opens the crew beside the captain chat instead of navigating. */
-function CrewChip({ item, captainId }: { item: { threadId?: string; threadCode?: string; title?: string }; captainId: string }) {
+export function CrewChip({ item, captainId }: { item: { threadId?: string; threadCode?: string; title?: string }; captainId: string }) {
   const resolved = useResolvedThreadRef(item.threadId || undefined, item.threadCode);
   const id = item.threadId || (resolved ? ("threadId" in resolved ? resolved.threadId : resolved.id) : "");
   const title = item.title || resolved?.title;
   if (!id) {
-    return <span className="truncate font-mono text-[11.5px] text-muted-foreground-1">{item.threadCode || "crew"}</span>;
+    return <span className="truncate font-mono text-[11.5px] text-muted-foreground-1">{item.threadCode || "crew thread"}</span>;
   }
   return (
     <ThreadEntityChip
@@ -49,16 +52,14 @@ function CrewChip({ item, captainId }: { item: { threadId?: string; threadCode?:
   );
 }
 
-const LABEL_TEXT: Record<Exclude<CrewUpdateLabel, null>, string> = {
-  needs_captain: "Needs captain",
-  answered: "Answered",
-};
+const LABEL_TEXT: Record<Exclude<CrewUpdateLabel, null>, string> = { needs_captain: "Needs captain", answered: "Answered" };
 const LABEL_TIP: Record<Exclude<CrewUpdateLabel, null>, string> = {
   needs_captain: "Waiting for the captain's answer",
   answered: "The captain answered in the crew thread",
 };
 
-function CrewLabel({ label }: { label: Exclude<CrewUpdateLabel, null> }) {
+/** The Needs captain / Answered pill (also used on crew rows inside a person's turn, L3). */
+export function CrewLabel({ label }: { label: Exclude<CrewUpdateLabel, null> }) {
   return (
     <Tooltip>
       <TooltipTrigger
@@ -68,9 +69,7 @@ function CrewLabel({ label }: { label: Exclude<CrewUpdateLabel, null> }) {
             data-label={label}
             className={cn(
               "inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full px-1.5 text-[11px] leading-none",
-              label === "needs_captain"
-                ? "bg-warning-subtle text-warning-fg"
-                : "bg-secondary/80 text-muted-foreground-2",
+              label === "needs_captain" ? "bg-warning-subtle text-warning-fg" : "bg-secondary/80 text-muted-foreground-2",
             )}
           />
         }
@@ -83,69 +82,67 @@ function CrewLabel({ label }: { label: Exclude<CrewUpdateLabel, null> }) {
   );
 }
 
-/** One reply the captain sent, in the expanded line: "→ TH-7 · Restack on main…". */
-function ReplyRow({ reply, captainId }: { reply: CrewReplyEntry; captainId: string }) {
+/** One crew request in the expanded line: who, what, the whole message and its files. */
+function RequestBody({ item, captainId }: { item: CrewUpdateItem; captainId: string }) {
   return (
-    <div data-slot="crew-update-reply" className="flex min-w-0 flex-col gap-0.5">
-      <div className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-3">
-        <CornerDownRight className="size-3 shrink-0" aria-hidden="true" />
-        <span className="shrink-0">{reply.via === "tell" ? "To" : reply.via === "answer" ? "Answered" : reply.via === "approve" ? "Approval for" : "Plan for"}</span>
-        <CrewChip item={reply} captainId={captainId} />
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
+        <CrewChip item={item} captainId={captainId} />
+        <span className="shrink-0">{crewStatusWord(item.status)}</span>
+        {item.issueCode && <span className="shrink-0 font-mono text-muted-foreground-3">{item.issueCode}</span>}
       </div>
-      {reply.text && (
-        <div className="ml-4 min-w-0 rounded-xl rounded-tl-md bg-secondary/60 px-2.5 py-1.5">
-          <StreamingMarkdown
-            content={reply.text}
-            isStreaming={false}
-            className="text-[12.5px] leading-[1.55] text-foreground/90 [&_p]:leading-[1.55]"
-          />
-        </div>
+      {item.attachments && item.attachments.length > 0 && <AttachmentThumbnails attachments={item.attachments} />}
+      {item.body && (
+        <StreamingMarkdown
+          content={item.body}
+          isStreaming={false}
+          className="text-[12px] leading-[1.5] text-muted-foreground-1 [&_p]:leading-[1.5]"
+        />
       )}
     </div>
   );
+}
+
+/** Steps the trace dialog can actually show (the hidden crew-reply records don't count, L1). */
+function displayableSteps(blocks: readonly ChatBlock[]): ChatBlock[] {
+  return blocks.filter((b) => b.kind === "tool_call" && !isCrewReplyBlock(b) && presentToolCall(b)?.kind !== "hidden");
 }
 
 export interface CrewUpdateRowProps {
   room: ChatRoom;
   turn: TurnRecord;
   blocks: readonly ChatBlock[];
-  items: readonly CrewUpdateItem[];
-  replies: readonly CrewReplyEntry[];
+  pairs: readonly CrewRequestPair[];
+  extraReplies: readonly CrewReplyEntry[];
   label: CrewUpdateLabel;
   working: boolean;
   durationMs?: number;
-  /** The captain's own text in this turn (the owner-facing part stays a normal bubble below). */
+  /** The captain's own text in this turn other than its final message. */
   narration?: string;
 }
 
 /**
  * One crew update in the captain chat (TON-349, Capy's update line): the captain's avatar, the
- * crew thread(s), what they did and whether they are waiting on the captain; collapsed, a muted
- * preview of the captain's last reply; expanded, each crew item's report, every reply and the
- * turn's steps. Chips open the crew thread in the right pane.
+ * crew thread(s), what they did and whether they wait on the captain; collapsed, a preview of the
+ * captain's last reply (read with the viewer's crew access); expanded, every request in full with
+ * its files, the reply under the request it answered, and the turn's steps.
  */
-export function CrewUpdateRow({
-  room,
-  turn,
-  blocks,
-  items,
-  replies,
-  label,
-  working,
-  durationMs,
-  narration,
-}: CrewUpdateRowProps): React.JSX.Element {
+export function CrewUpdateRow({ room, turn, blocks, pairs, extraReplies, label, working, durationMs, narration }: CrewUpdateRowProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [traceOpen, setTraceOpen] = React.useState(false);
   const captainId = room.captain.id;
-  const lastReply = replies[replies.length - 1];
-  const first = items[0];
-  const extra = items.length - 1;
+  const allReplies = React.useMemo(
+    () => [...pairs.map((p) => p.reply).filter((r): r is CrewReplyEntry => Boolean(r)), ...extraReplies].sort((a, b) => a.seq - b.seq),
+    [pairs, extraReplies],
+  );
+  const lastReply = allReplies[allReplies.length - 1];
+  const first = pairs[0]?.item;
+  const extra = pairs.length - 1;
   const endIso = turn.completedAt ?? turn.startedAt;
   const time = formatChatTime(endIso);
-  const steps = blocks.filter((b) => b.kind === "tool_call").length;
+  const steps = React.useMemo(() => displayableSteps(blocks), [blocks]);
   const status = first ? crewStatusWord(first.status) : "";
-  const summary = items.length === 1 ? first?.summary : undefined;
+  const summary = pairs.length === 1 ? first?.summary : undefined;
   const bodyId = `crew-update-${turn.id}`;
 
   return (
@@ -156,13 +153,7 @@ export function CrewUpdateRow({
       className="group/crewrow grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2"
     >
       <span className="flex w-6 pt-px">
-        <CaptainAvatar
-          avatar={room.captain.avatar}
-          name={room.captain.name}
-          seed={room.captain.id}
-          size={20}
-          className="size-5 rounded-(--radius-inner)"
-        />
+        <CaptainAvatar avatar={room.captain.avatar} name={room.captain.name} seed={room.captain.id} size={20} className="size-5 rounded-(--radius-inner)" />
       </span>
       <div className="flex min-w-0 flex-col gap-0.5">
         <div className="flex min-h-6 min-w-0 items-center gap-1.5 text-[12.5px] text-muted-foreground-2">
@@ -172,9 +163,7 @@ export function CrewUpdateRow({
           </span>
           {status && <span className="shrink-0">{status}</span>}
           {summary && (
-            <span className="hidden min-w-0 truncate text-muted-foreground-3 sm:inline" title={summary}>
-              · {summary}
-            </span>
+            <span className="hidden min-w-0 truncate text-muted-foreground-3 sm:inline">· {summary}</span>
           )}
           {label && <CrewLabel label={label} />}
           <span className="ml-auto flex shrink-0 items-center gap-1 pl-1">
@@ -182,11 +171,7 @@ export function CrewUpdateRow({
               <DotGridLoader size={10} label="Captain is working" className="text-muted-foreground-2" />
             ) : (
               time && (
-                <time
-                  dateTime={endIso}
-                  title={formatChatTimeFull(endIso)}
-                  className="text-[10.5px] text-muted-foreground-3 tabular-nums"
-                >
+                <time dateTime={endIso} title={formatChatTimeFull(endIso)} className="text-[10.5px] text-muted-foreground-3 tabular-nums">
                   {time}
                 </time>
               )
@@ -199,52 +184,30 @@ export function CrewUpdateRow({
               onClick={() => setOpen((o) => !o)}
               className="inline-flex size-5 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-3 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
             >
-              <ChevronRight
-                className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
-                aria-hidden="true"
-              />
+              <ChevronRight className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} aria-hidden="true" />
             </Pressable>
           </span>
         </div>
-        {!open && lastReply?.text && (
-          <p
-            data-slot="crew-update-preview"
-            className="min-w-0 truncate text-[12px] text-muted-foreground-3"
-            title={lastReply.text}
-          >
-            <span className="text-muted-foreground-2">{room.captain.name}:</span> {firstLine(lastReply.text)}
-          </p>
-        )}
+        {!open && <CrewReplyPreview captainId={captainId} captainName={room.captain.name} reply={lastReply} />}
         {open && (
-          <div id={bodyId} data-slot="crew-update-body" className="glass-rise-in flex min-w-0 flex-col gap-2 pt-1 pb-1">
-            {items.map((it, idx) => (
-              <div key={`${it.threadId || it.threadCode}-${idx}`} className="flex min-w-0 flex-col gap-1">
-                <div className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
-                  <CrewChip item={it} captainId={captainId} />
-                  <span className="shrink-0">{crewStatusWord(it.status)}</span>
-                  {it.issueCode && <span className="shrink-0 font-mono text-muted-foreground-3">{it.issueCode}</span>}
-                </div>
-                {it.summary && <p className="text-[12px] leading-[1.5] break-words text-muted-foreground-1">{it.summary}</p>}
-                {replies.filter((r) => replyMatches(r, it)).map((r, ri) => (
-                  <ReplyRow key={ri} reply={r} captainId={captainId} />
-                ))}
+          <div id={bodyId} data-slot="crew-update-body" className="glass-rise-in flex min-w-0 flex-col gap-2.5 pt-1 pb-1">
+            {pairs.map((p, idx) => (
+              <div key={`${p.item.threadId || p.item.threadCode}-${idx}`} data-slot="crew-update-request" className="flex min-w-0 flex-col gap-1">
+                <RequestBody item={p.item} captainId={captainId} />
+                {p.reply && <CrewReplyRow captainId={captainId} reply={p.reply} chip={<CrewChip item={p.reply} captainId={captainId} />} />}
               </div>
             ))}
-            {replies
-              .filter((r) => !items.some((it) => replyMatches(r, it)))
-              .map((r, ri) => (
-                <ReplyRow key={`other-${ri}`} reply={r} captainId={captainId} />
-              ))}
-            {narration && (
-              <p className="text-[12px] leading-[1.5] break-words whitespace-pre-wrap text-muted-foreground-2">{narration}</p>
-            )}
-            {steps > 0 && (
+            {extraReplies.map((r, ri) => (
+              <CrewReplyRow key={`extra-${r.callId ?? ri}`} captainId={captainId} reply={r} chip={<CrewChip item={r} captainId={captainId} />} />
+            ))}
+            {narration && <p className="text-[12px] leading-[1.5] break-words whitespace-pre-wrap text-muted-foreground-2">{narration}</p>}
+            {steps.length > 0 && (
               <Pressable
                 type="button"
                 onClick={() => setTraceOpen(true)}
                 className="w-fit cursor-pointer text-micro text-muted-foreground-3 outline-none hover:text-foreground focus-visible:underline"
               >
-                View steps · {steps}
+                View steps · {steps.length}
               </Pressable>
             )}
           </div>
@@ -255,11 +218,11 @@ export function CrewUpdateRow({
           open
           onOpenChange={setTraceOpen}
           turnId={turn.id}
-          blocks={blocks}
+          blocks={steps}
           threadId={captainId}
           captainName={room.captain.name}
           timestamp={time}
-          stepCount={steps}
+          stepCount={steps.length}
           durationMs={durationMs}
         />
       )}

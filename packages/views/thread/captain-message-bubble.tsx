@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { CaptainAvatar as CaptainAvatarValue, SteerBlock, TurnAttachment } from "@ton618/core";
+import { useThread, type CaptainAvatar as CaptainAvatarValue, type SteerBlock, type TurnAttachment } from "@ton618/core";
 import { StreamingMarkdown, cn } from "@ton618/ui";
 import { ChatAnswerBubble, ChatCaptainColumn } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
@@ -15,18 +15,16 @@ export interface CaptainMessageSender {
 }
 
 /**
- * True when an inbound message came from a captain thread (`ton threads tell` from a captain,
- * or the brief it started the thread with). TON-349: drawn as the captain's chat message.
- * Messages stored before `isBot` (or only with the text header) resolve the sender against the
- * captain list (`useCaptainSender`).
+ * True only when the message's recorded sender is the RECEIVING crew's own captain (TON-349 M4):
+ * the server stamped `relation: "captain"`, or the receiving thread's `captainId` is the sender's
+ * id. Another captain, a crew peer, or a legacy message with no id keeps the neutral inbound row.
  */
-export function useIsFromCaptain(message: InboundMessage | null): boolean {
-  const thread = message && message.kind === "thread" ? message : EMPTY_THREAD_MESSAGE;
-  const captain = useCaptainSender(thread);
-  return Boolean(message && message.kind === "thread" && (message.isBot || captain));
+export function useIsFromOwnCaptain(message: InboundMessage | null, receivingThreadId: string): boolean {
+  const receiving = useThread(receivingThreadId || undefined, { enabled: false }).data?.thread;
+  if (!message || message.kind !== "thread") return false;
+  if (message.relation === "captain") return true;
+  return Boolean(message.isBot && message.threadId && receiving?.captainId && receiving.captainId === message.threadId);
 }
-
-const EMPTY_THREAD_MESSAGE: InboundMessage = { kind: "connector", body: "", items: [] };
 
 /**
  * The captain's message inside a crew thread (TON-349, owner image-0a29d85b): the captain's
@@ -88,22 +86,24 @@ export function CaptainMessageBubble({
 
 /**
  * A steer another thread sent into this one, in the transcript look: the captain's chat bubble
- * when the sender is a captain (TON-349), else the quiet "Message from TH-n" row.
+ * when the sender is this crew's own captain (TON-349), else the quiet "Message from TH-n" row.
  */
 export function ThreadSteerRow({
+  threadId,
   message,
   steer,
   attachments,
   animate,
   onOpenDrivePath,
 }: {
+  threadId: string;
   message: InboundMessage;
   steer: Pick<SteerBlock, "createdAt">;
   attachments: readonly TurnAttachment[];
   animate: boolean;
   onOpenDrivePath?: (drivePath: string) => void;
 }): React.JSX.Element {
-  const fromCaptain = useIsFromCaptain(message);
+  const fromCaptain = useIsFromOwnCaptain(message, threadId);
   if (fromCaptain) {
     return (
       <CaptainMessageBubble
@@ -128,22 +128,24 @@ export function ThreadSteerRow({
 
 /**
  * A turn another thread started here, in the transcript look: the captain's chat bubble when the
- * sender is a captain (its brief or a later message, TON-349), else the quiet inbound row.
+ * sender is this crew's own captain (its brief or a later message, TON-349), else the inbound row.
  */
 export function ThreadPromptRow({
+  threadId,
   message,
   sentAt,
   timestampLabel,
   attachments,
   onOpenDrivePath,
 }: {
+  threadId: string;
   message: InboundMessage;
   sentAt?: string;
   timestampLabel?: string;
   attachments?: readonly TurnAttachment[];
   onOpenDrivePath?: (drivePath: string) => void;
 }): React.JSX.Element {
-  const fromCaptain = useIsFromCaptain(message);
+  const fromCaptain = useIsFromOwnCaptain(message, threadId);
   if (fromCaptain) {
     return <CaptainMessageBubble message={message} sentAt={sentAt} attachments={attachments} onOpenDrivePath={onOpenDrivePath} />;
   }

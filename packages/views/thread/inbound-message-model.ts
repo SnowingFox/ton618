@@ -16,6 +16,8 @@ export interface InboundMessage {
   /** thread: sender title; issue_comment: issue title; connector: where. */
   title?: string;
   isBot?: boolean;
+  /** thread: "captain" when the sender is the receiving crew's own captain (server-stamped). */
+  relation?: string;
   /** issue_comment */
   issueCode?: string;
   issueStatus?: string;
@@ -222,6 +224,7 @@ export function resolveInboundMessage(
     threadCode: source.threadCode ?? legacy?.threadCode,
     title: source.title ?? legacy?.title,
     isBot: source.isBot,
+    relation: source.relation,
     issueCode: source.issueCode ?? legacy?.issueCode,
     issueStatus: source.issueStatus ?? legacy?.issueStatus,
     author: source.author ?? legacy?.author,
@@ -282,7 +285,10 @@ export function stripConnectorPromptMetadata(body: string, hasFileAttachments = 
 function stripAnyHeader(text: string, kind: MessageSourceKind, hasFileAttachments = false): string {
   const trimmed = text.replace(/^\s+/, "");
   if (!trimmed.startsWith("[")) return text.trim();
-  const { body } = splitHeader(trimmed);
+  const { header, body } = splitHeader(trimmed);
+  // A thread message loses only ton618's own sender envelope; a brief that merely starts with a
+  // bracket ("[Sprint 7] Map …") is kept whole (TON-349 M5).
+  if (kind === "thread" && !THREAD_HEADER_RE.test(header)) return text.trim();
   if (kind === "issue_comment") return body.replace(ISSUE_REPLY_HINT_RE, "").replace(ISSUE_ANSWER_FENCE_RE, "\n$2").trim();
   if (kind === "connector") return stripConnectorPromptMetadata(body, hasFileAttachments);
   return body.trim();

@@ -14,6 +14,7 @@ import {
   type ChatPerson,
 } from "../workstreams/workstream-model";
 import { ThreadSteerRow } from "./captain-message-bubble";
+import { CrewSteerLabel } from "./crew-steer-label";
 import { legacySteerPresentation, steerPresentation } from "./coalesced-steer-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
@@ -115,6 +116,7 @@ function TurnSteerMessage({
   if (inboundSteer && !room && inboundSteer.kind === "thread") {
     return (
       <ThreadSteerRow
+        threadId={threadId}
         message={inboundSteer}
         steer={steer}
         attachments={steerAttachments}
@@ -127,7 +129,8 @@ function TurnSteerMessage({
   if (inboundSteer) {
     if (room) {
       return (
-        <div className="flex min-w-0 justify-end">
+        <div className="flex min-w-0 items-center justify-end gap-1.5">
+          <CrewSteerLabel steerBlockId={steer.id} />
           <div className="flex min-w-0 max-w-full justify-end sm:max-w-[85%]">
             <InboundMessageBubble
               message={inboundSteer}

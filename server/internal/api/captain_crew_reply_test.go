@@ -169,11 +169,29 @@ func TestCaptainTellRecordsCrewReplyAndBriefSource(t *testing.T) {
 		t.Fatalf("captain turn has %d crew reply records, want 1 (blocks=%+v)", len(replies), blocks)
 	}
 	in := replies[0].Input
-	if in["threadId"] != crew.ID || in["threadCode"] != crew.Code || in["via"] != "tell" || in["text"] != "Use 087 and restack on main." {
+	if in["threadId"] != crew.ID || in["via"] != "tell" || in["turnId"] == nil {
 		t.Fatalf("crew reply input = %+v", in)
+	}
+	// H1: ids only. The reply text and the crew's title never enter the captain's turn.
+	raw, _ := json.Marshal(in)
+	if strings.Contains(string(raw), "Use 087") || strings.Contains(string(raw), crew.Title) {
+		t.Fatalf("crew reply record leaks crew content: %s", raw)
 	}
 	if replies[0].Display != protocol.ToolDisplayHidden {
 		t.Fatalf("crew reply display = %q, want hidden", replies[0].Display)
+	}
+	// The crew turn names its own captain as the sender (M4: relation=captain).
+	crewTurns, _ := store.ListTurns(ctx, crew.ID)
+	if len(crewTurns) == 0 || crewTurns[0].Source == nil || crewTurns[0].Source.Relation != "captain" {
+		t.Fatalf("captain tell to its crew: source = %+v, want relation=captain", crewTurns)
+	}
+	// The owner (local) resolves the reply text through the crew-access-checked read.
+	get := httptest.NewRequest(http.MethodGet, "/api/threads/"+bot.ID+"/crew-replies/"+replies[0].CallID, nil)
+	get.RemoteAddr, get.Host = "127.0.0.1:50000", "127.0.0.1:8618"
+	got := httptest.NewRecorder()
+	router.ServeHTTP(got, get)
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "Use 087 and restack on main.") || strings.Contains(got.Body.String(), `"private":true`) {
+		t.Fatalf("crew reply read: %d %s", got.Code, got.Body)
 	}
 	release()
 	_ = coord.WaitThreadIdle(ctx, bot.ID)
@@ -195,22 +213,11 @@ func TestCaptainTellRecordsCrewReplyAndBriefSource(t *testing.T) {
 		t.Fatalf("brief turn missing: %v (%d turns)", err, len(turns))
 	}
 	src := turns[0].Source
-	if src == nil || src.Kind != protocol.MessageSourceThread || src.ThreadID != bot.ID || !src.IsBot {
+	if src == nil || src.Kind != protocol.MessageSourceThread || src.ThreadID != bot.ID || !src.IsBot || src.Relation != "captain" {
 		t.Fatalf("brief source = %+v, want the captain %s", src, bot.ID)
 	}
-}
-
-func TestCrewDecisionWording(t *testing.T) {
-	if got := crewAnswerText(protocol.QuestionAnswers{"q2": []any{"Postgres", "Redis"}, "q1": "087"}, false); got != "087\nPostgres, Redis" {
-		t.Fatalf("crewAnswerText = %q", got)
-	}
-	if got := crewAnswerText(nil, true); got != "Skipped the question" {
-		t.Fatalf("skipped = %q", got)
-	}
-	if got := crewApprovalText(protocol.ApprovalDecisionDeny); got != "Denied" {
-		t.Fatalf("crewApprovalText = %q", got)
-	}
-	if got := crewPlanText(protocol.PlanDecisionRequestChanges, " split the migration "); got != "Asked for changes to the plan: split the migration" {
-		t.Fatalf("crewPlanText = %q", got)
+	// M5: the brief carries the exact sender envelope, so "[Sprint 7] ..." survives the strip.
+	if want := threadMessageHeader(bot) + "\nMap server packages."; turns[0].UserMessage != want {
+		t.Fatalf("brief message = %q, want %q", turns[0].UserMessage, want)
 	}
 }

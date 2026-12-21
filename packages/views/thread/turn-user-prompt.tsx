@@ -291,6 +291,7 @@ export function TurnUserPrompt({
   if (inboundMessage && !chatSender && inboundMessage.kind === "thread") {
     return (
       <ThreadPromptRow
+        threadId={threadId}
         message={inboundMessage}
         sentAt={turn.startedAt}
         timestampLabel={timestampLabel}

@@ -1,0 +1,146 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import * as React from "react";
+import { flushSync } from "react-dom";
+import {
+  CoreProvider,
+  createDefaultQueryClient,
+  createMemoryStorage,
+  queryKeys,
+  setCoreStorageAdapter,
+  useComposerStore,
+  useThreadInteractionStore,
+  useThreadStreamStore,
+  type PlatformAdapter,
+  type Thread,
+  type ThreadDetail,
+  type TurnRecord,
+} from "@ton618/core";
+import { mountHeadless, useHeadlessReactRoot } from "@ton618/ui/lib/headless-react-root";
+import { resolveComposerSubmitAction } from "../composer/composer-logic";
+import { useSideThreadSend } from "./use-side-thread-send";
+
+useHeadlessReactRoot();
+
+// TON-349 review H2: the crew pane must not drop /plan. A fresh `/plan …` send posts
+// planMode=true; a `/plan …` while the crew's turn runs never becomes a plain steer.
+
+const PLATFORM: PlatformAdapter = {
+  isDesktop: false,
+  os: "web",
+  apiBaseUrl: "http://127.0.0.1:1",
+  wsBaseUrl: "ws://127.0.0.1:1",
+  openExternal: () => undefined,
+};
+const origFetch = globalThis.fetch;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+function crewThread(patch: Partial<Thread> = {}): Thread {
+  return {
+    id: "th-crew", code: "TH-7", title: "Crew", targetId: "t", cwd: "/repo", captainId: "cap-1",
+    harness: "claude-code", modelKey: "m", routeId: "r", effort: "high", status: "idle",
+    lastActivityAt: "", createdAt: "", updatedAt: "", ...patch,
+  } as Thread;
+}
+
+describe("crew pane send (TON-349 H2)", () => {
+  const storage = createMemoryStorage();
+  const turnBodies: Array<Record<string, unknown>> = [];
+  const steerBodies: Array<Record<string, unknown>> = [];
+
+  beforeEach(() => {
+    setCoreStorageAdapter(storage);
+    useComposerStore.getState().reset();
+    useThreadInteractionStore.getState().reset();
+    useThreadStreamStore.getState().reset();
+    turnBodies.length = 0;
+    steerBodies.length = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/threads/th-crew/turns") && init?.method === "POST") {
+        turnBodies.push(JSON.parse(String(init.body)));
+        return json({ id: "turn-new", threadId: "th-crew", userMessage: "x", harness: "claude-code", modelKey: "m", routeId: "r", status: "running", startedAt: "" }, 201);
+      }
+      if (url.endsWith("/api/threads/th-crew/steer") && init?.method === "POST") {
+        steerBodies.push(JSON.parse(String(init.body)));
+        return json({ steerId: "st-1", turnId: "turn-live", status: "queued" }, 202);
+      }
+      return json({});
+    }) as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  function mount(thread: Thread, detail: ThreadDetail, allowPlanMode: boolean) {
+    const queryClient = createDefaultQueryClient();
+    queryClient.setQueryData(queryKeys.threads.detail(thread.id), detail);
+    useThreadStreamStore.getState().hydrate(thread.id, detail);
+    let ctrl: ReturnType<typeof useSideThreadSend> | null = null;
+    function Harness(): null {
+      const stream = useThreadStreamStore((s) => s.threads[thread.id]);
+      const activeTurnId = stream?.activeTurnId ?? null;
+      ctrl = useSideThreadSend({
+        sideThreadId: thread.id, thread, detail, detailFetching: false, stream, activeTurnId,
+        isStreaming: Boolean(activeTurnId), modelKey: "m", routeId: "r", effort: "high", fastMode: false, allowPlanMode,
+      });
+      return null;
+    }
+    const root = mountHeadless(
+      <CoreProvider platform={PLATFORM} storage={storage} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
+        <Harness />
+      </CoreProvider>,
+    );
+    return { get: () => ctrl!, root };
+  }
+
+  test("a fresh `/plan …` posts planMode=true with the clean prompt", async () => {
+    const thread = crewThread();
+    const { get, root } = mount(thread, { thread, turns: [], blocks: [], latestSeq: 1, liveActive: false }, true);
+    try {
+      const action = resolveComposerSubmitAction({ value: "/plan Assess the change", isStreaming: false, hasAttachments: false });
+      expect(action.type).toBe("submit");
+      if (action.type !== "submit") return;
+      flushSync(() => get().handleSubmit(action.text, { planMode: action.planMode, skills: action.skills }));
+      await wait(40);
+      expect(turnBodies).toHaveLength(1);
+      expect(turnBodies[0]!.message).toBe("Assess the change");
+      expect(turnBodies[0]!.planMode).toBe(true);
+    } finally {
+      root.unmount();
+    }
+  });
+
+  test("a `/plan …` steer into a running crew turn is refused, never sent as a plain message", async () => {
+    const thread = crewThread({ status: "running" });
+    const live: TurnRecord = { id: "turn-live", threadId: thread.id, userMessage: "go", harness: "claude-code", modelKey: "m", routeId: "r", status: "running", startedAt: "" };
+    const { get, root } = mount(thread, { thread, turns: [live], blocks: [], latestSeq: 1, liveActive: true, activeTurnId: "turn-live" }, true);
+    try {
+      const action = resolveComposerSubmitAction({ value: "/plan Assess the change", isStreaming: true, hasAttachments: false });
+      expect(action.type).toBe("steer");
+      if (action.type !== "steer") return;
+      flushSync(() => get().steer.handleSteer(action.text, { planMode: action.planMode, skills: action.skills }));
+      await wait(40);
+      expect(steerBodies).toHaveLength(0);
+      expect(turnBodies).toHaveLength(0);
+      // A normal steer still goes through.
+      flushSync(() => get().steer.handleSteer("also check CI", { planMode: false, skills: [] }));
+      await wait(40);
+      expect(steerBodies.map((b) => b.text)).toEqual(["also check CI"]);
+    } finally {
+      root.unmount();
+    }
+  });
+
+  test("a read-only side thread never sends planMode=true", async () => {
+    const thread = crewThread({ id: "th-crew", captainId: undefined, parentThreadId: "th-main" });
+    const { get, root } = mount(thread, { thread, turns: [], blocks: [], latestSeq: 1, liveActive: false }, false);
+    try {
+      flushSync(() => get().handleSubmit("Assess", { planMode: true, skills: [] }));
+      await wait(40);
+      expect(turnBodies[0]!.planMode).toBe(false);
+    } finally {
+      root.unmount();
+    }
+  });
+});

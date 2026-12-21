@@ -23,12 +23,3 @@ func TestCarryoverSkipsCrewReplyRecords(t *testing.T) {
 		t.Fatalf("carry-over repeats the crew reply record:\n%s", got)
 	}
 }
-
-func TestHeadRunesCutsWithEllipsis(t *testing.T) {
-	if got := headRunes("短消息", 10); got != "短消息" {
-		t.Fatalf("short text changed: %q", got)
-	}
-	if got := headRunes("一二三四五 六", 6); got != "一二三四五…" {
-		t.Fatalf("headRunes = %q", got)
-	}
-}

@@ -143,6 +143,7 @@ export function SideThreadView({
     routeId,
     effort,
     fastMode,
+    allowPlanMode: crew,
   });
 
   const handleSelectModel = (entry: ModelCatalogEntry) => {
@@ -163,7 +164,7 @@ export function SideThreadView({
           <TranscriptSkeleton />
         ) : error && !stream ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-            <p className="text-label text-destructive">Couldn't load this side thread</p>
+            <p className="text-label text-destructive">{crew ? "Couldn't load this crew thread" : "Couldn't load this side thread"}</p>
             <p className="text-caption text-muted-foreground-2">{error.message}</p>
           </div>
         ) : (stream?.turnOrder.length ?? 0) === 0 ? (
@@ -171,11 +172,22 @@ export function SideThreadView({
             data-slot="side-thread-empty"
             className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
           >
-            <p className="text-caption text-muted-foreground-1">Ask about the main thread</p>
-            <p className="max-w-[30ch] text-micro text-muted-foreground-3">
-              Starts with its conversation and runs on the same machine. Read-only, so the main
-              thread's files stay as they are.
-            </p>
+            {crew ? (
+              <>
+                <p className="text-caption text-muted-foreground-1">No messages yet</p>
+                <p className="max-w-[30ch] text-micro text-muted-foreground-3">
+                  The captain's brief and this crew thread's work show here.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-caption text-muted-foreground-1">Ask about the main thread</p>
+                <p className="max-w-[30ch] text-micro text-muted-foreground-3">
+                  Starts with its conversation and runs on the same machine. Read-only, so the main
+                  thread's files stay as they are.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <TranscriptList
@@ -241,6 +253,7 @@ export function SideThreadView({
               threadId={sideThreadId}
               draftKey={sideThreadId}
               sideThread={!crew}
+              harnessLocked={crew}
               onSubmit={handleSubmit}
               onSteer={steer.handleSteer}
               onSide={crew ? undefined : onNewSideThread}

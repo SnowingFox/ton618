@@ -54,6 +54,10 @@ type MessageSource struct {
 	ThreadCode string `json:"threadCode,omitempty"`
 	Title      string `json:"title,omitempty"`
 	IsBot      bool   `json:"isBot,omitempty"`
+	// Relation (thread): how the sender relates to the receiving thread, set by the server when
+	// it delivers the message. "captain" = the receiving crew's own captain (TON-349: drawn as
+	// the captain's chat message there). Empty for anyone else and for messages stored before.
+	Relation string `json:"relation,omitempty"`
 
 	// issue_comment
 	IssueCode   string `json:"issueCode,omitempty"`

@@ -1,0 +1,94 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// TestCrewReplyReadFollowsCrewAccess (TON-349 H1): a captain's reply to a PRIVATE crew is read
+// through the crew's own access. A workspace member who can see the (workspace-visible) captain
+// but not the crew gets `private: true` and none of the text; the crew's creator gets the text.
+// Nothing about the reply sits in the captain's stored record.
+func TestCrewReplyReadFollowsCrewAccess(t *testing.T) {
+	f := newSharingFixture(t)
+	captain := f.thread("workspace", true)
+	crew, err := f.store.CreateThread(f.ctx, protocol.Thread{
+		WorkspaceID: f.teamWS.ID, TargetID: "tgt-" + f.teamWS.ID, CreatedByUserID: f.creator.ID,
+		Visibility: "private", Title: "Private crew", Harness: protocol.HarnessClaudeCode,
+		Status: protocol.ThreadStatusIdle, CaptainID: captain.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capTurn, err := f.store.CreateTurn(f.ctx, protocol.TurnRecord{ID: "tu-cap-h1-" + crew.ID[:6], ThreadID: captain.ID, UserMessage: "[crew update]", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crewTurn, err := f.store.CreateTurn(f.ctx, protocol.TurnRecord{
+		ID: "tu-crew-h1-" + crew.ID[:6], ThreadID: crew.ID, Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted,
+		UserMessage: threadMessageHeader(captain) + "\nSECRET-PLAN: rotate the prod keys tonight.",
+		Source:      threadMessageSource(captain, crew),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What RecordCrewReply writes: ids only.
+	if _, err := f.store.UpsertBlock(f.ctx, protocol.ChatBlock{
+		ID: "b-h1-" + crew.ID[:6], ThreadID: captain.ID, TurnID: capTurn.ID, Seq: 1, Kind: protocol.BlockKindToolCall,
+		CallID: "crew-reply-h1", ToolName: protocol.CrewReplyToolName, Status: string(protocol.ToolCallCompleted),
+		Input: map[string]any{"threadId": crew.ID, "via": "tell", "turnId": crewTurn.ID, "at": "2026-12-22T01:00:00Z"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/threads/" + captain.ID + "/crew-replies/crew-reply-h1"
+
+	// The viewer sees the captain (workspace) but not the private crew.
+	if rec := f.do(f.viewerTok, f.teamWS.ID, http.MethodGet, "/api/threads/"+captain.ID, nil); rec.Code != http.StatusOK {
+		t.Fatalf("viewer can't read the workspace captain: %d", rec.Code)
+	}
+	rec := f.do(f.viewerTok, f.teamWS.ID, http.MethodGet, path, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"private":true`) || strings.Contains(rec.Body.String(), "SECRET-PLAN") {
+		t.Fatalf("viewer read of a private crew's reply: %d %s", rec.Code, rec.Body)
+	}
+	// The captain's own detail (what the viewer's chat loads) carries no reply text either.
+	detail := f.do(f.viewerTok, f.teamWS.ID, http.MethodGet, "/api/threads/"+captain.ID, nil)
+	if strings.Contains(detail.Body.String(), "SECRET-PLAN") || strings.Contains(detail.Body.String(), "Private crew") {
+		t.Fatalf("captain detail leaks the private crew's reply: %s", detail.Body)
+	}
+	// The crew's creator reads the reply text.
+	rec = f.do(f.creatorTok, f.teamWS.ID, http.MethodGet, path, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "SECRET-PLAN") {
+		t.Fatalf("creator read of the reply: %d %s", rec.Code, rec.Body)
+	}
+	// Another workspace can't even find the captain.
+	if rec := f.do(f.outsideTok, f.otherWS.ID, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("outsider read: %d", rec.Code)
+	}
+	// An unknown call id is 404, not someone else's record.
+	if rec := f.do(f.creatorTok, f.teamWS.ID, http.MethodGet, "/api/threads/"+captain.ID+"/crew-replies/nope", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown call id: %d", rec.Code)
+	}
+}
+
+// TestThreadMessageSourceRelation (TON-349 M4): only the receiving crew's own captain is marked.
+func TestThreadMessageSourceRelation(t *testing.T) {
+	capA := protocol.Thread{ID: "cap-a", Code: "TH-1", Title: "A", IsCaptain: true}
+	capB := protocol.Thread{ID: "cap-b", Code: "TH-2", Title: "B", IsCaptain: true}
+	crewOfA := protocol.Thread{ID: "crew-1", CaptainID: "cap-a"}
+	peer := protocol.Thread{ID: "crew-2", CaptainID: "cap-a"}
+	if got := threadMessageSource(capA, crewOfA).Relation; got != "captain" {
+		t.Fatalf("own captain -> crew relation = %q", got)
+	}
+	if got := threadMessageSource(capB, crewOfA).Relation; got != "" {
+		t.Fatalf("another captain -> crew relation = %q, want none", got)
+	}
+	if got := threadMessageSource(peer, crewOfA).Relation; got != "" {
+		t.Fatalf("crew peer relation = %q, want none", got)
+	}
+	if got := threadMessageSource(capA, capB).Relation; got != "" {
+		t.Fatalf("captain -> captain relation = %q, want none", got)
+	}
+}

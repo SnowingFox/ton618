@@ -255,13 +255,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		Attachments: in.Attachments,
 		UserID:      callerUserID,
 		AutoWake:    true,
-		Source: &protocol.MessageSource{
-			Kind:       protocol.MessageSourceThread,
-			ThreadID:   sender.ID,
-			ThreadCode: strings.TrimSpace(sender.Code),
-			Title:      strings.TrimSpace(sender.Title),
-			IsBot:      sender.IsCaptain,
-		},
+		Source:      threadMessageSource(sender, target),
 	})
 	if err != nil {
 		switch {
@@ -278,7 +272,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		}
 		return
 	}
-	s.recordCaptainCrewReply(r, target, "tell", body)
+	s.recordCaptainCrewReply(r, target, "tell", &res)
 	if res.Steer != nil {
 		writeJSON(w, http.StatusAccepted, struct {
 			Steered bool   `json:"steered"`

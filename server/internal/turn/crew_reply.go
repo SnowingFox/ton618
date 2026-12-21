@@ -4,33 +4,33 @@ import (
 	"context"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// maxCrewReplyRunes caps the reply text kept in the captain's record; the crew thread has the
-// full message.
-const maxCrewReplyRunes = 1500
-
-// CrewReply is what a captain told one of its crew threads (TON-349): a message
+// CrewReply is what a captain did for one of its crew threads (TON-349): a message
 // (`ton threads tell`), an answer to the crew's question, an approval or a plan decision.
+//
+// The record keeps only ids and the kind, never the text or the crew's title: the captain's turn
+// can be visible to more people than the crew thread (a private crew under a workspace captain).
+// The UI reads the text from the crew thread through an access-checked read (GET
+// /api/threads/{captain}/crew-replies/{callId}).
 type CrewReply struct {
-	ThreadID   string
-	ThreadCode string
-	Title      string
+	ThreadID string
 	// Via: tell | answer | approve | plan.
-	Via  string
-	Text string
+	Via string
+	// TurnID / SteerID: what the reply became in the crew thread (a new turn, or a steer into
+	// its live turn). Empty for gate decisions.
+	TurnID  string
+	SteerID string
 }
 
 // RecordCrewReply adds a hidden ton618_crew_reply block to the captain's live turn, so the
-// captain chat's crew update line can show what the captain said to which crew thread without
-// opening it. A captain whose turn runs on a draining server generation (hot reload) has no
-// live normalizer here: nothing is recorded and the UI falls back to the turn's own
-// `ton threads tell|answer|approve|plan <TH-n>` calls. Reports whether a block was added.
+// captain chat's crew update line knows the captain answered which crew thread. A captain whose
+// turn runs on a draining server generation (hot reload) has no live normalizer here: nothing is
+// recorded and that reply stays unconfirmed in the UI. Reports whether a block was added.
 func (c *Coordinator) RecordCrewReply(ctx context.Context, captainID string, reply CrewReply) bool {
 	if c == nil || strings.TrimSpace(captainID) == "" || strings.TrimSpace(reply.ThreadID) == "" {
 		return false
@@ -41,10 +41,9 @@ func (c *Coordinator) RecordCrewReply(ctx context.Context, captainID string, rep
 	}
 	callID := "crew-reply-" + uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	input := crewReplyInput(reply)
 	if _, err := norm.Emit(ctx, protocol.StreamEvent{
 		Type: "tool_call_started", TurnID: turnID, CallID: callID,
-		ToolName: protocol.CrewReplyToolName, Input: input, StartedAt: now,
+		ToolName: protocol.CrewReplyToolName, Input: crewReplyInput(reply, now), StartedAt: now,
 	}); err != nil {
 		return false
 	}
@@ -55,7 +54,8 @@ func (c *Coordinator) RecordCrewReply(ctx context.Context, captainID string, rep
 	return true
 }
 
-func crewReplyInput(reply CrewReply) map[string]any {
+// crewReplyInput is the record's whole payload: ids, the kind and when. No text, no title.
+func crewReplyInput(reply CrewReply, at string) map[string]any {
 	via := strings.TrimSpace(reply.Via)
 	if via == "" {
 		via = "tell"
@@ -63,24 +63,13 @@ func crewReplyInput(reply CrewReply) map[string]any {
 	input := map[string]any{
 		"threadId": strings.TrimSpace(reply.ThreadID),
 		"via":      via,
+		"at":       at,
 	}
-	if code := strings.TrimSpace(reply.ThreadCode); code != "" {
-		input["threadCode"] = code
+	if id := strings.TrimSpace(reply.TurnID); id != "" {
+		input["turnId"] = id
 	}
-	if title := strings.Join(strings.Fields(reply.Title), " "); title != "" {
-		input["title"] = title
-	}
-	if text := headRunes(strings.TrimSpace(reply.Text), maxCrewReplyRunes); text != "" {
-		input["text"] = text
+	if id := strings.TrimSpace(reply.SteerID); id != "" {
+		input["steerId"] = id
 	}
 	return input
-}
-
-// headRunes keeps the first max runes of s, marking a cut with "…".
-func headRunes(s string, max int) string {
-	runes := []rune(s)
-	if max <= 0 || len(runes) <= max {
-		return s
-	}
-	return strings.TrimRightFunc(string(runes[:max]), unicode.IsSpace) + "…"
 }

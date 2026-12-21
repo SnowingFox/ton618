@@ -4,22 +4,27 @@ import {
   collectCrewReplies,
   crewUpdateItems,
   crewUpdateLabel,
-  isCrewTrafficTurn,
+  isCrewTraffic,
+  pairCrewReplies,
   replyMatches,
+  unpairedReplies,
   type CrewReplyEntry,
   type CrewUpdateItem,
+  type SequencedItem,
 } from "./crew-update-model";
 import { resolveInboundMessage } from "./inbound-message-model";
 import { runningCrew } from "./crew-live-line";
 
+let seq = 0;
 const tool = (over: Partial<ToolCallBlock>): ToolCallBlock => ({
-  id: `b-${Math.random().toString(36).slice(2, 7)}`,
+  id: `b-${++seq}`,
   turnId: "t1",
-  seq: 1,
+  seq,
   kind: "tool_call",
-  callId: "c1",
+  callId: `c${seq}`,
   toolName: "Bash",
   category: "shell",
+  toolKind: "shell",
   status: "completed",
   input: {},
   startedAt: "2026-12-22T01:00:00Z",
@@ -28,70 +33,90 @@ const tool = (over: Partial<ToolCallBlock>): ToolCallBlock => ({
 });
 const record = (input: Record<string, unknown>) =>
   tool({ toolName: "ton618_crew_reply", toolKind: "crew_reply", display: "hidden", category: "other", input });
-const bash = (command: string, status: ToolCallBlock["status"] = "completed") => tool({ input: { command }, status });
+const bash = (command: string, output: unknown, status: ToolCallBlock["status"] = "completed") => tool({ input: { command }, output, status });
+const TOLD = "Told thread 9a4c8526: started turn t-1  status=running";
 
 describe("TON-349 crew update model", () => {
-  test("crew updates and crew messages are crew traffic; captains, people and schedules are not", () => {
-    expect(isCrewTrafficTurn(resolveInboundMessage("[crew update]\n- TH-7 \"Fix\" [completed] — done"))).toBe(true);
-    expect(isCrewTrafficTurn(resolveInboundMessage("[message from TH-7 \"Fix\"]\nBlocked", { kind: "thread", threadId: "c7", threadCode: "TH-7" }))).toBe(true);
-    expect(isCrewTrafficTurn(resolveInboundMessage("[message from TH-1 \"aaa\"]\nhi", { kind: "thread", threadId: "cap", isBot: true }))).toBe(false);
-    expect(isCrewTrafficTurn(resolveInboundMessage("please ship it"))).toBe(false);
-    expect(isCrewTrafficTurn(resolveInboundMessage("[automation] Nightly\nrun"))).toBe(false);
+  test("crew updates and crew messages are crew traffic; captains, people, schedules and id-less senders are not", () => {
+    expect(isCrewTraffic(resolveInboundMessage("[crew update]\n- TH-7 \"Fix\" [completed] — done"))).toBe(true);
+    expect(isCrewTraffic(resolveInboundMessage("[message from TH-7 \"Fix\"]\nBlocked", { kind: "thread", threadId: "c7", threadCode: "TH-7" }))).toBe(true);
+    expect(isCrewTraffic(resolveInboundMessage("[message from TH-1 \"aaa\"]\nhi", { kind: "thread", threadId: "cap", isBot: true }))).toBe(false);
+    expect(isCrewTraffic(resolveInboundMessage("please ship it"))).toBe(false);
+    expect(isCrewTraffic(resolveInboundMessage("[automation] Nightly\nrun"))).toBe(false);
+    expect(isCrewTraffic(resolveInboundMessage("x", { kind: "thread" }))).toBe(false);
   });
 
-  test("items come from the structured source in order; a crew message is one 'message' item", () => {
-    const update = resolveInboundMessage("[crew update]", {
-      kind: "crew_update",
-      items: [
-        { threadId: "c1", threadCode: "TH-1", title: "A", status: "completed", summary: "- merged #12" },
-        { threadId: "c2", threadCode: "TH-2", title: "B", status: "question_requested" },
-      ],
-    })!;
-    expect(crewUpdateItems(update).map((i) => [i.threadCode, i.status, i.summary])).toEqual([
-      ["TH-1", "completed", "merged #12"],
-      ["TH-2", "question_requested", undefined],
-    ]);
-    const msg = resolveInboundMessage("[message from TH-9 \"Docs\"]\n\nWhich base branch?\nmore", { kind: "thread", threadId: "c9", threadCode: "TH-9", title: "Docs" })!;
-    expect(crewUpdateItems(msg)).toEqual([{ threadId: "c9", threadCode: "TH-9", title: "Docs", status: "message", summary: "Which base branch?" }]);
+  test("M3: a crew message keeps its whole body and files for expansion; the summary is line one", () => {
+    const msg = resolveInboundMessage('[message from TH-9 "Docs"]\nWhich base branch?\nI see main and release/2.', { kind: "thread", threadId: "c9", threadCode: "TH-9", title: "Docs" })!;
+    const pdf = { id: "a1", kind: "file" as const, name: "plan.pdf", mimeType: "application/pdf" };
+    const [item] = crewUpdateItems(msg, [pdf]);
+    expect(item!.summary).toBe("Which base branch?");
+    expect(item!.body).toBe("Which base branch?\nI see main and release/2.");
+    expect(item!.attachments).toEqual([pdf]);
+    // Attachment-only message: the row still says what came.
+    const only = resolveInboundMessage('[message from TH-9 "Docs"]', { kind: "thread", threadId: "c9", threadCode: "TH-9" })!;
+    expect(crewUpdateItems(only, [pdf])[0]!.summary).toBe("1 attachment");
   });
 
-  test("server records win over shell calls; shell calls are the fallback for older turns", () => {
+  test("H1: server records are ids only; the model never reads text from them", () => {
+    const replies = collectCrewReplies([record({ threadId: "c7", via: "tell", turnId: "x", text: "LEAK" })]);
+    expect(replies).toHaveLength(1);
+    expect(JSON.stringify(replies)).not.toContain("LEAK");
+    expect(replies[0]).toMatchObject({ threadId: "c7", via: "tell" });
+  });
+
+  test("M6: the fallback trusts only completed shell sends that show the CLI's success line", () => {
     const blocks: ChatBlock[] = [
-      bash(`ton threads tell TH-7 'Use 087 and restack'`),
-      record({ threadId: "c7", threadCode: "TH-7", via: "tell", text: "Use 087 and restack" }),
+      bash("ton threads tell TH-1 'ok'", TOLD),
+      bash("ton threads tell TH-2 'running'", undefined, "running"),
+      bash("ton threads tell TH-3 'denied'", undefined, "denied"),
+      bash("ton threads tell TH-4 'cancelled'", undefined, "cancelled"),
+      bash("ton threads tell TH-5 'failed'", "Error: thread not found", "error"),
+      bash("ton threads tell TH-6 'no output'", ""),
+      tool({ toolName: "Write", category: "edit", toolKind: "edit", input: { command: "ton threads tell TH-7 'x'" }, output: TOLD }),
+      bash("ton threads answer th-8 q1 --answer q1=087", "Answered question q1 on thread 0c1a2b3d."),
+      bash("echo ton threads tell TH-9 hi", TOLD),
     ];
-    expect(collectCrewReplies(blocks)).toEqual([{ threadId: "c7", threadCode: "TH-7", title: undefined, via: "tell", text: "Use 087 and restack" }]);
-
-    const legacy = collectCrewReplies([
-      bash(`cd ~ && ton threads tell TH-7 'It'\\''s fine, merge it' --ai`),
-      bash(`ton threads answer th-8 q1 --answer q1=087`),
-      bash(`ton threads tell TH-9 "won't run"`, "error"),
-      bash(`ton threads list --ai`),
+    const got = collectCrewReplies(blocks);
+    expect(got.map((r) => [r.threadCode, r.via])).toEqual([
+      ["TH-1", "tell"],
+      ["TH-8", "answer"],
     ]);
-    expect(legacy).toEqual([
-      { threadId: undefined, threadCode: "TH-7", via: "tell", text: "It's fine, merge it" },
-      { threadId: undefined, threadCode: "TH-8", via: "answer", text: "Answered the question" },
-    ]);
+    expect(got.every((r) => !r.callId)).toBe(true);
   });
 
-  test("label: Needs captain until every asking crew thread got a reply; plain reports get none", () => {
-    const items: CrewUpdateItem[] = [
-      { threadId: "c1", threadCode: "TH-1", status: "completed" },
-      { threadId: "c2", threadCode: "TH-2", status: "question_requested" },
-      { threadId: "c3", threadCode: "TH-3", status: "failed" },
+  const item = (code: string, status: string, threadId = `id-${code}`): CrewUpdateItem => ({ threadId, threadCode: code, status });
+  const reply = (code: string, s: number, threadId = `id-${code}`): CrewReplyEntry => ({ threadId, threadCode: code, via: "tell", seq: s, callId: `r${s}` });
+
+  test("M7: replies pair in order; a later question stays pending; each reply is used once", () => {
+    const requests: SequencedItem[] = [
+      { item: item("TH-2", "question_requested"), seq: 0 },
+      { item: item("TH-2", "question_requested"), seq: 10 },
     ];
-    const to = (threadCode: string): CrewReplyEntry => ({ threadCode, via: "tell", text: "ok" });
-    expect(crewUpdateLabel(items, [])).toBe("needs_captain");
-    expect(crewUpdateLabel(items, [to("TH-2")])).toBe("needs_captain");
-    expect(crewUpdateLabel(items, [to("th-2"), to("TH-3")])).toBe("answered");
-    expect(crewUpdateLabel([items[0]!], [])).toBeNull();
-    expect(crewUpdateLabel([items[0]!], [to("TH-1")])).toBe("answered");
+    const pairs = pairCrewReplies(requests, [reply("TH-2", 5)]);
+    expect(pairs.map((p) => p.reply?.seq)).toEqual([5, undefined]);
+    expect(crewUpdateLabel(pairs)).toBe("needs_captain");
+    // A reply that came before the second question can't answer it.
+    expect(pairCrewReplies([{ item: item("TH-2", "question_requested"), seq: 10 }], [reply("TH-2", 5)])[0]!.reply).toBeUndefined();
+    // Both answered in order.
+    const both = pairCrewReplies(requests, [reply("TH-2", 5), reply("TH-2", 12)]);
+    expect(both.map((p) => p.reply?.seq)).toEqual([5, 12]);
+    expect(crewUpdateLabel(both)).toBe("answered");
   });
 
-  test("replies match by id, else by code (case-insensitive)", () => {
-    expect(replyMatches({ threadId: "c1", via: "tell", text: "" }, { threadId: "c1" })).toBe(true);
-    expect(replyMatches({ threadCode: "th-4", via: "tell", text: "" }, { threadId: "c4", threadCode: "TH-4" })).toBe(true);
-    expect(replyMatches({ threadId: "c5", via: "tell", text: "" }, { threadId: "c4", threadCode: "TH-4" })).toBe(false);
+  test("M7: a completion-only report is never Answered; an unrelated reply shows once, unpaired", () => {
+    const requests: SequencedItem[] = [{ item: item("TH-1", "completed"), seq: 0 }];
+    const replies = [reply("TH-1", 3)];
+    const pairs = pairCrewReplies(requests, replies);
+    expect(crewUpdateLabel(pairs)).toBeNull();
+    expect(pairs[0]!.reply).toBeUndefined();
+    expect(unpairedReplies(pairs, replies)).toEqual(replies);
+  });
+
+  test("replies match by id when both have one (a reused code never cross-matches), else by code", () => {
+    expect(replyMatches({ threadId: "c1" }, { threadId: "c1" })).toBe(true);
+    expect(replyMatches({ threadId: "c5", threadCode: "TH-4" }, { threadId: "c4", threadCode: "TH-4" })).toBe(false);
+    expect(replyMatches({ threadCode: "th-4" }, { threadId: "c4", threadCode: "TH-4" })).toBe(true);
   });
 
   test("live line: running crew by live status first, archived left out", () => {

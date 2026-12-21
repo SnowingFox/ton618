@@ -32,6 +32,8 @@ export interface ComposerToolbarProps {
   planActive: boolean;
   onExitPlanMode: () => void;
   sideThread: boolean;
+  /** Fixed harness without the read-only note (a crew pane, TON-349). */
+  harnessLocked?: boolean;
   harness: HarnessId;
   target?: ExecutionTarget;
   onHarnessSelect: (next: HarnessId) => void;
@@ -65,6 +67,7 @@ export function ComposerToolbar({
   planActive,
   onExitPlanMode,
   sideThread,
+  harnessLocked = false,
   harness,
   target,
   onHarnessSelect,
@@ -136,16 +139,22 @@ export function ComposerToolbar({
           </Tooltip>
         )}
 
-        {sideThread ? (
+        {sideThread || harnessLocked ? (
           <span
             data-slot="composer-harness-locked"
-            title={`${HARNESS_META[harness]?.label ?? "Agent"} · same as the main thread. Read-only: it can look and answer, not change files.`}
+            title={
+              sideThread
+                ? `${HARNESS_META[harness]?.label ?? "Agent"} · same as the main thread. Read-only: it can look and answer, not change files.`
+                : `${HARNESS_META[harness]?.label ?? "Agent"} · this crew thread's agent`
+            }
             className="inline-flex h-7 shrink-0 items-center gap-1.5 pr-1 pl-1.5 text-muted-foreground-2"
           >
             <HarnessLogo harness={harness} size={15} />
-            <span className="text-[11.5px] whitespace-nowrap @max-[300px]/composer:hidden">
-              Read-only
-            </span>
+            {sideThread && (
+              <span className="text-[11.5px] whitespace-nowrap @max-[300px]/composer:hidden">
+                Read-only
+              </span>
+            )}
           </span>
         ) : (
           <MemoHarnessMenu

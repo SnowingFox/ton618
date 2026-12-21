@@ -39,6 +39,8 @@ export interface UseSideThreadSendParams {
   routeId: string;
   effort: EffortLevel;
   fastMode: boolean;
+  /** A crew pane (TON-349): `/plan` starts a planning turn. Side threads never plan. */
+  allowPlanMode?: boolean;
 }
 
 /**
@@ -59,6 +61,7 @@ export function useSideThreadSend({
   routeId,
   effort,
   fastMode,
+  allowPlanMode = false,
 }: UseSideThreadSendParams) {
   const sendTurn = useSendTurn();
   const rememberQueued = useRememberQueuedMessage();
@@ -118,6 +121,8 @@ export function useSideThreadSend({
       const extraAttachments = options.attachments ?? [];
       const outgoing = options.fromComposer ? [...uploads, ...extraAttachments] : extraAttachments;
       if (!text.trim() && outgoing.length === 0) return;
+      // A crew pane carries /plan (TON-349 H2); a read-only side thread never plans.
+      const planMode = allowPlanMode && Boolean(options.planMode);
       const replyTo = options.fromComposer
         ? (composer.replyToByThread[sideThreadId] ?? undefined)
         : options.replyTo;
@@ -142,7 +147,7 @@ export function useSideThreadSend({
           routeId,
           effort,
           fastMode,
-          planMode: false,
+          planMode,
           status: "running",
           startedAt: new Date().toISOString(),
         });
@@ -159,7 +164,8 @@ export function useSideThreadSend({
             routeId,
             effort,
             fastMode,
-            planMode: false,
+            planMode,
+            intent: options.intent,
           },
         },
         {
@@ -220,6 +226,12 @@ export function useSideThreadSend({
                 outgoing.length > 0 ? outgoing : undefined,
                 replyTo,
               );
+              return;
+            }
+            if (errorCode(err) === "turn_already_active" && planMode) {
+              // A turn started meanwhile: a plan request never becomes a plain steer (H2).
+              restoreToComposer(`/plan ${text}`, outgoing.length > 0 ? outgoing : undefined, replyTo);
+              toast.info("Plan mode starts with a new turn. Send /plan once the thread is idle.");
               return;
             }
             if (errorCode(err) === "turn_already_active") {
@@ -306,6 +318,7 @@ export function useSideThreadSend({
     [
       thread,
       sideThreadId,
+      allowPlanMode,
       modelKey,
       routeId,
       effort,
@@ -330,12 +343,12 @@ export function useSideThreadSend({
         name: sk.name,
         path: sk.path,
       }));
-      sendMessage(text, { fromComposer: true, attachments: skills });
+      sendMessage(text, { fromComposer: true, attachments: skills, planMode: meta?.planMode, intent: meta?.intent });
     },
     [sendMessage],
   );
 
-  const steer = useThreadSteerQueue({
+  const queue = useThreadSteerQueue({
     threadId: sideThreadId,
     detail,
     detailFetching,
@@ -351,6 +364,18 @@ export function useSideThreadSend({
     enqueueLocalPending,
     getSendSettings: () => ({ modelKey, routeId, effort, fastMode }),
   });
+
+  // A running turn can't switch into plan mode: a `/plan` steer would run as a normal message.
+  const steer = React.useMemo(() => ({
+    ...queue,
+    handleSteer: (text: string, meta?: ComposerSubmitMeta, opts?: Parameters<typeof queue.handleSteer>[2]) => {
+      if (allowPlanMode && meta?.planMode) {
+        toast.info("Plan mode starts with a new turn. Send /plan once the thread is idle.");
+        return;
+      }
+      queue.handleSteer(text, meta, opts);
+    },
+  }), [queue, allowPlanMode]);
 
   return {
     sendMessage,

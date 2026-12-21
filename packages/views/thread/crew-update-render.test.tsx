@@ -8,6 +8,7 @@ import {
   useCore,
   type AuthMe,
   type ChatBlock,
+  type MessageSource,
   type PlatformAdapter,
   type SteerBlock,
   type ToolCallBlock,
@@ -44,7 +45,16 @@ function render(turn: TurnRecord, blocks: ChatBlock[], room: ChatRoom | null, th
       <WebNavigationProvider>
         <CoreProvider platform={PLATFORM} autoConnectWorkspaceEvents={false}>
           <TooltipProvider>
-            <Seed entries={[[queryKeys.auth.me(), VIEWER]]} />
+            <Seed
+              entries={[
+                [queryKeys.auth.me(), VIEWER],
+                [queryKeys.threads.detail("crew-7"), { thread: { id: "crew-7", captainId: "cap-1", title: "Fix migrations" }, turns: [], blocks: [], latestSeq: 0 }],
+                ...[...REPLY_TEXT].map(([callId, t]) => [
+                  ["captains", "cap-1", "crew-replies", callId],
+                  t === null ? { threadId: "crew-7", via: "tell", private: true } : { threadId: "crew-7", via: "tell", text: `[message from TH-1 "aaa"]\n${t}` },
+                ] as [readonly unknown[], unknown]),
+              ]}
+            />
             <ChatRoomContext.Provider value={room}>
               <TurnView threadId={threadId} turn={turn} blocks={blocks} />
             </ChatRoomContext.Provider>
@@ -78,11 +88,18 @@ const bash = (command: string): ToolCallBlock => ({
   id: `b${++seq}`, turnId: CREW_TURN.id, seq, kind: "tool_call", callId: `c${seq}`, toolName: "Bash", category: "shell",
   status: "completed", input: { command }, startedAt: at, createdAt: at,
 });
-const reply = (text: string): ToolCallBlock => ({
-  id: `b${++seq}`, turnId: CREW_TURN.id, seq, kind: "tool_call", callId: `c${seq}`, toolName: "ton618_crew_reply",
-  toolKind: "crew_reply", display: "hidden", category: "other", status: "completed",
-  input: { threadId: "crew-7", threadCode: "TH-7", via: "tell", text }, startedAt: at, createdAt: at,
-});
+/** An ids-only crew reply record; its text is what the crew-replies read answers (seeded below). */
+const reply = (text: string, threadId = "crew-7"): ToolCallBlock => {
+  const callId = `crew-reply-${++seq}`;
+  REPLY_TEXT.set(callId, text);
+  return {
+    id: `b${seq}`, turnId: CREW_TURN.id, seq, kind: "tool_call", callId, toolName: "ton618_crew_reply",
+    toolKind: "crew_reply", display: "hidden", category: "other", status: "completed",
+    input: { threadId, via: "tell", turnId: "crew-turn-1", at }, startedAt: at, createdAt: at,
+  };
+};
+/** callId -> reply text (null = the viewer can't read the crew). */
+const REPLY_TEXT = new Map<string, string | null>();
 const text = (content: string): ChatBlock => ({ id: `b${++seq}`, turnId: CREW_TURN.id, seq, kind: "text", content, createdAt: at });
 
 const ROW = 'data-slot="crew-update-row"';
@@ -181,5 +198,116 @@ describe("TON-349: captain messages inside a crew thread", () => {
     expect(html).not.toContain('data-slot="captain-message"');
     expect(html).not.toContain('data-slot="crew-update-row"');
     expect(html).toContain('data-slot="inbound-message"');
+  });
+});
+
+// Review of #314 (TH-2784): conservative compact line, private replies, own captain only.
+describe("TON-349 review: the compact line only when we're sure", () => {
+  const steer = (over: Partial<SteerBlock>): SteerBlock => ({ id: `s-${++seq}`, turnId: CREW_TURN.id, seq, kind: "steer", text: "", createdAt: at, ...over });
+  const crewSteer = (code: string, body: string, status = "message") =>
+    steer({
+      steerId: `st-${seq}`,
+      text: `[message from ${code} "Fix migrations"]\n${body}`,
+      source: { kind: "thread", threadId: "crew-7", threadCode: code, title: "Fix migrations" },
+      ...(status ? {} : {}),
+    });
+
+  test("M1: an owner's Lark message steered into the turn keeps the full turn and stays visible", () => {
+    const lark = steer({
+      steerId: "st-lark",
+      text: "[via lark · conversation oc_1 · from Owner · DM]\n先别合并 #312",
+      source: { kind: "connector", via: "lark", author: "Owner", conversationId: "oc_1" },
+    });
+    const html = render(CREW_TURN, [reply("Use 087."), lark, text("[no-reply]")], ROOM);
+    expect(html).not.toContain(ROW);
+    expect(html).toContain("Lark");
+  });
+
+  test("M1: an issue comment steered into the turn keeps the full turn", () => {
+    const comment = steer({
+      steerId: "st-ic",
+      text: '[issue comment] TON-9 "Docs" (status: in_progress) — Owner commented:\nPlease also cover hot reload.',
+      source: { kind: "issue_comment", issueCode: "TON-9", author: "Owner", authorKind: "user" },
+    });
+    const html = render(CREW_TURN, [reply("Use 087."), comment, text("[no-reply]")], ROOM);
+    expect(html).not.toContain(ROW);
+  });
+
+  test("a second crew message steered in stays compact and shows as its own request", () => {
+    const html = render(CREW_TURN, [reply("Use 087."), crewSteer("TH-7", "Also: which base branch?"), text("[no-reply]")], ROOM);
+    expect(html).toContain(ROW);
+    // The later question has no reply yet.
+    expect(html).toContain('data-label="needs_captain"');
+  });
+
+  test("M2: a decision card, an inline error, an image or a restart notice keeps the full turn", () => {
+    const card: ToolCallBlock = {
+      id: `b${++seq}`, turnId: CREW_TURN.id, seq, kind: "tool_call", callId: "card-1", toolName: "ton618_action_card", toolKind: "action_card",
+      category: "other", status: "completed", input: { domain: "outcome", entityId: "oc-1", requestId: "rq-1", kind: "budget" }, startedAt: at, createdAt: at,
+    };
+    expect(render(CREW_TURN, [card, text("[no-reply]")], ROOM)).not.toContain(ROW);
+    const err: ChatBlock = { id: `b${++seq}`, turnId: CREW_TURN.id, seq, kind: "error", code: "permission_denied", message: "denied", createdAt: at };
+    expect(render(CREW_TURN, [err, text("[no-reply]")], ROOM)).not.toContain(ROW);
+    expect(render({ ...CREW_TURN, status: "cancelled", errorCode: "server_restarted" }, [text("[no-reply]")], ROOM)).not.toContain(ROW);
+    expect(render({ ...CREW_TURN, status: "cancelled" }, [text("[no-reply]")], ROOM)).not.toContain(ROW);
+    expect(render({ ...CREW_TURN, errorMessage: "partial failure" }, [text("[no-reply]")], ROOM)).not.toContain(ROW);
+  });
+
+  test("L1: only hidden records means no View steps", () => {
+    const html = render(CREW_TURN, [reply("Use 087."), text("[no-reply]")], ROOM);
+    expect(html).not.toContain("View steps");
+  });
+
+  test("H1: a reply to a crew the viewer can't read shows 'Reply sent to a private thread', never text", () => {
+    const html = render(CREW_TURN, [reply(null as unknown as string), text("[no-reply]")], ROOM);
+    expect(html).toContain("Reply sent to a private thread");
+  });
+});
+
+describe("TON-349 review: captain bubbles only for the crew's own captain", () => {
+  const brief = (src: Partial<MessageSource>, msg = 'Map every Go package under **server/**.') => ({
+    ...CREW_TURN,
+    id: `turn-brief-${++seq}`,
+    threadId: "crew-7",
+    userMessage: `[message from TH-1 "aaa"]\n${msg}`,
+    source: { kind: "thread", threadId: "cap-1", threadCode: "TH-1", title: "aaa", isBot: true, ...src } as MessageSource,
+  });
+
+  test("M4: another captain (B) messaging this crew of A gets the neutral row", () => {
+    const html = render(brief({ threadId: "cap-b", threadCode: "TH-2", title: "Ops", relation: undefined }), [text("ok")], null, "crew-7");
+    expect(html).not.toContain('data-slot="captain-message"');
+    expect(html).toContain('data-slot="inbound-message"');
+  });
+
+  test("M4: the server-stamped own captain (relation=captain) is the bubble", () => {
+    const html = render(brief({ relation: "captain" }), [text("ok")], null, "crew-7");
+    expect(html).toContain('data-slot="captain-message"');
+  });
+
+  test("M5: a brief that starts with a bracket keeps every word", () => {
+    const sprint = {
+      ...CREW_TURN, id: "turn-sprint", threadId: "crew-7",
+      userMessage: "[Sprint 7] Map all server packages.",
+      source: { kind: "thread", threadId: "cap-1", threadCode: "TH-1", title: "aaa", isBot: true, relation: "captain" } as MessageSource,
+    };
+    const html = render(sprint, [text("ok")], null, "crew-7");
+    expect(html).toContain("[Sprint 7] Map all server packages.");
+  });
+});
+
+describe("TON-349 review L3: crew steers in a person's turn get the label, not folding", () => {
+  test("Needs captain beside a crew question steered into the owner's turn, Answered once replied", () => {
+    const ownerTurn: TurnRecord = { ...CREW_TURN, id: "turn-owner", userMessage: "Ship wave 1", source: undefined, senderUserId: "u-owner", status: "completed" };
+    const q: SteerBlock = {
+      id: "s-q", turnId: ownerTurn.id, seq: 50, kind: "steer", steerId: "st-q", createdAt: at,
+      text: '[message from TH-7 "Fix migrations"]\nWhich migration number?',
+      source: { kind: "thread", threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations" },
+    };
+    const before = render(ownerTurn, [text("Merging."), q, text("Still merging.")], ROOM);
+    expect(before).not.toContain(ROW);
+    expect(before).toContain('data-label="needs_captain"');
+    const r = { ...reply("Use 087."), seq: 60, turnId: ownerTurn.id };
+    const after = render(ownerTurn, [text("Merging."), q, r, text("Done.")], ROOM);
+    expect(after).toContain('data-label="answered"');
   });
 });

@@ -2,7 +2,6 @@ package turn_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -36,7 +35,7 @@ func TestRecordCrewReplyAddsHiddenBlockToLiveCaptainTurn(t *testing.T) {
 	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
 	ctx := context.Background()
 
-	if coord.RecordCrewReply(ctx, "cap-1", turn.CrewReply{ThreadID: "crew-1", Text: "early"}) {
+	if coord.RecordCrewReply(ctx, "cap-1", turn.CrewReply{ThreadID: "crew-1"}) {
 		t.Fatal("recorded a crew reply with no live captain turn")
 	}
 
@@ -53,9 +52,8 @@ func TestRecordCrewReplyAddsHiddenBlockToLiveCaptainTurn(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	long := strings.Repeat("rebase ", 400)
 	ok := coord.RecordCrewReply(ctx, "cap-1", turn.CrewReply{
-		ThreadID: "crew-1", ThreadCode: "TH-7", Title: "  Fix   the\nbuild ", Via: "", Text: long,
+		ThreadID: "crew-1", Via: "", TurnID: "crew-turn-9", SteerID: "st-4",
 	})
 	if !ok {
 		t.Fatal("RecordCrewReply on a live captain turn returned false")
@@ -81,14 +79,16 @@ func TestRecordCrewReplyAddsHiddenBlockToLiveCaptainTurn(t *testing.T) {
 	if got.ToolKind != protocol.ToolKindCrewReply || got.Display != protocol.ToolDisplayHidden {
 		t.Fatalf("crew reply stamped kind=%q display=%q, want crew_reply/hidden", got.ToolKind, got.Display)
 	}
-	if got.Input["threadId"] != "crew-1" || got.Input["threadCode"] != "TH-7" || got.Input["via"] != "tell" {
+	if got.Input["threadId"] != "crew-1" || got.Input["via"] != "tell" || got.Input["turnId"] != "crew-turn-9" || got.Input["steerId"] != "st-4" {
 		t.Fatalf("crew reply input = %+v", got.Input)
 	}
-	if got.Input["title"] != "Fix the build" {
-		t.Fatalf("title not collapsed: %q", got.Input["title"])
+	// H1: the record is ids only. No text and no title ever enter the captain's turn.
+	for _, k := range []string{"text", "title", "threadCode"} {
+		if _, has := got.Input[k]; has {
+			t.Fatalf("crew reply record carries %q (must be ids only): %+v", k, got.Input)
+		}
 	}
-	text, _ := got.Input["text"].(string)
-	if n := len([]rune(text)); n > 1501 || !strings.HasSuffix(text, "…") {
-		t.Fatalf("reply text not capped with an ellipsis (%d runes)", n)
+	if at, _ := got.Input["at"].(string); at == "" {
+		t.Fatalf("crew reply record has no time: %+v", got.Input)
 	}
 }
