@@ -40,7 +40,7 @@ import {
   getTaskTokens,
 } from "./transcript-model";
 import { useThreadCloudSandbox } from "./use-auto-wake-cloud";
-import { useThreadLayoutShape, type ChatRouteKind } from "./thread-layout-shape";
+import { captainMode, useThreadLayoutShape, type ChatRouteKind } from "./thread-layout-shape";
 import { useStaleTurn } from "./use-stale-turn";
 import { resolveFilesCwd } from "./workspace-files-state";
 
@@ -79,7 +79,7 @@ export function useThreadDerived({
   const layoutShape = useThreadLayoutShape(threadId, thread, stream, chatRouteKind);
   // The panel's captain mode: the chat decision, and on a chat route also while a contradiction
   // is pending (the route redirects once the detail lands), so the panel never flips twice.
-  const isBot = layoutShape.chat || Boolean(chatRouteKind && layoutShape.pending);
+  const isBot = captainMode(layoutShape, chatRouteKind);
   // Captain-only requests (crew, PRs, panel data) start only for a captain this session confirmed:
   // a stale link or snapshot never fires them (TON-345 M1). The panel holds its skeleton meanwhile.
   const captainQueries = layoutShape.chat && layoutShape.confirmed;

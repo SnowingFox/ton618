@@ -23,8 +23,8 @@ export type ChatRouteKind = "captain" | "workstream" | "bot";
  *   redirects to its chat route). Stale captain data there only holds a neutral placeholder.
  * - A chat route draws the chat at once unless the best record we hold says the thread is
  *   ordinary; that contradiction also holds the neutral placeholder until the detail decides.
- * - Captain-only requests and the side panel's data wait for `confirmed` (same-session evidence);
- *   the chat skeleton and a matching snapshot's turns do not.
+ * - Captain-only requests, the side panel's data and cached snapshot turns wait for `confirmed`
+ *   (same-session evidence); the route-shaped chat skeleton does not.
  */
 export interface ThreadLayoutShape {
   threadId?: string;
@@ -39,8 +39,8 @@ export interface ThreadLayoutShape {
   pending: boolean;
   /**
    * This session confirmed the kind: the detail, a stream a server detail hydrated, or a loaded
-   * list. A URL or a persisted snapshot alone draws the chat but never starts captain-only
-   * requests (a stale link would only 404 them).
+   * list. A URL or a persisted snapshot alone draws the chat skeleton but never paints cached turns
+   * or starts captain-only requests (a stale link would show the wrong layout and 404 them).
    */
   confirmed: boolean;
   /** Best record of the thread while its detail loads (session stream, list caches, snapshot). */
@@ -48,30 +48,52 @@ export interface ThreadLayoutShape {
 }
 
 /**
- * A record of the thread already in memory this session: the workstream, captain and fleet lists,
- * then any loaded thread list. Captain cards are full threads, so they carry title, avatar and kind.
+ * A record of the thread already in memory this session: the workstream, captain and fleet lists
+ * and any loaded thread list. Captain cards are full threads, so they carry title, avatar and kind.
+ * When several hold it, the most recently fetched wins (a fresh thread list that says "ordinary"
+ * beats an older captain card after a demotion).
  */
 export function peekCachedThread(
   queryClient: CoreQueryClient,
   threadId: string,
 ): Thread | undefined {
-  const workstreams = queryClient.getQueryData<WorkstreamCard[]>(queryKeys.workstreams.all);
-  const ws = workstreams?.find((w) => w.id === threadId);
-  if (ws) return ws;
-  const captains = queryClient.getQueryData<CaptainCard[]>(queryKeys.captains.all);
-  const captain = captains?.find((c) => c.id === threadId);
-  if (captain) return captain;
-  const fleet = queryClient.getQueryData<FleetSummary>(queryKeys.fleet.summary());
-  const fleetCaptain = fleet?.captains.find((c) => c.id === threadId);
-  if (fleetCaptain) return fleetCaptain;
-  const lists = queryClient.getQueriesData<Thread[]>({
-    queryKey: [...queryKeys.threads.all, "list"],
-  });
-  for (const [, list] of lists) {
+  const cache = queryClient.getQueryCache();
+  const sources = [
+    cache.find({ queryKey: queryKeys.workstreams.all, exact: true }),
+    cache.find({ queryKey: queryKeys.captains.all, exact: true }),
+    cache.find({ queryKey: queryKeys.fleet.summary(), exact: true }),
+    ...cache.findAll({ queryKey: [...queryKeys.threads.all, "list"] }),
+  ];
+  let best: { thread: Thread; at: number } | undefined;
+  for (const query of sources) {
+    const data = query?.state.data as Thread[] | FleetSummary | undefined;
+    const list = Array.isArray(data) ? data : data?.captains;
     const hit = Array.isArray(list) ? list.find((t) => t?.id === threadId) : undefined;
-    if (hit) return hit;
+    const at = query?.state.dataUpdatedAt ?? 0;
+    if (hit && (!best || at > best.at)) best = { thread: hit, at };
   }
-  return undefined;
+  return best?.thread;
+}
+
+/**
+ * `peekCachedThread`, subscribed to the query cache (TON-345 review v2): the first fresh list that
+ * lands re-renders the page at once, instead of waiting for an unrelated render.
+ */
+function useCachedThreadRecord(
+  queryClient: CoreQueryClient,
+  threadId: string | undefined,
+  active: boolean,
+): Thread | undefined {
+  const cache = queryClient.getQueryCache();
+  const subscribe = React.useCallback(
+    (onChange: () => void) => (active ? cache.subscribe(onChange) : () => {}),
+    [cache, active],
+  );
+  const read = React.useCallback(
+    () => (active && threadId ? peekCachedThread(queryClient, threadId) : undefined),
+    [queryClient, threadId, active],
+  );
+  return React.useSyncExternalStore(subscribe, read, read);
 }
 
 export function resolveThreadLayoutShape({
@@ -126,9 +148,8 @@ export function useThreadLayoutShape(
   const own = stream && stream.threadId === threadId ? stream : undefined;
   const sessionThread = own && !own.hydratedFromSnapshot ? own.hydratedThread : undefined;
   const snapshotThread = own?.hydratedFromSnapshot ? own.hydratedThread : undefined;
-  // Read on every render while nothing better is known: a list landing meanwhile is picked up.
-  const cached =
-    !thread && !sessionThread && threadId ? peekCachedThread(queryClient, threadId) : undefined;
+  // Subscribed while nothing better is known: a list landing meanwhile flips the layout at once.
+  const cached = useCachedThreadRecord(queryClient, threadId, Boolean(threadId && !thread && !sessionThread));
   return React.useMemo(
     () =>
       resolveThreadLayoutShape({ threadId, thread, sessionThread, cached, snapshotThread, routeKind }),
@@ -136,3 +157,27 @@ export function useThreadLayoutShape(
   );
 }
 
+/** Captain mode for the panel and placeholders: the chat, or a chat route holding a contradiction. */
+export function captainMode(shape: ThreadLayoutShape, routeKind: ChatRouteKind | null | undefined): boolean {
+  return shape.chat || Boolean(routeKind && shape.pending);
+}
+
+/** What the conversation column shows: a placeholder (chat- or turn-shaped) or the turns in a layout. */
+export type ConversationView = "chat-skeleton" | "turn-skeleton" | "chat-turns" | "plain-turns";
+
+/**
+ * Cached turns paint only in a layout this session confirmed: never while the kind is contradicted,
+ * and a chat route holds its chat-shaped placeholder over snapshot turns until the first fresh list
+ * or the detail answers (TON-345 review v2). The placeholder always keeps the route's shape.
+ */
+export function conversationView(
+  shape: ThreadLayoutShape,
+  routeKind: ChatRouteKind | null | undefined,
+  hasTranscript: boolean,
+): ConversationView {
+  const unconfirmedChat = shape.chat && !shape.confirmed;
+  if (!hasTranscript || shape.pending || unconfirmedChat) {
+    return captainMode(shape, routeKind) ? "chat-skeleton" : "turn-skeleton";
+  }
+  return shape.chat ? "chat-turns" : "plain-turns";
+}
