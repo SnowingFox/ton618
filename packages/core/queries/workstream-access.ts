@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Issue, IssueDetail, IssueListAll } from "../protocol/issues";
+import type { Issue, IssueDetail, IssueGroups } from "../protocol/issues";
 import type { WorkstreamCard } from "../protocol/workstreams";
 import { queryKeys } from "./query-key-factory";
 
@@ -15,8 +15,10 @@ export function resetThreadIssueAccess(client: QueryClient, id: string): void {
   const linked = room ||
     client.getQueriesData<Issue[]>({ queryKey: ["issues", "list"] })
       .some(([, list]) => list?.some(matches)) ||
-    client.getQueriesData<IssueListAll>({ queryKey: ["issues", "all-pages"] })
-      .some(([, all]) => all?.issues?.some(matches)) ||
+    client.getQueriesData<IssueGroups>({ queryKey: ["issues", "groups"] })
+      .some(([, data]) => data?.groups?.some((g) => g.issues.some(matches))) ||
+    client.getQueriesData<{ issues: Issue[] }>({ queryKey: ["issues", "flat"] })
+      .some(([, data]) => data?.issues?.some(matches)) ||
     client.getQueriesData<IssueDetail>({ queryKey: ["issues", "detail"] })
       .some(([, detail]) => detail && (matches(detail.issue) || detail.subIssues?.some(matches)));
   if (!linked) return;

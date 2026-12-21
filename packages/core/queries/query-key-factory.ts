@@ -17,7 +17,7 @@ import type {
 import type { DriveListParams } from "../protocol/drive";
 import type { UsageQuery } from "../protocol/fleet";
 import type { ListFlowsParams } from "../protocol/flows";
-import type { ListIssuesParams } from "../protocol/issues";
+import type { IssuePanelQuery, ListIssuesParams } from "../protocol/issues";
 import type { ListOutcomesParams } from "../protocol/outcomes";
 
 export const queryKeys = {
@@ -69,9 +69,12 @@ export const queryKeys = {
     all: ["issues"] as const,
     list: (params?: ListIssuesParams) =>
       ["issues", "list", params ?? {}] as const,
-    /** Every matching issue, read page by page (kept out of ["issues","list"]: not an array). */
-    allPages: (params?: Omit<ListIssuesParams, "limit">) =>
-      ["issues", "all-pages", params ?? {}] as const,
+    /** Per-status-group counts of a panel query (TON-338). */
+    counts: (query: IssuePanelQuery) => ["issues", "counts", query] as const,
+    /** The panel Issues tab: group counts + first rows (kept out of ["issues","list"]: not an array). */
+    groups: (query: IssuePanelQuery) => ["issues", "groups", query] as const,
+    /** The panel Issues tab without grouping: one server-paged list. */
+    flat: (query: IssuePanelQuery) => ["issues", "flat", query] as const,
     detail: (idOrCode: string) => ["issues", "detail", idOrCode] as const,
     events: (idOrCode: string, filter?: string) =>
       ["issues", "events", idOrCode, filter ?? "all"] as const,

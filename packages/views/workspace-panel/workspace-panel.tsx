@@ -4,7 +4,7 @@ import {
   WORKSPACE_PANEL_WIDTH_DEFAULT,
   useBotIntegrations,
   useBotPRs,
-  useAllIssues,
+  useIssueCounts,
   useMachines,
   useProjectPRs,
   useShellStore,
@@ -40,7 +40,8 @@ import { OutcomesTab } from "./outcomes-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
 import { integrationAttentionCount } from "./integrations-model";
 import { IntegrationsTab } from "./integrations-tab";
-import { IssuesTab, issueListParamsFor, useBotIdentity } from "./issues-tab";
+import { IssuesTab, useBotIdentity } from "./issues-tab";
+import { openIssueCountQuery } from "./issues-tab-model";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import type { PanelAddMenuPage } from "./panel-add-menu-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
@@ -174,10 +175,8 @@ export function WorkspacePanel({
 
   const mounted = presence.value !== null;
 
-  // Lightweight badge counts (only enabled while panel is mounted). Bots count only their own issues.
-  const issueParams = React.useMemo(() => {
-    return { ...issueListParamsFor(threadId, thread, isBot), status: "open" as const };
-  }, [threadId, thread, isBot]);
+  // Badge: one count request (no rows) while the panel is mounted. Bots count only their own issues.
+  const issueParams = React.useMemo(() => openIssueCountQuery(threadId, thread, isBot), [threadId, thread, isBot]);
 
   const bot = useBotIdentity(threadId, thread, isBot);
   const handleOpenIssue = React.useCallback(
@@ -202,8 +201,7 @@ export function WorkspacePanel({
     integrationsQuery.data?.conversations ?? [],
   );
 
-  const openIssuesQuery = useAllIssues(issueParams, { enabled: mounted });
-  const openIssueCount = openIssuesQuery.data?.issues.length ?? 0;
+  const openIssueCount = useIssueCounts(issueParams, { enabled: mounted }).data?.total ?? 0;
   const threadPreviewsQuery = useThreadPreviews(threadId, { enabled: mounted });
   const activePreviews = threadPreviewsQuery.data?.previews ?? [];
 
@@ -496,7 +494,7 @@ export function WorkspacePanel({
           )}
 
           {activeTab === "issues" && (
-            <PanelScrollArea>
+            <PanelScrollArea key={`issues:${threadId}`}>
               <IssuesTab
                 threadId={threadId}
                 thread={thread}

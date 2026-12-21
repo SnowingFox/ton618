@@ -8,8 +8,12 @@ import type {
   IssueDetail,
   IssueEvent,
   IssueEventsFilter,
+  IssueCounts,
+  IssueGroupPage,
+  IssueGroups,
   IssueLink,
-  IssueListAll,
+  IssuePanelQuery,
+  IssueStatus,
   ListIssuesParams,
   UpdateIssueInput,
 } from "../protocol/issues";
@@ -60,51 +64,74 @@ function listIssuesQuery(params: Omit<ListIssuesParams, "limit">) {
   };
 }
 
-/** Rows per request when reading the whole issue list (the server's page maximum). */
-export const ISSUE_LIST_PAGE_SIZE = 500;
-/** Default ceiling for a whole-list read; `truncated` reports more beyond it. */
-export const ISSUE_LIST_MAX = 5000;
+/** Rows per status group the panel shows first and adds per "Show more" (TON-338). */
+export const ISSUE_GROUP_PAGE_SIZE = 30;
 
-interface IssueListPage {
-  issues?: Issue[];
-  nextOffset?: number;
+function panelQuery(q: IssuePanelQuery) {
+  const csv = (list?: readonly string[]) => (list && list.length > 0 ? list.join(",") : undefined);
+  return {
+    projectId: q.projectId,
+    captainId: q.captainId,
+    threadId: q.threadId,
+    assignee: q.assignee,
+    mentions: q.mentions,
+    roots: q.rootOnly || undefined,
+    status: q.status,
+    search: q.search?.trim() || undefined,
+    groups: csv(q.groups),
+    priorities: csv(q.priorities),
+    labels: csv(q.labels),
+  };
+}
+
+/** Issues per status group for a panel query (one request, one SQL statement per answer). */
+export async function issueCountsReq(
+  req: IssueRequestFn,
+  q: IssuePanelQuery,
+  signal?: AbortSignal,
+  opts: { labels?: boolean } = {},
+): Promise<IssueCounts> {
+  const data = await req<IssueCounts>("/api/issues/counts", {
+    query: { ...panelQuery(q), facets: opts.labels ? "labels" : undefined },
+    signal,
+  });
+  return { total: data?.total ?? 0, groups: asArr(data?.groups), ...(opts.labels ? { labels: asArr<string>(data?.labels) } : {}) };
 }
 
 /**
- * Every issue matching `params` (TON-338): reads `paged=true` pages until the server stops
- * returning `nextOffset`, up to `max` rows. `params.limit` is ignored; pages are always full size.
+ * The panel Issues tab in one request: each status group's count and first rows. `windows`
+ * overrides the row count per group (a group the reader expanded keeps its rows on refresh).
  */
-export async function listAllIssuesReq(
+export async function issueGroupsReq(
   req: IssueRequestFn,
-  params: Omit<ListIssuesParams, "limit"> = {},
-  { max = ISSUE_LIST_MAX, signal }: { max?: number; signal?: AbortSignal } = {},
-): Promise<IssueListAll> {
-  const out: Issue[] = [];
-  const seen = new Set<string>();
-  let offset = 0;
-  for (;;) {
-    const page = await req<IssueListPage | Issue[]>("/api/issues", {
-      query: {
-        ...listIssuesQuery(params),
-        limit: ISSUE_LIST_PAGE_SIZE,
-        offset: offset || undefined,
-        paged: true,
-      },
-      signal,
-    });
-    // An older server ignores paged=true and returns one bare array: that is all it has.
-    const rows = Array.isArray(page) ? page : asArr<Issue>(page?.issues);
-    for (const row of rows) {
-      if (seen.has(row.id)) continue;
-      seen.add(row.id);
-      out.push(row);
-    }
-    const next = Array.isArray(page) ? undefined : page?.nextOffset;
-    const more = typeof next === "number" && next > offset;
-    if (out.length > max || (out.length === max && more)) return { issues: out.slice(0, max), truncated: true };
-    if (!more) return { issues: out, truncated: false };
-    offset = next;
-  }
+  q: IssuePanelQuery,
+  opts: { limit?: number; windows?: Partial<Record<IssueStatus, number>>; signal?: AbortSignal } = {},
+): Promise<IssueGroups> {
+  const windows = Object.entries(opts.windows ?? {})
+    .filter(([, n]) => typeof n === "number")
+    .map(([st, n]) => `${st}:${n}`)
+    .join(",");
+  const data = await req<IssueGroups>("/api/issues/groups", {
+    query: { ...panelQuery(q), limit: opts.limit ?? ISSUE_GROUP_PAGE_SIZE, windows: windows || undefined },
+    signal: opts.signal,
+  });
+  return { total: data?.total ?? 0, groups: asArr(data?.groups), labels: asArr(data?.labels) };
+}
+
+/** The next page of one status group, or of the whole (ungrouped) list ("Show N more"). */
+export async function issueGroupPageReq(
+  req: IssueRequestFn,
+  q: IssuePanelQuery,
+  group: IssueStatus | undefined,
+  offset: number,
+  { limit = ISSUE_GROUP_PAGE_SIZE, signal }: { limit?: number; signal?: AbortSignal } = {},
+): Promise<IssueGroupPage> {
+  const data = await req<IssueGroupPage | Issue[]>("/api/issues", {
+    query: { ...panelQuery(q), group, limit, offset: offset || undefined, paged: true },
+    signal,
+  });
+  if (Array.isArray(data)) return { issues: data };
+  return { issues: asArr(data?.issues), nextOffset: data?.nextOffset };
 }
 
 export async function listIssueEventsReq(

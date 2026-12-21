@@ -120,14 +120,26 @@ func validIssueScope(iss protocol.Issue) bool {
 //     whose own thread is explicitly assigned to iss);
 //   - when iss has no captain but has an assigned thread, p must be able to access that thread.
 func (s *Server) canAccessIssue(ctx context.Context, p auth.Principal, iss protocol.Issue) bool {
+	return s.canAccessIssueWith(ctx, p, iss, nil)
+}
+
+// canAccessIssueWith is canAccessIssue reading owning threads from loaded (batch-loaded by the
+// caller) when present, so a list checks N issues with one thread query instead of N.
+func (s *Server) canAccessIssueWith(ctx context.Context, p auth.Principal, iss protocol.Issue, loaded map[string]protocol.Thread) bool {
 	if !validIssueScope(iss) || !s.inCallerWorkspace(p, iss.WorkspaceID) {
 		return false
 	}
 	if s.db == nil {
 		return true
 	}
+	thread := func(id string) (protocol.Thread, error) {
+		if th, ok := loaded[id]; ok {
+			return th, nil
+		}
+		return s.db.GetThread(ctx, id)
+	}
 	if capID := strings.TrimSpace(iss.CaptainID); capID != "" {
-		capTh, err := s.db.GetThread(ctx, capID)
+		capTh, err := thread(capID)
 		if err != nil {
 			return false
 		}
@@ -142,7 +154,7 @@ func (s *Server) canAccessIssue(ctx context.Context, p auth.Principal, iss proto
 		return p.Kind == auth.PrincipalTurn && p.ThreadID != "" && strings.TrimSpace(iss.AssignedThreadID) == p.ThreadID
 	}
 	if aid := strings.TrimSpace(iss.AssignedThreadID); aid != "" {
-		ath, err := s.db.GetThread(ctx, aid)
+		ath, err := thread(aid)
 		if err != nil {
 			return false
 		}
@@ -357,9 +369,28 @@ func (s *Server) filterAccessibleIssues(ctx context.Context, p auth.Principal, i
 		}
 		return items
 	}
+	// One query for every owning captain / assigned thread on the page (TON-338): the per-row
+	// GetThread made a 5,000-row read cost 5,000 thread lookups. Missing ids fall back to a
+	// single lookup, which fails closed exactly like before.
+	seen := make(map[string]bool)
+	var ids []string
+	for _, iss := range items {
+		for _, id := range []string{strings.TrimSpace(iss.CaptainID), strings.TrimSpace(iss.AssignedThreadID)} {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	loaded := make(map[string]protocol.Thread, len(ids))
+	if threads, err := s.db.ListThreadsByIDs(ctx, ids); err == nil {
+		for _, th := range threads {
+			loaded[th.ID] = th
+		}
+	}
 	out := make([]protocol.Issue, 0, len(items))
 	for _, iss := range items {
-		if s.canAccessIssue(ctx, p, iss) {
+		if s.canAccessIssueWith(ctx, p, iss, loaded) {
 			out = append(out, iss)
 		}
 	}

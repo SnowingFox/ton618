@@ -87,3 +87,10 @@ describe("right panel scroll fades", () => {
     expect(html).toContain('data-slot="panel-scroll-fade-bottom"');
   });
 });
+
+describe("Issues tab state per thread (TON-338 L1)", () => {
+  test("the Issues subtree is keyed by thread so switching threads never carries a search across", async () => {
+    const src = await Bun.file(new URL("./workspace-panel.tsx", import.meta.url)).text();
+    expect(src).toContain("<PanelScrollArea key={`issues:${threadId}`}>");
+  });
+});

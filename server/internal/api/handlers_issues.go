@@ -137,100 +137,20 @@ func parseDueAtInput(raw string) (string, error) {
 }
 
 func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
-	wsID := s.callerWorkspaceID(r)
-	q := r.URL.Query()
-
-	statusRaw := strings.TrimSpace(q.Get("status"))
-	if statusRaw != "" && !strings.EqualFold(statusRaw, "open") {
-		norm := protocol.NormalizeIssueStatus(statusRaw)
-		if !protocol.IsValidIssueStatus(norm) {
-			writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid issue status %q", statusRaw))
-			return
-		}
-		statusRaw = string(norm)
+	filter, empty, ok := s.issueListFilter(w, r)
+	if !ok {
+		return
 	}
-
-	filter := db.IssueFilter{
-		OwnedWorkstreams: q.Get("ownedWorkstreams") == "true",
-		WorkspaceID:      wsID,
-		ProjectID:        strings.TrimSpace(q.Get("projectId")),
-		CaptainID:        strings.TrimSpace(q.Get("captainId")),
-		Status:           statusRaw,
-		RootOnly:         strings.EqualFold(q.Get("rootOnly"), "true") || q.Get("rootOnly") == "1",
-		Query:            strings.TrimSpace(q.Get("q")),
+	if empty {
+		writeJSON(w, http.StatusOK, issueListResponse(r, filter, 0, []protocol.Issue{}))
+		return
 	}
-	if filter.CaptainID != "" {
-		id, ok := s.resolveCaptainRef(r, filter.CaptainID)
-		if !ok {
-			writeJSON(w, http.StatusOK, []protocol.Issue{})
-			return
-		}
-		filter.CaptainID = id
-	}
-
-	p := auth.FromContext(r.Context())
-	if parentRef := strings.TrimSpace(q.Get("parentIssueId")); parentRef != "" {
-		parent, err := s.db.GetIssue(r.Context(), wsID, parentRef)
-		if err != nil || !s.canAccessIssue(r.Context(), p, parent) {
-			writeJSON(w, http.StatusOK, []protocol.Issue{})
-			return
-		}
-		filter.ParentIssueID = parent.ID
-	}
-	if threadRef := strings.TrimSpace(q.Get("threadId")); threadRef != "" {
-		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, threadRef); err == nil {
-			if !s.canAccessThread(p, th) {
-				writeJSON(w, http.StatusOK, []protocol.Issue{})
-				return
-			}
-			filter.LinkedThreadID = th.ID
-		} else {
-			filter.LinkedThreadID = threadRef
-		}
-	}
-	// assignee=<thread id or code>: issues assigned to that thread. For a bot this also
-	// matches the issues it owns (captainId) that nobody is assigned to yet.
-	if assigneeRef := strings.TrimSpace(q.Get("assignee")); assigneeRef != "" {
-		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, assigneeRef); err == nil {
-			if !s.canAccessThread(p, th) {
-				writeJSON(w, http.StatusOK, []protocol.Issue{})
-				return
-			}
-			if th.IsCaptain {
-				filter.AssigneeBotID = th.ID
-			} else {
-				filter.AssignedThreadID = th.ID
-			}
-		} else {
-			filter.AssignedThreadID = assigneeRef
-		}
-	}
-	// mentions=<thread id or code>: issues whose description or a comment contains
-	// @<thread title> or @<thread code>. An unknown value is matched as @<value>.
-	if mentionRef := strings.TrimSpace(q.Get("mentions")); mentionRef != "" {
-		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, mentionRef); err == nil && s.canAccessThread(p, th) {
-			filter.MentionTokens = []string{th.Title, th.Code}
-		} else {
-			filter.MentionTokens = []string{strings.TrimPrefix(mentionRef, "@")}
-		}
-	}
-	if rawLim := strings.TrimSpace(q.Get("limit")); rawLim != "" {
-		if n, err := strconv.Atoi(rawLim); err == nil {
-			filter.Limit = n
-		}
-	}
-	if rawOff := strings.TrimSpace(q.Get("offset")); rawOff != "" {
-		if n, err := strconv.Atoi(rawOff); err == nil {
-			filter.Offset = n
-		}
-	}
-	s.issueListVisibilityFilter(r, &filter)
-
 	items, err := s.db.ListIssues(r.Context(), filter)
 	if err != nil {
 		handleDBError(w, err, "list issues failed")
 		return
 	}
+	p := auth.FromContext(r.Context())
 	writeJSON(w, http.StatusOK, issueListResponse(r, filter, len(items), s.filterAccessibleIssues(r.Context(), p, items)))
 }
 

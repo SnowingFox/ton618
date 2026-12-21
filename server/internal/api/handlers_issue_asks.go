@@ -19,6 +19,8 @@ import (
 // mountIssueRoutes attaches native issue endpoints, including structured asks (TON-244).
 func (s *Server) mountIssueRoutes(api chi.Router) {
 	api.Get("/issues", s.handleListIssues)
+	api.Get("/issues/counts", s.handleIssueCounts)
+	api.Get("/issues/groups", s.handleIssueGroups)
 	api.Post("/issues", s.handleCreateIssue)
 	api.Post("/issues/import-github", s.handleImportGitHubIssues)
 	api.Get("/issues/{id}", s.handleGetIssue)

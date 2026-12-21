@@ -26,7 +26,6 @@ import type {
   IssueEvent,
   IssueEventsFilter,
   IssueLink,
-  IssueListAll,
   ListIssuesParams,
 } from "../protocol/issues";
 import { useThreadStreamStore } from "../stores/thread-stream-store";
@@ -67,22 +66,6 @@ export function useIssues(
     ...options,
     queryKey: queryKeys.issues.list(params),
     queryFn: ({ signal }) => api.listIssues(params, signal),
-  });
-}
-
-/**
- * Every issue matching `params`, read page by page (TON-338): complete counts, paging and search
- * for lists that must not stop at one page. `truncated` is true past the client cap.
- */
-export function useAllIssues(
-  params: Omit<ListIssuesParams, "limit">,
-  options?: QueryOptionOverrides<IssueListAll, ReturnType<typeof queryKeys.issues.allPages>>,
-) {
-  const api = useApi();
-  return useQuery({
-    ...options,
-    queryKey: queryKeys.issues.allPages(params),
-    queryFn: ({ signal }) => api.listAllIssues(params, signal),
   });
 }
 

@@ -195,11 +195,60 @@ export interface ListIssuesParams {
   limit?: number;
 }
 
-/** Every issue matching a list query, read page by page (TON-338). */
-export interface IssueListAll {
+/**
+ * Panel list query (TON-338): a scope (captain, project or thread, optionally mentions) plus
+ * server-side search and filters. Counts, group windows and group pages all take it.
+ */
+export interface IssuePanelQuery {
+  projectId?: string;
+  captainId?: string;
+  threadId?: string;
+  /** Thread id or code: issues assigned to it (a captain also matches its unassigned issues). */
+  assignee?: string;
+  mentions?: string;
+  /** Hide sub-issues whose parent shares the scope (a parent elsewhere keeps the row). */
+  rootOnly?: boolean;
+  /** "open" counts needs-you, todo, in progress and in review. */
+  status?: "open";
+  /** Code, title, labels and the pending ask's question. */
+  search?: string;
+  /** Status groups (needs_you includes a derived needs-you). */
+  groups?: IssueStatus[];
+  priorities?: IssuePriority[];
+  labels?: string[];
+}
+
+export interface IssueGroupCount {
+  status: IssueStatus;
+  count: number;
+}
+
+/** GET /api/issues/counts: issues per status group, one SQL statement on the server. */
+export interface IssueCounts {
+  total: number;
+  groups: IssueGroupCount[];
+  /** Filter options in the scope, when asked for (`facets: "labels"`). */
+  labels?: string[];
+}
+
+/** One status group of GET /api/issues/groups: its full count and first rows. */
+export interface IssueGroupWindow extends IssueGroupCount {
   issues: Issue[];
-  /** More issues match than the client cap; the list stops there. */
-  truncated: boolean;
+  /** Continue with GET /api/issues?paged=true&group=<status>&offset=nextOffset. */
+  nextOffset?: number;
+}
+
+export interface IssueGroups {
+  total: number;
+  groups: IssueGroupWindow[];
+  /** Labels in the scope (filter options), before search and filters. */
+  labels: string[];
+}
+
+/** One page of a status group (GET /api/issues?paged=true&group=…). */
+export interface IssueGroupPage {
+  issues: Issue[];
+  nextOffset?: number;
 }
 
 export interface CreateIssueInput {

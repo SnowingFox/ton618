@@ -1,13 +1,14 @@
 import * as React from "react";
 import { Search, SlidersHorizontal, X } from "lucide-react";
 import {
-  useAllIssues,
   useCaptainCrew,
   useCaptains,
+  useIssueCounts,
+  useIssueFlatList,
+  useIssueGroups,
   type Issue,
   type IssuePriority,
   type IssueStatus,
-  type ListIssuesParams,
   type Thread,
 } from "@ton618/core";
 import {
@@ -20,17 +21,11 @@ import {
   cn,
 } from "@ton618/ui";
 import { ShowMoreButton } from "../common/show-more-button";
-import { nextShowMoreLimit, showMoreWindow } from "../common/show-more-paging";
-import { AppLink } from "../navigation";
 import { useDebouncedValue } from "../projects/combobox";
 import {
   ISSUE_STATUS_LABEL,
   ISSUE_STATUS_ORDER,
-  groupIssues,
-  isIssueAssignedToBot,
   isStatusCollapsedByDefault,
-  issueGroupStatus,
-  normalizeIssuePriority,
   splitIssueTree,
 } from "./issue-model";
 import {
@@ -48,6 +43,7 @@ import {
   toggleIn,
   type IssueFilters,
 } from "./issues-filter-popover";
+import { issuesTabQuery, type IssuesTabScope } from "./issues-tab-model";
 import { readIssuesTabView, type IssuesTabViewState } from "./issues-tab-view-cache";
 import { useIssuesTabViewMemory } from "./use-issues-tab-view-memory";
 
@@ -61,21 +57,7 @@ export interface IssuesTabProps {
   className?: string;
 }
 
-type Scope = "all" | "assigned" | "mentioned";
-
-/**
- * Issue list params: bots are scoped to their own issues, never the project's. No row limit: the
- * Issues tab reads every page (TON-338), so counts, paging and search cover all of them.
- */
-export function issueListParamsFor(
-  threadId: string,
-  thread: Thread | undefined,
-  isBot: boolean,
-): Omit<ListIssuesParams, "limit"> {
-  if (isBot) return { captainId: threadId };
-  if (thread?.projectId) return { projectId: thread.projectId };
-  return { threadId };
-}
+type Scope = IssuesTabScope;
 
 export function useBotIdentity(
   threadId: string,
@@ -135,12 +117,24 @@ export function IssuesTab({
       ),
   );
 
-  const baseParams = React.useMemo(
-    () => issueListParamsFor(threadId, thread, isBot),
-    [threadId, thread, isBot],
+  // Search and filters run on the server (L2): the query below is the whole view.
+  const debouncedSearch = useDebouncedValue(search.trim(), 250);
+  const query = React.useMemo(
+    () => issuesTabQuery({ threadId, thread, isBot, scope, search: debouncedSearch, filters, showSubIssues }),
+    [threadId, thread, isBot, scope, debouncedSearch, filters, showSubIssues],
   );
-  const issuesQuery = useAllIssues(baseParams);
-  const mentionsQuery = useAllIssues({ mentions: threadId }, { enabled: scope === "mentioned" });
+  const queryKey = JSON.stringify(query);
+  const restoreRows = restored?.pagingKey === queryKey ? restored.limits : undefined;
+  const grouped = useIssueGroups(query, {
+    enabled: groupByStatus,
+    initialWindows: restoreRows as Partial<Record<IssueStatus, number>> | undefined,
+  });
+  const flat = useIssueFlatList(query, { enabled: !groupByStatus, initialRows: restoreRows?.[FLAT_PAGE] });
+  const flatCounts = useIssueCounts(query, { enabled: !groupByStatus, labels: true });
+  const assignedCounts = useIssueCounts(
+    issuesTabQuery({ threadId, thread, isBot, scope: "assigned", search: "", filters: EMPTY_FILTERS, showSubIssues }),
+    { enabled: isBot },
+  );
   const crewQuery = useCaptainCrew(isBot ? threadId : undefined, { enabled: isBot });
   const captainsQuery = useCaptains({ enabled: scope === "mentioned" });
 
@@ -160,90 +154,35 @@ export function IssuesTab({
     [captainsQuery.data],
   );
 
-  // Past the client cap a search runs on the server, so it still covers every issue (L2).
-  const truncated = Boolean(issuesQuery.data?.truncated);
-  const serverSearch = useDebouncedValue(truncated ? search.trim() : "", 250);
-  const searchQuery = useAllIssues({ ...baseParams, q: serverSearch }, { enabled: Boolean(serverSearch) });
-  const allIssues = issuesQuery.data?.issues ?? [];
-  const assignedCount = React.useMemo(
-    () => (isBot ? allIssues.filter((i) => isIssueAssignedToBot(i, threadId)).length : 0),
-    [allIssues, isBot, threadId],
-  );
-
-  const scopedIssues: Issue[] = React.useMemo(() => {
-    if (scope === "mentioned") return mentionsQuery.data?.issues ?? [];
-    const pool = serverSearch && searchQuery.data ? searchQuery.data.issues : allIssues;
-    if (scope === "assigned") return pool.filter((i) => isIssueAssignedToBot(i, threadId));
-    return pool;
-  }, [scope, mentionsQuery.data, allIssues, serverSearch, searchQuery.data, threadId]);
-
-  const labelOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    for (const i of allIssues) for (const l of i.labels ?? []) set.add(l);
-    return [...set].sort((a, b) => a.localeCompare(b));
-  }, [allIssues]);
-
-  const { visible, childrenByParent } = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const matches = (i: Issue): boolean => {
-      if (q) {
-        const hay = `${i.code} ${i.title} ${(i.labels ?? []).join(" ")} ${i.activeAsk?.question ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (filters.statuses.size > 0 && !filters.statuses.has(issueGroupStatus(i))) return false;
-      if (filters.priorities.size > 0 && !filters.priorities.has(normalizeIssuePriority(i.priority)))
-        return false;
-      if (filters.labels.size > 0 && !(i.labels ?? []).some((l) => filters.labels.has(l)))
-        return false;
-      return true;
-    };
-    const tree = splitIssueTree(scopedIssues);
-    const base = showSubIssues ? scopedIssues : tree.roots;
-    return { visible: base.filter(matches), childrenByParent: tree.childrenByParent };
-  }, [scopedIssues, search, filters, showSubIssues]);
-
-  const groups = React.useMemo(() => groupIssues(visible), [visible]);
-
-  // Paging restarts from the first page whenever the list itself changes shape (scope, search,
-  // filters, display options); "Show more" only grows the group it belongs to.
-  const pagingKey = JSON.stringify([
-    threadId,
-    scope,
-    search.trim().toLowerCase(),
-    [...filters.statuses],
-    [...filters.priorities],
-    [...filters.labels],
-    showSubIssues,
-    groupByStatus,
-  ]);
-  const [paging, setPaging] = React.useState<{ key: string; limits: Partial<Record<PageKey, number>> }>(
-    () => ({
-      key: pagingKey,
-      limits: restored?.pagingKey === pagingKey ? (restored.limits as Partial<Record<PageKey, number>>) : {},
-    }),
-  );
-  const limits = paging.key === pagingKey ? paging.limits : {};
-  const showMore = (page: PageKey, total: number) =>
-    setPaging({
-      key: pagingKey,
-      limits: { ...limits, [page]: nextShowMoreLimit(limits[page], total, ISSUES_TAB_PAGE_SIZE) },
-    });
+  const assignedCount = assignedCounts.data?.total ?? 0;
+  const labelOptions = (groupByStatus ? grouped.data?.labels : flatCounts.data?.labels) ?? [];
+  const groups = grouped.data?.groups ?? [];
+  const flatIssues = flat.data?.issues ?? [];
+  const total = groupByStatus ? (grouped.data?.total ?? 0) : (flatCounts.data?.total ?? flatIssues.length);
+  const childrenByParent = React.useMemo(() => {
+    const all = groupByStatus ? groups.flatMap((g) => g.issues) : flatIssues;
+    return splitIssueTree(all).childrenByParent;
+  }, [groupByStatus, groups, flatIssues]);
 
   const rowCtx: IssueRowContext = React.useMemo(
     () => ({ bot, botsById, crew: crewLookup, onOpenIssue, readOnly: true }),
     [bot, botsById, crewLookup, onOpenIssue],
   );
 
-  const loading =
-    issuesQuery.isLoading ||
-    (scope === "mentioned" && mentionsQuery.isLoading) ||
-    (Boolean(serverSearch) && searchQuery.isLoading);
+  const loading = groupByStatus ? grouped.isLoading : flat.isLoading;
 
+  // Rows revealed per group, remembered with the view so a return re-reads the same rows.
+  const revealed: Record<string, number> = {};
+  if (groupByStatus) {
+    for (const g of groups) if (g.issues.length > ISSUES_TAB_PAGE_SIZE) revealed[g.status] = g.issues.length;
+  } else if (flatIssues.length > ISSUES_TAB_PAGE_SIZE) {
+    revealed[FLAT_PAGE] = flatIssues.length;
+  }
   const rootRef = useIssuesTabViewMemory(
     threadId,
     {
-      pagingKey,
-      limits: limits as Record<string, number>,
+      pagingKey: queryKey,
+      limits: revealed,
       scope,
       search,
       searchOpen,
@@ -262,30 +201,32 @@ export function IssuesTab({
 
   const toggleGroup = (st: IssueStatus) => setCollapsed((prev) => toggleIn(prev, st));
 
-  const renderRows = (list: readonly Issue[], page: PageKey) => {
-    const shown = showMoreWindow(list, limits[page], ISSUES_TAB_PAGE_SIZE);
-    return (
-      <>
-        {shown.visible.map((issue) => (
-          <IssueListRow
-            key={issue.id}
-            issue={issue}
-            ctx={rowCtx}
-            childrenIssues={showSubIssues ? [] : childrenByParent.get(issue.id)}
-            childrenByParent={childrenByParent}
-          />
-        ))}
-        {shown.nextCount > 0 && (
-          <ShowMoreButton
-            data-slot="issues-show-more"
-            data-page={page}
-            count={shown.nextCount}
-            onClick={() => showMore(page, list.length)}
-          />
-        )}
-      </>
-    );
-  };
+  const renderRows = (
+    list: readonly Issue[],
+    page: PageKey,
+    more: { count: number; loading: boolean; onShowMore: () => void } | null,
+  ) => (
+    <>
+      {list.map((issue) => (
+        <IssueListRow
+          key={issue.id}
+          issue={issue}
+          ctx={rowCtx}
+          childrenIssues={showSubIssues ? [] : childrenByParent.get(issue.id)}
+          childrenByParent={childrenByParent}
+        />
+      ))}
+      {more && more.count > 0 && (
+        <ShowMoreButton
+          data-slot="issues-show-more"
+          data-page={page}
+          count={more.count}
+          disabled={more.loading}
+          onClick={more.onShowMore}
+        />
+      )}
+    </>
+  );
 
   return (
     <div ref={rootRef} data-slot="workspace-issues-tab" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
@@ -315,7 +256,7 @@ export function IssuesTab({
               >
                 <span>{pill.label}</span>
                 {/* No zero counts (captain panel rule); the count only appears once there is one. */}
-                {pill.id === "assigned" && !issuesQuery.isLoading && assignedCount > 0 && (
+                {pill.id === "assigned" && assignedCount > 0 && (
                   <span className="min-w-[1ch] text-muted-foreground-2 tabular-nums">
                     {assignedCount}
                   </span>
@@ -389,16 +330,6 @@ export function IssuesTab({
         </div>
       )}
 
-      {truncated && !serverSearch && (
-        <p data-slot="issues-truncated" className="px-1.5 text-micro text-muted-foreground-2">
-          Showing the newest {allIssues.length.toLocaleString()} issues. Search reaches all of them, or open{" "}
-          <AppLink to="/issues" className="underline underline-offset-2 hover:text-foreground">
-            Issues
-          </AppLink>
-          .
-        </p>
-      )}
-
       {loading ? (
         <div className="flex flex-col gap-2" aria-hidden="true">
           {[3, 2].map((n, gi) => (
@@ -412,7 +343,7 @@ export function IssuesTab({
             </div>
           ))}
         </div>
-      ) : visible.length === 0 ? (
+      ) : total === 0 ? (
         <div className="rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-5 text-center">
           <p className="text-caption text-foreground/85">
             {narrowed
@@ -433,25 +364,50 @@ export function IssuesTab({
         <div className="flex flex-col gap-2">
           {groups.map((group) => {
             const open = !collapsed.has(group.status);
+            const hidden = group.count - group.issues.length;
             return (
               <section key={group.status} data-status={group.status} className="flex flex-col gap-0.5">
                 <SectionHeader
                   data-section={group.status}
                   icon={<IssueStatusIcon status={group.status} size={13} />}
                   label={ISSUE_STATUS_LABEL[group.status]}
-                  count={group.issues.length}
+                  count={group.count}
                   open={open}
                   onToggle={() => toggleGroup(group.status)}
                 />
                 <CollapsibleGroup open={open}>
-                  <div className="flex flex-col pt-0.5">{renderRows(group.issues, group.status)}</div>
+                  <div className="flex flex-col pt-0.5">
+                    {renderRows(
+                      group.issues,
+                      group.status,
+                      group.nextOffset !== undefined
+                        ? {
+                            count: Math.min(ISSUES_TAB_PAGE_SIZE, Math.max(hidden, 1)),
+                            loading: grouped.loadingMore === group.status,
+                            onShowMore: () => grouped.showMore(group.status),
+                          }
+                        : null,
+                    )}
+                  </div>
                 </CollapsibleGroup>
               </section>
             );
           })}
         </div>
       ) : (
-        <div className="flex flex-col">{renderRows(visible, FLAT_PAGE)}</div>
+        <div className="flex flex-col">
+          {renderRows(
+            flatIssues,
+            FLAT_PAGE,
+            flat.data?.nextOffset !== undefined
+              ? {
+                  count: Math.min(ISSUES_TAB_PAGE_SIZE, Math.max(total - flatIssues.length, 1)),
+                  loading: flat.loadingMore,
+                  onShowMore: flat.showMore,
+                }
+              : null,
+          )}
+        </div>
       )}
     </div>
   );
