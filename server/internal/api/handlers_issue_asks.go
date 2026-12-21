@@ -188,6 +188,7 @@ func (s *Server) handleAnswerIssueAsk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.broadcastIssueEvent("issue.updated", res.Issue.ID, &res.Issue)
+	s.syncWorkstreamIssueForIssue(res.Issue)
 	writeJSON(w, http.StatusOK, res.Issue)
 	s.maybeWakeOnIssueAskAnswer(writerPrincipal(r), wsID, s.callerUserID(r), actor, res.Issue, res.Ask)
 }

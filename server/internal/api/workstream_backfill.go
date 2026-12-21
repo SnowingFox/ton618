@@ -17,6 +17,7 @@ func (s *Server) PrepareWorkstreamTracking(ctx context.Context, waitForReaders f
 			return
 		}
 		close(ready)
+		go s.runWorkstreamStatusPass(ctx) // TON-342: one status pass per boot, beside the backfill
 		s.runWorkstreamIssueBackfill(ctx)
 	}
 }

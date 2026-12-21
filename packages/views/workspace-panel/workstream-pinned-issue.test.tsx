@@ -1,0 +1,95 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  CoreProvider,
+  createDefaultQueryClient,
+  queryKeys,
+  type Issue,
+  type PlatformAdapter,
+  type Thread,
+  type WorkstreamCard,
+} from "@ton618/core";
+import { TooltipProvider } from "@ton618/ui";
+import { NavigationProvider, type NavigationAdapter } from "../navigation";
+import { IssueWorkstreamSection } from "./issue-detail/issue-workstream-section";
+import { WorkstreamPinnedIssue } from "./workstream-pinned-issue";
+import { overviewSectionsWithoutPinned, workstreamTrackingIssue } from "./workstream-pinned-issue-model";
+
+const platform: PlatformAdapter = {
+  isDesktop: false, os: "web", apiBaseUrl: "http://127.0.0.1:1", wsBaseUrl: "ws://127.0.0.1:1",
+  openExternal: () => undefined,
+};
+const at = "2026-12-21T12:00:00Z";
+const issue = (over: Partial<Issue>): Issue => ({
+  id: "i", workspaceId: "w", code: "ATL-1", number: 1, title: "Tracking", status: "in_progress",
+  priority: "normal", createdAt: at, updatedAt: at, ...over,
+}) as Issue;
+
+const tracker = issue({ id: "t", code: "ATL-1", title: "Release checklist", workstreamId: "room", captainId: "room", assignedThreadId: "room" });
+const crewIssue = issue({ id: "c", code: "ATL-2", title: "Ship docs", captainId: "room" });
+const waiting = issue({ id: "n", code: "ATL-3", title: "Pick a name", captainId: "room", status: "needs_you" });
+
+test("the tracking issue is found by its room and left out of the lists below", () => {
+  expect(workstreamTrackingIssue([crewIssue, tracker], "room")?.id).toBe("t");
+  expect(workstreamTrackingIssue([crewIssue], "room")).toBeUndefined();
+  expect(workstreamTrackingIssue([tracker], undefined)).toBeUndefined();
+  // An issue merely labelled for another room is not this room's tracker.
+  expect(workstreamTrackingIssue([issue({ id: "x", workstreamId: "other", captainId: "room" })], "room")).toBeUndefined();
+
+  const sections = overviewSectionsWithoutPinned([tracker, crewIssue, waiting], [] as Thread[], tracker);
+  expect(sections.inProgress.map((i) => i.id)).toEqual(["c"]);
+  expect(sections.needsYouIssues.map((i) => i.id)).toEqual(["n"]);
+  const needsYouTracker = { ...tracker, status: "needs_you" as const };
+  const lifted = overviewSectionsWithoutPinned([needsYouTracker, waiting], [] as Thread[], needsYouTracker);
+  expect(lifted.needsYouIssues.map((i) => i.id)).toEqual(["n"]);
+});
+
+const nav: NavigationAdapter = {
+  pathname: "/", searchParams: new URLSearchParams(), hash: "",
+  push: () => undefined, replace: () => undefined, back: () => undefined, forward: () => undefined,
+};
+
+function wrap(node: React.ReactNode, setup?: (client: ReturnType<typeof createDefaultQueryClient>) => void) {
+  const client = createDefaultQueryClient();
+  setup?.(client);
+  return renderToStaticMarkup(
+    <CoreProvider platform={platform} queryClient={client} autoConnectWorkspaceEvents={false}>
+      <NavigationProvider adapter={nav}>
+        <TooltipProvider>{node}</TooltipProvider>
+      </NavigationProvider>
+    </CoreProvider>,
+  );
+}
+
+const ctx = { bot: { id: "room", name: "Release room" }, crew: new Map(), onOpenIssue: () => undefined };
+
+test("Overview pins the tracking issue with the normal issue row and a pin glyph", () => {
+  const html = wrap(<WorkstreamPinnedIssue issue={tracker} loading={false} ctx={ctx} />);
+  expect(html).toContain('data-slot="workstream-pinned-issue"');
+  expect(html).toContain('data-slot="issue-overview-row"');
+  expect(html).toContain("Release checklist");
+  expect(html).toContain("ATL-1");
+  expect(html).toContain('aria-label="Pinned"');
+  expect(html).toContain("lucide-pin");
+});
+
+test("the pinned row keeps its footprint while loading and disappears without a tracker", () => {
+  const loading = wrap(<WorkstreamPinnedIssue issue={undefined} loading ctx={ctx} />);
+  expect(loading).toContain('data-slot="workstream-pinned-issue-loading"');
+  expect(loading).toContain('aria-hidden="true"');
+  expect(wrap(<WorkstreamPinnedIssue issue={undefined} loading={false} ctx={ctx} />)).toBe("");
+});
+
+test("issue detail names the bound Workstream and links to it", () => {
+  const room = { id: "room", title: "Release room", code: "TH-9", members: [] } as unknown as WorkstreamCard;
+  const html = wrap(<IssueWorkstreamSection issue={tracker} />, (client) =>
+    client.setQueryData(queryKeys.workstreams.all, [room]),
+  );
+  expect(html).toContain('data-slot="issue-workstream"');
+  expect(html).toContain(">Workstream<");
+  expect(html).toContain('href="/workstreams/room"');
+  expect(html).toContain("Release room");
+  expect(html).toContain("TH-9");
+  // Ordinary issues have no Workstream section.
+  expect(wrap(<IssueWorkstreamSection issue={crewIssue} />)).toBe("");
+});

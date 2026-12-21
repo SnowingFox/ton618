@@ -333,6 +333,7 @@ func NewServer(deps Dependencies) *Server {
 	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
+		s.coordinator.SetOnThreadSnapshot(s.syncWorkstreamIssueFor)
 		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
 		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
 		s.coordinator.SetSenderDeviceCheck(s.turnSenderMayUseThreadDevice)

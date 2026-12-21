@@ -588,6 +588,9 @@ func (s *Server) handleAddIssueLink(w http.ResponseWriter, r *http.Request) {
 	if refreshed, rErr := s.db.GetIssue(ctx, wsID, iss.ID); rErr == nil {
 		s.broadcastIssueEvent("issue.updated", refreshed.ID, &refreshed)
 	}
+	if link.Kind == protocol.IssueLinkPR {
+		s.syncWorkstreamIssueForIssue(iss)
+	}
 	writeJSON(w, http.StatusCreated, saved)
 }
 
