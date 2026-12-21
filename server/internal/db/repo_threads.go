@@ -276,7 +276,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		SELECT `+threadSelectCols+`
 		FROM threads
 		WHERE workspace_id = $1
-			AND ($14 OR visibility = 'workspace' OR ($11 <> '' AND (created_by_user_id = $11 OR $11 = ANY(editor_user_ids))))
+			AND ($14 OR visibility = 'workspace' OR (created_by_user_id IS NOT NULL AND $11 <> '' AND (created_by_user_id = $11 OR $11 = ANY(editor_user_ids))))
 			AND ($2 = '' OR project_id = $2)
 			AND ($3 = '' OR target_id = $3)
 			AND ($4 = '' OR status = $4)

@@ -147,6 +147,7 @@ func (d *DB) MissingWorkstreamTrackers(ctx context.Context, after string) ([]str
 	rows, err := d.pool.Query(ctx, `
         SELECT t.id FROM threads t
         WHERE t.captain_kind='workstream' AND t.is_captain AND NOT t.archived AND t.id > $1
+          AND (t.visibility <> 'private' OR t.created_by_user_id IS NOT NULL)
           AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.workstream_id=t.id)
         ORDER BY t.id LIMIT 32`, after)
 	if err != nil {
@@ -165,7 +166,8 @@ func (d *DB) BackfillWorkstreamIssue(ctx context.Context, id string) (*protocol.
 	}
 	defer tx.Rollback(ctx)
 	th, err := scanThread(tx.QueryRow(ctx, `SELECT `+threadSelectCols+` FROM threads
-        WHERE id=$1 AND captain_kind='workstream' AND is_captain AND NOT archived FOR NO KEY UPDATE`, id))
+        WHERE id=$1 AND captain_kind='workstream' AND is_captain AND NOT archived
+          AND (visibility <> 'private' OR created_by_user_id IS NOT NULL) FOR NO KEY UPDATE`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

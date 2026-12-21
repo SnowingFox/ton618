@@ -166,8 +166,8 @@ function listParamsMatchCreatedIssue(
   }
   if (params.threadId && created.assignedThreadId !== params.threadId) return false;
   if (params.assignee && created.assignedThreadId !== params.assignee) return false;
-  if (params.mentions) return false;
-  if (params.q?.trim()) return false;
+  // These filters require server-side context.
+  if (params.ownedWorkstreams || params.mentions || params.q?.trim()) return false;
   return true;
 }
 

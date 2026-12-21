@@ -254,8 +254,13 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	ws, err := s.db.GetWorkspace(ctx, wsID)
+	if err != nil {
+		handleDBError(w, err, "workspace policy unavailable")
+		return
+	}
 	visibility := "workspace"
-	if ws, err := s.db.GetWorkspace(ctx, wsID); err == nil && ws.AllowPrivateThreads {
+	if ws.AllowPrivateThreads {
 		visibility = "private"
 	}
 	botID := uuid.NewString()
@@ -354,7 +359,7 @@ func (s *Server) handleSetWorkstreamMembers(w http.ResponseWriter, r *http.Reque
 		writeError(w, status, code, msg)
 		return
 	}
-	updated, err := s.applyWorkstreamMembers(ctx, th, editors)
+	updated, err := s.applyWorkstreamMembers(ctx, th, editors, "")
 	if err != nil {
 		handleDBError(w, err, "update members failed")
 		return
@@ -379,13 +384,7 @@ func (s *Server) handleLeaveWorkstream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamNotMember, "you are not a member of this workstream")
 		return
 	}
-	next := make([]string, 0, len(th.EditorUserIDs))
-	for _, id := range th.EditorUserIDs {
-		if id != uid {
-			next = append(next, id)
-		}
-	}
-	if _, err := s.applyWorkstreamMembers(ctx, th, next); err != nil {
+	if _, err := s.applyWorkstreamMembers(ctx, th, nil, uid); err != nil {
 		handleDBError(w, err, "leave failed")
 		return
 	}
@@ -394,74 +393,20 @@ func (s *Server) handleLeaveWorkstream(w http.ResponseWriter, r *http.Request) {
 
 // applyWorkstreamMembers stores the new editor list of a workstream and its crew, drops removed
 // members' queued messages and cuts their live access (events, sockets, turn input).
-func (s *Server) applyWorkstreamMembers(ctx context.Context, th protocol.Thread, editors []string) (protocol.Thread, error) {
-	before := th
-	updated, err := s.db.SetThreadEditors(ctx, th.ID, editors)
+func (s *Server) applyWorkstreamMembers(ctx context.Context, th protocol.Thread, editors []string, leaving string) (protocol.Thread, error) {
+	changes, queueChanged, err := s.db.ChangeWorkstreamMembers(ctx, th, editors, leaving)
 	if err != nil {
 		return protocol.Thread{}, err
 	}
-	removed := removedMembers(before, updated)
-	recheckThreads := map[string]struct{}{updated.ID: {}}
-	// Crew of the workstream share its sharing (they were created with its editors).
-	if crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: th.WorkspaceID, CaptainID: th.ID, AllVisibility: true, Limit: 500}); err == nil {
-		for _, c := range crew {
-			next := crewEditorsAfter(c, updated, removed)
-			if sameStrings(next, c.EditorUserIDs) {
-				continue
-			}
-			if cu, err := s.db.SetThreadEditors(ctx, c.ID, next); err == nil {
-				s.notifyLostThreadAccess(c, cu)
-				s.broadcastThreadUpdated(cu)
-				recheckThreads[cu.ID] = struct{}{}
-			}
-		}
-	}
-	if err := s.db.SyncSideThreadSharing(ctx, updated); err != nil {
-		log.Printf("workstream %s: sync side thread sharing: %v", updated.ID, err)
-	}
-	queueChanged := false
-	for _, uid := range removed {
-		if ids, err := s.db.DeleteUserQueuedMessages(ctx, th.WorkspaceID, th.ID, uid); err == nil && len(ids) > 0 {
-			queueChanged = true
-		}
-		// Crew a removed member started stay the team's work: they move to the owner, so the
-		// removed person loses access to them too.
-		if moved, err := s.db.ReassignCrewCreator(ctx, th.ID, uid, updated.CreatedByUserID); err == nil {
-			for _, c := range moved {
-				s.broadcastThreadUpdated(c)
-				if s.realtimeHub != nil {
-					go s.realtimeHub.ReauthorizeThread(c.ID)
-				}
-				recheckThreads[c.ID] = struct{}{}
-			}
-		} else {
-			log.Printf("workstream %s: hand over crew of %s: %v", th.ID, uid, err)
-		}
-	}
-	s.broadcastThreadUpdated(updated)
-	s.notifyLostThreadAccess(before, updated)
-	for tid := range recheckThreads {
-		s.recheckCloudWSThread(tid)
+	for _, change := range changes {
+		s.notifyLostThreadAccess(change.Before, change.After)
+		s.broadcastThreadUpdated(change.After)
+		s.recheckCloudWSThread(change.After.ID)
 	}
 	if queueChanged && s.coordinator != nil {
 		s.coordinator.NotifyQueueChanged(ctx, th.ID)
 	}
-	return updated, nil
-}
-
-// removedMembers are the members of before that after no longer has.
-func removedMembers(before, after protocol.Thread) []string {
-	keep := map[string]bool{}
-	for _, id := range protocol.WorkstreamMemberIDs(after) {
-		keep[id] = true
-	}
-	var out []string
-	for _, id := range protocol.WorkstreamMemberIDs(before) {
-		if !keep[id] {
-			out = append(out, id)
-		}
-	}
-	return out
+	return changes[0].After, nil
 }
 
 // crewEditorsAfter is a crew thread's editor list after its workstream's members changed: the
@@ -482,22 +427,6 @@ func crewEditorsAfter(crew, ws protocol.Thread, removed []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func sameStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	as := append([]string(nil), a...)
-	bs := append([]string(nil), b...)
-	sort.Strings(as)
-	sort.Strings(bs)
-	for i := range as {
-		if as[i] != bs[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // handleUpdateWorkstreamGoal: PATCH /api/workstreams/{id} {goal}. Members change the goal; the
@@ -607,13 +536,7 @@ func (s *Server) removeFromWorkstreams(ctx context.Context, workspaceID, userID 
 		if err != nil || !isThreadEditor(th, userID) {
 			continue
 		}
-		next := make([]string, 0, len(th.EditorUserIDs))
-		for _, e := range th.EditorUserIDs {
-			if e != userID {
-				next = append(next, e)
-			}
-		}
-		if _, err := s.applyWorkstreamMembers(ctx, th, next); err != nil {
+		if _, err := s.applyWorkstreamMembers(ctx, th, nil, userID); err != nil {
 			log.Printf("workstream %s: remove departed member: %v", id, err)
 		}
 	}

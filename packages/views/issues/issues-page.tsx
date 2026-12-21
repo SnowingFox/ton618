@@ -64,6 +64,8 @@ import {
 } from "./issues-scope";
 export { filterIssuesByScope, GLOBAL_ISSUE_STATUS_ORDER, type GlobalIssueFilters, type GlobalIssuesScope } from "./issues-scope";
 
+const ISSUE_PAGE_SIZE = 300;
+
 const SCOPE_PILLS: readonly { id: GlobalIssuesScope; label: string }[] = [
   { id: "for_you", label: "For you" },
   { id: "assigned", label: "Assigned to me" },
@@ -105,7 +107,11 @@ export function IssuesPage(): React.JSX.Element {
     () => new Set(GLOBAL_ISSUE_STATUS_ORDER.filter(isStatusCollapsedByDefault)),
   );
 
-  const issuesQuery = useIssues({ limit: 300 });
+  const issuesQuery = useIssues({ limit: ISSUE_PAGE_SIZE });
+  const personal = scope === "assigned" || scope === "created";
+  const trackersQuery = useIssues({ ownedWorkstreams: true, limit: 500 }, {
+    enabled: personal && (issuesQuery.data?.length ?? 0) >= ISSUE_PAGE_SIZE,
+  });
   const captainsQuery = useCaptains();
   const viewer = useAuthMe().data?.userId;
   const threadsQuery = useThreads({ archived: false, limit: 200 });
@@ -138,9 +144,9 @@ export function IssuesPage(): React.JSX.Element {
 
   // Membership grants collaboration. Only the owner created the room and owns its assignment.
   const scopedIssues = React.useMemo(() => {
-    const owned = captains.filter((c) => viewer && isWorkstream(c) && c.createdByUserId === viewer);
-    return filterIssuesByScope(allIssues, scope, new Set(owned.map((c) => c.id)));
-  }, [allIssues, scope, captains, viewer]);
+    const owned = captains.filter((c) => viewer && isWorkstream(c) && !c.archived && c.createdByUserId === viewer);
+    return filterIssuesByScope(allIssues, scope, new Set(owned.map((c) => c.id)), trackersQuery.data);
+  }, [allIssues, scope, captains, viewer, trackersQuery.data]);
 
   const labelOptions = React.useMemo(() => {
     const set = new Set<string>();
@@ -430,7 +436,7 @@ export function IssuesPage(): React.JSX.Element {
               </div>
             )}
 
-            {issuesQuery.isLoading ? (
+            {issuesQuery.isLoading || (personal && (captainsQuery.isLoading || trackersQuery.isLoading)) ? (
               <div className="flex flex-col gap-1" aria-hidden="true">
                 {[3, 4, 2].map((n, gi) => (
                   <div key={gi} className="flex flex-col gap-1">

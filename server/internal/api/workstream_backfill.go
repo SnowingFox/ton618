@@ -27,12 +27,12 @@ func (s *Server) RunWorkstreamIssueBackfill(ctx context.Context) {
 				after = id
 				writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				issue, err := s.db.BackfillWorkstreamIssue(writeCtx, id)
-				cancel()
 				if err != nil {
 					log.Printf("backfill workstream %s: %v", id, err)
 				} else if issue != nil {
-					s.broadcastIssueEvent("issue.created", issue.ID, issue)
+					s.broadcastIssueEventContext(writeCtx, "issue.created", issue.ID, issue)
 				}
+				cancel()
 			}
 			delay = 250 * time.Millisecond
 		} else {

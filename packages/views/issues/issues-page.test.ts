@@ -63,6 +63,16 @@ describe("issues-page helpers", () => {
     ]);
   });
 
+  test("personal scopes merge older owned trackers once, excluding invited and archived rooms", () => {
+    const recent = Array.from({ length: 300 }, (_, i) => makeIssue({ id: String(i) }));
+    const old = makeIssue({ id: "old", workstreamId: "team", assignedThreadId: "team" });
+    const owned = new Set(["team"]);
+    expect(filterIssuesByScope(recent, "assigned", owned, [old])).toEqual([old]);
+    expect(filterIssuesByScope([...recent, old], "created", owned, [old])).toEqual([...recent, old]);
+    expect(filterIssuesByScope(recent, "assigned", new Set(), [old])).toEqual([]);
+    expect(filterIssuesByScope(recent, "all", owned, [old])).toEqual(recent);
+  });
+
   test("buildCommentMentionCandidates lists Captains and crew threads filtered by query", () => {
     const bots = [
       { id: "cap-1", name: "Atlas" },

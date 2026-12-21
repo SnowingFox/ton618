@@ -73,10 +73,14 @@ func (s *Server) issueEvent(ctx context.Context, evType, issueID string, iss *pr
 }
 
 func (s *Server) broadcastIssueEvent(evType, issueID string, iss *protocol.Issue, workspaceID ...string) {
-	if s.realtimeHub == nil {
+	s.broadcastIssueEventContext(context.Background(), evType, issueID, iss, workspaceID...)
+}
+
+func (s *Server) broadcastIssueEventContext(ctx context.Context, evType, issueID string, iss *protocol.Issue, workspaceID ...string) {
+	if s.realtimeHub == nil || ctx.Err() != nil {
 		return
 	}
-	if ev, ok := s.issueEvent(context.Background(), evType, issueID, iss, nil, workspaceID...); ok {
+	if ev, ok := s.issueEvent(ctx, evType, issueID, iss, nil, workspaceID...); ok && ctx.Err() == nil {
 		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 }

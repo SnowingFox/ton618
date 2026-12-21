@@ -46,26 +46,18 @@ func appendIssueVisibilityCond(conds []string, addArg func(any) string, f IssueF
 	}
 	viewer := addArg(strings.TrimSpace(f.ViewerUserID))
 	turnTh := addArg(strings.TrimSpace(f.ViewerThreadID))
-	conds = append(conds, fmt.Sprintf(
-		`(i.captain_id IS NULL OR EXISTS (`+
-			`SELECT 1 FROM threads cap WHERE cap.id = i.captain_id AND (`+
-			`cap.visibility <> 'private' `+
-			`OR COALESCE(cap.created_by_user_id, '') = '' `+
-			`OR (%s <> '' AND (cap.created_by_user_id = %s OR %s = ANY(cap.editor_user_ids))) `+
-			`OR (%s <> '' AND (cap.id = %s OR i.assigned_thread_id = %s))`+
-			`)))`,
-		viewer, viewer, viewer, turnTh, turnTh, turnTh,
-	))
-	conds = append(conds, fmt.Sprintf(
-		`(i.captain_id IS NOT NULL OR i.assigned_thread_id IS NULL OR EXISTS (`+
-			`SELECT 1 FROM threads ath WHERE ath.id = i.assigned_thread_id AND (`+
-			`ath.visibility <> 'private' `+
-			`OR COALESCE(ath.created_by_user_id, '') = '' `+
-			`OR (%s <> '' AND (ath.created_by_user_id = %s OR %s = ANY(ath.editor_user_ids))) `+
-			`OR (%s <> '' AND ath.id = %s)`+
-			`)))`,
-		viewer, viewer, viewer, turnTh, turnTh,
-	))
+	conds = append(conds, fmt.Sprintf(`(
+		COALESCE(i.captain_id, i.assigned_thread_id) IS NULL OR EXISTS (
+			SELECT 1 FROM threads t
+			WHERE t.id = COALESCE(i.captain_id, i.assigned_thread_id) AND t.workspace_id = i.workspace_id
+			  AND (t.visibility <> 'private' OR
+				(COALESCE(t.created_by_user_id,'') <> '' AND (
+					(%[1]s <> '' AND (t.created_by_user_id = %[1]s OR %[1]s = ANY(t.editor_user_ids))) OR
+					(%[2]s <> '' AND (t.id = %[2]s OR i.assigned_thread_id = %[2]s))
+				)) OR
+				(t.created_by_user_id IS NULL AND t.workspace_id = 'default'
+				 AND t.captain_kind <> 'workstream' AND %[1]s = 'local-owner'))
+		))`, viewer, turnTh))
 	return conds
 }
 

@@ -137,7 +137,7 @@ export function NewIssueDialog({ onClose, onCreated }: {
                 Cancel
               </Button>
               <Button
-                type="submit" variant="primary" shape="pill" size="sm" className="h-7"
+                type="submit" variant="plate" size="sm" className="h-7"
                 disabled={!canSubmit} aria-keyshortcuts="Meta+Enter Control+Enter" title="Create issue (⌘/Ctrl + Enter)"
               >
                 {create.isPending ? "Creating…" : "Create issue"}

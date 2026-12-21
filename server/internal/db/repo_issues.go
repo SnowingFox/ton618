@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,9 +15,10 @@ import (
 
 // IssueFilter configures ListIssues filtering.
 type IssueFilter struct {
-	WorkspaceID string
-	ProjectID   string
-	CaptainID   string
+	OwnedWorkstreams bool
+	WorkspaceID      string
+	ProjectID        string
+	CaptainID        string
 	// Status is a canonical status or "open" (needs_you | todo | in_progress | in_review).
 	// needs_you also matches open issues whose assigned thread waits on the owner
 	// (awaiting approval, a question or a plan decision), mirroring Issue.NeedsYou.
@@ -81,6 +83,15 @@ func scanIssue(row pgx.Row) (protocol.Issue, error) {
 		&rawLabels, &iss.GitHubIssueURL, &iss.GitHubIssueNumber, &dueAt, &createdAt, &updatedAt, &iss.WorkstreamID,
 	)
 	if err != nil {
+		var state interface{ SQLState() string }
+		if errors.As(err, &state) {
+			switch state.SQLState() {
+			case "PT409":
+				return protocol.Issue{}, ErrConflict
+			case "PT404":
+				return protocol.Issue{}, ErrNotFound
+			}
+		}
 		return protocol.Issue{}, err
 	}
 	iss.DueAt = formatIssueDue(dueAt)
@@ -236,6 +247,21 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 		return fmt.Sprintf("$%d", len(args))
 	}
 
+	if f.OwnedWorkstreams {
+		// Use the exact same active thread window as the fleet, before
+		// applying issue pagination. Recent unrelated issues cannot evict a room.
+		threads, err := d.ListThreads(ctx, ThreadFilter{WorkspaceID: f.WorkspaceID, ViewerUserID: f.ViewerUserID, Limit: 500})
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0)
+		for _, th := range threads {
+			if protocol.IsWorkstream(th) && f.ViewerUserID != "" && th.CreatedByUserID == f.ViewerUserID {
+				ids = append(ids, th.ID)
+			}
+		}
+		conds = append(conds, "i.workstream_id = ANY("+addArg(ids)+")")
+	}
 	if pid := strings.TrimSpace(f.ProjectID); pid != "" {
 		conds = append(conds, "i.project_id = "+addArg(pid))
 	}

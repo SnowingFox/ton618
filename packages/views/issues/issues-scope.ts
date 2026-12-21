@@ -45,7 +45,12 @@ export function filterIssuesByScope(
   issues: readonly Issue[],
   scope: GlobalIssuesScope,
   ownedWorkstreams: ReadonlySet<string> = new Set(),
+  olderTrackers: readonly Issue[] = [],
 ): Issue[] {
+  if (olderTrackers.length && (scope === "assigned" || scope === "created")) {
+    const loaded = new Set(issues.map((issue) => issue.id));
+    issues = [...issues, ...olderTrackers.filter((issue) => issue.workstreamId && !loaded.has(issue.id))];
+  }
   switch (scope) {
     case "for_you":
       return issues.filter(
