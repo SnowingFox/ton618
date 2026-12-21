@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -39,57 +40,64 @@ func nextOutcomeCode(ctx context.Context, tx pgx.Tx, workspaceID string) (string
 }
 
 // CreateOutcome stores a proposed (or, for people, tracked) outcome. A proposal also stores a
-// pending "track" request (the card) and, when amounts were suggested, keeps them on it.
+// pending "approve" request (the card) and, when amounts were suggested, keeps them on it.
 func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, error) {
+	st, _, err := d.CreateOutcomeIdempotent(ctx, in)
+	return st, err
+}
+
+// CreateOutcomeIdempotent creates an outcome, or returns the existing live (non-dismissed) outcome
+// with created=false when in.IdempotentKickoff is true and the exact command source is already claimed.
+func (d *DB) CreateOutcomeIdempotent(ctx context.Context, in NewOutcome) (OutcomeState, bool, error) {
 	if in.WorkspaceID == "" {
 		in.WorkspaceID = DefaultWorkspaceID
 	}
 	in.Metric = strings.TrimSpace(in.Metric)
 	if in.Metric == "" {
-		return OutcomeState{}, outcomeInvalid("an outcome needs a metric")
+		return OutcomeState{}, false, outcomeInvalid("an outcome needs a metric")
 	}
 	if len(in.Metric) > 200 {
-		return OutcomeState{}, outcomeInvalid("metric name is too long")
+		return OutcomeState{}, false, outcomeInvalid("metric name is too long")
 	}
 	in.Direction = protocol.NormalizeOutcomeDirection(in.Direction)
 	if in.Direction == "" {
-		return OutcomeState{}, outcomeInvalid("direction is lower or higher")
+		return OutcomeState{}, false, outcomeInvalid("direction is lower or higher")
 	}
 	in.Cadence = protocol.NormalizeOutcomeCadence(in.Cadence)
 	if in.Cadence == "invalid" {
-		return OutcomeState{}, outcomeInvalid("cadence is hourly, daily or weekly")
+		return OutcomeState{}, false, outcomeInvalid("cadence is hourly, daily or weekly")
 	}
 	in.Kind = protocol.NormalizeOutcomeKind(in.Kind)
 	switch in.Kind {
 	case "invalid":
-		return OutcomeState{}, outcomeInvalid("kind is one_time or ongoing")
+		return OutcomeState{}, false, outcomeInvalid("kind is one_time or ongoing")
 	case "":
 		in.Kind = protocol.OutcomeKindOneTime
 	}
 	in.SuggestPeriod = protocol.NormalizeBudgetPeriod(in.SuggestPeriod)
 	if in.SuggestPeriod == "invalid" {
-		return OutcomeState{}, outcomeInvalid("recurring period is weekly or monthly")
+		return OutcomeState{}, false, outcomeInvalid("recurring period is weekly or monthly")
 	}
 	if err := validAmount(in.SuggestOneTime); err != nil {
-		return OutcomeState{}, err
+		return OutcomeState{}, false, err
 	}
 	if err := validAmount(in.SuggestRecurring); err != nil {
-		return OutcomeState{}, err
+		return OutcomeState{}, false, err
 	}
 	if in.SuggestRecurring > 0 && in.SuggestPeriod == "" {
 		in.SuggestPeriod = "monthly"
 	}
 	tiers, err := normalizeBudgetTiers(in.BudgetTiers, in.SuggestOneTime, in.SuggestRecurring, in.SuggestPeriod)
 	if err != nil {
-		return OutcomeState{}, err
+		return OutcomeState{}, false, err
 	}
 	in.Proof = strings.TrimSpace(in.Proof)
 	if len(in.Proof) > 1000 {
-		return OutcomeState{}, outcomeInvalid("proof is too long (1000 characters at most)")
+		return OutcomeState{}, false, outcomeInvalid("proof is too long (1000 characters at most)")
 	}
 	in.Machine = strings.TrimSpace(in.Machine)
 	if len(in.Machine) > 120 {
-		return OutcomeState{}, outcomeInvalid("machine is too long")
+		return OutcomeState{}, false, outcomeInvalid("machine is too long")
 	}
 	in.MachineLabel = strings.TrimSpace(in.MachineLabel)
 	if in.MachineLabel == "" && in.Machine != "" {
@@ -98,7 +106,7 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	in.MachineLabel = truncateUTF8(in.MachineLabel, 160)
 	in.Models = strings.TrimSpace(in.Models)
 	if len(in.Models) > 200 {
-		return OutcomeState{}, outcomeInvalid("models is too long")
+		return OutcomeState{}, false, outcomeInvalid("models is too long")
 	}
 	summary := strings.TrimSpace(in.Summary)
 	if summary == "" {
@@ -106,16 +114,16 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	}
 	summary = truncateUTF8(summary, 2000)
 	if err := validNumber(in.Baseline, "baseline"); err != nil {
-		return OutcomeState{}, err
+		return OutcomeState{}, false, err
 	}
 	if err := validNumber(in.Target, "target"); err != nil {
-		return OutcomeState{}, err
+		return OutcomeState{}, false, err
 	}
 	if in.Status == "" {
 		in.Status = protocol.OutcomeProposed
 	}
 	if in.Status != protocol.OutcomeProposed && in.Status != protocol.OutcomeScoping {
-		return OutcomeState{}, outcomeInvalid("a new outcome is proposed or scoping")
+		return OutcomeState{}, false, outcomeInvalid("a new outcome is proposed or scoping")
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
@@ -123,32 +131,50 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	}
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return OutcomeState{}, err
+		return OutcomeState{}, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Lock the workspace row up front (same lock nextOutcomeCode takes) so concurrent proposals
+	// serialize cleanly and an idempotent retry never burns a workspace OC-n code.
+	var wsLocked string
+	if err := tx.QueryRow(ctx, `SELECT id FROM workspaces WHERE id = $1 FOR UPDATE`, in.WorkspaceID).Scan(&wsLocked); err != nil {
+		return OutcomeState{}, false, mapNotFound(err)
+	}
+
+	// Resolve kickoff strictly for the calling command source (never scanning older turns by recency).
+	kickoff := in.Kickoff
+	if kickoff == nil && in.KickoffSource != nil && strings.TrimSpace(in.KickoffSource.TurnID) != "" {
+		kickoff, err = resolveOutcomeKickoffForTurnTx(ctx, tx, in.CaptainID, in.KickoffSource.TurnID, in.KickoffSource.SteerID)
+		if err != nil {
+			return OutcomeState{}, false, err
+		}
+	}
+	if kickoff != nil && kickoff.TurnID != "" {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('outcome_kickoff_captain'), hashtext($1))`, in.CaptainID); err != nil {
+			return OutcomeState{}, false, fmt.Errorf("lock captain kickoff: %w", err)
+		}
+		var existingID string
+		err := tx.QueryRow(ctx, `
+			SELECT id FROM outcomes
+			WHERE captain_id = $1 AND kickoff_turn_id = $2 AND kickoff_steer_id = $3 AND status <> 'dismissed'
+			ORDER BY created_at ASC LIMIT 1`,
+			in.CaptainID, kickoff.TurnID, kickoff.SteerID).Scan(&existingID)
+		if err == nil && existingID != "" {
+			if in.IdempotentKickoff {
+				_ = tx.Rollback(ctx)
+				st, gErr := d.GetOutcome(ctx, in.WorkspaceID, existingID)
+				return st, false, gErr
+			}
+			kickoff = nil
+		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return OutcomeState{}, false, fmt.Errorf("check outcome kickoff claim: %w", err)
+		}
+	}
+
 	code, num, err := nextOutcomeCode(ctx, tx, in.WorkspaceID)
 	if err != nil {
-		return OutcomeState{}, err
-	}
-	// Resolve and claim any kickoff turn AFTER nextOutcomeCode holds the workspace row lock so
-	// concurrent proposals for the same captain never claim the same chat command (TON-336).
-	kickoff := in.Kickoff
-	if kickoff == nil && in.ClaimLatestKickoff {
-		kickoff, err = latestOutcomeKickoffQuery(ctx, tx, in.CaptainID)
-		if err != nil {
-			return OutcomeState{}, err
-		}
-	} else if kickoff != nil && kickoff.TurnID != "" {
-		var alreadyClaimed bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM outcomes o WHERE o.captain_id = $1 AND o.kickoff_turn_id = $2
-				AND o.kickoff_steer_id = $3 AND o.status <> 'dismissed')`,
-			in.CaptainID, kickoff.TurnID, kickoff.SteerID).Scan(&alreadyClaimed); err != nil {
-			return OutcomeState{}, fmt.Errorf("check outcome kickoff claim: %w", err)
-		}
-		if alreadyClaimed {
-			kickoff = nil
-		}
+		return OutcomeState{}, false, err
 	}
 	actor := issueActorFromContext(ctx)
 	id := uuid.NewString()
@@ -168,31 +194,31 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 		strings.TrimSpace(in.Unit), in.Direction, in.Baseline, in.Target, string(in.Status), in.Cadence,
 		string(actor.Kind), actor.ID, actor.Name, approvedID, approvedName, approvedAt, spendSince, now, in.Kind,
 		in.Proof, in.Machine, in.MachineLabel, in.Models); err != nil {
-		return OutcomeState{}, fmt.Errorf("insert outcome: %w", err)
+		return OutcomeState{}, false, fmt.Errorf("insert outcome: %w", err)
 	}
 	if in.Baseline != nil && in.Status == protocol.OutcomeScoping {
 		// A tracked outcome starts its history at the baseline.
 		if err := insertReadingTx(ctx, tx, id, *in.Baseline, "baseline", "", now, actor); err != nil {
-			return OutcomeState{}, err
+			return OutcomeState{}, false, err
 		}
 	}
 	if k := kickoff; k != nil && k.ThreadID != "" && k.TurnID != "" {
 		if _, err := tx.Exec(ctx, `UPDATE outcomes SET kickoff_thread_id = $2, kickoff_turn_id = $3, kickoff_steer_id = $4 WHERE id = $1`,
 			id, k.ThreadID, k.TurnID, k.SteerID); err != nil {
-			return OutcomeState{}, fmt.Errorf("link outcome kickoff: %w", err)
+			return OutcomeState{}, false, fmt.Errorf("link outcome kickoff: %w", err)
 		}
 		// First in the Activity: when (and where) the person asked for it.
 		data, _ := json.Marshal(map[string]any{"threadId": k.ThreadID, "turnId": k.TurnID, "steerId": k.SteerID})
 		if _, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_id,
 			actor_name, summary, data, created_at) VALUES ($1,$2,$3,'started_from_chat','user','','','',$4,$5)`,
 			uuid.NewString(), id, in.WorkspaceID, data, k.At); err != nil {
-			return OutcomeState{}, fmt.Errorf("insert outcome kickoff event: %w", err)
+			return OutcomeState{}, false, fmt.Errorf("insert outcome kickoff event: %w", err)
 		}
 	}
 	if err := emitOutcomeEventTx(ctx, tx, id, in.WorkspaceID, actor, string(in.Status), "", map[string]any{
 		"metric": in.Metric, "baseline": in.Baseline, "target": in.Target, "kind": in.Kind,
 	}); err != nil {
-		return OutcomeState{}, err
+		return OutcomeState{}, false, err
 	}
 	if in.Status == protocol.OutcomeProposed {
 		suggested, _ := protocol.SuggestedOutcomeTier(tiers)
@@ -234,13 +260,14 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 			payload["proof"] = in.Proof
 		}
 		if _, err := insertRequestTx(ctx, tx, id, in.WorkspaceID, "approve", payload, in.ThreadID, in.TurnID, actor); err != nil {
-			return OutcomeState{}, err
+			return OutcomeState{}, false, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return OutcomeState{}, err
+		return OutcomeState{}, false, err
 	}
-	return d.GetOutcome(ctx, in.WorkspaceID, id)
+	st, err := d.GetOutcome(ctx, in.WorkspaceID, id)
+	return st, true, err
 }
 
 func normalizeBudgetTiers(in []protocol.OutcomeBudgetTier, fallbackOneTime, fallbackRec float64, fallbackPeriod string) ([]protocol.OutcomeBudgetTier, error) {

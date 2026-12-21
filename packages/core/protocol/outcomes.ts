@@ -359,6 +359,8 @@ export interface ApproveOutcomeInput {
 export interface CreateOutcomeInput extends OutcomeProposalInput {
   /** proposed (card in chat, default for agents) or scoping (tracked right away, people only). */
   status?: "proposed" | "scoping";
+  kickoffTurnId?: string;
+  kickoffSteerId?: string;
 }
 
 export interface UpdateOutcomeInput {

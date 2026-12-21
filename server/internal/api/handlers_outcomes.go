@@ -308,26 +308,50 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 	threadID, turnID := "", ""
 	if isAgent {
 		threadID = acting.ID
-		if s.coordinator != nil {
-			turnID = s.coordinator.ActiveTurnID(acting.ID)
+		if p := auth.FromContext(r.Context()); p.Kind == auth.PrincipalTurn {
+			turnID = strings.TrimSpace(p.TurnID)
+		}
+		if turnID == "" && s.coordinator != nil {
+			turnID = strings.TrimSpace(s.coordinator.ActiveTurnID(acting.ID))
 		}
 	}
 	if threadID == "" {
 		threadID = captain.ID
 	}
-	// The captain answering a person's "new outcome" command links the outcome to it atomically
-	// inside CreateOutcome after locking the workspace counter row (TON-176, TON-336).
-	claimLatestKickoff := isAgent && acting.ID == captain.ID && status == protocol.OutcomeProposed
-	st, err := s.db.CreateOutcome(ctx, db.NewOutcome{
+	// Bind kickoff strictly to the calling command's exact (thread, turn, steer), never scanning
+	// older turns by recency. Retries of the same command return the live outcome idempotently (TON-336).
+	var kickoffSource *db.OutcomeKickoffSource
+	if isAgent && acting.ID == captain.ID && status == protocol.OutcomeProposed {
+		sourceTurnID := turnID
+		if reqTurn := strings.TrimSpace(in.KickoffTurnID); reqTurn != "" {
+			if sourceTurnID == "" || sourceTurnID == reqTurn {
+				sourceTurnID = reqTurn
+			} else {
+				sourceTurnID = ""
+			}
+		}
+		if sourceTurnID != "" {
+			kickoffSource = &db.OutcomeKickoffSource{
+				TurnID:  sourceTurnID,
+				SteerID: strings.TrimSpace(in.KickoffSteerID),
+			}
+		}
+	}
+	st, created, err := s.db.CreateOutcomeIdempotent(ctx, db.NewOutcome{
 		WorkspaceID: captain.WorkspaceID, CaptainID: captain.ID, Title: in.Title, Goal: in.Goal,
 		Metric: in.Metric, Unit: in.Unit, Direction: in.Direction, Kind: in.Kind, Baseline: in.Baseline, Target: in.Target,
 		Cadence: in.Cadence, Status: status,
 		SuggestOneTime: in.BudgetOneTimeUSD, SuggestRecurring: in.BudgetRecurringUSD, SuggestPeriod: in.BudgetRecurringPeriod,
 		BudgetTiers: in.BudgetTiers, Machine: in.Machine, MachineLabel: in.MachineLabel, Models: in.Models, Proof: in.Proof, Summary: in.Summary,
-		ThreadID: threadID, TurnID: turnID, ClaimLatestKickoff: claimLatestKickoff,
+		ThreadID: threadID, TurnID: turnID, KickoffSource: kickoffSource, IdempotentKickoff: kickoffSource != nil,
 	})
 	if err != nil {
 		writeOutcomeError(w, err, "create outcome failed")
+		return
+	}
+	out := s.finishOutcome(r, st, &captain)
+	if !created {
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	if status == protocol.OutcomeProposed {
@@ -341,7 +365,6 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.syncOutcomeCheck(ctx, r, st.Outcome)
 	}
-	out := s.finishOutcome(r, st, &captain)
 	s.broadcastOutcome("outcome.created", out)
 	writeJSON(w, http.StatusCreated, out)
 }
@@ -394,7 +417,8 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 	}
 	u := db.OutcomeUpdate{Title: in.Title, Goal: in.Goal, Metric: in.Metric, Unit: in.Unit, Direction: in.Direction,
 		Kind: in.Kind, Baseline: in.Baseline, Target: in.Target, Cadence: in.Cadence,
-		Proof: in.Proof, Machine: in.Machine, MachineLabel: in.MachineLabel, Models: in.Models}
+		Proof: in.Proof, Machine: in.Machine, MachineLabel: in.MachineLabel, Models: in.Models,
+		AllowedStatuses: nonClosedOutcomeStatuses}
 	if in.Machine != nil && in.MachineLabel == nil {
 		ml := protocol.FormatOutcomeMachineLabel(*in.Machine)
 		u.MachineLabel = &ml

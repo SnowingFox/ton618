@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"strings"
 	"testing"
@@ -380,7 +381,7 @@ func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
 		capID, kids := mkCaptainWithKickoffs(t, 2)
 		o1, err := d.CreateOutcome(ctx, NewOutcome{
 			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 1", Direction: "lower",
-			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+			Status: protocol.OutcomeProposed, KickoffSource: &OutcomeKickoffSource{TurnID: kids[1]}, IdempotentKickoff: true,
 		})
 		if err != nil {
 			t.Fatalf("new writer first: %v", err)
@@ -397,14 +398,15 @@ func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if o1.Outcome.KickoffTurnID != kids[1] || o2.Outcome.KickoffTurnID != kids[0] {
-			t.Fatalf("M2: expected distinct kickoffs (%s, %s), got (%s, %s)", kids[1], kids[0], o1.Outcome.KickoffTurnID, o2.Outcome.KickoffTurnID)
+		// Trigger must CLEAR colliding old claim (never re-assign to earlier unrelated command kids[0]!).
+		if o1.Outcome.KickoffTurnID != kids[1] || o2.Outcome.KickoffTurnID != "" {
+			t.Fatalf("M1/M2: expected (o1=%s, o2=''), got (%s, %s); kids[0]=%s must stay unclaimed", kids[1], o1.Outcome.KickoffTurnID, o2.Outcome.KickoffTurnID, kids[0])
 		}
-		assertInvariants(t, capID, 2)
+		assertInvariants(t, capID, 1)
 	})
 
 	t.Run("old_first_then_new_two_commands", func(t *testing.T) {
-		capID, _ := mkCaptainWithKickoffs(t, 2)
+		capID, kids := mkCaptainWithKickoffs(t, 2)
 		k, err := oldLookupKickoff(capID)
 		if err != nil || k == nil {
 			t.Fatalf("old lookup: %v %v", k, err)
@@ -412,11 +414,15 @@ func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
 		if _, err := oldCreateProposal(capID, k); err != nil {
 			t.Fatalf("old writer first: %v", err)
 		}
-		if _, err := d.CreateOutcome(ctx, NewOutcome{
+		o2, err := d.CreateOutcome(ctx, NewOutcome{
 			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 2", Direction: "lower",
-			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
-		}); err != nil {
+			Status: protocol.OutcomeProposed, KickoffSource: &OutcomeKickoffSource{TurnID: kids[0]}, IdempotentKickoff: true,
+		})
+		if err != nil {
 			t.Fatalf("new writer second: %v", err)
+		}
+		if o2.Outcome.KickoffTurnID != kids[0] {
+			t.Fatalf("new writer on kids[0] got kickoff %q, want %q", o2.Outcome.KickoffTurnID, kids[0])
 		}
 		assertInvariants(t, capID, 2)
 	})
@@ -425,7 +431,7 @@ func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
 		capID, kids := mkCaptainWithKickoffs(t, 1)
 		o1, err := d.CreateOutcome(ctx, NewOutcome{
 			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 1", Direction: "lower",
-			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+			Status: protocol.OutcomeProposed, KickoffSource: &OutcomeKickoffSource{TurnID: kids[0]}, IdempotentKickoff: true,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -449,23 +455,25 @@ func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
 	})
 
 	t.Run("old_first_then_new_one_command", func(t *testing.T) {
-		capID, _ := mkCaptainWithKickoffs(t, 1)
+		capID, kids := mkCaptainWithKickoffs(t, 1)
 		k, err := oldLookupKickoff(capID)
 		if err != nil || k == nil {
 			t.Fatalf("old lookup: %v %v", k, err)
 		}
-		if _, err := oldCreateProposal(capID, k); err != nil {
+		oldID, err := oldCreateProposal(capID, k)
+		if err != nil {
 			t.Fatal(err)
 		}
-		o2, err := d.CreateOutcome(ctx, NewOutcome{
+		// New writer retrying the SAME command returns the existing outcome idempotently (created=false).
+		o2, created, err := d.CreateOutcomeIdempotent(ctx, NewOutcome{
 			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 2", Direction: "lower",
-			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+			Status: protocol.OutcomeProposed, KickoffSource: &OutcomeKickoffSource{TurnID: kids[0]}, IdempotentKickoff: true,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if o2.Outcome.KickoffTurnID != "" {
-			t.Fatalf("M2: new writer must not reuse sole claimed kickoff, got %s", o2.Outcome.KickoffTurnID)
+		if created || o2.Outcome.ID != oldID {
+			t.Fatalf("M2: idempotent retry on claimed kickoff must return oldID=%s with created=false, got id=%s created=%v", oldID, o2.Outcome.ID, created)
 		}
 		assertInvariants(t, capID, 1)
 	})
@@ -474,7 +482,7 @@ func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
 		capID, kids := mkCaptainWithKickoffs(t, 1)
 		o1, err := d.CreateOutcome(ctx, NewOutcome{
 			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "First", Direction: "lower",
-			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+			Status: protocol.OutcomeProposed, KickoffSource: &OutcomeKickoffSource{TurnID: kids[0]}, IdempotentKickoff: true,
 		})
 		if err != nil || o1.Outcome.KickoffTurnID != kids[0] {
 			t.Fatalf("first claim: %+v %v", o1.Outcome, err)
@@ -494,15 +502,16 @@ func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
 		// Dismissed outcome released the kickoff; replacement proposal claims it cleanly.
 		o2, err := d.CreateOutcome(ctx, NewOutcome{
 			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "Replacement", Direction: "lower",
-			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+			Status: protocol.OutcomeProposed, KickoffSource: &OutcomeKickoffSource{TurnID: kids[0]}, IdempotentKickoff: true,
 		})
 		if err != nil || o2.Outcome.KickoffTurnID != kids[0] {
 			t.Fatalf("replacement claim: %+v %v", o2.Outcome, err)
 		}
-		// Reopening o1 while o2 owns the kickoff must fail cleanly.
+		// Reopening o1 while o2 owns the kickoff must fail with ErrConflict (wrapping 23505).
 		scoping := protocol.OutcomeScoping
-		if err := d.UpdateOutcome(ctx, o1.Outcome.ID, OutcomeUpdate{Status: &scoping}); !isUniqueViolation(err) {
-			t.Fatalf("reopening dismissed outcome with claimed kickoff must fail with unique violation, got %v", err)
+		err = d.UpdateOutcome(ctx, o1.Outcome.ID, OutcomeUpdate{Status: &scoping})
+		if !isUniqueViolation(err) || !errors.Is(err, ErrConflict) {
+			t.Fatalf("reopening dismissed outcome with claimed kickoff must fail with ErrConflict+23505, got %v", err)
 		}
 		assertInvariants(t, capID, 1)
 	})

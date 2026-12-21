@@ -86,10 +86,20 @@ type NewOutcome struct {
 	TurnID   string
 	// Kickoff: the person's "new outcome" message on the captain thread (TON-176), if any.
 	Kickoff *OutcomeKickoff
-	// ClaimLatestKickoff, when true and Kickoff is nil, atomically resolves and claims the newest
-	// unclaimed "new outcome" command inside the creation transaction after acquiring the workspace
-	// counter lock (preventing concurrent proposals from claiming the same command; TON-336).
-	ClaimLatestKickoff bool
+	// KickoffSource binds kickoff lookup strictly to the calling turn (and optional steer) that
+	// issued the `/outcomes new` command, never scanning older turns by recency (TON-336).
+	KickoffSource *OutcomeKickoffSource
+	// IdempotentKickoff, when true and a resolved kickoff source is already claimed by a live
+	// (non-dismissed) outcome on this captain, returns that existing outcome instead of creating a
+	// second one.
+	IdempotentKickoff bool
+}
+
+// OutcomeKickoffSource identifies the exact captain turn (and optional steer) that issued a
+// `/outcomes new` command.
+type OutcomeKickoffSource struct {
+	TurnID  string
+	SteerID string
 }
 
 // OutcomeKickoff is a person's "new outcome" command message: a turn, or a steer inside one.
@@ -397,41 +407,68 @@ func (d *DB) DeleteOutcome(ctx context.Context, outcomeID string) error {
 // still counts as its answer.
 const OutcomeKickoffWindow = 7 * 24 * time.Hour
 
-type outcomeQueryRower interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
+// resolveOutcomeKickoffForTurnTx looks up the `/outcomes new` command strictly on (captainID, turnID)
+// (and optional steerID). It NEVER scans earlier turns by recency. When steerID is empty and the
+// turn has more than one outcome_new command (e.g. multiple steers), it returns nil so ambiguous
+// proposals stay unlinked instead of misattributing to the wrong command (TON-336).
+func resolveOutcomeKickoffForTurnTx(ctx context.Context, tx pgx.Tx, captainID, turnID, steerID string) (*OutcomeKickoff, error) {
+	captainID = strings.TrimSpace(captainID)
+	turnID = strings.TrimSpace(turnID)
+	steerID = strings.TrimSpace(steerID)
+	if captainID == "" || turnID == "" {
+		return nil, nil
+	}
+	if steerID != "" {
+		var k OutcomeKickoff
+		err := tx.QueryRow(ctx, `
+			SELECT b.thread_id, b.turn_id, COALESCE(b.payload->>'steerId', ''), b.created_at
+			FROM thread_blocks b
+			WHERE b.thread_id = $1 AND b.turn_id = $2 AND b.kind = 'steer'
+				AND b.payload->>'intent' = $3 AND COALESCE(b.payload->>'steerId', '') = $4
+			ORDER BY b.created_at DESC LIMIT 1`,
+			captainID, turnID, string(protocol.TurnIntentOutcomeNew), steerID).
+			Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("find outcome steer kickoff: %w", err)
+		}
+		return &k, nil
+	}
 
-// LatestOutcomeKickoff is the newest "new outcome" command (TON-176) on a captain thread within
-// OutcomeKickoffWindow: a turn marked intent=outcome_new, or a steer block carrying it. A kickoff
-// already claimed by a non-dismissed outcome is skipped, so a later proposal never links back to
-// an already-claimed request. Nil when there is none.
-func (d *DB) LatestOutcomeKickoff(ctx context.Context, captainID string) (*OutcomeKickoff, error) {
-	return latestOutcomeKickoffQuery(ctx, d.pool, captainID)
-}
-
-func latestOutcomeKickoffQuery(ctx context.Context, q outcomeQueryRower, captainID string) (*OutcomeKickoff, error) {
-	since := time.Now().UTC().Add(-OutcomeKickoffWindow)
-	var k OutcomeKickoff
-	err := q.QueryRow(ctx, `
+	rows, err := tx.Query(ctx, `
 		SELECT thread_id, turn_id, steer_id, at FROM (
 			SELECT t.thread_id, t.id AS turn_id, '' AS steer_id, t.started_at AS at
-			FROM turns t WHERE t.thread_id = $1 AND t.intent = $2 AND t.started_at >= $3
+			FROM turns t
+			WHERE t.id = $2 AND t.thread_id = $1 AND t.intent = $3
 			UNION ALL
 			SELECT b.thread_id, b.turn_id, COALESCE(b.payload->>'steerId', ''), b.created_at
 			FROM thread_blocks b
-			WHERE b.thread_id = $1 AND b.kind = 'steer' AND b.turn_id IS NOT NULL
-				AND b.payload->>'intent' = $2 AND b.created_at >= $3
+			WHERE b.thread_id = $1 AND b.turn_id = $2 AND b.kind = 'steer'
+				AND b.payload->>'intent' = $3
 		) k
-		WHERE NOT EXISTS (
-			SELECT 1 FROM outcomes o WHERE o.captain_id = $1 AND o.kickoff_turn_id = k.turn_id
-				AND o.kickoff_steer_id = k.steer_id AND o.status <> 'dismissed')
-		ORDER BY at DESC LIMIT 1`,
-		captainID, string(protocol.TurnIntentOutcomeNew), since).Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At)
-	if errors.Is(err, pgx.ErrNoRows) {
+		ORDER BY at ASC`,
+		captainID, turnID, string(protocol.TurnIntentOutcomeNew))
+	if err != nil {
+		return nil, fmt.Errorf("find outcome turn kickoff: %w", err)
+	}
+	defer rows.Close()
+	var matches []OutcomeKickoff
+	for rows.Next() {
+		var k OutcomeKickoff
+		if err := rows.Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At); err != nil {
+			return nil, err
+		}
+		matches = append(matches, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(matches) != 1 {
+		// 0 = regular turn without an outcome_new command; >1 = ambiguous multi-steer turn.
 		return nil, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("find outcome kickoff: %w", err)
-	}
+	k := matches[0]
 	return &k, nil
 }

@@ -358,6 +358,55 @@ describe("L1: panel and Needs you fetch active outcomes separately from closed h
     expect(closedHtml).toContain("OC-1");
     expect(closedHtml).not.toContain("will research and propose");
   });
+
+  test("CI-vs-storage bubbles never misattribute CI proposal to an earlier unanswered storage command", () => {
+    const client = createDefaultQueryClient();
+    const ciProposal = makeOutcome({
+      id: "oc-7",
+      code: "OC-7",
+      metric: "CI p90",
+      status: "proposed",
+      kickoffThreadId: "cap-1",
+      kickoffTurnId: "turn-ci",
+    });
+    const unlinkedExtra = makeOutcome({
+      id: "oc-8",
+      code: "OC-8",
+      metric: "CI p90",
+      status: "proposed",
+      kickoffThreadId: "",
+      kickoffTurnId: "",
+    });
+    client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "active" }), [ciProposal, unlinkedExtra]);
+    client.setQueryData(
+      queryKeys.outcomes.list({ captainId: "cap-1", status: "all", kickoffTurnId: "turn-storage", kickoffSteerId: "" }),
+      [],
+    );
+
+    const renderBubble = (turnId: string) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+            <WebNavigationProvider>
+              <TooltipProvider>
+                <OutcomeCommandStatus captainId="cap-1" captainName="Ops" turnId={turnId} />
+              </TooltipProvider>
+            </WebNavigationProvider>
+          </CoreProvider>
+        </MemoryRouter>,
+      );
+
+    const ciHtml = renderBubble("turn-ci");
+    expect(ciHtml).toContain("Proposed");
+    expect(ciHtml).toContain("OC-7");
+    expect(ciHtml).toContain("CI p90");
+
+    const storageHtml = renderBubble("turn-storage");
+    expect(storageHtml).not.toContain("OC-7");
+    expect(storageHtml).not.toContain("OC-8");
+    expect(storageHtml).not.toContain("CI p90");
+    expect(storageHtml).toContain("will research and propose");
+  });
 });
 
 describe("CaptainsCanvas shows every open outcome on a captain card (TON-336)", () => {

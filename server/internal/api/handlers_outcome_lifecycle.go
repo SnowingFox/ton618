@@ -11,6 +11,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
+var nonClosedOutcomeStatuses = append([]protocol.OutcomeStatus{protocol.OutcomeProposed}, protocol.OpenOutcomeStatuses...)
+
 func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		st, captain, ok := s.loadOutcome(w, r)
@@ -108,7 +110,11 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 			}
 			// A manual pause has its own status: the budget watcher only resumes budget pauses.
 			next := protocol.OutcomePaused
-			if err := s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Status: &next, Events: []db.OutcomeEventInput{{Kind: "paused", Summary: firstNonEmpty(in.Reason, "Paused by the owner")}}}); err != nil {
+			if err := s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{
+				Status:          &next,
+				AllowedStatuses: []protocol.OutcomeStatus{protocol.OutcomeRunning, protocol.OutcomeMetMonitoring},
+				Events:          []db.OutcomeEventInput{{Kind: "paused", Summary: firstNonEmpty(in.Reason, "Paused by the owner")}},
+			}); err != nil {
 				writeOutcomeError(w, err, "outcome not found")
 				return
 			}
@@ -125,6 +131,7 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 					next = protocol.OutcomeMetMonitoring
 				}
 				u.Status = &next
+				u.AllowedStatuses = []protocol.OutcomeStatus{protocol.OutcomePaused, protocol.OutcomePausedBudget}
 			}
 			if o.PendingCompletion != nil && !protocol.IsPausedOutcome(o.Status) {
 				// "Keep monitoring" on a completion card (resuming a paused outcome only un-pauses it
@@ -148,11 +155,15 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 				return
 			}
 			next := protocol.OutcomeStopped
-			if err := s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Status: &next, Events: []db.OutcomeEventInput{{Kind: "stopped", Summary: in.Reason}}}); err != nil {
+			if err := s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{
+				Status:              &next,
+				AllowedStatuses:     nonClosedOutcomeStatuses,
+				CancelPendingReason: "stopped",
+				Events:              []db.OutcomeEventInput{{Kind: "stopped", Summary: in.Reason}},
+			}); err != nil {
 				writeOutcomeError(w, err, "outcome not found")
 				return
 			}
-			_ = s.db.CancelPendingOutcomeRequests(ctx, o.ID, "stopped")
 			s.removeOutcomeCheck(ctx, o)
 			wake = "The owner stopped " + o.Code + " (" + o.Metric + "). Stop its crew work; the history stays."
 		default:
@@ -280,12 +291,17 @@ func (s *Server) handleCompleteOutcome(w http.ResponseWriter, r *http.Request) {
 		report.Evidence = append(report.Evidence, e.(string))
 	}
 	next := protocol.OutcomeCompleted
-	u := db.OutcomeUpdate{Status: &next, Report: report, Events: []db.OutcomeEventInput{{Kind: "completed", Summary: summary}}}
+	u := db.OutcomeUpdate{
+		Status:              &next,
+		AllowedStatuses:     protocol.OpenOutcomeStatuses,
+		CancelPendingReason: "completed",
+		Report:              report,
+		Events:              []db.OutcomeEventInput{{Kind: "completed", Summary: summary}},
+	}
 	if err := s.decidePending(ctx, o.ID, "complete", true, nil, u); err != nil {
 		writeOutcomeError(w, err, "outcome not found")
 		return
 	}
-	_ = s.db.CancelPendingOutcomeRequests(ctx, o.ID, "completed")
 	s.removeOutcomeCheck(ctx, o)
 	s.respondOutcome(w, r, o.ID, &captain, func(out protocol.Outcome) {
 		s.wakeCaptainForOutcome(r, out, "The owner completed "+o.Code+" ("+o.Metric+"). Wrap up its crew work.")
