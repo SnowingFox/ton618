@@ -43,6 +43,12 @@ import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picke
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
 import { WORKSTREAM_VISIBILITY, WorkstreamPreviewCanvas, type WorkstreamPreviewPerson } from "./workstream-preview-canvas";
+import {
+  NEW_WORKSTREAM_DIALOG_FRAME,
+  NEW_WORKSTREAM_FORM_COLUMN,
+  NEW_WORKSTREAM_FORM_LAYOUT,
+  PREVIEW_VISIBILITY_FALLBACK,
+} from "./workstream-preview-model";
 
 const NO_PROJECT = "__no_project__";
 
@@ -58,7 +64,7 @@ export function NewWorkstreamDialogHost(): React.JSX.Element {
         showCloseButton={false}
         className={cn(
           PHONE_SHEET,
-          "flex min-h-[470px] max-h-[85dvh] gap-0 overflow-hidden p-0 flat-overlay max-sm:min-h-0 max-sm:flex-col sm:max-w-[780px] sm:flex-row",
+          NEW_WORKSTREAM_DIALOG_FRAME,
         )}
       >
         {open && <NewWorkstreamForm />}
@@ -220,7 +226,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
       <form
         onSubmit={submit}
         data-slot="new-workstream-form"
-        className="flex min-h-[470px] max-h-[85dvh] min-w-0 flex-1 max-sm:min-h-0 max-sm:h-full max-sm:max-h-none max-sm:flex-col"
+        className={NEW_WORKSTREAM_FORM_LAYOUT}
       >
         <DialogDescription className="sr-only">
           Create a workstream with a name, project, machine, model, and people.
@@ -237,7 +243,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
           projectName={selectedProject?.name}
         />
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className={NEW_WORKSTREAM_FORM_COLUMN}>
 
         {/* Header: grid [title | close] */}
         <div
@@ -410,7 +416,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
               <div className="flex items-center justify-between gap-3">
                 <span className="text-label font-medium text-foreground">People</span>
                 <span className="text-caption text-muted-foreground-2 tabular-nums" aria-live="polite">
-                  <span className="sm:sr-only">{WORKSTREAM_VISIBILITY[visibility].label} · </span>
+                  <span className={PREVIEW_VISIBILITY_FALLBACK}>{WORKSTREAM_VISIBILITY[visibility].label} · </span>
                   {editorCount === 1 ? "1 editor" : `${editorCount} editors`}
                 </span>
               </div>

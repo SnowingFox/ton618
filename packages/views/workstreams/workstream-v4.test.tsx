@@ -251,7 +251,8 @@ describe("Workstreams v4 (TON-242)", () => {
     expect(html).toContain(label);
     expect(html.includes("lucide-lock")).toBe(visibility === "private");
     expect(html).not.toContain("Shared · 3 people");
-    expect(html).toContain('class="ws-packet"');
+    expect(html.match(/class="ws-gather"/g)).toHaveLength(3);
+    expect(html.match(/data-slot="workstream-preview-person"/g)).toHaveLength(3);
     expect(html.match(/class="ws-distribute"/g)).toHaveLength(3);
     expect(html.match(/class="ws-task"/g)).toHaveLength(3);
     expect(html).toContain("prefers-reduced-motion: no-preference");
