@@ -153,17 +153,8 @@ export function Ton618Shell({
               aria-label="Resize sidebar"
               onPointerDown={handleResizePointerDown}
               onDoubleClick={() => setSidebarWidth(240)}
-              className="group/resize absolute top-0 right-0 z-20 h-full w-1.5 cursor-col-resize pointer-coarse:hidden"
-            >
-              <div
-                className={cn(
-                  "mx-auto h-full w-px transition-colors",
-                  isResizing
-                    ? "bg-border-3"
-                    : "bg-transparent group-hover/resize:bg-border-3",
-                )}
-              />
-            </div>
+              className="absolute top-0 right-0 z-20 h-full w-1.5 cursor-col-resize pointer-coarse:hidden"
+            />
           </div>
         )}
 

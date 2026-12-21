@@ -1,40 +1,48 @@
-export type SettingsGroupId =
-  | "personal"
-  | "harnesses"
-  | "machines"
-  | "system";
+export type SettingsScope = "account" | "workspace";
+
+export const SETTINGS_GROUPS = [
+  { id: "preferences", label: "Preferences", scope: "account" },
+  { id: "system", label: "System", scope: "account" },
+  { id: "workspace", label: "Workspace", scope: "workspace" },
+  { id: "harnesses", label: "Agents", scope: "workspace" },
+  { id: "machines", label: "Development", scope: "workspace" },
+  { id: "administration", label: "Administration", scope: "workspace" },
+] as const;
+
+export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]["id"];
 
 export interface SettingsPageEntry {
   slug: string;
   path: string;
   group: SettingsGroupId;
-  groupLabel: string;
   title: string;
   description: string;
   rows: readonly {
     title: string;
     keywords: readonly string[];
+    path?: string;
   }[];
 }
 
-export const SETTINGS_GROUPS: readonly {
-  id: SettingsGroupId;
-  label: string;
-}[] = [
-  { id: "personal", label: "Personal" },
-  { id: "harnesses", label: "Harnesses & Models" },
-  { id: "machines", label: "Devices" },
-  { id: "system", label: "System" },
-];
-
 export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
+  {
+    slug: "account",
+    path: "/settings/account",
+    group: "preferences",
+    title: "Account",
+    description: "Your profile, password and sessions in browsers, the desktop app and the CLI.",
+    rows: [
+      { title: "Account profile", keywords: ["email address", "account name"] },
+      { title: "Password", keywords: ["change password", "security"] },
+      { title: "Sessions", keywords: ["sessions", "sign out", "log out", "logout", "devices", "browser", "desktop", "cli", "signed in", "everywhere", "revoke", "security"] },
+    ],
+  },
   {
     slug: "general",
     path: "/settings/general",
-    group: "personal",
-    groupLabel: "Personal",
+    group: "preferences",
     title: "General",
-    description: "Composer defaults, workspace preferences, and behavior.",
+    description: "Composer defaults, keyboard behavior, and welcome suggestions.",
     rows: [
       { title: "Default harness", keywords: ["claude", "codex", "opencode", "agent"] },
       { title: "Default reasoning effort", keywords: ["effort", "thinking", "high", "max"] },
@@ -44,25 +52,15 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
   {
-    slug: "account",
-    path: "/settings/account",
-    group: "personal",
-    groupLabel: "Personal",
-    title: "Account",
-    description: "Where you're signed in: browsers, the desktop app and the CLI.",
-    rows: [
-      { title: "Sessions", keywords: ["sessions", "sign out", "log out", "logout", "devices", "browser", "desktop", "cli", "signed in", "everywhere", "revoke", "security"] },
-    ],
-  },
-  {
     slug: "workspace",
     path: "/settings/workspace",
-    group: "personal",
-    groupLabel: "Personal",
+    group: "workspace",
     title: "Workspace & Members",
-    description: "Workspace name, personal vs team privacy defaults, members, invite links and email invitations.",
+    description: "Workspace name, thread privacy defaults, members, invite links and email invitations.",
     rows: [
-      { title: "Workspace profile", keywords: ["workspace", "team", "personal", "privacy", "private", "visibility"] },
+      { title: "Workspace profile", keywords: ["workspace name", "rename", "slug", "team", "personal"] },
+      { title: "Default thread visibility", keywords: ["threads", "private", "privacy", "sharing"] },
+      { title: "Allow private threads", keywords: ["privacy", "visibility"] },
       { title: "Members & roles", keywords: ["members", "owner", "admin", "member", "team", "permissions"] },
       { title: "Invite link", keywords: ["invite", "link", "share", "join", "teammate", "revoke"] },
       { title: "Invitations", keywords: ["invite", "email", "join", "teammate"] },
@@ -71,28 +69,26 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   {
     slug: "integrations",
     path: "/settings/integrations",
-    group: "personal",
-    groupLabel: "Personal",
+    group: "workspace",
     title: "Integrations",
     description: "Connected accounts and workspaces: GitHub and Lark / Feishu.",
     rows: [
-      { title: "GitHub", keywords: ["github", "repos", "repositories", "install", "app", "account", "pull request", "connect", "oauth"] },
-      { title: "GitLab & Self-Hosted Git", keywords: ["gitlab", "self-hosted", "git host", "merge request", "mr", "pat", "personal access token", "oauth"] },
-      { title: "Lark / Feishu", keywords: ["lark", "feishu", "飞书", "chat", "bot", "qr", "scan", "create bot", "app id", "app secret", "access", "long connection", "connectors"] },
-      { title: "GitHub issue & PR triggers", keywords: ["issues", "pull request", "pr", "comments", "trigger", "@ton618", "connector"] },
+      { title: "GitHub", path: "/settings/integrations/github", keywords: ["github", "repos", "repositories", "install", "app", "account", "pull request", "connect", "oauth"] },
+      { title: "GitLab & Self-Hosted Git", path: "/settings/integrations/git-hosts", keywords: ["gitlab", "self-hosted", "git hosts", "merge request", "mr", "pat", "personal access token", "oauth"] },
+      { title: "Lark / Feishu", path: "/settings/integrations/lark", keywords: ["lark", "feishu", "飞书", "chat", "bot", "qr", "scan", "create bot", "app id", "app secret", "access", "long connection", "connectors"] },
+      { title: "GitHub issue & PR triggers", path: "/settings/integrations/github", keywords: ["issues", "pull request", "pr", "comments", "trigger", "@ton618", "connector"] },
     ],
   },
   {
     slug: "appearance",
     path: "/settings/appearance",
-    group: "personal",
-    groupLabel: "Personal",
+    group: "preferences",
     title: "Appearance",
     description: "Light/dark mode, code typography, diff colors, and textures.",
     rows: [
       { title: "Theme mode", keywords: ["light", "dark", "system", "night"] },
       { title: "Code font size", keywords: ["mono", "font", "size", "terminal", "px"] },
-      { title: "Diff layout", keywords: ["unified", "split", "side by side"] },
+      { title: "Diff layout", keywords: ["unified", "split", "side by side", "patch", "diff view"] },
       { title: "Diff palette", keywords: ["red", "green", "blue", "orange", "colorblind"] },
       { title: "Background effect", keywords: ["grain", "texture", "noise", "none"] },
     ],
@@ -100,8 +96,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   {
     slug: "shortcuts",
     path: "/settings/shortcuts",
-    group: "personal",
-    groupLabel: "Personal",
+    group: "preferences",
     title: "Shortcuts",
     description: "Keyboard shortcuts for navigation, threads, and the composer.",
     rows: [
@@ -115,7 +110,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "models",
     path: "/settings/models",
     group: "harnesses",
-    groupLabel: "Harnesses & Models",
     title: "Models & Connections",
     description: "Provider connections, local relay status, and available models.",
     rows: [
@@ -128,7 +122,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "harnesses",
     path: "/settings/harnesses",
     group: "harnesses",
-    groupLabel: "Harnesses & Models",
     title: "Harnesses",
     description: "Install state of Claude Code, Codex and OpenCode on every devbox.",
     rows: [
@@ -142,7 +135,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "mcp",
     path: "/settings/mcp",
     group: "harnesses",
-    groupLabel: "Harnesses & Models",
     title: "Instructions & MCP",
     description: "Shared Skills, local CLI import (Claude Code, Codex, ~/.agents), and MCP servers.",
     rows: [
@@ -155,7 +147,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "machines",
     path: "/settings/machines",
     group: "machines",
-    groupLabel: "Devices",
     title: "Devices",
     description: "Default place to run, connected devices, Cloud.",
     rows: [
@@ -167,20 +158,16 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "git",
     path: "/settings/git",
     group: "machines",
-    groupLabel: "Devices",
     title: "Git & Worktrees",
-    description: "Diff rendering and branch isolation defaults.",
+    description: "Worktree isolation and a link to diff display preferences.",
     rows: [
-      { title: "Diff view mode", keywords: ["unified", "split", "patch"] },
-      { title: "Diff color palette", keywords: ["red-green", "blue-orange"] },
       { title: "Worktree isolation", keywords: ["branch", "worktree", "git"] },
     ],
   },
   {
     slug: "api-keys",
     path: "/settings/api-keys",
-    group: "system",
-    groupLabel: "System",
+    group: "administration",
     title: "API keys",
     description: "Keys for the Ton618 API and the official model gateway.",
     rows: [
@@ -191,8 +178,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   {
     slug: "usage",
     path: "/settings/usage",
-    group: "system",
-    groupLabel: "System",
+    group: "administration",
     title: "Usage & Quotas",
     description: "What's left this period, spend and tokens, per-turn usage, budget and live subscription limits.",
     rows: [
@@ -210,8 +196,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   {
     slug: "billing",
     path: "/settings/billing",
-    group: "system",
-    groupLabel: "System",
+    group: "administration",
     title: "Billing",
     description: "Plans, machine minutes, and ledger.",
     rows: [
@@ -225,7 +210,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "diagnostics",
     path: "/settings/diagnostics",
     group: "system",
-    groupLabel: "System",
     title: "Diagnostics",
     description: "Server health, WebSocket status, and runtime environment.",
     rows: [
@@ -239,7 +223,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "updates",
     path: "/settings/updates",
     group: "system",
-    groupLabel: "System",
     title: "Updates",
     description: "Version info, automatic update checks, downloads, and release notes.",
     rows: [
@@ -249,3 +232,64 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
 ];
+
+const ALIASES: Readonly<Record<string, string>> = {
+  "/settings/devboxes": "/settings/machines",
+  "/settings/connectors": "/settings/integrations/lark",
+  "/settings/github": "/settings/integrations/github",
+  "/settings/github-app": "/settings/integrations/github",
+};
+
+/** Rewrite only the pathname. Keep raw encoding, repeated parameters and anchors intact. */
+export function legacySettingsRedirect({ pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">) {
+  const target = ALIASES[pathname.replace(/\/+$/, "").toLowerCase()];
+  return target ? { pathname: target, search, hash } : undefined;
+}
+
+/** Nested integration pages and legacy URLs highlight their parent. */
+export function activeSettingsPage(pathname: string): SettingsPageEntry | undefined {
+  const path = pathname.replace(/\/+$/, "").toLowerCase();
+  // The callback must execute in place, even though it highlights Integrations.
+  const target = path === "/settings/github-app/callback" ? "/settings/integrations/github" : ALIASES[path] ?? path;
+  return SETTINGS_PAGES.find((page) => target === page.path || target.startsWith(`${page.path}/`));
+}
+
+export function settingsScope(pathname: string, indexScope?: string | null): SettingsScope {
+  if (/^\/settings\/?$/i.test(pathname) && indexScope === "workspace") return "workspace";
+  const page = activeSettingsPage(pathname);
+  return SETTINGS_GROUPS.find((group) => group.id === page?.group)?.scope ?? "account";
+}
+
+export function settingsIndex(scope: SettingsScope): string {
+  return scope === "workspace" ? "/settings?scope=workspace" : "/settings";
+}
+
+/** With a query, group results by destination scope instead of filtering the current sidebar. */
+export function settingsNavigation(scope: SettingsScope, search: string) {
+  const query = search.trim().toLowerCase();
+  const groups: { label: string; pages: SettingsPageEntry[] }[] = [];
+  const rows: { page: SettingsPageEntry; title: string; path: string; scope: SettingsScope }[] = [];
+  const matches = (value: string) => value.toLowerCase().includes(query);
+  for (const group of SETTINGS_GROUPS) {
+    if (!query && group.scope !== scope) continue;
+    const pages = SETTINGS_PAGES.filter((page) => {
+      if (page.group !== group.id) return false;
+      if (!query) return true;
+      const hits = page.rows.filter((row) => matches(row.title) || row.keywords.some(matches));
+      for (const row of hits) {
+        rows.push({ page, title: row.title, path: row.path ?? page.path, scope: group.scope });
+      }
+      return hits.length > 0 || [page.title, page.description, group.label].some(matches);
+    });
+    if (!pages.length) continue;
+    const label = query ? (group.scope === "account" ? "Account" : "Workspace") : group.label;
+    const section = groups.find((g) => g.label === label);
+    if (section) section.pages.push(...pages);
+    else groups.push({ label, pages });
+  }
+  // Enter prefers a matching page title over incidental keywords on another page.
+  const direct = query && groups.flatMap((group) => group.pages)
+    .find((page) => page.title.toLowerCase().startsWith(query));
+  const destination = direct ? direct.path : rows[0]?.path ?? groups[0]?.pages[0]?.path;
+  return { groups, rows: rows.slice(0, 8), destination };
+}
