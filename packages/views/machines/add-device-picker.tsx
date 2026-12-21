@@ -32,6 +32,8 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  Kbd,
+  SettingsCard,
   Skeleton,
   cn,
   copyText,
@@ -212,34 +214,41 @@ function WayList({
     version: info.data?.version,
   });
   return (
-    <div className="flex flex-col gap-3 p-4">
-      <div className="flex items-center justify-between">
+    <div className="flex flex-col">
+      <div className="flex h-12 items-center justify-between border-b-[0.5px] border-border-1 pr-2 pl-4 max-sm:pt-[env(safe-area-inset-top)]">
         <span className="text-label font-medium">Add a device</span>
         <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
           <X />
         </Button>
       </div>
-      {canShare && <DeviceScope value={value} onChange={onChange} />}
-      <div className="flex flex-col gap-1.5">
-        {rows.map((row) => (
-          <Pressable
-            key={row.id}
-            data-slot={`add-device-${row.id}`}
-            className="flex min-h-[66px] w-full items-center gap-3 rounded-(--radius-card) border-[0.5px] border-border-1 bg-card px-3 py-2 text-left transition-colors hover:bg-section"
-            onClick={() => onPick(row.id)}
-          >
-            <DeviceIllustration kind={row.id} className="h-10 w-[60px]" />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-label font-medium">{row.label}</span>
-              {row.id === "desktop" && !isDesktop && info.isLoading ? (
-                <Skeleton className="h-4 w-24" />
-              ) : (
-                <span className="text-caption text-muted-foreground-2">{row.hint}</span>
-              )}
-            </span>
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-2" />
-          </Pressable>
-        ))}
+      <div className="flex flex-col gap-3 bg-bg p-4">
+        {canShare && <DeviceScope value={value} onChange={onChange} />}
+        <SettingsCard data-slot="add-device-ways">
+          {rows.map((row) => (
+            <Pressable
+              key={row.id}
+              data-slot={`add-device-${row.id}`}
+              className="group flex min-h-16 w-full items-center gap-3.5 px-3.5 py-2.5 text-left transition-colors duration-100 hover:bg-card-hover focus-visible:bg-card-hover"
+              onClick={() => onPick(row.id)}
+            >
+              <DeviceIllustration kind={row.id} className="h-10 w-[60px] text-muted-foreground-1" />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-label font-medium text-foreground">{row.label}</span>
+                {row.id === "desktop" && !isDesktop && info.isLoading ? (
+                  <Skeleton className="h-4 w-24" />
+                ) : (
+                  <span className="text-caption text-muted-foreground-2">{row.hint}</span>
+                )}
+              </span>
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-colors duration-100 group-hover:text-muted-foreground-1" />
+            </Pressable>
+          ))}
+        </SettingsCard>
+      </div>
+      <div className="flex h-10 items-center justify-end gap-3 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2 max-sm:hidden">
+        <span className="inline-flex items-center gap-1.5">
+          <Kbd>Esc</Kbd> Close
+        </span>
       </div>
     </div>
   );

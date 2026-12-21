@@ -1,8 +1,8 @@
 import * as React from "react";
-import { Check, Globe, LockKeyhole, Plus, Search, Users, X } from "lucide-react";
-import { useAuthMe, useCanChangeWorkspaceConfig, useWorkspaceMembers, type PairedDevice } from "@ton618/core";
-import { Button, Input, Pressable, SegmentedControl, SegmentedControlItem, Skeleton, cn } from "@ton618/ui";
-import { PersonAvatar } from "../automations/person-avatar";
+import { Check, Globe, LockKeyhole, Users } from "lucide-react";
+import { useAuthMe, useCanChangeWorkspaceConfig, type PairedDevice } from "@ton618/core";
+import { Pressable, SegmentedControl, SegmentedControlItem, SettingsCard, cn } from "@ton618/ui";
+import { DeviceMemberPicker } from "./device-member-picker";
 
 export type DeviceAccess = PairedDevice["access"];
 export type DeviceSharing = { access: DeviceAccess; memberUserIds?: string[] };
@@ -33,6 +33,111 @@ export function useCanManageDevice(device: Pick<PairedDevice, "access" | "kind" 
   return isPersonalDevice(device) ? Boolean(data?.userId && device.ownerUserId === data.userId) : admin;
 }
 
+/** One line under the scope: who can use the device with this choice. */
+export function scopeCaption(access: DeviceAccess): string {
+  if (access === "personal") return "Only you";
+  return access === "selected" ? "People you choose" : "Everyone in the workspace";
+}
+
+/** Personal | Workspace: the Capy segmented track with a raised card segment. */
+export function DeviceScopeTrack({
+  value,
+  onChange,
+}: {
+  value: DeviceSharing;
+  onChange: (next: DeviceSharing) => void;
+}): React.JSX.Element {
+  const personal = value.access === "personal";
+  const item =
+    "h-full rounded-[5px] px-3 data-[active]:dark:shadow-[var(--sh-plate),inset_0_1px_0_rgb(255_255_255/0.04)]";
+  return (
+    <SegmentedControl
+      aria-label="Device scope"
+      className="h-8 rounded-[7px] border-[0.5px] border-border-1 bg-secondary/75 p-[2px]"
+    >
+      <SegmentedControlItem active={personal} className={item} onClick={() => onChange(PERSONAL)}>
+        <LockKeyhole /> Personal
+      </SegmentedControlItem>
+      <SegmentedControlItem
+        active={!personal}
+        className={item}
+        onClick={() => personal && onChange({ access: "shared" })}
+      >
+        <Users /> Workspace
+      </SegmentedControlItem>
+    </SegmentedControl>
+  );
+}
+
+const AUDIENCE = {
+  shared: { icon: Globe, title: "Everyone in workspace", hint: "Every current member can run threads on it." },
+  selected: { icon: Users, title: "Specific people", hint: "Only the people you invite, plus admins." },
+} as const;
+
+/**
+ * Everyone in workspace | Specific people, as divided radio rows inside a card, with the
+ * member picker under Specific people. The rows carry a checkmark, never a grey bar.
+ */
+export function DeviceAudienceRows({
+  value,
+  onChange,
+}: {
+  value: DeviceSharing;
+  onChange: (next: DeviceSharing) => void;
+}): React.JSX.Element {
+  return (
+    <>
+      <div role="radiogroup" aria-label="Workspace visibility" className="flex flex-col p-1.5">
+        {(["shared", "selected"] as const).map((access) => {
+          const active = value.access === access;
+          const { icon: Icon, title, hint } = AUDIENCE[access];
+          return (
+            <Pressable
+              key={access}
+              role="radio"
+              aria-checked={active}
+              onClick={() =>
+                !active && onChange(access === "selected" ? { access, memberUserIds: [] } : { access })
+              }
+              className="flex min-h-12 w-full items-center gap-3 rounded-[6px] px-2.5 py-2 text-left transition-colors duration-100 hover:bg-row-hover focus-visible:bg-row-hover"
+            >
+              <Icon
+                aria-hidden
+                className={cn("size-4 shrink-0", active ? "text-foreground" : "text-muted-foreground-2")}
+                strokeWidth={1.6}
+              />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className={cn("text-label", active ? "font-medium text-foreground" : "text-foreground/90")}>
+                  {title}
+                </span>
+                <span className="text-caption text-muted-foreground-2">{hint}</span>
+              </span>
+              <Check
+                aria-hidden
+                className={cn(
+                  "size-4 shrink-0 text-foreground transition-opacity duration-150",
+                  active ? "opacity-100" : "opacity-0",
+                )}
+                strokeWidth={2}
+              />
+            </Pressable>
+          );
+        })}
+      </div>
+      {value.access === "selected" && (
+        <DeviceMemberPicker
+          ids={value.memberUserIds ?? []}
+          onChange={(memberUserIds) => onChange({ access: "selected", memberUserIds })}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * Scope for Add a device and the pairing dialogs: the track with a caption, then the audience
+ * card once the device is shared. The settings drawer composes the same parts inside one card.
+ */
 export function DeviceScope({
   value,
   onChange,
@@ -44,120 +149,18 @@ export function DeviceScope({
 }) {
   const personal = value.access === "personal";
   return (
-    <div className="flex min-w-0 flex-col gap-3 text-caption">
+    <div className="flex min-w-0 flex-col gap-2.5 text-caption">
       {allowPersonal && (
         <div className="flex flex-wrap items-center gap-2.5">
-          <SegmentedControl aria-label="Device scope">
-            <SegmentedControlItem active={personal} onClick={() => onChange(PERSONAL)}>
-              <LockKeyhole /> Personal
-            </SegmentedControlItem>
-            <SegmentedControlItem active={!personal} onClick={() => personal && onChange({ access: "shared" })}>
-              <Users /> Workspace
-            </SegmentedControlItem>
-          </SegmentedControl>
-          {personal && <span className="text-muted-foreground-2">Only you</span>}
+          <DeviceScopeTrack value={value} onChange={onChange} />
+          <span className="text-muted-foreground-2">{scopeCaption(value.access)}</span>
         </div>
       )}
       {!personal && (
-        <div className="flex flex-col gap-1" role="group" aria-label="Workspace visibility">
-          {(["shared", "selected"] as const).map((access) => {
-            const active = value.access === access;
-            const Icon = access === "selected" ? Users : Globe;
-            return (
-              <Pressable
-                key={access}
-                aria-pressed={active}
-                onClick={() =>
-                  !active && onChange(access === "selected" ? { access, memberUserIds: [] } : { access })
-                }
-                className={cn(
-                  "flex h-8 items-center gap-2 rounded-md px-2 hover:bg-section",
-                  active && "bg-section",
-                )}
-              >
-                <Icon className="size-3.5 text-muted-foreground-1" />
-                {access === "selected" ? "Specific people" : "Everyone in workspace"}
-                {active && <Check className="ml-auto size-3.5" />}
-              </Pressable>
-            );
-          })}
-        </div>
+        <SettingsCard className="divide-y-[0.5px]">
+          <DeviceAudienceRows value={value} onChange={onChange} />
+        </SettingsCard>
       )}
-      {value.access === "selected" && (
-        <DeviceMemberPicker
-          ids={value.memberUserIds ?? []}
-          onChange={(memberUserIds) => onChange({ access: "selected", memberUserIds })}
-        />
-      )}
-    </div>
-  );
-}
-
-function DeviceMemberPicker({ ids, onChange }: { ids: string[]; onChange: (ids: string[]) => void }) {
-  const { data: me } = useAuthMe();
-  const members = useWorkspaceMembers(me?.activeWorkspaceId || me?.workspaceId);
-  const [search, setSearch] = React.useState("");
-  const query = search.trim().toLowerCase();
-  const selected = new Set(ids);
-  const rows = (members.data ?? [])
-    .filter(
-      (m) =>
-        (m.role === "member" || selected.has(m.userId)) &&
-        (!query || [m.name, m.email].some((field) => field.toLowerCase().includes(query))),
-    )
-    .sort((a, b) => Number(selected.has(b.userId)) - Number(selected.has(a.userId)));
-  return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground-2" />
-        <Input
-          type="search"
-          aria-label="Search workspace members"
-          placeholder="Search by name or email"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="h-8 pl-8 text-caption"
-        />
-      </div>
-      <div className="max-h-50 overflow-y-auto">
-        {members.isLoading ? (
-          <Skeleton className="h-9 w-full" />
-        ) : members.isError ? (
-          <Button variant="ghost" size="sm" onClick={() => void members.refetch()}>
-            Retry loading members
-          </Button>
-        ) : rows.length === 0 ? (
-          <p className="p-2 text-muted-foreground-2">{query ? "No matches" : "No other members to invite"}</p>
-        ) : (
-          rows.map((m) => {
-            const included = selected.has(m.userId);
-            const name = m.name || m.email;
-            return (
-              <Pressable
-                key={m.userId}
-                aria-label={`${included ? "Remove" : "Add"} ${name}`}
-                onClick={() => {
-                  onChange(included ? ids.filter((id) => id !== m.userId) : [...ids, m.userId]);
-                  if (!included) setSearch("");
-                }}
-                className="flex h-10 w-full items-center gap-2.5 rounded-md px-2 text-left hover:bg-section"
-              >
-                <PersonAvatar size={23} url={m.avatarUrl} seed={m.userId} />
-                <span className="min-w-0 flex-1 truncate">{name}</span>
-                <span className="min-w-0 truncate text-muted-foreground-2">
-                  {included ? "Invited" : m.name && m.email}
-                </span>
-                {included ? (
-                  <X className="size-3.5 shrink-0" />
-                ) : (
-                  <Plus className="size-3.5 shrink-0 text-muted-foreground-2" />
-                )}
-              </Pressable>
-            );
-          })
-        )}
-      </div>
-      <p className="text-caption text-muted-foreground-2">Workspace owners and admins always have access.</p>
     </div>
   );
 }

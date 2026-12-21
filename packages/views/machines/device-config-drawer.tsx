@@ -1,11 +1,10 @@
 import * as React from "react";
-import { KeyRound, Trash2 } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import {
   Ton618ApiError,
   useAuthMe,
   useRevokeDevice,
   useUpdateDevice,
-  useUpdateDeviceDaemon,
   type PairedDevice,
 } from "@ton618/core";
 import {
@@ -17,131 +16,68 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  SettingsRow,
   SideSheet,
-  SideSheetBack,
   SideSheetBody,
-  SideSheetClose,
-  SideSheetHeader,
-  cn,
   toast,
 } from "@ton618/ui";
 import { useIsPhone } from "../settings/responsive";
-import { formatRelativeTimeAgo } from "../common/format";
-import { deviceRowView, deviceUpdateView, displayVersion, sshHostAddress } from "./add-device-model";
 import {
-  DeviceScope,
+  DeviceAudienceRows,
+  DeviceScopeTrack,
   isPersonalDevice,
+  scopeCaption,
   useCanManageDevice,
   useCanShareDevices,
   type DeviceSharing,
   currentSharingDraft,
 } from "./device-access-controls";
-import { deviceOfflineHint } from "./device-offline-hint";
-import { osLabel } from "./device-pairing";
+import { DeviceFacts, DeviceSheetHeader, FactRow, SettingsGroup } from "./device-settings-cards";
 import { SshKeyForm } from "./ssh-host-form";
 
-export function DeviceSheet({ onClose, children }: React.PropsWithChildren<{ onClose: () => void }>) {
+/**
+ * The right-hand Device settings drawer (TON-331). A modal sheet portalled over the whole
+ * viewport, sidebar included, with a focus trap. Its body is the calm canvas that the white
+ * settings cards float on; an optional footer stays pinned under the scrolling cards.
+ */
+export function DeviceSheet({
+  onClose,
+  title = "Device settings",
+  device,
+  footer,
+  children,
+}: React.PropsWithChildren<{
+  onClose: () => void;
+  title?: string;
+  device?: PairedDevice;
+  footer?: React.ReactNode;
+}>) {
   const phone = useIsPhone();
   return (
-    <SideSheet modal label="Device settings" onClose={onClose} presentation={phone ? "fullscreen" : "overlay"}>
-      <SideSheetHeader className="min-h-11 items-center px-4 py-2">
-        <SideSheetBack />
-        <span className="flex-1 text-label font-medium">Device settings</span>
-        <SideSheetClose />
-      </SideSheetHeader>
-      <SideSheetBody className="flex flex-col gap-5 p-5 text-caption">{children}</SideSheetBody>
+    <SideSheet
+      modal
+      label="Device settings"
+      onClose={onClose}
+      presentation={phone ? "fullscreen" : "overlay"}
+      className={phone ? undefined : "w-[min(440px,calc(100%-48px))]"}
+    >
+      <DeviceSheetHeader title={title} device={device} />
+      <SideSheetBody className="flex flex-col gap-5 bg-bg px-4 pt-4 pb-6 text-caption">{children}</SideSheetBody>
+      {footer}
     </SideSheet>
   );
 }
 
-function Fact({ label, children }: React.PropsWithChildren<{ label: string }>) {
-  return (
-    <div className="flex min-h-7 items-center gap-3">
-      <dt className="w-24 shrink-0 text-muted-foreground-2">{label}</dt>
-      <dd className="min-w-0 flex-1 truncate">{children}</dd>
-    </div>
-  );
-}
-
-function DeviceDetails({ device, editable }: { device: PairedDevice; editable: boolean }) {
-  const update = useUpdateDeviceDaemon();
-  const version = deviceUpdateView(device);
-  const ssh = device.kind === "ssh";
-  const hint = ssh ? null : deviceOfflineHint(device);
-  const status = deviceRowView(device, hint);
-  return (
-    <div>
-      <dl>
-        <Fact label="Status">
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className={cn(
-                "size-1.5 rounded-full",
-                device.online ? "bg-emerald-500/80" : "bg-muted-foreground-3",
-              )}
-            />
-            {status.label}
-          </span>
-          {status.detail && <span className="text-muted-foreground-2"> · {status.detail}</span>}
-        </Fact>
-        {ssh ? (
-          <Fact label="SSH host">{sshHostAddress(device.ssh) || device.hostname}</Fact>
-        ) : (
-          <>
-            <Fact label="Platform">{osLabel(device.os, device.arch) || "Unknown"}</Fact>
-            <Fact label="Daemon">{displayVersion(device.version) || "Unknown"}</Fact>
-            {device.hostname && <Fact label="Hostname">{device.hostname}</Fact>}
-          </>
-        )}
-        {!device.online && device.lastSeenAt && !hint?.lastSeen && (
-          <Fact label="Last seen">{formatRelativeTimeAgo(device.lastSeenAt)}</Fact>
-        )}
-      </dl>
-      {hint && (
-        <p className="mt-1 text-muted-foreground-2">
-          {hint.fix === "Open Ton618" ? (
-            "Open TON 618 on this computer to reconnect."
-          ) : (
-            <>
-              Run <code>ton618-daemon start</code> on this computer to reconnect.
-            </>
-          )}
-        </p>
-      )}
-      {version && (
-        <div
-          className="mt-2 flex items-center justify-between gap-2 text-muted-foreground-1"
-          title={version.title}
-        >
-          <span className={cn(version.busy && "ton-shimmer", version.tone === "warn" && "text-warning-fg")}>
-            {version.text}
-          </span>
-          {version.action && editable && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={update.isPending}
-              onClick={() =>
-                update.mutate(device.nodeId, {
-                  onSuccess: () => toast.success(`${device.name} is updating`),
-                  onError: (err) => toast.error(err.message),
-                })
-              }
-            >
-              Update now
-            </Button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function summary(device: PairedDevice) {
-  if (isPersonalDevice(device)) return "Personal · Only you";
-  if (device.access === "shared") return "Shared with workspace";
+/** What a viewer who cannot configure the device is told about its audience. */
+function accessSummary(device: PairedDevice): { title: string; detail: string } {
+  if (isPersonalDevice(device)) return { title: "Personal", detail: "Only you" };
+  if (device.access === "shared") return { title: "Workspace", detail: "Shared with workspace" };
   const others = Math.max(0, (device.memberCount ?? 1) - 1);
-  return others === 0 ? "Shared with you" : `Shared with you + ${others} ${others === 1 ? "other" : "others"}`;
+  return {
+    title: "Specific people",
+    detail:
+      others === 0 ? "Shared with you" : `Shared with you + ${others} ${others === 1 ? "other" : "others"}`,
+  };
 }
 
 export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; onClose: () => void }) {
@@ -192,91 +128,136 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
     );
   };
   const busy = remove.isPending || update.isPending;
+  const configurable = editable && canShare && device.kind !== "pool";
+  const allowPersonal = Boolean(me?.userId && me.userId === device.ownerUserId);
+  const readOnly = accessSummary(device);
+  const dirty = editable && (renamed || sharingChanged);
+  const footer = dirty ? (
+    <div
+      data-slot="device-settings-footer"
+      className="flex shrink-0 items-center justify-end gap-2 border-t-[0.5px] border-border-1 bg-panel px-4 py-3 max-sm:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
+    >
+      <span className="mr-auto text-caption text-muted-foreground-2">Unsaved changes</span>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={busy}
+        onClick={() => {
+          setDraft(undefined);
+          setName(undefined);
+        }}
+      >
+        Discard
+      </Button>
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={busy || !nextName}
+        onClick={() => (isPersonalDevice(device) && sharingChanged ? setDialog("share") : save())}
+      >
+        {update.isPending ? "Saving…" : "Save changes"}
+      </Button>
+    </div>
+  ) : null;
   return (
-    <DeviceSheet onClose={onClose}>
-      <div className="flex flex-col gap-2">
-        {editable ? (
-          <label className="flex flex-col gap-2">
-            <span className="text-label font-medium">Device name</span>
+    <DeviceSheet onClose={onClose} title={device.name} device={device} footer={footer}>
+      <SettingsGroup label="General">
+        {editable && (
+          <label className="flex min-h-12 items-center gap-4 px-4 py-2">
+            <span className="shrink-0 text-caption whitespace-nowrap text-muted-foreground-2">Device name</span>
             <Input
               value={name ?? device.name}
-              className="h-8 text-label"
+              aria-label="Device name"
+              className="h-8 flex-1 text-label"
               maxLength={255}
               disabled={busy}
               onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && renamed && nextName && !sharingChanged) save();
+              }}
             />
           </label>
-        ) : (
-          <h2 className="truncate text-label font-medium">{device.name}</h2>
         )}
-        <DeviceDetails device={device} editable={editable} />
+        <DeviceFacts device={device} editable={editable} />
         {ssh && editable && (
-          <Button variant="outline" size="sm" className="self-start" onClick={() => setDialog("key")}>
-            <KeyRound /> {device.ssh?.needsKey ? "Add key" : "Replace key"}
-          </Button>
+          <FactRow label="SSH key">
+            <Button variant="plate" size="sm" onClick={() => setDialog("key")}>
+              <KeyRound /> {device.ssh?.needsKey ? "Add key" : "Replace key"}
+            </Button>
+          </FactRow>
         )}
-      </div>
-      <section className="flex flex-col gap-3 border-t-[0.5px] border-border-1 pt-4">
-        <h2 className="text-label font-medium">Access &amp; visibility</h2>
-        {editable && canShare && device.kind !== "pool" ? (
+      </SettingsGroup>
+
+      <SettingsGroup label="Access & visibility">
+        {configurable ? (
           <>
             {(stale || conflict) && (
-              <p role="status" className="text-caption text-muted-foreground-1">
+              <p role="status" className="bg-secondary/40 px-4 py-2.5 text-caption text-muted-foreground-1">
                 Sharing changed elsewhere. Review the current list before editing again.
               </p>
             )}
-            <DeviceScope
-              key={device.sharingVersion}
-              value={sharing}
-              onChange={(next) => {
-                if (busy) return;
-                setConflict(false);
-                setDraft({ ...next, sharingVersion: device.sharingVersion });
-              }}
-              allowPersonal={Boolean(me?.userId && me.userId === device.ownerUserId)}
-            />
+            {allowPersonal ? (
+              <SettingsRow
+                title="Scope"
+                className="max-sm:flex-wrap"
+                description={scopeCaption(sharing.access)}
+                control={
+                  <DeviceScopeTrack
+                    key={device.sharingVersion}
+                    value={sharing}
+                    onChange={(next) => {
+                      if (busy) return;
+                      setConflict(false);
+                      setDraft({ ...next, sharingVersion: device.sharingVersion });
+                    }}
+                  />
+                }
+              />
+            ) : (
+              <SettingsRow title="Scope" description="Workspace device. Only its owner can make it personal again." />
+            )}
+            {sharing.access !== "personal" && (
+              <DeviceAudienceRows
+                key={device.sharingVersion}
+                value={sharing}
+                onChange={(next) => {
+                  if (busy) return;
+                  setConflict(false);
+                  setDraft({ ...next, sharingVersion: device.sharingVersion });
+                }}
+              />
+            )}
           </>
         ) : (
-          <p className="text-muted-foreground-1">{summary(device)}</p>
+          <SettingsRow
+            title={readOnly.title}
+            description={
+              editable && isPersonalDevice(device)
+                ? `${readOnly.detail}. A workspace admin can share it with others.`
+                : readOnly.detail
+            }
+          />
         )}
-      </section>
-      {editable && (renamed || sharingChanged) && (
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              setDraft(undefined);
-              setName(undefined);
-            }}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="plate"
-            size="sm"
-            disabled={busy || !nextName}
-            onClick={() => (isPersonalDevice(device) && sharingChanged ? setDialog("share") : save())}
-          >
-            {update.isPending ? "Saving…" : "Save changes"}
-          </Button>
-        </div>
-      )}
+      </SettingsGroup>
+
       {editable && (
-        <div className="border-t-[0.5px] border-border-1 pt-3">
-          <Button
-            variant="ghost"
-            intent="danger"
-            size="sm"
-            className="-ml-2 opacity-80 hover:opacity-100"
-            disabled={busy}
-            onClick={() => setDialog("remove")}
-          >
-            <Trash2 /> Remove device
-          </Button>
-        </div>
+        <SettingsGroup label="Danger zone">
+          <SettingsRow
+            title="Remove device"
+            description={
+              ssh
+                ? "Deletes its stored key and moves its threads to the default device."
+                : "Disconnects it and revokes its token. Pair it again to reconnect."
+            }
+            control={
+              <Button variant="destructiveGhost" size="sm" disabled={busy} onClick={() => setDialog("remove")}>
+                Remove
+              </Button>
+            }
+          />
+        </SettingsGroup>
       )}
+
       <Dialog
         open={dialog !== null && !(dialog === "share" && stale)}
         onOpenChange={(open) => {
@@ -306,17 +287,13 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
             <SshKeyForm device={device} onDone={() => setDialog(null)} onCancel={() => setDialog(null)} />
           ) : (
             <DialogFooter>
-              <Button variant="ghost" size="sm" onClick={() => setDialog(null)}>
-                Cancel
-              </Button>
               {dialog === "share" ? (
-                <Button variant="plate" size="sm" disabled={busy} onClick={save}>
+                <Button variant="primary" size="sm" disabled={busy} onClick={save}>
                   Share device
                 </Button>
               ) : (
                 <Button
-                  variant="outline"
-                  intent="danger"
+                  variant="destructive"
                   size="sm"
                   disabled={busy}
                   onClick={() =>
