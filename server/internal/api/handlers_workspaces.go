@@ -379,7 +379,11 @@ func (s *Server) handleCreateWorkspaceInvitation(w http.ResponseWriter, r *http.
 	if in.Role == "admin" {
 		invRole = "admin"
 	}
-	rawTok := randomHex(24)
+	rawTok, err := secureRandomHex(24)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not create invitation")
+		return
+	}
 	inv, err := s.db.CreateWorkspaceInvitation(r.Context(), db.WorkspaceInvitationRow{
 		WorkspaceID:     wsID,
 		Email:           email,
@@ -436,7 +440,7 @@ func (s *Server) handleListPendingInvitations(w http.ResponseWriter, r *http.Req
 		return
 	}
 	u, err := s.db.GetUser(r.Context(), p.UserID)
-	if err != nil {
+	if err != nil || u.EmailVerifiedAt == "" {
 		writeJSON(w, http.StatusOK, []invitationDTO{})
 		return
 	}
@@ -463,8 +467,16 @@ func (s *Server) handleAcceptInvitation(w http.ResponseWriter, r *http.Request) 
 		handleDBError(w, err, "user not found")
 		return
 	}
+	if u.EmailVerifiedAt == "" {
+		writeError(w, http.StatusForbidden, "email_not_verified", "verify your email address before accepting workspace invitations")
+		return
+	}
 	inv, err := s.db.AcceptWorkspaceInvitation(r.Context(), invID, p.UserID, u.Email)
 	if err != nil {
+		if errors.Is(err, db.ErrEmailNotVerified) {
+			writeError(w, http.StatusForbidden, "email_not_verified", "verify your email address before accepting workspace invitations")
+			return
+		}
 		if errors.Is(err, db.ErrInvitationRemovedMember) {
 			writeError(w, http.StatusForbidden, "invitation_removed",
 				"You were removed from this workspace, so this invitation no longer works for you. Ask an admin for a new one.")
@@ -487,6 +499,10 @@ func (s *Server) handleDeclineInvitation(w http.ResponseWriter, r *http.Request)
 	u, err := s.db.GetUser(r.Context(), p.UserID)
 	if err != nil {
 		handleDBError(w, err, "user not found")
+		return
+	}
+	if u.EmailVerifiedAt == "" {
+		writeError(w, http.StatusForbidden, "email_not_verified", "verify your email address before managing workspace invitations")
 		return
 	}
 	inv, err := s.db.GetWorkspaceInvitation(r.Context(), invID)

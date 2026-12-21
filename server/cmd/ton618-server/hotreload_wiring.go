@@ -184,6 +184,7 @@ func (hc *hotReloadController) trigger(_ context.Context) (hotreload.ReloadResul
 }
 
 type serveLoopDeps struct {
+	startTracking     func()
 	cfg               config.Config
 	execPath          string
 	reloadDir         string
@@ -276,6 +277,7 @@ func runServeLoop(d serveLoopDeps) {
 		d.logger.Printf("warning: sd_notify: %v", err)
 	}
 	hotreload.SignalReady()
+	go d.startTracking()
 
 	for {
 		select {

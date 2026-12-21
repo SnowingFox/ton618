@@ -22,8 +22,8 @@ import {
 const STUB_PLATFORM: PlatformAdapter = {
   isDesktop: false,
   os: "web",
-  apiBaseUrl: "http://127.0.0.1:8618",
-  wsBaseUrl: "ws://127.0.0.1:8618",
+  apiBaseUrl: "http://127.0.0.1:1",
+  wsBaseUrl: "ws://127.0.0.1:1",
   openExternal: () => undefined,
 };
 
@@ -104,11 +104,18 @@ describe("issue ask model & UI reuse", () => {
     const html = renderWithCore(
       <IssueAskCard issue={SAMPLE_ISSUE} ask={SAMPLE_ASK} canAnswer={false} />,
     );
-    expect(html).toContain("ask its owner for edit access to answer");
+    expect(html).toContain("Ask the owner for edit access to answer");
+  });
+
+  test("an unversioned legacy question asks for a refresh before allowing an answer", () => {
+    const ask = { ...SAMPLE_ASK, id: undefined, legacy: true };
+    const html = renderWithCore(<IssueAskCard issue={SAMPLE_ISSUE} ask={ask} canAnswer />);
+    expect(html).toContain("Refresh this issue to load the current question.");
   });
 
   test("IssueAskCard renders free-text input and comment hint for legacy needs_you ask", () => {
     const legacyAsk: IssueAsk = {
+      id: "legacy:revision:comment",
       issueId: "iss-221",
       question: "Create an R2 API token and save it to ~/.ton618/r2.env?",
       allowOther: true,

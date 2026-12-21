@@ -13,6 +13,11 @@ export interface CaptainAvatar {
   background?: string;
 }
 
+/** A crew listing includes the exact owner decisions pending on each visible thread. */
+export interface CaptainCrewThread extends Thread {
+  pendingGateIds?: string[];
+}
+
 /** A Captain thread plus live crew telemetry for sidebar / dashboard cards. */
 export interface CaptainCard extends Thread {
   targetName?: string;

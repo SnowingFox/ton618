@@ -20,7 +20,14 @@ describe("decision primary (TON-181)", () => {
     expect(decisionPrimary).toEqual({ variant: "primary", shape: "pill" });
   });
 
-  test("the solid primary is used only for decision cards/rows and onboarding setup CTA", () => {
+  test("New issue reserves its single primary action for submission", () => {
+    const composer = readFileSync(join(ROOT, "issues/new-issue-dialog.tsx"), "utf8");
+    const primaryButtons = composer.match(/<Button\b[^>]*\bvariant="primary"[^>]*>/g) ?? [];
+    expect(primaryButtons).toHaveLength(1);
+    expect(primaryButtons[0]).toContain('type="submit"');
+  });
+
+  test("only designated dialogs, forms and decision surfaces use solid primary actions", () => {
     const allowed = new Set([
       // Outcome decision cards & rows (TON-181, TON-226, TON-227)
       "outcomes/decision-primary.ts",
@@ -33,12 +40,14 @@ describe("decision primary (TON-181)", () => {
       "thread/plan-card.tsx",
       "thread/plan-tray.tsx",
       "thread/question-tray.tsx",
+      "thread/needs-you-ask-dock.tsx",
       // Captain-drafted automation approval (TON-227)
       "automations/automation-detail-page.tsx",
       // Onboarding: workspace invite Accept (TON-197) + Finish setting up next-step CTA (TON-227)
       "onboarding/invite-link-page.tsx",
       "setup/setup-checklist.tsx",
-      // Start workstream is the New Workstream dialog's one decision (TON-228, TON-227 rule).
+      // Creation dialogs use a single primary submit action.
+      "issues/new-issue-dialog.tsx",
       "workstreams/new-workstream-dialog.tsx",
     ]);
     const primaryPattern =

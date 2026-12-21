@@ -29,6 +29,40 @@ In `dev-auth` mode:
 - **Google Sign-In** activates automatically when `TON618_GOOGLE_CLIENT_ID` and `TON618_GOOGLE_CLIENT_SECRET` are set, callback URL:
   - Local: `http://localhost:5178/api/auth/google/callback`
   - Production: `https://ton618.ai-skills.sh/api/auth/google/callback`
+- **Generic SSO (OIDC / OAuth2)** activates when `TON618_SSO_CLIENT_ID`, `TON618_SSO_CLIENT_SECRET`, and either `TON618_SSO_ISSUER` (OIDC discovery) or all three explicit endpoint URLs are set. See [Generic SSO (OIDC / OAuth2)](#generic-sso-oidc--oauth2) below.
+
+### Generic SSO (OIDC / OAuth2)
+
+Any OIDC or OAuth2 Authorization Code identity provider can be enabled purely through environment variables. Register `<TON618_PUBLIC_URL>/api/auth/sso/callback` (locally `http://localhost:5178/api/auth/sso/callback`) as the redirect URI on your provider.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TON618_SSO_CLIENT_ID` | None | OAuth2 / OIDC client ID (required). |
+| `TON618_SSO_CLIENT_SECRET` | None | OAuth2 / OIDC client secret (required). |
+| `TON618_SSO_NAME` | `SSO` | Button label shown on `/signin` (e.g. `Company SSO`, max 64 chars). |
+| `TON618_SSO_ISSUER` | None | OIDC issuer base URL (e.g. `https://sso.example.com`); lazily fetches `/.well-known/openid-configuration` (cached 1h) and validates ID token `iss`. |
+| `TON618_SSO_AUTH_URL` | From discovery | Explicit authorization endpoint (overrides discovery). |
+| `TON618_SSO_TOKEN_URL` | From discovery | Explicit token endpoint (overrides discovery). |
+| `TON618_SSO_USERINFO_URL` | From discovery | Explicit userinfo endpoint (overrides discovery). |
+| `TON618_SSO_JWKS_URL` | From discovery (`jwks_uri`) | Explicit JWKS endpoint for cryptographic asymmetric ID token verification (`RS*`, `PS*`, `ES*`, `EdDSA`); overrides discovery `jwks_uri`. |
+| `TON618_SSO_SCOPES` | `openid email profile` | Space- or comma-separated scopes. When `openid` is present, a signed `id_token` with matching `nonce` is required. |
+| `TON618_SSO_PKCE` | `true` | Send PKCE S256 `code_challenge` / `code_verifier`. Set `false` for IdPs that reject PKCE. |
+| `TON618_SSO_TRUST_EMAIL` | `false` | Treat the IdP's email claim as verified even when `email_verified` is omitted, enabling cross-provider account linking with existing verified accounts. |
+| `TON618_SSO_ALLOW_PRIVATE_NETWORK` | `false` | Opt-in for corporate VPC IdPs hosted on RFC1918 / IPv6 ULA private addresses. Loopback, link-local / cloud metadata (`169.254.169.254`, `fd00:ec2::254`), unspecified, and multicast remain unconditionally blocked. |
+| `TON618_SSO_ALLOWED_ORIGINS` | Issuer origin only | Comma- or space-separated extra origins (`https://auth.example.com`) that discovery-derived endpoints may use beyond `TON618_SSO_ISSUER`'s own origin. |
+| `TON618_SSO_ALLOWLIST` | Empty (allow all) | Optional comma- or space-separated email/domain allowlist restricting SSO sign-in (e.g. `alice@example.com,@example.com`). Supports exact email matches (case-insensitive) and exact `@domain` matches. Requires a verified email (`email_verified: true` or `TON618_SSO_TRUST_EMAIL=true`). |
+| `TON618_SSO_SUB_CLAIM`, `TON618_SSO_EMAIL_CLAIM`, `TON618_SSO_NAME_CLAIM`, `TON618_SSO_AVATAR_CLAIM` | Auto | Optional claim key overrides (defaults try `sub`/`id`/`user_id`/`employee_id`/`username`, `email`, `name`/`nickname`/`preferred_username`/`username`, and `picture`/`avatar_url`/`avatar`/`photo`). |
+
+```bash
+export TON618_AUTH_MODE=jwt
+export TON618_PUBLIC_URL=https://ton618.example.com
+export TON618_SSO_NAME="Company SSO"
+export TON618_SSO_ISSUER=https://sso.example.com
+export TON618_SSO_CLIENT_ID="your-client-id"
+export TON618_SSO_CLIENT_SECRET="your-client-secret"
+```
+
+All endpoint URLs must use `https://` in production (`http://` is accepted only for loopback or outside `TON618_ENV=production`) with no embedded credentials. User avatars from the IdP are sanitized (`https://` only in production) and automatically synced to the user's profile on every login. Web, Desktop (`ton618://`), and CLI (`ton login`) sign-in all work out of the box.
 
 ### Email sign-in (`TON618_EMAIL_SIGNIN`)
 

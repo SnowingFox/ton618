@@ -47,14 +47,14 @@ export function IssueAskCard({
 
   const handleSubmit = React.useCallback(
     (answers: QuestionAnswers, skipped: boolean) => {
-      if (skipped || !canAnswer || answerAsk.isPending) return;
+      if (skipped || !canAnswer || !ask.id || answerAsk.isPending) return;
       const answer = extractAnswerFromQuestionAnswers(answers);
       if (!answer) return;
       answerAsk.mutate(
         {
           idOrCode: issue.id,
           input: {
-            askId: ask.legacy ? undefined : ask.id,
+            askId: ask.id,
             answer,
           },
         },
@@ -68,7 +68,7 @@ export function IssueAskCard({
         },
       );
     },
-    [answerAsk, ask.id, ask.legacy, block.questionId, canAnswer, issue.id],
+    [answerAsk, ask.id, block.questionId, canAnswer, issue.id],
   );
 
   const metaParts: string[] = [];
@@ -91,8 +91,8 @@ export function IssueAskCard({
         submitting={answerAsk.isPending}
         allowSkip={false}
         autoFocus={false}
-        readOnly={!canAnswer}
-        readOnlyNotice="You can view this issue; ask its owner for edit access to answer."
+        readOnly={!canAnswer || !ask.id}
+        readOnlyNotice={ask.id ? "Ask the owner for edit access to answer." : "Refresh this issue to load the current question."}
         headerIcon={<IssueStatusIcon status="needs_you" size={13} />}
         headerExtra={headerExtra}
       />

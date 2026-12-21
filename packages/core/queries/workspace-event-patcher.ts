@@ -11,6 +11,7 @@ import type {
 } from "../protocol/targets";
 import { invalidateSharedContextWorkspaceEvent } from "./memory-keys";
 import { queryKeys } from "./query-key-factory";
+import { resetThreadIssueAccess } from "./workstream-access";
 import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
 import {
   applyWorkWorkspaceEvent,
@@ -67,6 +68,7 @@ export function applyWorkspaceEventToQueryClient(
     }
 
     case "thread.updated": {
+      if (!event.thread) resetThreadIssueAccess(queryClient, event.threadId);
       if (event.thread) {
         const patch = event.thread;
         queryClient.setQueryData<ThreadDetail>(
@@ -93,6 +95,9 @@ export function applyWorkspaceEventToQueryClient(
         );
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      if (event.thread?.captainKind === "workstream") {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+      }
       if (event.thread?.captainKind === "workstream" || event.thread?.isCaptain) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.workstreams.all });
       }
@@ -138,6 +143,7 @@ export function applyWorkspaceEventToQueryClient(
     }
 
     case "thread.deleted": {
+      resetThreadIssueAccess(queryClient, event.threadId);
       queryClient.removeQueries({
         queryKey: queryKeys.threads.detail(event.threadId),
       });

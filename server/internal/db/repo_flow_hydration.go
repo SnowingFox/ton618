@@ -100,7 +100,9 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 	}
 	issues := make(map[string]protocol.Issue)
 	if len(issueIDs) > 0 {
-		irows, err := d.pool.Query(ctx, `SELECT `+issueSelectCols+` FROM issues WHERE id = ANY($1)`, issueIDs)
+		args := []any{issueIDs}
+		clause := issueViewerSQL(ctx, &args)
+		irows, err := d.pool.Query(ctx, `SELECT `+issueSelectColsAliased+` FROM issues i WHERE i.id = ANY($1) AND `+clause, args...)
 		if err != nil {
 			return fmt.Errorf("load flow issues: %w", err)
 		}

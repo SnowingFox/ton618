@@ -22,7 +22,7 @@ function MemoryOverviewCardSkeleton({ className }: { className?: string }): Reac
       aria-hidden="true"
       className={cn("flex flex-col gap-1.5", className)}
     >
-      <div className="flex h-8 w-full items-center gap-2 rounded-lg bg-secondary/65 px-2.5">
+      <div className="flex h-8 w-full items-center gap-2 rounded-lg bg-transparent px-2.5">
         <Skeleton className="size-3.5 rounded-[3px]" />
         <Skeleton className="h-3.5 w-14 rounded-[3px]" />
         <Skeleton className="ml-auto h-3.5 w-10 rounded-[3px]" />
@@ -66,7 +66,7 @@ export function MemoryOverviewCard({
     <section data-slot="memory-overview-card" className={cn("flex flex-col gap-1.5", className)}>
       <div
         data-slot="memory-overview-header"
-        className="flex h-8 w-full shrink-0 items-center gap-2 rounded-lg bg-secondary/65 pl-2.5 pr-1"
+        className="flex h-8 w-full shrink-0 items-center gap-2 rounded-lg bg-transparent pl-2.5 pr-1"
       >
         <BookMarked className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
         <span className="text-label font-medium text-foreground">Memory</span>
@@ -79,7 +79,7 @@ export function MemoryOverviewCard({
           variant="ghost"
           size="xs"
           onClick={() => onOpenMemory?.()}
-          className="ml-auto h-6 gap-0.5 px-1.5 text-caption text-muted-foreground-1"
+          className="ml-auto h-6 gap-0.5 px-1.5 text-caption text-muted-foreground-1 hover:bg-secondary/50"
         >
           <span>Open</span>
           <ChevronRight className="size-3" aria-hidden="true" />

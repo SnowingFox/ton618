@@ -10,6 +10,7 @@ import {
   type TurnAttachment,
 } from "@ton618/core";
 import { cn, useMarkdownEntityResolver } from "@ton618/ui";
+import { CHAT_CHIP_SIZE } from "../entities/entity-chip-styles";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { PersonAvatar } from "../automations/person-avatar";
 import { IssueEntityChip, IssueStatusGlyph, ThreadEntityChip } from "../entities/entity-chips";
@@ -161,7 +162,7 @@ function CaptainMention({ attachment, handle, fallback }: { attachment?: TurnAtt
   return (
     <ThreadEntityChip
       thread={{ id: captainId, code: captain?.code ?? attachment?.ref, title: name, isCaptain: true, status: captain?.status }}
-      className={CHIP_CLASS}
+      className={cn(CHIP_CLASS, CHAT_CHIP_SIZE)}
     >
       <span data-slot="mention-chip" data-mention-kind="captain" className="contents">
         <CaptainAvatar avatar={captain?.captainAvatar} name={name} seed={captainId} size={16} />
@@ -181,7 +182,7 @@ function ThreadMention({ attachment, handle, fallback }: { attachment?: TurnAtta
   const displayCode = resolved?.code || (code !== threadId ? code : "");
   const ref = resolved ?? { id: threadId, code: displayCode, title };
   return (
-    <ThreadEntityChip thread={ref} codeLabel={displayCode || undefined} className={CHIP_CLASS}>
+    <ThreadEntityChip thread={ref} codeLabel={displayCode || undefined} className={cn(CHIP_CLASS, CHAT_CHIP_SIZE)}>
       <span data-slot="mention-chip" data-mention-kind="thread" className="contents">
         <ThreadGlyph threadId={threadId} status={resolved?.status} size={14} className="shrink-0 text-muted-foreground-1" />
         {displayCode && (
@@ -215,7 +216,7 @@ function PRMention({ attachment, handle, fallback }: { attachment?: TurnAttachme
       : null;
   if (node) return <>{node}</>;
   return (
-    <span data-slot="mention-chip" data-mention-kind="pr" title={url || undefined} className={STATIC_CHIP_CLASS}>
+    <span data-slot="mention-chip" data-mention-kind="pr" title={url || undefined} className={cn(STATIC_CHIP_CLASS, CHAT_CHIP_SIZE)}>
       <GitPullRequest strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-1" />
       <span className={LABEL_CLASS}>{attachment?.name || (number !== undefined ? `#${number}` : fallback)}</span>
     </span>
@@ -229,7 +230,7 @@ function StaticMention({ kind, attachment }: { kind: string; attachment: TurnAtt
       data-slot="mention-chip"
       data-mention-kind={kind}
       title={attachment.path || attachment.ref || attachment.name}
-      className={STATIC_CHIP_CLASS}
+      className={cn(STATIC_CHIP_CLASS, CHAT_CHIP_SIZE)}
     >
       <MentionIcon kind={kind} attachment={attachment} />
       <span className={LABEL_CLASS}>{label}</span>

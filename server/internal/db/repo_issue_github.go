@@ -18,6 +18,12 @@ import (
 // Events are attributed to the system actor (name "GitHub"): created for a new issue, one event
 // per changed field on re-import.
 func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (protocol.Issue, error) {
+	return d.ImportGitHubIssue(ctx, issue, nil)
+}
+
+// ImportGitHubIssue checks an existing match under lock. Authorization of
+// the requested destination never grants access to a prior import.
+func (d *DB) ImportGitHubIssue(ctx context.Context, issue protocol.Issue, mayUpdate func(protocol.Issue) bool) (protocol.Issue, error) {
 	issue.GitHubIssueURL = strings.TrimSpace(issue.GitHubIssueURL)
 	if issue.GitHubIssueURL == "" {
 		return protocol.Issue{}, errors.New("github issue url is required")
@@ -50,15 +56,24 @@ func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (proto
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	now := time.Now().UTC()
+	args := []any{issue.WorkspaceID, issue.GitHubIssueURL}
+	visible := issueViewerSQL(ctx, &args)
 	existing, lookupErr := scanIssue(tx.QueryRow(ctx, `
-		SELECT `+issueSelectCols+`
-		FROM issues
-		WHERE workspace_id = $1 AND github_issue_url = $2
-		FOR UPDATE
-	`, issue.WorkspaceID, issue.GitHubIssueURL))
+		SELECT `+issueSelectColsAliased+`
+		FROM issues i
+		WHERE i.workspace_id = $1 AND i.github_issue_url = $2 AND `+visible+`
+		FOR UPDATE OF i
+	`, args...))
 
 	var saved protocol.Issue
 	if lookupErr == nil {
+		if existing.WorkstreamID != "" || (mayUpdate != nil && !mayUpdate(existing)) {
+			return protocol.Issue{}, ErrNotFound
+		}
+		if mayUpdate != nil {
+			// The upstream open/closed state seeds new imports only.
+			explicitStatus = ""
+		}
 		nextTitle := strings.TrimSpace(issue.Title)
 		if nextTitle == "" {
 			nextTitle = existing.Title
@@ -154,21 +169,17 @@ func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (proto
 				$13, $14, $15, $16, $16
 			)
 			ON CONFLICT (workspace_id, github_issue_url) WHERE github_issue_url <> ''
-			DO UPDATE SET
-				title = EXCLUDED.title,
-				description = EXCLUDED.description,
-				status = EXCLUDED.status,
-				labels = EXCLUDED.labels,
-				github_issue_number = CASE
-					WHEN EXCLUDED.github_issue_number > 0 THEN EXCLUDED.github_issue_number
-					ELSE issues.github_issue_number
-				END,
-				updated_at = EXCLUDED.updated_at
+			DO NOTHING
 			RETURNING `+issueSelectCols+`
 		`, issue.ID, wsID, nullableString(issue.ProjectID), nullableString(issue.CaptainID),
 			code, num, issue.Title, issue.Description, explicitStatus, explicitPriority,
 			nullableString(issue.ParentIssueID), nullableString(issue.AssignedThreadID),
 			labelsJSON, issue.GitHubIssueURL, issue.GitHubIssueNumber, now))
+		// The unique URL may be held by an invisible issue, a deleted room
+		// or a concurrent insert. Never update an unverified conflict.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return protocol.Issue{}, ErrNotFound
+		}
 		if err != nil {
 			return protocol.Issue{}, fmt.Errorf("insert github issue: %w", err)
 		}
@@ -181,11 +192,9 @@ func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (proto
 	}
 
 	w := newIssueEventWriter(tx, githubIssueActor, now)
-	switch {
-	case lookupErr == nil:
+	if lookupErr == nil {
 		err = emitIssueUpdateEventsTx(ctx, w, existing, saved)
-	case saved.ID == issue.ID:
-		// Inserted (not the ON CONFLICT path of a concurrent import).
+	} else {
 		err = emitIssueCreatedEventsTx(ctx, w, saved)
 	}
 	if err != nil {

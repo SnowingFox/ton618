@@ -151,12 +151,13 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := db.IssueFilter{
-		WorkspaceID: wsID,
-		ProjectID:   strings.TrimSpace(q.Get("projectId")),
-		CaptainID:   strings.TrimSpace(q.Get("captainId")),
-		Status:      statusRaw,
-		RootOnly:    strings.EqualFold(q.Get("rootOnly"), "true") || q.Get("rootOnly") == "1",
-		Query:       strings.TrimSpace(q.Get("q")),
+		OwnedWorkstreams: q.Get("ownedWorkstreams") == "true",
+		WorkspaceID:      wsID,
+		ProjectID:        strings.TrimSpace(q.Get("projectId")),
+		CaptainID:        strings.TrimSpace(q.Get("captainId")),
+		Status:           statusRaw,
+		RootOnly:         strings.EqualFold(q.Get("rootOnly"), "true") || q.Get("rootOnly") == "1",
+		Query:            strings.TrimSpace(q.Get("q")),
 	}
 	if filter.CaptainID != "" {
 		id, ok := s.resolveCaptainRef(r, filter.CaptainID)
@@ -975,31 +976,17 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	existingByURL := make(map[string]bool)
-	if existing, lErr := s.db.ListIssues(ctx, db.IssueFilter{WorkspaceID: wsID, ProjectID: proj.ID, Limit: 500}); lErr == nil {
-		for _, iss := range existing {
-			if iss.GitHubIssueURL != "" {
-				existingByURL[iss.GitHubIssueURL] = true
-			}
-		}
-	}
-
 	imported := make([]protocol.Issue, 0, len(ghIssues))
 	for _, ghIss := range ghIssues {
 		if wantNums != nil && !wantNums[ghIss.Number] {
 			continue
 		}
-		wasExisting := existingByURL[ghIss.URL]
-		var status protocol.IssueStatus
-		if !wasExisting {
-			if strings.EqualFold(ghIss.State, "closed") {
-				status = protocol.IssueStatusDone
-			} else {
-				status = protocol.IssueStatusTodo
-			}
+		wasExisting := false
+		status := protocol.IssueStatusTodo
+		if strings.EqualFold(ghIss.State, "closed") {
+			status = protocol.IssueStatusDone
 		}
-
-		saved, uErr := s.db.UpsertGitHubIssue(ctx, protocol.Issue{
+		saved, uErr := s.db.ImportGitHubIssue(ctx, protocol.Issue{
 			WorkspaceID:       wsID,
 			ProjectID:         proj.ID,
 			CaptainID:         captainID,
@@ -1009,6 +996,10 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 			Labels:            ghIss.Labels,
 			GitHubIssueURL:    ghIss.URL,
 			GitHubIssueNumber: ghIss.Number,
+		}, func(existing protocol.Issue) bool {
+			wasExisting = true
+			allowed, _ := s.canWriteIssue(r, existing)
+			return allowed
 		})
 		if uErr != nil {
 			handleDBError(w, uErr, "import github issue failed")
@@ -1016,10 +1007,10 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		}
 		if !wasExisting {
 			s.broadcastIssueEvent("issue.created", saved.ID, &saved)
-			existingByURL[saved.GitHubIssueURL] = true
 		} else {
 			s.broadcastIssueEvent("issue.updated", saved.ID, &saved)
 		}
+		s.redactInaccessibleIssue(ctx, auth.FromContext(ctx), &saved)
 		imported = append(imported, saved)
 	}
 

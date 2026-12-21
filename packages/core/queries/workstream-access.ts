@@ -1,0 +1,27 @@
+import type { QueryClient } from "@tanstack/react-query";
+import type { Issue, IssueDetail } from "../protocol/issues";
+import type { WorkstreamCard } from "../protocol/workstreams";
+import { queryKeys } from "./query-key-factory";
+
+// An id-only sharing notification may mean the viewer was removed. A normal
+// invalidation would leave stale details visible after the refetch returns 404.
+// Reset affected queries immediately, including events keyed by code or UUID.
+export function resetThreadIssueAccess(client: QueryClient, id: string): void {
+  const streams = client.getQueryData<WorkstreamCard[]>(queryKeys.workstreams.all);
+  const room = streams?.find((item) => item.id === id) ??
+    client.getQueryData<WorkstreamCard>(queryKeys.workstreams.detail(id));
+  const matches = (i: Issue) => i.workstreamId === id || i.captainId === id ||
+    i.assignedThreadId === id || i.links?.some((l) => l.threadId === id);
+  const linked = room ||
+    client.getQueriesData<Issue[]>({ queryKey: ["issues", "list"] })
+      .some(([, list]) => list?.some(matches)) ||
+    client.getQueriesData<IssueDetail>({ queryKey: ["issues", "detail"] })
+      .some(([, detail]) => detail && (matches(detail.issue) || detail.subIssues?.some(matches)));
+  if (!linked) return;
+  // Public parents can embed private children, counts and activity. Reset
+  // issue caches together so a parent never retains a revoked reference.
+  void client.resetQueries({ queryKey: queryKeys.issues.all });
+  void client.resetQueries({ queryKey: queryKeys.workstreams.all });
+  void client.resetQueries({ queryKey: queryKeys.threads.detail(id) });
+  void client.resetQueries({ queryKey: queryKeys.captains.all });
+}

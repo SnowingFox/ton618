@@ -4,11 +4,12 @@ description: Give a ton618 captain a Feishu or Lark identity so your team can me
 icon: MessageCircle
 ---
 
-A Lark (or Feishu) bot lets people work with one of your [captains](/docs/agent/bots) without leaving chat. They message it directly or @-mention it in a group; the captain does the work and answers in that chat. Each Feishu/Lark bot answers for exactly one captain; connect another one for each captain you want in chat.
+Use Lark or Feishu to message a [personal Captain](/docs/agent/bots) or reach a [Workstream](#workstream-group-bindings) from a group.
 
-<Callout title="Only captains can be connected to Lark">
-A Feishu/Lark bot binds to one **captain**. Plain threads, crew threads and subagents can't be connected. Lark messages are answered by the captain, but never in its main chat: each Lark conversation runs in an **integration thread** of its own (see [Conversations](#conversations)). The captain may start crew to do the work; crew never receive Lark messages directly, but can answer in the chat when given the conversation id (see [Replying from crew](#replying-from-crew)).
-</Callout>
+- **Personal Captain** — Connect a dedicated bot. Direct messages and group @mentions run in separate [integration threads](#conversations). The captain answers in the originating chat.
+- **Workstream** — One workspace bot can serve several rooms. Bind each group to one Workstream. Mentions appear in the Workstream’s shared chat.
+
+Plain threads, crew threads and subagents cannot connect directly. A captain can delegate work and give crew a conversation ID to [reply in the chat](#replying-from-crew).
 
 ton618 talks to Lark over Lark's **long connection** (a WebSocket ton618 opens), so there is no webhook or public callback URL to set up.
 
@@ -85,7 +86,7 @@ The server checks every message, in order: group chats allowed, account linked, 
 
 ## Workstream group bindings
 
-Workstreams use a workspace-level Lark bot. Connect it from the top-level **Workstreams** page with **Connect Lark bot** or **Use existing app**. One bot serves all Workstreams in the workspace. Add that bot to an existing Lark or Feishu group, then bind the group from the Workstream header **⋯** menu.
+One workspace bot can serve multiple [Workstreams](/docs/agent/workstreams#connect-one-lark-group). On **Workstreams**, select the Lark icon beside the tabs and choose **Connect Lark bot** or **Use existing app**. Add the bot to an existing Lark or Feishu group. In the group list, choose **Bind to…** and select its Workstream.
 
 <Screenshot src="workstreams-fl20-light.webp" alt="A Workstream chat with Lark-origin messages marked from Lark beside a large team conversation" caption="The Lark mark and from Lark label stay visible in the Workstream transcript." />
 <Screenshot src="workstreams-fl20-dark.webp" alt="The Workstream Lark-origin messages in dark mode" caption="The same Lark-bound conversation in dark mode." />

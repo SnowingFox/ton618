@@ -18,7 +18,6 @@ import type {
   BotStackResponse,
 } from "../protocol/fleet";
 import type {
-  CreateIssueInput,
   CreateIssueLinkInput,
   GitHubIssueSummary,
   Issue,
@@ -28,7 +27,6 @@ import type {
   IssueEventsFilter,
   IssueLink,
   ListIssuesParams,
-  UpdateIssueInput,
 } from "../protocol/issues";
 import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { queryKeys } from "./keys";
@@ -121,161 +119,7 @@ export function usePrefetchIssue() {
   );
 }
 
-function applyOptimisticIssuePatch(
-  prev: Issue,
-  patch: UpdateIssueInput,
-): Issue {
-  const next: Issue = { ...prev, updatedAt: new Date().toISOString() };
-  if (patch.title !== undefined) next.title = patch.title;
-  if (patch.description !== undefined) next.description = patch.description;
-  if (patch.status !== undefined) {
-    next.status = patch.status;
-    next.needsYou = patch.status === "needs_you";
-  }
-  if (patch.priority !== undefined) next.priority = patch.priority;
-  if (patch.parentIssueId !== undefined) {
-    next.parentIssueId = patch.parentIssueId ?? undefined;
-  }
-  if (patch.assignedThreadId !== undefined) {
-    next.assignedThreadId = patch.assignedThreadId ?? undefined;
-  }
-  if (patch.captainId !== undefined) {
-    next.captainId = patch.captainId ?? undefined;
-  }
-  if (patch.labels !== undefined) next.labels = patch.labels;
-  if (patch.dueAt !== undefined) next.dueAt = patch.dueAt ?? undefined;
-  return next;
-}
-
-function listParamsMatchCreatedIssue(
-  params: ListIssuesParams | undefined,
-  created: Issue,
-): boolean {
-  if (!params) return true;
-  if (params.captainId && created.captainId !== params.captainId) return false;
-  if (params.projectId && created.projectId !== params.projectId) return false;
-  if (params.parentIssueId && created.parentIssueId !== params.parentIssueId) {
-    return false;
-  }
-  if (params.rootOnly && created.parentIssueId) return false;
-  if (params.status && params.status !== "open" && created.status !== params.status) {
-    return false;
-  }
-  if (params.status === "open" && (created.status === "done" || created.status === "cancelled")) {
-    return false;
-  }
-  if (params.threadId && created.assignedThreadId !== params.threadId) return false;
-  if (params.assignee && created.assignedThreadId !== params.assignee) return false;
-  if (params.mentions) return false;
-  if (params.q?.trim()) return false;
-  return true;
-}
-
-export function useCreateIssue() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation<Issue, Error, CreateIssueInput>({
-    mutationFn: (input) => api.createIssue(input),
-    onSuccess: (created) => {
-      for (const [key, prev] of queryClient.getQueriesData<Issue[]>({
-        queryKey: ["issues", "list"],
-      })) {
-        if (!Array.isArray(prev)) continue;
-        const params = key[2] as ListIssuesParams | undefined;
-        if (!listParamsMatchCreatedIssue(params, created)) continue;
-        if (prev.some((item) => item.id === created.id)) continue;
-        queryClient.setQueryData<Issue[]>(key, [created, ...prev]);
-      }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
-    },
-  });
-}
-
-export function useUpdateIssue() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation<Issue, Error, { id: string; patch: UpdateIssueInput }>({
-    mutationFn: ({ id, patch }) => api.updateIssue(id, patch),
-    onMutate: async ({ id, patch }) => {
-      await queryClient.cancelQueries({ queryKey: ["issues", "list"] });
-      await queryClient.cancelQueries({ queryKey: ["issues", "detail"] });
-
-      queryClient.setQueriesData<Issue[]>(
-        { queryKey: ["issues", "list"] },
-        (prev) =>
-          Array.isArray(prev)
-            ? prev.map((item) =>
-                item.id === id || item.code === id
-                  ? applyOptimisticIssuePatch(item, patch)
-                  : item,
-              )
-            : prev,
-      );
-      queryClient.setQueriesData<IssueDetail>(
-        { queryKey: ["issues", "detail"] },
-        (prev) => {
-          if (!prev) return prev;
-          const matchesMain = prev.issue.id === id || prev.issue.code === id;
-          const hasSub = prev.subIssues.some(
-            (sub) => sub.id === id || sub.code === id,
-          );
-          if (!matchesMain && !hasSub) return prev;
-          return {
-            ...prev,
-            issue: matchesMain
-              ? applyOptimisticIssuePatch(prev.issue, patch)
-              : prev.issue,
-            subIssues: hasSub
-              ? prev.subIssues.map((sub) =>
-                  sub.id === id || sub.code === id
-                    ? applyOptimisticIssuePatch(sub, patch)
-                    : sub,
-                )
-              : prev.subIssues,
-          };
-        },
-      );
-    },
-    onError: () => {
-      // Refetch cleanly instead of restoring whole-cache snapshots that could clobber concurrent mutations.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
-    },
-    onSuccess: (updated, { id }) => {
-      queryClient.setQueriesData<IssueDetail>(
-        { queryKey: ["issues", "detail"] },
-        (prev) => {
-          if (!prev) return prev;
-          const matchesMain =
-            prev.issue.id === updated.id ||
-            prev.issue.id === id ||
-            prev.issue.code === updated.code ||
-            prev.issue.code === id;
-          const hasSub = prev.subIssues.some((sub) => sub.id === updated.id);
-          if (!matchesMain && !hasSub) return prev;
-          return {
-            ...prev,
-            issue: matchesMain ? { ...prev.issue, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou } : prev.issue,
-            subIssues: hasSub
-              ? prev.subIssues.map((sub) =>
-                  sub.id === updated.id ? { ...sub, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou } : sub,
-                )
-              : prev.subIssues,
-          };
-        },
-      );
-      queryClient.setQueriesData<Issue[]>(
-        { queryKey: ["issues", "list"] },
-        (prev) =>
-          Array.isArray(prev)
-            ? prev.map((item) =>
-                item.id === updated.id ? { ...item, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou } : item,
-              )
-            : prev,
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
-    },
-  });
-}
+export { useCreateIssue, useUpdateIssue } from "./issue-mutations";
 
 export function useDeleteIssue() {
   const api = useApi();

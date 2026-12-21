@@ -211,7 +211,7 @@ func TestIssueAsksLegacyNeedsYouFallbackAndDismissal(t *testing.T) {
 
 	// Answering the legacy issue works and restores in_progress (since it has an assigned thread).
 	userCtx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorUser, ID: db.DefaultUserID, Name: "Owner"})
-	res, err := store.AnswerIssueAsk(userCtx, db.DefaultWorkspaceID, legacy.ID, db.AnswerIssueAskInput{Answer: "Skip live R2 for now"})
+	res, err := store.AnswerIssueAsk(userCtx, db.DefaultWorkspaceID, legacy.ID, db.AnswerIssueAskInput{AskID: got.ActiveAsk.ID, Answer: "Skip live R2 for now"})
 	if err != nil {
 		t.Fatalf("AnswerIssueAsk legacy: %v", err)
 	}
@@ -234,5 +234,117 @@ func TestIssueAsksLegacyNeedsYouFallbackAndDismissal(t *testing.T) {
 	}
 	if patched.Status != protocol.IssueStatusDone || patched.ActiveAsk != nil {
 		t.Fatalf("manual status change must dismiss pending ask: %+v", patched)
+	}
+}
+
+func TestIssueAsksTitleOnlyRevision(t *testing.T) {
+	store := openIssuesTestStore(t)
+	ctx := db.WithIssueActor(context.Background(), db.IssueActor{Kind: protocol.IssueActorUser, ID: db.DefaultUserID})
+	iss, err := store.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID: db.DefaultWorkspaceID, Title: "Review changes", Status: protocol.IssueStatusNeedsYou,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteIssue(ctx, db.DefaultWorkspaceID, iss.ID) })
+	got, err := store.GetIssue(ctx, db.DefaultWorkspaceID, iss.ID)
+	if err != nil || got.ActiveAsk != nil {
+		t.Fatalf("expected title-only request: %+v, %v", got.ActiveAsk, err)
+	}
+	answer, err := store.AnswerIssueAsk(ctx, db.DefaultWorkspaceID, iss.ID, db.AnswerIssueAskInput{
+		AskID: "legacy:" + got.UpdatedAt, Answer: "Proceed",
+	})
+	if err != nil || answer.Ask.Question != iss.Title || answer.Issue.Status == protocol.IssueStatusNeedsYou {
+		t.Fatalf("title-only answer: %+v, %v", answer.Ask, err)
+	}
+}
+
+func TestIssueAsksLegacyRevision(t *testing.T) {
+	store := openIssuesTestStore(t)
+	ctx := context.Background()
+	iss, err := store.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID: db.DefaultWorkspaceID, Title: "Review", Status: protocol.IssueStatusNeedsYou,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteIssue(ctx, db.DefaultWorkspaceID, iss.ID) })
+	user := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorUser, ID: db.DefaultUserID})
+	add := func(text string) string {
+		t.Helper()
+		if _, err := store.AddIssueComment(ctx, protocol.IssueComment{
+			IssueID: iss.ID, AuthorKind: "bot", AuthorID: "captain", Body: text,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.GetIssue(ctx, db.DefaultWorkspaceID, iss.ID)
+		if err != nil || got.ActiveAsk == nil || !got.ActiveAsk.Legacy || got.ActiveAsk.ID == "" {
+			t.Fatalf("legacy ask not hydrated: %+v, %v", got, err)
+		}
+		return got.ActiveAsk.ID
+	}
+	original := add("Proceed?")
+	replacement := add("Proceed?")
+	if original == replacement {
+		t.Fatal("distinct comments shared a revision")
+	}
+	for _, stale := range []string{"", "legacy:" + iss.UpdatedAt, original} {
+		if _, err := store.AnswerIssueAsk(user, db.DefaultWorkspaceID, iss.ID, db.AnswerIssueAskInput{
+			AskID: stale, Answer: "Yes",
+		}); !errors.Is(err, db.ErrAskConflict) {
+			t.Fatalf("stale revision %q returned %v", stale, err)
+		}
+	}
+	if _, err := store.AnswerIssueAsk(user, db.DefaultWorkspaceID, iss.ID, db.AnswerIssueAskInput{
+		AskID: replacement, Answer: "No",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCaptainCrewGateIDs(t *testing.T) {
+	store := openIssuesTestStore(t)
+	ctx := context.Background()
+	create := func(captain string) protocol.Thread {
+		t.Helper()
+		thread, err := store.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "Review",
+			Harness: protocol.HarnessClaudeCode, IsCaptain: captain == "", CaptainID: captain,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(ctx, thread.ID) })
+		return thread
+	}
+	captain := create("")
+	crew := create(captain.ID)
+	turn, err := store.CreateTurn(ctx, protocol.TurnRecord{
+		ThreadID: crew.ID, UserID: db.DefaultUserID, Harness: protocol.HarnessClaudeCode,
+		UserMessage: "Check", Status: protocol.TurnStatusRunning,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateThreadStatus(ctx, crew.ID, protocol.ThreadStatusAwaitingApproval); err != nil {
+		t.Fatal(err)
+	}
+	block := protocol.ChatBlock{ID: uuid.NewString(), ThreadID: crew.ID, TurnID: turn.ID, Kind: protocol.BlockKindApproval, Seq: 1}
+	for _, id := range []string{"first", "second", ""} {
+		block.ApprovalID, block.Status = id, "pending"
+		if id == "" {
+			block.Status = "approved"
+		}
+		if _, err := store.UpsertBlock(ctx, block); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := store.ListThreads(ctx, db.ThreadFilter{CaptainID: captain.ID})
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("crew: %+v %v", rows, err)
+		}
+		got := rows[0].PendingGateIDs
+		if (id == "" && len(got) != 0) || (id != "" && (len(got) != 1 || got[0] != block.ID+":"+id)) {
+			t.Fatalf("gate %q returned %v", id, got)
+		}
 	}
 }

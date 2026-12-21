@@ -103,6 +103,22 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 }
 
 func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thread, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.Thread{}, fmt.Errorf("begin create thread tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	created, err := insertThreadTx(ctx, tx, t)
+	if err != nil {
+		return protocol.Thread{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.Thread{}, fmt.Errorf("commit create thread tx: %w", err)
+	}
+	return created, nil
+}
+
+func insertThreadTx(ctx context.Context, tx pgx.Tx, t protocol.Thread) (protocol.Thread, error) {
 	if t.ID == "" {
 		t.ID = uuid.NewString()
 	}
@@ -161,12 +177,6 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		}
 	}
 
-	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return protocol.Thread{}, fmt.Errorf("begin create thread tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	t.Code = strings.TrimSpace(t.Code)
 	if t.Code == "" {
 		var threadNum int
@@ -212,9 +222,6 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		normalizeCaptainKind(t.IsCaptain, t.CaptainKind)))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return protocol.Thread{}, fmt.Errorf("commit create thread tx: %w", err)
 	}
 	return created, nil
 }
@@ -269,7 +276,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		SELECT `+threadSelectCols+`
 		FROM threads
 		WHERE workspace_id = $1
-			AND ($14 OR visibility = 'workspace' OR ($11 <> '' AND (created_by_user_id = $11 OR $11 = ANY(editor_user_ids))))
+			AND ($14 OR visibility = 'workspace' OR (created_by_user_id IS NOT NULL AND $11 <> '' AND (created_by_user_id = $11 OR $11 = ANY(editor_user_ids))))
 			AND ($2 = '' OR project_id = $2)
 			AND ($3 = '' OR target_id = $3)
 			AND ($4 = '' OR status = $4)
@@ -305,7 +312,15 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if f.CaptainID != "" {
+		if err := d.hydrateCrewGateIDs(ctx, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // ListThreadIDsInDir returns ids of non-archived threads on targetID whose effective working

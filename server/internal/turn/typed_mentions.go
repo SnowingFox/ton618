@@ -165,9 +165,17 @@ func ResolveTypedMentions(
 				ID: "captain:" + hit.ID, Kind: "captain", Name: hit.Title, Ref: firstNonEmptyString(hit.Code, hit.ID), Token: tm.Token(),
 			})
 		case "issue":
-			iss, err := store.GetIssue(ctx, workspaceID, tm.Value)
+			iss, err := store.GetIssue(db.WithIssueViewer(ctx, viewerUserID, ""), workspaceID, tm.Value)
 			if err != nil {
 				continue
+			}
+			// A typed reference confers no access. Resolve the current audience,
+			// including removals since an earlier turn in this conversation.
+			if owner := firstNonEmptyString(iss.WorkstreamID, iss.CaptainID, iss.AssignedThreadID); owner != "" {
+				th, err := store.GetThreadByIDOrCode(ctx, workspaceID, owner)
+				if err != nil || th.ID != owner || !threadVisibleTo(th, viewerUserID) {
+					continue
+				}
 			}
 			out = append(out, protocol.TurnAttachment{
 				ID: "issue:" + iss.ID, Kind: "issue", Name: iss.Title, Ref: firstNonEmptyString(iss.Code, iss.ID), Token: tm.Token(),
