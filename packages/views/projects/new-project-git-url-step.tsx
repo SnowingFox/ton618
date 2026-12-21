@@ -29,6 +29,8 @@ export interface GitUrlCreatePayload {
   repoUrl: string;
   name: string;
   defaultBranch?: string;
+  /** False when Cloud readiness was denied, SSH-only, or unverified (M5). */
+  cloudReady?: boolean;
 }
 
 export interface GitUrlStepProps {
@@ -105,6 +107,7 @@ export function GitUrlStep({
 
   const seqRef = React.useRef(0);
   const abortRef = React.useRef<AbortController | null>(null);
+  const inFlightUrlRef = React.useRef<string | null>(null);
   const currentUrlRef = React.useRef(valid);
   currentUrlRef.current = valid;
   const currentOriginRef = React.useRef(origin);
@@ -125,6 +128,7 @@ export function GitUrlStep({
   const cancelInFlight = React.useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    inFlightUrlRef.current = null;
   }, []);
 
   // Abort any in-flight probe on unmount (M2).
@@ -140,18 +144,24 @@ export function GitUrlStep({
   }
 
   const runProbe = React.useCallback(
-    (url: string) => {
+    (url: string, opts?: { force?: boolean }) => {
       const targetOrigin = canonicalGitOrigin(url);
       if (!targetOrigin) return;
+      // Avoid repeating an identical in-flight check unless explicitly forced (L5).
+      if (!opts?.force && inFlightUrlRef.current === url) return;
       cancelInFlight();
       const controller = new AbortController();
       abortRef.current = controller;
+      inFlightUrlRef.current = url;
       const seq = ++seqRef.current;
       setProbeTransportErr(null);
       probeMutateRef.current(
         { repoUrl: url, signal: controller.signal },
         {
           onSuccess: (res) => {
+            if (inFlightUrlRef.current === url && seqRef.current === seq) {
+              inFlightUrlRef.current = null;
+            }
             if (
               seqRef.current !== seq ||
               currentUrlRef.current !== url ||
@@ -168,6 +178,9 @@ export function GitUrlStep({
             }
           },
           onError: (err) => {
+            if (inFlightUrlRef.current === url && seqRef.current === seq) {
+              inFlightUrlRef.current = null;
+            }
             if (
               isAbortError(err) ||
               seqRef.current !== seq ||
@@ -188,7 +201,7 @@ export function GitUrlStep({
   );
 
   React.useEffect(() => {
-    if (!debouncedValid) {
+    if (!valid) {
       seqRef.current += 1;
       cancelInFlight();
       setProbe(null);
@@ -196,6 +209,10 @@ export function GitUrlStep({
       setProbeOrigin(null);
       setProbeTransportErr(null);
       setCredOverride(null);
+      return;
+    }
+    // L5: never re-probe a stale debounced URL after the user already changed input or ran a manual Check.
+    if (!debouncedValid || debouncedValid !== valid) {
       return;
     }
     const debouncedOrigin = canonicalGitOrigin(debouncedValid);
@@ -217,6 +234,7 @@ export function GitUrlStep({
     probeTransportErr,
     probeUrl,
     runProbe,
+    valid,
   ]);
 
   const effectiveName = (
@@ -249,6 +267,7 @@ export function GitUrlStep({
       repoUrl: valid,
       name: effectiveName,
       defaultBranch: activeProbe?.defaultBranch || undefined,
+      cloudReady: activeProbe?.status === "ok" ? activeProbe.cloudReady !== false : false,
     });
   };
 
@@ -334,7 +353,10 @@ export function GitUrlStep({
                 size="xs"
                 variant="outline"
                 disabled={probing || reProbing}
-                onClick={() => runProbe(valid)}
+                onClick={() => {
+                  const latest = currentUrlRef.current;
+                  if (latest) runProbe(latest, { force: true });
+                }}
               >
                 {probing || reProbing ? (
                   <DotGridLoader size={9} label="Checking repository" />

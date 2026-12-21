@@ -215,9 +215,14 @@ describe("composer project ↔ machine", () => {
     expect(targetForPickedProject(folder, { onCloud: true }, CLOUD)).toBe("tgt-a");
   });
 
-  test("switches to the primary machine, or cloud for a cloud project", () => {
+  test("switches to the primary machine, or cloud for a cloud-ready project; preserves device for SSH and device-only projects (M5)", () => {
     expect(targetForPickedProject(repo, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe("tgt-a");
     expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe(CLOUD);
+    // M5: targetless SSH project and device-only HTTPS project (cloudReady: false) NEVER switch a selected device to Cloud.
+    const sshProj = { targetId: "", cwd: "", repoUrl: "git@git.example.org:acme/private.git" };
+    expect(locationSummary(sshProj, () => undefined)).toBe("Device (SSH)");
+    expect(targetForPickedProject(sshProj, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBeNull();
+    expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD, { cloudReady: false })).toBeNull();
   });
 
   test("thread cwd: a repo project off its primary sends none; folders send their path", () => {

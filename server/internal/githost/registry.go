@@ -179,7 +179,12 @@ func (r *Registry) Detect(ctx context.Context, workspaceID, userID, repoURL stri
 		}
 	}
 	if probe && res.Ref.HostKind != HostGitHub {
-		pr, perr := r.gitlab.ProbeHost(ctx, ref.Host, savedTok, savedKind)
+		// M2b: never send a plain/generic HTTPS Git token to GitLab's /api/v4/version endpoint.
+		probeTok := ""
+		if res.Ref.HostKind == HostGitLab {
+			probeTok = savedTok
+		}
+		pr, perr := r.gitlab.ProbeHost(ctx, ref.Host, probeTok, savedKind)
 		if perr != nil {
 			if errors.Is(perr, ErrBlockedHost) {
 				return DetectResult{}, perr

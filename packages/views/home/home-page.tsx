@@ -336,20 +336,14 @@ export function HomePage(): React.JSX.Element {
     selectedModelEntry?.routeKind,
   );
 
-  const handleSelectProject = (project: Project | null) => {
+  const handleSelectProject = (project: Project | null, meta?: { cloudReady?: boolean }) => {
     if (!project) {
       setSelectedProjectId(null);
       setSelectedBranch(null);
       return;
     }
     setSelectedProjectId(project.id);
-    // Keep the place when the project already lives there; otherwise its home device
-    // (a cloud project runs in the cloud).
-    const next = targetForPickedProject(
-      project,
-      { onCloud: isCloudAuto, targetId: activeTarget?.id },
-      CLOUD_AUTO_TARGET_ID,
-    );
+    const next = targetForPickedProject(project, { onCloud: isCloudAuto, targetId: activeTarget?.id }, CLOUD_AUTO_TARGET_ID, { cloudReady: meta?.cloudReady, fallbackDeviceId: defaultLocalTarget?.id });
     if (next) setSelectedTargetId(next);
     setSelectedBranch(project.defaultBranch ?? null);
     if (project.defaultHarness) {
@@ -946,7 +940,7 @@ export function HomePage(): React.JSX.Element {
         open={addProjectOpen}
         onOpenChange={setAddProjectOpen}
         defaultTargetId={activeTarget?.id ?? defaultLocalTarget?.id}
-        onCreated={(project) => handleSelectProject(project)}
+        onCreated={(project, meta) => handleSelectProject(project, meta)}
       />
 
       <FundingSheet

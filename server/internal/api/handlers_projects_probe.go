@@ -174,7 +174,7 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 	ctx, cancel := context.WithTimeout(r.Context(), gitURLProbeTimeout)
 	defer cancel()
 
-	credUser, credSecret, tokenAllowsSandbox := s.lookupProbeCredential(ctx, wsID, uid, humanSession, &ref, &resp)
+	credUser, credSecret, tokenAllowsSandbox, savedTokenKind := s.lookupProbeCredential(ctx, wsID, uid, humanSession, &ref, &resp)
 
 	httpResp, err := s.doSmartHTTPInfoRefs(ctx, reg, ref, credUser, credSecret)
 	if err != nil {
@@ -187,6 +187,7 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 	}
 	defer httpResp.Body.Close()
 
+	// Response headers are display hints only; never escalate a generic credential into GitLab API calls (M2b).
 	if resp.HostKind == "generic" && looksLikeGitLabHeaders(httpResp.Header) {
 		resp.HostKind = "gitlab"
 	}
@@ -216,7 +217,7 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 		}
 		branch = sanitizeProbeDefaultBranch(branch, credUser, credSecret)
 		if branch == "" {
-			fb := s.fallbackProbeDefaultBranch(ctx, wsID, uid, humanSession, ref, resp.HostKind)
+			fb := s.fallbackProbeDefaultBranch(ctx, wsID, uid, humanSession, ref, resp.HostKind, savedTokenKind)
 			branch = sanitizeProbeDefaultBranch(fb, credUser, credSecret)
 		}
 		resp.Status = "ok"
@@ -323,47 +324,47 @@ func (s *Server) lookupProbeCredential(
 	humanSession bool,
 	ref *githost.RepoRef,
 	resp *ProjectGitURLProbeResponse,
-) (username, secret string, allowsSandbox bool) {
+) (username, secret string, allowsSandbox bool, savedKind githost.HostKind) {
 	if !humanSession {
-		return "", "", false
+		return "", "", false, ""
 	}
 	// M1: mint/attach a GitHub App token ONLY for the exact canonical https://github.com origin
 	// (default port 443; never nondefault ports like github.com:8443).
 	if ref.HostKind == githost.HostGitHub {
 		if ref.Scheme != "https" || ref.Host != "github.com" {
-			return "", "", false
+			return "", "", false, ""
 		}
 		if s.github != nil && s.github.Configured(ctx) {
 			if inst, err := s.github.InstallationForRepo(ctx, wsID, ref.RepoPath); err == nil {
 				if tok, _, terr := s.github.RepoToken(ctx, wsID, ref.RepoPath, false); terr == nil && strings.TrimSpace(tok.Value) != "" {
 					resp.HasSavedToken = true
 					resp.AccountLogin = inst.AccountLogin
-					return "x-access-token", tok.Value, true
+					return "x-access-token", tok.Value, true, githost.HostGitHub
 				}
 			}
 		}
-		return "", "", false
+		return "", "", false, ""
 	}
 	if s.db == nil || uid == "" {
-		return "", "", false
+		return "", "", false, ""
 	}
 	row, err := s.db.GetUserGitHostToken(ctx, uid, ref.Host)
 	if err != nil {
-		return "", "", false
+		return "", "", false, ""
 	}
 	if row.HostKind != "" {
 		ref.HostKind = githost.HostKind(row.HostKind)
 		resp.HostKind = probeHostKindString(ref.HostKind)
 	}
 	if row.ExpiresAt != nil && time.Now().UTC().After(*row.ExpiresAt) {
-		return "", "", false
+		return "", "", false, ""
 	}
 	if strings.TrimSpace(row.AccessToken) == "" {
-		return "", "", false
+		return "", "", false, ""
 	}
 	resp.HasSavedToken = true
 	resp.AccountLogin = row.AccountLogin
-	return githost.GitUsernameFor(githost.TokenKind(row.TokenKind), row.GitUsername), row.AccessToken, row.AllowSandbox
+	return githost.GitUsernameFor(githost.TokenKind(row.TokenKind), row.GitUsername), row.AccessToken, row.AllowSandbox, githost.HostKind(row.HostKind)
 }
 
 // maybeRefineGenericHostKind performs strictly UNAUTHENTICATED GitLab API v4 detection so a
@@ -381,7 +382,10 @@ func (s *Server) maybeRefineGenericHostKind(ctx context.Context, ref *githost.Re
 	}
 }
 
-func (s *Server) fallbackProbeDefaultBranch(ctx context.Context, wsID, uid string, humanSession bool, ref githost.RepoRef, hostKind string) string {
+// fallbackProbeDefaultBranch fetches defaultBranch from provider metadata ONLY when the saved
+// credential explicitly matches that provider (or anonymously when no credential is saved), so a
+// generic HTTPS Git token is never sent to GitLab project APIs (M2b).
+func (s *Server) fallbackProbeDefaultBranch(ctx context.Context, wsID, uid string, humanSession bool, ref githost.RepoRef, hostKind string, savedKind githost.HostKind) string {
 	if hostKind == "github" && humanSession && ref.Scheme == "https" && ref.Host == "github.com" &&
 		s.github != nil && s.appRepoReady(ctx, wsID, ref.RepoPath) {
 		if info, err := s.github.RepoInfo(ctx, wsID, ref.RepoPath); err == nil {
@@ -390,16 +394,85 @@ func (s *Server) fallbackProbeDefaultBranch(ctx context.Context, wsID, uid strin
 		return ""
 	}
 	if hostKind == "gitlab" && humanSession {
+		// M2b: if the user explicitly saved a plain/generic Git token for this host, never send it
+		// to GitLab REST APIs — only call GitLab RepoInfo for explicit GitLab credentials or anonymously.
+		if savedKind == githost.HostGeneric {
+			return ""
+		}
 		authCtx := githost.AuthContext{
 			WorkspaceID:    wsID,
-			ActingUserID:   uid,
 			AllowAnonymous: true,
+		}
+		if savedKind == githost.HostGitLab {
+			authCtx.ActingUserID = uid
 		}
 		if info, err := s.gitHostRegistry().GitLab().RepoInfo(ctx, ref, authCtx); err == nil {
 			return strings.TrimSpace(info.DefaultBranch)
 		}
 	}
 	return ""
+}
+
+// enrichGitLabProjectMetadata performs bounded, rate-limited, H1-sanitized optional GitLab
+// RepoInfo lookup during POST /api/projects (H1, M2a, M2b).
+func (s *Server) enrichGitLabProjectMetadata(
+	ctx context.Context,
+	r *http.Request,
+	ref githost.RepoRef,
+	prov githost.Provider,
+	authCtx githost.AuthContext,
+	allowCloneURLRewrite bool,
+	repoURL *string,
+	defaultBranch *string,
+) {
+	if prov == nil || ref.HostKind != githost.HostGitLab {
+		return
+	}
+	reg := s.gitHostRegistry()
+	if !reg.Policy().AllowsProbePort(ref.Host) {
+		return
+	}
+	uid := s.callerUserID(r)
+	principalKey := "local-owner"
+	if uid != "" {
+		principalKey = "user:" + uid
+	}
+	release, _, _, ok := s.getProbeLimiter().acquire(principalKey)
+	if !ok {
+		return
+	}
+	defer release()
+
+	// Look up the caller's saved GitLab credential (if any) for full H1 credential-encoding redaction.
+	var credUser, credSecret string
+	if s.db != nil && uid != "" {
+		if row, err := s.db.GetUserGitHostToken(ctx, uid, ref.Host); err == nil &&
+			githost.HostKind(row.HostKind) != githost.HostGeneric &&
+			(row.ExpiresAt == nil || !time.Now().UTC().After(*row.ExpiresAt)) {
+			credUser = githost.GitUsernameFor(githost.TokenKind(row.TokenKind), row.GitUsername)
+			credSecret = row.AccessToken
+		}
+	}
+
+	mctx, cancel := context.WithTimeout(ctx, gitURLProbeTimeout)
+	defer cancel()
+	info, err := prov.RepoInfo(mctx, ref, authCtx)
+	if err != nil {
+		return
+	}
+	if allowCloneURLRewrite && info.CloneURL != "" && !githost.ContainsCredentialEncoding(info.CloneURL, credUser, credSecret) {
+		if parsed, perr := githost.ParseURL(info.CloneURL); perr == nil &&
+			parsed.Scheme == "https" &&
+			strings.EqualFold(parsed.Host, ref.Host) &&
+			strings.EqualFold(parsed.RepoPath, ref.RepoPath) {
+			*repoURL = parsed.HTTPSURL
+		}
+	}
+	if *defaultBranch == "" && info.DefaultBranch != "" {
+		if safe := githost.SanitizeBranchRef(info.DefaultBranch, credUser, credSecret); safe != "" {
+			*defaultBranch = safe
+		}
+	}
 }
 
 func probeAuthRequiredMessage(host, hostKind string, hasSavedToken bool) string {

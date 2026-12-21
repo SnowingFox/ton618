@@ -435,13 +435,21 @@ export function locationOnTarget(
   return projectLocations(project).find((l) => l.targetId === targetId);
 }
 
+/** True when a repository URL uses SSH (`ssh://…` or SCP `git@host:path`), which runs on devices rather than Cloud. */
+export function isSSHRepoUrl(raw: string | undefined): boolean {
+  const s = raw?.trim();
+  if (!s) return false;
+  return /^ssh:\/\//i.test(s) || /^[\w.-]+@[\w.-]+:/.test(s);
+}
+
 export function isCloudProject(project: Pick<Project, "targetId" | "repoUrl">): boolean {
-  return !project.targetId && Boolean(project.repoUrl?.trim());
+  const url = project.repoUrl?.trim();
+  return !project.targetId && Boolean(url) && !isSSHRepoUrl(url);
 }
 
 /**
- * One line for where a project lives: "Cloud", "MacBook · ~/dev/web", "2 machines" (the hover
- * lists them), "No machine".
+ * One line for where a project lives: "Cloud", "Device (SSH)", "MacBook · ~/dev/web",
+ * "2 machines" (the hover lists them), "No machine".
  */
 export function locationSummary(
   project: ProjectWithLocations & Pick<Project, "repoUrl">,
@@ -449,7 +457,11 @@ export function locationSummary(
 ): string {
   const locs = projectLocations(project);
   const cloud = isCloudProject(project);
-  if (locs.length === 0) return cloud ? "Cloud" : "No machine";
+  if (locs.length === 0) {
+    if (cloud) return "Cloud";
+    if (!project.targetId && isSSHRepoUrl(project.repoUrl)) return "Device (SSH)";
+    return "No machine";
+  }
   if (locs.length === 1 && !cloud) {
     const l = locs[0]!;
     const name = targetName(l.targetId) ?? "Machine";
@@ -467,18 +479,27 @@ export function locationSummary(
 /**
  * Picking a project in the composer: keep the machine when the project already lives there (or
  * the run is on cloud / a cloud machine); otherwise switch to the project's primary machine, or
- * to cloud for a cloud project. Returns the target to select, or null to keep the current one.
+ * to cloud for a cloud-ready project. Device-only projects (SSH remotes or private repos whose
+ * saved token does not authorize Cloud, M5) NEVER switch a user's selected device over to Cloud.
+ * Returns the target to select, or null to keep the current one.
  */
 export function targetForPickedProject(
   project: ProjectWithLocations & Pick<Project, "repoUrl">,
   current: { onCloud: boolean; targetId?: string | null },
   cloudTargetId: string,
+  opts?: { cloudReady?: boolean; fallbackDeviceId?: string },
 ): string | null {
-  // Cloud stays a deliberate choice, except for a project with no repository: a folder lives
-  // only on its machines, so it moves to one of them.
-  if (current.onCloud && project.repoUrl?.trim()) return null;
+  const deviceOnly = isSSHRepoUrl(project.repoUrl) || opts?.cloudReady === false;
+  // Cloud stays a deliberate choice for cloud-ready repo projects, except for folder-only or
+  // device-only projects which belong on a device.
+  if (current.onCloud && project.repoUrl?.trim() && !deviceOnly) return null;
   if (!current.onCloud && current.targetId && locationOnTarget(project, current.targetId)) return null;
   if (project.targetId) return project.targetId;
+  if (deviceOnly) {
+    // Keep the user's selected device; only pick a known device location or fallback device when on Cloud.
+    if (!current.onCloud && current.targetId) return null;
+    return projectLocations(project)[0]?.targetId ?? opts?.fallbackDeviceId ?? null;
+  }
   if (isCloudProject(project)) return cloudTargetId;
   return projectLocations(project)[0]?.targetId ?? null;
 }

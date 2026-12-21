@@ -25,10 +25,12 @@ func TestSanitizeSetupDetailScrubsSecretsAndPathsM10(t *testing.T) {
 		t.Fatalf("expected [REDACTED] marker in %q", got)
 	}
 
-	// 2. Setup command head scrubs inline secret assignments.
-	cmd := sanitizeSetupCommand("API_TOKEN=my-secret-xyz npm install", "my-secret-xyz")
-	if strings.Contains(cmd, "my-secret-xyz") {
-		t.Fatalf("M10 regression: setup command leaked secret: %q", cmd)
+	// 2. Setup command head scrubs unquoted, single-quoted, double-quoted env assignments & flag secrets (M10).
+	cmd := sanitizeSetupCommand(`API_TOKEN="quoted secret 1" DB_PASS='single secret 2' curl -H "X-Api-Key: hdr-secret-3" --password flag-secret-4 -u alice:basic-secret-5`)
+	for _, leaked := range []string{"quoted secret 1", "single secret 2", "hdr-secret-3", "flag-secret-4", "basic-secret-5"} {
+		if strings.Contains(cmd, leaked) {
+			t.Fatalf("M10 regression: sanitized command leaked %q in %q", leaked, cmd)
+		}
 	}
 
 	// 3. Raw sync error maps to safe public message without raw path/secret detail.

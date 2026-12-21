@@ -56,6 +56,10 @@ function isBlockedHostError(err: unknown): boolean {
 
 function isAllowlistEligibleBlockedError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
+  const details = (err as { details?: { allowlistEligible?: boolean } }).details;
+  if (typeof details?.allowlistEligible === "boolean") {
+    return details.allowlistEligible;
+  }
   const msg = (err as { message?: string }).message ?? "";
   return /TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS/.test(msg);
 }

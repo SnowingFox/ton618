@@ -108,25 +108,40 @@ func (s *Service) EnsureHarness(ctx context.Context, st *Started, harness string
 	return out, nil
 }
 
-// harnessScript finds bin (PATH, /usr/local/bin, npm's global bin), else installs it with
-// install and checks it runs. Prints "present" or "installed"; exit 4 = no npm, 5 = install
-// failed, 6 = installed but not runnable.
+// harnessScript finds bin and verifies it actually runs under the sandbox agent execution user
+// (not merely root), else installs it globally and verifies execution under that user (L2).
+// Prints "present" or "installed"; exit 4 = no npm, 5 = install failed, 6 = installed but not runnable.
 func harnessScript(bin, install string) string {
-	return `find_bin() {
-  if command -v ` + bin + ` >/dev/null 2>&1; then return 0; fi
-  if [ -f /usr/local/bin/` + bin + ` ] && [ -x /usr/local/bin/` + bin + ` ]; then return 0; fi
-  if [ -f "$HOME/.local/bin/` + bin + `" ] && [ -x "$HOME/.local/bin/` + bin + `" ]; then
-    ln -sf "$HOME/.local/bin/` + bin + `" /usr/local/bin/` + bin + ` && [ -f /usr/local/bin/` + bin + ` ] && [ -x /usr/local/bin/` + bin + ` ] && return 0
+	return `u=$(getent passwd 1000 | cut -d: -f1 || true); [ -n "$u" ] || u=user
+run_as_agent() {
+  if [ "$(id -u)" = "0" ] && id "$u" >/dev/null 2>&1; then
+    su -s /bin/sh "$u" -c "$1" >/dev/null 2>&1
+  else
+    sh -c "$1" >/dev/null 2>&1
   fi
+}
+check_runnable() {
+  run_as_agent 'PATH="$HOME/.local/bin:/usr/local/bin:$PATH"; command -v ` + bin + ` >/dev/null 2>&1 && ` + bin + ` --version >/dev/null 2>&1'
+}
+find_bin() {
+  if check_runnable; then return 0; fi
+  for cand in /usr/local/bin/` + bin + ` "$HOME/.local/bin/` + bin + `"; do
+    if [ -f "$cand" ] && [ -x "$cand" ]; then
+      if [ "$cand" != "/usr/local/bin/` + bin + `" ]; then
+        ln -sf "$cand" /usr/local/bin/` + bin + ` || continue
+      fi
+      check_runnable && return 0
+    fi
+  done
   p=$(npm prefix -g 2>/dev/null) && [ -f "$p/bin/` + bin + `" ] && [ -x "$p/bin/` + bin + `" ] && {
-    ln -sf "$p/bin/` + bin + `" /usr/local/bin/` + bin + ` && [ -f /usr/local/bin/` + bin + ` ] && [ -x /usr/local/bin/` + bin + ` ] && return 0
+    ln -sf "$p/bin/` + bin + `" /usr/local/bin/` + bin + ` && check_runnable && return 0
   }
   return 1
 }
 if find_bin; then echo present; exit 0; fi
 command -v npm >/dev/null 2>&1 || { echo "npm is not in this template" >&2; exit 4; }
 ` + install + ` >/tmp/ton618-harness-install.log 2>&1 || { tail -n 5 /tmp/ton618-harness-install.log >&2; exit 5; }
-find_bin || { echo "` + bin + ` is not on PATH after the install" >&2; exit 6; }
+find_bin || { echo "` + bin + ` is not runnable as $u after the install" >&2; exit 6; }
 echo installed`
 }
 

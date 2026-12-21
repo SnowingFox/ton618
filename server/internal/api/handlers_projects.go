@@ -238,16 +238,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 				if in.Clone || ref.Scheme == "https" {
 					repoURL = ref.HTTPSURL
 				}
-				if prov != nil && ref.HostKind == githost.HostGitLab {
-					if info, ierr := prov.RepoInfo(ctx, ref, authCtx); ierr == nil {
-						if info.CloneURL != "" && (in.Clone || ref.Scheme == "https") {
-							repoURL = info.CloneURL
-						}
-						if defaultBranch == "" && info.DefaultBranch != "" {
-							defaultBranch = info.DefaultBranch
-						}
-					}
-				}
+				s.enrichGitLabProjectMetadata(ctx, r, ref, prov, authCtx, in.Clone || ref.Scheme == "https", &repoURL, &defaultBranch)
 			}
 		}
 		cwd = ""
@@ -291,6 +282,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		cwd = made
 	}
 
+	clonedFresh := false
 	if !cloud && repoURL != "" {
 		shouldClone := in.Clone
 		if !shouldClone && execTarget != nil {
@@ -321,12 +313,14 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			cwd = clonedPath
+			clonedFresh = true
 		}
 	}
 
 	// New existing-folder machine projects must verify every canonical path (primary + extras) as
-	// a real Git repository root on the authorized target, failing closed if unavailable (M6).
-	isNewExistingFolderProject := !cloud && !in.Empty && repoURL == ""
+	// a real Git repository root on the authorized target, independent of repoUrl, failing closed
+	// if unavailable (M6).
+	isNewExistingFolderProject := !cloud && !in.Empty && !clonedFresh
 	if isNewExistingFolderProject {
 		resolvedCwd, ok := verifyPrimaryGitFolderForCreate(ctx, w, execTarget, cwd)
 		if !ok {

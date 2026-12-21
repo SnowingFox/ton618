@@ -226,7 +226,13 @@ func (l *LocalTarget) buildCmdWithEnv(req ExecRequest, env []string, resolvedPat
 	if cwd := l.resolveCwd(req.Cwd); cwd != "" {
 		cmd.Dir = cwd
 	}
-	cmd.Env = env
+	// M8a: for non-shell commands (including `/usr/bin/env <runtime>` scripts), pass the exact same
+	// trusted absolute-only PATH to the child so `env` can never execute a relative binary from cwd.
+	if !req.Shell {
+		cmd.Env = withTrustedAbsolutePathEnv(env, runtime.GOOS)
+	} else {
+		cmd.Env = env
+	}
 	ConfigureProcessGroup(cmd)
 	return cmd
 }
@@ -283,7 +289,7 @@ func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResul
 	if req.Shell {
 		startOne("")
 	} else {
-		sawAny := visitCommandCandidates(req.Command, extractEnvVar(env, "PATH"), startOne)
+		sawAny := visitCommandCandidatesWithDir(req.Command, extractEnvVar(env, "PATH"), cwd, startOne)
 		if !sawAny && lastErr == nil {
 			lastErr = l.missingCommandErr(req)
 		}
@@ -323,7 +329,8 @@ func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResul
 func (l *LocalTarget) ExecStream(ctx context.Context, req ExecRequest) (*StreamProcess, error) {
 	// A missing cmd.Dir makes exec report "fork/exec <binary>: no such file or directory", which
 	// reads as a missing program (TON-209): say which directory is missing instead.
-	if err := checkWorkDir(l.resolveCwd(req.Cwd)); err != nil {
+	cwd := l.resolveCwd(req.Cwd)
+	if err := checkWorkDir(cwd); err != nil {
 		return nil, err
 	}
 	env := l.buildEnv(req.Env)
@@ -347,7 +354,7 @@ func (l *LocalTarget) ExecStream(ctx context.Context, req ExecRequest) (*StreamP
 	if req.Shell {
 		startOne("")
 	} else {
-		sawAny := visitCommandCandidates(req.Command, extractEnvVar(env, "PATH"), startOne)
+		sawAny := visitCommandCandidatesWithDir(req.Command, extractEnvVar(env, "PATH"), cwd, startOne)
 		if !sawAny && lastErr == nil {
 			lastErr = l.missingCommandErr(req)
 		}

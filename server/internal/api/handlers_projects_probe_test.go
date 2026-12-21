@@ -21,12 +21,7 @@ import (
 )
 
 func smartGitInfoRefsBody(branch string) string {
-	const sha = "0123456789abcdef0123456789abcdef01234567"
-	return "001e# service=git-upload-pack\n" +
-		"0000" +
-		"0080" + sha + " HEAD\x00multi_ack thin-pack symref=HEAD:refs/heads/" + branch + " agent=git/2.40\n" +
-		"003f" + sha + " refs/heads/" + branch + "\n" +
-		"0000"
+	return smartInfoRefsWithHead(branch)
 }
 
 func basicAuthCreds(r *http.Request) (string, string, bool) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -250,9 +251,21 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusBadRequest, "validation_error", "probeRepoUrl must be an HTTPS repository URL on the same host")
 			return
 		}
+		// M2a: share the exact same concurrency and rate budget as POST /api/projects/probe-git-url.
+		principalKey := "local-owner"
+		if uid != "" {
+			principalKey = "user:" + uid
+		}
+		release, retryAfter, limitReason, ok := s.getProbeLimiter().acquire(principalKey)
+		if !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			writeError(w, http.StatusTooManyRequests, "rate_limited", limitReason)
+			return
+		}
 		vctx, cancel := context.WithTimeout(r.Context(), gitURLProbeTimeout)
 		verr := s.verifyGenericGitTokenAgainstRepo(vctx, ref, githost.GitUsernameFor(githost.TokenKind(tokenKind), gitUser), token)
 		cancel()
+		release()
 		if verr != nil {
 			s.writeGitHostError(w, verr)
 			return

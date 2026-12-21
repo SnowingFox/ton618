@@ -126,10 +126,42 @@ func isRegularExecutableFile(p, effectivePath, goos string) bool {
 	return shebangInterpreterOK(f, effectivePath, goos)
 }
 
-// shebangInterpreterOK inspects an open regular file for `#!`. It preserves `\r` (matching the
-// kernel's exact interpreter lookup — CRLF shebangs fail execve with ENOENT) and when the
-// interpreter is `env`, checks that the declared target runtime exists on trusted absolute PATH
-// directories (L2).
+// filterTrustedAbsolutePath removes empty and relative directories from rawPath so child processes
+// (including `/usr/bin/env <runtime>` shebangs) search the exact same trusted absolute directories
+// that binary validation inspected (M8a).
+func filterTrustedAbsolutePath(rawPath, goos string) string {
+	seen := make(map[string]bool, 16)
+	var out []string
+	for _, dir := range filepath.SplitList(rawPath) {
+		if !isTrustedPathDir(dir, goos) {
+			continue
+		}
+		clean := filepath.Clean(dir)
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	return strings.Join(out, string(os.PathListSeparator))
+}
+
+func withTrustedAbsolutePathEnv(env []string, goos string) []string {
+	out := make([]string, len(env))
+	copy(out, env)
+	for i, entry := range out {
+		if strings.HasPrefix(entry, "PATH=") {
+			out[i] = "PATH=" + filterTrustedAbsolutePath(entry[len("PATH="):], goos)
+			return out
+		}
+	}
+	return out
+}
+
+// shebangInterpreterOK inspects an open regular file for `#!`. It rejects `\r` BEFORE trimming
+// (so CRLF scripts like `#!/usr/bin/env node\r\n` fail validation and trigger fallback instead of
+// exiting 127, L2) and when the interpreter is `env`, checks that the declared target runtime
+// exists on trusted absolute PATH directories.
 func shebangInterpreterOK(f *os.File, effectivePath, goos string) bool {
 	var buf [256]byte
 	n, _ := f.Read(buf[:])
@@ -140,8 +172,11 @@ func shebangInterpreterOK(f *os.File, effectivePath, goos string) bool {
 	if nl := bytes.IndexByte(line, '\n'); nl >= 0 {
 		line = line[:nl]
 	}
-	// Do NOT strip '\r' from the interpreter token: Unix kernels include '\r' in argv[0] of `#!`,
-	// causing ENOENT on CRLF scripts.
+	// Reject CRLF BEFORE trimming: Unix kernels pass '\r' as part of the interpreter or env arg,
+	// causing ENOENT or `env: 'node\r': No such file or directory` (exit 127) (L2).
+	if bytes.IndexByte(line, '\r') >= 0 {
+		return false
+	}
 	s := strings.TrimLeft(string(line), " \t")
 	if s == "" {
 		return false
@@ -153,9 +188,6 @@ func shebangInterpreterOK(f *os.File, effectivePath, goos string) bool {
 		interp = s[:interpEnd]
 		rest = strings.TrimSpace(s[interpEnd+1:])
 	}
-	if strings.ContainsRune(interp, '\r') {
-		return false
-	}
 	st, err := os.Stat(interp)
 	if err != nil || !st.Mode().IsRegular() || (st.Mode()&0o111) == 0 {
 		return false
@@ -163,9 +195,6 @@ func shebangInterpreterOK(f *os.File, effectivePath, goos string) bool {
 
 	// If shebang uses `/usr/bin/env <runtime>`, verify the runtime itself exists in effectivePath.
 	if filepath.Base(interp) == "env" && rest != "" {
-		if strings.ContainsRune(rest, '\r') {
-			return false
-		}
 		runtimeName := parseEnvShebangRuntime(rest)
 		if runtimeName == "" {
 			return true
@@ -211,21 +240,23 @@ func findFirstTrustedRegularExec(name, effectivePath, goos string) string {
 	return ""
 }
 
-// visitCommandCandidates lazily yields runnable executable candidates for command on the current
-// target using effectivePath (cmd.Env["PATH"], NEVER process os.Getenv("PATH")).
+// visitCommandCandidatesWithDir lazily yields runnable executable candidates for command on the
+// current target using effectivePath (cmd.Env["PATH"], NEVER process os.Getenv("PATH")) and
+// resolving explicit relative paths (e.g. `./scripts/tool`) against cmdDir (M8b).
 //
-// Security invariants (M8, M9, L2):
+// Security invariants (M8a, M8b, M9, L2):
 //   - Lazy: stops immediately as soon as visit returns true (a later FIFO or broken file is never touched).
 //   - Managed harness CLIs (`claude`, `codex`, `opencode`): stale, broken, or foreign-OS absolute
 //     paths fall back across trusted absolute directories in effectivePath.
-//   - Non-harness explicit paths: NEVER substituted by basename from PATH.
+//   - Non-harness explicit paths: NEVER substituted by basename from PATH; explicit relative paths
+//     resolve once against cmdDir (not daemon cwd) and use that exact absolute path for validation & launch.
 //   - Relative PATH entries are ignored.
 //   - Exhausted search fails closed (returns sawAny=false; callers never fall back to os.Getenv("PATH")).
-func visitCommandCandidates(command, effectivePath string, visit func(path string) (done bool)) (sawAny bool) {
-	return visitCommandCandidatesForGOOS(command, effectivePath, runtime.GOOS, visit)
+func visitCommandCandidatesWithDir(command, effectivePath, cmdDir string, visit func(path string) (done bool)) (sawAny bool) {
+	return visitCommandCandidatesForGOOS(command, effectivePath, cmdDir, runtime.GOOS, visit)
 }
 
-func visitCommandCandidatesForGOOS(command, effectivePath, goos string, visit func(path string) (done bool)) (sawAny bool) {
+func visitCommandCandidatesForGOOS(command, effectivePath, cmdDir, goos string, visit func(path string) (done bool)) (sawAny bool) {
 	cmd := strings.TrimSpace(command)
 	if cmd == "" {
 		return false
@@ -263,7 +294,17 @@ func visitCommandCandidatesForGOOS(command, effectivePath, goos string, visit fu
 	if hasPathSeparator(cmd) {
 		canonHarness, _, isHarness := canonicalHarnessName(cmd)
 		if !isForeignOSPath(cmd, goos) {
-			if tryCandidate(cmd) {
+			targetPath := cmd
+			// M8b: resolve explicit relative paths (`./scripts/tool`) against the requested
+			// working directory `cmdDir` (not the daemon's cwd) once, and launch that absolute path.
+			if !filepath.IsAbs(targetPath) {
+				if strings.TrimSpace(cmdDir) != "" {
+					targetPath = filepath.Join(cmdDir, targetPath)
+				} else if abs, err := filepath.Abs(targetPath); err == nil {
+					targetPath = abs
+				}
+			}
+			if tryCandidate(targetPath) {
 				return sawAny
 			}
 		}

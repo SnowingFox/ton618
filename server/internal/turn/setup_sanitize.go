@@ -13,15 +13,21 @@ const maxSetupDetailRunes = 160
 
 var (
 	reSetupURLCreds    = regexp.MustCompile(`(?i)\b(https?://)([^/@\s]+)@`)
-	reSetupAuthHeader  = regexp.MustCompile(`(?i)\b(authorization\s*:\s*(?:bearer|basic|token)\s+|private-token\s*:\s*|bearer\s+|basic\s+)([A-Za-z0-9._~+/=-]{6,})`)
+	reSetupAuthHeader  = regexp.MustCompile(`(?i)\b(authorization\s*:\s*(?:bearer|basic|token)\s+|private-token\s*:\s*|x-api-key\s*:\s*|bearer\s+|basic\s+)([A-Za-z0-9._~+/=-]{6,})`)
 	reSetupKnownTokens = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|ton_(?:sk|tt|ls|dt)_[A-Za-z0-9_-]{6,}|xox[baprs]-[A-Za-z0-9-]{8,})\b`)
-	reSetupEnvSecret   = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*\s*=\s*)([^\s'"` + "`" + `;,]+)`)
-	reSetupHomePath    = regexp.MustCompile(`/(?:Users|home)/[^/\s:'"]+`)
+	// M10: scrub single-quoted, double-quoted, and unquoted secret env assignments.
+	reSetupEnvSecretDQ = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|API_KEY|PRIVATE_KEY|ACCESS_KEY|AUTH)[A-Z0-9_]*\s*=\s*)"[^"]*"`)
+	reSetupEnvSecretSQ = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|API_KEY|PRIVATE_KEY|ACCESS_KEY|AUTH)[A-Z0-9_]*\s*=\s*)'[^']*'`)
+	reSetupEnvSecretUQ = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|API_KEY|PRIVATE_KEY|ACCESS_KEY|AUTH)[A-Z0-9_]*\s*=\s*)([^\s'"` + "`" + `;,]+)`)
+	// M10: scrub CLI flag values carrying credentials/headers (`--token ...`, `--password=...`, `-H '...'`, `-u user:pass`).
+	reSetupFlagSecret = regexp.MustCompile(`(?i)(--(?:token|password|passwd|secret|api-key|apikey|access-token|auth|key)(?:=|\s+)|(?:\s|^)(?:-H|--header|-u|--user)(?:=|\s+))(?:"[^"]*"|'[^']*'|\S+)`)
+	reSetupHomePath   = regexp.MustCompile(`/(?:Users|home)/[^/\s:'"]+`)
 )
 
-// sanitizeSetupDetail scrubs credentials, bearer/token strings, secret env assignments, and local
-// home paths from any setup/sync/refresh detail or error before emitting live events or persisting
-// on a turn (M10). Also collapses newlines/control characters and caps display length.
+// sanitizeSetupDetail scrubs credentials, bearer/token strings, quoted/unquoted secret env
+// assignments, sensitive CLI flag arguments, and local home paths from any setup/sync/refresh
+// detail or error before emitting live events or persisting on a turn (M10). Also collapses
+// newlines/control characters and caps display length.
 func sanitizeSetupDetail(raw string, secrets ...string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -36,7 +42,10 @@ func sanitizeSetupDetail(raw string, secrets ...string) string {
 	s = reSetupURLCreds.ReplaceAllString(s, "${1}[REDACTED]@")
 	s = reSetupAuthHeader.ReplaceAllString(s, "${1}[REDACTED]")
 	s = reSetupKnownTokens.ReplaceAllString(s, "[REDACTED]")
-	s = reSetupEnvSecret.ReplaceAllString(s, "${1}[REDACTED]")
+	s = reSetupEnvSecretDQ.ReplaceAllString(s, `${1}"[REDACTED]"`)
+	s = reSetupEnvSecretSQ.ReplaceAllString(s, `${1}'[REDACTED]'`)
+	s = reSetupEnvSecretUQ.ReplaceAllString(s, `${1}[REDACTED]`)
+	s = reSetupFlagSecret.ReplaceAllString(s, `${1}[REDACTED]`)
 	s = reSetupHomePath.ReplaceAllString(s, "~")
 
 	var b strings.Builder

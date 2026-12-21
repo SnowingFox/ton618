@@ -2,12 +2,10 @@ package api
 
 import (
 	"bytes"
-	"encoding/base64"
-	"net/url"
 	"strconv"
 	"strings"
 
-	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 )
 
 const maxProbeBranchBytes = 255
@@ -16,8 +14,9 @@ const maxProbeBranchBytes = 255
 //
 // Security and correctness rules (H1, M11):
 //   - Rejects HTML / XML sign-in portals BEFORE inspecting any Git markers.
-//   - Requires valid Git Smart HTTP pkt-line framing (4-hex lengths starting with
-//     `# service=git-upload-pack` + `0000` flush) or strict dumb-HTTP `<hex>\trefs/...` lines.
+//   - Requires complete, valid Git Smart HTTP pkt-line framing (service announcement + `0000`
+//     flush + reference section terminated by a final `0000` flush with ZERO trailing garbage for
+//     non-truncated reads), or strict dumb-HTTP `<hex>\trefs/...` lines.
 //   - Extracts `symref=HEAD:refs/heads/<branch>` ONLY from the HEAD ref line's NUL-delimited
 //     capability section, never guessing `main` or `master` when HEAD is absent.
 func parseGitSmartHTTPProbe(contentType string, body []byte, truncated bool) (ok bool, defaultBranch string) {
@@ -57,12 +56,17 @@ func looksLikeHTMLOrXML(ct string, trimmed []byte) bool {
 		strings.HasPrefix(low, "<?xml")
 }
 
-// parseSmartPktLines validates Git Smart HTTP pkt-line framing from offset 0:
+// parseSmartPktLines validates Git Smart HTTP pkt-line framing from offset 0 (M11):
 //
 //	<4-hex># service=git-upload-pack\n
 //	0000
 //	[<4-hex><sha> <ref>[\x00<caps>]\n ...]
 //	0000
+//
+// Ordinary (non-truncated) responses MUST include the reference section's terminating `0000`
+// flush packet and MUST NOT contain trailing bytes after it. Deliberately size-capped
+// (`truncated == true`) responses require at least one valid ref packet and clean framing up to
+// the 256 KiB boundary.
 func parseSmartPktLines(body []byte, truncated bool) (bool, string) {
 	pos := 0
 	pkt, next, isFlush, ok := readPktLine(body, pos)
@@ -74,49 +78,57 @@ func parseSmartPktLines(body []byte, truncated bool) (bool, string) {
 	}
 	pos = next
 
-	// A flush packet (`0000`) MUST follow the service announcement.
+	// A flush packet (`0000`) MUST immediately follow the service announcement.
 	_, next, isFlush, ok = readPktLine(body, pos)
 	if !ok || !isFlush {
 		return false, ""
 	}
 	pos = next
 
-	// Empty repo may end immediately after the first flush, or follow with a second `0000`.
+	// A service announcement followed by only ONE flush (no ref section / no second flush) is incomplete.
 	if pos >= len(body) {
-		return true, ""
+		return false, ""
 	}
 
 	var headBranch string
-	sawAnyRefOrFlush := false
+	sawAnyRef := false
+	sawTerminalFlush := false
 	for pos < len(body) {
-		// If we deliberately truncated at the 256 KiB cap, stop cleanly once fewer than 4 bytes
-		// remain or a final packet was cut mid-frame after we already parsed valid ref packets.
-		if truncated && sawAnyRefOrFlush && pos+4 > len(body) {
+		if truncated && sawAnyRef && pos+4 > len(body) {
 			return true, headBranch
 		}
 		pkt, next, isFlush, ok = readPktLine(body, pos)
 		if !ok {
-			if truncated && sawAnyRefOrFlush {
+			if truncated && sawAnyRef {
 				return true, headBranch
 			}
 			return false, ""
 		}
 		pos = next
 		if isFlush {
-			sawAnyRefOrFlush = true
+			sawTerminalFlush = true
 			break
 		}
 		if !isValidGitRefPacket(pkt) {
 			return false, ""
 		}
-		sawAnyRefOrFlush = true
+		sawAnyRef = true
 		if headBranch == "" {
 			if b := extractHeadSymrefFromPacket(pkt); b != "" {
 				headBranch = b
 			}
 		}
 	}
-	return sawAnyRefOrFlush, headBranch
+
+	if sawTerminalFlush {
+		// Reject trailing garbage after the final flush packet (M11).
+		if pos != len(body) {
+			return false, ""
+		}
+		return true, headBranch
+	}
+	// No terminal flush seen: valid ONLY if deliberately truncated after parsing >= 1 ref packet.
+	return truncated && sawAnyRef, headBranch
 }
 
 func readPktLine(body []byte, pos int) (payload []byte, next int, isFlush bool, ok bool) {
@@ -212,60 +224,8 @@ func looksLikeDumbGitRefs(trimmed []byte) bool {
 	return ref == "HEAD" || strings.HasPrefix(ref, "refs/")
 }
 
-// sanitizeProbeDefaultBranch enforces branch syntax, length bounds, and H1 secret-reflection
-// prevention: any branch containing the caller's saved credential (or its Basic/URL encodings)
-// is withheld so a reflecting Git host can never disclose write-only tokens into shared project
-// metadata.
+// sanitizeProbeDefaultBranch delegates to githost.SanitizeBranchRef so probe, GitLab RepoInfo,
+// and project creation enforce the exact same branch syntax and credential-reflection policy (H1).
 func sanitizeProbeDefaultBranch(branch, credUser, credSecret string) string {
-	b := strings.TrimSpace(branch)
-	if b == "" || len(b) > maxProbeBranchBytes {
-		return ""
-	}
-	if err := target.ValidateBranchName(b); err != nil {
-		return ""
-	}
-	if branchContainsCredential(b, credUser, credSecret) {
-		return ""
-	}
-	return b
-}
-
-func branchContainsCredential(branch, credUser, credSecret string) bool {
-	secret := strings.TrimSpace(credSecret)
-	if secret == "" {
-		return false
-	}
-	lowBranch := strings.ToLower(branch)
-	needles := []string{
-		secret,
-		url.QueryEscape(secret),
-		url.PathEscape(secret),
-		base64.StdEncoding.EncodeToString([]byte(secret)),
-		base64.RawStdEncoding.EncodeToString([]byte(secret)),
-		base64.URLEncoding.EncodeToString([]byte(secret)),
-		base64.RawURLEncoding.EncodeToString([]byte(secret)),
-	}
-	if credUser != "" {
-		pair := credUser + ":" + secret
-		needles = append(needles,
-			pair,
-			base64.StdEncoding.EncodeToString([]byte(pair)),
-			base64.RawStdEncoding.EncodeToString([]byte(pair)),
-			base64.URLEncoding.EncodeToString([]byte(pair)),
-			base64.RawURLEncoding.EncodeToString([]byte(pair)),
-		)
-	}
-	for _, n := range needles {
-		if n == "" {
-			continue
-		}
-		if strings.Contains(branch, n) || strings.Contains(lowBranch, strings.ToLower(n)) {
-			return true
-		}
-	}
-	// Also block a reflecting host echoing a substantial contiguous slice (>= 8 chars) of the secret.
-	if len(branch) >= 8 && strings.Contains(secret, branch) {
-		return true
-	}
-	return false
+	return githost.SanitizeBranchRef(branch, credUser, credSecret)
 }

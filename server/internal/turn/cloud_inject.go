@@ -459,23 +459,18 @@ func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd str
 		}
 		return skip("Run setup", "no setup script")
 	}
-	secrets := envVarSecretValues(c.cloudEnvVars(ctx, cl.project))
-	rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepRunning, "", sanitizeSetupCommand(script, secrets...), label)
+	// M10: never publish raw setup scripts or raw stdout/stderr into shared live/persisted status
+	// events — use fixed step labels and safe failure categories.
+	rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepRunning, "", "", label)
 	timeout := 15 * time.Minute
 	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: `[ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"; ` + script, Shell: true, Cwd: cwd, Timeout: timeout})
 	switch {
 	case err != nil:
-		safe := sanitizeSetupDetail(err.Error(), secrets...)
-		if safe == "" {
-			safe = "setup command failed"
-		}
+		safe := safeSyncStepError("setup script failed", err)
 		rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepError, safe, "", "")
 		return errors.New(safe)
 	case res.ExitCode != 0:
-		detail := fmt.Sprintf("exit %d", res.ExitCode)
-		if tail := sanitizeSetupDetail(lastLines(res.Stderr+"\n"+res.Stdout, 2), secrets...); tail != "" {
-			detail += ": " + tail
-		}
+		detail := fmt.Sprintf("setup script failed (exit %d)", res.ExitCode)
 		rep.cloudStep(protocol.CheckoutStepRefresh, "", protocol.CheckoutStepError, detail, "", "")
 		return errors.New(detail)
 	}
@@ -504,7 +499,8 @@ func (c *Coordinator) cloudStartup(ctx context.Context, cl *cloudLaunch) error {
 			continue
 		}
 		id := protocol.CheckoutStepStartup + ":" + name
-		cl.rep.cloudStep(id, "Start "+name, protocol.CheckoutStepRunning, "", t.Command, "Starting "+name)
+		// M10: keep raw startup command text out of shared status events and persisted turn steps.
+		cl.rep.cloudStep(id, "Start "+name, protocol.CheckoutStepRunning, "", "", "Starting "+name)
 		launch := fmt.Sprintf(`mkdir -p /workspace/.ton618/logs; cd %s 2>/dev/null || cd /workspace; [ -f "$HOME/.ton618/env" ] && . "$HOME/.ton618/env"; setsid nohup bash -c %s > /workspace/.ton618/logs/%s.log 2>&1 < /dev/null & echo started`,
 			target.ShellQuote(firstNonEmptyStr(strings.TrimSpace(t.Cwd), "/workspace")), target.ShellQuote(t.Command), target.ShellQuote(safePathSegment(name)))
 		res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: launch, Shell: true, Timeout: 30 * time.Second})

@@ -52,8 +52,10 @@ func smartInfoRefsWithHead(headBranch string, extraRefs ...string) string {
 
 func TestProbeSecurityH1SecretReflectionAndTeammateIsolation(t *testing.T) {
 	const secretCanary = "pat-canary-9f8e7d6c5b4a"
+	const glSecretCanary = "glpat-canary-7a6b5c4d3e2f"
 
-	// Hostile upstream reflects the caller's Basic-auth password as the advertised HEAD branch.
+	// Hostile upstream reflects the caller's Basic-auth password as the advertised HEAD branch
+	// AND reflects a Base64url-encoded GitLab token as `default_branch` in /api/v4/projects/... (H1).
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/reflect/raw.git/info/refs":
@@ -73,6 +75,42 @@ func TestProbeSecurityH1SecretReflectionAndTeammateIsolation(t *testing.T) {
 			enc := base64.RawURLEncoding.EncodeToString([]byte(u + ":" + pass))
 			w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
 			_, _ = w.Write([]byte(smartInfoRefsWithHead(enc)))
+		case "/reflect/gl-no-head.git/info/refs":
+			_, pass, ok := basicAuthCreds(r)
+			if !ok || pass != glSecretCanary {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+			_, _ = w.Write([]byte(smartInfoRefsWithHead("", "refs/heads/main")))
+		case "/api/v4/user":
+			if r.Header.Get("PRIVATE-TOKEN") != glSecretCanary {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":9,"username":"alice","name":"Alice","email":"alice@example.org"}`))
+		case "/api/v4/personal_access_tokens/self":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"scopes":["read_api","read_repository"]}`))
+		case "/api/v4/version":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"version":"17.5.0"}`))
+		case "/api/v4/projects/reflect/gl-no-head":
+			tok := r.Header.Get("PRIVATE-TOKEN")
+			if tok != glSecretCanary {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			encBranch := base64.RawURLEncoding.EncodeToString([]byte("oauth2:" + tok))
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"path_with_namespace": "reflect/gl-no-head",
+				"default_branch":      encBranch,
+				"visibility":          "private",
+				"http_url_to_repo":    "https://gitlab.reflect.example/reflect/gl-no-head.git",
+				"web_url":             "https://gitlab.reflect.example/reflect/gl-no-head",
+			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -172,6 +210,34 @@ func TestProbeSecurityH1SecretReflectionAndTeammateIsolation(t *testing.T) {
 			t.Fatalf("H1 regression: teammate project list leaked canary or failed: %d %s", listRec.Code, listRec.Body.String())
 		}
 	}
+
+	// H1 (Round 2): GitLab RepoInfo metadata refetch during POST /api/projects MUST also withhold
+	// Base64url-encoded credentials advertised as `default_branch` so Bob never sees the canary!
+	glEncCanary := base64.RawURLEncoding.EncodeToString([]byte("oauth2:" + glSecretCanary))
+	rec = do(http.MethodPost, "/api/git-hosts/tokens", `{"host":"gitlab.reflect.example","hostKind":"gitlab","tokenKind":"pat","token":"`+glSecretCanary+`","allowSandbox":false,"verify":true}`, aliceSess)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("save gitlab token: %d %s", rec.Code, rec.Body.String())
+	}
+	probeGL := do(http.MethodPost, "/api/projects/probe-git-url", `{"repoUrl":"https://gitlab.reflect.example/reflect/gl-no-head.git"}`, aliceSess)
+	if probeGL.Code != http.StatusOK || strings.Contains(probeGL.Body.String(), glSecretCanary) || strings.Contains(probeGL.Body.String(), glEncCanary) {
+		t.Fatalf("H1 GitLab probe leaked canary: %d %s", probeGL.Code, probeGL.Body.String())
+	}
+	createGL := do(http.MethodPost, "/api/projects", `{"name":"gl-no-head","repoUrl":"https://gitlab.reflect.example/reflect/gl-no-head.git","targetId":"","cwd":"","clone":false}`, aliceSess)
+	if createGL.Code != http.StatusCreated {
+		t.Fatalf("create gitlab project: %d %s", createGL.Code, createGL.Body.String())
+	}
+	if strings.Contains(createGL.Body.String(), glSecretCanary) || strings.Contains(createGL.Body.String(), glEncCanary) {
+		t.Fatalf("H1 regression: POST /api/projects leaked encoded GitLab credential: %s", createGL.Body.String())
+	}
+	var createdGL protocol.Project
+	_ = json.Unmarshal(createGL.Body.Bytes(), &createdGL)
+	if createdGL.DefaultBranch != "" {
+		t.Fatalf("H1 regression: withheld GitLab defaultBranch should be empty, got %q", createdGL.DefaultBranch)
+	}
+	bobList := do(http.MethodGet, "/api/projects", "", bobSess)
+	if bobList.Code != http.StatusOK || strings.Contains(bobList.Body.String(), glSecretCanary) || strings.Contains(bobList.Body.String(), glEncCanary) {
+		t.Fatalf("H1 regression: teammate GET /api/projects saw encoded GitLab credential: %d %s", bobList.Code, bobList.Body.String())
+	}
 }
 
 func TestProbeSecurityH3ExplicitAllowSandboxAndM3GenericTokenRotation(t *testing.T) {
@@ -180,6 +246,7 @@ func TestProbeSecurityH3ExplicitAllowSandboxAndM3GenericTokenRotation(t *testing
 	const projectBotTok = "glpat-project-bot-55555"
 
 	var versionCallsWithToken atomic.Int32
+	var gitlabProjectAPICalls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v4/version":
@@ -206,7 +273,23 @@ func TestProbeSecurityH3ExplicitAllowSandboxAndM3GenericTokenRotation(t *testing
 			}
 			w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
 			_, _ = w.Write([]byte(smartInfoRefsWithHead("main")))
+		case "/acme/other-401.git/info/refs":
+			w.Header().Set("WWW-Authenticate", `Basic realm="Application"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/acme/header-hint.git/info/refs":
+			_, pass, ok := basicAuthCreds(r)
+			if !ok || pass != goodTok {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("X-Gitlab-Meta", `{"correlation_id":"hint"}`)
+			w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+			// No HEAD symref -> triggers fallback check; M2b forbids calling GitLab project API with generic token!
+			_, _ = w.Write([]byte(smartInfoRefsWithHead("", "refs/heads/main")))
 		default:
+			if strings.HasPrefix(r.URL.Path, "/api/v4/projects/") {
+				gitlabProjectAPICalls.Add(1)
+			}
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
@@ -298,10 +381,33 @@ func TestProbeSecurityH3ExplicitAllowSandboxAndM3GenericTokenRotation(t *testing
 		t.Fatalf("M3 regression: failed rotation clobbered working credential: %+v", pr)
 	}
 
-	// M2: Unauthenticated probe on 401 host MUST NOT send any credential to /api/v4/version.
+	// M2: Reset counter after authorized GitLab token verification phase (M13), then test generic 401
+	// discovery — /api/v4/version MUST receive ZERO credentials!
+	versionCallsWithToken.Store(0)
 	_ = do(http.MethodPost, "/api/projects/probe-git-url", `{"repoUrl":"https://plain.example.org/acme/other-401.git"}`)
 	if got := versionCallsWithToken.Load(); got != 0 {
 		t.Fatalf("M2 regression: /api/v4/version received credentials %d times", got)
+	}
+
+	// M2b: A generic HTTPS token MUST NEVER reach GitLab /api/v4/projects/... even when info/refs
+	// returns an X-Gitlab-Meta header without a HEAD symref!
+	gitlabProjectAPICalls.Store(0)
+	hintRec := do(http.MethodPost, "/api/projects/probe-git-url", `{"repoUrl":"https://plain.example.org/acme/header-hint.git"}`)
+	if hintRec.Code != http.StatusOK {
+		t.Fatalf("M2b header-hint probe failed: %d %s", hintRec.Code, hintRec.Body.String())
+	}
+	if got := gitlabProjectAPICalls.Load(); got != 0 {
+		t.Fatalf("M2b regression: generic token triggered %d GitLab project API calls", got)
+	}
+
+	// M2a: Generic token verification MUST share the global probe concurrency/rate budget (429 when saturated).
+	lim := s.getProbeLimiter()
+	origMax := lim.maxGlobal
+	lim.maxGlobal = 0
+	t.Cleanup(func() { lim.maxGlobal = origMax })
+	satRec := do(http.MethodPost, "/api/git-hosts/tokens", `{"host":"plain.example.org","hostKind":"git","tokenKind":"pat","token":"`+goodTok+`","allowSandbox":false,"verify":true,"probeRepoUrl":"https://plain.example.org/acme/private.git"}`)
+	if satRec.Code != http.StatusTooManyRequests || satRec.Header().Get("Retry-After") == "" {
+		t.Fatalf("M2a regression: saturated generic verification got %d (Retry-After=%q), want 429", satRec.Code, satRec.Header().Get("Retry-After"))
 	}
 }
 
@@ -319,6 +425,19 @@ func TestProbeSecurityM2LimitsBodyCapPortsAndM11Parser(t *testing.T) {
 	// Empty repository: valid header + flush + flush -> ok=true, defaultBranch="".
 	if ok, br := parseGitSmartHTTPProbe("application/x-git-upload-pack-advertisement", []byte(buildSmartPkt("# service=git-upload-pack\n")+"00000000"), false); !ok || br != "" {
 		t.Fatalf("M11: empty repo expected (true, \"\"), got (%v, %q)", ok, br)
+	}
+	// M11 Round 2: Service announcement with only ONE flush (no ref section) MUST be rejected!
+	if ok, _ := parseGitSmartHTTPProbe("application/x-git-upload-pack-advertisement", []byte(buildSmartPkt("# service=git-upload-pack\n")+"0000"), false); ok {
+		t.Fatal("M11: single-flush announcement without ref section must be rejected")
+	}
+	// M11 Round 2: Populated ref advertisement missing terminating 0000 flush MUST be rejected!
+	missingFlush := strings.TrimSuffix(smartInfoRefsWithHead("main"), "0000")
+	if ok, _ := parseGitSmartHTTPProbe("application/x-git-upload-pack-advertisement", []byte(missingFlush), false); ok {
+		t.Fatal("M11: non-truncated advertisement missing final 0000 flush must be rejected")
+	}
+	// M11 Round 2: Trailing garbage after final 0000 flush MUST be rejected!
+	if ok, _ := parseGitSmartHTTPProbe("application/x-git-upload-pack-advertisement", []byte(smartInfoRefsWithHead("main")+"garbage"), false); ok {
+		t.Fatal("M11: advertisement with trailing garbage after flush must be rejected")
 	}
 	// Repo advertising refs/heads/main and refs/heads/trunk WITHOUT HEAD symref -> MUST NOT guess "main"!
 	noHead := smartInfoRefsWithHead("", "refs/heads/main", "refs/heads/trunk")
@@ -442,6 +561,16 @@ func TestProjectCreateM6GitRootVerificationAndM12CloudContractAndL1Overview(t *t
 	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
 	hub.RegisterRuntime(localNode)
 	s := NewServer(Dependencies{Config: cfg, DB: store, KV: kv.NewMemory(), NodeHub: hub})
+	// M13: stub GitLab upstream so sample gitlab.com project creation never touches the external network.
+	glStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(glStub.Close)
+	s.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{
+		Store:                 store,
+		Policy:                githost.DialPolicy{AllowAllForTests: true},
+		GitLabBaseURLOverride: func(string) string { return glStub.URL },
+	}))
 	router := s.Router()
 
 	do := func(method, path string, body any) *httptest.ResponseRecorder {
@@ -477,8 +606,20 @@ func TestProjectCreateM6GitRootVerificationAndM12CloudContractAndL1Overview(t *t
 		}
 	}
 
-	// M6: Valid primary + non-git extra folder MUST be rejected (no partial project created).
+	// M6 (Round 2): Existing plain directory with repoUrl + clone:false MUST ALSO fail Git-root verification!
 	rec := do(http.MethodPost, "/api/projects", map[string]any{
+		"name":     "plain-with-url",
+		"targetId": db.DefaultLocalTargetID,
+		"cwd":      plainDir,
+		"repoUrl":  "https://git.example.org/acme/plain.git",
+		"clone":    false,
+	})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not_a_git_repo") {
+		t.Fatalf("M6 plain folder with repoUrl + clone:false: got %d %s, want 400 not_a_git_repo", rec.Code, rec.Body.String())
+	}
+
+	// M6: Valid primary + non-git extra folder MUST be rejected (no partial project created).
+	rec = do(http.MethodPost, "/api/projects", map[string]any{
 		"name":     "mixed-folders",
 		"targetId": db.DefaultLocalTargetID,
 		"folders":  []string{realRepo, plainDir},
@@ -577,5 +718,21 @@ func TestProjectCreateM6GitRootVerificationAndM12CloudContractAndL1Overview(t *t
 	})
 	if offRec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("M6 offline fail-closed: got %d %s, want 503", offRec.Code, offRec.Body.String())
+	}
+
+	// L4: writeGitHostError preserves structured allowlistEligible boolean for Settings Git hosts.
+	privW := httptest.NewRecorder()
+	s.writeGitHostError(privW, githost.ErrBlockedPrivateAddress)
+	var privResp map[string]any
+	_ = json.Unmarshal(privW.Body.Bytes(), &privResp)
+	if privResp["allowlistEligible"] != true {
+		t.Fatalf("L4: expected allowlistEligible=true for private address, got %+v", privResp)
+	}
+	permW := httptest.NewRecorder()
+	s.writeGitHostError(permW, githost.ErrBlockedPermanentAddress)
+	var permResp map[string]any
+	_ = json.Unmarshal(permW.Body.Bytes(), &permResp)
+	if permResp["allowlistEligible"] != false || strings.Contains(permW.Body.String(), "TON618_GIT_HOST_ALLOW_PRIVATE_HOSTS") {
+		t.Fatalf("L4: expected allowlistEligible=false without allowlist hint for permanent block, got %+v", permResp)
 	}
 }

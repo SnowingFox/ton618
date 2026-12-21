@@ -53,7 +53,7 @@ export interface UseNewProjectFlowParams {
   folderTargetId?: string;
   locateFolder: LocateFolderTarget | null;
   onClose: () => void;
-  onCreated?: (project: Project) => void;
+  onCreated?: (project: Project, meta?: { cloudReady?: boolean }) => void;
 }
 
 function initialStack(
@@ -139,10 +139,14 @@ export function useNewProjectFlow({
   const withName = (d: NewProjectDraft, name: string): NewProjectDraft =>
     d.nameTouched ? d : { ...d, name };
 
-  const finish = (project: Project) => {
-    toast.success(`Created ${project.name}`);
+  const finish = (project: Project, meta?: { cloudReady?: boolean }) => {
+    toast.success(
+      meta?.cloudReady === false
+        ? `Created ${project.name} (devices only — enable Cloud access in Git host settings to use Cloud sandboxes)`
+        : `Created ${project.name}`,
+    );
     onClose();
-    onCreated?.(project);
+    onCreated?.(project, meta);
   };
 
   const fail = (err: unknown) => {
@@ -224,6 +228,7 @@ export function useNewProjectFlow({
     repoUrl: string;
     name: string;
     defaultBranch?: string;
+    cloudReady?: boolean;
   }) => {
     const name = input.name.trim();
     const repoUrl = input.repoUrl.trim();
@@ -240,7 +245,7 @@ export function useNewProjectFlow({
         defaultBranch: input.defaultBranch?.trim() || undefined,
       });
       setPending(false);
-      finish(created);
+      finish(created, { cloudReady: input.cloudReady });
     } catch (err) {
       fail(err);
     }

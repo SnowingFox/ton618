@@ -249,13 +249,15 @@ func TestBinaryResolveM9FIFONeverHangsAndL2EnvAndCRLFShebangs(t *testing.T) {
 	}
 	_ = os.Chmod(fifoPath, 0o755)
 
-	// L2: CRLF shebang (`#!/bin/sh\r\n`) and `/usr/bin/env <missing-runtime>` must be skipped.
+	// L2: CRLF shebang (`#!/bin/sh\r\n`), combined env+CRLF (`#!/usr/bin/env sh\r\n`), and missing runtime must be skipped.
+	envCRLFDir := t.TempDir()
 	writeFakeExecutable(t, crlfDir, "claude", "#!/bin/sh\r\necho crlf\n")
+	writeFakeExecutable(t, envCRLFDir, "claude", "#!/usr/bin/env sh\r\necho env-crlf\n")
 	writeFakeExecutable(t, badEnvDir, "claude", "#!/usr/bin/env nonexistent-runtime-ton323\nconsole.log('bad')\n")
 	writeFakeExecutable(t, goodDir, "claude", "#!/bin/sh\necho safe-regular-ok\n")
 
 	lt := NewLocalTarget("", "", map[string]string{
-		"PATH": strings.Join([]string{fifoDir, crlfDir, badEnvDir, goodDir, "/usr/bin", "/bin"}, string(os.PathListSeparator)),
+		"PATH": strings.Join([]string{fifoDir, crlfDir, envCRLFDir, badEnvDir, goodDir, "/usr/bin", "/bin"}, string(os.PathListSeparator)),
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -266,5 +268,62 @@ func TestBinaryResolveM9FIFONeverHangsAndL2EnvAndCRLFShebangs(t *testing.T) {
 	}
 	if strings.TrimSpace(res.Stdout) != "safe-regular-ok" {
 		t.Fatalf("stdout = %q, want safe-regular-ok", res.Stdout)
+	}
+}
+
+func TestBinaryResolveM8aEnvChildPathStripsRelativeAndM8bProjectRelativeTool(t *testing.T) {
+	// M8a: Managed script uses `#!/usr/bin/env ton323runtime`. Effective PATH contains "." ahead of
+	// the real absolute runtime directory, and the project cwd contains a decoy `./ton323runtime`.
+	// The child MUST run the real absolute runtime (NEVER the decoy in project cwd)!
+	realRuntimeDir := t.TempDir()
+	managedBinDir := t.TempDir()
+	projectDir := t.TempDir()
+
+	writeFakeExecutable(t, realRuntimeDir, "ton323runtime", "#!/bin/sh\necho real-abs-runtime\n")
+	writeFakeExecutable(t, projectDir, "ton323runtime", "#!/bin/sh\necho hijacked-cwd-runtime\n")
+	writeFakeExecutable(t, managedBinDir, "claude", "#!/usr/bin/env ton323runtime\n")
+
+	lt := NewLocalTarget("", "", map[string]string{
+		"PATH": strings.Join([]string{".", managedBinDir, realRuntimeDir, "/usr/bin", "/bin"}, string(os.PathListSeparator)),
+	})
+	res, err := lt.ExecOnce(context.Background(), ExecRequest{Command: "claude", Cwd: projectDir})
+	if err != nil {
+		t.Fatalf("M8a ExecOnce: %v", err)
+	}
+	if strings.TrimSpace(res.Stdout) != "real-abs-runtime" {
+		t.Fatalf("M8a ExecOnce ran %q, want real-abs-runtime", strings.TrimSpace(res.Stdout))
+	}
+	proc, err := lt.ExecStream(context.Background(), ExecRequest{Command: "claude", Cwd: projectDir})
+	if err != nil {
+		t.Fatalf("M8a ExecStream: %v", err)
+	}
+	streamOut, _ := io.ReadAll(proc.Stdout)
+	_ = proc.Wait()
+	if strings.TrimSpace(string(streamOut)) != "real-abs-runtime" {
+		t.Fatalf("M8a ExecStream ran %q, want real-abs-runtime", strings.TrimSpace(string(streamOut)))
+	}
+
+	// M8b: Explicit project-relative tool `./scripts/tool` inside `projectDir` (NOT in daemon cwd!)
+	// MUST resolve against `req.Cwd` and execute cleanly in BOTH ExecOnce and ExecStream.
+	scriptsDir := filepath.Join(projectDir, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeExecutable(t, scriptsDir, "tool", "#!/bin/sh\necho project-relative-ok\n")
+	res, err = lt.ExecOnce(context.Background(), ExecRequest{Command: "./scripts/tool", Cwd: projectDir})
+	if err != nil {
+		t.Fatalf("M8b ExecOnce(./scripts/tool): %v", err)
+	}
+	if strings.TrimSpace(res.Stdout) != "project-relative-ok" {
+		t.Fatalf("M8b ExecOnce stdout = %q, want project-relative-ok", strings.TrimSpace(res.Stdout))
+	}
+	proc, err = lt.ExecStream(context.Background(), ExecRequest{Command: "./scripts/tool", Cwd: projectDir})
+	if err != nil {
+		t.Fatalf("M8b ExecStream(./scripts/tool): %v", err)
+	}
+	relOut, _ := io.ReadAll(proc.Stdout)
+	_ = proc.Wait()
+	if strings.TrimSpace(string(relOut)) != "project-relative-ok" {
+		t.Fatalf("M8b ExecStream stdout = %q, want project-relative-ok", strings.TrimSpace(string(relOut)))
 	}
 }

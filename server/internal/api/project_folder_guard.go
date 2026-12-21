@@ -92,20 +92,10 @@ home_phys=""
 is_git=0
 if command -v git >/dev/null 2>&1; then
   top=$(git -C "$phys" rev-parse --show-toplevel 2>/dev/null || true)
-  if [ -n "$top" ] && [ -d "$top" ]; then
+  if [ -n "$top" ] && [ -d "$top" ] && git -C "$phys" rev-parse --git-dir >/dev/null 2>&1; then
     top_phys=$(cd -- "$top" && pwd -P 2>/dev/null || true)
     [ "$top_phys" = "$phys" ] && is_git=1
   fi
-elif [ -d "$phys/.git" ] && [ -f "$phys/.git/HEAD" ]; then
-  is_git=1
-elif [ -f "$phys/.git" ]; then
-  IFS= read -r gd < "$phys/.git" 2>/dev/null || gd=""
-  case "$gd" in
-    "gitdir: "*)
-      gpath="${gd#gitdir: }"
-      case "$gpath" in /*) ;; *) gpath="$phys/$gpath" ;; esac
-      [ -d "$gpath" ] && [ -f "$gpath/HEAD" ] && is_git=1 ;;
-  esac
 fi
 printf 'TON618_GIT_ROOT=%s\t%s\t%s\n' "$is_git" "$phys" "$home_phys"`
 	res, err := execTarget.ExecOnce(cctx, target.ExecRequest{

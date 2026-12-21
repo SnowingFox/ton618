@@ -64,7 +64,7 @@ export interface NewProjectDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultTargetId?: string | null;
-  onCreated?: (project: Project) => void;
+  onCreated?: (project: Project, meta?: { cloudReady?: boolean }) => void;
   /** Where focus goes on close (e.g. the project picker that opened it from another dialog). */
   finalFocus?: React.RefObject<HTMLElement | null>;
   /**
@@ -178,7 +178,7 @@ interface FlowProps {
   folderTargetId?: string;
   locateFolder: LocateFolderTarget | null;
   onClose: () => void;
-  onCreated?: (project: Project) => void;
+  onCreated?: (project: Project, meta?: { cloudReady?: boolean }) => void;
 }
 
 const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
