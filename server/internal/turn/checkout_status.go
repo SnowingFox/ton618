@@ -29,6 +29,9 @@ type checkoutReporter struct {
 	project protocol.Project
 	base    protocol.ThreadCheckoutStatus
 	started time.Time
+	// previewWorktree lists a pending Create worktree step while the repository is cloned or
+	// fetched: only when this setup will create one (previewsWorktree).
+	previewWorktree bool
 
 	mu  sync.Mutex
 	cur *protocol.ThreadCheckoutStatus
@@ -50,7 +53,8 @@ func (c *Coordinator) newCheckoutReporter(thread protocol.Thread, project protoc
 			TargetID:   tgtCfg.ID,
 			TargetName: strings.TrimSpace(tgtCfg.Name),
 		},
-		stepStarted: make(map[string]time.Time),
+		previewWorktree: previewsWorktree(thread, project),
+		stepStarted:     make(map[string]time.Time),
 	}
 }
 
@@ -225,24 +229,25 @@ func (r *checkoutReporter) updateStepsLocked(st *protocol.ThreadCheckoutStatus, 
 		st.Steps[idx].Percent = nil
 	}
 
-	// Preview the upcoming worktree step when this thread needs one so the timeline doesn't jump.
-	if strings.TrimSpace(r.thread.Branch) != "" && strings.TrimSpace(r.thread.WorktreePath) == "" && stepID != "worktree" {
-		hasWT := false
-		for _, s := range st.Steps {
-			if s.ID == "worktree" {
-				hasWT = true
-				break
-			}
-		}
-		if !hasWT {
-			st.Steps = append(st.Steps, protocol.CheckoutStep{
-				ID:     "worktree",
-				Label:  "Create worktree",
-				Status: protocol.CheckoutStepPending,
-				Detail: strings.TrimSpace(r.thread.Branch),
-			})
+	// Preview the upcoming worktree step when this thread will get one so the timeline doesn't
+	// jump (never for the branch the checkout itself is on: TON-346).
+	if r.previewWorktree && stepID != "worktree" && !hasCheckoutStep(st.Steps, "worktree") {
+		st.Steps = append(st.Steps, protocol.CheckoutStep{
+			ID:     "worktree",
+			Label:  "Create worktree",
+			Status: protocol.CheckoutStepPending,
+			Detail: strings.TrimSpace(r.thread.Branch),
+		})
+	}
+}
+
+func hasCheckoutStep(steps []protocol.CheckoutStep, id string) bool {
+	for _, s := range steps {
+		if s.ID == id {
+			return true
 		}
 	}
+	return false
 }
 
 func (r *checkoutReporter) finishStepsLocked(st *protocol.ThreadCheckoutStatus, terminalStatus string, now time.Time) {
@@ -529,9 +534,8 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 	}
 	ready := path
 	if thread.Branch != "" && thread.WorktreePath == "" {
-		rep.progress(protocol.CheckoutPhasePreparing, "Creating worktree", nil)
 		unlock := c.checkouts.locks.lock("wt\x00" + thread.ID)
-		wt, wtErr := execTarget.EnsureWorktree(ctx, path, thread.Branch)
+		wt, wtErr := ensureThreadWorktree(ctx, execTarget, path, thread.Branch, rep)
 		unlock()
 		if wtErr != nil {
 			log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, path, wtErr)

@@ -378,14 +378,11 @@ func (c *Coordinator) resolveLaunchWorkspace(
 				if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && strings.TrimSpace(latest.WorktreePath) != "" {
 					thread.WorktreePath = latest.WorktreePath
 				}
+				// The worktree step shows only when one is really created: a branch already checked
+				// out (the main checkout's, TON-346) is no setup work on any turn.
 				if thread.WorktreePath != "" {
 					ws.effectiveCwd = thread.WorktreePath
-				} else {
-					rep.progress(protocol.CheckoutPhasePreparing, "Creating worktree", nil)
-				}
-				if thread.WorktreePath != "" {
-					// already prepared
-				} else if wt, wtErr := execTarget.EnsureWorktree(ctx, repoCwd, thread.Branch); wtErr != nil {
+				} else if wt, wtErr := ensureThreadWorktree(ctx, execTarget, repoCwd, thread.Branch, rep); wtErr != nil {
 					log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, repoCwd, wtErr)
 				} else if wt != "" {
 					thread.WorktreePath = wt

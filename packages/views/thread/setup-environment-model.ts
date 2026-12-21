@@ -260,7 +260,9 @@ function synthesizeSteps(
     const steps: SetupEnvironmentStep[] = [
       { id: "clone", label: `Clone ${repo}`, status: "completed" },
     ];
-    if (branch || status.path?.includes("/worktrees/")) {
+    // Only a checkout under a worktree root was created as one: a branch alone may be the main
+    // checkout's own (TON-346: "Created worktree main" on every turn, nothing created).
+    if (status.path?.includes("/worktrees/")) {
       steps.push({ id: "worktree", label: "Create worktree", status: "completed", detail: branch });
     }
     if (setupCmd) {
