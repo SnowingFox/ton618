@@ -361,10 +361,10 @@ export const workflowClientMethods = {
     this: Ton618ApiTransport,
     query: IssuePanelQuery,
     group: IssueStatus | undefined,
-    offset: number,
+    after: string | undefined,
     opts?: { limit?: number; signal?: AbortSignal },
   ): Promise<IssueGroupPage> {
-    return issueGroupPageReq(this.request.bind(this), query, group, offset, opts);
+    return issueGroupPageReq(this.request.bind(this), query, group, after, opts);
   },
 
   listIssueEvents(this: Ton618ApiTransport, idOrCode: string, filter?: IssueEventsFilter, signal?: AbortSignal): Promise<IssueEvent[]> {

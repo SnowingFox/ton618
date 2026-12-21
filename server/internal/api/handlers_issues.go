@@ -141,17 +141,24 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	p := auth.FromContext(r.Context())
+	visible := func(items []protocol.Issue) []protocol.Issue { return s.filterAccessibleIssues(r.Context(), p, items) }
 	if empty {
-		writeJSON(w, http.StatusOK, issueListResponse(r, filter, 0, []protocol.Issue{}))
+		writeJSON(w, http.StatusOK, issueListResponse(r, filter, []protocol.Issue{}, visible))
 		return
 	}
-	items, err := s.db.ListIssues(r.Context(), filter)
+	read := filter
+	if isPagedRequest(r) {
+		// One lookahead row tells whether another page exists.
+		read.Limit = db.IssueListLimit(filter.Limit) + 1
+		read.LimitExact = true
+	}
+	items, err := s.db.ListIssues(r.Context(), read)
 	if err != nil {
 		handleDBError(w, err, "list issues failed")
 		return
 	}
-	p := auth.FromContext(r.Context())
-	writeJSON(w, http.StatusOK, issueListResponse(r, filter, len(items), s.filterAccessibleIssues(r.Context(), p, items)))
+	writeJSON(w, http.StatusOK, issueListResponse(r, filter, items, visible))
 }
 
 func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {

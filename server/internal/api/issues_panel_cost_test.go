@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -118,7 +119,23 @@ func TestIssuePanelCostOn5001OpenIssues(t *testing.T) {
 	measure("Legacy default list (unchanged)", "/api/issues?"+base)
 	badge := measure("Open badge (counts)", "/api/issues/counts?"+base+"&status=open")
 	tab := measure("Issues tab (groups, first 30 per group)", "/api/issues/groups?"+base+"&roots=true")
-	measure("Show more (next 30 of one group)", "/api/issues?paged=true&"+base+"&roots=true&group=todo&offset=30&limit=30")
+	var cursorOf struct {
+		Groups []struct {
+			Status     string `json:"status"`
+			NextCursor string `json:"nextCursor"`
+		} `json:"groups"`
+	}
+	_ = json.Unmarshal(tab[0].Body.Bytes(), &cursorOf)
+	todoCursor := ""
+	for _, grp := range cursorOf.Groups {
+		if grp.Status == "todo" {
+			todoCursor = grp.NextCursor
+		}
+	}
+	if todoCursor == "" {
+		t.Fatal("todo window has no cursor")
+	}
+	measure("Show more (next 30 of one group, by cursor)", "/api/issues?paged=true&"+base+"&roots=true&group=todo&limit=30&after="+url.QueryEscape(todoCursor))
 	measure("Search (server-side, groups)", "/api/issues/groups?"+base+"&roots=true&search=Synthetic%20issue%205001")
 
 	var c struct {

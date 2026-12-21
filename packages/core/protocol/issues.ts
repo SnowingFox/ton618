@@ -234,8 +234,8 @@ export interface IssueCounts {
 /** One status group of GET /api/issues/groups: its full count and first rows. */
 export interface IssueGroupWindow extends IssueGroupCount {
   issues: Issue[];
-  /** Continue with GET /api/issues?paged=true&group=<status>&offset=nextOffset. */
-  nextOffset?: number;
+  /** Set only when the group has rows past these: continue with `after=nextCursor`. */
+  nextCursor?: string;
 }
 
 export interface IssueGroups {
@@ -245,10 +245,11 @@ export interface IssueGroups {
   labels: string[];
 }
 
-/** One page of a status group (GET /api/issues?paged=true&group=…). */
+/** One page of a status group (GET /api/issues?paged=true&group=…&after=…). */
 export interface IssueGroupPage {
   issues: Issue[];
-  nextOffset?: number;
+  /** Set only when the server has a further row (keyset continuation). */
+  nextCursor?: string;
 }
 
 export interface CreateIssueInput {

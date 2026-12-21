@@ -43,6 +43,7 @@ import {
   toggleIn,
   type IssueFilters,
 } from "./issues-filter-popover";
+import { listEndRow, type ListEndRow } from "./issues-list-end-model";
 import { issuesTabQuery, type IssuesTabScope } from "./issues-tab-model";
 import { readIssuesTabView, type IssuesTabViewState } from "./issues-tab-view-cache";
 import { useIssuesTabViewMemory } from "./use-issues-tab-view-memory";
@@ -201,11 +202,7 @@ export function IssuesTab({
 
   const toggleGroup = (st: IssueStatus) => setCollapsed((prev) => toggleIn(prev, st));
 
-  const renderRows = (
-    list: readonly Issue[],
-    page: PageKey,
-    more: { count: number; loading: boolean; onShowMore: () => void } | null,
-  ) => (
+  const renderRows = (list: readonly Issue[], page: PageKey, end: ListEndRow, onEnd: () => void) => (
     <>
       {list.map((issue) => (
         <IssueListRow
@@ -216,14 +213,26 @@ export function IssuesTab({
           childrenByParent={childrenByParent}
         />
       ))}
-      {more && more.count > 0 && (
+      {end.kind === "more" && (
         <ShowMoreButton
           data-slot="issues-show-more"
           data-page={page}
-          count={more.count}
-          disabled={more.loading}
-          onClick={more.onShowMore}
+          count={end.count}
+          disabled={end.loading}
+          onClick={onEnd}
         />
+      )}
+      {end.kind === "retry" && (
+        <Pressable
+          type="button"
+          data-slot="issues-show-more-retry"
+          data-page={page}
+          disabled={end.loading}
+          onClick={onEnd}
+          className="mt-0.5 w-fit rounded-md px-1.5 py-1 text-caption text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+        >
+          Couldn't load more. Try again
+        </Pressable>
       )}
     </>
   );
@@ -330,7 +339,18 @@ export function IssuesTab({
         </div>
       )}
 
-      {loading ? (
+      {(groupByStatus ? grouped.isError : flat.isError) ? (
+        <div data-slot="issues-load-error" className="flex items-center justify-between gap-2 px-1.5 py-2">
+          <span className="text-caption text-muted-foreground-2">Couldn't load issues.</span>
+          <Pressable
+            type="button"
+            onClick={groupByStatus ? grouped.refetch : flat.refetch}
+            className="rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            Try again
+          </Pressable>
+        </div>
+      ) : loading ? (
         <div className="flex flex-col gap-2" aria-hidden="true">
           {[3, 2].map((n, gi) => (
             <div key={gi} className="flex flex-col gap-1">
@@ -364,7 +384,6 @@ export function IssuesTab({
         <div className="flex flex-col gap-2">
           {groups.map((group) => {
             const open = !collapsed.has(group.status);
-            const hidden = group.count - group.issues.length;
             return (
               <section key={group.status} data-status={group.status} className="flex flex-col gap-0.5">
                 <SectionHeader
@@ -380,13 +399,15 @@ export function IssuesTab({
                     {renderRows(
                       group.issues,
                       group.status,
-                      group.nextOffset !== undefined
-                        ? {
-                            count: Math.min(ISSUES_TAB_PAGE_SIZE, Math.max(hidden, 1)),
-                            loading: grouped.loadingMore === group.status,
-                            onShowMore: () => grouped.showMore(group.status),
-                          }
-                        : null,
+                      listEndRow({
+                        nextCursor: group.nextCursor,
+                        total: group.count,
+                        shown: group.issues.length,
+                        pageSize: ISSUES_TAB_PAGE_SIZE,
+                        loading: grouped.loadingMore === group.status,
+                        failed: grouped.moreFailed === group.status,
+                      }),
+                      () => grouped.showMore(group.status),
                     )}
                   </div>
                 </CollapsibleGroup>
@@ -399,13 +420,15 @@ export function IssuesTab({
           {renderRows(
             flatIssues,
             FLAT_PAGE,
-            flat.data?.nextOffset !== undefined
-              ? {
-                  count: Math.min(ISSUES_TAB_PAGE_SIZE, Math.max(total - flatIssues.length, 1)),
-                  loading: flat.loadingMore,
-                  onShowMore: flat.showMore,
-                }
-              : null,
+            listEndRow({
+              nextCursor: flat.data?.nextCursor,
+              total,
+              shown: flatIssues.length,
+              pageSize: ISSUES_TAB_PAGE_SIZE,
+              loading: flat.loadingMore,
+              failed: flat.moreFailed,
+            }),
+            flat.showMore,
           )}
         </div>
       )}

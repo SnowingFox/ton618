@@ -1,38 +1,22 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { WorkspaceEvent } from "../protocol/events";
 import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
-import type { Issue, IssueDetail, IssuePanelQuery, ListIssuesParams } from "../protocol/issues";
+import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type { Outcome } from "../protocol/outcomes";
-import { patchIssueInGroups, removeIssueFromGroups } from "./issue-panel";
+import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { queryKeys } from "./query-key-factory";
 
 /**
- * Refetch issue queries after an issue event (TON-338). Lists and details refetch as before.
- * Panel queries refetch only when their scope can contain the issue: counts (one cheap SQL
- * statement) always, group windows only when `groups` (a row moved group, or the issue isn't
- * loaded yet). A window refetch is one request sized to the rows the reader revealed.
+ * Refetch issue queries after an issue event. Lists and details refetch as before; the panel
+ * queries (counts, group windows, flat lists) refetch once, debounced and coalesced (TON-338),
+ * re-reading the rows already shown, instead of being patched by hand.
  */
-function invalidateIssueQueries(
-  queryClient: QueryClient,
-  issue: Issue | undefined,
-  { groups = true }: { groups?: boolean } = {},
-): void {
+function invalidateIssueQueries(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({
     queryKey: queryKeys.issues.all,
-    predicate: (q) => {
-      const kind = q.queryKey[1];
-      if (kind !== "counts" && kind !== "groups" && kind !== "flat") return true;
-      if (kind !== "counts" && !groups) return false;
-      return panelScopeMayContain(q.queryKey[2] as IssuePanelQuery | undefined, issue);
-    },
+    predicate: (q) => !isPanelIssueQuery(q),
   });
-}
-
-function panelScopeMayContain(query: IssuePanelQuery | undefined, issue: Issue | undefined): boolean {
-  if (!query || !issue) return true;
-  if (query.captainId && issue.captainId !== query.captainId) return false;
-  if (query.projectId && issue.projectId !== query.projectId) return false;
-  return true;
+  schedulePanelIssueRefresh(queryClient);
 }
 
 function issueMatchesListParams(
@@ -159,7 +143,7 @@ export function applyWorkWorkspaceEvent(
           );
         }
       }
-      invalidateIssueQueries(queryClient, event.issue);
+      invalidateIssueQueries(queryClient);
       return true;
     }
 
@@ -197,9 +181,7 @@ export function applyWorkWorkspaceEvent(
           },
         );
       }
-      // Panel windows: patch the row in place; re-read windows only when it moved group or isn't loaded.
-      const placed = event.issue ? patchIssueInGroups(queryClient, { ...event.issue, id: event.issueId ?? event.issue.id }) : "absent";
-      invalidateIssueQueries(queryClient, event.issue, { groups: placed !== "same" });
+      invalidateIssueQueries(queryClient);
       invalidateFlowsShowing(queryClient, { issueId: event.issueId ?? event.issue?.id });
       return true;
     }
@@ -254,9 +236,8 @@ export function applyWorkWorkspaceEvent(
             );
           },
         );
-        removeIssueFromGroups(queryClient, targetId, targetCode);
       }
-      invalidateIssueQueries(queryClient, event.issue, { groups: false });
+      invalidateIssueQueries(queryClient);
       return true;
     }
 

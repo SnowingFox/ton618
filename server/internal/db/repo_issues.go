@@ -40,6 +40,8 @@ type IssueFilter struct {
 	// PanelQuery searches code, title, labels and the pending ask's question.
 	Group  string
 	Groups []string
+	// After continues the list after this row (keyset paging, repo_issues_cursor.go).
+	After *IssueCursor
 	// PanelRoots keeps issues whose parent is outside the same captain/project (or absent), the
 	// way the panel lists roots: a sub-issue of another captain's issue still shows.
 	PanelRoots bool
@@ -53,6 +55,8 @@ type IssueFilter struct {
 	ViewerThreadID    string
 	Limit             int
 	Offset            int
+	// LimitExact reads exactly Limit rows (a paged read's lookahead row may exceed the 500 cap by one).
+	LimitExact bool
 }
 
 const issueSelectCols = `id, workspace_id, project_id, captain_id, code, number,
@@ -252,6 +256,9 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 		f.WorkspaceID = DefaultWorkspaceID
 	}
 	limit := IssueListLimit(f.Limit)
+	if f.LimitExact && f.Limit > 0 {
+		limit = f.Limit // a paged read's lookahead row (limit+1) past the 500-row page cap
+	}
 	offset := f.Offset
 	if offset < 0 {
 		offset = 0

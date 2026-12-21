@@ -59,8 +59,8 @@ const captain = {
   projectId: "proj-1",
 } as unknown as Thread;
 
-/** Server groups as GET /api/issues/groups returns them: count + loaded rows + nextOffset. */
-function groupsOf(spec: { status: IssueStatus; count: number; loaded?: number }[]): IssueGroups {
+/** Server groups as GET /api/issues/groups returns them: count + loaded rows + nextCursor. */
+function groupsOf(spec: { status: IssueStatus; count: number; loaded?: number; cursor?: string | null }[]): IssueGroups {
   let n = 0;
   return {
     total: spec.reduce((sum, g) => sum + g.count, 0),
@@ -71,7 +71,7 @@ function groupsOf(spec: { status: IssueStatus; count: number; loaded?: number }[
         status: g.status,
         count: g.count,
         issues: Array.from({ length: loaded }, () => makeIssue(++n, g.status)),
-        ...(loaded < g.count ? { nextOffset: loaded } : {}),
+        ...(g.cursor !== undefined ? (g.cursor ? { nextCursor: g.cursor } : {}) : loaded < g.count ? { nextCursor: `after-${loaded}` } : {}),
       };
     }),
   };
@@ -148,6 +148,15 @@ describe("Issues tab pages from the server (M2)", () => {
   test("one row past a page offers Show 1 more", () => {
     const html = renderTab(groupsOf([{ status: "todo", count: ISSUES_TAB_PAGE_SIZE + 1 }]));
     expect(html).toContain("Show 1 more");
+  });
+
+  test("Show more follows the server cursor, not the count (L5)", () => {
+    // 60 of 60 shown with a stale count of 61: no cursor, so no "Show 1 more".
+    const done = renderTab(groupsOf([{ status: "todo", count: 61, loaded: 60, cursor: null }]));
+    expect(done).not.toContain('data-slot="issues-show-more"');
+    // A cursor with a count already met still offers the next page (the count is only a label).
+    const more = renderTab(groupsOf([{ status: "todo", count: 60, loaded: 60, cursor: "after-60" }]));
+    expect(more).toContain(`Show ${ISSUES_TAB_PAGE_SIZE} more`);
   });
 
   test("each status group pages on its own", () => {
@@ -242,5 +251,17 @@ describe("show-more paging window", () => {
     expect(showMoreWindow(items, 3, 30).visible).toHaveLength(30);
     expect(showMoreWindow(items, undefined, 0).visible).toHaveLength(1);
     expect(nextShowMoreLimit(1000, items.length, 30)).toBe(65);
+  });
+});
+
+describe("list end row (L5/L7)", () => {
+  test("more only with a cursor; a failed page offers a quiet retry", async () => {
+    const { listEndRow } = await import("./issues-list-end-model");
+    const base = { total: 61, shown: 30, pageSize: 30, loading: false, failed: false };
+    expect(listEndRow({ ...base, nextCursor: undefined })).toEqual({ kind: "none" });
+    expect(listEndRow({ ...base, nextCursor: "c" })).toEqual({ kind: "more", count: 30, loading: false });
+    expect(listEndRow({ ...base, shown: 60, nextCursor: "c" })).toEqual({ kind: "more", count: 1, loading: false });
+    expect(listEndRow({ ...base, shown: 60, total: 60, nextCursor: undefined })).toEqual({ kind: "none" });
+    expect(listEndRow({ ...base, nextCursor: "c", failed: true })).toEqual({ kind: "retry", loading: false });
   });
 });

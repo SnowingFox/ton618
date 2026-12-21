@@ -10,25 +10,39 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// issueListPage is the GET /api/issues?paged=true response (TON-338). nextOffset is set while
-// the database page was full, counted before access filtering, so a page trimmed to fewer
-// visible rows never ends a client's read early. Without paged=true the list stays a bare array.
+// issueListPage is the GET /api/issues?paged=true response (TON-338). nextCursor continues the
+// list after the last row read (keyset, `after=<cursor>`), and is set only when the database has
+// a further row (one lookahead row past the page), so a full last page never offers "more".
+// nextOffset is the same continuation for offset callers. Without paged=true the list stays a
+// bare array.
 type issueListPage struct {
 	Issues     []protocol.Issue `json:"issues"`
+	NextCursor string           `json:"nextCursor,omitempty"`
 	NextOffset *int             `json:"nextOffset,omitempty"`
 }
 
-// issueListResponse wraps visible in an issueListPage when the caller asked for paged=true.
-// read is the number of rows the database returned for this page.
-func issueListResponse(r *http.Request, filter db.IssueFilter, read int, visible []protocol.Issue) any {
-	if !strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("paged")), "true") {
-		return visible
+func isPagedRequest(r *http.Request) bool {
+	return strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("paged")), "true")
+}
+
+// issueListResponse builds the response for rows read with limit+1 (paged) or limit (legacy).
+// The cursor comes from the last row read, before access filtering, so a page trimmed to fewer
+// visible rows still continues exactly where the database stopped.
+func issueListResponse(r *http.Request, filter db.IssueFilter, rows []protocol.Issue, visible func([]protocol.Issue) []protocol.Issue) any {
+	if !isPagedRequest(r) {
+		return visible(rows)
 	}
-	page := issueListPage{Issues: visible}
-	if limit := db.IssueListLimit(filter.Limit); read >= limit {
+	limit := db.IssueListLimit(filter.Limit)
+	page := issueListPage{}
+	if len(rows) > limit {
+		rows = rows[:limit]
+		if c, ok := db.CursorOf(rows[len(rows)-1]); ok {
+			page.NextCursor = db.EncodeIssueCursor(c)
+		}
 		next := max(filter.Offset, 0) + limit
 		page.NextOffset = &next
 	}
+	page.Issues = visible(rows)
 	return page
 }
 
@@ -56,6 +70,14 @@ func (s *Server) issueListPanelFilter(r *http.Request, f *db.IssueFilter) {
 	f.Labels = csv("labels")
 	f.PanelQuery = strings.TrimSpace(q.Get("search"))
 	f.PanelRoots = strings.EqualFold(q.Get("roots"), "true")
+	if raw := strings.TrimSpace(q.Get("after")); raw != "" {
+		if c, err := db.DecodeIssueCursor(raw); err == nil {
+			f.After = &c
+		} else {
+			f.After = &db.IssueCursor{ID: "\x00invalid"} // an unreadable cursor matches nothing new
+			f.Limit = 1
+		}
+	}
 }
 
 // issueScopeLabels lists the labels in filter's scope (filter options), ignoring search and the
@@ -106,12 +128,13 @@ type issueCountsResponse struct {
 }
 
 // issueGroupWindow is one status group of GET /api/issues/groups: its full count and the first
-// rows; nextOffset continues it through GET /api/issues?paged=true&group=<status>&offset=N.
+// rows; nextCursor continues it through GET /api/issues?paged=true&group=<status>&after=<cursor>
+// and is set only when the group has rows past the window.
 type issueGroupWindow struct {
 	Status     protocol.IssueStatus `json:"status"`
 	Count      int                  `json:"count"`
 	Issues     []protocol.Issue     `json:"issues"`
-	NextOffset *int                 `json:"nextOffset,omitempty"`
+	NextCursor string               `json:"nextCursor,omitempty"`
 }
 
 type issueGroupsResponse struct {
@@ -165,6 +188,14 @@ func (s *Server) handleIssueGroups(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list issues failed")
 		return
 	}
+	// The cursor of each window is its last row as read, before access filtering.
+	lastRead := make(map[protocol.IssueStatus]protocol.Issue)
+	readCount := make(map[protocol.IssueStatus]int)
+	for _, iss := range rows {
+		g := db.IssueGroupOf(iss)
+		lastRead[g] = iss
+		readCount[g]++
+	}
 	byGroup := make(map[protocol.IssueStatus][]protocol.Issue)
 	for _, iss := range s.filterAccessibleIssues(ctx, auth.FromContext(ctx), rows) {
 		g := db.IssueGroupOf(iss)
@@ -175,8 +206,10 @@ func (s *Server) handleIssueGroups(w http.ResponseWriter, r *http.Request) {
 		if win.Issues == nil {
 			win.Issues = []protocol.Issue{}
 		}
-		if lim := limits[c.Status]; c.Count > lim {
-			win.NextOffset = &lim
+		if last, ok := lastRead[c.Status]; ok && c.Count > readCount[c.Status] {
+			if cur, ok := db.CursorOf(last); ok {
+				win.NextCursor = db.EncodeIssueCursor(cur)
+			}
 		}
 		resp.Groups = append(resp.Groups, win)
 		resp.Total += c.Count

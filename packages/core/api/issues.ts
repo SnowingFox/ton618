@@ -118,20 +118,23 @@ export async function issueGroupsReq(
   return { total: data?.total ?? 0, groups: asArr(data?.groups), labels: asArr(data?.labels) };
 }
 
-/** The next page of one status group, or of the whole (ungrouped) list ("Show N more"). */
+/**
+ * A page of one status group, or of the whole (ungrouped) list. `after` is the cursor of the last
+ * row already shown ("Show N more"); without it the page starts at the top.
+ */
 export async function issueGroupPageReq(
   req: IssueRequestFn,
   q: IssuePanelQuery,
   group: IssueStatus | undefined,
-  offset: number,
+  after: string | undefined,
   { limit = ISSUE_GROUP_PAGE_SIZE, signal }: { limit?: number; signal?: AbortSignal } = {},
 ): Promise<IssueGroupPage> {
   const data = await req<IssueGroupPage | Issue[]>("/api/issues", {
-    query: { ...panelQuery(q), group, limit, offset: offset || undefined, paged: true },
+    query: { ...panelQuery(q), group, limit, after: after || undefined, paged: true },
     signal,
   });
   if (Array.isArray(data)) return { issues: data };
-  return { issues: asArr(data?.issues), nextOffset: data?.nextOffset };
+  return { issues: asArr(data?.issues), ...(data?.nextCursor ? { nextCursor: data.nextCursor } : {}) };
 }
 
 export async function listIssueEventsReq(

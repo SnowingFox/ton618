@@ -54,11 +54,16 @@ func appendIssuePanelConds(conds []string, addArg func(any) string, f IssueFilte
 		conds = append(conds, "("+issueGroupSQL+") = ANY("+addArg(f.Groups)+")")
 	}
 	if q := strings.TrimSpace(f.PanelQuery); q != "" {
-		p := addArg(q)
-		conds = append(conds, fmt.Sprintf(`(i.code ILIKE '%%' || %[1]s || '%%' OR i.title ILIKE '%%' || %[1]s || '%%'
-			OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(i.labels) l WHERE l ILIKE '%%' || %[1]s || '%%')
+		// Literal substring search (like the panel's old client filter): LIKE metacharacters in
+		// the term are escaped, so "90%" or "stage_2" never act as wildcards.
+		p := addArg(likeContains(q))
+		conds = append(conds, fmt.Sprintf(`(i.code ILIKE %[1]s ESCAPE '\' OR i.title ILIKE %[1]s ESCAPE '\'
+			OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(i.labels) l WHERE l ILIKE %[1]s ESCAPE '\')
 			OR EXISTS (SELECT 1 FROM issue_asks ia WHERE ia.issue_id = i.id AND ia.status = 'pending'
-				AND i.status NOT IN ('done', 'cancelled') AND ia.question ILIKE '%%' || %[1]s || '%%'))`, p))
+				AND i.status NOT IN ('done', 'cancelled') AND ia.question ILIKE %[1]s ESCAPE '\'))`, p))
+	}
+	if f.After != nil {
+		conds = append(conds, issueAfterCursorSQL(addArg, *f.After))
 	}
 	return conds
 }

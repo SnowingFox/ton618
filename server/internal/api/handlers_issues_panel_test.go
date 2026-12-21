@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -78,7 +79,7 @@ func TestIssuePanelCountsGroupPagesAndFilters(t *testing.T) {
 	}
 	type page struct {
 		Issues     []protocol.Issue `json:"issues"`
-		NextOffset *int             `json:"nextOffset"`
+		NextCursor string           `json:"nextCursor"`
 	}
 
 	// Counts: one entry per non-empty group, in panel order. needs_you holds the asked issue (an
@@ -95,12 +96,12 @@ func TestIssuePanelCountsGroupPagesAndFilters(t *testing.T) {
 	// Group pages: the first 30 Todo, then the rest; the needs-you row is not in in_progress.
 	var p1, p2, ip page
 	get(f.creatorTok, "/api/issues?paged=true&captainId="+pubCap.ID+"&group=todo&limit=30", &p1)
-	if len(p1.Issues) != 30 || p1.NextOffset == nil || *p1.NextOffset != 30 {
-		t.Fatalf("todo page 1 = %d issues, next %v", len(p1.Issues), p1.NextOffset)
+	if len(p1.Issues) != 30 || p1.NextCursor == "" {
+		t.Fatalf("todo page 1 = %d issues, cursor %q", len(p1.Issues), p1.NextCursor)
 	}
-	get(f.creatorTok, fmt.Sprintf("/api/issues?paged=true&captainId=%s&group=todo&limit=30&offset=%d", pubCap.ID, *p1.NextOffset), &p2)
-	if len(p2.Issues) != 5 || p2.NextOffset != nil {
-		t.Fatalf("todo page 2 = %d issues, next %v", len(p2.Issues), p2.NextOffset)
+	get(f.creatorTok, fmt.Sprintf("/api/issues?paged=true&captainId=%s&group=todo&limit=30&after=%s", pubCap.ID, url.QueryEscape(p1.NextCursor)), &p2)
+	if len(p2.Issues) != 5 || p2.NextCursor != "" {
+		t.Fatalf("todo page 2 = %d issues, cursor %q", len(p2.Issues), p2.NextCursor)
 	}
 	get(f.creatorTok, "/api/issues?paged=true&captainId="+pubCap.ID+"&group=in_progress", &ip)
 	if len(ip.Issues) != 1 || ip.Issues[0].Title != "Urgent bug" {
@@ -132,7 +133,7 @@ func TestIssuePanelCountsGroupPagesAndFilters(t *testing.T) {
 		Status     string           `json:"status"`
 		Count      int              `json:"count"`
 		Issues     []protocol.Issue `json:"issues"`
-		NextOffset *int             `json:"nextOffset"`
+		NextCursor string           `json:"nextCursor"`
 	}
 	var g struct {
 		Total  int      `json:"total"`
@@ -144,15 +145,15 @@ func TestIssuePanelCountsGroupPagesAndFilters(t *testing.T) {
 	for _, w := range g.Groups {
 		byStatus[w.Status] = w
 	}
-	if g.Total != 39 || len(byStatus["todo"].Issues) != 32 || byStatus["todo"].Count != 35 || *byStatus["todo"].NextOffset != 32 {
+	if g.Total != 39 || len(byStatus["todo"].Issues) != 32 || byStatus["todo"].Count != 35 || byStatus["todo"].NextCursor == "" {
 		t.Fatalf("groups todo = %+v (total %d)", byStatus["todo"], g.Total)
 	}
-	if len(byStatus["needs_you"].Issues) != 2 || byStatus["needs_you"].NextOffset != nil {
+	if len(byStatus["needs_you"].Issues) != 2 || byStatus["needs_you"].NextCursor != "" {
 		t.Fatalf("groups needs_you = %+v", byStatus["needs_you"])
 	}
-	// The window's rows are the group page rows: offset 32 continues it with no overlap.
+	// The window's cursor continues it with no overlap.
 	var rest page
-	get(f.creatorTok, "/api/issues?paged=true&captainId="+pubCap.ID+"&group=todo&limit=30&offset=32", &rest)
+	get(f.creatorTok, "/api/issues?paged=true&captainId="+pubCap.ID+"&group=todo&limit=30&after="+url.QueryEscape(byStatus["todo"].NextCursor), &rest)
 	seenIDs := map[string]bool{}
 	for _, iss := range append(byStatus["todo"].Issues, rest.Issues...) {
 		if seenIDs[iss.ID] {
@@ -205,7 +206,7 @@ func TestIssuePanelCountsGroupPagesAndFilters(t *testing.T) {
 		}
 		var empty page
 		_ = json.Unmarshal(rec.Body.Bytes(), &empty)
-		if len(empty.Issues) != 0 || empty.NextOffset != nil {
+		if len(empty.Issues) != 0 || empty.NextCursor != "" {
 			t.Fatalf("%s: %s", path, body)
 		}
 	}
