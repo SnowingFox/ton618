@@ -26,10 +26,9 @@ export const describeFlowEvent = (ev: FlowEvent): string => {
       return ev.to ? `linked ${step} to ${ev.to}` : `unlinked ${ev.from ?? ''} from ${step}`;
     case 'step_deps':
       return `${step} after ${ev.to || '(nothing)'}`;
+    case 'close_nudge':
+      return ev.from === 'delivered' ? 'every step finished: asked the captain to close it' : 'every step finished: asking the captain to close it';
     case 'step_idle':
-      if (ev.stepKey === '_close') {
-        return ev.from === 'delivered' ? 'every step finished: asked the captain to close it' : 'every step finished: asking the captain to close it';
-      }
       return ev.from === 'delivered'
         ? `${step} idle: nudged the captain`
         : ev.from === 'claimed'

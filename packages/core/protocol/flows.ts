@@ -185,6 +185,8 @@ export type FlowEventKind =
   | "step_unpinned"
   /** Every step was finished, so ton618 closed the flow (TON-350). */
   | "auto_closed"
+  /** ton618 asked the captain to close a finished flow a person reopened (TON-350). */
+  | "close_nudge"
   | "proposal_created"
   | "proposal_accepted"
   | "proposal_declined";

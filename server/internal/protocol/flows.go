@@ -234,6 +234,9 @@ const (
 	FlowEventStepUnpinned FlowEventKind = "step_unpinned"
 	// FlowEventAutoClosed: every step was done or cancelled, so ton618 closed the flow.
 	FlowEventAutoClosed FlowEventKind = "auto_closed"
+	// FlowEventCloseNudge: ton618 asked the captain to close a finished flow a person reopened
+	// (one per idle window; From is "claimed" until the wake is out, then "delivered").
+	FlowEventCloseNudge FlowEventKind = "close_nudge"
 )
 
 // FlowProposalState is a proposal's lifecycle.

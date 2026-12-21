@@ -21,9 +21,19 @@ type fakeIdleWaker struct {
 	wakes   []string
 	sources []*protocol.MessageSource
 	to      []string
+	// beforeEligible runs once, on the first eligibility check (a change landing between the
+	// sweep's list and its claim).
+	beforeEligible func()
 }
 
 func (f *fakeIdleWaker) CanAutoWakeCaptain(_ context.Context, id string) bool {
+	f.mu.Lock()
+	hook := f.beforeEligible
+	f.beforeEligible = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return !f.capped[id]

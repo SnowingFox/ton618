@@ -65,12 +65,13 @@ const stepFactColsSQL = `s.id AS sid, s.flow_id AS fid, s.status_override AS ov,
 	` + stepLiveSQL + ` AS lv, ` + stepWaitingSQL + ` AS wt,
 	i.id AS iid, i.status AS ist, t.archived AS tarch, a.status AS ast`
 
-// flowReopenedByPersonSQL: someone other than ton618 (a person, the captain) reopened f at some
-// point. From then on automation never closes f again: only a person, or the captain's explicit
-// `ton flows close`, does (TON-350 review v5, product rule). When every step is finished such a
+// flowReopenedByPersonSQL: a person (actor_kind user, never the captain, crew or ton618) reopened
+// f at some point. From then on automation never closes f again: only a person, or the captain's
+// explicit `ton flows close`, does (TON-350 review v5 product rule; v6: a captain's reopen keeps
+// auto-close). When every step is finished such a
 // flow is "awaiting close" and the captain is nudged instead.
 const flowReopenedByPersonSQL = `EXISTS (SELECT 1 FROM flow_events r WHERE r.flow_id = f.id
-	AND r.kind = 'state_changed' AND r.to_value = 'active' AND r.actor_kind <> 'system')`
+	AND r.kind = 'state_changed' AND r.to_value = 'active' AND r.actor_kind = 'user')`
 
 // flowAutoCloseBlockedSQL: a finished flow f stays open while a proposal waits, while it is an
 // open outcome's plan, or for good once a person reopened it (flowReopenedByPersonSQL).
@@ -167,7 +168,7 @@ func (d *DB) flowNudgesDelivered(ctx context.Context, flowIDs []string) (map[str
 	return out, rows.Err()
 }
 
-// flowsReopenedByPerson returns which flows someone other than ton618 reopened at some point
+// flowsReopenedByPerson returns which flows a person reopened at some point
 // (flowReopenedByPersonSQL).
 func (d *DB) flowsReopenedByPerson(ctx context.Context, flowIDs []string) (map[string]bool, error) {
 	out := make(map[string]bool)
@@ -175,7 +176,7 @@ func (d *DB) flowsReopenedByPerson(ctx context.Context, flowIDs []string) (map[s
 		return out, nil
 	}
 	rows, err := d.pool.Query(ctx, `SELECT DISTINCT flow_id FROM flow_events
-		WHERE flow_id = ANY($1) AND kind = 'state_changed' AND to_value = 'active' AND actor_kind <> 'system'`, flowIDs)
+		WHERE flow_id = ANY($1) AND kind = 'state_changed' AND to_value = 'active' AND actor_kind = 'user'`, flowIDs)
 	if err != nil {
 		return nil, fmt.Errorf("load reopened flows: %w", err)
 	}

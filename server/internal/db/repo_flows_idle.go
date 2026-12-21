@@ -136,3 +136,56 @@ func (d *DB) MarkFlowIdleNudgesDelivered(ctx context.Context, flowID string, key
 	}
 	return nil
 }
+
+// ClaimFlowCloseNudge claims the one close reminder of a finished, person-reopened flow for this
+// window (TON-350 review v6: its own event kind, never a step key). Under the flow row lock it
+// rechecks that the flow still awaits a person's close (active, reopened by a person, every step
+// finished, no crew at work) and that the window is unchanged (since); a flow closed, or given
+// open work, after the sweep listed it is skipped. The external wake happens outside, after.
+func (d *DB) ClaimFlowCloseNudge(ctx context.Context, flowID string, since, humanAt, now time.Time, after time.Duration) (bool, error) {
+	ctx = WithIssueActor(ctx, IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
+	tx, w, err := d.beginFlowWrite(ctx, flowID)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var awaiting bool
+	if err := tx.QueryRow(ctx, `
+		WITH steps AS (SELECT `+stepFactColsSQL+` `+flowStepJoinsSQL+` WHERE s.flow_id = $1)
+		SELECT f.state = 'active' AND `+flowReopenedByPersonSQL+`
+			AND EXISTS (SELECT 1 FROM steps)
+			AND NOT EXISTS (SELECT 1 FROM steps WHERE (`+stepFinishedSQL+`) IS NOT TRUE OR lv OR wt)
+		FROM flows f WHERE f.id = $1`, flowID).Scan(&awaiting); err != nil {
+		return false, fmt.Errorf("recheck close nudge: %w", err)
+	}
+	if !awaiting {
+		return false, nil
+	}
+	var last *time.Time
+	if err := tx.QueryRow(ctx, `SELECT MAX(created_at) FROM flow_events
+		WHERE flow_id = $1 AND kind = $2 AND created_at >= $3`,
+		flowID, string(protocol.FlowEventCloseNudge), since).Scan(&last); err != nil {
+		return false, fmt.Errorf("check close nudge: %w", err)
+	}
+	if !FlowIdleNudgeDue(last, humanAt, now, after) {
+		return false, nil
+	}
+	if err := w.emit(ctx, protocol.FlowEventCloseNudge, "", flowNudgeClaimed, formatTS(since)); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit close nudge: %w", err)
+	}
+	return true, nil
+}
+
+// MarkFlowCloseNudgeDelivered records that the close reminder reached the captain.
+func (d *DB) MarkFlowCloseNudgeDelivered(ctx context.Context, flowID string, since time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE flow_events SET from_value = $3
+		WHERE flow_id = $1 AND kind = $2 AND from_value = $4 AND created_at >= $5`,
+		flowID, string(protocol.FlowEventCloseNudge), flowNudgeDelivered, flowNudgeClaimed, since)
+	if err != nil {
+		return fmt.Errorf("mark close nudge delivered: %w", err)
+	}
+	return nil
+}

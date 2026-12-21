@@ -155,6 +155,7 @@ func TestReconcilerKeepsIssueMarksOnLookupFailure(t *testing.T) {
 	r := fx.srv.flowRec()
 	var mu sync.Mutex
 	failed := ""
+	resolved := map[string]bool{}
 	r.lookup = func(ctx context.Context, issueID string) ([]string, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -162,6 +163,7 @@ func TestReconcilerKeepsIssueMarksOnLookupFailure(t *testing.T) {
 			failed = issueID
 			return nil, errors.New("lookup timed out")
 		}
+		resolved[issueID] = true
 		return nil, nil
 	}
 	for _, id := range []string{"issue-a", "issue-b", "issue-c"} {
@@ -181,7 +183,7 @@ func TestReconcilerKeepsIssueMarksOnLookupFailure(t *testing.T) {
 		if id != failed && r.issues[id] {
 			continue // kept for later, fine
 		}
-		if id != failed && !r.issues[id] && !r.resolved[id] {
+		if id != failed && !r.issues[id] && !resolved[id] {
 			t.Fatalf("issue mark %s was lost (neither kept nor resolved)", id)
 		}
 	}

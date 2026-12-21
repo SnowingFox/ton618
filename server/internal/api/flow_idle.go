@@ -39,7 +39,7 @@ func (s *Server) StartFlowIdleSweep(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				s.SweepIdleFlowSteps(ctx, time.Now())
+				runGuarded("flows: idle sweep", func() { s.SweepIdleFlowSteps(ctx, time.Now()) })
 			}
 		}
 	}()
@@ -59,9 +59,6 @@ type idleNudge struct {
 	step  protocol.FlowStep
 	close bool
 }
-
-// closeNudgeKey is the step key a close nudge is claimed under (one per idle window, like steps).
-const closeNudgeKey = "_close"
 
 // closeNudgeDue: the flow awaits a person's close and has waited the ready window.
 func closeNudgeDue(f protocol.Flow, now time.Time, readyAfter time.Duration) bool {
@@ -125,6 +122,7 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 		var nudges []idleNudge
 		claimedAt := time.Now()
 		claimedKeys := map[string][]string{}
+		closeClaims := map[string]bool{} // flows whose close reminder this wake carries
 		mine := byCaptain[captainID]
 		sort.SliceStable(mine, func(i, j int) bool { return mine[i].Number < mine[j].Number })
 		for _, f := range mine {
@@ -141,11 +139,17 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 				idle[st.Key] = st
 				claims = append(claims, db.FlowIdleClaim{Key: st.Key, Since: since})
 			}
-			// A person-reopened flow whose steps are all finished: ask the captain to close it.
+			// A person-reopened flow whose steps are all finished: ask the captain to close it. Its
+			// own claim (event kind close_nudge, never a step key), rechecked under the flow lock.
 			if closeNudgeDue(f, now, readyAfter) {
 				if since, err := time.Parse(time.RFC3339Nano, f.AwaitingCloseSince); err == nil {
-					idle[closeNudgeKey] = protocol.FlowStep{Key: closeNudgeKey}
-					claims = append(claims, db.FlowIdleClaim{Key: closeNudgeKey, Since: since})
+					ok, err := s.db.ClaimFlowCloseNudge(cctx, f.ID, since, human, now, after)
+					if err != nil {
+						log.Printf("flows: close claim %s: %v", f.Code, err)
+					} else if ok {
+						nudges = append(nudges, idleNudge{flow: f, close: true})
+						closeClaims[f.ID] = true
+					}
 				}
 			}
 			if len(claims) == 0 {
@@ -166,10 +170,6 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 					claimedKeys[f.ID] = append(claimedKeys[f.ID], st.Key)
 				}
 			}
-			if ok[closeNudgeKey] {
-				nudges = append(nudges, idleNudge{flow: f, close: true})
-				claimedKeys[f.ID] = append(claimedKeys[f.ID], closeNudgeKey)
-			}
 		}
 		if len(nudges) == 0 {
 			continue
@@ -182,6 +182,11 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 		for flowID, keys := range claimedKeys {
 			if err := s.db.MarkFlowIdleNudgesDelivered(cctx, flowID, keys, claimedAt.Add(-time.Second)); err != nil {
 				log.Printf("flows: idle delivered %s: %v", flowID, err)
+			}
+		}
+		for flowID := range closeClaims {
+			if err := s.db.MarkFlowCloseNudgeDelivered(cctx, flowID, claimedAt.Add(-time.Second)); err != nil {
+				log.Printf("flows: close delivered %s: %v", flowID, err)
 			}
 		}
 		sent++
@@ -220,6 +225,7 @@ func formatFlowIdleWake(nudges []idleNudge, now time.Time) (string, *protocol.Me
 		b.WriteString("\n- " + n.flow.Code + " " + n.step.Key + ": " + idleStepLine(n.step, now))
 	}
 	ready, other := 0, 0
+	var only idleNudge // the single non-ready step reminder, when there is exactly one
 	for _, n := range nudges {
 		if n.close {
 			continue
@@ -228,10 +234,11 @@ func formatFlowIdleWake(nudges []idleNudge, now time.Time) (string, *protocol.Me
 			ready++
 		} else {
 			other++
+			only = n
 		}
 	}
 	if other == 1 && ready == 0 {
-		n := nudges[0]
+		n := only
 		b.WriteString("\nUpdate it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set " +
 			n.flow.Code + " " + n.step.Key + " --status <s> --note '...'`).")
 	} else if other > 0 {
