@@ -312,8 +312,28 @@ func TestLarkBindLinkFlow(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM issues WHERE id = $1`, iss.ID) })
 	if iss.CaptainID != bot.ID || iss.Code == "" || !strings.Contains(iss.Description, "Safari loops") ||
-		link != "https://ton.example/bots/"+bot.ID+"?issue="+iss.Code {
+		link != "https://ton.example/captains/"+bot.ID+"?issue="+iss.Code {
 		t.Fatalf("issue %+v link %q", iss, link)
+	}
+
+	// Workstream /issue links point to /workstreams/<id>?issue=<code>.
+	wsBot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "WS Bot " + suffix,
+		Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+	})
+	if err != nil {
+		t.Fatalf("create workstream bot: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), wsBot.ID) })
+	wsConn := conn
+	wsConn.BotID = wsBot.ID
+	wsIss, wsLink, err := creator.CreateIssueFromChat(ctx, wsConn, member.ID, "WS issue "+suffix, "From group")
+	if err != nil {
+		t.Fatalf("create workstream issue: %v", err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM issues WHERE id = $1`, wsIss.ID) })
+	if wsLink != "https://ton.example/workstreams/"+wsBot.ID+"?issue="+wsIss.Code {
+		t.Fatalf("workstream issue link = %q, want /workstreams/%s?issue=%s", wsLink, wsBot.ID, wsIss.Code)
 	}
 }
 

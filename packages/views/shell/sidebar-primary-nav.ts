@@ -32,6 +32,6 @@ export const SIDEBAR_PRIMARY_NAV: readonly SidebarPrimaryNavItem[] = [
     to: "/workstreams",
     label: "Workstreams",
     icon: Workflow,
-    match: (p) => p.startsWith("/workstreams"),
+    match: (p) => p === "/workstreams" || p.startsWith("/workstreams/"),
   },
 ];

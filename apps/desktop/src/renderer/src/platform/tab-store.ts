@@ -55,7 +55,9 @@ export function deriveTabTitle(path: string, explicitTitle?: string): string {
   if (pathname === "/captains" || pathname.startsWith("/captains/outcomes") || pathname.startsWith("/captains/automations")) {
     return "Captains";
   }
-  if (pathname.startsWith("/bots/") || pathname.startsWith("/captains/")) return "Bot";
+  if (pathname === "/workstreams") return "Workstreams";
+  if (pathname.startsWith("/workstreams/")) return "Workstream";
+  if (pathname.startsWith("/captains/") || pathname.startsWith("/bots/")) return "Captain";
   if (pathname === "/fleet") return "Fleet";
   if (pathname.startsWith("/devices") || pathname.startsWith("/machines") || pathname.startsWith("/devboxes")) return "Devices";
   if (pathname.startsWith("/admin")) return "Admin";

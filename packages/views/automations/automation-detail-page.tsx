@@ -67,7 +67,7 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { PersonAvatar } from "./person-avatar";
 import { formatRelativeTimeAgo } from "../common/format";
 import { findModelEntry } from "../model-picker/model-compat";
-import { AppLink, useNavigation } from "../navigation";
+import { AppLink, captainRoutePath, useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { localTimeZone } from "../settings/usage/usage-summary-model";
 import {
@@ -515,7 +515,7 @@ export function RunRow({ run }: { run: AutomationRun }): React.JSX.Element {
   );
 }
 
-function EventsCard({ runs, automation }: { runs: AutomationRun[]; automation: Automation }): React.JSX.Element {
+function EventsCard({ runs, automation, captainPath }: { runs: AutomationRun[]; automation: Automation; captainPath?: string }): React.JSX.Element {
   const [showAll, setShowAll] = React.useState(false);
   const visible = showAll ? runs : runs.slice(0, 8);
   // New-thread runs carry the automation; a standing thread (or the captain) is linked directly.
@@ -523,7 +523,7 @@ function EventsCard({ runs, automation }: { runs: AutomationRun[]; automation: A
     automation.threadMode === "single" && (automation.standingThreadId || automation.captainId)
       ? automation.standingThreadId
         ? `/threads/${automation.standingThreadId}`
-        : `/bots/${automation.captainId}`
+        : captainPath ?? captainRoutePath(automation.captainId ?? "")
       : `/threads?view=all&automation=${automation.id}`;
   return (
     <section className="flex flex-col gap-2" data-slot="automation-events">
@@ -719,7 +719,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
     const store = useComposerStore.getState();
     const current = store.draftsByThread[key] ?? "";
     store.setDraft(key, current.trim() ? `${current.trim()}\n\n${text}` : text);
-    nav.push(automation.captainId ? `/bots/${automation.captainId}` : "/new");
+    nav.push(automation.captainId ? captainRoutePath(captain ?? automation.captainId) : "/new");
   };
 
   const crumbs = (
@@ -909,7 +909,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
                 </DropdownMenuContent>
               </DropdownMenu>
               {captain || automation.captainTitle ? (
-                <AppLink to={`/bots/${automation.captainId}`} className={CHIP} data-slot="automation-captain">
+                <AppLink to={captainRoutePath(captain ?? automation.captainId ?? "")} className={CHIP} data-slot="automation-captain">
                   <CaptainAvatar avatar={captain?.captainAvatar} name={automation.captainTitle || captain?.title || ""} seed={automation.captainId} size={14} />
                   {automation.captainTitle || captain?.title}
                 </AppLink>
@@ -1024,7 +1024,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
               </div>
             </section>
 
-            <EventsCard runs={query.data?.runs ?? []} automation={automation} />
+            <EventsCard runs={query.data?.runs ?? []} automation={automation} captainPath={automation.captainId ? captainRoutePath(captain ?? automation.captainId) : undefined} />
             <UsageCard usage={query.data?.usage ?? []} automation={automation} />
           </div>
         )}

@@ -3,7 +3,7 @@ import { ArrowUpRight, Cloud, Crown, FileText, GitPullRequest, ListTree, Message
 import { usePlatform, type TurnAttachment } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { ThreadPreview } from "../entities/entity-chips";
-import { useNavigation } from "../navigation";
+import { captainRoutePath, useNavigation } from "../navigation";
 import { useResolvedThreadRef } from "../thread/inbound-message";
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { mentionEntityId } from "./mention-tokens";
@@ -41,12 +41,16 @@ function KindIcon({ kind }: { kind: string }): React.JSX.Element {
 }
 
 /** Where a mention opens: in-app route or an external URL. */
-function mentionHref(att: TurnAttachment, threadId?: string): { to?: string; url?: string } {
+function mentionHref(
+  att: TurnAttachment,
+  threadId?: string,
+  captainKind?: string,
+): { to?: string; url?: string } {
   switch (att.kind) {
     case "thread":
       return threadId ? { to: `/threads/${threadId}` } : {};
     case "captain":
-      return threadId ? { to: `/bots/${threadId}` } : {};
+      return threadId ? { to: captainRoutePath({ id: threadId, captainKind }) } : {};
     case "pr":
       return att.ref ? { url: att.ref } : {};
     case "device":
@@ -85,7 +89,8 @@ export function MentionHoverCard({
   );
   const threadId = resolved ? ("threadId" in resolved ? resolved.threadId : resolved.id) : undefined;
   const status = resolved ? resolved.status : undefined;
-  const { to, url } = mentionHref(attachment, threadId);
+  const captainKind = resolved && "captainKind" in resolved ? resolved.captainKind : undefined;
+  const { to, url } = mentionHref(attachment, threadId, captainKind);
   const detail =
     attachment.kind === "mention"
       ? attachment.path

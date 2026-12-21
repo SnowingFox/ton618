@@ -9,7 +9,7 @@ import { NewWorkstreamDialogHost } from "../workstreams/new-workstream-dialog";
 import { CaptainSettingsHost } from "../captains/captain-settings";
 import { GrainOverlay } from "../common/grain-overlay";
 import { FloatingJobsIndicator } from "../jobs/jobs-indicator";
-import { useNavigation } from "../navigation";
+import { botIdFromPathname, useNavigation } from "../navigation";
 import { UpdateNotification } from "../updates/update-notification";
 import { LinkedAccountNoticesHost } from "../settings/connectors/linked-account-notices-host";
 import { AddThisComputerPromptHost } from "../machines/add-this-computer-prompt";
@@ -19,16 +19,7 @@ import { MainSidebar } from "./sidebar";
 import { NewThreadPalette } from "../threads/new-thread-palette";
 import { MagpieGuideHost } from "../setup/magpie-guide";
 
-/** Bot id from `/bots/:id` (or legacy `/captains/:id`), else null. */
-export function botIdFromPathname(pathname: string): string | null {
-  const match = /^\/(?:bots|captains)\/([^/?#]+)/.exec(pathname);
-  if (!match?.[1]) return null;
-  try {
-    return decodeURIComponent(match[1]) || null;
-  } catch {
-    return match[1];
-  }
-}
+export { botIdFromPathname };
 
 export interface Ton618ShellProps {
   children: React.ReactNode;
