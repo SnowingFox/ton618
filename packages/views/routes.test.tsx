@@ -418,6 +418,10 @@ describe("Rendered links & Ton618Routes (TON-319)", () => {
     expect(fleetHtml).toContain('href="/workstreams/ws-1"');
     expect(fleetHtml).toContain('href="/threads/th-1"');
     expect(fleetHtml).not.toContain("/bots/");
+    // Header create action is an icon-only + with an accessible name (AGENTS.md), no "+ New Captain" text.
+    const fleetHeader = fleetHtml.slice(0, fleetHtml.indexOf("</header>"));
+    expect(fleetHeader).toContain('aria-label="New Captain"');
+    expect(fleetHeader).not.toMatch(/>\s*New Captain\s*</);
 
     const canvasHtml = renderAt("/captains", <CaptainsCanvas />, [
       [queryKeys.fleet.summary(), summary],

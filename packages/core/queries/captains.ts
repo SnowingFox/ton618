@@ -118,8 +118,15 @@ export function useUpdateCaptain() {
     { id: string; patch: UpdateCaptainInput }
   >({
     mutationFn: ({ id, patch }) => api.updateCaptain(id, patch),
-    onSuccess: (_card, { id, patch }) => {
+    onSuccess: (card, { id, patch }) => {
       if (patch.archived) discardThreadSnapshot(id);
+      // The saved card is current: reopening Edit must never start from the pre-save copy (TON-333).
+      if (card?.id) {
+        queryClient.setQueryData(queryKeys.bots.card(card.id), card);
+        queryClient.setQueryData<CaptainCard[]>(queryKeys.captains.all, (list) =>
+          list?.map((c) => (c.id === card.id ? card : c)),
+        );
+      }
       invalidateCaptainQueries(queryClient);
     },
   });
@@ -142,6 +149,24 @@ export function useReleaseCaptainCrew() {
     mutationFn: ({ captainId, threadId }) =>
       api.releaseCaptainCrew(captainId, threadId),
     onSuccess: () => invalidateCaptainQueries(queryClient),
+  });
+}
+
+/**
+ * One Captain's card by id (GET /api/bots/{id}). The Captains list only covers the busiest
+ * threads, so forms that edit a Captain missing from it load the card on its own (TON-333).
+ */
+export function useBotCard(
+  botId: string | null | undefined,
+  options?: QueryOptionOverrides<CaptainCard, ReturnType<typeof queryKeys.bots.card>>,
+) {
+  const api = useApi();
+  return useQuery({
+    retry: false,
+    ...options,
+    queryKey: queryKeys.bots.card(botId ?? ""),
+    queryFn: ({ signal }) => api.getBot(botId ?? "", signal),
+    enabled: combineEnabled(Boolean(botId), options?.enabled),
   });
 }
 

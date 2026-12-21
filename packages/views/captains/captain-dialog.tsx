@@ -19,9 +19,11 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  TextShimmer,
   cn,
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
+import { submitOnModEnter } from "../common/mod-enter-submit";
 import { ModelPicker } from "../model-picker/model-picker";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import {
@@ -98,6 +100,7 @@ export function CaptainForm({
     <>
       <form
         onSubmit={f.submit}
+        onKeyDown={submitOnModEnter}
         className="flex max-h-[calc(100dvh-2rem)] flex-col max-sm:h-full max-sm:max-h-none"
       >
         {/* Modal top bar (desktop + mobile safe-area sheet) */}
@@ -153,12 +156,6 @@ export function CaptainForm({
               <Textarea
                 value={f.description}
                 onChange={(e) => f.setDescription(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    f.submit();
-                  }
-                }}
                 maxLength={DESCRIPTION_MAX}
                 rows={2}
                 aria-label="Description"
@@ -412,7 +409,16 @@ export function CaptainForm({
             f.isEdit && "border-t-[0.5px] border-border-1/60",
           )}
         >
-          {f.harnessBlocked ? (
+          {f.recordFailed ? (
+            <span data-slot="captain-dialog-load-error" className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2">
+              <span className="truncate">Couldn’t load this Captain</span>
+              <Button type="button" variant="ghost" size="xs" onClick={f.retryRecord}>Retry</Button>
+            </span>
+          ) : f.recordLoading ? (
+            <TextShimmer data-slot="captain-dialog-loading" className="min-w-0 truncate text-micro text-muted-foreground-2">
+              Loading Captain…
+            </TextShimmer>
+          ) : f.harnessBlocked ? (
             <span className="min-w-0 truncate text-micro text-muted-foreground-2">
               {HARNESS_META[f.harness]?.label ?? f.harness} isn’t installed on
               this runtime
@@ -468,16 +474,9 @@ export function CaptainForm({
             )
           ) : null}
 
+          {/* One solid primary; × and Esc close the dialog, so there is no Cancel. */}
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={closeCaptainDialog}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={!f.canSubmit}>
+            <Button type="submit" variant="primary" size="sm" disabled={!f.canSubmit}>
               {f.pending ? (
                 f.isEdit ? (
                   "Saving…"

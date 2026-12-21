@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   MAX_CONCURRENT_CREW,
+  useBotCard,
   useCaptains,
   useComposerStore,
   useCreateCaptain,
@@ -14,10 +15,12 @@ import {
   type EffortLevel,
   type HarnessId,
   type Project,
+  type UpdateCaptainInput,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
 import { useAvatarDraft } from "./use-avatar-draft";
+import { changedCaptainFields } from "./captain-edit-patch";
 import { defaultCaptainAvatar } from "./captain-avatar";
 import {
   MACHINE_PREFIX,
@@ -36,13 +39,20 @@ export function useCaptainForm(captainId: string | null) {
   const isEdit = captainId !== null;
 
   const captainsQuery = useCaptains({ enabled: isEdit });
-  const existing = React.useMemo(
+  const listed = React.useMemo(
     () =>
       isEdit
         ? (captainsQuery.data ?? []).find((c) => c.id === captainId)
         : undefined,
     [captainsQuery.data, captainId, isEdit],
   );
+  // The list covers only the busiest threads; a Captain missing from it loads by id (TON-333).
+  const listMissed = isEdit && captainsQuery.isSuccess && !listed;
+  // Always refetch on open and wait for that answer, so a cached pre-save copy never seeds the form.
+  const cardQuery = useBotCard(listMissed ? captainId : null, { refetchOnMount: "always" });
+  // Only a successful read from this open counts; a failed refetch never revives an older copy.
+  const freshCard = cardQuery.isFetchedAfterMount && cardQuery.isSuccess && !cardQuery.isRefetchError;
+  const existing = listed ?? (listMissed && freshCard ? cardQuery.data : undefined);
 
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
@@ -93,10 +103,20 @@ export function useCaptainForm(captainId: string | null) {
     [targets, standaloneTargets, machines],
   );
 
-  const [name, setName] = React.useState(existing?.title ?? "");
-  const [description, setDescription] = React.useState(
+  const [name, setNameValue] = React.useState(existing?.title ?? "");
+  const [description, setDescriptionValue] = React.useState(
     existing?.captainDescription ?? "",
   );
+  // Fields the person typed into before the edited Captain loaded keep their draft (TON-333).
+  const touchedRef = React.useRef({ name: false, description: false });
+  const setName = React.useCallback((value: string) => {
+    touchedRef.current.name = true;
+    setNameValue(value);
+  }, []);
+  const setDescription = React.useCallback((value: string) => {
+    touchedRef.current.description = true;
+    setDescriptionValue(value);
+  }, []);
   const avatarDraft = useAvatarDraft(
     name,
     existing?.captainAvatar ?? (captainId ? defaultCaptainAvatar(captainId) : null),
@@ -176,11 +196,13 @@ export function useCaptainForm(captainId: string | null) {
 
   // Hydrate once the edited captain loads (dialog may open before the query resolves).
   const hydratedRef = React.useRef(Boolean(existing));
+  const [hydrated, setHydrated] = React.useState(Boolean(existing));
   React.useEffect(() => {
     if (!existing || hydratedRef.current) return;
     hydratedRef.current = true;
-    setName(existing.title ?? "");
-    setDescription(existing.captainDescription ?? "");
+    setHydrated(true);
+    if (!touchedRef.current.name) setNameValue(existing.title ?? "");
+    if (!touchedRef.current.description) setDescriptionValue(existing.captainDescription ?? "");
     setAvatar(existing.captainAvatar ?? defaultCaptainAvatar(existing.id));
     setProjectId(existing.projectId || NO_PROJECT);
     setRuntimeValue(resolveInitialRuntime(existing.targetId));
@@ -399,7 +421,36 @@ export function useCaptainForm(captainId: string | null) {
   // Don't block cloud machines before they're awake/probed.
   const harnessBlocked =
     !selectedMachineId && !isHarnessInstalled(selectedTarget, harness);
-  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked;
+  // Edit waits for the stored record so a save never sends uninitialised settings (TON-333).
+  const recordLoading = isEdit && !existing;
+  const recordFailed = recordLoading && (captainsQuery.isError || cardQuery.isError);
+  const retryRecord = () => void (listMissed ? cardQuery.refetch() : captainsQuery.refetch());
+  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading;
+
+  const buildEditPatch = (): UpdateCaptainInput => ({
+    name: trimmedName,
+    description: description.trim(),
+    avatar: previewAvatar,
+    projectId: selectedProject?.id,
+    targetId: selectedTargetId,
+    machineId: selectedMachineId,
+    harness,
+    modelKey,
+    routeId,
+    effort,
+    botConfig: buildBotConfig(),
+  });
+  // What the form held once it loaded the stored Captain; a save sends only what differs (TON-333).
+  const editBaselineRef = React.useRef<UpdateCaptainInput | null>(null);
+  React.useEffect(() => {
+    if (!isEdit || !hydrated || editBaselineRef.current || !existing) return;
+    // Text compares with the stored record, not the draft, so text typed before load is still sent.
+    editBaselineRef.current = {
+      ...buildEditPatch(),
+      name: (existing.title ?? "").trim(),
+      description: (existing.captainDescription ?? "").trim(),
+    };
+  });
 
   const submit = (event?: React.FormEvent) => {
     event?.preventDefault();
@@ -409,22 +460,7 @@ export function useCaptainForm(captainId: string | null) {
 
     if (isEdit && captainId) {
       updateCaptain.mutate(
-        {
-          id: captainId,
-          patch: {
-            name: trimmedName,
-            description: description.trim(),
-            avatar: previewAvatar,
-            projectId: selectedProject?.id,
-            targetId: selectedTargetId,
-            machineId: selectedMachineId,
-            harness,
-            modelKey,
-            routeId,
-            effort,
-            botConfig,
-          },
-        },
+        { id: captainId, patch: changedCaptainFields(editBaselineRef.current, buildEditPatch()) },
         {
           onSuccess: () => {
             toast.success("Captain updated");
@@ -588,6 +624,9 @@ export function useCaptainForm(captainId: string | null) {
     deletePending: deleteBot.isPending,
     pending,
     harnessBlocked,
+    recordLoading,
+    recordFailed,
+    retryRecord,
     canSubmit,
     submit,
     deleteExisting,
