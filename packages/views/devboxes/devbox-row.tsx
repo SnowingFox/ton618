@@ -108,75 +108,29 @@ export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.El
       },
     );
 
+  const subtitle = getDevboxSubtitle(target);
+  // Paths, user@host and container names read as code; the plain fallback ("This machine") doesn't.
+  const codeSubtitle = kind !== "local" || Boolean(target.defaultCwd);
+
+  // Stacked for the Device sheet (TON-340): name and status, then the subtitle, then the
+  // harnesses with the last check. Nothing depends on the viewport width, so a narrow sheet
+  // on a wide screen never squeezes one line into another.
   return (
-    <div data-slot="devbox-row" className="flex flex-col gap-2.5 px-4 py-3">
-      <div className="flex items-center gap-3">
+    <div data-slot="devbox-row" className="flex min-w-0 flex-col gap-3 px-4 py-3">
+      <div className="flex min-w-0 items-start gap-3">
         <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground-2">
           <DevboxKindIcon kind={kind} className="size-4" />
         </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-label font-medium text-foreground">
-              {target.name}
-            </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-label font-medium text-foreground">{target.name}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
             <StatusDot status={target.status} />
-            <span className="shrink-0 text-caption text-muted-foreground-2 max-sm:hidden">
+            <span className="truncate">
               {DEVBOX_KIND_LABEL[kind]}
               {target.isDefault ? " · Default" : ""}
             </span>
-          </div>
-          <div className="truncate font-mono text-micro text-muted-foreground-2">
-            <span className="font-sans sm:hidden">
-              {DEVBOX_KIND_LABEL[kind]}
-              {target.isDefault ? " · Default" : ""}
-              {" · "}
-            </span>
-            {target.error && isDeviceOfflineError(target.error) ? (
-              <span className="font-sans text-muted-foreground-2">{DEVICE_OFFLINE_MESSAGE}</span>
-            ) : target.error ? (
-              <span className="text-destructive">{target.error}</span>
-            ) : (
-              getDevboxSubtitle(target)
-            )}
-          </div>
+          </span>
         </div>
-
-        <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
-          {HARNESS_ORDER.map((harness) => {
-            const info = target.harnesses?.find((h) => h.harness === harness);
-            const installed = Boolean(info?.installed);
-            return (
-              <Tooltip key={harness}>
-                <TooltipTrigger
-                  render={
-                    <span
-                      className={cn(
-                        "flex size-6 items-center justify-center rounded-md",
-                        installed ? "bg-section" : "opacity-35",
-                      )}
-                    />
-                  }
-                >
-                  <HarnessLogo harness={harness} size={13} mono={!installed} />
-                </TooltipTrigger>
-                <TooltipContent>
-                  {HARNESS_META[harness].label}
-                  {installed
-                    ? info?.version
-                      ? ` · ${info.version}`
-                      : " · installed"
-                    : " · not installed"}
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </div>
-
-        <span className="hidden w-20 shrink-0 text-right text-micro text-muted-foreground-3 md:block">
-          {target.lastProbedAt
-            ? formatRelativeTimeAgo(target.lastProbedAt)
-            : "Not checked"}
-        </span>
 
         <div className="flex shrink-0 items-center gap-1">
           <Button
@@ -259,13 +213,69 @@ export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.El
         </div>
       </div>
 
-      {installJobs.length > 0 && (
-        <div className="ml-11 flex flex-col gap-2.5">
-          {installJobs.map((job) => (
-            <JobProgressRow key={job.id} job={job} />
-          ))}
+      <div className="ml-11 flex min-w-0 flex-col gap-2.5">
+        {target.error && isDeviceOfflineError(target.error) ? (
+          <p className="text-caption text-muted-foreground-2">{DEVICE_OFFLINE_MESSAGE}</p>
+        ) : target.error ? (
+          <p className="text-caption break-words text-destructive">{target.error}</p>
+        ) : (
+          <p
+            title={subtitle}
+            className={cn(
+              "truncate text-muted-foreground-2",
+              codeSubtitle ? "font-mono text-micro" : "text-caption",
+            )}
+          >
+            {subtitle}
+          </p>
+        )}
+
+        <div className="flex min-w-0 items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {HARNESS_ORDER.map((harness) => {
+              const info = target.harnesses?.find((h) => h.harness === harness);
+              const installed = Boolean(info?.installed);
+              return (
+                <Tooltip key={harness}>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        className={cn(
+                          "flex size-6 shrink-0 items-center justify-center rounded-md",
+                          installed ? "bg-section" : "opacity-35",
+                        )}
+                      />
+                    }
+                  >
+                    <HarnessLogo harness={harness} size={13} mono={!installed} />
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {HARNESS_META[harness].label}
+                    {installed
+                      ? info?.version
+                        ? ` · ${info.version}`
+                        : " · installed"
+                      : " · not installed"}
+                  </TooltipContent>
+                </Tooltip>
+              );
+            })}
+          </div>
+          <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
+            {target.lastProbedAt
+              ? `Checked ${formatRelativeTimeAgo(target.lastProbedAt)}`
+              : "Not checked"}
+          </span>
         </div>
-      )}
+
+        {installJobs.length > 0 && (
+          <div className="flex flex-col gap-2.5">
+            {installJobs.map((job) => (
+              <JobProgressRow key={job.id} job={job} />
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -273,27 +283,37 @@ export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.El
 /** Same footprint as `DevboxRow`. */
 export function DevboxRowSkeleton(): React.JSX.Element {
   return (
-    <div data-slot="devbox-row-skeleton" className="flex items-center gap-3 px-4 py-3" aria-hidden="true">
-      <Skeleton className="size-8 shrink-0 rounded-md" />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center">
-          <LineStrut className="text-label" />
-          <Skeleton className="h-3.5 w-32 rounded-[3px]" />
+    <div data-slot="devbox-row-skeleton" className="flex flex-col gap-3 px-4 py-3" aria-hidden="true">
+      <div className="flex items-start gap-3">
+        <Skeleton className="size-8 shrink-0 rounded-md" />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex items-center">
+            <LineStrut className="text-label" />
+            <Skeleton className="h-3.5 w-32 rounded-[3px]" />
+          </div>
+          <div className="flex items-center">
+            <LineStrut className="text-caption" />
+            <Skeleton className="h-3 w-24 rounded-[3px]" />
+          </div>
         </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <Skeleton className="size-[var(--button-height-xs)] rounded-md" />
+          <Skeleton className="size-[var(--button-height-xs)] rounded-md" />
+        </div>
+      </div>
+      <div className="ml-11 flex flex-col gap-2.5">
         <div className="flex items-center">
           <LineStrut className="font-mono text-micro" />
           <Skeleton className="h-3 w-44 rounded-[3px]" />
         </div>
-      </div>
-      <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
-        <Skeleton className="size-6 rounded-md" />
-        <Skeleton className="size-6 rounded-md" />
-        <Skeleton className="size-6 rounded-md" />
-      </div>
-      <Skeleton className="hidden h-3 w-16 rounded-[3px] md:block" />
-      <div className="flex shrink-0 items-center">
-        <Skeleton className="size-[var(--button-height-xs)] rounded-md" />
-        <Skeleton className="size-[var(--button-height-xs)] rounded-md" />
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5">
+            <Skeleton className="size-6 rounded-md" />
+            <Skeleton className="size-6 rounded-md" />
+            <Skeleton className="size-6 rounded-md" />
+          </div>
+          <Skeleton className="h-3 w-20 rounded-[3px]" />
+        </div>
       </div>
     </div>
   );
