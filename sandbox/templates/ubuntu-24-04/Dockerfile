@@ -6,8 +6,11 @@
 #   - Google Chrome (amd64) or Chromium (arm64) + Playwright shared library deps
 #   - On-demand XFCE4 + TigerVNC + websockify/noVNC desktop stack (/usr/local/bin/ton618-desktop)
 #   - claude / codex / opencode CLIs (desktop is NOT started at boot)
+#   - `ton` CLI fallback (/opt/ton618/cli/cli.js, /usr/local/bin/ton): the repo bundle from
+#     `make sandbox-template-cli` (ton-cli/cli.js), else @ton618io/cli@${TON_CLI_NPM_VERSION}.
+#     The server syncs its own bundle to $HOME/.ton618 at turn start, which wins on PATH.
 #
-# Build targets:
+# Build targets (run `make sandbox-template-cli` in the repo root first to bake the current CLI):
 #   - Firecracker / E2B Embed (E2B injects its own /fc-envd/envd):
 #       docker build --target base -t ton618/sandbox-ubuntu-24-04:base .
 #   - Docker fallback (sandbox/e2bd — run ./build-envd.sh first to produce ./envd):
@@ -37,6 +40,10 @@ ARG CHROME_DEB_URL=https://dl.google.com/linux/direct/google-chrome-stable_curre
 ARG CLAUDE_CODE_VERSION=2.1.352
 ARG CODEX_VERSION=0.179.0
 ARG OPENCODE_VERSION=1.19.5
+# Published `ton` CLI baked when ton-cli/cli.js is absent; empty = bake no CLI (the server's
+# per-turn sync still installs its own). The version actually baked is in /opt/ton618/cli/VERSION;
+# the e2b.build.ton_cli_npm_fallback label only records this setting.
+ARG TON_CLI_NPM_VERSION=0.2.1
 # Optional GitHub-only HTTPS CONNECT proxy (empty = direct). Never sets global http(s)_proxy.
 ARG GIT_GITHUB_PROXY=
 
@@ -166,6 +173,7 @@ COPY zshrc /etc/skel/.zshrc
 COPY ton618-desktop /usr/local/bin/ton618-desktop
 COPY google-chrome-wrapper /usr/local/bin/google-chrome
 COPY ton618-env.sh /etc/profile.d/ton618-env.sh
+COPY ton-cli /tmp/ton-cli
 
 RUN set -eux; \
     chmod 0755 /usr/local/bin/ton618-desktop /usr/local/bin/google-chrome /etc/profile.d/ton618-env.sh; \
@@ -183,6 +191,24 @@ RUN set -eux; \
     chmod 0440 /etc/sudoers.d/user; \
     mkdir -p /home/user/go /code /workspace /run/e2b /opt/ton618/bin; \
     chown -R user:user /home/user /code /workspace
+
+# 8. `ton` CLI fallback (TON-347): the self-contained repo bundle when present, else the published
+#    package. The server's per-turn sync ($HOME/.ton618/bin/ton) replaces it on PATH.
+RUN set -eux; \
+    mkdir -p /opt/ton618/cli; \
+    if [ -s /tmp/ton-cli/cli.js ]; then \
+      install -m 0755 /tmp/ton-cli/cli.js /opt/ton618/cli/cli.js; \
+      printf '{"private":true,"type":"module"}\n' > /opt/ton618/cli/package.json; \
+    elif [ -n "${TON_CLI_NPM_VERSION}" ]; then \
+      npm install -g --no-fund --no-audit --registry "${NPM_BUILD_REGISTRY:-$NPM_REGISTRY}" "@ton618io/cli@${TON_CLI_NPM_VERSION}"; \
+      ln -sf "$(npm root -g)/@ton618io/cli/dist/cli.js" /opt/ton618/cli/cli.js; \
+      npm cache clean --force; rm -rf /root/.npm; \
+    fi; \
+    if [ -e /opt/ton618/cli/cli.js ]; then \
+      ln -sf /opt/ton618/cli/cli.js /usr/local/bin/ton; \
+      sh /tmp/ton-cli/verify.sh /opt/ton618/cli/VERSION; \
+    fi; \
+    rm -rf /tmp/ton-cli
 
 # envd does not start login shells, so global defaults go through ENV.
 ARG NPM_RUNTIME_REGISTRY
@@ -209,7 +235,8 @@ LABEL e2b.template="ton618-agent" \
       e2b.cap.desktop_port="6080" \
       e2b.cli.claude="${CLAUDE_CODE_VERSION}" \
       e2b.cli.codex="${CODEX_VERSION}" \
-      e2b.cli.opencode="${OPENCODE_VERSION}"
+      e2b.cli.opencode="${OPENCODE_VERSION}" \
+      e2b.build.ton_cli_npm_fallback="${TON_CLI_NPM_VERSION}"
 
 # Final stage for Docker fallback (sandbox/e2bd): bundles patched static `envd`.
 # Run `./build-envd.sh` beforehand to build `./envd` from `sandbox/e2b-runtime/packages/envd`.

@@ -110,8 +110,6 @@ func (c *Coordinator) prepareCloudLaunch(
 			c.failLaunch(*l, code, errors.New(line))
 			return nil, machineCLIPath{}, false
 		}
-		cl.rep.ready(cl.cwd())
-		cl.rep.saveOnTurn(l.turnRecord.ID)
 		// Sync only the side thread's own sandbox paths so aux lookups match; never touch owner.
 		sideRoot := firstNonEmptyStr(strings.TrimSpace(cl.repoPath), strings.TrimSpace(cl.root), protocol.MachineWorkspaceRoot)
 		sideWT := strings.TrimSpace(cl.worktree)
@@ -169,8 +167,6 @@ func (c *Coordinator) prepareCloudLaunch(
 		cl.repoPath, cl.worktree, cl.root = inj.repoPath, inj.worktree, inj.root
 		cl.codeNote = inj.codeNote
 		cl.folderMode, cl.gitImported, cl.gitBaseSHA, cl.folderBrief = inj.folderMode, inj.gitImported, inj.gitBaseSHA, inj.folderBrief
-		cl.rep.ready(cl.cwd())
-		cl.rep.saveOnTurn(l.turnRecord.ID)
 		// Persist the sandbox paths on the sandbox owner so nothing (git status, files, the
 		// next turn) reads a device path for a cloud thread: Cwd is the checkout root (or
 		// the empty workspace), the worktree stays in WorktreePath only (a linked worktree
@@ -199,9 +195,15 @@ func (c *Coordinator) prepareCloudLaunch(
 			}
 		}
 	}
+	// The server's `ton` CLI before the setup settles (TON-347): its step, when there is news,
+	// belongs to this turn's Setup block. A failed sync never fails the turn.
 	cliStart := time.Now()
-	cliPath, cliErr := c.syncCLIToMachine(ctx, cl.exec, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))
-	res.addSpan("cloud.cli_sync", cliStart, cliErr, map[string]any{"sandboxId": cl.started.Row.ID})
+	cliRep := c.syncCLI(ctx, cl.exec, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))
+	res.addSpan("cloud.cli_sync", cliStart, cliRep.err, map[string]any{"sandboxId": cl.started.Row.ID, "noBundle": cliRep.noBundle, "uploaded": cliRep.uploaded})
+	reportCLISyncStep(cl.rep, cliRep, cl.reused)
+	cl.rep.ready(cl.cwd())
+	cl.rep.saveOnTurn(l.turnRecord.ID)
+	cliPath := cliRep.path
 	if !isSide || !cl.reused {
 		driveStart := time.Now()
 		driveErr := c.pullCloudDrive(ctx, cl, *thread)

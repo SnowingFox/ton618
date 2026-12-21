@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# Multi-stage Dockerfile: builds Web SPA (Bun + Vite) + Go server & daemon -> minimal Alpine runtime
+# Multi-stage Dockerfile: builds Web SPA (Bun + Vite), the `ton` CLI bundle, and the Go server &
+# daemon -> minimal Alpine runtime
 
 FROM oven/bun:1 AS web-builder
 WORKDIR /app
@@ -16,8 +17,10 @@ RUN bun install --frozen-lockfile
 
 COPY packages ./packages
 COPY apps/web ./apps/web
+COPY apps/cli ./apps/cli
 
-RUN bun run build:web
+RUN bun run build:web \
+ && bun run build:cli
 
 FROM golang:1.25-alpine AS server-builder
 WORKDIR /src/server
@@ -38,6 +41,9 @@ WORKDIR /app
 COPY --from=server-builder /out/ton618-server /usr/local/bin/ton618-server
 COPY --from=server-builder /out/ton618-daemon /usr/local/bin/ton618-daemon
 COPY --from=web-builder /app/apps/web/dist /app/web
+# The `ton` CLI the server syncs into cloud sandboxes and machines at turn start (TON-347). The
+# server finds it beside its binary: /usr/local/bin/../share/ton618/cli.js. One self-contained file.
+COPY --from=web-builder /app/apps/cli/dist/cli.js /usr/local/share/ton618/cli.js
 
 ENV TON618_ADDR=0.0.0.0:8618 \
     TON618_WEB_DIST=/app/web \

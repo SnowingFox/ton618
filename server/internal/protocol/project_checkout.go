@@ -320,6 +320,10 @@ const (
 	CheckoutStepHarnessConfig  = "harness_config"  // "Configure harness" (detail "MCP · instructions")
 	CheckoutStepRefresh        = "refresh"         // "Run refresh" (command, or detail "skipped: inputs unchanged")
 	CheckoutStepStartup        = "startup"         // "Start <entry>" (one per entry: id startup:<name>)
+	// CheckoutStepTonCLI is the server's `ton` CLI synced into the sandbox (TON-347), listed only
+	// when there is news: "Install ton CLI" completed when (re)installed, error when the install
+	// failed (the turn still runs), skipped "skipped: this server has no ton CLI bundle".
+	CheckoutStepTonCLI = "ton_cli"
 )
 
 // Active reports whether the checkout is still in progress.

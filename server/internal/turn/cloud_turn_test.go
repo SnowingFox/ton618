@@ -92,6 +92,9 @@ type cloudTurnEnv struct {
 	bc    *captureBroadcaster
 	coord *turn.Coordinator
 	reqs  *[]harness.TurnRequest
+	// onRun (optional) runs inside each harness call with the turn's request (TON-347: an agent
+	// shell in the sandbox).
+	onRun *func(harness.TurnRequest)
 }
 
 // cloudBYOK is the model route cloud tests run on: a BYOK route the gateway proxies.
@@ -155,9 +158,13 @@ func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Pr
 	}
 	reg := harness.NewRegistry(nil)
 	reqs := &[]harness.TurnRequest{}
+	onRun := new(func(harness.TurnRequest))
 	for _, h := range []protocol.HarnessID{protocol.HarnessClaudeCode, protocol.HarnessCodex, protocol.HarnessOpenCode} {
 		reg.Register(&fakeRunner{id: h, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
 			*reqs = append(*reqs, req)
+			if fn := *onRun; fn != nil {
+				fn(req)
+			}
 			return &harness.TurnOutcome{FinalText: "ok"}, nil
 		}})
 	}
@@ -172,7 +179,7 @@ func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Pr
 		coord.SetUserRouteResolver(func(context.Context, string, string, string, string) turn.RouteInfo { return r })
 		coord.SetTurnTokenIssuer(&senderIssuer{})
 	}
-	return &cloudTurnEnv{pg: pg, f: f, cs: cs, bc: bc, coord: coord, reqs: reqs}
+	return &cloudTurnEnv{pg: pg, f: f, cs: cs, bc: bc, coord: coord, reqs: reqs, onRun: onRun}
 }
 
 // lastCheckout is the last published Setup environment block of th-cloud.

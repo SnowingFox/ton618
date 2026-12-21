@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -281,13 +283,16 @@ func TestMachineCLIWrapperContent(t *testing.T) {
 	}
 	script := cliInstallScript("abc", w)
 	for _, want := range []string{
-		`ln -sfn /opt/ton618/cli/node_modules "$d/node_modules"`,
 		`printf '%s\n' 'abc' > "$d/.sha256"`,
 		`mv -f "$next" "$d/cli.js"`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("install script missing %q", want)
 		}
+	}
+	// TON-347: the bundle is self-contained; no image ships /opt/ton618/cli/node_modules.
+	if strings.Contains(script, "node_modules") {
+		t.Fatalf("install script still links node_modules:\n%s", script)
 	}
 }
 
@@ -336,5 +341,154 @@ func TestLocateCLIBundle(t *testing.T) {
 	t.Setenv(CLIBundleEnv, "/srv/ton/cli.js")
 	if got := LocateCLIBundle(exe); got != "/srv/ton/cli.js" {
 		t.Fatalf("env override = %q", got)
+	}
+}
+
+// TON-347: packaged servers (container image, Lighthouse, make release-server) ship the bundle at
+// <binary dir>/../share/ton618/cli.js; there is no source checkout beside them.
+func TestLocateCLIBundlePackagedLayout(t *testing.T) {
+	t.Setenv(CLIBundleEnv, "")
+	root, err := filepath.EvalSymlinks(t.TempDir()) // stands in for /usr/local or /opt/ton618 (macOS: /var -> /private/var)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(root, "bin", "ton618-server")
+	if got := LocateCLIBundle(exe); got != "" {
+		t.Fatalf("no bundle shipped: got %q, want empty", got)
+	}
+	shipped := filepath.Join(root, "share", "ton618", "cli.js")
+	// An empty file (a half-written install) is not a bundle.
+	writeBundle(t, shipped, "")
+	if got := LocateCLIBundle(exe); got != "" {
+		t.Fatalf("empty bundle: got %q, want empty", got)
+	}
+	writeBundle(t, shipped, testBundleV1)
+	if got := LocateCLIBundle(exe); got != shipped {
+		t.Fatalf("packaged layout = %q, want %q", got, shipped)
+	}
+
+	// The packaged bundle wins over a source checkout's (possibly unbuilt) dist path.
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoExe := filepath.Join(repo, "server", "bin", "ton618-server")
+	writeBundle(t, filepath.Join(repo, "apps", "cli", "package.json"), "{}")
+	writeBundle(t, filepath.Join(repo, "server", "share", "ton618", "cli.js"), testBundleV2)
+	if got, want := LocateCLIBundle(repoExe), filepath.Join(repo, "server", "share", "ton618", "cli.js"); got != want {
+		t.Fatalf("packaged beside a checkout = %q, want %q", got, want)
+	}
+	// And $TON618_CLI_BUNDLE wins over both.
+	t.Setenv(CLIBundleEnv, "/srv/ton/cli.js")
+	if got := LocateCLIBundle(exe); got != "/srv/ton/cli.js" {
+		t.Fatalf("env override = %q", got)
+	}
+}
+
+// TON-347 review M1: Lighthouse points share/ton618/cli.js at the release's own bundle. The
+// server resolves that link at boot, so a running (or draining) server keeps syncing its own
+// release's CLI while a newer release is rolled out or rolled back.
+func TestLocateCLIBundleResolvesThePackagedLinkAtBoot(t *testing.T) {
+	t.Setenv(CLIBundleEnv, "")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(root, "bin", "ton618-server")
+	relA := filepath.Join(root, "releases", "a", "apps", "cli", "dist", "cli.js")
+	relB := filepath.Join(root, "releases", "b", "apps", "cli", "dist", "cli.js")
+	writeBundle(t, relA, testBundleV1)
+	writeBundle(t, relB, testBundleV2)
+	link := filepath.Join(root, "share", "ton618", "cli.js")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(relA, link); err != nil {
+		t.Fatal(err)
+	}
+	got := LocateCLIBundle(exe)
+	if got != relA {
+		t.Fatalf("LocateCLIBundle = %q, want the release bundle %q", got, relA)
+	}
+	c := NewCoordinator(nil, nil, nil, nil, nil)
+	c.SetCLIBundlePath(got)
+	before, _ := c.cliBundle.current()
+
+	// A new release switches the link; the running server keeps its own bundle.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(relB, link); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := c.cliBundle.current()
+	if after.sha != before.sha || string(after.data) != testBundleV1 {
+		t.Fatal("the running server picked up the next release's CLI through the link")
+	}
+	// The server booted from the new release resolves the new bundle.
+	if got := LocateCLIBundle(exe); got != relB {
+		t.Fatalf("after the switch LocateCLIBundle = %q, want %q", got, relB)
+	}
+	// Release a is pruned later: the server that booted from it still has its CLI (read at boot).
+	if err := os.RemoveAll(filepath.Join(root, "releases", "a")); err != nil {
+		t.Fatal(err)
+	}
+	if kept, ok := c.cliBundle.current(); !ok || kept.sha != before.sha {
+		t.Fatal("a pruned release dir took the running server's CLI with it")
+	}
+}
+
+// TON-347: the boot line says which bundle machines get, or loudly that there is none.
+func TestDescribeCLIBundle(t *testing.T) {
+	if got := DescribeCLIBundle(""); !strings.Contains(got, "none") || !strings.Contains(got, CLIBundleEnv) || !strings.Contains(got, "no `ton`") {
+		t.Fatalf("no bundle: %q", got)
+	}
+	missing := filepath.Join(t.TempDir(), "cli.js")
+	if got := DescribeCLIBundle(missing); !strings.Contains(got, "not built yet") || !strings.Contains(got, missing) {
+		t.Fatalf("unbuilt bundle: %q", got)
+	}
+	writeBundle(t, missing, testBundleV1)
+	var src cliBundleSource
+	src.setPath(missing)
+	b, _ := src.current()
+	got := DescribeCLIBundle(missing)
+	if !strings.Contains(got, missing) || !strings.Contains(got, shortSHA(b.sha)) || !strings.Contains(got, fmt.Sprintf("%d bytes", len(testBundleV1))) {
+		t.Fatalf("bundle: %q, want path, size and sha %s", got, shortSHA(b.sha))
+	}
+}
+
+// TON-347: the `ton` CLI step in a cloud turn's Setup block is there only when there is news.
+func TestReportCLISyncStep(t *testing.T) {
+	step := func(r cliSyncReport, reused bool) *protocol.CheckoutStep {
+		c := NewCoordinator(nil, nil, nil, nil, nil)
+		rep := c.newCheckoutReporter(protocol.Thread{ID: "th"}, protocol.Project{}, protocol.ExecutionTarget{ID: "cloud"})
+		rep.cloudStep(protocol.CheckoutStepSandboxStart, "Start sandbox", protocol.CheckoutStepCompleted, "", "", "")
+		reportCLISyncStep(rep, r, reused)
+		rep.mu.Lock()
+		defer rep.mu.Unlock()
+		for _, s := range rep.cur.Steps {
+			if s.ID == protocol.CheckoutStepTonCLI {
+				cp := s
+				return &cp
+			}
+		}
+		return nil
+	}
+	if s := step(cliSyncReport{noBundle: true}, false); s == nil || s.Status != protocol.CheckoutStepSkipped ||
+		s.Label != "Install ton CLI" || s.Detail != "skipped: this server has no ton CLI bundle" {
+		t.Fatalf("no bundle on a new sandbox = %+v, want a quiet skipped note", s)
+	}
+	if s := step(cliSyncReport{noBundle: true}, true); s != nil {
+		t.Fatalf("no bundle on a reused sandbox = %+v, want nothing (said once, on the turn that started it)", s)
+	}
+	if s := step(cliSyncReport{uploaded: true, sha: "0123456789abcdef0123"}, true); s == nil || s.Status != protocol.CheckoutStepCompleted || s.Detail != "0123456789ab" {
+		t.Fatalf("installed = %+v", s)
+	}
+	if s := step(cliSyncReport{sha: "0123456789abcdef0123"}, true); s != nil {
+		t.Fatalf("up to date = %+v, want nothing", s)
+	}
+	failed := step(cliSyncReport{sha: "x", err: errors.New("install ton CLI: exit 3: Authorization: Bearer ton_tt_secret123 " + strings.Repeat("é", 300))}, false)
+	if failed == nil || failed.Status != protocol.CheckoutStepError || strings.Contains(failed.Detail, "ton_tt_secret123") || !utf8.ValidString(failed.Detail) || len([]rune(failed.Detail)) > 161 {
+		t.Fatalf("failed = %+v, want a short, redacted, valid error line", failed)
 	}
 }

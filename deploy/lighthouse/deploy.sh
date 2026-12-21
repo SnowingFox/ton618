@@ -4,8 +4,9 @@
 #   deploy/lighthouse/deploy.sh [git-ref]      default: origin/main
 #
 # Cross-compiles ton618-server for linux/amd64 here, uploads it with a `git archive` of the
-# ref, then on the host: provisions what is missing (remote.sh setup), builds apps/site and
-# apps/docs, switches /opt/ton618/current, hands ton618-server and ton618-gateway over to the
+# ref, then on the host: provisions what is missing (remote.sh setup), builds apps/site,
+# apps/docs and the `ton` CLI bundle (/opt/ton618/share/ton618/cli.js, which the server syncs
+# into cloud sandboxes), switches /opt/ton618/current, hands ton618-server and ton618-gateway over to the
 # new binaries without cutting running turns or model streams (TON-145; README: Deploys) and
 # restarts site + docs.
 #

@@ -5,11 +5,18 @@ import { fileURLToPath } from 'node:url';
 /** Short product tagline shown in root help output. */
 export const TAGLINE = 'Control plane CLI for Ton618 fleets, bots, and sessions.';
 
+/** The CLI version tsup bakes into the bundle (tsup.config.ts `define`); absent from source runs. */
+declare const __TON_CLI_VERSION__: string | undefined;
+
 /**
- * Read the CLI version from the nearest `@ton618/cli` package.json.
+ * The CLI version: baked into the bundle at build time (the server syncs `dist/cli.js` alone into
+ * cloud sandboxes, with no package.json beside it), else the nearest `@ton618/cli` package.json.
  * Works from source (`src/`), bundled (`dist/cli.js`), or linked installs.
  */
 export const getCliVersion = (): string => {
+  if (typeof __TON_CLI_VERSION__ === 'string' && __TON_CLI_VERSION__) {
+    return __TON_CLI_VERSION__;
+  }
   let current = dirname(fileURLToPath(import.meta.url));
   for (let depth = 0; depth < 6; depth += 1) {
     const packagePath = join(current, 'package.json');

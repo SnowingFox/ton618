@@ -8,8 +8,10 @@
 #   remote.sh ssh                   sshd keys-only + public :22 closed (part of setup)
 #   remote.sh backups               ton618-backup script + nightly timer (part of setup)
 #   remote.sh updates               unattended security updates, reboot window 20:30 UTC (part of setup)
-#   remote.sh release <dir> <rev>   install the uploaded release in <dir>, build site + docs,
-#                                   switch /opt/ton618/current, then hand ton618-server and
+#   remote.sh release <dir> <rev>   install the uploaded release in <dir>, build site + docs and
+#                                   the `ton` CLI bundle (/opt/ton618/share/ton618/cli.js links to
+#                                   an immutable copy of it; synced into cloud sandboxes, swapped
+#                                   and rolled back with ton618-server), switch /opt/ton618/current, then hand ton618-server and
 #                                   ton618-gateway over to the new binaries without cutting
 #                                   running turns or model streams (TON-145) and restart site + docs
 set -euo pipefail
@@ -489,12 +491,12 @@ upgrade_server() {
   local rev="$1" sum old new h
   sum="$(config_sum /etc/systemd/system/ton618-server.service "$ETC/env")"
   if ! systemctl is-active --quiet ton618-server; then
-    hard_restart_server "$sum" "not running"
-    return
+    hard_restart_server "$sum" "not running" || return 1
+    return 0
   fi
   if [ "$(state_get ton618-server)" != "$sum" ]; then
-    hard_restart_server "$sum" "unit or env changed"
-    return
+    hard_restart_server "$sum" "unit or env changed" || return 1
+    return 0
   fi
   old="$(main_pid ton618-server)"
   log "ton618-server: zero-downtime reload (pid $old drains its turns)"
@@ -510,17 +512,71 @@ upgrade_server() {
     sleep 1
   done
   # The new binary did not take over (it failed to boot: journal). The old process is still
-  # serving; put its binary back so a later restart does not start the broken one.
+  # serving; release() puts its binary and its `ton` CLI back (restore_server_pair) so a later
+  # restart does not start the broken one.
   log "ERROR: ton618-server reload did not hand over in 90s; the old process keeps serving"
-  [ -f "$ROOT/bin/ton618-server.prev" ] && cp -f "$ROOT/bin/ton618-server.prev" "$ROOT/bin/ton618-server"
   journalctl -u ton618-server -n 40 --no-pager >&2 || true
   return 1
+}
+
+# ton618-server and the `ton` CLI bundle it syncs into cloud sandboxes are one pair (TON-347).
+# share/ton618/cli.js links to an immutable copy, share/ton618/cli-<sha12>.js, outside the
+# release dirs (a retry or a prune never touches the live one); the server resolves the link and
+# reads the bundle at boot, so a running or draining server keeps its own CLI.
+# swap_server_pair installs the new binary and points the link at the new bundle, remembering
+# what was there; restore_server_pair puts both back, including a server or bundle that was
+# absent before (a failed first install leaves neither behind).
+PAIR_SWAPPED=""
+PAIR_PREV_SERVER=""
+PAIR_PREV_CLI=""
+swap_server_pair() {
+  local src="$1" bundle="$2" link="$ROOT/share/ton618/cli.js"
+  PAIR_PREV_SERVER=""
+  if [ -f "$ROOT/bin/ton618-server" ]; then
+    cp -f "$ROOT/bin/ton618-server" "$ROOT/bin/ton618-server.prev"
+    PAIR_PREV_SERVER=1
+  fi
+  install -d -m 0755 "$ROOT/share/ton618"
+  rm -f "$link.prev"
+  if [ -L "$link" ]; then
+    PAIR_PREV_CLI="link:$(readlink "$link")"
+  elif [ -e "$link" ]; then
+    PAIR_PREV_CLI=file
+    cp -f "$link" "$link.prev"
+  else
+    PAIR_PREV_CLI=none
+  fi
+  PAIR_SWAPPED=1
+  install -m 0755 "$src" "$ROOT/bin/ton618-server.new"
+  mv -f "$ROOT/bin/ton618-server.new" "$ROOT/bin/ton618-server"
+  ln -sfn "$bundle" "$link.new"
+  mv -Tf "$link.new" "$link"
+}
+
+restore_server_pair() {
+  local link="$ROOT/share/ton618/cli.js"
+  [ -n "$PAIR_SWAPPED" ] || return 0
+  PAIR_SWAPPED=""
+  log "release failed: putting the previous ton618-server and its ton CLI back"
+  if [ -z "$PAIR_PREV_SERVER" ]; then
+    rm -f "$ROOT/bin/ton618-server" || true
+  elif [ -f "$ROOT/bin/ton618-server.prev" ]; then
+    install -m 0755 "$ROOT/bin/ton618-server.prev" "$ROOT/bin/ton618-server.new" &&
+      mv -f "$ROOT/bin/ton618-server.new" "$ROOT/bin/ton618-server" || true
+  fi
+  case "$PAIR_PREV_CLI" in
+  link:*) { ln -sfn "${PAIR_PREV_CLI#link:}" "$link.new" && mv -Tf "$link.new" "$link"; } || true ;;
+  file) mv -f "$link.prev" "$link" || true ;;
+  none) rm -f "$link" || true ;;
+  esac
 }
 
 hard_restart_server() {
   wait_idle "${TON618_DEPLOY_IDLE_WAIT:-600}"
   log "ton618-server: restart ($2)"
-  systemctl restart ton618-server
+  # A rejected restart fails the release (its EXIT trap puts the previous pair back); the new
+  # config is recorded only once the server took it.
+  systemctl restart ton618-server || { log "ERROR: ton618-server restart failed"; return 1; }
   state_put ton618-server "$1"
 }
 
@@ -557,6 +613,11 @@ upgrade_gateway() {
 release() {
   local src="$1" rev="$2"
   local dir="$ROOT/releases/$rev"
+  # Never rebuild the live release in place (a retry of the deployed revision): build beside it,
+  # so a failed retry leaves the running site, docs and server files intact.
+  if [ -e "$dir" ] && [ "$(readlink -f "$ROOT/current")" = "$(readlink -f "$dir")" ]; then
+    dir="$ROOT/releases/$rev.$(date +%s)"
+  fi
   log "installing release $rev"
   rm -rf "$dir"
   mkdir -p "$dir"
@@ -573,17 +634,33 @@ release() {
   (cd "$dir/apps/site" && DOCS_URL=https://docs-ton618.ai-skills.sh \
     NODE_OPTIONS=--max-old-space-size=2560 bun run build)
   chown -R ton618:ton618 "$dir/apps/site/.next" "$dir/apps/docs/.next"
+  # The `ton` CLI the server syncs into cloud sandboxes at turn start (TON-347): one
+  # self-contained file, copied to share/ton618/cli-<sha12>.js (immutable, outside the release
+  # dirs) and linked from bin/../share/ton618/cli.js by the swap below.
+  log "building the ton CLI bundle"
+  (cd "$dir" && bun run build:cli >/dev/null)
+  [ -s "$dir/apps/cli/dist/cli.js" ] || { echo "ERROR: the ton CLI bundle was not built" >&2; exit 1; }
+  local cli_sha cli_bundle
+  cli_sha="$(sha256sum "$dir/apps/cli/dist/cli.js" | cut -c1-12)"
+  cli_bundle="$ROOT/share/ton618/cli-$cli_sha.js"
+  install -d -m 0755 "$ROOT/share/ton618"
+  install -m 0644 "$dir/apps/cli/dist/cli.js" "$cli_bundle.new"
+  mv -f "$cli_bundle.new" "$cli_bundle"
 
   # Go binaries: keep the previous ones for a quick manual rollback. A running process keeps
-  # its own (replaced) binary; the reload below starts the new one at the same path.
+  # its own (replaced) binary; the reload below starts the new one at the same path. The
+  # server swaps together with its CLI bundle, and both go back if anything below fails.
   local gw_changed=""
-  for b in ton618-server ton618-gateway; do
-    [ -f "$src/$b" ] || continue
-    if [ "$b" = ton618-gateway ] && ! cmp -s "$src/$b" "$ROOT/bin/$b"; then gw_changed=1; fi
-    [ -f "$ROOT/bin/$b" ] && cp -f "$ROOT/bin/$b" "$ROOT/bin/$b.prev"
-    install -m 0755 "$src/$b" "$ROOT/bin/$b.new"
-    mv -f "$ROOT/bin/$b.new" "$ROOT/bin/$b"
-  done
+  if [ -f "$src/ton618-gateway" ]; then
+    cmp -s "$src/ton618-gateway" "$ROOT/bin/ton618-gateway" || gw_changed=1
+    [ -f "$ROOT/bin/ton618-gateway" ] && cp -f "$ROOT/bin/ton618-gateway" "$ROOT/bin/ton618-gateway.prev"
+    install -m 0755 "$src/ton618-gateway" "$ROOT/bin/ton618-gateway.new"
+    mv -f "$ROOT/bin/ton618-gateway.new" "$ROOT/bin/ton618-gateway"
+  fi
+  trap restore_server_pair EXIT
+  if [ -f "$src/ton618-server" ]; then
+    swap_server_pair "$src/ton618-server" "$cli_bundle"
+  fi
 
   ln -sfn "$dir" "$ROOT/current.new" && mv -Tf "$ROOT/current.new" "$ROOT/current"
   echo "$rev" >"$ROOT/REVISION"
@@ -595,12 +672,17 @@ release() {
   upgrade_gateway "$gw_changed"
   verify_cloudflared_preview_ingress /etc/cloudflared/config.yml || exit 1
   upgrade_server "$rev" || exit 1
+  trap - EXIT
   log "restarting site + docs"
   systemctl restart ton618-site ton618-docs
 
   # Prune old releases (never the current one).
   ls -1dt "$ROOT"/releases/*/ | tail -n +$((KEEP_RELEASES + 1)) | while read -r old; do
     [ "$(readlink -f "$old")" = "$(readlink -f "$ROOT/current")" ] || rm -rf "$old"
+  done
+  # Old CLI bundles too (never the linked one; a running server read its own at boot).
+  ls -1t "$ROOT"/share/ton618/cli-*.js 2>/dev/null | tail -n +$((KEEP_RELEASES + 1)) | while read -r old; do
+    [ "$(readlink -f "$old")" = "$(readlink -f "$ROOT/share/ton618/cli.js")" ] || rm -f "$old"
   done
   rm -rf "$src"
 }

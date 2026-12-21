@@ -25,6 +25,7 @@ build/
 /apps/desktop/release/
 /sandbox/e2bd/e2bd
 /sandbox/templates/ubuntu-24-04/envd
+/sandbox/templates/ubuntu-24-04/ton-cli/cli.js
 
 # Environment & secrets
 .env
