@@ -442,24 +442,54 @@ export function isSSHRepoUrl(raw: string | undefined): boolean {
   return /^ssh:\/\//i.test(s) || /^[\w.-]+@[\w.-]+:/.test(s);
 }
 
-export function isCloudProject(project: Pick<Project, "targetId" | "repoUrl">): boolean {
+/**
+ * Per-user Cloud readiness derived from the current user's own saved git host tokens (never stored
+ * on the shared project row, M5). Returns:
+ * - `false` for SSH repos or hosts where this user has a saved token with `allowSandbox === false`
+ * - `true` when this user has a saved token for that host with `allowSandbox === true`
+ * - `undefined` when readiness is unknown (ordinary reselection / reload of an unverified HTTPS repo)
+ */
+export function userCloudReadinessForProject(
+  project: Pick<Project, "targetId" | "repoUrl">,
+  userTokens: readonly { host: string; allowSandbox?: boolean }[] | undefined,
+): boolean | undefined {
   const url = project.repoUrl?.trim();
+  if (!url) return undefined;
+  if (isSSHRepoUrl(url)) return false;
+  if (!userTokens || userTokens.length === 0) return undefined;
+  const det = detectGitHostFromUrl(url);
+  if (!det || det.kind === "github") return undefined;
+  const tok = userTokens.find((t) => t.host.toLowerCase() === det.host.toLowerCase());
+  if (!tok) return undefined;
+  return Boolean(tok.allowSandbox);
+}
+
+export function isCloudProject(
+  project: Pick<Project, "targetId" | "repoUrl">,
+  opts?: { cloudReady?: boolean },
+): boolean {
+  const url = project.repoUrl?.trim();
+  if (opts?.cloudReady === false) return false;
   return !project.targetId && Boolean(url) && !isSSHRepoUrl(url);
 }
 
 /**
- * One line for where a project lives: "Cloud", "Device (SSH)", "MacBook · ~/dev/web",
+ * One line for where a project lives: "Cloud", "Device (SSH)", "Devices only", "MacBook · ~/dev/web",
  * "2 machines" (the hover lists them), "No machine".
  */
 export function locationSummary(
   project: ProjectWithLocations & Pick<Project, "repoUrl">,
   targetName: (id: string) => string | undefined,
+  opts?: { cloudReady?: boolean },
 ): string {
   const locs = projectLocations(project);
-  const cloud = isCloudProject(project);
+  const cloud = isCloudProject(project, opts);
   if (locs.length === 0) {
     if (cloud) return "Cloud";
     if (!project.targetId && isSSHRepoUrl(project.repoUrl)) return "Device (SSH)";
+    if (!project.targetId && project.repoUrl?.trim() && opts?.cloudReady === false) {
+      return "Devices only";
+    }
     return "No machine";
   }
   if (locs.length === 1 && !cloud) {
@@ -479,9 +509,10 @@ export function locationSummary(
 /**
  * Picking a project in the composer: keep the machine when the project already lives there (or
  * the run is on cloud / a cloud machine); otherwise switch to the project's primary machine, or
- * to cloud for a cloud-ready project. Device-only projects (SSH remotes or private repos whose
- * saved token does not authorize Cloud, M5) NEVER switch a user's selected device over to Cloud.
- * Returns the target to select, or null to keep the current one.
+ * to cloud ONLY when Cloud readiness is verified (`opts?.cloudReady === true`) or when no device
+ * is currently selected and the project is not device-only. When a targetless HTTPS repo's Cloud
+ * readiness is negative or unknown (ordinary reselection / reload, M5), NEVER switch a user's
+ * chosen device over to Cloud. Returns the target to select, or null to keep the current one.
  */
 export function targetForPickedProject(
   project: ProjectWithLocations & Pick<Project, "repoUrl">,
@@ -496,11 +527,16 @@ export function targetForPickedProject(
   if (!current.onCloud && current.targetId && locationOnTarget(project, current.targetId)) return null;
   if (project.targetId) return project.targetId;
   if (deviceOnly) {
-    // Keep the user's selected device; only pick a known device location or fallback device when on Cloud.
+    // Keep the user's selected device; on Cloud, switch to a known/fallback device when available.
     if (!current.onCloud && current.targetId) return null;
     return projectLocations(project)[0]?.targetId ?? opts?.fallbackDeviceId ?? null;
   }
-  if (isCloudProject(project)) return cloudTargetId;
+  // Targetless HTTPS repo: preserve an already-selected device unless Cloud readiness was
+  // explicitly confirmed for this user (M5).
+  if (!current.onCloud && current.targetId && opts?.cloudReady !== true) {
+    return null;
+  }
+  if (isCloudProject(project, opts)) return cloudTargetId;
   return projectLocations(project)[0]?.targetId ?? null;
 }
 

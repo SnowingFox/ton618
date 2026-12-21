@@ -25,6 +25,7 @@ import {
   splitBrowseInput,
   targetForPickedProject,
   threadCreateCwd,
+  userCloudReadinessForProject,
   validateGitUrl,
   type NewProjectStep,
 } from "./new-project-model";
@@ -215,14 +216,28 @@ describe("composer project ↔ machine", () => {
     expect(targetForPickedProject(folder, { onCloud: true }, CLOUD)).toBe("tgt-a");
   });
 
-  test("switches to the primary machine, or cloud for a cloud-ready project; preserves device for SSH and device-only projects (M5)", () => {
+  test("preserves chosen device when targetless HTTPS readiness is unknown or device-only; switches only when verified or without a device (M5)", () => {
     expect(targetForPickedProject(repo, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe("tgt-a");
-    expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe(CLOUD);
+    // Ordinary reselection of a targetless HTTPS project with unknown readiness keeps user's chosen device!
+    expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBeNull();
+    // Explicitly verified Cloud readiness or no device selected picks Cloud.
+    expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD, { cloudReady: true })).toBe(CLOUD);
+    expect(targetForPickedProject(cloud, { onCloud: false, targetId: null }, CLOUD)).toBe(CLOUD);
     // M5: targetless SSH project and device-only HTTPS project (cloudReady: false) NEVER switch a selected device to Cloud.
     const sshProj = { targetId: "", cwd: "", repoUrl: "git@git.example.org:acme/private.git" };
+    const privHttps = { targetId: "", cwd: "", repoUrl: "https://git.example.org/acme/private.git" };
     expect(locationSummary(sshProj, () => undefined)).toBe("Device (SSH)");
+    expect(locationSummary(privHttps, () => undefined, { cloudReady: false })).toBe("Devices only");
     expect(targetForPickedProject(sshProj, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBeNull();
-    expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD, { cloudReady: false })).toBeNull();
+    expect(targetForPickedProject(privHttps, { onCloud: false, targetId: "tgt-c" }, CLOUD, { cloudReady: false })).toBeNull();
+    // On Cloud, selecting a device-only project switches to a fallback device when available, or returns null (no-device case).
+    expect(targetForPickedProject(privHttps, { onCloud: true }, CLOUD, { cloudReady: false, fallbackDeviceId: "tgt-mac" })).toBe("tgt-mac");
+    expect(targetForPickedProject(privHttps, { onCloud: true }, CLOUD, { cloudReady: false })).toBeNull();
+    // Per-user readiness reads ONLY the current user's own saved host tokens (never shared project state).
+    expect(userCloudReadinessForProject(privHttps, [{ host: "git.example.org", allowSandbox: false }])).toBe(false);
+    expect(userCloudReadinessForProject(privHttps, [{ host: "git.example.org", allowSandbox: true }])).toBe(true);
+    expect(userCloudReadinessForProject(privHttps, [])).toBeUndefined();
+    expect(userCloudReadinessForProject(sshProj, [{ host: "git.example.org", allowSandbox: true }])).toBe(false);
   });
 
   test("thread cwd: a repo project off its primary sends none; folders send their path", () => {

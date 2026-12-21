@@ -67,10 +67,20 @@ func looksLikeHTMLOrXML(ct string, trimmed []byte) bool {
 // flush packet and MUST NOT contain trailing bytes after it. Deliberately size-capped
 // (`truncated == true`) responses require at least one valid ref packet and clean framing up to
 // the 256 KiB boundary.
+type pktReadStatus int
+
+const (
+	pktOK pktReadStatus = iota
+	pktIncomplete
+	pktMalformed
+)
+
+const maxGitPktLineLen = 65520
+
 func parseSmartPktLines(body []byte, truncated bool) (bool, string) {
 	pos := 0
-	pkt, next, isFlush, ok := readPktLine(body, pos)
-	if !ok || isFlush {
+	pkt, next, isFlush, st := readPktLine(body, pos)
+	if st != pktOK || isFlush {
 		return false, ""
 	}
 	if strings.TrimRight(string(pkt), "\r\n") != "# service=git-upload-pack" {
@@ -79,8 +89,8 @@ func parseSmartPktLines(body []byte, truncated bool) (bool, string) {
 	pos = next
 
 	// A flush packet (`0000`) MUST immediately follow the service announcement.
-	_, next, isFlush, ok = readPktLine(body, pos)
-	if !ok || !isFlush {
+	_, next, isFlush, st = readPktLine(body, pos)
+	if st != pktOK || !isFlush {
 		return false, ""
 	}
 	pos = next
@@ -94,15 +104,14 @@ func parseSmartPktLines(body []byte, truncated bool) (bool, string) {
 	sawAnyRef := false
 	sawTerminalFlush := false
 	for pos < len(body) {
-		if truncated && sawAnyRef && pos+4 > len(body) {
-			return true, headBranch
-		}
-		pkt, next, isFlush, ok = readPktLine(body, pos)
-		if !ok {
-			if truncated && sawAnyRef {
-				return true, headBranch
-			}
+		pkt, next, isFlush, st = readPktLine(body, pos)
+		if st == pktMalformed {
+			// M11: a structurally invalid packet header is ALWAYS rejected, even on a capped response.
 			return false, ""
+		}
+		if st == pktIncomplete {
+			// Valid packet header or hex prefix cut cleanly at the 256 KiB read cap.
+			return truncated && sawAnyRef, headBranch
 		}
 		pos = next
 		if isFlush {
@@ -131,22 +140,40 @@ func parseSmartPktLines(body []byte, truncated bool) (bool, string) {
 	return truncated && sawAnyRef, headBranch
 }
 
-func readPktLine(body []byte, pos int) (payload []byte, next int, isFlush bool, ok bool) {
+func isASCIIHex(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func readPktLine(body []byte, pos int) (payload []byte, next int, isFlush bool, st pktReadStatus) {
 	if pos+4 > len(body) {
-		return nil, pos, false, false
+		// Only a valid partial hex length prefix at EOF qualifies as incomplete; non-hex is malformed.
+		for i := pos; i < len(body); i++ {
+			if !isASCIIHex(body[i]) {
+				return nil, pos, false, pktMalformed
+			}
+		}
+		return nil, pos, false, pktIncomplete
 	}
-	hexLen := string(body[pos : pos+4])
-	n, err := strconv.ParseInt(hexLen, 16, 32)
-	if err != nil || n < 0 {
-		return nil, pos, false, false
+	for i := pos; i < pos+4; i++ {
+		if !isASCIIHex(body[i]) {
+			return nil, pos, false, pktMalformed
+		}
+	}
+	n, err := strconv.ParseInt(string(body[pos:pos+4]), 16, 32)
+	if err != nil || n < 0 || n > maxGitPktLineLen {
+		return nil, pos, false, pktMalformed
 	}
 	if n == 0 {
-		return nil, pos + 4, true, true
+		return nil, pos + 4, true, pktOK
 	}
-	if n < 4 || pos+int(n) > len(body) {
-		return nil, pos, false, false
+	if n < 4 {
+		return nil, pos, false, pktMalformed
 	}
-	return body[pos+4 : pos+int(n)], pos + int(n), false, true
+	if pos+int(n) > len(body) {
+		// Valid packet length 4..65520 whose payload extends past the read boundary.
+		return nil, pos, false, pktIncomplete
+	}
+	return body[pos+4 : pos+int(n)], pos + int(n), false, pktOK
 }
 
 func isHexHash(b []byte) bool {

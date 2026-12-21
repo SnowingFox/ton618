@@ -295,11 +295,17 @@ func visitCommandCandidatesForGOOS(command, effectivePath, cmdDir, goos string, 
 		canonHarness, _, isHarness := canonicalHarnessName(cmd)
 		if !isForeignOSPath(cmd, goos) {
 			targetPath := cmd
-			// M8b: resolve explicit relative paths (`./scripts/tool`) against the requested
-			// working directory `cmdDir` (not the daemon's cwd) once, and launch that absolute path.
+			// M8b: resolve explicit relative paths (`./scripts/tool`) against an absolute cmdDir
+			// once so cmd.Dir is never applied twice at launch time.
 			if !filepath.IsAbs(targetPath) {
-				if strings.TrimSpace(cmdDir) != "" {
-					targetPath = filepath.Join(cmdDir, targetPath)
+				baseDir := strings.TrimSpace(cmdDir)
+				if baseDir != "" && !filepath.IsAbs(baseDir) {
+					if absDir, err := filepath.Abs(baseDir); err == nil {
+						baseDir = absDir
+					}
+				}
+				if baseDir != "" {
+					targetPath = filepath.Join(baseDir, targetPath)
 				} else if abs, err := filepath.Abs(targetPath); err == nil {
 					targetPath = abs
 				}

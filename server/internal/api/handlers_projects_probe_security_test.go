@@ -444,6 +444,33 @@ func TestProbeSecurityM2LimitsBodyCapPortsAndM11Parser(t *testing.T) {
 	if ok, br := parseGitSmartHTTPProbe("application/x-git-upload-pack-advertisement", []byte(noHead), false); !ok || br != "" {
 		t.Fatalf("M11: missing HEAD symref must leave defaultBranch empty, got (%v, %q)", ok, br)
 	}
+	// M11 (Round 3): Paired 256 KiB capped-body tests:
+	// (a) valid ref packets cleanly cut mid-packet at the 256 KiB cap -> accepted (true, "main")
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	var validCap strings.Builder
+	validCap.WriteString(buildSmartPkt("# service=git-upload-pack\n"))
+	validCap.WriteString("0000")
+	validCap.WriteString(buildSmartPkt(sha + " HEAD\x00multi_ack symref=HEAD:refs/heads/main\n"))
+	for i := 0; validCap.Len() < gitURLProbeMaxBodyBytes+64; i++ {
+		validCap.WriteString(buildSmartPkt(fmt.Sprintf("%s refs/tags/v%06d\n", sha, i)))
+	}
+	cappedValid := []byte(validCap.String()[:gitURLProbeMaxBodyBytes])
+	if ok, br := parseGitSmartHTTPProbe("application/x-git-upload-pack-advertisement", cappedValid, true); !ok || br != "main" {
+		t.Fatalf("M11: valid 256 KiB capped prefix should be accepted with branch=main, got (%v, %q)", ok, br)
+	}
+	// (b) 256 KiB capped body containing a malformed pkt-line header ("zzzz" or "0002") BEFORE cutoff -> REJECTED!
+	for _, badHdr := range []string{"zzzz", "0002"} {
+		var badCap strings.Builder
+		badCap.WriteString(buildSmartPkt("# service=git-upload-pack\n"))
+		badCap.WriteString("0000")
+		badCap.WriteString(buildSmartPkt(sha + " HEAD\x00multi_ack symref=HEAD:refs/heads/main\n"))
+		badCap.WriteString(badHdr)
+		badCap.WriteString(strings.Repeat("a", gitURLProbeMaxBodyBytes))
+		cappedBad := []byte(badCap.String()[:gitURLProbeMaxBodyBytes])
+		if ok, br := parseGitSmartHTTPProbe("application/x-git-upload-pack-advertisement", cappedBad, true); ok {
+			t.Fatalf("M11: capped response with malformed header %q before cutoff must be rejected, got (true, %q)", badHdr, br)
+		}
+	}
 
 	// L4: ClassifyBlockedError distinguishes permanent vs redirect vs allowlist-eligible private IPs.
 	if reason, elig := githost.ClassifyBlockedError(fmt.Errorf("%w (127.0.0.1)", netguard.ErrBlockedAddress)); reason != "permanent" || elig {

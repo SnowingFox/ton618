@@ -326,4 +326,39 @@ func TestBinaryResolveM8aEnvChildPathStripsRelativeAndM8bProjectRelativeTool(t *
 	if strings.TrimSpace(string(relOut)) != "project-relative-ok" {
 		t.Fatalf("M8b ExecStream stdout = %q, want project-relative-ok", strings.TrimSpace(string(relOut)))
 	}
+
+	// M8b (Round 3): relative req.Cwd ("work") + explicit relative executable ("./scripts/tool")
+	// MUST resolve cmd.Dir once to an absolute path and NOT apply "work" twice!
+	parentDir := t.TempDir()
+	workSub := filepath.Join(parentDir, "work")
+	workScripts := filepath.Join(workSub, "scripts")
+	if err := os.MkdirAll(workScripts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeExecutable(t, workScripts, "tool", "#!/bin/sh\necho rel-cwd-ok\n")
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(parentDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	res, err = lt.ExecOnce(context.Background(), ExecRequest{Command: "./scripts/tool", Cwd: "work"})
+	if err != nil {
+		t.Fatalf("M8b ExecOnce(relative cwd='work', cmd='./scripts/tool'): %v", err)
+	}
+	if strings.TrimSpace(res.Stdout) != "rel-cwd-ok" {
+		t.Fatalf("M8b relative-cwd ExecOnce stdout = %q, want rel-cwd-ok", strings.TrimSpace(res.Stdout))
+	}
+	proc, err = lt.ExecStream(context.Background(), ExecRequest{Command: "./scripts/tool", Cwd: "work"})
+	if err != nil {
+		t.Fatalf("M8b ExecStream(relative cwd='work', cmd='./scripts/tool'): %v", err)
+	}
+	relCwdOut, _ := io.ReadAll(proc.Stdout)
+	_ = proc.Wait()
+	if strings.TrimSpace(string(relCwdOut)) != "rel-cwd-ok" {
+		t.Fatalf("M8b relative-cwd ExecStream stdout = %q, want rel-cwd-ok", strings.TrimSpace(string(relCwdOut)))
+	}
 }

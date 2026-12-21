@@ -169,10 +169,18 @@ func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
 }
 
 func (l *LocalTarget) resolveCwd(reqCwd string) string {
+	dir := ExpandLocalHome(l.WorkDir)
 	if strings.TrimSpace(reqCwd) != "" {
-		return ExpandLocalHome(reqCwd)
+		dir = ExpandLocalHome(reqCwd)
 	}
-	return ExpandLocalHome(l.WorkDir)
+	// M8b: resolve relative working directories once to an absolute directory so explicit
+	// project-relative commands (`./scripts/tool`) never have cmd.Dir applied twice.
+	if dir != "" && !filepath.IsAbs(dir) {
+		if abs, err := filepath.Abs(dir); err == nil {
+			return abs
+		}
+	}
+	return dir
 }
 
 // ExpandLocalHome expands a leading "~" / "~/" / "$HOME/" in a working directory the way SSH and
