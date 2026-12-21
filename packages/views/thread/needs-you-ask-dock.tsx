@@ -8,6 +8,7 @@ import {
   useIssue,
   useIssues,
   useThemeStore,
+  useWorkspaceStore,
   type Issue,
 } from "@ton618/core";
 import { Button, Kbd, Pressable, Skeleton, StreamingMarkdown, Textarea, cn, toast } from "@ton618/ui";
@@ -98,6 +99,7 @@ function CaptainRequests({
 
   async function submit(text: string) {
     if (active?.kind !== "issue" || !canAnswer || sending.current || !text.trim()) return;
+    const revision = useWorkspaceStore.getState().scopeRevision;
     sending.current = true;
     try {
       const askId = issueAnswerId(active.issue);
@@ -106,9 +108,11 @@ function CaptainRequests({
         idOrCode: active.issue.id,
         input: { askId, answer: text.trim() },
       });
+      if (useWorkspaceStore.getState().scopeRevision !== revision) return;
       setDrafts((prev) => ({ ...prev, [active.key]: "" }));
       dismiss(active.key);
     } catch (error) {
+      if (useWorkspaceStore.getState().scopeRevision !== revision) return;
       toast.error(error instanceof Error ? error.message : "Couldn't send answer");
     } finally {
       sending.current = false;

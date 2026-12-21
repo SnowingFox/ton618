@@ -223,6 +223,17 @@
   [data-slot="conversation-column"] [data-slot="chat-bubble-anchor"] {
     max-width: 80%;
   }
+
+  /* Table bubbles use the 20px transcript gutter plus 12px for a sticky column of actions. */
+  [data-slot="conversation-column"] [data-slot="chat-answer-row"]:has([data-slot="markdown-table"]) {
+    padding-inline-end: 0.75rem;
+  }
+
+  [data-slot="conversation-column"] [data-slot="chat-answer-row"]:has([data-slot="markdown-table"])
+    [data-slot="chat-message-actions"] > div {
+    flex-flow: column wrap;
+    max-height: 100%;
+  }
 }
 
 /* Give wide tables the entire message column, including in narrow split panes. */
