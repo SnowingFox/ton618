@@ -20,13 +20,18 @@ import (
 // CLIBundleEnv overrides where the server finds the `ton` CLI bundle it syncs to cloud machines.
 const CLIBundleEnv = "TON618_CLI_BUNDLE"
 
+// PackagedCLIBundleRel is where a packaged server ships the `ton` CLI bundle, relative to the
+// directory of its binary: /usr/local/bin/ton618-server → /usr/local/share/ton618/cli.js (the
+// container image), /opt/ton618/bin/ton618-server → /opt/ton618/share/ton618/cli.js (Lighthouse).
+// `make release-server` lays out dist/server the same way.
+var PackagedCLIBundleRel = filepath.Join("..", "share", "ton618", "cli.js")
+
 // Machine-side layout of the synced CLI. It lives under $HOME because the machine user does
 // not own /opt (the image bakes the CLI there at build time, which goes stale).
 //
-//	$HOME/.ton618/cli/cli.js        the server's bundle
+//	$HOME/.ton618/cli/cli.js        the server's bundle (self-contained: no node_modules)
 //	$HOME/.ton618/cli/.sha256       its sha256 (the marker the next sync compares)
 //	$HOME/.ton618/cli/package.json  {"type":"module"} so node loads the bundle as ESM
-//	$HOME/.ton618/cli/node_modules  -> /opt/ton618/cli/node_modules (the image's external deps)
 //	$HOME/.ton618/bin/ton           wrapper: node $HOME/.ton618/cli/cli.js "$@"
 //	$HOME/.local/bin/ton            -> the wrapper, for login shells (~/.profile adds ~/.local/bin)
 const (
@@ -42,11 +47,17 @@ const (
 	cliWrapperHeredocE = "TON618_WRAPPER_EOF"
 )
 
-// LocateCLIBundle returns the `ton` CLI bundle the server syncs to cloud machines: $TON618_CLI_BUNDLE,
-// else apps/cli/dist/cli.js of the repository the server binary was built in
-// (server/bin/ton618-server → ../../apps/cli/dist/cli.js). The bundle may not be built yet: the
-// path is returned whenever the repository layout is found and is stat'ed again on every machine
-// turn. It returns "" when no bundle location is known.
+// LocateCLIBundle returns the `ton` CLI bundle the server syncs to cloud machines, first match:
+//
+//  1. $TON618_CLI_BUNDLE;
+//  2. the packaged layout, <binary dir>/../share/ton618/cli.js, when that file exists
+//     (container image, Lighthouse, `make release-server`);
+//  3. apps/cli/dist/cli.js of the repository the server binary was built in
+//     (server/bin/ton618-server → ../../apps/cli/dist/cli.js). That bundle may not be built yet:
+//     the path is returned whenever the repository layout is found, and is stat'ed again on every
+//     machine turn.
+//
+// It returns "" when no bundle location is known.
 func LocateCLIBundle(execPath string) string {
 	if p := strings.TrimSpace(os.Getenv(CLIBundleEnv)); p != "" {
 		if abs, err := filepath.Abs(p); err == nil {
@@ -57,11 +68,35 @@ func LocateCLIBundle(execPath string) string {
 	if strings.TrimSpace(execPath) == "" {
 		return ""
 	}
-	cliDir := filepath.Join(filepath.Dir(execPath), "..", "..", "apps", "cli")
+	dir := filepath.Dir(execPath)
+	if p := filepath.Clean(filepath.Join(dir, PackagedCLIBundleRel)); regularFile(p) {
+		return p
+	}
+	cliDir := filepath.Join(dir, "..", "..", "apps", "cli")
 	if _, err := os.Stat(filepath.Join(cliDir, "package.json")); err != nil {
 		return ""
 	}
 	return filepath.Clean(filepath.Join(cliDir, "dist", "cli.js"))
+}
+
+func regularFile(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0
+}
+
+// DescribeCLIBundle is the boot log line about the `ton` CLI cloud machines get: the bundle's
+// path, size and sha256, or why there is none (no `ton` in sandboxes until there is one).
+func DescribeCLIBundle(path string) string {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Sprintf("ton CLI bundle: none (no %s, no %s beside the binary, no source checkout); cloud sandboxes and machines get no `ton` unless their image has one", CLIBundleEnv, PackagedCLIBundleRel)
+	}
+	var src cliBundleSource
+	src.setPath(path)
+	b, ok := src.current()
+	if !ok {
+		return fmt.Sprintf("ton CLI bundle: %s is not built yet (make build-cli); cloud sandboxes and machines get no `ton` until it is", path)
+	}
+	return fmt.Sprintf("ton CLI bundle: %s (%d bytes, sha256 %s); synced to cloud sandboxes and machines at turn start", path, len(b.data), shortSHA(b.sha))
 }
 
 // SetCLIBundlePath sets the `ton` CLI bundle synced to cloud machines at turn start ("" disables the sync).
@@ -313,8 +348,8 @@ func machineCLIWrapper(home string) string {
 		"exec node \"$cli\" \"$@\"\n"
 }
 
-// cliInstallScript reads the bundle from stdin, verifies it, checks that it starts (a bundle
-// that needs a dependency the image lacks is never installed), then swaps it in atomically and
+// cliInstallScript reads the bundle from stdin, verifies it, checks that it starts (the bundle
+// is self-contained; one that still needs a package is never installed), then swaps it in atomically and
 // writes the marker last. Temp names carry the shell pid so concurrent installs (a draining and
 // a new server during hot reload) don't clobber each other.
 func cliInstallScript(sha, wrapper string) string {
@@ -329,7 +364,6 @@ if command -v sha256sum >/dev/null 2>&1; then
   if [ "$got" != ` + q + ` ]; then rm -f "$next"; echo "ton CLI upload is corrupt (sha256 $got)" >&2; exit 4; fi
 fi
 [ -f "$d/package.json" ] || printf '{"private":true,"type":"module"}\n' > "$d/package.json"
-if [ ! -e "$d/node_modules" ] && [ -d ` + machineImageCLIDir + `/node_modules ]; then ln -sfn ` + machineImageCLIDir + `/node_modules "$d/node_modules"; fi
 chmod 0755 "$next"
 if command -v node >/dev/null 2>&1; then
   if ! node "$next" --version >/dev/null 2>"$d/.smoke.log"; then rm -f "$next"; echo "new ton CLI does not start: $(head -c 300 "$d/.smoke.log")" >&2; exit 3; fi
@@ -366,27 +400,63 @@ func machineAgentPath(home, remotePath string) string {
 	return strings.Join(parts, ":")
 }
 
+// cliSyncReport is what one turn's CLI sync did on a machine or sandbox.
+type cliSyncReport struct {
+	path     machineCLIPath // what agent processes' PATH needs (zero = leave PATH alone)
+	noBundle bool           // the server has no bundle: nothing was synced
+	uploaded bool           // the bundle was (re)installed by this sync
+	sha      string         // the server's bundle
+	err      error          // the sync failed (the turn still runs)
+}
+
 // syncCLIToMachine keeps the `ton` CLI on a cloud machine identical to the server's bundle and
 // returns what agent processes' PATH there needs (zero = leave PATH alone). Best effort: a
 // failure keeps the image's CLI and never fails the turn. nodeEpoch identifies the machine's
 // daemon connection, so a restarted or recreated machine (fresh $HOME) is checked again.
 func (c *Coordinator) syncCLIToMachine(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, nodeEpoch string) (machineCLIPath, error) {
+	r := c.syncCLI(ctx, execTarget, tgtCfg, nodeEpoch)
+	return r.path, r.err
+}
+
+func (c *Coordinator) syncCLI(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, nodeEpoch string) cliSyncReport {
 	if execTarget == nil {
-		return machineCLIPath{}, nil
+		return cliSyncReport{}
 	}
 	b, ok := c.cliBundle.current()
 	if !ok {
-		return machineCLIPath{}, nil
+		return cliSyncReport{noBundle: true}
 	}
 	cliPath, uploaded, err := c.cliSync.ensure(ctx, tgtCfg.ID, nodeEpoch, execTarget, b)
+	where := firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.NodeID, tgtCfg.ID)
 	if uploaded {
 		c.tonProbe.invalidate(tgtCfg.ID)
-		log.Printf("machine %s: synced ton CLI %s", firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID), shortSHA(b.sha))
+		log.Printf("machine %s: synced ton CLI %s", where, shortSHA(b.sha))
 	}
 	if err != nil {
-		log.Printf("machine %s: ton CLI sync failed (keeping the image CLI): %v", firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID), err)
+		log.Printf("machine %s: ton CLI sync failed (keeping the image CLI): %v", where, err)
 	}
-	return cliPath, err
+	return cliSyncReport{path: cliPath, uploaded: uploaded, sha: b.sha, err: err}
+}
+
+// reportCLISyncStep adds the `ton` CLI line to a cloud turn's Setup block, only when there is
+// news: installed (first turn on a sandbox, or a new bundle), failed (the turn still runs), or
+// skipped because this server has no bundle (once per sandbox, on the turn that started it). An
+// up-to-date CLI says nothing.
+func reportCLISyncStep(rep *checkoutReporter, r cliSyncReport, reused bool) {
+	const label = "Install ton CLI"
+	switch {
+	case r.noBundle && reused:
+	case r.noBundle:
+		rep.cloudStep(protocol.CheckoutStepTonCLI, label, protocol.CheckoutStepSkipped, "skipped: this server has no ton CLI bundle", "", "")
+	case r.err != nil:
+		detail := sanitizeSetupDetail(r.err.Error())
+		if rs := []rune(detail); len(rs) > 160 {
+			detail = string(rs[:160]) + "…"
+		}
+		rep.cloudStep(protocol.CheckoutStepTonCLI, label, protocol.CheckoutStepError, detail, "", "")
+	case r.uploaded:
+		rep.cloudStep(protocol.CheckoutStepTonCLI, label, protocol.CheckoutStepCompleted, shortSHA(r.sha), "", "")
+	}
 }
 
 // cachedMachineCLIPath is what a machine's agent PATH needs for the CLI the last turn synced

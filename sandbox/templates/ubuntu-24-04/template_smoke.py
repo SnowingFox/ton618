@@ -102,7 +102,8 @@ for pair in \
   "chrome:google-chrome --version" \
   "claude:claude --version | head -1" \
   "codex:codex --version | head -1" \
-  "opencode:opencode --version | head -1"
+  "opencode:opencode --version | head -1" \
+  "ton:ton --version | head -1"
 do
   name="${pair%%:*}"; cmd="${pair#*:}"
   ver="$(bash -c "$cmd" 2>&1 | tr '\\n' ' ' | cut -c1-80)"

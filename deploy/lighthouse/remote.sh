@@ -8,8 +8,9 @@
 #   remote.sh ssh                   sshd keys-only + public :22 closed (part of setup)
 #   remote.sh backups               ton618-backup script + nightly timer (part of setup)
 #   remote.sh updates               unattended security updates, reboot window 20:30 UTC (part of setup)
-#   remote.sh release <dir> <rev>   install the uploaded release in <dir>, build site + docs,
-#                                   switch /opt/ton618/current, then hand ton618-server and
+#   remote.sh release <dir> <rev>   install the uploaded release in <dir>, build site + docs and
+#                                   the `ton` CLI bundle (/opt/ton618/share/ton618/cli.js, synced
+#                                   into cloud sandboxes), switch /opt/ton618/current, then hand ton618-server and
 #                                   ton618-gateway over to the new binaries without cutting
 #                                   running turns or model streams (TON-145) and restart site + docs
 set -euo pipefail
@@ -573,6 +574,13 @@ release() {
   (cd "$dir/apps/site" && DOCS_URL=https://docs-ton618.ai-skills.sh \
     NODE_OPTIONS=--max-old-space-size=2560 bun run build)
   chown -R ton618:ton618 "$dir/apps/site/.next" "$dir/apps/docs/.next"
+  # The `ton` CLI the server syncs into cloud sandboxes at turn start (TON-347): one
+  # self-contained file the server finds beside its binary (bin/../share/ton618/cli.js).
+  log "building the ton CLI bundle"
+  (cd "$dir" && bun run build:cli >/dev/null)
+  install -d -m 0755 "$ROOT/share/ton618"
+  install -m 0644 "$dir/apps/cli/dist/cli.js" "$ROOT/share/ton618/cli.js.new"
+  mv -f "$ROOT/share/ton618/cli.js.new" "$ROOT/share/ton618/cli.js"
 
   # Go binaries: keep the previous ones for a quick manual rollback. A running process keeps
   # its own (replaced) binary; the reload below starts the new one at the same path.

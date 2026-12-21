@@ -1,4 +1,4 @@
-.PHONY: release-daemon help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli check test test-go typecheck docker-up docker-down
+.PHONY: release-daemon release-server sandbox-template-cli help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli check test test-go typecheck docker-up docker-down
 
 help:
 	@echo "ton618 targets:"
@@ -14,6 +14,8 @@ help:
 	@echo "  make dev-desktop  Run Electron Desktop app"
 	@echo "  make build-cli    Build the ton CLI (apps/cli/dist/cli.js)"
 	@echo "  make release-daemon  Build ton618-daemon for darwin/linux x arm64/amd64 + checksums + install.sh (dist/daemon)"
+	@echo "  make release-server  Build linux ton618-server + the ton CLI bundle in the packaged layout (dist/server/{bin,share/ton618})"
+	@echo "  make sandbox-template-cli  Copy the ton CLI bundle into the sandbox template build context (ton-cli/cli.js)"
 	@echo "  make link-cli     Build and link 'ton' into ~/.local/bin/ton"
 	@echo "  make build        Build Go binaries + ton CLI + Web SPA + Desktop app"
 	@echo "  make check        Run repo hygiene checks (600-line file-size & @ton618/ui primitives ratchets)"
@@ -111,6 +113,27 @@ release-daemon:
 build-cli:
 	bun run build:cli
 	chmod +x apps/cli/dist/cli.js
+
+# A packaged server (TON-347): dist/server/bin/ton618-server-linux-<arch> beside
+# dist/server/share/ton618/cli.js, the `ton` CLI the server syncs into cloud sandboxes and
+# machines. Install both keeping that layout (<bin dir>/../share/ton618/cli.js), or point
+# TON618_CLI_BUNDLE at the bundle. The server logs which bundle it found at boot.
+SERVER_DIST := dist/server
+SERVER_REVISION ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo dev)
+release-server: build-cli
+	rm -rf $(SERVER_DIST) && mkdir -p $(SERVER_DIST)/bin $(SERVER_DIST)/share/ton618
+	for arch in amd64 arm64; do \
+		(cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath \
+			-ldflags "-s -w -X github.com/SnowingFox/ton618/server/internal/api.ServerRevision=$(SERVER_REVISION)" \
+			-o ../$(SERVER_DIST)/bin/ton618-server-linux-$$arch ./cmd/ton618-server) || exit 1; \
+	done
+	install -m 0644 apps/cli/dist/cli.js $(SERVER_DIST)/share/ton618/cli.js
+	cd $(SERVER_DIST) && shasum -a 256 bin/* share/ton618/cli.js
+
+# The sandbox template bakes a `ton` CLI as a fallback for servers without a bundle; the
+# per-turn sync replaces it with the server's own. Run before building the template image.
+sandbox-template-cli: build-cli
+	install -m 0644 apps/cli/dist/cli.js sandbox/templates/ubuntu-24-04/ton-cli/cli.js
 
 link-cli: build-cli
 	mkdir -p "$(HOME)/.local/bin"

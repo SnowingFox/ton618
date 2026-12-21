@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'tsup';
+
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as { version: string };
 
 export default defineConfig({
   entry: {
@@ -9,9 +12,15 @@ export default defineConfig({
   platform: 'node',
   format: 'esm',
   banner: {
-    js: '#!/usr/bin/env node\n',
+    // Bundled CommonJS dependencies (picocolors) call require(); ESM has none, so give them one.
+    js: "#!/usr/bin/env node\nimport { createRequire as __tonCreateRequire } from 'node:module';\nconst require = __tonCreateRequire(import.meta.url);\n",
   },
-  noExternal: ['@ton618/core'],
+  // One self-contained file: the server syncs dist/cli.js alone into cloud sandboxes and
+  // machines (no node_modules there), so every dependency is bundled; only node: built-ins stay
+  // external.
+  noExternal: [/.*/],
+  // `ton --version` without a package.json beside the bundle (synced into sandboxes alone).
+  define: { __TON_CLI_VERSION__: JSON.stringify(version) },
   clean: true,
   dts: false,
   minify: true,
