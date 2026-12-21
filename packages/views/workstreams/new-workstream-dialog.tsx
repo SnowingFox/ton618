@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, Cloud, Folder, Laptop, Search, Server, X } from "lucide-react";
 import {
   useAuthMe,
+  useBootstrap,
   useCloudConfig,
   useComposerStore,
   useCreateWorkstream,
@@ -9,6 +10,7 @@ import {
   useProjects,
   useTargets,
   useWorkspaceMembers,
+  useWorkspaceStore,
   type EffortLevel,
   type ExecutionTarget,
   type HarnessId,
@@ -40,7 +42,7 @@ import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-
 import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
-import { WorkstreamPreviewCanvas, type WorkstreamPreviewPerson } from "./workstream-preview-canvas";
+import { WORKSTREAM_VISIBILITY, WorkstreamPreviewCanvas, type WorkstreamPreviewPerson } from "./workstream-preview-canvas";
 
 const NO_PROJECT = "__no_project__";
 
@@ -72,7 +74,15 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const nav = useNavigation();
   const me = useAuthMe({ staleTime: 60_000 });
   const viewerId = me.data?.userId;
-  const workspaceId = me.data?.activeWorkspaceId || me.data?.workspaceId;
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const workspaceId = activeWorkspaceId || me.data?.activeWorkspaceId || me.data?.workspaceId;
+  const bootstrap = useBootstrap({ refetchOnMount: "always", refetchOnWindowFocus: "always" });
+  // Creation uses the active workspace's policy, independently of the invited editors.
+  const workspace = bootstrap.isSuccess && bootstrap.fetchStatus === "idle" ? bootstrap.data.workspace : undefined;
+  const allowPrivate = workspace && workspace.id === workspaceId
+    ? workspace.allowPrivateThreads
+    : undefined;
+  const visibility = allowPrivate === true ? "private" : allowPrivate === false ? "workspace" : "unknown";
   const membersQuery = useWorkspaceMembers(workspaceId, { staleTime: 60_000 });
   const cloud = useCloudConfig();
   const projects = (useProjects().data ?? []).filter((p) => !p.archived);
@@ -185,7 +195,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
 
   const runtimeTargetId = runtime === "cloud" ? null : (selectedTarget?.id ?? null);
   const showSearchResults = peopleFocused || peopleQuery.trim().length > 0;
-  const totalPeople = 1 + chosen.length;
+  const editorCount = 1 + memberIds.length;
   const previewPeople = React.useMemo<WorkstreamPreviewPerson[]>(
     () => [
       {
@@ -221,6 +231,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
           avatar={previewAvatar}
           seed={trimmedName || "workstream"}
           people={previewPeople}
+          visibility={visibility}
           runtimeLabel={runtimeLabel}
           runtimeKind={runtimeKind}
           projectName={selectedProject?.name}
@@ -398,8 +409,9 @@ export function NewWorkstreamForm(): React.JSX.Element {
             <div className="flex flex-col gap-2.5 py-3">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-label font-medium text-foreground">People</span>
-                <span className="text-caption text-muted-foreground-2 tabular-nums">
-                  {totalPeople === 1 ? "Only you" : `${totalPeople} people`}
+                <span className="text-caption text-muted-foreground-2 tabular-nums" aria-live="polite">
+                  <span className="sm:sr-only">{WORKSTREAM_VISIBILITY[visibility].label} · </span>
+                  {editorCount === 1 ? "1 editor" : `${editorCount} editors`}
                 </span>
               </div>
 

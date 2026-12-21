@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Cloud, Folder, Laptop, Lock, Server, Users } from "lucide-react";
+import { CircleHelp, Cloud, Folder, Laptop, Lock, Server, Users } from "lucide-react";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
@@ -12,11 +12,18 @@ export interface WorkstreamPreviewPerson {
   avatarUrl?: string;
 }
 
+export const WORKSTREAM_VISIBILITY = {
+  private: { label: "Private to editors", Icon: Lock },
+  workspace: { label: "Workspace can view", Icon: Users },
+  unknown: { label: "Visibility unconfirmed", Icon: CircleHelp },
+};
+
 export interface WorkstreamPreviewCanvasProps {
   name: string;
   avatar: CaptainAvatarValue;
   seed: string;
   people: readonly WorkstreamPreviewPerson[];
+  visibility: keyof typeof WORKSTREAM_VISIBILITY;
   runtimeLabel: string;
   runtimeKind: "cloud" | "device" | "ssh";
   projectName?: string;
@@ -28,6 +35,7 @@ export function WorkstreamPreviewCanvas({
   avatar,
   seed,
   people,
+  visibility,
   runtimeLabel,
   runtimeKind,
   projectName,
@@ -35,7 +43,7 @@ export function WorkstreamPreviewCanvas({
   const shownPeople = people.slice(0, 5);
   const overflow = people.length - shownPeople.length;
   const RuntimeIcon = runtimeKind === "cloud" ? Cloud : runtimeKind === "ssh" ? Server : Laptop;
-  const privacyShared = people.length > 1;
+  const { Icon: VisibilityIcon, label } = WORKSTREAM_VISIBILITY[visibility];
 
   return (
     <div
@@ -89,8 +97,8 @@ export function WorkstreamPreviewCanvas({
       </div>
 
       <span className="absolute bottom-4 left-4 inline-flex items-center gap-1.5 rounded-md border-[0.5px] border-border-2 bg-card/90 px-2 py-1 text-[11px] text-muted-foreground-1 shadow-sm">
-        {privacyShared ? <Users className="size-3.5" aria-hidden="true" /> : <Lock className="size-3.5" aria-hidden="true" />}
-        {privacyShared ? `Shared · ${people.length} people` : "Private · only you"}
+        <VisibilityIcon className="size-3.5" aria-hidden="true" />
+        {label}
       </span>
     </div>
   );
