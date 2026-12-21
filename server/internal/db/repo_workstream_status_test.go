@@ -254,33 +254,42 @@ func TestWorkstreamIssueHeldTodoUntilNextTurn(t *testing.T) {
 	}
 }
 
-func TestWorkstreamIDsPageIncludesArchived(t *testing.T) {
+// The sweep page finds exactly the rooms whose desired status differs: a room that started
+// work, an archived room still open, a restored room still cancelled; never unchanged ones.
+func TestWorkstreamSweepPageFindsOnlyChangedRooms(t *testing.T) {
 	store := openTestDB(t)
 	ctx := context.Background()
-	a, _ := newTrackedWorkstream(t, store, "Page A")
-	b, _ := newTrackedWorkstream(t, store, "Page B")
-	arch, err := store.GetThread(ctx, b.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	arch.Archived = true
-	if _, err := store.UpdateThread(ctx, arch); err != nil {
-		t.Fatal(err)
-	}
-	var all []string
-	after := ""
+	idle, _ := newTrackedWorkstream(t, store, "Sweep idle")
+	started, _ := newTrackedWorkstream(t, store, "Sweep started")
+	startTurn(t, store, started.ID)
+	archived, _ := newTrackedWorkstream(t, store, "Sweep archived")
+	setArchived(t, store, archived.ID, true)
+	restored, _ := newTrackedWorkstream(t, store, "Sweep restored")
+	startTurn(t, store, restored.ID)
+	syncWorkstream(t, store, restored.ID)
+	setArchived(t, store, restored.ID, true)
+	syncWorkstream(t, store, restored.ID) // cancelled by the archive
+	setArchived(t, store, restored.ID, false)
+
+	var changed []string
+	cursor := ""
 	for {
-		ids, err := store.WorkstreamIDsPage(ctx, after, 1)
+		ids, next, err := store.WorkstreamSweepPage(ctx, cursor, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(ids) == 0 {
+		changed = append(changed, ids...)
+		if next == "" {
 			break
 		}
-		all = append(all, ids...)
-		after = ids[len(ids)-1]
+		cursor = next
 	}
-	if !contains(all, a.ID) || !contains(all, b.ID) {
-		t.Fatalf("page missing rooms: %v", all)
+	for _, want := range []string{started.ID, archived.ID, restored.ID} {
+		if !contains(changed, want) {
+			t.Fatalf("sweep missed a changed room %s: %v", want, changed)
+		}
+	}
+	if contains(changed, idle.ID) {
+		t.Fatalf("sweep marked an unchanged room: %v", changed)
 	}
 }

@@ -108,7 +108,7 @@ func TestWorkstreamHooksNeverTouchTheDB(t *testing.T) {
 	}
 	// A known room's crew marks the room (in-memory index, still no query).
 	f.srv.markWorkstreamDirty("known-room")
-	r.next()
+	r.takeBatch()
 	f.srv.syncWorkstreamIssueFor(protocol.Thread{ID: "crew-x", CaptainID: "known-room", CrewOfCaptain: true})
 	r.mu.Lock()
 	marked := r.dirty["known-room"]
@@ -155,26 +155,80 @@ func TestWorkstreamReconcilerUsesOneConnection(t *testing.T) {
 }
 
 // A trigger that arrives while its room is being processed is kept (the id is cleared BEFORE
-// processing), so the change it reports is reconciled (the reviewer's L4 handoff).
+// processing), so the change it reports is reconciled in the next batch (the reviewer's L4).
 func TestWorkstreamTriggerDuringProcessingIsKept(t *testing.T) {
 	f := newSharingFixture(t)
 	room := privateRoom(t, f)
 	r := f.srv.workstreamRec()
 	f.srv.markWorkstreamDirty(room.ID)
-	id, ok := r.next()
-	if !ok || id != room.ID {
-		t.Fatalf("next = %q %v", id, ok)
+	batch := r.takeBatch()
+	if len(batch) != 1 || batch[0] != room.ID {
+		t.Fatalf("batch = %v", batch)
 	}
 	// While "processing", a new trigger arrives.
 	f.srv.markWorkstreamDirty(room.ID)
-	r.mu.Lock()
-	again := r.dirty[room.ID]
-	r.mu.Unlock()
-	if !again {
-		t.Fatal("trigger during processing was lost")
+	if again := r.takeBatch(); len(again) != 1 || again[0] != room.ID {
+		t.Fatalf("trigger during processing was lost: %v", again)
 	}
-	if id2, ok := r.next(); !ok || id2 != room.ID {
-		t.Fatalf("rerun not queued: %q %v", id2, ok)
+}
+
+// Review v3 M7: two trackers held on the first page must not starve a room on a later page.
+// The held rooms requeue for later batches while the sweep keeps paging.
+func TestWorkstreamBusyRoomsDoNotStarveLaterPages(t *testing.T) {
+	f := newSharingFixture(t)
+	prevPage := workstreamSweepPageSize
+	workstreamSweepPageSize = 4
+	t.Cleanup(func() { workstreamSweepPageSize = prevPage })
+
+	var rooms []protocol.WorkstreamDetail
+	for i := 0; i < 14; i++ {
+		rooms = append(rooms, privateRoom(t, f))
+	}
+	// Sort by id: the sweep pages in id order.
+	for i := range rooms {
+		for j := i + 1; j < len(rooms); j++ {
+			if rooms[j].ID < rooms[i].ID {
+				rooms[i], rooms[j] = rooms[j], rooms[i]
+			}
+		}
+	}
+	for _, room := range rooms {
+		if _, err := f.store.Pool().Exec(f.ctx, `UPDATE threads SET message_count = 1 WHERE id = $1`, room.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold := func(issueID string) {
+		tx, err := f.store.Pool().Begin(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(f.ctx, `SELECT 1 FROM issues WHERE id = $1 FOR UPDATE`, issueID); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	}
+	hold(rooms[1].Issue.ID) // two trackers on page 1 stay locked for the whole test
+	hold(rooms[2].Issue.ID)
+
+	startReconciler(t, f, time.Hour)
+	last := rooms[len(rooms)-1] // on the last page
+	start := time.Now()
+	deadline := start.Add(8 * time.Second)
+	for {
+		iss, _ := f.store.GetIssue(f.ctx, f.teamWS.ID, last.Issue.ID)
+		if iss.Status == protocol.IssueStatusInProgress {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("later-page room starved behind two locked trackers (status %s)", iss.Status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Logf("later-page room reconciled after %s with two trackers held", time.Since(start).Round(time.Millisecond))
+	for _, i := range []int{1, 2} {
+		if iss, _ := f.store.GetIssue(f.ctx, f.teamWS.ID, rooms[i].Issue.ID); iss.Status != protocol.IssueStatusTodo {
+			t.Fatalf("locked tracker %d changed while held: %s", i, iss.Status)
+		}
 	}
 }
 

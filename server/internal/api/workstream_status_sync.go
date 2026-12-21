@@ -18,8 +18,12 @@ import (
 //     (CaptainKind of a known room, or the in-memory room index); anything else is left to the sweep.
 //   - ONE goroutine under the server lifetime drains the set sequentially (one DB connection at
 //     a time). An id is cleared BEFORE it is processed, so a trigger during processing re-marks it.
-//   - A periodic sweep re-marks every open tracker, so nothing missed (a lock timeout, an error,
-//     a cold crew snapshot, a boot timeout) is ever dropped for good. The boot pass is the first sweep.
+//     Each drain pass handles only the ids dirty when it starts; a room re-marked meanwhile (or
+//     requeued after a lock timeout) waits for the next pass, so busy rooms never starve others.
+//   - A periodic sweep reads pages of rooms with their facts in ONE read-only statement per page
+//     and marks only the rooms whose desired status differs, so unchanged rooms cost nothing
+//     beyond the paged read; nothing missed (a lock timeout, an error, a cold crew snapshot, a
+//     boot timeout) is dropped for good. The boot pass is the first sweep.
 //   - Per room: one transaction, tracker row lock with a short lock_timeout, then one statement
 //     for room, crew, PR and history facts (db.SyncWorkstreamIssueStatus). Timeout: re-mark and move on.
 
@@ -31,6 +35,9 @@ const (
 // workstreamSweepEvery is how often the reconciler re-checks every Workstream (tests shorten it).
 var workstreamSweepEvery = 30 * time.Second
 
+// workstreamSweepPageSize is the number of rooms one sweep statement reads.
+var workstreamSweepPageSize = 256
+
 type workstreamReconciler struct {
 	mu    sync.Mutex
 	dirty map[string]bool
@@ -39,14 +46,17 @@ type workstreamReconciler struct {
 	// and sweeps); crew snapshots consult it without a query.
 	rooms map[string]bool
 	wake  chan struct{}
+	// busyStreak counts consecutive busy/failed syncs per room (retry backoff).
+	busyStreak map[string]int
 	// processed counts room syncs (tests); maxConns tracks the reconciler's concurrent DB use.
-	processed int
-	inFlight  int
-	maxConns  int
+	processed  int
+	inFlight   int
+	maxConns   int
+	sweepPages int
 }
 
 func newWorkstreamReconciler() *workstreamReconciler {
-	return &workstreamReconciler{dirty: map[string]bool{}, rooms: map[string]bool{}, wake: make(chan struct{}, 1)}
+	return &workstreamReconciler{dirty: map[string]bool{}, rooms: map[string]bool{}, busyStreak: map[string]int{}, wake: make(chan struct{}, 1)}
 }
 
 func (s *Server) workstreamRec() *workstreamReconciler {
@@ -110,60 +120,90 @@ func (s *Server) syncWorkstreamIssueForIssue(iss protocol.Issue) {
 	}
 }
 
-// next pops the oldest dirty id, clearing it BEFORE processing.
-func (r *workstreamReconciler) next() (string, bool) {
+// takeBatch pops every id dirty right now, clearing each BEFORE it is processed. Ids marked
+// after this call (a trigger during processing, a busy requeue) wait for the next batch.
+func (r *workstreamReconciler) takeBatch() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for len(r.order) > 0 {
-		id := r.order[0]
-		r.order = r.order[1:]
-		if r.dirty[id] {
-			delete(r.dirty, id)
-			return id, true
+	fresh := make([]string, 0, len(r.order))
+	var retried []string
+	for _, id := range r.order {
+		if !r.dirty[id] {
+			continue
+		}
+		delete(r.dirty, id)
+		if r.busyStreak[id] > 0 {
+			retried = append(retried, id) // rooms that were busy go last
+		} else {
+			fresh = append(fresh, id)
 		}
 	}
-	return "", false
+	r.order = r.order[:0]
+	return append(fresh, retried...)
 }
 
-// runWorkstreamReconciler is the single reconciler loop: the first sweep (boot pass), then
-// drain dirty rooms as they are marked and sweep again every workstreamSweepEvery.
+// runWorkstreamReconciler is the single reconciler loop. A sweep pages through the whole
+// inventory with one read-only statement per page (cheap: unchanged rooms are only read), so a
+// busy room can never hold the inventory back; then each iteration drains ONE bounded batch of
+// dirty rooms, fresh rooms before retried ones.
 func (s *Server) runWorkstreamReconciler(ctx context.Context) {
 	if s.db == nil {
 		return
 	}
 	r := s.workstreamRec()
-	s.sweepWorkstreams(ctx)
 	sweep := time.NewTicker(workstreamSweepEvery)
 	defer sweep.Stop()
+	sweeping := true // the boot pass is the first sweep
 	for ctx.Err() == nil {
-		s.drainWorkstreams(ctx)
+		if sweeping {
+			s.sweepWorkstreams(ctx)
+			sweeping = false
+		}
+		s.drainWorkstreamBatch(ctx)
+		r.mu.Lock()
+		pending := len(r.order) > 0
+		r.mu.Unlock()
+		if pending {
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.wake:
 		case <-sweep.C:
-			s.sweepWorkstreams(ctx)
+			sweeping = true
 		}
 	}
 }
 
-// drainWorkstreams processes dirty rooms one at a time until the set is empty. A room whose
-// tracker was busy (lock timeout) or whose sync failed is re-marked after a pause on a timer;
-// the periodic sweep covers it regardless, so no room is ever dropped.
-func (s *Server) drainWorkstreams(ctx context.Context) {
+// drainWorkstreamBatch processes the rooms dirty when it starts, one at a time. A room whose
+// tracker stayed locked past the lock timeout, or whose sync failed, is re-marked for a later
+// batch after a per-room backoff (1s, 2s, 4s… up to the sweep period, reset on success), so a
+// held tracker never taxes every batch. The sweep would find it anyway.
+func (s *Server) drainWorkstreamBatch(ctx context.Context) {
 	r := s.workstreamRec()
-	for ctx.Err() == nil {
-		id, ok := r.next()
-		if !ok {
+	for _, id := range r.takeBatch() {
+		if ctx.Err() != nil {
 			return
 		}
-		if s.reconcileWorkstream(ctx, id) {
-			time.AfterFunc(workstreamRetryAfterBusy, func() {
-				if ctx.Err() == nil {
-					s.markWorkstreamDirty(id)
-				}
-			})
+		retry := s.reconcileWorkstream(ctx, id)
+		r.mu.Lock()
+		if !retry {
+			delete(r.busyStreak, id)
+			r.mu.Unlock()
+			continue
 		}
+		r.busyStreak[id]++
+		delay := workstreamRetryAfterBusy << min(r.busyStreak[id]-1, 5)
+		if delay > workstreamSweepEvery {
+			delay = workstreamSweepEvery
+		}
+		r.mu.Unlock()
+		time.AfterFunc(delay, func() {
+			if ctx.Err() == nil {
+				s.markWorkstreamDirty(id)
+			}
+		})
 	}
 }
 
@@ -200,27 +240,30 @@ func (s *Server) reconcileWorkstream(ctx context.Context, id string) (retry bool
 	return false
 }
 
-// sweepWorkstreams marks every Workstream room with an open (or archive-cancelled) tracker
-// dirty and drains them, so anything a trigger missed is reconciled within one sweep period.
+// sweepWorkstreams reads the inventory page by page (one read-only statement each) and marks
+// only the rooms whose desired status differs from the stored one.
 func (s *Server) sweepWorkstreams(ctx context.Context) {
-	after := ""
+	r := s.workstreamRec()
+	cursor := ""
 	for ctx.Err() == nil {
 		pageCtx, cancel := context.WithTimeout(ctx, workstreamSyncTimeout)
-		ids, err := s.db.WorkstreamIDsPage(pageCtx, after, 64)
+		changed, next, err := s.db.WorkstreamSweepPage(pageCtx, cursor, workstreamSweepPageSize)
 		cancel()
+		r.mu.Lock()
+		r.sweepPages++
+		r.mu.Unlock()
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Printf("workstream status sweep: %v", err)
 			}
-			return
+			return // the next sweep starts over
 		}
-		if len(ids) == 0 {
-			return
-		}
-		for _, id := range ids {
+		for _, id := range changed {
 			s.markWorkstreamDirty(id)
 		}
-		s.drainWorkstreams(ctx)
-		after = ids[len(ids)-1]
+		if next == "" {
+			return
+		}
+		cursor = next
 	}
 }

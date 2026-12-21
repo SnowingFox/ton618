@@ -96,55 +96,70 @@ func (d *DB) SyncWorkstreamIssueStatus(ctx context.Context, workstreamID string)
 	return &batch[0], nil
 }
 
-// workstreamFactsSQL reads every fact the rule needs in one statement, after the tracker lock:
-// the room, whether any live crew is busy, whether a PR is linked (probing idx_issue_links_issue_id
-// for the tracker and each open room issue via idx_issues_captain_id), the person's latest explicit
-// status pick (ask-lifecycle and answer restores excluded) and the latest status change.
-const workstreamFactsSQL = `
-SELECT t.title, t.code, t.status, t.archived, t.message_count, COALESCE(t.last_turn_id, ''),
+// workstreamFactsCols reads every fact the rule needs for room t and its tracker i in one
+// statement: the room, whether any live crew is busy, whether a PR is linked (probing
+// idx_issue_links_issue_id for the tracker and each open room issue via idx_issues_captain_id),
+// the person's latest explicit status pick (ask-lifecycle events excluded) and the latest
+// status change. The same columns serve the locked per-room read and the set-based sweep.
+const workstreamFactsCols = `
+  t.id, i.id, i.status, t.title, t.code, t.status, t.archived, t.message_count, COALESCE(t.last_turn_id, ''),
   (SELECT tr.created_at FROM turns tr WHERE tr.id = t.last_turn_id),
   EXISTS (SELECT 1 FROM threads c WHERE c.captain_id = t.id AND NOT c.archived
           AND c.status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')),
-  EXISTS (SELECT 1 FROM issue_links l WHERE l.issue_id = $2 AND l.kind = 'pr')
+  EXISTS (SELECT 1 FROM issue_links l WHERE l.issue_id = i.id AND l.kind = 'pr')
     OR EXISTS (SELECT 1 FROM issues o
                JOIN LATERAL (SELECT 1 FROM issue_links l WHERE l.issue_id = o.id AND l.kind = 'pr' LIMIT 1) pr ON TRUE
-               WHERE o.captain_id = $1 AND o.id <> $2 AND o.deleted_private_thread_id IS NULL
+               WHERE o.captain_id = t.id AND o.id <> i.id AND o.deleted_private_thread_id IS NULL
                  AND o.status NOT IN ('done', 'cancelled')),
   pick.to_value, pick.created_at,
-  last.from_value, COALESCE(last.data, '{}'::jsonb)::text
-FROM threads t
+  last.from_value, COALESCE(last.data, '{}'::jsonb)::text`
+
+const workstreamFactsJoins = `
 LEFT JOIN LATERAL (
   SELECT e.to_value, e.created_at FROM issue_events e
-  WHERE e.issue_id = $2 AND e.kind = 'status_changed' AND e.actor_kind = 'user'
+  WHERE e.issue_id = i.id AND e.kind = 'status_changed' AND e.actor_kind = 'user'
     AND COALESCE(e.data->>'via', '') NOT IN ('ask', 'answer')
     AND e.to_value <> 'needs_you'
   ORDER BY e.created_at DESC, e.id DESC LIMIT 1) pick ON TRUE
 LEFT JOIN LATERAL (
   SELECT e.from_value, e.data FROM issue_events e
-  WHERE e.issue_id = $2 AND e.kind = 'status_changed'
-  ORDER BY e.created_at DESC, e.id DESC LIMIT 1) last ON TRUE
+  WHERE e.issue_id = i.id AND e.kind = 'status_changed'
+  ORDER BY e.created_at DESC, e.id DESC LIMIT 1) last ON TRUE`
+
+// workstreamFactsSQL is the locked per-room read ($1 room, $2 tracker).
+const workstreamFactsSQL = `SELECT ` + workstreamFactsCols + `
+FROM threads t JOIN issues i ON i.id = $2` + workstreamFactsJoins + `
 WHERE t.id = $1 AND t.is_captain AND t.captain_kind = 'workstream'`
 
-// loadWorkstreamIssueFactsTx evaluates workstreamFactsSQL inside the locked transaction. It
-// returns the room's display name ("" when the room is not a Workstream).
-func loadWorkstreamIssueFactsTx(ctx context.Context, tx pgx.Tx, workstreamID, issueID string, status protocol.IssueStatus) (WorkstreamIssueFacts, string, error) {
-	f := WorkstreamIssueFacts{Status: status}
+// workstreamSweepSQL is the set-based, read-only sweep: one page of rooms with their tracker
+// facts ($1 cursor, $2 page size). No locks; rooms whose desired status differs are then synced.
+const workstreamSweepSQL = `SELECT ` + workstreamFactsCols + `
+FROM threads t
+JOIN issues i ON i.workstream_id = t.id AND i.captain_id = t.id AND i.deleted_private_thread_id IS NULL` + workstreamFactsJoins + `
+WHERE t.captain_kind = 'workstream' AND t.is_captain AND t.id > $1
+ORDER BY t.id LIMIT $2`
+
+// workstreamFactsRow is one scanned facts row.
+type workstreamFactsRow struct {
+	roomID, issueID, name string
+	facts                 WorkstreamIssueFacts
+}
+
+func scanWorkstreamFacts(row pgx.Row) (workstreamFactsRow, error) {
 	var (
-		title, code, threadStatus, lastTurnID string
-		archived, crewBusy                    bool
-		messageCount                          int
-		lastTurnAt, pickAt                    *time.Time
-		pick, lastFrom, lastData              *string
+		out                               workstreamFactsRow
+		status, title, code, threadStatus string
+		lastTurnID                        string
+		archived, crewBusy, hasReview     bool
+		messageCount                      int
+		lastTurnAt, pickAt                *time.Time
+		pick, lastFrom, lastData          *string
 	)
-	err := tx.QueryRow(ctx, workstreamFactsSQL, workstreamID, issueID).Scan(
-		&title, &code, &threadStatus, &archived, &messageCount, &lastTurnID, &lastTurnAt,
-		&crewBusy, &f.HasReview, &pick, &pickAt, &lastFrom, &lastData)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return f, "", nil
+	if err := row.Scan(&out.roomID, &out.issueID, &status, &title, &code, &threadStatus, &archived, &messageCount,
+		&lastTurnID, &lastTurnAt, &crewBusy, &hasReview, &pick, &pickAt, &lastFrom, &lastData); err != nil {
+		return out, err
 	}
-	if err != nil {
-		return f, "", fmt.Errorf("load workstream facts: %w", err)
-	}
+	f := WorkstreamIssueFacts{Status: protocol.IssueStatus(status), HasReview: hasReview}
 	roomBusy := threadStatus == string(protocol.ThreadStatusRunning) || isAwaitingOwnerThreadStatus(threadStatus)
 	f.Archived = archived || threadStatus == string(protocol.ThreadStatusArchived)
 	f.Busy = roomBusy || crewBusy
@@ -160,14 +175,61 @@ func loadWorkstreamIssueFactsTx(ctx context.Context, tx pgx.Tx, workstreamID, is
 	if f.Status == protocol.IssueStatusCancelled && lastFrom != nil && lastData != nil && isArchiveStatusEvent([]byte(*lastData)) {
 		f.ArchivedFrom = protocol.IssueStatus(*lastFrom)
 	}
-	name := strings.TrimSpace(title)
-	if name == "" {
-		name = code
+	out.facts = f
+	out.name = strings.TrimSpace(title)
+	if out.name == "" {
+		out.name = code
 	}
-	if name == "" {
-		name = "Workstream"
+	if out.name == "" {
+		out.name = "Workstream"
 	}
-	return f, name, nil
+	return out, nil
+}
+
+// loadWorkstreamIssueFactsTx evaluates workstreamFactsSQL inside the locked transaction. It
+// returns the room's display name ("" when the room is not a Workstream).
+func loadWorkstreamIssueFactsTx(ctx context.Context, tx pgx.Tx, workstreamID, issueID string, _ protocol.IssueStatus) (WorkstreamIssueFacts, string, error) {
+	row, err := scanWorkstreamFacts(tx.QueryRow(ctx, workstreamFactsSQL, workstreamID, issueID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WorkstreamIssueFacts{}, "", nil
+	}
+	if err != nil {
+		return WorkstreamIssueFacts{}, "", fmt.Errorf("load workstream facts: %w", err)
+	}
+	return row.facts, row.name, nil
+}
+
+// WorkstreamSweepPage reads one page of rooms with their tracker facts in ONE read-only
+// statement and returns the ids whose desired status differs from the stored one (only those
+// need a locked sync), plus the cursor for the next page ("" when the inventory is done).
+func (d *DB) WorkstreamSweepPage(ctx context.Context, after string, limit int) (changed []string, next string, err error) {
+	if limit <= 0 {
+		limit = 256
+	}
+	rows, err := d.pool.Query(ctx, workstreamSweepSQL, after, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		r, err := scanWorkstreamFacts(rows)
+		if err != nil {
+			return nil, "", err
+		}
+		seen++
+		next = r.roomID
+		if want, _ := NextWorkstreamIssueStatus(r.facts); want != "" && want != r.facts.Status {
+			changed = append(changed, r.roomID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	if seen < limit {
+		next = ""
+	}
+	return changed, next, nil
 }
 
 // isArchiveStatusEvent reports whether a status_changed event's data marks the automatic
@@ -183,24 +245,9 @@ func isArchiveStatusEvent(data []byte) bool {
 	return m.Auto && m.Reason == WorkstreamStatusReasonArchived
 }
 
-// WorkstreamIDsPage pages every Workstream id (archived included) for the reconciler sweep.
-func (d *DB) WorkstreamIDsPage(ctx context.Context, after string, limit int) ([]string, error) {
-	if limit <= 0 {
-		limit = 64
-	}
-	rows, err := d.pool.Query(ctx, `
-        SELECT t.id FROM threads t
-        WHERE t.captain_kind = 'workstream' AND t.is_captain AND t.id > $1
-        ORDER BY t.id LIMIT $2`, after, limit)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
-
 // ExplainWorkstreamFacts returns the query plan of the facts statement (tests guard the indexes).
 func (d *DB) ExplainWorkstreamFacts(ctx context.Context, workstreamID, issueID string) (string, error) {
-	rows, err := d.pool.Query(ctx, `EXPLAIN (ANALYZE, COSTS OFF) `+workstreamFactsSQL, workstreamID, issueID)
+	rows, err := d.pool.Query(ctx, `EXPLAIN (ANALYZE, COSTS OFF) `+workstreamFactsSQL, workstreamID, issueID) // per-room read
 	if err != nil {
 		return "", err
 	}

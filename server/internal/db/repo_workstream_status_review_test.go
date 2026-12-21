@@ -315,36 +315,68 @@ func TestWorkstreamFactsAreOneSnapshot(t *testing.T) {
 	startTurn(t, store, room.ID)
 	syncWorkstream(t, store, room.ID)
 	setThreadStatus(t, store, room.ID, protocol.ThreadStatusIdle)
+	// An open child issue of the room: linking its PR never touches the locked tracker row
+	// (review v3 L5: a PR on the tracker itself would wait on the FK check and time the sync out).
+	child, err := store.CreateIssue(ctx, protocol.Issue{WorkspaceID: db.DefaultWorkspaceID, Title: "child", CaptainID: room.ID, Status: protocol.IssueStatusInProgress})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	// Pause the sync after any room read it might do separately: hold issue_events (the status
-	// history) exclusively. The reviewer's barrier sat exactly here.
+	// Barrier: hold issue_events exclusively, so the sync parks after the tracker lock, at the
+	// facts read (the reviewer's barrier).
 	blocker, err := store.Pool().Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer blocker.Rollback(ctx)
 	if _, err := blocker.Exec(ctx, `LOCK TABLE issue_events IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
-	result := make(chan *protocol.Issue, 1)
+	type outcome struct {
+		got *protocol.Issue
+		err error
+	}
+	result := make(chan outcome, 1)
 	go func() {
-		got, _ := store.SyncWorkstreamIssueStatus(ctx, room.ID)
-		result <- got
+		got, err := store.SyncWorkstreamIssueStatus(ctx, room.ID)
+		result <- outcome{got, err}
 	}()
-	time.Sleep(300 * time.Millisecond)
-	// While parked: the room starts running, then the first PR is linked (raw rows on another
-	// connection, so no history write is needed).
+	// Wait until the sync is actually parked at the barrier (holding the tracker lock).
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var waiting bool
+		if err := store.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock' AND query LIKE '%issue_events%' AND state = 'active')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sync never reached the issue_events barrier")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// While parked: the room starts running, then the first PR is linked to the child issue.
 	setThreadStatus(t, store, room.ID, protocol.ThreadStatusRunning)
 	if _, err := store.Pool().Exec(ctx, `INSERT INTO issue_links (id, issue_id, kind, pr_url, created_at)
-        VALUES ($1, $2, 'pr', 'https://github.com/acme/app/pull/77', now())`, "l-snap-"+issue.ID, issue.ID); err != nil {
+        VALUES ($1, $2, 'pr', 'https://github.com/acme/app/pull/77', now())`, "l-snap-"+child.ID, child.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := blocker.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-result; got != nil && got.Status == protocol.IssueStatusInReview {
+	res := <-result
+	if res.err != nil {
+		t.Fatalf("sync failed instead of reading one snapshot: %v", res.err)
+	}
+	if res.got != nil && res.got.Status == protocol.IssueStatusInReview {
 		t.Fatal("promotion from a mixed view (idle room + linked PR never coexisted)")
 	}
-	if got := syncWorkstream(t, store, room.ID); got != nil && got.Status == protocol.IssueStatusInReview {
-		t.Fatal("running room promoted to review")
+	if st := trackingStatus(t, store, issue.ID); st != protocol.IssueStatusInProgress {
+		t.Fatalf("status = %s", st)
+	}
+	if got := syncWorkstream(t, store, room.ID); got != nil {
+		t.Fatalf("running room moved to %s", got.Status)
 	}
 }
