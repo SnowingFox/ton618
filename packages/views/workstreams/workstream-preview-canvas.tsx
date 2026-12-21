@@ -5,7 +5,12 @@ import { cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { CanvasStars, CrewActivity, PacketLink } from "./workstream-activity";
-import { WORKSTREAM_SEAT_PITCH, workstreamTeamSeats, type WorkstreamPreviewPerson } from "./workstream-preview-model";
+import {
+  PREVIEW_COLUMN_WIDTH,
+  WORKSTREAM_SEAT_PITCH,
+  workstreamTeamSeats,
+  type WorkstreamPreviewPerson,
+} from "./workstream-preview-model";
 
 export type { WorkstreamPreviewPerson } from "./workstream-preview-model";
 
@@ -49,7 +54,10 @@ export function WorkstreamPreviewCanvas({
     <div
       data-slot="workstream-preview"
       aria-hidden="true"
-      className="relative hidden w-[336px] shrink-0 border-r-[0.5px] border-border-1 bg-section/60 bg-[radial-gradient(circle,var(--color-border-2)_1px,transparent_1.2px)] bg-[length:14px_14px] md:flex md:flex-col"
+      className={cn(
+        "relative hidden border-r-[0.5px] border-border-1 bg-section/60 bg-[radial-gradient(circle,var(--color-border-2)_1px,transparent_1.2px)] bg-[length:14px_14px] md:flex md:flex-col",
+        PREVIEW_COLUMN_WIDTH,
+      )}
     >
       <CanvasStars />
       <span className="absolute top-4 left-4 inline-flex max-w-[calc(100%-2rem)] items-center gap-1.5 truncate rounded-md border-[0.5px] border-border-2 bg-card/90 px-2 py-1 font-mono text-[11px] text-muted-foreground-1 shadow-sm">
@@ -86,7 +94,7 @@ export function WorkstreamPreviewCanvas({
         </div>
         <PacketLink kind="gather" />
 
-        <div className="flex max-w-[264px] items-center gap-2 rounded-xl border-[0.5px] border-border-2 bg-card px-3 py-2 shadow-plate">
+        <div className="flex max-w-[min(264px,calc(100%-2rem))] items-center gap-2 rounded-xl border-[0.5px] border-border-2 bg-card px-3 py-2 shadow-plate">
           <CaptainAvatar avatar={avatar} name={name} seed={seed} size={30} />
           <div className="min-w-0">
             <span className={cn("block truncate text-caption font-medium", name === "Untitled workstream" ? "text-muted-foreground-1" : "text-foreground")}>
@@ -107,7 +115,7 @@ export function WorkstreamPreviewCanvas({
             <CrewActivity key={slot} slot={slot} />
           ))}
         </div>
-        <span className="mt-2 text-[11px] text-muted-foreground-2">crew on {runtimeLabel}</span>
+        <span className="mt-2 max-w-[calc(100%-2rem)] truncate text-[11px] text-muted-foreground-2">crew on {runtimeLabel}</span>
       </div>
 
       <span className="absolute bottom-4 left-4 inline-flex items-center gap-1.5 rounded-md border-[0.5px] border-border-2 bg-card/90 px-2 py-1 text-[11px] text-muted-foreground-1 shadow-sm">

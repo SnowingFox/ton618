@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { WorkstreamPreviewCanvas } from "./workstream-preview-canvas";
 import {
   NEW_WORKSTREAM_DIALOG_FRAME,
+  NEW_WORKSTREAM_FORM_COLUMN,
+  NEW_WORKSTREAM_FORM_LAYOUT,
   PREVIEW_VISIBILITY_FALLBACK,
   WORKSTREAM_SEAT_PITCH,
   workstreamSeatOffsets,
@@ -86,15 +88,54 @@ describe("New Workstream preview team (TON-339)", () => {
     expect(classes).toContain("hidden");
     expect(classes).toContain("md:flex");
     expect(classes.some((c) => /^(sm|max-sm|max-md):(flex|block|grid)$/.test(c))).toBe(false);
-    expect(classes).toContain("w-[336px]");
 
     const frame = NEW_WORKSTREAM_DIALOG_FRAME.split(/\s+/);
     expect(frame).toContain("max-sm:flex-col");
     expect(frame).toContain("sm:max-w-[490px]");
     expect(frame).toContain("md:max-w-[826px]");
-    // The form column keeps its 490px at every size: dialog minus preview from md up.
-    expect(826 - 336).toBe(490);
     // The People header carries the visibility label whenever the preview is hidden.
     expect(PREVIEW_VISIBILITY_FALLBACK).toBe("md:sr-only");
+  });
+
+  test("between 768 and 826px the preview gives up width, never the form", () => {
+    const preview = renderCanvas([ANA]).match(/data-slot="workstream-preview"[^>]*class="([^"]+)"/)?.[1] ?? "";
+    const previewClasses = preview.split(/\s+/);
+    // Up to 336px, may shrink (no shrink-0) and below its content (min-w-0).
+    expect(previewClasses).toContain("w-[336px]");
+    expect(previewClasses).toContain("min-w-0");
+    expect(previewClasses).not.toContain("shrink-0");
+
+    // The form column starts at 488px and never shrinks from md up.
+    const column = NEW_WORKSTREAM_FORM_COLUMN.split(/\s+/);
+    expect(column).toContain("md:basis-[488px]");
+    expect(column).toContain("md:shrink-0");
+    expect(column).not.toContain("md:min-w-[488px]");
+    // 336px preview + 488px form + hairline borders fit the 826px dialog.
+    expect(336 + 488).toBeLessThanOrEqual(826 - 1);
+  });
+
+  test("short landscape screens cap the dialog height so the footer stays reachable", () => {
+    for (const layout of [NEW_WORKSTREAM_DIALOG_FRAME, NEW_WORKSTREAM_FORM_LAYOUT]) {
+      const classes = layout.split(/\s+/);
+      expect(classes).toContain("min-h-[min(470px,85dvh)]");
+      expect(classes).toContain("max-h-[85dvh]");
+      expect(classes).not.toContain("min-h-[470px]");
+    }
+  });
+
+  test("a long machine name stays inside the preview", () => {
+    const html = renderToStaticMarkup(
+      <WorkstreamPreviewCanvas
+        name="Release Ops"
+        avatar={{ kind: "pixel", value: "cat", background: "oklch(30% 0.004 286)" }}
+        seed="release-ops"
+        people={[ANA]}
+        visibility="private"
+        runtimeLabel={"x".repeat(80)}
+        runtimeKind="device"
+      />,
+    );
+    const caption = html.match(/<span class="([^"]+)">crew on /)?.[1] ?? "";
+    expect(caption.split(/\s+/)).toEqual(expect.arrayContaining(["truncate", "max-w-[calc(100%-2rem)]"]));
   });
 });

@@ -43,7 +43,12 @@ import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picke
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
 import { WORKSTREAM_VISIBILITY, WorkstreamPreviewCanvas, type WorkstreamPreviewPerson } from "./workstream-preview-canvas";
-import { NEW_WORKSTREAM_DIALOG_FRAME, PREVIEW_VISIBILITY_FALLBACK } from "./workstream-preview-model";
+import {
+  NEW_WORKSTREAM_DIALOG_FRAME,
+  NEW_WORKSTREAM_FORM_COLUMN,
+  NEW_WORKSTREAM_FORM_LAYOUT,
+  PREVIEW_VISIBILITY_FALLBACK,
+} from "./workstream-preview-model";
 
 const NO_PROJECT = "__no_project__";
 
@@ -221,7 +226,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
       <form
         onSubmit={submit}
         data-slot="new-workstream-form"
-        className="flex min-h-[470px] max-h-[85dvh] min-w-0 flex-1 max-sm:min-h-0 max-sm:h-full max-sm:max-h-none max-sm:flex-col"
+        className={NEW_WORKSTREAM_FORM_LAYOUT}
       >
         <DialogDescription className="sr-only">
           Create a workstream with a name, project, machine, model, and people.
@@ -238,7 +243,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
           projectName={selectedProject?.name}
         />
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className={NEW_WORKSTREAM_FORM_COLUMN}>
 
         {/* Header: grid [title | close] */}
         <div

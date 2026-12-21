@@ -36,13 +36,29 @@ export function workstreamSeatOffsets(count = WORKSTREAM_TEAM_SEATS): number[] {
   return Array.from({ length: count }, (_, i) => (i - (count - 1) / 2) * WORKSTREAM_SEAT_PITCH);
 }
 
+/** Dialog height: 470px, but never taller than 85% of a short (landscape phone) viewport. */
+const FRAME_HEIGHT = "min-h-[min(470px,85dvh)] max-h-[85dvh] max-sm:min-h-0";
+
 /**
  * The New Workstream dialog frame. Phones (< `sm`) get the full-screen sheet; from `sm` to
- * `md` the dialog is the form alone (490px); from `md` it adds the 336px preview column, so
- * the right form keeps the same width at every size.
+ * `md` the dialog is the form alone (490px); from `md` it adds the preview column (up to
+ * 336px), so the right form keeps the same width at every size.
  */
-export const NEW_WORKSTREAM_DIALOG_FRAME =
-  "flex min-h-[470px] max-h-[85dvh] gap-0 overflow-hidden p-0 flat-overlay max-sm:min-h-0 max-sm:flex-col sm:max-w-[490px] sm:flex-row md:max-w-[826px]";
+export const NEW_WORKSTREAM_DIALOG_FRAME = `flex ${FRAME_HEIGHT} gap-0 overflow-hidden p-0 flat-overlay max-sm:flex-col sm:max-w-[490px] sm:flex-row md:max-w-[826px]`;
+
+/** The form element inside the frame: preview and form column side by side. */
+export const NEW_WORKSTREAM_FORM_LAYOUT = `flex ${FRAME_HEIGHT} min-w-0 flex-1 max-sm:h-full max-sm:max-h-none max-sm:flex-col`;
+
+/**
+ * The right-hand form column. From `md` it starts at 488px and never shrinks (the 490px form
+ * minus the dialog's hairline borders), so between 768px and 826px the preview gives up the
+ * width, not the form. A `min-width` would not do: with a 0% flex basis the row is in grow
+ * mode and the preview would keep its full 336px.
+ */
+export const NEW_WORKSTREAM_FORM_COLUMN = "flex min-h-0 min-w-0 flex-1 flex-col md:shrink-0 md:basis-[488px]";
+
+/** The preview's width: 336px when the dialog has room, shrinking first when it does not. */
+export const PREVIEW_COLUMN_WIDTH = "w-[336px] min-w-0";
 
 /** Shows the visibility label in the People header only while the preview (which carries it) is hidden. */
 export const PREVIEW_VISIBILITY_FALLBACK = "md:sr-only";
