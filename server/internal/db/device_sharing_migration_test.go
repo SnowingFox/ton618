@@ -15,10 +15,10 @@ func TestDeviceSharingMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	through75 := fstest.MapFS{}
+	through78 := fstest.MapFS{}
 	for _, entry := range entries {
 		name := entry.Name()
-		if name >= "076" || !strings.HasSuffix(name, ".sql") {
+		if name >= "079" || !strings.HasSuffix(name, ".sql") {
 			continue
 		}
 		path := "migrations/" + name
@@ -26,13 +26,16 @@ func TestDeviceSharingMigration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		through75[path] = &fstest.MapFile{Data: raw}
+		through78[path] = &fstest.MapFile{Data: raw}
 	}
-	for _, mode := range []string{"clean", "from075"} {
+	for _, mode := range []string{"clean", "from075", "from078"} {
 		t.Run(mode, func(t *testing.T) {
 			d, _ := openIsolatedMigrationDB(t)
 			files := fstest.MapFS{}
-			for k, v := range through75 {
+			for k, v := range through78 {
+				if mode != "from078" && k >= "migrations/076" {
+					continue // Exercise the direct 075 → 083 gap, including on clean installs.
+				}
 				files[k] = v
 			}
 			migrate := func() {
@@ -41,7 +44,7 @@ func TestDeviceSharingMigration(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if mode == "from075" {
+			if mode != "clean" {
 				migrate()
 				if _, err := d.pool.Exec(ctx, `
  INSERT INTO workspaces(id,slug,name) VALUES ('old','old','Old');
@@ -58,10 +61,10 @@ func TestDeviceSharingMigration(t *testing.T) {
 			files[path] = &fstest.MapFile{Data: raw}
 			migrate()
 			migrate()
-			if mode == "from075" {
+			if mode != "clean" {
 				for id, access := range map[string]string{"mine": "personal", "ours": "shared"} {
 					row, err := d.GetPairedDevice(ctx, id)
-					if err != nil || row.Access != access || row.OwnerUserID != "u" {
+					if err != nil || row.Access != access || row.OwnerUserID != "u" || row.SharingVersion != 1 {
 						t.Fatalf("upgrade %s: %+v %v", id, row, err)
 					}
 				}

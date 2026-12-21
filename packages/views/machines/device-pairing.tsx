@@ -41,8 +41,9 @@ export function deviceTargetId(device: Pick<PairedDevice, "nodeId" | "ssh">): st
 /** Remount transient forms, setup keys and device selections across identity changes. */
 export function useDeviceSessionKey() {
   const { data: me } = useAuthMe();
-  const workspace = useWorkspaceStore((state) => state.activeWorkspaceId);
-  return JSON.stringify([me?.userId, me?.activeWorkspaceId || me?.workspaceId, workspace]);
+  // The revision also changes when a switch away and back is batched into one render.
+  const revision = useWorkspaceStore((state) => state.scopeRevision);
+  return JSON.stringify([me?.userId, me?.activeWorkspaceId || me?.workspaceId, revision]);
 }
 
 /**
