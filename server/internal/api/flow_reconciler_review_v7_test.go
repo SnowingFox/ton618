@@ -103,8 +103,8 @@ func countCloseReminders(w *fakeIdleWaker, captainID, code string) int {
 	return n
 }
 
-// v7 L6: a recovered panic keeps every mark of the batch it did not complete: the item that
-// panicked backs off, the unattempted ones stay queued. No replacement marks are sent.
+// v7 L6 / v8 L6a: a panic stays with its item: the item that panicked backs off, every other mark
+// of the batch is still handled in the same pass. No replacement marks are sent.
 func TestReconcilerPanicKeepsUnattemptedMarks(t *testing.T) {
 	fx := newFlowRecFixture(t)
 	r := fx.srv.flowRec()
@@ -123,18 +123,31 @@ func TestReconcilerPanicKeepsUnattemptedMarks(t *testing.T) {
 	for _, id := range []string{"issue-1", "issue-2", "issue-3"} {
 		fx.srv.markFlowDirty("", id)
 	}
-	if !runGuarded("test drain", func() { fx.srv.drainFlows(fx.ctx) }) {
-		t.Fatal("setup: the drain should have panicked")
+	// v8: each item recovers its own panic, so the drain itself returns normally.
+	if runGuarded("test drain", func() { fx.srv.drainFlows(fx.ctx) }) {
+		t.Fatal("a panicking issue escaped its per-item guard")
 	}
 	mu.Lock()
 	failed := attempted[0]
+	seen := map[string]bool{}
+	for _, id := range attempted {
+		seen[id] = true
+	}
 	mu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// v8: the panic stays with its item; every other mark of the batch is still handled in the
+	// same pass (resolved), and only the item that panicked stays queued with a retry delay.
 	for _, id := range []string{"issue-1", "issue-2", "issue-3"} {
-		if !r.issues[id] {
-			t.Fatalf("issue mark %s was lost to the panic (attempted %v)", id, attempted)
+		if !seen[id] {
+			t.Fatalf("issue %s was never attempted after another one panicked (attempted %v)", id, attempted)
 		}
+		if id != failed && r.issues[id] {
+			t.Fatalf("healthy issue %s is still pending (it should have been resolved)", id)
+		}
+	}
+	if !r.issues[failed] {
+		t.Fatalf("the issue that panicked (%s) was dropped", failed)
 	}
 	if _, ok := r.issueRetry[failed]; !ok {
 		t.Fatalf("the issue that panicked (%s) got no retry delay", failed)
@@ -157,14 +170,21 @@ func TestReconcilerPanicKeepsUnattemptedMarks(t *testing.T) {
 	for _, id := range []string{"flow-a", "flow-b", "flow-c"} {
 		fx.srv.markFlowDirty(id, "")
 	}
-	runGuarded("test drain", func() { fx.srv.drainFlows(fx.ctx) })
+	if runGuarded("test drain", func() { fx.srv.drainFlows(fx.ctx) }) {
+		t.Fatal("a panicking flow escaped its per-item guard")
+	}
 	r.mu.Lock()
-	for _, id := range []string{"flow-a", "flow-b", "flow-c"} {
-		if !r.flows[id] {
-			t.Fatalf("flow mark %s was lost to the panic", id)
-		}
+	// flow-b and flow-c are settled in the same pass (they do not exist: nothing to retry);
+	// only flow-a, which panicked, stays marked with a retry delay.
+	if !r.flows["flow-a"] {
+		t.Fatal("the flow that panicked was dropped")
 	}
 	if _, ok := r.retry["flow-a"]; !ok {
 		t.Fatal("the flow that panicked got no retry delay")
+	}
+	for _, id := range []string{"flow-b", "flow-c"} {
+		if r.flows[id] {
+			t.Fatalf("healthy flow %s was held back by another flow's panic", id)
+		}
 	}
 }

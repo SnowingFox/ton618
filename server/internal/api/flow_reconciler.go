@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"runtime/debug"
 	"strings"
@@ -48,6 +49,9 @@ type flowReconciler struct {
 	issueRetry map[string]time.Time
 	// settleHook runs before each flow is settled (tests inject failures).
 	settleHook func(flowID string)
+	// issueStreak counts consecutive failed (or panicked) lookups per pending issue: its retry
+	// delay grows 1s, 2s, 4s… up to the sweep period, like a flow's (streak).
+	issueStreak map[string]int
 }
 
 // retainedIssueState is the per-issue state the reconciler holds: only pending marks and their
@@ -55,12 +59,12 @@ type flowReconciler struct {
 func (r *flowReconciler) retainedIssueState() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.issues) + len(r.issueRetry)
+	return len(r.issues) + len(r.issueRetry) + len(r.issueStreak)
 }
 
 func newFlowReconciler() *flowReconciler {
 	return &flowReconciler{flows: map[string]bool{}, issues: map[string]bool{}, retry: map[string]time.Time{},
-		streak: map[string]int{}, issueRetry: map[string]time.Time{},
+		streak: map[string]int{}, issueRetry: map[string]time.Time{}, issueStreak: map[string]int{},
 		wake: make(chan struct{}, 1), now: time.Now}
 }
 
@@ -94,28 +98,43 @@ func (r *flowReconciler) isDirty(flowID string) bool {
 }
 
 // takeIssues pops the issue marks that are due (cleared before they are resolved, so a new mark
-// re-queues); an issue whose lookup failed stays marked until its retry time.
+// re-queues); an issue whose lookup failed stays marked until its retry time. Fresh issues come
+// first, issues that failed before last, so a bad one never delays healthy work.
 func (r *flowReconciler) takeIssues() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	out := make([]string, 0, len(r.issues))
+	var fresh, retried []string
 	for id := range r.issues {
 		if at, ok := r.issueRetry[id]; ok && now.Before(at) {
 			continue
 		}
-		out = append(out, id)
 		delete(r.issues, id)
+		if r.issueStreak[id] > 0 {
+			retried = append(retried, id)
+		} else {
+			fresh = append(fresh, id)
+		}
 	}
-	return out
+	return append(fresh, retried...)
 }
 
-// requeueIssue keeps an issue mark after a failed lookup, due again after flowRetryAfterBusy.
+// requeueIssue keeps an issue mark after a failed (or panicked) lookup, with exponential backoff:
+// due again after 1s, 2s, 4s… up to the sweep period.
 func (r *flowReconciler) requeueIssue(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.issues[id] = true
-	r.issueRetry[id] = r.now().Add(flowRetryAfterBusy)
+	r.issueStreak[id]++
+	delay := flowRetryAfterBusy << min(r.issueStreak[id]-1, 5)
+	r.issueRetry[id] = r.now().Add(min(delay, flowSweepEvery))
+}
+
+// keepIssue puts back an issue mark untouched (shutdown): no backoff, no streak.
+func (r *flowReconciler) keepIssue(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.issues[id] = true
 }
 
 // takeBatch pops the dirty flows that are due, clearing each before it is processed; flows in
@@ -124,7 +143,7 @@ func (r *flowReconciler) takeBatch() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	var due, waiting []string
+	var fresh, retried, waiting []string
 	for _, id := range r.order {
 		if !r.flows[id] {
 			continue
@@ -134,10 +153,14 @@ func (r *flowReconciler) takeBatch() []string {
 			continue
 		}
 		delete(r.flows, id)
-		due = append(due, id)
+		if r.streak[id] > 0 {
+			retried = append(retried, id) // flows that failed before go last
+		} else {
+			fresh = append(fresh, id)
+		}
 	}
 	r.order = append(r.order[:0], waiting...)
-	return due
+	return append(fresh, retried...)
 }
 
 // remark marks flows dirty again (cancellation mid-batch keeps them).
@@ -194,9 +217,10 @@ func (s *Server) RunFlowReconciler(ctx context.Context) {
 			runGuarded("flows: settle sweep", func() { s.sweepFlows(ctx) })
 			nextSweep = r.now().Add(flowSweepEvery)
 		}
-		// One bad flow never kills the loop: a panic is recovered and logged, and the loop goes on.
+		// Items recover their own panics (and back off alone); this guard is the last resort so
+		// nothing can kill the loop.
 		if runGuarded("flows: reconcile", func() { s.drainFlows(ctx) }) {
-			time.Sleep(flowRetryAfterBusy) // do not spin on a flow that keeps panicking
+			time.Sleep(flowRetryAfterBusy) // do not spin if the drain itself keeps panicking
 		}
 		due, retryAt := r.nextDue()
 		if due {
@@ -233,88 +257,87 @@ func (s *Server) reconcileFlowsOnce(ctx context.Context) {
 func (s *Server) drainFlows(ctx context.Context) {
 	r := s.flowRec()
 	issues := r.takeIssues()
-	done := 0 // issues fully handled; on a panic the rest of the batch is put back
-	defer func() {
-		if p := recover(); p != nil {
-			if done < len(issues) {
-				r.requeueIssue(issues[done]) // the one that panicked backs off
-				for _, rest := range issues[done+1:] {
-					r.restoreIssue(rest)
-				}
-			}
-			panic(p) // runGuarded logs it; the loop goes on
-		}
-	}()
 	for i, issueID := range issues {
 		if ctx.Err() != nil {
 			for _, rest := range issues[i:] { // shutting down: keep every unprocessed mark
-				r.requeueIssue(rest)
+				r.keepIssue(rest)
 			}
 			return
 		}
-		lctx, cancel := context.WithTimeout(ctx, flowIssueLookupLimit)
-		lookup := r.lookup
-		if lookup == nil {
-			lookup = s.db.FlowIDsForIssue
-		}
-		ids, err := lookup(lctx, issueID)
-		cancel()
+		ids, err := s.lookupIssueFlows(ctx, issueID)
 		if err != nil {
-			// Keep this mark with a retry delay and go on: one slow lookup never drops the rest
-			// of the batch or holds up flows that are already due.
+			// Keep this mark with a growing retry delay and go on: a failing or panicking lookup
+			// never drops the rest of the batch or holds up flows that are already due.
 			r.requeueIssue(issueID)
 			if ctx.Err() == nil {
 				log.Printf("flows: resolve issue %s: %v", issueID, err)
 			}
-			done++
 			continue
 		}
 		r.mu.Lock()
 		delete(r.issueRetry, issueID)
+		delete(r.issueStreak, issueID)
 		r.mu.Unlock()
 		for _, id := range ids {
 			s.markFlowDirty(id, "")
 		}
-		done++
 	}
 	s.drainFlowBatch(ctx)
 }
 
-// drainFlowBatch settles the due flows one at a time. A panic on one flow backs that flow off and
-// re-marks every flow of the batch not yet settled, before the panic reaches runGuarded.
+// lookupIssueFlows resolves one issue mark to its flows. A panic is recovered here, per item, and
+// returned as an error, so one bad issue only backs itself off (TON-350 review v8).
+func (s *Server) lookupIssueFlows(ctx context.Context, issueID string) (ids []string, err error) {
+	r := s.flowRec()
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("flows: resolve issue %s: recovered panic: %v\n%s", issueID, p, debug.Stack())
+			ids, err = nil, fmt.Errorf("panic: %v", p)
+		}
+	}()
+	lctx, cancel := context.WithTimeout(ctx, flowIssueLookupLimit)
+	defer cancel()
+	lookup := r.lookup
+	if lookup == nil {
+		lookup = s.db.FlowIDsForIssue
+	}
+	return lookup(lctx, issueID)
+}
+
+// drainFlowBatch settles the due flows one at a time, fresh flows first. Each flow is settled
+// behind its own recover: a flow that fails or panics backs off alone (1s, 2s, 4s… up to the sweep
+// period) and the rest of the batch goes on.
 func (s *Server) drainFlowBatch(ctx context.Context) {
 	r := s.flowRec()
 	if ctx.Err() != nil {
 		return // shutting down: every due flow stays marked for the next generation's sweep
 	}
 	batch := r.takeBatch()
-	current := -1
-	defer func() {
-		if p := recover(); p != nil {
-			if current >= 0 {
-				r.backOff(batch[current])
-				r.remark(batch[current+1:])
-			}
-			panic(p)
-		}
-	}()
 	for i, id := range batch {
 		if ctx.Err() != nil {
 			r.remark(batch[i:]) // keep every unprocessed mark
 			return
 		}
-		current = i
-		retry := s.reconcileFlow(ctx, id)
-		r.mu.Lock()
-		if !retry {
-			delete(r.streak, id)
-			delete(r.retry, id)
-			r.mu.Unlock()
-		} else {
-			r.mu.Unlock()
+		if s.reconcileFlowGuarded(ctx, id) {
 			r.backOff(id)
+			continue
 		}
+		r.mu.Lock()
+		delete(r.streak, id)
+		delete(r.retry, id)
+		r.mu.Unlock()
 	}
+}
+
+// reconcileFlowGuarded is reconcileFlow with a per-flow recover; a panic counts as a retry.
+func (s *Server) reconcileFlowGuarded(ctx context.Context, id string) (retry bool) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("flows: settle %s: recovered panic: %v\n%s", id, p, debug.Stack())
+			retry = true
+		}
+	}()
+	return s.reconcileFlow(ctx, id)
 }
 
 // backOff re-marks a flow with a growing retry delay (busy, failed or panicked).
@@ -328,13 +351,6 @@ func (r *flowReconciler) backOff(id string) {
 		r.flows[id] = true
 		r.order = append(r.order, id)
 	}
-}
-
-// restoreIssue puts back an issue mark that was taken but never attempted (no retry delay).
-func (r *flowReconciler) restoreIssue(id string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.issues[id] = true
 }
 
 // reconcileFlow settles one flow and broadcasts it after commit; it reports whether to retry.
