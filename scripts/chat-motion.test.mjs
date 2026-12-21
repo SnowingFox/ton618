@@ -53,6 +53,8 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
       await page.locator('[data-transcript-turn="h-me"] [data-slot="user-message"]').dblclick();
       const editor = page.locator('[data-transcript-turn="h-me"] textarea');
       await editor.waitFor();
+      await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+      await editor.fill("");
       await editor.fill("OK, but wait for CI");
 
       // Send "OK" again: optimistic, then confirmed, with a history refetch in between.
@@ -199,6 +201,9 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
       await page.locator('[data-transcript-turn="real-a"] [data-slot="user-message"]').dblclick();
       const editor = page.locator('[data-transcript-turn="real-a"] textarea');
       await editor.waitFor();
+      // The editor seeds its draft and caret in a frame of its own: wait for that, then replace.
+      await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+      await editor.fill("");
       await editor.fill("Unsent note");
       // Two more confirmed sends here push the first mapping out of the registry.
       for (const n of ["b", "c"]) {
