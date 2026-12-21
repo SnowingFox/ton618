@@ -46,6 +46,8 @@ import { useNavigation } from "../../navigation";
 import { defaultManifestBaseUrl, submitManifestForm } from "../github-model";
 import { IntegrationIconTile, IntegrationStatusPill } from "./integration-row";
 import { PRIdentitySection } from "./pr-identity-section";
+import { accountCaption, appCoversAny, prIdentityValue } from "./pr-identity-model";
+import { useSettingsWorkspace } from "../settings-workspace";
 import {
   installationReach,
   parseGitHubReturn,
@@ -165,6 +167,7 @@ function AccountSection({ data }: { data: GitHubIntegration }): React.JSX.Elemen
   const disconnect = useDisconnectGitHubAccount();
   const account = data.account;
   const stale = account && !account.connected;
+  const prIdentity = prIdentityValue(useSettingsWorkspace().current?.prIdentity);
   return (
     <SettingsSection title="Your account">
       <SettingsCard>
@@ -181,9 +184,7 @@ function AccountSection({ data }: { data: GitHubIntegration }): React.JSX.Elemen
               <>
                 <span className="truncate text-label font-medium text-foreground">@{account.login}</span>
                 <span className="truncate text-caption text-muted-foreground-2">
-                  {stale
-                    ? "Your GitHub authorization expired. Reconnect to keep pushing as you."
-                    : `Connected as @${account.login} to clone, push, and open pull requests as you`}
+                  {accountCaption(account.login, !!stale, prIdentity, appCoversAny(data.installations))}
                 </span>
               </>
             ) : (

@@ -12,7 +12,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { useSettingsWorkspace } from "../settings-workspace";
-import { PR_IDENTITY_OPTIONS, prIdentityValue, prIdentitySummary, type PRIdentityChoice } from "./pr-identity-model";
+import { PR_IDENTITY_OPTIONS, appCoversAny, prIdentityValue, prIdentitySummary, type PRIdentityChoice } from "./pr-identity-model";
 
 /**
  * Settings → Integrations → GitHub → Pull requests (TON-348): who agents push and open pull
@@ -22,7 +22,7 @@ export function PRIdentitySection({ data }: { data: GitHubIntegration }): React.
   const { current } = useSettingsWorkspace();
   const update = useUpdateWorkspace();
   const value = prIdentityValue(current?.prIdentity);
-  const covered = data.installations.some((i) => i.linked && !i.suspended);
+  const covered = appCoversAny(data.installations);
   const onChange = (next: PRIdentityChoice) => {
     if (!current?.id || next === value) return;
     update.mutate(
