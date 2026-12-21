@@ -155,6 +155,8 @@ type Thread struct {
 	LastActivityAt string                `json:"lastActivityAt"`
 	CreatedAt      string                `json:"createdAt"`
 	UpdatedAt      string                `json:"updatedAt"`
+	// PendingGateIDs identifies the current owner decisions on a listed crew thread.
+	PendingGateIDs []string `json:"pendingGateIds,omitempty"`
 	// Waiting is the thread's soonest pending wake-up (TON-168): a timer it set, a scheduled
 	// automation or an outcome check. Nil when nothing will wake it.
 	Waiting *ThreadWaiting `json:"waiting,omitempty"`

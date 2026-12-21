@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
+import { MentionChip } from "../composer/mention-chip";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   CoreProvider,
@@ -344,6 +345,20 @@ describe("subagent extraction and sorting", () => {
 });
 
 describe("flat inline entity triggers", () => {
+  test("chat typography is scoped to inline issue, thread, PR and mention triggers", () => {
+    for (const chip of [
+      <IssueEntityChip issue={makeIssue()} />,
+      <ThreadEntityChip thread={makeThread()} />,
+      <PREntityChip pr={{ number: 42, title: "Test", state: "open", url: "https://github.com/acme/app/pull/42" }} />,
+      <MentionChip text="@readme" kind="mention" />,
+    ]) {
+      const html = renderWithCore(chip);
+      for (const style of ["h-5", "py-0", "text-[12px]", "leading-5", "[&amp;_svg]:size-3"]) {
+        expect(html).toContain("in-data-[slot=conversation-column]:" + style);
+      }
+    }
+  });
+
   test("IssueEntityChip renders flat link style and lifts needsYou status", () => {
     const html = renderWithCore(
       React.createElement(IssueEntityChip, {

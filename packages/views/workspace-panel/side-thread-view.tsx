@@ -15,6 +15,8 @@ import {
 } from "@ton618/core";
 import { Pressable, cn, toast } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
+import { ActivityPanel, ActivityPills, activityDockState, useActivitySummary, type ActivityTab } from "../thread/activity-tray";
+import { collectThreadTasks } from "../thread/transcript-model";
 import { isCheckoutPreparing } from "../thread/checkout-status-model";
 import { setupEnvironmentView } from "../thread/setup-environment-model";
 import { SteerQueue } from "../thread/steer-queue";
@@ -102,6 +104,14 @@ export function SideThreadView({
   const clearDraft = useComposerStore((s) => s.clearDraft);
 
   const activeTurnId = stream?.activeTurnId ?? null;
+  const tasks = React.useMemo(() => collectThreadTasks(stream), [stream]);
+  const activity = useActivitySummary(tasks, thread);
+  const [activityTab, setActivityTab] = React.useState<ActivityTab | null>(null);
+  const dock = activityDockState(activity, activityTab);
+  React.useEffect(() => { setActivityTab(null); }, [sideThreadId]);
+  React.useEffect(() => {
+    if (!dock.visible) setActivityTab(null);
+  }, [dock.visible]);
   const isStreaming =
     Boolean(detail?.liveActive) ||
     Boolean(activeTurnId) ||
@@ -178,11 +188,18 @@ export function SideThreadView({
             }
             setupView={setupView}
             setupThread={thread}
-            waitingThread={thread}
           />
         )}
 
         <div className="relative z-10 flex shrink-0 flex-col gap-2 bg-panel px-3 pt-1 pb-3">
+          {dock.visible && activityTab && (
+            <ActivityPanel threadId={sideThreadId} summary={activity} tab={activityTab} onTabChange={setActivityTab} />
+          )}
+          {dock.pill && (
+            <div className="flex min-w-0 justify-center">
+              <ActivityPills summary={activity} tab={null} onTabChange={setActivityTab} />
+            </div>
+          )}
           {queuedMessages && queuedMessages.length > 0 && (
             <QueuedMessages
               threadId={sideThreadId}

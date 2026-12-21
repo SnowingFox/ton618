@@ -19,6 +19,7 @@ import {
 import { FileListBlock } from "./FileListBlock"
 import { isServerAssetSrc, markdownUrlTransform, parseDriveFileHref } from "./image-utils"
 import { useMarkdownEntityResolver, type MarkdownEntityResolver } from "./MarkdownEntityResolver"
+import { markdownTableComponents } from "./MarkdownTable"
 import { MarkdownImage } from "./MarkdownImage"
 import { SvgBlock } from "./SvgBlock"
 
@@ -266,25 +267,7 @@ const COMPONENTS_BY_MODE: Record<RenderMode, Partial<Components>> = {
       <ol className="my-2 list-decimal space-y-1 pl-5 first:mt-0 last:mb-0">{children}</ol>
     ),
     li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-    table: ({ children }) => (
-      <div className="my-2.5 overflow-x-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1">
-        <table className="w-full border-collapse text-caption">{children}</table>
-      </div>
-    ),
-    thead: ({ children }) => (
-      <thead className="border-b-[0.5px] border-border-1">{children}</thead>
-    ),
-    tbody: ({ children }) => (
-      <tbody className="divide-y-[0.5px] divide-border-1 [&_tr]:transition-colors [&_tr:hover]:bg-row-hover">
-        {children}
-      </tbody>
-    ),
-    th: ({ children }) => (
-      <th className="px-2.5 py-1.5 text-left font-medium text-foreground">{children}</th>
-    ),
-    td: ({ children }) => (
-      <td className="px-2.5 py-1.5 text-foreground/90">{children}</td>
-    ),
+    ...markdownTableComponents,
     h1: ({ children }) => <h1 className="mt-4 mb-2 font-sans text-title-sm font-semibold first:mt-0">{children}</h1>,
     h2: ({ children }) => <h2 className="mt-4 mb-2 font-sans text-body font-semibold first:mt-0">{children}</h2>,
     h3: ({ children }) => <h3 className="mt-3 mb-1.5 font-sans text-label font-semibold first:mt-0">{children}</h3>,
@@ -316,25 +299,7 @@ const COMPONENTS_BY_MODE: Record<RenderMode, Partial<Components>> = {
       </ol>
     ),
     li: ({ children }) => <li className="leading-[1.65] pl-0.5">{children}</li>,
-    table: ({ children }) => (
-      <div className="my-3 overflow-x-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1">
-        <table className="w-full border-collapse text-label">{children}</table>
-      </div>
-    ),
-    thead: ({ children }) => (
-      <thead className="border-b-[0.5px] border-border-1">{children}</thead>
-    ),
-    tbody: ({ children }) => (
-      <tbody className="divide-y-[0.5px] divide-border-1 [&_tr]:transition-colors [&_tr:hover]:bg-row-hover">
-        {children}
-      </tbody>
-    ),
-    th: ({ children }) => (
-      <th className="px-3 py-2 text-left font-medium text-foreground">{children}</th>
-    ),
-    td: ({ children }) => (
-      <td className="px-3 py-2 text-foreground/90">{children}</td>
-    ),
+    ...markdownTableComponents,
     h1: ({ children }) => (
       <h1 className="mt-5 mb-2.5 font-sans text-[18px] leading-[1.35] font-semibold tracking-[-0.015em] text-foreground first:mt-0">
         {children}

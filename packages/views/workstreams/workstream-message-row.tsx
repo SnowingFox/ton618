@@ -15,7 +15,6 @@ import { TurnReplyHeader } from "../thread/turn-reply-header";
 import {
   ChatCaptainColumn,
   ChatHumanMessage,
-  ChatThinkingLine,
   chatBubbleClass,
   type ChatRoom,
 } from "./chat-presentation";
@@ -47,7 +46,6 @@ export function deriveWorkstreamTurnMeta({
   retrying,
   hasAnyErrorBlock,
   hasActiveCrew = false,
-  hasActiveWorkGroup = false,
 }: {
   room: ChatRoom | null;
   turn: Pick<TurnRecord, "status" | "startedAt" | "completedAt">;
@@ -57,7 +55,6 @@ export function deriveWorkstreamTurnMeta({
   retrying: boolean;
   hasAnyErrorBlock: boolean;
   hasActiveCrew?: boolean;
-  hasActiveWorkGroup?: boolean;
 }): WorkstreamTurnMeta {
   const captainWorking = Boolean(
     isActiveTurn || turn.status === "running" || turn.status === "queued",
@@ -68,7 +65,6 @@ export function deriveWorkstreamTurnMeta({
   const showThinkingLine = Boolean(
     captainWorking &&
       !hasActiveCrew &&
-      !hasActiveWorkGroup &&
       !chatHasAnswer &&
       !machineWaking &&
       !retrying &&
@@ -77,8 +73,8 @@ export function deriveWorkstreamTurnMeta({
   const showInlineThinking = Boolean(
     captainWorking &&
       !hasActiveCrew &&
-      !hasActiveWorkGroup &&
       !showThinkingLine &&
+      !hasAnyErrorBlock &&
       !machineWaking &&
       !retrying,
   );
@@ -198,7 +194,7 @@ export function WorkstreamHumanTurnRow({
 
 /**
  * Assistant side of a turn: plain stream column in transcript mode, or Capy-style bottom-aligned
- * captain column (with "Thinking ⋮⋮" and hover-only timestamp) in chat mode.
+ * captain column (with hover-only timestamp) in chat mode.
  */
 export function WorkstreamCaptainFrame({
   room,
@@ -215,20 +211,18 @@ export function WorkstreamCaptainFrame({
   children: React.ReactNode;
 }): React.JSX.Element | null {
   if (!room) {
-    return <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">{children}</div>;
+    return <div className="flex flex-col gap-1.5 px-[var(--conversation-text-inset)]">{children}</div>;
   }
   if (silent) return null;
   return (
     <ChatCaptainColumn
       room={room}
       working={meta.captainWorking}
-      showInlineThinking={meta.showInlineThinking}
       timestamp={meta.assistantTime}
       timestampTooltip={meta.assistantTimeFull}
       timestampIso={meta.assistantTimeIso}
     >
       {children}
-      {meta.showThinkingLine && <ChatThinkingLine />}
       {cancelledNote && (
         <div className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3">
           <span>{cancelledNote}</span>
@@ -287,7 +281,7 @@ export function WorkstreamAnswerText({
         mode="full"
         onUrlClick={onUrlClick}
         onFileClick={onFileClick}
-        className="text-[13px] leading-[1.55] text-foreground"
+        className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
       />
     </MaybeAnswerBubble>
   );

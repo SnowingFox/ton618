@@ -219,7 +219,7 @@ export function OutcomesSummaryRow({
       <Pressable
         type="button"
         onClick={() => onOpen()}
-        className="group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-secondary/65 pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/90"
+        className="group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-transparent pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/50"
       >
         <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
         Outcome
@@ -275,6 +275,7 @@ export function OutcomesSummaryRow({
 }
 
 export interface OutcomeDecision {
+  requestId?: string;
   key: string;
   code: string;
   title: string;
@@ -302,6 +303,7 @@ export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
       const cardTurn = approval?.turnId || o.proposedTurnId;
       out.push({
         key: `${o.id}:approve`,
+        requestId: approval?.id || cardTurn || o.updatedAt,
         code: o.code,
         title: `Approve goal: ${o.title || o.metric}`,
         kind: "approve",
@@ -311,11 +313,11 @@ export function outcomeDecisions(list: readonly Outcome[]): OutcomeDecision[] {
     const req = o.budget.pendingRequest;
     const card = req?.threadId && req.turnId ? { threadId: req.threadId, turnId: req.turnId } : undefined;
     if (o.status === "paused_budget") {
-      out.push({ key: `${o.id}:paused`, code: o.code, title: `${o.metric}: paused, budget used up`, kind: "paused", card });
+      out.push({ key: `${o.id}:paused`, requestId: req?.id ?? o.updatedAt, code: o.code, title: `${o.metric}: paused, budget used up`, kind: "paused", card });
     } else if (req && !approval) {
-      out.push({ key: `${o.id}:budget`, code: o.code, title: `${o.metric}: approve ${formatUsd(req.oneTimeUsd)} budget`, kind: "budget", card });
+      out.push({ key: `${o.id}:budget`, requestId: req.id, code: o.code, title: `${o.metric}: approve ${formatUsd(req.oneTimeUsd)} budget`, kind: "budget", card });
     }
-    if (o.pendingCompletion) out.push({ key: `${o.id}:complete`, code: o.code, title: `${o.metric}: ready to complete`, kind: "complete" });
+    if (o.pendingCompletion) out.push({ key: `${o.id}:complete`, requestId: o.pendingCompletion.at, code: o.code, title: `${o.metric}: ready to complete`, kind: "complete" });
   }
   return out;
 }
