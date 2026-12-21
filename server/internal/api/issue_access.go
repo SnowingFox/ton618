@@ -475,39 +475,31 @@ func (s *Server) listOpenIssuesForBot(ctx context.Context, workspaceID, projectI
 			out = append(out, iss)
 		}
 	}
-	isWorkstream := false
-	viewerUserID := ""
+	filter := db.IssueFilter{WorkspaceID: workspaceID, Status: "open", Limit: maxBotOpenIssues, EnforceVisibility: true}
 	if cid := strings.TrimSpace(captainID); cid != "" {
 		capTh, err := s.db.GetThread(ctx, cid)
 		if err != nil {
 			return nil, err
 		}
-		viewerUserID = strings.TrimSpace(capTh.CreatedByUserID)
-		isWorkstream = protocol.IsWorkstream(capTh)
-		ctx = db.WithIssueViewer(ctx, viewerUserID, cid)
-		if items, err := s.db.ListIssues(ctx, db.IssueFilter{
-			WorkspaceID: workspaceID,
-			CaptainID:   cid,
-			Status:      "open",
-			Limit:       maxBotOpenIssues,
-		}); err == nil {
+		if capTh.WorkspaceID != workspaceID || protocol.IsOwnerlessPrivateWorkstream(capTh) {
+			return nil, nil
+		}
+		filter.ViewerUserID = strings.TrimSpace(capTh.CreatedByUserID)
+		filter.ViewerThreadID = cid
+		ctx = db.WithIssueViewer(ctx, filter.ViewerUserID, cid)
+		filter.CaptainID = cid
+		if items, err := s.db.ListIssues(ctx, filter); err == nil {
 			appendUnique(items)
 		}
-	}
-	// A team conversation must not receive the creator's personal project backlog.
-	if isWorkstream {
-		return out, nil
+		// A team conversation must not receive the creator's personal project backlog.
+		if protocol.IsWorkstream(capTh) {
+			return out, nil
+		}
+		filter.CaptainID = ""
 	}
 	if pid := strings.TrimSpace(projectID); pid != "" && len(out) < maxBotOpenIssues {
-		if items, err := s.db.ListIssues(ctx, db.IssueFilter{
-			WorkspaceID:       workspaceID,
-			ProjectID:         pid,
-			Status:            "open",
-			EnforceVisibility: true,
-			ViewerUserID:      viewerUserID,
-			ViewerThreadID:    strings.TrimSpace(captainID),
-			Limit:             maxBotOpenIssues,
-		}); err == nil {
+		filter.ProjectID = pid
+		if items, err := s.db.ListIssues(ctx, filter); err == nil {
 			appendUnique(items)
 		}
 	}

@@ -15,8 +15,16 @@ func IsWorkstream(th Thread) bool {
 	return th.IsCaptain && strings.TrimSpace(th.CaptainKind) == CaptainKindWorkstream
 }
 
+// IsOwnerlessPrivateWorkstream identifies rooms whose editor list can outlive a deleted owner.
+func IsOwnerlessPrivateWorkstream(th Thread) bool {
+	return IsWorkstream(th) && th.Visibility == "private" && strings.TrimSpace(th.CreatedByUserID) == ""
+}
+
 // WorkstreamMemberIDs are th's members: its creator first, then its editors (deduplicated).
 func WorkstreamMemberIDs(th Thread) []string {
+	if IsOwnerlessPrivateWorkstream(th) {
+		return nil
+	}
 	out := make([]string, 0, 1+len(th.EditorUserIDs))
 	seen := make(map[string]bool, 1+len(th.EditorUserIDs))
 	add := func(id string) {

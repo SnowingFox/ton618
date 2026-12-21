@@ -186,6 +186,17 @@ func TestWorkstreamOwnerlessPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if r := f.do(f.creatorTok, ws, "POST", "/api/issues", map[string]string{"title": "Private child", "parentIssueId": room.Issue.ID}); r.Code != 201 {
+		t.Fatalf("create child: %d %s", r.Code, r.Body)
+	}
+	assertPromptCount := func(want int) {
+		t.Helper()
+		items, err := f.srv.listOpenIssuesForBot(f.ctx, ws, "", room.ID)
+		if err != nil || len(items) != want {
+			t.Errorf("captain prompt returned %d issues, want %d: %v", len(items), want, err)
+		}
+	}
+	assertPromptCount(2)
 	token, err := f.authn.IssueTurnTokenForUser(f.ctx, ws, f.editor.ID, room.ID, "turn-"+randomHex(4), "", "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +207,7 @@ func TestWorkstreamOwnerlessPrivate(t *testing.T) {
 	if _, err := f.store.Pool().Exec(f.ctx, "DELETE FROM users WHERE id=$1", f.creator.ID); err != nil {
 		t.Fatal(err)
 	}
+	assertPromptCount(0)
 	if code, err := f.store.WorkstreamIssueCode(f.ctx, ws, room.ID); !errors.Is(err, db.ErrNotFound) || code != "" {
 		t.Errorf("ownerless tracker in turn preamble: %s %v", code, err)
 	}

@@ -60,6 +60,9 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		}
 		// System wake: continue as the last member who wrote (never someone who left or non-owner of a personal device).
 		if strings.TrimSpace(input.UserID) == "" {
+			if protocol.IsOwnerlessPrivateWorkstream(thread) {
+				return protocol.TurnRecord{}, ErrWorkstreamNoSender
+			}
 			if last := c.lastIntegrationSender(ctx, thread.ID); last != "" {
 				if !protocol.IsWorkstreamMember(thread, last) {
 					return protocol.TurnRecord{}, ErrWorkstreamNoSender

@@ -62,6 +62,9 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 		res, err := c.SendOrSteer(ctx, threadID, input)
 		return QueueResult{SendResult: res}, err
 	}
+	if protocol.IsOwnerlessPrivateWorkstream(thread) {
+		return QueueResult{}, ErrWorkstreamNotMember
+	}
 	// TON-120: never accept or queue a non-owner's message for a personal-device workstream.
 	if err := c.checkSenderDevice(ctx, thread, input); err != nil {
 		return QueueResult{}, err
