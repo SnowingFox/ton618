@@ -55,11 +55,9 @@ export function CreateWorkspaceDialog({
               autoFocus
             />
           </div>
+          {/* One solid primary; × and Esc close the dialog, so there is no Cancel. */}
           <DialogFooter className="gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={createWorkspace.isPending || !name.trim()}>
+            <Button type="submit" variant="primary" size="sm" disabled={createWorkspace.isPending || !name.trim()}>
               {createWorkspace.isPending ? "Creating…" : "Create"}
             </Button>
           </DialogFooter>

@@ -49,6 +49,8 @@ describe("decision primary (TON-181)", () => {
       // Creation dialogs use a single primary submit action.
       "issues/new-issue-dialog.tsx",
       "workstreams/new-workstream-dialog.tsx",
+      "captains/captain-dialog.tsx",
+      "shell/create-workspace-dialog.tsx",
     ]);
     const primaryPattern =
       /variant=["']primary["']|variant=\{["']primary["']\}|variant:\s*["']primary["']|data-variant=["']primary["']|decisionPrimary\b/;

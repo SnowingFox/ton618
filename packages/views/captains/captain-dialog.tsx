@@ -468,16 +468,9 @@ export function CaptainForm({
             )
           ) : null}
 
+          {/* One solid primary; × and Esc close the dialog, so there is no Cancel. */}
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={closeCaptainDialog}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={!f.canSubmit}>
+            <Button type="submit" variant="primary" size="sm" disabled={!f.canSubmit}>
               {f.pending ? (
                 f.isEdit ? (
                   "Saving…"

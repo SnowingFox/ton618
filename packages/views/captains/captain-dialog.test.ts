@@ -198,6 +198,15 @@ describe("CaptainForm", () => {
     expect(html).not.toContain("CREW.md");
     expect(html).not.toContain("First message");
   });
+
+  test("the footer has one solid primary submit and no redundant Cancel (× and Esc close)", () => {
+    for (const html of [renderForm(null), renderForm("cap_1", [sampleCaptain])]) {
+      const footer = html.slice(html.indexOf('data-slot="captain-dialog-footer"'));
+      expect(footer.match(/data-variant="primary"/g)?.length).toBe(1);
+      expect(footer).toMatch(/<button[^>]*type="submit"[^>]*data-variant="primary"|<button[^>]*data-variant="primary"[^>]*type="submit"/);
+      expect(footer).not.toMatch(/>Cancel</);
+    }
+  });
 });
 
 const sampleProject: Project = {

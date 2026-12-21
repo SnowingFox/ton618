@@ -7,7 +7,6 @@ import {
   type FleetThreadStatus,
 } from "@ton618/core";
 import { Pressable,
-  Button,
   DotGridLoader,
   HarnessLogo,
   ViewTabs,
@@ -23,7 +22,7 @@ import {
   getThreadStatusMeta,
 } from "../common/format";
 import { AppLink, captainRoutePath, threadRoutePath } from "../navigation";
-import { TopBar } from "../shell/topbar";
+import { HeaderIconButton, TopBar } from "../shell/topbar";
 import { CaptainAvatar } from "./captain-avatar";
 import { openNewCaptainDialog } from "./captain-dialog-store";
 import {
@@ -80,10 +79,9 @@ export function FleetPage(): React.JSX.Element {
       <TopBar
         title="Fleet"
         actions={
-          <Button variant="ghost" size="sm" onClick={openNewCaptainDialog}>
+          <HeaderIconButton label="New Captain" onClick={openNewCaptainDialog}>
             <Plus />
-            New Captain
-          </Button>
+          </HeaderIconButton>
         }
       />
 

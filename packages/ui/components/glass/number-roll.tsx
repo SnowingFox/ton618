@@ -42,11 +42,12 @@ function DigitSlot({
         direction === "up" ? "glass-number-roll-up" : "glass-number-roll-down"
       )}
     >
+      {/* Reduced motion drops the roll, so hide the outgoing digit instead of painting it over the new one. */}
       {hasPrev && (
         <span
           key={`prev-${rollKey}-${prevChar}`}
           aria-hidden="true"
-          className="glass-number-roll-exit pointer-events-none absolute inset-0 inline-flex items-center justify-center whitespace-pre"
+          className="glass-number-roll-exit pointer-events-none absolute inset-0 inline-flex items-center justify-center whitespace-pre motion-reduce:invisible"
         >
           {prevChar}
         </span>

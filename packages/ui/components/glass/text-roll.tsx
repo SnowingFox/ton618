@@ -187,11 +187,12 @@ export function TextRoll({
           {word}
         </span>
       ))}
+      {/* Reduced motion drops the roll, so hide the outgoing label instead of painting it over the new one. */}
       {exiting !== null && (
         <span
           key={`exit-${generation}`}
           aria-hidden="true"
-          className="glass-text-roll-exit col-start-1 row-start-1 flex h-5 min-w-0 items-center whitespace-nowrap"
+          className="glass-text-roll-exit col-start-1 row-start-1 flex h-5 min-w-0 items-center whitespace-nowrap motion-reduce:invisible"
         >
           {renderLabel(exiting)}
         </span>
