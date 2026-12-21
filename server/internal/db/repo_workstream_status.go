@@ -200,36 +200,35 @@ func loadWorkstreamIssueFactsTx(ctx context.Context, tx pgx.Tx, workstreamID, is
 }
 
 // WorkstreamSweepPage reads one page of rooms with their tracker facts in ONE read-only
-// statement and returns the ids whose desired status differs from the stored one (only those
-// need a locked sync), plus the cursor for the next page ("" when the inventory is done).
-func (d *DB) WorkstreamSweepPage(ctx context.Context, after string, limit int) (changed []string, next string, err error) {
+// statement. It returns every room id it read (the caller's room index), the ids whose desired
+// status differs from the stored one (only those need a locked sync), and the cursor for the
+// next page ("" when the inventory is done).
+func (d *DB) WorkstreamSweepPage(ctx context.Context, after string, limit int) (rooms, changed []string, next string, err error) {
 	if limit <= 0 {
 		limit = 256
 	}
 	rows, err := d.pool.Query(ctx, workstreamSweepSQL, after, limit)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	defer rows.Close()
-	seen := 0
 	for rows.Next() {
 		r, err := scanWorkstreamFacts(rows)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
-		seen++
-		next = r.roomID
+		rooms = append(rooms, r.roomID)
 		if want, _ := NextWorkstreamIssueStatus(r.facts); want != "" && want != r.facts.Status {
 			changed = append(changed, r.roomID)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	if seen < limit {
-		next = ""
+	if len(rooms) == limit {
+		next = rooms[len(rooms)-1]
 	}
-	return changed, next, nil
+	return rooms, changed, next, nil
 }
 
 // isArchiveStatusEvent reports whether a status_changed event's data marks the automatic

@@ -306,6 +306,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.broadcastIssueEvent("issue.created", issue.ID, &issue)
+	s.knowWorkstreamRooms(created.ID) // TON-342: crew snapshots find the room without a query
 	if s.realtimeHub != nil {
 		cp := created
 		ev := protocol.WorkspaceEvent{WorkspaceID: wsID, Type: "thread.created", ThreadID: created.ID, Thread: &cp}

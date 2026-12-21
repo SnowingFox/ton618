@@ -293,3 +293,102 @@ func TestWorkstreamBackfillSyncsNewTracker(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// Review v4 M8: a Workstream that was idle at boot is in the room index, so a short crew run
+// between sweeps (running, then idle again) moves its tracker to In progress at once.
+func TestWorkstreamShortCrewRunBetweenSweeps(t *testing.T) {
+	f := newSharingFixture(t)
+	ws := f.teamWS.ID
+	room := privateRoom(t, f)
+	// Forget what creation taught the index: only the boot sweep may teach it now.
+	r := f.srv.workstreamRec()
+	r.mu.Lock()
+	delete(r.rooms, room.ID)
+	r.mu.Unlock()
+
+	startReconciler(t, f, time.Hour) // boot sweep, then no further sweep during the test
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		r.mu.Lock()
+		known, sweeps := r.rooms[room.ID], r.sweeps
+		r.mu.Unlock()
+		if known && sweeps >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the boot sweep did not index the unchanged room")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	crew, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: ws, TargetID: "tgt-" + ws, CreatedByUserID: f.creator.ID,
+		Title: "crew", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: room.ID, Visibility: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The crew runs for a moment and finishes; the snapshots are what the coordinator sends.
+	if err := f.store.UpdateThreadStatus(f.ctx, crew.ID, protocol.ThreadStatusRunning); err != nil {
+		t.Fatal(err)
+	}
+	running, _ := f.store.GetThread(f.ctx, crew.ID)
+	f.srv.syncWorkstreamIssueFor(running)
+	waitTrackingStatus(t, f, room.Issue.ID, protocol.IssueStatusInProgress)
+	if err := f.store.UpdateThreadStatus(f.ctx, crew.ID, protocol.ThreadStatusIdle); err != nil {
+		t.Fatal(err)
+	}
+	idle, _ := f.store.GetThread(f.ctx, crew.ID)
+	f.srv.syncWorkstreamIssueFor(idle)
+	time.Sleep(300 * time.Millisecond)
+	if iss, _ := f.store.GetIssue(f.ctx, ws, room.Issue.ID); iss.Status != protocol.IssueStatusInProgress {
+		t.Fatalf("status after the crew finished = %s", iss.Status)
+	}
+}
+
+// Review v4 M7: one locked room hammered with marks neither bypasses its backoff nor holds back
+// the periodic sweep; an unrelated change only the sweep can see is still reconciled.
+func TestWorkstreamSweepRunsUnderSustainedMarks(t *testing.T) {
+	f := newSharingFixture(t)
+	hot := privateRoom(t, f)
+	quiet := privateRoom(t, f)
+	tx, err := f.store.Pool().Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(f.ctx, `SELECT 1 FROM issues WHERE id = $1 FOR UPDATE`, hot.Issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	startReconciler(t, f, 2*time.Second)
+	// Hammer the locked room with marks every 150 ms.
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		tick := time.NewTicker(150 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				f.srv.markWorkstreamDirty(hot.ID)
+			}
+		}
+	}()
+	time.Sleep(500 * time.Millisecond) // past the boot sweep
+	// A change no trigger reports: only a later sweep can find it.
+	if _, err := f.store.Pool().Exec(f.ctx, `UPDATE threads SET message_count = 2 WHERE id = $1`, quiet.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTrackingStatus(t, f, quiet.Issue.ID, protocol.IssueStatusInProgress)
+	r := f.srv.workstreamRec()
+	r.mu.Lock()
+	sweeps, attempts := r.sweeps, r.processed
+	r.mu.Unlock()
+	if sweeps < 2 {
+		t.Fatalf("only %d sweeps ran under sustained marks", sweeps)
+	}
+	// Backoff holds: far fewer attempts than marks (one per lock timeout + backoff, not per mark).
+	if attempts > 12 {
+		t.Fatalf("%d sync attempts: marks bypassed the backoff", attempts)
+	}
+	t.Logf("quiet room reconciled with %d sweeps and %d attempts while the hot room stayed locked", sweeps, attempts)
+}

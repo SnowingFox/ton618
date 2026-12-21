@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -26,10 +27,31 @@ func newTrackedWorkstream(t *testing.T, store *db.DB, title string) (protocol.Th
 		t.Fatalf("create workstream: %v", err)
 	}
 	t.Cleanup(func() {
+		// FK-safe order (review v4 L6): note the room's issues, delete crew, then the room (the
+		// tracker guard rejects deleting a tracker while its room exists), then those issues.
 		bg := context.Background()
-		_, _ = store.Pool().Exec(bg, `DELETE FROM issues WHERE captain_id = $1`, room.ID)
-		_, _ = store.Pool().Exec(bg, `DELETE FROM threads WHERE captain_id = $1`, room.ID)
-		_, _ = store.Pool().Exec(bg, `DELETE FROM threads WHERE id = $1`, room.ID)
+		rows, err := store.Pool().Query(bg, `SELECT id FROM issues WHERE captain_id = $1 OR workstream_id = $1`, room.ID)
+		if err != nil {
+			t.Errorf("cleanup %s: %v", room.ID, err)
+			return
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Errorf("cleanup %s: %v", room.ID, err)
+			return
+		}
+		for _, step := range []struct {
+			sql string
+			arg any
+		}{
+			{`DELETE FROM threads WHERE captain_id = $1`, room.ID},
+			{`DELETE FROM threads WHERE id = $1`, room.ID},
+			{`DELETE FROM issues WHERE id = ANY($1)`, ids},
+		} {
+			if _, err := store.Pool().Exec(bg, step.sql, step.arg); err != nil {
+				t.Errorf("cleanup %s: %v", room.ID, err)
+			}
+		}
 	})
 	if issue.Status != protocol.IssueStatusTodo {
 		t.Fatalf("new tracking issue status = %s", issue.Status)
@@ -271,13 +293,14 @@ func TestWorkstreamSweepPageFindsOnlyChangedRooms(t *testing.T) {
 	syncWorkstream(t, store, restored.ID) // cancelled by the archive
 	setArchived(t, store, restored.ID, false)
 
-	var changed []string
+	var changed, seen []string
 	cursor := ""
 	for {
-		ids, next, err := store.WorkstreamSweepPage(ctx, cursor, 2)
+		rooms, ids, next, err := store.WorkstreamSweepPage(ctx, cursor, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
+		seen = append(seen, rooms...)
 		changed = append(changed, ids...)
 		if next == "" {
 			break
@@ -291,5 +314,11 @@ func TestWorkstreamSweepPageFindsOnlyChangedRooms(t *testing.T) {
 	}
 	if contains(changed, idle.ID) {
 		t.Fatalf("sweep marked an unchanged room: %v", changed)
+	}
+	// Every room read is reported for the room index, changed or not (review v4 M8).
+	for _, want := range []string{idle.ID, started.ID, archived.ID, restored.ID} {
+		if !contains(seen, want) {
+			t.Fatalf("sweep did not report room %s for the index: %v", want, seen)
+		}
 	}
 }
