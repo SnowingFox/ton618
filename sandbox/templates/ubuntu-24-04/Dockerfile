@@ -204,12 +204,11 @@ RUN set -eux; \
       ln -sf "$(npm root -g)/@ton618io/cli/dist/cli.js" /opt/ton618/cli/cli.js; \
       npm cache clean --force; rm -rf /root/.npm; \
     fi; \
-    rm -rf /tmp/ton-cli; \
     if [ -e /opt/ton618/cli/cli.js ]; then \
       ln -sf /opt/ton618/cli/cli.js /usr/local/bin/ton; \
-      ton --version 2>/dev/null | tee /opt/ton618/cli/VERSION; \
-      grep -Eq '^ton v[0-9]' /opt/ton618/cli/VERSION; \
-    fi
+      sh /tmp/ton-cli/verify.sh /opt/ton618/cli/VERSION; \
+    fi; \
+    rm -rf /tmp/ton-cli
 
 # envd does not start login shells, so global defaults go through ENV.
 ARG NPM_RUNTIME_REGISTRY
