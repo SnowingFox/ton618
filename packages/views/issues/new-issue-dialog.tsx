@@ -1,19 +1,23 @@
 import * as React from "react";
-import { Check, CircleDashed, Folder, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Folder, Inbox, X } from "lucide-react";
 import {
   useCreateIssue, useProjects, type Issue, type IssuePriority, type IssueStatus,
 } from "@ton618/core";
 import {
   Button, Dialog, DialogContent, DialogTitle, DropdownMenu, DropdownMenuContent,
-  DropdownMenuItem, DropdownMenuTrigger, Input, Pressable, Textarea, cn, toast,
+  DropdownMenuItem, DropdownMenuTrigger, Input, Kbd, Pressable, Textarea, buttonVariants, cn, toast,
 } from "@ton618/ui";
 import { ISSUE_PRIORITY_LABEL, ISSUE_STATUS_LABEL } from "../workspace-panel/issue-model";
 import { IssueStatusIcon, PriorityBars, PriorityPicker, StatusPicker } from "../workspace-panel/issue-primitives";
 
 const FIELD =
   "rounded-none border-0 bg-transparent p-0 shadow-none placeholder:text-muted-foreground-3 focus-visible:shadow-none";
-const PROPERTY =
-  "inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded border-[0.5px] border-border-2 bg-button px-2 text-caption font-medium text-muted-foreground-1 shadow-plate transition-colors duration-100 hover:bg-button-hover hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/25";
+const PROPERTY = cn(
+  buttonVariants({ variant: "ghost", size: "sm" }),
+  "h-7 gap-1 border-0 bg-transparent px-1 text-[12.5px] hover:bg-secondary/70 sm:gap-1.5 sm:px-1.5 md:px-1.5",
+);
+const CHEVRON = "size-3 text-muted-foreground-3";
+const SHORTCUT = "h-4 min-w-4 rounded-sm border-0 px-1 text-[11px]";
 
 function ProjectPicker({ value, onChange }: {
   value?: string;
@@ -25,10 +29,16 @@ function ProjectPicker({ value, onChange }: {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Pressable className={cn(PROPERTY, "max-w-32")} aria-label={`Project: ${current?.name ?? "None"}`} />}
+        render={
+          <Pressable
+            type="button" className={cn(PROPERTY, "min-w-10 max-w-40 shrink")}
+            aria-label={`Project: ${current?.name ?? "None"}`}
+          />
+        }
       >
         <Folder className="size-3.5 shrink-0" />
-        <span className="truncate">{current?.name ?? "Project"}</span>
+        <span className="truncate max-[380px]:hidden">{current?.name ?? "Project"}</span>
+        <ChevronDown className={CHEVRON} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="flat-overlay max-h-60 w-52 overflow-y-auto">
         <DropdownMenuItem className="text-caption" onClick={() => onChange()}>
@@ -80,7 +90,7 @@ export function NewIssueDialog({ onClose, onCreated }: {
       <DialogContent
         initialFocus={titleField}
         showCloseButton={false}
-        className="gap-0 p-0 sm:max-w-[35rem]"
+        className="w-[calc(100%-2rem)] gap-0 p-0 sm:max-w-[45rem]"
       >
         <form
           data-slot="new-issue-dialog"
@@ -91,18 +101,18 @@ export function NewIssueDialog({ onClose, onCreated }: {
             event.currentTarget.requestSubmit();
           }}
         >
-          <div className="flex items-center justify-between pt-2 pr-2 pl-4">
-            <DialogTitle className="flex items-center gap-1.5 text-caption font-medium text-muted-foreground-1">
-              <CircleDashed className="size-3.5" /> New issue
-            </DialogTitle>
+          <div className="flex h-11 items-center gap-2 border-b-[0.5px] border-border-1 pr-2 pl-4 text-label font-medium text-muted-foreground-1">
+            <span className="inline-flex items-center gap-1.5"><Inbox className="size-3.5" /> Workspace</span>
+            <ChevronRight className="size-3 text-muted-foreground-3" />
+            <DialogTitle className="text-label font-medium text-foreground">New issue</DialogTitle>
             <Button
-              type="button" variant="ghost" size="icon-sm" className="size-7"
-              aria-label="Close" disabled={create.isPending} onClick={onClose}
+              type="button" variant="ghost" size="icon-sm" className="ml-auto size-7"
+              aria-label="Close" aria-keyshortcuts="Escape" disabled={create.isPending} onClick={onClose}
             >
               <X />
             </Button>
           </div>
-          <div className="flex flex-col gap-2 px-4 pt-2 pb-4">
+          <div className="flex flex-col gap-1.5 px-4 pt-3.5 pb-2">
             <Input
               ref={titleField} value={title} aria-label="Issue title" placeholder="Issue title…"
               onChange={(event) => setTitle(event.target.value)}
@@ -114,35 +124,36 @@ export function NewIssueDialog({ onClose, onCreated }: {
               className={cn(FIELD, "max-h-[40dvh] min-h-20 resize-none overflow-y-auto text-[13px] leading-5")}
             />
           </div>
-          <div className="flex flex-wrap items-center gap-2 border-t-[0.5px] border-border-1 px-3 py-2.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="flex items-center justify-between gap-2 px-2 pb-2 sm:pl-2.5">
+            <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
               <StatusPicker
-                value={status} onSelect={setStatus} triggerClassName={PROPERTY}
+                value={status} onSelect={setStatus} triggerClassName={cn(PROPERTY, "min-w-10 shrink")}
                 ariaLabel={`Status: ${ISSUE_STATUS_LABEL[status]}`}
               >
                 <IssueStatusIcon status={status} size={13} />
-                {ISSUE_STATUS_LABEL[status]}
+                <span className="truncate">{ISSUE_STATUS_LABEL[status]}</span>
+                <ChevronDown className={CHEVRON} />
               </StatusPicker>
               <PriorityPicker
                 value={priority} onSelect={setPriority} triggerClassName={PROPERTY}
                 ariaLabel={`Priority: ${ISSUE_PRIORITY_LABEL[priority]}`}
               >
                 <PriorityBars priority={priority} />
-                {ISSUE_PRIORITY_LABEL[priority]}
+                <span className="max-[380px]:hidden">{ISSUE_PRIORITY_LABEL[priority]}</span>
+                <ChevronDown className={CHEVRON} />
               </PriorityPicker>
               <ProjectPicker value={projectId} onChange={setProjectId} />
             </div>
-            <div className="ml-auto flex items-center gap-1.5">
-              <Button type="button" variant="ghost" size="sm" className="h-7" disabled={create.isPending} onClick={onClose}>
-                Cancel
-              </Button>
-              <Button
-                type="submit" variant="plate" size="sm" className="h-7"
-                disabled={!canSubmit} aria-keyshortcuts="Meta+Enter Control+Enter" title="Create issue (⌘/Ctrl + Enter)"
-              >
-                {create.isPending ? "Creating…" : "Create issue"}
-              </Button>
-            </div>
+            <Button
+              type="submit" variant="primary" size="sm" className="h-7 px-3 text-[12.5px] md:px-3"
+              disabled={!canSubmit} aria-label="Create issue" aria-keyshortcuts="Meta+Enter Control+Enter"
+            >
+              {create.isPending ? "Creating…" : "Create"}
+            </Button>
+          </div>
+          <div className="flex h-10 items-center justify-end gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2">
+            <span className="inline-flex items-center gap-1.5"><Kbd className={SHORTCUT}>⌘↵</Kbd> Create</span>
+            <span className="inline-flex items-center gap-1.5"><Kbd className={SHORTCUT}>Esc</Kbd> Close</span>
           </div>
         </form>
       </DialogContent>
