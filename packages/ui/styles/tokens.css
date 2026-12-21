@@ -219,6 +219,8 @@
   --tint: oklch(56% 0.15 266);
   --tint-soft: color-mix(in oklch, var(--tint) 12%, transparent);
   --tint-text: oklch(100% 0 0);
+  --chat-bubble-mine: oklch(52% 0.185 262);
+  --chat-bubble-mine-foreground: oklch(99% 0 0);
   --ring: var(--tint);
   --switch-on: var(--tint);
   --switch-thumb-on: oklch(100% 0 0);
@@ -361,6 +363,8 @@
   --primary-soft-hover: oklch(100% 0 0 / 0.14);
   --tint: oklch(64% 0.13 266);
   --tint-soft: color-mix(in oklch, var(--tint) 18%, transparent);
+  --chat-bubble-mine: oklch(50% 0.165 262);
+  --chat-bubble-mine-foreground: oklch(98% 0.002 270);
   --ring: var(--tint);
   --switch-on: var(--tint);
   --switch-thumb-on: oklch(100% 0 0);

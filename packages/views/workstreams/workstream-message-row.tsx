@@ -39,6 +39,7 @@ export function deriveWorkstreamTurnMeta({
   retrying,
   hasAnyErrorBlock,
   hasActiveCrew = false,
+  hasActiveWorkGroup = false,
 }: {
   room: ChatRoom | null;
   turn: Pick<TurnRecord, "status" | "startedAt" | "completedAt">;
@@ -48,6 +49,7 @@ export function deriveWorkstreamTurnMeta({
   retrying: boolean;
   hasAnyErrorBlock: boolean;
   hasActiveCrew?: boolean;
+  hasActiveWorkGroup?: boolean;
 }): WorkstreamTurnMeta {
   const captainWorking = Boolean(
     isActiveTurn || turn.status === "running" || turn.status === "queued",
@@ -58,6 +60,7 @@ export function deriveWorkstreamTurnMeta({
   const showThinkingLine = Boolean(
     captainWorking &&
       !hasActiveCrew &&
+      !hasActiveWorkGroup &&
       !chatHasAnswer &&
       !machineWaking &&
       !retrying &&
@@ -66,6 +69,7 @@ export function deriveWorkstreamTurnMeta({
   const showInlineThinking = Boolean(
     captainWorking &&
       !hasActiveCrew &&
+      !hasActiveWorkGroup &&
       !showThinkingLine &&
       !machineWaking &&
       !retrying,
@@ -149,6 +153,7 @@ export function WorkstreamHumanTurnRow({
     >
       <div
         data-slot="user-message"
+        data-mine={person.isYou ? "true" : undefined}
         onDoubleClick={locked || !person.isYou ? undefined : onEdit}
         className={chatBubbleClass(person.isYou)}
       >

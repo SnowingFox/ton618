@@ -44,7 +44,7 @@ export function MaybeAnswerBubble({
     >
       <div
         data-slot="chat-bubble-anchor"
-        className="relative w-fit max-w-[88%] sm:max-w-[min(80%,560px)]"
+        className="relative w-fit max-w-[77%]"
         {...rowReveal?.bubbleTouchProps}
       >
         <ChatAnswerBubble>{children}</ChatAnswerBubble>

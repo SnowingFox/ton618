@@ -175,8 +175,35 @@ func TestThreadDetailAndHistoryIncludeBatchedReactionsForChatThreads(t *testing.
 		t.Fatalf("expected batched reaction for t1 in ThreadHistoryPage, got %+v", page.Reactions)
 	}
 
-	// Regular non-chat threads do not pay for reaction queries in ThreadDetail.
-	plain := f.thread("workspace", true)
+	// Personal captains (TON-314) are unified with workstreams and include batched reactions & senders.
+	personalCaptain := f.thread("workspace", true)
+	pct, err := f.store.CreateTurn(ctx, protocol.TurnRecord{
+		ThreadID: personalCaptain.ID, UserID: f.creator.ID, TurnIndex: 1,
+		UserMessage: "captain ping", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted,
+	})
+	if err != nil {
+		t.Fatalf("create personal captain turn: %v", err)
+	}
+	if _, err := f.store.ToggleTurnReaction(ctx, personalCaptain.ID, pct.ID, "assistant", f.creator.ID, "✅"); err != nil {
+		t.Fatalf("react personal captain turn: %v", err)
+	}
+	rec = f.do(f.creatorTok, ws, "GET", "/api/threads/"+personalCaptain.ID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get personal captain thread: %d %s", rec.Code, rec.Body)
+	}
+	var captainDetail protocol.ThreadDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &captainDetail); err != nil {
+		t.Fatalf("decode personal captain detail: %v", err)
+	}
+	if len(captainDetail.Reactions) != 1 || captainDetail.Reactions[0].Emoji != "✅" {
+		t.Fatalf("expected personal captain ThreadDetail to include batched reactions, got %+v", captainDetail.Reactions)
+	}
+	if len(captainDetail.Turns) != 1 || captainDetail.Turns[0].SenderUserID != f.creator.ID {
+		t.Fatalf("expected personal captain ThreadDetail to populate senderUserId, got %+v", captainDetail.Turns)
+	}
+
+	// Regular non-captain threads do not pay for reaction queries in ThreadDetail.
+	plain := f.thread("workspace", false)
 	pt, err := f.store.CreateTurn(ctx, protocol.TurnRecord{
 		ThreadID: plain.ID, UserID: f.creator.ID, TurnIndex: 1,
 		UserMessage: "plain", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted,
