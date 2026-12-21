@@ -290,6 +290,15 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
       });
       await page.waitForTimeout(40);
       expect(await steerAnimating()).toEqual(["steer:st-mine-2"]);
+      // A running turn reopened (after the entrance window) with steers already in it never
+      // glides them again; a remount inside the window resumes, like a send.
+      await page.waitForTimeout(250);
+      await page.evaluate(() => window.fixture.mount(false));
+      await page.waitForTimeout(50);
+      await page.evaluate(() => window.fixture.mount(true));
+      await page.locator('[data-slot="chat-working-summary"]').waitFor();
+      await page.waitForTimeout(20);
+      expect(await steerAnimating()).toEqual([]);
       // A steer this tab never sent (another tab or person) gets no glide.
       await page.waitForTimeout(300);
       await page.evaluate(() =>
@@ -301,6 +310,112 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
       await page.close();
     }
   });
+
+  test("L2: an unstamped or non-person turn never takes my stamped send (event and detail)", async () => {
+    const page = await mountChat(browser, { script, css });
+    try {
+      const enteringFor = async (id) => (await enteringRows(page)).includes(id);
+      const sendNode = (id) => page.evaluate((tid) => {
+        window.__node = document.querySelector(`[data-transcript-turn="${tid}"] [data-slot="chat-send-enter"]`);
+      }, id);
+      const tookNode = (id) => page.evaluate((tid) => window.__node?.closest("[data-transcript-turn]")?.getAttribute("data-transcript-turn") === tid, id);
+      const cases = [
+        ["event, no sender stamp", (id) => window.fixture.event({ type: "turn_started", turnId: id, userMessage: "Continue", startedAt: new Date().toISOString() })],
+        ["event, timer source", (id) => window.fixture.event({ type: "turn_started", turnId: id, userMessage: "Continue", senderUserId: "u-me", source: { kind: "timer" }, startedAt: new Date().toISOString() })],
+      ];
+      for (const [label, fire] of cases) {
+        await page.evaluate(() => window.fixture.freshTab());
+        await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+        await page.evaluate((t) => window.fixture.addOptimistic(t), running("optimistic-a", "Continue", { startedAt: iso(0) }));
+        await page.waitForTimeout(20);
+        await sendNode("optimistic-a");
+        const id = `real-${label.replace(/\W+/g, "-")}`;
+        await page.evaluate(`(${fire.toString()})(${JSON.stringify(id)})`);
+        await page.locator(`[data-transcript-turn="${id}"]`).waitFor();
+        expect([label, await tookNode(id)]).toEqual([label, false]);
+        expect([label, await enteringFor(id)]).toEqual([label, false]);
+      }
+      for (const [label, patch] of [
+        ["detail, no sender stamp", { senderUserId: undefined }],
+        ["detail, timer source", { source: { kind: "timer" } }],
+      ]) {
+        await page.evaluate(() => window.fixture.freshTab());
+        await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+        await page.evaluate((t) => window.fixture.addOptimistic(t), running("optimistic-b", "Continue", { startedAt: iso(0) }));
+        await page.waitForTimeout(20);
+        await sendNode("optimistic-b");
+        const id = `real-${label.replace(/\W+/g, "-")}`;
+        await page.evaluate(
+          ([turns, blocks, active]) => window.fixture.hydrate(turns, blocks, active),
+          [[turn("h0", "Hi"), running(id, "Continue", { startedAt: iso(-20), ...patch })], [text("h0", 1, "Hello.")], id],
+        );
+        await page.locator(`[data-transcript-turn="${id}"]`).waitFor();
+        expect([label, await tookNode(id)]).toEqual([label, false]);
+        expect([label, await enteringFor(id)]).toEqual([label, false]);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
+  for (const order of ["receipt-first", "event-first"]) {
+    test(`L3: a /turns send that becomes a steer keeps its original timing (${order}, delayed reply)`, async () => {
+      let release;
+      const held = new Promise((resolve) => {
+        release = resolve;
+      });
+      const page = await mountChat(browser, {
+        script,
+        css,
+        width: 390,
+        height: 844,
+        onSend: async (route) => {
+          await held;
+          return route.fulfill({ status: 202, json: { steered: true, steerId: "st-conv", turnId: "turn-live", status: "delivered" } });
+        },
+      });
+      try {
+        await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+        await page.waitForTimeout(200);
+        // Submit through the real send hook; the reply is held.
+        await page.evaluate(() => window.fixture.send("Follow up."));
+        // A different live turn starts meanwhile (another tab), so the server will steer it in.
+        await page.evaluate(() =>
+          window.fixture.event({ type: "turn_started", turnId: "turn-live", userMessage: "Something else", senderUserId: "u-me", startedAt: new Date().toISOString() }),
+        );
+        const steerGlide = () =>
+          page.evaluate(() =>
+            [...document.querySelectorAll('[data-slot="chat-send-enter"][data-send-id^="steer:"]')]
+              .some((el) => el.getAnimations().some((a) => a.playState === "running")),
+          );
+        if (order === "event-first") {
+          // Event inside the original 200ms window: the steer glides out its remaining time.
+          await page.waitForTimeout(40);
+          await page.evaluate(() =>
+            window.fixture.event({ type: "turn_steered", turnId: "turn-live", steerId: "st-conv", text: "Follow up.", fromPerson: true }),
+          );
+          await page.waitForTimeout(25);
+          expect(await steerGlide()).toBe(true);
+          release();
+          await page.waitForTimeout(400);
+          expect(await steerGlide()).toBe(false);
+        } else {
+          // A slow reply (360ms) after the original window: no second glide.
+          await page.waitForTimeout(360);
+          release();
+          await page.waitForTimeout(40);
+          await page.evaluate(() =>
+            window.fixture.event({ type: "turn_steered", turnId: "turn-live", steerId: "st-conv", text: "Follow up.", fromPerson: true }),
+          );
+          await page.waitForTimeout(30);
+          expect(await steerGlide()).toBe(false);
+        }
+        expect(await page.locator('[data-slot="turn-steer-message"], [data-transcript-turn="turn-live"] [data-slot="chat-human-message"]').count()).toBeGreaterThan(0);
+      } finally {
+        await page.close();
+      }
+    });
+  }
 
   for (const [label, resize] of [
     ["a second delta mid-handoff", false],

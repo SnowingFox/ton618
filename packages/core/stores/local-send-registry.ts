@@ -43,6 +43,16 @@ const sentAt = new Map<string, number>();
 /** steer key (local queue id, server steerId) → send time. */
 const steerSentAt = new Map<string, number>();
 
+interface LocalSteer {
+  threadId: string;
+  text: string;
+  sentAt: number;
+  steerId?: string;
+}
+
+/** local queue id → a steer this tab sent. */
+const localSteers = new Map<string, LocalSteer>();
+
 function prunePending(now: number): void {
   for (const [id, send] of pending) if (now - send.sentAt > PENDING_TTL_MS) pending.delete(id);
 }
@@ -85,15 +95,20 @@ export interface RealTurnCandidate {
   id: string;
   userMessage?: string;
   senderUserId?: string;
+  /** Set when an agent, integration, timer or automation sent it (never a person's send). */
+  source?: unknown;
 }
 
 function compatible(send: LocalSend, turn: RealTurnCandidate): boolean {
   if (!send.userMessage.trim() || turn.userMessage === undefined) return false;
   if (turn.userMessage !== send.userMessage) return false;
-  // A turn stamped with another person never confirms my send (workstreams stamp senders).
-  if (turn.senderUserId && send.senderUserId && turn.senderUserId !== send.senderUserId) return false;
-  if (turn.senderUserId && !send.senderUserId) return false;
-  return true;
+  // A crew update, wake-up, timer, automation or connector message is never my send.
+  if (turn.source) return false;
+  // Positive sender agreement only: chats stamp every turn with its sender, so a missing stamp
+  // (a former member, a system turn) or another person never matches my stamped send. Without a
+  // local sender (no chat room) the incoming turn must be unstamped too.
+  if (send.senderUserId) return turn.senderUserId === send.senderUserId;
+  return !turn.senderUserId;
 }
 
 /**
@@ -120,9 +135,23 @@ export function claimLocalSendByMatch(
   link(matches[0]!.id, send);
 }
 
-/** The send an optimistic id stands for was withdrawn (queued, steered, failed). */
+/** The send an optimistic id stands for was withdrawn (queued, failed). */
 export function dropLocalSend(tempId: string): void {
   pending.delete(tempId);
+}
+
+/**
+ * Another turn started while this send was pending, so its placeholder goes away. The server
+ * will likely turn the send into a steer of that turn: keep its submission time as a steer
+ * candidate (matched later by its HTTP receipt or a unique text match), not as a row.
+ */
+export function parkLocalSendAsSteer(tempId: string): void {
+  const send = pending.get(tempId);
+  pending.delete(tempId);
+  if (!send || !send.userMessage.trim()) return;
+  const localId = `send:${tempId}`;
+  if (!localSteers.has(localId)) localSteers.set(localId, { threadId: send.threadId, text: send.userMessage.trim(), sentAt: send.sentAt });
+  capMap(localSteers, MAX_STEERS);
 }
 
 /** Row identity of a turn: the optimistic id for a local send (pending or confirmed), else none. */
@@ -131,15 +160,6 @@ export function localSendIdFor(turnId: string): string | undefined {
   return confirmed.get(turnId)?.tempId;
 }
 
-interface LocalSteer {
-  threadId: string;
-  text: string;
-  sentAt: number;
-  steerId?: string;
-}
-
-/** local queue id → a steer this tab sent. */
-const localSteers = new Map<string, LocalSteer>();
 
 /** The entrance key of an acknowledged steer (its server steerId). */
 export function steerEnterKey(steerId: string | undefined): string | undefined {
@@ -159,6 +179,22 @@ export function registerLocalSteer(threadId: string, localId: string, text: stri
   capMap(localSteers, MAX_STEERS);
 }
 
+/**
+ * A /turns send the server turned into a steer: the steer keeps the send's original submission
+ * time (its optimistic id), so it never gets a second entrance window after the first one ended.
+ * Returns the local steer id to queue it under.
+ */
+export function convertLocalSendToSteer(threadId: string, tempId: string, text: string, steerId?: string, now = Date.now()): string {
+  const at = pending.get(tempId)?.sentAt ?? sentAt.get(tempId) ?? localSteers.get(`send:${tempId}`)?.sentAt ?? now;
+  pending.delete(tempId);
+  const localId = `send:${tempId}`;
+  const steer: LocalSteer = localSteers.get(localId) ?? { threadId, text, sentAt: at };
+  localSteers.set(localId, steer);
+  capMap(localSteers, MAX_STEERS);
+  if (steerId && steer.steerId !== steerId) setSteerId(steer, steerId);
+  return localId;
+}
+
 /** The HTTP reply names the steer's server id: always wins over an earlier text match. */
 export function confirmLocalSteer(localId: string, steerId: string): void {
   const steer = localSteers.get(localId);
@@ -167,14 +203,28 @@ export function confirmLocalSteer(localId: string, steerId: string): void {
 
 /**
  * The `turn_steered` event arrived before the HTTP reply: it takes this tab's steer only when
- * exactly one unacknowledged local steer in the thread has the same non-empty text.
+ * exactly one unacknowledged local message in the thread has the same non-empty text: a queued
+ * steer, or a /turns send still waiting for its reply (the server may turn it into a steer). The
+ * entrance keeps the original submission time either way.
  */
 export function claimLocalSteerByText(threadId: string, steerId: string, text: string, now = Date.now()): void {
   if (!text.trim() || steerSentAt.has(steerEnterKey(steerId)!)) return;
-  const matches = [...localSteers.values()].filter(
+  const steers = [...localSteers.values()].filter(
     (s) => s.threadId === threadId && !s.steerId && s.text === text && now - s.sentAt < PENDING_TTL_MS,
   );
-  if (matches.length === 1) setSteerId(matches[0]!, steerId);
+  const sends = [...pending.values()].filter(
+    (p) => p.threadId === threadId && p.userMessage.trim() === text && now - p.sentAt < PENDING_TTL_MS,
+  );
+  if (steers.length + sends.length !== 1) return;
+  if (steers[0]) {
+    setSteerId(steers[0], steerId);
+    return;
+  }
+  const send = sends[0]!;
+  const steer: LocalSteer = { threadId, text, sentAt: send.sentAt };
+  localSteers.set(`send:${send.tempId}`, steer);
+  capMap(localSteers, MAX_STEERS);
+  setSteerId(steer, steerId);
 }
 
 /** Milliseconds since this tab sent `id` (an optimistic turn id or a steer entrance key). */

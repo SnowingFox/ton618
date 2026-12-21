@@ -1,5 +1,5 @@
 import type { ChatBlock, ErrorBlock } from "../protocol/blocks";
-import { claimLocalSendByMatch, dropLocalSend, localSendIdFor } from "./local-send-registry";
+import { claimLocalSendByMatch, localSendIdFor, parkLocalSendAsSteer } from "./local-send-registry";
 import type { StreamEvent } from "../protocol/events";
 import type { TurnAttachment, TurnRecord, TurnUsage } from "../protocol/targets";
 import {
@@ -133,9 +133,14 @@ export function reduceTurnLifecycleEvent(
       if (hasOptimistic) {
         // This tab's send keeps its row only when it is the one pending send on screen (TON-335).
         const shown = prev.turnOrder.filter((id) => id.startsWith("optimistic-"));
-        claimLocalSendByMatch(prev.threadId, [{ id: event.turnId, userMessage: event.userMessage, senderUserId: event.senderUserId }], shown);
-        // Placeholders removed here without being claimed can no longer keep a row.
-        for (const id of shown) if (localSendIdFor(event.turnId) !== id) dropLocalSend(id);
+        claimLocalSendByMatch(
+          prev.threadId,
+          [{ id: event.turnId, userMessage: event.userMessage, senderUserId: event.senderUserId, source: event.source }],
+          shown,
+        );
+        // Placeholders removed here without being claimed can no longer keep a row; their sends
+        // may still come back as steers of this turn, so their submission time is kept for that.
+        for (const id of shown) if (localSendIdFor(event.turnId) !== id) parkLocalSendAsSteer(id);
         nextTurnsById = { ...prev.turnsById };
         nextTurnOrder = prev.turnOrder.filter((id) => {
           if (!id.startsWith("optimistic-")) return true;

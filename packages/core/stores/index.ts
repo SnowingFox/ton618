@@ -1,6 +1,7 @@
 export * from "./composer-store";
 export {
   confirmLocalSteer,
+  convertLocalSendToSteer,
   localSendIdFor,
   registerLocalSteer,
   resetLocalSends,

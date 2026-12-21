@@ -23,6 +23,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { NavigationProvider } from "../../navigation";
 import { ChatRoomContext, type ChatRoom } from "../../workstreams/chat-presentation";
 import { TranscriptList } from "../transcript-list";
+import { useThreadSend } from "../use-thread-send";
 
 const THREAD = "cap-1";
 const queryClient = createDefaultQueryClient();
@@ -54,14 +55,32 @@ const room: ChatRoom = {
 
 let setMounted: (on: boolean) => void = () => undefined;
 
+let sendViaHook: (text: string) => void = () => undefined;
+
+/** The page's real send hook (POST /turns, optimistic turn, steer conversion), HTTP mocked. */
+function SendHook(): null {
+  const stream = useThreadStreamStore((s) => s.threads[THREAD]);
+  const send = useThreadSend({
+    threadId: THREAD,
+    detail: undefined,
+    targets: [],
+    activeTurnId: stream?.activeTurnId ?? null,
+    chatRoomViewerId: "u-me",
+    questionRouting: { answerAsOther: false, submitText: () => false },
+  });
+  sendViaHook = (text) => send.sendMessage(text, { fromComposer: false });
+  return null;
+}
+
 function Transcript(): React.JSX.Element | null {
   const [mounted, setOn] = React.useState(true);
   setMounted = setOn;
   const stream = useThreadStreamStore((s) => s.threads[THREAD]);
-  if (!mounted) return null;
+  if (!mounted) return <SendHook />;
   return (
     <ChatRoomContext.Provider value={room}>
       <div data-slot="conversation-column" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
+        <SendHook />
         <TranscriptList threadId={THREAD} stream={stream} activeTurnId={stream?.activeTurnId ?? null} />
         <div data-testid="after-marker" style={{ height: 1 }} />
       </div>
@@ -104,6 +123,8 @@ declare global {
       /** This tab queues a steer (the composer's steer path) and the server acknowledges it. */
       localSteer: (localId: string, text: string) => void;
       ackSteer: (localId: string, steerId: string) => void;
+      /** Send through the real useThreadSend (POST /turns is answered by the test). */
+      send: (text: string) => void;
       /** Persist the thread through the real IndexedDB snapshot cache, then read it back. */
       persist: () => Promise<void>;
       loadPersisted: () => Promise<boolean>;
@@ -138,6 +159,7 @@ window.fixture = {
   },
   localSteer: (localId, text) => registerLocalSteer(THREAD, localId, text),
   ackSteer: (localId, steerId) => confirmLocalSteer(localId, steerId),
+  send: (text) => sendViaHook(text),
   persist: async () => {
     const json = window.fixture.snapshot();
     if (json) await createIndexedDbSnapshotCache()?.put("u-me:team", THREAD, JSON.parse(json) as ThreadDetail, 0);

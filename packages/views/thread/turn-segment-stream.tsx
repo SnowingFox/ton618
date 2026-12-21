@@ -606,7 +606,7 @@ export function TurnSegmentStream({
                 steerId={seg.steerAfter?.steerId}
                 gapPrev={steerGapPrev}
                 sender={steerSender}
-                entering={isActiveTurn && !steerKeysAtMount.has(seg.steerAfter?.id ?? "")}
+                entering={isActiveTurn}
               >
                 {steerRow}
               </ChatSteerSlot>

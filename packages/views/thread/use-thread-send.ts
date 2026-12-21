@@ -1,7 +1,6 @@
 import * as React from "react";
 import {
-  confirmLocalSteer,
-  registerLocalSteer,
+  convertLocalSendToSteer,
   EMPTY_ATTACHMENTS,
   clearCloudThreadManuallySlept,
   isQueuedSendResponse,
@@ -216,13 +215,19 @@ export function useThreadSend({
         {
           onSuccess: (res) => {
             if (isSteeredTurnResponse(res)) {
+              // The server routed the message into the live turn: show it pending → delivered.
+              const trimmed = text.trim();
+              // A send the server turned into a steer keeps its original submission time, so its
+              // entrance never restarts after the reply (TON-335). Convert before the optimistic
+              // turn is removed, which forgets the send.
+              const localSteerId = tempTurnId
+                ? convertLocalSendToSteer(targetThreadId, tempTurnId, trimmed, res.steerId)
+                : newId();
               if (tempTurnId) {
                 useThreadStreamStore
                   .getState()
                   .removeOptimisticTurn(targetThreadId, tempTurnId, res.turnId);
               }
-              // The server routed the message into the live turn: show it pending → delivered.
-              const trimmed = text.trim();
               if (outgoingAttachments.length > 0) {
                 useThreadStreamStore
                   .getState()
@@ -235,10 +240,6 @@ export function useThreadSend({
               const turnSteers =
                 useThreadStreamStore.getState().threads[targetThreadId]?.turnsById[res.turnId]
                   ?.steers ?? [];
-              const localSteerId = newId();
-              // A send the server turned into a steer keeps this tab's entrance (TON-335).
-              registerLocalSteer(targetThreadId, localSteerId, trimmed);
-              if (res.steerId) confirmLocalSteer(localSteerId, res.steerId);
               useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
                 id: localSteerId,
                 text: trimmed,
