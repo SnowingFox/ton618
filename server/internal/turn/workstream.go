@@ -564,8 +564,8 @@ func (c *Coordinator) SetWorkstreamPeopleProvider(fn WorkstreamPeopleProvider) {
 }
 
 // workstreamSection is "## Your workstream" (TON-228): you are a team's captain, who is in it,
-// who wrote this message, the goal, and the Cloud-only rule. Empty for personal captains.
-func workstreamSection(in BotPreambleInput) string {
+// who wrote this message, the goal, and its configured runtime. Empty for personal captains.
+func workstreamSection(in BotPreambleInput, setup BotSetup) string {
 	if !protocol.IsWorkstream(in.Bot) {
 		return ""
 	}
@@ -592,6 +592,11 @@ func workstreamSection(in BotPreambleInput) string {
 		if g := strings.TrimSpace(in.Bot.BotConfig.Workstream.Goal); g != "" {
 			sb.WriteString("- Goal (set by the members; work toward it, report progress against it):\n" + quoteLines(collapseCaptainPreview(g, 1200)) + "\n")
 		}
+	}
+	if cw := setup.crewWhere(); cw != "" {
+		sb.WriteString("- Runtime: this workstream runs on " + setup.where() + "; its crew default to " + cw + ".\n")
+	} else {
+		sb.WriteString("- Runtime: this workstream and its crew run on " + setup.where() + "; omit `--target`/`--machine` when starting crew so they inherit this runtime.\n")
 	}
 	sb.WriteString("- Put renders and reports the team should see in Drive.")
 	return sb.String()

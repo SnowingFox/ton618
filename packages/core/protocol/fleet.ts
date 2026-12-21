@@ -15,6 +15,7 @@ export interface CaptainAvatar {
 
 /** A Captain thread plus live crew telemetry for sidebar / dashboard cards. */
 export interface CaptainCard extends Thread {
+  targetName?: string;
   crewCount: number;
   openCrewCount: number;
   needsYou: boolean;

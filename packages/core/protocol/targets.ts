@@ -563,7 +563,7 @@ export interface Thread {
   isCaptain?: boolean;
   /**
    * "workstream" for a team captain (TON-228): its creator and editors are its members, every
-   * member's message makes it answer, and it runs only on Cloud machines. Absent otherwise.
+   * member's message makes it answer, and it runs on the configured Cloud or device runtime. Absent otherwise.
    */
   captainKind?: CaptainKind;
   /** Set on crew threads: the Captain that recruited this thread. */

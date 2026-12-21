@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { WorkstreamCard, WorkstreamDetail } from '@ton618/core/protocol';
 import { runCli } from '../cli/app';
 import { createTestRuntime } from '../../tests/unit/helpers';
-import { formatWorkstreamList, resolveMemberRefs } from './workstreams';
+import { formatWorkstreamList, formatWorkstreamShow, resolveMemberRefs } from './workstreams';
 
 const WS: WorkstreamDetail = {
   id: 'ws-1',
@@ -81,6 +81,88 @@ describe('ton workstreams (TON-228)', () => {
     const body = requests.find((r) => r.method === 'POST' && r.path === '/api/workstreams')?.body as Record<string, unknown>;
     expect(body).toMatchObject({ name: 'Billing v2', template: 'custom', memberUserIds: [] });
     expect(body.goal).toBeUndefined();
+  });
+
+  test('show displays actual runtime for Cloud and device workstreams (TON-321)', async () => {
+    const now = new Date('2026-12-19T10:05:00Z');
+    const cloudText = formatWorkstreamShow({ ...WS, runOn: 'cloud', cloudAvailable: true }, false, now);
+    expect(cloudText).toContain('Runs on: Cloud');
+    expect(cloudText).not.toContain('Cloud is off');
+
+    const cloudOffText = formatWorkstreamShow({ ...WS, runOn: 'cloud', cloudAvailable: false }, false, now);
+    expect(cloudOffText).toContain('Runs on: Cloud (Cloud is off on this server)');
+
+    const deviceText = formatWorkstreamShow(
+      { ...WS, targetId: 'local-target', targetName: 'Local Machine', runOn: undefined, cloudAvailable: false },
+      false,
+      now
+    );
+    expect(deviceText).toContain('Runs on: Local Machine');
+    expect(deviceText).not.toContain('Runs on: Cloud');
+    expect(deviceText).not.toContain('Cloud is off');
+
+    // When targetName isn't returned by an older server, `show` resolves it via /api/targets.
+    const { runtime, output } = createTestRuntime(({ method, path }) => {
+      if (method === 'GET' && path === '/api/workstreams/ws-local') {
+        return {
+          body: { ...WS, id: 'ws-local', targetId: 'local-target', targetName: undefined, runOn: undefined, cloudAvailable: false },
+        };
+      }
+      if (method === 'GET' && path === '/api/targets') {
+        return { body: [{ id: 'local-target', name: 'Local Machine', kind: 'local', status: 'online' }] };
+      }
+      return { status: 404, body: { code: 'not_found', message: 'nope' } };
+    });
+    expect(await runCli(['node', 'ton', 'workstreams', 'show', 'ws-local'], '/repo', runtime)).toBe(0);
+    expect(output.stdout).toContain('Runs on: Local Machine');
+    expect(output.stdout).not.toContain('Runs on: Cloud');
+  });
+
+  test('create supports --target and --device for device or Cloud workstreams (TON-321)', async () => {
+    const targets = [
+      { id: 'local-target', name: 'Local Machine', kind: 'local', status: 'online' },
+      { id: 'ssh-box', name: 'Devbox', kind: 'ssh', status: 'online' },
+    ];
+    const { runtime, requests } = createTestRuntime(({ method, path }) => {
+      if (method === 'GET' && path === '/api/targets') return { body: targets };
+      if (method === 'POST' && path === '/api/workstreams') {
+        return { status: 201, body: { ...WS, targetId: 'local-target', targetName: 'Local Machine', runOn: undefined } };
+      }
+      return { status: 404, body: { code: 'not_found', message: 'nope' } };
+    });
+
+    expect(
+      await runCli(['node', 'ton', 'workstreams', 'create', '--name', 'Mac Room', '--target', 'Local Machine', '--ai'], '/repo', runtime)
+    ).toBe(0);
+    expect(requests.filter((r) => r.method === 'POST' && r.path === '/api/workstreams').at(-1)?.body).toMatchObject({
+      name: 'Mac Room',
+      runOn: 'target',
+      targetId: 'local-target',
+    });
+
+    expect(
+      await runCli(['node', 'ton', 'workstreams', 'create', '--name', 'Box Room', '--device', 'ssh-box', '--ai'], '/repo', runtime)
+    ).toBe(0);
+    expect(requests.filter((r) => r.method === 'POST' && r.path === '/api/workstreams').at(-1)?.body).toMatchObject({
+      name: 'Box Room',
+      runOn: 'target',
+      targetId: 'ssh-box',
+    });
+
+    expect(
+      await runCli(['node', 'ton', 'workstreams', 'create', '--name', 'Cloud Room', '--target', 'cloud', '--ai'], '/repo', runtime)
+    ).toBe(0);
+    const cloudBody = requests.filter((r) => r.method === 'POST' && r.path === '/api/workstreams').at(-1)?.body as Record<string, unknown>;
+    expect(cloudBody).toMatchObject({ name: 'Cloud Room', runOn: 'cloud' });
+    expect(cloudBody.targetId).toBeUndefined();
+
+    // Conflicting flags or --device cloud fail cleanly.
+    expect(
+      await runCli(['node', 'ton', 'workstreams', 'create', '--name', 'Bad', '--target', 'local-target', '--device', 'ssh-box'], '/repo', runtime)
+    ).toBe(1);
+    expect(
+      await runCli(['node', 'ton', 'workstreams', 'create', '--name', 'Bad', '--device', 'cloud'], '/repo', runtime)
+    ).toBe(1);
   });
 
   test('invite keeps existing members and adds the new one', async () => {

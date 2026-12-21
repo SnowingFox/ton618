@@ -431,13 +431,24 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 // be spawned there by the bot, outside the per-thread target checks. Machines are checked when
 // a crew thread starts on them (machineTargetForThread).
 func (s *Server) botConfigTargetsUsable(w http.ResponseWriter, r *http.Request, cfg *protocol.BotConfig) bool {
-	if cfg == nil || strings.TrimSpace(cfg.CrewTargetID) == "" {
+	if cfg == nil {
 		return true
 	}
-	tgt, err := s.db.GetTarget(r.Context(), strings.TrimSpace(cfg.CrewTargetID))
-	if err != nil || !s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt) {
-		writeError(w, http.StatusNotFound, "not_found", "crew target not found")
-		return false
+	if ct := strings.TrimSpace(cfg.CrewTargetID); ct != "" {
+		if isCloudTargetID(ct) && !s.cloudEnabled() {
+			writeError(w, http.StatusConflict, protocol.CloudErrUnavailable, "Cloud is off on this server. Choose a device target or enable Cloud.")
+			return false
+		}
+		tgt, err := s.db.GetTarget(r.Context(), ct)
+		if err != nil || !s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt) {
+			writeError(w, http.StatusNotFound, "not_found", "crew target not found")
+			return false
+		}
+	}
+	if cm := strings.TrimSpace(cfg.CrewMachineID); cm != "" {
+		if _, ok := s.machineTargetForThread(r.Context(), w, r, cm); !ok {
+			return false
+		}
 	}
 	return true
 }
