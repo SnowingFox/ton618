@@ -224,7 +224,7 @@ In production one domain serves everything: `apps/site` hosts the landing pages 
 | Path | Served by |
 |---|---|
 | `/`, `/features` | `apps/site` landing pages |
-| `/new`, `/threads/*`, `/captains/*`, `/workstreams`, `/fleet`, `/issues`, `/devices`, `/settings/*`, `/signin` … | the app (`packages/views`), mounted client-side by `apps/site` |
+| `/new`, `/threads/*`, `/captains/*`, `/workstreams`, `/workstreams/:threadId`, `/fleet`, `/issues`, `/devices`, `/settings/*`, `/signin` … | the app (`packages/views`), mounted client-side by `apps/site` |
 | `/api/*`, `/ws/*`, `/gateway/*` | `ton618-server` |
 | `/docs/*` | 308 redirect to the docs site (`apps/docs`) |
 
