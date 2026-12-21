@@ -366,6 +366,14 @@ func (h *PeerHub) SteerTurn(ctx context.Context, threadID, text string, attachme
 	if intent := turn.SteerIntentFrom(ctx); intent != "" {
 		body["intent"] = intent
 	}
+	// Who sent it (TON-332): without these the draining peer could not tell an agent's message
+	// from a person's, and the transcript would guess from the text.
+	if src := turn.SteerSourceFrom(ctx); src != nil {
+		body["source"] = src
+	}
+	if turn.SteerFromPersonFrom(ctx) {
+		body["fromPerson"] = true
+	}
 	var out protocol.SteerReceipt
 	err := doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/steer", body, &out)
 	return out, err

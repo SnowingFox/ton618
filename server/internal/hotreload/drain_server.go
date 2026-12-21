@@ -351,12 +351,15 @@ func (d *DrainServer) handleSteer(w http.ResponseWriter, r *http.Request) {
 		Text        string                    `json:"text"`
 		Attachments []protocol.TurnAttachment `json:"attachments,omitempty"`
 		Intent      string                    `json:"intent,omitempty"`
+		Source      *protocol.MessageSource   `json:"source,omitempty"`
+		FromPerson  bool                      `json:"fromPerson,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writePeerErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
 	steerCtx := turn.WithSteerIntent(r.Context(), protocol.NormalizeTurnIntent(req.Intent))
+	steerCtx = turn.WithSteerSource(steerCtx, req.Source, req.FromPerson)
 	receipt, err := d.ctrl.SteerTurnWithAttachments(steerCtx, threadID, req.Text, req.Attachments)
 	if err != nil {
 		writePeerTurnErr(w, err)

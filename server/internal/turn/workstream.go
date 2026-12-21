@@ -75,6 +75,9 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 		return QueueResult{SendResult: res}, err
 	}
 	sender := strings.TrimSpace(input.UserID)
+	// Record who sent it before it can be queued: an agent's CLI call carries the person's identity
+	// but must keep its thread, so the queue never runs it as that person (TON-332).
+	input.Source = sendSource(ctx, input)
 	// Serialize against DrainThreadQueue so a newcomer cannot jump ahead of a queued run being
 	// claimed and launched (TON-306).
 	mu := threadDrainLock(threadID)
@@ -114,9 +117,9 @@ func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, inpu
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
 	}
-	steerCtx := WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo)
+	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
 	atts := c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
-	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); ok {
+	if receipt, ok := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	if !c.canSteer(ctx, threadID) {

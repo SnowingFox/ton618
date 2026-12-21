@@ -44,10 +44,11 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
 	}
-	steerCtx := WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo)
+	input.Source = sendSource(ctx, input)
+	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
 	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
 	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
-	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent, input.ReplyTo); ok {
+	if receipt, ok := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent, input.ReplyTo); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
@@ -370,7 +371,7 @@ func isClosedInputErr(err error) bool {
 // (Claude Code, OpenCode) emit `turn_steered` with `steerId` when the harness actually consumes the message;
 // simpler harnesses fall back to immediate delivery.
 func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
-	return c.SteerTurnFrom(ctx, threadID, text, attachments, nil)
+	return c.SteerTurnFrom(ctx, threadID, text, attachments, SteerSourceFrom(ctx))
 }
 
 // SteerTurnFrom is SteerTurnWithAttachments with the steer's sender recorded (nil = the owner),
@@ -392,7 +393,8 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	attachments = c.withTypedMentionsFor(ctx, threadID, sender, trimmed, attachments)
 	intent := SteerIntentFrom(ctx)
 	replyTo := SteerReplyToFrom(ctx)
-	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source, intent, replyTo); ok {
+	person := steerFromPerson(ctx, source)
+	if receipt, ok := c.queueWhilePreparing(ctx, threadID, sender, trimmed, attachments, source, intent, replyTo); ok {
 		return receipt, nil
 	}
 	replyPrefix := ""
@@ -418,7 +420,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 				return protocol.SteerReceipt{}, err
 			}
 			defer cleanupPeer(context.Background())
-			return p.SteerTurn(ctx, threadID, promptText, peerAtts)
+			return p.SteerTurn(WithSteerSource(ctx, source, person), threadID, promptText, peerAtts)
 		}
 		return protocol.SteerReceipt{}, ErrNoActiveTurn
 	}
@@ -429,10 +431,12 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	m.rememberSteerSource(steerID, source)
 	m.rememberSteerIntent(steerID, intent)
 	m.rememberSteerReplyTo(steerID, replyTo, replyPrefix)
+	m.rememberSteerPerson(steerID, person)
 	steerAccepted := false
 	defer func() {
 		if !steerAccepted {
 			m.forgetSteerSource(steerID, source)
+			m.forgetSteerPerson(steerID)
 		}
 	}()
 	if steerable, ok := active.(harness.SteerableTurn); ok {
@@ -455,6 +459,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			Text:        promptText,
 			Attachments: harnessAtts,
 			FromPerson:  sentByPerson(source),
+			Origin:      steerOrigin(source, person, sender, trimmed),
 		})
 		if err != nil {
 			if cleanupSteerAtts != nil {
@@ -488,6 +493,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			m.rememberSteerSource(sid, source)
 			m.rememberSteerIntent(sid, intent)
 			m.rememberSteerReplyTo(sid, replyTo, replyPrefix)
+			m.rememberSteerPerson(sid, person)
 		}
 		return protocol.SteerReceipt{
 			SteerID: sid,

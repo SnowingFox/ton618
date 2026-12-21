@@ -252,8 +252,9 @@ func (c *Coordinator) buildTurnCallbacksFactory(
 				}
 				if ev.Type == "turn_steered" {
 					if ev.Source == nil {
-						ev.Source = m.steerSource(ev.SteerID, ev.MergedSteerIDs)
+						ev.Source = m.steerSource(ev.SteerID)
 					}
+					ev.FromPerson = ev.Source == nil && (ev.FromPerson || m.steerPerson(ev.SteerID))
 					if ev.Intent == "" {
 						ev.Intent = m.steerIntent(ev.SteerID, ev.MergedSteerIDs)
 					}

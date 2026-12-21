@@ -17,6 +17,7 @@ type pendingSend struct {
 	text        string
 	attachments []protocol.TurnAttachment
 	source      *protocol.MessageSource
+	person      bool
 	intent      protocol.TurnIntent
 	replyTo     *protocol.TurnReplyRef
 }
@@ -30,7 +31,7 @@ func (m *managedTurn) openPending() {
 
 // queuePending queues a message on a turn that is preparing its checkout. ok is false when the
 // turn isn't preparing (the caller steers or waits as usual).
-func (m *managedTurn) queuePending(text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource, intent protocol.TurnIntent, replyTo *protocol.TurnReplyRef) (string, bool) {
+func (m *managedTurn) queuePending(text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource, person bool, intent protocol.TurnIntent, replyTo *protocol.TurnReplyRef) (string, bool) {
 	if m == nil {
 		return "", false
 	}
@@ -45,6 +46,7 @@ func (m *managedTurn) queuePending(text string, attachments []protocol.TurnAttac
 		text:        text,
 		attachments: attachments,
 		source:      source,
+		person:      person,
 		intent:      intent,
 		replyTo:     cloneTurnReplyRef(replyTo),
 	})
@@ -116,6 +118,7 @@ func foldPending(ctx context.Context, norm *Normalizer, turnID string, input *St
 				SteerText:   text,
 				Attachments: p.attachments,
 				Source:      p.source,
+				FromPerson:  p.person && p.source == nil,
 				Intent:      p.intent,
 				ReplyTo:     cloneTurnReplyRef(p.replyTo),
 				TS:          time.Now().UTC().Format(time.RFC3339Nano),
@@ -127,7 +130,7 @@ func foldPending(ctx context.Context, norm *Normalizer, turnID string, input *St
 // queueWhilePreparing queues a message on the thread's turn while that turn is still preparing
 // (machine wake, clone, worktree). ok is false when there is no such turn, or when it acts as
 // another user than sender (TON-107: its prompt would carry this message with their keys).
-func (c *Coordinator) queueWhilePreparing(threadID, sender, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource, intent protocol.TurnIntent, replyTo *protocol.TurnReplyRef) (protocol.SteerReceipt, bool) {
+func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource, intent protocol.TurnIntent, replyTo *protocol.TurnReplyRef) (protocol.SteerReceipt, bool) {
 	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
 		return protocol.SteerReceipt{}, false
 	}
@@ -141,7 +144,7 @@ func (c *Coordinator) queueWhilePreparing(threadID, sender, text string, attachm
 	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) {
 		return protocol.SteerReceipt{}, false
 	}
-	id, ok := m.queuePending(strings.TrimSpace(text), attachments, source, intent, replyTo)
+	id, ok := m.queuePending(strings.TrimSpace(text), attachments, source, steerFromPerson(ctx, source), intent, replyTo)
 	if !ok {
 		return protocol.SteerReceipt{}, false
 	}

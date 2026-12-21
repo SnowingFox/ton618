@@ -350,6 +350,8 @@ type ChatBlock struct {
 	Intent TurnIntent `json:"intent,omitempty"`
 	// ReplyTo: earlier message in the same thread this steer replies to (TON-316).
 	ReplyTo *TurnReplyRef `json:"replyTo,omitempty"`
+	// FromPerson (steer): a person typed it; blocks without it and without Source predate it.
+	FromPerson bool `json:"fromPerson,omitempty"`
 
 	// task (subagent / background shell / monitor)
 	Task *BackgroundTask `json:"task,omitempty"`

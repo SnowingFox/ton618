@@ -81,6 +81,8 @@ type managedTurn struct {
 	// injected for steers so emitted turn_steered events carry ReplyTo with clean display text (TON-316).
 	steerReplyTos      map[string]*protocol.TurnReplyRef
 	steerReplyPrefixes map[string]string
+	// steerPersons marks steer ids a person sent (steer_sender.go), for turn_steered.FromPerson.
+	steerPersons map[string]bool
 	// Messages sent while the turn prepares its project checkout (cloning, fetching, creating
 	// the worktree): queued here and folded into the prompt once the repository is ready.
 	pendMu   sync.Mutex
@@ -177,23 +179,16 @@ func (m *managedTurn) steerIntent(steerID string, merged []string) protocol.Turn
 	return ""
 }
 
-// steerSource returns the source recorded for steerID, falling back to the first merged steer
-// that has one (Claude Code merges steers queued between tool calls into one message).
-func (m *managedTurn) steerSource(steerID string, merged []string) *protocol.MessageSource {
+// steerSource returns the source recorded for steerID itself. It never borrows a merged steer's
+// source: an owner's steer reported together with a crew message would otherwise be drawn as
+// that crew message, its text and images hidden (TON-332).
+func (m *managedTurn) steerSource(steerID string) *protocol.MessageSource {
 	if m == nil {
 		return nil
 	}
 	m.steerMu.Lock()
 	defer m.steerMu.Unlock()
-	if src := m.steerSources[strings.TrimSpace(steerID)]; src != nil {
-		return src
-	}
-	for _, id := range merged {
-		if src := m.steerSources[strings.TrimSpace(id)]; src != nil {
-			return src
-		}
-	}
-	return nil
+	return m.steerSources[strings.TrimSpace(steerID)]
 }
 
 func (m *managedTurn) rememberSteerReplyTo(steerID string, replyTo *protocol.TurnReplyRef, promptPrefix string) {

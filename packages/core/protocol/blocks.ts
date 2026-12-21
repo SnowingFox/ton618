@@ -272,6 +272,8 @@ export interface SteerBlock extends ChatBlockBase {
   intent?: TurnIntent;
   /** Earlier message in the same thread this steer replies to (TON-316). */
   replyTo?: TurnReplyRef;
+  /** A person typed this steer (no `source`). Older blocks have neither (TON-332). */
+  fromPerson?: boolean;
 }
 
 export interface ErrorBlock extends ChatBlockBase {
