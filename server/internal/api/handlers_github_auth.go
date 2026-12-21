@@ -15,7 +15,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
-	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/kv"
@@ -43,7 +42,7 @@ func (s *Server) mountGitHubAppRoutes(api chi.Router) {
 	api.Get("/github/installations", s.handleMyGitHubInstallations)
 
 	api.Get("/auth/providers", s.handleAuthProviders)
-	api.Get("/auth/github/login", s.handleGitHubLogin)
+	api.Get("/auth/github/login", s.requireGitHubSignIn(s.handleGitHubLogin))
 	api.Get("/auth/github/callback", s.handleGitHubCallback)
 	api.Post("/auth/logout", s.handleLogout)
 	api.Get("/auth/me", s.handleAuthMe)
@@ -423,10 +422,10 @@ func sanitizeErrorCode(raw string) string {
 
 // GET /api/auth/github/callback?code&state: exchange, admit, link the user, start a session.
 // A connect round trip started from Settings → Integrations shares this callback URL (the one
-// registered on the app) and is handed over to the integration callback.
+// registered on the app) and is handed over to the integration callback; with GitHub sign-in
+// off nothing else gets past routeGitHubCallback (TON618_GITHUB_SIGNIN, TON-351).
 func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
-	if s.isIntegrationState(r.Context(), r.URL.Query().Get("state")) {
-		s.handleGitHubIntegrationCallback(w, r)
+	if s.routeGitHubCallback(w, r) {
 		return
 	}
 	if s.authSvc == nil || s.db == nil {
@@ -618,9 +617,9 @@ var errNotInvited = errors.New("not invited")
 // emailVerified says gu.Email is the account's primary verified address (GitHub /user/emails);
 // only then may it link to an existing account with the same address.
 func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, token string, emailVerified bool) (db.GitHubUserRow, error) {
-	// A GitHub account whose email sits in the developer mock domain never signs in.
-	if config.IsMockEmail(gu.Email) {
-		return db.GitHubUserRow{}, errMockEmailReserved
+	// GitHub sign-in off, or an email in the developer mock domain: never signs in.
+	if err := s.githubSignInRefusal(gu); err != nil {
+		return db.GitHubUserRow{}, err
 	}
 	if u, err := s.db.GetUserByGitHubID(ctx, gu.ID); err == nil {
 		linked, err := s.db.LinkUserGitHub(ctx, u.UserID, gu.ID, gu.Login, gu.Name, "", gu.AvatarURL)

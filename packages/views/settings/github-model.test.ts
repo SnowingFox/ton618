@@ -54,6 +54,7 @@ describe("github settings model", () => {
     expect(signInErrorMessage(null)).toBeNull();
     expect(signInErrorMessage("not_invited")).toContain("TON618_GITHUB_ALLOWED");
     expect(signInErrorMessage("exchange_failed")).toBe("Sign-in failed (exchange failed). Try again.");
+    expect(signInErrorMessage("github_signin_off")).toContain("GitHub sign-in is turned off");
   });
 
   test("installations read and sort stably", () => {

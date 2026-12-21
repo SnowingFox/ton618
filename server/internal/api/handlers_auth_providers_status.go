@@ -45,6 +45,8 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	if out.Email && s.mailer != nil {
 		out.EmailProvider = s.mailer.ProviderName()
 	}
+	// github is the sign-in button. TON618_GITHUB_SIGNIN=off hides it even with an App, whose
+	// slug and install link stay (onboarding and Integrations still install it; TON-351).
 	if s.github != nil {
 		if info, err := s.github.App(r.Context()); err == nil {
 			out.GitHub, out.AppSlug, out.InstallURL = true, info.Slug, info.InstallURL
@@ -53,5 +55,6 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	if !out.GitHub && s.standaloneGitHubEnabled() {
 		out.GitHub = true
 	}
+	out.GitHub = out.GitHub && s.cfg.GitHubSignInEnabled()
 	writeJSON(w, http.StatusOK, out)
 }

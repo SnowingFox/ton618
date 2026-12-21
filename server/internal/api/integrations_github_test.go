@@ -184,6 +184,7 @@ type integrationFixture struct {
 	t        *testing.T
 	store    *db.DB
 	gh       *fakeIntegrationGitHub
+	srv      *Server
 	router   http.Handler
 	authSvc  *auth.Service
 	webhook  string
@@ -266,7 +267,7 @@ func newIntegrationFixtureWith(t *testing.T, wrap func(*integrationFixture) http
 	cfg.AuthMode, cfg.PublicURL, cfg.AllowedOrigins = "jwt", "", ""
 	f.authSvc = auth.NewService(store, kv.NewMemory(), cfg, auth.Options{})
 	s := NewServer(Dependencies{Config: cfg, DB: store, Auth: f.authSvc, KV: kv.NewMemory(), GitHub: platform})
-	f.router = s.Router()
+	f.srv, f.router = s, s.Router()
 	session := func(ws, uid string) string {
 		tok, _, _, err := f.authSvc.CreateSessionWithKind(ctx, ws, uid, "test", "web")
 		if err != nil {

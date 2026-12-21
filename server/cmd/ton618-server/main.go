@@ -56,6 +56,7 @@ func main() {
 	} else {
 		logger.Printf("email sign-in: off (%s)", why)
 	}
+	logger.Printf("github sign-in: %s (TON618_GITHUB_SIGNIN; off keeps the GitHub App for repositories and PRs)", cfg.GitHubSignIn)
 	if err := prepareSSOAuth(cfg, logger); err != nil {
 		logger.Fatalf("%v", err)
 	}
