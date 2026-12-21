@@ -11,10 +11,10 @@ import {
 } from "./pixel-faces";
 
 describe("PIXEL_FACES", () => {
-  test("groups the eight planets in orbital order, then eight deep space objects", () => {
+  test("groups the eight planets in orbital order, then eight other celestial objects", () => {
     expect(PIXEL_FACE_GROUPS.map(({ label, faces }) => [label, faces.map((f) => f.id)])).toEqual([
-      ["Solar System", ["mercury", "venus", "earth", "mars", "jupiter", "saturn", "uranus", "neptune"]],
-      ["Deep Space", ["black-hole", "spiral-galaxy", "nebula", "sun", "moon", "comet", "pulsar", "supernova"]],
+      ["Planets", ["mercury", "venus", "earth", "mars", "jupiter", "saturn", "uranus", "neptune"]],
+      ["Other celestial objects", ["black-hole", "spiral-galaxy", "nebula", "sun", "moon", "comet", "pulsar", "supernova"]],
     ]);
     expect(PIXEL_FACE_IDS).toEqual(PIXEL_FACES.map((f) => f.id));
     expect(new Set(PIXEL_FACE_IDS).size).toBe(16);

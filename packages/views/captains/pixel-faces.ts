@@ -198,7 +198,7 @@ const planets = [
   },
 ] as const satisfies readonly Sprite[];
 
-const deepSpace = [
+const otherObjects = [
   {
     id: "black-hole",
     label: "Black Hole",
@@ -404,8 +404,8 @@ function compileSprite(sprite: Sprite) {
 export type PixelFace = ReturnType<typeof compileSprite>;
 
 export const PIXEL_FACE_GROUPS = [
-  { label: "Solar System", faces: planets.map(compileSprite) },
-  { label: "Deep Space", faces: deepSpace.map(compileSprite) },
+  { label: "Planets", faces: planets.map(compileSprite) },
+  { label: "Other celestial objects", faces: otherObjects.map(compileSprite) },
 ];
 
 export const PIXEL_FACES: readonly PixelFace[] = PIXEL_FACE_GROUPS.flatMap((group) => group.faces);
@@ -414,7 +414,7 @@ export const PIXEL_FACE_IDS: readonly string[] = PIXEL_FACES.map((f) => f.id);
 const FACE_BY_ID = new Map(PIXEL_FACES.map((f) => [f.id, f] as const));
 
 // Keep saved IDs stable across catalog reordering. Only the picker writes new IDs.
-type CelestialId = (typeof planets | typeof deepSpace)[number]["id"];
+type CelestialId = (typeof planets | typeof otherObjects)[number]["id"];
 const legacyFaces: Record<string, CelestialId> = {
   visor: "black-hole",
   "twin-lens": "spiral-galaxy",
