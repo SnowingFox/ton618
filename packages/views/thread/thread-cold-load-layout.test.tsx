@@ -227,10 +227,16 @@ describe("Cold load decides the chat layout from the first frame (TON-345)", () 
     // Same column and insets as TranscriptList.
     expect(html).toContain("max-w-[var(--conversation-width,740px)]");
     expect(html).toContain("px-3 sm:px-5");
-    // Chat rows: avatar column grid, right-aligned own bubble, 77% bubble cap.
+    // Chat rows: avatar column grid, right-aligned own bubble, bubble caps of the live chat
+    // (92% on phones, 77% from sm) and its rhythm (TON-335): gap-1 pt-1 turns, 10px
+    // sender-change spacers before each captain row and each later turn's message.
     expect(html).toContain("grid-cols-[1.5rem_minmax(0,1fr)]");
     expect(html).toContain("rounded-br-md");
-    expect(html).toContain("max-w-[77%]");
+    expect(html).toContain("max-w-[92%]");
+    expect(html).toContain("sm:max-w-[77%]");
+    expect(html).toContain("flex flex-col gap-1 pt-1");
+    expect(html).not.toContain("gap-1.5 py-1");
+    expect((html.match(/h-2\.5 shrink-0/g) ?? []).length).toBe(5);
     expect(html).not.toContain('data-slot="turn-skeleton"');
     // L1: top-anchored like TranscriptList (pt-3 column, no justify-end), so a short chat's first
     // bubble does not jump from the bottom to the top when content arrives.
