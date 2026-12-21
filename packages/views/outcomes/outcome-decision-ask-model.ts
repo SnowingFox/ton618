@@ -229,6 +229,8 @@ const num = (ev: OutcomeEvent | undefined, k: string) =>
 export function budgetDecisionQa(
   ev: OutcomeEvent,
   request?: OutcomeEvent,
+  /** The schedule before this approval (`priorSchedules`), to tell a kept rate from a granted one. */
+  prior?: BudgetSchedule,
 ): { prompt: string; answer: string } | null {
   if (!isBudgetDecision(ev)) return null;
   let prompt = "Budget request";
@@ -238,21 +240,75 @@ export function budgetDecisionQa(
     prompt = `${who} asked for ${shape}${request.summary ? ` · ${request.summary}` : ""}`;
   }
   if (ev.kind === "budget_rejected") return { prompt, answer: budgetAnswer({ approve: false, asked: "", note: ev.summary }) };
-  // The approval event carries the resulting schedule: a one-time top-up keeps the existing rate
-  // (server: rec 0 → the budget's own). Only a rate the request asked for is part of the answer;
-  // a carried one is labelled as such (TON-341 L2).
-  const period = String(ev.data?.recurringPeriod ?? "");
-  const oneTime = num(ev, "oneTimeUsd") ?? 0;
-  const rate = num(ev, "recurringUsd") ?? 0;
-  const askedRate = num(ev, "askedRecurringUsd") ?? (request ? (num(request, "recurringUsd") ?? 0) : undefined);
-  const rateAsked = askedRate !== undefined && askedRate > 0;
-  const askedOne = num(ev, "askedOneTimeUsd") ?? oneTime;
-  const asked = formatBudgetShape(askedOne, rateAsked ? askedRate : undefined, period);
-  const granted = formatBudgetShape(oneTime, rateAsked ? rate : undefined, period);
-  let answer = budgetAnswer({ approve: true, asked, granted, note: ev.summary });
-  if (rate > 0 && !rateAsked) {
-    const carried = `${formatBudgetShape(0, rate, period)} ${askedRate === undefined ? "schedule" : "unchanged"}`;
-    answer = answer.replace(/^(Approved [^·]+?)( · |$)/, (_, head: string, tail: string) => `${head} · ${carried}${tail}`);
+  return { prompt, answer: budgetApprovalAnswer(ev, request, prior) };
+}
+
+/** `budgetDecisionQa` for every decision in `events`, paired with its request and prior schedule. */
+export function budgetDecisionQaFor(events: readonly OutcomeEvent[]): (ev: OutcomeEvent) => ReturnType<typeof budgetDecisionQa> {
+  const requestOf = pairBudgetDecisions(events);
+  const priorOf = priorSchedules(events);
+  return (ev) => budgetDecisionQa(ev, requestOf.get(ev.id), priorOf.get(ev.id));
+}
+
+/** A recurring schedule: the rate and its period ("" or "monthly" = per month). */
+export interface BudgetSchedule {
+  rate: number;
+  period: string;
+}
+
+/**
+ * The schedule in force before each budget approval (the previous approval's result; none before
+ * the first one), so a rate the server kept can be told apart from one the owner granted.
+ */
+export function priorSchedules(events: readonly OutcomeEvent[]): Map<string, BudgetSchedule> {
+  const out = new Map<string, BudgetSchedule>();
+  let current: BudgetSchedule = { rate: 0, period: "" };
+  const sorted = events.slice().sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  for (const ev of sorted) {
+    if (ev.kind !== "budget_approved") continue;
+    out.set(ev.id, current);
+    current = { rate: num(ev, "recurringUsd") ?? 0, period: String(ev.data?.recurringPeriod ?? "") };
   }
-  return { prompt, answer };
+  return out;
+}
+
+const isWeekly = (p: string) => p === "weekly";
+const sameSchedule = (a: BudgetSchedule, b: BudgetSchedule) => a.rate === b.rate && isWeekly(a.period) === isWeekly(b.period);
+
+/**
+ * "Approved …" for a budget_approved event (TON-341 review L2). Two separate things: what was
+ * ASKED, always in the request's own period, and the RESULTING schedule the event carries. The
+ * server keeps the previous rate and period when the owner sets recurring to 0, or when a one-time
+ * top-up asked for none; a kept rate follows the answer ("· $8/wk unchanged"), a dropped ask reads
+ * "· no recurring", and only a rate in the asked period that is not the kept one reads as granted.
+ * Without the paired request the asked cadence is unknown and never inferred ("· $8/mo schedule").
+ */
+function budgetApprovalAnswer(ev: OutcomeEvent, request?: OutcomeEvent, prior?: BudgetSchedule): string {
+  const oneTime = num(ev, "oneTimeUsd") ?? 0;
+  const result: BudgetSchedule = { rate: num(ev, "recurringUsd") ?? 0, period: String(ev.data?.recurringPeriod ?? "") };
+  const askedOne = num(ev, "askedOneTimeUsd") ?? oneTime;
+  const ask: BudgetSchedule | null = request
+    ? { rate: num(ev, "askedRecurringUsd") ?? num(request, "recurringUsd") ?? 0, period: String(request.data?.recurringPeriod ?? "") }
+    : null;
+  const rateWasAsked = ask ? ask.rate > 0 : (num(ev, "askedRecurringUsd") ?? 0) > 0;
+  let granted = false;
+  let schedule = "";
+  if (result.rate === 0) {
+    schedule = rateWasAsked ? "no recurring" : "";
+  } else if (!ask) {
+    schedule = `${formatBudgetShape(0, result.rate, result.period)} schedule`;
+  } else if (ask.rate > 0 && isWeekly(ask.period) === isWeekly(result.period) && !(prior && sameSchedule(prior, result) && result.rate !== ask.rate)) {
+    // A rate in the asked period, unless it is exactly the schedule kept from before (an override to 0).
+    granted = true;
+  } else {
+    schedule = `${formatBudgetShape(0, result.rate, result.period)} unchanged`;
+  }
+  const asked = formatBudgetShape(askedOne, ask && ask.rate > 0 ? ask.rate : undefined, ask?.period);
+  const answer = budgetAnswer({
+    approve: true,
+    asked,
+    granted: formatBudgetShape(oneTime, granted ? result.rate : undefined, ask?.period),
+    note: ev.summary,
+  });
+  return schedule ? answer.replace(/^(Approved [^·“]+?)( · |$)/, (_, head: string, tail: string) => `${head} · ${schedule}${tail}`) : answer;
 }

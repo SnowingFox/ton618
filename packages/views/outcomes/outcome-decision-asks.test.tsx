@@ -10,6 +10,7 @@ import {
   outcomeAskToQuestionBlock,
   outcomeDecisionAsks,
   pairBudgetDecisions,
+  priorSchedules,
   resolvedOutcomeAskBlock,
 } from "./outcome-decision-ask-model";
 import { activityRows } from "./outcome-detail";
@@ -191,6 +192,48 @@ describe("outcome decision asks (TON-341)", () => {
     expect(budgetDecisionQa(newRate[1]!, newRate[0])?.answer).toBe("Approved $5 + $10/mo");
     // Without the request (outside the loaded events) a rate is never claimed as newly granted.
     expect(budgetDecisionQa(topUp[1]!)?.answer).toBe("Approved $5 · $8/mo schedule");
+
+    // Review v2 L2: the ask keeps its own period; the resulting schedule is described separately.
+    // $5 + $10/wk asked, recurring set to 0, no prior schedule: the server event has rec 0, no period.
+    const zeroNoPrior = [
+      ev("z1", "budget_requested", "2026-12-22T09:00:00Z", { actorKind: "bot", actorName: "Nora", data: { oneTimeUsd: 5, recurringUsd: 10, recurringPeriod: "weekly" } }),
+      ev("z2", "budget_approved", "2026-12-22T09:01:00Z", { actorName: "Local Owner", data: { oneTimeUsd: 5, recurringUsd: 0, recurringPeriod: "", askedOneTimeUsd: 5, askedRecurringUsd: 10 } }),
+    ];
+    expect(budgetDecisionQa(zeroNoPrior[1]!, zeroNoPrior[0])).toEqual({
+      prompt: "Nora asked for $5 + $10/wk",
+      answer: "Approved $5 of $5 + $10/wk asked · no recurring",
+    });
+    // $5 + $10/mo asked, recurring set to 0, a prior $8/wk schedule kept: never "approved $8/wk".
+    const zeroKeepsPrior = [
+      ev("k1", "budget_requested", "2026-12-22T10:00:00Z", { actorKind: "bot", actorName: "Nora", data: { oneTimeUsd: 5, recurringUsd: 10, recurringPeriod: "monthly" } }),
+      ev("k2", "budget_approved", "2026-12-22T10:01:00Z", { actorName: "Local Owner", data: { oneTimeUsd: 5, recurringUsd: 8, recurringPeriod: "weekly", askedOneTimeUsd: 5, askedRecurringUsd: 10 } }),
+    ];
+    expect(budgetDecisionQa(zeroKeepsPrior[1]!, zeroKeepsPrior[0])).toEqual({
+      prompt: "Nora asked for $5 + $10/mo",
+      answer: "Approved $5 of $5 + $10/mo asked · $8/wk unchanged",
+    });
+    // A changed rate in the request's own period reads as granted, in that period.
+    const weeklyChanged = [
+      ev("w1", "budget_requested", "2026-12-22T11:00:00Z", { actorKind: "bot", actorName: "Nora", data: { oneTimeUsd: 5, recurringUsd: 10, recurringPeriod: "weekly" } }),
+      ev("w2", "budget_approved", "2026-12-22T11:01:00Z", { actorName: "Local Owner", data: { oneTimeUsd: 5, recurringUsd: 4, recurringPeriod: "weekly", askedOneTimeUsd: 5, askedRecurringUsd: 10 } }),
+    ];
+    expect(budgetDecisionQa(weeklyChanged[1]!, weeklyChanged[0])?.answer).toBe("Approved $5 + $4/wk of $5 + $10/wk asked");
+    // Same period, recurring set to 0, a prior $8/mo kept: the previous approval tells it apart.
+    const samePeriodKept = [
+      ev("s0", "budget_approved", "2026-12-22T08:00:00Z", { actorName: "Local Owner", data: { oneTimeUsd: 20, recurringUsd: 8, recurringPeriod: "monthly" } }),
+      ev("s1", "budget_requested", "2026-12-22T12:00:00Z", { actorKind: "bot", actorName: "Nora", data: { oneTimeUsd: 5, recurringUsd: 10, recurringPeriod: "monthly" } }),
+      ev("s2", "budget_approved", "2026-12-22T12:01:00Z", { actorName: "Local Owner", data: { oneTimeUsd: 5, recurringUsd: 8, recurringPeriod: "monthly", askedOneTimeUsd: 5, askedRecurringUsd: 10 } }),
+    ];
+    const prior = priorSchedules(samePeriodKept);
+    expect(prior.get("s0")).toEqual({ rate: 0, period: "" });
+    expect(budgetDecisionQa(samePeriodKept[2]!, samePeriodKept[1], prior.get("s2"))?.answer).toBe(
+      "Approved $5 of $5 + $10/mo asked · $8/mo unchanged",
+    );
+    // Through the Activity rows the same pairing and prior apply.
+    const rowsKept = activityRows(samePeriodKept.slice().reverse(), outcome({ status: "running" }, { approved: true }), []);
+    expect(rowsKept.find((r) => r.id === "s2")?.answered?.answer).toBe("Approved $5 of $5 + $10/mo asked · $8/mo unchanged");
+    // Without the paired request, the asked rate's period is unknown: no requested cadence is invented.
+    expect(budgetDecisionQa(zeroNoPrior[1]!)?.answer).toBe("Approved $5 · no recurring");
 
     const rows = activityRows(events.slice().reverse(), outcome({ status: "running" }, { approved: true }), []);
     const approved = rows.find((r) => r.id === "e2");

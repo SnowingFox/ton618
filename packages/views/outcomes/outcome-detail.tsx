@@ -59,7 +59,7 @@ import type { IssueTabRef } from "../workspace-panel/workspace-panel-store";
 import { StatusDot } from "./outcome-card";
 import { InlineCodeText } from "./outcome-action-card";
 import { OutcomeAnsweredRow, OutcomeDecisionCards } from "./outcome-decision-asks";
-import { budgetDecisionQa, pairBudgetDecisions } from "./outcome-decision-ask-model";
+import { budgetDecisionQaFor } from "./outcome-decision-ask-model";
 import { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
 import {
   budgetLeftFraction,
@@ -616,7 +616,7 @@ export function activityRows(
   allEvents: readonly OutcomeEvent[] = events,
 ): ActivityRow[] {
   const unit = outcome.unit;
-  const requestOf = pairBudgetDecisions(allEvents);
+  const qaOf = budgetDecisionQaFor(allEvents);
   const byId = new Map(readings.map((r) => [r.id, r]));
   const sorted = readings.slice().sort((a, b) => Date.parse(a.measuredAt) - Date.parse(b.measuredAt));
   const prevOf = (value: number, at: string) => {
@@ -695,7 +695,7 @@ export function activityRows(
           };
         case "budget_approved":
         case "budget_rejected": {
-          const qa = budgetDecisionQa(ev, requestOf.get(ev.id));
+          const qa = qaOf(ev);
           const answered = qa ? { actorKind: ev.actorKind, actorName: who(ev), ...qa } : undefined;
           if (ev.kind === "budget_rejected") {
             return { ...base, answered, icon: CircleX, text: <>{who(ev)} declined the budget{ev.summary ? ` · “${ev.summary}”` : ""}</> };
