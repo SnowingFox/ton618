@@ -14,6 +14,7 @@ import {
   getWorkspacePanelStore,
   useThreadWorkspacePanelState,
   type PendingNeedsYou,
+  type WorkspacePanelDefaults,
 } from "../workspace-panel";
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
 import type { ActivitySummary, ActivityTab } from "./activity-tray";
@@ -28,7 +29,7 @@ export interface UseThreadDocksParams {
   thread: Thread | undefined;
   stream: ThreadStreamState | undefined;
   isBot: boolean;
-  panelDefaults: { isBot: boolean; hasProject: boolean };
+  panelDefaults: WorkspacePanelDefaults;
   layoutMode: SideSheetPresentation;
   activitySummary: ActivitySummary;
   crew: readonly Thread[] | undefined;

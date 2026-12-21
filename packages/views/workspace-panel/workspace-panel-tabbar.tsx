@@ -3,6 +3,7 @@ import {
   BookMarked,
   Bot,
   CalendarClock,
+  Check,
   ChevronLeft,
   CircleDot,
   Cloud,
@@ -109,16 +110,8 @@ const PREVIEW_MENU_META = { label: "Preview", Icon: Globe };
 const SHELL_MENU_META = { label: "Shell", Icon: SquareTerminal };
 const DESKTOP_MENU_META = { label: "Desktop", Icon: Monitor };
 
-/** Tabs never closed from the strip: the resident ones (plus Issues, resident when shown). */
-const NON_CLOSABLE_TABS: readonly string[] = [
-  "overview",
-  "flows",
-  "outcomes",
-  "issues",
-  "drive",
-  "memory",
-  "integrations",
-];
+/** Only Overview is pinned and cannot be closed from the strip (TON-320). */
+const PINNED_TAB: WorkspacePanelTab = "overview";
 
 /** Space kept beside a tab scrolled into view, so it clears the strip's edge fade. */
 const TAB_SCROLL_MARGIN = 24;
@@ -126,6 +119,7 @@ const TAB_SCROLL_MARGIN = 24;
 export interface WorkspacePanelTabBarProps {
   threadId: string;
   isBot: boolean;
+  isWorkstream?: boolean;
   isFullscreen: boolean;
   presentation: SideSheetPresentation;
   visibleTabs: readonly WorkspacePanelTabId[];
@@ -162,6 +156,7 @@ export interface WorkspacePanelTabBarProps {
 export function WorkspacePanelTabBar({
   threadId,
   isBot,
+  isWorkstream = false,
   isFullscreen,
   presentation,
   visibleTabs,
@@ -198,8 +193,10 @@ export function WorkspacePanelTabBar({
 
   const menuGroups = panelAddMenuGroups({
     isBot,
+    isWorkstream,
     visibleTabs,
     openIssueCount,
+    integrationAttention,
     subagentCount,
     openPRCount,
     changedCount,
@@ -285,7 +282,7 @@ export function WorkspacePanelTabBar({
               shellLabel ??
               (desktopRef ? "Desktop" : previewRef ? "Preview" : sideRef ? "Side thread" : "Tab");
             const selected = activeTab === tab;
-            const closeable = !NON_CLOSABLE_TABS.includes(tab);
+            const closeable = tab !== PINNED_TAB;
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
             const iconClass = cn(
@@ -458,6 +455,7 @@ export function WorkspacePanelTabBar({
                       key={entry.id}
                       data-page={entry.id}
                       data-group={group.id}
+                      data-open={entry.open ? "true" : undefined}
                       onClick={() => handleOpenPage(entry.id)}
                     >
                       <Icon aria-hidden />
@@ -466,6 +464,13 @@ export function WorkspacePanelTabBar({
                       </span>
                       {entry.count !== undefined && (
                         <DropdownMenuShortcut>{entry.count}</DropdownMenuShortcut>
+                      )}
+                      {entry.open && (
+                        <Check
+                          data-slot="wtab-menu-open"
+                          className="size-3.5 shrink-0 text-muted-foreground-2"
+                          aria-hidden
+                        />
                       )}
                     </DropdownMenuItem>
                   );

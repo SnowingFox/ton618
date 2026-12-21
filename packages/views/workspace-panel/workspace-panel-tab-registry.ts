@@ -27,25 +27,70 @@ export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "automations",
 ];
 
+/** Captain tabs that do not exist on workstreams (TON-228). */
+export const WORKSTREAM_EXCLUDED_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
+  "outcomes",
+  "integrations",
+];
+
+/** Initial open tabs for a personal captain panel (only Overview is pinned; the rest are closable). */
+export const DEFAULT_CAPTAIN_PANEL_TABS: readonly WorkspacePanelTab[] = [
+  "overview",
+  "flows",
+  "outcomes",
+  "issues",
+  "drive",
+  "memory",
+  "integrations",
+];
+
+/** Initial open tabs for a workstream panel (only Overview is pinned; the rest are closable). */
+export const DEFAULT_WORKSTREAM_PANEL_TABS: readonly WorkspacePanelTab[] = [
+  "overview",
+  "flows",
+  "issues",
+  "drive",
+  "memory",
+];
+
 export function isBotOnlyWorkspacePanelTab(tab: string): boolean {
   return (BOT_ONLY_WORKSPACE_PANEL_TABS as readonly string[]).includes(tab);
 }
 
+export function isWorkstreamExcludedWorkspacePanelTab(tab: string): boolean {
+  return (WORKSTREAM_EXCLUDED_WORKSPACE_PANEL_TABS as readonly string[]).includes(tab);
+}
+
 /**
- * Resident tabs are always first, even for saved layouts predating them: Overview, Flows,
- * Outcomes, Issues, Drive, Memory, then an open Subagent tab (it ranks above Integrations), then Integrations
- * (TON-176: Outcomes is resident; TON-222: Drive is resident; TON-245: Memory is resident on captains & workstreams).
+ * Visible panel tabs for the strip: only Overview is pinned first. Every other tab reflects
+ * `tabs` (the thread's open tabs) without re-injecting tabs the user closed (TON-320).
+ * Non-bot threads drop bot-only tabs; workstreams drop Outcomes and Integrations.
  */
 export function visiblePanelTabs(
   tabs: readonly WorkspacePanelTabId[],
   isBot: boolean,
   isWorkstream = false,
 ): WorkspacePanelTabId[] {
-  if (!isBot) return tabs.filter((tab) => !isBotOnlyWorkspacePanelTab(tab));
-  const resident: WorkspacePanelTabId[] = tabs.includes("subagent")
-    ? ["overview", "flows", "outcomes", "issues", "drive", "memory", "subagent", "integrations"]
-    : ["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"];
-  // A workstream (TON-228) keeps only the core collaboration tabs.
-  const own = isWorkstream ? resident.filter((tab) => tab !== "outcomes" && tab !== "integrations") : resident;
-  return [...own, ...tabs.filter((tab) => !resident.includes(tab))];
+  const out: WorkspacePanelTabId[] = ["overview"];
+  for (const tab of tabs) {
+    if (tab === "overview" || out.includes(tab)) continue;
+    if (!isBot && isBotOnlyWorkspacePanelTab(tab)) continue;
+    if (isBot && isWorkstream && isWorkstreamExcludedWorkspacePanelTab(tab)) continue;
+    out.push(tab);
+  }
+  return out;
+}
+
+/**
+ * Migrate v1 persisted captain layouts (where Flows/Outcomes/Issues/Drive/Memory/Integrations
+ * were force-injected by `visiblePanelTabs`) to explicit v2 `openTabs`, keeping existing users'
+ * tabs open until they close them.
+ */
+export function seedLegacyCaptainOpenTabs(
+  tabs: readonly WorkspacePanelTabId[],
+): WorkspacePanelTabId[] {
+  const extras = tabs.filter(
+    (tab) => !(DEFAULT_CAPTAIN_PANEL_TABS as readonly string[]).includes(tab),
+  );
+  return [...DEFAULT_CAPTAIN_PANEL_TABS, ...extras];
 }

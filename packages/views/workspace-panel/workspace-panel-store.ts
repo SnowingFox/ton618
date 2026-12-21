@@ -4,10 +4,24 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { createStore } from "zustand/vanilla";
 import {
   BOT_ONLY_WORKSPACE_PANEL_TABS,
+  DEFAULT_CAPTAIN_PANEL_TABS,
+  DEFAULT_WORKSTREAM_PANEL_TABS,
+  WORKSTREAM_EXCLUDED_WORKSPACE_PANEL_TABS,
   WORKSPACE_PANEL_TABS,
   isBotOnlyWorkspacePanelTab,
+  isWorkstreamExcludedWorkspacePanelTab,
   visiblePanelTabs,
 } from "./workspace-panel-tab-registry";
+import {
+  WORKSPACE_PANEL_PERSIST_KEY,
+  WORKSPACE_PANEL_PERSIST_MAX_ENTRIES,
+  WORKSPACE_PANEL_PERSIST_VERSION,
+  migratePersistedWorkspacePanel,
+  partializeWorkspacePanelState,
+  sanitizePersistedWorkspacePanel,
+  type PersistedWorkspacePanelState,
+  type PersistedWorkspacePanelThreadState,
+} from "./workspace-panel-persistence";
 import {
   deviceShellTabId,
   isShellTabId,
@@ -21,8 +35,18 @@ import {
 
 export {
   BOT_ONLY_WORKSPACE_PANEL_TABS,
+  DEFAULT_CAPTAIN_PANEL_TABS,
+  DEFAULT_WORKSTREAM_PANEL_TABS,
+  WORKSTREAM_EXCLUDED_WORKSPACE_PANEL_TABS,
+  WORKSPACE_PANEL_PERSIST_KEY,
+  WORKSPACE_PANEL_PERSIST_MAX_ENTRIES,
+  WORKSPACE_PANEL_PERSIST_VERSION,
   WORKSPACE_PANEL_TABS,
   isBotOnlyWorkspacePanelTab,
+  isWorkstreamExcludedWorkspacePanelTab,
+  migratePersistedWorkspacePanel,
+  partializeWorkspacePanelState,
+  sanitizePersistedWorkspacePanel,
   visiblePanelTabs,
   deviceShellTabId,
   isShellTabId,
@@ -30,6 +54,8 @@ export {
   parseShellTabId,
   shellTabId,
   type ParsedShellTabId,
+  type PersistedWorkspacePanelState,
+  type PersistedWorkspacePanelThreadState,
   type ShellTabId,
 };
 
@@ -102,34 +128,10 @@ export type WorkspacePanelTabId =
   | DesktopTabId
   | PreviewTabId;
 
-/** Most bots whose panel tabs are remembered across reloads. */
-export const WORKSPACE_PANEL_PERSIST_MAX_ENTRIES = 200;
-
-export const WORKSPACE_PANEL_PERSIST_KEY = "ton618.workspace-panel";
-
-function isWorkspacePanelTab(tab: unknown): tab is WorkspacePanelTab {
-  return (
-    typeof tab === "string" &&
-    (WORKSPACE_PANEL_TABS as readonly string[]).includes(tab)
-  );
-}
-
-function isWorkspacePanelTabId(tab: unknown): tab is WorkspacePanelTabId {
-  return (
-    typeof tab === "string" &&
-    (isWorkspacePanelTab(tab) ||
-      (isIssueTabId(tab) && tab.trim() === tab) ||
-      (isSideTabId(tab) && tab.trim() === tab) ||
-      (isFlowTabId(tab) && tab.trim() === tab) ||
-      (isShellTabId(tab) && tab.trim() === tab && parseShellTabId(tab) !== null) ||
-      (isDesktopTabId(tab) && tab.trim() === tab) ||
-      (isPreviewTabId(tab) && tab.trim() === tab))
-  );
-}
-
 export interface WorkspacePanelDefaults {
   isBot?: boolean;
   hasProject?: boolean;
+  isWorkstream?: boolean;
 }
 
 export interface WorkspacePanelThreadState {
@@ -144,28 +146,40 @@ export interface WorkspacePanelThreadState {
   isBot?: boolean;
 }
 
-export const DEFAULT_WORKSPACE_PANEL_WITH_ISSUES: WorkspacePanelThreadState = {
-  activeTab: "overview",
-  openTabs: ["overview", "issues"],
-  activeSubagentTaskId: null,
-  focusedIssueId: null,
-  focusedBotFilePath: null,
-  focusedWorkspaceDir: null,
-};
+function makeDefaultPanelState(
+  openTabs: readonly WorkspacePanelTabId[],
+): WorkspacePanelThreadState {
+  return {
+    activeTab: "overview",
+    openTabs: [...openTabs],
+    activeSubagentTaskId: null,
+    focusedIssueId: null,
+    focusedBotFilePath: null,
+    focusedWorkspaceDir: null,
+  };
+}
 
-export const DEFAULT_WORKSPACE_PANEL_MINIMAL: WorkspacePanelThreadState = {
-  activeTab: "overview",
-  openTabs: ["overview"],
-  activeSubagentTaskId: null,
-  focusedIssueId: null,
-  focusedBotFilePath: null,
-  focusedWorkspaceDir: null,
-};
+export const DEFAULT_WORKSPACE_PANEL_CAPTAIN: WorkspacePanelThreadState =
+  makeDefaultPanelState(DEFAULT_CAPTAIN_PANEL_TABS);
+
+export const DEFAULT_WORKSPACE_PANEL_WORKSTREAM: WorkspacePanelThreadState =
+  makeDefaultPanelState(DEFAULT_WORKSTREAM_PANEL_TABS);
+
+export const DEFAULT_WORKSPACE_PANEL_WITH_ISSUES: WorkspacePanelThreadState =
+  makeDefaultPanelState(["overview", "issues"]);
+
+export const DEFAULT_WORKSPACE_PANEL_MINIMAL: WorkspacePanelThreadState =
+  makeDefaultPanelState(["overview"]);
 
 export function defaultWorkspacePanelState(
   defaults?: WorkspacePanelDefaults,
 ): WorkspacePanelThreadState {
-  if (defaults?.isBot || defaults?.hasProject) {
+  if (defaults?.isBot) {
+    return defaults.isWorkstream
+      ? DEFAULT_WORKSPACE_PANEL_WORKSTREAM
+      : DEFAULT_WORKSPACE_PANEL_CAPTAIN;
+  }
+  if (defaults?.hasProject) {
     return DEFAULT_WORKSPACE_PANEL_WITH_ISSUES;
   }
   return DEFAULT_WORKSPACE_PANEL_MINIMAL;
@@ -203,16 +217,24 @@ export function setActiveWorkspacePanelTabState(
 export function closeWorkspacePanelTabState(
   prev: WorkspacePanelThreadState,
   tab: WorkspacePanelTabId,
+  defaults?: WorkspacePanelDefaults,
 ): WorkspacePanelThreadState {
-  if (tab === "overview" || tab === "integrations" || tab === "flows" || tab === "outcomes" || tab === "drive" || tab === "memory") return prev;
-  const idx = prev.openTabs.indexOf(tab);
+  if (tab === "overview") return prev;
+  const sourceTabs = defaults
+    ? visiblePanelTabs(
+        prev.openTabs,
+        defaults.isBot ?? Boolean(prev.isBot),
+        Boolean(defaults.isWorkstream),
+      )
+    : prev.openTabs;
+  const idx = sourceTabs.indexOf(tab);
   if (idx === -1) return prev;
-  const nextTabs = prev.openTabs.filter((item) => item !== tab);
+  const nextTabs = sourceTabs.filter((item) => item !== tab);
   if (nextTabs.length === 0) {
     nextTabs.push("overview");
   }
   let nextActive = prev.activeTab;
-  if (prev.activeTab === tab) {
+  if (prev.activeTab === tab || !nextTabs.includes(nextActive)) {
     const fallbackIdx = Math.max(0, Math.min(idx - 1, nextTabs.length - 1));
     nextActive = nextTabs[fallbackIdx] ?? "overview";
   }
@@ -223,6 +245,7 @@ export function closeWorkspacePanelTabState(
     ...(tab === "subagent" ? { activeSubagentTaskId: null } : {}),
     ...(tab === "issues" ? { focusedIssueId: null } : {}),
     ...(tab === "files" ? { focusedBotFilePath: null } : {}),
+    ...(tab === "drive" ? { focusedDrivePath: null } : {}),
   };
 }
 
@@ -312,10 +335,11 @@ export function openIssueTabState(
 export function closeIssueTabState(
   prev: WorkspacePanelThreadState,
   issueIdOrCode: string,
+  defaults?: WorkspacePanelDefaults,
 ): WorkspacePanelThreadState {
   const clean = issueIdOrCode.trim();
   if (!clean) return prev;
-  return closeWorkspacePanelTabState(prev, issueTabId(clean));
+  return closeWorkspacePanelTabState(prev, issueTabId(clean), defaults);
 }
 
 export function openSideTabState(
@@ -330,13 +354,14 @@ export function openSideTabState(
 export function closeSideTabState(
   prev: WorkspacePanelThreadState,
   sideId: string,
+  defaults?: WorkspacePanelDefaults,
 ): WorkspacePanelThreadState {
   const clean = sideId.trim();
   if (!clean) return prev;
-  return closeWorkspacePanelTabState(prev, sideTabId(clean));
+  return closeWorkspacePanelTabState(prev, sideTabId(clean), defaults);
 }
 
-/** Open a flow as its own tab (after the resident tabs, in opening order). */
+/** Open a flow as its own tab (after the open tabs, in opening order). */
 export function openFlowTabState(
   prev: WorkspacePanelThreadState,
   flowIdOrCode: string,
@@ -349,10 +374,11 @@ export function openFlowTabState(
 export function closeFlowTabState(
   prev: WorkspacePanelThreadState,
   flowIdOrCode: string,
+  defaults?: WorkspacePanelDefaults,
 ): WorkspacePanelThreadState {
   const clean = flowIdOrCode.trim();
   if (!clean) return prev;
-  return closeWorkspacePanelTabState(prev, flowTabId(clean));
+  return closeWorkspacePanelTabState(prev, flowTabId(clean), defaults);
 }
 
 /** Open a new interactive cloud shell tab (supports multiple concurrent shells on one sandbox). */
@@ -400,8 +426,9 @@ export function replaceShellTabState(
 export function closeShellTabState(
   prev: WorkspacePanelThreadState,
   tabId: ShellTabId,
+  defaults?: WorkspacePanelDefaults,
 ): WorkspacePanelThreadState {
-  return closeWorkspacePanelTabState(prev, tabId);
+  return closeWorkspacePanelTabState(prev, tabId, defaults);
 }
 
 /**
@@ -452,10 +479,11 @@ export function replaceDesktopTabState(
 export function closeDesktopTabState(
   prev: WorkspacePanelThreadState,
   sandboxId: string,
+  defaults?: WorkspacePanelDefaults,
 ): WorkspacePanelThreadState {
   const clean = sandboxId.trim();
   if (!clean) return prev;
-  return closeWorkspacePanelTabState(prev, desktopTabId(clean));
+  return closeWorkspacePanelTabState(prev, desktopTabId(clean), defaults);
 }
 
 /** Kept for callers: opening an issue now opens its own tab. */
@@ -539,96 +567,6 @@ export function setFocusedWorkspaceDirState(
   const clean = dir?.trim() || null;
   if (prev.focusedWorkspaceDir === clean) return prev;
   return { ...prev, focusedWorkspaceDir: clean };
-}
-
-/* -------------------------------------------------------------------------- */
-/* Persistence (bot entries only)                                             */
-/* -------------------------------------------------------------------------- */
-
-export interface PersistedWorkspacePanelThreadState {
-  activeTab: WorkspacePanelTabId;
-  openTabs: WorkspacePanelTabId[];
-  isBot: true;
-  focusedBotFilePath?: string | null;
-}
-
-export interface PersistedWorkspacePanelState {
-  byThread: Record<string, PersistedWorkspacePanelThreadState>;
-}
-
-/**
- * What is written to storage: bot entries only, without transient focus state, capped
- * to the most recently updated 200 (insertion order is recency).
- */
-export function partializeWorkspacePanelState(
-  byThread: Record<string, WorkspacePanelThreadState>,
-): PersistedWorkspacePanelState {
-  const botEntries = Object.entries(byThread).filter(([, entry]) => entry?.isBot);
-  const kept = botEntries.slice(
-    Math.max(0, botEntries.length - WORKSPACE_PANEL_PERSIST_MAX_ENTRIES),
-  );
-  const out: Record<string, PersistedWorkspacePanelThreadState> = {};
-  for (const [threadId, entry] of kept) {
-    out[threadId] = {
-      activeTab: entry.activeTab,
-      openTabs: [...entry.openTabs],
-      isBot: true,
-      ...(entry.focusedBotFilePath
-        ? { focusedBotFilePath: entry.focusedBotFilePath }
-        : {}),
-    };
-  }
-  return { byThread: out };
-}
-
-function sanitizePersistedEntry(value: unknown): WorkspacePanelThreadState | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const raw = value as Record<string, unknown>;
-  if (!Array.isArray(raw.openTabs)) return null;
-  const tabs: WorkspacePanelTabId[] = ["overview"];
-  for (const tab of raw.openTabs) {
-    if (!isWorkspacePanelTabId(tab) || tabs.includes(tab)) continue;
-    // Drop ephemeral pending shell/desktop tabs on reload (the wake never completed).
-    if (isShellTabId(tab) && parseShellTabId(tab)?.pending) continue;
-    if (tab === desktopTabId(DESKTOP_PENDING_SANDBOX_ID)) continue;
-    tabs.push(tab);
-  }
-  const activeTab =
-    isWorkspacePanelTabId(raw.activeTab) && tabs.includes(raw.activeTab)
-      ? raw.activeTab
-      : "overview";
-  const focusedBotFilePath =
-    typeof raw.focusedBotFilePath === "string" && raw.focusedBotFilePath.trim()
-      ? raw.focusedBotFilePath
-      : null;
-  return {
-    activeTab,
-    openTabs: tabs,
-    activeSubagentTaskId: null,
-    focusedIssueId: null,
-    focusedBotFilePath,
-    focusedWorkspaceDir: null,
-    isBot: true,
-  };
-}
-
-/** Validates stored panel state: unknown tabs and malformed entries are dropped. */
-export function sanitizePersistedWorkspacePanel(
-  value: unknown,
-): Record<string, WorkspacePanelThreadState> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const byThread = (value as { byThread?: unknown }).byThread;
-  if (!byThread || typeof byThread !== "object" || Array.isArray(byThread)) return {};
-  const entries = Object.entries(byThread as Record<string, unknown>);
-  const out: Record<string, WorkspacePanelThreadState> = {};
-  for (const [threadId, raw] of entries.slice(
-    Math.max(0, entries.length - WORKSPACE_PANEL_PERSIST_MAX_ENTRIES),
-  )) {
-    if (!threadId) continue;
-    const entry = sanitizePersistedEntry(raw);
-    if (entry) out[threadId] = entry;
-  }
-  return out;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -798,7 +736,7 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
         openTab: (threadId, tab, defaults) =>
           updateThread(threadId, (cur) => openWorkspacePanelTabState(cur, tab), defaults),
         closeTab: (threadId, tab, defaults) =>
-          updateThread(threadId, (cur) => closeWorkspacePanelTabState(cur, tab), defaults),
+          updateThread(threadId, (cur) => closeWorkspacePanelTabState(cur, tab, defaults), defaults),
         openIssue: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => openIssueTabState(cur, issueIdOrCode), defaults),
         openIssueTab: (threadId, issueIdOrCode, defaults) =>
@@ -809,15 +747,15 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => replaceIssueTabState(cur, from, to), defaults);
         },
         closeIssueTab: (threadId, issueIdOrCode, defaults) =>
-          updateThread(threadId, (cur) => closeIssueTabState(cur, issueIdOrCode), defaults),
+          updateThread(threadId, (cur) => closeIssueTabState(cur, issueIdOrCode, defaults), defaults),
         openSideTab: (threadId, sideId, defaults) =>
           updateThread(threadId, (cur) => openSideTabState(cur, sideId), defaults),
         closeSideTab: (threadId, sideId, defaults) =>
-          updateThread(threadId, (cur) => closeSideTabState(cur, sideId), defaults),
+          updateThread(threadId, (cur) => closeSideTabState(cur, sideId, defaults), defaults),
         openFlowTab: (threadId, flowIdOrCode, defaults) =>
           updateThread(threadId, (cur) => openFlowTabState(cur, flowIdOrCode), defaults),
         closeFlowTab: (threadId, flowIdOrCode, defaults) =>
-          updateThread(threadId, (cur) => closeFlowTabState(cur, flowIdOrCode), defaults),
+          updateThread(threadId, (cur) => closeFlowTabState(cur, flowIdOrCode, defaults), defaults),
         openShellTab: (threadId, sandboxId, defaults) => {
           let opened: ShellTabId = nextShellTabId([], sandboxId);
           updateThread(
@@ -849,7 +787,7 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => replaceShellTabState(cur, fromTab, nextSandboxId), defaults);
         },
         closeShellTab: (threadId, tabId, defaults) =>
-          updateThread(threadId, (cur) => closeShellTabState(cur, tabId), defaults),
+          updateThread(threadId, (cur) => closeShellTabState(cur, tabId, defaults), defaults),
         openDesktopTab: (threadId, sandboxId, defaults) =>
           updateThread(threadId, (cur) => openDesktopTabState(cur, sandboxId), defaults),
         replaceDesktopTab: (threadId, from, to, defaults) => {
@@ -857,7 +795,7 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => replaceDesktopTabState(cur, from, to), defaults);
         },
         closeDesktopTab: (threadId, sandboxId, defaults) =>
-          updateThread(threadId, (cur) => closeDesktopTabState(cur, sandboxId), defaults),
+          updateThread(threadId, (cur) => closeDesktopTabState(cur, sandboxId, defaults), defaults),
         setFocusedIssue: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => setFocusedIssueState(cur, issueIdOrCode), defaults),
         openBotFile: (threadId, path, defaults) =>
@@ -886,10 +824,11 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
     },
     {
       name: WORKSPACE_PANEL_PERSIST_KEY,
-      version: 1,
+      version: WORKSPACE_PANEL_PERSIST_VERSION,
       storage: createJSONStorage(() => createCoreZustandStorage()),
       partialize: (state): PersistedWorkspacePanelState =>
         partializeWorkspacePanelState(state.byThread),
+      migrate: (persisted, version) => migratePersistedWorkspacePanel(persisted, version),
       merge: (persisted, current) => ({
         ...current,
         byThread: {
@@ -925,7 +864,8 @@ export function useThreadWorkspacePanelState(
 ): WorkspacePanelThreadState {
   const isBot = defaults?.isBot;
   const hasProject = defaults?.hasProject;
+  const isWorkstream = defaults?.isWorkstream;
   return useWorkspacePanelStore((store) =>
-    getThreadWorkspacePanelState(store.byThread, threadId, { isBot, hasProject }),
+    getThreadWorkspacePanelState(store.byThread, threadId, { isBot, hasProject, isWorkstream }),
   );
 }

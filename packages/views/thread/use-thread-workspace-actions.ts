@@ -22,6 +22,7 @@ import { useNavigation } from "../navigation";
 import {
   getWorkspacePanelStore,
   sideChatUploadAttachments,
+  type WorkspacePanelDefaults,
 } from "../workspace-panel";
 import {
   threadBrowserTabs,
@@ -40,7 +41,7 @@ export interface UseThreadWorkspaceActionsParams {
   readOnly: boolean;
   effectiveCwd: string | undefined;
   filesCwd: string | undefined;
-  panelDefaults: { isBot: boolean; hasProject: boolean };
+  panelDefaults: WorkspacePanelDefaults;
   attachments: readonly TurnAttachment[];
   subagentPanelActive: boolean;
   openWorkspacePanel: () => void;
