@@ -43,6 +43,7 @@ const FALLBACK: Record<string, { kind: ToolKind; display: ToolDisplay }> = {
   ton618carryover: { kind: "carryover", display: "quiet" },
   imageview: { kind: "image_view", display: "quiet" },
   schedulewakeup: { kind: "schedule", display: "quiet" },
+  ton618crewreply: { kind: "crew_reply", display: "hidden" },
 };
 
 /** The block's harness-neutral kind and display (server-stamped, or the name fallback). */

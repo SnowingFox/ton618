@@ -149,7 +149,7 @@ export function inboundPreviewText(message: InboundMessage): string {
 }
 
 /** The sending thread when it is a Captain (avatar, name, id), else undefined. */
-function useCaptainSender(message: InboundMessage) {
+export function useCaptainSender(message: InboundMessage) {
   const captains = useCaptains({ staleTime: 30_000 });
   const thread = useResolvedThreadRef(
     message.kind === "thread" ? message.threadId : undefined,

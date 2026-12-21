@@ -184,6 +184,8 @@ export interface TranscriptListProps {
    * resumes on next message", TON-204). Shown only while no turn runs.
    */
   cloudIdleLine?: React.ReactNode;
+  /** The transcript's last line (a captain's running crew, TON-349); the caller decides when. */
+  tailLine?: React.ReactNode;
   className?: string;
 }
 
@@ -207,6 +209,7 @@ export function TranscriptList({
   setupView,
   setupThread,
   cloudIdleLine,
+  tailLine,
   className,
 }: TranscriptListProps): React.JSX.Element {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -863,6 +866,7 @@ export function TranscriptList({
               {!threadBusy && cloudIdleLine && (
                 <div className="px-[var(--conversation-text-inset)] pt-1">{cloudIdleLine}</div>
               )}
+              {tailLine}
             </>
           )}
         </div>

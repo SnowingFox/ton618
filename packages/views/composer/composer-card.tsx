@@ -101,6 +101,8 @@ export interface ComposerCardProps {
    * quiet "Read-only" hint instead of the harness menu.
    */
   sideThread?: boolean;
+  /** The harness shows as fixed (no menu): a crew thread opened beside its captain (TON-349). */
+  harnessLocked?: boolean;
   /**
    * Render the context-window ring inside the composer toolbar. Defaults to `true` (used by side
    * threads and non-captain threads whose usage lives in the header); captains and workstreams
@@ -165,6 +167,7 @@ export function ComposerCard({
   onClearReplyTo,
   autoFocus = false,
   sideThread = false,
+  harnessLocked = false,
   showContextUsage = true,
   className,
 }: ComposerCardProps): React.JSX.Element {
@@ -633,6 +636,7 @@ export function ComposerCard({
         planActive={planActive}
         onExitPlanMode={menus.exitPlanMode}
         sideThread={sideThread}
+        harnessLocked={harnessLocked}
         harness={harness}
         target={target}
         onHarnessSelect={handleHarnessSelect}

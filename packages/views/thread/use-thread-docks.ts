@@ -167,6 +167,16 @@ export function useThreadDocks({
     closeRightPanel,
   ]);
 
+  // A crew thread opened from the captain chat (TON-349): a tab in the captain's right pane.
+  const crewPanel =
+    rightPanel?.kind === "crew" && rightPanel.threadId === threadId ? rightPanel : null;
+  React.useEffect(() => {
+    if (!crewPanel || !threadId) return;
+    getWorkspacePanelStore().openSideTab(threadId, crewPanel.crewId, panelDefaults);
+    openWorkspacePanel();
+    closeRightPanel();
+  }, [crewPanel, threadId, panelDefaults, openWorkspacePanel, closeRightPanel]);
+
   const activityTab: ActivityTab | null =
     rightPanel?.kind === "tasks" && rightPanel.threadId === threadId
       ? rightPanel.tab

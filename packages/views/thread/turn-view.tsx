@@ -36,6 +36,7 @@ import {
   isSilentCompletedChatTurn,
   isSilentReplyText,
 } from "./chat-silent-turn-model";
+import { CrewSteerLabels, CrewUpdateTurn, useCrewTurnView } from "./crew-update-turn";
 import { resolveInboundMessage } from "./inbound-message";
 import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./llm-error-notice";
 import { TurnRetryLine } from "./machine-turn-status";
@@ -382,6 +383,7 @@ export const TurnView = React.memo(function TurnView({
   );
   const blockKeysAtMount = useKeysAtMount(blocks.map((b) => b.id));
   const hasChronologicalSteers = segments.length > 1;
+  const crew = useCrewTurnView({ room, inbound: inboundMessage, turn, segments, blocks, chronological: hasChronologicalSteers, hasSetupView: Boolean(setupView) });
   // The first work group of the first segment (setup's settled row folds into it)
   const firstWorkChunkId = segments[0]?.chunks.find((c) => c.kind === "work")?.id;
   const hasAnyErrorBlock = React.useMemo(
@@ -679,10 +681,7 @@ export const TurnView = React.memo(function TurnView({
       onOpenDrivePath={handleOpenDrivePath}
     />
   );
-  // Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335).
-  const sendEnterKey = localSendIdFor(turn.id);
-
-  return (
+  const fullTurn = (
     <article
       data-slot="turn-view"
       data-turn-id={turn.id}
@@ -690,11 +689,12 @@ export const TurnView = React.memo(function TurnView({
       className={cn("flex flex-col", room ? "gap-1 pt-1" : "gap-2.5 py-3")}
     >
       {room && promptRow && <ChatRowGap prev={prevTail} next={promptRow} />}
-      <ChatSendEnter enterKey={sendEnterKey}>{userPrompt}</ChatSendEnter>
+      {/* Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335). */}
+      <ChatSendEnter enterKey={localSendIdFor(turn.id)}>{userPrompt}</ChatSendEnter>
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       {room ? (
-        segmentStream
+        <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
       ) : (
         <WorkstreamCaptainFrame room={null} meta={chatMeta}>
           {setupPreStreamNode}
@@ -705,4 +705,8 @@ export const TurnView = React.memo(function TurnView({
       )}
     </article>
   );
+  // Crew traffic in the captain chat is one update line, not a whole turn (TON-349); an error
+  // while drawing the line shows the full turn instead (review v5 M15).
+  if (crew.decision.draw && room && !isActiveTurn) return <CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} segments={segments} decision={crew.decision} isActiveTurn={isActiveTurn} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />;
+  return fullTurn;
 });

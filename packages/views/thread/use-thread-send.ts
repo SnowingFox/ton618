@@ -24,6 +24,7 @@ import { toast } from "@ton618/ui";
 import { isOfficialSelection } from "../billing/credits-model";
 import { useFundingGate, type FundingNeed } from "../billing/funding-sheet";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
+import { planRefusedMessage } from "./plan-send-refusal";
 
 export function errorCode(err: unknown): string | undefined {
   if (err && typeof err === "object" && "code" in err) {
@@ -127,6 +128,7 @@ export function useThreadSend({
       const targetThreadId = threadId;
       clearCloudThreadManuallySlept(detail?.thread.parentThreadId || targetThreadId);
       const composer = useComposerStore.getState();
+      const planComposerText = composer.draftsByThread[targetThreadId] ?? undefined;
 
       // Pre-send funding check for Cloud / official model turns.
       const currentTarget = targets.find((t) => t.id === detail?.thread.targetId);
@@ -213,6 +215,9 @@ export function useThreadSend({
           },
           // The send's motion bookkeeping settles in the hook, even if this view unmounts (TON-355).
           localSendId: tempTurnId ?? undefined,
+          optimisticId: tempTurnId ?? undefined,
+          // The exact draft, so a refused plan comes back verbatim (TON-349 v4 H2).
+          composerText: options.fromComposer ? planComposerText : undefined,
         },
         {
           onSuccess: (res) => {
@@ -268,6 +273,12 @@ export function useThreadSend({
             }
           },
           onError: (err) => {
+            // A refused plan request is restored as `/plan …` by the send hook itself (works
+            // after unmount too, TON-349 H2): never queued, steered or restored as plain text.
+            if (effectivePlanMode) {
+              toast.info(planRefusedMessage(err));
+              return;
+            }
             // A 409 continues as a /steer of the same send: carry its submission time over before
             // the placeholder goes away, so the fallback steer keeps its entrance (TON-355 L5).
             const fallbackSteerId =

@@ -45,6 +45,10 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 		return SendResult{}, err
 	}
 	input.Source = sendSource(ctx, input)
+	if isPlanInput(input) {
+		input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
+		return c.startPlanTurn(ctx, threadID, input)
+	}
 	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
 	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
 	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)

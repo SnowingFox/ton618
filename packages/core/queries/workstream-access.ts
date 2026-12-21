@@ -3,11 +3,17 @@ import type { Issue, IssueDetail, IssueGroups } from "../protocol/issues";
 import { cancelPanelIssueRefresh, schedulePanelIssueRefresh } from "./issue-panel";
 import type { WorkstreamCard } from "../protocol/workstreams";
 import { queryKeys } from "./query-key-factory";
+import { markThreadAccessUncertain, resetCrewReplies } from "./crew-replies";
 
 // An id-only sharing notification may mean the viewer was removed. A normal
 // invalidation would leave stale details visible after the refetch returns 404.
 // Reset affected queries immediately, including events keyed by code or UUID.
 export function resetThreadIssueAccess(client: QueryClient, id: string): void {
+  // Crew reply texts are access-scoped too (TON-349 H1): re-read the ones this thread is part of
+  // (as captain or crew). An id-only notice can't say more, so it never waits on a compare, and
+  // the thread's next snapshot re-reads them too, in case access was given back (M14).
+  markThreadAccessUncertain(client, id);
+  resetCrewReplies(client, id);
   const streams = client.getQueryData<WorkstreamCard[]>(queryKeys.workstreams.all);
   const room = streams?.find((item) => item.id === id) ??
     client.getQueryData<WorkstreamCard>(queryKeys.workstreams.detail(id));

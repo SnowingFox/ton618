@@ -52,3 +52,8 @@ type SessionOrigin struct {
 // ActionCardToolName is the synthetic tool_call that shows a decision card (outcome or
 // automation request) in a captain's transcript. Input: {domain, entityId, requestId, kind}.
 const ActionCardToolName = "ton618_action_card"
+
+// CrewReplyToolName is the synthetic tool_call that records what a captain told one of its crew
+// threads (TON-349). Input: {threadId, threadCode, title, via, text}. Hidden from steps and
+// carry-over; the captain chat's crew update line shows it as the captain's reply.
+const CrewReplyToolName = "ton618_crew_reply"

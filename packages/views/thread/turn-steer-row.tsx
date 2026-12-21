@@ -13,6 +13,8 @@ import {
   stripConnectorMetadata,
   type ChatPerson,
 } from "../workstreams/workstream-model";
+import { ThreadSteerRow } from "./captain-message-bubble";
+import { CrewSteerLabel } from "./crew-steer-label";
 import { legacySteerPresentation, steerPresentation } from "./coalesced-steer-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
@@ -95,8 +97,6 @@ function TurnSteerMessage({
   const rawSteerText = (steer.steerText || steer.text || "").trim();
   const steerCommand = isOutcomeCommand(steer.intent);
   const steerAttachments = steer.attachments ?? [];
-  if (!rawSteerText && steerAttachments.length === 0) return null;
-
   const animateSteer = isActiveTurn && !steerKeysAtMount.has(steer.id);
   const steerOrigin = room ? messageOrigin(steer.source) : undefined;
   const fromConnector = Boolean(room && steerOrigin?.via && chatSender);
@@ -112,11 +112,25 @@ function TurnSteerMessage({
           steer.source,
           steerAttachments.some((a) => a.kind === "file"),
         );
+  if (!rawSteerText && steerAttachments.length === 0) return null;
+  if (inboundSteer && !room && inboundSteer.kind === "thread") {
+    return (
+      <ThreadSteerRow
+        threadId={threadId}
+        message={inboundSteer}
+        steer={steer}
+        attachments={steerAttachments}
+        animate={animateSteer}
+        onOpenDrivePath={onOpenDrivePath}
+      />
+    );
+  }
 
   if (inboundSteer) {
     if (room) {
       return (
-        <div className="flex min-w-0 justify-end">
+        <div className="flex min-w-0 items-center justify-end gap-1.5">
+          <CrewSteerLabel steerBlockId={steer.id} />
           <div className="flex min-w-0 max-w-full justify-end sm:max-w-[85%]">
             <InboundMessageBubble
               message={inboundSteer}

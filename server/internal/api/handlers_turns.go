@@ -255,13 +255,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		Attachments: in.Attachments,
 		UserID:      callerUserID,
 		AutoWake:    true,
-		Source: &protocol.MessageSource{
-			Kind:       protocol.MessageSourceThread,
-			ThreadID:   sender.ID,
-			ThreadCode: strings.TrimSpace(sender.Code),
-			Title:      strings.TrimSpace(sender.Title),
-			IsBot:      sender.IsCaptain,
-		},
+		Source:      threadMessageSource(sender, target),
 	})
 	if err != nil {
 		switch {
@@ -278,6 +272,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		}
 		return
 	}
+	s.recordCaptainCrewReply(r, target, "tell", &res)
 	if res.Steer != nil {
 		writeJSON(w, http.StatusAccepted, struct {
 			Steered bool   `json:"steered"`
@@ -594,6 +589,8 @@ func writeSendTurnError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
 	case errors.Is(err, db.ErrQueueFull):
 		writeError(w, http.StatusTooManyRequests, "queue_full", err.Error())
+	case errors.Is(err, turn.ErrPlanNeedsIdle):
+		writeError(w, http.StatusConflict, "plan_needs_idle", err.Error())
 	case errors.Is(err, turn.ErrTurnAlreadyActive):
 		writeTurnBusy(w, err)
 	default:

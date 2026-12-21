@@ -45,6 +45,8 @@ export type ToolKind =
   | "schedule"
   /** A decision card ton618 adds to a captain's turn (outcome / automation request). */
   | "action_card"
+  /** What a captain told one of its crew threads (TON-349); hidden, read by the crew update line. */
+  | "crew_reply"
   | "other";
 
 /**

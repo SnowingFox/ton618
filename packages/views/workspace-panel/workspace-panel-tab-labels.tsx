@@ -1,5 +1,5 @@
 import * as React from "react";
-import { CircleDot, CornerDownRight, FileCode2, GitFork, Globe, Workflow } from "lucide-react";
+import { CircleDot, CornerDownRight, FileCode2, GitFork, Globe, MessagesSquare, Workflow } from "lucide-react";
 import {
   useFlow,
   useIssue,
@@ -127,6 +127,9 @@ function SideThreadTabLabel({ sideThreadId }: { sideThreadId: string }): React.J
     <span className="flex max-w-[160px] items-center gap-1.5" title={title}>
       {working ? (
         <DotGridLoader size={9} label="Working" className="shrink-0 text-foreground/75" />
+      ) : side?.captainId && !side.parentThreadId ? (
+        // A crew thread opened beside its captain (TON-349).
+        <MessagesSquare className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
       ) : (
         <GitFork className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
       )}

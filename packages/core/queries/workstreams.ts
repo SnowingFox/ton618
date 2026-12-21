@@ -17,6 +17,7 @@ import type {
 } from "../protocol/workstreams";
 import { queryKeys } from "./keys";
 import { resetThreadIssueAccess } from "./workstream-access";
+import { resetCrewReplies } from "./crew-replies";
 
 type QueryOptionOverrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
   UseQueryOptions<TData, Error, TData, TQueryKey>,
@@ -91,6 +92,7 @@ export function useSetWorkstreamMembers() {
     onSuccess: (detail) => {
       queryClient.setQueryData(queryKeys.workstreams.detail(detail.id), detail);
       invalidateWorkstreams(queryClient, detail.id);
+      resetCrewReplies(queryClient);
     },
   });
 }

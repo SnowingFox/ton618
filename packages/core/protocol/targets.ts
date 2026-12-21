@@ -791,6 +791,8 @@ export interface MessageSource {
   title?: string;
   /** thread: the sender is a Captain. */
   isBot?: boolean;
+  /** thread: "captain" = the receiving crew's own captain (TON-349). */
+  relation?: string;
   /** issue_comment */
   issueCode?: string;
   issueStatus?: string;
