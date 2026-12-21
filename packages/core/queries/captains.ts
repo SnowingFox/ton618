@@ -145,6 +145,24 @@ export function useReleaseCaptainCrew() {
   });
 }
 
+/**
+ * One Captain's card by id (GET /api/bots/{id}). The Captains list only covers the busiest
+ * threads, so forms that edit a Captain missing from it load the card on its own (TON-333).
+ */
+export function useBotCard(
+  botId: string | null | undefined,
+  options?: QueryOptionOverrides<CaptainCard, ReturnType<typeof queryKeys.bots.card>>,
+) {
+  const api = useApi();
+  return useQuery({
+    retry: false,
+    ...options,
+    queryKey: queryKeys.bots.card(botId ?? ""),
+    queryFn: ({ signal }) => api.getBot(botId ?? "", signal),
+    enabled: combineEnabled(Boolean(botId), options?.enabled),
+  });
+}
+
 /** A bot's SOUL.md (read from its home on its target). */
 export function useBotSoul(
   botId: string | null | undefined,

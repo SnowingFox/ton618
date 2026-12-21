@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   MAX_CONCURRENT_CREW,
+  useBotCard,
   useCaptains,
   useComposerStore,
   useCreateCaptain,
@@ -36,13 +37,17 @@ export function useCaptainForm(captainId: string | null) {
   const isEdit = captainId !== null;
 
   const captainsQuery = useCaptains({ enabled: isEdit });
-  const existing = React.useMemo(
+  const listed = React.useMemo(
     () =>
       isEdit
         ? (captainsQuery.data ?? []).find((c) => c.id === captainId)
         : undefined,
     [captainsQuery.data, captainId, isEdit],
   );
+  // The list covers only the busiest threads; a Captain missing from it loads by id (TON-333).
+  const listMissed = isEdit && captainsQuery.isSuccess && !listed;
+  const cardQuery = useBotCard(listMissed ? captainId : null);
+  const existing = listed ?? (listMissed ? cardQuery.data : undefined);
 
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
@@ -411,8 +416,8 @@ export function useCaptainForm(captainId: string | null) {
     !selectedMachineId && !isHarnessInstalled(selectedTarget, harness);
   // Edit waits for the stored record so a save never sends uninitialised settings (TON-333).
   const recordLoading = isEdit && !existing;
-  const recordFailed = recordLoading && captainsQuery.isError;
-  const retryRecord = () => void captainsQuery.refetch();
+  const recordFailed = recordLoading && (captainsQuery.isError || cardQuery.isError);
+  const retryRecord = () => void (listMissed ? cardQuery.refetch() : captainsQuery.refetch());
   const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading;
 
   const submit = (event?: React.FormEvent) => {

@@ -4,6 +4,7 @@ import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter,
   DialogHeader, DialogTitle, Input, Label, toast,
 } from "@ton618/ui";
+import { submitOnModEnter } from "../common/mod-enter-submit";
 
 export function CreateWorkspaceDialog({
   open, onOpenChange, onCreated,
@@ -43,7 +44,7 @@ export function CreateWorkspaceDialog({
             Each workspace has its own projects, members, and billing.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-4">
+        <form onSubmit={submit} onKeyDown={submitOnModEnter} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={id}>Workspace name</Label>
             <Input

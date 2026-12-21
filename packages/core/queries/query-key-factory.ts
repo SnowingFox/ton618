@@ -277,6 +277,7 @@ export const queryKeys = {
     storage: () => ["admin", "storage"] as const,
   },
   bots: {
+    card: (botId: string) => ["bots", botId, "card"] as const,
     soul: (botId: string) => ["bots", botId, "soul"] as const,
     memory: (botId: string) => ["bots", botId, "memory"] as const,
     files: (botId: string) => ["bots", botId, "files"] as const,

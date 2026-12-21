@@ -23,6 +23,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
+import { submitOnModEnter } from "../common/mod-enter-submit";
 import { ModelPicker } from "../model-picker/model-picker";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import {
@@ -99,6 +100,7 @@ export function CaptainForm({
     <>
       <form
         onSubmit={f.submit}
+        onKeyDown={submitOnModEnter}
         className="flex max-h-[calc(100dvh-2rem)] flex-col max-sm:h-full max-sm:max-h-none"
       >
         {/* Modal top bar (desktop + mobile safe-area sheet) */}
@@ -154,12 +156,6 @@ export function CaptainForm({
               <Textarea
                 value={f.description}
                 onChange={(e) => f.setDescription(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    f.submit();
-                  }
-                }}
                 maxLength={DESCRIPTION_MAX}
                 rows={2}
                 aria-label="Description"
