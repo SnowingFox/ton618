@@ -130,6 +130,26 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 	if err != nil {
 		return OutcomeState{}, err
 	}
+	// Resolve and claim any kickoff turn AFTER nextOutcomeCode holds the workspace row lock so
+	// concurrent proposals for the same captain never claim the same chat command (TON-336).
+	kickoff := in.Kickoff
+	if kickoff == nil && in.ClaimLatestKickoff {
+		kickoff, err = latestOutcomeKickoffQuery(ctx, tx, in.CaptainID)
+		if err != nil {
+			return OutcomeState{}, err
+		}
+	} else if kickoff != nil && kickoff.TurnID != "" {
+		var alreadyClaimed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM outcomes o WHERE o.captain_id = $1 AND o.kickoff_turn_id = $2
+				AND o.kickoff_steer_id = $3 AND o.status <> 'dismissed')`,
+			in.CaptainID, kickoff.TurnID, kickoff.SteerID).Scan(&alreadyClaimed); err != nil {
+			return OutcomeState{}, fmt.Errorf("check outcome kickoff claim: %w", err)
+		}
+		if alreadyClaimed {
+			kickoff = nil
+		}
+	}
 	actor := issueActorFromContext(ctx)
 	id := uuid.NewString()
 	now := time.Now().UTC()
@@ -156,7 +176,7 @@ func (d *DB) CreateOutcome(ctx context.Context, in NewOutcome) (OutcomeState, er
 			return OutcomeState{}, err
 		}
 	}
-	if k := in.Kickoff; k != nil && k.ThreadID != "" && k.TurnID != "" {
+	if k := kickoff; k != nil && k.ThreadID != "" && k.TurnID != "" {
 		if _, err := tx.Exec(ctx, `UPDATE outcomes SET kickoff_thread_id = $2, kickoff_turn_id = $3, kickoff_steer_id = $4 WHERE id = $1`,
 			id, k.ThreadID, k.TurnID, k.SteerID); err != nil {
 			return OutcomeState{}, fmt.Errorf("link outcome kickoff: %w", err)

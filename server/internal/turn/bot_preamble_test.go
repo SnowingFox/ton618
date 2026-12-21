@@ -699,6 +699,40 @@ func TestBuildBotPreambleMultipleOutcomes(t *testing.T) {
 	}
 }
 
+func TestBuildBotPreamblePrioritizesDecisionsAndShowsRemainder(t *testing.T) {
+	// 100 regular running outcomes listed first + 1 older paused_budget outcome at the very end:
+	// the preamble must prioritize the paused_budget outcome so it is never truncated, and report
+	// the exact omitted remainder.
+	var list []protocol.Outcome
+	for i := 1; i <= 100; i++ {
+		list = append(list, protocol.Outcome{
+			Code: fmt.Sprintf("OC-%d", i), Title: fmt.Sprintf("Goal %d", i), Metric: fmt.Sprintf("Metric %d", i),
+			Direction: "lower", Status: protocol.OutcomeRunning,
+			Budget: protocol.OutcomeBudget{Approved: true, TotalUSD: 50, SpentUSD: 5},
+		})
+	}
+	list = append(list, protocol.Outcome{
+		Code: "OC-101", Title: "Paused goal", Metric: "Paused metric",
+		Direction: "lower", Status: protocol.OutcomePausedBudget,
+		Budget: protocol.OutcomeBudget{Approved: true, TotalUSD: 20, SpentUSD: 25},
+	})
+
+	got := BuildBotPreamble(BotPreambleInput{
+		Bot:      testBot(),
+		Home:     "/home/dev/.ton618/bots/ops-cap1",
+		Outcomes: list,
+	})
+	if !strings.Contains(got, `- OC-101 "Paused goal" [one-time, paused_budget]`) {
+		t.Fatalf("L1: preamble dropped paused_budget outcome when 101 open:\n%s", got)
+	}
+	if !strings.Contains(got, "- ... and 81 more open outcomes (run `ton outcomes list --captain me --status active`)") {
+		t.Fatalf("L1: preamble missing explicit remainder for 101 open outcomes:\n%s", got)
+	}
+	if strings.Contains(got, `- OC-100 "Goal 100"`) {
+		t.Fatalf("L1: preamble should bound regular outcomes instead of dumping all 101:\n%s", got)
+	}
+}
+
 // TON-179: the outcome section trusts the captain's judgment. It says it owns the outcome and
 // names what is wrong (pacing to a cadence/budget/date, waiting for the next check, holding back
 // spend, measuring differently from earlier readings (TON-192), leaving a met one-time goal open). It sets no pace or cost rules and never frames the

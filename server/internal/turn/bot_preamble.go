@@ -532,8 +532,21 @@ const OutcomeOwnershipPlural = "## Your outcomes\n" +
 // OutcomeOngoingHold is the one line an ongoing outcome gets.
 const OutcomeOngoingHold = "ongoing: once the target is met, hold it and act when it drifts"
 
-// outcomesSection lists every open (or proposed) outcome of the bot: its numbers, budget and what
-// the owner must decide.
+const maxPreambleOutcomes = 20
+
+func outcomeHasPendingDecision(o protocol.Outcome) bool {
+	return o.Status == protocol.OutcomePausedBudget ||
+		o.Status == protocol.OutcomeProposed ||
+		o.Status == protocol.OutcomeAwaitingApproval ||
+		o.PendingApproval != nil ||
+		o.Budget.PendingRequest != nil ||
+		o.PendingPlan != nil ||
+		o.PendingCompletion != nil
+}
+
+// outcomesSection lists the bot's open (or proposed) outcomes: numbers, budget and what the owner
+// must decide. Pending decisions and budget pauses are always prioritized ahead of regular open
+// outcomes; when regular outcomes exceed maxPreambleOutcomes, an explicit remainder line is shown.
 func outcomesSection(list []protocol.Outcome) string {
 	if len(list) == 0 {
 		return ""
@@ -548,13 +561,34 @@ func outcomesSection(list []protocol.Outcome) string {
 		}
 		return s
 	}
+	var priority, regular []protocol.Outcome
+	for _, o := range list {
+		if outcomeHasPendingDecision(o) {
+			priority = append(priority, o)
+		} else {
+			regular = append(regular, o)
+		}
+	}
+	regularCap := maxPreambleOutcomes - len(priority)
+	if regularCap < 0 {
+		regularCap = 0
+	}
+	omitted := 0
+	if len(regular) > regularCap {
+		omitted = len(regular) - regularCap
+		regular = regular[:regularCap]
+	}
+	shown := make([]protocol.Outcome, 0, len(priority)+len(regular))
+	shown = append(shown, priority...)
+	shown = append(shown, regular...)
+
 	var sb strings.Builder
 	if len(list) > 1 {
 		sb.WriteString(OutcomeOwnershipPlural + "\n")
 	} else {
 		sb.WriteString(OutcomeOwnership + "\n")
 	}
-	for _, o := range list {
+	for _, o := range shown {
 		kind := "one-time"
 		if protocol.IsOngoingOutcome(o.Kind) {
 			kind = "ongoing"
@@ -608,6 +642,13 @@ func outcomesSection(list []protocol.Outcome) string {
 			sb.WriteString("; " + OutcomeOngoingHold)
 		}
 		sb.WriteString("\n")
+	}
+	if omitted > 0 {
+		noun := "outcomes"
+		if omitted == 1 {
+			noun = "outcome"
+		}
+		fmt.Fprintf(&sb, "- ... and %d more open %s (run `ton outcomes list --captain me --status active`)\n", omitted, noun)
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }

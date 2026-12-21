@@ -311,8 +311,8 @@ export function isOpenOutcome(status: OutcomeStatus): boolean {
 
 export interface ListOutcomesParams {
   captainId?: string;
-  /** open | closed | all | a single status (default all but dismissed). */
-  status?: OutcomeStatus | "open" | "closed" | "all";
+  /** open | active (open + proposed) | closed | all | a single status (default all but dismissed). */
+  status?: OutcomeStatus | "open" | "active" | "closed" | "all";
   /** mine = started by me; others = started by someone else. */
   startedBy?: "mine" | "others";
   limit?: number;

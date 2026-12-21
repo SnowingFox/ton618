@@ -14,7 +14,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { CaptainsCanvas } from "../outcomes/captains-page";
 import { needsYouItems } from "../thread/needs-you-ask-model";
-import { OutcomesSummaryRow, OutcomesTab, outcomeDecisions } from "./outcomes-tab";
+import { OutcomesSummaryRow, OutcomesTab, outcomeDecisions, useOutcomeDecisions } from "./outcomes-tab";
 
 const PLATFORM: PlatformAdapter = {
   isDesktop: false,
@@ -61,8 +61,11 @@ function makeOutcome(over: Partial<Outcome>): Outcome {
 
 function renderWithOutcomes(outcomes: Outcome[], node: React.ReactElement): string {
   const client = createDefaultQueryClient();
-  client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "all" }), outcomes);
-  client.setQueryData(queryKeys.outcomes.list({ status: "open" }), outcomes);
+  const active = outcomes.filter((o) => o.status !== "completed" && o.status !== "stopped" && o.status !== "dismissed");
+  const closed = outcomes.filter((o) => o.status === "completed" || o.status === "stopped");
+  client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "active" }), active);
+  client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "closed" }), closed);
+  client.setQueryData(queryKeys.outcomes.list({ status: "open" }), active.filter((o) => o.status !== "proposed"));
   return renderToStaticMarkup(
     <MemoryRouter>
       <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
@@ -231,6 +234,65 @@ describe("Needs you with multiple outcomes having pending decisions (TON-336)", 
       "Approve goal: Clear review queue",
       "Flaky tests: ready to complete",
     ]);
+  });
+});
+
+function DecisionsProbe({ captainId }: { captainId: string }): React.JSX.Element {
+  const decisions = useOutcomeDecisions(captainId);
+  return <div data-slot="decisions-probe">{decisions.map((d) => `${d.code}:${d.kind}`).join(",")}</div>;
+}
+
+describe("L1: panel and Needs you fetch active outcomes separately from closed history", () => {
+  test("Overview, OutcomesTab and useOutcomeDecisions read status=active even when status=all is crowded with 100 completed rows", () => {
+    const client = createDefaultQueryClient();
+    const completed100 = Array.from({ length: 100 }, (_, i) =>
+      makeOutcome({ id: `done-${i}`, code: `OC-${100 + i}`, metric: `Done ${i}`, status: "completed" }),
+    );
+    const activeOpen = [
+      makeOutcome({
+        id: "oc-paused",
+        code: "OC-1",
+        metric: "Paused metric",
+        status: "paused_budget",
+        budget: {
+          oneTimeUsd: 20,
+          totalUsd: 20,
+          spentUsd: 22,
+          leftUsd: 0,
+          approved: true,
+          pendingRequest: { id: "req-1", oneTimeUsd: 20, requestedAt: AT },
+        },
+      }),
+      makeOutcome({ id: "oc-run", code: "OC-2", metric: "Running metric", status: "running" }),
+    ];
+    // Simulate status=all filled with 100 completed outcomes, while status=active holds the 2 active outcomes.
+    client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "all" }), completed100);
+    client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "active" }), activeOpen);
+    client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "closed" }), completed100);
+
+    const wrap = (node: React.ReactElement) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+            <WebNavigationProvider>
+              <TooltipProvider>{node}</TooltipProvider>
+            </WebNavigationProvider>
+          </CoreProvider>
+        </MemoryRouter>,
+      );
+
+    const overviewHtml = wrap(<OutcomesSummaryRow captainId="cap-1" onOpen={() => undefined} />);
+    expect(overviewHtml).toContain('data-outcome="OC-1"');
+    expect(overviewHtml).toContain('data-outcome="OC-2"');
+    expect(overviewHtml).toContain("Paused metric");
+
+    const tabHtml = wrap(<OutcomesTab captainId="cap-1" focus={null} onFocus={() => undefined} />);
+    expect(tabHtml).toContain("Paused metric");
+    expect(tabHtml).toContain("Running metric");
+    expect(tabHtml).toContain("Earlier");
+
+    const decisionsHtml = wrap(<DecisionsProbe captainId="cap-1" />);
+    expect(decisionsHtml).toContain("OC-1:paused");
   });
 });
 

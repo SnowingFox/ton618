@@ -172,14 +172,22 @@ export function OutcomesBoard({ onCreate }: { onCreate: () => void }): React.JSX
   const [stage, setStage] = React.useState<OutcomeStage | "all">("all");
   const [starter, setStarter] = React.useState<StarterFilter>("all");
   const [range, setRange] = useOutcomeRange();
-  const query = useOutcomes({ status: "all" });
+  const activeQuery = useOutcomes({ status: "active" });
+  const closedQuery = useOutcomes({ status: "closed" });
   const myId = me.data?.userId;
   const open = (code: string) => nav.push(`/captains/outcomes/${encodeURIComponent(code)}`);
 
-  const all = React.useMemo(
-    () => sortOutcomes((query.data ?? []).filter((o) => o.status !== "dismissed" && o.status !== "proposed")),
-    [query.data],
-  );
+  const all = React.useMemo(() => {
+    const byId = new Map<string, Outcome>();
+    for (const o of activeQuery.data ?? []) {
+      if (o.status !== "dismissed" && o.status !== "proposed") byId.set(o.id, o);
+    }
+    for (const o of closedQuery.data ?? []) {
+      if (o.status !== "dismissed" && o.status !== "proposed" && !byId.has(o.id)) byId.set(o.id, o);
+    }
+    return sortOutcomes([...byId.values()]);
+  }, [activeQuery.data, closedQuery.data]);
+  const isLoading = activeQuery.isLoading && closedQuery.isLoading;
   const counts = React.useMemo(() => {
     const c: Record<string, number> = { all: all.length };
     for (const o of all) {
@@ -234,7 +242,7 @@ export function OutcomesBoard({ onCreate }: { onCreate: () => void }): React.JSX
         </div>
       </div>
 
-      {query.isLoading ? (
+      {isLoading ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {Array.from({ length: 4 }, (_, i) => (
             <OutcomeCardSkeleton key={i} />

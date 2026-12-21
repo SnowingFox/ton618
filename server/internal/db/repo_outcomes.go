@@ -82,6 +82,10 @@ type NewOutcome struct {
 	TurnID   string
 	// Kickoff: the person's "new outcome" message on the captain thread (TON-176), if any.
 	Kickoff *OutcomeKickoff
+	// ClaimLatestKickoff, when true and Kickoff is nil, atomically resolves and claims the newest
+	// unclaimed "new outcome" command inside the creation transaction after acquiring the workspace
+	// counter lock (preventing concurrent proposals from claiming the same command; TON-336).
+	ClaimLatestKickoff bool
 }
 
 // OutcomeKickoff is a person's "new outcome" command message: a turn, or a steer inside one.
@@ -232,14 +236,21 @@ func (d *DB) ListOutcomes(ctx context.Context, f OutcomeFilter) ([]OutcomeState,
 	if f.CaptainID != "" {
 		add("o.captain_id = $%d", f.CaptainID)
 	}
+	uncapped := false
 	if len(f.Statuses) > 0 {
 		add("o.status = ANY($%d)", outcomeStatusStrings(f.Statuses))
+		uncapped = true
 	} else {
 		switch s := strings.TrimSpace(f.Status); s {
 		case "", "all":
 			where = append(where, "o.status <> 'dismissed'")
 		case "open":
 			add("o.status = ANY($%d)", outcomeStatusStrings(protocol.OpenOutcomeStatuses))
+			uncapped = true
+		case "active":
+			statuses := append([]protocol.OutcomeStatus{protocol.OutcomeProposed}, protocol.OpenOutcomeStatuses...)
+			add("o.status = ANY($%d)", outcomeStatusStrings(statuses))
+			uncapped = true
 		case "closed":
 			where = append(where, "o.status IN ('completed', 'stopped')")
 		case "any":
@@ -253,12 +264,31 @@ func (d *DB) ListOutcomes(ctx context.Context, f OutcomeFilter) ([]OutcomeState,
 	if f.NotCreatedByID != "" {
 		add("o.created_by_id <> $%d", f.NotCreatedByID)
 	}
-	limit := f.Limit
-	if limit <= 0 || limit > 200 {
-		limit = 100
+	limitSQL := ""
+	if uncapped {
+		if f.Limit > 0 {
+			limit := f.Limit
+			if limit > 2000 {
+				limit = 2000
+			}
+			limitSQL = fmt.Sprintf(` LIMIT %d`, limit)
+		}
+	} else {
+		limit := f.Limit
+		if limit <= 0 || limit > 200 {
+			limit = 100
+		}
+		limitSQL = fmt.Sprintf(` LIMIT %d`, limit)
 	}
-	q := `SELECT ` + outcomeCols + ` ` + outcomeFrom + ` WHERE ` + strings.Join(where, " AND ") +
-		fmt.Sprintf(` ORDER BY o.updated_at DESC LIMIT %d`, limit)
+	orderSQL := ` ORDER BY CASE
+		WHEN o.status IN ('proposed', 'awaiting_approval', 'paused_budget')
+			OR EXISTS (SELECT 1 FROM outcome_requests r WHERE r.outcome_id = o.id AND r.state = 'pending')
+			THEN 0
+		WHEN o.status IN ('scoping', 'running', 'met_monitoring', 'paused')
+			THEN 1
+		ELSE 2
+	END ASC, o.updated_at DESC`
+	q := `SELECT ` + outcomeCols + ` ` + outcomeFrom + ` WHERE ` + strings.Join(where, " AND ") + orderSQL + limitSQL
 	rows, err := d.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list outcomes: %w", err)
@@ -359,14 +389,22 @@ func (d *DB) DeleteOutcome(ctx context.Context, outcomeID string) error {
 // still counts as its answer.
 const OutcomeKickoffWindow = 7 * 24 * time.Hour
 
+type outcomeQueryRower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // LatestOutcomeKickoff is the newest "new outcome" command (TON-176) on a captain thread within
 // OutcomeKickoffWindow: a turn marked intent=outcome_new, or a steer block carrying it. A kickoff
-// already claimed by a tracked outcome (anything past proposed/dismissed) is skipped, so a later
-// unrelated proposal never links back to an old request. Nil when there is none.
+// already claimed by a non-dismissed outcome is skipped, so a later proposal never links back to
+// an already-claimed request. Nil when there is none.
 func (d *DB) LatestOutcomeKickoff(ctx context.Context, captainID string) (*OutcomeKickoff, error) {
+	return latestOutcomeKickoffQuery(ctx, d.pool, captainID)
+}
+
+func latestOutcomeKickoffQuery(ctx context.Context, q outcomeQueryRower, captainID string) (*OutcomeKickoff, error) {
 	since := time.Now().UTC().Add(-OutcomeKickoffWindow)
 	var k OutcomeKickoff
-	err := d.pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT thread_id, turn_id, steer_id, at FROM (
 			SELECT t.thread_id, t.id AS turn_id, '' AS steer_id, t.started_at AS at
 			FROM turns t WHERE t.thread_id = $1 AND t.intent = $2 AND t.started_at >= $3

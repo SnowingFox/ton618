@@ -100,13 +100,20 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 	flowThreads := map[string][]protocol.FlowStepThreadRef{}
 	flowIssues := map[string][]protocol.FlowStepIssueRef{}
 	if len(flowIDs) > 0 {
-		flows, err := d.ListFlows(ctx, FlowFilter{WorkspaceID: list[0].o.WorkspaceID, IDs: flowIDs, State: "all", Limit: len(flowIDs)})
-		if err != nil {
-			return fmt.Errorf("load outcome plans: %w", err)
-		}
-		flowByID := map[string]protocol.Flow{}
-		for _, f := range flows {
-			flowByID[f.ID] = f
+		flowByID := make(map[string]protocol.Flow, len(flowIDs))
+		for start := 0; start < len(flowIDs); start += 200 {
+			end := start + 200
+			if end > len(flowIDs) {
+				end = len(flowIDs)
+			}
+			chunk := flowIDs[start:end]
+			flows, err := d.ListFlows(ctx, FlowFilter{WorkspaceID: list[0].o.WorkspaceID, IDs: chunk, State: "all", Limit: len(chunk)})
+			if err != nil {
+				return fmt.Errorf("load outcome plans: %w", err)
+			}
+			for _, f := range flows {
+				flowByID[f.ID] = f
+			}
 		}
 		for _, r := range list {
 			f, ok := flowByID[r.flowID]

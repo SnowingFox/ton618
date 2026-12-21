@@ -20,15 +20,25 @@ import {
 import { StatusDot } from "../outcomes/outcome-card";
 import type { IssueTabRef } from "./workspace-panel-store";
 
-export function useCaptainOutcomes(captainId: string, enabled = true) {
-  const query = useOutcomes({ captainId, status: "all" }, { enabled: enabled && Boolean(captainId) });
-  const list = React.useMemo(
-    () => sortOutcomes((query.data ?? []).filter((o) => o.status !== "dismissed" && o.status !== "proposed")),
-    [query.data],
+export function useCaptainOutcomes(captainId: string, enabled = true, includeClosed = true) {
+  const activeQuery = useOutcomes(
+    { captainId, status: "active" },
+    { enabled: enabled && Boolean(captainId) },
   );
-  const open = list.filter((o) => isOpenOutcome(o.status));
-  const closed = list.filter((o) => !isOpenOutcome(o.status));
-  return { query, list, open, closed };
+  const closedQuery = useOutcomes(
+    { captainId, status: "closed" },
+    { enabled: enabled && includeClosed && Boolean(captainId) },
+  );
+  const open = React.useMemo(
+    () => sortOutcomes((activeQuery.data ?? []).filter((o) => isOpenOutcome(o.status) && o.status !== "proposed")),
+    [activeQuery.data],
+  );
+  const closed = React.useMemo(
+    () => (includeClosed ? sortOutcomes((closedQuery.data ?? []).filter((o) => !isOpenOutcome(o.status))) : []),
+    [closedQuery.data, includeClosed],
+  );
+  const list = React.useMemo(() => [...open, ...closed], [open, closed]);
+  return { query: activeQuery, closedQuery, list, open, closed };
 }
 
 /**
@@ -49,7 +59,7 @@ export function OutcomesTab({
   onNavigateThread?: (threadId: string) => void;
   onOpenIssue?: (issue: IssueTabRef) => void;
 }): React.JSX.Element {
-  const { query, open, closed } = useCaptainOutcomes(captainId);
+  const { query, closedQuery, open, closed } = useCaptainOutcomes(captainId, true, true);
   const [creating, setCreating] = React.useState(false);
 
   if (focus) {
@@ -73,7 +83,7 @@ export function OutcomesTab({
     </Button>
   );
 
-  if (!query.isLoading && open.length === 0 && closed.length === 0) {
+  if (!query.isLoading && !closedQuery.isLoading && open.length === 0 && closed.length === 0) {
     // One quiet line and a way in (TON-176): the tab is resident, so it is often empty.
     return (
       <div data-slot="outcomes-tab" data-empty="true" className="flex flex-col items-center gap-2 px-8 pt-16 text-center">
@@ -84,13 +94,15 @@ export function OutcomesTab({
     );
   }
 
+  const showSkeleton = query.isLoading || (open.length === 0 && closedQuery.isLoading);
+
   return (
     <div data-slot="outcomes-tab" className="flex flex-col gap-4 px-3 py-3">
       <div className="flex min-h-7 items-center justify-between gap-2 px-0.5">
         <h2 className="text-[15px] leading-6 font-semibold text-foreground">Outcomes</h2>
-        {!query.isLoading && trackButton}
+        {!showSkeleton && trackButton}
       </div>
-      {query.isLoading ? (
+      {showSkeleton ? (
         <OutcomeCardSkeleton />
       ) : (
         <>
@@ -207,7 +219,7 @@ export function OutcomesSummaryRow({
   captainId: string;
   onOpen: (ref?: string) => void;
 }): React.JSX.Element | null {
-  const { query, open } = useCaptainOutcomes(captainId);
+  const { query, open } = useCaptainOutcomes(captainId, true, false);
   if (query.error || (!query.isLoading && open.length === 0)) return null;
   return <OutcomesOverviewList outcomes={open} isLoading={query.isLoading} onOpen={onOpen} />;
 }
@@ -306,11 +318,11 @@ export interface OutcomeDecision {
   card?: { threadId: string; turnId: string };
 }
 
-/** Decisions the owner owes on this captain's open outcome (BotOverview "Needs you"). */
+/** Decisions the owner owes on this captain's active (open + proposed) outcomes (BotOverview "Needs you"). */
 export function useOutcomeDecisions(captainId: string): OutcomeDecision[] {
-  // status=all (everything but dismissed): `open` leaves out `proposed`, and a proposal is
-  // exactly what the owner must answer (Approve goal / Dismiss).
-  const query = useOutcomes({ captainId, status: "all" }, { enabled: Boolean(captainId) });
+  // status=active (uncapped open + proposed): completed/stopped history never crowds out active
+  // goals or pending owner decisions (TON-336).
+  const query = useOutcomes({ captainId, status: "active" }, { enabled: Boolean(captainId) });
   return React.useMemo(() => outcomeDecisions(query.data ?? []), [query.data]);
 }
 

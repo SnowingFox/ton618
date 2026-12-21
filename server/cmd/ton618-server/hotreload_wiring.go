@@ -303,6 +303,15 @@ func runServeLoop(d serveLoopDeps) {
 			d.logger.Printf("entering drain mode (pid=%d, activeTurns=%d, successor=%d)...", os.Getpid(), d.coordinator.ActiveCount(), ds.child.PID)
 			d.peerHub.Close()
 			d.cancelWatch()
+			// Stop background cloud loops/prebuilds and close our HTTP listeners immediately
+			// so the draining parent stops serving HTTP writes while the successor owns cfg.Addr
+			// (draining turns reach the successor via peer turn-token lookup; TON-271, TON-336).
+			cloudLife := asCloudLifecycle(d.cloudSvc)
+			beginCloudDrain(cloudLife)
+			httpShutCtx, cancelHTTPShut := context.WithTimeout(context.Background(), 10*time.Second)
+			shutdownHTTPServers(httpShutCtx, httpServer, machineServer, d.logger, "drain")
+			cancelHTTPShut()
+
 			watchStopCtx, cancelWatchStop := context.WithTimeout(context.Background(), 5*time.Second)
 			// The new process runs its own connector runners; stop ours so Lark/GitHub events aren't delivered twice.
 			d.connectorManager.Close(watchStopCtx)
@@ -311,16 +320,8 @@ func runServeLoop(d serveLoopDeps) {
 			if d.machineController != nil {
 				d.machineController.Stop(watchStopCtx)
 			}
-			// Stop background cloud loops/prebuilds so the successor takes them over without
-			// contention, while keeping active turn lease heartbeats alive until drain finishes (TON-271).
-			cloudLife := asCloudLifecycle(d.cloudSvc)
-			beginCloudDrain(cloudLife)
 			cancelWatchStop()
 			d.jobManager.Close()
-
-			httpShutCtx, cancelHTTPShut := context.WithTimeout(context.Background(), 10*time.Second)
-			shutdownHTTPServers(httpShutCtx, httpServer, machineServer, d.logger, "drain")
-			cancelHTTPShut()
 			// Our listener is closed, so every reconnect below lands on the new generation.
 			// Devices are told to open a session there now; the ones our turns run on keep their
 			// socket here too until those turns end (TON-145). Interactive local/device shells

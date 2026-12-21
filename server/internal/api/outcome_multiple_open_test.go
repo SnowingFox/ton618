@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -347,4 +350,281 @@ func TestMultipleOpenOutcomesPerCaptainAndWorkstream(t *testing.T) {
 	if !foundWS {
 		t.Fatalf("workstream %s missing from list", wsDetail.ID)
 	}
+}
+
+// TestConcurrentProposalsClaimDistinctKickoffs verifies M2:
+// Overlapping captain proposals must resolve and claim the newest unused kickoff turn atomically
+// inside the creation transaction (after locking the workspace counter row), so two concurrent
+// proposals never claim the same chat command or leave a second command unclaimed.
+func TestConcurrentProposalsClaimDistinctKickoffs(t *testing.T) {
+	runCase := func(t *testing.T, kickoffCount int) {
+		f := newSharingFixture(t)
+		ctx := f.ctx
+		ws := f.teamWS.ID
+		captain := f.thread("workspace", true)
+		capTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, "tu-kick-race-"+randomHex(3), "", "", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var kickIDs []string
+		for i := 0; i < kickoffCount; i++ {
+			k, err := f.store.CreateTurn(ctx, protocol.TurnRecord{
+				ThreadID: captain.ID, UserID: f.creator.ID,
+				UserMessage: fmt.Sprintf("New outcome: goal %d", i+1),
+				Intent:      protocol.TurnIntentOutcomeNew, Status: protocol.TurnStatusCompleted,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			kickIDs = append(kickIDs, k.ID)
+			time.Sleep(15 * time.Millisecond) // distinct started_at ordering
+		}
+
+		// Hold the workspace counter row lock so both concurrent POST /api/outcomes enter
+		// CreateOutcome and wait on nextOutcomeCode simultaneously before either commits.
+		blockerTx, err := f.store.Pool().Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = blockerTx.Rollback(ctx) }()
+		var nextNum int
+		if err := blockerTx.QueryRow(ctx, `SELECT next_outcome_number FROM workspaces WHERE id = $1 FOR UPDATE`, ws).Scan(&nextNum); err != nil {
+			t.Fatal(err)
+		}
+
+		type res struct {
+			code int
+			body string
+			o    protocol.Outcome
+		}
+		results := make([]res, 2)
+		var wg sync.WaitGroup
+		for i := 0; i < 2; i++ {
+			i := i
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				rec := f.do(capTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
+					Metric: fmt.Sprintf("Concurrent metric %d", i+1), Direction: "lower",
+				})
+				var o protocol.Outcome
+				_ = json.Unmarshal(rec.Body.Bytes(), &o)
+				results[i] = res{code: rec.Code, body: rec.Body.String(), o: o}
+			}()
+		}
+
+		// Wait until both transactions are blocked on the workspaces row lock (up to 3s).
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			var waiting int
+			_ = f.store.Pool().QueryRow(ctx, `
+				SELECT COUNT(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%next_outcome_number%'`).Scan(&waiting)
+			if waiting >= 2 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if err := blockerTx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		wg.Wait()
+
+		for i, r := range results {
+			if r.code != http.StatusCreated {
+				t.Fatalf("proposal %d: %d %s", i, r.code, r.body)
+			}
+		}
+		claimed := map[string]int{}
+		for _, r := range results {
+			events, err := f.store.ListOutcomeEvents(ctx, r.o.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			startedEvents := 0
+			var evTurnID string
+			for _, ev := range events {
+				if ev.Kind == "started_from_chat" {
+					startedEvents++
+					evTurnID = ev.TurnID
+				}
+			}
+			if r.o.KickoffTurnID == "" {
+				if startedEvents != 0 {
+					t.Fatalf("outcome %s had no kickoffTurnId but %d started_from_chat events", r.o.Code, startedEvents)
+				}
+				continue
+			}
+			claimed[r.o.KickoffTurnID]++
+			if startedEvents != 1 || evTurnID != r.o.KickoffTurnID {
+				t.Fatalf("outcome %s kickoff=%s but started_from_chat count=%d turn=%s", r.o.Code, r.o.KickoffTurnID, startedEvents, evTurnID)
+			}
+		}
+
+		if kickoffCount == 2 {
+			if len(claimed) != 2 {
+				t.Fatalf("M2: expected 2 distinct claimed kickoffs, got %v (o1=%s o2=%s)", claimed, results[0].o.KickoffTurnID, results[1].o.KickoffTurnID)
+			}
+			for _, kid := range kickIDs {
+				if claimed[kid] != 1 {
+					t.Fatalf("M2: kickoff %s claimed %d times, want 1 (claimed=%v)", kid, claimed[kid], claimed)
+				}
+			}
+		} else {
+			if len(claimed) != 1 || claimed[kickIDs[0]] != 1 {
+				t.Fatalf("M2: single kickoff must be claimed exactly once, got %v (o1=%s o2=%s)", claimed, results[0].o.KickoffTurnID, results[1].o.KickoffTurnID)
+			}
+		}
+	}
+
+	t.Run("two_commands_two_concurrent_proposals", func(t *testing.T) { runCase(t, 2) })
+	t.Run("one_command_two_concurrent_proposals", func(t *testing.T) { runCase(t, 1) })
+}
+
+// TestOutcomesListAndPreambleDoNotDropActiveOrPausedBehindHistory verifies L1:
+//   - 2 open outcomes (including 1 paused_budget) behind 100 newer completed outcomes are NOT hidden
+//     from status=active or status=all;
+//   - 101 open outcomes (1 older paused_budget + 100 newer running) are ALL returned by status=open,
+//     status=active, and listOutcomesForBot, with the paused_budget outcome prioritized first.
+func TestOutcomesListAndPreambleDoNotDropActiveOrPausedBehindHistory(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := f.ctx
+	ws := f.teamWS.ID
+	captain := f.thread("workspace", true)
+	actorCtx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorUser, ID: f.creator.ID, Name: "Owner"})
+
+	t.Run("two_open_behind_100_newer_completed", func(t *testing.T) {
+		oldTime := time.Now().UTC().Add(-2 * time.Hour)
+		stRun, err := f.store.CreateOutcome(actorCtx, db.NewOutcome{
+			WorkspaceID: ws, CaptainID: captain.ID, Metric: "Older running", Direction: "lower", Status: protocol.OutcomeScoping,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stPaused, err := f.store.CreateOutcome(actorCtx, db.NewOutcome{
+			WorkspaceID: ws, CaptainID: captain.ID, Metric: "Older paused", Direction: "lower", Status: protocol.OutcomeScoping,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Pool().Exec(ctx, `
+			UPDATE outcomes SET status = 'running', updated_at = $2 WHERE id = $1`, stRun.Outcome.ID, oldTime); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Pool().Exec(ctx, `
+			UPDATE outcomes SET status = 'paused_budget', updated_at = $2 WHERE id = $1`, stPaused.Outcome.ID, oldTime.Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		// Insert 100 newer completed outcomes.
+		if _, err := f.store.Pool().Exec(ctx, `
+			INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, metric, status, updated_at, closed_at)
+			SELECT 'hist-' || g, $1, $2, 'OC-' || (1000 + g), 1000 + g, 'Completed ' || g, 'Completed ' || g, 'completed',
+				NOW() + (g * interval '1 second'), NOW()
+			FROM generate_series(1, 100) g`, ws, captain.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		// status=active returns both open outcomes (and zero completed ones).
+		recActive := f.do(f.creatorTok, ws, "GET", "/api/outcomes?captainId="+captain.ID+"&status=active", nil)
+		if recActive.Code != http.StatusOK {
+			t.Fatalf("status=active: %d %s", recActive.Code, recActive.Body)
+		}
+		var active []protocol.Outcome
+		if err := json.Unmarshal(recActive.Body.Bytes(), &active); err != nil {
+			t.Fatal(err)
+		}
+		if len(active) != 2 {
+			t.Fatalf("L1: status=active returned %d outcomes, want 2", len(active))
+		}
+		if active[0].ID != stPaused.Outcome.ID {
+			t.Fatalf("L1: expected paused_budget outcome first in status=active, got %s (%s)", active[0].ID, active[0].Status)
+		}
+
+		// status=all also keeps both active outcomes ahead of the 100 newer completed rows.
+		recAll := f.do(f.creatorTok, ws, "GET", "/api/outcomes?captainId="+captain.ID+"&status=all", nil)
+		if recAll.Code != http.StatusOK {
+			t.Fatalf("status=all: %d %s", recAll.Code, recAll.Body)
+		}
+		var all []protocol.Outcome
+		if err := json.Unmarshal(recAll.Body.Bytes(), &all); err != nil {
+			t.Fatal(err)
+		}
+		foundRun, foundPaused := false, false
+		for _, o := range all {
+			if o.ID == stRun.Outcome.ID {
+				foundRun = true
+			}
+			if o.ID == stPaused.Outcome.ID {
+				foundPaused = true
+			}
+		}
+		if !foundRun || !foundPaused {
+			t.Fatalf("L1: status=all hid open outcomes behind 100 newer completed ones (foundRun=%v foundPaused=%v total=%d)", foundRun, foundPaused, len(all))
+		}
+	})
+
+	t.Run("101_open_outcomes_keeps_older_paused_in_api_and_preamble", func(t *testing.T) {
+		cap2 := f.thread("workspace", true)
+		oldTime := time.Now().UTC().Add(-2 * time.Hour)
+		stPaused, err := f.store.CreateOutcome(actorCtx, db.NewOutcome{
+			WorkspaceID: ws, CaptainID: cap2.ID, Metric: "Lone paused", Direction: "lower", Status: protocol.OutcomeScoping,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Pool().Exec(ctx, `
+			UPDATE outcomes SET status = 'paused_budget', updated_at = $2 WHERE id = $1`, stPaused.Outcome.ID, oldTime); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Pool().Exec(ctx, `
+			INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, metric, status, updated_at)
+			SELECT 'open101-' || g, $1, $2, 'OC-' || (2000 + g), 2000 + g, 'Running ' || g, 'Running ' || g, 'running',
+				NOW() + (g * interval '1 second')
+			FROM generate_series(1, 100) g`, ws, cap2.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		// status=open for cap2 returns ALL 101 open outcomes (not truncated to 100) with paused_budget first.
+		recOpen := f.do(f.creatorTok, ws, "GET", "/api/outcomes?captainId="+cap2.ID+"&status=open", nil)
+		if recOpen.Code != http.StatusOK {
+			t.Fatalf("status=open: %d %s", recOpen.Code, recOpen.Body)
+		}
+		var openList []protocol.Outcome
+		if err := json.Unmarshal(recOpen.Body.Bytes(), &openList); err != nil {
+			t.Fatal(err)
+		}
+		if len(openList) != 101 {
+			t.Fatalf("L1: status=open returned %d outcomes, want 101", len(openList))
+		}
+		if openList[0].ID != stPaused.Outcome.ID {
+			t.Fatalf("L1: expected lone paused_budget first, got %s (%s)", openList[0].ID, openList[0].Status)
+		}
+
+		// Workspace-wide status=open (used by CaptainsCanvas and NewOutcomeDialog) is also uncapped (>= 101).
+		recWsOpen := f.do(f.creatorTok, ws, "GET", "/api/outcomes?status=open", nil)
+		var wsOpen []protocol.Outcome
+		_ = json.Unmarshal(recWsOpen.Body.Bytes(), &wsOpen)
+		cap2Count := 0
+		for _, o := range wsOpen {
+			if o.CaptainID == cap2.ID {
+				cap2Count++
+			}
+		}
+		if cap2Count != 101 {
+			t.Fatalf("L1: workspace-wide status=open returned %d for cap2, want 101", cap2Count)
+		}
+
+		// listOutcomesForBot returns all 101 with the lone paused_budget included and prioritized first.
+		botList, err := f.srv.listOutcomesForBot(context.Background(), cap2.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(botList) != 101 {
+			t.Fatalf("L1: listOutcomesForBot returned %d outcomes, want 101", len(botList))
+		}
+		if botList[0].ID != stPaused.Outcome.ID {
+			t.Fatalf("L1: listOutcomesForBot must place paused_budget first, got %s (%s)", botList[0].ID, botList[0].Status)
+		}
+	})
 }

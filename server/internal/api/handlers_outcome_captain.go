@@ -344,7 +344,8 @@ func (s *Server) removeOutcomeCheck(ctx context.Context, o protocol.Outcome) {
 	}
 }
 
-// listOutcomesForBot feeds the captain preamble: every open (or proposed) outcome with live numbers.
+// listOutcomesForBot feeds the captain preamble: every open (or proposed) outcome with live
+// numbers, prioritized with pending owner decisions and budget pauses first (TON-336).
 func (s *Server) listOutcomesForBot(ctx context.Context, captainID string) ([]protocol.Outcome, error) {
 	if s.db == nil {
 		return nil, nil
@@ -353,14 +354,10 @@ func (s *Server) listOutcomesForBot(ctx context.Context, captainID string) ([]pr
 	if err != nil {
 		return nil, err
 	}
-	statuses := make([]protocol.OutcomeStatus, 0, len(protocol.OpenOutcomeStatuses)+1)
-	statuses = append(statuses, protocol.OutcomeProposed)
-	statuses = append(statuses, protocol.OpenOutcomeStatuses...)
 	list, err := s.db.ListOutcomes(ctx, db.OutcomeFilter{
 		WorkspaceID: th.WorkspaceID,
 		CaptainID:   captainID,
-		Statuses:    statuses,
-		Limit:       100,
+		Status:      "active",
 	})
 	if err != nil {
 		return nil, err

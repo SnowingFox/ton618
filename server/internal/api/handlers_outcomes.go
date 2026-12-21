@@ -310,20 +310,16 @@ func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 	if threadID == "" {
 		threadID = captain.ID
 	}
-	// The captain answering a person's "new outcome" command links the outcome to it (TON-176).
-	var kickoff *db.OutcomeKickoff
-	if isAgent && acting.ID == captain.ID && status == protocol.OutcomeProposed {
-		if k, err := s.db.LatestOutcomeKickoff(ctx, captain.ID); err == nil {
-			kickoff = k
-		}
-	}
+	// The captain answering a person's "new outcome" command links the outcome to it atomically
+	// inside CreateOutcome after locking the workspace counter row (TON-176, TON-336).
+	claimLatestKickoff := isAgent && acting.ID == captain.ID && status == protocol.OutcomeProposed
 	st, err := s.db.CreateOutcome(ctx, db.NewOutcome{
 		WorkspaceID: captain.WorkspaceID, CaptainID: captain.ID, Title: in.Title, Goal: in.Goal,
 		Metric: in.Metric, Unit: in.Unit, Direction: in.Direction, Kind: in.Kind, Baseline: in.Baseline, Target: in.Target,
 		Cadence: in.Cadence, Status: status,
 		SuggestOneTime: in.BudgetOneTimeUSD, SuggestRecurring: in.BudgetRecurringUSD, SuggestPeriod: in.BudgetRecurringPeriod,
 		BudgetTiers: in.BudgetTiers, Machine: in.Machine, MachineLabel: in.MachineLabel, Models: in.Models, Proof: in.Proof, Summary: in.Summary,
-		ThreadID: threadID, TurnID: turnID, Kickoff: kickoff,
+		ThreadID: threadID, TurnID: turnID, ClaimLatestKickoff: claimLatestKickoff,
 	})
 	if err != nil {
 		writeOutcomeError(w, err, "create outcome failed")
