@@ -113,7 +113,7 @@ ton prs land ton618/ton-12-auth --dry-run
 
 `land` brings the layer up to date with its parent, then fast-forwards the parent to it (or adds one squash commit with `--squash`), marks the layer landed, moves the layers that were stacked on it onto the parent and restacks them. `--push` pushes the parent and force-pushes the restacked children.
 
-Pushing uses the [credential broker](/docs/account/security#credential-broker-and-grants) on cloud machines, so no GitHub token lives on the machine.
+For a push from Cloud, Git can request a credential from the [credential broker](/docs/account/security#credential-broker-and-grants) at runtime.
 
 ## Good to know
 

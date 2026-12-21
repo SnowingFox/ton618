@@ -4,7 +4,7 @@ description: How Captains and Workstreams coordinate crew, track work and run ag
 icon: Network
 ---
 
-A [Captain](/docs/agent/bots) is a persistent personal agent. A [Workstream](/docs/agent/workstreams) uses the same agent capabilities for one requirement or initiative. The Workstream adds a room for one or more people and a native [Issue](/docs/agent/issues#workstream-tracking) that tracks the work as a whole.
+A [Captain](/docs/agent/bots) is a persistent personal agent. A [Workstream](/docs/agent/workstreams) uses the same agent capabilities for one requirement or initiative. Creating a Workstream gives one or more people a room and creates a native [Issue](/docs/agent/issues#workstream-tracking) to track the work as a whole.
 
 ## How work fits together
 
@@ -69,8 +69,7 @@ Output is normalized into one block model (text, thinking, tool calls, file chan
 - Provider keys and connector secrets are encrypted at rest on the server.
 - Each turn gets a **turn token** (`ton_tt_…`) scoped to the gateway and to the API calls agents need.
 - Model calls go through the **gateway**, which attaches the real key.
-- `git` on machines asks the **credential broker**, which checks **grants** and mints short-lived tokens.
-- Cloud sandboxes receive short-lived credentials for model and Git access. See [Cloud](/docs/cli/cloud).
+- In [Cloud](/docs/cli/cloud), `git` and `gh` can receive credentials at runtime. The [broker](/docs/account/security#credential-broker-and-grants) checks the project repository and requested action. GitHub App installation tokens are short-lived. GitLab and self-hosted Git can use [saved tokens enabled for Cloud](/docs/workspace/projects#git-host-tokens).
 
 ## Repository layout
 

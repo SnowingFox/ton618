@@ -4,7 +4,7 @@ description: Personal and team workspaces, roles, invitations, private threads, 
 icon: UsersRound
 ---
 
-Your personal workspace and every team workspace have their own projects, Captains, Workstreams, Issues and billing. Use the [workspace switcher](#workspace-settings) in Settings to choose which one to configure.
+**Personal** is a workspace. It uses the same [workspace settings](#workspace-settings) as every team workspace. Each workspace has its own projects, Captains, Workstreams, Issues and billing.
 
 ## Auth modes
 
@@ -25,7 +25,7 @@ In `jwt` mode people sign in with **GitHub**, **Google**, or a configured **SSO 
 
 The sign-in page shows only the methods the server offers. When it offers none, it says so and links here.
 
-With [generic SSO](/docs/get-started/self-host#generic-sso), choose the provider’s button in the browser. ton618 syncs your avatar when the provider supplies a valid picture at sign-in. If the server uses an SSO allowlist, your verified email must match an allowed address or domain.
+With [generic SSO](/docs/get-started/self-host#generic-sso), your avatar syncs at sign-in when the provider returns a valid picture. If the server uses an SSO allowlist, your verified email must match an allowed address or domain.
 
 ### One account across GitHub and Google
 
@@ -57,11 +57,9 @@ In **Settings**, select the workspace and open **Workspace & Members → Invite 
 - The link's secret part is after `#`, so browsers never send it to a server and it doesn't show up in server logs. ton618 keeps only a hash of it, plus a copy sealed with the server's secret key so admins can copy the link again. Treat a link like a password: anyone who has it can ask to join until it expires, is used up or is revoked.
 - Accepting is rate-limited, and API keys can't create, list or use links.
 
-Creating a link turns a personal workspace into a team.
-
 ## Invitations
 
-In **Settings**, select the workspace and open **Workspace & Members → Invitations**. Choose a role and invite teammates by email. They see the invitation when they sign in with that address. If email is enabled, they also get a link (`/invitations?invite=…`). Sending an invitation turns a personal workspace into a team.
+In **Settings**, select the workspace and open **Workspace & Members → Invitations**. Choose a role and invite teammates by email. They see the invitation when they sign in with that address. If email is enabled, they also get a link (`/invitations?invite=…`).
 
 ## Private threads
 
@@ -74,6 +72,6 @@ Open **Settings** and choose the scope of the change.
 - **Account** holds your profile and personal preferences, such as appearance and shortcuts.
 - **Workspace** has a switcher for **Personal** and the team workspaces you belong to. Select the workspace before changing integrations, [models](/docs/get-started/models), harnesses, members or [billing](/docs/account/billing). Changes apply to the selected workspace, subject to your role.
 
-For example, select the team workspace before connecting a Git host for a shared project. Switch back to **Personal** to manage your own projects. Use **Workspace & Members** for the workspace name, privacy defaults, members and invitations.
+For example, select the team workspace before connecting its GitHub App. Switch back to **Personal** to manage your own projects. Use **Workspace & Members** for the workspace name, privacy defaults, members and invitations.
 
 {/* Add the Account and Workspace switcher here, with Personal and a team workspace. */}

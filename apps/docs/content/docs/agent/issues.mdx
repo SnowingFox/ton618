@@ -10,7 +10,7 @@ When you (or a captain) say "issue" in ton618, it means these. GitHub Issues com
 
 ## Workstream tracking
 
-Every [Workstream](/docs/agent/workstreams#track-a-workstream) has a native Issue labeled `workstream`, created with the room even if you start solo. The status on `/workstreams` comes from that Issue. Search for its code on `/issues` to see the same record, comments and activity.
+Creating a [Workstream](/docs/agent/workstreams#track-a-workstream) automatically creates a native Issue labeled `workstream`, even if you start solo. Its status appears on `/workstreams`. Select its code to open the same record, comments and activity in `/issues`. Older rooms receive their Issues in the background after an upgrade.
 
 A migration might have one tracking Issue and separate crew Issues for the client changes and rollback tests. The Issue for a crew PR can be `in_review` while the migration is still `in_progress`. A [Flow](/docs/cli/flows) shows which steps depend on each other. An optional [Outcome](/docs/agent/outcomes) shows whether the migration met its target.
 
@@ -61,7 +61,7 @@ When the work is accepted, you or the captain can mark the Issue `done` with `to
 
 - **Priority**: `urgent`, `high`, `normal`, `low`.
 - **Sub-issues**: any issue can have a parent (`--parent TON-12`); the parent shows sub-issue progress.
-- **Assignee** identifies the person or thread responsible for the work.
+- **Assignee** identifies the thread responsible for the work. The tracking Issue stays assigned to its Workstream.
 - **Due date**, **labels**, and **links** to threads and pull requests.
 - **Description** in markdown.
 

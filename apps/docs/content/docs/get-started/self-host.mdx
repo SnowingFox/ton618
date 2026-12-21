@@ -73,7 +73,7 @@ Configure OIDC or OAuth2 on the server with environment variables. Register `htt
 1. Set `TON618_AUTH_MODE=jwt`, `TON618_SSO_CLIENT_ID` and `TON618_SSO_CLIENT_SECRET`. Keep the secret in the server’s protected environment.
 2. For OIDC discovery, set `TON618_SSO_ISSUER` to the issuer URL. For OAuth2 without discovery, set `TON618_SSO_AUTH_URL`, `TON618_SSO_TOKEN_URL` and `TON618_SSO_USERINFO_URL`. Set `TON618_SSO_SCOPES` to the provider’s supported scopes, omitting `openid` for OAuth2-only providers.
 3. Optionally set `TON618_SSO_NAME` for the sign-in button. At each login ton618 syncs the avatar if the provider returns a valid image URL. Set `TON618_SSO_AVATAR_CLAIM` if the provider uses a custom field.
-4. To restrict SSO sign-in, set `TON618_SSO_ALLOWLIST` to a comma-separated list such as `sam@example.org,@example.com`. A verified email must match an address or an exact domain. This setting applies only to SSO. Review the other enabled [sign-in methods](/docs/account/teams#sign-in-methods) separately.
+4. To restrict SSO sign-in, set `TON618_SSO_ALLOWLIST` to a comma-separated list such as `sam@example.org,@example.com`. A verified email must match an address or exact domain. By default the provider must confirm `email_verified`. Only use `TON618_SSO_TRUST_EMAIL=true` if the provider independently verifies every email it supplies. The allowlist applies only to SSO. Review the other enabled [sign-in methods](/docs/account/teams#sign-in-methods) separately.
 
 ### Email
 

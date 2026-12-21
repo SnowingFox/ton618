@@ -31,7 +31,7 @@ ton618 is an open-source workspace for coding agents. Start a thread for a singl
 - **[Captains](https://docs-ton618.ai-skills.sh/docs/agent/bots) are personal, persistent AI agents.** Your Captain turns requests into Issues, starts crew threads in separate Git worktrees and brings back pull requests and screenshots. It keeps your files in Drive, remembers preferences in Memory and runs Automations and Outcomes.
 - **[Workstreams](https://docs-ton618.ai-skills.sh/docs/agent/workstreams) are issue-backed team captains.** Give a feature, migration or long-running initiative its own room. Work solo or invite teammates to reply, react and follow execution live. Each Workstream has the full capabilities of a personal Captain and runs independently with its own crew, Drive and Memory. You can bind one Lark or Feishu group to the room.
 
-Every Workstream has a native **[Issue](https://docs-ton618.ai-skills.sh/docs/agent/issues)** labeled `workstream` that tracks its status. **[Flows](https://docs-ton618.ai-skills.sh/docs/cli/flows)** organize the steps, dependencies and crew. **[Outcomes](https://docs-ton618.ai-skills.sh/docs/agent/outcomes)** measure progress toward a target within a budget you approve. Bring CI time below five minutes once, or keep checking daily for regressions.
+Creating a Workstream also creates a native **[Issue](https://docs-ton618.ai-skills.sh/docs/agent/issues)** labeled `workstream` to track its status. **[Flows](https://docs-ton618.ai-skills.sh/docs/cli/flows)** organize the steps, dependencies and crew. **[Outcomes](https://docs-ton618.ai-skills.sh/docs/agent/outcomes)** measure progress toward a target within a budget you approve. Bring CI time below five minutes once, or keep checking daily for regressions.
 
 ## Features
 
@@ -101,7 +101,7 @@ Every thread grouped by what it needs: working, waiting, idle, and the ones that
 <td width="50%" valign="top">
 <img src="docs/images/machines.webp" alt="The Devices page: this computer and an SSH host under Your devices" />
 <h3>Your devices, or Cloud</h3>
-Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud threads run in disposable sandboxes that never hold your model keys or GitHub tokens. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
+Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud threads run in disposable sandboxes. The server handles model keys and brokers Git access at runtime. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/drive-fl20-light.webp" alt="The Workstream Drive tab with shared plans, a file list and quota" />
@@ -128,7 +128,7 @@ Add a Git URL from GitHub, GitLab or a self-hosted Git host before choosing a de
 </td>
 <td width="50%" valign="top">
 <h3>Workspace settings</h3>
-Switch between Personal and team workspaces to configure integrations, models, harnesses, members and billing. Account preferences follow you across workspaces. <a href="https://docs-ton618.ai-skills.sh/docs/account/teams#workspace-settings">Settings →</a>
+Choose Personal or a team in the same workspace switcher to configure integrations, models, harnesses, members and billing. Account preferences follow you across workspaces. <a href="https://docs-ton618.ai-skills.sh/docs/account/teams#workspace-settings">Settings →</a>
 </td>
 </tr>
 <tr>
@@ -283,7 +283,9 @@ flowchart LR
   E & R & H --> A
 ```
 
-One Go server stores threads, turns, captains, Workstreams, issues, flows, outcomes, automations, devices, credentials and billing in PostgreSQL. The server coordinates turns and schedules Automations, wake-ups and Outcome checks. Drive files use the configured storage provider. Paired devices and Cloud sandboxes join through `ton618-daemon` over `/ws/nodes`. The server connects to SSH hosts directly with the key you add. Cloud sandboxes get model calls through the server's gateway and short-lived, repository-scoped git credentials, so they never hold provider keys or GitHub tokens ([docs/cloud/CONTRACT.md](docs/cloud/CONTRACT.md)).
+One Go server stores threads, turns, captains, Workstreams, issues, flows, outcomes, automations, devices, credentials and billing in PostgreSQL. The server coordinates turns and schedules Automations, wake-ups and Outcome checks. Drive files use the configured storage provider. Paired devices and Cloud sandboxes join through `ton618-daemon` over `/ws/nodes`. The server connects to SSH hosts directly with the key you add.
+
+Model provider keys stay on the server. Cloud agents call the model gateway with a turn token. For GitHub, the server checks grants and can supply `git` and `gh` with credentials at runtime. Git prefers a short-lived GitHub App token for the project repository. GitLab and self-hosted Git can use a saved HTTPS token enabled for Cloud. See [credential handling](https://docs-ton618.ai-skills.sh/docs/account/security#credential-broker-and-grants) and the [Cloud contract](docs/cloud/CONTRACT.md).
 
 ```text
 apps/
