@@ -128,7 +128,7 @@ Add a Git URL from GitHub, GitLab or a self-hosted Git host before choosing a de
 </td>
 <td width="50%" valign="top">
 <h3>Workspace settings</h3>
-Choose Personal or a team in the same workspace switcher to configure integrations, models, harnesses, members and billing. Account preferences follow you across workspaces. <a href="https://docs-ton618.ai-skills.sh/docs/account/teams#workspace-settings">Settings →</a>
+In Settings, use the arrow beside the workspace name to choose Personal or a team. Each workspace has its own integrations, models, harnesses, members and billing. Account preferences follow you across workspaces. <a href="https://docs-ton618.ai-skills.sh/docs/account/teams#workspace-settings">Settings →</a>
 </td>
 </tr>
 <tr>
