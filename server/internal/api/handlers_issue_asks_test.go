@@ -147,6 +147,7 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	reg := harness.NewRegistry(nil)
 	reg.Register(&commentWakeRunner{calls: calls})
 	coord := turn.NewCoordinator(store, nodeHub, reg, nil, nil)
+	coord.SetCaptainConfig("http://fixture.invalid", nil)
 	coord.SetCrewWakeDebounce(10 * time.Second)
 	coord.SetStrictNodeTenancy(true)
 	coord.SetTurnTokenIssuer(authSvc)
@@ -287,10 +288,14 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	if err != nil || stillPending.Status != protocol.IssueStatusNeedsYou || stillPending.ActiveAsk == nil || stillPending.ActiveAsk.ID != asked.ActiveAsk.ID {
 		t.Fatalf("generic comment must not silently resolve structured ask: %+v err=%v", stillPending, err)
 	}
-	// Drain any wake from the editor's discussion comment before checking the answer wake.
+	// Wait for the editor discussion wake so it cannot be mistaken for the viewer or answer wake.
 	select {
-	case <-calls:
-	case <-time.After(300 * time.Millisecond):
+	case call := <-calls:
+		if !strings.Contains(call.prompt, "Let me check bucket quota first") {
+			t.Fatalf("unexpected discussion wake for %s", call.threadID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for editor discussion wake")
 	}
 
 	// Viewer commenting on a legacy needs_you issue (no structured ask) is also rejected (403) and cannot clear needs_you.
@@ -311,7 +316,36 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	}
 	select {
 	case unexpected := <-calls:
-		t.Fatalf("viewer comment must not wake any thread, woke %+v", unexpected)
+		t.Fatalf("viewer comment must not wake any thread, woke %s", unexpected.threadID)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// The dock rendered a legacy question. A different author replaces it before the POST.
+	if _, err := store.AddIssueComment(ctx, protocol.IssueComment{
+		IssueID: legacyIss.ID, AuthorKind: "bot", AuthorID: capTh.ID, Body: "Keep the original plan?",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	original, err := store.GetIssue(ctx, wsA.ID, legacyIss.ID)
+	if err != nil || original.ActiveAsk == nil || original.ActiveAsk.ID == "" {
+		t.Fatalf("legacy revision missing: %+v, %v", original.ActiveAsk, err)
+	}
+	replacement := do(crewTurnTok, "", http.MethodPost, "/api/issues/"+legacyIss.Code+"/ask", map[string]any{"question": "Ship today?"})
+	if replacement.Code != http.StatusCreated {
+		t.Fatalf("replace legacy ask = %d %s", replacement.Code, replacement.Body)
+	}
+	for _, id := range []string{original.ActiveAsk.ID, ""} {
+		rejected := do(editorTok, "", http.MethodPost, "/api/issues/"+legacyIss.Code+"/answer", map[string]any{"askId": id, "answer": "Yes"})
+		if rejected.Code != http.StatusConflict || !strings.Contains(rejected.Body.String(), "ask_conflict") {
+			t.Fatalf("stale or unbound answer = %d %s", rejected.Code, rejected.Body)
+		}
+	}
+	if got, err := store.GetIssue(ctx, wsA.ID, legacyIss.ID); err != nil || got.ActiveAsk == nil || got.ActiveAsk.Question != "Ship today?" {
+		t.Fatalf("replacement lost: %+v %v", got.ActiveAsk, err)
+	}
+	select {
+	case call := <-calls:
+		t.Fatalf("stale answer woke %s", call.threadID)
 	case <-time.After(200 * time.Millisecond):
 	}
 
@@ -366,11 +400,14 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("second crew ask = %d %s", rec.Code, rec.Body)
 	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &asked); err != nil || asked.ActiveAsk == nil {
+		t.Fatalf("decode replacement ask: %v", err)
+	}
 	if _, err := store.Pool().Exec(ctx, `UPDATE threads SET archived = TRUE WHERE id = $1`, crewTh.ID); err != nil {
 		t.Fatalf("archive crew thread: %v", err)
 	}
 	rec = do(editorTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/answer", map[string]any{
-		"answer": "Yes",
+		"askId": asked.ActiveAsk.ID, "answer": "Yes",
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("answer after asking thread archived = %d %s", rec.Code, rec.Body)

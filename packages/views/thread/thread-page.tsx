@@ -387,7 +387,6 @@ function ThreadPageContent({
                           }
                           setupView={d.setupView}
                           setupThread={d.thread}
-                          waitingThread={d.thread}
                           cloudIdleLine={
                             d.onCloud ? (
                               <SandboxIdleLine

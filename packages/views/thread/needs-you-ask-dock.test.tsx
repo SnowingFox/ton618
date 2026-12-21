@@ -67,12 +67,21 @@ describe("NeedsYouAskDock", () => {
   test("expanded card renders markdown, issue chip, pager, recommendation and custom editor", () => {
     const html = render(<NeedsYouCard {...props} />);
     for (const fragment of ["<code", "<ul", "issue-entity-chip", "TON-313", "Next request", "1 / 2",
-      "Dismiss", "Send answer", "Or type your own answer", 'data-option="1"', "Recommended"]) {
+      "Hide for now", "Send answer", "Or type your own answer", 'data-option="1"', "Recommended"]) {
       expect(html).toContain(fragment);
     }
     expect(html).not.toContain("Merge (Recommended)");
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(render(<NeedsYouCard {...props} draft="Wait until tomorrow" />)).not.toContain('aria-pressed="true"');
+  });
+  test("unidentified gates can only collapse, never hide another request", () => {
+    const item = { kind: "thread", title: "Review", key: "thread:t", threadId: "t" } as const;
+    const card = (collapseOnly: boolean) => render(
+      <NeedsYouCard {...props} item={{ ...item, collapseOnly }} custom={false} canAnswer={false} />,
+    );
+    expect(card(true)).toContain(">Collapse<");
+    expect(card(true)).not.toContain("Hide for now");
+    expect(card(false)).toContain("Hide for now");
   });
   test("review-only access cannot submit, and options-only asks have no custom editor", () => {
     const html = render(<NeedsYouCard {...props} canAnswer={false} custom={false} />);

@@ -8,6 +8,7 @@ import {
 } from "../platform/context";
 import type {
   CaptainCard,
+  CaptainCrewThread,
   CreateCaptainInput,
   FleetSummary,
   UpdateCaptainInput,
@@ -43,7 +44,7 @@ export function useCaptains(
 export function useCaptainCrew(
   captainId: string | null | undefined,
   options?: QueryOptionOverrides<
-    Thread[],
+    CaptainCrewThread[],
     ReturnType<typeof queryKeys.captains.crew>
   >,
 ) {

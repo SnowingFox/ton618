@@ -1,7 +1,6 @@
 import * as React from "react";
 import { ArrowUp, ChevronLeft, ChevronRight, CornerDownLeft, X } from "lucide-react";
 import {
-  useAddIssueComment,
   useAnswerIssueAsk,
   useAutomations,
   useCaptainCrew,
@@ -18,7 +17,10 @@ import { IssueEntityChip } from "../entities";
 import { useNavigation } from "../navigation";
 import { decisionPrimary } from "../outcomes/decision-primary";
 import { useOutcomeDecisions } from "../workspace-panel/outcomes-tab";
-import { askOption, canAnswerRequest, needsYouItems, optionIndexForKey, type NeedsYouItem } from "./needs-you-ask-model";
+import {
+  askOption, canAnswerRequest, issueAnswerId, needsYouItems, optionIndexForKey,
+  retainPendingDismissals, type NeedsYouItem,
+} from "./needs-you-ask-model";
 import { requestFocusTurn } from "./use-focus-turn";
 
 export interface NeedsYouActions {
@@ -64,19 +66,20 @@ function CaptainRequests({
   const outcomes = useOutcomeDecisions(captainId);
   const flows = useFlows({ captainId, state: "active", limit: 60 });
   const [dismissed, setDismissed] = React.useState<Set<string>>(() => new Set());
-  const items = React.useMemo(() => needsYouItems({
+  const pending = React.useMemo(() => needsYouItems({
     issues: issues.data, crew: crew.data, automations: automations.data, outcomes, flows: flows.data,
-  }).filter((item) => !dismissed.has(item.key)), [
-    issues.data, crew.data, automations.data, outcomes, flows.data, dismissed,
-  ]);
+  }), [issues.data, crew.data, automations.data, outcomes, flows.data]);
+  React.useEffect(() => {
+    setDismissed((prev) => retainPendingDismissals(prev, pending));
+  }, [pending]);
+  const items = pending.filter((item) => !dismissed.has(item.key));
   const [openKey, setOpenKey] = React.useState<string>();
   const index = items.findIndex((item) => item.key === openKey);
   const active = suspended ? undefined : items[index];
   const issue = active?.kind === "issue" ? active.issue : undefined;
   const detail = useIssue(issue?.id);
   const answer = useAnswerIssueAsk();
-  const comment = useAddIssueComment();
-  const busy = answer.isPending || comment.isPending;
+  const busy = answer.isPending;
   const sending = React.useRef(false);
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
   const pill = React.useRef<HTMLButtonElement>(null);
@@ -90,7 +93,6 @@ function CaptainRequests({
 
   function dismiss(key: string) {
     setDismissed((prev) => new Set(prev).add(key));
-    setDrafts((prev) => ({ ...prev, [key]: "" }));
     close();
   }
 
@@ -98,15 +100,13 @@ function CaptainRequests({
     if (active?.kind !== "issue" || !canAnswer || sending.current || !text.trim()) return;
     sending.current = true;
     try {
-      const { ask, issue } = active;
-      if (ask) {
-        await answer.mutateAsync({
-          idOrCode: issue.id,
-          input: { askId: ask.legacy ? undefined : ask.id, answer: text.trim() },
-        });
-      } else {
-        await comment.mutateAsync({ issueId: issue.id, body: text.trim() });
-      }
+      const askId = issueAnswerId(active.issue);
+      if (!askId) return;
+      await answer.mutateAsync({
+        idOrCode: active.issue.id,
+        input: { askId, answer: text.trim() },
+      });
+      setDrafts((prev) => ({ ...prev, [active.key]: "" }));
       dismiss(active.key);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't send answer");
@@ -130,7 +130,7 @@ function CaptainRequests({
           draft={drafts[active.key] ?? ""}
           onDraft={(text) => setDrafts((prev) => ({ ...prev, [active.key]: text }))}
           onClose={close}
-          onDismiss={() => dismiss(active.key)}
+          onDismiss={() => active.collapseOnly ? close() : dismiss(active.key)}
           onSwitch={(delta) => setOpenKey(items[(index + delta + items.length) % items.length]?.key)}
           onSubmit={submit}
           {...actions}
@@ -286,7 +286,9 @@ export function NeedsYouCard({
           )}
         </div>
         <div className="flex shrink-0 items-center justify-between gap-2">
-          <Button variant="outline" size="sm" disabled={busy} onClick={onDismiss}>Dismiss</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={onDismiss}>
+            {item.collapseOnly ? "Collapse" : "Hide for now"}
+          </Button>
           {loading ? <Skeleton className="h-7 w-28" /> : canAnswer ? (
             <Button {...decisionPrimary} size="sm" disabled={busy || !answer} onClick={() => onSubmit(answer)}>
               {busy ? "Sending…" : "Send answer"} <CornerDownLeft className="size-3.5 opacity-75" />

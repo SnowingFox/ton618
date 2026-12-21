@@ -1,5 +1,5 @@
-import type { Automation, Flow, Issue, IssueAsk, IssueAskOption, IssueDetail, Thread } from "@ton618/core";
-import { botOverviewSections } from "../workspace-panel/issue-model";
+import type { Automation, CaptainCrewThread, Flow, Issue, IssueAsk, IssueAskOption, IssueDetail } from "@ton618/core";
+import { botOverviewSections, isThreadAwaitingOwner } from "../workspace-panel/issue-model";
 import type { OutcomeDecision } from "../workspace-panel/outcomes-tab";
 
 interface Item {
@@ -7,6 +7,8 @@ interface Item {
   title: string;
   body?: string;
   createdAt?: string;
+  /** Missing gate identities can be collapsed but never hidden persistently. */
+  collapseOnly?: boolean;
 }
 
 export type NeedsYouItem = Item & (
@@ -17,9 +19,33 @@ export type NeedsYouItem = Item & (
   | { kind: "flow"; code: string }
 );
 
+/** Title-only requests have no comment. Their version matches legacyAskID on the server. */
+export function issueAnswerId(issue: Issue): string | undefined {
+  if (issue.activeAsk) return issue.activeAsk.id?.trim() || undefined;
+  return issue.updatedAt ? `legacy:${issue.updatedAt}` : undefined;
+}
+
 export function issueRequestKey(issue: Issue): string {
-  const ask = issue.activeAsk;
-  return `issue:${issue.id}:${ask?.id || ask?.createdAt || issue.updatedAt}`;
+  return `issue:${issue.id}:${issueAnswerId(issue) ?? "unversioned"}`;
+}
+
+/** Expire hidden decisions as soon as they leave the pending queue. */
+export function retainPendingDismissals(hidden: Set<string>, pending: readonly NeedsYouItem[]) {
+  if (hidden.size === 0) return hidden;
+  const current = new Set(pending.filter((item) => !item.collapseOnly && hidden.has(item.key)).map((item) => item.key));
+  return current.size === hidden.size ? hidden : current;
+}
+
+function crewRequest(threadId: string, thread?: CaptainCrewThread, issue?: Issue): NeedsYouItem {
+  const gates = thread?.pendingGateIds;
+  return {
+    kind: "thread", threadId, issue,
+    key: `thread:${threadId}:${JSON.stringify(gates ?? [])}`,
+    collapseOnly: !gates?.length,
+    title: issue?.title || thread?.title || "Review crew request",
+    body: issue?.description,
+    createdAt: thread?.updatedAt || issue?.updatedAt,
+  };
 }
 
 /** The list may lag a replacement question or a change in answer permissions. */
@@ -29,7 +55,7 @@ export function canAnswerRequest(
 ): boolean {
   if (item?.kind !== "issue" || !detail || detail.canAnswer === false) return false;
   const { issue } = detail;
-  return issue.status === "needs_you" && issueRequestKey(issue) === item.key &&
+  return issue.status === "needs_you" && Boolean(issueAnswerId(issue)) && issueRequestKey(issue) === item.key &&
     (!issue.activeAsk || issue.activeAsk.status === "pending");
 }
 
@@ -58,42 +84,41 @@ export function needsYouItems({
   issues = [], crew = [], automations = [], outcomes = [], flows = [],
 }: {
   issues?: readonly Issue[];
-  crew?: readonly Thread[];
+  crew?: readonly CaptainCrewThread[];
   automations?: readonly Automation[];
   outcomes?: readonly OutcomeDecision[];
   flows?: readonly Flow[];
 }): NeedsYouItem[] {
   const { needsYouIssues, needsYouThreads } = botOverviewSections(issues, crew);
+  const byThread = new Map(crew.map((thread) => [thread.id, thread]));
+  const linkedCrew = new Set<string>();
   const asks: NeedsYouItem[] = [];
   const other: NeedsYouItem[] = [];
   for (const issue of needsYouIssues) {
-    const key = issueRequestKey(issue);
     const ask = issue.activeAsk;
     if (issue.status === "needs_you" && (!ask || ask.status === "pending")) {
       const title = ask?.question.trim() || issue.title;
       const body = ask?.context?.trim() || issue.description?.trim();
       const item: NeedsYouItem = {
-        key, kind: "issue", issue, ask, title, body: body === title ? undefined : body,
+        key: issueRequestKey(issue), collapseOnly: !issueAnswerId(issue),
+        kind: "issue", issue, ask, title, body: body === title ? undefined : body,
         createdAt: ask?.createdAt || issue.updatedAt,
       };
       (ask && !ask.legacy ? asks : other).push(item);
     } else if (issue.assignedThreadId && issue.status !== "needs_you") {
-      other.push({
-        key, kind: "thread", issue, threadId: issue.assignedThreadId,
-        title: issue.title, body: issue.description, createdAt: issue.updatedAt,
-      });
+      const owner = byThread.get(issue.assignedThreadId);
+      if (!linkedCrew.has(issue.assignedThreadId) && (!owner || isThreadAwaitingOwner(owner.status))) {
+        linkedCrew.add(issue.assignedThreadId);
+        other.push(crewRequest(issue.assignedThreadId, owner, issue));
+      }
     }
   }
   for (const thread of needsYouThreads) {
-    other.push({
-      key: `thread:${thread.id}:${thread.status}:${thread.updatedAt}`,
-      kind: "thread", threadId: thread.id, title: thread.title || "Review crew request",
-      createdAt: thread.updatedAt,
-    });
+    other.push(crewRequest(thread.id, byThread.get(thread.id)));
   }
   for (const decision of outcomes) {
     other.push({
-      key: `outcome:${decision.key}:${decision.card?.turnId ?? ""}`,
+      key: `outcome:${decision.key}:${decision.requestId ?? decision.card?.turnId ?? ""}`,
       kind: "outcome", title: decision.title, decision,
     });
   }

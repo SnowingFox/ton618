@@ -9,11 +9,16 @@ import {
   SquareTerminal,
 } from "lucide-react";
 import {
+  formatWaitingUntil,
+  hasPendingWakeup,
+  type Thread,
+  type ThreadWaiting,
   useShellStore,
   useStopTask,
   type BackgroundTask,
 } from "@ton618/core";
-import { Pressable,
+import {
+  Pressable,
   DotGridLoader,
   DurationRoll,
   SubagentStatusIndicator,
@@ -38,6 +43,8 @@ import {
   parseTimeMs,
   type ThreadTaskEntry,
 } from "./transcript-model";
+import { useNow } from "../machines/use-live-ui";
+import { WaitingLine } from "./waiting-line";
 import { useThreadReadOnly } from "./thread-read-only";
 
 export type ActivityTab = "all" | "working" | "shell";
@@ -51,6 +58,8 @@ export interface ActivitySummary {
   activeShells: number;
   runningCount: number;
   waitingCount: number;
+  /** A scheduled wake-up is separate from background tasks in the waiting state. */
+  wakeup?: ThreadWaiting;
 }
 
 const RECENT_LIMIT = 6;
@@ -67,7 +76,11 @@ function pickVisible(entries: ThreadTaskEntry[]): ThreadTaskEntry[] {
 }
 
 /** Running/recent background work for the tray, split into subagents vs shells. */
-export function summarizeActivity(tasks: readonly ThreadTaskEntry[]): ActivitySummary {
+export function summarizeActivity(
+  tasks: readonly ThreadTaskEntry[],
+  thread?: Pick<Thread, "waiting" | "status">,
+  now = Date.now(),
+): ActivitySummary {
   const subagents: ThreadTaskEntry[] = [];
   const shells: ThreadTaskEntry[] = [];
   const nestedSubagents: ThreadTaskEntry[] = [];
@@ -100,6 +113,7 @@ export function summarizeActivity(tasks: readonly ThreadTaskEntry[]): ActivitySu
     isTaskActive(e.task),
   );
   return {
+    wakeup: hasPendingWakeup(thread, now) ? thread?.waiting : undefined,
     subagents: visibleSubagents,
     shells: pickVisible(shells),
     childrenByParent,
@@ -109,6 +123,23 @@ export function summarizeActivity(tasks: readonly ThreadTaskEntry[]): ActivitySu
     runningCount: activeAll.filter((e) => e.task.status === "running").length,
     waitingCount: activeAll.filter((e) => e.task.status === "waiting").length,
   };
+}
+
+export function useActivitySummary(tasks: readonly ThreadTaskEntry[], thread?: Thread) {
+  const now = useNow(60_000, Boolean(thread?.waiting));
+  const waiting = thread?.waiting;
+  const status = thread?.status;
+  return React.useMemo(
+    () => summarizeActivity(tasks, status ? { status, waiting } : undefined, now),
+    [tasks, status, waiting, now],
+  );
+}
+
+export function activityDockState(summary: ActivitySummary, tab: ActivityTab | null) {
+  const active = Boolean(summary.runningCount || summary.waitingCount || summary.wakeup);
+  const hasRows = active || summary.subagents.length > 0 || summary.shells.length > 0;
+  const visible = tab !== null && hasRows;
+  return { visible, pill: active && !visible };
 }
 
 /** Shared dock pill geometry (`h-7 rounded-[var(--radius-card)] bg-card`, hairline only). */
@@ -133,20 +164,19 @@ export function ActivityPills({
   const runningTasks = summary.runningCount;
   const hasRunning = runningTasks > 0;
   const waiting = summary.waitingCount;
-  const hasAnything = hasRunning || waiting > 0;
+  const { pill } = activityDockState(summary, tab);
 
   const parts: string[] = [];
   if (runningTasks > 0) parts.push(`${runningTasks} running`);
   if (waiting > 0) parts.push(`${waiting} waiting`);
-  const label = parts.join(", ");
-
-  const defaultTab: ActivityTab = "all";
-  const icon: "running" | "dot" = hasRunning ? "running" : "dot";
+  const until = summary.wakeup && `Waiting until ${formatWaitingUntil(summary.wakeup.until)}`;
+  const label = [parts.join(", "), until].filter(Boolean).join(" · ");
+  const icon = hasRunning ? "running" : until ? "wakeup" : "dot";
 
   // Hide the collapsed pill while the expanded drawer is open (it fades out
   // when work ends, keeping its last label for the exit). Never bounce in on
   // initial mount (e.g. switching into a thread that already has running work).
-  const shown = hasAnything && tab === null ? { label, icon, defaultTab } : null;
+  const shown = pill ? { label, icon } : null;
   const shownAtMountRef = React.useRef(Boolean(shown));
   const presence = usePresence(shown, tab === null ? undefined : 0);
   if (!presence.value) return null;
@@ -159,17 +189,20 @@ export function ActivityPills({
       aria-expanded={false}
       aria-hidden={presence.leaving || undefined}
       tabIndex={presence.leaving ? -1 : undefined}
-      onClick={() => onTabChange(view.defaultTab)}
+      disabled={presence.leaving}
+      onClick={() => onTabChange("all")}
       className={cn(
         DOCK_PILL_CLASS,
-        "gap-2",
+        "max-w-full gap-2 focus-visible:ring-2 focus-visible:ring-ring/40",
         presence.leaving
           ? "glass-sink-out"
           : !shownAtMountRef.current && "glass-rise-in",
       )}
     >
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-        {view.icon === "running" ? (
+        {view.icon === "wakeup" ? (
+          <DotGridLoader size={10} intervalMs={420} label="Waiting" className="shrink-0 text-muted-foreground-2" />
+        ) : view.icon === "running" ? (
           <DotGridLoader
             shape="sweep_3x3"
             size={10}
@@ -410,6 +443,10 @@ export function ActivityPanel({
   const bodyRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+  }, [threadId]);
+
+  React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (!fullscreen && !panelRef.current?.contains(document.activeElement)) return;
@@ -422,7 +459,10 @@ export function ActivityPanel({
 
   const hasSubagents = summary.subagents.length > 0;
   const hasShells = summary.shells.length > 0;
-  const presentKinds = [hasSubagents, hasShells].filter(Boolean).length;
+  const presentKinds = [hasSubagents, hasShells, summary.wakeup].filter(Boolean).length;
+  // A task filter can disappear while the panel stays open for a reminder.
+  if ((tab === "shell" && !hasShells) || (tab === "working" && !hasSubagents)) tab = "all";
+  const wakeup = tab === "all" ? summary.wakeup : undefined;
 
   const visibleSubagents =
     tab === "all" || tab === "working" ? summary.subagents : [];
@@ -487,6 +527,7 @@ export function ActivityPanel({
   );
 
   const isEmpty =
+    !wakeup &&
     runningEntries.length === 0 &&
     waitingEntries.length === 0 &&
     finishedEntries.length === 0;
@@ -495,6 +536,7 @@ export function ActivityPanel({
     <div
       ref={panelRef}
       data-slot="activity-panel"
+      tabIndex={-1}
       data-fullscreen={fullscreen || undefined}
       role={fullscreen ? "dialog" : "region"}
       aria-modal={fullscreen ? true : undefined}
@@ -509,7 +551,6 @@ export function ActivityPanel({
       {/* Header strip only when full-screen (back button) or multiple kinds exist for quick filtering */}
       {(fullscreen || presentKinds > 1) && (
         <div
-          role="tablist"
           className={cn(
             "flex shrink-0 items-center gap-0.5 border-b-[0.5px] border-border-1/70",
             fullscreen ? "min-h-12 px-2 py-1.5" : "px-2 py-1",
@@ -525,9 +566,15 @@ export function ActivityPanel({
               <ChevronLeft className="size-5" />
             </Pressable>
           )}
-          {tabButton("all", "All")}
-          {hasSubagents && tabButton("working", "Subagents", summary.activeSubagents || summary.subagents.length)}
-          {hasShells && tabButton("shell", "Shell", summary.activeShells || summary.shells.length)}
+          {presentKinds > 1 ? (
+            <div role="tablist" aria-label="Activity filters" className="flex items-center gap-0.5">
+              {tabButton("all", "All")}
+              {hasSubagents && tabButton("working", "Subagents", summary.activeSubagents || summary.subagents.length)}
+              {hasShells && tabButton("shell", "Shell", summary.activeShells || summary.shells.length)}
+            </div>
+          ) : (
+            <span className="text-label font-medium">Activity</span>
+          )}
         </div>
       )}
 
@@ -550,9 +597,10 @@ export function ActivityPanel({
                 {runningEntries.map(renderTaskRow)}
               </>
             )}
-            {waitingEntries.length > 0 && (
+            {(wakeup || waitingEntries.length > 0) && (
               <>
                 <SectionLabel>Waiting</SectionLabel>
+                {wakeup && <WaitingLine threadId={threadId} waiting={wakeup} />}
                 {waitingEntries.map(renderTaskRow)}
               </>
             )}

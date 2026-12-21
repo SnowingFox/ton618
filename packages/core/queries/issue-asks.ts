@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Ton618ApiError } from "../api/client-transport";
 import { useApi } from "../platform/context";
 import type {
   AnswerIssueAskInput,
@@ -74,6 +75,12 @@ export function useAnswerIssueAsk() {
   const queryClient = useQueryClient();
   return useMutation<Issue, Error, { idOrCode: string; input: AnswerIssueAskInput }>({
     mutationFn: ({ idOrCode, input }) => api.answerIssueAsk(idOrCode, input),
+    onError: (error) => {
+      if (error instanceof Ton618ApiError && error.status === 409) {
+        // Refresh the list and every detail alias, without retrying against a replacement.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+      }
+    },
     onSuccess: (updated, { idOrCode }) => {
       syncIssueInCaches(queryClient, updated, idOrCode);
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });

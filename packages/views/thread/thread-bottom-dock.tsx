@@ -266,7 +266,7 @@ export function ThreadBottomDock({
             )}
 
             {showOtherPills && (
-              <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+              <div className="pointer-events-auto flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1.5">
                 <ErrorBoundary resetKeys={[threadId]} fallback={null}>
                   <ActivityPills
                     key={threadId ?? "none"}

@@ -6,12 +6,15 @@ import type { Thread } from "../protocol/targets";
  * outcome check) and no live turn. Needs-you is a separate flag: a thread can be both.
  */
 export function isThreadWaiting(thread: Pick<Thread, "waiting" | "status"> | null | undefined, now = Date.now()): boolean {
-  const w = thread?.waiting;
-  if (!w?.until) return false;
-  if (thread?.status === "running") return false;
-  const at = Date.parse(w.until);
+  return thread?.status !== "running" && hasPendingWakeup(thread, now);
+}
+
+/** Background work can still be running while a future wake-up is scheduled. */
+export function hasPendingWakeup(thread: Pick<Thread, "waiting" | "status"> | null | undefined, now = Date.now()): boolean {
+  if (!thread?.waiting?.until) return false;
+  const at = Date.parse(thread.waiting.until);
   // A wake-up a few seconds past due is about to fire: still Waiting until the turn starts.
-  return Number.isFinite(at) && at > now - 60_000;
+  return Number.isFinite(at) && at > now - (thread.status === "running" ? 0 : 60_000);
 }
 
 /** "9:00", "Tue 9:00", "Dec 20, 9:00": the short clock of a wake-up for the Waiting line. */

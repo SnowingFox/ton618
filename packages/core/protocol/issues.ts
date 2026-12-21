@@ -68,7 +68,8 @@ export interface AskIssueInput {
 }
 
 export interface AnswerIssueAskInput {
-  askId?: string;
+  /** Exact structured ID or legacy revision from the question the person saw. */
+  askId: string;
   answer: string;
 }
 
