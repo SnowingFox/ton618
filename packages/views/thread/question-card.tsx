@@ -14,6 +14,8 @@ export interface QuestionCardProps {
   readOnlyNotice?: string;
   headerIcon?: React.ReactNode;
   headerExtra?: React.ReactNode;
+  /** Extra content under the options while pending (see `QuestionTray`). */
+  children?: React.ReactNode;
   className?: string;
 }
 
@@ -34,6 +36,7 @@ export function QuestionCard({
   readOnlyNotice,
   headerIcon,
   headerExtra,
+  children,
   className,
 }: QuestionCardProps): React.JSX.Element | null {
   if (block.status === "pending") {
@@ -52,7 +55,9 @@ export function QuestionCard({
         headerIcon={headerIcon}
         headerExtra={headerExtra}
         className={className}
-      />
+      >
+        {children}
+      </QuestionTray>
     );
   }
   return <ResolvedQuestionPill block={block} />;

@@ -42,6 +42,7 @@ import {
   setOtherText,
   shouldSubmitOnPick,
   skipCurrent,
+  trayKeyHint,
   updateDraft,
   useQuestionFlow,
   type ComposerQuestionRouting,
@@ -79,6 +80,8 @@ export interface QuestionTrayProps {
   headerIcon?: React.ReactNode;
   /** Optional muted right-side metadata in the header. */
   headerExtra?: React.ReactNode;
+  /** Extra content under the options, inside the card (e.g. an outcome ask's inline amount editor). */
+  children?: React.ReactNode;
   className?: string;
 }
 
@@ -111,6 +114,7 @@ export function QuestionTray({
   readOnlyNotice,
   headerIcon,
   headerExtra,
+  children,
   className,
 }: QuestionTrayProps): React.JSX.Element | null {
   const answerQuestion = useAnswerQuestion();
@@ -710,15 +714,7 @@ export function QuestionTray({
     </AutoHeight>
   );
 
-  const hint = review
-    ? "⏎ submit"
-    : freeText
-      ? multi
-        ? "⏎ continue"
-        : "⏎ submit"
-      : question?.multiSelect
-        ? "Space toggle · ⏎ continue"
-        : "↑↓ move · ⏎ select";
+  const hint = trayKeyHint({ review, freeText, multi, multiSelect: question?.multiSelect });
 
   const showFooter = readOnly
     ? Boolean(readOnlyNotice)
@@ -797,6 +793,7 @@ export function QuestionTray({
       )}
       {header}
       {body}
+      {children}
       {footer}
     </div>
   );

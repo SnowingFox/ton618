@@ -153,34 +153,44 @@ export function useBudgetDecision(outcomeId: string, ask: BudgetAsk) {
   const r = hasRecurring ? parseUsd(recurring) : 0;
   const valid = o !== null && r !== null && (o > 0 || (r ?? 0) > 0);
   const changed = mode === "change" && valid && (o !== ask.oneTimeUsd || (hasRecurring && r !== ask.recurringUsd));
-  const submit = (approve: boolean) => {
-    if (approve && mode === "change" && !valid) return;
+  /** `asAsked`: approve the amount as asked, without the note (the one-click option, TON-341). */
+  const submit = (approve: boolean, asAsked = false): Promise<boolean> => {
+    const changing = mode === "change" && !asAsked;
+    if (approve && changing && !valid) return Promise.resolve(false);
     setBusy(true);
-    const trimmed = note.trim() || undefined;
+    const trimmed = asAsked ? undefined : note.trim() || undefined;
     const input = !approve
       ? { approve: false, note: trimmed }
-      : mode === "change"
+      : changing
         ? { approve: true, oneTimeUsd: o!, recurringUsd: hasRecurring ? r! : undefined, note: trimmed }
         : { approve: true, note: trimmed };
-    decide
+    return decide
       .mutateAsync({ id: outcomeId, input })
-      .then(reset)
-      .catch((err: Error) => toast.error(err.message || "That didn't work"))
+      .then(() => (reset(), true))
+      .catch((err: Error) => (toast.error(err.message || "That didn't work"), false))
       .finally(() => setBusy(false));
   };
-  const approveLabel =
-    mode === "change" && valid
-      ? `Approve ${formatBudgetShape(o!, hasRecurring ? r! : undefined, String(ask.recurringPeriod ?? ""))}`
-      : "Approve";
+  /** The changed amount ("$40 + $5/mo") while it is valid. */
+  const grantedShape = valid ? formatBudgetShape(o!, hasRecurring ? r! : undefined, String(ask.recurringPeriod ?? "")) : "";
+  const approveLabel = mode === "change" && valid ? `Approve ${grantedShape}` : "Approve";
   return {
     mode, setMode, reset, hasRecurring, oneTime, setOneTime, recurring, setRecurring,
-    noteOpen, setNoteOpen, note, setNote, busy, valid, changed, submit, approveLabel,
+    noteOpen, setNoteOpen, note, setNote, busy, valid, changed, submit, approveLabel, grantedShape,
   };
 }
 export type BudgetDecision = ReturnType<typeof useBudgetDecision>;
 
 /** The optional note: a quiet "Add a note" link that becomes a borderless one-line field. */
-export function DecisionNote({ d, placeholder }: { d: BudgetDecision; placeholder: string }): React.JSX.Element | null {
+export function DecisionNote({
+  d,
+  placeholder,
+  className,
+}: {
+  d: BudgetDecision;
+  placeholder: string;
+  /** Field look for the open note (the outcome ask card frames it like the tray's text input). */
+  className?: string;
+}): React.JSX.Element | null {
   if (d.mode === "idle") return null;
   if (!d.noteOpen) {
     return (
@@ -213,7 +223,10 @@ export function DecisionNote({ d, placeholder }: { d: BudgetDecision; placeholde
         }
         if (e.key === "Escape") d.reset();
       }}
-      className="field-sizing-content w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
+      className={cn(
+        "field-sizing-content w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-caption text-foreground outline-none placeholder:text-muted-foreground-3",
+        className,
+      )}
     />
   );
 }

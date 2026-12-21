@@ -753,21 +753,22 @@ export function useBoundBudgetDecision(outcomeId: string, requestId: string, ask
   const base = useBudgetDecision(outcomeId, ask);
   const decide = useDecideOutcomeBudget();
   const [busy, setBusy] = React.useState(false);
-  const submit = (approve: boolean) => {
-    if (approve && base.mode === "change" && !base.valid) return;
+  const submit = (approve: boolean, asAsked = false): Promise<boolean> => {
+    const changing = base.mode === "change" && !asAsked;
+    if (approve && changing && !base.valid) return Promise.resolve(false);
     setBusy(true);
-    const trimmed = base.note.trim() || undefined;
+    const trimmed = asAsked ? undefined : base.note.trim() || undefined;
     const o = parseBudgetUsd(base.oneTime);
     const r = base.hasRecurring ? parseBudgetUsd(base.recurring) : 0;
     const input = !approve
       ? { approve: false, requestId, note: trimmed }
-      : base.mode === "change"
+      : changing
         ? { approve: true, requestId, oneTimeUsd: o!, recurringUsd: base.hasRecurring ? r! : undefined, note: trimmed }
         : { approve: true, requestId, note: trimmed };
-    decide
+    return decide
       .mutateAsync({ id: outcomeId, input })
-      .then(base.reset)
-      .catch((err: Error) => toast.error(err.message || "That didn't work"))
+      .then(() => (base.reset(), true))
+      .catch((err: Error) => (toast.error(err.message || "That didn't work"), false))
       .finally(() => setBusy(false));
   };
   return { ...base, busy: busy || base.busy, submit };

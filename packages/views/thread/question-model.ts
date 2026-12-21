@@ -389,6 +389,23 @@ export function formatAnswer(question: QuestionLike | undefined, answer: string 
   return Array.isArray(answer) ? answer.join(", ") : answer;
 }
 
+/** The tray footer's quiet keyboard hint for the current step. */
+export function trayKeyHint({
+  review,
+  freeText,
+  multi,
+  multiSelect,
+}: {
+  review: boolean;
+  freeText: boolean;
+  multi: boolean;
+  multiSelect?: boolean;
+}): string {
+  if (review) return "⏎ submit";
+  if (freeText) return multi ? "⏎ continue" : "⏎ submit";
+  return multiSelect ? "Space toggle · ⏎ continue" : "↑↓ move · ⏎ select";
+}
+
 export function questionTitle(question: QuestionLike): string {
   return (question.header?.trim() || question.prompt?.trim() || "Question").replace(/\s+/g, " ");
 }

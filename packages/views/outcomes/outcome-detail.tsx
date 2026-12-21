@@ -49,7 +49,6 @@ import { Pressable,
   ViewTabs,
   cn,
 } from "@ton618/ui";
-import { decisionPrimary } from "./decision-primary";
 import { formatRelativeTime } from "../common/format";
 import { captainRoutePath, useOptionalNavigation } from "../navigation";
 import { requestFocusTurn } from "../thread/use-focus-turn";
@@ -58,8 +57,9 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
 import type { IssueTabRef } from "../workspace-panel/workspace-panel-store";
 import { StatusDot } from "./outcome-card";
-import { InlineCodeText, PendingOutcomeApprovalCard, useBoundBudgetDecision } from "./outcome-action-card";
-import { BudgetFigures, DecisionActions, DecisionNote } from "./budget-decision";
+import { InlineCodeText } from "./outcome-action-card";
+import { OutcomeAnsweredRow, OutcomeDecisionCards } from "./outcome-decision-asks";
+import { budgetDecisionQa, pairBudgetDecisions } from "./outcome-decision-ask-model";
 import { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
 import {
   budgetLeftFraction,
@@ -190,8 +190,8 @@ export function OutcomeDetailView({
           />
         </div>
         <div data-slot="outcome-properties" className="flex flex-wrap items-center gap-1.5">
-          <PropertyChip>
-            <StatusDot tone={status.tone} needsYou={needsYou} />
+          <PropertyChip data-needs-you={needsYou || undefined}>
+            {needsYou ? <IssueStatusIcon status="needs_you" size={14} /> : <StatusDot tone={status.tone} />}
             {status.label}
           </PropertyChip>
           {outcome.captain && (
@@ -222,7 +222,7 @@ export function OutcomeDetailView({
         {inlineActions && canManage && onAction && (
           <OutcomeHeaderActions outcome={outcome} onAction={onAction} pending={pendingAction} />
         )}
-        {/* Decisions waiting on the owner: one quiet row each, no box */}
+        {/* Decisions waiting on the owner: the issue "Needs you" ask card, one per decision */}
         {canManage && onAction && <OutcomeDecisionCards outcome={outcome} onAction={onAction} pending={pendingAction} />}
       </div>
 
@@ -451,7 +451,7 @@ export function OutcomeDetailView({
             ))}
           </div>
         ) : (
-          <OutcomeActivity events={shownEvents} outcome={outcome} readings={history} onNavigateThread={onNavigateThread} />
+          <OutcomeActivity events={shownEvents} allEvents={events ?? []} outcome={outcome} readings={history} onNavigateThread={onNavigateThread} />
         )}
       </section>
     </div>
@@ -590,156 +590,6 @@ export function ConfirmButton({
 }
 
 /* -------------------------------------------------------------------------- */
-/* Decision callouts (budget request, paused, plan change, completion)         */
-/* -------------------------------------------------------------------------- */
-
-export function OutcomeDecisionCards({
-  outcome,
-  onAction,
-  pending,
-}: {
-  outcome: Outcome;
-  onAction: (action: OutcomeDetailAction) => void;
-  pending: OutcomeDetailAction | null;
-}): React.JSX.Element | null {
-  const cards: React.ReactNode[] = [];
-  if (outcome.pendingApproval) {
-    cards.push(
-      <PendingOutcomeApprovalCard
-        key="approve"
-        outcome={outcome}
-        approval={outcome.pendingApproval}
-        className="max-w-none"
-      />,
-    );
-  }
-  const req = outcome.budget.pendingRequest;
-  if (req && !outcome.pendingApproval) {
-    cards.push(<BudgetRequestRow key="budget" outcome={outcome} ask={req} />);
-  } else if (outcome.status === "paused_budget" && !outcome.pendingApproval) {
-    cards.push(
-      <DecisionCallout
-        key="paused"
-        icon={<CirclePause />}
-        title="Paused · budget used up"
-        body={formatBudgetSpent(outcome.budget).text}
-        actions={
-          <Button {...decisionPrimary} size="sm" onClick={() => onAction("request-budget")}>
-            Add budget
-          </Button>
-        }
-      />,
-    );
-  }
-  if (outcome.pendingPlan) {
-    cards.push(
-      <DecisionCallout
-        key="plan"
-        icon={<Gauge />}
-        title="Plan change"
-        body={`${outcome.pendingPlan.summary} The current plan keeps running until you decide.`}
-        actions={
-          <>
-            <Button variant="ghost" size="sm" onClick={() => onAction("reject-plan")}>
-              Keep current
-            </Button>
-            <Button {...decisionPrimary} size="sm" onClick={() => onAction("approve-plan")}>
-              Approve
-            </Button>
-          </>
-        }
-      />,
-    );
-  }
-  if (outcome.pendingCompletion) {
-    cards.push(
-      <DecisionCallout
-        key="complete"
-        icon={<CircleCheck />}
-        title="Ready to complete"
-        body={
-          outcome.pendingCompletion.summary ||
-          `Target met: ${formatMetricValue(outcome.current, outcome.unit)} (target ${formatMetricValue(outcome.target, outcome.unit)}). The captain is writing the acceptance report.`
-        }
-        actions={
-          <>
-            <Button variant="ghost" size="sm" onClick={() => onAction("resume")}>
-              Keep monitoring
-            </Button>
-            <Button {...decisionPrimary} size="sm" onClick={() => onAction("complete")}>
-              Complete
-            </Button>
-          </>
-        }
-      />,
-    );
-  }
-  if (cards.length === 0) return null;
-  return <div className="flex flex-col">{cards}</div>;
-}
-
-/**
- * A pending budget decision on the outcome page, in the Overview row style: a glyph, one title,
- * a muted line ("Spent $48 of $40", or the captain's reason), and at the right ONE outline action
- * ("Add $20", "Approve $80") with a ⋯ for Change amount / Decline. Change turns the amounts into
- * inline inputs under the row; the note appears only when asked for.
- */
-function BudgetRequestRow({ outcome, ask }: { outcome: Outcome; ask: NonNullable<Outcome["budget"]["pendingRequest"]> }): React.JSX.Element {
-  const d = useBoundBudgetDecision(outcome.id, ask.id, ask);
-  const paused = outcome.status === "paused_budget";
-  const shape = formatBudgetShape(ask.oneTimeUsd, ask.recurringUsd, ask.recurringPeriod);
-  const who = ask.auto ? "" : ask.requestedByName || outcome.captain?.title || "The captain";
-  const title = paused ? "Paused · budget used up" : outcome.budget.approved ? "More budget" : "Goal and budget";
-  const body = paused
-    ? formatBudgetSpent(outcome.budget).text
-    : `${who ? `${who} asks for ${shape}` : shape}${ask.reason ? ` · ${ask.reason}` : ""}`;
-  return (
-    <div data-slot="outcome-decision" data-kind="budget" className="flex flex-col gap-2 border-y-[0.5px] border-border-1 py-1.5">
-      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-muted-foreground-2 [&_svg]:size-(--icon-sm)">{paused ? <CirclePause /> : <CircleDollarSign />}</span>
-        <span className="min-w-0 flex-1 basis-56 text-caption text-muted-foreground-1">
-          <span className="font-medium text-foreground">{title}</span>
-          <span className="text-muted-foreground-2"> · {body}</span>
-        </span>
-        <DecisionActions d={d} primaryLabel={paused ? `Add ${shape}` : `Approve ${shape}`} className="ml-auto shrink-0" />
-      </div>
-      {d.mode !== "idle" && (
-        <div className="flex flex-col gap-2.5 pb-1.5 pl-[calc(var(--icon-sm)+0.75rem)]">
-          {d.mode === "change" && <BudgetFigures outcome={outcome} ask={ask} d={d} />}
-          <DecisionNote d={d} placeholder={d.mode === "decline" ? "Why not? (optional)" : "A note for the captain (optional)"} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function DecisionCallout({
-  icon,
-  title,
-  body,
-  actions,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  body: string;
-  actions: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <div
-      data-slot="outcome-decision"
-      className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1.5 border-y-[0.5px] border-border-1 py-1.5"
-    >
-      <span className="text-muted-foreground-2 [&_svg]:size-(--icon-sm)">{icon}</span>
-      <span className="min-w-0 flex-1 basis-56 text-caption text-muted-foreground-1">
-        <span className="font-medium text-foreground">{title}</span>
-        <span className="text-muted-foreground-2"> · {body}</span>
-      </span>
-      <div className="ml-auto flex shrink-0 items-center gap-1.5">{actions}</div>
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
 /* Activity: the run history                                                   */
 /* -------------------------------------------------------------------------- */
 
@@ -752,6 +602,8 @@ interface ActivityRow {
   thread?: { id: string; code?: string; title?: string; status?: string };
   /** The chat message this row points at (opens the captain thread scrolled to it). */
   turn?: { threadId: string; turnId: string };
+  /** A decided budget ask: rendered like the issue's answered row (TON-341). */
+  answered?: { actorKind: string; actorName: string; prompt: string; answer: string };
   at: string;
 }
 
@@ -759,8 +611,11 @@ export function activityRows(
   events: readonly OutcomeEvent[],
   outcome: Outcome,
   readings: readonly OutcomeReading[],
+  /** Every event (the range may hide the request a decision answered). */
+  allEvents: readonly OutcomeEvent[] = events,
 ): ActivityRow[] {
   const unit = outcome.unit;
+  const requestOf = pairBudgetDecisions(allEvents);
   const byId = new Map(readings.map((r) => [r.id, r]));
   const sorted = readings.slice().sort((a, b) => Date.parse(a.measuredAt) - Date.parse(b.measuredAt));
   const prevOf = (value: number, at: string) => {
@@ -837,13 +692,20 @@ export function activityRows(
               </>
             ),
           };
-        case "budget_approved": {
+        case "budget_approved":
+        case "budget_rejected": {
+          const qa = budgetDecisionQa(ev, requestOf.get(ev.id));
+          const answered = qa ? { actorKind: ev.actorKind, actorName: who(ev), ...qa } : undefined;
+          if (ev.kind === "budget_rejected") {
+            return { ...base, answered, icon: CircleX, text: <>{who(ev)} declined the budget{ev.summary ? ` · “${ev.summary}”` : ""}</> };
+          }
           const period = String(ev.data?.recurringPeriod ?? "");
           const got = formatBudgetShape(num(ev, "oneTimeUsd") ?? 0, num(ev, "recurringUsd"), period);
           const askedOne = num(ev, "askedOneTimeUsd");
           const asked = askedOne != null ? formatBudgetShape(askedOne, num(ev, "askedRecurringUsd"), period) : null;
           return {
             ...base,
+            answered,
             icon: CircleDollarSign,
             text: (
               <>
@@ -856,8 +718,6 @@ export function activityRows(
         }
         case "budget_withdrawn":
           return { ...base, icon: CircleSlash, text: <>{ev.summary || "Budget request withdrawn"}</> };
-        case "budget_rejected":
-          return { ...base, icon: CircleX, text: <>{who(ev)} declined the budget{ev.summary ? ` · “${ev.summary}”` : ""}</> };
         case "budget_warning":
           return { ...base, icon: TriangleAlert, text: <>80% of the budget spent</> };
         case "paused":
@@ -907,11 +767,13 @@ export function activityRows(
 
 function OutcomeActivity({
   events,
+  allEvents,
   outcome,
   readings,
   onNavigateThread,
 }: {
   events: readonly OutcomeEvent[];
+  allEvents: readonly OutcomeEvent[];
   outcome: Outcome;
   readings: readonly OutcomeReading[];
   onNavigateThread?: (threadId: string) => void;
@@ -923,8 +785,8 @@ function OutcomeActivity({
     nav?.push(captainRoutePath(t.threadId));
   };
   const rows = React.useMemo(
-    () => activityRows(events.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), outcome, readings),
-    [events, outcome, readings],
+    () => activityRows(events.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), outcome, readings, allEvents),
+    [events, allEvents, outcome, readings],
   );
   const shown = all ? rows : rows.slice(0, 10);
   if (rows.length === 0) {
@@ -941,6 +803,7 @@ function OutcomeActivity({
     >
       {shown.map((row) => {
         const Icon = row.icon;
+        if (row.answered) return <OutcomeAnsweredRow key={row.id} {...row.answered} at={row.at} />;
         return (
           <div key={row.id} className="flex min-h-10 min-w-0 items-center gap-2.5 px-3.5 py-1.5">
             <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground-2" />
