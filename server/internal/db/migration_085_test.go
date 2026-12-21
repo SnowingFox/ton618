@@ -377,21 +377,30 @@ func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
 	}
 
 	t.Run("new_first_then_old_two_commands", func(t *testing.T) {
-		capID, _ := mkCaptainWithKickoffs(t, 2)
-		if _, err := d.CreateOutcome(ctx, NewOutcome{
+		capID, kids := mkCaptainWithKickoffs(t, 2)
+		o1, err := d.CreateOutcome(ctx, NewOutcome{
 			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 1", Direction: "lower",
 			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("new writer first: %v", err)
 		}
 		staleK, err := oldLookupKickoff(capID)
 		if err != nil || staleK == nil {
 			t.Fatalf("old lookup: %v %v", staleK, err)
 		}
-		if _, err := oldCreateProposal(capID, staleK); !isUniqueViolation(err) {
-			t.Fatalf("M2: old writer stealing proposed kickoff must fail with unique violation, got %v", err)
+		oldID, err := oldCreateProposal(capID, staleK)
+		if err != nil {
+			t.Fatalf("M2: old writer with 2 commands must succeed cleanly without 500, got %v", err)
 		}
-		assertInvariants(t, capID, 1)
+		o2, err := d.GetOutcome(ctx, DefaultWorkspaceID, oldID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o1.Outcome.KickoffTurnID != kids[1] || o2.Outcome.KickoffTurnID != kids[0] {
+			t.Fatalf("M2: expected distinct kickoffs (%s, %s), got (%s, %s)", kids[1], kids[0], o1.Outcome.KickoffTurnID, o2.Outcome.KickoffTurnID)
+		}
+		assertInvariants(t, capID, 2)
 	})
 
 	t.Run("old_first_then_new_two_commands", func(t *testing.T) {
@@ -413,19 +422,28 @@ func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
 	})
 
 	t.Run("new_first_then_old_one_command", func(t *testing.T) {
-		capID, _ := mkCaptainWithKickoffs(t, 1)
-		if _, err := d.CreateOutcome(ctx, NewOutcome{
+		capID, kids := mkCaptainWithKickoffs(t, 1)
+		o1, err := d.CreateOutcome(ctx, NewOutcome{
 			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 1", Direction: "lower",
 			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
 		staleK, err := oldLookupKickoff(capID)
 		if err != nil || staleK == nil {
 			t.Fatalf("old lookup: %v %v", staleK, err)
 		}
-		if _, err := oldCreateProposal(capID, staleK); !isUniqueViolation(err) {
-			t.Fatalf("M2: old writer reusing sole kickoff must fail with unique violation, got %v", err)
+		oldID, err := oldCreateProposal(capID, staleK)
+		if err != nil {
+			t.Fatalf("M2: old writer with 1 command must succeed cleanly without 500, got %v", err)
+		}
+		o2, err := d.GetOutcome(ctx, DefaultWorkspaceID, oldID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o1.Outcome.KickoffTurnID != kids[0] || o2.Outcome.KickoffTurnID != "" {
+			t.Fatalf("M2: expected (o1=%s, o2=''), got (%s, %s)", kids[0], o1.Outcome.KickoffTurnID, o2.Outcome.KickoffTurnID)
 		}
 		assertInvariants(t, capID, 1)
 	})

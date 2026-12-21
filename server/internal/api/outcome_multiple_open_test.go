@@ -1,14 +1,18 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -697,4 +701,200 @@ func TestOutcomesListAndPreambleDoNotDropActiveOrPausedBehindHistory(t *testing.
 			t.Fatalf("L1: kickoffTurnId lookup after closing beyond row 100 returned %d outcomes (want [%s])", len(closedFound), stLinked.Outcome.ID)
 		}
 	})
+}
+
+// TestOldBinaryAPIProposalsOnUpgradedSchema verifies Round 3 M2:
+// A prior-version (f1deb8f8) HTTP writer running against the upgraded 085+086 schema (during
+// hot-reload overlap or rollback) must NEVER return HTTP 500 when proposing additional outcomes
+// with 0, 1, or 2 chat commands available (including retries). It must return 201, preserve all
+// pending proposals, enforce unique kickoff claims, and keep started_from_chat Activity matching.
+func TestOldBinaryAPIProposalsOnUpgradedSchema(t *testing.T) {
+	// legacyCreateProposalHandler mirrors f1deb8f8's handleCreateOutcome + LatestOutcomeKickoff
+	// (excludes 'proposed') + CreateOutcome (bulk-dismisses proposed, INSERTs, UPDATEs kickoff,
+	// INSERTs started_from_chat, INSERTs approve request, maps unmapped DB errors via handleDBError -> 500).
+	legacyCreateProposal := func(t *testing.T, f *sharingFixture, captainID, metric string) (int, protocol.Outcome, string) {
+		t.Helper()
+		ctx := f.ctx
+		ws := f.teamWS.ID
+		rec := httptest.NewRecorder()
+
+		// 1. f1deb8f8 LatestOutcomeKickoff: excludes 'proposed' so it re-picks an already-proposed command!
+		var kickoff *db.OutcomeKickoff
+		var k db.OutcomeKickoff
+		err := f.store.Pool().QueryRow(ctx, `
+			SELECT thread_id, turn_id, steer_id, at FROM (
+				SELECT t.thread_id, t.id AS turn_id, '' AS steer_id, t.started_at AS at
+				FROM turns t WHERE t.thread_id = $1 AND t.intent = $2 AND t.started_at >= $3
+				UNION ALL
+				SELECT b.thread_id, b.turn_id, COALESCE(b.payload->>'steerId', ''), b.created_at
+				FROM thread_blocks b
+				WHERE b.thread_id = $1 AND b.kind = 'steer' AND b.turn_id IS NOT NULL
+					AND b.payload->>'intent' = $2 AND b.created_at >= $3
+			) k
+			WHERE NOT EXISTS (
+				SELECT 1 FROM outcomes o WHERE o.captain_id = $1 AND o.kickoff_turn_id = k.turn_id
+					AND o.kickoff_steer_id = k.steer_id AND o.status NOT IN ('proposed', 'dismissed'))
+			ORDER BY at DESC LIMIT 1`,
+			captainID, string(protocol.TurnIntentOutcomeNew), time.Now().UTC().Add(-db.OutcomeKickoffWindow)).
+			Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At)
+		if err == nil {
+			kickoff = &k
+		}
+
+		// 2. f1deb8f8 CreateOutcome transaction.
+		runTx := func() (db.OutcomeState, error) {
+			tx, err := f.store.Pool().Begin(ctx)
+			if err != nil {
+				return db.OutcomeState{}, err
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err := tx.Exec(ctx, `UPDATE outcomes SET status = 'dismissed', closed_at = NOW(), updated_at = NOW()
+				WHERE captain_id = $1 AND status = 'proposed'`, captainID); err != nil {
+				return db.OutcomeState{}, err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE outcome_requests SET state = 'declined', decided_at = NOW(), decided_by_name = 'superseded'
+				WHERE state = 'pending' AND outcome_id IN (SELECT id FROM outcomes WHERE captain_id = $1 AND status = 'dismissed')`, captainID); err != nil {
+				return db.OutcomeState{}, err
+			}
+			var num int
+			if err := tx.QueryRow(ctx, `UPDATE workspaces SET next_outcome_number = next_outcome_number + 1
+				WHERE id = $1 RETURNING next_outcome_number - 1`, ws).Scan(&num); err != nil {
+				return db.OutcomeState{}, err
+			}
+			id := uuid.NewString()
+			code := fmt.Sprintf("OC-%d", num)
+			now := time.Now().UTC()
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, metric, direction, status, created_at, updated_at, goal_kind)
+				VALUES ($1,$2,$3,$4,$5,$6,$6,'lower','proposed',$7,$7,'one_time')`,
+				id, ws, captainID, code, num, metric, now); err != nil {
+				return db.OutcomeState{}, fmt.Errorf("insert outcome: %w", err)
+			}
+			if kickoff != nil && kickoff.ThreadID != "" && kickoff.TurnID != "" {
+				if _, err := tx.Exec(ctx, `UPDATE outcomes SET kickoff_thread_id = $2, kickoff_turn_id = $3, kickoff_steer_id = $4 WHERE id = $1`,
+					id, kickoff.ThreadID, kickoff.TurnID, kickoff.SteerID); err != nil {
+					return db.OutcomeState{}, fmt.Errorf("link outcome kickoff: %w", err)
+				}
+				raw, _ := json.Marshal(map[string]any{"threadId": kickoff.ThreadID, "turnId": kickoff.TurnID, "steerId": kickoff.SteerID})
+				if _, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_id,
+					actor_name, summary, data, created_at) VALUES ($1,$2,$3,'started_from_chat','user','','','',$4,$5)`,
+					uuid.NewString(), id, ws, raw, kickoff.At); err != nil {
+					return db.OutcomeState{}, fmt.Errorf("insert outcome kickoff event: %w", err)
+				}
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_name, created_at)
+				VALUES ($1,$2,$3,'proposed','bot','Captain',$4)`, uuid.NewString(), id, ws, now); err != nil {
+				return db.OutcomeState{}, err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO outcome_requests (id, outcome_id, workspace_id, kind, state, thread_id)
+				VALUES ($1,$2,$3,'approve','pending',$4)`, uuid.NewString(), id, ws, captainID); err != nil {
+				return db.OutcomeState{}, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return db.OutcomeState{}, err
+			}
+			return f.store.GetOutcome(ctx, ws, id)
+		}
+
+		st, err := runTx()
+		if err != nil {
+			// Exact f1deb8f8 error path: unmapped error -> handleDBError -> HTTP 500 internal_error!
+			writeOutcomeError(rec, err, "create outcome failed")
+			return rec.Code, protocol.Outcome{}, rec.Body.String()
+		}
+		var buf bytes.Buffer
+		_ = json.NewEncoder(&buf).Encode(st.Outcome)
+		return http.StatusCreated, st.Outcome, buf.String()
+	}
+
+	for _, cmdCount := range []int{0, 1, 2} {
+		cmdCount := cmdCount
+		t.Run(fmt.Sprintf("commands=%d", cmdCount), func(t *testing.T) {
+			f := newSharingFixture(t)
+			ctx := f.ctx
+			captain := f.thread("workspace", true)
+
+			var turnIDs []string
+			for i := 0; i < cmdCount; i++ {
+				tr, err := f.store.CreateTurn(ctx, protocol.TurnRecord{
+					ThreadID: captain.ID, UserID: f.creator.ID,
+					UserMessage: fmt.Sprintf("New outcome: goal %d", i+1),
+					Intent:      protocol.TurnIntentOutcomeNew, Status: protocol.TurnStatusCompleted,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				turnIDs = append(turnIDs, tr.ID)
+				time.Sleep(15 * time.Millisecond)
+			}
+
+			// 3 proposals via the OLD binary (1st pending, 2nd distinct metric, 3rd retry of 2nd metric).
+			metrics := []string{"Metric 1", "Metric 2", "Metric 2 retry"}
+			for i, m := range metrics {
+				status, _, body := legacyCreateProposal(t, f, captain.ID, m)
+				if status != http.StatusCreated {
+					t.Fatalf("commands=%d proposal #%d (%s): got HTTP %d (%s), want 201 (no 500)", cmdCount, i+1, m, status, body)
+				}
+			}
+
+			// Verify persisted outcomes, pending approval requests, unique kickoff claims, and matching Activity!
+			var totalOutcomes, pendingOutcomes, pendingReqs, totalClaims, distinctClaims, chatEvents, mismatched int
+			if err := f.store.Pool().QueryRow(ctx, `
+				SELECT
+					COUNT(*),
+					COUNT(*) FILTER (WHERE status = 'proposed'),
+					COUNT(*) FILTER (WHERE kickoff_turn_id <> '' AND status <> 'dismissed'),
+					COUNT(DISTINCT (kickoff_turn_id, kickoff_steer_id)) FILTER (WHERE kickoff_turn_id <> '' AND status <> 'dismissed')
+				FROM outcomes WHERE captain_id = $1`, captain.ID).
+				Scan(&totalOutcomes, &pendingOutcomes, &totalClaims, &distinctClaims); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.Pool().QueryRow(ctx, `
+				SELECT COUNT(*) FROM outcome_requests r JOIN outcomes o ON o.id = r.outcome_id
+				WHERE o.captain_id = $1 AND r.kind = 'approve' AND r.state = 'pending'`, captain.ID).Scan(&pendingReqs); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.Pool().QueryRow(ctx, `
+				SELECT COUNT(*) FROM outcome_events e JOIN outcomes o ON o.id = e.outcome_id
+				WHERE o.captain_id = $1 AND e.kind = 'started_from_chat'`, captain.ID).Scan(&chatEvents); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.Pool().QueryRow(ctx, `
+				SELECT COUNT(*) FROM outcomes o
+				WHERE o.captain_id = $1 AND o.status <> 'dismissed'
+				  AND (
+					(o.kickoff_turn_id <> '' AND (
+						SELECT COUNT(*) FROM outcome_events e
+						WHERE e.outcome_id = o.id AND e.kind = 'started_from_chat'
+						  AND e.data->>'turnId' = o.kickoff_turn_id
+						  AND COALESCE(e.data->>'steerId', '') = o.kickoff_steer_id
+					) <> 1)
+					OR (o.kickoff_turn_id = '' AND EXISTS (
+						SELECT 1 FROM outcome_events e WHERE e.outcome_id = o.id AND e.kind = 'started_from_chat'
+					))
+				  )`, captain.ID).Scan(&mismatched); err != nil {
+				t.Fatal(err)
+			}
+
+			if totalOutcomes != 3 || pendingOutcomes != 3 || pendingReqs != 3 {
+				t.Fatalf("commands=%d: outcomes=%d pending=%d pendingReqs=%d, want 3/3/3", cmdCount, totalOutcomes, pendingOutcomes, pendingReqs)
+			}
+			if totalClaims != cmdCount || distinctClaims != cmdCount || chatEvents != cmdCount || mismatched != 0 {
+				t.Fatalf("commands=%d: claims=%d distinct=%d chatEvents=%d mismatched=%d, want %d/%d/%d/0",
+					cmdCount, totalClaims, distinctClaims, chatEvents, mismatched, cmdCount, cmdCount, cmdCount)
+			}
+			// Every command turn was claimed by exactly one outcome.
+			for _, tid := range turnIDs {
+				var n int
+				if err := f.store.Pool().QueryRow(ctx, `
+					SELECT COUNT(*) FROM outcomes WHERE captain_id = $1 AND kickoff_turn_id = $2 AND status <> 'dismissed'`,
+					captain.ID, tid).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				if n != 1 {
+					t.Fatalf("commands=%d: kickoff turn %s claimed %d times, want 1", cmdCount, tid, n)
+				}
+			}
+		})
+	}
 }
