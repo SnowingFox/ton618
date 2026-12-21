@@ -63,9 +63,9 @@ function ChatTurnSkeleton({ index }: { index: number }): React.JSX.Element {
 }
 
 /**
- * Cold-load placeholder for a captain or workstream chat (TON-345): bottom-anchored chat rows
- * inside the same scroll column and insets as `TranscriptList`, so swapping it for the chat
- * moves nothing and never shows the transcript look first.
+ * Cold-load placeholder for a captain or workstream chat (TON-345): chat rows inside the same
+ * scroll column, top inset and side insets as `TranscriptList`, so swapping it for the chat moves
+ * nothing and never shows the transcript look first.
  */
 export function ChatTranscriptSkeleton({
   turns = 3,
@@ -81,7 +81,9 @@ export function ChatTranscriptSkeleton({
       aria-label="Loading conversation"
       className={cn("relative flex min-h-0 flex-1 flex-col", className)}
     >
-      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden px-3 sm:px-5">
+      {/* Top-anchored like TranscriptList's column (short chats start under the header; a long
+          one fills the column either way), so the first bubble lands where the real one does. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 sm:px-5">
         <div className="mx-auto flex w-full max-w-[var(--conversation-width,740px)] flex-col pt-3 pb-14">
           {Array.from({ length: turns }, (_, i) => (
             <ChatTurnSkeleton key={i} index={i} />

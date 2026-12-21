@@ -350,10 +350,11 @@ function ThreadPageContent({
                       data-slot="transcript-top-fade"
                       className="pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-gradient-to-b from-panel from-15% via-panel/65 via-55% to-transparent"
                     />
-                    {!d.transcriptStream && !error ? (
-                      // No stream state yet (cold load, or cached detail before its hydrate effect):
+                    {(!d.transcriptStream || d.layoutShape.pending) && !error ? (
+                      // No stream state yet (cold load, or cached detail before its hydrate effect),
+                      // or cached data contradicts the route (held until the detail decides):
                       // a captain's placeholder is already shaped like its chat (TON-345).
-                      d.layoutShape.chat ? <ChatTranscriptSkeleton /> : <TranscriptSkeleton />
+                      d.isBot ? <ChatTranscriptSkeleton /> : <TranscriptSkeleton />
                     ) : error && !d.transcriptStream ? (
                       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
                         <p className="text-label font-medium text-destructive">
@@ -546,6 +547,7 @@ function ThreadPageContent({
               filesCwd={d.filesCwd}
               isBot={d.isBot}
               isWorkstream={d.panelDefaults.isWorkstream}
+              pending={d.panelHold}
               open={docks.effectiveWorkspacePanelOpen}
               onClose={docks.closeWorkspacePanel}
               presentation={threadLayout.mode}

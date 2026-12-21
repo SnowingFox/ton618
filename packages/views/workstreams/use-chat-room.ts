@@ -25,8 +25,10 @@ export type WorkstreamChatRoom = ChatRoom & { canModerate: boolean };
 export function useWorkstreamChatRoom(shape: ThreadLayoutShape): WorkstreamChatRoom | null {
   const me = useAuthMe({ staleTime: 60_000 });
   const viewerId = me.data?.userId;
-  const { threadId, chat, workstream: team, known } = shape;
-  const ws = useWorkstream(team ? threadId : undefined, { enabled: team });
+  const { threadId, chat, workstream: team, confirmed, known } = shape;
+  // The member list is a workstream-only request: wait for this session to confirm the kind.
+  const teamChat = chat && team && confirmed;
+  const ws = useWorkstream(teamChat ? threadId : undefined, { enabled: teamChat });
   // Personal captains load workspace members so owner + any shared editors resolve names/avatars.
   const ownerMembers = useWorkspaceMembers(chat && !team ? known?.workspaceId : undefined, {
     staleTime: 60_000,

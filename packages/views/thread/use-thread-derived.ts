@@ -74,10 +74,16 @@ export function useThreadDerived({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread?.id, thread?.unread]);
 
-  // Captain chat vs transcript, decided from the first frame (TON-345): the route or a record in
-  // memory says it before the detail answers, so a captain never paints the transcript look first.
+  // Captain chat vs transcript, decided from the first frame (TON-345): a chat route draws the chat
+  // before the detail answers; `/threads/:id` only when the fresh detail says "captain".
   const layoutShape = useThreadLayoutShape(threadId, thread, stream, chatRouteKind);
-  const isBot = Boolean(chatRouteKind || layoutShape.chat);
+  // The panel's captain mode: the chat decision, and on a chat route also while a contradiction
+  // is pending (the route redirects once the detail lands), so the panel never flips twice.
+  const isBot = layoutShape.chat || Boolean(chatRouteKind && layoutShape.pending);
+  // Captain-only requests (crew, PRs, panel data) start only for a captain this session confirmed:
+  // a stale link or snapshot never fires them (TON-345 M1). The panel holds its skeleton meanwhile.
+  const captainQueries = layoutShape.chat && layoutShape.confirmed;
+  const panelHold = layoutShape.pending || (isBot && !layoutShape.confirmed);
   // Workstreams (TON-228) and personal captains: a chat with avatars on every message.
   const chatRoom = useWorkstreamChatRoom(layoutShape);
   const queuedMessages = detail?.queuedMessages;
@@ -117,17 +123,17 @@ export function useThreadDerived({
     [projects, thread?.projectId],
   );
 
-  const crewQuery = useCaptainCrew(isBot ? threadId : undefined, {
-    enabled: Boolean(isBot && threadId),
+  const crewQuery = useCaptainCrew(captainQueries ? threadId : undefined, {
+    enabled: Boolean(captainQueries && threadId),
     // Keeps the "N crew working" pill current while the Overview (which polls faster) is closed.
     refetchInterval: 10_000,
   });
-  const crewUsageQuery = useCaptainCrewUsage(isBot ? threadId : undefined, {
-    enabled: Boolean(isBot && threadId),
+  const crewUsageQuery = useCaptainCrewUsage(captainQueries ? threadId : undefined, {
+    enabled: Boolean(captainQueries && threadId),
     refetchInterval: 10_000,
   });
-  const botPRsQuery = useBotPRs(isBot ? threadId : undefined, {
-    enabled: Boolean(isBot && threadId),
+  const botPRsQuery = useBotPRs(captainQueries ? threadId : undefined, {
+    enabled: Boolean(captainQueries && threadId),
   });
   const threadPRsQuery = useThreadPRs(threadId, {
     enabled: Boolean(threadId && thread?.targetId),
@@ -399,6 +405,8 @@ export function useThreadDerived({
     thread,
     layoutShape,
     isBot,
+    captainQueries,
+    panelHold,
     chatRoom,
     queuedMessages,
     access,

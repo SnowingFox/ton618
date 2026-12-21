@@ -6,6 +6,8 @@ import {
   useCaptainCrew,
   useCaptainCrewUsage,
   isWorkstream,
+  useCaptainMemory,
+  useDriveSummary,
   useIssues,
   useThreadLiveStatus,
   usePrefetchThreadOnHover,
@@ -65,6 +67,7 @@ import {
 import { IssueOverviewRow, IssueOverviewRowSkeleton, type IssueRowContext } from "./issue-row";
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
 import { FlowsSummaryRow } from "./flows-summary";
+import { useCaptainFlows } from "./flows-tab";
 import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { IntegrationsSummarySection } from "./integrations-summary";
@@ -79,6 +82,13 @@ import {
 import { PRStacksSection } from "./pr-stacks-section";
 import { WorkstreamPinnedIssue, useWorkstreamPinnedIssue } from "./workstream-pinned-issue";
 import { overviewSectionsWithoutPinned } from "./workstream-pinned-issue-model";
+import {
+  BotOverviewSkeleton,
+  CrewThreadRowSkeleton,
+  NeedsYouSectionSkeleton,
+  overviewSectionKeys,
+  useOverviewSettling,
+} from "./bot-overview-settling";
 
 export interface BotOverviewProps {
   botId: string;
@@ -286,44 +296,6 @@ function CrewThreadRow({
         </span>
       </span>
     </ThreadEntityChip>
-  );
-}
-
-function CrewThreadRowSkeleton() {
-  return (
-    <div className="flex items-start gap-2 px-1.5 py-1.5" aria-hidden="true">
-      <Skeleton className="mt-0.5 size-3.5 rounded-[3px]" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5">
-        <div className="flex items-center justify-between gap-2">
-          <Skeleton className="h-3 w-3/5 rounded-[3px]" />
-          <Skeleton className="size-2 rounded-full" />
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <Skeleton className="h-2.5 w-1/2 rounded-[3px]" />
-          <Skeleton className="h-2.5 w-16 rounded-[3px]" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Same footprint as the Needs-you section (header bar + one row) while its data loads. */
-function NeedsYouSectionSkeleton() {
-  return (
-    <section
-      data-section="needs-you"
-      data-loading="true"
-      aria-hidden="true"
-      className="flex flex-col gap-0.5"
-    >
-      <div className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-transparent pr-1 pl-2.5">
-        <Skeleton className="h-3 w-16 rounded-[3px]" />
-        <Skeleton className="h-3 w-4 rounded-[3px]" />
-      </div>
-      <div className="flex flex-col">
-        <IssueOverviewRowSkeleton />
-      </div>
-    </section>
   );
 }
 
@@ -592,6 +564,15 @@ export function BotOverview({
   const targetsQuery = useTargets();
   const prefetchThread = usePrefetchThreadOnHover();
 
+  // Flows, Drive and Memory render in their own components; subscribing here (same query keys,
+  // shared cache, no extra requests) lets the Overview wait for them before its single swap.
+  useCaptainFlows(botId, "active");
+  useDriveSummary(botId, { enabled: !hideDrive });
+  useCaptainMemory(botId, { limit: 50 });
+  const overviewSettling = useOverviewSettling(
+    overviewSectionKeys(botId, { integrations: !hideIntegrations, drive: !hideDrive }),
+  );
+
   const bot = useBotIdentity(botId, thread, true);
   const crewList = React.useMemo(() => crewQuery.data ?? [], [crewQuery.data]);
   const crewLookup = React.useMemo(() => new Map(crewList.map((t) => [t.id, t])), [crewList]);
@@ -700,6 +681,18 @@ export function BotOverview({
     : subagentEntries.completed.slice(0, COMPLETED_TAIL_LIMIT);
   const hiddenCompletedSubagents =
     subagentEntries.completed.length - visibleCompletedSubagents.length;
+
+  // One placeholder until every section query settles, then one swap: empty sections never
+  // collapse after paint (TON-345). Revisits read the cache and skip it. A Workstream also waits
+  // for its pinned tracking issue (TON-342), so that row never pops in above the work.
+  if (overviewSettling || (isWorkstream(thread) && pinned.loading)) {
+    return (
+      <div className={className}>
+        {header}
+        <BotOverviewSkeleton />
+      </div>
+    );
+  }
 
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>

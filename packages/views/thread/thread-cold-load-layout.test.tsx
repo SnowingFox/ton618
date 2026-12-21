@@ -89,7 +89,7 @@ function ShapeProbe({ threadId, routeKind }: { threadId: string; routeKind: Chat
       data-chat={String(shape.chat)}
       data-workstream={String(shape.workstream)}
       data-room={room ? room.captain.name : "none"}
-      data-pending={String(Boolean(room?.membersPending))}
+      data-pending={String(room ? Boolean(room.membersPending) : shape.pending)}
     />
   );
 }
@@ -112,10 +112,42 @@ describe("Cold load decides the chat layout from the first frame (TON-345)", () 
     expect(resolveThreadLayoutShape({ routeKind: "captain" })).toMatchObject({ chat: true, workstream: false });
     // Legacy /bots: chat, kind from memory.
     expect(resolveThreadLayoutShape({ routeKind: "bot", cached: WORKSTREAM }).workstream).toBe(true);
-    // /threads/:id with a captain in memory (stream hydrated from a snapshot, or a list).
-    expect(resolveThreadLayoutShape({ hydrated: CAPTAIN }).chat).toBe(true);
+    // A chat route with a captain snapshot keeps the fast path.
+    expect(resolveThreadLayoutShape({ routeKind: "captain", snapshotThread: CAPTAIN })).toMatchObject({ chat: true, pending: false });
     expect(resolveThreadLayoutShape({ cached: PLAIN }).chat).toBe(false);
     expect(resolveThreadLayoutShape({}).chat).toBe(false);
+  });
+
+  test("M1: /threads/:id stays plain until the fresh detail says captain; stale captain data only holds", () => {
+    // A demoted captain reopened warm: snapshot and lists still say captain.
+    for (const stale of [{ snapshotThread: CAPTAIN }, { cached: CAPTAIN }, { sessionThread: CAPTAIN }]) {
+      expect(resolveThreadLayoutShape({ routeKind: null, ...stale })).toMatchObject({ chat: false, workstream: false, pending: true });
+    }
+    // The fresh detail decides both ways.
+    expect(resolveThreadLayoutShape({ routeKind: null, thread: { ...CAPTAIN, isCaptain: false }, snapshotThread: CAPTAIN })).toMatchObject({ chat: false, pending: false });
+    expect(resolveThreadLayoutShape({ routeKind: null, thread: CAPTAIN })).toMatchObject({ chat: true, pending: false });
+    // An ordinary record on /threads/:id: plain, nothing held.
+    expect(resolveThreadLayoutShape({ routeKind: null, snapshotThread: PLAIN })).toMatchObject({ chat: false, pending: false });
+  });
+
+  test("M1: a chat URL contradicted by an ordinary record never draws the chat or starts captain requests", () => {
+    for (const routeKind of ["captain", "workstream", "bot"] as const) {
+      for (const stale of [{ snapshotThread: PLAIN }, { cached: PLAIN }, { sessionThread: PLAIN }]) {
+        expect(resolveThreadLayoutShape({ routeKind, ...stale })).toMatchObject({ chat: false, pending: true });
+      }
+    }
+    // A fresh session record beats an older captain snapshot.
+    expect(resolveThreadLayoutShape({ routeKind: "captain", sessionThread: PLAIN, snapshotThread: CAPTAIN }).chat).toBe(false);
+  });
+
+  test("M1: a URL or persisted snapshot alone draws the chat but never confirms captain requests", () => {
+    // Fast path kept: the route draws the chat skeleton at once...
+    expect(resolveThreadLayoutShape({ routeKind: "workstream" })).toMatchObject({ chat: true, confirmed: false });
+    expect(resolveThreadLayoutShape({ routeKind: "captain", snapshotThread: CAPTAIN })).toMatchObject({ chat: true, confirmed: false });
+    // ...and captain requests start once this session confirms (list, server-hydrated stream, detail).
+    expect(resolveThreadLayoutShape({ routeKind: "captain", cached: CAPTAIN }).confirmed).toBe(true);
+    expect(resolveThreadLayoutShape({ routeKind: "captain", sessionThread: CAPTAIN }).confirmed).toBe(true);
+    expect(resolveThreadLayoutShape({ routeKind: "captain", thread: CAPTAIN }).confirmed).toBe(true);
   });
 
   test("a captain card, workstream card or thread list in the cache is found by id", () => {
@@ -163,7 +195,7 @@ describe("Cold load decides the chat layout from the first frame (TON-345)", () 
     expect(html).toContain('data-pending="false"');
   });
 
-  test("/threads/:id of a captain known from the captain list draws as chat; a plain thread does not", () => {
+  test("/threads/:id never draws a chat from list data alone; a captain card there only holds (M1)", () => {
     const captainCard = { ...CAPTAIN, crewCount: 0, openCrewCount: 0, needsYou: false };
     const html = render(
       <>
@@ -172,8 +204,9 @@ describe("Cold load decides the chat layout from the first frame (TON-345)", () 
       </>,
       [[queryKeys.captains.all, [captainCard]]],
     );
-    expect(html).toContain('data-room="Atlas"');
-    expect(html).toContain('data-room="none"');
+    expect(html).not.toContain('data-room="Atlas"');
+    expect(html).toContain('data-chat="false" data-workstream="false" data-room="none" data-pending="true"');
+    expect(html).toContain('data-chat="false" data-workstream="false" data-room="none" data-pending="false"');
   });
 
   test("a teammate not known yet draws a same-size placeholder face, never 'Former member'", () => {
@@ -199,6 +232,10 @@ describe("Cold load decides the chat layout from the first frame (TON-345)", () 
     expect(html).toContain("rounded-br-md");
     expect(html).toContain("max-w-[77%]");
     expect(html).not.toContain('data-slot="turn-skeleton"');
+    // L1: top-anchored like TranscriptList (pt-3 column, no justify-end), so a short chat's first
+    // bubble does not jump from the bottom to the top when content arrives.
+    expect(html).not.toContain("justify-end overflow-hidden");
+    expect(html).toContain("pt-3 pb-14");
 
     const room: ChatRoom = { members: [], captain: { id: "c", name: "C" } };
     const inRoom = renderToStaticMarkup(
