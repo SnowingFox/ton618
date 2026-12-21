@@ -269,7 +269,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
               placeholder="Name this workstream"
               aria-label="Workstream name"
               maxLength={80}
-              className="h-9 w-full border-0 bg-transparent text-center text-xl font-medium tracking-[-0.015em] text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus-visible:ring-0"
+              className="h-9 w-full border-0 border-transparent bg-transparent text-center text-xl font-medium tracking-[-0.015em] text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus:border-transparent focus-visible:border-0 focus-visible:border-transparent focus-visible:shadow-none focus-visible:ring-0"
             />
           </div>
 
