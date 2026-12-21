@@ -2,7 +2,8 @@ import * as React from "react";
 import { Check, ListFilter } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger, Pressable } from "@ton618/ui";
 import { ISSUE_PRIORITY_LABEL, ISSUE_PRIORITY_ORDER, ISSUE_STATUS_LABEL } from "../workspace-panel/issue-model";
-import { IssueStatusIcon, PanelIconButton, PriorityBars } from "../workspace-panel/issue-primitives";
+import { ListToolbarButton } from "./issue-list-toolbar";
+import { IssueStatusIcon, PriorityBars } from "../workspace-panel/issue-primitives";
 import { activeFilterCount, EMPTY_FILTERS, GLOBAL_ISSUE_STATUS_ORDER, toggleIn, type GlobalIssueFilters } from "./issues-scope";
 
 export function GlobalFilterPopover({
@@ -21,7 +22,7 @@ export function GlobalFilterPopover({
     <Popover>
       <PopoverTrigger
         render={
-          <PanelIconButton
+          <ListToolbarButton
             aria-label={count > 0 ? `Filter (${count} active)` : "Filter"}
             title="Filter"
             active={count > 0}

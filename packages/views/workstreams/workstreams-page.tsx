@@ -1,7 +1,8 @@
 import * as React from "react";
 import { Plus, Search, Workflow, X } from "lucide-react";
 import { useAuthMe, useWorkstreams, type IssueStatus, type WorkstreamCard } from "@ton618/core";
-import { Button, Input, Skeleton, ViewTabs } from "@ton618/ui";
+import { Button, Input, Skeleton } from "@ton618/ui";
+import { IssueListToolbar, ListHeaderActions, LIST_SECTION_HEADER } from "../issues/issue-list-toolbar";
 import { TopBar } from "../shell/topbar";
 import { ISSUE_STATUS_LABEL } from "../workspace-panel/issue-model";
 import { CollapsibleGroup, IssueStatusIcon, PanelIconButton, SectionHeader } from "../workspace-panel/issue-primitives";
@@ -54,38 +55,24 @@ export function WorkstreamsPage(): React.JSX.Element {
           </span>
         }
         actions={
-          <WorkstreamsToolbar
-            all={all} filters={filters} setFilters={setFilters}
-            searchOpen={searchOpen} toggleSearch={toggleSearch}
-            people={people} setPeople={setPeople}
-            grouped={grouped} setGrouped={setGrouped}
+          <ListHeaderActions
+            entity="workstream" searchOpen={searchOpen} toggleSearch={toggleSearch}
+            onCreate={openNewWorkstreamDialog}
           />
         }
       />
-      <div className="flex shrink-0 items-center border-b-[0.5px] border-border-1 px-3 py-0.5 sm:px-4">
-        <ViewTabs<WorkstreamScope>
-          label="Workstream scope"
-          value={scope}
-          onValueChange={setScope}
-          className="flex-1 max-sm:gap-1 max-sm:[&_[role=tab]]:gap-1 max-sm:[&_[role=tab]]:px-1.5"
-          items={tabs.map(({ id, label, count }) => ({
-            id,
-            label: (
-              <>
-                {id === "assigned" || id === "created" ? (
-                  <>
-                    <span className="sm:hidden">{id === "assigned" ? "Mine" : "Created"}</span>
-                    <span className="hidden sm:inline">{label}</span>
-                  </>
-                ) : label}
-                <span className="min-w-[1ch] text-muted-foreground-3 tabular-nums">{loading ? "–" : count}</span>
-              </>
-            ),
-          }))}
+      <IssueListToolbar<WorkstreamScope>
+        label="Workstream scope" value={scope} onChange={setScope}
+        items={tabs.map((tab) => ({ ...tab, count: loading ? "–" : tab.count }))}
+      >
+        <WorkstreamsToolbar
+          all={all} filters={filters} setFilters={setFilters}
+          people={people} setPeople={setPeople}
+          grouped={grouped} setGrouped={setGrouped}
         />
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3 sm:px-4">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-2.5">
+      </IssueListToolbar>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-16">
+        <div className="flex w-full flex-col gap-1">
           {searchOpen && (
             <div className="relative">
               <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground-2" />
@@ -131,8 +118,9 @@ export function WorkstreamsPage(): React.JSX.Element {
             const { status } = group;
             const open = !collapsed.includes(status);
             return (
-              <section key={status} data-status={status} className="flex flex-col gap-0.5">
+              <section key={status} data-status={status} className="flex flex-col">
                 <SectionHeader
+                  className={LIST_SECTION_HEADER}
                   data-section={status}
                   icon={<IssueStatusIcon status={status} size={13} />}
                   label={ISSUE_STATUS_LABEL[status]}
@@ -141,7 +129,7 @@ export function WorkstreamsPage(): React.JSX.Element {
                   onToggle={() => setCollapsed(open ? [...collapsed, status] : collapsed.filter((s) => s !== status))}
                 />
                 <CollapsibleGroup open={open}>
-                  <div className="flex flex-col pt-0.5">{renderRows(group.rows)}</div>
+                  <div className="flex flex-col pt-1">{renderRows(group.rows)}</div>
                 </CollapsibleGroup>
               </section>
             );
@@ -154,14 +142,14 @@ export function WorkstreamsPage(): React.JSX.Element {
 
 function LoadingWorkstreams() {
   return (
-    <section aria-label="Loading workstreams" data-slot="workstreams-loading-panel" className="flex flex-col gap-2.5">
+    <section aria-label="Loading workstreams" data-slot="workstreams-loading-panel" className="flex flex-col gap-1">
       {[0, 1].map((group) => (
         <div key={group} className="flex flex-col" aria-hidden="true">
-          <div className="mb-1 flex h-8 items-center rounded-lg bg-secondary/65 px-2.5">
+          <div className="mb-1 flex h-9 items-center rounded-(--radius-card) bg-section px-2">
             <Skeleton className="h-3 w-24 rounded-[3px]" />
           </div>
           {[0, 1, 2].map((row) => (
-            <div key={row} data-slot="workstreams-row-skeleton" className="flex h-10 items-center gap-2 px-2 sm:h-8">
+            <div key={row} data-slot="workstreams-row-skeleton" className="flex h-10 items-center gap-2 px-2 sm:h-11">
               <Skeleton className="size-3.5 rounded-full" />
               <Skeleton className="h-3 w-12 rounded-sm" />
               <Skeleton className="size-4 rounded-sm" />

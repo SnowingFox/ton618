@@ -5,7 +5,7 @@ import { StatusDot } from "../settings/settings-page-header";
 import {
   larkConnectionPhase, larkConnectionView, workstreamsLarkConnector,
 } from "../settings/connectors/lark-integration-model";
-import { PanelIconButton } from "../workspace-panel/issue-primitives";
+import { ListToolbarButton } from "../issues/issue-list-toolbar";
 import { WorkstreamsLarkBlock } from "./workstreams-lark-block";
 
 export function WorkstreamsLarkPopover({ workstreams }: {
@@ -18,7 +18,7 @@ export function WorkstreamsLarkPopover({ workstreams }: {
     <Popover>
       <PopoverTrigger
         render={
-          <PanelIconButton
+          <ListToolbarButton
             className="relative"
             aria-label="Lark for Workstreams"
             title={view ? `Lark · ${view.label}` : "Set up Lark"}
@@ -27,7 +27,7 @@ export function WorkstreamsLarkPopover({ workstreams }: {
       >
         <LarkLogo size={16} aria-hidden="true" />
         {view && (
-          <span className="absolute right-0 bottom-0 flex rounded-full bg-panel p-px">
+          <span className="absolute -right-0.5 -bottom-0.5 flex rounded-full bg-panel p-px">
             <StatusDot tone={view.tone} />
           </span>
         )}

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { CoreProvider, createDefaultQueryClient, queryKeys, type Issue, type WorkstreamCard } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
+import { IssuesPage } from "../issues/issues-page";
 import { WebNavigationProvider } from "../navigation/web";
 import { IssueListRow } from "../workspace-panel/issue-row";
 import { WorkstreamsPage } from "./workstreams-page";
@@ -26,6 +27,7 @@ function render(rows: WorkstreamCard[], content = <WorkstreamsPage />) {
   const client = createDefaultQueryClient();
   client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "viewer", signedIn: true });
   client.setQueryData(queryKeys.workstreams.all, rows);
+  client.setQueryData(queryKeys.issues.list({ limit: 300 }), [issue]);
   client.setQueryData(queryKeys.connectors.all, []);
   return renderToStaticMarkup(
     <MemoryRouter><WebNavigationProvider>
@@ -39,6 +41,35 @@ function render(rows: WorkstreamCard[], content = <WorkstreamsPage />) {
 }
 
 describe("WorkstreamsPage", () => {
+  test("both pages keep icon actions in the header and filters beside the tabs", () => {
+    for (const [entity, content] of [["workstream", <WorkstreamsPage />], ["issue", <IssuesPage />]] as const) {
+      const html = render([row], content);
+      const header = html.match(/<header\b.*?<\/header>/s)?.[0] ?? "";
+      expect(header).toContain('border-b-[0.5px]');
+      expect(header).toContain(`aria-label="Search ${entity}s"`);
+      expect(header).toContain(`aria-label="New ${entity}"`);
+      expect(header).not.toContain(`>New ${entity}<`);
+      expect(header).not.toContain("Display options");
+      expect(header).not.toContain("Filter");
+      expect(header).not.toContain("Lark for Workstreams");
+      if (entity === "issue") expect(header).toContain('aria-keyshortcuts="c"');
+      const toolbar = html.split('data-slot="issue-list-toolbar"')[1]?.split("<section")[0] ?? "";
+      expect(toolbar.split(">")[0]).not.toContain("border-b");
+      expect(toolbar).toContain('role="tablist"');
+      expect(toolbar).toContain('aria-label="Filter');
+      expect(toolbar).toContain('aria-label="Display options"');
+      if (entity === "workstream") expect(toolbar).toContain('aria-label="Lark for Workstreams"');
+    }
+  });
+
+  test("extra collaborators are counted separately from the stacked avatars", () => {
+    const members = ["Ari", "Mira", "Sam", "River"].map((name) => ({ userId: name, name }));
+    const html = render([{ ...row, members }]);
+    expect(html).toContain('aria-label="4 members"');
+    expect(html).toContain(">+1</span>");
+    expect(render([{ ...row, members: members.slice(0, 3) }])).not.toContain(">+0</span>");
+  });
+
   test("renders grouped rows with separate Issue, chat and status controls and a closed Lark popover", () => {
     const html = render([row, { ...row, id: "old", title: "Legacy room", issue: undefined }]);
     for (const text of [

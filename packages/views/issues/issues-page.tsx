@@ -2,7 +2,6 @@ import * as React from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   CircleDashed,
-  Plus,
   Search,
   SlidersHorizontal,
   X,
@@ -27,7 +26,6 @@ import {
   PopoverTrigger,
   Skeleton,
   Switch,
-  ViewTabs,
   cn,
   fieldFocus,
   toast,
@@ -35,7 +33,8 @@ import {
 import { ThreadEntityResolverProvider } from "../entities";
 import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
-import { InlineIssueComposer } from "../workspace-panel/issue-composer";
+import { IssueListToolbar, ListHeaderActions, ListToolbarButton, LIST_SECTION_HEADER } from "./issue-list-toolbar";
+import { NewIssueDialog } from "./new-issue-dialog";
 import { IssueDetailTab } from "../workspace-panel/issue-detail/issue-detail-tab";
 import {
   ISSUE_STATUS_LABEL,
@@ -48,7 +47,6 @@ import {
 import {
   CollapsibleGroup,
   IssueStatusIcon,
-  PanelIconButton,
   SectionHeader,
 } from "../workspace-panel/issue-primitives";
 import {
@@ -200,23 +198,25 @@ export function IssuesPage(): React.JSX.Element {
   );
 
   React.useEffect(() => {
-    if (!paneIssueCode) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
-      ) {
-        return;
+    if (composerOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      if (event.key !== "Escape" && event.key.toLowerCase() !== "c") return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (
+        target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], [role="combobox"]')
+      )) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]')) return;
+      if (event.key === "Escape") {
+        if (paneIssueCode) setPaneIssue(null);
+      } else if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        setComposerOpen(true);
       }
-      setPaneIssue(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [paneIssueCode, setPaneIssue]);
+  }, [composerOpen, paneIssueCode, setPaneIssue]);
 
   const handleOpenIssue = React.useCallback(
     (issue: Issue) => setPaneIssue(issue.code),
@@ -337,99 +337,69 @@ export function IssuesPage(): React.JSX.Element {
             </span>
           }
           actions={
-            <div className="flex items-center gap-1.5">
-              <PanelIconButton
-                aria-label="Search issues"
-                title="Search"
-                active={searchOpen || Boolean(search)}
-                onClick={() => {
-                  setSearchOpen((v) => !v);
-                  if (searchOpen) setSearch("");
-                }}
-              >
-                <Search />
-              </PanelIconButton>
-
-              <GlobalFilterPopover
-                filters={filters}
-                onChange={setFilters}
-                labelOptions={labelOptions}
-              />
-
-              <Popover>
-                <PopoverTrigger
-                  render={
-                    <PanelIconButton
-                      aria-label="Display options"
-                      title="Display options"
-                    />
-                  }
-                >
-                  <SlidersHorizontal />
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-56 gap-2 p-2.5">
-                  <span className="text-caption font-medium text-foreground">
-                    Display
-                  </span>
-                  <label className="flex cursor-pointer items-center justify-between gap-2 text-caption text-foreground/90">
-                    Group by status
-                    <Switch
-                      size="sm"
-                      checked={groupByStatus}
-                      onCheckedChange={setGroupByStatus}
-                    />
-                  </label>
-                  <label className="flex cursor-pointer items-center justify-between gap-2 text-caption text-foreground/90">
-                    Show sub-issues
-                    <Switch
-                      size="sm"
-                      checked={showSubIssues}
-                      onCheckedChange={setShowSubIssues}
-                    />
-                  </label>
-                </PopoverContent>
-              </Popover>
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setComposerOpen((v) => !v)}
-              >
-                <Plus />
-                <span>New issue</span>
-              </Button>
-            </div>
+            <ListHeaderActions
+              entity="issue"
+              searchOpen={searchOpen}
+              toggleSearch={() => {
+                setSearchOpen((v) => !v);
+                if (searchOpen) setSearch("");
+              }}
+              onCreate={() => setComposerOpen(true)}
+            />
           }
         />
 
-        {/* Scope view chips */}
-        <div className="flex shrink-0 items-center border-b-[0.5px] border-border-1 px-4 py-0.5">
-          <ViewTabs
-            label="Issue scope"
-            value={scope}
-            onValueChange={setScope}
-            className="flex-1"
-            items={SCOPE_PILLS.map((pill) => ({
-              id: pill.id,
-              label:
-                pill.id === "for_you" ? (
-                  <>
-                    <span>{pill.label}</span>
-                    <span className="min-w-[1ch] text-muted-foreground-3 tabular-nums">
-                      {issuesQuery.isLoading ? "–" : forYouCount}
-                    </span>
-                  </>
-                ) : (
-                  pill.label
-                ),
-            }))}
+        <IssueListToolbar<GlobalIssuesScope>
+          label="Issue scope"
+          value={scope}
+          onChange={setScope}
+          items={SCOPE_PILLS.map((pill) => ({
+            ...pill, count: pill.id === "for_you" ? (issuesQuery.isLoading ? "–" : forYouCount) : undefined,
+          }))}
+        >
+          <GlobalFilterPopover
+            filters={filters}
+            onChange={setFilters}
+            labelOptions={labelOptions}
           />
-        </div>
 
-        {/* Scrollable list body */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
+          <Popover>
+            <PopoverTrigger
+              render={
+                <ListToolbarButton
+                  aria-label="Display options"
+                  title="Display options"
+                />
+              }
+            >
+              <SlidersHorizontal />
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-56 gap-2 p-2.5">
+              <span className="text-caption font-medium text-foreground">
+                Display
+              </span>
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-caption text-foreground/90">
+                Group by status
+                <Switch
+                  size="sm"
+                  checked={groupByStatus}
+                  onCheckedChange={setGroupByStatus}
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-caption text-foreground/90">
+                Show sub-issues
+                <Switch
+                  size="sm"
+                  checked={showSubIssues}
+                  onCheckedChange={setShowSubIssues}
+                />
+              </label>
+            </PopoverContent>
+          </Popover>
+        </IssueListToolbar>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-16">
+          <div className="flex w-full flex-col gap-1">
             {searchOpen && (
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground-3" />
@@ -460,22 +430,15 @@ export function IssuesPage(): React.JSX.Element {
               </div>
             )}
 
-            {composerOpen && (
-              <InlineIssueComposer
-                onCreated={(created) => setPaneIssue(created.code)}
-                onCancel={() => setComposerOpen(false)}
-              />
-            )}
-
             {issuesQuery.isLoading ? (
-              <div className="flex flex-col gap-2.5" aria-hidden="true">
+              <div className="flex flex-col gap-1" aria-hidden="true">
                 {[3, 4, 2].map((n, gi) => (
                   <div key={gi} className="flex flex-col gap-1">
-                    <div className="flex h-8 items-center rounded-lg bg-secondary/65 px-2.5">
+                    <div className="flex h-9 items-center rounded-(--radius-card) bg-section px-2">
                       <Skeleton className="h-3 w-24 rounded-[3px]" />
                     </div>
                     {Array.from({ length: n }, (_, i) => (
-                      <IssueListRowSkeleton key={i} />
+                      <IssueListRowSkeleton key={i} fullPage />
                     ))}
                   </div>
                 ))}
@@ -509,16 +472,17 @@ export function IssuesPage(): React.JSX.Element {
                 )}
               </div>
             ) : groupByStatus ? (
-              <div className="flex flex-col gap-2.5">
+              <div className="flex flex-col gap-1">
                 {groups.map((group) => {
                   const open = !collapsed.has(group.status);
                   return (
                     <section
                       key={group.status}
                       data-status={group.status}
-                      className="flex flex-col gap-0.5"
+                      className="flex flex-col"
                     >
                       <SectionHeader
+                        className={LIST_SECTION_HEADER}
                         data-section={group.status}
                         icon={<IssueStatusIcon status={group.status} size={13} />}
                         label={ISSUE_STATUS_LABEL[group.status]}
@@ -527,7 +491,7 @@ export function IssuesPage(): React.JSX.Element {
                         onToggle={() => toggleGroup(group.status)}
                       />
                       <CollapsibleGroup open={open}>
-                        <div className="flex flex-col pt-0.5">
+                        <div className="flex flex-col pt-1">
                           {renderRows(group.issues)}
                         </div>
                       </CollapsibleGroup>
@@ -541,6 +505,10 @@ export function IssuesPage(): React.JSX.Element {
           </div>
         </div>
       </div>
+
+      {composerOpen && (
+        <NewIssueDialog onCreated={handleOpenIssue} onClose={() => setComposerOpen(false)} />
+      )}
 
       {/* Right split detail pane when ?pane=issue:<CODE> */}
       {paneIssueCode && (

@@ -1,17 +1,15 @@
 import * as React from "react";
-import { Check, ListFilter, Plus, Search, SlidersHorizontal } from "lucide-react";
+import { Check, ListFilter, SlidersHorizontal } from "lucide-react";
 import type { WorkstreamCard } from "@ton618/core";
 import { Button, Popover, PopoverContent, PopoverTrigger, Pressable, Switch } from "@ton618/ui";
 import { ISSUE_STATUS_LABEL } from "../workspace-panel/issue-model";
-import { IssueStatusIcon, PanelIconButton } from "../workspace-panel/issue-primitives";
-import { openNewWorkstreamDialog } from "./workstream-dialog-store";
+import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
+import { ListToolbarButton } from "../issues/issue-list-toolbar";
 import { WorkstreamsLarkPopover } from "./workstreams-lark-popover";
 import { NO_FILTERS, WORKSTREAM_STATUSES, type WorkstreamFilters } from "./workstreams-page-model";
 
 interface ToolbarProps {
   all: readonly WorkstreamCard[];
-  searchOpen: boolean;
-  toggleSearch: () => void;
   filters: WorkstreamFilters;
   setFilters: (filters: WorkstreamFilters) => void;
   grouped: boolean;
@@ -21,16 +19,13 @@ interface ToolbarProps {
 }
 
 export function WorkstreamsToolbar({
-  all, searchOpen, toggleSearch, filters, setFilters, grouped, setGrouped, people, setPeople,
+  all, filters, setFilters, grouped, setGrouped, people, setPeople,
 }: ToolbarProps): React.JSX.Element {
   const active = filters.statuses.length > 0 || filters.bound;
   return (
-    <div className="flex items-center gap-1 sm:gap-1.5">
-      <PanelIconButton aria-label="Search workstreams" title="Search" active={searchOpen} onClick={toggleSearch}>
-        <Search />
-      </PanelIconButton>
+    <>
       <Popover>
-        <PopoverTrigger render={<PanelIconButton aria-label="Filter workstreams" title="Filter" active={active} />}>
+        <PopoverTrigger render={<ListToolbarButton aria-label="Filter workstreams" title="Filter" active={active} />}>
           <ListFilter />
         </PopoverTrigger>
         <PopoverContent align="end" className="w-52 gap-1 p-2">
@@ -62,7 +57,7 @@ export function WorkstreamsToolbar({
         </PopoverContent>
       </Popover>
       <Popover>
-        <PopoverTrigger render={<PanelIconButton aria-label="Display options" title="Display options" />}>
+        <PopoverTrigger render={<ListToolbarButton aria-label="Display options" title="Display options" />}>
           <SlidersHorizontal />
         </PopoverTrigger>
         <PopoverContent align="end" className="w-56 gap-2 p-2.5 text-caption">
@@ -78,10 +73,6 @@ export function WorkstreamsToolbar({
         </PopoverContent>
       </Popover>
       <WorkstreamsLarkPopover workstreams={all} />
-      <Button variant="ghost" size="sm" aria-label="New workstream" className="max-sm:size-7 max-sm:px-0" onClick={openNewWorkstreamDialog}>
-        <Plus />
-        <span className="hidden sm:inline">New workstream</span>
-      </Button>
-    </div>
+    </>
   );
 }

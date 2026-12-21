@@ -45,21 +45,23 @@ function People({ row }: { row: WorkstreamCard }) {
   const extra = row.members.length - people.length;
   return (
     <span
-      className="flex shrink-0 items-center justify-end -space-x-1.5 sm:w-14"
+      className="flex shrink-0 items-center justify-end gap-1 sm:w-[4.5rem]"
       aria-label={`${row.members.length} members`}
       title={row.members.map((member) => member.name).join(", ")}
     >
-      {people.map((member) => (
-        <PersonAvatar
-          key={member.userId}
-          url={member.avatarUrl}
-          seed={member.userId}
-          size={18}
-          className="ring-1 ring-panel max-sm:[&:nth-child(n+3)]:hidden"
-        />
-      ))}
+      <span className="flex items-center [&>*+*]:-ml-1.5">
+        {people.map((member) => (
+          <PersonAvatar
+            key={member.userId}
+            url={member.avatarUrl}
+            seed={member.userId}
+            size={18}
+            className="ring-1 ring-panel max-sm:[&:nth-child(n+3)]:hidden"
+          />
+        ))}
+      </span>
       {extra > 0 && (
-        <span className="hidden size-[18px] place-items-center rounded-full bg-secondary text-[10px] text-muted-foreground-1 ring-1 ring-panel sm:grid">
+        <span className="hidden h-[18px] min-w-5 place-items-center rounded-full bg-secondary px-1 text-micro text-muted-foreground-1 tabular-nums sm:grid">
           +{extra}
         </span>
       )}
@@ -82,7 +84,7 @@ export function WorkstreamListRow({ row, people, editable }: {
     <div
       data-slot="workstreams-list-row"
       data-issue-code={issue?.code}
-      className="group/stream flex h-10 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-secondary/50 has-[:focus-visible]:bg-secondary/60 sm:h-8"
+      className="group/stream flex h-10 items-center gap-1.5 rounded px-2 transition-colors duration-100 hover:bg-section has-[:focus-visible]:bg-section sm:h-11 sm:gap-2"
     >
       <WorkstreamStatus row={row} editable={editable} />
       {issue && (

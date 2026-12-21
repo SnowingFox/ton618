@@ -93,6 +93,6 @@ describe("WorkstreamsPage loading state (TON-307)", () => {
     expect(html).toContain('data-slot="workstreams-count-skeleton"');
     expect(html).toContain('data-slot="workstreams-loading-panel"');
     expect(html).toContain('data-slot="workstreams-row-skeleton"');
-    expect(html).toContain("bg-secondary/65");
+    expect(html).toContain("bg-section");
   });
 });
