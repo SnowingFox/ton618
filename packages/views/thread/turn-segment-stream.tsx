@@ -603,7 +603,7 @@ export function TurnSegmentStream({
                 </WorkstreamCaptainFrame>
               )}
               <ChatSteerSlot
-                steerId={seg.steerAfter?.id}
+                steerId={seg.steerAfter?.steerId}
                 gapPrev={steerGapPrev}
                 sender={steerSender}
                 entering={isActiveTurn && !steerKeysAtMount.has(seg.steerAfter?.id ?? "")}

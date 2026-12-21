@@ -387,6 +387,35 @@ describe("local send identity (TON-335 review M1/M1a/L2)", () => {
     assert.equal(localSendIdFor("turn-a"), "optimistic-a");
   });
 
+  it("detail-first: a teammate's equal-text turn never takes my send", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "OK", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.hydrate("th-1", detail([makeTurn({ id: "ana", userMessage: "OK", senderUserId: "u-ana", startedAt: "2026-12-20T10:00:00.200Z" })]));
+    assert.equal(localSendIdFor("ana"), undefined);
+  });
+
+  it("detail-first: two matching real turns are ambiguous; the late HTTP pair still links", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "OK", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.hydrate("th-1", detail([
+      makeTurn({ id: "turn-b", userMessage: "OK", status: "completed", startedAt: "2026-12-20T10:00:00.100Z" }),
+      makeTurn({ id: "turn-a", userMessage: "OK", startedAt: "2026-12-20T10:00:00.200Z" }),
+    ]));
+    assert.equal(localSendIdFor("turn-b"), undefined);
+    assert.equal(localSendIdFor("turn-a"), undefined);
+  });
+
+  it("a turn_started without text or an attachment-only send never transfers", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "Mine" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "turn-x", startedAt: "2026-12-20T10:00:00.100Z" });
+    assert.equal(localSendIdFor("turn-x"), undefined);
+    resetLocalSends();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-b", userMessage: "" }));
+    store.applyEvent("th-1", 2, "2026-12-20T10:00:00.200Z", { type: "turn_started", turnId: "turn-y", userMessage: "", startedAt: "2026-12-20T10:00:00.200Z" });
+    assert.equal(localSendIdFor("turn-y"), undefined);
+  });
+
   it("history loaded from the server has no send identity", () => {
     useThreadStreamStore.getState().hydrate("th-1", detail([makeTurn({ id: "turn-old", status: "completed" })], false));
     assert.equal(localSendIdFor("turn-old"), undefined);

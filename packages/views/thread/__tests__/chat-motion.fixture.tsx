@@ -9,7 +9,9 @@ import { createRoot } from "react-dom/client";
 import {
   CoreProvider,
   buildThreadSnapshot,
+  confirmLocalSteer,
   createDefaultQueryClient,
+  registerLocalSteer,
   createIndexedDbSnapshotCache,
   resetLocalSends,
   useThreadStreamStore,
@@ -97,6 +99,11 @@ declare global {
       /** A different tab/page load: no in-memory sends, an empty store. */
       freshTab: () => void;
       mount: (on: boolean) => void;
+      /** Another thread's sends in this tab (fills the send registry). */
+      sendElsewhere: (count: number) => void;
+      /** This tab queues a steer (the composer's steer path) and the server acknowledges it. */
+      localSteer: (localId: string, text: string) => void;
+      ackSteer: (localId: string, steerId: string) => void;
       /** Persist the thread through the real IndexedDB snapshot cache, then read it back. */
       persist: () => Promise<void>;
       loadPersisted: () => Promise<boolean>;
@@ -122,6 +129,15 @@ window.fixture = {
     store().clearThread(THREAD);
   },
   mount: (on) => setMounted(on),
+  sendElsewhere: (count) => {
+    for (let i = 0; i < count; i++) {
+      const id = `optimistic-other-${i}`;
+      store().addOptimisticTurn("other", { id, threadId: "other", userMessage: `m${i}`, harness: "claude-code", modelKey: "m", routeId: "r", status: "running", startedAt: new Date().toISOString() } as TurnRecord);
+      store().replaceOptimisticTurn("other", id, { id: `real-other-${i}`, threadId: "other", userMessage: `m${i}`, harness: "claude-code", modelKey: "m", routeId: "r", status: "completed", startedAt: new Date().toISOString() } as TurnRecord);
+    }
+  },
+  localSteer: (localId, text) => registerLocalSteer(THREAD, localId, text),
+  ackSteer: (localId, steerId) => confirmLocalSteer(localId, steerId),
   persist: async () => {
     const json = window.fixture.snapshot();
     if (json) await createIndexedDbSnapshotCache()?.put("u-me:team", THREAD, JSON.parse(json) as ThreadDetail, 0);

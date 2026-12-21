@@ -2,7 +2,9 @@ import * as React from "react";
 import {
   EMPTY_ATTACHMENTS,
   EMPTY_STEER_QUEUE,
+  confirmLocalSteer,
   isQueuedSendResponse,
+  registerLocalSteer,
   isSteeredTurnResponse,
   newId,
   useCancelSteer,
@@ -356,6 +358,8 @@ export function useThreadSteerQueue({
           steerAttachments,
         );
     }
+    // The steer's entrance belongs to this tab's send (in memory only, TON-335).
+    registerLocalSteer(targetThreadId, id, trimmed);
     useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
       id,
       text: trimmed,
@@ -385,6 +389,7 @@ export function useThreadSteerQueue({
                 steerAttachments,
               );
           }
+          if (receipt?.steerId) confirmLocalSteer(id, receipt.steerId);
           useThreadInteractionStore.getState().updateSteer(targetThreadId, id, {
             status: receipt?.status === "delivered" ? "delivered" : "queued",
             steerId: receipt?.steerId,

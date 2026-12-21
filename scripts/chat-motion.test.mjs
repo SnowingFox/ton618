@@ -186,6 +186,122 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
     }
   });
 
+  test("M1b: crossing the send-registry cap never remounts a row that has an open edit", async () => {
+    const page = await mountChat(browser, { script, css });
+    try {
+      // My send in this thread, confirmed; then 499 more confirmed sends in another thread.
+      await page.evaluate((t) => window.fixture.addOptimistic(t), running("optimistic-a", "Consider April", { startedAt: iso(0) }));
+      await page.evaluate((real) => window.fixture.replaceOptimistic("optimistic-a", real), turn("real-a", "Consider April", { startedAt: iso(0) }));
+      await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("real-a", "Consider April", { startedAt: iso(0) })], [text("real-a", 1, "Noted.")]]);
+      await page.evaluate(() => window.fixture.sendElsewhere(499));
+      await page.waitForTimeout(300);
+      // Open Edit on it and type an unsaved draft.
+      await page.locator('[data-transcript-turn="real-a"] [data-slot="user-message"]').dblclick();
+      const editor = page.locator('[data-transcript-turn="real-a"] textarea');
+      await editor.waitFor();
+      await editor.fill("Unsent note");
+      // Two more confirmed sends here push the first mapping out of the registry.
+      for (const n of ["b", "c"]) {
+        await page.evaluate((t) => window.fixture.addOptimistic(t), running(`optimistic-${n}`, `Next ${n}`, { startedAt: iso(0) }));
+        await page.evaluate(([tmp, real]) => window.fixture.replaceOptimistic(tmp, real), [`optimistic-${n}`, running(`real-${n}`, `Next ${n}`, { startedAt: iso(0) })]);
+        await page.waitForTimeout(30);
+      }
+      expect(await editor.count()).toBe(1);
+      expect(await editor.inputValue()).toBe("Unsent note");
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("L2: detail-first matching needs one candidate on each side and the same sender", async () => {
+    const page = await mountChat(browser, { script, css });
+    try {
+      // 1. My "OK" is pending; a detail arrives with Ana's newer "OK". Ana's row is not mine.
+      await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+      await page.evaluate((t) => window.fixture.addOptimistic(t), running("optimistic-a", "OK", { startedAt: iso(0) }));
+      await page.waitForTimeout(20);
+      await page.evaluate(() => {
+        window.__aNode = document.querySelector('[data-transcript-turn="optimistic-a"] [data-slot="chat-send-enter"]');
+      });
+      await page.evaluate(
+        ([turns, blocks]) => window.fixture.hydrate(turns, blocks, "ana-ok"),
+        [[turn("h0", "Hi"), running("ana-ok", "OK", { senderUserId: "u-ana", startedAt: iso(-20) })], [text("h0", 1, "Hello.")]],
+      );
+      await page.locator('[data-transcript-turn="ana-ok"]').waitFor();
+      expect(await page.evaluate(() => window.__aNode?.closest("[data-transcript-turn]")?.getAttribute("data-transcript-turn") === "ana-ok")).toBe(false);
+      expect((await enteringRows(page)).includes("ana-ok")).toBe(false);
+
+      // 2. Two new equal-text turns from me: ambiguous, nothing transfers; HTTP then links A.
+      await page.evaluate(() => window.fixture.freshTab());
+      await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+      await page.evaluate((t) => window.fixture.addOptimistic(t), running("optimistic-x", "Same", { startedAt: iso(0) }));
+      await page.waitForTimeout(20);
+      await page.evaluate(() => {
+        window.__xNode = document.querySelector('[data-transcript-turn="optimistic-x"] [data-slot="chat-send-enter"]');
+      });
+      await page.evaluate(
+        ([turns, blocks]) => window.fixture.hydrate(turns, blocks, "real-y"),
+        [[turn("h0", "Hi"), turn("real-x", "Same", { startedAt: iso(-10) }), running("real-y", "Same", { startedAt: iso(-20) })], [text("h0", 1, "Hello.")]],
+      );
+      await page.locator('[data-transcript-turn="real-y"]').waitFor();
+      expect(await page.evaluate(() => window.__xNode?.closest("[data-transcript-turn]")?.getAttribute("data-transcript-turn"))).not.toBe("real-y");
+
+      // 3. A turn_started without text never claims my pending send.
+      await page.evaluate(() => window.fixture.freshTab());
+      await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+      await page.evaluate((t) => window.fixture.addOptimistic(t), running("optimistic-z", "Mine", { startedAt: iso(0) }));
+      await page.waitForTimeout(20);
+      await page.evaluate(() => window.fixture.event({ type: "turn_started", turnId: "real-z", startedAt: new Date().toISOString() }));
+      await page.locator('[data-transcript-turn="real-z"]').waitFor();
+      expect((await enteringRows(page)).includes("real-z")).toBe(false);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("L3: a fresh local steer glides its row open; a remote steer does not", async () => {
+    const page = await mountChat(browser, { script, css });
+    try {
+      await page.evaluate(
+        ([turns, blocks]) => window.fixture.hydrate(turns, blocks, "lv"),
+        [[running("lv", "Check the storage tests")], [shell("lv", 1, "bun test", "running")]],
+      );
+      await page.locator('[data-slot="chat-working-summary"]').waitFor();
+      await page.waitForTimeout(300);
+      const steerAnimating = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll('[data-slot="chat-send-enter"][data-send-id^="steer:"]')]
+            .filter((el) => el.getAnimations().some((a) => a.playState === "running"))
+            .map((el) => el.getAttribute("data-send-id")),
+        );
+      // My steer: queued here, acknowledged, then the event lands.
+      await page.evaluate(() => {
+        window.fixture.localSteer("local-1", "Also check the README screenshots.");
+        window.fixture.ackSteer("local-1", "st-mine");
+        window.fixture.event({ type: "turn_steered", turnId: "lv", steerId: "st-mine", text: "Also check the README screenshots.", fromPerson: true });
+      });
+      await page.waitForTimeout(40);
+      expect(await steerAnimating()).toEqual(["steer:st-mine"]);
+      // Event before the HTTP reply: claimed by its unique text.
+      await page.waitForTimeout(300);
+      await page.evaluate(() => {
+        window.fixture.localSteer("local-2", "And the docs links.");
+        window.fixture.event({ type: "turn_steered", turnId: "lv", steerId: "st-mine-2", text: "And the docs links.", fromPerson: true });
+      });
+      await page.waitForTimeout(40);
+      expect(await steerAnimating()).toEqual(["steer:st-mine-2"]);
+      // A steer this tab never sent (another tab or person) gets no glide.
+      await page.waitForTimeout(300);
+      await page.evaluate(() =>
+        window.fixture.event({ type: "turn_steered", turnId: "lv", steerId: "st-remote", text: "From elsewhere.", fromPerson: true }),
+      );
+      await page.waitForTimeout(40);
+      expect(await steerAnimating()).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
   for (const [label, resize] of [
     ["a second delta mid-handoff", false],
     ["a resize mid-handoff", true],

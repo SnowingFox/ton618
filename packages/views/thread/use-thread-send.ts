@@ -1,5 +1,7 @@
 import * as React from "react";
 import {
+  confirmLocalSteer,
+  registerLocalSteer,
   EMPTY_ATTACHMENTS,
   clearCloudThreadManuallySlept,
   isQueuedSendResponse,
@@ -233,8 +235,12 @@ export function useThreadSend({
               const turnSteers =
                 useThreadStreamStore.getState().threads[targetThreadId]?.turnsById[res.turnId]
                   ?.steers ?? [];
+              const localSteerId = newId();
+              // A send the server turned into a steer keeps this tab's entrance (TON-335).
+              registerLocalSteer(targetThreadId, localSteerId, trimmed);
+              if (res.steerId) confirmLocalSteer(localSteerId, res.steerId);
               useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
-                id: newId(),
+                id: localSteerId,
                 text: trimmed,
                 attachments:
                   outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,

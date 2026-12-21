@@ -133,7 +133,7 @@ export function reduceTurnLifecycleEvent(
       if (hasOptimistic) {
         // This tab's send keeps its row only when it is the one pending send on screen (TON-335).
         const shown = prev.turnOrder.filter((id) => id.startsWith("optimistic-"));
-        claimLocalSendByMatch(prev.threadId, event.turnId, event.userMessage, shown);
+        claimLocalSendByMatch(prev.threadId, [{ id: event.turnId, userMessage: event.userMessage, senderUserId: event.senderUserId }], shown);
         // Placeholders removed here without being claimed can no longer keep a row.
         for (const id of shown) if (localSendIdFor(event.turnId) !== id) dropLocalSend(id);
         nextTurnsById = { ...prev.turnsById };

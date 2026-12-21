@@ -270,7 +270,7 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
 
   addOptimisticTurn: (threadId, turn) =>
     set((store) => {
-      registerLocalSend(threadId, turn.id, turn.userMessage);
+      registerLocalSend(threadId, turn.id, turn.userMessage, turn.senderUserId);
       const prev =
         store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
       const exists = turn.id in prev.turnsById;

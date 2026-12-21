@@ -214,15 +214,12 @@ export function hydrateThreadState(
   // the send's row, but only on an unambiguous match (TON-335).
   if (existing) {
     const shown = existing.turnOrder.filter((id) => id.startsWith("optimistic-"));
-    for (const id of shown) {
-      const opt = existing.turnsById[id];
-      if (!opt) continue;
-      const landedAs = turnOrder.find((tid) => {
-        const t = turnsById[tid];
-        return t && !existing.turnsById[tid] && t.userMessage === opt.userMessage && t.startedAt >= opt.startedAt;
-      });
-      if (landedAs) claimLocalSendByMatch(detail.thread.id, landedAs, opt.userMessage, shown);
-    }
+    const earliest = shown.map((id) => existing.turnsById[id]?.startedAt ?? "").sort()[0] ?? "";
+    // Only turns new to this client and started after the send can be it.
+    const fresh = turnOrder
+      .map((tid) => turnsById[tid]!)
+      .filter((t) => t && !existing.turnsById[t.id] && !t.id.startsWith("optimistic-") && t.startedAt >= earliest);
+    if (shown.length > 0 && fresh.length > 0) claimLocalSendByMatch(detail.thread.id, fresh, shown);
   }
 
   // Keep any in-flight optimistic turn across background REST refetches until
