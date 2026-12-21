@@ -118,8 +118,15 @@ export function useUpdateCaptain() {
     { id: string; patch: UpdateCaptainInput }
   >({
     mutationFn: ({ id, patch }) => api.updateCaptain(id, patch),
-    onSuccess: (_card, { id, patch }) => {
+    onSuccess: (card, { id, patch }) => {
       if (patch.archived) discardThreadSnapshot(id);
+      // The saved card is current: reopening Edit must never start from the pre-save copy (TON-333).
+      if (card?.id) {
+        queryClient.setQueryData(queryKeys.bots.card(card.id), card);
+        queryClient.setQueryData<CaptainCard[]>(queryKeys.captains.all, (list) =>
+          list?.map((c) => (c.id === card.id ? card : c)),
+        );
+      }
       invalidateCaptainQueries(queryClient);
     },
   });

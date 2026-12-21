@@ -15,10 +15,12 @@ import {
   type EffortLevel,
   type HarnessId,
   type Project,
+  type UpdateCaptainInput,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
 import { useAvatarDraft } from "./use-avatar-draft";
+import { changedCaptainFields } from "./captain-edit-patch";
 import { defaultCaptainAvatar } from "./captain-avatar";
 import {
   MACHINE_PREFIX,
@@ -46,8 +48,9 @@ export function useCaptainForm(captainId: string | null) {
   );
   // The list covers only the busiest threads; a Captain missing from it loads by id (TON-333).
   const listMissed = isEdit && captainsQuery.isSuccess && !listed;
-  const cardQuery = useBotCard(listMissed ? captainId : null);
-  const existing = listed ?? (listMissed ? cardQuery.data : undefined);
+  // Always refetch on open and wait for that answer, so a cached pre-save copy never seeds the form.
+  const cardQuery = useBotCard(listMissed ? captainId : null, { refetchOnMount: "always" });
+  const existing = listed ?? (listMissed && cardQuery.isFetchedAfterMount ? cardQuery.data : undefined);
 
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
@@ -191,9 +194,11 @@ export function useCaptainForm(captainId: string | null) {
 
   // Hydrate once the edited captain loads (dialog may open before the query resolves).
   const hydratedRef = React.useRef(Boolean(existing));
+  const [hydrated, setHydrated] = React.useState(Boolean(existing));
   React.useEffect(() => {
     if (!existing || hydratedRef.current) return;
     hydratedRef.current = true;
+    setHydrated(true);
     if (!touchedRef.current.name) setNameValue(existing.title ?? "");
     if (!touchedRef.current.description) setDescriptionValue(existing.captainDescription ?? "");
     setAvatar(existing.captainAvatar ?? defaultCaptainAvatar(existing.id));
@@ -420,6 +425,25 @@ export function useCaptainForm(captainId: string | null) {
   const retryRecord = () => void (listMissed ? cardQuery.refetch() : captainsQuery.refetch());
   const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading;
 
+  const buildEditPatch = (): UpdateCaptainInput => ({
+    name: trimmedName,
+    description: description.trim(),
+    avatar: previewAvatar,
+    projectId: selectedProject?.id,
+    targetId: selectedTargetId,
+    machineId: selectedMachineId,
+    harness,
+    modelKey,
+    routeId,
+    effort,
+    botConfig: buildBotConfig(),
+  });
+  // What the form held once it loaded the stored Captain; a save sends only what differs (TON-333).
+  const editBaselineRef = React.useRef<UpdateCaptainInput | null>(null);
+  React.useEffect(() => {
+    if (isEdit && hydrated && !editBaselineRef.current) editBaselineRef.current = buildEditPatch();
+  });
+
   const submit = (event?: React.FormEvent) => {
     event?.preventDefault();
     if (!canSubmit) return;
@@ -428,22 +452,7 @@ export function useCaptainForm(captainId: string | null) {
 
     if (isEdit && captainId) {
       updateCaptain.mutate(
-        {
-          id: captainId,
-          patch: {
-            name: trimmedName,
-            description: description.trim(),
-            avatar: previewAvatar,
-            projectId: selectedProject?.id,
-            targetId: selectedTargetId,
-            machineId: selectedMachineId,
-            harness,
-            modelKey,
-            routeId,
-            effort,
-            botConfig,
-          },
-        },
+        { id: captainId, patch: changedCaptainFields(editBaselineRef.current, buildEditPatch()) },
         {
           onSuccess: () => {
             toast.success("Captain updated");

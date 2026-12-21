@@ -118,3 +118,92 @@ describe("Edit Captain missing from the Captains list (TON-333 M2)", () => {
     expect(edit).not.toContain(' disabled=""');
   });
 });
+
+describe("Reopening Edit after a save (TON-333 M3)", () => {
+  /** One query client across save → close → reopen; the list never includes this Captain. */
+  function session() {
+    const client = createDefaultQueryClient();
+    for (const key of [queryKeys.targets.all, queryKeys.machines.all, queryKeys.models.all, queryKeys.projects.all]) {
+      client.setQueryData(key, []);
+    }
+    let server: CaptainCard = mine;
+    let holdDetail: ((r: Response) => void) | null = null;
+    let holdNext = false;
+    const patches: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url.pathname === "/api/captains") return Response.json([other]);
+      if (method === "GET" && url.pathname === "/api/bots/cap_1") {
+        if (holdNext) { holdNext = false; return new Promise<Response>((r) => { holdDetail = r; }); }
+        return Response.json(server);
+      }
+      if (method === "PATCH" && url.pathname === "/api/captains/cap_1") {
+        const patch = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        patches.push(patch);
+        server = {
+          ...server,
+          ...(patch.name !== undefined ? { title: patch.name as string } : {}),
+          ...(patch.description !== undefined ? { captainDescription: patch.description as string } : {}),
+        };
+        return Response.json(server);
+      }
+      return new Promise<Response>(() => {});
+    }) as typeof fetch;
+    let form!: ReturnType<typeof useCaptainForm>;
+    function Probe() {
+      form = useCaptainForm("cap_1");
+      return null;
+    }
+    let root: ReturnType<typeof mountHeadless> | null = null;
+    return {
+      form: () => form,
+      patches,
+      act: (fn: () => void) => flushSync(fn),
+      open: () => {
+        root = mountHeadless(
+          <CoreProvider platform={platform} storage={createMemoryStorage()} queryClient={client} autoConnectWorkspaceEvents={false}>
+            <NavigationProvider adapter={nav}><Probe /></NavigationProvider>
+          </CoreProvider>,
+        );
+      },
+      close: () => { root?.unmount(); root = null; },
+      holdNextDetail: () => { holdNext = true; },
+      releaseDetail: () => holdDetail?.(Response.json(server)),
+      dispose: () => { root?.unmount(); client.clear(); },
+    };
+  }
+
+  for (const delayed of [false, true]) {
+    test(`a description-only edit after a rename keeps the new name${delayed ? " (slow refetch)" : ""}`, async () => {
+      const s = session();
+      try {
+        s.open();
+        await settle(); await settle();
+        s.act(() => s.form().setName("Fresh name"));
+        s.act(() => s.form().submit());
+        await settle(); await settle();
+        expect(s.patches[0]).toMatchObject({ name: "Fresh name" });
+        s.close();
+
+        if (delayed) s.holdNextDetail();
+        s.open();
+        await settle();
+        if (delayed) {
+          // The cached copy must not seed the form or allow a save while the refetch is out.
+          expect(s.form().canSubmit).toBe(false);
+          s.releaseDetail();
+          await settle(); await settle();
+        } else {
+          await settle();
+        }
+        expect(s.form().name).toBe("Fresh name");
+        s.act(() => s.form().setDescription("Only the description changed"));
+        s.act(() => s.form().submit());
+        await settle(); await settle();
+        expect(s.patches).toHaveLength(2);
+        expect(s.patches[1]).toEqual({ description: "Only the description changed" });
+      } finally { s.dispose(); }
+    });
+  }
+});
