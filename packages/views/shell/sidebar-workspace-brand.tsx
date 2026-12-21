@@ -23,7 +23,8 @@ import {
   toast,
 } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
-import { CreateWorkspaceDialog, SidebarAccountMenu } from "./sidebar-account-menu";
+import { CreateWorkspaceDialog } from "./create-workspace-dialog";
+import { SidebarAccountMenu } from "./sidebar-account-menu";
 import { SidebarFooterNav } from "./sidebar-footer-nav";
 
 /**
@@ -155,11 +156,6 @@ export function SidebarWorkspaceBrand({
               >
                 <Building2 className="size-3.5 text-muted-foreground-2" />
                 <span className="min-w-0 flex-1 truncate">{ws.name}</span>
-                {ws.kind === "team" && (
-                  <span className="text-[10px] text-muted-foreground-2">
-                    Team
-                  </span>
-                )}
                 {isActive && <Check className="size-3.5 text-foreground" />}
               </DropdownMenuItem>
             );
