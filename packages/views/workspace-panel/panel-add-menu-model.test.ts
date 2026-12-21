@@ -20,26 +20,62 @@ function input(over: Partial<PanelAddMenuInput>): PanelAddMenuInput {
   };
 }
 
-describe("panel + menu (UI-REVIEW B)", () => {
-  test("captains: views group leads with Issues / Files / Pull requests / Drive", () => {
+describe("panel + menu", () => {
+  test("captains: views include every closable tab (Flows/Outcomes/Issues/Drive/Memory/Integrations/etc.) and mark already-open tabs", () => {
     const groups = panelAddMenuGroups(input({}));
     expect(groups).toHaveLength(1);
     expect(groups[0]?.id).toBe("views");
-    expect(groups[0]?.entries.map((e) => e.id)).toEqual([
-      "issues",
-      "files",
-      "prs",
-      "drive",
-      "memory",
-      "automations",
-      "setup",
+    expect(groups[0]?.entries).toEqual([
+      { id: "flows", open: true },
+      { id: "outcomes", open: true },
+      { id: "issues", open: true },
+      { id: "drive", open: true },
+      { id: "memory", open: true },
+      { id: "integrations", open: true },
+      { id: "files" },
+      { id: "prs" },
+      { id: "automations" },
+      { id: "setup" },
+    ]);
+
+    // Closing tabs removes `open` so they are clearly reopenable from `+`.
+    const afterClose = panelAddMenuEntries(
+      input({ visibleTabs: ["overview", "files"] }),
+    );
+    expect(afterClose.find((e) => e.id === "flows")).toEqual({ id: "flows" });
+    expect(afterClose.find((e) => e.id === "outcomes")).toEqual({ id: "outcomes" });
+    expect(afterClose.find((e) => e.id === "issues")).toEqual({ id: "issues" });
+    expect(afterClose.find((e) => e.id === "drive")).toEqual({ id: "drive" });
+    expect(afterClose.find((e) => e.id === "memory")).toEqual({ id: "memory" });
+    expect(afterClose.find((e) => e.id === "integrations")).toEqual({ id: "integrations" });
+    expect(afterClose.find((e) => e.id === "files")).toEqual({ id: "files", open: true });
+  });
+
+  test("workstreams: omit Outcomes and Integrations while keeping Flows/Issues/Drive/Memory reopenable", () => {
+    const entries = panelAddMenuEntries(
+      input({
+        isWorkstream: true,
+        visibleTabs: ["overview", "issues"],
+      }),
+    );
+    expect(entries).toEqual([
+      { id: "flows" },
+      { id: "issues", open: true },
+      { id: "drive" },
+      { id: "memory" },
+      { id: "files" },
+      { id: "prs" },
+      { id: "automations" },
+      { id: "setup" },
     ]);
   });
 
   test("captains: Subagents only when >0, Changes only with checkout, counts only above zero", () => {
     const entries = panelAddMenuEntries(
       input({
+        visibleTabs: ["overview"],
         openIssueCount: 4,
+        integrationAttention: 2,
         subagentCount: 2,
         openPRCount: 3,
         changedCount: 0,
@@ -47,11 +83,14 @@ describe("panel + menu (UI-REVIEW B)", () => {
       }),
     );
     expect(entries).toEqual([
+      { id: "flows" },
+      { id: "outcomes" },
       { id: "issues", count: 4 },
-      { id: "files" },
-      { id: "prs", count: 3 },
       { id: "drive" },
       { id: "memory" },
+      { id: "integrations", count: 2 },
+      { id: "files" },
+      { id: "prs", count: 3 },
       { id: "changes" },
       { id: "automations" },
       { id: "subagent", count: 2 },
@@ -59,7 +98,7 @@ describe("panel + menu (UI-REVIEW B)", () => {
     ]);
   });
 
-  test("plain threads: Issues / Files / Pull requests + Changes + Browser when available, no Drive", () => {
+  test("plain threads: Issues / Files / Pull requests + Changes + Browser when available, marking open tabs", () => {
     const entries = panelAddMenuEntries(
       input({
         isBot: false,
@@ -70,12 +109,20 @@ describe("panel + menu (UI-REVIEW B)", () => {
       }),
     );
     expect(entries).toEqual([
-      { id: "issues" },
+      { id: "issues", open: true },
       { id: "files" },
       { id: "prs" },
       { id: "changes", count: 4 },
       { id: "browser" },
     ]);
+
+    const afterClosingIssues = panelAddMenuEntries(
+      input({
+        isBot: false,
+        visibleTabs: ["overview"],
+      }),
+    );
+    expect(afterClosingIssues.find((e) => e.id === "issues")).toEqual({ id: "issues" });
   });
 
   test("Machine group (Shell / Desktop) is separated into its own group and capability-gated", () => {
