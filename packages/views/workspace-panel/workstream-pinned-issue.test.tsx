@@ -13,7 +13,8 @@ import { TooltipProvider } from "@ton618/ui";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { IssueWorkstreamSection } from "./issue-detail/issue-workstream-section";
 import { WorkstreamPinnedIssue } from "./workstream-pinned-issue";
-import { overviewSectionsWithoutPinned, workstreamTrackingIssue } from "./workstream-pinned-issue-model";
+import { overviewSectionsWithoutPinned, pinnedTrackingIssue, workstreamTrackingIssue } from "./workstream-pinned-issue-model";
+import { issueWorkstreamRoom } from "./issue-detail/issue-workstream-model";
 
 const platform: PlatformAdapter = {
   isDesktop: false, os: "web", apiBaseUrl: "http://127.0.0.1:1", wsBaseUrl: "ws://127.0.0.1:1",
@@ -92,4 +93,29 @@ test("issue detail names the bound Workstream and links to it", () => {
   expect(html).toContain("TH-9");
   // Ordinary issues have no Workstream section.
   expect(wrap(<IssueWorkstreamSection issue={crewIssue} />)).toBe("");
+});
+
+test("an older tracker off the loaded page is pinned from its fetched copy (review L2)", () => {
+  const page = Array.from({ length: 250 }, (_, i) => issue({ id: `n${i}`, code: `ATL-${i + 10}`, captainId: "room" }));
+  expect(pinnedTrackingIssue(page, "room", undefined)).toBeUndefined();
+  expect(pinnedTrackingIssue(page, "room", tracker)?.id).toBe("t");
+  // A fetched issue for another room is never pinned here.
+  expect(pinnedTrackingIssue(page, "room", { ...tracker, workstreamId: "other" })).toBeUndefined();
+  // The page copy wins when present (fresher list data).
+  const fresher = { ...tracker, status: "in_review" as const };
+  expect(pinnedTrackingIssue([fresher], "room", tracker)?.status).toBe("in_review");
+});
+
+test("an archived Workstream keeps its stored title; lost access says so (review L3)", () => {
+  const archived = { id: "room", title: "Roadmap", code: "TH-7", archived: true, members: [] } as unknown as WorkstreamCard;
+  expect(issueWorkstreamRoom("room", [], archived, false)).toMatchObject({ state: "archived", title: "Roadmap", code: "TH-7" });
+  expect(issueWorkstreamRoom("room", [], undefined, true)).toMatchObject({ state: "unavailable" });
+  const html = wrap(<IssueWorkstreamSection issue={tracker} />, (client) => {
+    client.setQueryData(queryKeys.workstreams.all, []);
+    client.setQueryData(queryKeys.workstreams.detail("room"), archived);
+  });
+  expect(html).toContain("Roadmap");
+  expect(html).toContain(">archived<");
+  expect(html).toContain('data-archived="true"');
+  expect(html).not.toContain("Untitled");
 });

@@ -8,11 +8,14 @@ import "github.com/SnowingFox/ton618/server/internal/protocol"
 //
 // Automation only moves forward and never overrides a person:
 //   - todo → in_progress once work has started (a turn, a message, a waiting state); a person
-//     who set todo keeps it until the next turn starts after their change;
+//     who chose todo keeps it until a turn starts after their choice;
 //   - in_progress → in_review when a PR is linked to review and the room and its crew are idle,
-//     unless a person set in_progress (answering an ask does not count);
+//     unless a person chose in_progress;
 //   - archive moves an open status to cancelled; restore returns the status from before;
 //   - done, cancelled and needs_you are never changed by automation (asks own needs_you).
+//
+// A person's choice is their latest explicit status pick (not an ask answer, which only
+// restores from needs_you). It survives asks and archive cycles until someone picks again.
 
 // Reasons recorded on automatic status_changed events (data.reason).
 const (
@@ -32,10 +35,9 @@ type WorkstreamIssueFacts struct {
 	Busy bool
 	// HasReview: a PR is linked to the tracking issue or to an open issue the room owns.
 	HasReview bool
-	// HeldTodo: a person set todo and no turn has started since.
+	// HeldTodo: a person's latest choice is todo and no turn has started since.
 	HeldTodo bool
-	// HeldInProgress: a person set in_progress (other than by answering an ask, which restores
-	// from needs_you). Automation then leaves it in progress.
+	// HeldInProgress: a person's latest choice is in_progress. Automation leaves it there.
 	HeldInProgress bool
 	// ArchivedFrom is the status before the automatic archive when the current cancelled
 	// came from archiving (empty otherwise).
@@ -58,28 +60,45 @@ func NextWorkstreamIssueStatus(f WorkstreamIssueFacts) (protocol.IssueStatus, st
 			// The archive dismissed the ask, so there is nothing left to wait on.
 			restored = protocol.IssueStatusTodo
 		}
-		if next, _ := advanceWorkstreamIssueStatus(restored, f, false); next != "" {
+		if next, _ := advanceWorkstreamIssueStatus(restored, f); next != "" {
 			restored = next
 		}
 		return restored, WorkstreamStatusReasonRestored
 	}
-	return advanceWorkstreamIssueStatus(cur, f, f.HeldInProgress)
+	return advanceWorkstreamIssueStatus(cur, f)
 }
 
-func advanceWorkstreamIssueStatus(cur protocol.IssueStatus, f WorkstreamIssueFacts, held bool) (protocol.IssueStatus, string) {
+func advanceWorkstreamIssueStatus(cur protocol.IssueStatus, f WorkstreamIssueFacts) (protocol.IssueStatus, string) {
 	switch cur {
 	case protocol.IssueStatusTodo:
 		if !f.Started || f.HeldTodo {
 			return "", ""
 		}
-		if f.HasReview && !f.Busy {
+		if f.HasReview && !f.Busy && !f.HeldInProgress {
 			return protocol.IssueStatusInReview, WorkstreamStatusReasonReview
 		}
 		return protocol.IssueStatusInProgress, WorkstreamStatusReasonStarted
 	case protocol.IssueStatusInProgress:
-		if f.HasReview && !f.Busy && !held {
+		if f.HasReview && !f.Busy && !f.HeldInProgress {
 			return protocol.IssueStatusInReview, WorkstreamStatusReasonReview
 		}
 	}
 	return "", ""
+}
+
+// workstreamReviewDecides reports whether the PR check can change the outcome: only an
+// unheld todo/in_progress with work started and nobody busy can move to review.
+func workstreamReviewDecides(f WorkstreamIssueFacts) bool {
+	if f.Archived || f.Busy || f.HeldInProgress {
+		return false
+	}
+	switch f.Status {
+	case protocol.IssueStatusTodo:
+		return f.Started && !f.HeldTodo
+	case protocol.IssueStatusInProgress:
+		return true
+	case protocol.IssueStatusCancelled:
+		return f.ArchivedFrom != "" && f.Started
+	}
+	return false
 }

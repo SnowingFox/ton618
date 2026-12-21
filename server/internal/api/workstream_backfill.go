@@ -17,7 +17,6 @@ func (s *Server) PrepareWorkstreamTracking(ctx context.Context, waitForReaders f
 			return
 		}
 		close(ready)
-		go s.runWorkstreamStatusPass(ctx) // TON-342: one status pass per boot, beside the backfill
 		s.runWorkstreamIssueBackfill(ctx)
 	}
 }
@@ -39,6 +38,7 @@ func (s *Server) workstreamTrackingAvailable() bool {
 // where a previous generation can still create an untracked Workstream.
 func (s *Server) runWorkstreamIssueBackfill(ctx context.Context) {
 	after := ""
+	statusPassDone := false
 	for ctx.Err() == nil {
 		pageCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		ids, err := s.db.MissingWorkstreamTrackers(pageCtx, after)
@@ -59,12 +59,18 @@ func (s *Server) runWorkstreamIssueBackfill(ctx context.Context) {
 					log.Printf("backfill workstream %s: %v", id, err)
 				} else if issue != nil {
 					s.broadcastIssueEventContext(writeCtx, "issue.created", issue.ID, issue)
+					s.scheduleWorkstreamSync(id) // TON-342: a quiet legacy room gets its status now
 				}
 				cancel()
 			}
 			delay = 250 * time.Millisecond
 		} else {
 			after = ""
+			if !statusPassDone {
+				// TON-342: one status pass per boot, after the first full tracker sweep.
+				statusPassDone = true
+				s.runWorkstreamStatusPass(ctx)
+			}
 		}
 		select {
 		case <-ctx.Done():

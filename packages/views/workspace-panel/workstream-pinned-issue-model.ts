@@ -14,6 +14,21 @@ export function workstreamTrackingIssue(
   return issues.find((i) => i.workstreamId === workstreamId && i.captainId === workstreamId);
 }
 
+/**
+ * The tracker to pin: from the loaded page when it is there, else the issue fetched by the id
+ * the room reports (an older tracker falls off a page of newer issues).
+ */
+export function pinnedTrackingIssue(
+  issues: readonly Issue[],
+  workstreamId: string | undefined,
+  fetched: Issue | undefined,
+): Issue | undefined {
+  const fromPage = workstreamTrackingIssue(issues, workstreamId);
+  if (fromPage) return fromPage;
+  if (fetched && workstreamId && fetched.workstreamId === workstreamId) return fetched;
+  return undefined;
+}
+
 /** Overview sections without the pinned tracking issue (shown once, at the top). */
 export function overviewSectionsWithoutPinned(
   issues: readonly Issue[],
