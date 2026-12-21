@@ -104,6 +104,9 @@ type SteerInput struct {
 	// another agent or the server. Claude Code moves a long foreground command or subagent to
 	// the background so a person's steer is not held until it returns.
 	FromPerson bool
+	// Origin identifies who sent it ("person:<userId>", "thread:<id>", "timer:…"). A harness that
+	// folds queued steers into one model input folds only steers with the same Origin (TON-332).
+	Origin string
 }
 
 // SteerReceipt reports whether a steer was queued for the next boundary or immediately delivered.

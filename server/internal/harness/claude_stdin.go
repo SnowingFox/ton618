@@ -307,7 +307,8 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 		steerID = uuid.NewString()
 	}
 
-	// Serialize steer coalescing so rapid bursts merge into one combined user frame cleanly.
+	// Serialize steer folding so a rapid burst from one sender becomes one user frame cleanly
+	// (claude_steer_fold.go: steers from different senders are never folded).
 	t.steerMu.Lock()
 	defer t.steerMu.Unlock()
 
@@ -331,7 +332,7 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	var prevID, prevText string
 	var prevAttachments []protocol.TurnAttachment
 	if id := t.lastPendingSteerID; id != "" {
-		if candidate, ok := t.pendingSteers[id]; ok && !candidate.consumed && !candidate.cancelled && !candidate.completed {
+		if candidate, ok := t.pendingSteers[id]; ok && !candidate.consumed && !candidate.cancelled && !candidate.completed && candidate.foldable(input.Origin) {
 			prevID = candidate.steerID
 			prevText = candidate.text
 			prevAttachments = append([]protocol.TurnAttachment(nil), candidate.attachments...)
@@ -404,7 +405,7 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 
 	mergedText := input.Text
 	mergedAttachments := standaloneAttachments
-	mergedIDs := []string{steerID}
+	parts := []claudeSteerPart{{steerID: steerID, text: input.Text, attachments: standaloneAttachments}}
 	queuedAt := time.Now()
 	fromPerson := input.FromPerson
 	frameBytes := standaloneFrame
@@ -422,22 +423,15 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 			mergedText = prebuiltMergedText
 			mergedAttachments = prebuiltMergedAtts
 			frameBytes = prebuiltMergedFrame
-			ids := make([]string, 0, len(cur.mergedIDs)+1)
-			if len(cur.mergedIDs) > 0 {
-				ids = append(ids, cur.mergedIDs...)
-			} else {
-				ids = append(ids, cur.steerID)
-			}
-			ids = append(ids, steerID)
-			mergedIDs = ids
+			parts = append(cur.steerParts(), parts...)
 			if cur.fromPerson && (!fromPerson || cur.queuedAt.Before(queuedAt)) {
 				queuedAt = cur.queuedAt
 			}
 			fromPerson = fromPerson || cur.fromPerson
-			for _, oldID := range ids {
-				if oldID != steerID {
-					t.steerAlias[oldID] = steerID
-					addedAliases = append(addedAliases, oldID)
+			for _, p := range parts {
+				if p.steerID != steerID {
+					t.steerAlias[p.steerID] = steerID
+					addedAliases = append(addedAliases, p.steerID)
 				}
 			}
 		}
@@ -445,7 +439,8 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	t.cancelIdleCloseLocked()
 	t.pendingSteers[steerID] = &claudePendingSteer{
 		steerID:     steerID,
-		mergedIDs:   mergedIDs,
+		origin:      input.Origin,
+		parts:       parts,
 		text:        mergedText,
 		attachments: mergedAttachments,
 		queuedAt:    queuedAt,
@@ -617,23 +612,9 @@ func (t *claudeActiveTurn) markSteerConsumed(steerID string) bool {
 	if t.lastPendingSteerID == steerID {
 		t.lastPendingSteerID = ""
 	}
-	text := st.text
-	attachments := st.attachments
-	var mergedIDs []string
-	if len(st.mergedIDs) > 1 {
-		mergedIDs = append([]string(nil), st.mergedIDs...)
-	}
+	parts := st.steerParts()
 	t.stateMu.Unlock()
 
-	t.cb.emit(protocol.StreamEvent{
-		Type:           "turn_steered",
-		TurnID:         t.req.TurnID,
-		SteerID:        steerID,
-		MergedSteerIDs: mergedIDs,
-		Text:           text,
-		SteerText:      text,
-		Attachments:    attachments,
-		TS:             nowRFC3339(),
-	})
+	t.emitSteered(parts)
 	return true
 }

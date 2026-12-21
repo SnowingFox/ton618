@@ -13,6 +13,7 @@ import {
   stripConnectorMetadata,
   type ChatPerson,
 } from "../workstreams/workstream-model";
+import { splitCoalescedSteer } from "./coalesced-steer-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
@@ -51,12 +52,46 @@ export interface TurnSteerBlockRowProps {
 }
 
 /**
- * Renders one chronological mid-turn steer bubble.
+ * Renders one chronological mid-turn steer block. A block folded from several senders before
+ * TON-332 (an owner's message + a crew `[message from TH-n]`, a crew update or a wake-up) is
+ * split back into its messages first, so what a person wrote always renders as their bubble with
+ * its images, and each inbound part keeps its quiet row.
+ */
+export function TurnSteerBlockRow(props: TurnSteerBlockRowProps): React.JSX.Element | null {
+  const { steer } = props;
+  const parts = splitCoalescedSteer(steer);
+  if (parts.length === 1) return <TurnSteerMessage {...props} />;
+  return (
+    <>
+      {parts.map((part) => (
+        <TurnSteerMessage
+          key={part.key}
+          {...props}
+          steer={{
+            ...steer,
+            id: part.key,
+            text: part.text,
+            steerText: part.text,
+            source: part.source,
+            attachments: part.attachments,
+            // Owner's commands and reply headers belong to the owner's own part only.
+            intent: part.origin === "person" ? steer.intent : undefined,
+            replyTo: part.origin === "person" ? steer.replyTo : undefined,
+          }}
+          steerKeysAtMount={props.steerKeysAtMount.has(steer.id) ? new Set([part.key]) : props.steerKeysAtMount}
+        />
+      ))}
+    </>
+  );
+}
+
+/**
+ * One steer message.
  * - In chat mode (`room`): renders outside `ChatCaptainColumn` as a proper right-aligned
  *   `ChatHumanMessage` row (with own-bubble styling and without the gray "Steered mid-turn" label).
  * - In transcript mode (`!room`): renders inline with the "Steered mid-turn" caption.
  */
-export function TurnSteerBlockRow({
+function TurnSteerMessage({
   steer,
   threadId,
   turnId,

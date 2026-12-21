@@ -213,13 +213,7 @@ func (t *claudeActiveTurn) handleResult(env claudeStreamEnvelope) {
 	errs := env.Errors
 	stopReason := env.StopReason
 
-	type consumedSteer struct {
-		id          string
-		mergedIDs   []string
-		text        string
-		attachments []protocol.TurnAttachment
-	}
-	var newlyConsumed []consumedSteer
+	var newlyConsumed []claudeSteerPart
 	t.stateMu.Lock()
 	if !prePrompt {
 		t.promptState.initialDone = true
@@ -229,19 +223,10 @@ func (t *claudeActiveTurn) handleResult(env claudeStreamEnvelope) {
 			if st, ok := t.pendingSteers[uid]; ok && !st.cancelled {
 				if !st.consumed {
 					st.consumed = true
-					var mids []string
-					if len(st.mergedIDs) > 1 {
-						mids = append([]string(nil), st.mergedIDs...)
-					}
 					if t.lastPendingSteerID == st.steerID {
 						t.lastPendingSteerID = ""
 					}
-					newlyConsumed = append(newlyConsumed, consumedSteer{
-						id:          st.steerID,
-						mergedIDs:   mids,
-						text:        st.text,
-						attachments: st.attachments,
-					})
+					newlyConsumed = append(newlyConsumed, st.steerParts()...)
 				}
 				st.completed = true
 			}
@@ -305,18 +290,7 @@ func (t *claudeActiveTurn) handleResult(env claudeStreamEnvelope) {
 	}
 	t.stateMu.Unlock()
 
-	for _, item := range newlyConsumed {
-		t.cb.emit(protocol.StreamEvent{
-			Type:           "turn_steered",
-			TurnID:         t.req.TurnID,
-			SteerID:        item.id,
-			MergedSteerIDs: item.mergedIDs,
-			Text:           item.text,
-			SteerText:      item.text,
-			Attachments:    item.attachments,
-			TS:             nowRFC3339(),
-		})
-	}
+	t.emitSteered(newlyConsumed)
 
 	if usage != nil {
 		t.cb.emit(protocol.StreamEvent{

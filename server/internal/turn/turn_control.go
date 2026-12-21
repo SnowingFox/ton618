@@ -455,6 +455,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			Text:        promptText,
 			Attachments: harnessAtts,
 			FromPerson:  sentByPerson(source),
+			Origin:      steerOrigin(source, sender, trimmed),
 		})
 		if err != nil {
 			if cleanupSteerAtts != nil {

@@ -223,22 +223,6 @@ type claudeToolMeta struct {
 	input    map[string]any
 }
 
-type claudePendingSteer struct {
-	steerID     string
-	mergedIDs   []string
-	text        string
-	attachments []protocol.TurnAttachment
-	// queuedAt / fromPerson: when a person's steer (the oldest of a merged group) started
-	// waiting in Claude's queue; see claude_steer_nudge.go.
-	queuedAt      time.Time
-	fromPerson    bool
-	consumed      bool
-	cancelled     bool
-	userCancelled bool
-	merged        bool
-	completed     bool
-}
-
 type claudeCtrlReply struct {
 	subtype string
 	payload json.RawMessage
@@ -310,12 +294,12 @@ type claudeActiveTurn struct {
 	steers               []string
 	// fgTasks: foreground tool calls (shell, subagent) the main agent is blocked on, by
 	// tool_use id; steerNudgeTimer fires when one should move to the background for a steer.
-	fgTasks              map[string]*claudeForegroundTask
-	steerNudgeTimer      *time.Timer
-	pendingSteers        map[string]*claudePendingSteer
-	steerAlias           map[string]string
-	lastPendingSteerID   string
-	outcomeUsage          *protocol.TurnUsage
+	fgTasks            map[string]*claudeForegroundTask
+	steerNudgeTimer    *time.Timer
+	pendingSteers      map[string]*claudePendingSteer
+	steerAlias         map[string]string
+	lastPendingSteerID string
+	outcomeUsage       *protocol.TurnUsage
 	// usageRestored is decided at the first result carrying modelUsage: whether the CLI resumed
 	// its running session totals (report cum − req.UsageBaseline) or started from zero.
 	usageRestored *bool
@@ -327,8 +311,8 @@ type claudeActiveTurn struct {
 	flatThinkingAccum int64
 	// lastReqContext is the prompt size (input + cache read + cache write) of the latest
 	// main-agent API request, for the context-window percentage.
-	lastReqContext int64
-	sawReqUsage    bool
+	lastReqContext        int64
+	sawReqUsage           bool
 	stopReason            string
 	errCode               string
 	errMessage            string

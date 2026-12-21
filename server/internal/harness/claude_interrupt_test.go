@@ -155,8 +155,9 @@ func TestClaudeInterruptMainKeepsBackgroundSubagentsAlive(t *testing.T) {
 	}
 }
 
-// When multiple steers arrive while the previous steer is still unconsumed, the harness
-// cancels the pending async message and merges them into ONE combined user frame.
+// When multiple steers from one sender arrive while the previous steer is still unconsumed, the
+// harness cancels the pending async message and merges them into ONE combined user frame, but
+// still reports every steer on its own turn_steered with its own text and images (TON-332).
 func TestClaudeSteerCoalescesPendingMessages(t *testing.T) {
 	var stdinMu sync.Mutex
 	var userFrames []map[string]any
@@ -259,20 +260,40 @@ func TestClaudeSteerCoalescesPendingMessages(t *testing.T) {
 	}
 	_, _ = active.Wait()
 
+	stdinMu.Lock()
+	last := userFrames[len(userFrames)-1]
+	stdinMu.Unlock()
+	msg, _ := last["message"].(map[string]any)
+	content, _ := msg["content"].([]any)
+	var frameText string
+	frameImages := 0
+	for _, raw := range content {
+		blk, _ := raw.(map[string]any)
+		if blk["type"] == "image" {
+			frameImages++
+		}
+		if blk["type"] == "text" {
+			frameText, _ = blk["text"].(string)
+		}
+	}
+	if last["uuid"] != "s3" || frameText != "first point\n\nsecond point\n\nthird point" || frameImages != 1 {
+		t.Fatalf("Claude should get one combined frame with the image: uuid=%v text=%q images=%d", last["uuid"], frameText, frameImages)
+	}
+
 	evMu.Lock()
 	defer evMu.Unlock()
-	if len(steeredEvents) != 1 {
-		t.Fatalf("expected 1 merged turn_steered event, got %d: %+v", len(steeredEvents), steeredEvents)
+	if len(steeredEvents) != 3 {
+		t.Fatalf("expected one turn_steered per steer, got %d: %+v", len(steeredEvents), steeredEvents)
 	}
-	ev := steeredEvents[0]
-	if ev.SteerText != "first point\n\nsecond point\n\nthird point" {
-		t.Fatalf("unexpected merged text: %q", ev.SteerText)
-	}
-	if len(ev.Attachments) != 1 || ev.Attachments[0].ID != "img-1" {
-		t.Fatalf("expected merged image attachment preserved across 3 steers, got %+v", ev.Attachments)
-	}
-	if len(ev.MergedSteerIDs) != 3 || ev.MergedSteerIDs[0] != "s1" || ev.MergedSteerIDs[1] != "s2" || ev.MergedSteerIDs[2] != "s3" {
-		t.Fatalf("expected mergedSteerIds=[s1 s2 s3], got %v", ev.MergedSteerIDs)
+	want := []struct{ id, text, img string }{{"s1", "first point", ""}, {"s2", "second point", "img-1"}, {"s3", "third point", ""}}
+	for i, w := range want {
+		ev := steeredEvents[i]
+		if ev.SteerID != w.id || ev.SteerText != w.text || len(ev.MergedSteerIDs) != 0 {
+			t.Fatalf("event %d = id %q text %q merged %v, want %s %q", i, ev.SteerID, ev.SteerText, ev.MergedSteerIDs, w.id, w.text)
+		}
+		if (w.img == "") != (len(ev.Attachments) == 0) || (w.img != "" && ev.Attachments[0].ID != w.img) {
+			t.Fatalf("event %d attachments = %+v, want %q", i, ev.Attachments, w.img)
+		}
 	}
 }
 
