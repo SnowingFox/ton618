@@ -10,6 +10,7 @@ import {
   registerLocalSteer,
   resetLocalSends,
   sendAgeMs,
+  settleParkedSend,
   steerEnterKey,
 } from "./local-send-registry";
 import { useThreadStreamStore } from "./thread-stream-store";
@@ -366,8 +367,9 @@ describe("local send identity (TON-335 review M1/M1a/L2)", () => {
 
   it("turn_started for the one pending send keeps it; equal-text sends keep distinct ids", () => {
     const store = useThreadStreamStore.getState();
-    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "OK" }));
-    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "turn-a", userMessage: "OK", startedAt: "2026-12-20T10:00:00.100Z" });
+    // Chats stamp the sender on both sides (TON-335 v5: inferred matches need both stamps).
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "OK", senderUserId: "u-me" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "turn-a", userMessage: "OK", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.100Z" });
     store.replaceOptimisticTurn("th-1", "optimistic-a", makeTurn({ id: "turn-a", userMessage: "OK" }));
     store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-b", userMessage: "OK" }));
     store.replaceOptimisticTurn("th-1", "optimistic-b", makeTurn({ id: "turn-b", userMessage: "OK" }));
@@ -392,8 +394,8 @@ describe("local send identity (TON-335 review M1/M1a/L2)", () => {
 
   it("a detail that arrives first claims the one pending send", () => {
     const store = useThreadStreamStore.getState();
-    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "Hi", startedAt: "2026-12-20T10:00:00.000Z" }));
-    store.hydrate("th-1", detail([makeTurn({ id: "turn-a", userMessage: "Hi", startedAt: "2026-12-20T10:00:00.200Z" })]));
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "Hi", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.hydrate("th-1", detail([makeTurn({ id: "turn-a", userMessage: "Hi", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.200Z" })]));
     assert.equal(localSendIdFor("turn-a"), "optimistic-a");
   });
 
@@ -478,5 +480,48 @@ describe("a send that becomes a steer keeps its submission time (TON-335 review 
     registerLocalSteer("th-1", "local-b", "Same", 1_010);
     claimLocalSteerByText("th-1", "st-x", "Same", 1_020);
     assert.equal(sendAgeMs(steerEnterKey("st-x")!, 1_030), undefined);
+  });
+});
+
+describe("TON-335 review v5: sender evidence, file-only time, failed sends", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+    resetLocalSends();
+  });
+
+  it("L2: two missing sender ids never match (no viewer id, unstamped turn)", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "Continue", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "former", userMessage: "Continue", startedAt: "2026-12-20T10:00:00.100Z" });
+    assert.equal(localSendIdFor("former"), undefined);
+  });
+
+  it("L3: a file-only send keeps its submission time when another turn replaces its placeholder", () => {
+    registerLocalSend("th-1", "optimistic-f", "", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-f");
+    convertLocalSendToSteer("th-1", "optimistic-f", "", "st-file", 1_335);
+    assert.equal(sendAgeMs(steerEnterKey("st-file")!, 1_375), 375);
+  });
+
+  it("L3: a steer whose submission time is unknown stays settled (no fresh window at receipt)", () => {
+    convertLocalSendToSteer("th-1", "optimistic-unknown", "Hi", "st-unknown", 5_000);
+    assert.ok((sendAgeMs(steerEnterKey("st-unknown")!, 5_000) ?? 0) >= 200);
+  });
+
+  it("L4: a failed send is no longer a steer candidate, so a same-text retry matches alone", () => {
+    registerLocalSend("th-1", "optimistic-r", "Retry me", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-r");
+    settleParkedSend("optimistic-r");
+    registerLocalSteer("th-1", "retry-1", "Retry me", 1_270);
+    claimLocalSteerByText("th-1", "st-retry", "Retry me", 1_300);
+    assert.equal(sendAgeMs(steerEnterKey("st-retry")!, 1_330), 60);
+  });
+
+  it("L4: settling keeps a steer the send already became", () => {
+    registerLocalSend("th-1", "optimistic-s", "Keep", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-s");
+    claimLocalSteerByText("th-1", "st-keep", "Keep", 1_050);
+    settleParkedSend("optimistic-s");
+    assert.equal(sendAgeMs(steerEnterKey("st-keep")!, 1_100), 100);
   });
 });

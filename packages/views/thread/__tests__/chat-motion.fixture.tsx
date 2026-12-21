@@ -55,7 +55,9 @@ const room: ChatRoom = {
 
 let setMounted: (on: boolean) => void = () => undefined;
 
-let sendViaHook: (text: string) => void = () => undefined;
+let sendViaHook: (text: string, attachments?: unknown[]) => void = () => undefined;
+/** The viewer id the chat room knows (unset = the current-user lookup failed). */
+let viewerKnown = true;
 
 /** The page's real send hook (POST /turns, optimistic turn, steer conversion), HTTP mocked. */
 function SendHook(): null {
@@ -65,10 +67,11 @@ function SendHook(): null {
     detail: undefined,
     targets: [],
     activeTurnId: stream?.activeTurnId ?? null,
-    chatRoomViewerId: "u-me",
+    chatRoomViewerId: viewerKnown ? "u-me" : undefined,
     questionRouting: { answerAsOther: false, submitText: () => false },
   });
-  sendViaHook = (text) => send.sendMessage(text, { fromComposer: false });
+  sendViaHook = (text, attachments) =>
+    send.sendMessage(text, { fromComposer: false, attachments: attachments as never });
   return null;
 }
 
@@ -124,7 +127,9 @@ declare global {
       localSteer: (localId: string, text: string) => void;
       ackSteer: (localId: string, steerId: string) => void;
       /** Send through the real useThreadSend (POST /turns is answered by the test). */
-      send: (text: string) => void;
+      send: (text: string, attachments?: unknown[]) => void;
+      /** Simulate a failed current-user lookup: sends carry no viewer id. */
+      unknownViewer: () => void;
       /** Persist the thread through the real IndexedDB snapshot cache, then read it back. */
       persist: () => Promise<void>;
       loadPersisted: () => Promise<boolean>;
@@ -159,7 +164,10 @@ window.fixture = {
   },
   localSteer: (localId, text) => registerLocalSteer(THREAD, localId, text),
   ackSteer: (localId, steerId) => confirmLocalSteer(localId, steerId),
-  send: (text) => sendViaHook(text),
+  send: (text, attachments) => sendViaHook(text, attachments),
+  unknownViewer: () => {
+    viewerKnown = false;
+  },
   persist: async () => {
     const json = window.fixture.snapshot();
     if (json) await createIndexedDbSnapshotCache()?.put("u-me:team", THREAD, JSON.parse(json) as ThreadDetail, 0);

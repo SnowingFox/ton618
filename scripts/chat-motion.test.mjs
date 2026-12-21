@@ -422,6 +422,115 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
     });
   }
 
+  test("L2 v5: with no viewer id (lookup failed), an unstamped turn never takes my send (event and detail)", async () => {
+    for (const path of ["event", "detail"]) {
+      let release;
+      const held = new Promise((resolve) => {
+        release = resolve;
+      });
+      const page = await mountChat(browser, { script, css, width: 390, height: 844, onSend: async (route) => { await held; return route.fulfill({ status: 500, json: { error: "held" } }); } });
+      try {
+        await page.evaluate(() => window.fixture.unknownViewer());
+        await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+        await page.evaluate(() => window.fixture.send("Continue"));
+        await page.waitForTimeout(30);
+        const tempId = await page.evaluate(() => window.fixture.state().turnOrder.find((id) => id.startsWith("optimistic-")));
+        expect(tempId).toBeTruthy();
+        await page.evaluate((id) => {
+          window.__node = document.querySelector(`[data-transcript-turn="${id}"] [data-slot="chat-send-enter"]`);
+        }, tempId);
+        if (path === "event") {
+          await page.evaluate(() => window.fixture.event({ type: "turn_started", turnId: "former", userMessage: "Continue", startedAt: new Date().toISOString() }));
+        } else {
+          await page.evaluate(
+            ([turns, blocks]) => window.fixture.hydrate(turns, blocks, "former"),
+            [[turn("h0", "Hi"), running("former", "Continue", { senderUserId: undefined, startedAt: iso(-20) })], [text("h0", 1, "Hello.")]],
+          );
+        }
+        await page.locator('[data-transcript-turn="former"]').waitFor();
+        expect([path, await page.evaluate(() => window.__node?.closest("[data-transcript-turn]")?.getAttribute("data-transcript-turn") === "former")]).toEqual([path, false]);
+        expect([path, (await enteringRows(page)).includes("former")]).toEqual([path, false]);
+        release();
+      } finally {
+        await page.close();
+      }
+    }
+  });
+
+  test("L3 v5: a file-only send replaced by another turn keeps its time; a slow steer receipt never glides again", async () => {
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    const page = await mountChat(browser, {
+      script, css, width: 390, height: 844,
+      onSend: async (route) => {
+        await held;
+        return route.fulfill({ status: 202, json: { steered: true, steerId: "st-file", turnId: "turn-live", status: "delivered" } });
+      },
+    });
+    try {
+      await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+      await page.waitForTimeout(200);
+      await page.evaluate(() => window.fixture.send("", [{ id: "f1", kind: "file", name: "notes.txt", mimeType: "text/plain", size: 12 }]));
+      await page.waitForTimeout(20);
+      await page.evaluate(() =>
+        window.fixture.event({ type: "turn_started", turnId: "turn-live", userMessage: "Something else", senderUserId: "u-me", startedAt: new Date().toISOString() }),
+      );
+      await page.waitForTimeout(335);
+      release();
+      await page.waitForTimeout(40);
+      await page.evaluate(() =>
+        window.fixture.event({ type: "turn_steered", turnId: "turn-live", steerId: "st-file", text: "", fromPerson: true, attachments: [{ id: "f1", kind: "file", name: "notes.txt" }] }),
+      );
+      await page.waitForTimeout(30);
+      const gliding = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-slot="chat-send-enter"][data-send-id^="steer:"]')].some((el) => el.getAnimations().some((a) => a.playState === "running")),
+      );
+      expect(gliding).toBe(false);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("L4 v5: a failed send is not a steer candidate; an event-first retry of the same text glides", async () => {
+    let fail;
+    const held = new Promise((resolve) => {
+      fail = resolve;
+    });
+    const page = await mountChat(browser, {
+      script, css, width: 390, height: 844,
+      onSend: async (route) => {
+        await held;
+        return route.fulfill({ status: 400, json: { error: "bad request", code: "bad_request" } });
+      },
+    });
+    try {
+      await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+      await page.waitForTimeout(200);
+      await page.evaluate(() => window.fixture.send("Retry me"));
+      await page.waitForTimeout(20);
+      // A different turn starts while the send is held; then the send fails.
+      await page.evaluate(() =>
+        window.fixture.event({ type: "turn_started", turnId: "turn-live", userMessage: "Something else", senderUserId: "u-me", startedAt: new Date().toISOString() }),
+      );
+      fail();
+      await page.waitForTimeout(270);
+      // Retry the same text as a direct steer; its event lands before the receipt.
+      await page.evaluate(() => {
+        window.fixture.localSteer("retry-1", "Retry me");
+        window.fixture.event({ type: "turn_steered", turnId: "turn-live", steerId: "st-retry", text: "Retry me", fromPerson: true });
+      });
+      await page.waitForTimeout(30);
+      const gliding = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-slot="chat-send-enter"][data-send-id="steer:st-retry"]')].some((el) => el.getAnimations().some((a) => a.playState === "running")),
+      );
+      expect(gliding).toBe(true);
+    } finally {
+      await page.close();
+    }
+  });
+
   for (const [label, resize] of [
     ["a second delta mid-handoff", false],
     ["a resize mid-handoff", true],

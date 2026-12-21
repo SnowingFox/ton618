@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   convertLocalSendToSteer,
+  settleParkedSend,
   EMPTY_ATTACHMENTS,
   clearCloudThreadManuallySlept,
   isQueuedSendResponse,
@@ -256,10 +257,12 @@ export function useThreadSend({
               // A workstream member's message while someone else's turn runs (TON-228): it
               // waits on the server, shown to everyone under the transcript, and runs next.
               if (tempTurnId) {
+                settleParkedSend(tempTurnId);
                 useThreadStreamStore.getState().removeOptimisticTurn(targetThreadId, tempTurnId);
               }
               rememberQueued(res.queued);
             } else if (tempTurnId) {
+              settleParkedSend(tempTurnId);
               useThreadStreamStore
                 .getState()
                 .replaceOptimisticTurn(targetThreadId, tempTurnId, res);
@@ -267,6 +270,8 @@ export function useThreadSend({
           },
           onError: (err) => {
             if (tempTurnId) {
+              // The send failed: it is no longer a steer candidate (a retry must not be ambiguous).
+              settleParkedSend(tempTurnId);
               useThreadStreamStore
                 .getState()
                 .removeOptimisticTurn(targetThreadId, tempTurnId);

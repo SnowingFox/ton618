@@ -42,6 +42,10 @@ const confirmed = new Map<string, LocalSend>();
 const sentAt = new Map<string, number>();
 /** steer key (local queue id, server steerId) → send time. */
 const steerSentAt = new Map<string, number>();
+/** temporary id → submission time of a send whose placeholder another turn replaced. */
+const parked = new Map<string, number>();
+/** An age past every entrance window: a steer with no known submission time stays settled. */
+const SETTLED_AGE_MS = 60_000;
 
 interface LocalSteer {
   threadId: string;
@@ -104,11 +108,10 @@ function compatible(send: LocalSend, turn: RealTurnCandidate): boolean {
   if (turn.userMessage !== send.userMessage) return false;
   // A crew update, wake-up, timer, automation or connector message is never my send.
   if (turn.source) return false;
-  // Positive sender agreement only: chats stamp every turn with its sender, so a missing stamp
-  // (a former member, a system turn) or another person never matches my stamped send. Without a
-  // local sender (no chat room) the incoming turn must be unstamped too.
-  if (send.senderUserId) return turn.senderUserId === send.senderUserId;
-  return !turn.senderUserId;
+  // Positive sender agreement only: both sides must name the same person. A missing stamp on
+  // either side (an unknown viewer, a former member, a system turn) or another person never
+  // matches; the explicit HTTP pair still links those sends.
+  return Boolean(send.senderUserId) && turn.senderUserId === send.senderUserId;
 }
 
 /**
@@ -135,23 +138,38 @@ export function claimLocalSendByMatch(
   link(matches[0]!.id, send);
 }
 
-/** The send an optimistic id stands for was withdrawn (queued, failed). */
+/** The send an optimistic id stands for was withdrawn (queued, failed, or turned into a steer). */
 export function dropLocalSend(tempId: string): void {
   pending.delete(tempId);
 }
 
 /**
  * Another turn started while this send was pending, so its placeholder goes away. The server
- * will likely turn the send into a steer of that turn: keep its submission time as a steer
- * candidate (matched later by its HTTP receipt or a unique text match), not as a row.
+ * will likely turn the send into a steer of that turn. Its submission time stays keyed by its
+ * temporary id (for the HTTP receipt, whatever its text), and a send with text also becomes a
+ * candidate for an event-first steer text match. Settled by `settleParkedSend`.
  */
 export function parkLocalSendAsSteer(tempId: string): void {
   const send = pending.get(tempId);
   pending.delete(tempId);
-  if (!send || !send.userMessage.trim()) return;
+  if (!send) return;
+  parked.set(tempId, send.sentAt);
+  capMap(parked, MAX_STEERS);
+  if (!send.userMessage.trim()) return;
   const localId = `send:${tempId}`;
   if (!localSteers.has(localId)) localSteers.set(localId, { threadId: send.threadId, text: send.userMessage.trim(), sentAt: send.sentAt });
   capMap(localSteers, MAX_STEERS);
+}
+
+/**
+ * The send behind a temporary id resolved without becoming a steer (it failed, was queued, or
+ * became its own turn): forget its parked time and any unacknowledged steer candidate, so a
+ * retry of the same text is not ambiguous with it. A steer it already became is kept.
+ */
+export function settleParkedSend(tempId: string): void {
+  parked.delete(tempId);
+  const localId = `send:${tempId}`;
+  if (!localSteers.get(localId)?.steerId) localSteers.delete(localId);
 }
 
 /** Row identity of a turn: the optimistic id for a local send (pending or confirmed), else none. */
@@ -185,8 +203,11 @@ export function registerLocalSteer(threadId: string, localId: string, text: stri
  * Returns the local steer id to queue it under.
  */
 export function convertLocalSendToSteer(threadId: string, tempId: string, text: string, steerId?: string, now = Date.now()): string {
-  const at = pending.get(tempId)?.sentAt ?? sentAt.get(tempId) ?? localSteers.get(`send:${tempId}`)?.sentAt ?? now;
+  // The original submission time; if it is unknown the steer stays settled (no fresh window).
+  const at =
+    pending.get(tempId)?.sentAt ?? parked.get(tempId) ?? sentAt.get(tempId) ?? localSteers.get(`send:${tempId}`)?.sentAt ?? now - SETTLED_AGE_MS;
   pending.delete(tempId);
+  parked.delete(tempId);
   const localId = `send:${tempId}`;
   const steer: LocalSteer = localSteers.get(localId) ?? { threadId, text, sentAt: at };
   localSteers.set(localId, steer);
@@ -240,4 +261,5 @@ export function resetLocalSends(): void {
   sentAt.clear();
   steerSentAt.clear();
   localSteers.clear();
+  parked.clear();
 }

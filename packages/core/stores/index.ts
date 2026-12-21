@@ -6,6 +6,7 @@ export {
   registerLocalSteer,
   resetLocalSends,
   sendAgeMs,
+  settleParkedSend,
   steerEnterKey,
 } from "./local-send-registry";
 export * from "./shell-store";
