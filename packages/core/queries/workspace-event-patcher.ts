@@ -158,7 +158,23 @@ export function applyWorkspaceEventToQueryClient(
       break;
     }
 
+    case "devices.changed": {
+      // Projects redact the primary target and path of a device the caller lost, so mounted
+      // project lists and detail headers refetch too (TON-331 L3).
+      for (const queryKey of [
+        queryKeys.devices.list(),
+        queryKeys.targets.all,
+        queryKeys.nodes.all,
+        queryKeys.bootstrap(),
+        queryKeys.projects.all,
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+      break;
+    }
+
     case "target.status": {
+      if (event.target?.nodeId) void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
       queryClient.setQueryData<ExecutionTarget[]>(
         queryKeys.targets.all,
         (prev) => {

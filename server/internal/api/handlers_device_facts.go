@@ -50,7 +50,7 @@ func (s *Server) handleDeviceFacts(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "device not found")
 		return
 	}
-	if ws := s.callerWorkspaceID(r); (ws != "" && n.WorkspaceID != ws) || !canSeeDevice(caller, n) || n.RevokedAt != nil {
+	if ws := s.callerWorkspaceID(r); (ws != "" && n.WorkspaceID != ws) || !s.canSeeDevice(r.Context(), caller, n) || n.RevokedAt != nil {
 		writeError(w, http.StatusNotFound, "not_found", "device not found")
 		return
 	}

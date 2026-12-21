@@ -25,14 +25,15 @@ import (
 const sshTestsPerMinute = 20
 
 type sshHostRequest struct {
-	Name       string `json:"name"`
-	Host       string `json:"host"`
-	Port       int    `json:"port"`
-	User       string `json:"user"`
-	PrivateKey string `json:"privateKey"`
-	Passphrase string `json:"passphrase"`
-	Access     string `json:"access"`
-	DefaultCwd string `json:"defaultCwd"`
+	Name          string   `json:"name"`
+	Host          string   `json:"host"`
+	Port          int      `json:"port"`
+	User          string   `json:"user"`
+	PrivateKey    string   `json:"privateKey"`
+	Passphrase    string   `json:"passphrase"`
+	Access        string   `json:"access"`
+	MemberUserIDs []string `json:"memberUserIds"`
+	DefaultCwd    string   `json:"defaultCwd"`
 	// HostKey is the host key the person confirmed (from a test). Without it the request only
 	// tests and returns what the host presented.
 	HostKey string `json:"hostKey"`
@@ -64,12 +65,21 @@ func (s *Server) allowSSHTest(userID string) bool {
 }
 
 // readSSHHostRequest validates the typed fields and parses the key (dropping any passphrase).
-func readSSHHostRequest(w http.ResponseWriter, r *http.Request) (sshHostRequest, []byte, bool) {
+func (s *Server) readSSHHostRequest(w http.ResponseWriter, r *http.Request, caller auth.Principal) (sshHostRequest, []byte, bool) {
 	var in sshHostRequest
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return in, nil, false
 	}
+	access, valid := normalizeAccess(in.Access)
+	if !valid {
+		writeError(w, 400, "validation_error", "invalid access")
+		return in, nil, false
+	}
+	if !s.validateDeviceSharing(w, r, s.callerWorkspaceID(r), isWorkspaceAdmin(caller), access, in.MemberUserIDs) {
+		return in, nil, false
+	}
+	in.Access = access
 	in.Host = strings.TrimSpace(in.Host)
 	in.User = strings.TrimSpace(in.User)
 	if in.Port == 0 {
@@ -117,7 +127,7 @@ func (s *Server) handleTestSSHHost(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, key, ok := readSSHHostRequest(w, r)
+	in, key, ok := s.readSSHHostRequest(w, r, caller)
 	if !ok {
 		return
 	}
@@ -137,19 +147,11 @@ func (s *Server) handleCreateSSHHost(w http.ResponseWriter, r *http.Request) {
 	if !ok || s.db == nil {
 		return
 	}
-	in, key, ok := readSSHHostRequest(w, r)
+	in, key, ok := s.readSSHHostRequest(w, r, caller)
 	if !ok {
 		return
 	}
-	access, valid := normalizeAccess(in.Access)
-	if !valid {
-		writeError(w, http.StatusBadRequest, "validation_error", "access must be personal or shared")
-		return
-	}
-	if access == deviceAccessShared && !isWorkspaceAdmin(caller) {
-		writeError(w, http.StatusForbidden, "forbidden", "only admins can share devices")
-		return
-	}
+	access := in.Access
 	if strings.TrimSpace(in.HostKey) == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "test the connection and confirm the host key first")
 		return
@@ -179,6 +181,7 @@ func (s *Server) handleCreateSSHHost(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID:    wsID,
 		OwnerUserID:    s.principalUserID(caller),
 		Access:         access,
+		MemberUserIDs:  in.MemberUserIDs,
 		Name:           name,
 		Host:           in.Host,
 		Port:           in.Port,
@@ -303,6 +306,7 @@ func (s *Server) handleSetSSHHostKey(w http.ResponseWriter, r *http.Request) {
 // deleteSSHHost removes an SSH host for DELETE /api/devices/{nodeId}: unlike a computer, an SSH
 // host has no token to revoke, so it is removed outright.
 func (s *Server) deleteSSHHost(w http.ResponseWriter, r *http.Request, caller auth.Principal, dev db.PairedDeviceRow) {
+	previous, _ := s.db.DeviceAudience(r.Context(), dev.NodeID, dev.WorkspaceID)
 	tgt, err := s.db.SSHTargetForNode(r.Context(), dev.NodeID)
 	if err == nil {
 		if s.coordinator != nil {
@@ -336,18 +340,7 @@ func (s *Server) deleteSSHHost(w http.ResponseWriter, r *http.Request, caller au
 		Time: time.Now().UTC(), WorkspaceID: dev.WorkspaceID, ActorKind: string(caller.Kind), ActorID: caller.UserID,
 		Action: "ssh_host.delete", Resource: "node:" + dev.NodeID, Outcome: "allowed",
 	})
-	if s.realtimeHub != nil && tgt.ID != "" {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: dev.WorkspaceID,
-			Type:        "target.status",
-			TargetID:    tgt.ID,
-			Status:      string(protocol.TargetStatusOffline),
-		}
-		if dev.Access != deviceAccessShared && dev.OwnerUserID != "" {
-			ev.OnlyUserID = dev.OwnerUserID
-		}
-		s.realtimeHub.BroadcastWorkspaceEvent(ev)
-	}
+	s.deviceAccessChanged(dev, previous)
 	revoked := dev
 	now := time.Now().UTC()
 	revoked.RevokedAt = &now
@@ -366,7 +359,7 @@ func (s *Server) broadcastSSHHost(tgt protocol.ExecutionTarget, dev db.PairedDev
 		Status:      string(tgt.Status),
 		Target:      &cp,
 	}
-	if dev.Access != deviceAccessShared && dev.OwnerUserID != "" {
+	if personalDevice(dev) {
 		ev.OnlyUserID = dev.OwnerUserID
 	}
 	s.realtimeHub.BroadcastWorkspaceEvent(ev)
@@ -379,7 +372,20 @@ func (s *Server) probeSSHHostAsync(targetID string) {
 	_, _ = s.probeAndPersistTarget(ctx, targetID)
 }
 
-// sshHostDeviceJSON adds what an SSH host row shows: its address and whether it has a key.
+// SSH nodes are virtual. Only the persisted probe and key state tell us
+// whether a host is reachable, independent of the connected daemon list.
+func (s *Server) sshNodeStatus(ctx context.Context, n protocol.NodeInfo) protocol.NodeInfo {
+	view := pairedDevice{LastSeenAt: n.LastSeenAt}
+	s.sshHostDeviceFields(ctx, &view, db.PairedDeviceRow{NodeID: n.ID, Kind: n.Kind})
+	n.Status = protocol.NodeStatusOffline
+	if view.Online {
+		n.Status = protocol.NodeStatusOnline
+	}
+	n.LastSeenAt = view.LastSeenAt
+	return n
+}
+
+// sshHostDeviceFields adds what an SSH host row shows: its address and whether it has a key.
 func (s *Server) sshHostDeviceFields(ctx context.Context, out *pairedDevice, n db.PairedDeviceRow) {
 	if n.Kind != "ssh" || s.db == nil {
 		return
@@ -415,7 +421,7 @@ func (s *Server) sshHostDeviceFields(ctx context.Context, out *pairedDevice, n d
 		out.Online = false
 		ssh.Error = strings.TrimSpace(tgt.Error)
 	}
-	if tgt.LastProbedAt != "" && tgt.Status == protocol.TargetStatusOnline {
+	if tgt.LastProbedAt != "" && out.Online {
 		out.LastSeenAt = tgt.LastProbedAt
 	}
 }

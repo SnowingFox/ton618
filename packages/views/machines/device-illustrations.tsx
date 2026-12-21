@@ -7,7 +7,7 @@
 import * as React from "react";
 import { cn } from "@ton618/ui";
 
-export type DeviceIllustrationKind = "desktop" | "cli" | "ssh";
+export type DeviceIllustrationKind = "desktop" | "cli" | "ssh" | "empty";
 
 const STROKE = {
   fill: "none",
@@ -68,13 +68,31 @@ function ServerRack(): React.JSX.Element {
   );
 }
 
+/** A laptop with a small cloud behind it for the empty Devices page. */
+function EmptyDevices(): React.JSX.Element {
+  return (
+    <>
+      <g className="text-muted-foreground-3">
+        <path {...STROKE} d="M31 10a5 5 0 0 1 6-4 8 8 0 0 1 14.5 2.5 5 5 0 0 1 .5 10H46" />
+        <path {...STROKE} d="M57 25v6m-3-3h6M12 15v4m-2-2h4" />
+      </g>
+      <rect {...STROKE} x="15.5" y="14.5" width="35" height="21.5" rx="2" className="fill-panel" />
+      <path {...STROKE} d="M10 39h46l-2.5 3h-41zM29.5 39h7" />
+      <circle {...STROKE} cx="33" cy="25.5" r="3.5" />
+      <path {...STROKE} d="M27 25.5h12" className="text-muted-foreground-3" />
+    </>
+  );
+}
+
 const DRAWINGS: Record<DeviceIllustrationKind, () => React.JSX.Element> = {
+  empty: EmptyDevices,
   desktop: Laptop,
   cli: Terminal,
   ssh: ServerRack,
 };
 
 const LABELS: Record<DeviceIllustrationKind, string> = {
+  empty: "A laptop and a cloud",
   desktop: "A laptop",
   cli: "A terminal window",
   ssh: "A server",

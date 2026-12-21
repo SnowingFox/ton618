@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { createPortal } from "react-dom"
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { ChevronLeft, X } from "lucide-react"
 
 import { cn } from "../../lib/utils"
@@ -42,6 +43,8 @@ export interface SideSheetProps extends Omit<React.HTMLAttributes<HTMLElement>, 
   closeOnEscape?: boolean
   /** How the sheet sits in the layout. Default: `docked`. */
   presentation?: SideSheetPresentation
+  /** Portal non-docked presentations to the viewport and contain keyboard focus. */
+  modal?: boolean
   children: React.ReactNode
 }
 
@@ -75,12 +78,14 @@ export function SideSheet({
   label = "Side panel",
   closeOnEscape = true,
   presentation = "docked",
+  modal = false,
   className,
   style,
   children,
   ...props
 }: SideSheetProps): React.JSX.Element {
   const isNested = React.useContext(SideSheetCloseContext) !== null
+  const isModal = modal && presentation !== "docked" && typeof document !== "undefined"
   const [uncontrolledWidth, setUncontrolledWidth] = React.useState(() =>
     clampSideSheetWidth(defaultWidth)
   )
@@ -106,7 +111,7 @@ export function SideSheet({
   )
 
   React.useEffect(() => {
-    if (!closeOnEscape || exiting || isNested) return
+    if (isModal || !closeOnEscape || exiting || isNested) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return
       if (isEditableTarget(event.target)) return
@@ -114,7 +119,7 @@ export function SideSheet({
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [closeOnEscape, exiting, isNested])
+  }, [closeOnEscape, exiting, isNested, isModal])
 
   // When rendered inside another SideSheet (e.g. SubagentSideView inside WorkspacePanel),
   // fill the enclosing sheet seamlessly without double borders, resize handles, or portals.
@@ -173,7 +178,7 @@ export function SideSheet({
       data-exiting={exiting ? "true" : undefined}
       aria-label={label}
       role={docked ? undefined : "dialog"}
-      aria-modal={fullscreen ? true : undefined}
+      aria-modal={fullscreen || isModal ? true : undefined}
       style={docked ? { width, ...style } : style}
       className={cn(
         !exiting && "glass-side-sheet-enter",
@@ -181,7 +186,9 @@ export function SideSheet({
         docked &&
           "relative h-full max-w-[45%] min-w-[320px] shrink-0 border-l-[0.5px] border-border-1 transition-[border-color] has-[>[data-slot=side-sheet-resize]:hover]:border-border-2",
         presentation === "overlay" &&
-          "absolute inset-y-0 right-0 z-40 w-[min(420px,calc(100%-48px))] border-l-[0.5px] border-border-1 shadow-overlay",
+          (isModal ? "fixed" : "absolute"),
+        presentation === "overlay" &&
+          "inset-y-0 right-0 z-40 w-[min(420px,calc(100%-48px))] border-l-[0.5px] border-border-1 shadow-overlay",
         fullscreen &&
           "fixed inset-0 z-50 w-full pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]",
         className,
@@ -210,7 +217,24 @@ export function SideSheet({
   return (
     <SideSheetCloseContext.Provider value={onClose}>
       <SideSheetPresentationContext.Provider value={presentation}>
-        {presentation === "overlay" ? (
+        {isModal ? (
+          <DialogPrimitive.Root
+            open
+            onOpenChange={(open, details) => {
+              if (!open && (closeOnEscape || details.reason !== "escape-key")) onCloseRef.current()
+            }}
+          >
+            <DialogPrimitive.Portal>
+              {!fullscreen && (
+                <DialogPrimitive.Backdrop
+                  data-slot="side-sheet-backdrop"
+                  className="fixed inset-0 z-40 animate-crossfade-in bg-[color-mix(in_oklch,var(--overlay)_45%,transparent)]"
+                />
+              )}
+              <DialogPrimitive.Popup render={aside} initialFocus={asideRef} />
+            </DialogPrimitive.Portal>
+          </DialogPrimitive.Root>
+        ) : presentation === "overlay" ? (
           <>
             <div
               aria-hidden="true"

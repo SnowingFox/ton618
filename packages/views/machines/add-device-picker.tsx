@@ -9,13 +9,13 @@
  * - SSH host: host, user and key, connected from this server; the same pair command runs on
  *   the host when it should connect by itself instead.
  *
- * Scope (Personal/Shared) sits quietly in the footer and applies to every way in.
+ * Scope is chosen before the method and applies to every way in.
  *
  * TON-196: each step opens with a light line drawing of its way in (laptop, terminal, server)
  * and ends in the shared waiting → connected state (device-pairing.tsx).
  */
 import * as React from "react";
-import { ArrowLeft, Check, Copy, Monitor, Search, Server, SquareTerminal } from "lucide-react";
+import { ArrowLeft, Check, Copy, ChevronRight, Monitor, Server, SquareTerminal, X } from "lucide-react";
 import {
   deviceInstallCommand,
   useCreateDeviceSetupKey,
@@ -26,6 +26,8 @@ import {
 } from "@ton618/core";
 import {
   AutoHeight,
+  Button,
+  Pressable,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -34,16 +36,8 @@ import {
   cn,
   copyText,
 } from "@ton618/ui";
-import {
-  PaletteFooter,
-  PaletteInput,
-  ROW,
-  SectionLabel,
-  listKeys,
-  useCursor,
-} from "../projects/new-project-dialog";
+import { DeviceInvites, DeviceScope, PERSONAL, type DeviceSharing } from "./device-access-controls";
 import { PHONE_SHEET } from "../settings/responsive";
-import { filterByLabel } from "../projects/new-project-model";
 import { SshHostForm } from "./ssh-host-form";
 import { DeviceIllustration } from "./device-illustrations";
 import { PairingConnected } from "./device-pairing";
@@ -58,13 +52,22 @@ export interface AddDeviceRow {
 }
 
 /** The picker's rows; hints say what each way needs, in a few words. */
-export function addDeviceRows(input: { isDesktop: boolean; os?: string; productName?: string; version?: string }): AddDeviceRow[] {
+export function addDeviceRows(input: {
+  isDesktop: boolean;
+  os?: string;
+  productName?: string;
+  version?: string;
+}): AddDeviceRow[] {
   const computer = input.os === "macos" ? "this Mac" : "this computer";
   return [
     {
       id: "desktop",
       label: input.isDesktop ? `Add ${computer}` : `${input.productName?.trim() || "TON 618"} Desktop`,
-      hint: input.isDesktop ? "One click, stays connected" : input.version ? `Download · ${input.version}` : "Download for your OS",
+      hint: input.isDesktop
+        ? "One click, stays connected"
+        : input.version
+          ? `Download · ${input.version}`
+          : "Download for your OS",
     },
     { id: "cli", label: "Command line", hint: "One command, pairs itself" },
     { id: "ssh", label: "SSH host", hint: "Host, user and key" },
@@ -75,11 +78,6 @@ const ICONS: Record<AddDeviceWay, React.ReactNode> = {
   desktop: <Monitor className="size-4" />,
   cli: <SquareTerminal className="size-4" />,
   ssh: <Server className="size-4" />,
-};
-
-const SCOPE_HINT: Record<Access, string> = {
-  personal: "Only you can use it",
-  shared: "Everyone in the workspace",
 };
 
 export function AddDevicePicker({
@@ -104,14 +102,16 @@ export function AddDevicePicker({
 }): React.JSX.Element {
   const [way, setWay] = React.useState<AddDeviceWay | null>(initialWay ?? null);
   const [direction, setDirection] = React.useState<"forward" | "back">("forward");
-  const [access, setAccess] = React.useState<Access>("personal");
+  const [sharing, setSharing] = React.useState<DeviceSharing>(PERSONAL);
+  const { access, memberUserIds } = canShare ? sharing : PERSONAL;
 
   React.useEffect(() => {
+    if (!open || !canShare) setSharing(PERSONAL);
     if (!open) {
       setWay(initialWay ?? null);
       setDirection("forward");
     }
-  }, [open, initialWay]);
+  }, [open, initialWay, canShare]);
 
   const close = () => onOpenChange(false);
   const back = () => {
@@ -136,7 +136,7 @@ export function AddDevicePicker({
         showCloseButton={false}
         data-slot="add-device-dialog"
         className={cn(
-          "top-[18%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-[600px]",
+          "top-[18%] translate-y-0 gap-0 overflow-x-hidden p-0 max-h-[78dvh] overflow-y-auto sm:max-w-[496px]",
           "data-[ending-style]:translate-y-0 data-[starting-style]:translate-y-0",
           PHONE_SHEET,
         )}
@@ -145,38 +145,43 @@ export function AddDevicePicker({
         <DialogDescription className="sr-only">Choose how to add a computer or server.</DialogDescription>
         {open && (
           <div className="flex min-h-0 min-w-0 flex-col max-sm:flex-1">
-            <AutoHeight className="max-sm:flex-1" innerClassName="min-w-0">
-              <div
-                key={way ?? "list"}
-                className={cn("flex min-w-0 flex-col", direction === "forward" ? "ton-step-forward" : "ton-step-back")}
-              >
-                {way === null ? (
-                  <WayList
-                    onPick={(w) => {
-                      setDirection("forward");
-                      setWay(w);
-                    }}
-                    onClose={close}
-                    access={access}
-                    onAccess={setAccess}
-                    canShare={canShare}
-                  />
-                ) : (
-                  <StepFrame way={way} onBack={back} access={access}>
-                    {way === "desktop" ? (
-                      <div className="flex min-w-0 flex-col gap-4">
-                        {renderDesktop(access, close)}
-                        {watcher(access, close, "desktop")}
-                      </div>
-                    ) : way === "cli" ? (
-                      <CliStep access={access} watcher={watcher(access, close, "cli")} />
-                    ) : (
-                      <SshStep access={access} onClose={close} onBack={back} onStartThread={onStartThread} />
-                    )}
-                  </StepFrame>
-                )}
-              </div>
-            </AutoHeight>
+            <DeviceInvites.Provider value={memberUserIds}>
+              <AutoHeight className="max-sm:flex-1" innerClassName="min-w-0">
+                <div
+                  key={way ?? "list"}
+                  className={cn(
+                    "flex min-w-0 flex-col",
+                    direction === "forward" ? "ton-step-forward" : "ton-step-back",
+                  )}
+                >
+                  {way === null ? (
+                    <WayList
+                      onPick={(w) => {
+                        setDirection("forward");
+                        setWay(w);
+                      }}
+                      onClose={close}
+                      value={sharing}
+                      onChange={setSharing}
+                      canShare={canShare}
+                    />
+                  ) : (
+                    <StepFrame way={way} onBack={back} access={access}>
+                      {way === "desktop" ? (
+                        <div className="flex min-w-0 flex-col gap-4">
+                          {renderDesktop(access, close)}
+                          {watcher(access, close, "desktop")}
+                        </div>
+                      ) : way === "cli" ? (
+                        <CliStep access={access} watcher={watcher(access, close, "cli")} />
+                      ) : (
+                        <SshStep access={access} onClose={close} onBack={back} onStartThread={onStartThread} />
+                      )}
+                    </StepFrame>
+                  )}
+                </div>
+              </AutoHeight>
+            </DeviceInvites.Provider>
           </div>
         )}
       </DialogContent>
@@ -184,121 +189,59 @@ export function AddDevicePicker({
   );
 }
 
-function ScopeSwitch({
-  access,
-  onAccess,
-  canShare,
-}: {
-  access: Access;
-  onAccess: (a: Access) => void;
-  canShare: boolean;
-}): React.JSX.Element {
-  return (
-    <span className="flex min-w-0 items-center gap-2" data-slot="add-device-scope">
-      <span role="radiogroup" aria-label="Scope" className="inline-flex items-center gap-0.5">
-        {(["personal", "shared"] as const).map((id) => {
-          const disabled = id === "shared" && !canShare;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={access === id}
-              disabled={disabled}
-              title={disabled ? "Only admins can share devices" : undefined}
-              onClick={() => onAccess(id)}
-              className={cn(
-                "h-6 cursor-pointer rounded-md px-1.5 text-caption transition-colors outline-none focus-visible:bg-row-hover disabled:cursor-not-allowed disabled:opacity-40",
-                access === id ? "bg-row-hover text-foreground" : "text-muted-foreground-2 hover:text-foreground",
-              )}
-            >
-              {id === "personal" ? "Personal" : "Shared"}
-            </button>
-          );
-        })}
-      </span>
-      <span className="truncate text-muted-foreground-3 max-sm:hidden">{SCOPE_HINT[access]}</span>
-    </span>
-  );
-}
-
 function WayList({
   onPick,
   onClose,
-  access,
-  onAccess,
+  value,
+  onChange,
   canShare,
 }: {
   onPick: (way: AddDeviceWay) => void;
   onClose: () => void;
-  access: Access;
-  onAccess: (a: Access) => void;
+  value: DeviceSharing;
+  onChange: (next: DeviceSharing) => void;
   canShare: boolean;
-}): React.JSX.Element {
+}) {
   const platform = usePlatform();
   const isDesktop = platform.isDesktop && Boolean(platform.desktopAuth);
   const info = useDesktopDownloadInfo();
-  const [query, setQuery] = React.useState("");
-  const rows = filterByLabel(
-    addDeviceRows({ isDesktop, os: platform.os, productName: info.data?.productName, version: info.data?.version }),
-    query,
-  );
-  const cursor = useCursor(rows.length, query);
-
+  const rows = addDeviceRows({
+    isDesktop,
+    os: platform.os,
+    productName: info.data?.productName,
+    version: info.data?.version,
+  });
   return (
-    <>
-      <PaletteInput
-        icon={<Search className="size-4 shrink-0 text-muted-foreground-2" />}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => listKeys(e, cursor, { enter: () => rows[cursor.active] && onPick(rows[cursor.active]!.id) })}
-        placeholder="Search ways to add a device"
-        aria-label="Search ways to add a device"
-      />
-      <div role="listbox" aria-label="How do you want to add a device?" className="flex flex-col p-1.5">
-        <SectionLabel>How do you want to add a device?</SectionLabel>
-        {rows.map((row, i) => (
-          <div
+    <div className="flex flex-col gap-3 p-4">
+      <div className="flex items-center justify-between">
+        <span className="text-label font-medium">Add a device</span>
+        <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
+          <X />
+        </Button>
+      </div>
+      {canShare && <DeviceScope value={value} onChange={onChange} />}
+      <div className="flex flex-col gap-1.5">
+        {rows.map((row) => (
+          <Pressable
             key={row.id}
-            role="option"
-            aria-selected={cursor.active === i}
-            data-index={i}
             data-slot={`add-device-${row.id}`}
-            onMouseMove={() => cursor.active !== i && cursor.setActive(i)}
+            className="flex min-h-[66px] w-full items-center gap-3 rounded-(--radius-card) border-[0.5px] border-border-1 bg-card px-3 py-2 text-left transition-colors hover:bg-section"
             onClick={() => onPick(row.id)}
-            className={cn(ROW, cursor.active === i && "bg-popover-hover")}
           >
-            <span className="grid size-4 shrink-0 place-items-center text-muted-foreground-1">{ICONS[row.id]}</span>
-            <span className="min-w-0 flex-1 truncate text-foreground">{row.label}</span>
-            {row.id === "desktop" && !isDesktop && info.isLoading ? (
-              <Skeleton className="h-3 w-24" />
-            ) : (
-              <span className="shrink-0 truncate text-caption text-muted-foreground-2 tabular-nums">{row.hint}</span>
-            )}
-          </div>
+            <DeviceIllustration kind={row.id} className="h-10 w-[60px]" />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-label font-medium">{row.label}</span>
+              {row.id === "desktop" && !isDesktop && info.isLoading ? (
+                <Skeleton className="h-4 w-24" />
+              ) : (
+                <span className="text-caption text-muted-foreground-2">{row.hint}</span>
+              )}
+            </span>
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-2" />
+          </Pressable>
         ))}
-        {rows.length === 0 && <div className="px-3 py-4 text-caption text-muted-foreground-2">Nothing matches.</div>}
       </div>
-      <div className="flex h-11 shrink-0 items-center justify-between gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2 max-sm:h-auto max-sm:flex-wrap max-sm:py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <ScopeSwitch access={access} onAccess={onAccess} canShare={canShare} />
-        <PaletteFooter
-          hints={[
-            { keys: "↵", label: "Open" },
-            { keys: "Esc", label: "Close" },
-          ]}
-          action={
-            <button
-              type="button"
-              onClick={onClose}
-              className="hidden h-10 flex-1 rounded-md border border-border-2 text-caption max-sm:inline-flex max-sm:items-center max-sm:justify-center"
-            >
-              Close
-            </button>
-          }
-          bare
-        />
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -322,18 +265,20 @@ function StepFrame({
   return (
     <>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b-[0.5px] border-border-1 px-2 max-sm:pt-[env(safe-area-inset-top)]">
-        <button
+        <Button
+          variant="ghost"
+          size="icon-sm"
           type="button"
           onClick={onBack}
           aria-label="Back"
           className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground-2 outline-none hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover"
         >
           <ArrowLeft className="size-4" />
-        </button>
+        </Button>
         <span className="grid size-4 place-items-center text-muted-foreground-1">{ICONS[way]}</span>
         <span className="min-w-0 flex-1 truncate text-label text-foreground">{STEP_TITLE[way]}</span>
         <span className="shrink-0 pr-2 text-caption text-muted-foreground-2">
-          {access === "shared" ? "Shared" : "Personal"}
+          {access === "selected" ? "Specific people" : access === "shared" ? "Workspace" : "Personal"}
         </span>
       </div>
       <div className="flex min-w-0 flex-col gap-4 p-4">
@@ -356,7 +301,7 @@ const STEP_LEDE: Record<AddDeviceWay, string> = {
 
 /** A single-use key for this server, minted when the step opens and again after expiry. */
 function useSetupKey(access: Access): { key: DeviceSetupKey | null; error: string | null; renew: () => void } {
-  const mint = useCreateDeviceSetupKey();
+  const mint = useCreateDeviceSetupKey(React.useContext(DeviceInvites));
   const mutate = mint.mutate;
   const [key, setKey] = React.useState<DeviceSetupKey | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -410,9 +355,15 @@ export function CommandBox({
         <span className="min-w-0 flex-1 text-caption text-muted-foreground-1">
           {error}{" "}
           {onRetry && (
-            <button type="button" onClick={onRetry} className="cursor-pointer text-foreground underline underline-offset-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              onClick={onRetry}
+              className="cursor-pointer text-foreground underline underline-offset-2"
+            >
               Try again
-            </button>
+            </Button>
           )}
         </span>
       ) : (
@@ -421,7 +372,9 @@ export function CommandBox({
           <Skeleton className="h-3 w-[58%]" />
         </span>
       )}
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
         type="button"
         disabled={!command}
         aria-label="Copy command"
@@ -430,7 +383,7 @@ export function CommandBox({
       >
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         <span>{copied ? "Copied" : "Copy"}</span>
-      </button>
+      </Button>
     </div>
   );
 }
@@ -499,14 +452,16 @@ function SshStep({
     <>
       <SshHostForm access={access} onAdded={setAdded} onCancel={onBack} />
       <div className="border-t-[0.5px] border-border-1 pt-3">
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           onClick={() => setSelf((v) => !v)}
           aria-expanded={self}
-          className="cursor-pointer text-micro text-muted-foreground-2 underline-offset-2 hover:text-foreground hover:underline"
+          className="h-auto whitespace-normal text-left text-caption text-muted-foreground-2 hover:text-foreground"
         >
           {self ? "Hide the pair command" : "No key to share? Run the pair command on the host instead"}
-        </button>
+        </Button>
         {self && (
           <div className="mt-3 flex min-w-0 flex-col gap-2">
             <SshSelfPair access={access} />
@@ -524,7 +479,11 @@ function SshSelfPair({ access }: { access: Access }): React.JSX.Element {
       <p className="text-caption text-muted-foreground-1">
         Over SSH on the host, run this. The host then connects to this server by itself, with no key stored here.
       </p>
-      <CommandBox command={command ? `ssh <user>@<host> '${command.replace(/'/g, `'\\''`)}'` : null} error={error} onRetry={renew} />
+      <CommandBox
+        command={command ? `ssh <user>@<host> '${command.replace(/'/g, `'\\''`)}'` : null}
+        error={error}
+        onRetry={renew}
+      />
       <p className="min-h-[1lh] text-micro text-muted-foreground-2 tabular-nums">
         {key ? `Single-use pair code, expires in ${minutesLeft(key.expiresAt)} min.` : " "}
       </p>

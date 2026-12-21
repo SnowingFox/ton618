@@ -224,7 +224,10 @@ export interface PairedDevice {
   arch: string;
   /** `ssh`: an SSH host the server connects to with its stored key (TON-160). */
   kind: "device" | "pool" | "ssh";
-  access: "personal" | "shared";
+  access: "personal" | "shared" | "selected";
+  memberUserIds?: string[];
+  memberCount?: number;
+  sharingVersion?: number;
   ownerUserId?: string;
   online: boolean;
   lastSeenAt?: string;
@@ -323,7 +326,8 @@ export interface SSHHostInput {
   user: string;
   privateKey: string;
   passphrase?: string;
-  access?: "personal" | "shared";
+  access?: PairedDevice["access"];
+  memberUserIds?: string[];
   defaultCwd?: string;
   /** The host key the person confirmed after a test. */
   hostKey?: string;

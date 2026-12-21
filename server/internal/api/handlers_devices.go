@@ -2,17 +2,12 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -54,139 +49,6 @@ const (
 	deviceAccessPrivate = "personal"
 )
 
-type pendingToken struct {
-	nodeID    string
-	token     string
-	expiresAt time.Time
-}
-
-// pairingState holds approved-but-unclaimed node tokens and the pair/start rate limiter.
-type pairingState struct {
-	mu     sync.Mutex
-	tokens map[string]pendingToken // pairing id → token
-	starts map[string][]time.Time  // client ip → recent pair/start times
-	fails  map[string][]time.Time  // approving user → recent wrong codes
-	now    func() time.Time
-}
-
-func newPairingState() *pairingState {
-	return &pairingState{tokens: map[string]pendingToken{}, starts: map[string][]time.Time{}, fails: map[string][]time.Time{}, now: time.Now}
-}
-
-func (p *pairingState) sweepLocked(now time.Time) {
-	for id, t := range p.tokens {
-		if now.After(t.expiresAt) {
-			delete(p.tokens, id)
-		}
-	}
-	for _, m := range []map[string][]time.Time{p.starts, p.fails} {
-		for key, times := range m {
-			kept := times[:0]
-			for _, at := range times {
-				if now.Sub(at) < time.Minute {
-					kept = append(kept, at)
-				}
-			}
-			if len(kept) == 0 {
-				delete(m, key)
-			} else {
-				m[key] = kept
-			}
-		}
-	}
-}
-
-// approveBlocked reports whether user has typed too many wrong codes in the last minute.
-func (p *pairingState) approveBlocked(user string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.sweepLocked(p.now())
-	return len(p.fails[user]) >= approveFailsPerMin
-}
-
-// approveFailed records a wrong code from user.
-func (p *pairingState) approveFailed(user string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.fails[user] = append(p.fails[user], p.now())
-}
-
-// allowStart records a pair/start from ip and reports whether it is within the rate limit.
-func (p *pairingState) allowStart(ip string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	now := p.now()
-	p.sweepLocked(now)
-	if len(p.starts[ip]) >= pairStartPerMinute {
-		return false
-	}
-	p.starts[ip] = append(p.starts[ip], now)
-	return true
-}
-
-func (p *pairingState) putToken(pairingID, nodeID, token string, expiresAt time.Time) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.sweepLocked(p.now())
-	p.tokens[pairingID] = pendingToken{nodeID: nodeID, token: token, expiresAt: expiresAt}
-}
-
-// takeToken removes and returns the token held for a pairing.
-func (p *pairingState) takeToken(pairingID string) (pendingToken, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	t, ok := p.tokens[pairingID]
-	delete(p.tokens, pairingID)
-	if ok && p.now().After(t.expiresAt) {
-		return pendingToken{}, false
-	}
-	return t, ok
-}
-
-// newPairingCode returns `ABCD-2345`: four unambiguous letters, a dash, four digits.
-func newPairingCode() (string, error) {
-	buf := make([]byte, 8)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	for i, v := range buf {
-		if i == 4 {
-			b.WriteByte('-')
-		}
-		if i < 4 {
-			b.WriteByte(pairingCodeLetters[int(v)%len(pairingCodeLetters)])
-		} else {
-			b.WriteByte(pairingCodeDigits[int(v)%len(pairingCodeDigits)])
-		}
-	}
-	return b.String(), nil
-}
-
-func randomToken(n int) (string, error) {
-	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(buf), nil
-}
-
-func sha256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
-
-// newDeviceNodeID returns `device-<32hex>` or `pool-<32hex>`: 128 random bits (TON-114), so
-// a node id that leaks (target ids, pairing events) cannot be guessed for another device.
-// Devices paired before keep their old `device-<8hex>` ids.
-func newDeviceNodeID(kind string) (string, error) {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return kind + "-" + hex.EncodeToString(buf), nil
-}
-
 // normalizePairKind accepts only devices: pool hosts ran the docker machines, which are retired
 // (TON-207). Existing pool nodes keep working as shared devices; no new ones are paired.
 func normalizePairKind(kind string) (string, bool) {
@@ -201,7 +63,9 @@ func normalizeAccess(access string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(access)) {
 	case "", deviceAccessPrivate:
 		return deviceAccessPrivate, true
-	case deviceAccessShared:
+	case db.DeviceSelected:
+		return db.DeviceSelected, true
+	case deviceAccessShared, "workspace":
 		return deviceAccessShared, true
 	}
 	return "", false
@@ -233,6 +97,11 @@ func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (auth.Princ
 	}
 	switch p.Kind {
 	case auth.PrincipalLocalOwner, auth.PrincipalUser:
+		p.UserID = s.principalUserID(p)
+		if p.UserID == "" {
+			writeError(w, http.StatusForbidden, "forbidden", "a device requires a user")
+			return auth.Principal{}, false
+		}
 		return p, true
 	}
 	writeError(w, http.StatusForbidden, "forbidden", "only users can manage devices")
@@ -343,12 +212,16 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil && !auth.Role(role).AtLeast(auth.RoleAdmin) {
 			grant.Admin = false
-			if grant.Access == deviceAccessShared {
-				grant.Access = deviceAccessPrivate
+			if grant.Access != deviceAccessPrivate {
+				writeError(w, http.StatusForbidden, "forbidden", "only admins can share devices")
+				return
 			}
 		}
 		if kind == "pool" && !grant.Admin {
 			writeError(w, http.StatusForbidden, "forbidden", "only admins can add hosts for cloud machines")
+			return
+		}
+		if !s.validateDeviceSharing(w, r, grant.WorkspaceID, grant.Admin, grant.Access, grant.MemberUserIDs) {
 			return
 		}
 		key = &grant
@@ -397,7 +270,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			access = deviceAccessShared // pool hosts run everyone's machines
 		}
 		caller := auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: key.WorkspaceID, UserID: key.UserID}
-		if _, err := s.approvePairing(ctx, caller, created, key.WorkspaceID, "", access); err != nil {
+		if _, err := s.approvePairing(ctx, caller, created, key.WorkspaceID, "", access, key.MemberUserIDs); err != nil {
 			writePairingDecisionError(w, err)
 			return
 		}
@@ -494,6 +367,12 @@ func (s *Server) handlePairPoll(w http.ResponseWriter, r *http.Request) {
 // claimToken hands out the token minted at approval, or (after a server restart lost it)
 // revokes whatever was minted for the node and mints a fresh one.
 func (s *Server) claimToken(ctx context.Context, p db.DevicePairing) (string, error) {
+	// Never re-mint credentials if enrollment failed, or the device was
+	// revoked between approval and the first daemon poll.
+	dev, err := s.db.GetPairedDevice(ctx, p.NodeID)
+	if err != nil || dev.RevokedAt != nil || dev.WorkspaceID != p.WorkspaceID || dev.OwnerUserID != p.ApprovedBy {
+		return "", errors.New("device enrollment unavailable")
+	}
 	if t, ok := s.pairing.takeToken(p.ID); ok && t.nodeID == p.NodeID {
 		return t.token, nil
 	}
@@ -590,6 +469,8 @@ func writePairingDecisionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many wrong codes. Wait a minute, then type the code shown on the device.")
 	case errors.Is(err, db.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "No device is waiting with that code. Check the code on the device; codes expire after 5 minutes.")
+	case errors.Is(err, db.ErrDeviceMembers):
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 	case errors.Is(err, db.ErrPairingNotPending):
 		writeError(w, http.StatusConflict, "pairing_not_pending", "this pairing was already decided or has expired")
 	default:
@@ -604,8 +485,9 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name   string `json:"name"`
-		Access string `json:"access"`
+		Name          string   `json:"name"`
+		Access        string   `json:"access"`
+		MemberUserIDs []string `json:"memberUserIds"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -613,7 +495,7 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 	}
 	access, valid := normalizeAccess(in.Access)
 	if !valid {
-		writeError(w, http.StatusBadRequest, "validation_error", "access must be personal or shared")
+		writeError(w, http.StatusBadRequest, "validation_error", "access must be personal, shared or selected")
 		return
 	}
 	ctx := r.Context()
@@ -636,11 +518,10 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		// Pool hosts run everyone's machines.
 		access = deviceAccessShared
 	}
-	if access == deviceAccessShared && !isWorkspaceAdmin(caller) {
-		writeError(w, http.StatusForbidden, "forbidden", "only admins can add shared devices and pool hosts")
+	if !s.validateDeviceSharing(w, r, targetWS, isWorkspaceAdmin(caller), access, in.MemberUserIDs) {
 		return
 	}
-	res, err := s.approvePairing(ctx, caller, p, targetWS, in.Name, access)
+	res, err := s.approvePairing(ctx, caller, p, targetWS, in.Name, access, in.MemberUserIDs)
 	if err != nil {
 		writePairingDecisionError(w, err)
 		return
@@ -656,7 +537,7 @@ type approvedPairing struct {
 // approvePairing approves pending pairing p into targetWS as caller: it mints the node token
 // (held in memory until the daemon's next poll), registers the device node and, for a device
 // (not a pool host), its execution target. Callers check permissions and the access first.
-func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string) (approvedPairing, error) {
+func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string, ids []string) (approvedPairing, error) {
 	now := time.Now().UTC()
 	if p.Status != db.PairingPending || !now.Before(p.ExpiresAt) {
 		return approvedPairing{}, db.ErrPairingNotPending
@@ -670,37 +551,33 @@ func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db
 	if err != nil {
 		return approvedPairing{}, fmt.Errorf("issue node token: %w", err)
 	}
-	decided, err := s.db.DecideDevicePairing(ctx, p.ID, db.PairingApproved, nodeID, caller.UserID, targetWS, now)
-	if err != nil {
-		_ = s.auth.RevokeNodeTokens(context.WithoutCancel(ctx), nodeID)
-		return approvedPairing{}, err
-	}
-	s.pairing.putToken(decided.ID, nodeID, token, decided.ExpiresAt)
-
 	name := clip(requestedName, 255)
 	if name == "" {
-		name = decided.RequestedName
+		name = p.RequestedName
 	}
 	if name == "" {
-		name = decided.Hostname
+		name = p.Hostname
 	}
 	if name == "" {
 		name = nodeID
 	}
-	device, err := s.db.CreatePairedDevice(ctx, db.PairedDeviceRow{
-		NodeID:      nodeID,
-		WorkspaceID: targetWS,
-		Name:        name,
-		Hostname:    decided.Hostname,
-		OS:          decided.OS,
-		Arch:        decided.Arch,
-		Kind:        decided.Kind,
-		Access:      access,
-		OwnerUserID: caller.UserID,
+	decided, device, err := s.db.ApproveDevicePairing(ctx, p.ID, now, db.PairedDeviceRow{
+		NodeID:        nodeID,
+		WorkspaceID:   targetWS,
+		Name:          name,
+		Hostname:      p.Hostname,
+		OS:            p.OS,
+		Arch:          p.Arch,
+		Kind:          p.Kind,
+		Access:        access,
+		MemberUserIDs: ids,
+		OwnerUserID:   caller.UserID,
 	})
 	if err != nil {
+		_ = s.auth.RevokeNodeTokens(context.WithoutCancel(ctx), nodeID)
 		return approvedPairing{}, err
 	}
+	s.pairing.putToken(p.ID, nodeID, token, p.ExpiresAt)
 	s.ensureDeviceTarget(ctx, device)
 	s.telemetry.Audit(telemetry.AuditEntry{
 		Time: now, WorkspaceID: targetWS, ActorKind: string(caller.Kind), ActorID: caller.UserID,
@@ -738,7 +615,7 @@ func (s *Server) broadcastDeviceTarget(tgt protocol.ExecutionTarget, device db.P
 		Status:      string(tgt.Status),
 		Target:      &cp,
 	}
-	if device.Access != deviceAccessShared {
+	if personalDevice(device) {
 		ev.OnlyUserID = device.OwnerUserID
 	}
 	s.realtimeHub.BroadcastWorkspaceEvent(ev)
@@ -763,298 +640,4 @@ func (s *Server) handleRejectPairing(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcastPairing(decided)
 	writeJSON(w, http.StatusOK, decided)
-}
-
-// pairedDevice is the PairedDevice wire shape (packages/core/protocol/machines.ts).
-type pairedDevice struct {
-	NodeID      string `json:"nodeId"`
-	Name        string `json:"name"`
-	Hostname    string `json:"hostname"`
-	OS          string `json:"os"`
-	Arch        string `json:"arch"`
-	Kind        string `json:"kind"`
-	Access      string `json:"access"`
-	OwnerUserID string `json:"ownerUserId,omitempty"`
-	Online      bool   `json:"online"`
-	LastSeenAt  string `json:"lastSeenAt,omitempty"`
-	CreatedAt   string `json:"createdAt"`
-	RevokedAt   string `json:"revokedAt,omitempty"`
-	// RunsAs is how the device is kept online (TON-143): what its daemon reports while
-	// connected (service | desktop | terminal); while offline, "desktop" for a computer the
-	// desktop app added, else empty. "ssh" for an SSH host (TON-160).
-	RunsAs string `json:"runsAs,omitempty"`
-	// SSH is set for an SSH host (kind "ssh").
-	SSH *pairedDeviceSSH `json:"ssh,omitempty"`
-	// Version is the daemon version (live while connected, else the last one it connected
-	// with); Update is its self-update state and the latest version (TON-198).
-	Version string              `json:"version,omitempty"`
-	Update  *pairedDeviceUpdate `json:"update,omitempty"`
-}
-
-// pairedDeviceSSH is what an SSH host's row shows. The private key itself is never returned.
-type pairedDeviceSSH struct {
-	TargetID           string `json:"targetId,omitempty"`
-	Host               string `json:"host"`
-	Port               int    `json:"port,omitempty"`
-	User               string `json:"user,omitempty"`
-	HostKeyFingerprint string `json:"hostKeyFingerprint,omitempty"`
-	KeyFingerprint     string `json:"keyFingerprint,omitempty"`
-	// NeedsKey: no key is stored (a host added from ~/.ssh/config before TON-160).
-	NeedsKey bool   `json:"needsKey,omitempty"`
-	Error    string `json:"error,omitempty"`
-}
-
-func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
-	out := pairedDevice{
-		NodeID:      n.NodeID,
-		Name:        n.Name,
-		Hostname:    n.Hostname,
-		OS:          n.OS,
-		Arch:        n.Arch,
-		Kind:        n.Kind,
-		Access:      n.Access,
-		OwnerUserID: n.OwnerUserID,
-		CreatedAt:   n.CreatedAt.UTC().Format(time.RFC3339Nano),
-	}
-	if !n.LastSeenAt.IsZero() {
-		out.LastSeenAt = n.LastSeenAt.UTC().Format(time.RFC3339Nano)
-	}
-	if n.Desktop {
-		out.RunsAs = "desktop"
-	}
-	if n.Kind == "ssh" {
-		out.RunsAs = "ssh"
-		if n.RevokedAt != nil {
-			out.RevokedAt = n.RevokedAt.UTC().Format(time.RFC3339Nano)
-		}
-		s.sshHostDeviceFields(context.Background(), &out, n)
-		return out
-	}
-	var live *protocol.NodeInfo
-	if n.RevokedAt != nil {
-		out.RevokedAt = n.RevokedAt.UTC().Format(time.RFC3339Nano)
-	} else if s.nodeHub != nil {
-		if rt, ok := s.nodeHub.GetNode(n.NodeID); ok {
-			info := rt.Info()
-			live = &info
-			out.Online = info.Status == protocol.NodeStatusOnline
-			out.LastSeenAt = info.LastSeenAt
-			if info.RunsAs != "" {
-				out.RunsAs = info.RunsAs
-			}
-		}
-	}
-	if n.RevokedAt == nil {
-		s.deviceVersionFields(&out, n, live)
-	}
-	return out
-}
-
-// GET /api/devices[?includeRevoked=true]
-func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
-	caller, ok := s.requireUser(w, r)
-	if !ok {
-		return
-	}
-	includeRevoked := r.URL.Query().Get("includeRevoked") == "true"
-	wsID := s.callerWorkspaceID(r)
-	rows, err := s.db.ListPairedDevices(r.Context(), wsID, includeRevoked)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	out := make([]pairedDevice, 0, len(rows))
-	for _, n := range rows {
-		if canSeeDevice(caller, n) {
-			out = append(out, s.pairedDeviceJSON(n))
-		}
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// POST /api/devices/enroll { name?, hostname, os, arch, fingerprint }
-// Authenticated Desktop auto-enrollment: idempotently registers a personal desktop node for the
-// signed-in user and mints a fresh ton_nt_ token so Desktop can immediately start its relay daemon.
-func (s *Server) handleEnrollDesktopDevice(w http.ResponseWriter, r *http.Request) {
-	caller, ok := s.requireUser(w, r)
-	if !ok || s.db == nil {
-		return
-	}
-	var in struct {
-		Name        string `json:"name"`
-		Hostname    string `json:"hostname"`
-		OS          string `json:"os"`
-		Arch        string `json:"arch"`
-		Fingerprint string `json:"fingerprint"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-	fp := clip(in.Fingerprint, 128)
-	if fp == "" {
-		writeError(w, http.StatusBadRequest, "validation_error", "fingerprint is required")
-		return
-	}
-	hostname := clip(in.Hostname, 255)
-	name := clip(in.Name, 255)
-	if name == "" {
-		name = hostname
-	}
-	if name == "" {
-		name = "Desktop"
-	}
-	wsID := s.callerWorkspaceID(r)
-	candidateID, err := newDeviceNodeID("device")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	ctx := r.Context()
-	dev, err := s.db.EnrollDesktopDevice(ctx, wsID, caller.UserID, fp, candidateID, name, hostname, clip(in.OS, 64), clip(in.Arch, 64))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "enroll_failed", err.Error())
-		return
-	}
-	s.ensureDeviceTarget(ctx, dev)
-	_ = s.auth.RevokeNodeTokens(ctx, dev.NodeID)
-	token, err := s.auth.IssueNodeToken(ctx, dev.WorkspaceID, dev.NodeID, "device", "", 0, 0)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "token_failed", err.Error())
-		return
-	}
-	wsURL := strings.Replace(strings.Replace(s.requestOrigin(r), "https://", "wss://", 1), "http://", "ws://", 1) + "/ws/nodes"
-	writeJSON(w, http.StatusOK, map[string]any{
-		"nodeId":      dev.NodeID,
-		"nodeToken":   token,
-		"wsUrl":       wsURL,
-		"workspaceId": dev.WorkspaceID,
-		"device":      s.pairedDeviceJSON(dev),
-	})
-}
-
-func (s *Server) loadManagedDevice(w http.ResponseWriter, r *http.Request, caller auth.Principal) (db.PairedDeviceRow, bool) {
-	n, err := s.db.GetPairedDevice(r.Context(), strings.TrimSpace(chi.URLParam(r, "nodeId")))
-	if err != nil {
-		handleDBError(w, err, "device not found")
-		return db.PairedDeviceRow{}, false
-	}
-	if ws := s.callerWorkspaceID(r); ws != "" && n.WorkspaceID != ws {
-		writeError(w, http.StatusNotFound, "not_found", "device not found")
-		return db.PairedDeviceRow{}, false
-	}
-	if !canSeeDevice(caller, n) {
-		writeError(w, http.StatusNotFound, "not_found", "device not found")
-		return db.PairedDeviceRow{}, false
-	}
-	if !canManageDevice(caller, n) {
-		writeError(w, http.StatusForbidden, "forbidden", "only the device owner or an admin can change it")
-		return db.PairedDeviceRow{}, false
-	}
-	return n, true
-}
-
-// PATCH /api/devices/{nodeId}  {name?, access?}
-func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
-	caller, ok := s.requireUser(w, r)
-	if !ok {
-		return
-	}
-	var in struct {
-		Name   *string `json:"name"`
-		Access *string `json:"access"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-	n, ok := s.loadManagedDevice(w, r, caller)
-	if !ok {
-		return
-	}
-	name, access := "", ""
-	if in.Name != nil {
-		if name = clip(*in.Name, 255); name == "" {
-			writeError(w, http.StatusBadRequest, "validation_error", "name cannot be empty")
-			return
-		}
-	}
-	if in.Access != nil {
-		a, valid := normalizeAccess(*in.Access)
-		if !valid || strings.TrimSpace(*in.Access) == "" {
-			writeError(w, http.StatusBadRequest, "validation_error", "access must be personal or shared")
-			return
-		}
-		if n.Kind == "pool" && a != deviceAccessShared {
-			writeError(w, http.StatusBadRequest, "validation_error", "pool hosts are always shared")
-			return
-		}
-		if a == deviceAccessShared && !isWorkspaceAdmin(caller) {
-			writeError(w, http.StatusForbidden, "forbidden", "only admins can share devices")
-			return
-		}
-		access = a
-	}
-	updated, err := s.db.UpdatePairedDevice(r.Context(), n.NodeID, name, access)
-	if err != nil {
-		handleDBError(w, err, "device not found")
-		return
-	}
-	if updated.Kind == "device" {
-		// The device's target follows its name; access changes who sees it.
-		_ = s.db.RenameDeviceTarget(r.Context(), updated.NodeID, name)
-		s.ensureDeviceTarget(r.Context(), updated)
-	}
-	if access != "" && access != n.Access {
-		// TON-246: changing a shared device to personal immediately closes non-owner device shells.
-		go s.recheckCloudWSNode(updated.NodeID)
-	}
-	if updated.Kind == "ssh" {
-		if tgt, err := s.db.SSHTargetForNode(r.Context(), updated.NodeID); err == nil {
-			if name != "" {
-				tgt.Name = name
-				if renamed, err := s.db.UpdateTarget(r.Context(), tgt); err == nil {
-					tgt = renamed
-				}
-			}
-			s.broadcastSSHHost(tgt, updated)
-		}
-	}
-	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(updated))
-}
-
-// DELETE /api/devices/{nodeId}: revoke its node tokens, mark it revoked and disconnect it.
-func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
-	caller, ok := s.requireUser(w, r)
-	if !ok {
-		return
-	}
-	n, ok := s.loadManagedDevice(w, r, caller)
-	if !ok {
-		return
-	}
-	if n.Kind == "ssh" {
-		s.deleteSSHHost(w, r, caller, n)
-		return
-	}
-	ctx := r.Context()
-	if err := s.auth.RevokeNodeTokens(ctx, n.NodeID); err != nil {
-		writeError(w, http.StatusInternalServerError, "revoke_failed", err.Error())
-		return
-	}
-	revoked, err := s.db.RevokePairedDevice(ctx, n.NodeID)
-	if err != nil {
-		handleDBError(w, err, "device not found")
-		return
-	}
-	if s.nodeHub != nil {
-		s.nodeHub.Disconnect(n.NodeID)
-	}
-	go s.recheckCloudWSNode(n.NodeID)
-	s.telemetry.Audit(telemetry.AuditEntry{
-		Time: time.Now().UTC(), WorkspaceID: revoked.WorkspaceID, ActorKind: string(caller.Kind), ActorID: caller.UserID,
-		Action: "node.revoke", Resource: "node:" + n.NodeID, Outcome: "allowed",
-		Detail: map[string]any{"kind": n.Kind},
-	})
-	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(revoked))
 }

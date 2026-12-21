@@ -785,7 +785,7 @@ func TestDeviceShellLiveRevocationDisconnectsAndKillsPTY(t *testing.T) {
 	}
 
 	makePersonal := f.do(f.aliceTok, f.wsA.ID, "PATCH", "/api/devices/"+f.sharedNodeID, map[string]any{
-		"access": "personal",
+		"access": "personal", "sharingVersion": 1,
 	})
 	_ = makePersonal.Body.Close()
 	if makePersonal.StatusCode != http.StatusOK {

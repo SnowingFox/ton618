@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -21,39 +23,19 @@ import (
 const errCodePersonalDevice = "personal_device"
 
 // personalDeviceMessage is the calm route error a refused sender sees.
-const personalDeviceMessage = "This thread runs on a teammate's personal device. Only its owner can run it. Pick your own device or a shared one to continue."
+const personalDeviceMessage = "You don’t have access to this thread’s device. Choose a device you can use to continue."
 
-// personalDeviceOwner returns the owner of the personal device target targetID runs on
-// (its own device target, or an SSH/docker target reached through that device), "" when the
-// target runs anywhere else: a shared device, a pool host, a cloud machine, a server node.
-func (s *Server) personalDeviceOwner(ctx context.Context, targetID string) string {
-	targetID = strings.TrimSpace(targetID)
-	if s.db == nil || targetID == "" {
-		return ""
-	}
-	tgt, err := s.db.GetTarget(ctx, targetID)
-	if err != nil || tgt.MachineID != "" || strings.TrimSpace(tgt.NodeID) == "" {
-		return ""
-	}
-	n, err := s.db.GetNode(ctx, tgt.NodeID)
-	if err != nil || (n.Kind != "device" && n.Kind != "ssh") || n.Access == deviceAccessShared {
-		return ""
-	}
-	return strings.TrimSpace(n.OwnerUserID)
-}
-
-// threadDeviceUsableBy reports whether p may run work on the device thread t runs on: true
-// unless t runs on a personal device that p does not own.
+// Recheck access for each sender, including on a previously shared thread.
+// The owner check in turn routing independently covers unattended wakes.
 func (s *Server) threadDeviceUsableBy(ctx context.Context, p auth.Principal, t protocol.Thread) bool {
-	owner := s.personalDeviceOwner(ctx, t.TargetID)
-	if owner == "" {
+	if s.db == nil || t.TargetID == "" || isCloudTargetID(t.TargetID) {
 		return true
 	}
-	uid := strings.TrimSpace(p.UserID)
-	if uid == "" && p.Kind == auth.PrincipalLocalOwner {
-		uid = s.userID
+	tgt, err := s.db.GetTarget(ctx, t.TargetID)
+	if err != nil {
+		return errors.Is(err, db.ErrNotFound)
 	}
-	return uid != "" && uid == owner
+	return s.targetUsableBy(ctx, p, tgt)
 }
 
 // loadRunnableThread is loadAccessibleThread for routes that run something on the thread's

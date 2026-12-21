@@ -19,11 +19,14 @@ import {
   useComposerStore,
   useDeviceFacts,
   useDevices,
-  useUpdateDevice,
+  useAuthMe,
+  useWorkspaceStore,
   type DeviceFacts,
   type PairedDevice,
 } from "@ton618/core";
-import { Button, DotGridLoader, Skeleton, cn, toast } from "@ton618/ui";
+import { Button, DotGridLoader, Skeleton, cn } from "@ton618/ui";
+
+import { observePairing, type PairingWatch } from "./pairing-watch";
 
 type Access = PairedDevice["access"];
 
@@ -35,56 +38,39 @@ export function deviceTargetId(device: Pick<PairedDevice, "nodeId" | "ssh">): st
   return device.ssh?.targetId || `tgt-${device.nodeId}`;
 }
 
+/** Remount transient forms, setup keys and device selections across identity changes. */
+export function useDeviceSessionKey() {
+  const { data: me } = useAuthMe();
+  // The revision also changes when a switch away and back is batched into one render.
+  const revision = useWorkspaceStore((state) => state.scopeRevision);
+  return JSON.stringify([me?.userId, me?.activeWorkspaceId || me?.workspaceId, revision]);
+}
+
 /**
  * Watches the device list while `active`: the first device that wasn't there when watching
- * started is the one being added. A shared scope chosen in the dialog is applied to it.
+ * started is the one being added. Scope is persisted by the creating method, never inferred from list order.
  */
 export function useNewDevice(
   active: boolean,
-  access: Access,
+  _access: Access,
   kinds: ReadonlyArray<PairedDevice["kind"]> = ["device", "pool"],
 ): PairedDevice | null {
   const devicesQuery = useDevices({ enabled: active });
-  const update = useUpdateDevice();
-  const updateRef = React.useRef(update.mutate);
-  updateRef.current = update.mutate;
-  const known = React.useRef<Set<string> | null>(null);
-  // The device as first seen: kept, so a refetch without it (revoked elsewhere, a failed
-  // request) doesn't send the panel back to "Waiting"; the live copy wins while listed.
-  const [fresh, setFresh] = React.useState<PairedDevice | null>(null);
-  const freshId = fresh?.nodeId ?? null;
+  const { data: me } = useAuthMe();
+  const session = useDeviceSessionKey();
+  const [watch, setWatch] = React.useState<PairingWatch | null>(null);
   const devices = devicesQuery.data;
   const kindsKey = kinds.join(",");
+  const userId = me?.userId;
 
   React.useEffect(() => {
-    if (!active) {
-      known.current = null;
-      setFresh(null);
-    }
-  }, [active]);
+    setWatch((previous) => active
+      ? observePairing(previous, session, userId, devices, kindsKey.split(","))
+      : null);
+  }, [active, devices, userId, session, kindsKey]);
 
-  React.useEffect(() => {
-    if (!active || !devices || freshId) return;
-    const live = devices.filter((d) => !d.revokedAt && kindsKey.split(",").includes(d.kind));
-    const ids = new Set(live.map((d) => d.nodeId));
-    if (known.current === null) {
-      known.current = ids;
-      return;
-    }
-    const added = live.find((d) => !known.current?.has(d.nodeId));
-    known.current = ids;
-    if (!added) return;
-    setFresh(added);
-    if (access === "shared" && added.access !== "shared" && added.kind !== "pool") {
-      updateRef.current(
-        { nodeId: added.nodeId, patch: { access: "shared" } },
-        { onError: (err) => toast.error(err.message) },
-      );
-    }
-  }, [active, devices, access, freshId, kindsKey]);
-
-  if (!fresh) return null;
-  return devices?.find((d) => d.nodeId === fresh.nodeId) ?? fresh;
+  if (!active || watch?.session !== session || !watch.freshId) return null;
+  return devices?.find((d) => d.nodeId === watch.freshId && !d.revokedAt && d.ownerUserId === userId) ?? null;
 }
 
 const AGENT_NAMES: Record<string, string> = {
@@ -256,7 +242,7 @@ export function PairingConnected({
               ? device.kind === "ssh"
                 ? "Can't reach it yet; check the host and its key on Devices"
                 : "Offline right now; it connects when it's back"
-              : device.access === "shared"
+              : device.access === "selected" ? "Shared with specific people" : device.access === "shared"
                 ? "Shared with the workspace"
                 : "Personal, only you can use it"}
           </span>

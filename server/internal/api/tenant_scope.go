@@ -581,7 +581,7 @@ func (s *Server) requireWorkspaceConfigAdmin(w http.ResponseWriter, r *http.Requ
 // canAccessNode checks whether caller may see or execute on a node row.
 // Revoked nodes are unusable by everyone. Shared workspace nodes & machines: any workspace member.
 // Personal devices: owner only.
-func (s *Server) canAccessNode(p auth.Principal, n protocol.NodeInfo) bool {
+func (s *Server) canAccessNode(ctx context.Context, p auth.Principal, n protocol.NodeInfo) bool {
 	if strings.TrimSpace(n.RevokedAt) != "" {
 		return false
 	}
@@ -593,12 +593,8 @@ func (s *Server) canAccessNode(p auth.Principal, n protocol.NodeInfo) bool {
 	} else if !s.inCallerWorkspace(p, n.WorkspaceID) {
 		return false
 	}
-	if (n.Kind == "device" || n.Kind == "ssh") && n.Access != "shared" && n.OwnerUserID != "" {
-		uid := p.UserID
-		if uid == "" && s.cfg.AuthMode != "jwt" {
-			uid = s.userID
-		}
-		return n.OwnerUserID == uid
+	if n.Kind == "device" || n.Kind == "ssh" || n.Kind == "pool" {
+		return s.canSeeDevice(ctx, p, db.PairedDeviceRow{NodeID: n.ID, WorkspaceID: n.WorkspaceID, Kind: n.Kind, Access: n.Access, OwnerUserID: n.OwnerUserID})
 	}
 	return true
 }

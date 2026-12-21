@@ -85,6 +85,12 @@ func (s *Server) Router() http.Handler {
 
 		// Nodes & Gateway Relay
 		api.Get("/nodes", s.handleListNodes)
+		api.Get("/nodes/{nodeId}", s.handleGetNode)
+		api.Get("/devices/{nodeId}", s.handleGetDevice)
+		api.Put("/nodes/{nodeId}/members", s.handleUpdateDevice)
+		api.Put("/devices/{nodeId}/members", s.handleUpdateDevice)
+		api.Patch("/nodes/{nodeId}", s.handleUpdateDevice)
+		api.Delete("/nodes/{nodeId}", s.handleRevokeDevice)
 		api.Get("/gateway/status", s.handleGatewayStatus)
 
 		// Background Jobs

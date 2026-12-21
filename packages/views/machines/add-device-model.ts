@@ -37,7 +37,7 @@ export function resolveThisComputerView(
     return {
       state: device.online ? "connected" : "offline",
       label: device.online ? "Added" : "Added · offline",
-      detail: device.access === "shared" ? "Shared" : "Personal",
+      detail: device.access === "personal" ? "Personal" : "Shared",
       action: null,
     };
   }

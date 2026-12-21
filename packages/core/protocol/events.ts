@@ -586,6 +586,10 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
+      type: "devices.changed";
+      ts?: string;
+    }
+  | {
       /** A device pairing request arrived or changed state. */
       type: "device.pairing";
       pairing?: import("./machines").DevicePairing;

@@ -14,9 +14,12 @@ import (
 )
 
 func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.visibleJobs(r))
+}
+
+func (s *Server) visibleJobs(r *http.Request) []protocol.BackgroundJob {
 	if s.jobs == nil {
-		writeJSON(w, http.StatusOK, []protocol.BackgroundJob{})
-		return
+		return []protocol.BackgroundJob{}
 	}
 	// Jobs run on targets; list only those on targets the caller may use (TON-104).
 	all := s.jobs.List()
@@ -40,7 +43,7 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 			out = append(out, j)
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 func (s *Server) handleInstallTargetHarness(w http.ResponseWriter, r *http.Request) {

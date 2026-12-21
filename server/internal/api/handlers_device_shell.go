@@ -160,7 +160,10 @@ func (s *Server) handleDeviceThreadShellWS(w http.ResponseWriter, r *http.Reques
 	reqPID := parseUintQuery(r.URL.Query().Get("pid"), 0)
 
 	// Enforce one-session cap per (thread, user) atomically BEFORE upgrading the WebSocket.
-	reattachSess, evictedSess, acquired := s.shellSessions.device.acquire(key, reqPID)
+	shellCtx, cancelStart := context.WithCancel(r.Context())
+	defer cancelStart()
+	reservation := &deviceShellSlot{workspaceID: th.WorkspaceID, nodeID: nodeID, cancelStart: cancelStart}
+	reattachSess, evictedSess, acquired := s.shellSessions.device.acquire(key, reqPID, reservation)
 	if !acquired {
 		s.auditDenied(r, p, "device shell session cap reached on thread "+th.ID)
 		writeError(w, http.StatusTooManyRequests, "session_limit", "Only one active shell session is allowed per thread.")
@@ -179,7 +182,7 @@ func (s *Server) handleDeviceThreadShellWS(w http.ResponseWriter, r *http.Reques
 		if reattachSess != nil {
 			s.shellSessions.device.abortReattach(reattachSess, currentDeviceShellDetachGrace())
 		} else {
-			s.shellSessions.device.abortStart(key)
+			s.shellSessions.device.abortStart(key, reservation)
 		}
 	}
 
@@ -191,7 +194,7 @@ func (s *Server) handleDeviceThreadShellWS(w http.ResponseWriter, r *http.Reques
 	}
 	defer wsConn.Close()
 
-	sc := newShellWSConn(r.Context(), wsConn, true)
+	sc := newShellWSConn(shellCtx, wsConn, true)
 	defer sc.close()
 
 	var (
@@ -252,6 +255,20 @@ func (s *Server) handleDeviceThreadShellWS(w http.ResponseWriter, r *http.Reques
 		revoke:      onRevoked,
 	})
 	defer unregister()
+	// Cover a change between the initial authorization and slot registration.
+	if s.cfg.AuthMode == "jwt" {
+		member, err := s.db.IsWorkspaceMember(sc.ctx, th.WorkspaceID, userID)
+		if err != nil || !member {
+			releaseReserved()
+			onRevoked()
+			return
+		}
+	}
+	if recheck(sc.ctx) != nil {
+		releaseReserved()
+		onRevoked()
+		return
+	}
 	startCloudWSRevalidator(sc.ctx, r, recheck, sc.cancel, onRevoked)
 
 	_ = sc.writeJSON(shellControlMsg{Type: "status", Stage: "connecting", Message: "Connecting to shell"})
@@ -319,7 +336,10 @@ func (s *Server) handleDeviceThreadShellWS(w http.ResponseWriter, r *http.Reques
 		})
 		ds.mu.Unlock()
 
-		s.shellSessions.device.install(key, ds)
+		if !s.shellSessions.device.install(key, reservation, ds) {
+			ds.terminate("access_revoked", nil, "", "")
+			return
+		}
 		slotOwned = false
 		sess = ds
 

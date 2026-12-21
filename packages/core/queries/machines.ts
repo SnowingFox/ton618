@@ -255,10 +255,10 @@ export function useApprovePairing() {
 }
 
 /** A fresh setup key per call (the dialog mints one when it opens and after each use). */
-export function useCreateDeviceSetupKey() {
+export function useCreateDeviceSetupKey(memberUserIds?: string[]) {
   const api = useApi();
   return useWorkspaceMutation<DeviceSetupKey, Error, PairedDevice["access"]>({
-    mutationFn: (access) => api.createDeviceSetupKey(access),
+    mutationFn: (access) => api.createDeviceSetupKey(access, memberUserIds),
   });
 }
 
@@ -279,27 +279,13 @@ export function useUpdateDevice() {
   const queryClient = useQueryClient();
   return useWorkspaceMutation<PairedDevice, Error, { nodeId: string; patch: UpdateDeviceInput }>({
     mutationFn: ({ nodeId, patch }) => api.updateDevice(nodeId, patch),
-    onMutate: ({ nodeId, patch }) => {
-      queryClient.setQueryData<PairedDevice[]>(queryKeys.devices.list(), (prev) =>
-        Array.isArray(prev)
-          ? prev.map((d) =>
-              d.nodeId === nodeId
-                ? {
-                    ...d,
-                    ...(patch.name !== undefined ? { name: patch.name } : {}),
-                    ...(patch.access !== undefined ? { access: patch.access } : {}),
-                  }
-                : d,
-            )
-          : prev,
-      );
-    },
     onSuccess: (device) => {
+      // Replace the full row. Omitted invitation fields mean the list was cleared.
       queryClient.setQueryData<PairedDevice[]>(queryKeys.devices.list(), (prev) =>
-        Array.isArray(prev)
-          ? prev.map((d) => (d.nodeId === device.nodeId ? { ...d, ...device } : d))
-          : prev,
+        prev?.map((d) => (d.nodeId === device.nodeId ? device : d)),
       );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
     },
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });

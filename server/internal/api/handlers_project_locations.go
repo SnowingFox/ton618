@@ -71,6 +71,7 @@ func (s *Server) withProjectLocations(r *http.Request, projects []protocol.Proje
 	}
 	ctx := r.Context()
 	usable := s.callerLocationTargets(ctx, auth.FromContext(ctx), s.callerWorkspaceID(r))
+	projects = append([]protocol.Project(nil), projects...)
 	ids := make([]string, 0, len(projects))
 	for _, p := range projects {
 		ids = append(ids, p.ID)
@@ -87,6 +88,21 @@ func (s *Server) withProjectLocations(r *http.Request, projects []protocol.Proje
 		projects[i].Locations = projectLocationsFor(projects[i], byProject[projects[i].ID], usable)
 	}
 	s.withProjectFolders(ctx, projects, usable)
+	for i := range projects {
+		p := &projects[i]
+		id := strings.TrimSpace(p.TargetID)
+		if _, ok := usable[id]; ok || id == "" || isCloudTargetID(id) {
+			continue
+		}
+		// Both persisted and implicit primary folders default to the last
+		// segment of Cwd. Keep custom labels and authorized secondary paths.
+		for j, folder := range p.Folders {
+			if folder.Primary && folder.Name == db.FolderNameFromPath(p.Cwd, p.Name) {
+				p.Folders[j].Name = p.Name
+			}
+		}
+		p.TargetID, p.Cwd = "", ""
+	}
 	return projects
 }
 

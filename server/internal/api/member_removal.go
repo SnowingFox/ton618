@@ -24,10 +24,16 @@ func (s *Server) afterMemberRemoved(ctx context.Context, workspaceID, userID str
 		sockets = s.realtimeHub.DisconnectUser(workspaceID, userID)
 	}
 	sockets += s.disconnectCloudWSUser(workspaceID, userID)
+	s.shellSessions.device.revokeWhere(func(ws, _, uid string) bool {
+		return ws == workspaceID && uid == userID
+	})
 	if s.db != nil && s.nodeHub != nil {
 		if ids, err := s.db.ListMemberDeviceIDs(ctx, workspaceID, userID); err == nil {
 			for _, id := range ids {
 				s.nodeHub.Disconnect(id)
+				s.shellSessions.device.revokeWhere(func(ws, nodeID, _ string) bool {
+					return ws == workspaceID && nodeID == id
+				})
 			}
 			devices = len(ids)
 		}

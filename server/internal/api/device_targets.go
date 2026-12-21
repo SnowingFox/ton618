@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -23,24 +24,7 @@ func (s *Server) targetUsableBy(ctx context.Context, p auth.Principal, tgt proto
 	if s.db == nil || tgt.MachineID != "" || tgt.Kind == protocol.TargetKindCloud {
 		return true // cloud machines and the workspace cloud target belong to the workspace
 	}
-	if !strings.HasPrefix(tgt.ID, "tgt-") || tgt.ID != db.DeviceTargetID(tgt.NodeID) {
-		return s.nodeUsableBy(ctx, p, tgt.NodeID)
-	}
-	n, err := s.db.GetPairedDevice(ctx, tgt.NodeID)
-	if err != nil {
-		return true // not a paired device (e.g. a seeded workspace target)
-	}
-	if n.RevokedAt != nil {
-		return false
-	}
-	if n.Access == deviceAccessShared || n.OwnerUserID == "" {
-		return true
-	}
-	uid := p.UserID
-	if uid == "" && p.Kind == auth.PrincipalLocalOwner {
-		uid = s.userID
-	}
-	return uid != "" && uid == n.OwnerUserID
+	return s.nodeUsableBy(ctx, p, tgt.NodeID)
 }
 
 // nodeUsableBy reports whether p may run things on node nodeID (TON-114).
@@ -55,26 +39,16 @@ func (s *Server) nodeUsableBy(ctx context.Context, p auth.Principal, nodeID stri
 	}
 	n, err := s.db.GetNode(ctx, nodeID)
 	if err != nil {
-		return s.cfg.AuthMode != "jwt"
+		return s.cfg.AuthMode != "jwt" && errors.Is(err, db.ErrNotFound)
 	}
-	if strings.TrimSpace(n.RevokedAt) != "" {
-		return false
+	if s.cfg.AuthMode != "jwt" && n.Embedded && n.Kind != "device" && n.Kind != "ssh" {
+		return n.RevokedAt == ""
 	}
-	if s.cfg.AuthMode == "jwt" {
-		return s.canAccessNode(p, n)
-	}
-	if (n.Kind == "device" || n.Kind == "ssh") && n.Access != deviceAccessShared && n.OwnerUserID != "" {
-		uid := p.UserID
-		if uid == "" {
-			uid = s.userID
-		}
-		return uid == n.OwnerUserID
-	}
-	return true
+	return s.canAccessNode(ctx, p, n)
 }
 
-// targetOwnedBy reports whether tgt is p's own: the target of a device p added (personal or
-// shared) or of a cloud machine p owns. Everything else is a shared workspace target, whose
+// targetOwnedBy reports whether tgt is p's own: the target of a personal device
+// or a cloud machine p owns. Everything else is a shared workspace target, whose
 // execution settings only admins change (TON-126).
 func (s *Server) targetOwnedBy(ctx context.Context, p auth.Principal, tgt protocol.ExecutionTarget) bool {
 	if s.db == nil {
@@ -93,7 +67,7 @@ func (s *Server) targetOwnedBy(ctx context.Context, p auth.Principal, tgt protoc
 	}
 	if tgt.ID == db.DeviceTargetID(tgt.NodeID) || (tgt.Kind == protocol.TargetKindSSH && tgt.NodeID == db.SSHNodeID(tgt.ID)) {
 		n, err := s.db.GetPairedDevice(ctx, tgt.NodeID)
-		return err == nil && n.OwnerUserID == uid
+		return err == nil && personalDevice(n) && n.OwnerUserID == uid
 	}
 	return false
 }
@@ -129,7 +103,7 @@ func (s *Server) callerMayUseTarget(r *http.Request, targetID string) bool {
 	}
 	tgt, err := s.db.GetTarget(r.Context(), targetID)
 	if err != nil {
-		return true
+		return errors.Is(err, db.ErrNotFound)
 	}
 	return s.targetUsableBy(r.Context(), auth.FromContext(r.Context()), tgt)
 }
@@ -144,7 +118,7 @@ func (s *Server) callerMayAccessTarget(r *http.Request, targetID string) bool {
 	}
 	tgt, err := s.db.GetTarget(r.Context(), targetID)
 	if err != nil {
-		return true
+		return errors.Is(err, db.ErrNotFound)
 	}
 	return s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt)
 }
@@ -187,23 +161,33 @@ func (s *Server) visibleTargets(ctx context.Context, p auth.Principal, items []p
 // personalDevice reports whether n is someone's personal device: usable, visible and
 // manageable only by the person who added it, workspace admins included (TON-89, TON-105).
 func personalDevice(n db.PairedDeviceRow) bool {
-	return n.Kind != "pool" && n.Access != deviceAccessShared && n.OwnerUserID != ""
+	return n.Kind != "pool" && n.Access == deviceAccessPrivate && n.OwnerUserID != ""
 }
 
-// canSeeDevice: the workspace's devices are visible to every member; a personal device only
-// to its owner (sessions and API keys alike; an admin sees only their own).
-func canSeeDevice(p auth.Principal, n db.PairedDeviceRow) bool {
-	if personalDevice(n) {
-		return p.UserID != "" && n.OwnerUserID == p.UserID
+// The local owner may predate membership rows. Selected lists always use
+// current membership, including for admins and the original device creator.
+func (s *Server) canSeeDevice(ctx context.Context, p auth.Principal, n db.PairedDeviceRow) bool {
+	uid := s.principalUserID(p)
+	if personalDevice(n) && n.OwnerUserID != uid {
+		return false
+	}
+	if n.Access == db.DeviceSelected || (s.cfg.AuthMode == "jwt" && n.RevokedAt == nil) {
+		return s.db != nil && s.db.DeviceAllows(ctx, n.NodeID, n.WorkspaceID, uid)
 	}
 	return true
 }
 
-// canManageDevice: a personal device is renamed, shared or revoked by its owner only; the
-// workspace's devices by admins (and whoever added them).
 func canManageDevice(p auth.Principal, n db.PairedDeviceRow) bool {
 	if personalDevice(n) {
 		return p.UserID != "" && n.OwnerUserID == p.UserID
 	}
-	return isWorkspaceAdmin(p) || (n.OwnerUserID != "" && n.OwnerUserID == p.UserID)
+	return isWorkspaceAdmin(p)
+}
+
+func (s *Server) workspaceDeviceTarget(ctx context.Context, tgt protocol.ExecutionTarget) bool {
+	if s.db == nil || tgt.NodeID == "" {
+		return false
+	}
+	n, err := s.db.GetPairedDevice(ctx, tgt.NodeID)
+	return err == nil && !personalDevice(n)
 }

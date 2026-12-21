@@ -32,14 +32,15 @@ func sshKeyAAD(targetID string) []byte { return []byte("execution_target_ssh_key
 
 // SSHHostInput is what adding an SSH host stores.
 type SSHHostInput struct {
-	WorkspaceID string
-	OwnerUserID string
-	Access      string // personal | shared
-	Name        string
-	Host        string
-	Port        int
-	User        string
-	DefaultCwd  string
+	WorkspaceID   string
+	OwnerUserID   string
+	Access        string // personal | shared | selected
+	MemberUserIDs []string
+	Name          string
+	Host          string
+	Port          int
+	User          string
+	DefaultCwd    string
 	// PrivateKey is the normalized private key (OpenSSH format, no passphrase).
 	PrivateKey     []byte
 	KeyFingerprint string
@@ -58,7 +59,7 @@ func (d *DB) CreateSSHHost(ctx context.Context, in SSHHostInput) (protocol.Execu
 	if in.WorkspaceID == "" {
 		in.WorkspaceID = DefaultWorkspaceID
 	}
-	if in.Access != "shared" {
+	if in.Access != "shared" && in.Access != DeviceSelected {
 		in.Access = "personal"
 	}
 	targetID := uuid.NewString()
@@ -87,9 +88,9 @@ func (d *DB) CreateSSHHost(ctx context.Context, in SSHHostInput) (protocol.Execu
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO nodes (id, workspace_id, name, hostname, os, arch, embedded, status, version,
-			capabilities, kind, owner_user_id, access, last_seen_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, '', '', FALSE, 'online', '', '["ssh"]'::jsonb, 'ssh', $5, $6, NOW(), NOW(), NOW())`,
-		nodeID, in.WorkspaceID, in.Name, in.Host, in.OwnerUserID, in.Access); err != nil {
+			capabilities, kind, owner_user_id, access, selected_members, last_seen_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, '', '', FALSE, 'online', '', '["ssh"]'::jsonb, 'ssh', $5, $6,$7, NOW(), NOW(), NOW())`,
+		nodeID, in.WorkspaceID, in.Name, in.Host, in.OwnerUserID, legacyDeviceAccess(in.Access), in.Access == DeviceSelected); err != nil {
 		return protocol.ExecutionTarget{}, PairedDeviceRow{}, fmt.Errorf("create ssh node: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
@@ -98,6 +99,9 @@ func (d *DB) CreateSSHHost(ctx context.Context, in SSHHostInput) (protocol.Execu
 		VALUES ($1, $2, $3, $4, 'ssh', 'online', $5, $6, '[]'::jsonb, '{}'::jsonb, '', FALSE, $7, NOW(), NOW(), NOW())`,
 		targetID, in.WorkspaceID, nodeID, in.Name, in.DefaultCwd, cfgJSON, sealed); err != nil {
 		return protocol.ExecutionTarget{}, PairedDeviceRow{}, fmt.Errorf("create ssh target: %w", err)
+	}
+	if err := replaceDeviceMembers(ctx, tx, nodeID, in.WorkspaceID, in.OwnerUserID, in.MemberUserIDs); err != nil {
+		return protocol.ExecutionTarget{}, PairedDeviceRow{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return protocol.ExecutionTarget{}, PairedDeviceRow{}, err
