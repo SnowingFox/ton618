@@ -372,37 +372,28 @@ func (c *Coordinator) resolveLaunchWorkspace(
 			if ws.effectiveCwd == "" {
 				ws.effectiveCwd = repoCwd
 			}
-			// If a branch is pinned on the thread without a worktree yet, ensure it cleanly.
+			// A branch pinned on the thread without a worktree yet: check it out. A failure ends the
+			// turn with the reason; it never runs on another branch (TON-346).
 			if thread.Branch != "" && thread.WorktreePath == "" && repoCwd != "" {
-				// PrepareThreadCheckout may be creating the same worktree: take its lock, then
-				// reuse what it recorded.
-				unlockWT := c.checkouts.locks.lock("wt\x00" + thread.ID)
-				if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && strings.TrimSpace(latest.WorktreePath) != "" {
-					thread.WorktreePath = latest.WorktreePath
-				}
-				if thread.WorktreePath != "" {
-					ws.effectiveCwd = thread.WorktreePath
-				} else {
-					rep.progress(protocol.CheckoutPhasePreparing, "Creating worktree", nil)
-				}
-				if thread.WorktreePath != "" {
-					// already prepared
-				} else if wt, wtErr := execTarget.EnsureWorktree(ctx, repoCwd, thread.Branch); wtErr != nil {
-					log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, repoCwd, wtErr)
-				} else if wt != "" {
-					thread.WorktreePath = wt
-					ws.effectiveCwd = wt
-					if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && latest.WorktreePath == "" {
-						latest.WorktreePath = wt
-						if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
-							*thread = updated
-						}
-						c.broadcastThreadSnapshot(ctx, thread.ID)
+				wt, wtErr := c.pinThreadWorktree(ctx, thread, execTarget, repoCwd, rep)
+				if wtErr != nil {
+					if ctx.Err() != nil {
+						rep.cancelled()
+						c.failLaunch(l, "", nil)
+						return launchWorkspace{}, false
 					}
+					log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, repoCwd, wtErr)
+					line := failThreadWorktree(rep, thread.Branch, wtErr)
+					c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
+					return launchWorkspace{}, false
 				}
-				unlockWT()
+				if wt != "" {
+					ws.effectiveCwd = wt
+				}
 			}
-			if ctx.Err() == nil {
+			if ctx.Err() != nil {
+				rep.cancelled()
+			} else {
 				rep.ready(ws.effectiveCwd)
 			}
 			c.maybeApplyPendingCloudChanges(ctx, *thread, TurnActingUser(*thread, input.UserID), tgtCfg, ws.effectiveCwd)

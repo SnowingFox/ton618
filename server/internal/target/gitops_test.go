@@ -264,3 +264,66 @@ func TestParseBranchRefsSplitsRemoteOnly(t *testing.T) {
 		t.Fatalf("unborn: %+v", unborn)
 	}
 }
+
+// TON-346 review v2: only "not a git repository" (or a missing folder) is a plain folder. Any
+// other git failure, such as a broken config, is an error the caller must not mistake for one.
+func TestListWorktreesPlainFolderVersusBrokenRepo(t *testing.T) {
+	lt, repo, _ := gitTestTarget(t)
+	ctx := context.Background()
+	gt := target.Git(lt)
+
+	plain := filepath.Join(filepath.Dir(repo), "plain")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := gt.ListWorktrees(ctx, plain); err != nil || list.IsRepo {
+		t.Fatalf("plain folder: list=%+v err=%v, want IsRepo=false and no error", list, err)
+	}
+	if list, err := gt.ListWorktrees(ctx, filepath.Join(filepath.Dir(repo), "missing")); err != nil || list.IsRepo {
+		t.Fatalf("missing folder: list=%+v err=%v, want IsRepo=false and no error", list, err)
+	}
+
+	f, err := os.OpenFile(filepath.Join(repo, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("[broken\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	list, err := gt.ListWorktrees(ctx, repo)
+	var ge *target.GitError
+	if !errors.As(err, &ge) || ge.ExitCode != 128 || !strings.Contains(ge.Stderr, "bad config") {
+		t.Fatalf("broken repo: list=%+v err=%v, want a GitError carrying git's message", list, err)
+	}
+}
+
+// TON-346 review v3: "not a git repository" from a folder that has a .git entry (a damaged
+// checkout: HEAD missing, or a gitfile pointing at missing metadata) is an error, never a plain
+// folder. Only a folder without any .git entry is plain.
+func TestListWorktreesDamagedCheckoutIsAnError(t *testing.T) {
+	lt, repo, run := gitTestTarget(t)
+	ctx := context.Background()
+	gt := target.Git(lt)
+	base := filepath.Dir(repo)
+
+	noHead := filepath.Join(base, "nohead")
+	run(base, "clone", "-q", repo, noHead)
+	if err := os.Remove(filepath.Join(noHead, ".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	badGitfile := filepath.Join(base, "badgitfile")
+	if err := os.MkdirAll(badGitfile, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badGitfile, ".git"), []byte("gitdir: "+filepath.Join(base, "gone", ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{noHead, badGitfile} {
+		list, err := gt.ListWorktrees(ctx, dir)
+		var ge *target.GitError
+		if !errors.As(err, &ge) {
+			t.Fatalf("%s: list=%+v err=%v, want a GitError (damaged checkout, not a plain folder)", filepath.Base(dir), list, err)
+		}
+	}
+}

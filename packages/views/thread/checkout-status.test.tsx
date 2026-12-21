@@ -116,6 +116,26 @@ describe("setupEnvironmentView", () => {
     expect(setupEnvironmentView({ phase: "ready" })).toBeNull();
   });
 
+  test("without server steps, no worktree row is guessed on fetch or ready (TON-346)", () => {
+    const mainCheckout = setupEnvironmentView(
+      { phase: "ready", repo: "acme/web", path: "/Users/alice/dev/web", elapsedMs: 200 },
+      { now, branch: "main" },
+    );
+    expect(mainCheckout?.steps.map((s) => s.id)).toEqual(["clone"]);
+
+    const underWorktrees = setupEnvironmentView(
+      { phase: "ready", repo: "acme/web", path: "/Users/alice/.ton618/worktrees/web/feat-x", elapsedMs: 900 },
+      { now, branch: "feat/x" },
+    );
+    expect(underWorktrees?.steps.map((s) => s.id)).toEqual(["clone"]);
+
+    const fetching = setupEnvironmentView(
+      { phase: "preparing", repo: "acme/web", step: "Fetching", updatedAt: at(0) },
+      { now, branch: "feat/x" },
+    );
+    expect(fetching?.steps.map((s) => s.id)).toEqual(["fetch"]);
+  });
+
   test("preserves server-supplied steps verbatim for future sandbox initialization steps", () => {
     const sandboxStatus: ThreadCheckoutStatus = {
       phase: "preparing",
