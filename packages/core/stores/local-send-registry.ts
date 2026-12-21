@@ -172,6 +172,16 @@ export function settleParkedSend(tempId: string): void {
   if (!localSteers.get(localId)?.steerId) localSteers.delete(localId);
 }
 
+/**
+ * Settle a send unless something already turned it into a steer (the view's 409 fallback did, if
+ * it was still mounted). Safe to call late: a converted send is left alone.
+ */
+export function settleUnconvertedSend(tempId: string): void {
+  if (!parked.has(tempId) && !pending.has(tempId)) return;
+  pending.delete(tempId);
+  settleParkedSend(tempId);
+}
+
 /** Row identity of a turn: the optimistic id for a local send (pending or confirmed), else none. */
 export function localSendIdFor(turnId: string): string | undefined {
   if (pending.has(turnId)) return turnId;

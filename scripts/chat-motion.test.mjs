@@ -531,6 +531,109 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
     }
   });
 
+  for (const [label, reply] of [
+    ["failed", { status: 400, json: { error: "bad request", code: "bad_request" } }],
+    ["queued", { status: 202, json: { queued: { id: "q1", threadId: "cap-1", text: "Retry me", senderUserId: "u-me", createdAt: new Date().toISOString() } } }],
+    ["its own turn", { status: 201, json: { id: "own-turn", threadId: "cap-1", userMessage: "Retry me", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: "running", startedAt: new Date().toISOString() } }],
+  ]) {
+    test(`TON-355 L4: leaving the chat before a ${label} reply still clears the send; an event-first retry glides`, async () => {
+      let release;
+      const held = new Promise((resolve) => {
+        release = resolve;
+      });
+      const page = await mountChat(browser, {
+        script, css, width: 390, height: 844,
+        onSend: async (route) => {
+          await held;
+          return route.fulfill(reply);
+        },
+      });
+      try {
+        await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+        await page.waitForTimeout(200);
+        await page.evaluate(() => window.fixture.send("Retry me"));
+        await page.waitForTimeout(20);
+        await page.evaluate(() =>
+          window.fixture.event({ type: "turn_started", turnId: "turn-live", userMessage: "Something else", senderUserId: "u-me", startedAt: new Date().toISOString() }),
+        );
+        // Leave the chat (the send hook unmounts), then the held request resolves.
+        await page.evaluate(() => window.fixture.unmountAll());
+        await page.waitForTimeout(20);
+        release();
+        await page.waitForTimeout(250);
+        await page.evaluate(() => window.fixture.mount(true));
+        await page.locator('[data-transcript-turn="turn-live"]').waitFor();
+        // Retry the same text as a steer; its event lands before the receipt.
+        await page.evaluate(() => {
+          window.fixture.localSteer("retry-1", "Retry me");
+          window.fixture.event({ type: "turn_steered", turnId: "turn-live", steerId: "st-retry", text: "Retry me", fromPerson: true });
+        });
+        await page.waitForTimeout(30);
+        const gliding = await page.evaluate(() =>
+          [...document.querySelectorAll('[data-slot="chat-send-enter"][data-send-id="steer:st-retry"]')].some((el) => el.getAnimations().some((a) => a.playState === "running")),
+        );
+        expect(gliding).toBe(true);
+      } finally {
+        await page.close();
+      }
+    });
+  }
+
+  for (const order of ["event-first", "receipt-first"]) {
+    test(`TON-355 L5: a fast 409 fallback to /steer keeps the send's time (${order})`, async () => {
+      let releaseSteer;
+      const steerHeld = new Promise((resolve) => {
+        releaseSteer = resolve;
+      });
+      const page = await mountChat(browser, {
+        script, css, width: 390, height: 844,
+        onSend: async (route) => {
+          await new Promise((r) => setTimeout(r, 15));
+          return route.fulfill({ status: 409, json: { error: "turn already active", code: "turn_already_active" } });
+        },
+        onSteer: async (route) => {
+          await steerHeld;
+          return route.fulfill({ status: 202, json: { steerId: "st-fallback", turnId: "turn-live", status: "delivered" } });
+        },
+      });
+      try {
+        await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks), [[turn("h0", "Hi")], [text("h0", 1, "Hello.")]]);
+        await page.waitForTimeout(200);
+        await page.evaluate(() => window.fixture.send("Follow up."));
+        await page.waitForTimeout(5);
+        await page.evaluate(() =>
+          window.fixture.event({ type: "turn_started", turnId: "turn-live", userMessage: "Something else", senderUserId: "u-me", startedAt: new Date().toISOString() }),
+        );
+        await page.waitForTimeout(40);
+        const steerGlide = () =>
+          page.evaluate(() =>
+            [...document.querySelectorAll('[data-slot="chat-send-enter"][data-send-id="steer:st-fallback"]')].some((el) => el.getAnimations().some((a) => a.playState === "running")),
+          );
+        if (order === "event-first") {
+          await page.evaluate(() =>
+            window.fixture.event({ type: "turn_steered", turnId: "turn-live", steerId: "st-fallback", text: "Follow up.", fromPerson: true }),
+          );
+          await page.waitForTimeout(20);
+          expect(await steerGlide()).toBe(true);
+          releaseSteer();
+        } else {
+          releaseSteer();
+          await page.waitForTimeout(20);
+          await page.evaluate(() =>
+            window.fixture.event({ type: "turn_steered", turnId: "turn-live", steerId: "st-fallback", text: "Follow up.", fromPerson: true }),
+          );
+          await page.waitForTimeout(20);
+          expect(await steerGlide()).toBe(true);
+        }
+        // Long after the original window, the steer stays settled.
+        await page.waitForTimeout(400);
+        expect(await steerGlide()).toBe(false);
+      } finally {
+        await page.close();
+      }
+    });
+  }
+
   for (const [label, resize] of [
     ["a second delta mid-handoff", false],
     ["a resize mid-handoff", true],

@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  confirmLocalSteer,
   convertLocalSendToSteer,
   settleParkedSend,
   EMPTY_ATTACHMENTS,
@@ -212,6 +213,8 @@ export function useThreadSend({
             intent: options.intent,
             replyTo,
           },
+          // The send's motion bookkeeping settles in the hook, even if this view unmounts (TON-355).
+          localSendId: tempTurnId ?? undefined,
         },
         {
           onSuccess: (res) => {
@@ -257,21 +260,23 @@ export function useThreadSend({
               // A workstream member's message while someone else's turn runs (TON-228): it
               // waits on the server, shown to everyone under the transcript, and runs next.
               if (tempTurnId) {
-                settleParkedSend(tempTurnId);
                 useThreadStreamStore.getState().removeOptimisticTurn(targetThreadId, tempTurnId);
               }
               rememberQueued(res.queued);
             } else if (tempTurnId) {
-              settleParkedSend(tempTurnId);
               useThreadStreamStore
                 .getState()
                 .replaceOptimisticTurn(targetThreadId, tempTurnId, res);
             }
           },
           onError: (err) => {
+            // A 409 continues as a /steer of the same send: carry its submission time over before
+            // the placeholder goes away, so the fallback steer keeps its entrance (TON-355 L5).
+            const fallbackSteerId =
+              errorCode(err) === "turn_already_active" && tempTurnId
+                ? convertLocalSendToSteer(targetThreadId, tempTurnId, text.trim())
+                : undefined;
             if (tempTurnId) {
-              // The send failed: it is no longer a steer candidate (a retry must not be ambiguous).
-              settleParkedSend(tempTurnId);
               useThreadStreamStore
                 .getState()
                 .removeOptimisticTurn(targetThreadId, tempTurnId);
@@ -292,7 +297,7 @@ export function useThreadSend({
             // auto-merge & send as soon as the slot frees — never toast 409!
             if (errorCode(err) === "turn_already_active") {
               const trimmed = text.trim();
-              const queueId = newId();
+              const queueId = fallbackSteerId ?? newId();
               const turnId = activeTurnId;
               const baseline = turnId
                 ? (
@@ -321,6 +326,8 @@ export function useThreadSend({
                 { threadId: targetThreadId, text: trimmed, attachments: att, replyTo },
                 {
                   onSuccess: (receipt) => {
+                    // The receipt names the fallback steer: it keeps the original send's time.
+                    if (receipt?.steerId) confirmLocalSteer(queueId, receipt.steerId);
                     if (att && receipt?.steerId) {
                       useThreadStreamStore
                         .getState()
@@ -337,6 +344,8 @@ export function useThreadSend({
                     });
                   },
                   onError: (steerErr) => {
+                    // The fallback did not become a steer: release its unclaimed candidate.
+                    if (tempTurnId) settleParkedSend(tempTurnId);
                     // Turn is closing/draining its stdin: keep it queued locally so it
                     // auto-merges with any other queued messages and sends once idle.
                     if (

@@ -41,7 +41,7 @@ export async function buildAppCss() {
   return compiler.build(scanner.scan());
 }
 
-export async function mountChat(browser, { script, css, width = 1440, height = 900, reducedMotion = "no-preference", onSend }) {
+export async function mountChat(browser, { script, css, width = 1440, height = 900, reducedMotion = "no-preference", onSend, onSteer }) {
   // One context per mount, so a second tab shares this origin's IndexedDB and mocked routes.
   const context = await browser.newContext({ viewport: { width, height }, reducedMotion });
   const page = await context.newPage();
@@ -60,6 +60,7 @@ export async function mountChat(browser, { script, css, width = 1440, height = 9
     if (url.pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
     if (url.pathname === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role: "owner", name: "Me" } });
     if (onSend && route.request().method() === "POST" && /\/api\/threads\/[^/]+\/turns$/.test(url.pathname)) return onSend(route);
+    if (onSteer && route.request().method() === "POST" && /\/api\/threads\/[^/]+\/steer$/.test(url.pathname)) return onSteer(route);
     return route.fulfill({ json: url.pathname.endsWith("s") ? [] : {} });
   });
   await page.goto("https://fixture.invalid/");

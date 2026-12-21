@@ -9,8 +9,10 @@ import {
   registerLocalSend,
   registerLocalSteer,
   resetLocalSends,
+  confirmLocalSteer,
   sendAgeMs,
   settleParkedSend,
+  settleUnconvertedSend,
   steerEnterKey,
 } from "./local-send-registry";
 import { useThreadStreamStore } from "./thread-stream-store";
@@ -523,5 +525,30 @@ describe("TON-335 review v5: sender evidence, file-only time, failed sends", () 
     claimLocalSteerByText("th-1", "st-keep", "Keep", 1_050);
     settleParkedSend("optimistic-s");
     assert.equal(sendAgeMs(steerEnterKey("st-keep")!, 1_100), 100);
+  });
+});
+
+describe("TON-355: settling a send after the view is gone", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+    resetLocalSends();
+  });
+
+  it("settleUnconvertedSend releases a parked send the view never converted", () => {
+    registerLocalSend("th-1", "optimistic-a", "Follow up.", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-a");
+    settleUnconvertedSend("optimistic-a");
+    registerLocalSteer("th-1", "retry-1", "Follow up.", 1_300);
+    claimLocalSteerByText("th-1", "st-retry", "Follow up.", 1_320);
+    assert.equal(sendAgeMs(steerEnterKey("st-retry")!, 1_340), 40);
+  });
+
+  it("settleUnconvertedSend leaves a send the 409 fallback already converted", () => {
+    registerLocalSend("th-1", "optimistic-b", "Keep me.", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-b");
+    const localId = convertLocalSendToSteer("th-1", "optimistic-b", "Keep me.");
+    settleUnconvertedSend("optimistic-b");
+    confirmLocalSteer(localId, "st-fallback");
+    assert.equal(sendAgeMs(steerEnterKey("st-fallback")!, 1_060), 60);
   });
 });
