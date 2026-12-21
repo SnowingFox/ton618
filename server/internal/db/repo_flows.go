@@ -326,7 +326,7 @@ func (d *DB) CreateFlow(ctx context.Context, in NewFlow) (protocol.Flow, error) 
 	if err := applyFlowStepsTx(ctx, tx, w, id, in.Steps, false, true); err != nil {
 		return protocol.Flow{}, err
 	}
-	if err := d.commitAndSettleFlow(ctx, tx, id); err != nil {
+	if err := d.commitAndMarkFlow(ctx, tx, id); err != nil {
 		return protocol.Flow{}, fmt.Errorf("commit create flow: %w", err)
 	}
 	return d.GetFlow(ctx, in.WorkspaceID, id)
@@ -360,7 +360,7 @@ func (d *DB) ApplyFlowSpec(ctx context.Context, flowID string, title, summary *s
 	if err := applyFlowStepsTx(ctx, tx, w, flowID, steps, prune, false); err != nil {
 		return err
 	}
-	return d.commitAndSettleFlow(ctx, tx, flowID)
+	return d.commitAndMarkFlow(ctx, tx, flowID)
 }
 
 // UpdateFlow changes a flow's title, summary or state.
@@ -370,11 +370,21 @@ func (d *DB) UpdateFlow(ctx context.Context, flowID string, title, summary, stat
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var before string
+	if err := tx.QueryRow(ctx, `SELECT state FROM flows WHERE id = $1`, flowID).Scan(&before); err != nil {
+		return mapNotFound(err)
+	}
 	if err := updateFlowFieldsTx(ctx, tx, w, title, summary, state); err != nil {
 		return err
 	}
-	// A reopen with open work is recorded at once (open_work), so finishing it may close it again.
-	return d.commitAndSettleFlow(ctx, tx, flowID)
+	if state != nil && before != string(protocol.FlowStateActive) &&
+		protocol.NormalizeFlowState(*state) == protocol.FlowStateActive && w.actor.Kind != protocol.IssueActorSystem {
+		if err := recordReopenedWithOpenWorkTx(ctx, tx, w, flowID); err != nil {
+			return err
+		}
+	}
+	// A state change (reopen, close) may make the flow settle-able: mark it for the reconciler.
+	return d.commitAndMarkFlow(ctx, tx, flowID)
 }
 
 func updateFlowFieldsTx(ctx context.Context, tx pgx.Tx, w *flowEventWriter, title, summary, state *string) error {

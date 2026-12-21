@@ -436,7 +436,7 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 	if err := tx.Commit(ctx); err != nil {
 		return AnswerIssueAskResult{}, fmt.Errorf("commit answer issue ask tx: %w", err)
 	}
-	d.settleFlowsAfterIssueStatus(ctx, updated.ID, before.Status, updated.Status)
+	d.markIssueFlowsDirty(updated.ID, before.Status, updated.Status)
 
 	batch := []protocol.Issue{updated}
 	if err := d.hydrateIssues(ctx, batch); err != nil {

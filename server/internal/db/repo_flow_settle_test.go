@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -11,6 +12,10 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
+// flowSettleFixture stands in for the server's flow reconciler (TON-350 review v4): writes only
+// mark flows dirty (db.SetOnFlowDirty); reconcile() settles the marked flows the way the
+// reconciler does. Helper writes and reads reconcile first, so tests read the settled state;
+// tests that exercise the request path itself call the store directly.
 type flowSettleFixture struct {
 	t     *testing.T
 	store *db.DB
@@ -18,16 +23,81 @@ type flowSettleFixture struct {
 	bot   protocol.Thread
 	botCx context.Context
 	sfx   string
+
+	mu      sync.Mutex
+	dirty   map[string]bool
+	issues  map[string]bool
+	settled map[string][]db.FlowSettleResult
 }
 
 func newFlowSettleFixture(t *testing.T) *flowSettleFixture {
 	t.Helper()
 	store := openIssuesTestStore(t)
 	ctx := context.Background()
-	fx := &flowSettleFixture{t: t, store: store, ctx: ctx, sfx: uuid.NewString()[:6]}
+	fx := &flowSettleFixture{t: t, store: store, ctx: ctx, sfx: uuid.NewString()[:6],
+		dirty: map[string]bool{}, issues: map[string]bool{}, settled: map[string][]db.FlowSettleResult{}}
+	store.SetOnFlowDirty(func(flowID, issueID string) {
+		fx.mu.Lock()
+		defer fx.mu.Unlock()
+		if flowID != "" {
+			fx.dirty[flowID] = true
+		}
+		if issueID != "" {
+			fx.issues[issueID] = true
+		}
+	})
+	t.Cleanup(func() { store.SetOnFlowDirty(nil) })
 	fx.bot = fx.thread("Settle Bot", true, "")
 	fx.botCx = db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorBot, ID: fx.bot.ID, Name: fx.bot.Title})
 	return fx
+}
+
+// reconcile settles every marked flow (issue marks resolved to their flows), like one reconciler
+// drain; busy flows stay marked.
+func (fx *flowSettleFixture) reconcile() {
+	fx.t.Helper()
+	fx.mu.Lock()
+	issues := fx.issues
+	fx.issues = map[string]bool{}
+	fx.mu.Unlock()
+	for id := range issues {
+		ids, err := fx.store.FlowIDsForIssue(fx.ctx, id)
+		if err != nil {
+			fx.t.Fatal(err)
+		}
+		fx.mu.Lock()
+		for _, f := range ids {
+			fx.dirty[f] = true
+		}
+		fx.mu.Unlock()
+	}
+	fx.mu.Lock()
+	flows := fx.dirty
+	fx.dirty = map[string]bool{}
+	fx.mu.Unlock()
+	for id := range flows {
+		res, err := fx.store.SettleFlow(fx.ctx, id)
+		if errors.Is(err, db.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			fx.mu.Lock()
+			fx.dirty[id] = true
+			fx.mu.Unlock()
+			continue
+		}
+		if res.Changed() {
+			fx.mu.Lock()
+			fx.settled[id] = append(fx.settled[id], res)
+			fx.mu.Unlock()
+		}
+	}
+}
+
+func (fx *flowSettleFixture) marked(id string) bool {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	return fx.dirty[id] || len(fx.issues) > 0
 }
 
 func (fx *flowSettleFixture) thread(title string, captain bool, captainID string) protocol.Thread {
@@ -60,11 +130,14 @@ func (fx *flowSettleFixture) flow(title string, steps []db.FlowStepInput) protoc
 		fx.t.Fatalf("CreateFlow: %v", err)
 	}
 	fx.t.Cleanup(func() { _ = fx.store.DeleteFlow(context.Background(), f.ID) })
-	return f
+	fx.reconcile()
+	got, _ := fx.load(f.ID)
+	return got
 }
 
 func (fx *flowSettleFixture) load(id string) (protocol.Flow, map[string]protocol.FlowStep) {
 	fx.t.Helper()
+	fx.reconcile()
 	f, err := fx.store.GetFlow(fx.ctx, db.DefaultWorkspaceID, id)
 	if err != nil {
 		fx.t.Fatalf("GetFlow: %v", err)
@@ -81,10 +154,12 @@ func (fx *flowSettleFixture) setIssue(id string, st protocol.IssueStatus) {
 	if _, err := fx.store.UpdateIssueFields(fx.botCx, db.DefaultWorkspaceID, id, db.IssuePatch{Status: &st}); err != nil {
 		fx.t.Fatalf("UpdateIssueFields: %v", err)
 	}
+	fx.reconcile()
 }
 
 func (fx *flowSettleFixture) events(id string, kind protocol.FlowEventKind) []protocol.FlowEvent {
 	fx.t.Helper()
+	fx.reconcile()
 	evs, err := fx.store.ListFlowEvents(fx.ctx, id)
 	if err != nil {
 		fx.t.Fatalf("ListFlowEvents: %v", err)
@@ -100,17 +175,11 @@ func (fx *flowSettleFixture) events(id string, kind protocol.FlowEventKind) []pr
 
 // TON-350: when a linked issue closes, an open manual status on its step is dropped (the step
 // follows the issue, with a step_unpinned event); a finished pin stays; the flow closes itself once
-// every step is finished, and the settled-flow callback hears about both.
+// every step is finished. Each change reaches the reconciler as a mark.
 func TestSettleFlowDropsStalePinsAndAutoCloses(t *testing.T) {
 	fx := newFlowSettleFixture(t)
-	var mu sync.Mutex
-	settled := map[string][]db.FlowSettleResult{}
-	fx.store.SetOnFlowSettled(func(id string, res db.FlowSettleResult) {
-		mu.Lock()
-		defer mu.Unlock()
-		settled[id] = append(settled[id], res)
-	})
-	t.Cleanup(func() { fx.store.SetOnFlowSettled(nil) })
+	settled := fx.settled
+	mu := &fx.mu
 
 	ui := fx.issue("Device dialog", protocol.IssueStatusInProgress)
 	ask := fx.issue("Approve card", protocol.IssueStatusInProgress)

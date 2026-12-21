@@ -25,6 +25,7 @@ func (fx *flowSettleFixture) setStep(actor context.Context, flowID, key string, 
 	if err := fx.store.UpdateFlowStep(actor, flowID, key, p, nil, nil); err != nil {
 		fx.t.Fatalf("UpdateFlowStep %s: %v", key, err)
 	}
+	fx.reconcile()
 }
 
 func (fx *flowSettleFixture) setState(actor context.Context, flowID, state string) {
@@ -32,6 +33,7 @@ func (fx *flowSettleFixture) setState(actor context.Context, flowID, state strin
 	if err := fx.store.UpdateFlow(actor, flowID, nil, nil, &state); err != nil {
 		fx.t.Fatalf("UpdateFlow: %v", err)
 	}
+	fx.reconcile()
 }
 
 func strp(s string) *string { return &s }

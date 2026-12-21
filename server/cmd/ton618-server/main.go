@@ -449,6 +449,7 @@ func main() {
 	// TON-205/TON-350: nudge captains about flow steps that sat idle (the scheduler leader only).
 	store.SetFlowIdleWindows(db.FlowIdleWindowsFromEnv())
 	apiServer.StartFlowIdleSweep(watchCtx)
+	go apiServer.RunFlowReconciler(watchCtx) // TON-350: one flow freshness reconciler
 	if cloudSvc != nil {
 		cloudSvc.SetCallbacks(apiServer.BroadcastCloudSandbox, apiServer.BroadcastCloudSnapshot, apiServer.BroadcastCloudServiceChange)
 		apiServer.SetCloud(cloudSvc)

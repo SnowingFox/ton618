@@ -358,14 +358,15 @@ func TestSweepNudgesReadyGatesAndQuietCrewSooner(t *testing.T) {
 		}
 	}
 
-	// Work that finished behind ton618's back (a direct status fix): the sweep closes the flow.
+	// Work that finished behind ton618's back (a direct status fix): the flow reconciler's sweep
+	// closes the flow (the idle sweep only nudges).
 	exec(`UPDATE flow_steps SET status_override = 'done' WHERE flow_id = $1`, f.ID)
-	srv.SweepIdleFlowSteps(ctx, now.Add(time.Minute))
+	srv.reconcileFlowsOnce(ctx)
 	got, err := store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.State != protocol.FlowStateDone {
-		t.Fatalf("finished flow state = %s, want closed by the sweep", got.State)
+		t.Fatalf("finished flow state = %s, want closed by the reconciler", got.State)
 	}
 }

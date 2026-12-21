@@ -205,7 +205,7 @@ func (d *DB) ImportGitHubIssue(ctx context.Context, issue protocol.Issue, mayUpd
 		return protocol.Issue{}, fmt.Errorf("commit upsert github issue tx: %w", err)
 	}
 	if lookupErr == nil {
-		d.settleFlowsAfterIssueStatus(ctx, saved.ID, existing.Status, saved.Status)
+		d.markIssueFlowsDirty(saved.ID, existing.Status, saved.Status)
 	}
 
 	batch := []protocol.Issue{saved}

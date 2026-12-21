@@ -1,0 +1,276 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+)
+
+// Flow freshness (TON-350, review v4) is kept by one boring reconciler, like the Workstream status
+// reconciler (TON-342):
+//   - Request paths only mark work dirty in memory (db.SetOnFlowDirty): a flow id after a plan,
+//     step or state write, an issue id after its status changed. No database, no lock and no
+//     broadcast on the hot path, so a slow flow can never delay or fail a committed write.
+//   - ONE goroutine under the server lifetime drains the marks sequentially and sweeps every
+//     flowSweepEvery (the boot pass is the first sweep) with the lock-free candidate query.
+//   - Per flow: one short transaction (db.SettleFlow, 1s lock_timeout). A busy flow is marked
+//     again with backoff. The reconciler broadcasts after commit, on its own context.
+
+const (
+	flowSettleTimeout    = 5 * time.Second
+	flowRetryAfterBusy   = time.Second
+	flowSweepPageSize    = 200
+	flowSweepMaxPages    = 50
+	flowIssueLookupLimit = 5 * time.Second
+)
+
+// flowSweepEvery is how often the reconciler re-checks every flow (tests shorten it).
+var flowSweepEvery = 30 * time.Second
+
+type flowReconciler struct {
+	mu     sync.Mutex
+	flows  map[string]bool // dirty flow ids
+	issues map[string]bool // issues whose status changed; resolved to their flows when drained
+	order  []string        // FIFO of dirty flow ids
+	retry  map[string]time.Time
+	streak map[string]int
+	wake   chan struct{}
+	now    func() time.Time
+}
+
+func newFlowReconciler() *flowReconciler {
+	return &flowReconciler{flows: map[string]bool{}, issues: map[string]bool{}, retry: map[string]time.Time{},
+		streak: map[string]int{}, wake: make(chan struct{}, 1), now: time.Now}
+}
+
+func (s *Server) flowRec() *flowReconciler {
+	s.flowRecOnce.Do(func() { s.flowRecState = newFlowReconciler() })
+	return s.flowRecState
+}
+
+// markFlowDirty is db.SetOnFlowDirty's hook: in-memory only, never blocks.
+func (s *Server) markFlowDirty(flowID, issueID string) {
+	r := s.flowRec()
+	r.mu.Lock()
+	if id := strings.TrimSpace(flowID); id != "" && !r.flows[id] {
+		r.flows[id] = true
+		r.order = append(r.order, id)
+	}
+	if id := strings.TrimSpace(issueID); id != "" {
+		r.issues[id] = true
+	}
+	r.mu.Unlock()
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (r *flowReconciler) isDirty(flowID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.flows[flowID] || len(r.issues) > 0
+}
+
+// takeIssues pops the issue marks (cleared before they are resolved, so a new mark re-queues).
+func (r *flowReconciler) takeIssues() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, 0, len(r.issues))
+	for id := range r.issues {
+		out = append(out, id)
+		delete(r.issues, id)
+	}
+	return out
+}
+
+// takeBatch pops the dirty flows that are due, clearing each before it is processed; flows in
+// backoff stay dirty for a later batch.
+func (r *flowReconciler) takeBatch() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	var due, waiting []string
+	for _, id := range r.order {
+		if !r.flows[id] {
+			continue
+		}
+		if at, ok := r.retry[id]; ok && now.Before(at) {
+			waiting = append(waiting, id)
+			continue
+		}
+		delete(r.flows, id)
+		due = append(due, id)
+	}
+	r.order = append(r.order[:0], waiting...)
+	return due
+}
+
+// nextDue reports whether marked work is due now and, if not, when the earliest retry is.
+func (r *flowReconciler) nextDue() (due bool, at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.issues) > 0 {
+		return true, time.Time{}
+	}
+	now := r.now()
+	for _, id := range r.order {
+		if !r.flows[id] {
+			continue
+		}
+		t, backoff := r.retry[id]
+		if !backoff || !now.Before(t) {
+			return true, time.Time{}
+		}
+		if at.IsZero() || t.Before(at) {
+			at = t
+		}
+	}
+	return false, at
+}
+
+// RunFlowReconciler is the single reconciler loop (start it under watchCtx, scheduler leader or
+// not: settling is idempotent and each flow is settled under its row lock).
+func (s *Server) RunFlowReconciler(ctx context.Context) {
+	if s.db == nil {
+		return
+	}
+	r := s.flowRec()
+	nextSweep := r.now() // the boot pass is the first sweep
+	for ctx.Err() == nil {
+		if !r.now().Before(nextSweep) {
+			s.sweepFlows(ctx)
+			nextSweep = r.now().Add(flowSweepEvery)
+		}
+		s.drainFlows(ctx)
+		due, retryAt := r.nextDue()
+		if due {
+			continue
+		}
+		wait := time.Until(nextSweep)
+		if !retryAt.IsZero() && time.Until(retryAt) < wait {
+			wait = time.Until(retryAt)
+		}
+		timer := time.NewTimer(max(wait, 0))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-r.wake:
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+}
+
+// reconcileFlowsOnce runs one sweep and drains every mark (tests, and a manual catch-up).
+func (s *Server) reconcileFlowsOnce(ctx context.Context) {
+	s.sweepFlows(ctx)
+	for i := 0; i < 10; i++ {
+		if due, _ := s.flowRec().nextDue(); !due {
+			return
+		}
+		s.drainFlows(ctx)
+	}
+}
+
+// drainFlows resolves issue marks to their flows, then settles the due flows one at a time.
+func (s *Server) drainFlows(ctx context.Context) {
+	r := s.flowRec()
+	for _, issueID := range r.takeIssues() {
+		lctx, cancel := context.WithTimeout(ctx, flowIssueLookupLimit)
+		ids, err := s.db.FlowIDsForIssue(lctx, issueID)
+		cancel()
+		if err != nil {
+			if ctx.Err() == nil {
+				s.markFlowDirty("", issueID) // transient: try again on the next turn
+				log.Printf("flows: resolve issue %s: %v", issueID, err)
+			}
+			return
+		}
+		for _, id := range ids {
+			s.markFlowDirty(id, "")
+		}
+	}
+	for _, id := range r.takeBatch() {
+		if ctx.Err() != nil {
+			return
+		}
+		retry := s.reconcileFlow(ctx, id)
+		r.mu.Lock()
+		if !retry {
+			delete(r.streak, id)
+			delete(r.retry, id)
+		} else {
+			r.streak[id]++
+			delay := flowRetryAfterBusy << min(r.streak[id]-1, 5)
+			r.retry[id] = r.now().Add(min(delay, flowSweepEvery))
+			if !r.flows[id] {
+				r.flows[id] = true
+				r.order = append(r.order, id)
+			}
+		}
+		r.mu.Unlock()
+	}
+}
+
+// reconcileFlow settles one flow and broadcasts it after commit; it reports whether to retry.
+func (s *Server) reconcileFlow(ctx context.Context, id string) (retry bool) {
+	sctx, cancel := context.WithTimeout(ctx, flowSettleTimeout)
+	defer cancel()
+	res, err := s.db.SettleFlow(sctx, id)
+	if errors.Is(err, db.ErrNotFound) {
+		return false
+	}
+	if err != nil {
+		if !errors.Is(err, db.ErrFlowBusy) && ctx.Err() == nil {
+			log.Printf("flows: settle %s: %v", id, err)
+		}
+		return true
+	}
+	if res.Changed() {
+		s.broadcastSettledFlow(sctx, id)
+	}
+	return false
+}
+
+// sweepFlows pages through flows SettleFlow would change (protections applied in the query, no
+// locks) and marks them; the drain settles them.
+func (s *Server) sweepFlows(ctx context.Context) {
+	after := ""
+	for page := 0; page < flowSweepMaxPages && ctx.Err() == nil; page++ {
+		pctx, cancel := context.WithTimeout(ctx, flowSettleTimeout)
+		ids, next, err := s.db.ListUnsettledFlowIDs(pctx, after, flowSweepPageSize)
+		cancel()
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("flows: settle sweep: %v", err)
+			}
+			return
+		}
+		for _, id := range ids {
+			s.markFlowDirty(id, "")
+		}
+		if next == "" {
+			return
+		}
+		after = next
+	}
+}
+
+// broadcastSettledFlow pushes a flow the reconciler settled, on the reconciler's own context.
+func (s *Server) broadcastSettledFlow(ctx context.Context, flowID string) {
+	if s.realtimeHub == nil {
+		return
+	}
+	if f, err := s.db.GetFlowByID(ctx, flowID); err == nil {
+		if ev, ok := s.flowEvent(ctx, "flow.updated", f.WorkspaceID, f.CaptainID, f.ID, &f); ok {
+			s.realtimeHub.BroadcastWorkspaceEvent(ev)
+		}
+	}
+}

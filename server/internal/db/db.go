@@ -32,8 +32,8 @@ type DB struct {
 	flowQuietAfter atomic.Int64
 	flowReadyAfter atomic.Int64
 	flowIdleSet    atomic.Bool
-	// onFlowSettled hears about flows settled after an issue change (SetOnFlowSettled).
-	onFlowSettled atomic.Pointer[FlowSettledFunc]
+	// onFlowDirty marks flows for the server's flow reconciler (SetOnFlowDirty, TON-350).
+	onFlowDirty atomic.Pointer[FlowDirtyFunc]
 }
 
 // Open creates a pooled PostgreSQL connection and verifies connectivity. Inside a test binary it

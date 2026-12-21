@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -80,7 +79,6 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	s.settleActiveFlows(cctx)
 	flows, err := s.db.ListActiveFlowsForIdleSweep(cctx, 500)
 	if err != nil {
 		log.Printf("flows: idle sweep: %v", err)
@@ -163,40 +161,6 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 		sent++
 	}
 	return sent
-}
-
-// settleActiveFlows is the sweep's backstop for flow freshness (TON-350): it pages through flows
-// SettleFlow would change (protections applied in the query, so protected flows never crowd out
-// the rest), in case the change came through a path that does not settle (a direct database fix,
-// an older peer, a busy flow skipped earlier). It stops when ctx ends.
-func (s *Server) settleActiveFlows(ctx context.Context) {
-	after := ""
-	for page := 0; page < 50 && ctx.Err() == nil; page++ {
-		ids, next, err := s.db.ListUnsettledFlowIDs(ctx, after, 200)
-		if err != nil {
-			log.Printf("flows: settle sweep: %v", err)
-			return
-		}
-		for _, id := range ids {
-			if ctx.Err() != nil {
-				return
-			}
-			res, err := s.db.SettleFlow(ctx, id)
-			if err != nil {
-				if !errors.Is(err, db.ErrFlowBusy) && ctx.Err() == nil {
-					log.Printf("flows: settle %s: %v", id, err)
-				}
-				continue
-			}
-			if res.Changed() {
-				s.broadcastSettledFlow(id, res)
-			}
-		}
-		if next == "" {
-			return
-		}
-		after = next
-	}
 }
 
 func hasIdleStep(f protocol.Flow) bool {
