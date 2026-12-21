@@ -186,8 +186,23 @@ func TestWorkstreamOwnerlessPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	token, err := f.authn.IssueTurnTokenForUser(f.ctx, ws, f.editor.ID, room.ID, "turn-"+randomHex(4), "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := f.do(token, ws, "GET", "/api/issues/"+room.Issue.ID, nil); r.Code != 200 {
+		t.Fatalf("active turn before owner removal: %d %s", r.Code, r.Body)
+	}
 	if _, err := f.store.Pool().Exec(f.ctx, "DELETE FROM users WHERE id=$1", f.creator.ID); err != nil {
 		t.Fatal(err)
+	}
+	if code, err := f.store.WorkstreamIssueCode(f.ctx, ws, room.ID); !errors.Is(err, db.ErrNotFound) || code != "" {
+		t.Errorf("ownerless tracker in turn preamble: %s %v", code, err)
+	}
+	for _, method := range []string{"GET", "PATCH"} {
+		if r := f.do(token, ws, method, "/api/issues/"+room.Issue.ID, map[string]string{"title": "Turn edit"}); r.Code != 404 && r.Code != 403 {
+			t.Errorf("ownerless tracker accessible to stale turn on %s: %d", method, r.Code)
+		}
 	}
 	for _, tok := range []string{f.viewerTok, f.adminTok, f.editorTok} {
 		for _, path := range []string{"/api/workstreams/" + room.ID, "/api/issues/" + room.Issue.Code, "/api/issues/" + room.Issue.ID + "/events"} {

@@ -134,6 +134,11 @@ func (s *Server) canAccessIssue(ctx context.Context, p auth.Principal, iss proto
 		if s.canAccessThread(p, capTh) {
 			return true
 		}
+		// An old turn token can outlive the private captain's owner.
+		// Assignment must not reopen the room after that owner disappears.
+		if capTh.Visibility == "private" && capTh.CreatedByUserID == "" {
+			return false
+		}
 		return p.Kind == auth.PrincipalTurn && p.ThreadID != "" && strings.TrimSpace(iss.AssignedThreadID) == p.ThreadID
 	}
 	if aid := strings.TrimSpace(iss.AssignedThreadID); aid != "" {

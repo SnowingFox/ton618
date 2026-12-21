@@ -65,7 +65,9 @@ func insertWorkstreamIssueTx(ctx context.Context, tx pgx.Tx, created protocol.Th
 // preamble's limit on recent open issues.
 func (d *DB) WorkstreamIssueCode(ctx context.Context, workspaceID, id string) (string, error) {
 	var code string
-	err := d.pool.QueryRow(ctx, `SELECT code FROM issues WHERE workspace_id=$1 AND workstream_id=$2 AND captain_id=$2`, workspaceID, id).Scan(&code)
+	err := d.pool.QueryRow(ctx, `SELECT i.code FROM issues i JOIN threads t ON t.id=i.workstream_id
+        WHERE i.workspace_id=$1 AND i.workstream_id=$2 AND i.captain_id=$2
+          AND (t.visibility <> 'private' OR t.created_by_user_id IS NOT NULL)`, workspaceID, id).Scan(&code)
 	return code, mapNotFound(err)
 }
 
