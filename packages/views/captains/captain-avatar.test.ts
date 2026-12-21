@@ -32,11 +32,12 @@ describe("defaultCaptainAvatar", () => {
 });
 
 describe("CaptainAvatar", () => {
-  test("keeps the slot, role and label", () => {
+  test("keeps the slot, role, label, and borderless surface (no inset hairline shadow)", () => {
     const html = render({ name: "Atlas", size: 32 });
     expect(html).toContain('data-slot="captain-avatar"');
     expect(html).toContain('role="img"');
     expect(html).toContain('aria-label="Atlas"');
+    expect(html).not.toContain("shadow-[inset_0_0_0_0.5px");
   });
 
   test("renders a pixel face as crisp merged rects centered in the tile", () => {

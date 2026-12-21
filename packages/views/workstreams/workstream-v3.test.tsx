@@ -6,6 +6,7 @@ import {
   CoreProvider,
   queryKeys,
   useCore,
+  usesChatLayout,
   type AuthMe,
   type ChatBlock,
   type PlatformAdapter,
@@ -17,6 +18,7 @@ import {
   type WorkstreamMember,
 } from "@ton618/core";
 import { Dialog, TooltipProvider } from "@ton618/ui";
+import { CaptainForm } from "../captains/captain-dialog";
 import { ComposerCard } from "../composer/composer-card";
 import { WebNavigationProvider } from "../navigation/web";
 import { ComposerFooterStrip } from "../thread/composer-footer-strip";
@@ -27,9 +29,12 @@ import {
   ChatCaptainColumn,
   ChatHumanMessage,
   ChatRoomContext,
+  ChatThinkingInline,
   ChatThinkingLine,
+  chatBubbleClass,
   type ChatRoom,
 } from "./chat-presentation";
+import { useWorkstreamChatRoom } from "./use-chat-room";
 import { deriveWorkstreamTurnMeta } from "./workstream-message-row";
 import { NewWorkstreamForm } from "./new-workstream-dialog";
 import { WorkstreamHeaderPeople } from "./workstream-header-people";
@@ -362,7 +367,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(html.match(/data-slot="person-face"/g)?.length).toBe(3);
   });
 
-  test("ChatHumanMessage renders your own message right-aligned with no avatar or You label, and teammate left-aligned with bottom avatar", () => {
+  test("ChatHumanMessage renders your own message right-aligned with no avatar or You label, and teammate left-aligned with borderless 24px bottom avatar", () => {
     const mineHtml = renderWithProviders(
       <ChatHumanMessage
         person={{ userId: "u-ana", name: "Ana Ruiz", isYou: true }}
@@ -372,6 +377,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
       </ChatHumanMessage>,
     );
     expect(mineHtml).toContain("justify-end");
+    expect(mineHtml).toContain("max-w-[77%]");
     expect(mineHtml).not.toContain('data-slot="person-face"');
     expect(mineHtml).not.toContain(">You<");
 
@@ -383,14 +389,18 @@ describe("Workstreams v3 polish (TON-240)", () => {
         <div>hello</div>
       </ChatHumanMessage>,
     );
-    expect(otherHtml).toContain("items-end");
+    expect(otherHtml).toContain("grid-cols-[1.5rem_minmax(0,1fr)]");
+    expect(otherHtml).toContain("gap-x-2");
+    expect(otherHtml).toContain("self-end");
+    expect(otherHtml).toContain("size-6");
+    expect(otherHtml).toContain("rounded-(--radius-inner)");
     expect(otherHtml).toContain('data-slot="person-face"');
     expect(otherHtml).toContain("Ben Okafor");
     expect(otherHtml).toContain('data-slot="chat-timestamp"');
     expect(otherHtml).toContain("opacity-0");
   });
 
-  test("ChatCaptainColumn aligns avatar at bottom, hides timestamp at rest, and shows Thinking with DotGridLoader while working", () => {
+  test("ChatCaptainColumn aligns borderless 24px avatar at bottom, hides timestamp at rest, and shows pure TextShimmer Thinking without DotGridLoader", () => {
     const room: ChatRoom = {
       members: FIVE_MEMBERS,
       viewerId: "u-ana",
@@ -402,7 +412,13 @@ describe("Workstreams v3 polish (TON-240)", () => {
         <div>Answer</div>
       </ChatCaptainColumn>,
     );
-    expect(settledHtml).toContain("items-end");
+    expect(settledHtml).toContain("grid-cols-[1.5rem_minmax(0,1fr)]");
+    expect(settledHtml).toContain("gap-x-2");
+    expect(settledHtml).toContain("self-end");
+    expect(settledHtml).toContain("size-6");
+    expect(settledHtml).toContain("rounded-(--radius-inner)");
+    expect(settledHtml).toContain("width:24px;height:24px");
+    expect(settledHtml).not.toContain("shadow-[inset_0_0_0_0.5px");
     expect(settledHtml).toContain("Billing v2");
     expect(settledHtml).toContain('data-slot="chat-timestamp"');
     expect(settledHtml).toContain("opacity-0");
@@ -413,19 +429,25 @@ describe("Workstreams v3 polish (TON-240)", () => {
       </ChatCaptainColumn>,
     );
     expect(thinkingHtml).toContain('data-slot="chat-thinking"');
+    expect(thinkingHtml).toContain('data-slot="text-shimmer"');
     expect(thinkingHtml).toContain("Thinking");
-    expect(thinkingHtml).toContain('data-slot="dot-grid-loader"');
+    expect(thinkingHtml).not.toContain('data-slot="dot-grid-loader"');
     expect(thinkingHtml).toContain("leading-5");
     expect(thinkingHtml).not.toContain("leading-none");
+
+    const inlineThinkingHtml = renderWithProviders(<ChatThinkingInline />);
+    expect(inlineThinkingHtml).toContain('data-slot="chat-thinking-inline"');
+    expect(inlineThinkingHtml).toContain('data-slot="text-shimmer"');
+    expect(inlineThinkingHtml).not.toContain('data-slot="dot-grid-loader"');
   });
 
-  test("live crew work owns the chat activity line so Thinking does not duplicate it", () => {
+  test("live crew work and live WorkGroup each own the chat activity line so Thinking does not duplicate it", () => {
     const room: ChatRoom = {
       members: FIVE_MEMBERS,
       viewerId: "u-ana",
       captain: { id: "bot-ws-1", name: "Billing v2" },
     };
-    const meta = deriveWorkstreamTurnMeta({
+    const crewMeta = deriveWorkstreamTurnMeta({
       room,
       turn: {
         status: "running",
@@ -439,11 +461,28 @@ describe("Workstreams v3 polish (TON-240)", () => {
       hasAnyErrorBlock: false,
       hasActiveCrew: true,
     });
-    expect(meta.showThinkingLine).toBe(false);
-    expect(meta.showInlineThinking).toBe(false);
+    expect(crewMeta.showThinkingLine).toBe(false);
+    expect(crewMeta.showInlineThinking).toBe(false);
+
+    const workMeta = deriveWorkstreamTurnMeta({
+      room,
+      turn: {
+        status: "running",
+        startedAt: "2026-12-20T10:39:00Z",
+        completedAt: undefined,
+      },
+      isActiveTurn: true,
+      chatHasAnswer: false,
+      machineWaking: false,
+      retrying: false,
+      hasAnyErrorBlock: false,
+      hasActiveWorkGroup: true,
+    });
+    expect(workMeta.showThinkingLine).toBe(false);
+    expect(workMeta.showInlineThinking).toBe(false);
   });
 
-  test("TurnView in workstream chat hides permanent copy/time footer and shows hover-only actions + Thinking state; personal captain is unchanged", () => {
+  test("TurnView in chat mode uses compact spacing, blue own bubble, pure TextShimmer Thinking, and non-captain thread keeps transcript layout", () => {
     const room: ChatRoom = {
       members: FIVE_MEMBERS,
       viewerId: "u-ana",
@@ -479,11 +518,16 @@ describe("Workstreams v3 polish (TON-240)", () => {
         <TurnView threadId="bot-ws-1" turn={settledTurn} blocks={answerBlocks} />
       </ChatRoomContext.Provider>,
     );
+    expect(chatHtml).toContain("gap-1.5 py-1");
+    expect(chatHtml).toContain('data-mine="true"');
+    expect(chatHtml).toContain("bg-chat-bubble-mine");
+    expect(chatHtml).toContain("text-chat-bubble-mine-foreground");
+    expect(chatHtml).toContain("px-2.5 py-1.5");
     expect(chatHtml).toContain('data-slot="chat-answer"');
     expect(chatHtml).toContain('data-slot="chat-message-actions"');
     expect(chatHtml).toContain("sm:opacity-0");
     expect(chatHtml).toContain("max-sm:hidden");
-    // No permanent copy footer under messages in workstream chat
+    // No permanent copy footer under messages in chat layout
     expect(chatHtml).not.toContain('aria-label="Copy response"');
 
     const activeTurn: TurnRecord = {
@@ -498,16 +542,285 @@ describe("Workstreams v3 polish (TON-240)", () => {
       </ChatRoomContext.Provider>,
     );
     expect(thinkingHtml).toContain('data-slot="chat-thinking"');
+    expect(thinkingHtml).toContain('data-slot="text-shimmer"');
     expect(thinkingHtml).toContain("Thinking");
-    expect(thinkingHtml).toContain('data-slot="dot-grid-loader"');
+    expect(thinkingHtml).not.toContain('data-slot="dot-grid-loader"');
 
-    // Personal captain (ChatRoomContext = null) stays completely untouched
-    const personalHtml = renderWithProviders(
-      <TurnView threadId="bot-personal-1" turn={settledTurn} blocks={answerBlocks} />,
+    // Traditional non-captain thread (ChatRoomContext = null) stays in transcript layout
+    const threadHtml = renderWithProviders(
+      <TurnView threadId="thr-worktree-1" turn={settledTurn} blocks={answerBlocks} />,
     );
-    expect(personalHtml).not.toContain('data-slot="chat-captain"');
-    expect(personalHtml).not.toContain('data-slot="chat-answer"');
-    expect(personalHtml).toContain('aria-label="Copy response"');
+    expect(threadHtml).toContain("gap-2.5 py-3");
+    expect(threadHtml).not.toContain('data-slot="chat-captain"');
+    expect(threadHtml).not.toContain('data-slot="chat-answer"');
+    expect(threadHtml).toContain('aria-label="Copy response"');
+  });
+
+  test("TON-314: all Captains (personal & workstreams) use chat layout; non-captain threads stay transcript; Chat layout toggle removed", () => {
+    const regularThread: Thread = {
+      ...PERSONAL_CAPTAIN_THREAD,
+      id: "thr-regular-1",
+      title: "Fix tests",
+      isCaptain: false,
+    };
+
+    expect(usesChatLayout(WORKSTREAM_THREAD)).toBe(true);
+    expect(usesChatLayout(PERSONAL_CAPTAIN_THREAD)).toBe(true);
+    expect(usesChatLayout(regularThread)).toBe(false);
+
+    function RoomProbe({ thread }: { thread: Thread }) {
+      const room = useWorkstreamChatRoom(thread);
+      return <div data-room={room ? room.captain.name : "none"} data-default-sender={room?.defaultSenderUserId ?? ""} />;
+    }
+
+    const personalRoomHtml = renderWithProviders(<RoomProbe thread={PERSONAL_CAPTAIN_THREAD} />);
+    expect(personalRoomHtml).toContain('data-room="Personal Captain"');
+    expect(personalRoomHtml).toContain('data-default-sender="u-ana"');
+
+    const workstreamRoomHtml = renderWithProviders(<RoomProbe thread={WORKSTREAM_THREAD} />);
+    expect(workstreamRoomHtml).toContain('data-room="Billing v2"');
+
+    const regularRoomHtml = renderWithProviders(<RoomProbe thread={regularThread} />);
+    expect(regularRoomHtml).toContain('data-room="none"');
+
+    const editCaptainHtml = renderWithProviders(
+      <Dialog open>
+        <CaptainForm captainId={PERSONAL_CAPTAIN_THREAD.id} />
+      </Dialog>,
+      [
+        [
+          queryKeys.captains.all,
+          [
+            {
+              ...WORKSTREAM_DETAIL,
+              id: PERSONAL_CAPTAIN_THREAD.id,
+              title: PERSONAL_CAPTAIN_THREAD.title,
+              captainKind: undefined,
+            },
+          ],
+        ],
+      ],
+    );
+    expect(editCaptainHtml).not.toContain("Chat layout");
+  });
+
+  test("TON-314: chat mode shows live expandable WorkGroup while running and hides ALL Worked-for rows once finished", () => {
+    const room: ChatRoom = {
+      members: FIVE_MEMBERS,
+      viewerId: "u-ana",
+      captain: { id: "bot-ws-1", name: "aaa" },
+    };
+    const toolBlocks: ChatBlock[] = [
+      {
+        id: "tool-1",
+        turnId: "turn-trace",
+        seq: 1,
+        kind: "tool_call",
+        callId: "call-1",
+        toolName: "Bash",
+        category: "shell",
+        toolKind: "shell",
+        input: { command: "bun test" },
+        status: "running",
+        startedAt: "2026-12-20T10:39:01Z",
+        createdAt: "2026-12-20T10:39:01Z",
+        updatedAt: "2026-12-20T10:39:02Z",
+      },
+    ];
+    const settledBlocks: ChatBlock[] = [
+      {
+        ...toolBlocks[0]!,
+        status: "completed",
+        completedAt: "2026-12-20T10:39:05Z",
+      } as ChatBlock,
+      {
+        id: "ans-1",
+        turnId: "turn-trace",
+        seq: 2,
+        kind: "text",
+        content: "All 8 lanes finished.",
+        streaming: false,
+        createdAt: "2026-12-20T10:39:06Z",
+        updatedAt: "2026-12-20T10:39:07Z",
+      },
+    ];
+    const baseTurn: TurnRecord = {
+      id: "turn-trace",
+      threadId: "bot-ws-1",
+      userMessage: "run checks",
+      senderUserId: "u-ana",
+      harness: "claude-code",
+      modelKey: "claude-opus-5-5",
+      routeId: "default",
+      status: "running",
+      startedAt: "2026-12-20T10:39:00Z",
+    };
+
+    // 1. Running in chat mode: shows live WorkGroup with pure TextShimmer (no DotGridLoader, no duplicate ChatThinkingLine)
+    const liveHtml = renderWithProviders(
+      <ChatRoomContext.Provider value={room}>
+        <TurnView threadId="bot-ws-1" turn={baseTurn} blocks={toolBlocks} isActiveTurn />
+      </ChatRoomContext.Provider>,
+    );
+    expect(liveHtml).toContain('data-slot="work-group"');
+    expect(liveHtml).toContain("Working");
+    expect(liveHtml).toContain('data-slot="text-shimmer"');
+    expect(liveHtml).not.toContain('data-slot="chat-thinking"');
+    expect(liveHtml).not.toContain('data-slot="dot-grid-loader"');
+
+    // 2. Finished in chat mode (completed, cancelled, server_restarted, failed): ALL Worked-for WorkGroup rows hidden
+    const finishedCases: Array<Partial<TurnRecord>> = [
+      { status: "completed", completedAt: "2026-12-20T10:39:08Z" },
+      { status: "cancelled", completedAt: "2026-12-20T10:39:08Z" },
+      {
+        status: "cancelled",
+        errorCode: "server_restarted",
+        errorMessage: "Interrupted by a server update.",
+        completedAt: "2026-12-20T10:39:08Z",
+      },
+      { status: "failed", errorMessage: "upstream timeout", completedAt: "2026-12-20T10:39:08Z" },
+    ];
+    for (const patch of finishedCases) {
+      const doneHtml = renderWithProviders(
+        <ChatRoomContext.Provider value={room}>
+          <TurnView
+            threadId="bot-ws-1"
+            turn={{ ...baseTurn, ...patch }}
+            blocks={settledBlocks}
+            isActiveTurn={false}
+          />
+        </ChatRoomContext.Provider>,
+      );
+      expect(doneHtml).not.toContain('data-slot="work-group"');
+      expect(doneHtml).not.toContain("Worked");
+      expect(doneHtml).toContain("All 8 lanes finished.");
+      // More (...) menu remains mounted so View trace stays available via ChatTraceDialog
+      expect(doneHtml).toContain('aria-label="More message actions"');
+    }
+
+    // 3. Traditional non-captain thread keeps Worked-for WorkGroup after completion
+    const transcriptDoneHtml = renderWithProviders(
+      <TurnView
+        threadId="thr-worktree-1"
+        turn={{ ...baseTurn, status: "completed", completedAt: "2026-12-20T10:39:08Z" }}
+        blocks={settledBlocks}
+        isActiveTurn={false}
+      />,
+    );
+    expect(transcriptDoneHtml).toContain('data-slot="work-group"');
+    expect(transcriptDoneHtml).toContain("Worked");
+  });
+
+  test("TON-314: mid-turn steers render chronologically outside ChatCaptainColumn without orphaned captain name or Steered mid-turn label", () => {
+    const room: ChatRoom = {
+      members: FIVE_MEMBERS,
+      viewerId: "u-ana",
+      captain: { id: "bot-ws-1", name: "aaa" },
+    };
+    const activeTurn: TurnRecord = {
+      id: "turn-steer",
+      threadId: "bot-ws-1",
+      userMessage: "Initial prompt",
+      senderUserId: "u-ana",
+      harness: "claude-code",
+      modelKey: "claude-opus-5-5",
+      routeId: "default",
+      status: "running",
+      startedAt: "2026-12-20T10:39:00Z",
+    };
+
+    // Case A (Image 5): two mid-turn steers before any captain reply while turn is active
+    const earlySteerBlocks: ChatBlock[] = [
+      {
+        id: "steer-1",
+        turnId: "turn-steer",
+        seq: 1,
+        kind: "steer",
+        text: "First mid-turn steer",
+        createdAt: "2026-12-20T10:39:05Z",
+        updatedAt: "2026-12-20T10:39:05Z",
+      },
+      {
+        id: "steer-2",
+        turnId: "turn-steer",
+        seq: 2,
+        kind: "steer",
+        text: "Second mid-turn steer",
+        createdAt: "2026-12-20T10:39:09Z",
+        updatedAt: "2026-12-20T10:39:09Z",
+      },
+    ];
+    const earlySteerHtml = renderWithProviders(
+      <ChatRoomContext.Provider value={room}>
+        <TurnView threadId="bot-ws-1" turn={activeTurn} blocks={earlySteerBlocks} isActiveTurn />
+      </ChatRoomContext.Provider>,
+    );
+    // Only ONE chat-captain column (at the bottom for Thinking), never stranded above the steers
+    expect(earlySteerHtml.match(/data-slot="chat-captain"/g)?.length).toBe(1);
+    const steer1Pos = earlySteerHtml.indexOf("First mid-turn steer");
+    const steer2Pos = earlySteerHtml.indexOf("Second mid-turn steer");
+    const captainPos = earlySteerHtml.indexOf('data-slot="chat-captain"');
+    expect(steer1Pos).toBeGreaterThan(-1);
+    expect(steer2Pos).toBeGreaterThan(steer1Pos);
+    expect(captainPos).toBeGreaterThan(steer2Pos);
+    expect(earlySteerHtml).not.toContain("Steered mid-turn");
+    expect(earlySteerHtml).toContain("bg-chat-bubble-mine");
+
+    // Case B: captain replied before steer, then replied again after steer -> two separate captain columns sandwiching the steer
+    const interleavedBlocks: ChatBlock[] = [
+      {
+        id: "txt-1",
+        turnId: "turn-steer",
+        seq: 1,
+        kind: "text",
+        content: "Part 1 response",
+        streaming: false,
+        createdAt: "2026-12-20T10:39:03Z",
+        updatedAt: "2026-12-20T10:39:04Z",
+      },
+      {
+        id: "steer-mid",
+        turnId: "turn-steer",
+        seq: 2,
+        kind: "steer",
+        text: "Change direction",
+        createdAt: "2026-12-20T10:39:05Z",
+        updatedAt: "2026-12-20T10:39:05Z",
+      },
+      {
+        id: "txt-2",
+        turnId: "turn-steer",
+        seq: 3,
+        kind: "text",
+        content: "Part 2 response",
+        streaming: false,
+        createdAt: "2026-12-20T10:39:07Z",
+        updatedAt: "2026-12-20T10:39:08Z",
+      },
+    ];
+    const interleavedHtml = renderWithProviders(
+      <ChatRoomContext.Provider value={room}>
+        <TurnView
+          threadId="bot-ws-1"
+          turn={{ ...activeTurn, status: "completed", completedAt: "2026-12-20T10:39:09Z" }}
+          blocks={interleavedBlocks}
+        />
+      </ChatRoomContext.Provider>,
+    );
+    expect(interleavedHtml.match(/data-slot="chat-captain"/g)?.length).toBe(2);
+    const part1Pos = interleavedHtml.indexOf("Part 1 response");
+    const midSteerPos = interleavedHtml.indexOf("Change direction");
+    const part2Pos = interleavedHtml.indexOf("Part 2 response");
+    expect(part1Pos).toBeGreaterThan(-1);
+    expect(midSteerPos).toBeGreaterThan(part1Pos);
+    expect(part2Pos).toBeGreaterThan(midSteerPos);
+    expect(interleavedHtml).not.toContain("Steered mid-turn");
+
+    // Own-bubble token class check
+    expect(chatBubbleClass(true)).toContain("bg-chat-bubble-mine");
+    expect(chatBubbleClass(true)).toContain("text-chat-bubble-mine-foreground");
+    expect(chatBubbleClass(true)).toContain("px-2.5 py-1.5");
+    expect(chatBubbleClass(false)).not.toContain("bg-chat-bubble-mine");
   });
 
   test("NewWorkstreamForm uses Capy single-column layout, pill primary Create workstream, and renders project name (never raw id)", () => {

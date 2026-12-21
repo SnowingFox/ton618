@@ -147,9 +147,9 @@ export function ComposerMentionChip({
 
 /** Neutral inline chip: icon + name on the text baseline, a soft hover, no link blue. */
 const CHIP_CLASS =
-  "mx-0.5 inline-flex min-w-0 max-w-[min(100%,24rem)] cursor-pointer items-center gap-1 rounded-[4px] px-0.5 align-baseline text-foreground no-underline whitespace-nowrap outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary";
+  "mx-0.5 inline-flex min-w-0 max-w-[min(100%,24rem)] cursor-pointer items-center gap-1 rounded-[4px] px-0.5 align-baseline text-foreground no-underline whitespace-nowrap outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary [[data-mine=true]_&]:text-chat-bubble-mine-foreground [[data-mine=true]_&]:hover:bg-white/15 [[data-mine=true]_&]:focus-visible:bg-white/15";
 const STATIC_CHIP_CLASS =
-  "mx-0.5 inline-flex min-w-0 max-w-[min(100%,24rem)] items-center gap-1 align-baseline text-foreground whitespace-nowrap";
+  "mx-0.5 inline-flex min-w-0 max-w-[min(100%,24rem)] items-center gap-1 align-baseline text-foreground whitespace-nowrap [[data-mine=true]_&]:text-chat-bubble-mine-foreground";
 const LABEL_CLASS = "min-w-0 self-baseline truncate";
 
 function CaptainMention({ attachment, handle, fallback }: { attachment?: TurnAttachment; handle: string; fallback: string }) {

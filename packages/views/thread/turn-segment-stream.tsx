@@ -5,7 +5,6 @@ import {
   EndOfTurnSummary,
   WorkGroup,
   buildStepGroupSummary,
-  cn,
   computeExplorationCounts,
   type ChangedFileSummary,
   type WorkGroupAggregateSummary,
@@ -13,18 +12,18 @@ import {
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import {
   WorkstreamAnswerText,
+  WorkstreamCaptainFrame,
+  deriveWorkstreamTurnMeta,
   type WorkstreamTurnMeta,
 } from "../workstreams/workstream-message-row";
+import {
+  formatChatTime,
+  formatChatTimeFull,
+  hasActiveCrewInChat,
+  type ChatPerson,
+} from "../workstreams/workstream-model";
 import { ActionCardRow } from "./action-card-row";
 import { isSilentReplyText } from "./chat-silent-turn-model";
-import { CollapsibleMessageText } from "./collapsible-message-text";
-import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
-import {
-  OutcomeCommandStatus,
-  OutcomeCommandToken,
-  isOutcomeCommand,
-  outcomeCommandGoal,
-} from "./outcome-command";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import { SubagentGroup } from "./subagent-group";
 import {
@@ -37,8 +36,8 @@ import {
   type TurnSegment,
 } from "./transcript-model";
 import { TranscriptStepList, toTranscriptStep } from "./transcript-steps";
-import { AttachmentThumbnails, InlineHighlightedText } from "./turn-attachments";
 import { TurnErrorBlock } from "./turn-error-notice";
+import { TurnLegacySteers, TurnSteerBlockRow } from "./turn-steer-row";
 
 export function buildAggregateSummary(
   blocks: readonly ChatBlock[],
@@ -88,10 +87,22 @@ export interface TurnSegmentStreamProps {
   isActiveTurn: boolean;
   tailWaiting: boolean;
   room: ChatRoom | null;
+  chatSender?: ChatPerson | null;
   chatFolded: boolean;
+  silentChatTurn?: boolean;
   chatMeta: WorkstreamTurnMeta;
   settledAbnormally: boolean;
   machineWaking: boolean;
+  hasAnyErrorBlock: boolean;
+  hasSetupPreStream: boolean;
+  setupPreStream?: React.ReactNode;
+  hasRetryingPreStream: boolean;
+  retryingStatus?: React.ReactNode;
+  cancelledNote?: string;
+  hasTurnLevelFailure: boolean;
+  failedFallback?: React.ReactNode;
+  canRetry: boolean;
+  turnFooter?: React.ReactNode;
   textSettledLong: boolean;
   startedAtMs?: number;
   durationMs?: number;
@@ -124,10 +135,22 @@ export function TurnSegmentStream({
   isActiveTurn,
   tailWaiting,
   room,
+  chatSender,
   chatFolded,
+  silentChatTurn = false,
   chatMeta,
   settledAbnormally,
   machineWaking,
+  hasAnyErrorBlock,
+  hasSetupPreStream,
+  setupPreStream,
+  hasRetryingPreStream,
+  retryingStatus,
+  cancelledNote,
+  hasTurnLevelFailure,
+  failedFallback,
+  canRetry,
+  turnFooter,
   textSettledLong,
   startedAtMs,
   durationMs,
@@ -150,6 +173,7 @@ export function TurnSegmentStream({
   return (
     <>
       {segments.map((seg, segIdx) => {
+        const isFirstSegment = segIdx === 0;
         const isLastSegment = segIdx === segments.length - 1;
         const segIsActive = isActiveTurn && isLastSegment && !tailWaiting;
         const segHasFinalAnswer = Boolean(
@@ -199,13 +223,83 @@ export function TurnSegmentStream({
           ? startedAtMs
           : seg.startedAtMs;
 
-        return (
-          <React.Fragment key={seg.id}>
+        const segHasActiveWorkGroup = Boolean(
+          room &&
+            segIsActive &&
+            !seg.finalTextBlock &&
+            seg.chunks.some((c, idx) => c.kind === "work" && idx === seg.chunks.length - 1),
+        );
+        const segHasVisiblePureText = seg.pureTextBlocks.some(
+          (b) => !(room && isSilentReplyText(b.content)),
+        );
+        const segHasVisibleLiftedText = seg.liftedTextBlocks.some(
+          (b) => !(room && isSilentReplyText(b.content)),
+        );
+        const segHasVisibleFinalText = Boolean(
+          seg.finalTextBlock && !(room && isSilentReplyText(seg.finalTextBlock.content)),
+        );
+        const segHasAnswer = Boolean(
+          segHasFinalAnswer || segHasVisiblePureText || segHasVisibleLiftedText,
+        );
+        const segMeta: WorkstreamTurnMeta =
+          room && !isLastSegment
+            ? {
+                captainWorking: false,
+                showThinkingLine: false,
+                showInlineThinking: false,
+                humanTime: chatMeta.humanTime,
+                humanTimeFull: chatMeta.humanTimeFull,
+                assistantTime:
+                  (seg.endedAtMs !== undefined
+                    ? formatChatTime(new Date(seg.endedAtMs).toISOString())
+                    : "") || chatMeta.assistantTime,
+                assistantTimeFull:
+                  (seg.endedAtMs !== undefined
+                    ? formatChatTimeFull(new Date(seg.endedAtMs).toISOString())
+                    : "") || chatMeta.assistantTimeFull,
+              }
+            : room
+              ? deriveWorkstreamTurnMeta({
+                  room,
+                  turn,
+                  isActiveTurn: segIsActive,
+                  chatHasAnswer: segHasAnswer,
+                  machineWaking: isFirstSegment && machineWaking,
+                  retrying: hasRetryingPreStream,
+                  hasAnyErrorBlock: seg.errorBlocks.length > 0 || hasAnyErrorBlock,
+                  hasActiveCrew: hasActiveCrewInChat(room, [seg]),
+                  hasActiveWorkGroup: segHasActiveWorkGroup,
+                })
+              : chatMeta;
+
+        const segHasVisibleChunks = seg.chunks.some((c) =>
+          c.kind === "work" ? (!room || segIsActive) : !chatFolded,
+        );
+        const segHasCaptainContent = Boolean(
+          (isFirstSegment && hasSetupPreStream) ||
+            (isLastSegment && hasRetryingPreStream) ||
+            segHasVisibleChunks ||
+            segHasVisiblePureText ||
+            segHasVisibleLiftedText ||
+            segHasVisibleFinalText ||
+            seg.actionCardBlocks.length > 0 ||
+            seg.endDiffBlocks.length > 0 ||
+            seg.errorBlocks.length > 0 ||
+            (isLastSegment && hasTurnLevelFailure) ||
+            (isLastSegment && Boolean(cancelledNote)) ||
+            (isLastSegment && canRetry) ||
+            segMeta.showThinkingLine,
+        );
+
+        const captainBody = (
+          <>
             {/* Chronological work & subagent waves in true creation order */}
             {seg.chunks.map((chunk, chunkIdx) => {
-              if (chatFolded) return null;
-              if (chunk.kind === "work" && room && !settledAbnormally) return null;
+              // Chat mode: live WorkGroup shows while the segment is actively running,
+              // then all "Worked for ..." WorkGroup rows hide once finished (TON-314).
+              if (chunk.kind === "work" && room && !segIsActive) return null;
               if (chunk.kind === "subagents") {
+                if (chatFolded) return null;
                 return (
                   <SubagentGroup
                     key={chunk.id}
@@ -278,8 +372,6 @@ export function TurnSegmentStream({
               return (
                 <WorkGroup
                   key={chunk.id}
-                  // Chat presentation: "Show steps" opens straight onto the steps.
-                  defaultOpen={chatFolded ? true : undefined}
                   isActive={chunkIsActive}
                   startedAtMs={chunkStartedAtMs}
                   durationMs={chunkDurationMs}
@@ -354,8 +446,8 @@ export function TurnSegmentStream({
                 >
                   <WorkstreamAnswerText
                     room={room}
-                    meta={chatMeta}
-                    isActiveTurn={isActiveTurn}
+                    meta={segMeta}
+                    isActiveTurn={segIsActive}
                     content={block.content}
                     isStreaming={Boolean(block.streaming)}
                     threadId={threadId}
@@ -380,8 +472,8 @@ export function TurnSegmentStream({
                 <AgentTranscriptEnter key={block.id} animate={false}>
                   <WorkstreamAnswerText
                     room={room}
-                    meta={chatMeta}
-                    isActiveTurn={isActiveTurn}
+                    meta={segMeta}
+                    isActiveTurn={segIsActive}
                     content={block.content}
                     isStreaming={false}
                     threadId={threadId}
@@ -404,8 +496,8 @@ export function TurnSegmentStream({
               >
                 <WorkstreamAnswerText
                   room={room}
-                  meta={chatMeta}
-                  isActiveTurn={isActiveTurn}
+                  meta={segMeta}
+                  isActiveTurn={segIsActive}
                   content={seg.finalTextBlock.content}
                   isStreaming={Boolean(seg.finalTextBlock.streaming)}
                   threadId={threadId}
@@ -476,114 +568,61 @@ export function TurnSegmentStream({
                 setupThread={setupThread}
               />
             ))}
+          </>
+        );
 
-            {/* Chronological mid-turn steer bubble: renders exactly where the agent picked it up */}
-            {seg.steerAfter &&
-              (() => {
-                const steerText = (
-                  seg.steerAfter.steerText ||
-                  seg.steerAfter.text ||
-                  ""
-                ).trim();
-                const steerCommand = isOutcomeCommand(seg.steerAfter.intent);
-                const steerAttachments = seg.steerAfter.attachments ?? [];
-                if (!steerText && steerAttachments.length === 0) return null;
-                const animateSteer =
-                  isActiveTurn && !steerKeysAtMount.has(seg.steerAfter.id);
-                const inboundSteer = resolveInboundMessage(
-                  steerText,
-                  seg.steerAfter.source,
-                  steerAttachments.some((a) => a.kind === "file"),
-                );
-                if (inboundSteer) {
-                  return (
-                    <div className="flex flex-col items-end gap-1 py-1.5">
-                      <InboundMessageBubble
-                        message={inboundSteer}
-                        className={cn("max-w-[85%]", animateSteer && "glass-rise-in")}
-                        attachments={
-                          steerAttachments.length > 0 ? (
-                            <AttachmentThumbnails attachments={steerAttachments} />
-                          ) : undefined
-                        }
-                      />
-                    </div>
-                  );
-                }
-                return (
-                  <div className="flex flex-col items-end gap-1 py-1.5">
-                    <div
-                      data-slot="turn-steer-message"
-                      className={cn(
-                        animateSteer && "glass-rise-in",
-                        "max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground",
-                      )}
-                    >
-                      {steerAttachments.length > 0 && (
-                        <AttachmentThumbnails
-                          attachments={steerAttachments}
-                          onOpenDrivePath={onOpenDrivePath}
-                        />
-                      )}
-                      {steerText && (
-                        <CollapsibleMessageText>
-                          <p className="whitespace-pre-wrap break-words">
-                            {steerCommand && <OutcomeCommandToken />}
-                            <InlineHighlightedText
-                              text={steerCommand ? outcomeCommandGoal(steerText) : steerText}
-                              attachments={steerAttachments}
-                            />
-                          </p>
-                        </CollapsibleMessageText>
-                      )}
-                    </div>
-                    {steerCommand ? (
-                      <OutcomeCommandStatus
-                        captainId={threadId}
-                        captainName={captainTitle}
-                        turnId={turn.id}
-                        steerId={seg.steerAfter.steerId}
-                        ended={turn.status === "failed" || turn.status === "cancelled"}
-                      />
-                    ) : (
-                      <span className="pr-1 text-[11px] text-muted-foreground-3">
-                        Steered mid-turn
-                      </span>
-                    )}
-                  </div>
-                );
-              })()}
+        const steerRow = seg.steerAfter ? (
+          <TurnSteerBlockRow
+            steer={seg.steerAfter}
+            threadId={threadId}
+            turnId={turn.id}
+            turnStatus={turn.status}
+            captainTitle={captainTitle}
+            isActiveTurn={isActiveTurn}
+            steerKeysAtMount={steerKeysAtMount}
+            room={room}
+            chatSender={chatSender}
+            onOpenDrivePath={onOpenDrivePath}
+          />
+        ) : null;
+
+        if (room) {
+          return (
+            <React.Fragment key={seg.id}>
+              {segHasCaptainContent && (
+                <WorkstreamCaptainFrame
+                  room={room}
+                  meta={segMeta}
+                  silent={silentChatTurn}
+                  cancelledNote={isLastSegment ? cancelledNote : undefined}
+                >
+                  {isFirstSegment && hasSetupPreStream && setupPreStream}
+                  {isLastSegment && hasRetryingPreStream && retryingStatus}
+                  {captainBody}
+                  {isLastSegment && hasTurnLevelFailure && failedFallback}
+                  {isLastSegment && canRetry && turnFooter}
+                </WorkstreamCaptainFrame>
+              )}
+              {steerRow}
+            </React.Fragment>
+          );
+        }
+
+        return (
+          <React.Fragment key={seg.id}>
+            {captainBody}
+            {steerRow}
           </React.Fragment>
         );
       })}
 
       {/* Legacy fallback when steer texts exist on turn record without steer blocks */}
       {!hasChronologicalSteers && turn.steers && turn.steers.length > 0 && (
-        <div className="flex flex-col items-end gap-2 py-1">
-          {turn.steers
-            .filter((steerText) => steerText.trim().length > 0)
-            .map((steerText, idx) => {
-              const inboundSteer = resolveInboundMessage(steerText);
-              if (inboundSteer) {
-                return (
-                  <div key={`steer-${idx}`} className="flex w-full justify-end">
-                    <InboundMessageBubble message={inboundSteer} className="max-w-[85%]" />
-                  </div>
-                );
-              }
-              return (
-                <div
-                  key={`steer-${idx}`}
-                  data-slot="turn-steer-message"
-                  className="max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
-                >
-                  <CollapsibleMessageText>
-                    <p className="whitespace-pre-wrap break-words">{steerText}</p>
-                  </CollapsibleMessageText>
-                </div>
-              );
-            })}
-        </div>
+        <TurnLegacySteers
+          steers={turn.steers}
+          room={room}
+          chatSender={chatSender}
+        />
       )}
     </>
   );

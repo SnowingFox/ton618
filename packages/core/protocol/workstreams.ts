@@ -124,14 +124,14 @@ export function isWorkstream(thread: { isCaptain?: boolean; captainKind?: string
   return Boolean(thread?.isCaptain && thread.captainKind === "workstream");
 }
 
-/** Matches server `protocol.UsesChatLayout`: workstreams and captains with chat layout enabled. */
+/** Matches server `protocol.UsesChatLayout`: every captain (personal & workstream) uses chat layout. */
 export function usesChatLayout(
   thread:
     | { isCaptain?: boolean; captainKind?: string; botConfig?: { chatLayout?: string } }
     | null
     | undefined,
 ): boolean {
-  return Boolean(thread?.isCaptain && (isWorkstream(thread) || thread.botConfig?.chatLayout === "chat"));
+  return Boolean(thread?.isCaptain);
 }
 
 /** Error codes of the workstream rules. */

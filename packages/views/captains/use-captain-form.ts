@@ -159,12 +159,6 @@ export function useCaptainForm(captainId: string | null) {
   const [prDefaultDraft, setPrDefaultDraft] = React.useState<boolean>(
     Boolean(existing?.botConfig?.prDefaultDraft),
   );
-  // Workstreams (TON-228) always use the chat layout (their runtime and crew placement follow
-  // whichever Cloud or device target is configured). Personal captains can opt into the chat layout (default off).
-  const teamCaptain = existing?.captainKind === "workstream";
-  const [chatLayout, setChatLayout] = React.useState<boolean>(
-    existing?.botConfig?.chatLayout === "chat",
-  );
   const [autoWakeOnCrewDone, setAutoWakeOnCrewDone] = React.useState<boolean>(
     existing?.botConfig?.autoWakeOnCrewDone ?? true,
   );
@@ -210,7 +204,6 @@ export function useCaptainForm(captainId: string | null) {
         setMaxConcurrentCrew(cfg.maxConcurrentCrew);
       }
       if (cfg.branchPrefix !== undefined) setBranchPrefix(cfg.branchPrefix);
-      setChatLayout(cfg.chatLayout === "chat");
       setPrDefaultDraft(Boolean(cfg.prDefaultDraft));
       setAutoWakeOnCrewDone(cfg.autoWakeOnCrewDone ?? true);
       setAutoSaveUploadsToDrive(cfg.autoSaveUploadsToDrive ?? true);
@@ -375,7 +368,9 @@ export function useCaptainForm(captainId: string | null) {
       ...(existing?.botConfig?.workstream
         ? { workstream: existing.botConfig.workstream }
         : {}),
-      chatLayout: teamCaptain || chatLayout ? "chat" : undefined,
+      ...(existing?.botConfig?.chatLayout
+        ? { chatLayout: existing.botConfig.chatLayout }
+        : {}),
       crewTargetId,
       crewMachineId,
       crewHarness: crewHarness === SAME_AS_CAPTAIN ? undefined : crewHarness,
@@ -581,9 +576,6 @@ export function useCaptainForm(captainId: string | null) {
     setMaxConcurrentCrew,
     branchPrefix,
     setBranchPrefix,
-    teamCaptain,
-    chatLayout,
-    setChatLayout,
     prDefaultDraft,
     setPrDefaultDraft,
     autoWakeOnCrewDone,
