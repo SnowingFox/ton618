@@ -66,6 +66,8 @@ function notifyResetListeners(scope: ClientStateResetScope): void {
 export function isWorkspaceScopedQuery(query: Pick<Query, "queryKey">): boolean {
   const root = query.queryKey[0];
   if (typeof root !== "string") return true;
+  // Unlike the account endpoints, whoami includes the role in the active workspace.
+  if (root === "auth" && query.queryKey[1] === "whoami") return true;
   if (NON_WORKSPACE_QUERY_ROOTS.has(root)) return false;
   // `["workspaces"]` is the user's workspace list; deeper keys hold workspace members/invites.
   if (root === "workspaces" && query.queryKey.length === 1) return false;

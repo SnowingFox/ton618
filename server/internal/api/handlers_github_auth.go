@@ -81,12 +81,18 @@ func (s *Server) kvCounters() kv.Store {
 	if s.kv != nil {
 		return s.kv
 	}
+	if s.flowState == nil {
+		return nil
+	}
 	return s.flowState
 }
 
 func (s *Server) kvValues() kv.ValueStore {
-	if vs, ok := s.kv.(kv.ValueStore); ok {
+	if vs, ok := s.kv.(kv.ValueStore); ok && vs != nil {
 		return vs
+	}
+	if s.flowState == nil {
+		return nil
 	}
 	return s.flowState
 }
@@ -309,54 +315,6 @@ type oauthState struct {
 	BindHash string `json:"bindHash"`
 }
 
-// AuthProviders is GET /api/auth/providers (public): what the sign-in page can offer.
-type AuthProviders struct {
-	GitHub        bool   `json:"github"`
-	Google        bool   `json:"google"`
-	Email         bool   `json:"email"`
-	EmailProvider string `json:"emailProvider,omitempty"`
-	// InviteEmails: this server sends email (a real mail provider), so an email invitation
-	// reaches the person; otherwise they find it when they sign in with that address (TON-197).
-	InviteEmails bool `json:"inviteEmails"`
-	// Password: username + password sign-in is on (TON618_PASSWORD_SIGNIN, testing only).
-	Password      bool `json:"password"`
-	StripeEnabled bool `json:"stripeEnabled"`
-	// BillingCheckout is how self-serve checkout works here: stripe | instant (dev only) |
-	// unavailable (no payment provider; checkout is 503 billing_unavailable).
-	BillingCheckout string `json:"billingCheckout"`
-	AppSlug         string `json:"appSlug,omitempty"`
-	InstallURL      string `json:"installUrl,omitempty"`
-	LocalMode       bool   `json:"localMode"`
-	// DevAuth: developer mock sign-in (/api/dev/auth/*) is enabled on this server.
-	DevAuth bool `json:"devAuth"`
-}
-
-func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
-	out := AuthProviders{
-		LocalMode:       s.cfg.AuthMode != "jwt",
-		Google:          s.googleOAuth != nil && s.googleOAuth.Enabled(),
-		Email:           s.otpSvc != nil,
-		Password:        s.passwordSvc != nil,
-		StripeEnabled:   s.stripe != nil && s.stripe.Enabled(),
-		BillingCheckout: s.checkoutMode(),
-		DevAuth:         s.devAuth,
-	}
-	out.InviteEmails = s.mailer != nil && s.mailer.ProviderName() != "dev_log"
-	// The mail provider is only worth naming when email sign-in is offered.
-	if out.Email && s.mailer != nil {
-		out.EmailProvider = s.mailer.ProviderName()
-	}
-	if s.github != nil {
-		if info, err := s.github.App(r.Context()); err == nil {
-			out.GitHub, out.AppSlug, out.InstallURL = true, info.Slug, info.InstallURL
-		}
-	}
-	if !out.GitHub && s.standaloneGitHubEnabled() {
-		out.GitHub = true
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 // safeReturn keeps the post-login redirect on this site: a path that starts with exactly one
 // "/". Any control character or whitespace is refused, not only CR/LF: browsers strip tab and
 // newlines from URLs (WHATWG), so "/\t/evil.example" would become "//evil.example", another
@@ -422,16 +380,15 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "github_unavailable", "GitHub sign-in is not configured on this server")
 		return
 	}
-	raw, _ := json.Marshal(oauthState{
+	st := oauthState{
 		Verifier:     verifier,
 		Return:       safeReturn(r.URL.Query().Get("return")),
 		RedirectURI:  redirectURI,
 		DesktopNonce: desktopNonce,
 		Standalone:   standalone,
-		BindHash:     s.bindOAuthBrowser(w, r, state, oauthStateTTL),
-	})
-	if err := s.kvValues().SetValue(ctx, kvOAuthPrefix+state, raw, oauthStateTTL); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+	}
+	if err := s.bindAndStoreOAuthState(ctx, w, r, kvOAuthPrefix+state, state, oauthStateTTL, func(h string) []byte { st.BindHash = h; b, _ := json.Marshal(st); return b }); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "sign-in is temporarily unavailable")
 		return
 	}
 	if r.URL.Query().Get("format") == "json" {
@@ -838,8 +795,10 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		if u, err := s.db.GetUser(ctx, p.UserID); err == nil {
 			out.Name, out.Email, out.AvatarURL, out.OnboardedAt = u.Name, u.Email, u.AvatarURL, u.OnboardedAt
-			if invs, err := s.db.ListPendingInvitationsForEmail(ctx, u.Email); err == nil {
-				out.PendingInvitationsCount = len(invs)
+			if u.EmailVerifiedAt != "" {
+				if invs, err := s.db.ListPendingInvitationsForEmail(ctx, u.Email); err == nil {
+					out.PendingInvitationsCount = len(invs)
+				}
 			}
 		}
 		if gu, err := s.db.GetGitHubUser(ctx, p.UserID); err == nil {

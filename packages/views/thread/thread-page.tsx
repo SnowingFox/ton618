@@ -140,6 +140,7 @@ function ThreadPageContent({
   const addAttachment = useComposerStore((s) => s.addAttachment);
   const removeAttachment = useComposerStore((s) => s.removeAttachment);
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
+  const clearReplyTo = useComposerStore((s) => s.clearReplyTo);
   const setActiveWorkspaceTab = useThreadWorkspaceStore((s) => s.setActiveTab);
 
   const d = useThreadDerived({ threadId, isBotRoute, detail, stream });
@@ -334,6 +335,7 @@ function ThreadPageContent({
                 <>
                   {/* Transcript + Floating Gradient & Pills + Anchored Composer */}
                   <div
+                    data-slot="conversation-column"
                     className={cn(
                       "relative flex min-w-0 flex-1 flex-col overflow-hidden",
                       threadLayout.mode === "docked" && "min-w-[420px]",
@@ -385,7 +387,6 @@ function ThreadPageContent({
                           }
                           setupView={d.setupView}
                           setupThread={d.thread}
-                          waitingThread={d.thread}
                           cloudIdleLine={
                             d.onCloud ? (
                               <SandboxIdleLine
@@ -461,6 +462,12 @@ function ThreadPageContent({
                         docks.scrollToBottomRef.current?.("smooth")
                       }
                       chatRoom={d.chatRoom}
+                      onOpenIssue={ws.handleSelectIssue}
+                      onOpenFlow={(code) => {
+                        if (!threadId) return;
+                        getWorkspacePanelStore().openFlowTab(threadId, code, d.panelDefaults);
+                        docks.openWorkspacePanel();
+                      }}
                       queuedMessages={d.queuedMessages}
                       steerQueue={steer.steerQueue}
                       onEditQueued={steer.handleEditQueued}
@@ -512,6 +519,7 @@ function ThreadPageContent({
                         if (threadId) {
                           clearDraft(threadId);
                           clearAttachments(threadId);
+                          clearReplyTo(threadId);
                         }
                       }}
                       displayUsageTotals={d.displayUsageTotals}

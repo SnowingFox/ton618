@@ -251,7 +251,11 @@ func (s *Server) handleDevAuthLogin(w http.ResponseWriter, r *http.Request) {
 		onboarded = *in.Onboarded
 	}
 	if in.Fresh {
-		suffix := randomHex(3)
+		suffix, err := secureRandomHex(3)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not generate mock account")
+			return
+		}
 		local := strings.TrimSuffix(email, "@"+config.MockEmailDomain)
 		email = ForceMockEmail(local+"+"+suffix, "")
 		if key != "" {
@@ -388,9 +392,13 @@ func (s *Server) seedDevPersona(ctx context.Context, p devPersona, u protocol.Us
 			if err != nil {
 				return "", err
 			}
+			invTok, err := secureRandomHex(24)
+			if err != nil {
+				return "", fmt.Errorf("seed invitation token: %w", err)
+			}
 			if _, err := s.db.CreateWorkspaceInvitation(ctx, db.WorkspaceInvitationRow{
 				WorkspaceID: team.ID, Email: u.Email, Role: "member", InvitedByUserID: inviter,
-				TokenHash: auth.HashSecret(randomHex(24)),
+				TokenHash: auth.HashSecret(invTok),
 			}); err != nil {
 				return "", fmt.Errorf("seed invitation: %w", err)
 			}

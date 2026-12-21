@@ -61,7 +61,7 @@ func TestSecurityHeadersOnAPIAndSPA(t *testing.T) {
 	// The app shell (SPA): the common set plus the report-only CSP, and HSTS behind the tunnel.
 	shell := get("/threads/abc", map[string]string{"X-Forwarded-Proto": "https"})
 	common(t, "spa", shell.Header())
-	if ro := shell.Header().Get("Content-Security-Policy-Report-Only"); !strings.Contains(ro, "default-src 'self'") || strings.Contains(ro, "unsafe-eval") {
+	if ro := shell.Header().Get("Content-Security-Policy-Report-Only"); !strings.Contains(ro, "default-src 'self'") || !strings.Contains(ro, "img-src 'self' data: blob: https:") || strings.Contains(ro, "unsafe-eval") {
 		t.Errorf("spa: report-only CSP = %q", ro)
 	}
 	if got := shell.Header().Get("Strict-Transport-Security"); got != "max-age=31536000; includeSubDomains" {

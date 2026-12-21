@@ -23,7 +23,10 @@ export function isOutcomeCommand(intent: TurnIntent | undefined): boolean {
  */
 export function OutcomeCommandToken(): React.JSX.Element {
   return (
-    <span data-slot="outcome-command-token" className="mr-1.5 inline-flex items-baseline gap-1 text-token-plan">
+    <span
+      data-slot="outcome-command-token"
+      className="mr-1.5 inline-flex items-baseline gap-1 text-token-plan [[data-mine=true]_&]:font-medium [[data-mine=true]_&]:text-chat-bubble-mine-foreground"
+    >
       <Target className="size-(--icon-sm) shrink-0 self-center" aria-hidden />
       /outcomes new
     </span>

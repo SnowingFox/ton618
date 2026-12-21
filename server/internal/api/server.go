@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -119,8 +120,11 @@ type Server struct {
 	github      *githubapp.Platform
 	gitHostsMu  sync.RWMutex
 	gitHosts    *githost.Registry // TON-230: GitHub first-class + GitLab / self-hosted GitLab-compatible hosts
-	googleOAuth *auth.GoogleOAuth
-	mailer      auth.Mailer
+	googleOAuth    *auth.GoogleOAuth
+	ssoOAuth       *auth.SSOOAuth
+	ssoExchSemOnce sync.Once
+	ssoExchSem     chan struct{}
+	mailer         auth.Mailer
 	otpSvc      *auth.OTPService
 	passwordSvc *auth.PasswordService // TON618_PASSWORD_SIGNIN (TON-189); nil = off
 	kv          kv.Store
@@ -269,6 +273,11 @@ func NewServer(deps Dependencies) *Server {
 	s.rateLimiter = auth.NewRateLimiter(deps.KV)
 	s.modelGateway = deps.ModelGateway
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP, Mailer, Stripe & WS thread isolation.
+	if deps.KV != nil {
+		if v := reflect.ValueOf(deps.KV); v.Kind() == reflect.Pointer && v.IsNil() {
+			deps.KV = nil
+		}
+	}
 	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
 	s.wireCloneTokenSources()
 	if s.authSvc != nil && deps.DB != nil {
@@ -290,6 +299,9 @@ func NewServer(deps Dependencies) *Server {
 			ClientID:     deps.Config.GoogleClientID,
 			ClientSecret: deps.Config.GoogleClientSecret,
 		}
+	}
+	if deps.Config.SSO.Enabled() {
+		s.ssoOAuth = auth.NewSSOOAuth(deps.Config.SSO)
 	}
 	if deps.Config.Stripe.Enabled() {
 		s.stripe = billing.NewStripeClient(deps.Config.Stripe, deps.DB)

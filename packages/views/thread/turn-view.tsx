@@ -11,6 +11,7 @@ import {
   type TurnRecord,
 } from "@ton618/core";
 import {
+  cn,
   isServerAssetSrc,
   parseDriveFileHref,
   toast,
@@ -36,6 +37,7 @@ import {
 } from "./chat-silent-turn-model";
 import { resolveInboundMessage } from "./inbound-message";
 import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./llm-error-notice";
+import { TurnRetryLine } from "./machine-turn-status";
 import { isOutcomeCommand, outcomeCommandGoal } from "./outcome-command";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import type { SetupEnvironmentView } from "./setup-environment-model";
@@ -228,7 +230,11 @@ export const TurnView = React.memo(function TurnView({
   const chatSender = React.useMemo(
     () =>
       room
-        ? resolveChatPerson(turnSenderId(turn, room.viewerId), room.members, room.viewerId)
+        ? resolveChatPerson(
+            turnSenderId(turn, room.viewerId) ?? room.defaultSenderUserId,
+            room.members,
+            room.viewerId,
+          )
         : null,
     [room, turn],
   );
@@ -508,21 +514,21 @@ export const TurnView = React.memo(function TurnView({
       Boolean(seg.finalTextBlock && !isSilentReplyText(seg.finalTextBlock.content)) ||
       seg.pureTextBlocks.some((b) => !isSilentReplyText(b.content)),
   );
-  const hasPreStreamStatus = Boolean(
+  const hasSetupPreStream = Boolean(
     machineStatus ||
       sandboxStatus ||
       ((setupRunning || setupFailedLive) && setupView) ||
       (!machineStatus && (setupFailedNote || setupStandaloneRow)) ||
-      repoWaiting ||
-      (!machineWaking && retrying),
+      repoWaiting,
   );
+  const hasRetryingPreStream = Boolean(!machineWaking && retrying);
   const silentChatTurn = isSilentCompletedChatTurn({
     room,
     turnStatus: turn.status,
     isActiveTurn,
     segments,
     steers: !hasChronologicalSteers ? turn.steers : undefined,
-    hasPreStreamStatus,
+    hasPreStreamStatus: hasSetupPreStream || hasRetryingPreStream,
     canRetry,
   });
   const chatFolded = Boolean(
@@ -541,13 +547,115 @@ export const TurnView = React.memo(function TurnView({
   const timestampLabel = formatRelativeTimeAgo(
     turn.completedAt ?? turn.startedAt,
   );
+  const cancelledNote =
+    isSettled && turn.status === "cancelled" && !canRetry
+      ? interruptedByServer
+        ? SERVER_RESTARTED_LABEL
+        : "Cancelled"
+      : undefined;
+  const hasTurnLevelFailure = turn.status === "failed" && !hasAnyErrorBlock;
+
+  const setupPreStreamNode = (
+    <TurnPreStreamStatus
+      machineStatus={machineStatus}
+      sandboxStatus={sandboxStatus}
+      setupView={setupView}
+      setupThread={setupThread}
+      setupRunning={setupRunning}
+      setupFailedLive={setupFailedLive}
+      setupFailedNote={setupFailedNote}
+      setupStandaloneRow={setupStandaloneRow}
+      repoWaiting={repoWaiting}
+      waitingForRepo={waitingForRepo}
+      machineWaking={machineWaking}
+      retrying={room ? undefined : retrying}
+    />
+  );
+  const retryingStatusNode =
+    room && hasRetryingPreStream && retrying ? <TurnRetryLine retrying={retrying} /> : null;
+  const failedFallbackNode = hasTurnLevelFailure ? (
+    <TurnFailedFallback
+      turn={turn}
+      targetId={targetId}
+      cwd={cwd}
+      isCloud={isCloud}
+      setupFailedLive={setupFailedLive}
+      setupView={setupView}
+      setupThread={setupThread}
+    />
+  ) : null;
+  const turnFooterNode = (
+    <TurnFooter
+      room={room}
+      turnStatus={turn.status}
+      isSettled={isSettled}
+      canRetry={canRetry}
+      retryingPending={editTurn.isPending}
+      onRetry={retryTurn}
+      interruptedByServer={interruptedByServer}
+      fullAssistantText={fullAssistantText}
+      timestampLabel={timestampLabel}
+      tailWaiting={tailWaiting}
+      waitingHint={waitingHint}
+    />
+  );
+
+  const segmentStream = (
+    <TurnSegmentStream
+      threadId={threadId}
+      targetId={targetId}
+      isCloud={isCloud}
+      cwd={cwd}
+      turn={turn}
+      blocks={blocks}
+      partition={partition}
+      segments={segments}
+      isActiveTurn={isActiveTurn}
+      tailWaiting={tailWaiting}
+      room={room}
+      chatSender={chatSender}
+      chatFolded={chatFolded}
+      silentChatTurn={silentChatTurn}
+      chatMeta={chatMeta}
+      settledAbnormally={settledAbnormally}
+      machineWaking={machineWaking}
+      hasAnyErrorBlock={hasAnyErrorBlock}
+      hasSetupPreStream={hasSetupPreStream}
+      setupPreStream={setupPreStreamNode}
+      hasRetryingPreStream={hasRetryingPreStream}
+      retryingStatus={retryingStatusNode}
+      cancelledNote={cancelledNote}
+      hasTurnLevelFailure={hasTurnLevelFailure}
+      failedFallback={failedFallbackNode}
+      canRetry={canRetry}
+      turnFooter={turnFooterNode}
+      textSettledLong={textSettledLong}
+      startedAtMs={startedAtMs}
+      durationMs={durationMs}
+      realOutputTokens={realOutputTokens}
+      estimatedTokens={estimatedTokens}
+      hasChronologicalSteers={hasChronologicalSteers}
+      firstWorkChunkId={firstWorkChunkId}
+      setupReadyRow={setupReadyRow}
+      setupFailedLive={setupFailedLive}
+      setupView={setupView}
+      setupThread={setupThread}
+      captainTitle={captainTitle}
+      steerKeysAtMount={steerKeysAtMount}
+      blockKeysAtMount={blockKeysAtMount}
+      onOpenDiff={onOpenDiff}
+      onUrlClick={handleUrlClick}
+      onFileClick={handleFileClick}
+      onOpenDrivePath={handleOpenDrivePath}
+    />
+  );
 
   return (
     <article
       data-slot="turn-view"
       data-turn-id={turn.id}
       id={`turn-${turn.id}`}
-      className="flex flex-col gap-2.5 py-3"
+      className={cn("flex flex-col", room ? "gap-1.5 py-1" : "gap-2.5 py-3")}
     >
       <TurnUserPrompt
         threadId={threadId}
@@ -567,96 +675,16 @@ export const TurnView = React.memo(function TurnView({
       />
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
-      <WorkstreamCaptainFrame
-        room={room}
-        meta={chatMeta}
-        silent={silentChatTurn}
-        cancelledNote={
-          isSettled && turn.status === "cancelled" && !canRetry
-            ? interruptedByServer
-              ? SERVER_RESTARTED_LABEL
-              : "Cancelled"
-            : undefined
-        }
-      >
-        <TurnPreStreamStatus
-          machineStatus={machineStatus}
-          sandboxStatus={sandboxStatus}
-          setupView={setupView}
-          setupThread={setupThread}
-          setupRunning={setupRunning}
-          setupFailedLive={setupFailedLive}
-          setupFailedNote={setupFailedNote}
-          setupStandaloneRow={setupStandaloneRow}
-          repoWaiting={repoWaiting}
-          waitingForRepo={waitingForRepo}
-          machineWaking={machineWaking}
-          retrying={retrying}
-        />
-
-        <TurnSegmentStream
-          threadId={threadId}
-          targetId={targetId}
-          isCloud={isCloud}
-          cwd={cwd}
-          turn={turn}
-          blocks={blocks}
-          partition={partition}
-          segments={segments}
-          isActiveTurn={isActiveTurn}
-          tailWaiting={tailWaiting}
-          room={room}
-          chatFolded={chatFolded}
-          chatMeta={chatMeta}
-          settledAbnormally={settledAbnormally}
-          machineWaking={machineWaking}
-          textSettledLong={textSettledLong}
-          startedAtMs={startedAtMs}
-          durationMs={durationMs}
-          realOutputTokens={realOutputTokens}
-          estimatedTokens={estimatedTokens}
-          hasChronologicalSteers={hasChronologicalSteers}
-          firstWorkChunkId={firstWorkChunkId}
-          setupReadyRow={setupReadyRow}
-          setupFailedLive={setupFailedLive}
-          setupView={setupView}
-          setupThread={setupThread}
-          captainTitle={captainTitle}
-          steerKeysAtMount={steerKeysAtMount}
-          blockKeysAtMount={blockKeysAtMount}
-          onOpenDiff={onOpenDiff}
-          onUrlClick={handleUrlClick}
-          onFileClick={handleFileClick}
-          onOpenDrivePath={handleOpenDrivePath}
-        />
-
-        {/* Turn-level error fallback if no error block exists */}
-        {turn.status === "failed" && !hasAnyErrorBlock && (
-          <TurnFailedFallback
-            turn={turn}
-            targetId={targetId}
-            cwd={cwd}
-            isCloud={isCloud}
-            setupFailedLive={setupFailedLive}
-            setupView={setupView}
-            setupThread={setupThread}
-          />
-        )}
-
-        <TurnFooter
-          room={room}
-          turnStatus={turn.status}
-          isSettled={isSettled}
-          canRetry={canRetry}
-          retryingPending={editTurn.isPending}
-          onRetry={retryTurn}
-          interruptedByServer={interruptedByServer}
-          fullAssistantText={fullAssistantText}
-          timestampLabel={timestampLabel}
-          tailWaiting={tailWaiting}
-          waitingHint={waitingHint}
-        />
-      </WorkstreamCaptainFrame>
+      {room ? (
+        segmentStream
+      ) : (
+        <WorkstreamCaptainFrame room={null} meta={chatMeta}>
+          {setupPreStreamNode}
+          {segmentStream}
+          {failedFallbackNode}
+          {turnFooterNode}
+        </WorkstreamCaptainFrame>
+      )}
     </article>
   );
 });

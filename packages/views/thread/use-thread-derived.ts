@@ -27,7 +27,7 @@ import {
   resolvePullRequestRefs,
 } from "../git/pr-refs";
 import { useWorkstreamChatRoom } from "../workstreams";
-import { summarizeActivity } from "./activity-tray";
+import { useActivitySummary } from "./activity-tray";
 import { useKeepUnreadWhileOpen } from "./keep-unread";
 import { setupEnvironmentView } from "./setup-environment-model";
 import {
@@ -296,10 +296,7 @@ export function useThreadDerived({
     () => collectThreadTasks(stream, Date.now(), turnIsStale ? rawActiveTurnId : null),
     [stream, turnIsStale, rawActiveTurnId],
   );
-  const activitySummary = React.useMemo(
-    () => summarizeActivity(threadTasks),
-    [threadTasks],
-  );
+  const activitySummary = useActivitySummary(threadTasks, thread);
   const hasActiveTasks =
     !turnIsStale &&
     (activitySummary.runningCount > 0 || activitySummary.waitingCount > 0);

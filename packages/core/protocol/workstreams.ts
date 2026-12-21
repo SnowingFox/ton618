@@ -1,6 +1,6 @@
 import type { IssueAsk, IssuePriority, IssueStatus } from "./issues";
 import type { CaptainCard } from "./fleet";
-import type { MessageSource, TurnAttachment, TurnIntent } from "./targets";
+import type { MessageSource, TurnAttachment, TurnIntent, TurnReplyRef } from "./targets";
 
 /**
  * Workstreams (TON-228): a workstream is a team captain. It is a captain thread with
@@ -46,6 +46,7 @@ export interface QueuedMessage {
   attachments?: TurnAttachment[];
   source?: MessageSource;
   intent?: TurnIntent;
+  replyTo?: TurnReplyRef;
   createdAt: string;
 }
 
@@ -142,14 +143,14 @@ export function isWorkstream(thread: { isCaptain?: boolean; captainKind?: string
   return Boolean(thread?.isCaptain && thread.captainKind === "workstream");
 }
 
-/** Matches server `protocol.UsesChatLayout`: workstreams and captains with chat layout enabled. */
+/** Matches server `protocol.UsesChatLayout`: every captain (personal & workstream) uses chat layout. */
 export function usesChatLayout(
   thread:
     | { isCaptain?: boolean; captainKind?: string; botConfig?: { chatLayout?: string } }
     | null
     | undefined,
 ): boolean {
-  return Boolean(thread?.isCaptain && (isWorkstream(thread) || thread.botConfig?.chatLayout === "chat"));
+  return Boolean(thread?.isCaptain);
 }
 
 /** Error codes of the workstream rules. */

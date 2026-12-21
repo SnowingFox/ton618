@@ -9,10 +9,45 @@ describe("sign-in layout", () => {
     expect(signInLayout(p({ github: true, google: true, email: false }))).toEqual({
       github: true,
       google: true,
+      sso: false,
+      ssoName: "SSO",
       email: false,
       password: false,
       divider: false,
       devLogNote: false,
+      empty: false,
+    });
+  });
+
+  test("SSO only and multi-provider SSO layouts", () => {
+    expect(signInLayout(p({ sso: true, ssoName: "  Company SSO  " }))).toEqual({
+      github: false,
+      google: false,
+      sso: true,
+      ssoName: "Company SSO",
+      email: false,
+      password: false,
+      divider: false,
+      devLogNote: false,
+      empty: false,
+    });
+    expect(signInLayout(p({ sso: true, ssoName: "   " }))).toMatchObject({
+      sso: true,
+      ssoName: "SSO",
+      empty: false,
+    });
+    expect(signInLayout(p({ github: true, google: true, sso: true, ssoName: "Corp ID", email: true }))).toMatchObject({
+      github: true,
+      google: true,
+      sso: true,
+      ssoName: "Corp ID",
+      divider: true,
+      empty: false,
+    });
+    expect(signInLayout(p({ sso: true, password: true }))).toMatchObject({
+      sso: true,
+      password: true,
+      divider: true,
       empty: false,
     });
   });
@@ -50,6 +85,10 @@ describe("sign-in layout", () => {
   test("provider error codes", () => {
     expect(providerSignInError("email_in_use")).toContain("already belongs");
     expect(providerSignInError("google_access_denied")).toBe("Google sign-in was cancelled.");
+    expect(providerSignInError("sso_access_denied")).toBe("SSO sign-in was cancelled.");
+    expect(providerSignInError("sso_exchange_failed")).toBe("SSO sign-in could not be completed. Try again.");
+    expect(providerSignInError("sso_not_configured")).toBe("SSO sign-in is not configured on this server.");
+    expect(providerSignInError("sso_not_allowed")).toContain("SSO allowlist");
     expect(providerSignInError("not_invited")).toBeUndefined();
   });
 });

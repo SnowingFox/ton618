@@ -84,6 +84,7 @@ type QueuedMessage struct {
 	Attachments  []TurnAttachment `json:"attachments,omitempty"`
 	Source       *MessageSource   `json:"source,omitempty"`
 	Intent       TurnIntent       `json:"intent,omitempty"`
+	ReplyTo      *TurnReplyRef    `json:"replyTo,omitempty"`
 	CreatedAt    string           `json:"createdAt"`
 }
 
@@ -168,11 +169,9 @@ const (
 // WorkstreamCloudOnlyMessage is retained for legacy error mapping (ErrWorkstreamCloudOnly).
 const WorkstreamCloudOnlyMessage = "This workstream is configured for Cloud and cannot use a device target."
 
-// UsesChatLayout reports whether th is drawn as a chat (avatars, senders): a workstream, or a
-// captain whose owner turned the chat layout on.
+// UsesChatLayout reports whether th is drawn as a chat (avatars, senders): every captain
+// (both personal captains and workstreams) uses chat presentation; non-captain threads keep
+// the transcript layout.
 func UsesChatLayout(th Thread) bool {
-	if IsWorkstream(th) {
-		return true
-	}
-	return th.IsCaptain && th.BotConfig != nil && strings.TrimSpace(th.BotConfig.ChatLayout) == ChatLayoutChat
+	return th.IsCaptain
 }

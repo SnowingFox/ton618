@@ -1,5 +1,5 @@
 import * as React from "react";
-import { X } from "lucide-react";
+import { Reply, X } from "lucide-react";
 import {
   useAuthMe,
   useWithdrawQueuedMessage,
@@ -9,9 +9,7 @@ import {
 } from "@ton618/core";
 import {
   Button,
-  DotGridLoader,
   LarkLogo,
-  TextShimmer,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -40,6 +38,8 @@ export interface ChatRoom {
   members: readonly WorkstreamMember[];
   viewerId?: string;
   captain: { id: string; name: string; avatar?: CaptainAvatarValue };
+  /** Fallback sender id for legacy single-owner captain turns without a stamped senderUserId. */
+  defaultSenderUserId?: string;
 }
 
 export const ChatRoomContext = React.createContext<ChatRoom | null>(null);
@@ -173,7 +173,7 @@ export function useChatRowReveal(): ChatRowRevealContextValue | null {
 /** A person's face for the chat column (picture or neutral glyph, never a letter tile). */
 export function ChatPersonAvatar({
   person,
-  size = 28,
+  size = 24,
   className,
 }: {
   person: ChatPerson;
@@ -214,73 +214,36 @@ export function MessageOriginMark({
   );
 }
 
-/** Capy-style "Thinking ⋮⋮" row aligned beside the captain avatar while thinking/working. */
-export function ChatThinkingLine(): React.JSX.Element {
-  return (
-    <div
-      data-slot="chat-thinking"
-      className="flex min-h-7 items-center gap-1.5 px-0.5 py-0.5 text-[13px] leading-5"
-    >
-      <TextShimmer tone="secondary" className="font-medium leading-5">
-        Thinking
-      </TextShimmer>
-      <DotGridLoader
-        shape="braille_4x4"
-        size={13}
-        label="Thinking"
-        className="text-muted-foreground-2"
-      />
-    </div>
-  );
-}
-
-/** Compact "Thinking ⋮⋮" badge beside the captain name line while streaming or running follow-up work. */
-export function ChatThinkingInline(): React.JSX.Element {
-  return (
-    <span
-      data-slot="chat-thinking-inline"
-      className="inline-flex items-center gap-1 text-caption leading-4 text-muted-foreground-2"
-    >
-      <TextShimmer tone="secondary" className="font-medium leading-4">
-        Thinking
-      </TextShimmer>
-      <DotGridLoader
-        shape="braille_4x4"
-        size={10}
-        label="Thinking"
-        className="text-muted-foreground-2"
-      />
-    </span>
-  );
-}
-
 /** The name line above a teammate's chat message: name, origin mark, hover-only timestamp. */
 function SenderLine({
   person,
   origin,
   timestamp,
   timestampTooltip,
+  timestampIso,
 }: {
   person: ChatPerson;
   origin?: { via: "lark" | "slack" | ""; where?: string };
   timestamp?: string;
   timestampTooltip?: string;
+  timestampIso?: string;
 }) {
   return (
     <div
       data-slot="chat-sender"
-      className="mb-1 flex h-4 min-w-0 items-center gap-1.5 px-0.5 text-micro"
+      className="mb-0.5 flex h-4 min-w-0 items-center gap-1.5 px-0.5 text-micro"
     >
       <span className="min-w-0 truncate font-medium text-muted-foreground-2">{person.name}</span>
       {origin && <MessageOriginMark via={origin.via} where={origin.where} />}
       {timestamp && (
-        <span
+        <time
           data-slot="chat-timestamp"
+          dateTime={timestampIso}
           title={timestampTooltip || timestamp}
-          className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 group-focus-within/chatmsg:opacity-100 group-data-[revealed=true]/chatmsg:opacity-100"
+          className="shrink-0 text-[10.5px] text-muted-foreground-2 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 group-focus-within/chatmsg:opacity-100 group-data-[revealed=true]/chatmsg:opacity-100 group-has-[[data-open=true]]/chatmsg:opacity-100"
         >
           {timestamp}
-        </span>
+        </time>
       )}
     </div>
   );
@@ -300,6 +263,8 @@ export function ChatHumanMessage({
   origin,
   timestamp,
   timestampTooltip,
+  timestampIso,
+  replyHeader,
   children,
   actions,
   reactions,
@@ -308,6 +273,8 @@ export function ChatHumanMessage({
   origin?: { via: "lark" | "slack" | ""; where?: string };
   timestamp?: string;
   timestampTooltip?: string;
+  timestampIso?: string;
+  replyHeader?: React.ReactNode;
   children: React.ReactNode;
   actions?: React.ReactNode;
   reactions?: React.ReactNode;
@@ -326,13 +293,14 @@ export function ChatHumanMessage({
       >
         <div className="flex w-full min-w-0 flex-col items-end">
           {origin?.via && (
-            <div className="mb-1 flex h-4 items-center gap-1.5 px-0.5 text-micro">
+            <div className="mb-0.5 flex h-4 items-center gap-1.5 px-0.5 text-micro">
               <MessageOriginMark via={origin.via} where={origin.where} />
             </div>
           )}
+          {replyHeader}
           <div
             data-slot="chat-bubble-anchor"
-            className="relative w-fit max-w-[88%] sm:max-w-[min(80%,560px)]"
+            className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-end"
             {...bubbleTouchProps}
           >
             {children}
@@ -350,19 +318,29 @@ export function ChatHumanMessage({
       data-slot="chat-human-message"
       data-sender={person.userId || undefined}
       data-revealed={revealed ? "true" : undefined}
-      className="group/chatmsg group/prompt flex min-w-0 items-end gap-2.5"
+      className="group/chatmsg group/prompt grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2"
     >
-      <ChatPersonAvatar person={person} size={28} />
-      <div className="flex min-w-0 flex-1 flex-col items-start">
+      <div className="col-start-2 row-start-1 min-w-0">
         <SenderLine
           person={person}
           origin={origin}
           timestamp={timestamp}
           timestampTooltip={timestampTooltip}
+          timestampIso={timestampIso}
         />
+      </div>
+      <span className="col-start-1 row-start-2 flex w-6 self-end pb-0.5">
+        <ChatPersonAvatar
+          person={person}
+          size={24}
+          className="size-6 rounded-(--radius-inner)"
+        />
+      </span>
+      <div className="col-start-2 row-start-2 flex min-w-0 flex-col items-start">
+        {replyHeader}
         <div
           data-slot="chat-bubble-anchor"
-          className="relative w-fit max-w-[88%] sm:max-w-[min(80%,560px)]"
+          className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-start"
           {...bubbleTouchProps}
         >
           {children}
@@ -377,29 +355,30 @@ export function ChatHumanMessage({
 /** The bubble style of a human chat message. */
 export function chatBubbleClass(mine: boolean): string {
   return cn(
-    "min-w-0 max-w-full rounded-2xl px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground",
-    mine ? "rounded-br-md bg-secondary" : "rounded-bl-md bg-secondary/80",
+    "w-fit min-w-0 max-w-full rounded-2xl px-2.5 py-1.5 text-[12.5px] leading-[1.55]",
+    mine
+      ? "rounded-br-md bg-chat-bubble-mine text-chat-bubble-mine-foreground"
+      : "rounded-bl-md bg-secondary/80 text-foreground",
   );
 }
 
 /**
  * The captain's side of a chat turn: bottom-aligned avatar beside a small name line and the
- * secondary answer bubble (or "Thinking ⋮⋮" while working). Hover/focus/tap reveals the time.
+ * secondary answer bubble. Hover/focus/tap reveals the time.
  */
 export function ChatCaptainColumn({
   room,
   working,
-  showInlineThinking = false,
   timestamp,
   timestampTooltip,
+  timestampIso,
   children,
 }: {
   room: ChatRoom;
   working: boolean;
-  /** Show compact "Thinking ⋮⋮" right next to the agent name line (when streaming/waking). */
-  showInlineThinking?: boolean;
   timestamp?: string;
   timestampTooltip?: string;
+  timestampIso?: string;
   children: React.ReactNode;
 }) {
   const { revealed, containerRef, bubbleTouchProps } = useTouchReveal();
@@ -414,31 +393,32 @@ export function ChatCaptainColumn({
         ref={containerRef}
         data-slot="chat-captain"
         data-revealed={revealed ? "true" : undefined}
-        className="group/chatrow flex min-w-0 items-end gap-2.5"
+        className="group/chatrow grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2"
       >
-        <span className="relative shrink-0">
+        <div className="col-start-2 row-start-1 mb-0.5 flex h-4 min-w-0 items-center gap-1.5 px-0.5 text-micro">
+          <span className="font-medium text-muted-foreground-2">{room.captain.name}</span>
+          {!working && timestamp && (
+            <time
+              data-slot="chat-timestamp"
+              dateTime={timestampIso}
+              title={timestampTooltip || timestamp}
+              className="shrink-0 text-[10.5px] text-muted-foreground-2 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatrow:opacity-100 group-focus-within/chatrow:opacity-100 group-data-[revealed=true]/chatrow:opacity-100 group-has-[[data-open=true]]/chatrow:opacity-100"
+            >
+              {timestamp}
+            </time>
+          )}
+        </div>
+        <span className="col-start-1 row-start-2 flex w-6 self-end pb-0.5">
           <CaptainAvatar
             avatar={room.captain.avatar}
             name={room.captain.name}
             seed={room.captain.id}
-            size={28}
+            size={24}
+            className="size-6 rounded-(--radius-inner)"
           />
         </span>
-        <div className="flex min-w-0 flex-1 flex-col items-start">
-          <div className="mb-1 flex h-4 items-center gap-1.5 px-0.5 text-micro">
-            <span className="font-medium text-muted-foreground-2">{room.captain.name}</span>
-            {working && showInlineThinking && <ChatThinkingInline />}
-            {!working && timestamp && (
-              <span
-                data-slot="chat-timestamp"
-                title={timestampTooltip || timestamp}
-                className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatrow:opacity-100 group-focus-within/chatrow:opacity-100 group-data-[revealed=true]/chatrow:opacity-100"
-              >
-                {timestamp}
-              </span>
-            )}
-          </div>
-          <div className="flex w-full min-w-0 flex-col gap-2">{children}</div>
+        <div className="col-start-2 row-start-2 flex w-full min-w-0 flex-col gap-1">
+          {children}
         </div>
       </div>
     </ChatRowRevealContext.Provider>
@@ -450,7 +430,7 @@ export function ChatAnswerBubble({ children }: { children: React.ReactNode }) {
   return (
     <div
       data-slot="chat-answer"
-      className="w-fit max-w-full min-w-0 rounded-2xl rounded-bl-md bg-secondary/80 px-3.5 py-2.5"
+      className="w-fit max-w-full min-w-0 rounded-2xl rounded-bl-md bg-secondary/80 px-2.5 py-1.5"
     >
       {children}
     </div>
@@ -485,7 +465,7 @@ export function QueuedMessages({
     <div
       data-slot="workstream-queue"
       aria-live="polite"
-      className="mx-auto flex w-full max-w-[740px] flex-col gap-1 px-0.5 pb-1.5"
+      className="mx-auto flex w-full max-w-[var(--conversation-width,740px)] flex-col gap-1 px-0.5 pb-1.5"
     >
       <div className="flex h-5 items-center px-1 text-micro text-muted-foreground-3">
         <span>Up next{groups.length > 1 ? ` · ${groups.length}` : ""}</span>
@@ -514,12 +494,28 @@ export function QueuedMessages({
               </div>
               {group.map((q) => (
                 <div key={q.id} className="group/queued flex min-w-0 items-start gap-1">
-                  <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-caption text-foreground/85 line-clamp-3">
-                    {stripConnectorMetadata(q.message) ||
-                      (q.attachments?.length
-                        ? `${q.attachments.length} attachment${q.attachments.length > 1 ? "s" : ""}`
-                        : "")}
-                  </p>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    {q.replyTo && (
+                      <div
+                        data-slot="queued-reply-ref"
+                        className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-3"
+                      >
+                        <Reply className="size-3 shrink-0" aria-hidden="true" />
+                        <span className="shrink-0 font-medium text-muted-foreground-2">
+                          {q.replyTo.senderName}
+                        </span>
+                        {q.replyTo.preview ? (
+                          <span className="min-w-0 truncate">{q.replyTo.preview}</span>
+                        ) : null}
+                      </div>
+                    )}
+                    <p className="min-w-0 whitespace-pre-wrap break-words text-caption text-foreground/85 line-clamp-3">
+                      {stripConnectorMetadata(q.message) ||
+                        (q.attachments?.length
+                          ? `${q.attachments.length} attachment${q.attachments.length > 1 ? "s" : ""}`
+                          : "")}
+                    </p>
+                  </div>
                   {canWithdraw && (
                     <Tooltip>
                       <TooltipTrigger

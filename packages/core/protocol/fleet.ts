@@ -13,6 +13,11 @@ export interface CaptainAvatar {
   background?: string;
 }
 
+/** A crew listing includes the exact owner decisions pending on each visible thread. */
+export interface CaptainCrewThread extends Thread {
+  pendingGateIds?: string[];
+}
+
 /** A Captain thread plus live crew telemetry for sidebar / dashboard cards. */
 export interface CaptainCard extends Thread {
   targetName?: string;
@@ -432,6 +437,8 @@ export interface RewindTurnResult {
   planMode?: boolean;
   /** The rewound message was a command (TON-176): it goes back as `/outcomes new <goal>`. */
   intent?: TurnIntent;
+  /** The rewound message replied to an earlier surviving turn (TON-316). */
+  replyTo?: import("./targets").TurnReplyRef;
 }
 
 export interface BtwQuestionInput {

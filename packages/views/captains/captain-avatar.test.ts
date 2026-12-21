@@ -5,54 +5,124 @@ import {
   CAPTAIN_BACKGROUNDS,
   CaptainAvatar,
   defaultCaptainAvatar,
-  pixelFacePalette,
 } from "./captain-avatar";
-import { PIXEL_FACE_IDS, getPixelFace } from "./pixel-faces";
+import { PIXEL_FACES, getPixelFace } from "./pixel-faces";
 
 const render = (props: React.ComponentProps<typeof CaptainAvatar>) =>
   renderToStaticMarkup(React.createElement(CaptainAvatar, props));
 
 describe("defaultCaptainAvatar", () => {
-  test("is deterministic and returns a pixel face from the palette", () => {
+  test("is deterministic and persists a compact seed without the name", () => {
     for (const seed of ["thr_01", "Atlas", "", "bot-9f2c"]) {
       const a = defaultCaptainAvatar(seed);
       expect(defaultCaptainAvatar(seed)).toEqual(a);
       expect(a.kind).toBe("pixel");
-      expect(PIXEL_FACE_IDS).toContain(a.value);
+      expect(a.value).toMatch(/^celestial:[a-f0-9]{8}$/);
+      expect(getPixelFace(a.value)?.id).toBe(a.value);
       expect(CAPTAIN_BACKGROUNDS.map((b) => b.value)).toContain(a.background!);
     }
   });
 
-  test("spreads seeds across faces", () => {
-    const faces = new Set(
-      Array.from({ length: 200 }, (_, i) => defaultCaptainAvatar(`bot-${i}`).value),
-    );
-    expect(faces.size).toBeGreaterThanOrEqual(12);
+  test("trims names, normalizes Unicode, and keeps the saved seed stable", () => {
+    expect(defaultCaptainAvatar(" Atlas ").value).toBe("celestial:734f216c");
+    expect(defaultCaptainAvatar("星河").value).toBe("celestial:87007327");
+    expect(defaultCaptainAvatar("é")).toEqual(defaultCaptainAvatar("e\u0301"));
+    expect(defaultCaptainAvatar("  ")).toEqual(defaultCaptainAvatar("captain"));
+  });
+
+  test("keeps the artwork for an already saved seed stable", () => {
+    const atlas = getPixelFace("celestial:734f216c")!;
+    expect(atlas.label).toBe("Comet");
+    expect(atlas.palette).toEqual(["#2857a9", "#5090ed", "#65e3f3", "#defeff"]);
+    expect(atlas.rows).toEqual([
+      "................",
+      "................",
+      "................",
+      "................",
+      "..........111...",
+      "........111.....",
+      ".......11..2222.",
+      ".....11.33322...",
+      "....2233333...1.",
+      "...244233..111..",
+      "..244442.11.....",
+      "..2444421...24..",
+      "...2442.........",
+      "...322..........",
+      "................",
+      "................",
+    ]);
+  });
+
+  test("recognizes only exact generated IDs", () => {
+    for (const id of ["celestial:", "celestial:123", "celestial:abcd1234extra", "celestial:zzzzzzzz"]) {
+      expect(getPixelFace(id)).toBeUndefined();
+    }
+  });
+
+  test("varies the drawing across names and reproduces it after cache eviction", () => {
+    const id = defaultCaptainAvatar("Atlas").value;
+    const atlas = getPixelFace(id)!;
+    const shapes = new Set<string>();
+    const kinds = new Set<string>();
+    for (let i = 0; i < 300; i++) {
+      const face = getPixelFace(defaultCaptainAvatar(`captain-${i}`).value)!;
+      kinds.add(face.label);
+      shapes.add(face.rows.join(""));
+      expect(face.rows).toHaveLength(16);
+      expect(face.rows.every((row) => /^\.[.1-4]{14}\.$/.test(row))).toBe(true);
+      expect(face.rows[0] + face.rows[15]).toBe(".".repeat(32));
+      expect(new Set(face.rects.map((r) => r.fill))).toEqual(new Set(face.palette));
+    }
+    expect(shapes.size).toBeGreaterThan(260);
+    expect(kinds).toEqual(new Set([
+      "Ringed giant", "Ocean world", "Desert world", "Ice world", "Volcanic world",
+      "Cratered world", "Spiral galaxy", "Barred galaxy", "Reflection nebula",
+      "Emission nebula", "Black hole", "Quasar", "Comet", "Pulsar", "Star", "Binary star",
+    ]));
+    expect(getPixelFace(id)).toEqual(atlas);
   });
 });
 
 describe("CaptainAvatar", () => {
-  test("keeps the slot, role and label", () => {
+  test("keeps the slot, role, label, and borderless surface (no inset hairline shadow)", () => {
     const html = render({ name: "Atlas", size: 32 });
     expect(html).toContain('data-slot="captain-avatar"');
     expect(html).toContain('role="img"');
     expect(html).toContain('aria-label="Atlas"');
+    expect(html).not.toContain("shadow-[inset_0_0_0_0.5px");
   });
 
-  test("renders a pixel face as crisp merged rects centered in the tile", () => {
-    const html = render({
-      avatar: { kind: "pixel", value: "visor", background: "oklch(30% 0.004 286)" },
+  test("all 16 sprites render crisp, full-color runs from chips to dialog previews", () => {
+    expect(PIXEL_FACES).toHaveLength(16);
+    for (const face of PIXEL_FACES) {
+      for (const size of [16, 24, 28, 32, 40, 72, 80]) {
+        const html = render({ avatar: { kind: "pixel", value: face.id }, name: face.label, size });
+        expect(html).toContain(`width="${size}" height="${size}" viewBox="0 0 16 16"`);
+        expect(html).toContain('shape-rendering="crispEdges"');
+        expect(html.match(/<rect /g)).toHaveLength(face.rects.length);
+        for (const color of face.palette) expect(html).toContain(`fill="${color}"`);
+        expect(html).not.toContain("inset_0_0_0_0.5px");
+      }
+    }
+  });
+
+  test("saved robot IDs and aliases render the same art as their celestial replacements", () => {
+    const legacy = {
+      visor: "black-hole", "twin-lens": "spiral-galaxy", antenna: "saturn", cyclops: "jupiter",
+      grille: "venus", monocle: "uranus", boxy: "mercury", crt: "neptune",
+      headset: "earth", sleepy: "moon", grin: "sun", glitch: "nebula",
+      mask: "mars", periscope: "comet", bolt: "pulsar", dial: "supernova",
+      smile: "sun", cat: "moon", bot: "black-hole",
+    };
+    const markup = (value: string) => render({
+      avatar: { kind: "pixel", value, background: "oklch(96% 0.003 286)" },
       name: "Atlas",
-      size: 72,
     });
-    expect(html).toContain("<svg");
-    expect(html).toContain('shape-rendering="crispEdges"');
-    // 72px tile → 6px cells → 48px art, offset 12px; visor row 0 ".######." is one 36px run.
-    expect(html).toContain('<rect x="18" y="12" width="36" height="6"');
-    const rects = html.match(/<rect /g) ?? [];
-    // One rect per run, never one per cell.
-    const cells = getPixelFace("visor")!.rows.join("").replace(/\./g, "").length;
-    expect(rects.length).toBeLessThan(cells);
+    for (const [oldId, newId] of Object.entries(legacy)) {
+      expect(getPixelFace(oldId)?.id).toBe(newId);
+      expect(markup(oldId)).toBe(markup(newId));
+    }
   });
 
   test("the seed, not the label, picks the default face", () => {
@@ -67,6 +137,24 @@ describe("CaptainAvatar", () => {
   test("unknown pixel ids fall back to a real face instead of an empty tile", () => {
     const html = render({ avatar: { kind: "pixel", value: "gone", background: "" }, name: "X" });
     expect(html).toContain("<rect");
+  });
+
+  test("persisted generated art is independent of the current name and fallback seed", () => {
+    const avatar = defaultCaptainAvatar("Atlas");
+    for (const size of [16, 24, 40, 80]) {
+      const first = render({ avatar, name: "Atlas", size });
+      const renamed = render({ avatar, name: "Orbit", seed: "new-id", size });
+      expect(renamed).toBe(first.replace('aria-label="Atlas"', 'aria-label="Orbit"'));
+      expect(renamed).toContain('shape-rendering="crispEdges"');
+    }
+  });
+
+  test("saved image values stay images without loading arbitrary external URLs", () => {
+    const image = (value: string) => render({ avatar: { kind: "image", value }, name: "Atlas" });
+    for (const src of ["/api/attachments/att-123", "data:image/png;base64,iVBORw0KGgo="]) {
+      expect(image(src)).toContain(`src="${src}"`);
+    }
+    expect(image("https://example.org/tracker")).not.toContain("<img");
   });
 
   test("legacy preset avatars still render their Lucide icon", () => {
@@ -99,23 +187,5 @@ describe("CaptainAvatar", () => {
     });
     expect(html).toContain("background:#0f172a");
     expect(html).toContain("text-white/92");
-  });
-});
-
-describe("pixelFacePalette", () => {
-  test("light ink on dark tiles, dark ink on light tiles", () => {
-    expect(pixelFacePalette("oklch(18% 0.003 286)").ink).toMatch(/^oklch\(96%/);
-    expect(pixelFacePalette("oklch(96% 0.003 286)").ink).toMatch(/^oklch\(24%/);
-  });
-
-  test("accent borrows the tile hue", () => {
-    expect(pixelFacePalette("oklch(56% 0.15 38)").accent).toMatch(/ 38\)$/);
-    expect(pixelFacePalette("oklch(84% 0.045 150)").accent).toMatch(/ 150\)$/);
-  });
-
-  test("non-oklch backgrounds fall back to a translucent ink accent", () => {
-    const p = pixelFacePalette("#0f172a");
-    expect(p.accent).toBe(p.ink);
-    expect(p.accentOpacity).toBeLessThan(1);
   });
 });

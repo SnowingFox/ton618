@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -357,7 +358,10 @@ func (d *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, userID, rem
 			OR lower(trim(email)) IN (
 				SELECT lower(trim(email)) FROM users WHERE id = $2 AND trim(email) <> ''
 				UNION
-				SELECT lower(trim(email)) FROM user_identities WHERE user_id = $2 AND trim(email) <> ''
+				SELECT lower(trim(ui.email)) FROM user_identities ui
+				JOIN users u ON u.id = ui.user_id
+				WHERE ui.user_id = $2 AND trim(ui.email) <> ''
+				  AND (ui.provider <> 'sso' OR (u.email_verified_at IS NOT NULL AND COALESCE(ui.profile->>'pendingEmail', '') = ''))
 			)
 		)`, workspaceID, userID); err != nil {
 		return fmt.Errorf("revoke removed member's invitations: %w", err)
@@ -520,7 +524,12 @@ func (d *DB) ListPendingInvitationsForEmail(ctx context.Context, email string) (
 	return out, rows.Err()
 }
 
+// ErrEmailNotVerified is returned when an operation requires proven ownership of the user's
+// email address (e.g. accepting an email-addressed workspace invitation, H-4).
+var ErrEmailNotVerified = errors.New("email address is not verified")
+
 // AcceptWorkspaceInvitation atomically marks the invitation accepted and adds userID to the workspace.
+// Requires the accepting user to hold a verified email matching the invitation (H-4).
 // Returns ErrInvitationRemovedMember when an admin removed userID at or after the invitation was
 // created (TON-267); an invitation created after the removal succeeds and clears the removal mark.
 func (d *DB) AcceptWorkspaceInvitation(ctx context.Context, invitationID, userID, userEmail string) (WorkspaceInvitationRow, error) {
@@ -533,6 +542,15 @@ func (d *DB) AcceptWorkspaceInvitation(ctx context.Context, invitationID, userID
 		return WorkspaceInvitationRow{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var storedEmail string
+	var verifiedAt *time.Time
+	if err := tx.QueryRow(ctx, `SELECT email, email_verified_at FROM users WHERE id = $1`, userID).Scan(&storedEmail, &verifiedAt); err != nil {
+		return WorkspaceInvitationRow{}, mapNotFound(err)
+	}
+	if verifiedAt == nil || !strings.EqualFold(strings.TrimSpace(storedEmail), userEmail) {
+		return WorkspaceInvitationRow{}, ErrEmailNotVerified
+	}
 
 	var wsID, email, role string
 	var createdAt time.Time
@@ -641,13 +659,17 @@ func (d *DB) GetUser(ctx context.Context, id string) (protocol.User, error) {
 }
 
 func (d *DB) GetUserByEmail(ctx context.Context, workspaceID, email string) (protocol.User, error) {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return protocol.User{}, ErrNotFound
+	}
 	return scanUser(d.pool.QueryRow(ctx, `
 		SELECT u.id, u.workspace_id, COALESCE(u.default_workspace_id, u.workspace_id), u.email, u.name, u.role, u.avatar_url, u.onboarded_at, u.email_verified_at, u.created_at
 		FROM users u
 		LEFT JOIN workspace_members m ON m.user_id = u.id AND m.workspace_id = $1
 		WHERE (u.workspace_id = $1 OR m.workspace_id = $1) AND lower(u.email) = lower($2)
 		LIMIT 1
-	`, workspaceID, strings.TrimSpace(email)))
+	`, workspaceID, email))
 }
 
 func (d *DB) GetUserByEmailGlobal(ctx context.Context, email string) (protocol.User, error) {
@@ -673,6 +695,33 @@ func (d *DB) MarkUserOnboarded(ctx context.Context, userID string) (protocol.Use
 		UPDATE users SET onboarded_at = COALESCE(onboarded_at, NOW()), updated_at = NOW()
 		WHERE id = $1
 		RETURNING `+userColumns, userID))
+}
+
+// ClaimVerifiedUserEmail atomically sets email_verified_at (and claims users.email when it was
+// previously empty on an unverified SSO account) ONLY when email_verified_at IS NULL and
+// users.email is either empty or already equals verifiedEmail case-insensitively (M-8, L-12).
+// Returns ErrEmailConflict if another user already owns verifiedEmail, ErrNotFound if the user's
+// stored email is already verified or points to a different address, or any underlying DB error.
+func (d *DB) ClaimVerifiedUserEmail(ctx context.Context, userID, verifiedEmail string) (protocol.User, error) {
+	verifiedEmail = strings.ToLower(strings.TrimSpace(verifiedEmail))
+	if verifiedEmail == "" {
+		return protocol.User{}, ErrNotFound
+	}
+	u, err := scanUser(d.pool.QueryRow(ctx, `
+		UPDATE users
+		SET email = CASE WHEN email = '' THEN $2 ELSE email END,
+			email_verified_at = NOW(),
+			updated_at = NOW()
+		WHERE id = $1 AND email_verified_at IS NULL AND (email = '' OR lower(email) = $2)
+		RETURNING `+userColumns, userID, verifiedEmail))
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return protocol.User{}, ErrEmailConflict
+		}
+		return protocol.User{}, err
+	}
+	return u, nil
 }
 
 func (d *DB) SetUserDefaultWorkspace(ctx context.Context, userID, workspaceID string) error {

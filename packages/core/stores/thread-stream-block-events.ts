@@ -437,6 +437,9 @@ export function reduceBlockEvent(
         intent:
           event.intent ??
           (existingSteer?.kind === "steer" ? existingSteer.intent : undefined),
+        replyTo:
+          event.replyTo ??
+          (existingSteer?.kind === "steer" ? existingSteer.replyTo : undefined),
         createdAt: existingSteer?.createdAt ?? ts,
         updatedAt: ts,
       };

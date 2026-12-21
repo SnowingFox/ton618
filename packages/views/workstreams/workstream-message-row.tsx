@@ -1,15 +1,20 @@
 import * as React from "react";
-import { isOptimisticTurnId, type ChatBlock, type TurnRecord } from "@ton618/core";
+import {
+  isOptimisticTurnId,
+  type ChatBlock,
+  type TurnRecord,
+  type TurnReplyRef,
+} from "@ton618/core";
 import { StreamingMarkdown } from "@ton618/ui";
 import { MaybeAnswerBubble } from "../thread/chat-answer-bubble";
 import { ChatMessageActions } from "../thread/chat-message-actions";
 import { ChatReactionChips } from "../thread/chat-reaction-chips";
 import { isSilentReplyText } from "../thread/chat-silent-turn-model";
 import { OutcomeCommandStatus } from "../thread/outcome-command";
+import { TurnReplyHeader } from "../thread/turn-reply-header";
 import {
   ChatCaptainColumn,
   ChatHumanMessage,
-  ChatThinkingLine,
   chatBubbleClass,
   type ChatRoom,
 } from "./chat-presentation";
@@ -25,8 +30,10 @@ export interface WorkstreamTurnMeta {
   showInlineThinking: boolean;
   humanTime?: string;
   humanTimeFull?: string;
+  humanTimeIso?: string;
   assistantTime?: string;
   assistantTimeFull?: string;
+  assistantTimeIso?: string;
 }
 
 /** Derives chat timestamps and thinking-indicator visibility for a turn in chat presentation. */
@@ -67,6 +74,7 @@ export function deriveWorkstreamTurnMeta({
     captainWorking &&
       !hasActiveCrew &&
       !showThinkingLine &&
+      !hasAnyErrorBlock &&
       !machineWaking &&
       !retrying,
   );
@@ -77,8 +85,10 @@ export function deriveWorkstreamTurnMeta({
     showInlineThinking,
     humanTime: formatChatTime(turn.startedAt) || undefined,
     humanTimeFull: formatChatTimeFull(turn.startedAt) || undefined,
+    humanTimeIso: turn.startedAt || undefined,
     assistantTime: formatChatTime(assistantIso) || undefined,
     assistantTimeFull: formatChatTimeFull(assistantIso) || undefined,
+    assistantTimeIso: assistantIso || undefined,
   };
 }
 
@@ -91,6 +101,7 @@ export function WorkstreamHumanTurnRow({
   turnId,
   turnStatus,
   text,
+  replyTo,
   readOnly,
   onEdit,
   blocks,
@@ -105,6 +116,7 @@ export function WorkstreamHumanTurnRow({
   turnId: string;
   turnStatus: TurnRecord["status"];
   text: string;
+  replyTo?: TurnReplyRef;
   readOnly: boolean;
   onEdit: () => void;
   blocks: readonly ChatBlock[];
@@ -119,12 +131,23 @@ export function WorkstreamHumanTurnRow({
       origin={origin}
       timestamp={meta.humanTime}
       timestampTooltip={meta.humanTimeFull}
+      timestampIso={meta.humanTimeIso}
+      replyHeader={
+        replyTo ? (
+          <TurnReplyHeader
+            threadId={threadId}
+            replyTo={replyTo}
+            align={person.isYou ? "end" : "start"}
+          />
+        ) : undefined
+      }
       actions={
         <ChatMessageActions
           threadId={threadId}
           turnId={turnId}
           messageKey="user"
           text={text}
+          senderName={person.name}
           isMine={person.isYou}
           readOnly={locked}
           onEdit={onEdit}
@@ -132,6 +155,7 @@ export function WorkstreamHumanTurnRow({
           captainName={captainName}
           timestamp={meta.humanTime}
           timestampTooltip={meta.humanTimeFull}
+          timestampIso={meta.humanTimeIso}
           showTimestamp={person.isYou}
         />
       }
@@ -149,6 +173,7 @@ export function WorkstreamHumanTurnRow({
     >
       <div
         data-slot="user-message"
+        data-mine={person.isYou ? "true" : undefined}
         onDoubleClick={locked || !person.isYou ? undefined : onEdit}
         className={chatBubbleClass(person.isYou)}
       >
@@ -169,7 +194,7 @@ export function WorkstreamHumanTurnRow({
 
 /**
  * Assistant side of a turn: plain stream column in transcript mode, or Capy-style bottom-aligned
- * captain column (with "Thinking ⋮⋮" and hover-only timestamp) in chat mode.
+ * captain column (with hover-only timestamp) in chat mode.
  */
 export function WorkstreamCaptainFrame({
   room,
@@ -186,19 +211,18 @@ export function WorkstreamCaptainFrame({
   children: React.ReactNode;
 }): React.JSX.Element | null {
   if (!room) {
-    return <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">{children}</div>;
+    return <div className="flex flex-col gap-1.5 px-[var(--conversation-text-inset)]">{children}</div>;
   }
   if (silent) return null;
   return (
     <ChatCaptainColumn
       room={room}
       working={meta.captainWorking}
-      showInlineThinking={meta.showInlineThinking}
       timestamp={meta.assistantTime}
       timestampTooltip={meta.assistantTimeFull}
+      timestampIso={meta.assistantTimeIso}
     >
       {children}
-      {meta.showThinkingLine && <ChatThinkingLine />}
       {cancelledNote && (
         <div className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3">
           <span>{cancelledNote}</span>
@@ -249,6 +273,7 @@ export function WorkstreamAnswerText({
       captainName={captainName}
       timestamp={meta.assistantTime}
       timestampTooltip={meta.assistantTimeFull}
+      timestampIso={meta.assistantTimeIso}
     >
       <StreamingMarkdown
         content={content}
@@ -256,7 +281,7 @@ export function WorkstreamAnswerText({
         mode="full"
         onUrlClick={onUrlClick}
         onFileClick={onFileClick}
-        className="text-[13px] leading-[1.55] text-foreground"
+        className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
       />
     </MaybeAnswerBubble>
   );

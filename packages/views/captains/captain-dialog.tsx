@@ -105,7 +105,7 @@ export function CaptainForm({
           data-slot="captain-dialog-header"
           className="flex h-11 shrink-0 items-center justify-between gap-2 px-5 pt-2 max-sm:box-content max-sm:h-12 max-sm:border-b-[0.5px] max-sm:border-border-1 max-sm:px-4 max-sm:pt-[env(safe-area-inset-top)]"
         >
-          <DialogTitle className="min-w-0 truncate text-[15px] font-medium tracking-[-0.01em] text-foreground">
+          <DialogTitle className="min-w-0 truncate text-label font-medium tracking-[-0.01em] text-foreground">
             {f.isEdit ? "Edit Captain" : "New Captain"}
           </DialogTitle>
           <DialogClose
@@ -135,11 +135,7 @@ export function CaptainForm({
             data-slot="captain-dialog-hero"
             className="flex shrink-0 flex-col items-center gap-3 px-5 pt-3 pb-5 max-sm:px-4"
           >
-            <AvatarEditor
-              avatar={f.previewAvatar}
-              name={f.trimmedName}
-              onChange={f.setAvatar}
-            />
+            <AvatarEditor {...f.avatarDraft} name={f.trimmedName} />
             <Input
               autoFocus={!f.isEdit}
               value={f.name}
@@ -147,7 +143,7 @@ export function CaptainForm({
               placeholder="Captain"
               aria-label="Captain name"
               maxLength={60}
-              className="h-9 w-full rounded-none border-0 bg-transparent px-0 py-0 text-center text-[22px] font-medium tracking-[-0.015em] text-foreground shadow-none outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 placeholder:text-muted-foreground-3"
+              className="h-9 w-full rounded-none border-0 bg-transparent px-0 py-0 text-center text-base font-medium tracking-[-0.015em] text-foreground shadow-none outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 placeholder:text-muted-foreground-3"
             />
           </div>
 
@@ -398,9 +394,6 @@ export function CaptainForm({
                 onMaxConcurrentCrewChange={f.setMaxConcurrentCrew}
                 branchPrefix={f.branchPrefix}
                 onBranchPrefixChange={f.setBranchPrefix}
-                teamCaptain={f.teamCaptain}
-                chatLayout={f.chatLayout}
-                onChatLayoutChange={f.setChatLayout}
                 prDefaultDraft={f.prDefaultDraft}
                 onPrDefaultDraftChange={f.setPrDefaultDraft}
                 autoWakeOnCrewDone={f.autoWakeOnCrewDone}

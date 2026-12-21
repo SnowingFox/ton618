@@ -216,7 +216,10 @@ describe("TON-317 silent AI emoji-only reactions", () => {
     expect(html).toContain('data-slot="chat-reaction-chip"');
     expect(html).toContain("👍");
     expect(html).toContain("👍 1 (aaa)");
-    expect(html).not.toContain('data-mine="true"');
+    // Bot reaction chip is not marked mine (user bubble carries data-mine="true" from TON-314).
+    expect(html).not.toMatch(
+      /data-slot="chat-reaction-chip"[^>]*data-mine="true"|data-mine="true"[^>]*data-slot="chat-reaction-chip"/,
+    );
     // No empty captain column, no orphaned avatar, no empty answer bubble!
     expect(html).not.toContain('data-slot="chat-captain"');
     expect(html).not.toContain('data-slot="chat-answer"');
@@ -258,7 +261,7 @@ describe("TON-317 silent AI emoji-only reactions", () => {
       />,
     );
     expect(liveHtml).toContain('data-slot="chat-captain"');
-    expect(liveHtml).toContain("Thinking");
+    expect(liveHtml).toContain("Working");
 
     const answeredHtml = renderChat(
       <TurnView

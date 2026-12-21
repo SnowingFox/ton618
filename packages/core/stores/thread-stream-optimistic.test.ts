@@ -271,4 +271,54 @@ describe("replaceOptimisticTurn race protection (TON-293)", () => {
     assert.equal(state.status, "error");
     assert.equal(state.turnsById["turn-term"]?.status, "failed");
   });
+
+  it("preserves replyTo on optimistic turns, turn_started, and turn_steered blocks (TON-316)", () => {
+    const store = useThreadStreamStore.getState();
+    const replyTo = {
+      turnId: "turn-0",
+      messageKey: "assistant",
+      senderName: "aaa",
+      preview: "TON-5 冒烟测试过了",
+    };
+    const steerReplyTo = {
+      turnId: "turn-1",
+      messageKey: "user",
+      senderName: "You",
+      preview: "cool",
+    };
+
+    store.addOptimisticTurn("th-r", makeTurn({ id: "optimistic-r", threadId: "th-r", replyTo }));
+    assert.deepEqual(
+      useThreadStreamStore.getState().threads["th-r"]?.turnsById["optimistic-r"]?.replyTo,
+      replyTo,
+    );
+
+    store.applyEvent("th-r", 1, "2026-12-20T10:00:00.100Z", {
+      type: "turn_started",
+      turnId: "turn-r1",
+      userMessage: "cool",
+      replyTo,
+    });
+    store.applyEvent("th-r", 2, "2026-12-20T10:00:00.500Z", {
+      type: "turn_steered",
+      turnId: "turn-r1",
+      steerId: "st-r1",
+      text: "follow up",
+      replyTo: steerReplyTo,
+    });
+
+    store.replaceOptimisticTurn(
+      "th-r",
+      "optimistic-r",
+      makeTurn({ id: "turn-r1", threadId: "th-r", userMessage: "cool", status: "running" }),
+    );
+
+    const state = useThreadStreamStore.getState().threads["th-r"]!;
+    assert.deepEqual(state.turnsById["turn-r1"]?.replyTo, replyTo);
+    const steerBlk = state.blocksById["steer-st-r1"];
+    assert.equal(steerBlk?.kind, "steer");
+    if (steerBlk?.kind === "steer") {
+      assert.deepEqual(steerBlk.replyTo, steerReplyTo);
+    }
+  });
 });

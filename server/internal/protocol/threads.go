@@ -155,6 +155,8 @@ type Thread struct {
 	LastActivityAt string                `json:"lastActivityAt"`
 	CreatedAt      string                `json:"createdAt"`
 	UpdatedAt      string                `json:"updatedAt"`
+	// PendingGateIDs identifies the current owner decisions on a listed crew thread.
+	PendingGateIDs []string `json:"pendingGateIds,omitempty"`
 	// Waiting is the thread's soonest pending wake-up (TON-168): a timer it set, a scheduled
 	// automation or an outcome check. Nil when nothing will wake it.
 	Waiting *ThreadWaiting `json:"waiting,omitempty"`
@@ -239,6 +241,14 @@ const (
 	TurnStatusCancelled TurnStatus = "cancelled"
 )
 
+// TurnReplyRef references an earlier message in the same thread that a turn or steer replies to (TON-316).
+type TurnReplyRef struct {
+	TurnID     string `json:"turnId"`
+	MessageKey string `json:"messageKey,omitempty"`
+	SenderName string `json:"senderName"`
+	Preview    string `json:"preview"`
+}
+
 // TurnRecord matches @ton618/core/protocol TurnRecord.
 type TurnRecord struct {
 	ID        string `json:"id"`
@@ -254,6 +264,7 @@ type TurnRecord struct {
 	Attachments               []TurnAttachment `json:"attachments,omitempty"`
 	Source                    *MessageSource   `json:"source,omitempty"`
 	Intent                    TurnIntent       `json:"intent,omitempty"`
+	ReplyTo                   *TurnReplyRef    `json:"replyTo,omitempty"`
 	Harness                   HarnessID        `json:"harness"`
 	ModelKey                  string           `json:"modelKey"`
 	RouteID                   string           `json:"routeId"`
@@ -352,6 +363,8 @@ type RewindTurnResult struct {
 	// Intent is set when the rewound message was a command (TON-176), so the composer gets the
 	// command back (`/outcomes new <goal>`) rather than its plain text.
 	Intent TurnIntent `json:"intent,omitempty"`
+	// ReplyTo is set when the rewound message replied to an earlier surviving turn (TON-316).
+	ReplyTo *TurnReplyRef `json:"replyTo,omitempty"`
 }
 
 // BtwAnswer matches @ton618/core/protocol BtwAnswer returned by POST /api/threads/{id}/btw.

@@ -32,9 +32,17 @@ export function rewoundDraftText(result: Pick<RewindTurnResult, "userMessage" | 
 export function applyRewindResult(threadId: string, result: RewindTurnResult): void {
   const removed = [result.turnId, ...(result.removedTurnIds ?? [])].filter(Boolean);
   useThreadInteractionStore.getState().dropSteersForTurns(threadId, removed);
+  const composer = useComposerStore.getState();
+  const pendingReply = composer.replyToByThread[threadId];
+  if (pendingReply && removed.includes(pendingReply.turnId)) {
+    composer.clearReplyTo(threadId);
+  }
   const text = rewoundDraftText(result);
   const attachments = result.attachments ?? [];
   if (text.trim() || attachments.length > 0) {
-    useComposerStore.getState().restoreDraft(threadId, text, attachments);
+    composer.restoreDraft(threadId, text, attachments);
+  }
+  if (result.replyTo && !removed.includes(result.replyTo.turnId)) {
+    composer.setReplyTo(threadId, result.replyTo);
   }
 }

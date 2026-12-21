@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
+  SidebarScrollArea,
   applySidebarScrollFade,
   calculateSidebarScrollFade,
   SIDEBAR_SCROLL_FADE_RAMP_PX,
@@ -14,6 +17,14 @@ function styleTarget() {
 }
 
 describe("sidebar scroll fade", () => {
+  test("the native scroll viewport hides its scrollbar and accepts keyboard focus", () => {
+    const markup = renderToStaticMarkup(createElement(SidebarScrollArea, { children: "Projects" }));
+    const viewport = markup.match(/<div[^>]*data-slot="sidebar-scroll-viewport"[^>]*>/)?.[0];
+    expect(viewport).toContain("no-scrollbar");
+    expect(viewport).toContain("overflow-y-auto");
+    expect(viewport).toContain('tabindex="0"');
+  });
+
   test("keeps both fades off when content fits", () => {
     expect(
       calculateSidebarScrollFade({ scrollTop: 0, scrollHeight: 400, clientHeight: 400 }),

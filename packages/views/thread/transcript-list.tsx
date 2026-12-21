@@ -33,7 +33,6 @@ import {
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import { TurnView, type TurnViewProps } from "./turn-view";
 import { SetupEnvironmentLine } from "./setup-environment-block";
-import { WaitingLine } from "./waiting-line";
 import {
   resolveSetupAnchor,
   setupEnvironmentView,
@@ -62,7 +61,8 @@ function findTurnRow(scroller: HTMLElement, turnId: string): HTMLElement | null 
  *
  * `contain: layout` keeps a growing (streaming) turn from invalidating every other loaded turn:
  * with 190 turns loaded, pre-paint per streamed delta went from 90 ms to 6 ms per 1,500 deltas.
- * It clips nothing (unlike paint containment), and a turn has no fixed or sticky descendants.
+ * It clips nothing (unlike paint containment) and does not establish a scroll container, so
+ * `position: sticky` bubble action rails still stick against `transcript-scroll` (verified in Chrome, TON-315).
  */
 const TURN_ROW_STYLE: React.CSSProperties = { contain: "layout" };
 
@@ -181,11 +181,6 @@ export interface TranscriptListProps {
    * It never sits above the conversation.
    */
   setupView?: SetupEnvironmentView | null;
-  /**
-   * The thread, for its last line while it sleeps until a wake-up ("Waiting until 9:00 · Stop",
-   * TON-168). Absent = no waiting line.
-   */
-  waitingThread?: Pick<Thread, "id" | "waiting" | "status">;
   /** Thread for the setup line's inline fix. */
   setupThread?: Pick<Thread, "id" | "projectId" | "title">;
   /**
@@ -213,7 +208,6 @@ export function TranscriptList({
   totalTurns,
   onLoadEarlier,
   waitingForRepo,
-  waitingThread,
   setupView,
   setupThread,
   cloudIdleLine,
@@ -686,20 +680,18 @@ export function TranscriptList({
     return () => window.cancelAnimationFrame(raf);
   }, [pinnedToBottom, lastSeq, turns.length, waitingHint]);
 
-  // Content can grow OR shrink after it lays out (images loading, markdown collapsing,
-  // diagrams rendering); keep pinned cleanly on any height change via a single rAF.
+  // Keep the bottom pinned as content reflows or the composer dock changes height.
   React.useEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
     if (!el || !content || typeof ResizeObserver === "undefined") return;
-    let lastHeight = content.offsetHeight;
+    let lastHeight = content.offsetHeight - el.clientHeight;
     let pinRaf = 0;
     const observer = new ResizeObserver(() => {
-      const height = content.offsetHeight;
+      const height = content.offsetHeight - el.clientHeight;
       if (Math.abs(height - lastHeight) <= 0.5) return;
       lastHeight = height;
-      if (!pinnedRef.current || Date.now() < userScrollUntilRef.current) return;
-      if (pinRaf) return;
+      if (pinRaf || !pinnedRef.current || Date.now() < userScrollUntilRef.current) return;
       pinRaf = window.requestAnimationFrame(() => {
         pinRaf = 0;
         if (!pinnedRef.current || Date.now() < userScrollUntilRef.current) return;
@@ -709,6 +701,7 @@ export function TranscriptList({
       });
     });
     observer.observe(content);
+    observer.observe(el);
     return () => {
       observer.disconnect();
       if (pinRaf) {
@@ -797,7 +790,7 @@ export function TranscriptList({
           landed ? "opacity-100" : "opacity-0",
         )}
       >
-        <div ref={contentRef} className="mx-auto flex w-full max-w-[740px] flex-col pt-3 pb-14">
+        <div ref={contentRef} className="mx-auto flex w-full max-w-[var(--conversation-width,740px)] flex-col pt-3 pb-14">
           {turns.length === 0 ? (
             standaloneSetup ?? (
               <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">
@@ -871,8 +864,6 @@ export function TranscriptList({
               {!threadBusy && cloudIdleLine && (
                 <div className="px-[var(--conversation-text-inset)] pt-1">{cloudIdleLine}</div>
               )}
-              {/* The thread sleeps until a wake-up: its last line says until when, with Stop */}
-              {!threadBusy && waitingThread && <WaitingLine thread={waitingThread} className="mt-1" />}
             </>
           )}
         </div>

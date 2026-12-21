@@ -1,3 +1,4 @@
+import * as React from "react";
 import { UserRound } from "lucide-react";
 import { cn } from "@ton618/ui";
 
@@ -44,8 +45,20 @@ export function PersonAvatar({
   seed?: string;
   className?: string;
 }) {
-  if (url) {
-    return <img src={url} alt="" width={size} height={size} className={cn("shrink-0 rounded-full object-cover", className)} style={{ width: size, height: size }} />;
+  const [failedUrl, setFailedUrl] = React.useState<string | null>(null);
+  if (url && failedUrl !== url) {
+    return (
+      <img
+        src={url}
+        alt=""
+        width={size}
+        height={size}
+        referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(url)}
+        className={cn("shrink-0 rounded-full object-cover", className)}
+        style={{ width: size, height: size }}
+      />
+    );
   }
   if (seed) {
     const tint = personFaceTint(seed);

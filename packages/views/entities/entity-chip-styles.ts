@@ -1,7 +1,10 @@
 import type { HarnessId } from "@ton618/core";
 
+export const CHAT_CHIP_SIZE =
+  "in-data-[slot=conversation-column]:h-5 in-data-[slot=conversation-column]:py-0 in-data-[slot=conversation-column]:text-[12px] in-data-[slot=conversation-column]:leading-5 in-data-[slot=conversation-column]:[&_svg]:size-3";
+
 export const INLINE_ENTITY_CHIP_CLASS =
-  "mx-0.5 inline-flex max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1 py-0.5 align-baseline text-[inherit] leading-none font-medium text-[var(--text-link)] no-underline whitespace-nowrap outline-none transition-colors hover:bg-secondary/60 hover:underline decoration-[var(--text-link)]/50 underline-offset-3 focus-visible:ring-1 focus-visible:ring-ring/40";
+  CHAT_CHIP_SIZE + " mx-0.5 inline-flex max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1 py-0.5 align-baseline text-[inherit] leading-none font-medium text-[var(--text-link)] no-underline whitespace-nowrap outline-none transition-colors hover:bg-secondary/60 hover:underline decoration-[var(--text-link)]/50 underline-offset-3 focus-visible:ring-1 focus-visible:ring-ring/40";
 
 /**
  * Infer a `@ton618/ui` `ProviderLogo` identifier from a raw model key (and

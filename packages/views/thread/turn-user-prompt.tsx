@@ -39,6 +39,7 @@ import {
   MESSAGE_ACTION_CLASS,
   PlanToken,
 } from "./turn-attachments";
+import { TurnReplyHeader } from "./turn-reply-header";
 
 /** Quiet confirmation once a rewind put the message back in the composer. */
 export function rewoundToast(result: RewindTurnResult): void {
@@ -444,6 +445,7 @@ export function TurnUserPrompt({
           turnId={turn.id}
           turnStatus={turn.status}
           text={userMessageText}
+          replyTo={turn.replyTo}
           readOnly={readOnly}
           onEdit={startEditingUser}
           blocks={blocks}
@@ -469,10 +471,18 @@ export function TurnUserPrompt({
         </WorkstreamHumanTurnRow>
       ) : (
         <div className="flex max-w-[85%] min-w-0 flex-col items-end">
+          {turn.replyTo && (
+            <TurnReplyHeader
+              threadId={threadId}
+              replyTo={turn.replyTo}
+              align="end"
+              className="max-w-full"
+            />
+          )}
           <div
             data-slot="user-message"
             onDoubleClick={readOnly ? undefined : startEditingUser}
-            className="max-w-full rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
+            className="max-w-full rounded-2xl bg-secondary/75 px-3 py-2 text-[12.5px] leading-[1.55] text-foreground"
           >
             {turn.attachments && turn.attachments.length > 0 && (
               <AttachmentThumbnails
@@ -511,7 +521,7 @@ export function TurnUserPrompt({
             className="mt-1 flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-within:opacity-100"
           >
             {timestampLabel && (
-              <span className="mr-1 text-[11.5px] text-muted-foreground-3 tabular-nums">
+              <span className="mr-1 text-[10.5px] text-muted-foreground-2 tabular-nums">
                 {timestampLabel}
               </span>
             )}
@@ -536,7 +546,7 @@ export function TurnUserPrompt({
               {copiedUser ? (
                 <Check className="size-[13px]" />
               ) : (
-                <Copy className="size-[13px]" />
+                <Copy className="size-3" />
               )}
             </Pressable>
             {!readOnly && (

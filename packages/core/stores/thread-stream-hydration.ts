@@ -10,12 +10,27 @@ import type {
   ThreadDetail,
   TurnAttachment,
   TurnRecord,
+  TurnReplyRef,
   TurnUsage,
 } from "../protocol/targets";
 import {
   createEmptyThreadStreamState,
   type ThreadStreamState,
 } from "./thread-stream-state";
+
+function replyToEqual(
+  a: TurnReplyRef | undefined,
+  b: TurnReplyRef | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.turnId === b.turnId &&
+    (a.messageKey ?? "") === (b.messageKey ?? "") &&
+    a.senderName === b.senderName &&
+    a.preview === b.preview
+  );
+}
 
 function attachmentsDrivePathsEqual(
   a: readonly TurnAttachment[] | undefined,
@@ -44,6 +59,7 @@ function isTurnUnchanged(a: TurnRecord | undefined, b: TurnRecord): boolean {
     a.usage?.outputTokens === b.usage?.outputTokens &&
     a.usage?.totalTokens === b.usage?.totalTokens &&
     (a.steers?.length ?? 0) === (b.steers?.length ?? 0) &&
+    replyToEqual(a.replyTo, b.replyTo) &&
     attachmentsDrivePathsEqual(a.attachments, b.attachments)
   );
 }
@@ -102,6 +118,7 @@ function isBlockUnchanged(a: ChatBlock | undefined, b: ChatBlock): boolean {
       return (
         b.kind === "steer" &&
         a.text === b.text &&
+        replyToEqual(a.replyTo, b.replyTo) &&
         attachmentsDrivePathsEqual(a.attachments, b.attachments)
       );
     case "diff":

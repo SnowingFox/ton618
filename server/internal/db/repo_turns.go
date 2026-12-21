@@ -36,6 +36,12 @@ func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol
 			return protocol.TurnRecord{}, fmt.Errorf("marshal turn source: %w", err)
 		}
 	}
+	var replyToJSON []byte
+	if turn.ReplyTo != nil && turn.ReplyTo.TurnID != "" {
+		if replyToJSON, err = json.Marshal(turn.ReplyTo); err != nil {
+			return protocol.TurnRecord{}, fmt.Errorf("marshal turn reply_to: %w", err)
+		}
+	}
 
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -57,6 +63,7 @@ func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol
 	var rawAtt []byte
 	var rawSource []byte
 	var rawSetup []byte
+	var rawReplyTo []byte
 	var harness, effort, status string
 	var startedAt time.Time
 	var completedAt *time.Time
@@ -66,28 +73,28 @@ func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol
 			id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent,
+			harness_user_message_id, harness_assistant_message_id, source, intent, reply_to,
 			created_at, updated_at
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11, $12,
 			$13, $14, $15, $16, NULL, NULL,
-			$17, $18, $19, $20,
+			$17, $18, $19, $20, $21,
 			$16, $16
 		)
 		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to
 	`, turn.ID, turn.ThreadID, nullableString(turn.UserID), turnIdx, turn.UserMessage, attJSON,
 		string(turn.Harness), turn.ModelKey, turn.RouteID, string(turn.Effort), turn.FastMode, turn.PlanMode,
 		string(turn.Status), turn.ErrorCode, turn.ErrorMessage, now,
-		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID, sourceJSON, string(turn.Intent)).Scan(
+		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID, sourceJSON, string(turn.Intent), replyToJSON).Scan(
 		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
-		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo,
 	)
 	if err != nil {
 		return protocol.TurnRecord{}, fmt.Errorf("create turn: %w", err)
@@ -105,7 +112,7 @@ func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol
 		return protocol.TurnRecord{}, fmt.Errorf("commit create turn tx: %w", err)
 	}
 
-	return hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt)), nil
+	return hydrateTurnReplyTo(rawReplyTo, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt))), nil
 }
 
 func (d *DB) GetTurn(ctx context.Context, id string) (protocol.TurnRecord, error) {
@@ -114,6 +121,7 @@ func (d *DB) GetTurn(ctx context.Context, id string) (protocol.TurnRecord, error
 	var rawAtt []byte
 	var rawSource []byte
 	var rawSetup []byte
+	var rawReplyTo []byte
 	var harness, effort, status string
 	var startedAt time.Time
 	var completedAt *time.Time
@@ -122,18 +130,18 @@ func (d *DB) GetTurn(ctx context.Context, id string) (protocol.TurnRecord, error
 		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to
 		FROM turns WHERE id = $1
 	`, id).Scan(
 		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
-		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo,
 	)
 	if err != nil {
 		return protocol.TurnRecord{}, mapNotFound(err)
 	}
-	return hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt)), nil
+	return hydrateTurnReplyTo(rawReplyTo, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt))), nil
 }
 
 func (d *DB) ListTurns(ctx context.Context, threadID string) ([]protocol.TurnRecord, error) {
@@ -141,35 +149,14 @@ func (d *DB) ListTurns(ctx context.Context, threadID string) ([]protocol.TurnRec
 		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to
 		FROM turns WHERE thread_id = $1 ORDER BY turn_index ASC, created_at ASC
 	`, threadID)
 	if err != nil {
 		return nil, fmt.Errorf("list turns: %w", err)
 	}
 	defer rows.Close()
-
-	out := make([]protocol.TurnRecord, 0)
-	for rows.Next() {
-		var turn protocol.TurnRecord
-		var userID *string
-		var rawAtt []byte
-		var rawSource []byte
-		var rawSetup []byte
-		var harness, effort, status string
-		var startedAt time.Time
-		var completedAt *time.Time
-		if err := rows.Scan(
-			&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
-			&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
-			&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
-			&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
-		); err != nil {
-			return nil, fmt.Errorf("scan turn: %w", err)
-		}
-		out = append(out, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt)))
-	}
-	return out, rows.Err()
+	return scanTurnRows(rows)
 }
 
 func (d *DB) UpdateTurnStatus(ctx context.Context, turnID string, status protocol.TurnStatus, errCode, errMsg string, durationMS *int64) (protocol.TurnRecord, error) {
@@ -184,6 +171,7 @@ func (d *DB) UpdateTurnStatus(ctx context.Context, turnID string, status protoco
 	var rawAtt []byte
 	var rawSource []byte
 	var rawSetup []byte
+	var rawReplyTo []byte
 	var harness, effort, st string
 	var startedAt time.Time
 	var dbCompletedAt *time.Time
@@ -200,17 +188,17 @@ func (d *DB) UpdateTurnStatus(ctx context.Context, turnID string, status protoco
 		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to
 	`, turnID, string(status), errCode, errMsg, completedAt, durationMS, now).Scan(
 		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 		&st, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &dbCompletedAt, &turn.DurationMS,
-		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo,
 	)
 	if err != nil {
 		return protocol.TurnRecord{}, mapNotFound(err)
 	}
-	return hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, st, startedAt, dbCompletedAt)), nil
+	return hydrateTurnReplyTo(rawReplyTo, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, st, startedAt, dbCompletedAt))), nil
 }
 
 // UpdateTurnHarnessIDs records the harness-native user/assistant message UUIDs (or turn IDs) for rewind & file restore.
@@ -238,6 +226,17 @@ func hydrateTurnSetup(raw []byte, turn protocol.TurnRecord) protocol.TurnRecord 
 		var st protocol.ThreadCheckoutStatus
 		if json.Unmarshal(raw, &st) == nil && st.Phase != "" {
 			turn.SetupStatus = &st
+		}
+	}
+	return turn
+}
+
+// hydrateTurnReplyTo attaches a turn's structured reply reference when present (TON-316).
+func hydrateTurnReplyTo(raw []byte, turn protocol.TurnRecord) protocol.TurnRecord {
+	if len(raw) > 0 && string(raw) != "null" {
+		var ref protocol.TurnReplyRef
+		if json.Unmarshal(raw, &ref) == nil && ref.TurnID != "" {
+			turn.ReplyTo = &ref
 		}
 	}
 	return turn
@@ -441,6 +440,7 @@ func scanTurnRows(rows pgx.Rows) ([]protocol.TurnRecord, error) {
 		var rawAtt []byte
 		var rawSource []byte
 		var rawSetup []byte
+		var rawReplyTo []byte
 		var harness, effort, status string
 		var startedAt time.Time
 		var completedAt *time.Time
@@ -448,11 +448,11 @@ func scanTurnRows(rows pgx.Rows) ([]protocol.TurnRecord, error) {
 			&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 			&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 			&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
-			&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup,
+			&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo,
 		); err != nil {
 			return nil, fmt.Errorf("scan turn: %w", err)
 		}
-		out = append(out, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt)))
+		out = append(out, hydrateTurnReplyTo(rawReplyTo, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt))))
 	}
 	return out, rows.Err()
 }
@@ -462,7 +462,7 @@ func (d *DB) listTurnsTail(ctx context.Context, threadID string, limit int) ([]p
 		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to
 		FROM turns
 		WHERE thread_id = $1
 		ORDER BY turn_index DESC, created_at DESC
@@ -485,7 +485,7 @@ func (d *DB) listTurnsBefore(ctx context.Context, threadID string, beforeTurnInd
 		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to
 		FROM turns
 		WHERE thread_id = $1 AND turn_index < $2
 		ORDER BY turn_index DESC, created_at DESC

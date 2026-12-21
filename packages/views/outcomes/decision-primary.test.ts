@@ -40,6 +40,7 @@ describe("decision primary (TON-181)", () => {
       "thread/plan-card.tsx",
       "thread/plan-tray.tsx",
       "thread/question-tray.tsx",
+      "thread/needs-you-ask-dock.tsx",
       // Captain-drafted automation approval (TON-227)
       "automations/automation-detail-page.tsx",
       // Onboarding: workspace invite Accept (TON-197) + Finish setting up next-step CTA (TON-227)

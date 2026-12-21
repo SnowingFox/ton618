@@ -17,7 +17,7 @@ import {
   type WorkspacePanelDefaults,
 } from "../workspace-panel";
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
-import type { ActivitySummary, ActivityTab } from "./activity-tray";
+import { activityDockState, type ActivitySummary, type ActivityTab } from "./activity-tray";
 import { isPlanStale, resolvePlanDockState } from "./dock-model";
 import { useIntegrationNeedsYou } from "./integration-needs-you";
 import { useQuestionComposerRouting } from "./question-tray";
@@ -188,9 +188,11 @@ export function useThreadDocks({
     }
   }, [threadId]);
 
-  const activityVisible =
-    activityTab !== null &&
-    (activitySummary.subagents.length > 0 || activitySummary.shells.length > 0);
+  const { visible: activityVisible, pill: hasActivityPill } = activityDockState(activitySummary, activityTab);
+  React.useEffect(() => {
+    // A stopped or expired last wake-up must not reopen the drawer on the next one.
+    if (activityTab && !activityVisible) handleActivityTabChange(null);
+  }, [activityTab, activityVisible, handleActivityTabChange]);
 
   const questionRouting = useQuestionComposerRouting(
     threadId,
@@ -260,9 +262,6 @@ export function useThreadDocks({
     (activeQuestion && activeTrayKind !== "question");
   const showJumpToLatest =
     !pinnedToBottom && (stream?.turnOrder.length ?? 0) > 0;
-  const hasActivityPill =
-    !activityVisible &&
-    (activitySummary.runningCount > 0 || activitySummary.waitingCount > 0);
 
   // Keep the strip (and the pills) mounted through their exit transition within
   // the same thread, but cut exit animations immediately on thread switch so

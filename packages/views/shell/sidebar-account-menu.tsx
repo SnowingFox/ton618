@@ -25,7 +25,6 @@ import {
   DEFAULT_RELEASE_REPO,
   useAuthMe,
   useBootstrap,
-  useCreateWorkspace,
   useHealth,
   useLogout,
   usePlatform,
@@ -36,14 +35,8 @@ import {
   type ThemeMode,
   useDesktopDownloadInfo,
 } from "@ton618/core";
-import { Pressable,
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
+import {
+  Pressable,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -55,12 +48,12 @@ import { Pressable,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-  Input,
   MagpieLogo,
   Ton618Mark,
   cn,
   toast,
 } from "@ton618/ui";
+import { CreateWorkspaceDialog } from "./create-workspace-dialog";
 import { useNavigation } from "../navigation";
 import { openSetupChecklist, useSetupState } from "../setup/use-setup-state";
 
@@ -131,13 +124,20 @@ export function SidebarAccountMenu({
   const installUpdate = useUpdaterStore((s) => s.installUpdate);
   const health = useHealth({ staleTime: 5 * 60_000 });
   const [createOpen, setCreateOpen] = React.useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = React.useState<string | null>(null);
   const setup = useSetupState();
   const setupLeft = setup.progress.ready ? setup.progress.total - setup.progress.done : 0;
 
   const bootUser = bootstrapQuery.data?.user;
-  const user = me?.githubLogin
-    ? { ...bootUser, name: me.name || me.githubLogin, avatarUrl: me.avatarUrl || bootUser?.avatarUrl, email: me.email || bootUser?.email }
-    : bootUser;
+  const user =
+    me?.signedIn || me?.githubLogin
+      ? {
+          ...bootUser,
+          name: me.name || me.githubLogin || bootUser?.name,
+          avatarUrl: me.avatarUrl || bootUser?.avatarUrl,
+          email: me.email || bootUser?.email,
+        }
+      : bootUser;
   const accountName = user?.name ?? "Local user";
   const workspaces = me?.workspaces ?? [];
   const activeWs = workspaces.find((w) => w.id === me?.activeWorkspaceId) ?? bootstrapQuery.data?.workspace;
@@ -172,8 +172,14 @@ export function SidebarAccountMenu({
             />
           }
         >
-          {user?.avatarUrl ? (
-            <img src={user.avatarUrl} alt="" className="size-7 rounded-[5px] object-cover" />
+          {user?.avatarUrl && failedAvatarUrl !== user.avatarUrl ? (
+            <img
+              src={user.avatarUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setFailedAvatarUrl(user.avatarUrl ?? null)}
+              className="size-7 rounded-[5px] object-cover"
+            />
           ) : (
             // Flat fallback (owner follow-up 2): the ton618 mark on a hairline square.
             <span className="grid size-7 place-items-center rounded-[5px] border-[0.5px] border-border-2 bg-card text-foreground/80">
@@ -368,87 +374,5 @@ export function SidebarAccountMenu({
       </DropdownMenu>
       <CreateWorkspaceDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={() => go("/new")} />
     </>
-  );
-}
-
-/** "New workspace": name + team/personal; switches to it once created. Shared with the header. */
-export function CreateWorkspaceDialog({
-  open,
-  onOpenChange,
-  onCreated,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onCreated?: () => void;
-}): React.JSX.Element {
-  const createWorkspace = useCreateWorkspace();
-  const switchWorkspace = useSwitchWorkspace();
-  const [name, setName] = React.useState("");
-  const [kind, setKind] = React.useState<"team" | "personal">("team");
-
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    createWorkspace.mutate(
-      { name: trimmed, kind },
-      {
-        onSuccess: (created) => {
-          onOpenChange(false);
-          setName("");
-          switchWorkspace.mutate(created.id, {
-            onSuccess: () => {
-              toast.success(`Switched to ${created.name}`);
-              onCreated?.();
-            },
-          });
-        },
-        onError: (err) => toast.error(err.message),
-      },
-    );
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[380px]">
-        <DialogHeader>
-          <DialogTitle className="text-[14px]">New workspace</DialogTitle>
-          <DialogDescription className="text-[12.5px]">
-            Separate repositories, Cloud, billing, and team members.
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Engineering" autoFocus />
-          <div className="grid grid-cols-2 gap-2">
-            {(["team", "personal"] as const).map((k) => (
-              <Pressable
-                key={k}
-                type="button"
-                onClick={() => setKind(k)}
-                className={cn(
-                  "cursor-pointer rounded-md border-[0.5px] px-3 py-2 text-left text-caption transition-colors",
-                  kind === k
-                    ? "border-foreground bg-secondary text-foreground"
-                    : "border-border-2 bg-card text-muted-foreground-1 hover:text-foreground",
-                )}
-              >
-                <div className="font-medium capitalize">{k}</div>
-                <div className="text-micro text-muted-foreground-2">
-                  {k === "team" ? "Shared threads & invites" : "Just for you"}
-                </div>
-              </Pressable>
-            ))}
-          </div>
-          <DialogFooter className="gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="outline" size="sm" disabled={createWorkspace.isPending || !name.trim()}>
-              {createWorkspace.isPending ? "Creating…" : "Create"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

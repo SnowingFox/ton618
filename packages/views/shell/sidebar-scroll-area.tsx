@@ -64,7 +64,7 @@ export interface SidebarScrollAreaProps
 
 /**
  * A native scrolling sidebar viewport with pixel-based edge fades.
- * The fades are overlays so the native scrollbar remains fully usable.
+ * Hide only the scrollbar. Keep native wheel, touch and keyboard scrolling.
  */
 export function SidebarScrollArea({
   children,
@@ -121,8 +121,9 @@ export function SidebarScrollArea({
       <div
         ref={viewportRef}
         data-slot="sidebar-scroll-viewport"
+        tabIndex={0}
         className={cn(
-          "h-full min-h-0 overscroll-contain overflow-x-hidden overflow-y-auto",
+          "no-scrollbar h-full min-h-0 overscroll-contain overflow-x-hidden overflow-y-auto",
           viewportClassName,
         )}
       >
@@ -130,12 +131,12 @@ export function SidebarScrollArea({
       </div>
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-0 right-2 left-0 z-10 h-6 bg-gradient-to-b from-chrome to-transparent transition-opacity duration-150 ease-out motion-reduce:transition-none"
+        className="pointer-events-none absolute top-0 right-0 left-0 z-10 h-6 bg-gradient-to-b from-chrome to-transparent transition-opacity duration-150 ease-out motion-reduce:transition-none"
         style={{ opacity: "var(--sidebar-scroll-top-opacity, 0)" }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute right-2 bottom-0 left-0 z-10 h-6 bg-gradient-to-t from-chrome to-transparent transition-opacity duration-150 ease-out motion-reduce:transition-none"
+        className="pointer-events-none absolute right-0 bottom-0 left-0 z-10 h-6 bg-gradient-to-t from-chrome to-transparent transition-opacity duration-150 ease-out motion-reduce:transition-none"
         style={{ opacity: "var(--sidebar-scroll-bottom-opacity, 0)" }}
       />
     </div>
