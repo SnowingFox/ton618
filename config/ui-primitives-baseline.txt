@@ -16,7 +16,6 @@ apps/site/components/site/open-source.tsx 1
 apps/site/components/site/theme-toggle.tsx 1
 packages/views/admin/billing-page.tsx 3
 packages/views/admin/charts.tsx 1
-packages/views/admin/cloud-providers-page.tsx 2
 packages/views/admin/gateway-page.tsx 1
 packages/views/admin/permissions-page.tsx 1
 packages/views/automations/automation-detail-page.tsx 16

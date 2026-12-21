@@ -28,7 +28,6 @@ packages/ui/markdown/ChartBlock.tsx 624
 packages/ui/markdown/svg-sanitizer.ts 675
 packages/ui/styles/motion.css 789
 packages/views/admin/billing-page.tsx 758
-packages/views/admin/cloud-providers-page.tsx 1014
 packages/views/admin/permissions-page.tsx 734
 packages/views/automations/automation-detail-page.tsx 979
 packages/views/automations/automations-page.tsx 669
