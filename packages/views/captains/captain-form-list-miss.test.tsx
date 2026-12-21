@@ -119,61 +119,65 @@ describe("Edit Captain missing from the Captains list (TON-333 M2)", () => {
   });
 });
 
-describe("Reopening Edit after a save (TON-333 M3)", () => {
-  /** One query client across save → close → reopen; the list never includes this Captain. */
-  function session() {
-    const client = createDefaultQueryClient();
-    for (const key of [queryKeys.targets.all, queryKeys.machines.all, queryKeys.models.all, queryKeys.projects.all]) {
-      client.setQueryData(key, []);
-    }
-    let server: CaptainCard = mine;
-    let holdDetail: ((r: Response) => void) | null = null;
-    let holdNext = false;
-    const patches: Record<string, unknown>[] = [];
-    globalThis.fetch = (async (input, init) => {
-      const url = new URL(String(input));
-      const method = init?.method ?? "GET";
-      if (method === "GET" && url.pathname === "/api/captains") return Response.json([other]);
-      if (method === "GET" && url.pathname === "/api/bots/cap_1") {
-        if (holdNext) { holdNext = false; return new Promise<Response>((r) => { holdDetail = r; }); }
-        return Response.json(server);
-      }
-      if (method === "PATCH" && url.pathname === "/api/captains/cap_1") {
-        const patch = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        patches.push(patch);
-        server = {
-          ...server,
-          ...(patch.name !== undefined ? { title: patch.name as string } : {}),
-          ...(patch.description !== undefined ? { captainDescription: patch.description as string } : {}),
-        };
-        return Response.json(server);
-      }
-      return new Promise<Response>(() => {});
-    }) as typeof fetch;
-    let form!: ReturnType<typeof useCaptainForm>;
-    function Probe() {
-      form = useCaptainForm("cap_1");
-      return null;
-    }
-    let root: ReturnType<typeof mountHeadless> | null = null;
-    return {
-      form: () => form,
-      patches,
-      act: (fn: () => void) => flushSync(fn),
-      open: () => {
-        root = mountHeadless(
-          <CoreProvider platform={platform} storage={createMemoryStorage()} queryClient={client} autoConnectWorkspaceEvents={false}>
-            <NavigationProvider adapter={nav}><Probe /></NavigationProvider>
-          </CoreProvider>,
-        );
-      },
-      close: () => { root?.unmount(); root = null; },
-      holdNextDetail: () => { holdNext = true; },
-      releaseDetail: () => holdDetail?.(Response.json(server)),
-      dispose: () => { root?.unmount(); client.clear(); },
-    };
+/** One query client across save → close → reopen; the list never includes this Captain. */
+function session() {
+  const client = createDefaultQueryClient();
+  for (const key of [queryKeys.targets.all, queryKeys.machines.all, queryKeys.models.all, queryKeys.projects.all]) {
+    client.setQueryData(key, []);
   }
+  let server: CaptainCard = mine;
+  let holdDetail: ((r: Response) => void) | null = null;
+  let holdNext = false;
+  let failNext = 0;
+  const patches: Record<string, unknown>[] = [];
+  globalThis.fetch = (async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    if (method === "GET" && url.pathname === "/api/captains") return Response.json([other]);
+    if (method === "GET" && url.pathname === "/api/bots/cap_1") {
+      if (failNext) { const status = failNext; failNext = 0; return Response.json({ error: "unavailable" }, { status }); }
+      if (holdNext) { holdNext = false; return new Promise<Response>((r) => { holdDetail = r; }); }
+      return Response.json(server);
+    }
+    if (method === "PATCH" && url.pathname === "/api/captains/cap_1") {
+      const patch = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      patches.push(patch);
+      server = {
+        ...server,
+        ...(patch.name !== undefined ? { title: patch.name as string } : {}),
+        ...(patch.description !== undefined ? { captainDescription: patch.description as string } : {}),
+      };
+      return Response.json(server);
+    }
+    return new Promise<Response>(() => {});
+  }) as typeof fetch;
+  let form!: ReturnType<typeof useCaptainForm>;
+  function Probe() {
+    form = useCaptainForm("cap_1");
+    return null;
+  }
+  let root: ReturnType<typeof mountHeadless> | null = null;
+  return {
+    form: () => form,
+    patches,
+    act: (fn: () => void) => flushSync(fn),
+    open: () => {
+      root = mountHeadless(
+        <CoreProvider platform={platform} storage={createMemoryStorage()} queryClient={client} autoConnectWorkspaceEvents={false}>
+          <NavigationProvider adapter={nav}><Probe /></NavigationProvider>
+        </CoreProvider>,
+      );
+    },
+    close: () => { root?.unmount(); root = null; },
+    holdNextDetail: () => { holdNext = true; },
+    failNextDetail: (status: number) => { failNext = status; },
+    stored: () => server,
+    releaseDetail: () => holdDetail?.(Response.json(server)),
+    dispose: () => { root?.unmount(); client.clear(); },
+  };
+}
 
+describe("Reopening Edit after a save (TON-333 M3)", () => {
   for (const delayed of [false, true]) {
     test(`a description-only edit after a rename keeps the new name${delayed ? " (slow refetch)" : ""}`, async () => {
       const s = session();
@@ -203,6 +207,71 @@ describe("Reopening Edit after a save (TON-333 M3)", () => {
         await settle(); await settle();
         expect(s.patches).toHaveLength(2);
         expect(s.patches[1]).toEqual({ description: "Only the description changed" });
+      } finally { s.dispose(); }
+    });
+  }
+});
+
+describe("Edit Captain review v4 (TON-333 M4, L2)", () => {
+  test("text typed before the record loads is saved, not mistaken for the stored value", async () => {
+    const s = session();
+    try {
+      s.holdNextDetail();
+      s.open();
+      await settle();
+      s.act(() => {
+        s.form().setName("Draft name");
+        s.form().setDescription("Draft notes");
+      });
+      expect(s.form().canSubmit).toBe(false);
+      s.releaseDetail();
+      await settle(); await settle();
+      expect(s.form().name).toBe("Draft name");
+      s.act(() => s.form().submit());
+      await settle(); await settle();
+      expect(s.patches).toEqual([{ name: "Draft name", description: "Draft notes" }]);
+      expect(s.stored().title).toBe("Draft name");
+      expect(s.stored().captainDescription).toBe("Draft notes");
+    } finally { s.dispose(); }
+  });
+
+  test("a name typed early plus a description edited after load are both sent", async () => {
+    const s = session();
+    try {
+      s.holdNextDetail();
+      s.open();
+      await settle();
+      s.act(() => s.form().setName("Draft name"));
+      s.releaseDetail();
+      await settle(); await settle();
+      s.act(() => s.form().setDescription("Edited after load"));
+      s.act(() => s.form().submit());
+      await settle(); await settle();
+      expect(s.patches).toEqual([{ name: "Draft name", description: "Edited after load" }]);
+    } finally { s.dispose(); }
+  });
+
+  for (const status of [404, 503]) {
+    test(`a failed fresh read (${status}) with a warm cache keeps Save blocked and offers Retry`, async () => {
+      const s = session();
+      try {
+        s.open();
+        await settle(); await settle();
+        s.act(() => s.form().setName("Fresh name"));
+        s.act(() => s.form().submit());
+        await settle(); await settle();
+        s.close();
+
+        s.failNextDetail(status);
+        s.open();
+        await settle(); await settle();
+        expect(s.form().recordFailed).toBe(true);
+        expect(s.form().canSubmit).toBe(false);
+        s.act(() => s.form().retryRecord());
+        await settle(); await settle();
+        expect(s.form().recordFailed).toBe(false);
+        expect(s.form().name).toBe("Fresh name");
+        expect(s.form().canSubmit).toBe(true);
       } finally { s.dispose(); }
     });
   }

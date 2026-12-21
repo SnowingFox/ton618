@@ -50,7 +50,9 @@ export function useCaptainForm(captainId: string | null) {
   const listMissed = isEdit && captainsQuery.isSuccess && !listed;
   // Always refetch on open and wait for that answer, so a cached pre-save copy never seeds the form.
   const cardQuery = useBotCard(listMissed ? captainId : null, { refetchOnMount: "always" });
-  const existing = listed ?? (listMissed && cardQuery.isFetchedAfterMount ? cardQuery.data : undefined);
+  // Only a successful read from this open counts; a failed refetch never revives an older copy.
+  const freshCard = cardQuery.isFetchedAfterMount && cardQuery.isSuccess && !cardQuery.isRefetchError;
+  const existing = listed ?? (listMissed && freshCard ? cardQuery.data : undefined);
 
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
@@ -441,7 +443,13 @@ export function useCaptainForm(captainId: string | null) {
   // What the form held once it loaded the stored Captain; a save sends only what differs (TON-333).
   const editBaselineRef = React.useRef<UpdateCaptainInput | null>(null);
   React.useEffect(() => {
-    if (isEdit && hydrated && !editBaselineRef.current) editBaselineRef.current = buildEditPatch();
+    if (!isEdit || !hydrated || editBaselineRef.current || !existing) return;
+    // Text compares with the stored record, not the draft, so text typed before load is still sent.
+    editBaselineRef.current = {
+      ...buildEditPatch(),
+      name: (existing.title ?? "").trim(),
+      description: (existing.captainDescription ?? "").trim(),
+    };
   });
 
   const submit = (event?: React.FormEvent) => {
