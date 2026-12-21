@@ -29,8 +29,6 @@ import {
   ChatCaptainColumn,
   ChatHumanMessage,
   ChatRoomContext,
-  ChatThinkingInline,
-  ChatThinkingLine,
   chatBubbleClass,
   type ChatRoom,
 } from "./chat-presentation";
@@ -400,7 +398,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(otherHtml).toContain("opacity-0");
   });
 
-  test("ChatCaptainColumn aligns borderless 24px avatar at bottom, hides timestamp at rest, and shows pure TextShimmer Thinking without DotGridLoader", () => {
+  test("ChatCaptainColumn aligns avatar at bottom and hides timestamp at rest", () => {
     const room: ChatRoom = {
       members: FIVE_MEMBERS,
       viewerId: "u-ana",
@@ -422,26 +420,9 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(settledHtml).toContain("Billing v2");
     expect(settledHtml).toContain('<time data-slot="chat-timestamp"');
     expect(settledHtml).toContain("opacity-0");
-
-    const thinkingHtml = renderWithProviders(
-      <ChatCaptainColumn room={room} working>
-        <ChatThinkingLine />
-      </ChatCaptainColumn>,
-    );
-    expect(thinkingHtml).toContain('data-slot="chat-thinking"');
-    expect(thinkingHtml).toContain('data-slot="text-shimmer"');
-    expect(thinkingHtml).toContain("Thinking");
-    expect(thinkingHtml).not.toContain('data-slot="dot-grid-loader"');
-    expect(thinkingHtml).toContain("leading-5");
-    expect(thinkingHtml).not.toContain("leading-none");
-
-    const inlineThinkingHtml = renderWithProviders(<ChatThinkingInline />);
-    expect(inlineThinkingHtml).toContain('data-slot="chat-thinking-inline"');
-    expect(inlineThinkingHtml).toContain('data-slot="text-shimmer"');
-    expect(inlineThinkingHtml).not.toContain('data-slot="dot-grid-loader"');
   });
 
-  test("live crew work and live WorkGroup each own the chat activity line so Thinking does not duplicate it", () => {
+  test("live crew work suppresses the chat summary and streaming answers can still show progress", () => {
     const room: ChatRoom = {
       members: FIVE_MEMBERS,
       viewerId: "u-ana",
@@ -472,17 +453,16 @@ describe("Workstreams v3 polish (TON-240)", () => {
         completedAt: undefined,
       },
       isActiveTurn: true,
-      chatHasAnswer: false,
+      chatHasAnswer: true,
       machineWaking: false,
       retrying: false,
       hasAnyErrorBlock: false,
-      hasActiveWorkGroup: true,
     });
     expect(workMeta.showThinkingLine).toBe(false);
-    expect(workMeta.showInlineThinking).toBe(false);
+    expect(workMeta.showInlineThinking).toBe(true);
   });
 
-  test("TurnView in chat mode uses compact spacing, blue own bubble, pure TextShimmer Thinking, and non-captain thread keeps transcript layout", () => {
+  test("TurnView in chat mode uses compact spacing, blue own bubble, one Working shimmer, and non-captain thread keeps transcript layout", () => {
     const room: ChatRoom = {
       members: FIVE_MEMBERS,
       viewerId: "u-ana",
@@ -547,9 +527,9 @@ describe("Workstreams v3 polish (TON-240)", () => {
         <TurnView threadId="bot-ws-1" turn={activeTurn} blocks={[]} isActiveTurn />
       </ChatRoomContext.Provider>,
     );
-    expect(thinkingHtml).toContain('data-slot="chat-thinking"');
+    expect(thinkingHtml.match(/data-slot="chat-working-summary"/g)).toHaveLength(1);
     expect(thinkingHtml).toContain('data-slot="text-shimmer"');
-    expect(thinkingHtml).toContain("Thinking");
+    expect(thinkingHtml).toContain("Working");
     expect(thinkingHtml).not.toContain('data-slot="dot-grid-loader"');
 
     // Traditional non-captain thread (ChatRoomContext = null) stays in transcript layout
@@ -610,7 +590,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(editCaptainHtml).not.toContain("Chat layout");
   });
 
-  test("TON-314: chat mode shows live expandable WorkGroup while running and hides ALL Worked-for rows once finished", () => {
+  test("TON-314: chat mode shows one expandable work summary while running and hides ALL Worked-for rows once finished", () => {
     const room: ChatRoom = {
       members: FIVE_MEMBERS,
       viewerId: "u-ana",
@@ -662,13 +642,15 @@ describe("Workstreams v3 polish (TON-240)", () => {
       startedAt: "2026-12-20T10:39:00Z",
     };
 
-    // 1. Running in chat mode: shows live WorkGroup with pure TextShimmer (no DotGridLoader, no duplicate ChatThinkingLine)
+    // A live tool in chat uses the same disclosure as the pre-tool shimmer.
     const liveHtml = renderWithProviders(
       <ChatRoomContext.Provider value={room}>
         <TurnView threadId="bot-ws-1" turn={baseTurn} blocks={toolBlocks} isActiveTurn />
       </ChatRoomContext.Provider>,
     );
-    expect(liveHtml).toContain('data-slot="work-group"');
+    expect(liveHtml.match(/data-slot="chat-working-summary"/g)).toHaveLength(1);
+    expect(liveHtml).not.toContain('data-slot="work-group"');
+    expect(liveHtml).toContain("1 command");
     expect(liveHtml).toContain("Working");
     expect(liveHtml).toContain('data-slot="text-shimmer"');
     expect(liveHtml).not.toContain('data-slot="chat-thinking"');
@@ -698,6 +680,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
         </ChatRoomContext.Provider>,
       );
       expect(doneHtml).not.toContain('data-slot="work-group"');
+      expect(doneHtml).not.toContain('data-slot="chat-working-summary"');
       expect(doneHtml).not.toContain("Worked");
       expect(doneHtml).toContain("All 8 lanes finished.");
       // More (...) menu remains mounted so View trace stays available via ChatTraceDialog
@@ -761,7 +744,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
         <TurnView threadId="bot-ws-1" turn={activeTurn} blocks={earlySteerBlocks} isActiveTurn />
       </ChatRoomContext.Provider>,
     );
-    // Only ONE chat-captain column (at the bottom for Thinking), never stranded above the steers
+    // Only ONE chat-captain column (at the bottom for Working), never stranded above the steers
     expect(earlySteerHtml.match(/data-slot="chat-captain"/g)?.length).toBe(1);
     const steer1Pos = earlySteerHtml.indexOf("First mid-turn steer");
     const steer2Pos = earlySteerHtml.indexOf("Second mid-turn steer");

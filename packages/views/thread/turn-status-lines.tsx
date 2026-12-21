@@ -140,19 +140,19 @@ export function TurnFooter({
 
       {/* Quiet turn footer (transcript mode only; chat layout keeps copy & time hover-only) */}
       {!room && isSettled && (fullAssistantText || timestampLabel) && (
-        <div className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3">
+        <div data-slot="turn-footer" className="flex items-center gap-1 text-[10.5px] leading-4 text-muted-foreground-2">
           {fullAssistantText && (
             <Pressable
               type="button"
               onClick={handleCopyAssistant}
               aria-label="Copy response"
               title="Copy response"
-              className="inline-flex size-6 -ml-1 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+              className="inline-flex size-6 -ml-1 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
             >
               {copiedAssistant ? (
-                <Check className="size-3.5 text-success" />
+                <Check className="size-3 text-success" />
               ) : (
-                <Copy className="size-3.5" />
+                <Copy className="size-3" />
               )}
             </Pressable>
           )}

@@ -335,6 +335,7 @@ function ThreadPageContent({
                 <>
                   {/* Transcript + Floating Gradient & Pills + Anchored Composer */}
                   <div
+                    data-slot="conversation-column"
                     className={cn(
                       "relative flex min-w-0 flex-1 flex-col overflow-hidden",
                       threadLayout.mode === "docked" && "min-w-[420px]",
@@ -462,6 +463,12 @@ function ThreadPageContent({
                         docks.scrollToBottomRef.current?.("smooth")
                       }
                       chatRoom={d.chatRoom}
+                      onOpenIssue={ws.handleSelectIssue}
+                      onOpenFlow={(code) => {
+                        if (!threadId) return;
+                        getWorkspacePanelStore().openFlowTab(threadId, code, d.panelDefaults);
+                        docks.openWorkspacePanel();
+                      }}
                       queuedMessages={d.queuedMessages}
                       steerQueue={steer.steerQueue}
                       onEditQueued={steer.handleEditQueued}

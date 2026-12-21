@@ -10,7 +10,6 @@ import {
 import {
   Button,
   LarkLogo,
-  TextShimmer,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -215,34 +214,6 @@ export function MessageOriginMark({
   );
 }
 
-/** Clean "Thinking" text-shimmer row aligned beside the captain avatar while thinking/working. */
-export function ChatThinkingLine(): React.JSX.Element {
-  return (
-    <div
-      data-slot="chat-thinking"
-      className="flex min-h-6 items-center px-0.5 py-0.5 text-[13px] leading-5"
-    >
-      <TextShimmer tone="secondary" className="font-medium leading-5">
-        Thinking
-      </TextShimmer>
-    </div>
-  );
-}
-
-/** Compact "Thinking" text-shimmer badge beside the captain name line while streaming or running follow-up work. */
-export function ChatThinkingInline(): React.JSX.Element {
-  return (
-    <span
-      data-slot="chat-thinking-inline"
-      className="inline-flex items-center text-caption leading-4 text-muted-foreground-2"
-    >
-      <TextShimmer tone="secondary" className="font-medium leading-4">
-        Thinking
-      </TextShimmer>
-    </span>
-  );
-}
-
 /** The name line above a teammate's chat message: name, origin mark, hover-only timestamp. */
 function SenderLine({
   person,
@@ -269,7 +240,7 @@ function SenderLine({
           data-slot="chat-timestamp"
           dateTime={timestampIso}
           title={timestampTooltip || timestamp}
-          className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 group-focus-within/chatmsg:opacity-100 group-data-[revealed=true]/chatmsg:opacity-100 group-has-[[data-open=true]]/chatmsg:opacity-100"
+          className="shrink-0 text-[10.5px] text-muted-foreground-2 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatmsg:opacity-100 group-focus-within/chatmsg:opacity-100 group-data-[revealed=true]/chatmsg:opacity-100 group-has-[[data-open=true]]/chatmsg:opacity-100"
         >
           {timestamp}
         </time>
@@ -384,7 +355,7 @@ export function ChatHumanMessage({
 /** The bubble style of a human chat message. */
 export function chatBubbleClass(mine: boolean): string {
   return cn(
-    "w-fit min-w-0 max-w-full rounded-2xl px-2.5 py-1.5 text-[13px] leading-[1.55]",
+    "w-fit min-w-0 max-w-full rounded-2xl px-2.5 py-1.5 text-[12.5px] leading-[1.55]",
     mine
       ? "rounded-br-md bg-chat-bubble-mine text-chat-bubble-mine-foreground"
       : "rounded-bl-md bg-secondary/80 text-foreground",
@@ -392,13 +363,12 @@ export function chatBubbleClass(mine: boolean): string {
 }
 
 /**
- * The captain's side of a chat turn: bottom-aligned borderless 24px avatar beside a small name
- * line and the secondary answer bubble (or live activity / "Thinking" shimmer while working).
+ * The captain's side of a chat turn: bottom-aligned avatar beside a small name line and the
+ * secondary answer bubble. Hover/focus/tap reveals the time.
  */
 export function ChatCaptainColumn({
   room,
   working,
-  showInlineThinking = false,
   timestamp,
   timestampTooltip,
   timestampIso,
@@ -406,8 +376,6 @@ export function ChatCaptainColumn({
 }: {
   room: ChatRoom;
   working: boolean;
-  /** Show compact "Thinking" text shimmer right next to the agent name line (when streaming/waking). */
-  showInlineThinking?: boolean;
   timestamp?: string;
   timestampTooltip?: string;
   timestampIso?: string;
@@ -429,13 +397,12 @@ export function ChatCaptainColumn({
       >
         <div className="col-start-2 row-start-1 mb-0.5 flex h-4 min-w-0 items-center gap-1.5 px-0.5 text-micro">
           <span className="font-medium text-muted-foreground-2">{room.captain.name}</span>
-          {working && showInlineThinking && <ChatThinkingInline />}
           {!working && timestamp && (
             <time
               data-slot="chat-timestamp"
               dateTime={timestampIso}
               title={timestampTooltip || timestamp}
-              className="shrink-0 text-muted-foreground-3 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatrow:opacity-100 group-focus-within/chatrow:opacity-100 group-data-[revealed=true]/chatrow:opacity-100 group-has-[[data-open=true]]/chatrow:opacity-100"
+              className="shrink-0 text-[10.5px] text-muted-foreground-2 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatrow:opacity-100 group-focus-within/chatrow:opacity-100 group-data-[revealed=true]/chatrow:opacity-100 group-has-[[data-open=true]]/chatrow:opacity-100"
             >
               {timestamp}
             </time>
@@ -498,7 +465,7 @@ export function QueuedMessages({
     <div
       data-slot="workstream-queue"
       aria-live="polite"
-      className="mx-auto flex w-full max-w-[740px] flex-col gap-1 px-0.5 pb-1.5"
+      className="mx-auto flex w-full max-w-[var(--conversation-width,740px)] flex-col gap-1 px-0.5 pb-1.5"
     >
       <div className="flex h-5 items-center px-1 text-micro text-muted-foreground-3">
         <span>Up next{groups.length > 1 ? ` · ${groups.length}` : ""}</span>

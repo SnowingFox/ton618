@@ -19,7 +19,6 @@ export {
 } from "./workstream-overview";
 export {
   ChatRoomContext,
-  ChatThinkingLine,
   MessageOriginMark,
   QueuedMessages,
   useChatRoom,

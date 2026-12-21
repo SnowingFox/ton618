@@ -687,20 +687,18 @@ export function TranscriptList({
     return () => window.cancelAnimationFrame(raf);
   }, [pinnedToBottom, lastSeq, turns.length, waitingHint]);
 
-  // Content can grow OR shrink after it lays out (images loading, markdown collapsing,
-  // diagrams rendering); keep pinned cleanly on any height change via a single rAF.
+  // Keep the bottom pinned as content reflows or the composer dock changes height.
   React.useEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
     if (!el || !content || typeof ResizeObserver === "undefined") return;
-    let lastHeight = content.offsetHeight;
+    let lastHeight = content.offsetHeight - el.clientHeight;
     let pinRaf = 0;
     const observer = new ResizeObserver(() => {
-      const height = content.offsetHeight;
+      const height = content.offsetHeight - el.clientHeight;
       if (Math.abs(height - lastHeight) <= 0.5) return;
       lastHeight = height;
-      if (!pinnedRef.current || Date.now() < userScrollUntilRef.current) return;
-      if (pinRaf) return;
+      if (pinRaf || !pinnedRef.current || Date.now() < userScrollUntilRef.current) return;
       pinRaf = window.requestAnimationFrame(() => {
         pinRaf = 0;
         if (!pinnedRef.current || Date.now() < userScrollUntilRef.current) return;
@@ -710,6 +708,7 @@ export function TranscriptList({
       });
     });
     observer.observe(content);
+    observer.observe(el);
     return () => {
       observer.disconnect();
       if (pinRaf) {
@@ -798,7 +797,7 @@ export function TranscriptList({
           landed ? "opacity-100" : "opacity-0",
         )}
       >
-        <div ref={contentRef} className="mx-auto flex w-full max-w-[740px] flex-col pt-3 pb-14">
+        <div ref={contentRef} className="mx-auto flex w-full max-w-[var(--conversation-width,740px)] flex-col pt-3 pb-14">
           {turns.length === 0 ? (
             standaloneSetup ?? (
               <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">

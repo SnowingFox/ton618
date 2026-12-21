@@ -27,14 +27,14 @@ export function WaitingLine({ thread, className }: { thread: Pick<Thread, "id" |
     <div
       data-slot="waiting-line"
       data-source={w.source}
-      className={cn("flex min-w-0 items-center gap-2 py-1 text-caption text-muted-foreground-2", className)}
+      className={cn("flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2", className)}
     >
-      <DotGridLoader size={12} intervalMs={420} label="Waiting" className="shrink-0 text-muted-foreground-3" />
+      <DotGridLoader size={10} intervalMs={420} label="Waiting" className="shrink-0 text-muted-foreground-3" />
       <span className="shrink-0 text-muted-foreground-1">Waiting until</span>
       <span className="shrink-0 font-medium text-foreground tabular-nums">{formatWaitingUntil(w.until)}</span>
       <span aria-hidden className="text-muted-foreground-3">·</span>
-      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground-3" />
-      <span className="min-w-0 truncate">{w.reason}</span>
+      <Icon aria-hidden className="size-3 shrink-0 text-muted-foreground-2" />
+      <span title={w.reason} className="min-w-0 truncate">{w.reason}</span>
       {!readOnly && (
         <Pressable
           type="button"
@@ -46,7 +46,7 @@ export function WaitingLine({ thread, className }: { thread: Pick<Thread, "id" |
               onError: (e) => toast.error(e.message),
             })
           }
-          className="ml-1 shrink-0 cursor-pointer rounded-[4px] px-1.5 py-0.5 text-muted-foreground-2 transition-colors duration-100 hover:bg-secondary hover:text-foreground disabled:opacity-55"
+          className="min-h-6 min-w-10 shrink-0 cursor-pointer rounded-[4px] px-1.5 py-0.5 text-muted-foreground-2 transition-colors duration-100 hover:bg-secondary hover:text-foreground disabled:opacity-55"
         >
           Stop
         </Pressable>

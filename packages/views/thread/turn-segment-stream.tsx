@@ -25,6 +25,7 @@ import {
 import { ActionCardRow } from "./action-card-row";
 import { isSilentReplyText } from "./chat-silent-turn-model";
 import type { SetupEnvironmentView } from "./setup-environment-model";
+import { ChatWorkingSummary } from "./chat-working-summary";
 import { SubagentGroup } from "./subagent-group";
 import {
   computeTurnLineStats,
@@ -223,11 +224,9 @@ export function TurnSegmentStream({
           ? startedAtMs
           : seg.startedAtMs;
 
-        const segHasActiveWorkGroup = Boolean(
-          room &&
-            segIsActive &&
-            !seg.finalTextBlock &&
-            seg.chunks.some((c, idx) => c.kind === "work" && idx === seg.chunks.length - 1),
+        const showChatWorking = Boolean(
+          room && isLastSegment && !tailWaiting && !pendingInteractiveBlocks.length &&
+            (chatMeta.showThinkingLine || chatMeta.showInlineThinking),
         );
         const segHasVisiblePureText = seg.pureTextBlocks.some(
           (b) => !(room && isSilentReplyText(b.content)),
@@ -268,12 +267,11 @@ export function TurnSegmentStream({
                   retrying: hasRetryingPreStream,
                   hasAnyErrorBlock: seg.errorBlocks.length > 0 || hasAnyErrorBlock,
                   hasActiveCrew: hasActiveCrewInChat(room, [seg]),
-                  hasActiveWorkGroup: segHasActiveWorkGroup,
                 })
               : chatMeta;
 
         const segHasVisibleChunks = seg.chunks.some((c) =>
-          c.kind === "work" ? (!room || segIsActive) : !chatFolded,
+          c.kind === "work" ? !room : !chatFolded,
         );
         const segHasCaptainContent = Boolean(
           (isFirstSegment && hasSetupPreStream) ||
@@ -288,16 +286,15 @@ export function TurnSegmentStream({
             (isLastSegment && hasTurnLevelFailure) ||
             (isLastSegment && Boolean(cancelledNote)) ||
             (isLastSegment && canRetry) ||
-            segMeta.showThinkingLine,
+            showChatWorking,
         );
 
         const captainBody = (
           <>
             {/* Chronological work & subagent waves in true creation order */}
             {seg.chunks.map((chunk, chunkIdx) => {
-              // Chat mode: live WorkGroup shows while the segment is actively running,
-              // then all "Worked for ..." WorkGroup rows hide once finished (TON-314).
-              if (chunk.kind === "work" && room && !segIsActive) return null;
+              // Chat combines all work chunks in one live summary after the last message.
+              if (chunk.kind === "work" && room) return null;
               if (chunk.kind === "subagents") {
                 if (chatFolded) return null;
                 return (
@@ -509,6 +506,13 @@ export function TurnSegmentStream({
                   onFileClick={onFileClick}
                 />
               </AgentTranscriptEnter>
+            )}
+
+            {showChatWorking && (
+              <ChatWorkingSummary
+                startedAtMs={startedAtMs}
+                blocks={segments.flatMap((segment) => segment.workBlocks)}
+              />
             )}
 
             {/* Still live after its last message: say so below it (TON-138) */}
