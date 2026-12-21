@@ -26,27 +26,64 @@ export function crewReplyKey(viewer: string, captainId: string, crewId: string, 
 }
 
 /**
- * Access generation per QueryClient (review v4 H1): bumped synchronously whenever an access
- * change is observed. A read tags itself with the generation it started under; a response that
- * crossed a change is thrown away and read again, so no answer from before the change is kept.
+ * Access generations per QueryClient (review v4 H1, scoped in v5 M13): bumped synchronously when
+ * an access change is observed, per thread, or broadly when every reply is reset. A read tags
+ * itself with its captain's and crew's generations; a response that crossed a change to either is
+ * thrown away and read again. Changes to other threads never touch it. A reply whose crew isn't
+ * known follows every change.
  */
-const accessGenerations = new WeakMap<QueryClient, number>();
-function accessGeneration(client: QueryClient): number {
-  return accessGenerations.get(client) ?? 0;
+interface AccessGenerations {
+  total: number;
+  broad: number;
+  byThread: Map<string, number>;
 }
-function bumpAccessGeneration(client: QueryClient): void {
-  accessGenerations.set(client, accessGeneration(client) + 1);
+const accessGenerations = new WeakMap<QueryClient, AccessGenerations>();
+function generations(client: QueryClient): AccessGenerations {
+  let g = accessGenerations.get(client);
+  if (!g) {
+    g = { total: 0, broad: 0, byThread: new Map() };
+    accessGenerations.set(client, g);
+  }
+  return g;
+}
+function accessGeneration(client: QueryClient, captainId: string, crewId: string): string {
+  const g = generations(client);
+  if (!crewId) return `all:${g.total}`;
+  return `${g.broad}:${g.byThread.get(captainId) ?? 0}:${g.byThread.get(crewId) ?? 0}`;
+}
+function bumpAccessGeneration(client: QueryClient, threadId?: string): void {
+  const g = generations(client);
+  g.total += 1;
+  if (threadId) g.byThread.set(threadId, (g.byThread.get(threadId) ?? 0) + 1);
+  else g.broad += 1;
 }
 
-/** Reads one reply, discarding any response that crossed an access change (at most 3 tries). */
-async function readCrewReply(client: QueryClient, api: ReturnType<typeof useApi>, captainId: string, callId: string, signal: AbortSignal): Promise<CrewReplyView> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const generation = accessGeneration(client);
+/** Reads of one reply when responses keep crossing access changes: at most 4, backing off. */
+const MAX_READS = 4;
+const READ_BACKOFF_MS = 60;
+
+function backoff(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => (clearTimeout(timer), reject(signal.reason));
+    const timer = setTimeout(() => (signal.removeEventListener("abort", onAbort), resolve()), ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Reads one reply. A response that crossed an access change to its captain or crew is thrown away
+ * and read again. Nothing is ever made up (review v5 M13): if access keeps changing, the read fails
+ * and the reply stays waiting (not answered, not private) until a later read.
+ */
+async function readCrewReply(client: QueryClient, api: ReturnType<typeof useApi>, captainId: string, crewId: string, callId: string, signal: AbortSignal): Promise<CrewReplyView> {
+  for (let attempt = 0; attempt < MAX_READS; attempt++) {
+    if (attempt > 0) await backoff(READ_BACKOFF_MS * 2 ** (attempt - 1), signal);
+    const generation = accessGeneration(client, captainId, crewId);
     const view = await api.getCrewReply(captainId, callId, signal);
-    if (accessGeneration(client) === generation) return view;
+    if (accessGeneration(client, captainId, crewId) === generation) return view;
   }
-  // Access keeps changing: say nothing rather than risk a stale answer.
-  return { threadId: "", via: "", status: "private", private: true };
+  throw new Error("Access to the crew thread kept changing while reading the reply.");
 }
 
 /** The reply's status: the server's, else derived from older payloads; "unknown" until read. */
@@ -61,13 +98,13 @@ export function crewReplyStatus(view: CrewReplyView | undefined): "delivered" | 
 function crewReplyOptions(client: QueryClient, api: ReturnType<typeof useApi>, viewer: string, captainId: string, crewId: string, callId: string, enabled: boolean) {
   return {
     queryKey: crewReplyKey(viewer, captainId, crewId, callId),
-    queryFn: ({ signal }: { signal: AbortSignal }) => readCrewReply(client, api, captainId, callId, signal),
+    queryFn: ({ signal }: { signal: AbortSignal }) => readCrewReply(client, api, captainId, crewId, callId, signal),
     enabled: Boolean(enabled && captainId && callId && viewer),
     staleTime: 10_000,
     gcTime: 30_000,
     retry: false,
-    // A pending delivery polls a bounded number of times; final states never poll (M10). An
-    // error (e.g. 503) retries on the same bounded schedule.
+    // A pending delivery polls a bounded number of times; final states never poll (M10). A failed
+    // read (a 503, or access that kept changing) retries on the same bounded schedule.
     refetchInterval: (q: Query<CrewReplyView>) => {
       const status = crewReplyStatus(q.state.data);
       const waiting = status === "pending" || (q.state.status === "error" && !q.state.data);
@@ -125,8 +162,8 @@ function replyQueryMatches(q: Query, threadId: string | undefined): boolean {
  * when given; everything otherwise. Mounted readers refetch through the access-checked endpoint.
  */
 export function resetCrewReplies(client: QueryClient, threadId?: string): void {
-  // First, synchronously: any read in flight now is from before this change (H1).
-  bumpAccessGeneration(client);
+  // First, synchronously: any read of these replies in flight now is from before this change (H1).
+  bumpAccessGeneration(client, threadId);
   const filters = { queryKey: CREW_REPLIES_ROOT, predicate: (q: Query) => replyQueryMatches(q, threadId) };
   void client.cancelQueries(filters);
   void client.resetQueries(filters);
@@ -134,14 +171,17 @@ export function resetCrewReplies(client: QueryClient, threadId?: string): void {
 
 /**
  * Re-reads replies still waiting for delivery (M8) when the crew thread they went to changes
- * (it took the steer). Delivered, cancelled and private replies are left alone; a read already
- * in flight is never cancelled for it (M11).
+ * (it took the steer), and failed reads with no answer yet (v5 M13: still waiting, not answered).
+ * Delivered, cancelled and private replies are left alone; a read already in flight is never
+ * cancelled for it (M11).
  */
 export function refreshPendingCrewReplies(client: QueryClient, crewId: string): void {
   void client.invalidateQueries(
     {
       queryKey: CREW_REPLIES_ROOT,
-      predicate: (q) => crewReplyStatus(q.state.data as CrewReplyView | undefined) === "pending" && (q.queryKey as readonly unknown[])[3] === crewId,
+      predicate: (q) =>
+        (q.queryKey as readonly unknown[])[3] === crewId &&
+        (crewReplyStatus(q.state.data as CrewReplyView | undefined) === "pending" || (q.state.status === "error" && !q.state.data)),
     },
     { cancelRefetch: false },
   );
@@ -152,6 +192,25 @@ type AccessSnapshot = Partial<Record<(typeof ACCESS_FIELDS)[number], unknown>>;
 
 /** The last access fields seen per thread, also for threads no detail/list cache holds (M11). */
 const accessBaselines = new WeakMap<QueryClient, Map<string, AccessSnapshot>>();
+function baselinesFor(client: QueryClient): Map<string, AccessSnapshot> {
+  let baselines = accessBaselines.get(client);
+  if (!baselines) {
+    baselines = new Map();
+    accessBaselines.set(client, baselines);
+  }
+  return baselines;
+}
+
+/** The baseline of a thread whose access an id-only notice left unknown (review v5 M14). */
+const UNCERTAIN: AccessSnapshot = {};
+
+/**
+ * After an id-only notice (access lost, maybe given back later): the next snapshot of the thread
+ * resets its replies even if it matches the last one seen, so a re-grant reads them again.
+ */
+export function markThreadAccessUncertain(client: QueryClient, threadId: string): void {
+  baselinesFor(client).set(threadId, UNCERTAIN);
+}
 
 function pickAccess(t: Partial<Thread>): AccessSnapshot {
   const out: AccessSnapshot = {};
@@ -164,23 +223,21 @@ function pickAccess(t: Partial<Thread>): AccessSnapshot {
  * last saw: its own baseline, else the detail or list cache. Ordinary snapshots during activity
  * repeat the same sharing fields and never reset replies (review v3/v4 M11). With nothing known
  * yet, the snapshot becomes the baseline and resets nothing: a viewer who LOSES access gets the
- * server's id-only notice, which always resets.
+ * server's id-only notice, which always resets and makes the next snapshot reset too (M14).
  */
 export function threadAccessChanged(client: QueryClient, threadId: string, patch: Partial<Thread>): boolean {
   if (!ACCESS_FIELDS.some((f) => f in patch)) return false;
-  let baselines = accessBaselines.get(client);
-  if (!baselines) {
-    baselines = new Map();
-    accessBaselines.set(client, baselines);
-  }
+  const baselines = baselinesFor(client);
   const cached =
     client.getQueryData<ThreadDetail>(queryKeys.threads.detail(threadId))?.thread ??
     client
       .getQueriesData<Thread[]>({ queryKey: ["threads", "list"] })
       .flatMap(([, list]) => (Array.isArray(list) ? list : []))
       .find((t) => t.id === threadId);
-  const known: AccessSnapshot | undefined = baselines.get(threadId) ?? (cached ? pickAccess(cached) : undefined);
+  const prior = baselines.get(threadId);
+  const known: AccessSnapshot | undefined = prior ?? (cached ? pickAccess(cached) : undefined);
   baselines.set(threadId, { ...(known ?? {}), ...pickAccess(patch) });
+  if (prior === UNCERTAIN) return true;
   if (!known) return false;
   return ACCESS_FIELDS.some((f) => f in patch && JSON.stringify(patch[f] ?? null) !== JSON.stringify(known[f] ?? null));
 }

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useDeliveredCrewReplyIds, type ChatBlock, type TurnRecord } from "@ton618/core";
-import { StreamingMarkdown } from "@ton618/ui";
+import { ErrorBoundary, StreamingMarkdown } from "@ton618/ui";
 import { ChatAnswerBubble, ChatCaptainColumn, type ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
 import { crewRequests, crewSteerLabels, decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
@@ -10,6 +10,7 @@ import {
   crewUpdateLabel,
   pairCrewReplies,
   unpairedReplies,
+  type CrewReplyEntry,
 } from "./crew-update-model";
 import { CrewUpdateRow } from "./crew-update-row";
 import { CrewSteerLabelsContext } from "./crew-steer-labels";
@@ -39,10 +40,24 @@ function narrationText(segments: readonly TurnSegment[], last: string): string {
     .join("\n\n");
 }
 
+/** The full turn, as on main: what any doubt (or error) about the crew line falls back to. */
+const FULL_TURN: CrewUpdateDecision = { draw: false, requests: [] };
+const NO_REPLIES: CrewReplyEntry[] = [];
+
+/** Crew-line derivation never breaks a turn (review v5 M15): on any error the turn draws in full. */
+function orFullTurn<T>(derive: () => T, fallback: T): T {
+  try {
+    return derive();
+  } catch (err) {
+    console.warn("crew update line skipped", err);
+    return fallback;
+  }
+}
+
 /**
  * How TurnView draws crew traffic in the captain chat (TON-349): whether the turn is one update
  * line (conservative, see crew-update-decision), and the Needs captain / Answered label of each
- * crew steer when the turn keeps its full view (L3).
+ * crew steer when the turn keeps its full view (L3). Any error here draws the full turn (M15).
  */
 export function useCrewTurnView(args: {
   room: ChatRoom | null;
@@ -54,14 +69,14 @@ export function useCrewTurnView(args: {
   hasSetupView: boolean;
 }): { decision: CrewUpdateDecision; steerLabels: ReturnType<typeof crewSteerLabels> | null } {
   const { room, inbound, turn, segments, blocks, chronological, hasSetupView } = args;
-  const decision = React.useMemo(
-    () => decideCrewUpdate({ roomPresent: Boolean(room), inbound, turn, segments, chronological, hasSetupView }),
-    [room, inbound, turn, segments, chronological, hasSetupView],
-  );
   const delivered = useDeliveredCrewReplies(room?.captain.id, blocks);
+  const decision = React.useMemo(
+    () => (delivered.failed ? FULL_TURN : orFullTurn(() => decideCrewUpdate({ roomPresent: Boolean(room), inbound, turn, segments, chronological, hasSetupView }), FULL_TURN)),
+    [delivered.failed, room, inbound, turn, segments, chronological, hasSetupView],
+  );
   const steerLabels = React.useMemo(
-    () => (room && !decision.draw ? crewSteerLabels(crewRequests(inbound, turn, segments), delivered.replies) : null),
-    [room, decision.draw, inbound, turn, segments, delivered.replies],
+    () => (room && !decision.draw && !delivered.failed ? orFullTurn(() => crewSteerLabels(crewRequests(inbound, turn, segments), delivered.replies), null) : null),
+    [room, decision.draw, delivered.failed, inbound, turn, segments, delivered.replies],
   );
   return { decision, steerLabels };
 }
@@ -73,7 +88,8 @@ export function useCrewTurnView(args: {
  * `all` keeps every reply to show it (as waiting or cancelled).
  */
 export function useDeliveredCrewReplies(captainId: string | undefined, blocks: readonly ChatBlock[]) {
-  const all = React.useMemo(() => collectCrewReplies(blocks), [blocks]);
+  const collected = React.useMemo(() => orFullTurn<CrewReplyEntry[] | null>(() => collectCrewReplies(blocks), null), [blocks]);
+  const all = collected ?? NO_REPLIES;
   const deliveredIds = useDeliveredCrewReplyIds(captainId, all.flatMap((r) => (r.callId ? [{ callId: r.callId, crewId: r.threadId }] : [])));
   const deliveredKey = [...deliveredIds].sort().join(",");
   const replies = React.useMemo(
@@ -81,25 +97,10 @@ export function useDeliveredCrewReplies(captainId: string | undefined, blocks: r
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the delivered ids' value
     [all, deliveredKey],
   );
-  return { all, replies };
+  return { all, replies, failed: collected === null };
 }
 
-/**
- * A crew-triggered captain turn in the captain chat (TON-349): one update line (crew, status,
- * Needs captain / Answered, a preview of the last reply, expand for every request and reply). When
- * the captain also wrote something for the owner, that text stays a normal captain bubble below.
- */
-export function CrewUpdateTurn({
-  room,
-  turn,
-  blocks,
-  segments,
-  decision,
-  isActiveTurn,
-  durationMs,
-  onUrlClick,
-  onFileClick,
-}: {
+type CrewUpdateTurnProps = {
   room: ChatRoom;
   turn: TurnRecord;
   blocks: readonly ChatBlock[];
@@ -109,7 +110,33 @@ export function CrewUpdateTurn({
   durationMs?: number;
   onUrlClick: (url: string) => void;
   onFileClick: (path: string, opts?: { isDir?: boolean }) => void;
-}): React.JSX.Element {
+};
+
+/**
+ * A crew-triggered captain turn in the captain chat (TON-349): one update line (crew, status,
+ * Needs captain / Answered, a preview of the last reply, expand for every request and reply). When
+ * the captain also wrote something for the owner, that text stays a normal captain bubble below.
+ * An error while drawing the line shows `fullTurn` (the turn as on main) instead (review v5 M15).
+ */
+export function CrewUpdateTurn({ fullTurn, ...props }: CrewUpdateTurnProps & { fullTurn: React.ReactNode }): React.JSX.Element {
+  return (
+    <ErrorBoundary fallback={fullTurn}>
+      <CrewUpdateLine {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function CrewUpdateLine({
+  room,
+  turn,
+  blocks,
+  segments,
+  decision,
+  isActiveTurn,
+  durationMs,
+  onUrlClick,
+  onFileClick,
+}: CrewUpdateTurnProps): React.JSX.Element {
   // A reply the crew hasn't taken yet is not an answer (review v2 M8).
   const { all: allReplies, replies } = useDeliveredCrewReplies(room.captain.id, blocks);
   const pairs = React.useMemo(() => pairCrewReplies(decision.requests, replies), [decision.requests, replies]);

@@ -128,12 +128,12 @@ const THREAD_CODE_RE = /^th-\d+$/i;
  * short id (review v3 M6). A tell counts only when it started a turn: "steered running turn …
  * status=queued" and "queued until the running turn ends" are accepted but not delivered yet.
  */
-const SUCCESS_RE: Record<string, RegExp> = {
-  tell: /^Told thread ([0-9a-f]{8}): started turn \S+\s+status=\S+$/,
-  answer: /^(?:Answered|Skipped) question \S+ on thread ([0-9a-f]{8})\.$/,
-  approve: /^Resolved approval \S+ on thread ([0-9a-f]{8}) with "[^"]+"\.$/,
-  plan: /^Submitted plan decision "[^"]+" for plan \S+ on thread ([0-9a-f]{8})\.$/,
-};
+const SUCCESS_RE: ReadonlyMap<string, RegExp> = new Map([
+  ["tell", /^Told thread ([0-9a-f]{8}): started turn \S+\s+status=\S+$/],
+  ["answer", /^(?:Answered|Skipped) question \S+ on thread ([0-9a-f]{8})\.$/],
+  ["approve", /^Resolved approval \S+ on thread ([0-9a-f]{8}) with "[^"]+"\.$/],
+  ["plan", /^Submitted plan decision "[^"]+" for plan \S+ on thread ([0-9a-f]{8})\.$/],
+]);
 
 function outputText(block: ToolCallBlock): string {
   return typeof block.output === "string" ? block.output : "";
@@ -150,16 +150,17 @@ function confirmedShellSend(block: ToolCallBlock): { via: string; threadId?: str
   const m = SINGLE_SEND_RE.exec(str(inputOf(block).command));
   if (!m) return null;
   const lines = outputText(block).split("\n").map((l) => l.trim()).filter(Boolean);
-  if (lines.length !== 1) return null;
-  const ok = SUCCESS_RE[m[1]!]!.exec(lines[0]!);
+  // The verb in one case (the pattern takes any, review v5 M15); an unknown one confirms nothing.
+  const via = m[1]!.toLowerCase();
+  const ok = lines.length === 1 ? SUCCESS_RE.get(via)?.exec(lines[0]!) : null;
   if (!ok) return null;
   const ref = m[2]!;
   const shortId = ok[1]!;
-  if (THREAD_CODE_RE.test(ref)) return { via: m[1]!, threadCode: ref.toUpperCase(), shortId };
+  if (THREAD_CODE_RE.test(ref)) return { via, threadCode: ref.toUpperCase(), shortId };
   // An id or id prefix: the CLI resolved it to the thread whose id starts with it, and printed
   // that thread's first 8 characters. Both must agree; full-length ids are kept as-is.
   if (!(ref.startsWith(shortId) || shortId.startsWith(ref))) return null;
-  return { via: m[1]!, threadId: ref.length >= 36 ? ref : undefined, idPrefix: ref.length < 36 ? ref : undefined, shortId };
+  return { via, threadId: ref.length >= 36 ? ref : undefined, idPrefix: ref.length < 36 ? ref : undefined, shortId };
 }
 
 /**

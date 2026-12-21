@@ -125,6 +125,14 @@ describe("TON-349 crew update model", () => {
     expect(got.every((r) => !r.callId)).toBe(true);
   });
 
+  test("M15 v5: a mixed-case verb never throws; only the CLI's own success line confirms a send", () => {
+    expect(() => collectCrewReplies([bash('ton threads Tell TH-7 "hello"', "ok")])).not.toThrow();
+    expect(collectCrewReplies([bash('ton threads Tell TH-7 "hello"', "ok"), bash("ton threads ANSWER th-8 q1", "done")])).toEqual([]);
+    // Normalised once: a confirmed send reads the same whatever the case it was typed in.
+    const got = collectCrewReplies([bash("ton threads Tell TH-7 'x'", TOLD)]);
+    expect(got.map((r) => [r.threadCode, r.via])).toEqual([["TH-7", "tell"]]);
+  });
+
   const item = (code: string, status: string, threadId = `id-${code}`): CrewUpdateItem => ({ threadId, threadCode: code, status });
   const reply = (code: string, s: number, threadId = `id-${code}`): CrewReplyEntry => ({ threadId, threadCode: code, via: "tell", seq: s, callId: `r${s}` });
 

@@ -155,6 +155,14 @@ describe("TON-349: crew update line in the captain chat", () => {
     expect(html).not.toContain(ROW);
   });
 
+  test("M15 v5: a mixed-case shell send never breaks the turn (it still draws, as Needs captain)", () => {
+    const tell: ToolCallBlock = { ...bash('ton threads Tell TH-7 "hello"'), output: "ok" };
+    const html = render(CREW_TURN, [tell, text("[no-reply]")], ROOM);
+    expect(html).toContain('data-turn-id="turn-crew-1"');
+    expect(html).toContain(ROW);
+    expect(html).toContain("Needs captain");
+  });
+
   test("outside chat presentation nothing changes", () => {
     const html = render(CREW_TURN, [reply("Use 087."), text("[no-reply]")], null);
     expect(html).not.toContain(ROW);

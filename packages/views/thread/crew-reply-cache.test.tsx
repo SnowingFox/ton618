@@ -317,4 +317,181 @@ describe("crew reply cache follows access (TON-349 H1)", () => {
       root.unmount();
     }
   });
+
+  // Review v5 M13: changes to OTHER threads never turn a pending reply into an answer, and a read
+  // whose answers keep crossing changes is never made up: it stays waiting and is read again.
+  test("a pending reply stays pending across unrelated access changes, then confirms delivery", async () => {
+    let delivered = false;
+    let reads = 0;
+    let client!: ReturnType<typeof createDefaultQueryClient>;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (!String(input).includes("/crew-replies/")) return json({});
+      reads += 1;
+      // An unrelated thread's id-only notice lands while this read waits on the server.
+      if (!delivered) applyWorkspaceEventToQueryClient(client, { type: "thread.updated", workspaceId: "ws", threadId: `other-${reads}` } as never);
+      await wait(5);
+      return json(delivered ? { threadId: "crew-7", via: "tell", status: "delivered", text: "Use 087." } : { threadId: "crew-7", via: "tell", status: "pending", pending: true });
+    }) as unknown as typeof fetch;
+    client = createDefaultQueryClient();
+    client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
+    let answered: ReadonlySet<string> = new Set();
+    let seen: unknown = null;
+    function Reader(): null {
+      answered = useDeliveredCrewReplyIds("cap-1", [{ callId: "r-wait", crewId: "crew-7" }]);
+      seen = useCrewReply("cap-1", "crew-7", "r-wait").data;
+      return null;
+    }
+    const root = mountHeadless(
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <Reader />
+      </CoreProvider>,
+    );
+    try {
+      await wait(150);
+      expect(answered.size).toBe(0);
+      expect(seen).toMatchObject({ status: "pending" });
+      expect(JSON.stringify(seen)).not.toContain("private");
+      // The crew takes the steer: its snapshot re-reads the reply, which is now delivered.
+      delivered = true;
+      const before = reads;
+      applyWorkspaceEventToQueryClient(client, { type: "thread.updated", workspaceId: "ws", threadId: "crew-7", thread: { id: "crew-7", status: "running" } } as never);
+      await wait(60);
+      expect(reads).toBeGreaterThan(before);
+      expect(answered.has("r-wait")).toBe(true);
+      expect(seen).toMatchObject({ text: "Use 087." });
+    } finally {
+      root.unmount();
+    }
+  });
+
+  test("a read that keeps crossing changes is never answered or private; it stays waiting and settles later", async () => {
+    let settle = false;
+    let reads = 0;
+    let client!: ReturnType<typeof createDefaultQueryClient>;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (!String(input).includes("/crew-replies/")) return json({});
+      reads += 1;
+      // A record with no crew id follows every change: here each answer crosses one.
+      if (!settle) applyWorkspaceEventToQueryClient(client, { type: "thread.updated", workspaceId: "ws", threadId: `other-${reads}` } as never);
+      return json(settle ? { threadId: "crew-7", via: "tell", status: "delivered", text: "Use 087." } : { threadId: "crew-7", via: "tell", status: "pending", pending: true });
+    }) as unknown as typeof fetch;
+    client = createDefaultQueryClient();
+    client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
+    let answered: ReadonlySet<string> = new Set(["x"]);
+    let seen: unknown = "unset";
+    let waiting: unknown = null;
+    function Reader(): null {
+      answered = useDeliveredCrewReplyIds("cap-1", [{ callId: "r-churn" }]);
+      const q = useCrewReply("cap-1", undefined, "r-churn");
+      seen = q.data;
+      waiting = q.status;
+      return null;
+    }
+    const root = mountHeadless(
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <Reader />
+      </CoreProvider>,
+    );
+    try {
+      await wait(900);
+      expect(reads).toBe(4); // bounded, with backoff
+      expect(answered.size).toBe(0);
+      expect(JSON.stringify(seen ?? null)).not.toContain("private");
+      // Still waiting (an unsettled read, not an answer), so its pending schedule reads it again
+      // (timers are off in this headless test, so the next read is triggered by hand).
+      expect(waiting).toBe("error");
+      const q = client.getQueryCache().find({ queryKey: ["crew-replies", "u-viewer", "cap-1", "", "r-churn"] })!;
+      expect(((q.options as { refetchInterval?: unknown }).refetchInterval as (q: unknown) => unknown)(q)).toBe(3_000);
+      settle = true;
+      await client.refetchQueries({ queryKey: ["crew-replies"] });
+      await wait(20);
+      expect(answered.has("r-churn")).toBe(true);
+      expect(seen).toMatchObject({ text: "Use 087." });
+    } finally {
+      root.unmount();
+    }
+  });
+
+  test("a failed read with no answer yet is re-read when its crew changes", async () => {
+    let up = false;
+    let reads = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (!String(input).includes("/crew-replies/")) return json({});
+      reads += 1;
+      return up ? json({ threadId: "crew-7", via: "tell", status: "delivered", text: "Use 087." }) : json({ code: "unavailable", error: "unavailable", message: "unavailable" }, 503);
+    }) as unknown as typeof fetch;
+    const client = createDefaultQueryClient();
+    client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
+    let answered: ReadonlySet<string> = new Set();
+    function Reader(): null {
+      answered = useDeliveredCrewReplyIds("cap-1", [{ callId: "r-503", crewId: "crew-7" }]);
+      return null;
+    }
+    const root = mountHeadless(
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <Reader />
+      </CoreProvider>,
+    );
+    try {
+      await wait(60);
+      expect(reads).toBe(1);
+      expect(answered.size).toBe(0);
+      up = true;
+      applyWorkspaceEventToQueryClient(client, { type: "thread.updated", workspaceId: "ws", threadId: "crew-7", thread: { id: "crew-7", status: "running" } } as never);
+      await wait(60);
+      expect(reads).toBe(2);
+      expect(answered.has("r-503")).toBe(true);
+    } finally {
+      root.unmount();
+    }
+  });
+
+  // Review v5 M14: an id-only loss, then the same membership given back, re-reads an uncached
+  // crew's reply (the snapshot after the notice is compared with nothing, not the old baseline).
+  test("losing and regaining access to an uncached crew re-reads its reply", async () => {
+    let allowed = true;
+    let reads = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (!String(input).includes("/crew-replies/")) return json({});
+      reads += 1;
+      return json(allowed ? { threadId: "crew-9", via: "tell", status: "delivered", text: "Back again." } : { threadId: "crew-9", via: "tell", status: "private", private: true });
+    }) as unknown as typeof fetch;
+    const client = createDefaultQueryClient();
+    client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
+    let seen: unknown = null;
+    function Reader(): null {
+      seen = useCrewReply("cap-1", "crew-9", "r-back").data;
+      return null;
+    }
+    const snapshot = { type: "thread.updated", workspaceId: "ws", threadId: "crew-9", thread: { id: "crew-9", status: "idle", visibility: "private", editorUserIds: ["u-viewer"], captainId: "cap-1" } };
+    const root = mountHeadless(
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <Reader />
+      </CoreProvider>,
+    );
+    try {
+      await wait(40);
+      expect(reads).toBe(1);
+      applyWorkspaceEventToQueryClient(client, snapshot as never); // the baseline
+      await wait(40);
+      expect(reads).toBe(1);
+      allowed = false;
+      applyWorkspaceEventToQueryClient(client, { type: "thread.updated", workspaceId: "ws", threadId: "crew-9" } as never);
+      await wait(40);
+      expect(reads).toBe(2);
+      expect(seen).toMatchObject({ private: true });
+      // The same membership as before the loss comes back.
+      allowed = true;
+      applyWorkspaceEventToQueryClient(client, snapshot as never);
+      await wait(40);
+      expect(reads).toBe(3);
+      expect(seen).toMatchObject({ text: "Back again." });
+      // And unchanged snapshots after that are quiet again (M11).
+      for (let i = 0; i < 3; i++) applyWorkspaceEventToQueryClient(client, snapshot as never);
+      await wait(40);
+      expect(reads).toBe(3);
+    } finally {
+      root.unmount();
+    }
+  });
 });
