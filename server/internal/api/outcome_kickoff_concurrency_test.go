@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -666,4 +667,282 @@ func TestDismissStopCreateRaceReturns409Never500OrReclaim(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMixedVersionDismissOldStopCreateBothOrders verifies Round 5 M1:
+// When a stale OLD-binary (e2ebaef5) Stop (which updates status without AllowedStatuses and maps
+// SQLSTATE 23505 -> 409 outcome_open) races with the NEW router's Dismiss and replacement Create,
+// BOTH orders must reject the old Stop with 409, leave the original dismissed with zero stopped
+// events, produce one pending replacement owning CI, and leave unrelated storage untouched.
+func TestMixedVersionDismissOldStopCreateBothOrders(t *testing.T) {
+	// legacyStopWrite mirrors e2ebaef5 repo_outcome_lifecycle.go:68-231 + handlers_outcomes.go:79-80
+	// after the old Stop handler already passed its pre-lock loadOutcome check (seeing status='proposed').
+	legacyStopWrite := func(t *testing.T, f *sharingFixture, outcomeID string) int {
+		t.Helper()
+		ctx := f.ctx
+		tx, err := f.store.Pool().Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		var ws string
+		if err := tx.QueryRow(ctx, `SELECT workspace_id FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).Scan(&ws); err != nil {
+			return http.StatusNotFound
+		}
+		if _, err := tx.Exec(ctx, `UPDATE outcomes SET updated_at = NOW(), status = 'stopped', closed_at = COALESCE(closed_at, NOW()) WHERE id = $1`, outcomeID); err != nil {
+			// Exact e2ebaef5 mapping: isUniqueViolation(err) -> ErrOutcomeOpen -> 409 Conflict!
+			if strings.Contains(err.Error(), "SQLSTATE 23505") {
+				return http.StatusConflict
+			}
+			return http.StatusInternalServerError
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_name)
+			VALUES ($1, $2, $3, 'stopped', 'user', 'Owner')`, uuid.NewString(), outcomeID, ws); err != nil {
+			return http.StatusInternalServerError
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return http.StatusInternalServerError
+		}
+		return http.StatusOK
+	}
+
+	for _, order := range []string{"old_stop_before_new_create", "new_create_before_old_stop"} {
+		order := order
+		t.Run(order, func(t *testing.T) {
+			f := newSharingFixture(t)
+			ctx, ws := f.ctx, f.teamWS.ID
+			captain := f.thread("workspace", true)
+
+			storageTurn, err := f.store.CreateTurn(ctx, protocol.TurnRecord{
+				ThreadID: captain.ID, UserID: f.creator.ID,
+				UserMessage: "New outcome: Reduce cloud storage spend",
+				Intent:      protocol.TurnIntentOutcomeNew, Status: protocol.TurnStatusCompleted,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.store.Pool().Exec(ctx, `UPDATE turns SET started_at = NOW() - interval '3 days' WHERE id = $1`, storageTurn.ID); err != nil {
+				t.Fatal(err)
+			}
+			ciTurn, err := f.store.CreateTurn(ctx, protocol.TurnRecord{
+				ThreadID: captain.ID, UserID: f.creator.ID,
+				UserMessage: "New outcome: Reduce CI latency",
+				Intent:      protocol.TurnIntentOutcomeNew, Status: protocol.TurnStatusRunning,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ciTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, ciTurn.ID, "", "", time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// 1. Initial proposal on CI turn.
+			rec1 := f.do(ciTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "CI p90", Direction: "lower"})
+			if rec1.Code != http.StatusCreated {
+				t.Fatalf("initial propose: %d %s", rec1.Code, rec1.Body)
+			}
+			var orig protocol.Outcome
+			_ = json.Unmarshal(rec1.Body.Bytes(), &orig)
+
+			// 2. Old Stop loaded orig while status='proposed'; meanwhile New router runs Dismiss -> 200.
+			disRec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+orig.ID+"/dismiss", nil)
+			if disRec.Code != http.StatusOK {
+				t.Fatalf("dismiss: %d %s", disRec.Code, disRec.Body)
+			}
+
+			var repl protocol.Outcome
+			if order == "old_stop_before_new_create" {
+				// Old Stop resumes BEFORE replacement Create!
+				oldStopCode := legacyStopWrite(t, f, orig.ID)
+				if oldStopCode != http.StatusConflict {
+					t.Fatalf("M1 (%s): stale old Stop returned %d, want 409", order, oldStopCode)
+				}
+				rec2 := f.do(ciTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "CI p90 v2", Direction: "lower"})
+				if rec2.Code != http.StatusCreated {
+					t.Fatalf("M1 (%s): replacement Create returned %d (%s), want 201", order, rec2.Code, rec2.Body)
+				}
+				_ = json.Unmarshal(rec2.Body.Bytes(), &repl)
+			} else {
+				rec2 := f.do(ciTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{Metric: "CI p90 v2", Direction: "lower"})
+				if rec2.Code != http.StatusCreated {
+					t.Fatalf("M1 (%s): replacement Create returned %d (%s), want 201", order, rec2.Code, rec2.Body)
+				}
+				_ = json.Unmarshal(rec2.Body.Bytes(), &repl)
+				oldStopCode := legacyStopWrite(t, f, orig.ID)
+				if oldStopCode != http.StatusConflict {
+					t.Fatalf("M1 (%s): stale old Stop returned %d, want 409", order, oldStopCode)
+				}
+			}
+
+			if repl.ID == orig.ID || repl.Status != protocol.OutcomeProposed || repl.PendingApproval == nil || repl.KickoffTurnID != ciTurn.ID {
+				t.Fatalf("M1 (%s): bad replacement %+v (orig=%s ciTurn=%s)", order, repl, orig.ID, ciTurn.ID)
+			}
+			stOrig, err := f.store.GetOutcome(ctx, ws, orig.ID)
+			if err != nil || stOrig.Outcome.Status != protocol.OutcomeDismissed {
+				t.Fatalf("M1 (%s): original status = %s (%v), want dismissed", order, stOrig.Outcome.Status, err)
+			}
+			origEvents, _ := f.store.ListOutcomeEvents(ctx, orig.ID)
+			for _, ev := range origEvents {
+				if ev.Kind == "stopped" {
+					t.Fatalf("M1 (%s): dismissed original gained a stopped event: %+v", order, ev)
+				}
+			}
+			var storageLinked int
+			_ = f.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM outcomes WHERE kickoff_turn_id = $1`, storageTurn.ID).Scan(&storageLinked)
+			if storageLinked != 0 {
+				t.Fatalf("M1 (%s): storageTurn was misattributed (count=%d)", order, storageLinked)
+			}
+		})
+	}
+}
+
+// TestStaleBudgetRequestAfterStopReturns409AndNeverReopens verifies Round 5 M2:
+// A captain's budget request that loaded a scoping outcome before Stop committed must fail
+// atomically with 409 Conflict (no pending request, no budget_requested event, no reopening to
+// awaiting_approval) in both 1-outcome and 2-outcome schedules, and legacy old-binary writes must
+// also leave zero pending requests and keep the stopped outcome closed.
+func TestStaleBudgetRequestAfterStopReturns409AndNeverReopens(t *testing.T) {
+	for _, withSecondOutcome := range []bool{false, true} {
+		name := "one_outcome"
+		if withSecondOutcome {
+			name = "two_outcomes"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newSharingFixture(t)
+			ctx, ws := f.ctx, f.teamWS.ID
+			captain := f.thread("workspace", true)
+			capTok, err := f.authn.IssueTurnTokenForUser(ctx, ws, f.creator.ID, captain.ID, "tu-bud-race-"+randomHex(3), "", "", time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Create a scoping outcome.
+			rec1 := f.do(f.creatorTok, ws, "POST", "/api/outcomes", protocol.CreateOutcomeRequest{
+				CaptainID: captain.ID, Metric: "CI p90", Direction: "lower", Status: "scoping",
+			})
+			if rec1.Code != http.StatusCreated {
+				t.Fatalf("create scoping: %d %s", rec1.Code, rec1.Body)
+			}
+			var oc1 protocol.Outcome
+			_ = json.Unmarshal(rec1.Body.Bytes(), &oc1)
+
+			// Hold FOR UPDATE on oc1 while launching a concurrent budget request so the handler
+			// passes loadOutcome (seeing status='scoping') and blocks on the outcome row lock.
+			blockerTx, err := f.store.Pool().Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = blockerTx.Rollback(ctx) }()
+			var lockedID string
+			if err := blockerTx.QueryRow(ctx, `SELECT id FROM outcomes WHERE id = $1 FOR UPDATE`, oc1.ID).Scan(&lockedID); err != nil {
+				t.Fatal(err)
+			}
+
+			budCh := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				budCh <- f.do(capTok, ws, "POST", "/api/outcomes/"+oc1.ID+"/budget/request", protocol.RequestOutcomeBudgetRequest{
+					OneTimeUSD: 40, Reason: "plan tasks",
+				})
+			}()
+
+			// Wait until the budget request is waiting on the FOR UPDATE lock (passed loadOutcome!).
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				var waiting int
+				_ = f.store.Pool().QueryRow(ctx, `
+					SELECT COUNT(*) FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM outcomes WHERE id = $1 FOR UPDATE%'`).Scan(&waiting)
+				if waiting >= 1 {
+					break
+				}
+				time.Sleep(15 * time.Millisecond)
+			}
+
+			// Owner stops oc1 inside blockerTx, then commits.
+			if _, err := blockerTx.Exec(ctx, `UPDATE outcomes SET status = 'stopped', closed_at = NOW(), updated_at = NOW() WHERE id = $1`, oc1.ID); err != nil {
+				t.Fatal(err)
+			}
+			if withSecondOutcome {
+				if _, err := blockerTx.Exec(ctx, `
+					INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, metric, direction, status, goal_kind)
+					VALUES ($1, $2, $3, 'OC-9002', 9002, 'Second goal', 'Second goal', 'lower', 'scoping', 'one_time')`,
+					uuid.NewString(), ws, captain.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := blockerTx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			budRec := <-budCh
+			if budRec.Code != http.StatusConflict {
+				t.Fatalf("M2 (%s): stale budget request after Stop returned %d (%s), want 409", name, budRec.Code, budRec.Body)
+			}
+
+			// oc1 MUST remain stopped with closedAt set, ZERO pending requests, ZERO budget_requested events!
+			st1, err := f.store.GetOutcome(ctx, ws, oc1.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st1.Outcome.Status != protocol.OutcomeStopped || st1.Outcome.ClosedAt == "" {
+				t.Fatalf("M2 (%s): oc1 reopened or lost closedAt: status=%s closedAt=%q", name, st1.Outcome.Status, st1.Outcome.ClosedAt)
+			}
+			var pendingCount int
+			_ = f.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM outcome_requests WHERE outcome_id = $1 AND state = 'pending'`, oc1.ID).Scan(&pendingCount)
+			if pendingCount != 0 {
+				t.Fatalf("M2 (%s): stale budget request left %d pending request(s) on stopped outcome", name, pendingCount)
+			}
+			events, _ := f.store.ListOutcomeEvents(ctx, oc1.ID)
+			for _, ev := range events {
+				if ev.Kind == "budget_requested" {
+					t.Fatalf("M2 (%s): stale budget request wrote budget_requested event on stopped outcome: %+v", name, ev)
+				}
+			}
+			openList, err := f.store.ListOpenOutcomesForCaptain(ctx, captain.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantOpen := 0
+			if withSecondOutcome {
+				wantOpen = 1
+			}
+			if len(openList) != wantOpen {
+				t.Fatalf("M2 (%s): open outcomes = %d, want %d", name, len(openList), wantOpen)
+			}
+		})
+	}
+
+	t.Run("old_binary_stale_budget_request_on_stopped_outcome", func(t *testing.T) {
+		f := newSharingFixture(t)
+		ctx, ws := f.ctx, f.teamWS.ID
+		captain := f.thread("workspace", true)
+		st1, err := f.store.CreateOutcome(ctx, db.NewOutcome{
+			WorkspaceID: ws, CaptainID: captain.ID, Metric: "Old stopped", Direction: "lower", Status: protocol.OutcomeScoping,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+st1.Outcome.ID+"/stop", nil); rec.Code != http.StatusOK {
+			t.Fatalf("stop: %d %s", rec.Code, rec.Body)
+		}
+		// Simulate e2ebaef5 stale budget request: raw INSERT pending request + raw UPDATE to awaiting_approval.
+		if _, err := f.store.Pool().Exec(ctx, `INSERT INTO outcome_requests (id, outcome_id, workspace_id, kind, state)
+			VALUES ($1, $2, $3, 'budget', 'pending')`, uuid.NewString(), st1.Outcome.ID, ws); err != nil {
+			t.Fatalf("legacy insert request: %v", err)
+		}
+		_, err = f.store.Pool().Exec(ctx, `UPDATE outcomes SET status = 'awaiting_approval', closed_at = NULL WHERE id = $1`, st1.Outcome.ID)
+		if err == nil || !strings.Contains(err.Error(), "SQLSTATE 23505") {
+			t.Fatalf("M2 (old binary): stopped -> awaiting_approval must be rejected with 23505, got %v", err)
+		}
+		after, err := f.store.GetOutcome(ctx, ws, st1.Outcome.ID)
+		if err != nil || after.Outcome.Status != protocol.OutcomeStopped {
+			t.Fatalf("M2 (old binary): outcome status = %s (%v), want stopped", after.Outcome.Status, err)
+		}
+		var pending int
+		_ = f.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM outcome_requests WHERE outcome_id = $1 AND state = 'pending'`, st1.Outcome.ID).Scan(&pending)
+		if pending != 0 {
+			t.Fatalf("M2 (old binary): closed outcome has %d pending requests, want 0", pending)
+		}
+	})
 }

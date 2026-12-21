@@ -182,17 +182,17 @@ func (s *Server) handleRequestOutcomeBudget(w http.ResponseWriter, r *http.Reque
 	if o.Target != nil {
 		payload["target"] = *o.Target
 	}
-	rq, err := s.db.CreateOutcomeRequest(ctx, o.ID, "budget", payload, threadID, turnID, &db.OutcomeEventInput{
+	rq, err := s.db.CreateOutcomeRequestWithOptions(ctx, o.ID, "budget", payload, threadID, turnID, &db.OutcomeEventInput{
 		Kind: "budget_requested", Summary: strings.TrimSpace(in.Reason),
 		Data: map[string]any{"oneTimeUsd": in.OneTimeUSD, "recurringUsd": in.RecurringUSD, "recurringPeriod": period},
+	}, db.CreateOutcomeRequestOptions{
+		AllowedStatuses: protocol.OpenOutcomeStatuses,
+		TransitionFrom:  protocol.OutcomeScoping,
+		TransitionTo:    protocol.OutcomeAwaitingApproval,
 	})
 	if err != nil {
 		writeOutcomeError(w, err, "outcome not found")
 		return
-	}
-	if o.Status == protocol.OutcomeScoping {
-		next := protocol.OutcomeAwaitingApproval
-		_ = s.db.UpdateOutcome(ctx, o.ID, db.OutcomeUpdate{Status: &next})
 	}
 	s.emitOutcomeCard(ctx, threadID, o, rq)
 	s.respondOutcome(w, r, o.ID, &captain, nil)

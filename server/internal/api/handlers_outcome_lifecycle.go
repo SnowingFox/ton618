@@ -277,7 +277,9 @@ func (s *Server) handleCompleteOutcome(w http.ResponseWriter, r *http.Request) {
 			}
 			// Decided meanwhile: fall through to a fresh card.
 		}
-		rq, err := s.db.CreateOutcomeRequest(ctx, o.ID, "complete", payload, threadID, turnID, ev)
+		rq, err := s.db.CreateOutcomeRequestWithOptions(ctx, o.ID, "complete", payload, threadID, turnID, ev, db.CreateOutcomeRequestOptions{
+			AllowedStatuses: protocol.OpenOutcomeStatuses,
+		})
 		if err != nil {
 			writeOutcomeError(w, err, "outcome not found")
 			return

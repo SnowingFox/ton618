@@ -128,16 +128,50 @@ func (d *DB) ListPendingOutcomeRequestsForCaptains(ctx context.Context, captainI
 	return out, rows.Err()
 }
 
+// CreateOutcomeRequestOptions configures atomic status validation and an optional status
+// transition inside CreateOutcomeRequestWithOptions (under the outcome FOR UPDATE row lock).
+type CreateOutcomeRequestOptions struct {
+	AllowedStatuses []protocol.OutcomeStatus
+	TransitionFrom  protocol.OutcomeStatus
+	TransitionTo    protocol.OutcomeStatus
+}
+
 // CreateOutcomeRequest stores a pending decision (replacing a pending one of the same kind).
 func (d *DB) CreateOutcomeRequest(ctx context.Context, outcomeID, kind string, payload map[string]any, threadID, turnID string, ev *OutcomeEventInput) (OutcomeRequest, error) {
+	return d.CreateOutcomeRequestWithOptions(ctx, outcomeID, kind, payload, threadID, turnID, ev, CreateOutcomeRequestOptions{})
+}
+
+// CreateOutcomeRequestWithOptions atomically locks the outcome row, verifies AllowedStatuses
+// (returning ErrConflict if already closed/transitioned), stores the pending request and event,
+// and optionally advances TransitionFrom -> TransitionTo in one transaction (TON-336).
+func (d *DB) CreateOutcomeRequestWithOptions(
+	ctx context.Context,
+	outcomeID, kind string,
+	payload map[string]any,
+	threadID, turnID string,
+	ev *OutcomeEventInput,
+	opts CreateOutcomeRequestOptions,
+) (OutcomeRequest, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return OutcomeRequest{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var ws string
-	if err := tx.QueryRow(ctx, `SELECT workspace_id FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).Scan(&ws); err != nil {
+	var ws, status string
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, status FROM outcomes WHERE id = $1 FOR UPDATE`, outcomeID).Scan(&ws, &status); err != nil {
 		return OutcomeRequest{}, mapNotFound(err)
+	}
+	if len(opts.AllowedStatuses) > 0 {
+		allowed := false
+		for _, s := range opts.AllowedStatuses {
+			if string(s) == status {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return OutcomeRequest{}, ErrConflict
+		}
 	}
 	actor := issueActorFromContext(ctx)
 	id, err := insertRequestTx(ctx, tx, outcomeID, ws, kind, payload, threadID, turnID, actor)
@@ -149,8 +183,22 @@ func (d *DB) CreateOutcomeRequest(ctx context.Context, outcomeID, kind string, p
 			return OutcomeRequest{}, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE outcomes SET updated_at = NOW() WHERE id = $1`, outcomeID); err != nil {
-		return OutcomeRequest{}, err
+	if opts.TransitionFrom != "" && opts.TransitionTo != "" && status == string(opts.TransitionFrom) {
+		var updatedID string
+		if err := tx.QueryRow(ctx, `UPDATE outcomes SET status = $2, updated_at = NOW() WHERE id = $1 AND status = $3 RETURNING id`,
+			outcomeID, string(opts.TransitionTo), string(opts.TransitionFrom)).Scan(&updatedID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return OutcomeRequest{}, ErrConflict
+			}
+			if isUniqueViolation(err) {
+				return OutcomeRequest{}, fmt.Errorf("%w: %w", ErrConflict, err)
+			}
+			return OutcomeRequest{}, err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE outcomes SET updated_at = NOW() WHERE id = $1`, outcomeID); err != nil {
+			return OutcomeRequest{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return OutcomeRequest{}, err

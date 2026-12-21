@@ -1,5 +1,5 @@
 -- 085_outcomes_preserve_pending_proposals.sql (TON-336): mixed-version DB guards so hot-reload
--- overlap or rollback to an older binary (f1deb8f8) stays safe and error-free across schema 086:
+-- overlap or rollback to an older binary (e2ebaef5) stays safe and error-free across schema 086:
 --
 -- 1. trg_outcomes_preserve_pending_proposals: guards pending proposed outcomes against legacy
 --    single-proposal superseding (`UPDATE outcomes SET status = 'dismissed' WHERE captain_id = $1
@@ -7,16 +7,20 @@
 --    DecideOutcomeTransition, which declines pending approve/track requests FIRST inside the same
 --    transaction, so EXISTS is false and owner Dismiss proceeds normally.
 --
--- 2. trg_outcomes_unique_kickoff_claim + trg_outcome_events_sync_kickoff: enforces that a chat
+-- 2. trg_outcomes_guard_terminal_status: prevents stale legacy writes from resurrecting terminal
+--    outcomes: a dismissed proposal can NEVER transition to another status (e.g. dismissed ->
+--    stopped), and a stopped/completed outcome can NEVER transition back to awaiting_approval.
+--    Raises SQLSTATE 23505, which both old (e2ebaef5) and new writers map to HTTP 409 Conflict.
+--
+-- 3. trg_outcomes_unique_kickoff_claim + trg_outcome_events_sync_kickoff: enforces that a chat
 --    kickoff command (captain_id, kickoff_turn_id, kickoff_steer_id) is claimed by at most one
 --    non-dismissed outcome across mixed binary versions WITHOUT returning HTTP 500 or misattributing
---    proposals to unrelated earlier commands. Serialized per captain via a transaction-scoped 2-arg
---    advisory lock:
---    - On a colliding kickoff claim during create/proposal, clears all three kickoff columns so the
---      new row stays unlinked (never re-pointed to another turn/steer), and trg_outcome_events_sync_kickoff
---      suppresses its mismatched started_from_chat Activity row.
---    - On reopening a previously dismissed outcome whose kickoff is now held by another active
---      outcome, raises SQLSTATE 23505 (mapped to 409 Conflict) so historical Activity stays consistent.
+--    proposals to unrelated earlier commands. On a colliding create/proposal claim, clears all
+--    three kickoff columns (leaving the row unlinked) and suppresses its mismatched
+--    started_from_chat Activity row.
+--
+-- 4. trg_outcome_requests_guard_closed: prevents stale legacy writers from leaving pending
+--    outcome_requests on an already-closed (stopped/completed/dismissed) outcome.
 
 CREATE OR REPLACE FUNCTION preserve_proposed_outcomes_with_pending_requests()
 RETURNS trigger
@@ -43,6 +47,32 @@ CREATE TRIGGER trg_outcomes_preserve_pending_proposals
     FOR EACH ROW
     WHEN (OLD.status = 'proposed' AND NEW.status = 'dismissed')
     EXECUTE FUNCTION preserve_proposed_outcomes_with_pending_requests();
+
+CREATE OR REPLACE FUNCTION guard_outcome_terminal_status()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF OLD.status = 'dismissed' AND NEW.status <> 'dismissed' THEN
+        RAISE EXCEPTION 'dismissed outcome cannot transition to %', NEW.status
+            USING ERRCODE = '23505',
+                  CONSTRAINT = 'idx_outcomes_terminal_status_guard';
+    END IF;
+    IF OLD.status IN ('stopped', 'completed') AND NEW.status = 'awaiting_approval' THEN
+        RAISE EXCEPTION 'closed outcome (%) cannot transition to awaiting_approval', OLD.status
+            USING ERRCODE = '23505',
+                  CONSTRAINT = 'idx_outcomes_terminal_status_guard';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_outcomes_guard_terminal_status ON outcomes;
+CREATE TRIGGER trg_outcomes_guard_terminal_status
+    BEFORE UPDATE OF status ON outcomes
+    FOR EACH ROW
+    WHEN (OLD.status IN ('dismissed', 'stopped', 'completed') AND NEW.status <> OLD.status)
+    EXECUTE FUNCTION guard_outcome_terminal_status();
 
 CREATE OR REPLACE FUNCTION enforce_unique_outcome_kickoff_claim()
 RETURNS trigger
@@ -116,3 +146,30 @@ CREATE TRIGGER trg_outcome_events_sync_kickoff
     FOR EACH ROW
     WHEN (NEW.kind = 'started_from_chat')
     EXECUTE FUNCTION sync_outcome_kickoff_activity_event();
+
+CREATE OR REPLACE FUNCTION guard_outcome_request_on_closed_outcome()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.state = 'pending' THEN
+        IF EXISTS (
+            SELECT 1 FROM outcomes
+            WHERE id = NEW.outcome_id
+              AND status IN ('stopped', 'completed', 'dismissed')
+        ) THEN
+            NEW.state := 'declined';
+            NEW.decided_by_name := 'closed';
+            NEW.decided_at := NOW();
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_outcome_requests_guard_closed ON outcome_requests;
+CREATE TRIGGER trg_outcome_requests_guard_closed
+    BEFORE INSERT ON outcome_requests
+    FOR EACH ROW
+    WHEN (NEW.state = 'pending')
+    EXECUTE FUNCTION guard_outcome_request_on_closed_outcome();
