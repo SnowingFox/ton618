@@ -21,6 +21,7 @@ import type {
   TurnIntent,
   TurnReaction,
   TurnRecord,
+  TurnReplyRef,
 } from "../protocol/targets";
 import {
   type Ton618ApiTransport,
@@ -42,6 +43,8 @@ export interface SendTurnInput {
   permissionMode?: PermissionMode;
   /** Sent as a command (TON-176); the message text stays what the harness reads. */
   intent?: TurnIntent;
+  /** Earlier message in the same thread this turn replies to (TON-316). */
+  replyTo?: TurnReplyRef;
 }
 
 /**
@@ -87,6 +90,8 @@ export interface EditTurnInput {
   permissionMode?: PermissionMode;
   /** Keeps an edited command a command (TON-176). */
   intent?: TurnIntent;
+  /** Earlier message in the same thread this turn replies to (TON-316). */
+  replyTo?: TurnReplyRef;
 }
 
 export interface DecidePlanInput {
@@ -196,6 +201,7 @@ export const turnClientMethods = {
     text: string,
     attachments?: TurnAttachment[],
     intent?: TurnIntent,
+    replyTo?: TurnReplyRef,
   ): Promise<SteerReceipt | undefined> {
     return this.request<SteerReceipt | undefined>(
       `/api/threads/${enc(threadId)}/steer`,
@@ -205,6 +211,7 @@ export const turnClientMethods = {
           text,
           ...(attachments?.length ? { attachments: toWireAttachments(attachments) } : {}),
           ...(intent ? { intent } : {}),
+          ...(replyTo ? { replyTo } : {}),
         },
       },
     );

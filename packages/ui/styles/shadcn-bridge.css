@@ -43,6 +43,8 @@
   --color-tint: var(--tint);
   --color-tint-soft: var(--tint-soft);
   --color-tint-text: var(--tint-text);
+  --color-chat-bubble-mine: var(--chat-bubble-mine);
+  --color-chat-bubble-mine-foreground: var(--chat-bubble-mine-foreground);
   --color-primary-soft: var(--primary-soft);
   --color-primary-soft-hover: var(--primary-soft-hover);
   --color-destructive-soft: var(--destructive-soft);

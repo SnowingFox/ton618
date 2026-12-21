@@ -114,6 +114,7 @@ function mergeReplacedOptimisticTurn(
       senderUserId: realTurn.senderUserId ?? opt?.senderUserId,
       attachments,
       intent: realTurn.intent ?? opt?.intent,
+      replyTo: realTurn.replyTo ?? opt?.replyTo,
     };
   }
   const status = mergeTurnStatus(existingReal.status, realTurn.status);
@@ -128,6 +129,7 @@ function mergeReplacedOptimisticTurn(
       realTurn.senderUserId ?? existingReal.senderUserId ?? opt?.senderUserId,
     source: existingReal.source ?? realTurn.source,
     intent: existingReal.intent ?? realTurn.intent ?? opt?.intent,
+    replyTo: existingReal.replyTo ?? realTurn.replyTo ?? opt?.replyTo,
     harness: existingReal.harness || realTurn.harness,
     modelKey: existingReal.modelKey || realTurn.modelKey,
     routeId: existingReal.routeId || realTurn.routeId,

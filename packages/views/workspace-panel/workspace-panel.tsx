@@ -55,7 +55,6 @@ import { SideThreadView } from "./side-thread-view";
 import { WorkspacePanelTabBar } from "./workspace-panel-tabbar";
 import { useThreadReadOnly } from "../thread/thread-read-only";
 import {
-  isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
   isDesktopTabId,
   isFlowTabId,
@@ -140,9 +139,10 @@ export function WorkspacePanel({
   const workspacePanelWidth = useShellStore((s) => s.workspacePanelWidth);
   const setWorkspacePanelWidth = useShellStore((s) => s.setWorkspacePanelWidth);
 
+  const teamCaptain = isWorkstream(thread);
   const defaults = React.useMemo(
-    () => ({ isBot, hasProject: Boolean(thread?.projectId) }),
-    [isBot, thread?.projectId],
+    () => ({ isBot, hasProject: Boolean(thread?.projectId), isWorkstream: teamCaptain }),
+    [isBot, thread?.projectId, teamCaptain],
   );
   const panelState = useThreadWorkspacePanelState(threadId, defaults);
   const setActiveTab = useWorkspacePanelStore((s) => s.setActiveTab);
@@ -297,14 +297,11 @@ export function WorkspacePanel({
 
   if (!mounted) return null;
 
-  // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
-  const teamCaptain = isWorkstream(thread);
+  // Bot-only tabs drop out on non-bot threads; workstreams drop Outcomes & Integrations.
   const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot, teamCaptain);
-  const activeTab: WorkspacePanelTabId =
-    (isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot) ||
-    (teamCaptain && panelState.activeTab === "outcomes")
-      ? "overview"
-      : panelState.activeTab;
+  const activeTab: WorkspacePanelTabId = visibleTabs.includes(panelState.activeTab)
+    ? panelState.activeTab
+    : "overview";
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
@@ -381,6 +378,7 @@ export function WorkspacePanel({
       <WorkspacePanelTabBar
         threadId={threadId}
         isBot={isBot}
+        isWorkstream={teamCaptain}
         isFullscreen={isFullscreen}
         presentation={presentation}
         visibleTabs={visibleTabs}
@@ -509,7 +507,7 @@ export function WorkspacePanel({
             </div>
           )}
 
-          {activeTab === "integrations" && isBot && (
+          {activeTab === "integrations" && isBot && !teamCaptain && (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <IntegrationsTab
                 botId={threadId}

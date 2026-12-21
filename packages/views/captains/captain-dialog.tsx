@@ -398,9 +398,6 @@ export function CaptainForm({
                 onMaxConcurrentCrewChange={f.setMaxConcurrentCrew}
                 branchPrefix={f.branchPrefix}
                 onBranchPrefixChange={f.setBranchPrefix}
-                teamCaptain={f.teamCaptain}
-                chatLayout={f.chatLayout}
-                onChatLayoutChange={f.setChatLayout}
                 prDefaultDraft={f.prDefaultDraft}
                 onPrDefaultDraftChange={f.setPrDefaultDraft}
                 autoWakeOnCrewDone={f.autoWakeOnCrewDone}

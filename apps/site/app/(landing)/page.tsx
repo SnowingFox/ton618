@@ -10,6 +10,7 @@ import { Plans } from "@/components/site/plans"
 import { Products } from "@/components/site/products"
 import { SiteFooter } from "@/components/site/site-footer"
 import { SiteHeader } from "@/components/site/site-header"
+import { WorkstreamDiagram } from "@/components/site/workstream/workstream-diagram"
 
 export default function Page() {
   return (
@@ -19,6 +20,7 @@ export default function Page() {
         <Hero />
         <Products />
         <HowItWorks />
+        <WorkstreamDiagram />
         <Integrations />
         <Models />
         <FeatureIndex />

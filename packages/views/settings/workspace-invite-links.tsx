@@ -89,17 +89,17 @@ export function WorkspaceInviteLinks({
   return (
     <SettingsSection
       title="Invite link"
-      description="Anyone with the link can ask to join after signing in. Revoke it to stop it at once."
+      description="Anyone with the link can sign in and request access."
     >
       <SettingsCard>
         <form
           onSubmit={onCreate}
-          className="flex flex-wrap items-end gap-2 px-4 py-3.5"
+          className="grid grid-cols-2 items-end gap-2 px-4 py-3.5 sm:flex sm:flex-wrap"
           aria-label="Create an invite link"
         >
           <Field id="ws-link-role" label="Role">
             <Select value={role} onValueChange={(v) => (v === "member" || v === "admin") && setRole(v)}>
-              <SelectTrigger id="ws-link-role" className="w-28 capitalize">
+              <SelectTrigger size="sm" id="ws-link-role" className="w-full capitalize sm:w-28">
                 <SelectValue>{role}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -110,7 +110,7 @@ export function WorkspaceInviteLinks({
           </Field>
           <Field id="ws-link-expiry" label="Expires after">
             <Select value={days} onValueChange={(v) => typeof v === "string" && setDays(v)}>
-              <SelectTrigger id="ws-link-expiry" className="w-28">
+              <SelectTrigger size="sm" id="ws-link-expiry" className="w-full sm:w-28">
                 <SelectValue>{INVITE_LINK_EXPIRY_OPTIONS.find((o) => o.value === days)?.label}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -124,7 +124,7 @@ export function WorkspaceInviteLinks({
           </Field>
           <Field id="ws-link-uses" label="Uses">
             <Select value={uses} onValueChange={(v) => typeof v === "string" && setUses(v)}>
-              <SelectTrigger id="ws-link-uses" className="w-28">
+              <SelectTrigger size="sm" id="ws-link-uses" className="w-full sm:w-28">
                 <SelectValue>{INVITE_LINK_USES_OPTIONS.find((o) => o.value === uses)?.label}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -138,8 +138,9 @@ export function WorkspaceInviteLinks({
           </Field>
           <Button
             type="submit"
+            size="sm"
             variant="plate"
-            className="ml-auto"
+            className="sm:ml-auto"
             disabled={createLink.isPending || !workspaceId}
           >
             {createLink.isPending ? (
@@ -158,7 +159,7 @@ export function WorkspaceInviteLinks({
             {linksQuery.error?.message || "Could not load invite links."}
           </div>
         ) : links.length === 0 ? (
-          <div className="px-4 py-7 text-center text-caption text-muted-foreground-2">
+          <div className="px-4 py-4 text-center text-caption text-muted-foreground-2">
             No active invite links.
           </div>
         ) : (

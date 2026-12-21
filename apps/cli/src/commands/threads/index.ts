@@ -19,6 +19,7 @@ import {
 } from './interact';
 import { runThreadsListCommand } from './list';
 import { runThreadsPeekCommand } from './peek';
+import { runThreadsReactCommand } from './react';
 import { runThreadsRelatedCommand } from './related';
 import { runThreadsGitCommand, runThreadsWhoamiCommand } from './self';
 import { runThreadsShowCommand } from './show';
@@ -36,7 +37,7 @@ export const registerThreadsCommand = (
     )
     .alias('thread')
     .alias('th')
-    .usage('ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch> [...args]')
+    .usage('ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|react|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch> [...args]')
     .option('--status <status>', 'Filter by status (list)')
     .option('--project <id>', 'Project ID, slug, or name (list, create)')
     .option('--target <id>', 'Execution target ID or name (list, create)')
@@ -44,7 +45,11 @@ export const registerThreadsCommand = (
     .option('--archived', 'Include archived threads (list)')
     .option('-q, --query <text>', 'Search query (list)')
     .option('--limit <n>', 'Max threads to return (list, related)')
-    .option('--thread <id>', 'Thread to inspect instead of $TON618_THREAD_ID (whoami, git, related)')
+    .option('--thread <id>', 'Thread to inspect or react on instead of $TON618_THREAD_ID (whoami, git, related, react)')
+    .option('--turn <id>', 'Turn ID to react to (react; default: current/latest turn)')
+    .option('--message-key <key>', 'Message bubble key to react to: user | assistant (react; default: user)')
+    .option('--toggle', 'Toggle the reaction on/off instead of replacing (react)')
+    .option('--clear', 'Clear your reaction on the target message (react)')
     .option('--tail <n>', 'Show last N blocks (show)')
     .option('--full', 'Disable truncation in show output (show)')
     .option('--blocks', 'Include tool calls and thinking blocks (show)')
@@ -120,6 +125,8 @@ export const runThreadsCommand = async (
       return runThreadsSteerCommand(rest[0], rest.slice(1), options, runtime);
     case 'tell':
       return runThreadsTellCommand(rest[0], rest.slice(1), options, runtime);
+    case 'react':
+      return runThreadsReactCommand(rest, options, runtime);
     case 'cancel':
     case 'stop':
       return runThreadsCancelCommand(rest[0], options, runtime);
@@ -156,7 +163,7 @@ export const runThreadsCommand = async (
       return runThreadsWatchCommand(rest[0], options, runtime);
     default:
       throw new SilentError(
-        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch>`
+        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|react|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch>`
       );
   }
 };

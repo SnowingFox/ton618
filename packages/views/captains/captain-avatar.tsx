@@ -264,7 +264,7 @@ export function CaptainAvatar({
       aria-label={name}
       data-slot="captain-avatar"
       className={cn(
-        "relative inline-grid shrink-0 place-items-center overflow-hidden shadow-[inset_0_0_0_0.5px_oklch(0%_0_0/0.12)]",
+        "relative inline-grid shrink-0 place-items-center overflow-hidden",
         dark ? "text-white/92" : "text-black/75",
         className,
       )}

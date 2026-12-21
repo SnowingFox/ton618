@@ -22,7 +22,7 @@ import { Pressable,
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { ThreadEntityChip } from "../entities";
 import { ThreadGlyph } from "../entities/thread-glyph";
-import { AppLink, useNavigation } from "../navigation";
+import { AppLink, captainRoutePath, useNavigation } from "../navigation";
 import { CaptainAvatar } from "./captain-avatar";
 import { plainPreview } from "./fleet-shared";
 import {
@@ -133,7 +133,7 @@ export function CaptainRow({
         )}
       >
         <AppLink
-          to={`/bots/${captain.id}`}
+          to={captainRoutePath(captain)}
           onClick={onNavigate}
           className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 pl-1.5 outline-none"
         >
@@ -477,7 +477,7 @@ export function SidebarCaptainsSection({
             key={captain.id}
             captain={captain}
             crew={crewByCaptain.get(captain.id) ?? []}
-            active={nav.pathname === `/bots/${captain.id}`}
+            active={nav.pathname === captainRoutePath(captain)}
             activeThreadPath={nav.pathname}
             expanded={Boolean(expanded[captain.id])}
             onToggleExpanded={() => toggle(captain.id)}

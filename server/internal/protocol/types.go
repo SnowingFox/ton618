@@ -348,6 +348,8 @@ type ChatBlock struct {
 	Source *MessageSource `json:"source,omitempty"`
 	// Intent: the steer was sent as a command (TON-176), e.g. a new outcome while a turn runs.
 	Intent TurnIntent `json:"intent,omitempty"`
+	// ReplyTo: earlier message in the same thread this steer replies to (TON-316).
+	ReplyTo *TurnReplyRef `json:"replyTo,omitempty"`
 
 	// task (subagent / background shell / monitor)
 	Task *BackgroundTask `json:"task,omitempty"`

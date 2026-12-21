@@ -61,7 +61,7 @@ function quietLine(kind: ToolKind | undefined, block: ToolCallBlock): ToolPresen
     case "skill":
       return { kind: "quiet", action: running ? "Loading skill" : "Used skill", detail: text(input.skill) ?? text(input.name) };
     case "compaction":
-      return { kind: "quiet", action: running ? "Compacting context" : "Compacted context" };
+      return compactionLine(input, block, running);
     case "carryover":
       return carryoverLine(input, running);
     case "image_view":
@@ -80,6 +80,33 @@ function quietLine(kind: ToolKind | undefined, block: ToolCallBlock): ToolPresen
       // A quiet tool this client doesn't know yet: its name, never its raw output.
       return { kind: "quiet", action: block.toolName };
   }
+}
+
+/** Token counts as "930k" / "1.2M" for the compaction line. */
+function tokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
+
+/**
+ * The harness compacting its own context. ton618 compacts a nearly full Claude Code session
+ * before the turn starts (TON-329, input.trigger "before_turn"): "Compacted context before this
+ * turn · 930k → 41k", or "Compacting context before this turn" while it runs (it can take
+ * minutes on a full session).
+ */
+function compactionLine(input: Record<string, unknown>, block: ToolCallBlock, running: boolean): ToolPresentation {
+  if (text(input.trigger) !== "before_turn") {
+    return { kind: "quiet", action: running ? "Compacting context" : "Compacted context" };
+  }
+  if (running) return { kind: "quiet", action: "Compacting context before this turn" };
+  if (block.status === "error") return { kind: "quiet", action: "Couldn't compact context", detail: "turn ran anyway" };
+  if (block.status === "cancelled") return { kind: "quiet", action: "Stopped compacting context" };
+  const out = block.output && typeof block.output === "object" ? (block.output as Record<string, unknown>) : {};
+  const pre = count(out.preTokens);
+  const post = count(out.postTokens);
+  const detail = pre && post ? `${tokens(pre)} → ${tokens(post)}` : undefined;
+  return { kind: "quiet", action: "Compacted context before this turn", detail };
 }
 
 function count(value: unknown): number {

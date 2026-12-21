@@ -13,8 +13,16 @@ import { useTabStore, type DesktopTab } from "./tab-store";
 
 function extractThreadId(path: string): string | null {
   const pathname = path.split(/[?#]/, 1)[0] ?? "";
-  const match = /^\/threads\/([^/]+)$/.exec(pathname);
-  return match ? decodeURIComponent(match[1]!) : null;
+  const match = /^\/(threads|workstreams|captains|bots)\/([^/]+)$/.exec(pathname);
+  if (!match?.[1] || !match[2]) return null;
+  if (match[1] === "captains" && (match[2] === "outcomes" || match[2] === "automations")) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(match[2]);
+  } catch {
+    return match[2];
+  }
 }
 
 function TabIcon({

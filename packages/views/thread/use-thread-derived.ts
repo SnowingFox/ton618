@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  isWorkstream,
   useBotPRs,
   useCaptainCrew,
   useCaptainCrewUsage,
@@ -92,9 +93,10 @@ export function useThreadDerived({
     ? ownerMember.name?.trim() || ownerMember.email?.split("@")[0]
     : undefined;
 
+  const teamCaptain = isWorkstream(thread);
   const panelDefaults = React.useMemo(
-    () => ({ isBot, hasProject: Boolean(thread?.projectId) }),
-    [isBot, thread?.projectId],
+    () => ({ isBot, hasProject: Boolean(thread?.projectId), isWorkstream: teamCaptain }),
+    [isBot, thread?.projectId, teamCaptain],
   );
 
   const targets = targetsQuery.data ?? [];

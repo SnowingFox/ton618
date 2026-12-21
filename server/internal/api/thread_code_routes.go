@@ -124,10 +124,12 @@ func (s *Server) turnRouteShapeMayMatch(ctx context.Context, method, escapedPath
 			permissive.ThreadID = p.ThreadID
 		}
 	case "threads":
-		// Read routes like GET /threads/{code}/cloud-changes* require seg[1] == sc.ThreadID;
-		// write routes like POST /threads/{code}/messages require seg[1] != sc.ThreadID, so
-		// only populate permissive.ThreadID for GET/HEAD requests.
-		if method == http.MethodGet || method == http.MethodHead {
+		// Read routes like GET /threads/{code}/cloud-changes* and captain own-thread reactions
+		// (PUT /threads/{code}/turns/{turnId}/reactions) require seg[1] == sc.ThreadID; write
+		// routes like POST /threads/{code}/messages require seg[1] != sc.ThreadID, so only
+		// populate permissive.ThreadID for GET/HEAD and own-thread reaction PUTs.
+		ownThreadReaction := method == http.MethodPut && len(rawSegs) == 5 && rawSegs[2] == "turns" && rawSegs[3] != "" && rawSegs[4] == "reactions"
+		if method == http.MethodGet || method == http.MethodHead || ownThreadReaction {
 			if _, isCode := threadCodeSegValue(rawSegs[1]); isCode {
 				permissive.ThreadID = rawSegs[1]
 			} else {

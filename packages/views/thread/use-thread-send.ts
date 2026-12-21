@@ -17,6 +17,7 @@ import {
   type ThreadDetail,
   type TurnAttachment,
   type TurnIntent,
+  type TurnReplyRef,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { isOfficialSelection } from "../billing/credits-model";
@@ -38,6 +39,8 @@ export interface SendMessageOptions {
   planMode?: boolean;
   /** Sent as a command (TON-176: `/outcomes new`). */
   intent?: TurnIntent;
+  /** Earlier message this message replies to (TON-316). */
+  replyTo?: TurnReplyRef;
   /** Skip optimistic turn bubble (e.g. flushing an already-visible queued row). */
   skipOptimistic?: boolean;
 }
@@ -73,24 +76,35 @@ export function useThreadSend({
 
   const clearDraft = useComposerStore((s) => s.clearDraft);
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
+  const clearReplyTo = useComposerStore((s) => s.clearReplyTo);
 
-  /** Put text (and images) back into the composer without losing a current draft. */
+  /** Put text (and images / reply reference) back into the composer without losing a current draft. */
   const restoreToComposer = React.useCallback(
-    (text: string, restoredAttachments?: TurnAttachment[]) => {
+    (text: string, restoredAttachments?: TurnAttachment[], restoredReplyTo?: TurnReplyRef) => {
       if (!threadId) return;
-      useComposerStore.getState().restoreDraft(threadId, text, restoredAttachments);
+      const store = useComposerStore.getState();
+      store.restoreDraft(threadId, text, restoredAttachments);
+      if (restoredReplyTo && !store.replyToByThread[threadId]) {
+        store.setReplyTo(threadId, restoredReplyTo);
+      }
     },
     [threadId],
   );
 
   const enqueueLocalPending = React.useCallback(
-    (targetThreadId: string, text: string, attachments?: TurnAttachment[]) => {
+    (
+      targetThreadId: string,
+      text: string,
+      attachments?: TurnAttachment[],
+      replyTo?: TurnReplyRef,
+    ) => {
       const trimmed = text.trim();
       if (!trimmed && (!attachments || attachments.length === 0)) return;
       useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
         id: newId(),
         text: trimmed,
         attachments: attachments && attachments.length > 0 ? [...attachments] : undefined,
+        replyTo,
         turnId: activeTurnId,
         baseline: 0,
         status: "queued",
@@ -143,11 +157,15 @@ export function useThreadSend({
         ? [...baseAttachments, ...extraAttachments]
         : extraAttachments;
       const effectivePlanMode = options.planMode ?? false;
+      const replyTo = options.fromComposer
+        ? (composer.replyToByThread[targetThreadId] ?? undefined)
+        : options.replyTo;
 
       // Clear composer and paint the user bubble IMMEDIATELY (zero wait on POST /turns).
       if (options.fromComposer) {
         clearDraft(targetThreadId);
         clearAttachments(targetThreadId);
+        clearReplyTo(targetThreadId);
         if (composer.planMode) composer.setPlanMode(false);
       }
 
@@ -167,6 +185,7 @@ export function useThreadSend({
           planMode: effectivePlanMode,
           permissionMode: composer.permissionMode,
           intent: options.intent,
+          replyTo,
           // Workstreams draw the sender's avatar on the optimistic bubble too (TON-228).
           senderUserId: chatRoomViewerId,
           status: "running",
@@ -189,6 +208,7 @@ export function useThreadSend({
             planMode: effectivePlanMode,
             permissionMode: composer.permissionMode,
             intent: options.intent,
+            replyTo,
           },
         },
         {
@@ -218,6 +238,7 @@ export function useThreadSend({
                 text: trimmed,
                 attachments:
                   outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
+                replyTo,
                 turnId: res.turnId,
                 baseline: turnSteers.filter((s) => s.trim() === trimmed).length,
                 steerId: res.steerId,
@@ -250,6 +271,7 @@ export function useThreadSend({
                 targetThreadId,
                 text,
                 outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
+                replyTo,
               );
               return;
             }
@@ -277,13 +299,14 @@ export function useThreadSend({
                 id: queueId,
                 text: trimmed,
                 attachments: att,
+                replyTo,
                 turnId,
                 baseline,
                 status: "sending",
                 createdAt: Date.now(),
               });
               steerTurn.mutate(
-                { threadId: targetThreadId, text: trimmed, attachments: att },
+                { threadId: targetThreadId, text: trimmed, attachments: att, replyTo },
                 {
                   onSuccess: (receipt) => {
                     if (att && receipt?.steerId) {
@@ -318,7 +341,11 @@ export function useThreadSend({
                       return;
                     }
                     useThreadInteractionStore.getState().removeSteer(targetThreadId, queueId);
-                    restoreToComposer(text, att);
+                    restoreToComposer(
+                      text,
+                      att,
+                      errorCode(steerErr) === "invalid_reply_to" ? undefined : replyTo,
+                    );
                     toast.error(steerErr.message);
                   },
                 },
@@ -328,6 +355,7 @@ export function useThreadSend({
             restoreToComposer(
               text,
               outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
+              errorCode(err) === "invalid_reply_to" ? undefined : replyTo,
             );
             toast.error(err.message);
           },
@@ -344,6 +372,7 @@ export function useThreadSend({
       steerTurn,
       clearDraft,
       clearAttachments,
+      clearReplyTo,
       restoreToComposer,
       enqueueLocalPending,
       rememberQueued,
@@ -353,7 +382,10 @@ export function useThreadSend({
 
   const handleSend = (text: string, meta?: ComposerSubmitMeta) => {
     if (questionRouting.answerAsOther && questionRouting.submitText(text)) {
-      if (threadId) clearDraft(threadId);
+      if (threadId) {
+        clearDraft(threadId);
+        clearReplyTo(threadId);
+      }
       return;
     }
     const skillAttachments: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({

@@ -187,6 +187,9 @@ type StartTurnInput struct {
 	// Intent marks a message a person sent as a command (TON-176: "outcome_new"). Stored on the
 	// turn or steer block; the harness only ever sees Message.
 	Intent protocol.TurnIntent
+	// ReplyTo references an earlier message in the same thread that this message replies to
+	// (TON-316). Persisted on the turn/steer/queue and injected into the harness prompt only.
+	ReplyTo *protocol.TurnReplyRef
 }
 
 // UserTurnTokenIssuer is optionally implemented by auth.Service to bind the owning user ID

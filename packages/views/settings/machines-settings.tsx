@@ -3,21 +3,18 @@ import { ArrowRight, Server } from "lucide-react";
 import {
   useNodes,
   useTargets,
-  useThemeStore,
-  useUpdatePreferences,
   useUpdateTarget,
   useCanChangeWorkspaceConfig,
 } from "@ton618/core";
 import {
-  Pressable, Badge,
+  Badge,
   Button,
   SettingsCard,
   SettingsRow,
   SettingsSection,
-  cn,
   toast,
 } from "@ton618/ui";
-import { useNavigation } from "../navigation";
+import { AppLink, useNavigation } from "../navigation";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { SettingsPageHeader } from "./settings-page-header";
 
@@ -123,12 +120,6 @@ export function MachinesSettings(): React.JSX.Element {
 }
 
 export function GitSettings(): React.JSX.Element {
-  const diffView = useThemeStore((s) => s.diffView);
-  const setDiffView = useThemeStore((s) => s.setDiffView);
-  const diffColors = useThemeStore((s) => s.diffColors);
-  const setDiffColors = useThemeStore((s) => s.setDiffColors);
-  const updatePrefs = useUpdatePreferences();
-
   return (
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
@@ -139,61 +130,15 @@ export function GitSettings(): React.JSX.Element {
       <SettingsSection title="Diff Presentation">
         <SettingsCard>
           <SettingsRow
-            title="Default diff layout"
-            description="Choose unified or side-by-side split patch rendering."
+            title="Diff layout and colors"
+            description="Your display preferences apply across all workspaces."
             control={
-              <div className="inline-flex rounded-md bg-secondary p-0.5">
-                {(["unified", "split"] as const).map((opt) => (
-                  <Pressable
-                    key={opt}
-                    type="button"
-                    onClick={() => {
-                      setDiffView(opt);
-                      updatePrefs.mutate({ diffView: opt });
-                    }}
-                    className={cn(
-                      "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-3 text-caption font-medium capitalize transition-colors",
-                      diffView === opt
-                        ? "bg-card text-foreground shadow-plate"
-                        : "text-muted-foreground-1 hover:text-foreground",
-                    )}
-                  >
-                    {opt}
-                  </Pressable>
-                ))}
-              </div>
-            }
-          />
-
-          <SettingsRow
-            title="Diff color palette"
-            description="Red/Green default or Blue/Orange colorblind-safe contrast."
-            control={
-              <div className="inline-flex rounded-md bg-secondary p-0.5">
-                {(
-                  [
-                    { id: "red-green", label: "Red / Green" },
-                    { id: "blue-orange", label: "Blue / Orange" },
-                  ] as const
-                ).map((opt) => (
-                  <Pressable
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setDiffColors(opt.id);
-                      updatePrefs.mutate({ diffColors: opt.id });
-                    }}
-                    className={cn(
-                      "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium transition-colors",
-                      diffColors === opt.id
-                        ? "bg-card text-foreground shadow-plate"
-                        : "text-muted-foreground-1 hover:text-foreground",
-                    )}
-                  >
-                    {opt.label}
-                  </Pressable>
-                ))}
-              </div>
+              <AppLink
+                to="/settings/appearance"
+                className="inline-flex items-center gap-1.5 text-caption font-medium hover:underline"
+              >
+                Appearance <ArrowRight className="size-3.5" />
+              </AppLink>
             }
           />
         </SettingsCard>

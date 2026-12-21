@@ -51,7 +51,7 @@ import { Pressable,
 } from "@ton618/ui";
 import { decisionPrimary } from "./decision-primary";
 import { formatRelativeTime } from "../common/format";
-import { useOptionalNavigation } from "../navigation";
+import { captainRoutePath, useOptionalNavigation } from "../navigation";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { ThreadEntityChip } from "../entities";
 import { CaptainAvatar } from "../captains/captain-avatar";
@@ -920,7 +920,7 @@ function OutcomeActivity({
   const nav = useOptionalNavigation();
   const openTurn = (t: { threadId: string; turnId: string }) => {
     requestFocusTurn(t);
-    nav?.push(`/bots/${t.threadId}`);
+    nav?.push(captainRoutePath(t.threadId));
   };
   const rows = React.useMemo(
     () => activityRows(events.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), outcome, readings),

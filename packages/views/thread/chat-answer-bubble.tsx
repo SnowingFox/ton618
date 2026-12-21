@@ -20,6 +20,7 @@ export function MaybeAnswerBubble({
   captainName,
   timestamp,
   timestampTooltip,
+  timestampIso,
 }: {
   bubble: boolean;
   /** Hide hover actions while the turn is still streaming. */
@@ -33,6 +34,7 @@ export function MaybeAnswerBubble({
   captainName?: string;
   timestamp?: string;
   timestampTooltip?: string;
+  timestampIso?: string;
 }): React.JSX.Element {
   const rowReveal = useChatRowReveal();
   if (!bubble) return <>{children}</>;
@@ -44,7 +46,7 @@ export function MaybeAnswerBubble({
     >
       <div
         data-slot="chat-bubble-anchor"
-        className="relative w-fit max-w-[88%] sm:max-w-[min(80%,560px)]"
+        className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-start"
         {...rowReveal?.bubbleTouchProps}
       >
         <ChatAnswerBubble>{children}</ChatAnswerBubble>
@@ -54,10 +56,12 @@ export function MaybeAnswerBubble({
             turnId={turnId}
             messageKey={messageKey}
             text={text}
+            senderName={captainName}
             blocks={blocks}
             captainName={captainName}
             timestamp={timestamp}
             timestampTooltip={timestampTooltip}
+            timestampIso={timestampIso}
           />
         ) : null}
       </div>

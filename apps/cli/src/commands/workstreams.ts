@@ -6,7 +6,7 @@ import { withApiHints } from '../cli/api-errors';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { optList, optString } from '../cli/args';
 import { SilentError } from '../errors';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import { resolveTargetId, type GlobalCliOptions, type TonCommandRuntime } from '../runtime';
 import { formatRelativeTime, formatStatus, renderTable, shortId, truncate } from '../ui/format';
 
 export type WorkstreamsCommandOptions = GlobalCliOptions & {
@@ -14,6 +14,8 @@ export type WorkstreamsCommandOptions = GlobalCliOptions & {
   goal?: string;
   member?: string | string[];
   project?: string;
+  target?: string;
+  device?: string;
   model?: string;
   route?: string;
   harness?: string;
@@ -33,6 +35,7 @@ Commands:
   list                                     Workstreams you are in
   show <id>                                Goal, people, status
   create --name '<name>' [--goal '<goal>'] [--member <email|id> ...] [--project <id>]
+         [--target <id|name|cloud> | --device <id|name>]
          [--model <key> --route <id>] [--agent-model <key> --agent-route <id>]
   invite <id> <email|id> [...]             Add people (owner or admin)
   remove <id> <email|id> [...]             Remove people (owner or admin)
@@ -65,12 +68,36 @@ export const formatWorkstreamList = (list: readonly WorkstreamCard[], colorize: 
   ].join('\n');
 };
 
-export const formatWorkstreamShow = (w: WorkstreamDetail, colorize: boolean, now: Date): string => {
+const isCloudWorkstream = (w: Pick<WorkstreamDetail, 'runOn' | 'targetId'>): boolean =>
+  w.runOn === 'cloud' || Boolean(w.targetId?.startsWith('tgt-cloud-'));
+
+export const formatWorkstreamRuntime = (
+  w: Pick<WorkstreamDetail, 'runOn' | 'targetId' | 'targetName' | 'cloudAvailable'>,
+  colorize: boolean,
+  resolvedTargetName?: string
+): string => {
+  const dim = (s: string) => (colorize ? pc.dim(s) : s);
+  if (isCloudWorkstream(w)) {
+    return `Cloud${w.cloudAvailable ? '' : dim(' (Cloud is off on this server)')}`;
+  }
+  const name = resolvedTargetName?.trim() || w.targetName?.trim();
+  if (name) return name;
+  if (w.targetId?.trim()) return w.targetId.trim();
+  return 'Device';
+};
+
+export const formatWorkstreamShow = (
+  w: WorkstreamDetail,
+  colorize: boolean,
+  now: Date,
+  resolvedTargetName?: string
+): string => {
   const dim = (s: string) => (colorize ? pc.dim(s) : s);
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
+  const runsOn = formatWorkstreamRuntime(w, colorize, resolvedTargetName);
   const lines = [
     `${bold(w.title)} ${dim(`(${w.id})`)}`,
-    `Status:  ${formatStatus(w.status, colorize)}   Runs on: Cloud${w.cloudAvailable ? '' : dim(' (Cloud is off on this server)')}`,
+    `Status:  ${formatStatus(w.status, colorize)}   Runs on: ${runsOn}`,
     `Active:  ${formatRelativeTime(w.lastActivityAt, now)}   Crew: ${w.openCrewCount}/${w.crewCount}`,
     '',
     bold('Goal'),
@@ -120,13 +147,23 @@ export const runWorkstreamsCommand = async (
     const me = await client.whoami();
     return client.listWorkspaceMembers(me.workspaceId);
   };
-  const printDetail = (w: WorkstreamDetail, verb?: string): number => {
+  const resolveDisplayTargetName = async (w: WorkstreamDetail): Promise<string | undefined> => {
+    if (isCloudWorkstream(w) || w.targetName?.trim() || !w.targetId?.trim()) return undefined;
+    try {
+      const targets = await client.listTargets();
+      return targets.find((t) => t.id === w.targetId)?.name;
+    } catch {
+      return undefined;
+    }
+  };
+  const printDetail = async (w: WorkstreamDetail, verb?: string): Promise<number> => {
     if (isJsonMode(options)) {
       writeJson(runtime, w);
       return 0;
     }
+    const targetName = await resolveDisplayTargetName(w);
     if (verb) writeLine(runtime, `${verb} ${w.title} (${w.id})`);
-    writeLine(runtime, formatWorkstreamShow(w, colorize, now));
+    writeLine(runtime, formatWorkstreamShow(w, colorize, now, targetName));
     return 0;
   };
   const needId = (usage: string): string => {
@@ -157,6 +194,33 @@ export const runWorkstreamsCommand = async (
       const name = optString(options.name);
       const goal = optString(options.goal) ?? (rest.join(' ').trim() || undefined);
       if (!name) throw new SilentError("Usage: ton workstreams create --name '<name>' [--goal '<what it should get done>']");
+      const targetFlag = optString(options.target);
+      const deviceFlag = optString(options.device);
+      if (targetFlag && deviceFlag && targetFlag !== deviceFlag) {
+        throw new SilentError('Pass either --target or --device, not both.');
+      }
+      if (deviceFlag && deviceFlag.toLowerCase() === 'cloud') {
+        throw new SilentError('--device requires a device target ID or name; use --target cloud for Cloud.');
+      }
+      const targetRef = deviceFlag ?? targetFlag;
+      let runOn: 'cloud' | 'target' | undefined;
+      let targetId: string | undefined;
+      if (targetRef) {
+        if (targetRef.toLowerCase() === 'cloud') {
+          runOn = 'cloud';
+        } else {
+          const resolved = await resolveTargetId(client, targetRef);
+          if (resolved.startsWith('tgt-cloud-')) {
+            if (deviceFlag) {
+              throw new SilentError('--device requires a device target ID or name; use --target cloud for Cloud.');
+            }
+            runOn = 'cloud';
+          } else {
+            runOn = 'target';
+            targetId = resolved;
+          }
+        }
+      }
       const refs = optList(options.member);
       const memberUserIds = refs.length > 0 ? resolveMemberRefs(refs, await membersOfWorkspace()) : [];
       const agentModel = optString(options.agentModel);
@@ -167,6 +231,8 @@ export const runWorkstreamsCommand = async (
           template: 'custom',
           memberUserIds,
           projectId: optString(options.project),
+          ...(runOn ? { runOn } : {}),
+          ...(targetId ? { targetId } : {}),
           harness: optString(options.harness) as never,
           modelKey: optString(options.model),
           routeId: optString(options.route),
@@ -175,7 +241,7 @@ export const runWorkstreamsCommand = async (
         })
       );
       if (detail.startError) {
-        // Created, but the goal didn't start (a model the cloud can't use, a quota): say so and
+        // Created, but the goal didn't start (a model the runtime can't use, a quota): say so and
         // fail, so scripts notice. The workstream exists; fix it and resend from the chat.
         if (isJsonMode(options)) writeJson(runtime, detail);
         else writeLine(runtime, `Created ${detail.title} (${detail.id}), but it couldn't start: ${detail.startError}`);
@@ -257,6 +323,8 @@ export const registerWorkstreamsCommand = (cli: CAC, runtime: TonCommandRuntime)
     .option('--goal <text>', 'What it should get done (create, goal)')
     .option('--member <ref>', 'Person to invite, by email or user id; repeatable (create)')
     .option('--project <id>', 'Project (create)')
+    .option('--target <id>', 'Runtime target ID or name, or "cloud" (create)')
+    .option('--device <id>', 'Device target ID or name to run on; alias for --target (create)')
     .option('--harness <id>', 'Captain harness: claude-code | codex | opencode (create)')
     .option('--model <key>', 'Captain model key (create)')
     .option('--route <id>', 'Captain model route (create)')

@@ -18,9 +18,12 @@ import {
   useThreadStreamStore,
   useVerifyEmailOtp,
   useWorkspaceStore,
+  workspaceKeys,
   type PlatformAdapter,
 } from "@ton618/core";
 import { mountHeadless, useHeadlessReactRoot } from "@ton618/ui/lib/headless-react-root";
+import { useSettingsWorkspace } from "./settings-workspace";
+import { useMonthlyBudget } from "./usage/budget-store";
 import { clearRecentMentions, loadRecentMentions, rememberMention } from "../composer/recent-mentions";
 import { useThreadWorkspaceStore } from "../thread/workspace-tabs";
 import {
@@ -251,6 +254,71 @@ describe("SPA sign-out, sign-in & workspace switch state isolation (TON-292)", (
       } finally {
         root.unmount();
       }
+    }
+  });
+
+  test("Settings selections follow successful switches and keep a separate budget in each workspace", async () => {
+    const budgetStorage = createMemoryStorage();
+    budgetStorage.setItem("ton618.usage.monthlyBudgetUsd", "999");
+    const workspaces = [
+      { id: "a", name: "Personal", kind: "personal", role: "owner" },
+      { id: "b", name: "Acme Core", kind: "team", role: "member" },
+    ];
+    let active = workspaces[0]!;
+    const queryClient = createDefaultQueryClient();
+    const auth = () => ({
+      userId: "alex", workspaceId: active.id, activeWorkspaceId: active.id, workspaces, signedIn: true,
+    });
+    queryClient.setQueryData(queryKeys.auth.me(), auth());
+    queryClient.setQueryData(workspaceKeys.all, workspaces);
+    useWorkspaceStore.getState().setActiveWorkspaceId(active.id);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/workspaces/switch") {
+        const id = JSON.parse(String(init?.body)).workspaceId;
+        const next = workspaces.find((ws) => ws.id === id);
+        if (!next) return jsonResponse({ message: "Unknown workspace" }, 404);
+        active = next;
+        return jsonResponse(next);
+      }
+      if (path === "/api/workspaces") return jsonResponse(workspaces);
+      if (path === "/api/auth/me") return jsonResponse(auth());
+      if (path === "/api/bootstrap") return jsonResponse({ workspace: active });
+      throw new Error(`Unexpected request to ${path}`);
+    }) as typeof fetch;
+
+    let selected: string | undefined;
+    let switchTo: (id: string) => Promise<unknown>;
+    let budget: ReturnType<typeof useMonthlyBudget>;
+    function Harness(): null {
+      selected = useSettingsWorkspace().current?.name;
+      switchTo = useSwitchWorkspace().mutateAsync;
+      budget = useMonthlyBudget();
+      return null;
+    }
+
+    const root = mountHeadless(
+      <CoreProvider platform={PLATFORM} storage={budgetStorage} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
+        <Harness />
+      </CoreProvider>,
+    );
+    try {
+      expect(selected).toBe("Personal");
+      expect(budget![0]).toBeNull();
+      budget![1](120);
+      await switchTo!("b");
+      expect(selected).toBe("Acme Core");
+      expect(budget![0]).toBeNull();
+      budget![1](60);
+      await expect(switchTo!("removed")).rejects.toThrow();
+      expect(selected).toBe("Acme Core");
+      expect(budget![0]).toBe(60);
+      await switchTo!("a");
+      expect(selected).toBe("Personal");
+      expect(budget![0]).toBe(120);
+    } finally {
+      root.unmount();
+      queryClient.clear();
     }
   });
 

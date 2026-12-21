@@ -190,10 +190,19 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		if newTargetID != "" && newTargetID != existing.TargetID {
 			switchedRuntime = true
 			existing.TargetID = newTargetID
+			if isCloudTargetID(newTargetID) {
+				existing.RunOn = "cloud"
+			} else {
+				existing.RunOn = "target"
+			}
 			// Target-local paths and harness sessions live on the old machine's filesystem.
 			existing.WorktreePath = ""
 			existing.HarnessSessionID = ""
 			existing.ResumeSessionAt = ""
+			if existing.IsCaptain {
+				existing.BotHome = ""
+				s.pruneIncompatibleCrewPlacement(r.Context(), &existing)
+			}
 			if isCloudTargetID(newTargetID) && in.Branch == nil {
 				existing.Branch = s.cloudThreadBranch(r.Context(), existing.ProjectID, existing.Branch, existing.Title)
 			}
@@ -401,6 +410,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		if err := s.db.SetThreadMachineID(r.Context(), updated.ID, nextMachineID); err != nil {
 			handleDBError(w, err, "bind thread to runtime failed")
 			return
+		}
+		if updated.IsCaptain {
+			_ = s.db.SetThreadBotHome(r.Context(), updated.ID, "")
+			updated.BotHome = ""
 		}
 		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
 			// Moved off the cloud: capture folder/overlay changes first, end sandbox (carrying pre-move

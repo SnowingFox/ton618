@@ -24,7 +24,7 @@ export type ThreadReference =
       Partial<
         Pick<
           Thread,
-          "title" | "code" | "status" | "isCaptain" | "modelKey" | "harness"
+          "title" | "code" | "status" | "isCaptain" | "captainKind" | "modelKey" | "harness"
         >
       >);
 
@@ -34,6 +34,10 @@ export function getThreadId(thread: ThreadReference): string {
 
 export function getThreadIsCaptain(thread: ThreadReference): boolean {
   return "isCaptain" in thread ? Boolean(thread.isCaptain) : false;
+}
+
+export function getThreadCaptainKind(thread: ThreadReference): string | undefined {
+  return "captainKind" in thread ? thread.captainKind : undefined;
 }
 
 export function getThreadCode(

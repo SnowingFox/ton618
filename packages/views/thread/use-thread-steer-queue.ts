@@ -18,6 +18,7 @@ import {
   type ThreadDetail,
   type ThreadStreamState,
   type TurnAttachment,
+  type TurnReplyRef,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
@@ -28,10 +29,10 @@ import {
   collectDeliveredSteerIds,
   findUndeliveredSteers,
   mergeQueuedSteers,
-  settleRestoredSteers,
   shouldAutoFlushLocalSteers,
   type QueuedSteer,
 } from "./steer-queue";
+import { useRestoredSteerSettlement } from "./use-restored-steer-settlement";
 import { errorCode, type SendMessageOptions } from "./use-thread-send";
 
 export interface SteerFlushSettings {
@@ -58,11 +59,16 @@ export interface UseThreadSteerQueueParams {
     submitText: (text: string) => boolean;
   };
   sendMessage: (text: string, options?: SendMessageOptions) => void;
-  restoreToComposer: (text: string, restoredAttachments?: TurnAttachment[]) => void;
+  restoreToComposer: (
+    text: string,
+    restoredAttachments?: TurnAttachment[],
+    restoredReplyTo?: TurnReplyRef,
+  ) => void;
   enqueueLocalPending: (
     targetThreadId: string,
     text: string,
     attachments?: TurnAttachment[],
+    replyTo?: TurnReplyRef,
   ) => void;
   /** Override model/effort settings used when flushing local steers (e.g. SideThreadView). */
   getSendSettings?: () => SteerFlushSettings;
@@ -90,6 +96,7 @@ export function useThreadSteerQueue({
   const cancelSteer = useCancelSteer();
   const clearDraft = useComposerStore((s) => s.clearDraft);
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
+  const clearReplyTo = useComposerStore((s) => s.clearReplyTo);
   const getSendSettingsRef = React.useRef(getSendSettings);
   getSendSettingsRef.current = getSendSettings;
 
@@ -150,6 +157,7 @@ export function useThreadSteerQueue({
               merged.attachments && merged.attachments.length > 0
                 ? merged.attachments
                 : undefined,
+            replyTo: merged.replyTo,
             ...(settings
               ? {
                   harness: settings.harness,
@@ -248,7 +256,11 @@ export function useThreadSteerQueue({
             useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
               prev.filter((q) => !pendingIds.has(q.id)),
             );
-            restoreToComposer(merged.text, merged.attachments);
+            restoreToComposer(
+              merged.text,
+              merged.attachments,
+              errorCode(err) === "invalid_reply_to" ? undefined : merged.replyTo,
+            );
             toast.error(err.message);
           },
         },
@@ -260,13 +272,16 @@ export function useThreadSteerQueue({
   const handleSteer = (
     text: string,
     meta?: ComposerSubmitMeta,
-    options?: { fromComposer?: boolean; attachments?: TurnAttachment[] },
+    options?: { fromComposer?: boolean; attachments?: TurnAttachment[]; replyTo?: TurnReplyRef },
   ) => {
     if (!threadId) return;
     const targetThreadId = threadId;
     const trimmed = text.trim();
     const fromComposer = options?.fromComposer ?? true;
     const composer = useComposerStore.getState();
+    const replyTo = fromComposer
+      ? (composer.replyToByThread[targetThreadId] ?? undefined)
+      : options?.replyTo;
     const baseAttachments = fromComposer
       ? (composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS).filter(
           (a) => a.kind !== "skill",
@@ -289,6 +304,7 @@ export function useThreadSteerQueue({
       questionRouting.submitText(trimmed)
     ) {
       clearDraft(targetThreadId);
+      clearReplyTo(targetThreadId);
       return;
     }
     // A workstream (TON-228): another member's turn takes no steer from you, so the message goes
@@ -301,6 +317,7 @@ export function useThreadSteerQueue({
         attachments: fromComposer ? skillAttachments : steerAttachments,
         planMode: meta?.planMode ?? false,
         intent: meta?.intent,
+        replyTo: fromComposer ? undefined : replyTo,
         skipOptimistic: true,
       });
       return;
@@ -309,6 +326,7 @@ export function useThreadSteerQueue({
     if (fromComposer) {
       clearDraft(targetThreadId);
       if (steerAttachments) clearAttachments(targetThreadId);
+      clearReplyTo(targetThreadId);
       if (composer.planMode) composer.setPlanMode(false);
     }
 
@@ -318,7 +336,7 @@ export function useThreadSteerQueue({
       useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? []
     ).some((q) => q.localOnly && q.acknowledgedAt === undefined);
     if (existingLocal) {
-      enqueueLocalPending(targetThreadId, trimmed, steerAttachments);
+      enqueueLocalPending(targetThreadId, trimmed, steerAttachments, replyTo);
       return;
     }
 
@@ -342,6 +360,7 @@ export function useThreadSteerQueue({
       id,
       text: trimmed,
       attachments: steerAttachments,
+      replyTo,
       turnId,
       baseline,
       status: "sending",
@@ -353,6 +372,7 @@ export function useThreadSteerQueue({
         text: trimmed,
         attachments: steerAttachments,
         intent: meta?.intent,
+        replyTo,
       },
       {
         onSuccess: (receipt) => {
@@ -398,7 +418,11 @@ export function useThreadSteerQueue({
             return;
           }
           useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
-          restoreToComposer(trimmed, steerAttachments);
+          restoreToComposer(
+            trimmed,
+            steerAttachments,
+            errorCode(err) === "invalid_reply_to" ? undefined : replyTo,
+          );
           toast.error(err.message);
         },
       },
@@ -440,56 +464,15 @@ export function useThreadSteerQueue({
     }
   }, [threadId, stream, steerQueue]);
 
-  // Queued messages restored from storage are never sent on their own (TON-129): another tab
-  // or browser may have rewound the conversation or consumed them meanwhile. Once the server
-  // detail is in (not a disk snapshot), drop the ones whose turn is gone and put the rest
-  // back in the composer, unless the server says their turn is still live.
-  React.useLayoutEffect(() => {
-    if (threadId) useThreadInteractionStore.getState().markSteersRestored(threadId);
-  }, [threadId]);
-  const serverDetailLoaded = Boolean(
-    detail && stream && !stream.hydratedFromSnapshot && !detailFetching,
-  );
-  React.useEffect(() => {
-    if (!threadId || !serverDetailLoaded || !detail) return;
-    const interactions = useThreadInteractionStore.getState();
-    let queue = interactions.steerQueueByThread[threadId] ?? [];
-    if (!queue.some((q) => q.restored && q.acknowledgedAt === undefined)) return;
-    // Settle what the stream already shows as delivered first (effect order independent).
-    const fresh = useThreadStreamStore.getState().threads[threadId];
-    const acked = acknowledgeSteers(
-      queue,
-      (turnId) => fresh?.turnsById[turnId]?.steers,
-      Date.now(),
-      collectDeliveredSteerIds(fresh),
-    );
-    if (acked) {
-      interactions.setSteerQueue(threadId, acked);
-      queue = acked;
-    }
-    const known = new Set((detail.turns ?? []).map((t) => t.id));
-    const streamTurns = fresh?.turnsById ?? {};
-    const oldestIndex = detail.oldestTurnIndex ?? 1;
-    const { drop, toComposer } = settleRestoredSteers(queue, {
-      liveActiveTurnId,
-      turnExists: (turnId) => {
-        if (known.has(turnId) || turnId in streamTurns) return true;
-        // The detail only holds the newest turns: a turn older than its window may still
-        // exist, so only a thread with no older history proves the turn is gone.
-        return Boolean(detail.hasMoreTurns) && oldestIndex > 1;
-      },
-    });
-    if (drop.length === 0 && toComposer.length === 0) return;
-    const settledIds = new Set([...drop, ...toComposer].map((q) => q.id));
-    useThreadInteractionStore
-      .getState()
-      .setSteerQueue(threadId, (prev) => prev.filter((q) => !settledIds.has(q.id)));
-    if (toComposer.length > 0) {
-      const merged = mergeQueuedSteers(toComposer);
-      restoreToComposer(merged.text, merged.attachments);
-      toast.message("Unsent message moved back to the composer");
-    }
-  }, [threadId, serverDetailLoaded, detail, liveActiveTurnId, steerQueue, restoreToComposer]);
+  useRestoredSteerSettlement({
+    threadId,
+    detail,
+    detailFetching,
+    stream,
+    liveActiveTurnId,
+    steerQueue,
+    restoreToComposer,
+  });
 
   // When a turn ends without consuming queued steers, combine them and send together
   // (or restore to composer if the turn was explicitly cancelled).
@@ -512,12 +495,13 @@ export function useThreadSteerQueue({
         ? useThreadStreamStore.getState().threads[threadId]?.turnsById[lastTurnId]?.status
         : undefined;
       if (lastTurnStatus === "cancelled") {
-        restoreToComposer(merged.text, merged.attachments);
+        restoreToComposer(merged.text, merged.attachments, merged.replyTo);
         toast.message("Turn stopped — queued messages moved back to composer");
       } else {
         sendMessage(merged.text, {
           fromComposer: false,
           attachments: merged.attachments,
+          replyTo: merged.replyTo,
           skipOptimistic: true,
         });
       }
@@ -587,7 +571,7 @@ export function useThreadSteerQueue({
     withdrawSteer(item, (ok) => {
       if (!ok) return;
       dismissQueued(item.id);
-      restoreToComposer(item.text, item.attachments);
+      restoreToComposer(item.text, item.attachments, item.replyTo);
     });
 
   const handleRemoveQueued = (item: QueuedSteer) =>
@@ -629,6 +613,7 @@ export function useThreadSteerQueue({
       handleSteer(merged.text, undefined, {
         fromComposer: false,
         attachments: merged.attachments,
+        replyTo: merged.replyTo,
       });
       return;
     }

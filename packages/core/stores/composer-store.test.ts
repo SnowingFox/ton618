@@ -122,3 +122,31 @@ describe("restoreDraft", () => {
     assert.equal(mergeRestoredDraft("", "kept"), "kept");
   });
 });
+
+describe("useComposerStore replyToByThread isolation (TON-316)", () => {
+  beforeEach(() => {
+    useComposerStore.getState().reset();
+  });
+
+  it("scopes replyTo per thread and cleans up on clearReplyTo, null, and reset", () => {
+    const store = useComposerStore.getState();
+    const refA = { turnId: "t-a", messageKey: "assistant", senderName: "aaa", preview: "smoke passed" };
+    const refB = { turnId: "t-b", messageKey: "user", senderName: "Ben", preview: "ship it" };
+
+    store.setReplyTo("thread-a", refA);
+    store.setReplyTo("thread-b", refB);
+    assert.deepEqual(useComposerStore.getState().replyToByThread["thread-a"], refA);
+    assert.deepEqual(useComposerStore.getState().replyToByThread["thread-b"], refB);
+
+    store.clearReplyTo("thread-a");
+    assert.equal(useComposerStore.getState().replyToByThread["thread-a"], undefined);
+    assert.deepEqual(useComposerStore.getState().replyToByThread["thread-b"], refB);
+
+    store.setReplyTo("thread-b", null);
+    assert.equal(useComposerStore.getState().replyToByThread["thread-b"], undefined);
+
+    store.setReplyTo("thread-a", refA);
+    store.reset();
+    assert.deepEqual(useComposerStore.getState().replyToByThread, {});
+  });
+});

@@ -55,7 +55,7 @@ import { openNewCaptainDialog } from "../captains/captain-dialog-store";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { ADMIN_PAGES } from "../admin/admin-registry";
 import { adminPaletteEntries } from "./command-palette-admin";
-import { useNavigation } from "../navigation";
+import { captainRoutePath, useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
 import { filterUserThreads } from "./sidebar-grouping";
 
@@ -230,7 +230,7 @@ export function CommandPalette(): React.JSX.Element {
                     key={c.id}
                     value={`bot captain ${c.title} ${c.id}`}
                     onSelect={() =>
-                      runAndClose(() => nav.push(`/bots/${c.id}`))
+                      runAndClose(() => nav.push(captainRoutePath(c)))
                     }
                   >
                     <CaptainAvatar avatar={c.captainAvatar} name={c.title} seed={c.id} size={16} />

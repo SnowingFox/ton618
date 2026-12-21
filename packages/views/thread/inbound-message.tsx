@@ -23,7 +23,7 @@ import { Pressable,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueEntityChip, ThreadEntityChip } from "../entities/entity-chips";
-import { AppLink } from "../navigation";
+import { AppLink, captainRoutePath } from "../navigation";
 
 /* -------------------------------------------------------------------------- */
 /* Model                                                                      */
@@ -446,9 +446,9 @@ function useCaptainSender(message: InboundMessage) {
   const card = (captains.data ?? []).find(
     (c) => (id && c.id === id) || (code && c.code?.toUpperCase() === code),
   );
-  if (card) return { id: card.id, name: card.title || "Captain", avatar: card.captainAvatar };
+  if (card) return { id: card.id, name: card.title || "Captain", avatar: card.captainAvatar, captainKind: card.captainKind };
   if (message.isBot || (thread && "isCaptain" in thread && thread.isCaptain)) {
-    return { id: id ?? "", name: message.title || thread?.title || "Captain", avatar: undefined };
+    return { id: id ?? "", name: message.title || thread?.title || "Captain", avatar: undefined, captainKind: thread && "captainKind" in thread ? thread.captainKind : undefined };
   }
   return undefined;
 }
@@ -529,7 +529,7 @@ function MessageFromLine({
       if (captain) {
         icon = <CaptainAvatar avatar={captain.avatar} name={captain.name} seed={captain.id || captain.name} size={16} />;
         from = captain.id ? (
-          <AppLink to={`/bots/${captain.id}`} className={senderLink}>
+          <AppLink to={captainRoutePath(captain)} className={senderLink}>
             <span className="truncate">{captain.name}</span>
           </AppLink>
         ) : (

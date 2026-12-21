@@ -6,6 +6,8 @@ import type { ThreadDetail, ThreadHistoryPage } from "../protocol/thread-detail"
 import type { TurnReaction } from "../protocol/workstreams";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
 import {
+  groupMessageReactions,
+  isBotReaction,
   isOptimisticTurnId,
   seedThreadDetailReactions,
   seedThreadHistoryReactions,
@@ -261,5 +263,48 @@ describe("TON-296 turn reaction cache seeding & optimistic guard", () => {
     });
 
     for (const unsub of unsubs) unsub();
+  });
+
+  test("TON-317 groupMessageReactions attributes bot reactions to captain name without marking mine", () => {
+    const botReaction = makeReaction("turn-1", "👍", {
+      messageKey: "user",
+      actorKind: "bot",
+      userId: "",
+      botId: "cap-aaa",
+      userName: "aaa",
+    });
+    const botFallbackReaction = makeReaction("turn-1", "🎉", {
+      messageKey: "user",
+      actorKind: "bot",
+      userId: "",
+      botId: "cap-aaa",
+      userName: "",
+    });
+    const humanReaction = makeReaction("turn-1", "👍", {
+      messageKey: "user",
+      actorKind: "user",
+      userId: "u-ana",
+      userName: "Ana Ruiz",
+    });
+
+    assert.equal(isBotReaction(botReaction), true);
+    assert.equal(isBotReaction(humanReaction), false);
+
+    const groupedOnlyBot = groupMessageReactions(
+      [botReaction, botFallbackReaction],
+      "user",
+      "u-ana",
+      new Map([["u-ana", "Ana Ruiz"]]),
+      new Map([["cap-aaa", "Captain AAA"]]),
+    );
+    assert.deepEqual(groupedOnlyBot, [
+      { emoji: "👍", count: 1, mine: false, names: ["aaa"] },
+      { emoji: "🎉", count: 1, mine: false, names: ["Captain AAA"] },
+    ]);
+
+    const groupedMixed = groupMessageReactions([botReaction, humanReaction], "user", "u-ana");
+    assert.deepEqual(groupedMixed, [
+      { emoji: "👍", count: 2, mine: true, names: ["aaa", "You"] },
+    ]);
   });
 });
