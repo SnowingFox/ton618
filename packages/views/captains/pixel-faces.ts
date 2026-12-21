@@ -433,20 +433,37 @@ const GENERATORS = {
   celestial2: generateCelestialSpriteV2,
 } as const;
 
-// Share generated geometry across sidebar, chat and previews. Typing generates
-// transient seeds, so cap the cache independently of the permanent catalog.
+/**
+ * Compiled generated faces, shared by the sidebar, fleet, chat and previews. Sized for
+ * the longest lists (every captain, crew thread and workstream row renders a tile) with
+ * room for transient seeds from typing a name. Least recently used goes first, and a hit
+ * moves the face to the back, so the rows on screen stay cached however long the list.
+ * One face is a few hundred bytes of rectangles.
+ */
+export const GENERATED_FACE_CACHE_SIZE = 2048;
 const generatedFaces = new Map<string, PixelFace>();
+
+function cachedFace(id: string): PixelFace | undefined {
+  const face = generatedFaces.get(id);
+  if (face) {
+    generatedFaces.delete(id);
+    generatedFaces.set(id, face);
+  }
+  return face;
+}
 
 export function getPixelFace(id: string | undefined | null): PixelFace | undefined {
   if (!id) return undefined;
-  const known = FACE_BY_ID.get(id) ?? generatedFaces.get(id);
+  const known = FACE_BY_ID.get(id) ?? cachedFace(id);
   if (known) return known;
   const match = /^(celestial2?):([0-9a-f]{8})$/.exec(id);
   if (!match) return undefined;
 
   const generate = GENERATORS[match[1] as keyof typeof GENERATORS];
   const face = compileSprite({ id, ...generate(Number.parseInt(match[2]!, 16)) });
-  if (generatedFaces.size >= 128) generatedFaces.delete(generatedFaces.keys().next().value!);
+  if (generatedFaces.size >= GENERATED_FACE_CACHE_SIZE) {
+    generatedFaces.delete(generatedFaces.keys().next().value!);
+  }
   generatedFaces.set(id, face);
   return face;
 }

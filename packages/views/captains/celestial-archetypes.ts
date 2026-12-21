@@ -22,7 +22,14 @@ import { binaryStar, comet, eclipse, pulsar, star, starCluster } from "./celesti
 /**
  * Version two of the seeded catalog (`celestial2:` IDs): twenty archetypes, each with its
  * own shape knobs and palette family. Weights keep any single archetype under ~10% of
- * seeds. Saved IDs depend on this table, so append archetypes rather than reorder them.
+ * seeds.
+ *
+ * FROZEN. A seed picks its archetype by scaling one random draw by the total weight, and
+ * every archetype draws its knobs and palette from the same stream, so appending,
+ * removing, reweighting or reordering anything here, in `celestial-palettes.ts` or in an
+ * archetype's draw order redraws most saved avatars. Ship any visual change as a new
+ * prefix (`celestial3:`) with its own generator, exactly as `celestial:` was kept when
+ * this one was added. `celestial-generator.test.ts` pins seeds and a catalog digest.
  */
 const ARCHETYPES: readonly (readonly [(sky: SkyCanvas) => CelestialSprite, number])[] = [
   [gasGiant, 5],

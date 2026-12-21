@@ -69,10 +69,14 @@ describe("resolveCaptainAvatar", () => {
     }
   });
 
-  test("no saved avatar falls back to the seed", () => {
-    expect(resolveCaptainAvatar(undefined, TON618)).toEqual(defaultCaptainAvatar(TON618));
-    expect(resolveCaptainAvatar(null, ARCH)).toEqual(defaultCaptainAvatar(ARCH));
-    expect(resolveCaptainAvatar({ kind: "pixel", value: "" }, ARCH)).toEqual(defaultCaptainAvatar(ARCH));
+  test("no saved avatar and unknown non-robot values keep the pre-TON-337 fallback", () => {
+    // Main drew these with the first catalog, seeded by the captain; that must not change.
+    const v1 = (seed: string) => defaultCaptainAvatar(seed).value.replace("celestial2:", "celestial:");
+    expect(resolveCaptainAvatar(undefined, TON618).value).toBe(v1(TON618));
+    expect(resolveCaptainAvatar(null, ARCH).value).toBe(v1(ARCH));
+    expect(resolveCaptainAvatar({ kind: "pixel", value: "" }, ARCH).value).toBe(v1(ARCH));
+    const unlisted = resolveCaptainAvatar({ kind: "pixel", value: "unlisted-id", background: "#0f172a" }, ARCH);
+    expect(unlisted).toEqual({ kind: "pixel", value: v1(ARCH), background: "#0f172a" });
   });
 });
 

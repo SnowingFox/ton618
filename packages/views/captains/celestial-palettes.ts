@@ -3,8 +3,12 @@ import type { Palette } from "./celestial-sky-canvas";
 /**
  * Version-two palettes. Each ramp walks one hue family in OKLCH from a mid-tone shadow
  * (L≈0.5, still visible on the darkest sky) to a near-white highlight (L≥0.92), with a
- * gentle hue shift so shadows cool and highlights warm. Order is part of the seeded
- * output: append new ramps, never reorder or edit existing ones.
+ * gentle hue shift so shadows cool and highlights warm.
+ *
+ * FROZEN with the `celestial2:` catalog: a palette is picked by scaling a random draw by
+ * the list's length, so adding, removing or reordering a ramp (or editing a color)
+ * changes saved avatars. New colors belong to a new catalog version; see
+ * `celestial-archetypes.ts`.
  */
 export const GAS_PALETTES: readonly Palette[] = [
   ["#a03e43", "#d6673f", "#f7a55f", "#ffe8c3"], // amber bands

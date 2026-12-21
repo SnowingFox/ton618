@@ -96,7 +96,14 @@ export function isDarkBackground(color: string | undefined): boolean {
   return true;
 }
 
-function PixelFaceSvg({ face, size }: { face: PixelFace; size: number }): React.JSX.Element {
+/** Memoized: a long list re-rendering for unrelated reasons skips every unchanged tile's rects. */
+const PixelFaceSvg = React.memo(function PixelFaceSvg({
+  face,
+  size,
+}: {
+  face: PixelFace;
+  size: number;
+}): React.JSX.Element {
   return (
     <svg
       aria-hidden="true"
@@ -118,7 +125,7 @@ function PixelFaceSvg({ face, size }: { face: PixelFace; size: number }): React.
       ))}
     </svg>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /* Avatar                                                                      */
@@ -147,7 +154,17 @@ export function CaptainAvatar({
   size = 32,
   className,
 }: CaptainAvatarProps): React.JSX.Element {
-  const resolved = resolveCaptainAvatar(avatar, seed || name);
+  // Resolve on scalars so callers passing a fresh avatar object each render still hit.
+  const fallbackSeed = seed || name;
+  const resolved = React.useMemo(
+    () => resolveCaptainAvatar(avatar, fallbackSeed),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by value, not identity
+    [avatar?.kind, avatar?.value, avatar?.background, fallbackSeed],
+  );
+  const face = React.useMemo(
+    () => (resolved.kind === "pixel" ? getPixelFace(resolved.value) : undefined),
+    [resolved.kind, resolved.value],
+  );
   const background = resolved.kind === "pixel"
     ? pixelBackground(resolved.background)
     : resolved.background || "oklch(30% 0.004 286)";
@@ -156,8 +173,7 @@ export function CaptainAvatar({
 
   let content: React.ReactNode;
   if (resolved.kind === "pixel") {
-    const face = getPixelFace(resolved.value)!;
-    content = <PixelFaceSvg face={face} size={size} />;
+    content = <PixelFaceSvg face={face!} size={size} />;
   } else if (
     resolved.kind === "image" &&
     /^(?:data:image\/(?:png|jpeg|webp|gif|avif);base64,|\/api\/attachments\/[\w-]+$)/i.test(resolved.value)

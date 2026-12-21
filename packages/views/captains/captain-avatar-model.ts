@@ -1,5 +1,5 @@
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
-import { PIXEL_BACKGROUNDS, getPixelFace } from "./pixel-faces";
+import { LEGACY_ROBOT_FACE_IDS, PIXEL_BACKGROUNDS, getPixelFace } from "./pixel-faces";
 
 function hashString(input: string): number {
   let h = 2166136261;
@@ -26,20 +26,28 @@ export function defaultCaptainAvatar(seed: string): CaptainAvatarValue {
   return { kind: "pixel", value, background: bg.value };
 }
 
+/** The fallback from before TON-337: a first-catalog drawing seeded by the captain. */
+function firstCatalogAvatar(seed: string): CaptainAvatarValue {
+  return { ...defaultCaptainAvatar(seed), value: `celestial:${seedHex(seed)}` };
+}
+
 /**
  * What a captain actually shows. A saved curated face, generated seed, image, emoji or
- * glyph stays as saved. A missing avatar, or a pixel value the catalog no longer knows
- * (the pre-celestial robot faces such as "sleepy"), becomes a body seeded by this
- * captain's own ID, so two captains that stored the same old value no longer look alike
- * (TON-337). A saved background survives. Nothing is written back.
+ * glyph stays as saved. A pre-celestial robot face such as "sleepy" becomes a body seeded
+ * by this captain's own ID, so two captains that stored the same old value no longer look
+ * alike (TON-337). Anything else unknown, and a missing avatar, keeps the first-catalog
+ * fallback it always had. A saved background survives. This is display only: callers
+ * must never save the result unless the user picks it.
  */
 export function resolveCaptainAvatar(
   avatar: CaptainAvatarValue | null | undefined,
   seed: string,
 ): CaptainAvatarValue {
-  if (!avatar?.value) return defaultCaptainAvatar(seed);
+  if (!avatar?.value) return firstCatalogAvatar(seed);
   if (avatar.kind !== "pixel" || getPixelFace(avatar.value)) return avatar;
-  const seeded = defaultCaptainAvatar(seed);
+  const seeded = LEGACY_ROBOT_FACE_IDS.includes(avatar.value)
+    ? defaultCaptainAvatar(seed)
+    : firstCatalogAvatar(seed);
   return { ...seeded, background: avatar.background || seeded.background };
 }
 
