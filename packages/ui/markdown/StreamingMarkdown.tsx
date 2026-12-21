@@ -3,6 +3,7 @@
 import * as React from "react"
 import { cn } from "../lib/utils"
 import { Markdown, type MarkdownFileClickHandler, type RenderMode } from "./Markdown"
+import { advanceStreamFade, type StreamFadeMarks, type StreamFadeState } from "./stream-fade"
 
 export interface StreamingMarkdownProps {
   content: string
@@ -148,6 +149,25 @@ export function useSmoothedStreamingText(content: string, isStreaming: boolean):
   return content.slice(0, shownLen)
 }
 
+const NO_MARKS: StreamFadeMarks = []
+
+/**
+ * Fade windows for the growing (last) block (TON-335). Derived during render from a ref, never
+ * set from an effect (TON-95); the marks array keeps its identity until a window opens, so the
+ * block only re-parses for text it already re-parses for. Off under reduced motion.
+ */
+function useStreamFadeMarks(blocks: readonly MarkdownBlock[], isStreaming: boolean): StreamFadeMarks {
+  const stateRef = React.useRef<StreamFadeState | null>(null)
+  if (!isStreaming || prefersReducedMotion() || blocks.length === 0) {
+    stateRef.current = null
+    return NO_MARKS
+  }
+  const lastIndex = blocks.length - 1
+  const next = advanceStreamFade(stateRef.current, lastIndex, blocks[lastIndex]!.content.length, Date.now())
+  stateRef.current = next
+  return next.marks.length > 0 ? next.marks : NO_MARKS
+}
+
 // Default prop comparison, callbacks included (TON-45): Markdown only re-parses when its text
 // changes, so a new onUrlClick / onFileClick is cheap and never left stale.
 const MemoizedBlock = React.memo(
@@ -157,12 +177,14 @@ const MemoizedBlock = React.memo(
     className,
     onUrlClick,
     onFileClick,
+    fadeMarks,
   }: {
     content: string
     mode: RenderMode
     className?: string
     onUrlClick?: (url: string) => void
     onFileClick?: MarkdownFileClickHandler
+    fadeMarks?: StreamFadeMarks
   }) {
     return (
       <Markdown
@@ -170,6 +192,7 @@ const MemoizedBlock = React.memo(
         className={className}
         onUrlClick={onUrlClick}
         onFileClick={onFileClick}
+        fadeMarks={fadeMarks}
       >
         {content}
       </Markdown>
@@ -196,6 +219,7 @@ export function StreamingMarkdown({
     () => (isStreaming ? splitIntoBlocks(visibleContent) : []),
     [visibleContent, isStreaming]
   )
+  const fadeMarks = useStreamFadeMarks(blocks, isStreaming)
 
   if (!isStreaming) {
     return (
@@ -229,6 +253,7 @@ export function StreamingMarkdown({
               className={className}
               onUrlClick={onUrlClick}
               onFileClick={onFileClick}
+              fadeMarks={isLast && !block.isCodeBlock ? fadeMarks : undefined}
             />
           </div>
         )

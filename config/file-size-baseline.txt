@@ -42,7 +42,7 @@ packages/views/projects/project-environment-tab.tsx 935
 packages/views/settings/mcp-settings.tsx 868
 packages/views/thread/cloud-footer.tsx 662
 packages/views/thread/question-tray.tsx 763
-packages/views/thread/transcript-list.tsx 738
+packages/views/thread/transcript-list.tsx 735
 packages/views/thread/transcript-model.test.ts 1517
 packages/views/thread/transcript-steps.tsx 809
 packages/views/threads/threads-page.tsx 947

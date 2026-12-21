@@ -4,10 +4,7 @@ import {
   AgentTranscriptEnter,
   EndOfTurnSummary,
   WorkGroup,
-  buildStepGroupSummary,
-  computeExplorationCounts,
   type ChangedFileSummary,
-  type WorkGroupAggregateSummary,
 } from "@ton618/ui";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import {
@@ -25,7 +22,16 @@ import {
 import { ActionCardRow } from "./action-card-row";
 import { isSilentReplyText } from "./chat-silent-turn-model";
 import type { SetupEnvironmentView } from "./setup-environment-model";
-import { ChatWorkingSummary } from "./chat-working-summary";
+import {
+  CAPTAIN_ROW,
+  ChatRowGap,
+  ChatTailPublisher,
+  steerRowSender,
+  type ChatRowSender,
+} from "./chat-row-rhythm";
+import { shouldShowChatWorking } from "./chat-working-model";
+import { ChatWorkingPresence } from "./chat-working-presence";
+import { ChatSteerSlot } from "./chat-steer-slot";
 import { SubagentGroup } from "./subagent-group";
 import {
   computeTurnLineStats,
@@ -36,45 +42,12 @@ import {
   type TurnBlockPartition,
   type TurnSegment,
 } from "./transcript-model";
-import { TranscriptStepList, toTranscriptStep } from "./transcript-steps";
+import { TranscriptStepList } from "./transcript-steps";
 import { TurnErrorBlock } from "./turn-error-notice";
 import { TurnLegacySteers, TurnSteerBlockRow } from "./turn-steer-row";
+import { buildAggregateSummary } from "./work-aggregate-summary";
 
-export function buildAggregateSummary(
-  blocks: readonly ChatBlock[],
-  isActive: boolean = false,
-): WorkGroupAggregateSummary | undefined {
-  if (blocks.length === 0) return undefined;
-  const settledBlocks = blocks.filter(
-    (b) =>
-      !(
-        b.kind === "tool_call" &&
-        (b.status === "running" || (b.status as string) === "pending")
-      ),
-  );
-  if (settledBlocks.length === 0) return undefined;
-  const steps = settledBlocks.map(toTranscriptStep);
-  const counts = computeExplorationCounts(steps);
-  const tools =
-    counts.directories +
-    counts.files +
-    counts.searches +
-    counts.web +
-    counts.mcpTools +
-    counts.commands +
-    counts.edits;
-  if (tools === 0) return undefined;
-  // While active, omit `steps` so a single completed shell command renders as
-  // "Ran 1 command" (rolling cleanly into "2 commands") instead of echoing a
-  // long shell snippet above the live line.
-  const summary = buildStepGroupSummary(
-    counts,
-    false,
-    isActive ? undefined : steps,
-  );
-  if (summary.detailParts.length === 0) return undefined;
-  return { action: summary.action, detailParts: summary.detailParts };
-}
+export { buildAggregateSummary };
 
 export interface TurnSegmentStreamProps {
   threadId: string;
@@ -118,6 +91,8 @@ export interface TurnSegmentStreamProps {
   captainTitle?: string;
   steerKeysAtMount: ReadonlySet<string>;
   blockKeysAtMount: ReadonlySet<string>;
+  /** Chat rhythm: the sender of the row right above this stream (its prompt or the turn above). */
+  chatLeadRow?: ChatRowSender;
   onOpenDiff?: (filePath?: string) => void;
   onUrlClick: (url: string) => void;
   onFileClick: (path: string, opts?: { isDir?: boolean }) => void;
@@ -166,12 +141,15 @@ export function TurnSegmentStream({
   captainTitle,
   steerKeysAtMount,
   blockKeysAtMount,
+  chatLeadRow,
   onOpenDiff,
   onUrlClick,
   onFileClick,
   onOpenDrivePath,
 }: TurnSegmentStreamProps): React.JSX.Element {
-  return (
+  // Chat rhythm (TON-335): the sender of the last row drawn so far, in render order.
+  let lastRow = chatLeadRow;
+  const nodes = (
     <>
       {segments.map((seg, segIdx) => {
         const isFirstSegment = segIdx === 0;
@@ -224,10 +202,6 @@ export function TurnSegmentStream({
           ? startedAtMs
           : seg.startedAtMs;
 
-        const showChatWorking = Boolean(
-          room && isLastSegment && !tailWaiting && !pendingInteractiveBlocks.length &&
-            (chatMeta.showThinkingLine || chatMeta.showInlineThinking),
-        );
         const segHasVisiblePureText = seg.pureTextBlocks.some(
           (b) => !(room && isSilentReplyText(b.content)),
         );
@@ -240,6 +214,14 @@ export function TurnSegmentStream({
         const segHasAnswer = Boolean(
           segHasFinalAnswer || segHasVisiblePureText || segHasVisibleLiftedText,
         );
+        const showChatWorking = shouldShowChatWorking({
+          inChat: Boolean(room),
+          isLastSegment,
+          tailWaiting,
+          pendingInteractive: pendingInteractiveBlocks.length > 0,
+          captainLive: chatMeta.showThinkingLine || chatMeta.showInlineThinking,
+          segmentHasReply: segHasAnswer,
+        });
         const segEndIso =
           seg.endedAtMs !== undefined ? new Date(seg.endedAtMs).toISOString() : undefined;
         const segMeta: WorkstreamTurnMeta =
@@ -508,10 +490,10 @@ export function TurnSegmentStream({
               </AgentTranscriptEnter>
             )}
 
-            {showChatWorking && (
-              <ChatWorkingSummary
-                startedAtMs={startedAtMs}
-                blocks={segments.flatMap((segment) => segment.workBlocks)}
+            {room && isLastSegment && (
+              <ChatWorkingPresence
+                show={showChatWorking}
+                summary={{ threadId, cwd, startedAtMs, segments, onOpenDiff, onUrlClick, onFileClick }}
               />
             )}
 
@@ -591,8 +573,15 @@ export function TurnSegmentStream({
         ) : null;
 
         if (room) {
+          const captainShown = segHasCaptainContent && !silentChatTurn;
+          const captainGapPrev = lastRow;
+          if (captainShown) lastRow = CAPTAIN_ROW;
+          const steerSender = seg.steerAfter ? steerRowSender(seg.steerAfter, room, chatSender) : undefined;
+          const steerGapPrev = lastRow;
+          if (steerSender) lastRow = steerSender;
           return (
             <React.Fragment key={seg.id}>
+              {captainShown && <ChatRowGap prev={captainGapPrev} next={CAPTAIN_ROW} />}
               {segHasCaptainContent && (
                 <WorkstreamCaptainFrame
                   room={room}
@@ -607,7 +596,14 @@ export function TurnSegmentStream({
                   {isLastSegment && canRetry && turnFooter}
                 </WorkstreamCaptainFrame>
               )}
-              {steerRow}
+              <ChatSteerSlot
+                steerId={seg.steerAfter?.id}
+                gapPrev={steerGapPrev}
+                sender={steerSender}
+                entering={isActiveTurn && !steerKeysAtMount.has(seg.steerAfter?.id ?? "")}
+              >
+                {steerRow}
+              </ChatSteerSlot>
             </React.Fragment>
           );
         }
@@ -628,6 +624,12 @@ export function TurnSegmentStream({
           chatSender={chatSender}
         />
       )}
+    </>
+  );
+  return (
+    <>
+      {nodes}
+      <ChatTailPublisher turnId={turn.id} tail={room ? lastRow : undefined} />
     </>
   );
 }

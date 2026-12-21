@@ -26,14 +26,15 @@ function render(flows: Flow[]) {
   );
 }
 
-test("Flows starts expanded with a transparent disclosure and a separate full-tab action", () => {
+test("Flows starts expanded with a grey pill disclosure and a separate full-tab action", () => {
   const html = render([flow, { ...flow, id: "other", number: 2, code: "FL-2" }]);
   expect(html).toContain('data-section="flows"');
   expect(html).toContain('aria-expanded="true"');
   expect(html).toContain('aria-label="Open all flows"');
   expect(html).toContain("1 more in Flows");
-  expect(html).toContain("bg-transparent");
-  expect(html).not.toContain("bg-secondary/65");
+  // Overview section header bars keep their light grey pill fill (TON-335).
+  expect(html).toContain("bg-secondary/65");
+  expect(html).toContain("hover:bg-secondary/90");
 });
 
 test("nothing is shown for empty or outcome-only flows", () => {

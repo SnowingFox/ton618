@@ -5,11 +5,13 @@ import {
   type ChatBlock,
 } from "@ton618/core";
 import { ChatAnswerBubble, useChatRowReveal } from "../workstreams/chat-presentation";
+import { useAnswerGrowth } from "./chat-answer-growth";
 import { ChatMessageActions } from "./chat-message-actions";
 import { ChatReactionChips } from "./chat-reaction-chips";
 
 export function MaybeAnswerBubble({
   bubble,
+  streaming = false,
   showActions = true,
   children,
   text,
@@ -23,6 +25,8 @@ export function MaybeAnswerBubble({
   timestampIso,
 }: {
   bubble: boolean;
+  /** The reply is still streaming: the bubble eases to its growing content (TON-335). */
+  streaming?: boolean;
   /** Hide hover actions while the turn is still streaming. */
   showActions?: boolean;
   children: React.ReactNode;
@@ -37,6 +41,9 @@ export function MaybeAnswerBubble({
   timestampIso?: string;
 }): React.JSX.Element {
   const rowReveal = useChatRowReveal();
+  const bubbleRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const growing = useAnswerGrowth(bubbleRef, contentRef, bubble && streaming);
   if (!bubble) return <>{children}</>;
   return (
     <div
@@ -46,10 +53,19 @@ export function MaybeAnswerBubble({
     >
       <div
         data-slot="chat-bubble-anchor"
-        className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-start"
+        className="relative flex w-fit max-w-[92%] min-w-0 flex-col items-start sm:max-w-[77%]"
         {...rowReveal?.bubbleTouchProps}
       >
-        <ChatAnswerBubble>{children}</ChatAnswerBubble>
+        <ChatAnswerBubble bubbleRef={bubbleRef} growing={growing}>
+          {growing ? (
+            // Natural width; the growth hook caps it at the anchor's max width so it wraps like the settled bubble
+            <div ref={contentRef} data-slot="chat-answer-content" className="w-max">
+              {children}
+            </div>
+          ) : (
+            children
+          )}
+        </ChatAnswerBubble>
         {showActions && text && threadId && turnId ? (
           <ChatMessageActions
             threadId={threadId}

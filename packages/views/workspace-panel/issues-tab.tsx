@@ -354,7 +354,7 @@ export function IssuesTab({
         <div className="flex flex-col gap-2" aria-hidden="true">
           {[3, 2].map((n, gi) => (
             <div key={gi} className="flex flex-col gap-1">
-              <div className="flex h-8 items-center rounded-lg bg-transparent px-2.5">
+              <div className="flex h-8 items-center rounded-lg bg-secondary/65 px-2.5">
                 <span className="h-3 w-20 animate-skeleton rounded-[3px] bg-muted" />
               </div>
               {Array.from({ length: n }, (_, i) => (

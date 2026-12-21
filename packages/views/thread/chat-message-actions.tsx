@@ -5,9 +5,9 @@ import {
   Copy,
   Ellipsis,
   Hash,
-  Pencil,
   Reply,
   SmilePlus,
+  SquarePen,
 } from "lucide-react";
 import {
   DEFAULT_REACTION_MESSAGE_KEY,
@@ -43,6 +43,9 @@ import { useChatRoom } from "../workstreams/chat-presentation";
 import { ChatTraceDialog } from "./chat-trace-dialog";
 
 const EMOJIS = ["👍", "❤️", "🎉", "👀", "✅", "😂"] as const;
+
+/** One size and stroke for every icon in the hover row, so no glyph reads heavier (TON-335). */
+const ROW_ICON = { className: "size-3", strokeWidth: 1.75, "aria-hidden": true } as const;
 
 export interface ChatMessageActionsProps {
   threadId: string;
@@ -203,7 +206,7 @@ export function ChatMessageActions({
                   />
                 }
               >
-                <SmilePlus aria-hidden="true" />
+                <SmilePlus {...ROW_ICON} />
               </PopoverTrigger>
               <PopoverContent
                 className="w-auto flex-row gap-1 p-1.5 flat-overlay"
@@ -240,7 +243,7 @@ export function ChatMessageActions({
                   />
                 }
               >
-                <Reply aria-hidden="true" />
+                <Reply {...ROW_ICON} />
               </TooltipTrigger>
               <TooltipContent side="top">Reply</TooltipContent>
             </Tooltip>
@@ -259,7 +262,7 @@ export function ChatMessageActions({
                 />
               }
             >
-              {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+              {copied ? <Check {...ROW_ICON} /> : <Copy {...ROW_ICON} />}
             </TooltipTrigger>
             <TooltipContent side="top">{copied ? "Copied" : "Copy"}</TooltipContent>
           </Tooltip>
@@ -278,7 +281,7 @@ export function ChatMessageActions({
                   />
                 }
               >
-                <Pencil aria-hidden="true" />
+                <SquarePen {...ROW_ICON} />
               </TooltipTrigger>
               <TooltipContent side="top">Edit</TooltipContent>
             </Tooltip>
@@ -297,7 +300,7 @@ export function ChatMessageActions({
                 />
               }
             >
-              <Ellipsis aria-hidden="true" />
+              <Ellipsis {...ROW_ICON} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align={isMine ? "end" : "start"} className="w-44 flat-overlay">
               {canReply ? (
@@ -312,7 +315,7 @@ export function ChatMessageActions({
               </DropdownMenuItem>
               {!readOnly && isMine && onEdit ? (
                 <DropdownMenuItem onClick={onEdit}>
-                  <Pencil className="size-3.5" />
+                  <SquarePen className="size-3.5" />
                   Edit message
                 </DropdownMenuItem>
               ) : null}

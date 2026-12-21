@@ -71,7 +71,7 @@ export function SectionHeader({
       data-slot="panel-section-header"
       data-section={rest["data-section"]}
       className={cn(
-        "group/sect flex h-8 shrink-0 items-center gap-1 rounded-lg bg-transparent pr-1 transition-colors hover:bg-secondary/50",
+        "group/sect flex h-8 shrink-0 items-center gap-1 rounded-lg bg-secondary/65 pr-1 transition-colors hover:bg-secondary/90",
         className,
       )}
     >

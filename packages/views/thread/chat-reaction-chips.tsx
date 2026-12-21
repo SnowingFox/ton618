@@ -101,7 +101,7 @@ export function ChatReactionChips({
       data-slot="chat-reaction-chips"
       data-message-key={messageKey}
       className={cn(
-        "relative z-[1] -mt-1.5 mb-0.5 flex max-w-[77%] flex-wrap items-center gap-1",
+        "relative z-[1] -mt-1.5 mb-0.5 flex max-w-[92%] flex-wrap items-center gap-1 sm:max-w-[77%]",
         "max-sm:group-data-[revealed=true]/chatmsg:mt-1",
         isMine ? "mr-1.5 justify-end" : "ml-1.5 justify-start",
       )}

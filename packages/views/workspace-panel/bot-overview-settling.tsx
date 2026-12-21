@@ -123,7 +123,7 @@ export function NeedsYouSectionSkeleton() {
       aria-hidden="true"
       className="flex flex-col gap-0.5"
     >
-      <div className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-transparent pr-1 pl-2.5">
+      <div className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-secondary/65 pr-1 pl-2.5">
         <Skeleton className="h-3 w-16 rounded-[3px]" />
         <Skeleton className="h-3 w-4 rounded-[3px]" />
       </div>

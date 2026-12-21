@@ -48,12 +48,12 @@ function DriveOverviewCardSkeleton({ className }: { className?: string }): React
       aria-hidden="true"
       className={cn("flex flex-col gap-1.5", className)}
     >
-      <div className="flex h-8 w-full items-center gap-2 rounded-lg bg-transparent px-2.5">
+      <div className="flex h-8 w-full items-center gap-2 rounded-lg bg-secondary/65 px-2.5">
         <Skeleton className="size-3.5 rounded-[3px]" />
         <Skeleton className="h-3.5 w-12 rounded-[3px]" />
         <Skeleton className="ml-auto h-3 w-24 rounded-[3px]" />
       </div>
-      <div className="flex flex-col gap-1.5 rounded-lg border-[0.5px] border-border-1 bg-card/55 p-2">
+      <div className="flex flex-col gap-1.5 rounded-lg p-2">
         <div className="grid grid-cols-4 gap-1.5">
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="aspect-[4/3] w-full rounded-md" />
@@ -108,7 +108,7 @@ export function DriveOverviewCard({
         type="button"
         data-slot="drive-overview-header"
         onClick={() => onOpenDrive?.()}
-        className="flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-transparent px-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring/25"
+        className="flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-secondary/65 px-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/90 focus-visible:ring-2 focus-visible:ring-ring/25"
       >
         <HardDrive className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
         <span>Drive</span>
@@ -119,7 +119,7 @@ export function DriveOverviewCard({
       </Pressable>
 
       {hasFiles && (
-        <div className="flex flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/60">
+        <div data-slot="drive-overview-body" className="flex flex-col overflow-hidden rounded-lg">
           {images.length > 0 && (
             <div
               data-slot="drive-overview-thumbs"

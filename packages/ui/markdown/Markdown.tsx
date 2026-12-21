@@ -21,6 +21,7 @@ import { isServerAssetSrc, markdownUrlTransform, parseDriveFileHref } from "./im
 import { useMarkdownEntityResolver, type MarkdownEntityResolver } from "./MarkdownEntityResolver"
 import { markdownTableComponents } from "./MarkdownTable"
 import { MarkdownImage } from "./MarkdownImage"
+import { rehypeStreamFade, type StreamFadeMarks } from "./stream-fade"
 import { SvgBlock } from "./SvgBlock"
 
 export type RenderMode = "terminal" | "minimal" | "full"
@@ -34,6 +35,8 @@ export interface MarkdownProps {
   id?: string
   onUrlClick?: (url: string) => void
   onFileClick?: MarkdownFileClickHandler
+  /** Streaming only: source offsets where freshly arrived text starts fading in (TON-335). */
+  fadeMarks?: StreamFadeMarks
 }
 
 /**
@@ -375,6 +378,18 @@ export function getMarkdownParseCount(): number {
   return markdownParseCount
 }
 
+/** A streaming block's parse with fade spans: never cached (it changes on every delta). */
+function parsedStreamingMarkdown(text: string, mode: RenderMode, marks: StreamFadeMarks): React.ReactElement {
+  markdownParseCount += 1
+  return ReactMarkdown({
+    remarkPlugins: mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS,
+    rehypePlugins: [[rehypeStreamFade, { marks }]],
+    components: COMPONENTS_BY_MODE[mode],
+    urlTransform: markdownUrlTransform,
+    children: text,
+  })
+}
+
 function parsedMarkdown(text: string, mode: RenderMode): React.ReactElement {
   const key = `${mode}\u0000${text}`
   const hit = parseCache.get(key)
@@ -413,6 +428,7 @@ export function Markdown({
   className,
   onUrlClick,
   onFileClick,
+  fadeMarks,
 }: MarkdownProps): React.JSX.Element {
   const resolveEntity = useMarkdownEntityResolver()
 
@@ -425,7 +441,11 @@ export function Markdown({
   // document on every render, and a Markdown re-renders whenever its parent or the entity
   // resolver context changes, which during a stream was every delta. The same element
   // makes React skip it; links and code blocks read the handlers context themselves.
-  const tree = React.useMemo(() => parsedMarkdown(children, mode), [children, mode])
+  const fading = Boolean(fadeMarks && fadeMarks.length > 0)
+  const tree = React.useMemo(
+    () => (fading && fadeMarks ? parsedStreamingMarkdown(children, mode, fadeMarks) : parsedMarkdown(children, mode)),
+    [children, mode, fading, fadeMarks]
+  )
 
   return (
     <div
