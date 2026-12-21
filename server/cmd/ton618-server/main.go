@@ -56,6 +56,9 @@ func main() {
 	} else {
 		logger.Printf("email sign-in: off (%s)", why)
 	}
+	if err := prepareSSOAuth(cfg, logger); err != nil {
+		logger.Fatalf("%v", err)
+	}
 	reloadDir := hotreload.DirFor(cfg.Addr, cfg.DatabaseURL)
 	if err := hotreload.EnsureDir(reloadDir); err != nil {
 		logger.Printf("warning: failed to prepare hot-reload dir %s: %v", reloadDir, err)

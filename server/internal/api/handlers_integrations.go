@@ -443,9 +443,7 @@ func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.R
 			"The GitHub App couldn't be loaded. Try again in a moment.")
 		return
 	}
-	st.BindHash = s.bindOAuthBrowser(w, r, state, oauthStateTTL)
-	raw, _ = json.Marshal(st)
-	if err := s.kvValues().SetValue(ctx, key, raw, oauthStateTTL); err != nil {
+	if err := s.bindAndStoreOAuthState(ctx, w, r, key, state, oauthStateTTL, func(h string) []byte { st.BindHash = h; b, _ := json.Marshal(st); return b }); err != nil {
 		writeCalmPage(w, http.StatusServiceUnavailable, "GitHub couldn't be opened", "Try again in a moment.")
 		return
 	}
@@ -588,9 +586,7 @@ func (s *Server) handleGitHubIntegrationCallback(w http.ResponseWriter, r *http.
 			next.Intent, next.Next, next.Verifier, next.RedirectURI = "install", "", "", ""
 			nextState := githubapp.NewState()
 			// Same (verified) browser: bind the install leg to it as well.
-			next.BindHash = s.bindOAuthBrowser(w, r, nextState, oauthStateTTL)
-			raw, _ := json.Marshal(next)
-			if err := s.kvValues().SetValue(ctx, kvIntegrationPrefix+nextState, raw, oauthStateTTL); err == nil {
+			if err := s.bindAndStoreOAuthState(ctx, w, r, kvIntegrationPrefix+nextState, nextState, oauthStateTTL, func(h string) []byte { next.BindHash = h; b, _ := json.Marshal(next); return b }); err == nil {
 				http.Redirect(w, r, info.InstallURL+"?state="+url.QueryEscape(nextState), http.StatusFound)
 				return
 			}

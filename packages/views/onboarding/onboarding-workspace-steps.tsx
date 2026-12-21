@@ -160,6 +160,7 @@ export function OnboardingProfileStep({
   workspaceName,
   onWorkspaceNameChange,
 }: OnboardingProfileStepProps): React.JSX.Element {
+  const [failedAvatarUrl, setFailedAvatarUrl] = React.useState<string | null>(null);
   return (
     <div className="flex flex-col gap-5">
       <StepHeader
@@ -168,10 +169,12 @@ export function OnboardingProfileStep({
       />
 
       <div className="flex items-center gap-3.5 rounded-[var(--radius-card)] bg-section px-4 py-3.5">
-        {avatarUrl ? (
+        {avatarUrl && failedAvatarUrl !== avatarUrl ? (
           <img
             src={avatarUrl}
             alt=""
+            referrerPolicy="no-referrer"
+            onError={() => setFailedAvatarUrl(avatarUrl)}
             className="size-11 shrink-0 rounded-full object-cover ring-[0.5px] ring-border-2"
           />
         ) : (
