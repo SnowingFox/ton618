@@ -16,6 +16,7 @@ import {
   type WorkstreamTurnMeta,
 } from "../workstreams/workstream-message-row";
 import { ActionCardRow } from "./action-card-row";
+import { isSilentReplyText } from "./chat-silent-turn-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
@@ -152,7 +153,7 @@ export function TurnSegmentStream({
         const isLastSegment = segIdx === segments.length - 1;
         const segIsActive = isActiveTurn && isLastSegment && !tailWaiting;
         const segHasFinalAnswer = Boolean(
-          seg.finalTextBlock && seg.finalTextBlock.content.trim().length > 0,
+          seg.finalTextBlock && !isSilentReplyText(seg.finalTextBlock.content),
         );
         const segRunningSubagents = seg.subagentTasks.filter((t) =>
           isTaskActive(t.task),
@@ -345,54 +346,58 @@ export function TurnSegmentStream({
               })()}
 
             {/* Pure text response (segments without thinking/tools) */}
-            {seg.pureTextBlocks.map((block) => (
-              <AgentTranscriptEnter
-                key={block.id}
-                animate={segIsActive && !blockKeysAtMount.has(block.id)}
-              >
-                <WorkstreamAnswerText
-                  room={room}
-                  meta={chatMeta}
-                  isActiveTurn={isActiveTurn}
-                  content={block.content}
-                  isStreaming={Boolean(block.streaming)}
-                  threadId={threadId}
-                  turnId={turn.id}
-                  blocks={blocks}
-                  captainName={captainTitle}
-                  messageKey={
-                    isLastSegment && !seg.finalTextBlock && seg.pureTextBlocks.length === 1
-                      ? "assistant"
-                      : `assistant:${block.id}`
-                  }
-                  onUrlClick={onUrlClick}
-                  onFileClick={onFileClick}
-                />
-              </AgentTranscriptEnter>
-            ))}
+            {seg.pureTextBlocks.map((block) =>
+              room && isSilentReplyText(block.content) ? null : (
+                <AgentTranscriptEnter
+                  key={block.id}
+                  animate={segIsActive && !blockKeysAtMount.has(block.id)}
+                >
+                  <WorkstreamAnswerText
+                    room={room}
+                    meta={chatMeta}
+                    isActiveTurn={isActiveTurn}
+                    content={block.content}
+                    isStreaming={Boolean(block.streaming)}
+                    threadId={threadId}
+                    turnId={turn.id}
+                    blocks={blocks}
+                    captainName={captainTitle}
+                    messageKey={
+                      isLastSegment && !seg.finalTextBlock && seg.pureTextBlocks.length === 1
+                        ? "assistant"
+                        : `assistant:${block.id}`
+                    }
+                    onUrlClick={onUrlClick}
+                    onFileClick={onFileClick}
+                  />
+                </AgentTranscriptEnter>
+              ),
+            )}
 
             {/* Earlier messages with images: shown in full, never inside the collapsed group */}
-            {seg.liftedTextBlocks.map((block) => (
-              <AgentTranscriptEnter key={block.id} animate={false}>
-                <WorkstreamAnswerText
-                  room={room}
-                  meta={chatMeta}
-                  isActiveTurn={isActiveTurn}
-                  content={block.content}
-                  isStreaming={false}
-                  threadId={threadId}
-                  turnId={turn.id}
-                  blocks={blocks}
-                  captainName={captainTitle}
-                  messageKey={`assistant:${block.id}`}
-                  onUrlClick={onUrlClick}
-                  onFileClick={onFileClick}
-                />
-              </AgentTranscriptEnter>
-            ))}
+            {seg.liftedTextBlocks.map((block) =>
+              room && isSilentReplyText(block.content) ? null : (
+                <AgentTranscriptEnter key={block.id} animate={false}>
+                  <WorkstreamAnswerText
+                    room={room}
+                    meta={chatMeta}
+                    isActiveTurn={isActiveTurn}
+                    content={block.content}
+                    isStreaming={false}
+                    threadId={threadId}
+                    turnId={turn.id}
+                    blocks={blocks}
+                    captainName={captainTitle}
+                    messageKey={`assistant:${block.id}`}
+                    onUrlClick={onUrlClick}
+                    onFileClick={onFileClick}
+                  />
+                </AgentTranscriptEnter>
+              ),
+            )}
 
             {/* Assistant response at the end of this segment */}
-            {seg.finalTextBlock && (
+            {seg.finalTextBlock && !(room && isSilentReplyText(seg.finalTextBlock.content)) && (
               <AgentTranscriptEnter
                 key={seg.finalTextBlock.id}
                 animate={segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)}

@@ -225,11 +225,44 @@ func TestMigration068PreservesDifferentAppAndDuplicateGroupConflicts(t *testing.
 func TestMigration069TurnReactionsPerMessageSafeAndIdempotent(t *testing.T) {
 	d := openTestDB(t)
 	ctx := context.Background()
-	sqlBytes, err := os.ReadFile("migrations/069_turn_reactions_per_message.sql")
+	mig067, err := os.ReadFile("migrations/067_turn_reactions.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Pool().Exec(ctx, string(sqlBytes)); err != nil {
+	mig069, err := os.ReadFile("migrations/069_turn_reactions_per_message.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Run inside a rolled-back isolated schema seeded from 067 so re-applying 069 never
+	// reverts later migrations (such as 076/077 bot reactions) on the shared test database.
+	tx, err := d.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	schema := "mig069_" + uuid.NewString()[:8]
+	if _, err := tx.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL search_path TO `+schema); err != nil {
+		t.Fatalf("set search_path: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		CREATE TABLE turns (id TEXT PRIMARY KEY);
+		CREATE TABLE threads (id TEXT PRIMARY KEY);
+		CREATE TABLE users (id TEXT PRIMARY KEY);
+	`); err != nil {
+		t.Fatalf("seed stub tables: %v", err)
+	}
+	if _, err := tx.Exec(ctx, string(mig067)); err != nil {
+		t.Fatalf("apply 067: %v", err)
+	}
+	if _, err := tx.Exec(ctx, string(mig069)); err != nil {
+		t.Fatalf("apply 069: %v", err)
+	}
+	if _, err := tx.Exec(ctx, string(mig069)); err != nil {
 		t.Fatalf("re-apply 069: %v", err)
 	}
 }

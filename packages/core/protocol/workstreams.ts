@@ -20,12 +20,16 @@ export interface WorkstreamConfig {
   runOn?: "cloud" | "target";
 }
 
-/** A persisted emoji reaction on one message bubble of a turn (TON-232, TON-242). */
+export type ReactionActorKind = "user" | "bot";
+
+/** A persisted emoji reaction on one message bubble of a turn (TON-232, TON-242, TON-317). */
 export interface TurnReaction {
   turnId: string;
   threadId: string;
   messageKey: string;
-  userId: string;
+  actorKind?: ReactionActorKind;
+  userId?: string;
+  botId?: string;
   userName?: string;
   emoji: string;
   createdAt: string;

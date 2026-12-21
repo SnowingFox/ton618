@@ -281,12 +281,19 @@ type TurnRecord struct {
 	SetupStatus *ThreadCheckoutStatus `json:"setupStatus,omitempty"`
 }
 
-// TurnReaction is a persisted emoji reaction on one message bubble of a turn (TON-232, TON-242).
+const (
+	ReactionActorUser = "user"
+	ReactionActorBot  = "bot"
+)
+
+// TurnReaction is a persisted emoji reaction on one message bubble of a turn (TON-232, TON-242, TON-317).
 type TurnReaction struct {
 	TurnID     string `json:"turnId"`
 	ThreadID   string `json:"threadId"`
 	MessageKey string `json:"messageKey"`
-	UserID     string `json:"userId"`
+	ActorKind  string `json:"actorKind,omitempty"`
+	UserID     string `json:"userId,omitempty"`
+	BotID      string `json:"botId,omitempty"`
 	UserName   string `json:"userName,omitempty"`
 	Emoji      string `json:"emoji"`
 	CreatedAt  string `json:"createdAt"`

@@ -617,7 +617,7 @@ export type WorkspaceEvent =
       type: "turn.reaction";
       threadId: string;
       turnId: string;
-      reaction?: { userId: string; emoji: string; messageKey?: string; turnId?: string; threadId?: string; createdAt?: string; updatedAt?: string };
+      reaction?: { actorKind?: import("./workstreams").ReactionActorKind; userId?: string; botId?: string; emoji: string; messageKey?: string; turnId?: string; threadId?: string; createdAt?: string; updatedAt?: string };
       ts?: string;
     }
   | {

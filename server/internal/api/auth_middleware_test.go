@@ -95,6 +95,8 @@ func TestTurnTokenMayCall(t *testing.T) {
 	}
 	noMachine := sc
 	noMachine.Machine = func() string { return "" }
+	capSc := sc
+	capSc.Captain = func() bool { return true }
 	for _, tc := range []struct {
 		method, path string
 		sc           TurnScope
@@ -197,6 +199,12 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"POST", "/api/threads/th-own/turns/tu1/edit", sc, false},
 		{"POST", "/api/threads/th-own/turns/tu1/rewind", sc, false},
 		{"POST", "/api/threads/th-own/compact", sc, false},
+		// Captain emoji reactions (TON-317): captain's own thread only; never crew or other threads.
+		{"PUT", "/api/threads/th-own/turns/tu1/reactions", capSc, true},
+		{"PUT", "/api/threads/th-crew/turns/tu1/reactions", capSc, false},
+		{"PUT", "/api/threads/th-other/turns/tu1/reactions", capSc, false},
+		{"PUT", "/api/threads/th-own/turns/tu1/reactions", sc, false},
+		{"PUT", "/api/threads/th-captain/turns/tu1/reactions", sc, false},
 		// Thread messages (`ton threads tell`): crew, captain and fellow crew; not itself or others.
 		{"POST", "/api/threads/th-crew/messages", sc, true},
 		{"POST", "/api/threads/th-captain/messages", sc, true},
