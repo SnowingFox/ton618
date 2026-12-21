@@ -99,7 +99,10 @@ func (s *Server) issueListFilter(w http.ResponseWriter, r *http.Request) (filter
 			filter.Offset = n
 		}
 	}
-	s.issueListPanelFilter(r, &filter)
+	if err := s.issueListPanelFilter(r, &filter); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", "invalid cursor: ask for the first page again")
+		return filter, false, false
+	}
 	s.issueListVisibilityFilter(r, &filter)
 	return filter, false, true
 }

@@ -143,3 +143,19 @@ func TestIssuePanelCursorPagingAndLiteralSearch(t *testing.T) {
 		t.Fatalf(`count for "_" = %d, want 1`, c.Total)
 	}
 }
+
+// TON-338 review v4 L9: an incomplete or malformed cursor is a 400, never a database error.
+func TestIssuePanelMalformedCursorIs400(t *testing.T) {
+	f := newSharingFixture(t)
+	ws := f.teamWS.ID
+	cap := f.thread("workspace", true)
+	good := "/api/issues?paged=true&captainId=" + cap.ID + "&group=todo&limit=30"
+	for _, bad := range []string{"%21%21%21", "bm90LWEtY3Vyc29y", "MjAyNi0xMi0yMVQxNjo1Nzo0Mi4wNDY2", "fHw", "MjAyNi0xMi0yMVQxNjo1Nzo0Mlp8eHx5"} {
+		for _, path := range []string{good, "/api/issues/groups?captainId=" + cap.ID, "/api/issues/counts?captainId=" + cap.ID} {
+			rec := f.do(f.creatorTok, ws, http.MethodGet, path+"&after="+bad, nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("after=%s on %s: %d %s (want 400)", bad, path, rec.Code, rec.Body.String())
+			}
+		}
+	}
+}

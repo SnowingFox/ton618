@@ -35,7 +35,7 @@ func DecodeIssueCursor(token string) (IssueCursor, error) {
 		return IssueCursor{}, fmt.Errorf("invalid cursor")
 	}
 	parts := strings.SplitN(string(raw), "|", 3)
-	if len(parts) != 3 || parts[2] == "" {
+	if len(parts) != 3 || !validCursorID(parts[2]) {
 		return IssueCursor{}, fmt.Errorf("invalid cursor")
 	}
 	at, err := time.Parse(time.RFC3339Nano, parts[0])
@@ -69,4 +69,18 @@ func CursorOf(iss protocol.Issue) (IssueCursor, bool) {
 		return IssueCursor{}, false
 	}
 	return IssueCursor{CreatedAt: at, Number: iss.Number, ID: iss.ID}, true
+}
+
+// validCursorID accepts the printable ids issues use (UUIDs and seeded test ids), so a forged
+// cursor can never carry bytes PostgreSQL rejects in text (a NUL is SQLSTATE 22021).
+func validCursorID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for _, r := range id {
+		if !(r == '-' || r == '_' || r == '.' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
+			return false
+		}
+	}
+	return true
 }

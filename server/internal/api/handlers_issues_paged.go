@@ -49,7 +49,8 @@ func issueListResponse(r *http.Request, filter db.IssueFilter, rows []protocol.I
 // issueListPanelFilter reads the panel list filters (TON-338): group=<status> pages one status
 // group, groups/priorities/labels take comma-separated values, search= is the panel search
 // (code, title, labels, pending ask). Unknown values never widen a query; they match nothing.
-func (s *Server) issueListPanelFilter(r *http.Request, f *db.IssueFilter) {
+// It returns an error for an unreadable `after` cursor (the caller answers 400).
+func (s *Server) issueListPanelFilter(r *http.Request, f *db.IssueFilter) error {
 	q := r.URL.Query()
 	csv := func(key string) []string {
 		var out []string
@@ -71,13 +72,13 @@ func (s *Server) issueListPanelFilter(r *http.Request, f *db.IssueFilter) {
 	f.PanelQuery = strings.TrimSpace(q.Get("search"))
 	f.PanelRoots = strings.EqualFold(q.Get("roots"), "true")
 	if raw := strings.TrimSpace(q.Get("after")); raw != "" {
-		if c, err := db.DecodeIssueCursor(raw); err == nil {
-			f.After = &c
-		} else {
-			f.After = &db.IssueCursor{ID: "\x00invalid"} // an unreadable cursor matches nothing new
-			f.Limit = 1
+		c, err := db.DecodeIssueCursor(raw)
+		if err != nil {
+			return err
 		}
+		f.After = &c
 	}
+	return nil
 }
 
 // issueScopeLabels lists the labels in filter's scope (filter options), ignoring search and the

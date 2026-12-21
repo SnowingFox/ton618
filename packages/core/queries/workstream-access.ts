@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { Issue, IssueDetail, IssueGroups } from "../protocol/issues";
-import { schedulePanelIssueRefresh } from "./issue-panel";
+import { cancelPanelIssueRefresh, schedulePanelIssueRefresh } from "./issue-panel";
 import type { WorkstreamCard } from "../protocol/workstreams";
 import { queryKeys } from "./query-key-factory";
 
@@ -8,9 +8,6 @@ import { queryKeys } from "./query-key-factory";
 // invalidation would leave stale details visible after the refetch returns 404.
 // Reset affected queries immediately, including events keyed by code or UUID.
 export function resetThreadIssueAccess(client: QueryClient, id: string): void {
-  // Panel counts, partial windows and label options can depend on a thread no loaded row
-  // names (TON-338): always refresh them on a sharing change, debounced like any issue event.
-  schedulePanelIssueRefresh(client);
   const streams = client.getQueryData<WorkstreamCard[]>(queryKeys.workstreams.all);
   const room = streams?.find((item) => item.id === id) ??
     client.getQueryData<WorkstreamCard>(queryKeys.workstreams.detail(id));
@@ -25,9 +22,16 @@ export function resetThreadIssueAccess(client: QueryClient, id: string): void {
       .some(([, data]) => data?.issues?.some(matches)) ||
     client.getQueriesData<IssueDetail>({ queryKey: ["issues", "detail"] })
       .some(([, detail]) => detail && (matches(detail.issue) || detail.subIssues?.some(matches)));
-  if (!linked) return;
+  if (!linked) {
+    // Panel counts, partial windows and label options can depend on a thread no loaded row
+    // names (TON-338): refresh them through the same debounced refetch as any issue event.
+    schedulePanelIssueRefresh(client);
+    return;
+  }
   // Public parents can embed private children, counts and activity. Reset
-  // issue caches together so a parent never retains a revoked reference.
+  // issue caches together so a parent never retains a revoked reference. The reset refetches
+  // the mounted panel now, so a queued panel refresh would only read it twice.
+  cancelPanelIssueRefresh(client);
   void client.resetQueries({ queryKey: queryKeys.issues.all });
   void client.resetQueries({ queryKey: queryKeys.workstreams.all });
   void client.resetQueries({ queryKey: queryKeys.threads.detail(id) });

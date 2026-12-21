@@ -404,7 +404,8 @@ export function IssuesTab({
                         total: group.count,
                         shown: group.issues.length,
                         pageSize: ISSUES_TAB_PAGE_SIZE,
-                        loading: grouped.loadingMore === group.status,
+                        // Show more waits while the windows refetch (one generation at a time).
+                        loading: grouped.loadingMore === group.status || grouped.refreshing,
                         failed: grouped.moreFailed === group.status,
                       }),
                       () => grouped.showMore(group.status),
@@ -425,7 +426,7 @@ export function IssuesTab({
               total,
               shown: flatIssues.length,
               pageSize: ISSUES_TAB_PAGE_SIZE,
-              loading: flat.loadingMore,
+              loading: flat.loadingMore || flat.refreshing,
               failed: flat.moreFailed,
             }),
             flat.showMore,
