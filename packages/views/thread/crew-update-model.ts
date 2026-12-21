@@ -38,6 +38,8 @@ export interface CrewReplyEntry {
   via: string;
   /** Order inside the turn (block seq), to pair replies with earlier requests. */
   seq: number;
+  /** Fallback only: the 8-char thread id the CLI confirmed (matches a full id by prefix). */
+  shortId?: string;
 }
 
 /** A request and the reply that answered it (paired in order). */
@@ -113,29 +115,46 @@ function isShellCall(block: ToolCallBlock): boolean {
   return block.toolKind === "shell" || block.category === "shell" || block.toolName.toLowerCase() === "bash";
 }
 
-const SEND_RE = /^\s*(?:cd\s+\S+\s*&&\s*)?ton\s+threads\s+(tell|answer|approve|plan)\s+["']?([A-Za-z][A-Za-z0-9]*-\d+|[0-9a-f]{8}[0-9a-f-]{0,28})["']?(?:\s|$)/;
+/** One `ton threads <verb> <target>` and nothing else: no `;`, `&&`, `||`, pipes or new lines. */
+const SINGLE_SEND_RE = /^\s*ton\s+threads\s+(tell|answer|approve|plan)\s+["']?([A-Za-z][A-Za-z0-9]*-\d+|[0-9a-f]{8}[0-9a-f-]{0,28})["']?(?:\s[^;&|\n]*)?$/;
 
-/** The CLI's own success lines (apps/cli threads tell/answer/approve/plan). */
-const CONFIRMED_RE = /^(Told thread |Answered question |Skipped question |Resolved approval |Submitted plan decision )|"ok"\s*:\s*true|"steered"\s*:\s*true|"status"\s*:\s*"(running|queued|completed)"/m;
+/** The CLI's success line for each verb, naming the target's short id (apps/cli threads). */
+const SUCCESS_RE: Record<string, RegExp> = {
+  tell: /^Told thread ([0-9a-f]{8})\b/,
+  answer: /^(?:Answered|Skipped) question \S+ on thread ([0-9a-f]{8})\b/,
+  approve: /^Resolved approval \S+ on thread ([0-9a-f]{8})\b/,
+  plan: /^Submitted plan decision "[^"]*" for plan \S+ on thread ([0-9a-f]{8})\b/,
+};
 
 function outputText(block: ToolCallBlock): string {
-  const out = block.output;
-  if (typeof out === "string") return out;
-  if (out && typeof out === "object") {
-    try {
-      return JSON.stringify(out);
-    } catch {
-      return "";
-    }
-  }
-  return "";
+  return typeof block.output === "string" ? block.output : "";
+}
+
+/**
+ * The one target a shell send confirmed, or null when anything is ambiguous (TON-349 review v2
+ * M6): the command is exactly one send, and its whole output is exactly one CLI success line for
+ * that verb. The success line names the thread's short id; a code target (TH-7) is taken from
+ * the command, an id target must match the confirmed short id.
+ */
+function confirmedShellSend(block: ToolCallBlock): { via: string; threadId?: string; threadCode?: string; shortId: string } | null {
+  if (block.kind !== "tool_call" || block.status !== "completed" || !isShellCall(block)) return null;
+  const m = SINGLE_SEND_RE.exec(str(inputOf(block).command));
+  if (!m) return null;
+  const lines = outputText(block).split("\n").map((l) => l.trim()).filter(Boolean);
+  if (lines.length !== 1) return null;
+  const ok = SUCCESS_RE[m[1]!]!.exec(lines[0]!);
+  if (!ok) return null;
+  const ref = m[2]!;
+  const shortId = ok[1]!;
+  if (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(ref)) return { via: m[1]!, threadCode: ref.toUpperCase(), shortId };
+  if (!ref.startsWith(shortId)) return null;
+  return { via: m[1]!, threadId: ref.length > 8 ? ref : undefined, shortId };
 }
 
 /**
  * The captain's replies to crew in one turn, ids only. The server's `ton618_crew_reply` records
- * come first. Turns from before them fall back to the turn's own shell calls, but only a
- * COMPLETED `ton threads tell|answer|approve|plan <that crew>` whose output shows the CLI's
- * success line counts (running, denied, cancelled or failed calls stay unconfirmed).
+ * come first. Turns from before them fall back to the turn's own shell calls, but only an
+ * unambiguous, confirmed single send counts (see confirmedShellSend); anything else stays pending.
  */
 export function collectCrewReplies(blocks: readonly ChatBlock[]): CrewReplyEntry[] {
   const records: CrewReplyEntry[] = [];
@@ -147,19 +166,21 @@ export function collectCrewReplies(blocks: readonly ChatBlock[]): CrewReplyEntry
   if (records.length > 0) return records;
   const fallback: CrewReplyEntry[] = [];
   for (const block of blocks) {
-    if (block.kind !== "tool_call" || block.status !== "completed" || !isShellCall(block)) continue;
-    const m = SEND_RE.exec(str(inputOf(block).command));
-    if (!m || !CONFIRMED_RE.test(outputText(block))) continue;
-    const ref = m[2]!;
-    const isCode = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(ref);
-    fallback.push({ threadId: isCode ? undefined : ref, threadCode: isCode ? ref.toUpperCase() : undefined, via: m[1]!, seq: block.seq });
+    if (block.kind !== "tool_call") continue;
+    const sent = confirmedShellSend(block);
+    if (sent) fallback.push({ threadId: sent.threadId, threadCode: sent.threadCode, shortId: sent.shortId, via: sent.via, seq: block.seq });
   }
   return fallback;
 }
 
 /** True when `reply` went to `item`'s crew thread: by id when both have one, else by code. */
-export function replyMatches(reply: Pick<CrewReplyEntry, "threadId" | "threadCode">, item: Pick<CrewUpdateItem, "threadId" | "threadCode">): boolean {
+export function replyMatches(reply: Pick<CrewReplyEntry, "threadId" | "threadCode" | "shortId">, item: Pick<CrewUpdateItem, "threadId" | "threadCode">): boolean {
   if (reply.threadId && item.threadId) return reply.threadId === item.threadId;
+  // A confirmed short id must agree with the item's full id whenever both are known (M6).
+  if (reply.shortId && item.threadId) {
+    if (!item.threadId.startsWith(reply.shortId)) return false;
+    if (!reply.threadCode) return true;
+  }
   const a = reply.threadCode?.toUpperCase();
   const b = item.threadCode?.toUpperCase();
   return Boolean(a && b && a === b);

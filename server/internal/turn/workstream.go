@@ -117,6 +117,9 @@ func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, inpu
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
 	}
+	if c.planNeedsIdle(threadID, input) {
+		return SendResult{}, ErrPlanNeedsIdle
+	}
 	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
 	atts := c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 	if receipt, ok := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); ok {

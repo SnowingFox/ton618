@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useThread, type CaptainAvatar as CaptainAvatarValue, type SteerBlock, type TurnAttachment } from "@ton618/core";
+import type { CaptainAvatar as CaptainAvatarValue, SteerBlock, TurnAttachment } from "@ton618/core";
 import { StreamingMarkdown, cn } from "@ton618/ui";
 import { ChatAnswerBubble, ChatCaptainColumn } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
@@ -15,15 +15,13 @@ export interface CaptainMessageSender {
 }
 
 /**
- * True only when the message's recorded sender is the RECEIVING crew's own captain (TON-349 M4):
- * the server stamped `relation: "captain"`, or the receiving thread's `captainId` is the sender's
- * id. Another captain, a crew peer, or a legacy message with no id keeps the neutral inbound row.
+ * True only when the server stamped the message as from the RECEIVING crew's own captain
+ * (`relation: "captain"`, TON-349 review v2 M4). Never inferred from cached thread data: a
+ * thread recruited later must not change who sent an older message. Anything unstamped keeps
+ * the neutral inbound row.
  */
-export function useIsFromOwnCaptain(message: InboundMessage | null, receivingThreadId: string): boolean {
-  const receiving = useThread(receivingThreadId || undefined, { enabled: false }).data?.thread;
-  if (!message || message.kind !== "thread") return false;
-  if (message.relation === "captain") return true;
-  return Boolean(message.isBot && message.threadId && receiving?.captainId && receiving.captainId === message.threadId);
+export function isFromOwnCaptain(message: InboundMessage | null): boolean {
+  return Boolean(message && message.kind === "thread" && message.relation === "captain");
 }
 
 /**
@@ -103,7 +101,7 @@ export function ThreadSteerRow({
   animate: boolean;
   onOpenDrivePath?: (drivePath: string) => void;
 }): React.JSX.Element {
-  const fromCaptain = useIsFromOwnCaptain(message, threadId);
+  const fromCaptain = isFromOwnCaptain(message);
   if (fromCaptain) {
     return (
       <CaptainMessageBubble
@@ -145,7 +143,7 @@ export function ThreadPromptRow({
   attachments?: readonly TurnAttachment[];
   onOpenDrivePath?: (drivePath: string) => void;
 }): React.JSX.Element {
-  const fromCaptain = useIsFromOwnCaptain(message, threadId);
+  const fromCaptain = isFromOwnCaptain(message);
   if (fromCaptain) {
     return <CaptainMessageBubble message={message} sentAt={sentAt} attachments={attachments} onOpenDrivePath={onOpenDrivePath} />;
   }

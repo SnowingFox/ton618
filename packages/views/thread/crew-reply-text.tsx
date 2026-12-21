@@ -44,6 +44,10 @@ export function CrewReplyRow({
         <div className="ml-4 min-w-0">
           {q.isLoading ? (
             <Skeleton className="h-8 w-2/3 rounded-xl" />
+          ) : q.data?.pending ? (
+            <p data-slot="crew-update-reply-pending" className="text-[12px] text-muted-foreground-3">
+              Waiting for the crew thread to take it
+            </p>
           ) : q.data?.private ? (
             <p data-slot="crew-update-reply-private" className="inline-flex items-center gap-1 text-[12px] text-muted-foreground-3">
               <Lock className="size-3" aria-hidden="true" />

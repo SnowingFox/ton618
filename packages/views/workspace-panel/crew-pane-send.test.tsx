@@ -47,6 +47,8 @@ describe("crew pane send (TON-349 H2)", () => {
   const storage = createMemoryStorage();
   const turnBodies: Array<Record<string, unknown>> = [];
   const steerBodies: Array<Record<string, unknown>> = [];
+  /** The next POST /turns answer (null = success). */
+  let nextTurnError: { status: number; code: string } | null = null;
 
   beforeEach(() => {
     setCoreStorageAdapter(storage);
@@ -55,10 +57,16 @@ describe("crew pane send (TON-349 H2)", () => {
     useThreadStreamStore.getState().reset();
     turnBodies.length = 0;
     steerBodies.length = 0;
+    nextTurnError = null;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/threads/th-crew/turns") && init?.method === "POST") {
         turnBodies.push(JSON.parse(String(init.body)));
+        if (nextTurnError) {
+          const e = nextTurnError;
+          nextTurnError = null;
+          return json({ code: e.code, error: e.code, message: e.code }, e.status);
+        }
         return json({ id: "turn-new", threadId: "th-crew", userMessage: "x", harness: "claude-code", modelKey: "m", routeId: "r", status: "running", startedAt: "" }, 201);
       }
       if (url.endsWith("/api/threads/th-crew/steer") && init?.method === "POST") {
@@ -143,4 +151,40 @@ describe("crew pane send (TON-349 H2)", () => {
       root.unmount();
     }
   });
+
+  // v2 H2: whatever refuses a plan send (validation error, plan_needs_idle 409, a turn that
+  // started first), the draft comes back still marked /plan, and the retry plans again.
+  for (const [label, err] of [
+    ["a validation error", { status: 400, code: "validation_error" }],
+    ["plan_needs_idle (a turn started first)", { status: 409, code: "plan_needs_idle" }],
+    ["turn_owner_only", { status: 409, code: "turn_owner_only" }],
+  ] as const) {
+    test(`after ${label}, the restored draft keeps /plan and the retry posts planMode=true`, async () => {
+      const thread = crewThread();
+      const { get, root } = mount(thread, { thread, turns: [], blocks: [], latestSeq: 1, liveActive: false }, true);
+      try {
+        nextTurnError = err;
+        const first = resolveComposerSubmitAction({ value: "/plan Assess the change", isStreaming: false, hasAttachments: false });
+        if (first.type !== "submit") throw new Error("expected submit");
+        flushSync(() => get().handleSubmit(first.text, { planMode: first.planMode, skills: first.skills }));
+        await wait(40);
+        const draft = useComposerStore.getState().draftsByThread[thread.id] ?? "";
+        expect(String(draft)).toBe("/plan Assess the change");
+        // Nothing was queued or steered as plain text.
+        expect(steerBodies).toHaveLength(0);
+        expect(useThreadInteractionStore.getState().steerQueueByThread[thread.id] ?? []).toHaveLength(0);
+        // Resubmit the restored draft untouched.
+        const retry = resolveComposerSubmitAction({ value: String(draft), isStreaming: false, hasAttachments: false });
+        if (retry.type !== "submit") throw new Error("expected submit");
+        flushSync(() => get().handleSubmit(retry.text, { planMode: retry.planMode, skills: retry.skills }));
+        await wait(40);
+        expect(turnBodies.map((b) => [b.message, b.planMode])).toEqual([
+          ["Assess the change", true],
+          ["Assess the change", true],
+        ]);
+      } finally {
+        root.unmount();
+      }
+    });
+  }
 });

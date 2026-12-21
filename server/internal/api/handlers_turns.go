@@ -589,6 +589,8 @@ func writeSendTurnError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
 	case errors.Is(err, db.ErrQueueFull):
 		writeError(w, http.StatusTooManyRequests, "queue_full", err.Error())
+	case errors.Is(err, turn.ErrPlanNeedsIdle):
+		writeError(w, http.StatusConflict, "plan_needs_idle", err.Error())
 	case errors.Is(err, turn.ErrTurnAlreadyActive):
 		writeTurnBusy(w, err)
 	default:

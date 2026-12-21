@@ -74,6 +74,8 @@ export interface CrewReplyView {
   threadId: string;
   via: string;
   private?: boolean;
+  /** A queued steer the crew hasn't taken yet: no text yet, and not an answer (M8). */
+  pending?: boolean;
   text?: string;
   attachments?: TurnAttachment[];
 }

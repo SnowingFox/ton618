@@ -65,6 +65,24 @@ describe("TON-349 crew update model", () => {
     expect(replies[0]).toMatchObject({ threadId: "c7", via: "tell" });
   });
 
+  test("M6 v2: only an unambiguous single send with its own success line counts", () => {
+    const got = collectCrewReplies([
+      // Compound: first tell failed, second succeeded for another crew -> nothing.
+      bash("ton threads tell TH-1 'a' ; ton threads tell TH-2 'b'", "Error: not found\nTold thread 2b2b2b2b: started turn t-2  status=running"),
+      // A failed tell followed by unrelated JSON with a running status -> nothing.
+      bash("ton threads tell TH-3 'x' && echo '{\"status\":\"running\"}'", '{"status":"running"}'),
+      // Success line for a different id than the one in the command -> nothing.
+      bash("ton threads tell 3c34c340-67d5-4768-bf09-f68fb8944117 'x'", "Told thread 9a4c8526: started turn t  status=running"),
+      // A confirmed full id.
+      bash("ton threads tell 3c34c340-67d5-4768-bf09-f68fb8944117 'x'", "Told thread 3c34c340: started turn t  status=running"),
+    ]);
+    expect(got.map((r) => [r.threadId, r.shortId])).toEqual([["3c34c340-67d5-4768-bf09-f68fb8944117", "3c34c340"]]);
+    // A confirmed short id only matches a full id that starts with it.
+    expect(replyMatches({ shortId: "3c34c340" }, { threadId: "3c34c340-67d5-4768-bf09-f68fb8944117" })).toBe(true);
+    expect(replyMatches({ shortId: "3c34c340" }, { threadId: "9a4c8526-0000-0000-0000-000000000000" })).toBe(false);
+    expect(replyMatches({ threadCode: "TH-7", shortId: "3c34c340" }, { threadId: "9a4c8526-x", threadCode: "TH-7" })).toBe(false);
+  });
+
   test("M6: the fallback trusts only completed shell sends that show the CLI's success line", () => {
     const blocks: ChatBlock[] = [
       bash("ton threads tell TH-1 'ok'", TOLD),

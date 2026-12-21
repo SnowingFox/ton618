@@ -1,9 +1,9 @@
 import * as React from "react";
-import type { ChatBlock, TurnRecord } from "@ton618/core";
+import { usePendingCrewReplies, type ChatBlock, type TurnRecord } from "@ton618/core";
 import { StreamingMarkdown } from "@ton618/ui";
 import { ChatAnswerBubble, ChatCaptainColumn, type ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
-import { crewSteerLabels, decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
+import { crewRequests, crewSteerLabels, decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
 import {
   captainOwnerText,
   collectCrewReplies,
@@ -58,11 +58,28 @@ export function useCrewTurnView(args: {
     () => decideCrewUpdate({ roomPresent: Boolean(room), inbound, turn, segments, chronological, hasSetupView }),
     [room, inbound, turn, segments, chronological, hasSetupView],
   );
+  const delivered = useDeliveredCrewReplies(room?.captain.id, blocks);
   const steerLabels = React.useMemo(
-    () => (room && !decision.draw ? crewSteerLabels(segments, collectCrewReplies(blocks)) : null),
-    [room, decision.draw, segments, blocks],
+    () => (room && !decision.draw ? crewSteerLabels(crewRequests(inbound, turn, segments), delivered.replies) : null),
+    [room, decision.draw, inbound, turn, segments, delivered.replies],
   );
   return { decision, steerLabels };
+}
+
+/**
+ * The captain's replies in a turn, with the ones the crew hasn't taken yet left out of `replies`
+ * (they don't count as answers, review v2 M8); `all` keeps them to show as waiting.
+ */
+export function useDeliveredCrewReplies(captainId: string | undefined, blocks: readonly ChatBlock[]) {
+  const all = React.useMemo(() => collectCrewReplies(blocks), [blocks]);
+  const pendingIds = usePendingCrewReplies(captainId, all.flatMap((r) => (r.callId ? [r.callId] : [])));
+  const pendingKey = [...pendingIds].sort().join(",");
+  const replies = React.useMemo(
+    () => all.filter((r) => !r.callId || !pendingIds.has(r.callId)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the pending ids' value
+    [all, pendingKey],
+  );
+  return { all, replies };
 }
 
 /**
@@ -91,9 +108,11 @@ export function CrewUpdateTurn({
   onUrlClick: (url: string) => void;
   onFileClick: (path: string, opts?: { isDir?: boolean }) => void;
 }): React.JSX.Element {
-  const replies = React.useMemo(() => collectCrewReplies(blocks), [blocks]);
+  // A reply the crew hasn't taken yet is not an answer (review v2 M8).
+  const { all: allReplies, replies } = useDeliveredCrewReplies(room.captain.id, blocks);
   const pairs = React.useMemo(() => pairCrewReplies(decision.requests, replies), [decision.requests, replies]);
-  const extra = React.useMemo(() => unpairedReplies(pairs, replies), [pairs, replies]);
+  // Pending replies still show (as waiting), after the requests, never as an answer.
+  const extra = React.useMemo(() => unpairedReplies(pairs, allReplies), [pairs, allReplies]);
   const label = crewUpdateLabel(pairs);
   const working = isActiveTurn || turn.status === "running" || turn.status === "queued";
   const ownerText = working ? "" : lastCaptainText(segments);

@@ -685,7 +685,7 @@ export const TurnView = React.memo(function TurnView({
   const sendEnterKey = localSendIdFor(turn.id);
 
   // Crew traffic in the captain chat is one update line, not a whole turn (TON-349).
-  if (crew.decision.draw && room) return <CrewUpdateTurn room={room} turn={turn} blocks={blocks} segments={segments} decision={crew.decision} isActiveTurn={isActiveTurn} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />;
+  if (crew.decision.draw && room && !isActiveTurn) return <CrewUpdateTurn room={room} turn={turn} blocks={blocks} segments={segments} decision={crew.decision} isActiveTurn={isActiveTurn} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />;
 
   return (
     <article

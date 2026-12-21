@@ -44,6 +44,9 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
 	}
+	if c.planNeedsIdle(threadID, input) {
+		return SendResult{}, ErrPlanNeedsIdle
+	}
 	input.Source = sendSource(ctx, input)
 	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
 	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
@@ -87,6 +90,9 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 		}
 		if errors.Is(err, ErrThreadRetiring) || !errors.Is(err, ErrTurnAlreadyActive) {
 			return SendResult{}, err
+		}
+		if c.planNeedsIdle(threadID, input) {
+			return SendResult{}, ErrPlanNeedsIdle
 		}
 		// A concurrent POST /turns won the active slot; loop once so canSteer waits for
 		// its launch and routes this message as a steer instead of returning 409 (unless that

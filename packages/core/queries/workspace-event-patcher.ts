@@ -13,6 +13,7 @@ import { invalidateSharedContextWorkspaceEvent } from "./memory-keys";
 import { queryKeys } from "./query-key-factory";
 import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { resetThreadIssueAccess } from "./workstream-access";
+import { refreshPendingCrewReplies, resetCrewReplies } from "./crew-replies";
 import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
 import {
   applyWorkWorkspaceEvent,
@@ -69,6 +70,11 @@ export function applyWorkspaceEventToQueryClient(
     }
 
     case "thread.updated": {
+      // An id-only update is a sharing change (someone may have lost access): crew reply texts
+      // are re-read with current access (TON-349 H1). A full patch that changes visibility or
+      // editors does the same.
+      if (event.thread && (event.thread.visibility !== undefined || event.thread.editorUserIds !== undefined || event.thread.captainId !== undefined)) resetCrewReplies(queryClient);
+      refreshPendingCrewReplies(queryClient);
       if (!event.thread) resetThreadIssueAccess(queryClient, event.threadId);
       if (event.thread) {
         const patch = event.thread;

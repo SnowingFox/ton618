@@ -50,8 +50,12 @@ function render(turn: TurnRecord, blocks: ChatBlock[], room: ChatRoom | null, th
                 [queryKeys.auth.me(), VIEWER],
                 [queryKeys.threads.detail("crew-7"), { thread: { id: "crew-7", captainId: "cap-1", title: "Fix migrations" }, turns: [], blocks: [], latestSeq: 0 }],
                 ...[...REPLY_TEXT].map(([callId, t]) => [
-                  ["captains", "cap-1", "crew-replies", callId],
-                  t === null ? { threadId: "crew-7", via: "tell", private: true } : { threadId: "crew-7", via: "tell", text: `[message from TH-1 "aaa"]\n${t}` },
+                  ["crew-replies", "u-owner", "cap-1", callId],
+                  t === null
+                    ? { threadId: "crew-7", via: "tell", private: true }
+                    : t === PENDING
+                      ? { threadId: "crew-7", via: "tell", pending: true }
+                      : { threadId: "crew-7", via: "tell", text: `[message from TH-1 "aaa"]\n${t}` },
                 ] as [readonly unknown[], unknown]),
               ]}
             />
@@ -98,8 +102,9 @@ const reply = (text: string, threadId = "crew-7"): ToolCallBlock => {
     input: { threadId, via: "tell", turnId: "crew-turn-1", at }, startedAt: at, createdAt: at,
   };
 };
-/** callId -> reply text (null = the viewer can't read the crew). */
+/** callId -> reply text (null = the viewer can't read the crew; PENDING = not delivered yet). */
 const REPLY_TEXT = new Map<string, string | null>();
+const PENDING = "\u0000pending";
 const text = (content: string): ChatBlock => ({ id: `b${++seq}`, turnId: CREW_TURN.id, seq, kind: "text", content, createdAt: at });
 
 const ROW = 'data-slot="crew-update-row"';
@@ -155,7 +160,7 @@ describe("TON-349: captain messages inside a crew thread", () => {
     id: "turn-brief",
     threadId: "crew-7",
     userMessage: '[message from TH-1 "aaa"]\nMap every Go package under **server/**.',
-    source: { kind: "thread", threadId: "cap-1", threadCode: "TH-1", title: "aaa", isBot: true },
+    source: { kind: "thread", threadId: "cap-1", threadCode: "TH-1", title: "aaa", isBot: true, relation: "captain" },
     startedAt: "2026-12-22T01:23:00Z",
   };
 
@@ -175,7 +180,7 @@ describe("TON-349: captain messages inside a crew thread", () => {
     const fromCaptain: SteerBlock = {
       id: "s2", turnId: brief.id, seq: 5, kind: "steer", steerId: "s2",
       text: '[message from TH-1 "aaa"]\nRouting: hand off to TH-9 when done.',
-      source: { kind: "thread", threadId: "cap-1", threadCode: "TH-1", title: "aaa", isBot: true }, createdAt: at,
+      source: { kind: "thread", threadId: "cap-1", threadCode: "TH-1", title: "aaa", isBot: true, relation: "captain" }, createdAt: at,
     };
     const fromPeer: SteerBlock = {
       id: "s3", turnId: brief.id, seq: 7, kind: "steer", steerId: "s3",
@@ -309,5 +314,63 @@ describe("TON-349 review L3: crew steers in a person's turn get the label, not f
     const r = { ...reply("Use 087."), seq: 60, turnId: ownerTurn.id };
     const after = render(ownerTurn, [text("Merging."), q, r, text("Done.")], ROOM);
     expect(after).toContain('data-label="answered"');
+  });
+});
+
+// Review v2 of #314 (TH-2784): images, stamp-only bubbles, full-view pairing, pending replies,
+// and a live crew turn streams normally.
+describe("TON-349 review v2", () => {
+  test("M2: an earlier Markdown image in captain text keeps the full turn (never folded away)", () => {
+    const steer: SteerBlock = {
+      id: `s-${++seq}`, turnId: CREW_TURN.id, seq, kind: "steer", steerId: `st-${seq}`, createdAt: at,
+      text: '[message from TH-7 "Fix migrations"]\nAlso the base branch?',
+      source: { kind: "thread", threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations" },
+    };
+    const html = render(CREW_TURN, [text("Here is the graph: ![deps](/api/drive/cap-1/files/renders/deps.png)"), steer, text("[no-reply]")], ROOM);
+    expect(html).not.toContain(ROW);
+    expect(html).toContain("deps.png");
+  });
+
+  test("M4: an unstamped captain message never becomes a bubble, even when the cache says it's the crew's captain", () => {
+    const unstamped: TurnRecord = {
+      ...CREW_TURN, id: "turn-unstamped", threadId: "crew-7",
+      userMessage: '[message from TH-1 "aaa"]\nOld brief from before recruitment.',
+      source: { kind: "thread", threadId: "cap-1", threadCode: "TH-1", title: "aaa", isBot: true } as MessageSource,
+    };
+    const html = render(unstamped, [text("ok")], null, "crew-7");
+    expect(html).not.toContain('data-slot="captain-message"');
+    expect(html).toContain('data-slot="inbound-message"');
+  });
+
+  test("M7: the opening question counts in the full view too (a later question stays Needs captain)", () => {
+    // Reviewer repro: prompt = TH-7's question; TH-7 asks again; ONE reply after both; then a
+    // person steers (forcing the full view). In order, that reply answers the opening question,
+    // so the second one is still waiting.
+    const q2: SteerBlock = {
+      id: `s-${++seq}`, turnId: CREW_TURN.id, seq, kind: "steer", steerId: `st-${seq}`, createdAt: at,
+      text: '[message from TH-7 "Fix migrations"]\nAnd the down migration?',
+      source: { kind: "thread", threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations" },
+    };
+    const r = reply("Use 087.");
+    const person: SteerBlock = { id: `s-${++seq}`, turnId: CREW_TURN.id, seq, kind: "steer", steerId: `st-${seq}`, text: "keep it short", fromPerson: true, createdAt: at };
+    const html = render(CREW_TURN, [text("Looking."), q2, text("Checking."), r, person, text("ok")], ROOM);
+    expect(html).not.toContain(ROW);
+    expect(html).toContain('data-label="needs_captain"');
+    expect(html).not.toContain('data-label="answered"');
+  });
+
+  test("M8: a reply the crew hasn't taken yet doesn't count as Answered and reads as waiting", () => {
+    const r = reply(PENDING);
+    const html = render(CREW_TURN, [r, text("[no-reply]")], ROOM);
+    expect(html).toContain(ROW);
+    expect(html).toContain('data-label="needs_captain"');
+    expect(html).not.toContain('data-label="answered"');
+  });
+
+  test("M9: while the crew-started turn is live it streams normally (no compact line yet)", () => {
+    const live = { ...CREW_TURN, status: "running" as const, completedAt: undefined };
+    const html = render(live, [text("Merged TON-342 — next up")], ROOM);
+    expect(html).not.toContain(ROW);
+    expect(html).toContain("Merged TON-342");
   });
 });

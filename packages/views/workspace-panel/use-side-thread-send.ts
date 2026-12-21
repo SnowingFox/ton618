@@ -22,6 +22,11 @@ import type { ComposerSubmitMeta } from "../composer/composer-logic";
 import { errorCode, type SendMessageOptions } from "../thread/use-thread-send";
 import { useThreadSteerQueue } from "../thread/use-thread-steer-queue";
 
+/** The composer text for a restored plan request: `/plan <text>` (never doubled). */
+function withPlanToken(text: string): string {
+  return /^\s*\/plan\b/i.test(text) ? text : `/plan ${text}`;
+}
+
 const NOOP_QUESTION_ROUTING = {
   answerAsOther: false,
   submitText: () => false,
@@ -219,6 +224,14 @@ export function useSideThreadSend({
             if (tempId) {
               useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId);
             }
+            // A plan request is never queued or steered as plain text (TON-349 H2): whatever went
+            // wrong, it goes back to the composer still marked `/plan`, so a retry plans again.
+            if (planMode) {
+              restoreToComposer(withPlanToken(text), outgoing.length > 0 ? outgoing : undefined, errorCode(err) === "invalid_reply_to" ? undefined : replyTo);
+              const busy = errorCode(err) === "plan_needs_idle" || errorCode(err) === "turn_already_active" || errorCode(err) === "turn_owner_only";
+              toast.info(busy ? "Plan mode starts with a new turn. Send /plan once the thread is idle." : err.message);
+              return;
+            }
             if (errorCode(err) === "turn_owner_only") {
               enqueueLocalPending(
                 sideThreadId,
@@ -226,12 +239,6 @@ export function useSideThreadSend({
                 outgoing.length > 0 ? outgoing : undefined,
                 replyTo,
               );
-              return;
-            }
-            if (errorCode(err) === "turn_already_active" && planMode) {
-              // A turn started meanwhile: a plan request never becomes a plain steer (H2).
-              restoreToComposer(`/plan ${text}`, outgoing.length > 0 ? outgoing : undefined, replyTo);
-              toast.info("Plan mode starts with a new turn. Send /plan once the thread is idle.");
               return;
             }
             if (errorCode(err) === "turn_already_active") {
