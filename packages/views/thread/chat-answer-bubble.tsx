@@ -56,6 +56,7 @@ export function MaybeAnswerBubble({
             turnId={turnId}
             messageKey={messageKey}
             text={text}
+            senderName={captainName}
             blocks={blocks}
             captainName={captainName}
             timestamp={timestamp}

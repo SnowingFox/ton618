@@ -22,14 +22,14 @@ const MaxQueuedMessagesPerThread = 50
 // ErrQueueFull: the thread already holds MaxQueuedMessagesPerThread queued messages.
 var ErrQueueFull = fmt.Errorf("too many queued messages: wait for the workstream to catch up")
 
-const queuedMessageCols = `id, thread_id, user_id, message, attachments, source, intent, created_at`
+const queuedMessageCols = `id, thread_id, user_id, message, attachments, source, intent, reply_to, created_at`
 
 func scanQueuedMessage(row pgx.Row) (protocol.QueuedMessage, error) {
 	var q protocol.QueuedMessage
-	var rawAtt, rawSource []byte
+	var rawAtt, rawSource, rawReplyTo []byte
 	var intent string
 	var createdAt time.Time
-	if err := row.Scan(&q.ID, &q.ThreadID, &q.SenderUserID, &q.Message, &rawAtt, &rawSource, &intent, &createdAt); err != nil {
+	if err := row.Scan(&q.ID, &q.ThreadID, &q.SenderUserID, &q.Message, &rawAtt, &rawSource, &intent, &rawReplyTo, &createdAt); err != nil {
 		return protocol.QueuedMessage{}, err
 	}
 	if len(rawAtt) > 0 {
@@ -42,6 +42,12 @@ func scanQueuedMessage(row pgx.Row) (protocol.QueuedMessage, error) {
 		var src protocol.MessageSource
 		if json.Unmarshal(rawSource, &src) == nil && src.Kind != "" {
 			q.Source = &src
+		}
+	}
+	if len(rawReplyTo) > 0 && string(rawReplyTo) != "null" {
+		var ref protocol.TurnReplyRef
+		if json.Unmarshal(rawReplyTo, &ref) == nil && ref.TurnID != "" {
+			q.ReplyTo = &ref
 		}
 	}
 	q.Intent = protocol.TurnIntent(intent)
@@ -70,6 +76,12 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 			return protocol.QueuedMessage{}, fmt.Errorf("marshal source: %w", err)
 		}
 	}
+	var replyToJSON []byte
+	if q.ReplyTo != nil && q.ReplyTo.TurnID != "" {
+		if replyToJSON, err = json.Marshal(q.ReplyTo); err != nil {
+			return protocol.QueuedMessage{}, fmt.Errorf("marshal reply_to: %w", err)
+		}
+	}
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("begin enqueue tx: %w", err)
@@ -87,10 +99,10 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 		return protocol.QueuedMessage{}, ErrQueueFull
 	}
 	out, err := scanQueuedMessage(tx.QueryRow(ctx, `
-		INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())
+		INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp())
 		RETURNING `+queuedMessageCols,
-		q.ID, q.ThreadID, workspaceID, strings.TrimSpace(q.SenderUserID), q.Message, attJSON, sourceJSON, string(q.Intent)))
+		q.ID, q.ThreadID, workspaceID, strings.TrimSpace(q.SenderUserID), q.Message, attJSON, sourceJSON, string(q.Intent), replyToJSON))
 	if err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("enqueue message: %w", err)
 	}
@@ -187,8 +199,8 @@ func (d *DB) ClaimThreadQueuedRun(ctx context.Context, threadID string) ([]proto
 }
 
 // QueuedRun is the head of an ordered queue that becomes one turn: the first message and the
-// messages right after it from the same sender with the same intent and source kind. A command
-// (an intent) is never merged with plain chat.
+// messages right after it from the same sender with the same intent, source kind, and reply target.
+// A command (an intent) or a reply to a different message is never merged with unrelated chat.
 func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 	if len(queue) == 0 {
 		return nil
@@ -199,7 +211,11 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 		if q.Source != nil {
 			kind = string(q.Source.Kind) + "/" + q.Source.Via + "/" + strings.TrimSpace(q.Source.ConversationID)
 		}
-		return strings.TrimSpace(q.SenderUserID) + "|" + string(q.Intent) + "|" + kind
+		replyKey := ""
+		if q.ReplyTo != nil {
+			replyKey = strings.TrimSpace(q.ReplyTo.TurnID) + "/" + strings.TrimSpace(q.ReplyTo.MessageKey)
+		}
+		return strings.TrimSpace(q.SenderUserID) + "|" + string(q.Intent) + "|" + kind + "|" + replyKey
 	}
 	out := []protocol.QueuedMessage{head}
 	if head.Intent != "" {
@@ -227,15 +243,19 @@ func (d *DB) RequeueThreadMessages(ctx context.Context, workspaceID string, msgs
 		if q.Source != nil && q.Source.Kind != "" {
 			sourceJSON, _ = json.Marshal(q.Source)
 		}
+		var replyToJSON []byte
+		if q.ReplyTo != nil && q.ReplyTo.TurnID != "" {
+			replyToJSON, _ = json.Marshal(q.ReplyTo)
+		}
 		created, err := time.Parse(time.RFC3339Nano, q.CreatedAt)
 		if err != nil {
 			created = time.Now().UTC()
 		}
 		if _, err := d.pool.Exec(ctx, `
-			INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (id) DO NOTHING`,
-			q.ID, q.ThreadID, workspaceID, q.SenderUserID, q.Message, attJSON, sourceJSON, string(q.Intent), created); err != nil {
+			q.ID, q.ThreadID, workspaceID, q.SenderUserID, q.Message, attJSON, sourceJSON, string(q.Intent), replyToJSON, created); err != nil {
 			return fmt.Errorf("requeue message: %w", err)
 		}
 	}

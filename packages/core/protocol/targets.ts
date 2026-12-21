@@ -806,6 +806,14 @@ export interface MessageSource {
  */
 export type TurnIntent = "outcome_new";
 
+/** Reference to an earlier message in the same thread that a turn or steer replies to (TON-316). */
+export interface TurnReplyRef {
+  turnId: string;
+  messageKey?: string;
+  senderName: string;
+  preview: string;
+}
+
 export interface TurnRecord {
   id: string;
   threadId: string;
@@ -818,6 +826,8 @@ export interface TurnRecord {
   source?: MessageSource;
   /** The message was sent as a command (`/outcomes new`); absent for ordinary messages. */
   intent?: TurnIntent;
+  /** Earlier message in the same thread this turn replies to (TON-316). */
+  replyTo?: TurnReplyRef;
   harness: HarnessId;
   modelKey: string;
   routeId: string;

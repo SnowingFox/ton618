@@ -1,5 +1,5 @@
 import type { CaptainCard } from "./fleet";
-import type { MessageSource, TurnAttachment, TurnIntent } from "./targets";
+import type { MessageSource, TurnAttachment, TurnIntent, TurnReplyRef } from "./targets";
 
 /**
  * Workstreams (TON-228): a workstream is a team captain. It is a captain thread with
@@ -45,6 +45,7 @@ export interface QueuedMessage {
   attachments?: TurnAttachment[];
   source?: MessageSource;
   intent?: TurnIntent;
+  replyTo?: TurnReplyRef;
   createdAt: string;
 }
 

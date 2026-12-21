@@ -200,6 +200,14 @@ func (d *DB) ListBlocks(ctx context.Context, threadID string) ([]protocol.ChatBl
 	return out, rows.Err()
 }
 
+// ListBlocksForTurn returns persisted chat blocks belonging to a single turn in threadID.
+func (d *DB) ListBlocksForTurn(ctx context.Context, threadID, turnID string) ([]protocol.ChatBlock, error) {
+	if strings.TrimSpace(threadID) == "" || strings.TrimSpace(turnID) == "" {
+		return nil, nil
+	}
+	return d.listBlocksForTurns(ctx, threadID, []string{turnID}, false)
+}
+
 func (d *DB) listBlocksForTurns(ctx context.Context, threadID string, turnIDs []string, includeOrphans bool) ([]protocol.ChatBlock, error) {
 	if len(turnIDs) == 0 && !includeOrphans {
 		return []protocol.ChatBlock{}, nil

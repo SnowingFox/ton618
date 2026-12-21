@@ -1,11 +1,17 @@
 import * as React from "react";
-import { isOptimisticTurnId, type ChatBlock, type TurnRecord } from "@ton618/core";
+import {
+  isOptimisticTurnId,
+  type ChatBlock,
+  type TurnRecord,
+  type TurnReplyRef,
+} from "@ton618/core";
 import { StreamingMarkdown } from "@ton618/ui";
 import { MaybeAnswerBubble } from "../thread/chat-answer-bubble";
 import { ChatMessageActions } from "../thread/chat-message-actions";
 import { ChatReactionChips } from "../thread/chat-reaction-chips";
 import { isSilentReplyText } from "../thread/chat-silent-turn-model";
 import { OutcomeCommandStatus } from "../thread/outcome-command";
+import { TurnReplyHeader } from "../thread/turn-reply-header";
 import {
   ChatCaptainColumn,
   ChatHumanMessage,
@@ -99,6 +105,7 @@ export function WorkstreamHumanTurnRow({
   turnId,
   turnStatus,
   text,
+  replyTo,
   readOnly,
   onEdit,
   blocks,
@@ -113,6 +120,7 @@ export function WorkstreamHumanTurnRow({
   turnId: string;
   turnStatus: TurnRecord["status"];
   text: string;
+  replyTo?: TurnReplyRef;
   readOnly: boolean;
   onEdit: () => void;
   blocks: readonly ChatBlock[];
@@ -128,12 +136,22 @@ export function WorkstreamHumanTurnRow({
       timestamp={meta.humanTime}
       timestampTooltip={meta.humanTimeFull}
       timestampIso={meta.humanTimeIso}
+      replyHeader={
+        replyTo ? (
+          <TurnReplyHeader
+            threadId={threadId}
+            replyTo={replyTo}
+            align={person.isYou ? "end" : "start"}
+          />
+        ) : undefined
+      }
       actions={
         <ChatMessageActions
           threadId={threadId}
           turnId={turnId}
           messageKey="user"
           text={text}
+          senderName={person.name}
           isMine={person.isYou}
           readOnly={locked}
           onEdit={onEdit}
