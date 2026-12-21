@@ -38,7 +38,6 @@ packages/views/composer/attachments.ts 690
 packages/views/composer/composer-attachments.tsx 666
 packages/views/home/home-page.tsx 904
 packages/views/issues/issues-page.tsx 772
-packages/views/machines/devices-section.tsx 1001
 packages/views/machines/machine-detail-sheet.tsx 737
 packages/views/outcomes/outcome-action-card.tsx 827
 packages/views/outcomes/outcome-detail.tsx 940
