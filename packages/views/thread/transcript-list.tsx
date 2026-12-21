@@ -30,7 +30,7 @@ import {
   revealedWindowStart,
   type RevealTurnDetail,
 } from "./transcript-paging";
-import { TranscriptSkeleton } from "./transcript-skeleton";
+import { ConversationSkeleton } from "./chat-transcript-skeleton";
 import { TurnView, type TurnViewProps } from "./turn-view";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import {
@@ -871,7 +871,7 @@ export function TranscriptList({
 
       {/* Same placeholder as the page's cold load, kept up while the first layout settles */}
       {!landed && (
-        <TranscriptSkeleton className="pointer-events-none absolute inset-0 z-[1] bg-panel" />
+        <ConversationSkeleton className="pointer-events-none absolute inset-0 z-[1] bg-panel" />
       )}
 
       {/* Fallback Jump-to-Latest button only when parent does not manage the dock pill strip */}

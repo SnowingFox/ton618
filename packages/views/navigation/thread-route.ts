@@ -69,6 +69,21 @@ export function botIdFromPathname(pathname: string): string | null {
 }
 
 /**
+ * Which chat route `pathname` is (`/workstreams/:id`, `/captains/:id`, legacy `/bots/:id`), else
+ * null. The page draws that layout from the first frame (TON-345); the route redirects when the
+ * loaded thread disagrees.
+ */
+export function chatRouteKindFromPathname(
+  pathname: string,
+): "workstream" | "captain" | "bot" | null {
+  if (!botIdFromPathname(pathname)) return null;
+  const section = (pathname.split(/[?#]/, 1)[0] ?? "").split("/")[1];
+  if (section === "workstreams") return "workstream";
+  if (section === "captains") return "captain";
+  return "bot";
+}
+
+/**
  * True when `pathname` is viewing `threadId` on `/threads/:id`, `/captains/:id`,
  * `/workstreams/:id`, or legacy `/bots/:id`.
  */

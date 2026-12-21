@@ -225,23 +225,42 @@ function PRRow({ pr }: { pr: PullRequestInfo }): React.JSX.Element {
   );
 }
 
+/** Title widths per placeholder row (stable shares, not random). */
+const PR_SKELETON_TITLE_WIDTHS = ["w-[78%]", "w-[64%]", "w-[71%]"] as const;
+
+/**
+ * Placeholder rows with `PRRow`'s exact shape (TON-345): 18px icon slot, a 13px title line with the
+ * age on the right, a 12px meta line (`#123  +12 −3`), same padding and gaps, so rows swap in place.
+ */
 export function PRStacksSectionSkeleton({
   count = 3,
 }: {
   count?: number;
 } = {}): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-0.5" aria-hidden="true">
+    <div data-slot="pr-stacks-skeleton" className="flex flex-col" aria-hidden="true">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="flex items-start gap-2.5 px-2 py-1.5">
-          <Skeleton className="mt-0.5 size-3.5 shrink-0 rounded-full" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5 py-0.5">
-            <div className="flex items-center justify-between gap-2">
-              <Skeleton className="h-3.5 w-48 rounded-[3px]" />
-              <Skeleton className="h-3 w-5 rounded-[3px]" />
-            </div>
-            <Skeleton className="h-3 w-28 rounded-[3px]" />
-          </div>
+        <div key={i} className="flex min-w-0 items-start gap-2.5 px-2 py-1.5">
+          <span className="mt-px flex h-[18px] shrink-0 items-center">
+            <Skeleton className="size-3.5 rounded-full" />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex h-[18px] min-w-0 items-center gap-2">
+              <span className="min-w-0 flex-1">
+                <Skeleton
+                  className={cn(
+                    "h-3 rounded-[3px]",
+                    PR_SKELETON_TITLE_WIDTHS[i % PR_SKELETON_TITLE_WIDTHS.length],
+                  )}
+                />
+              </span>
+              <Skeleton className="h-2.5 w-5 shrink-0 rounded-[3px]" />
+            </span>
+            <span className="flex h-4 min-w-0 items-center gap-1.5">
+              <Skeleton className="h-2.5 w-7 rounded-[3px]" />
+              <Skeleton className="h-2.5 w-12 rounded-[3px]" />
+            </span>
+          </span>
         </div>
       ))}
     </div>

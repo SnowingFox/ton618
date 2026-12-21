@@ -45,6 +45,7 @@ import { openIssueCountQuery } from "./issues-tab-model";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import type { PanelAddMenuPage } from "./panel-add-menu-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
+import { PanelPendingSkeleton } from "./panel-pending-skeleton";
 import { PanelPRsTab } from "./panel-prs-tab";
 import { PanelScrollArea } from "./panel-scroll-area";
 import { workspacePanelTabBodyKey } from "./panel-tab-ids";
@@ -85,6 +86,13 @@ export interface WorkspacePanelProps {
   /** Directory the file views browse (the project checkout on a shared cloud machine). Defaults to cwd. */
   filesCwd?: string;
   isBot: boolean;
+  /** A workstream, known from the route before `thread` loads (TON-345). Defaults to the thread's kind. */
+  isWorkstream?: boolean;
+  /**
+   * The thread's kind is still being confirmed (stale data contradicts the route, TON-345): the
+   * body holds a neutral placeholder and no panel data requests start until the detail lands.
+   */
+  pending?: boolean;
   open: boolean;
   onClose: () => void;
   presentation?: SideSheetPresentation;
@@ -118,6 +126,7 @@ export function WorkspacePanel({
   cwd,
   filesCwd,
   isBot,
+  isWorkstream: isWorkstreamProp, pending = false,
   open,
   onClose,
   presentation = "docked",
@@ -141,7 +150,7 @@ export function WorkspacePanel({
   const workspacePanelWidth = useShellStore((s) => s.workspacePanelWidth);
   const setWorkspacePanelWidth = useShellStore((s) => s.setWorkspacePanelWidth);
 
-  const teamCaptain = isWorkstream(thread);
+  const teamCaptain = isWorkstreamProp ?? isWorkstream(thread);
   const defaults = React.useMemo(
     () => ({ isBot, hasProject: Boolean(thread?.projectId), isWorkstream: teamCaptain }),
     [isBot, thread?.projectId, teamCaptain],
@@ -174,6 +183,8 @@ export function WorkspacePanel({
   const [outcomeFocus, setOutcomeFocus] = React.useState<string | null>(null);
 
   const mounted = presence.value !== null;
+  // Panel data loads once mounted with a confirmed kind (TON-345: `pending` holds a placeholder).
+  const live = mounted && !pending;
 
   // Badge: one count request (no rows) while the panel is mounted. Bots count only their own issues.
   const issueParams = React.useMemo(() => openIssueCountQuery(threadId, thread, isBot), [threadId, thread, isBot]);
@@ -195,25 +206,25 @@ export function WorkspacePanel({
   });
 
   const integrationsQuery = useBotIntegrations(isBot ? threadId : undefined, {
-    enabled: mounted && isBot,
+    enabled: live && isBot,
   });
   const integrationAttention = integrationAttentionCount(
     integrationsQuery.data?.conversations ?? [],
   );
 
-  const openIssueCount = useIssueCounts(issueParams, { enabled: mounted }).data?.total ?? 0;
-  const threadPreviewsQuery = useThreadPreviews(threadId, { enabled: mounted });
+  const openIssueCount = useIssueCounts(issueParams, { enabled: live }).data?.total ?? 0;
+  const threadPreviewsQuery = useThreadPreviews(threadId, { enabled: live });
   const activePreviews = threadPreviewsQuery.data?.previews ?? [];
 
   const botPRsQuery = useBotPRs(isBot ? threadId : undefined, {
-    enabled: mounted && isBot,
+    enabled: live && isBot,
   });
   const threadPRsQuery = useThreadPRs(!isBot ? threadId : undefined, {
-    enabled: mounted && !isBot,
+    enabled: live && !isBot,
   });
   const projectPRsQuery = useProjectPRs(
     !isBot && thread?.projectId ? thread.projectId : undefined,
-    { enabled: mounted && !isBot && Boolean(thread?.projectId) },
+    { enabled: live && !isBot && Boolean(thread?.projectId) },
   );
 
   const allPRs = React.useMemo<PullRequestInfo[]>(() => {
@@ -247,7 +258,7 @@ export function WorkspacePanel({
   // Execution targets + Cloud/Device shell & Desktop capability gating (TON-224, TON-225, TON-246).
   const isCloudThread = Boolean(isCloud || thread?.runOn === "cloud");
   const targetsQuery = useTargets({ enabled: mounted && Boolean(thread?.targetId) });
-  const machinesQuery = useMachines(undefined, { enabled: mounted });
+  const machinesQuery = useMachines(undefined, { enabled: live });
   const {
     liveSandbox,
     sandboxLoaded,
@@ -449,8 +460,9 @@ export function WorkspacePanel({
         );
       })}
 
-      {/* Tab Body */}
-      {!isShellTabId(activeTab) && (
+      {/* Tab Body: a neutral placeholder while the thread's kind is being confirmed (TON-345) */}
+      {pending && <PanelPendingSkeleton captain={isBot} />}
+      {!pending && !isShellTabId(activeTab) && (
       <ErrorBoundary
         resetKeys={[threadId, activeTabBodyKey]}
         title="Couldn't render panel view"
@@ -465,6 +477,7 @@ export function WorkspacePanel({
                 cwd={cwd}
                 filesCwd={filesCwd ?? cwd}
                 isBot={isBot}
+                isWorkstream={teamCaptain}
                 stream={stream}
                 pendingNeedsYou={pendingNeedsYou}
                 onOpenTab={(tab) => openTab(threadId, tab, defaults)}

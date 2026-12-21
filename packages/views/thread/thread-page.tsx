@@ -17,7 +17,7 @@ import {
 import { FundingSheet } from "../billing/funding-sheet";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { ThreadEntityResolverProvider } from "../entities";
-import { botIdFromPathname, useNavigation, useOptionalNavigation } from "../navigation";
+import { chatRouteKindFromPathname, useNavigation, useOptionalNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { WorkspacePanel, getWorkspacePanelStore } from "../workspace-panel";
 import { ChatRoomContext } from "../workstreams";
@@ -34,6 +34,8 @@ import { ThreadBottomDock } from "./thread-bottom-dock";
 import { ThreadReadOnlyContext } from "./thread-read-only";
 import { ThreadWorkspaceTabBar } from "./thread-workspace-tab-bar";
 import { TranscriptList } from "./transcript-list";
+import { ChatTranscriptSkeleton } from "./chat-transcript-skeleton";
+import { conversationView, type ChatRouteKind } from "./thread-layout-shape";
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import { useFocusTurn } from "./use-focus-turn";
 import { useThreadDerived } from "./use-thread-derived";
@@ -54,9 +56,10 @@ export function ThreadPage({
 }: ThreadPageProps = {}): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const nav = useOptionalNavigation();
-  const effectiveIsBotRoute = Boolean(
-    isBotRoute || (nav && botIdFromPathname(nav.pathname)),
-  );
+  // Which chat route this is decides the layout from the first frame (TON-345).
+  const chatRouteKind: ChatRouteKind | null =
+    (nav && chatRouteKindFromPathname(nav.pathname)) || (isBotRoute ? "bot" : null);
+  const effectiveIsBotRoute = Boolean(chatRouteKind);
   const api = useApi();
   const threadQuery = useThread(threadId);
   const captainId = React.useMemo(() => {
@@ -89,15 +92,15 @@ export function ThreadPage({
       resolve={resolveMarkdownImage}
       retryKey={imageRetryKey}
     >
-      <ThreadPageContent isBotRoute={effectiveIsBotRoute} />
+      <ThreadPageContent chatRouteKind={chatRouteKind} />
     </MarkdownImageResolverProvider>
   );
 }
 
 function ThreadPageContent({
-  isBotRoute,
+  chatRouteKind,
 }: {
-  isBotRoute: boolean;
+  chatRouteKind: ChatRouteKind | null;
 }): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const nav = useNavigation();
@@ -143,7 +146,8 @@ function ThreadPageContent({
   const clearReplyTo = useComposerStore((s) => s.clearReplyTo);
   const setActiveWorkspaceTab = useThreadWorkspaceStore((s) => s.setActiveTab);
 
-  const d = useThreadDerived({ threadId, isBotRoute, detail, stream });
+  const d = useThreadDerived({ threadId, chatRouteKind, detail, stream });
+  const conversation = conversationView(d.layoutShape, chatRouteKind, Boolean(d.transcriptStream));
 
   const docks = useThreadDocks({
     threadId,
@@ -347,9 +351,11 @@ function ThreadPageContent({
                       data-slot="transcript-top-fade"
                       className="pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-gradient-to-b from-panel from-15% via-panel/65 via-55% to-transparent"
                     />
-                    {!d.transcriptStream && !error ? (
-                      // No stream state yet (cold load, or cached detail before its hydrate effect)
-                      <TranscriptSkeleton />
+                    {conversation.endsWith("skeleton") && !error ? (
+                      // No stream state yet (cold load, or cached detail before its hydrate effect),
+                      // or cached data contradicts the route (held until the detail decides):
+                      // a captain's placeholder is already shaped like its chat (TON-345).
+                      conversation === "chat-skeleton" ? <ChatTranscriptSkeleton /> : <TranscriptSkeleton />
                     ) : error && !d.transcriptStream ? (
                       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
                         <p className="text-label font-medium text-destructive">
@@ -541,6 +547,8 @@ function ThreadPageContent({
               cwd={d.effectiveCwd}
               filesCwd={d.filesCwd}
               isBot={d.isBot}
+              isWorkstream={d.panelDefaults.isWorkstream}
+              pending={d.panelHold}
               open={docks.effectiveWorkspacePanelOpen}
               onClose={docks.closeWorkspacePanel}
               presentation={threadLayout.mode}

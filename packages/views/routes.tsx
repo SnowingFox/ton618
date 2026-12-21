@@ -25,7 +25,7 @@ import { ProjectDetailPage } from "./projects/project-detail-page";
 import { ProjectsPage } from "./projects/projects-page";
 import { SettingsLayout } from "./settings/settings-layout";
 import { ThreadPage } from "./thread/thread-page";
-import { TranscriptSkeleton } from "./thread/transcript-skeleton";
+import { ChatTranscriptSkeleton } from "./thread/chat-transcript-skeleton";
 import { ThreadsListPage } from "./threads/threads-page";
 import { CaptainsPage } from "./outcomes/captains-page";
 import { WorkstreamsPage } from "./workstreams/workstreams-page";
@@ -135,7 +135,7 @@ function LegacyBotRedirect(): React.JSX.Element {
       data-slot="legacy-bot-redirect"
       className="flex h-full min-h-0 w-full flex-col"
     >
-      <TranscriptSkeleton />
+      <ChatTranscriptSkeleton />
     </div>
   );
 }

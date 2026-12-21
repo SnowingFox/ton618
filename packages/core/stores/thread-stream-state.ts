@@ -65,6 +65,14 @@ export interface ThreadStreamState {
    * server detail replaces it whatever its seq (see `shouldHydrateFromServer`).
    */
   hydratedFromSnapshot?: boolean;
+  /**
+   * The thread record of the detail (server or snapshot) this state was last hydrated from.
+   * A transcript can paint before its detail query answers (a reload over a snapshot, or a
+   * retained stream whose detail was garbage-collected); the page reads this to draw a
+   * captain as a chat from that first frame (TON-345). Never authoritative once the detail
+   * query has data.
+   */
+  hydratedThread?: ThreadDetail["thread"];
 }
 
 export interface HydrateOptions {

@@ -174,6 +174,16 @@ describe("hydrating from a snapshot", () => {
     assert.equal(after.turnsById.turn_1, before.turnsById.turn_1);
     assert.equal(after.blocksById.blk_1_10, before.blocksById.blk_1_10);
   });
+
+  it("keeps the hydrated thread record so a captain paints as a chat before its detail (TON-345)", () => {
+    const snap = detailWith([1], { thread: { ...detailWith([1]).thread, isCaptain: true, captainKind: "workstream" } });
+    useThreadStreamStore.getState().hydrate(TID, snap, { fromSnapshot: true });
+    assert.equal(streamState()?.hydratedThread?.isCaptain, true);
+    assert.equal(streamState()?.hydratedThread?.captainKind, "workstream");
+    // The server detail replaces it with its own record.
+    useThreadStreamStore.getState().hydrate(TID, detailWith([1]));
+    assert.equal(streamState()?.hydratedThread?.isCaptain, undefined);
+  });
 });
 
 describe("hydrateThreadFromSnapshot", () => {
