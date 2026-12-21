@@ -41,6 +41,7 @@ import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-
 import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
+import { WorkstreamPreviewCanvas, type WorkstreamPreviewPerson } from "./workstream-preview-canvas";
 
 const NO_PROJECT = "__no_project__";
 
@@ -54,7 +55,10 @@ export function NewWorkstreamDialogHost(): React.JSX.Element {
     <Dialog open={open} onOpenChange={(next) => !next && closeNewWorkstreamDialog()}>
       <DialogContent
         showCloseButton={false}
-        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 flat-overlay sm:max-w-md")}
+        className={cn(
+          PHONE_SHEET,
+          "flex min-h-[470px] max-h-[85dvh] gap-0 overflow-hidden p-0 flat-overlay max-sm:min-h-0 max-sm:flex-col sm:max-w-[780px] sm:flex-row",
+        )}
       >
         {open && <NewWorkstreamForm />}
       </DialogContent>
@@ -63,8 +67,7 @@ export function NewWorkstreamDialogHost(): React.JSX.Element {
 }
 
 /**
- * Capy-style New Workstream dialog (TON-242): single column `max-w-md`, centered avatar + borderless
- * name input, hairline-divided Project / Machine / Model / People rows, single right-aligned primary.
+ * Capy-style New Workstream dialog with the approved v4 form and a live architectural preview.
  */
 export function NewWorkstreamForm(): React.JSX.Element {
   const nav = useNavigation();
@@ -184,17 +187,47 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const runtimeTargetId = runtime === "cloud" ? null : (selectedTarget?.id ?? null);
   const showSearchResults = peopleFocused || peopleQuery.trim().length > 0;
   const totalPeople = 1 + chosen.length;
+  const previewPeople = React.useMemo<WorkstreamPreviewPerson[]>(
+    () => [
+      {
+        id: you?.userId || viewerId || "you",
+        name: you?.name || me.data?.name || "You",
+        avatarUrl: you?.avatarUrl || me.data?.avatarUrl,
+      },
+      ...chosen.map((member) => ({
+        id: member.userId,
+        name: member.name || member.email || "Collaborator",
+        avatarUrl: member.avatarUrl,
+      })),
+    ],
+    [chosen, me.data?.avatarUrl, me.data?.name, viewerId, you],
+  );
+  const runtimeLabel =
+    runtime === "cloud" ? "Cloud" : selectedMachine?.name ?? selectedTarget?.name ?? "Device";
+  const runtimeKind = runtime === "cloud" ? "cloud" : selectedTarget?.kind === "ssh" ? "ssh" : "device";
 
   return (
     <>
       <form
         onSubmit={submit}
         data-slot="new-workstream-form"
-        className="flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col max-sm:h-full max-sm:max-h-none"
+        className="flex min-h-[470px] max-h-[85dvh] min-w-0 flex-1 max-sm:min-h-0 max-sm:h-full max-sm:max-h-none max-sm:flex-col"
       >
         <DialogDescription className="sr-only">
           Create a workstream with a name, project, machine, model, and people.
         </DialogDescription>
+
+        <WorkstreamPreviewCanvas
+          name={trimmedName || "Untitled workstream"}
+          avatar={previewAvatar}
+          seed={trimmedName || "workstream"}
+          people={previewPeople}
+          runtimeLabel={runtimeLabel}
+          runtimeKind={runtimeKind}
+          projectName={selectedProject?.name}
+        />
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
 
         {/* Header: grid [title | close] */}
         <div
@@ -229,14 +262,14 @@ export function NewWorkstreamForm(): React.JSX.Element {
               onChange={setAvatar}
               size={80}
             />
-            <input
+            <Input
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Workstream"
+              placeholder="Name this workstream"
               aria-label="Workstream name"
               maxLength={80}
-              className="h-9 w-full border-0 bg-transparent text-center text-xl font-medium tracking-[-0.015em] text-foreground shadow-none outline-none placeholder:text-muted-foreground-3"
+              className="h-9 w-full border-0 border-transparent bg-transparent text-center text-xl font-medium tracking-[-0.015em] text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus:border-transparent focus-visible:border-0 focus-visible:border-transparent focus-visible:shadow-none focus-visible:ring-0"
             />
           </div>
 
@@ -481,6 +514,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
           <Button type="submit" {...decisionPrimary} size="sm" disabled={!canCreate}>
             {create.isPending ? "Creating…" : "Create workstream"}
           </Button>
+        </div>
         </div>
       </form>
 

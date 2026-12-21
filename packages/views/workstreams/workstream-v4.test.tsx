@@ -28,6 +28,7 @@ import { CloudFooterSummary } from "../thread/cloud-footer";
 import { TargetFooterPopover } from "../thread/target-footer-popover";
 import { ChatRoomContext, type ChatRoom } from "./chat-presentation";
 import { NewWorkstreamForm } from "./new-workstream-dialog";
+import { WorkstreamPreviewCanvas } from "./workstream-preview-canvas";
 import { WorkstreamHeaderPeople } from "./workstream-header-people";
 import { WorkstreamTitleLarkMark } from "./workstream-lark-dialog";
 import { WorkstreamsLarkBlock } from "./workstreams-lark-block";
@@ -169,28 +170,52 @@ function renderWithProviders(
 }
 
 describe("Workstreams v4 (TON-242)", () => {
-  test("Capy-style New Workstream dialog: single column, 80px centered avatar, borderless Workstream input, Project/Machine/Model/People rows, single primary", () => {
+  test("Capy-style New Workstream dialog keeps the v4 form beside the live preview canvas", () => {
     const html = renderWithProviders(
       <Dialog open>
         <NewWorkstreamForm />
       </Dialog>,
     );
     expect(html).toContain("New Workstream");
-    expect(html).toContain('placeholder="Workstream"');
+    expect(html).toContain('placeholder="Name this workstream"');
     expect(html).toContain("Project");
     expect(html).toContain("Machine");
     expect(html).toContain("Model");
     expect(html).toContain("People");
     expect(html).toContain("Owner");
     expect(html).toContain("Create workstream");
-    // Removed v3 clutter
-    expect(html).not.toContain("workstream-preview");
+    expect(html).toContain('data-slot="workstream-preview"');
+    expect(html).toContain("Untitled workstream");
+    expect(html).toContain("Private · only you");
     expect(html).not.toContain("Custom · set it up from scratch");
     expect(html).not.toContain("Where it runs");
     expect(html).not.toContain("Start workstream");
     // Avatar trigger matches 80x80 size and exact radius
     expect(html).toContain('data-slot="avatar-editor-trigger"');
     expect(html).toContain(`width:80px;height:80px;border-radius:${captainAvatarRadius(80)}px`);
+  });
+
+  test("preview reflects a named project, selected runtime, and invited collaborators", () => {
+    const html = renderToStaticMarkup(
+      <WorkstreamPreviewCanvas
+        name="Release Ops"
+        avatar={{ kind: "pixel", value: "cat", background: "oklch(30% 0.004 286)" }}
+        seed="release-ops"
+        runtimeLabel="Build laptop"
+        runtimeKind="device"
+        projectName="Launch plan"
+        people={[
+          { id: "u-ana", name: "Ana Ruiz" },
+          { id: "u-ben", name: "Ben Okafor" },
+          { id: "u-cora", name: "Cora Singh" },
+        ]}
+      />,
+    );
+    expect(html).toContain("Release Ops");
+    expect(html).toContain("Launch plan");
+    expect(html).toContain("Build laptop");
+    expect(html).toContain("Shared · 3 people");
+    expect(html).toContain('data-slot="workstream-preview"');
   });
 
   test("Avatar centering: PersonAvatar SVG has size-full, single-member header trigger is circular, AvatarEditor matches CaptainAvatar radius", () => {

@@ -104,4 +104,3 @@ packages/views/workspace-panel/issues-tab.tsx 1
 packages/views/workspace-panel/pr-stacks-section.tsx 1
 packages/views/workspace-panel/shell-tab.tsx 2
 packages/views/workspace-panel/side-chat-tab.tsx 3
-packages/views/workstreams/new-workstream-dialog.tsx 1
