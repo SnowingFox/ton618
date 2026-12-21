@@ -520,7 +520,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if st.DesktopNonce != "" {
-		deepLink, err := s.mintDesktopAuthRedirect(ctx, user.UserID, user.WorkspaceID, st.DesktopNonce)
+		deepLink, err := s.mintDesktopAuthRedirect(ctx, "github", user.UserID, user.WorkspaceID, st.DesktopNonce)
 		if err != nil {
 			loginFailed(w, r, "session_failed")
 			return

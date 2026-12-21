@@ -261,7 +261,7 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st.DesktopNonce != "" {
-		deepLink, err := s.mintDesktopAuthRedirect(ctx, user.ID, activeWS, st.DesktopNonce)
+		deepLink, err := s.mintDesktopAuthRedirect(ctx, "sso", user.ID, activeWS, st.DesktopNonce)
 		if err != nil {
 			loginFailed(w, r, "session_failed")
 			return

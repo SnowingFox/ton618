@@ -309,7 +309,7 @@ func TestCLIApproveRefusesAPIKeys(t *testing.T) {
 func TestDesktopCodeSingleUse(t *testing.T) {
 	f, _ := newLinkingFixture(t)
 	ctx := context.Background()
-	link, err := f.srv.mintDesktopAuthRedirect(ctx, "u-none", f.ws, "the-nonce")
+	link, err := f.srv.mintDesktopAuthRedirect(ctx, "email", "u-none", f.ws, "the-nonce")
 	if err != nil {
 		t.Fatal(err)
 	}

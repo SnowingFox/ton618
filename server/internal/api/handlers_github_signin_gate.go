@@ -69,3 +69,16 @@ func (s *Server) githubSignInRefusal(gu githubapp.GitHubUser) error {
 	}
 	return nil
 }
+
+// desktopHandoffRefusal re-applies TON618_GITHUB_SIGNIN when the desktop app redeems a
+// sign-in handoff (POST /api/auth/desktop/exchange): authorizing on GitHub and redeeming are
+// separate steps up to desktopCodeTTL apart, and the setting can turn off in between (hot
+// reload, shared KV). A GitHub handoff is then refused; other providers are unaffected. A
+// record without a provider was written by an older server: it is redeemed only while GitHub
+// sign-in is on, since it may be a GitHub one.
+func (s *Server) desktopHandoffRefusal(provider string) error {
+	if (provider == "github" || provider == "") && !s.cfg.GitHubSignInEnabled() {
+		return errGitHubSignInOff
+	}
+	return nil
+}

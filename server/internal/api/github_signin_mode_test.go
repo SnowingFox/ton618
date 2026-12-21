@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
@@ -129,6 +131,71 @@ func TestGitHubSignInOffIntegrationLinkingStillWorks(t *testing.T) {
 	f.assertNoGitHubToken(f.bob)
 	if rec := f.do("GET", "/api/integrations/github/repos", "", f.alice); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "acme/api") {
 		t.Fatalf("repos with sign-in off: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Review M1: GitHub authorization and the desktop redeem are separate steps (up to
+// desktopCodeTTL apart). A GitHub handoff minted under auto and redeemed after the setting
+// turned off is refused; an SSO handoff across the same flip still works (control); a record
+// from an older server (no provider) is refused while GitHub sign-in is off.
+func TestGitHubSignInOffRefusesPendingDesktopHandoff(t *testing.T) {
+	f, _ := newLinkingFixture(t)
+	ts, idp := newFakeSSOIdP(t, "sso-cid", "sso-sec")
+	f.srv.ssoOAuth = makeTestSSOAuth(ts, config.SSOConfig{ClientID: "sso-cid", ClientSecret: "sso-sec", Issuer: ts.URL, PKCE: true, TrustEmail: true})
+	tag := uuid.NewString()[:8]
+	ghLogin, ssoEmail := "deskoff"+tag, "desk-off-sso-"+tag+"@example.com"
+	cleanupUsersByEmail(t, f, ghLogin+"@example.com", ssoEmail)
+	redeem := func(deepLink, nonce string) *httptest.ResponseRecorder {
+		t.Helper()
+		deep, err := url.Parse(deepLink)
+		if err != nil || deep.Scheme != "ton618" || deep.Query().Get("code") == "" {
+			t.Fatalf("desktop deep link: %q", deepLink)
+		}
+		return f.do("POST", "/api/auth/desktop/exchange", `{"code":"`+deep.Query().Get("code")+`","nonce":"`+nonce+`"}`, "")
+	}
+
+	// GitHub sign-in for the desktop app under auto: the handoff is pending...
+	ghNonce := "gh-" + tag
+	rec := f.do("GET", "/api/auth/github/login?desktop_nonce="+ghNonce, "", "")
+	authURL, _ := url.Parse(rec.Header().Get("Location"))
+	code := "code-" + ghLogin
+	f.site.mu.Lock()
+	f.site.users[code] = githubapp.GitHubUser{ID: 9_810_000 + int64(tag[1]), Login: ghLogin}
+	f.site.verifier[code] = authURL.Query().Get("code_challenge")
+	f.site.mu.Unlock()
+	rec = f.do("GET", "/api/auth/github/callback?code="+code+"&state="+authURL.Query().Get("state"), "", "", oauthBindCookies(t, rec)...)
+	ghDeep := rec.Header().Get("Location")
+	// ...and an SSO one too.
+	ssoNonce := "sso-" + tag
+	_, ssoDeep, _, _ := f.ssoSignIn(t, idp, fakeSSOUser{Sub: "desk-off-" + tag, Email: ssoEmail}, "/", ssoNonce)
+	// An older server's record: no provider.
+	legacy, err := f.srv.mintDesktopAuthRedirect(context.Background(), "", "owner-"+f.ws, f.ws, "legacy-"+tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.srv.cfg.GitHubSignIn = config.GitHubSignInOff // hot reload while the desktop app is redeeming
+
+	rec = redeem(ghDeep, ghNonce)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "github_signin_off") || strings.Contains(rec.Body.String(), "sessionToken") {
+		t.Fatalf("GitHub handoff redeemed after GitHub sign-in turned off: %d %s", rec.Code, rec.Body)
+	}
+	if rec := redeem(ghDeep, ghNonce); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid_code") {
+		t.Fatalf("the refused GitHub handoff must be spent: %d %s", rec.Code, rec.Body)
+	}
+	if rec := redeem(legacy, "legacy-"+tag); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "github_signin_off") {
+		t.Fatalf("a provider-less handoff redeemed with GitHub sign-in off: %d %s", rec.Code, rec.Body)
+	}
+	rec = redeem(ssoDeep, ssoNonce)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sessionToken":"`) || !strings.Contains(rec.Body.String(), ssoEmail) {
+		t.Fatalf("SSO handoff across the same flip: %d %s", rec.Code, rec.Body)
+	}
+
+	// Back to auto: a provider-less record from an older server is redeemed as before.
+	f.srv.cfg.GitHubSignIn = config.GitHubSignInAuto
+	legacy, _ = f.srv.mintDesktopAuthRedirect(context.Background(), "", "owner-"+f.ws, f.ws, "legacy2-"+tag)
+	if rec := redeem(legacy, "legacy2-"+tag); rec.Code != http.StatusOK {
+		t.Fatalf("provider-less handoff under auto: %d %s", rec.Code, rec.Body)
 	}
 }
 

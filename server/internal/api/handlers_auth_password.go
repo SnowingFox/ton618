@@ -72,7 +72,7 @@ func (s *Server) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	activeWS := s.resolveActiveWorkspaceForUser(r.Context(), user)
 	if nonce := strings.TrimSpace(in.DesktopNonce); nonce != "" {
-		deepLink, err := s.mintDesktopAuthRedirect(r.Context(), user.ID, activeWS, nonce)
+		deepLink, err := s.mintDesktopAuthRedirect(r.Context(), "password", user.ID, activeWS, nonce)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "session_failed", "could not start a session")
 			return
