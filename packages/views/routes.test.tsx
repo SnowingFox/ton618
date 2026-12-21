@@ -40,8 +40,8 @@ import { WorkstreamsPage } from "./workstreams/workstreams-page";
 const STUB_PLATFORM: PlatformAdapter = {
   isDesktop: false,
   os: "web",
-  apiBaseUrl: "http://127.0.0.1:8618",
-  wsBaseUrl: "ws://127.0.0.1:8618",
+  apiBaseUrl: "http://127.0.0.1:1",
+  wsBaseUrl: "ws://127.0.0.1:1",
   openExternal: () => undefined,
 };
 
@@ -337,7 +337,7 @@ describe("Canonical redirect resolution (TON-319)", () => {
 
 describe("Rendered links & Ton618Routes (TON-319)", () => {
   const cap = makeCaptain({ id: "cap-1", title: "Release Captain" });
-  const ws = makeWorkstream({ id: "ws-1", title: "Frontend Team" });
+  const ws = makeWorkstream({ id: "ws-1", title: "Frontend Team", createdByUserId: "u-me" });
   const plain = makeThread({ id: "th-1", title: "Fix CSS", createdByUserId: "u-me" });
 
   test("SidebarCaptainsSection and SidebarWorkstreamsSection link to /captains/:id and /workstreams/:id with active states", () => {
@@ -362,6 +362,7 @@ describe("Rendered links & Ton618Routes (TON-319)", () => {
 
   test("WorkstreamsPage, FleetPage, CaptainsCanvas, and ThreadsListPage emit zero /bots/ links", () => {
     const wsPageHtml = renderAt("/workstreams", <WorkstreamsPage />, [
+      [queryKeys.auth.me(), { kind: "user", workspaceId: "w", userId: "u-me", signedIn: true }],
       [queryKeys.workstreams.all, [ws]],
       [queryKeys.connectors.all, []],
     ]);
