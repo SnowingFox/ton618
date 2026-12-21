@@ -380,7 +380,7 @@ describe("a slow refresh is never aborted by the next one (M6)", () => {
       await settle();
     }
     const startsAfterStream = starts.filter((t) => t > 5200).length;
-    assert.ok(startsAfterStream <= 1, `at most one trailing refresh after the stream (got ${startsAfterStream})`);
+    assert.ok(startsAfterStream <= 1, `at most one trailing refresh after the stream (got ${startsAfterStream}; starts ${starts}; ends ${ends})`);
     assert.equal(starts.length, ends.length, "every started read completed");
     assert.equal(client.getQueryData<IssueGroups>(key)?.total, 30);
     unsubscribe();
@@ -442,9 +442,106 @@ describe("generation state is freed with the query (L12)", () => {
     assert.equal(client.getQueryCache().getAll().length, 0);
     // Without the query object there is no generation state: an old ticket can never validate.
     assert.ok(tickets.every(({ key, t }) => !isCurrentPanelTicket(client, key, t)));
-    // A recreated key starts a fresh generation; the old ticket stays invalid.
+    // A recreated key starts a new lifetime; a ticket from the old lifetime never validates, even
+    // once the new lifetime's counters reach the same numbers.
     const again = tickets[0]!;
     client.setQueryData(again.key, { total: 0, groups: [], labels: [] });
-    assert.ok(!isCurrentPanelTicket(client, again.key, again.t) || nextPanelRefetch(client, again.key).refetch !== again.t.refetch + 1 || true);
+    const fresh = nextPanelRefetch(client, again.key);
+    assert.equal(fresh.refetch, again.t.refetch, "counters restart with the new query object");
+    assert.ok(isCurrentPanelTicket(client, again.key, fresh));
+    assert.ok(!isCurrentPanelTicket(client, again.key, again.t), "an old-lifetime ticket validated on the recreated query");
+  });
+});
+
+/* ------------------------------- review v6 ------------------------------- */
+
+describe("a page from an evicted query lifetime never lands (M8)", () => {
+  async function recreate(kind: "groups" | "flat", order: "current-first" | "old-first") {
+    const client = new QueryClient();
+    const key = kind === "groups" ? queryKeys.issues.groups(Q) : queryKeys.issues.flat(Q);
+    const seed = (rows: Issue[], cursor?: string) =>
+      kind === "groups"
+        ? client.setQueryData<IssueGroups>(key, { total: rows.length + 5, labels: [], groups: [{ status: "todo", count: rows.length + 5, issues: rows, ...(cursor ? { nextCursor: cursor } : {}) }] })
+        : client.setQueryData<IssueFlatList>(key, { issues: rows, ...(cursor ? { nextCursor: cursor } : {}) });
+    const pages: Deferred<IssueGroupPage>[] = [];
+    const api = {
+      issueGroupPage: () => {
+        const d = deferred<IssueGroupPage>();
+        pages.push(d);
+        return d.promise;
+      },
+    } as never;
+    const more = (c: QueryClient) => (kind === "groups" ? showMoreInGroup(c, api, Q, "todo") : showMoreInFlat(c, api, Q));
+    // Lifetime 1: first page, Show more held.
+    seed(range(1, 30), "old-30");
+    nextPanelRefetch(client, key);
+    const oldMore = more(client);
+    await flush();
+    // The query is evicted and recreated with a fresh first page; Show more again.
+    client.removeQueries({ queryKey: key, exact: true });
+    seed(range(1, 30), "new-30");
+    nextPanelRefetch(client, key);
+    const newMore = more(client);
+    await flush();
+    const settleNew = async () => {
+      pages[1]!.resolve({ issues: range(31, 35) }); // the list ends here
+      assert.equal(await newMore, "appended");
+    };
+    const settleOld = async () => {
+      pages[0]!.resolve({ issues: [issue(777)], nextCursor: "obsolete" });
+      assert.equal(await oldMore, "stale");
+    };
+    if (order === "current-first") {
+      await settleNew();
+      await settleOld();
+    } else {
+      await settleOld();
+      await settleNew();
+    }
+    const list =
+      kind === "groups" ? client.getQueryData<IssueGroups>(key)!.groups[0]! : client.getQueryData<IssueFlatList>(key)!;
+    assert.equal(list.issues.length, 35);
+    assert.ok(!list.issues.some((i) => i.id === "iss-777"), "an obsolete row from the old lifetime landed");
+    assert.equal(list.nextCursor, undefined, "an obsolete cursor from the old lifetime was restored");
+  }
+  for (const kind of ["groups", "flat"] as const) {
+    for (const order of ["current-first", "old-first"] as const) {
+      it(`${kind}, ${order}`, () => recreate(kind, order));
+    }
+  }
+});
+
+describe("an event during any read in flight gets a trailing read (M7)", () => {
+  it("a single event during a mutation-started refetch is read after it settles", async () => {
+    const client = new QueryClient();
+    const key = queryKeys.issues.groups(Q);
+    let revision = 31;
+    let readMs = 300;
+    const starts: number[] = [];
+    const t0 = Date.now();
+    client.setQueryData<IssueGroups>(key, { total: 31, labels: [], groups: [] });
+    const observer = new QueryObserver<IssueGroups>(client, {
+      queryKey: key,
+      staleTime: Infinity,
+      queryFn: () => {
+        starts.push(Date.now() - t0);
+        const answer = revision; // captured when the read starts
+        return new Promise<IssueGroups>((resolve) => setTimeout(() => resolve({ total: answer, labels: [], groups: [] }), readMs));
+      },
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    // A mutation invalidates the issue queries (not the panel scheduler): a slow read starts that
+    // outlasts the event debounce (900 ms in the review; 700 ms here).
+    readMs = 700;
+    void client.invalidateQueries({ queryKey: queryKeys.issues.all });
+    await new Promise((r) => setTimeout(r, 80));
+    // The source changes while that read is in flight, and one event arrives.
+    revision = 30;
+    applyWorkWorkspaceEvent(client, { type: "issue.updated", issueId: "iss-5", issue: issue(5) } as never);
+    // Wait past the debounce, the in-flight read, and one trailing read.
+    await new Promise((r) => setTimeout(r, readMs + readMs + 300));
+    assert.equal(client.getQueryData<IssueGroups>(key)?.total, 30, `final value (reads started at ${starts})`);
+    assert.equal(starts.length, 2, `exactly one trailing read after the in-flight one (reads at ${starts})`);
+    unsubscribe();
   });
 });
