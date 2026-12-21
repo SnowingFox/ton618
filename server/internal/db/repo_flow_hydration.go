@@ -182,6 +182,10 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 	if err != nil {
 		return err
 	}
+	closeWindows, err := d.flowCloseWindows(ctx, ids)
+	if err != nil {
+		return err
+	}
 	lastActivity := make(map[string]time.Time)
 	stepActivity := make(map[string]flowStepActivity, len(steps))
 	for _, r := range steps {
@@ -259,13 +263,7 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 		// no crew is at work, it waits for a person (or the captain's explicit close).
 		if f := &flows[i]; f.State == protocol.FlowStateActive && f.Complete && reopened[f.ID] && !flowBusy(*f, facts) {
 			f.AwaitingClose = true
-			var last time.Time
-			for _, st := range f.Steps {
-				if t := stepActivity[st.ID].Last; t.After(last) {
-					last = t
-				}
-			}
-			f.AwaitingCloseSince = formatTS(last)
+			f.AwaitingCloseSince = formatTS(closeWindows[f.ID])
 		}
 	}
 	return nil

@@ -196,12 +196,18 @@ func TestReconcilerKeepsFlowMarksOnCancel(t *testing.T) {
 	fx.srv.markFlowDirty("flow-2", "")
 	fx.srv.markFlowDirty("", "issue-z")
 	fx.srv.drainFlows(ctx)
+	// v7 L7: check each flow's own mark and queue entry (isDirty is true while any issue waits).
+	r.mu.Lock()
+	queued := map[string]bool{}
+	for _, id := range r.order {
+		queued[id] = true
+	}
 	for _, id := range []string{"flow-1", "flow-2"} {
-		if !r.isDirty(id) {
-			t.Fatalf("flow mark %s was dropped on shutdown", id)
+		if !r.flows[id] || !queued[id] {
+			r.mu.Unlock()
+			t.Fatalf("flow mark %s was dropped on shutdown (marked=%v queued=%v)", id, r.flows[id], queued[id])
 		}
 	}
-	r.mu.Lock()
 	kept := r.issues["issue-z"]
 	r.mu.Unlock()
 	if !kept {

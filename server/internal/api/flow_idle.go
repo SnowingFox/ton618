@@ -142,14 +142,12 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 			// A person-reopened flow whose steps are all finished: ask the captain to close it. Its
 			// own claim (event kind close_nudge, never a step key), rechecked under the flow lock.
 			if closeNudgeDue(f, now, readyAfter) {
-				if since, err := time.Parse(time.RFC3339Nano, f.AwaitingCloseSince); err == nil {
-					ok, err := s.db.ClaimFlowCloseNudge(cctx, f.ID, since, human, now, after)
-					if err != nil {
-						log.Printf("flows: close claim %s: %v", f.Code, err)
-					} else if ok {
-						nudges = append(nudges, idleNudge{flow: f, close: true})
-						closeClaims[f.ID] = true
-					}
+				ok, err := s.db.ClaimFlowCloseNudge(cctx, f.ID, human, now, readyAfter, after)
+				if err != nil {
+					log.Printf("flows: close claim %s: %v", f.Code, err)
+				} else if ok {
+					nudges = append(nudges, idleNudge{flow: f, close: true})
+					closeClaims[f.ID] = true
 				}
 			}
 			if len(claims) == 0 {

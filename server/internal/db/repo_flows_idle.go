@@ -140,9 +140,11 @@ func (d *DB) MarkFlowIdleNudgesDelivered(ctx context.Context, flowID string, key
 // ClaimFlowCloseNudge claims the one close reminder of a finished, person-reopened flow for this
 // window (TON-350 review v6: its own event kind, never a step key). Under the flow row lock it
 // rechecks that the flow still awaits a person's close (active, reopened by a person, every step
-// finished, no crew at work) and that the window is unchanged (since); a flow closed, or given
-// open work, after the sweep listed it is skipped. The external wake happens outside, after.
-func (d *DB) ClaimFlowCloseNudge(ctx context.Context, flowID string, since, humanAt, now time.Time, after time.Duration) (bool, error) {
+// finished, no crew at work), re-reads the window start from the latest status event
+// (flowCloseWindowSinceSQL, v7) and claims only once readyAfter has passed since it. A flow closed,
+// given open work, or with a status event after the sweep listed it, is skipped: a later sweep
+// claims it once its new window is due. The external wake happens outside, after.
+func (d *DB) ClaimFlowCloseNudge(ctx context.Context, flowID string, humanAt, now time.Time, readyAfter, after time.Duration) (bool, error) {
 	ctx = WithIssueActor(ctx, IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
 	tx, w, err := d.beginFlowWrite(ctx, flowID)
 	if err != nil {
@@ -150,15 +152,17 @@ func (d *DB) ClaimFlowCloseNudge(ctx context.Context, flowID string, since, huma
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var awaiting bool
+	var since time.Time
 	if err := tx.QueryRow(ctx, `
 		WITH steps AS (SELECT `+stepFactColsSQL+` `+flowStepJoinsSQL+` WHERE s.flow_id = $1)
 		SELECT f.state = 'active' AND `+flowReopenedByPersonSQL+`
 			AND EXISTS (SELECT 1 FROM steps)
-			AND NOT EXISTS (SELECT 1 FROM steps WHERE (`+stepFinishedSQL+`) IS NOT TRUE OR lv OR wt)
-		FROM flows f WHERE f.id = $1`, flowID).Scan(&awaiting); err != nil {
+			AND NOT EXISTS (SELECT 1 FROM steps WHERE (`+stepFinishedSQL+`) IS NOT TRUE OR lv OR wt),
+			`+flowCloseWindowSinceSQL+`
+		FROM flows f WHERE f.id = $1`, flowID).Scan(&awaiting, &since); err != nil {
 		return false, fmt.Errorf("recheck close nudge: %w", err)
 	}
-	if !awaiting {
+	if !awaiting || readyAfter <= 0 || now.Sub(since) < readyAfter {
 		return false, nil
 	}
 	var last *time.Time

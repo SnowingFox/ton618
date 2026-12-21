@@ -200,3 +200,36 @@ func flowBusy(f protocol.Flow, facts map[string]stepFacts) bool {
 	}
 	return false
 }
+
+// flowCloseWindowSinceSQL is when f's close window starts (TON-350 review v7): its latest status
+// event, from event data only. Status events here are a step status changed, added, removed or
+// unpinned; the flow state changed; or a linked issue's status changed. Note and title edits never
+// move it. Both the hydrated AwaitingCloseSince and the close-reminder claim (under the flow lock)
+// read it, so they always agree.
+const flowCloseWindowSinceSQL = `COALESCE(GREATEST(
+	(SELECT MAX(e.created_at) FROM flow_events e WHERE e.flow_id = f.id
+		AND e.kind IN ('step_status', 'step_added', 'step_removed', 'step_unpinned', 'state_changed')),
+	(SELECT MAX(ie.created_at) FROM flow_steps s6 JOIN issue_events ie ON ie.issue_id = s6.issue_id
+		WHERE s6.flow_id = f.id AND ie.kind = 'status_changed')), f.created_at)`
+
+// flowCloseWindows returns each flow's close window start (flowCloseWindowSinceSQL).
+func (d *DB) flowCloseWindows(ctx context.Context, flowIDs []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time)
+	if len(flowIDs) == 0 {
+		return out, nil
+	}
+	rows, err := d.pool.Query(ctx, `SELECT f.id, `+flowCloseWindowSinceSQL+` FROM flows f WHERE f.id = ANY($1)`, flowIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load flow close windows: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, fmt.Errorf("scan flow close window: %w", err)
+		}
+		out[id] = at
+	}
+	return out, rows.Err()
+}
