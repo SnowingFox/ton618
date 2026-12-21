@@ -11,7 +11,7 @@ import { Pill, Skeleton, cn } from "@ton618/ui";
 import { CommandBox, usePairCommand } from "../machines/add-device-picker";
 import { DesktopDownloadCard, ThisComputerRow } from "../machines/devices-section";
 import { DeviceIllustration, type DeviceIllustrationKind } from "../machines/device-illustrations";
-import { PairingConnected, PairingStatus, useNewDevice } from "../machines/device-pairing";
+import { PairingConnected, PairingStatus, useNewDevice, useSetupKeyResolution } from "../machines/device-pairing";
 import { SshHostForm } from "../machines/ssh-host-form";
 
 const WAYS: ReadonlyArray<{ id: DeviceIllustrationKind; label: string; hint: string; icon: React.ReactNode }> = [
@@ -95,7 +95,7 @@ export function OnboardingDeviceStep({
               <PairingStatus device={fresh} waitingHelp="Open the app and sign in with this account." />
             </>
           ) : way === "cli" ? (
-            <CliPair device={fresh} />
+            <CliPair device={fresh} onResolved={onAdded} />
           ) : sshAdded ? (
             <PairingConnected device={sshAdded} />
           ) : (
@@ -114,13 +114,47 @@ export function OnboardingDeviceStep({
   );
 }
 
-function CliPair({ device }: { device: PairedDevice | null }): React.JSX.Element {
-  const { command, error, renew } = usePairCommand("personal");
+function CliPair({
+  device,
+  onResolved,
+}: {
+  device: PairedDevice | null;
+  onResolved?: (device: PairedDevice) => void;
+}): React.JSX.Element {
+  const { command, key, error, renew } = usePairCommand("personal");
   return (
     <>
       <CommandBox command={command} error={error} onRetry={renew} />
-      <PairingStatus device={device} waitingHelp="Run the command on the machine you want to add." />
+      <OnboardingCliPairing device={device} setupKeyId={key?.id ?? null} onResolved={onResolved} />
     </>
+  );
+}
+
+/**
+ * Watches the onboarding Command line step: resolves to a new device (fresh or switched from an
+ * older account) or to an already-registered device in this workspace (TON-334).
+ */
+export function OnboardingCliPairing({
+  device,
+  setupKeyId,
+  onResolved,
+}: {
+  device: PairedDevice | null;
+  setupKeyId: string | null;
+  onResolved?: (device: PairedDevice) => void;
+}): React.JSX.Element {
+  const keyResolution = useSetupKeyResolution(true, setupKeyId);
+  const resolved = device ?? keyResolution?.device ?? null;
+  const alreadyConnected = !device && Boolean(keyResolution?.alreadyConnected);
+  React.useEffect(() => {
+    if (!device && keyResolution?.device) onResolved?.(keyResolution.device);
+  }, [device, keyResolution?.device, onResolved]);
+  return (
+    <PairingStatus
+      device={resolved}
+      alreadyConnected={alreadyConnected}
+      waitingHelp="Run the command on the machine you want to add."
+    />
   );
 }
 

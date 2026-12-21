@@ -16,6 +16,7 @@ import type {
   ApprovedPairing,
   ApprovePairingInput,
   DeviceSetupKey,
+  DeviceSetupKeyStatus,
   ListMachinesParams,
   StartPrebuildInput,
   UpdateDeviceInput,
@@ -259,6 +260,33 @@ export function useCreateDeviceSetupKey(memberUserIds?: string[]) {
   const api = useApi();
   return useWorkspaceMutation<DeviceSetupKey, Error, PairedDevice["access"]>({
     mutationFn: (access) => api.createDeviceSetupKey(access, memberUserIds),
+  });
+}
+
+/** Fallback poll while waiting on a minted setup key (live WS `device.pairing` flips it immediately). */
+export const SETUP_KEY_POLL_MS = 3_000;
+
+/**
+ * Watches a minted setup key (`GET /api/devices/setup-keys/{id}`) until it resolves to a new
+ * or already-paired device or expires (TON-334).
+ */
+export function useDeviceSetupKeyStatus(
+  id: string | null | undefined,
+  options?: Overrides<DeviceSetupKeyStatus, ReturnType<typeof queryKeys.devices.setupKey>>,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: (query) => {
+      if (query.state.status === "error") return false;
+      const status = query.state.data?.status;
+      if (status && status !== "pending") return false;
+      return SETUP_KEY_POLL_MS;
+    },
+    staleTime: 0,
+    ...options,
+    enabled: enabledWhen(Boolean(id), options?.enabled),
+    queryKey: queryKeys.devices.setupKey(id ?? ""),
+    queryFn: ({ signal }) => api.getDeviceSetupKeyStatus(id!, signal),
   });
 }
 

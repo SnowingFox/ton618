@@ -270,10 +270,12 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			access = deviceAccessShared // pool hosts run everyone's machines
 		}
 		caller := auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: key.WorkspaceID, UserID: key.UserID}
-		if _, err := s.approvePairing(ctx, caller, created, key.WorkspaceID, "", access, key.MemberUserIDs); err != nil {
+		approved, err := s.approvePairing(ctx, caller, created, key.WorkspaceID, "", access, key.MemberUserIDs)
+		if err != nil {
 			writePairingDecisionError(w, err)
 			return
 		}
+		s.recordSetupKeyResolution(ctx, *key, setupKeyStatusPaired, approved.Device.NodeID)
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"pairingId":  created.ID,
 			"code":       created.Code,

@@ -50,11 +50,23 @@ export interface UpdateDeviceInput {
 
 /** `POST /api/devices/setup-keys`: a single-use key for `ton618-daemon pair --key`. */
 export interface DeviceSetupKey {
+  /** Non-secret key id used to poll `GET /api/devices/setup-keys/{id}` (TON-334). */
+  id?: string;
   key: string;
   access: PairedDevice["access"];
   expiresAt: string;
   /** URL devices reach the server at (its public URL, else the request origin). */
   serverUrl: string;
+}
+
+/** `GET /api/devices/setup-keys/{id}`: resolution state of a minted setup key (TON-334). */
+export interface DeviceSetupKeyStatus {
+  id: string;
+  status: "pending" | "paired" | "already_paired" | "expired";
+  nodeId?: string;
+  alreadyPaired?: boolean;
+  device?: PairedDevice;
+  expiresAt: string;
 }
 
 /** Range for machine metric series. */
@@ -190,6 +202,15 @@ export const machineClientMethods = {
       method: "POST",
       body: { access, memberUserIds },
     });
+  },
+
+  /** Check whether a minted setup key resolved to a new or already-registered device (TON-334). */
+  getDeviceSetupKeyStatus(
+    this: Ton618ApiTransport,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<DeviceSetupKeyStatus> {
+    return this.request<DeviceSetupKeyStatus>(`/api/devices/setup-keys/${enc(id)}`, { signal });
   },
 
   async listDevicePairings(this: Ton618ApiTransport, signal?: AbortSignal): Promise<DevicePairing[]> {

@@ -1,10 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, createDefaultQueryClient, queryKeys, type DeviceFacts, type PairedDevice, type PlatformAdapter } from "@ton618/core";
+import {
+  CoreProvider,
+  applyWorkspaceEventToQueryClient,
+  createDefaultQueryClient,
+  deviceFactsPending,
+  queryKeys,
+  type DeviceFacts,
+  type DeviceSetupKeyStatus,
+  type PairedDevice,
+  type PlatformAdapter,
+} from "@ton618/core";
 import { DeviceIllustration, RelayIllustration } from "./device-illustrations";
-import { deviceFactsPending } from "@ton618/core";
-import { PairingConnected, PairingWaiting, deviceFactRows, deviceTargetId, osLabel } from "./device-pairing";
+import { CliPairingWatcher } from "./desktop-device-cards";
+import { OnboardingCliPairing } from "../onboarding/onboarding-device-step";
+import {
+  PairingConnected,
+  PairingWaiting,
+  deviceFactRows,
+  deviceTargetId,
+  osLabel,
+  resolveSetupKeyStatus,
+} from "./device-pairing";
 
 const WEB: PlatformAdapter = {
   isDesktop: false,
@@ -39,9 +57,16 @@ const FACTS: DeviceFacts = {
   magpieChecked: true,
 };
 
-function render(node: React.ReactElement, facts?: DeviceFacts): string {
+function render(
+  node: React.ReactElement,
+  facts?: DeviceFacts,
+  entries: Array<[readonly unknown[], unknown]> = [],
+): string {
   const queryClient = createDefaultQueryClient();
   if (facts) queryClient.setQueryData(queryKeys.devices.facts(facts.nodeId), facts);
+  for (const [key, data] of entries) {
+    queryClient.setQueryData(key, data);
+  }
   return renderToStaticMarkup(
     React.createElement(CoreProvider, { platform: WEB, queryClient, autoConnectWorkspaceEvents: false, children: node }),
   );
@@ -130,5 +155,111 @@ describe("pairing feedback (TON-196)", () => {
       expect(html).not.toMatch(/#[0-9a-f]{3,6}/i);
     }
     expect(renderToStaticMarkup(<RelayIllustration />)).not.toMatch(/#[0-9a-f]{3,6}/i);
+  });
+
+  test("already-connected setup key resolves the dialog to the existing device instead of waiting (TON-334)", () => {
+    const pendingStatus: DeviceSetupKeyStatus = {
+      id: "sk-pending",
+      status: "pending",
+      expiresAt: "2026-12-21T20:00:00Z",
+    };
+    const alreadyStatus: DeviceSetupKeyStatus = {
+      id: "sk-existing",
+      status: "already_paired",
+      alreadyPaired: true,
+      nodeId: MAC.nodeId,
+      device: MAC,
+      expiresAt: "2026-12-21T20:00:00Z",
+    };
+    const pairedStatus: DeviceSetupKeyStatus = {
+      id: "sk-fresh",
+      status: "paired",
+      alreadyPaired: false,
+      nodeId: MAC.nodeId,
+      device: MAC,
+      expiresAt: "2026-12-21T20:00:00Z",
+    };
+
+    expect(resolveSetupKeyStatus(pendingStatus, [MAC])).toBeNull();
+    expect(resolveSetupKeyStatus({ ...pendingStatus, status: "expired" }, [MAC])).toBeNull();
+    expect(resolveSetupKeyStatus(alreadyStatus, [{ ...MAC, name: "Studio Mac Live" }])).toEqual({
+      device: { ...MAC, name: "Studio Mac Live" },
+      alreadyConnected: true,
+    });
+    expect(resolveSetupKeyStatus(pairedStatus, undefined)).toEqual({
+      device: MAC,
+      alreadyConnected: false,
+    });
+
+    // Pending key keeps showing "Waiting for your device…".
+    const waitingHtml = render(
+      <CliPairingWatcher open setupKeyId="sk-pending" fresh={null} onDone={() => undefined} onStartThread={() => undefined} />,
+      FACTS,
+      [[queryKeys.devices.setupKey("sk-pending"), pendingStatus]],
+    );
+    expect(waitingHtml).toContain('data-slot="pairing-waiting"');
+    expect(waitingHtml).toContain("Waiting for your device…");
+
+    // Resolved against an already-registered device: shows the existing-device copy + facts + actions.
+    const existingHtml = render(
+      <CliPairingWatcher open setupKeyId="sk-existing" fresh={null} onDone={() => undefined} onStartThread={() => undefined} />,
+      FACTS,
+      [
+        [queryKeys.devices.setupKey("sk-existing"), alreadyStatus],
+        [queryKeys.devices.list(), [MAC]],
+      ],
+    );
+    expect(existingHtml).toContain('data-slot="pairing-connected"');
+    expect(existingHtml).toContain('data-already-connected="true"');
+    expect(existingHtml).toContain("This computer is already connected as Studio Mac");
+    expect(existingHtml).toContain("macOS · Apple silicon");
+    expect(existingHtml).toContain("Claude Code, Codex");
+    expect(existingHtml).toContain("Start a thread on Studio Mac");
+    expect(existingHtml).toContain("Done");
+    expect(existingHtml).not.toContain("Waiting for your device…");
+
+    // Resolved against a newly paired device (--force, revoked node, or switched account): standard connected copy.
+    const freshHtml = render(
+      <CliPairingWatcher open setupKeyId="sk-fresh" fresh={null} onDone={() => undefined} onStartThread={() => undefined} />,
+      FACTS,
+      [[queryKeys.devices.setupKey("sk-fresh"), pairedStatus]],
+    );
+    expect(freshHtml).toContain("Studio Mac is connected");
+    expect(freshHtml).not.toContain("already connected");
+
+    // Onboarding CLI step covers both cases too: same-account already paired AND switched-account new pairing.
+    const onboardingWaitingHtml = render(
+      <OnboardingCliPairing device={null} setupKeyId="sk-pending" />,
+      FACTS,
+      [[queryKeys.devices.setupKey("sk-pending"), pendingStatus]],
+    );
+    expect(onboardingWaitingHtml).toContain("Waiting for your device…");
+
+    const onboardingExistingHtml = render(
+      <OnboardingCliPairing device={null} setupKeyId="sk-existing" />,
+      FACTS,
+      [
+        [queryKeys.devices.setupKey("sk-existing"), alreadyStatus],
+        [queryKeys.devices.list(), [MAC]],
+      ],
+    );
+    expect(onboardingExistingHtml).toContain("This computer is already connected as Studio Mac");
+    expect(onboardingExistingHtml).toContain('data-already-connected="true"');
+    expect(onboardingExistingHtml).not.toContain("Waiting for your device…");
+
+    const onboardingSwitchedHtml = render(
+      <OnboardingCliPairing device={null} setupKeyId="sk-fresh" />,
+      FACTS,
+      [[queryKeys.devices.setupKey("sk-fresh"), pairedStatus]],
+    );
+    expect(onboardingSwitchedHtml).toContain("Studio Mac is connected");
+    expect(onboardingSwitchedHtml).not.toContain("already connected");
+
+    // Realtime device.pairing event invalidates open setup-key status queries immediately.
+    const qc = createDefaultQueryClient();
+    qc.setQueryData(queryKeys.devices.setupKey("sk-pending"), pendingStatus);
+    expect(qc.getQueryState(queryKeys.devices.setupKey("sk-pending"))?.isInvalidated).toBe(false);
+    applyWorkspaceEventToQueryClient(qc, { type: "device.pairing" });
+    expect(qc.getQueryState(queryKeys.devices.setupKey("sk-pending"))?.isInvalidated).toBe(true);
   });
 });

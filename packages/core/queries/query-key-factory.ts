@@ -201,6 +201,8 @@ export const queryKeys = {
     list: () => ["devices", "list"] as const,
     pairings: () => ["devices", "pairings"] as const,
     facts: (nodeId: string) => ["devices", "facts", nodeId] as const,
+    setupKeys: () => ["devices", "setup-key"] as const,
+    setupKey: (id: string) => ["devices", "setup-key", id] as const,
   },
   environments: {
     all: ["environments"] as const,

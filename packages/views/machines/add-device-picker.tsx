@@ -96,7 +96,7 @@ export function AddDevicePicker({
   /** The Desktop step (download card on the web, "Add this Mac" in the app). */
   renderDesktop: (access: Access, close: () => void) => React.ReactNode;
   /** Waiting → connected (TON-196) under the Desktop and Command line steps. */
-  watcher: (access: Access, close: () => void, way: "desktop" | "cli") => React.ReactNode;
+  watcher: (access: Access, close: () => void, way: "desktop" | "cli", setupKeyId?: string | null) => React.ReactNode;
   /** "Start a thread on <device>" after a device connects. */
   onStartThread?: (device: PairedDevice) => void;
 }): React.JSX.Element {
@@ -173,7 +173,7 @@ export function AddDevicePicker({
                           {watcher(access, close, "desktop")}
                         </div>
                       ) : way === "cli" ? (
-                        <CliStep access={access} watcher={watcher(access, close, "cli")} />
+                        <CliStep access={access} renderWatcher={(setupKeyId) => watcher(access, close, "cli", setupKeyId)} />
                       ) : (
                         <SshStep access={access} onClose={close} onBack={back} onStartThread={onStartThread} />
                       )}
@@ -399,7 +399,13 @@ export function usePairCommand(access: Access) {
   return { command, key, error, renew, serverUrl };
 }
 
-function CliStep({ access, watcher }: { access: Access; watcher: React.ReactNode }): React.JSX.Element {
+function CliStep({
+  access,
+  renderWatcher,
+}: {
+  access: Access;
+  renderWatcher: (setupKeyId: string | null) => React.ReactNode;
+}): React.JSX.Element {
   const { command, key, error, renew, serverUrl } = usePairCommand(access);
   return (
     <>
@@ -412,7 +418,7 @@ function CliStep({ access, watcher }: { access: Access; watcher: React.ReactNode
       <p className="min-h-[1lh] text-micro text-muted-foreground-2 tabular-nums">
         {key ? `Single-use pair code, expires in ${minutesLeft(key.expiresAt)} min. No approval step.` : " "}
       </p>
-      {watcher}
+      {renderWatcher(key?.id ?? null)}
     </>
   );
 }

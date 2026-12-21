@@ -34,7 +34,7 @@ import {
 import { useNavigation } from "../navigation";
 import { CommandBox, usePairCommand } from "../machines/add-device-picker";
 import { DesktopDownloadCard } from "../machines/devices-section";
-import { PairingStatus, useNewDevice } from "../machines/device-pairing";
+import { PairingStatus, useNewDevice, useSetupKeyResolution } from "../machines/device-pairing";
 import { RelayIllustration } from "../machines/device-illustrations";
 import { openModelPicker } from "../model-picker/model-picker";
 import {
@@ -204,10 +204,13 @@ function DeviceFirst({ onConnected }: { onConnected: (d: PairedDevice) => void }
   const platform = usePlatform();
   const [way, setWay] = React.useState<"desktop" | "cli">("desktop");
   const fresh = useNewDevice(true, "personal");
-  const { command, error, renew } = usePairCommand("personal");
+  const { command, key, error, renew } = usePairCommand("personal");
+  const keyResolution = useSetupKeyResolution(way === "cli", key?.id);
+  const device = fresh ?? keyResolution?.device ?? null;
+  const alreadyConnected = !fresh && Boolean(keyResolution?.alreadyConnected);
   React.useEffect(() => {
-    if (fresh) onConnected(fresh);
-  }, [fresh, onConnected]);
+    if (device) onConnected(device);
+  }, [device, onConnected]);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <p className="text-caption text-muted-foreground-1">
@@ -245,7 +248,8 @@ function DeviceFirst({ onConnected }: { onConnected: (d: PairedDevice) => void }
         <CommandBox command={command} error={error} onRetry={renew} />
       )}
       <PairingStatus
-        device={fresh}
+        device={device}
+        alreadyConnected={alreadyConnected}
         waitingHelp={way === "desktop" ? "Sign in to the app; this computer shows up here." : "Run the command on the machine you want to add."}
       />
     </div>

@@ -224,7 +224,12 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Pri
 		writeError(w, http.StatusForbidden, "forbidden", "turn tokens may read the workspace and drive only their own thread and its crew; approvals, plans and questions need a human")
 		return p, false
 	case auth.PrincipalNode:
-		// Daemons talk over /ws/nodes; their tokens open no REST routes.
+		if r.Method == http.MethodPost &&
+			r.URL.Path == "/api/devices/setup-keys/redeem" &&
+			r.URL.EscapedPath() == "/api/devices/setup-keys/redeem" {
+			return p, true
+		}
+		// Daemons talk over /ws/nodes; their tokens open no other REST routes.
 		s.auditDenied(r, p, "node token on /api")
 		writeError(w, http.StatusForbidden, "forbidden", "node tokens cannot call the REST API")
 		return p, false

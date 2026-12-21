@@ -11,6 +11,7 @@ import {
   type DesktopArch,
   type DesktopDownload,
   type DesktopOS,
+  type PairedDevice,
   type PlatformDesktopConnection,
 } from "@ton618/core";
 import {
@@ -27,7 +28,13 @@ import { useNavigation } from "../navigation";
 import { resolveThisComputerView } from "./add-device-model";
 import { AddDevicePicker } from "./add-device-picker";
 import { DeviceInvites, useCanShareDevices, type DeviceAccess } from "./device-access-controls";
-import { PairingStatus, useDeviceSessionKey, useNewDevice, useStartThreadOnDevice } from "./device-pairing";
+import {
+  PairingStatus,
+  useDeviceSessionKey,
+  useNewDevice,
+  useSetupKeyResolution,
+  useStartThreadOnDevice,
+} from "./device-pairing";
 
 /** Desktop download for this browser: OS from the user agent, CPU refined by client hints. */
 function useDesktopDownload(): DesktopDownload | null {
@@ -279,29 +286,70 @@ export function AddDeviceDialog({
           <DesktopDownloadCard />
         )
       }
-      watcher={(access, close, way) => {
+      watcher={(access, close, way, setupKeyId) => {
         if (way === "desktop" && !desktop && fresh?.access === "personal" && access !== "personal") {
           return <ConfirmDesktopShare device={fresh} access={access} onClose={close} />;
+        }
+        const onStart = (device: PairedDevice) => {
+          close();
+          startThread(device);
+        };
+        if (way === "cli") {
+          return (
+            <CliPairingWatcher
+              open={open}
+              setupKeyId={setupKeyId ?? null}
+              fresh={fresh}
+              onDone={close}
+              onStartThread={onStart}
+            />
+          );
         }
         return (
           <PairingStatus
             device={fresh}
             waitingTitle={way === "desktop" && desktop ? "Waiting for a computer…" : undefined}
             waitingHelp={
-              way === "cli"
-                ? "Run the command on the machine you want to add."
-                : desktop
-                  ? "Add this computer above, or sign in to the app on another one."
-                  : "Open the app and sign in with this account."
+              desktop
+                ? "Add this computer above, or sign in to the app on another one."
+                : "Open the app and sign in with this account."
             }
             onDone={close}
-            onStartThread={(device) => {
-              close();
-              startThread(device);
-            }}
+            onStartThread={onStart}
           />
         );
       }}
+    />
+  );
+}
+
+/**
+ * Watches the Command line step: resolves either to a brand-new device (`fresh`) or to an
+ * already-registered device that redeemed the minted setup key (TON-334).
+ */
+export function CliPairingWatcher({
+  open,
+  setupKeyId,
+  fresh,
+  onDone,
+  onStartThread,
+}: {
+  open: boolean;
+  setupKeyId: string | null;
+  fresh: PairedDevice | null;
+  onDone?: () => void;
+  onStartThread?: (device: PairedDevice) => void;
+}): React.JSX.Element {
+  const keyResolution = useSetupKeyResolution(open, setupKeyId);
+  const device = fresh ?? keyResolution?.device ?? null;
+  const alreadyConnected = !fresh && Boolean(keyResolution?.alreadyConnected);
+  return (
+    <PairingStatus
+      device={device}
+      alreadyConnected={alreadyConnected}
+      waitingHelp="Run the command on the machine you want to add."
+      onDone={onDone}
+      onStartThread={onStartThread}
     />
   );
 }

@@ -11,7 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/google/uuid"
+
 	"github.com/SnowingFox/ton618/server/internal/config"
 )
 
@@ -26,15 +27,26 @@ import (
 // short-lived; only their sha256 is stored (in kv, so every server instance sees them).
 
 const (
-	setupKeyPrefix = "ton_dk_"
-	setupKeyTTL    = 15 * time.Minute
-	setupKeyKV     = "device-setup-key:"
+	setupKeyPrefix      = "ton_dk_"
+	setupKeyTTL         = 15 * time.Minute
+	setupKeyKV          = "device-setup-key:"
+	setupKeyStatusKV    = "device-setup-key-status:"
+	setupKeyResolvedTTL = 5 * time.Minute
+
+	setupKeyStatusPending       = "pending"
+	setupKeyStatusPaired        = "paired"
+	setupKeyStatusAlreadyPaired = "already_paired"
+	setupKeyStatusExpired       = "expired"
 )
 
-var errSetupKeyInvalid = errors.New("setup key is invalid, expired or already used")
+var (
+	errSetupKeyInvalid  = errors.New("setup key is invalid, expired or already used")
+	errSetupKeyMismatch = errors.New("setup key belongs to another workspace or user")
+)
 
 // setupKeyGrant is what a setup key stands for.
 type setupKeyGrant struct {
+	ID            string    `json:"id,omitempty"`
 	WorkspaceID   string    `json:"workspaceId"`
 	UserID        string    `json:"userId"`
 	Access        string    `json:"access"`
@@ -44,11 +56,25 @@ type setupKeyGrant struct {
 	ExpiresAt     time.Time `json:"expiresAt"`
 }
 
+// setupKeyStatus tracks whether a minted setup key is still waiting or resolved to a device
+// (newly paired or already registered, TON-334). Keyed by non-secret setupKeyGrant.ID.
+type setupKeyStatus struct {
+	ID          string    `json:"id"`
+	WorkspaceID string    `json:"workspaceId"`
+	UserID      string    `json:"userId"`
+	Status      string    `json:"status"`
+	NodeID      string    `json:"nodeId,omitempty"`
+	ExpiresAt   time.Time `json:"expiresAt"`
+}
+
 // mintSetupKey stores a fresh single-use key for grant and returns its plaintext.
 func (s *Server) mintSetupKey(ctx context.Context, grant setupKeyGrant) (string, error) {
 	secret, err := randomToken(24)
 	if err != nil {
 		return "", err
+	}
+	if grant.ID == "" {
+		grant.ID = uuid.NewString()
 	}
 	key := setupKeyPrefix + secret
 	// Old binaries do not understand invitation lists. They may consume
@@ -61,10 +87,37 @@ func (s *Server) mintSetupKey(ctx context.Context, grant setupKeyGrant) (string,
 	if err != nil {
 		return "", err
 	}
-	if err := s.kvValues().SetValue(ctx, setupKeyKV+sha256Hex(key), raw, time.Until(grant.ExpiresAt)); err != nil {
+	ttl := time.Until(grant.ExpiresAt)
+	if err := s.kvValues().SetValue(ctx, setupKeyKV+sha256Hex(key), raw, ttl); err != nil {
+		return "", err
+	}
+	if err := s.writeSetupKeyStatus(ctx, setupKeyStatus{
+		ID:          grant.ID,
+		WorkspaceID: grant.WorkspaceID,
+		UserID:      grant.UserID,
+		Status:      setupKeyStatusPending,
+		ExpiresAt:   grant.ExpiresAt,
+	}, ttl); err != nil {
+		_ = s.kvValues().DeleteValue(ctx, setupKeyKV+sha256Hex(key))
 		return "", err
 	}
 	return key, nil
+}
+
+// withSetupKeyLock serializes read-validate-delete operations on one setup key across server
+// instances (Redis TryLock) or within the process (setupKeyMu).
+func (s *Server) withSetupKeyLock(ctx context.Context, kvKey string, fn func() error) error {
+	if s.kv != nil {
+		tok, err := s.kv.TryLock(ctx, kvKey+":lock", 10*time.Second)
+		if err != nil {
+			return errSetupKeyInvalid
+		}
+		defer func() { _ = s.kv.Unlock(context.WithoutCancel(ctx), kvKey+":lock", tok) }()
+	} else {
+		s.setupKeyMu.Lock()
+		defer s.setupKeyMu.Unlock()
+	}
+	return fn()
 }
 
 // consumeSetupKey returns the grant of key and deletes it (single use). With a shared kv
@@ -75,30 +128,26 @@ func (s *Server) consumeSetupKey(ctx context.Context, key string) (setupKeyGrant
 		return setupKeyGrant{}, errSetupKeyInvalid
 	}
 	kvKey := setupKeyKV + sha256Hex(key)
-	if s.kv != nil {
-		tok, err := s.kv.TryLock(ctx, kvKey+":lock", 10*time.Second)
-		if err != nil {
-			return setupKeyGrant{}, errSetupKeyInvalid
-		}
-		defer func() { _ = s.kv.Unlock(context.WithoutCancel(ctx), kvKey+":lock", tok) }()
-	} else {
-		s.setupKeyMu.Lock()
-		defer s.setupKeyMu.Unlock()
-	}
-	values := s.kvValues()
-	raw, ok, err := values.GetValue(ctx, kvKey)
-	if err != nil || !ok {
-		return setupKeyGrant{}, errSetupKeyInvalid
-	}
-	if err := values.DeleteValue(ctx, kvKey); err != nil {
-		return setupKeyGrant{}, errSetupKeyInvalid
-	}
 	var grant setupKeyGrant
-	if err := json.Unmarshal(raw, &grant); err != nil || grant.UserID == "" || grant.WorkspaceID == "" {
-		return setupKeyGrant{}, errSetupKeyInvalid
-	}
-	if !time.Now().Before(grant.ExpiresAt) {
-		return setupKeyGrant{}, errSetupKeyInvalid
+	err := s.withSetupKeyLock(ctx, kvKey, func() error {
+		values := s.kvValues()
+		raw, ok, err := values.GetValue(ctx, kvKey)
+		if err != nil || !ok {
+			return errSetupKeyInvalid
+		}
+		if err := values.DeleteValue(ctx, kvKey); err != nil {
+			return errSetupKeyInvalid
+		}
+		if err := json.Unmarshal(raw, &grant); err != nil || grant.UserID == "" || grant.WorkspaceID == "" {
+			return errSetupKeyInvalid
+		}
+		if !time.Now().Before(grant.ExpiresAt) {
+			return errSetupKeyInvalid
+		}
+		return nil
+	})
+	if err != nil {
+		return setupKeyGrant{}, err
 	}
 	if grant.Selected {
 		grant.Access = "selected"
@@ -191,7 +240,7 @@ func (s *Server) serverURL(r *http.Request) string {
 	return origin
 }
 
-// POST /api/devices/setup-keys {access?} → {key, expiresAt, serverUrl, access}
+// POST /api/devices/setup-keys {access?} → {id, key, expiresAt, serverUrl, access}
 func (s *Server) handleCreateSetupKey(w http.ResponseWriter, r *http.Request) {
 	caller, ok := s.requireUser(w, r)
 	if !ok {
@@ -211,17 +260,7 @@ func (s *Server) handleCreateSetupKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	admin := isWorkspaceAdmin(caller)
-	wsID := s.callerWorkspaceID(r)
-	if wsID == "" {
-		wsID = caller.WorkspaceID
-	}
-	if wsID == "" {
-		wsID = s.workspaceID
-	}
-	userID := caller.UserID
-	if userID == "" && caller.Kind == auth.PrincipalLocalOwner {
-		userID = s.userID
-	}
+	wsID, userID := s.setupKeyCallerIdentity(r, caller)
 	if userID == "" {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "sign in to add a device")
 		return
@@ -230,6 +269,7 @@ func (s *Server) handleCreateSetupKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grant := setupKeyGrant{
+		ID:            uuid.NewString(),
 		MemberUserIDs: in.MemberUserIDs,
 		WorkspaceID:   wsID,
 		UserID:        userID,
@@ -242,7 +282,9 @@ func (s *Server) handleCreateSetupKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{
+		"id":        grant.ID,
 		"key":       key,
 		"access":    access,
 		"expiresAt": grant.ExpiresAt.Format(time.RFC3339),

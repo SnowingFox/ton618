@@ -18,10 +18,12 @@ import {
   deviceFactsPending,
   useComposerStore,
   useDeviceFacts,
+  useDeviceSetupKeyStatus,
   useDevices,
   useAuthMe,
   useWorkspaceStore,
   type DeviceFacts,
+  type DeviceSetupKeyStatus,
   type PairedDevice,
 } from "@ton618/core";
 import { Button, DotGridLoader, Skeleton, cn } from "@ton618/ui";
@@ -71,6 +73,72 @@ export function useNewDevice(
 
   if (!active || watch?.session !== session || !watch.freshId) return null;
   return devices?.find((d) => d.nodeId === watch.freshId && !d.revokedAt && d.ownerUserId === userId) ?? null;
+}
+
+export interface PairingResolution {
+  device: PairedDevice;
+  /** True when the setup key matched a computer already registered in this workspace (TON-334). */
+  alreadyConnected: boolean;
+}
+
+/** Pure derivation from a setup-key status response and the live device list. */
+export function resolveSetupKeyStatus(
+  statusData: DeviceSetupKeyStatus | undefined,
+  devices: ReadonlyArray<PairedDevice> | undefined,
+): PairingResolution | null {
+  if (!statusData) return null;
+  if (statusData.status !== "already_paired" && statusData.status !== "paired") {
+    return null;
+  }
+  const live = statusData.nodeId
+    ? devices?.find((d) => d.nodeId === statusData.nodeId && !d.revokedAt)
+    : undefined;
+  const device = live ?? statusData.device;
+  if (!device) return null;
+  return {
+    device,
+    alreadyConnected:
+      statusData.status === "already_paired" || Boolean(statusData.alreadyPaired),
+  };
+}
+
+/**
+ * Watches a minted setup key (`GET /api/devices/setup-keys/{id}`) so an already-paired computer
+ * that redeems it resolves the dialog instead of waiting forever (TON-334). Keeps the first
+ * resolved device across key renewals and prefers the live copy from `useDevices()` once listed.
+ */
+export function useSetupKeyResolution(
+  active: boolean,
+  setupKeyId: string | null | undefined,
+): PairingResolution | null {
+  const session = useDeviceSessionKey();
+  const [latched, setLatched] = React.useState<{ session: string; resolution: PairingResolution } | null>(null);
+  const activeLatched = latched?.session === session ? latched.resolution : null;
+  const statusQuery = useDeviceSetupKeyStatus(setupKeyId, {
+    enabled: active && Boolean(setupKeyId) && !activeLatched,
+  });
+  const current = active ? resolveSetupKeyStatus(statusQuery.data, undefined) : null;
+  const targetNodeId = activeLatched?.device.nodeId ?? current?.device.nodeId ?? null;
+  const devicesQuery = useDevices({ enabled: active && Boolean(targetNodeId) });
+
+  React.useEffect(() => {
+    if (!active) {
+      setLatched(null);
+    }
+  }, [active, session]);
+
+  React.useEffect(() => {
+    if (!active || activeLatched || !current) return;
+    setLatched({ session, resolution: current });
+  }, [active, activeLatched, current, session]);
+
+  const resolved = active ? (activeLatched ?? current) : null;
+  if (!resolved) return null;
+  const live = devicesQuery.data?.find((d) => d.nodeId === resolved.device.nodeId && !d.revokedAt);
+  return {
+    device: live ?? resolved.device,
+    alreadyConnected: resolved.alreadyConnected,
+  };
 }
 
 const AGENT_NAMES: Record<string, string> = {
@@ -190,6 +258,7 @@ export function PairingWaiting({
 /** "<name> is connected" with the device's facts and the two actions. */
 export function PairingConnected({
   device,
+  alreadyConnected = false,
   onStartThread,
   onDone,
   doneLabel = "Done",
@@ -197,6 +266,8 @@ export function PairingConnected({
   className,
 }: {
   device: PairedDevice;
+  /** The setup key resolved to a computer already registered in this workspace (TON-334). */
+  alreadyConnected?: boolean;
   /** Omit to hide "Start a thread on …" (onboarding continues instead). */
   onStartThread?: () => void;
   onDone?: () => void;
@@ -221,6 +292,7 @@ export function PairingConnected({
     <div
       data-slot="pairing-connected"
       data-online={online ? "true" : "false"}
+      data-already-connected={alreadyConnected ? "true" : undefined}
       role="status"
       aria-live="polite"
       className={cn("flex min-w-0 flex-col gap-3 rounded-lg border-[0.5px] border-border-2 px-3 py-3", className)}
@@ -235,7 +307,11 @@ export function PairingConnected({
         )}
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-caption font-medium text-foreground">
-            {online ? `${device.name} is connected` : `${device.name} was added`}
+            {alreadyConnected
+              ? `This computer is already connected as ${device.name}`
+              : online
+                ? `${device.name} is connected`
+                : `${device.name} was added`}
           </span>
           <span className="text-micro text-muted-foreground-2">
             {!online
@@ -298,6 +374,7 @@ export function useStartThreadOnDevice(navigate: (to: string) => void): (device:
 /** Waiting until `device` arrives, then Connected. One slot, so the panel only grows once. */
 export function PairingStatus({
   device,
+  alreadyConnected = false,
   waitingHelp,
   waitingTitle,
   onStartThread,
@@ -305,6 +382,7 @@ export function PairingStatus({
   doneLabel,
 }: {
   device: PairedDevice | null;
+  alreadyConnected?: boolean;
   waitingHelp: React.ReactNode;
   waitingTitle?: string;
   onStartThread?: (device: PairedDevice) => void;
@@ -315,6 +393,7 @@ export function PairingStatus({
     <div key="connected" className="ton-step-forward">
       <PairingConnected
         device={device}
+        alreadyConnected={alreadyConnected}
         onStartThread={onStartThread ? () => onStartThread(device) : undefined}
         onDone={onDone}
         doneLabel={doneLabel}
