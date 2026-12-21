@@ -481,6 +481,7 @@ func (s *Server) outcomeEvent(ctx context.Context, evType string, o protocol.Out
 	if evType != "outcome.deleted" {
 		cp := o
 		cp.CanManage = false // per-caller; clients refetch for it
+		cp.Links = nil       // Linked issues and threads may have a smaller audience.
 		ev.Outcome = &cp
 	}
 	if s.db == nil {

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import {
   CoreProvider,
+  createDefaultQueryClient,
   groupMessageReactions,
   queryKeys,
   useCore,
@@ -148,6 +149,7 @@ function Seed({ entries }: { entries: Array<[readonly unknown[], unknown]> }): n
 function renderWithProviders(
   element: React.ReactElement,
   entries: Array<[readonly unknown[], unknown]> = [],
+  queryClient?: ReturnType<typeof createDefaultQueryClient>,
 ): string {
   const seeded: Array<[readonly unknown[], unknown]> = [
     [queryKeys.auth.me(), VIEWER],
@@ -158,7 +160,7 @@ function renderWithProviders(
   return renderToStaticMarkup(
     <MemoryRouter>
       <WebNavigationProvider>
-        <CoreProvider platform={STUB_PLATFORM} autoConnectWorkspaceEvents={false}>
+        <CoreProvider platform={STUB_PLATFORM} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
           <TooltipProvider>
             <Seed entries={seeded} />
             {element}
@@ -186,7 +188,10 @@ describe("Workstreams v4 (TON-242)", () => {
     expect(html).toContain("Create workstream");
     expect(html).toContain('data-slot="workstream-preview"');
     expect(html).toContain("Untitled workstream");
-    expect(html).toContain("Private · only you");
+    expect(html).toContain("1 editor");
+    expect(html).toContain("Visibility unconfirmed");
+    expect(html).not.toContain("lucide-lock");
+    expect(html).not.toContain("Only you");
     expect(html).not.toContain("Custom · set it up from scratch");
     expect(html).not.toContain("Where it runs");
     expect(html).not.toContain("Start workstream");
@@ -195,7 +200,35 @@ describe("Workstreams v4 (TON-242)", () => {
     expect(html).toContain(`width:80px;height:80px;border-radius:${captainAvatarRadius(80)}px`);
   });
 
-  test("preview reflects a named project, selected runtime, and invited collaborators", () => {
+  test("workstream visibility follows changing workspace policy even with a single editor", () => {
+    const client = createDefaultQueryClient();
+    client.setQueryDefaults(queryKeys.bootstrap(), { enabled: false });
+    const render = (allowPrivateThreads: boolean | undefined, id = WS_ID) => {
+      client.setQueryData(queryKeys.bootstrap(), {
+        workspace: { id, allowPrivateThreads, defaultThreadVisibility: "workspace" },
+      });
+      return renderWithProviders(<Dialog open><NewWorkstreamForm /></Dialog>, [], client);
+    };
+    const restricted = render(true);
+    expect(restricted).toContain("Private to editors");
+    expect(restricted).toContain("lucide-lock");
+    const visible = render(false);
+    expect(visible).toContain("Workspace can view");
+    expect(visible).toContain("1 editor");
+    expect(visible).not.toContain("lucide-lock");
+    expect(visible).not.toContain("Only you");
+    for (const unknown of [render(undefined), render(true, "previous-workspace")]) {
+      expect(unknown).toContain("Visibility unconfirmed");
+      expect(unknown).not.toContain("lucide-lock");
+    }
+    client.clear();
+  });
+
+  test.each([
+    ["private", "Private to editors"],
+    ["workspace", "Workspace can view"],
+    ["unknown", "Visibility unconfirmed"],
+  ] as const)("inviting collaborators keeps %s visibility separate from the editor count", (visibility, label) => {
     const html = renderToStaticMarkup(
       <WorkstreamPreviewCanvas
         name="Release Ops"
@@ -204,6 +237,7 @@ describe("Workstreams v4 (TON-242)", () => {
         runtimeLabel="Build laptop"
         runtimeKind="device"
         projectName="Launch plan"
+        visibility={visibility}
         people={[
           { id: "u-ana", name: "Ana Ruiz" },
           { id: "u-ben", name: "Ben Okafor" },
@@ -214,7 +248,13 @@ describe("Workstreams v4 (TON-242)", () => {
     expect(html).toContain("Release Ops");
     expect(html).toContain("Launch plan");
     expect(html).toContain("Build laptop");
-    expect(html).toContain("Shared · 3 people");
+    expect(html).toContain(label);
+    expect(html.includes("lucide-lock")).toBe(visibility === "private");
+    expect(html).not.toContain("Shared · 3 people");
+    expect(html).toContain('class="ws-packet"');
+    expect(html.match(/class="ws-distribute"/g)).toHaveLength(3);
+    expect(html.match(/class="ws-task"/g)).toHaveLength(3);
+    expect(html).toContain("prefers-reduced-motion: no-preference");
     expect(html).toContain('data-slot="workstream-preview"');
   });
 

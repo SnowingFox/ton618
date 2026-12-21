@@ -1,41 +1,51 @@
 ---
 title: Projects
-description: A repository on a target with defaults for new threads, system instructions, an issue prefix and a machine environment.
+description: Add a Git URL without a device, connect a GitHub repository or use Git repository folders on a device.
 icon: Folder
 ---
 
-A **project** is a repository ton618 knows about: where it lives (a target and a directory, or a GitHub repository to clone), and the defaults every thread started in it inherits. Projects group threads in the sidebar, own [issues](/docs/agent/issues) under their prefix, and carry the [environment](/docs/workspace/environments) cloud machines boot with.
-
-Projects keep the order you give them; they never reorder because a thread became active.
+A **project** groups threads, [Issues](/docs/agent/issues) and defaults for working with a repository. A Git URL identifies the source. A device or Cloud sandbox provides the runtime. Projects keep the order you give them in the sidebar.
 
 ## Adding a project
 
-**Projects → New project** (or **+** next to a project group in the sidebar) opens on **GitHub**:
+Open **Projects → New project** or use **+** beside a project group in the sidebar.
 
 <Screenshot src="projects.webp" alt="The Projects page listing a project on this computer" />
 
-1. **Repository**: the repositories the ton618 GitHub App can reach, grouped by owner, with a private badge and the default branch. Search filters them. Nothing to install: the server reads them with the app's short-lived installation tokens.
-2. **Branch** and **Name** fill themselves in from the repository.
-3. **Runs on** defaults to **Cloud machine**: nothing is cloned when you add the project. Each thread's cloud machine checks the repository out under `/workspace/<name>` with a token scoped to that one repository. Pick a device or devbox instead to clone it there now (optional), into `~/.ton618/workbench/<owner>/<repo>` (see [Where repositories are cloned](#where-repositories-are-cloned)).
+### Git URL
 
-| State | What you see |
-| --- | --- |
-| GitHub not connected | One **Connect GitHub** button: authorize your account, then choose the repositories for the app on GitHub, and you come back to the list. |
-| A repository is missing | **Add repositories on GitHub** opens the installation settings; the list refreshes when you come back. |
+Paste an HTTPS clone URL from GitHub, GitLab or a self-hosted Git host, such as `https://git.example.com/team/api.git`. ton618 checks access as you type. Review the repository name and branch, then select **Create**. Choose Cloud or a device when you start a thread. You can register the project before pairing a device or choosing a folder.
 
-**Folder** is for code that already sits on a device or devbox: pick the device, then the folder on it. Tick several folders to make one project of them (see [Several folders](#several-folders)).
+- **Authentication required** — Follow the prompt to connect GitHub or save a [Git host token](#git-host-tokens). Keep credentials out of the URL.
+- **Repository missing or unreachable** — Check the host, repository path and your access. If the server blocks a private host, use a checkout on a device that can reach it.
+- **SSH URL** — Use HTTPS for the server access check and Cloud. A device with the right SSH key can use the SSH remote.
 
-| Field | Meaning |
-| --- | --- |
-| Repository / Folder | A GitHub repository (cloud-first), or a folder on a device. |
-| Runs on | **Cloud machine** (default for GitHub) or a device to clone onto. |
-| Name | Shown in the sidebar. Also the source of the issue prefix. |
-| Default harness | Claude Code, Codex or OpenCode for new threads. |
+{/* Add the Git URL access check and credential prompt here. */}
 
-A cloud project's README, commits, files, pull requests and GitHub issues come from GitHub through the app, so the project page works with no device online. When a device project's device is offline, the page says so and offers **Use a cloud machine**.
+### Git host tokens
+
+For GitLab or self-hosted Git, select the [workspace](/docs/account/teams#workspace-settings) in Settings and open **Integrations → GitLab & Self-Hosted Git**. Save an HTTPS token for the host. The server encrypts it per user. A successful repository check alone does not grant Cloud access.
+
+Enable **Allow in cloud machines** to let Cloud Git operations use a personal token. Account-wide tokens default to off. A verified GitLab project access token can be enabled automatically when no explicit choice is supplied. Check the saved entry for **Cloud machines**.
+
+The broker checks the project URL before returning the saved token. The token retains its original permissions and expiry, so prefer one limited to the repository and actions you need. Pushes require the acting user’s own token. In a multi-user workspace, reads can fall back to the project creator’s token only when the project allows sharing and that token is enabled for Cloud.
+
+### GitHub repository
+
+Choose **GitHub repository** to browse repositories the [GitHub App](/docs/integrations/github#the-github-app) can access. Search by name and check the suggested branch and project name. **Connect GitHub** authorizes the app. If a repository is missing, choose **Add repositories on GitHub** to grant access.
+
+For a Cloud project, the app can show the README, commits, files, pull requests and GitHub issues without a device online. The sandbox checks out the code under `/workspace/<name>` when a thread runs. See [Where repositories are cloned](#where-repositories-are-cloned) for device checkouts.
+
+### Folder on a machine
+
+Choose a device and browse to an existing Git checkout. You can navigate through ordinary directories, but only Git repository folders can be selected. The files stay in place. Choose [several folders](#several-folders) for work that spans repositories.
+
+### Project defaults
+
+The project name appears in the sidebar and supplies the Issue prefix. Choose a default harness for new threads and configure the [environment](/docs/workspace/environments) for Cloud.
 
 ```bash
-ton projects create --repo-url https://github.com/acme/api.git            # cloud project
+ton projects create --repo-url https://gitlab.com/acme/api.git            # no device needed
 ton projects create --name my-app --cwd ~/code/my-app --target my-laptop  # folder on a device
 ton projects create --name api --repo-url https://github.com/acme/api.git --target my-laptop --clone   # → ~/.ton618/workbench/acme/api
 ton projects create --name stack --folder ~/code/web --folder ~/code/api --target my-laptop            # one project, two folders
@@ -91,18 +101,18 @@ When ton618 clones a project's repository onto one of your own devices (a paired
 
 ## While a repository gets ready
 
-The first time a thread runs where the project isn't checked out yet, setting up the environment is part of that turn. It shows as one line under your message, in the same style as the turn's **Working** and **Ran 1 command** lines:
+Expand **Starting environment** under your message to follow each step live, including when a thread reuses a running sandbox.
 
 | Phase | What you see |
 | --- | --- |
-| Cloning | **Starting environment · Cloning acme/web 46%**, using git's own percentage when it reports one. Click the line to list the steps (clone, worktree, setup commands) as plain rows. |
-| Preparing | **Starting environment · Creating worktree** (or the current setup step) |
-| Ready | The line goes away and the turn carries on. Opening the turn's **Worked for …** shows **Set up environment 3.4s** with the steps that ran. |
-| Error | One line, such as *Couldn't clone acme/web: permission denied*, with one fix next to it: **Retry**, **Connect GitHub**, **Add repository access** or **Use a cloud machine** |
+| Cloning or fetching | The repository and current Git operation, with a percentage when Git reports one. |
+| Preparing | The current step, such as creating the worktree or running a setup command. |
+| Ready | The turn continues. Expand **Worked for …** to review completed steps and timing. |
+| Error | The failing step and a suggested action such as **Retry**, **Connect GitHub** or **Add repository access**. Keep the request ID for troubleshooting. |
 
 A new thread whose repository is still cloning shows the same line on its own until you send a message.
 
-The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. Private GitHub repositories clone with the ton618 GitHub App's short-lived token for that one repository, so the device needs no git login of its own.
+The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. For a private repository covered by the GitHub App, the initial clone can use a short-lived token for that repository.
 
 ## Project page
 
@@ -124,7 +134,7 @@ An optional shell command run when a new worktree is initialized, for example `b
 
 ## Defaults and captains
 
-Threads created in a project start with its harness, model and route unless you choose otherwise. A [captain](/docs/agent/bots) working in the project uses them for crew when its own crew settings leave them open.
+Threads created in a project start with its harness, model and route unless you choose otherwise. A [Captain](/docs/agent/bots) or [Workstream](/docs/agent/workstreams) uses those defaults for crew unless it has its own overrides.
 
 ## CLI
 

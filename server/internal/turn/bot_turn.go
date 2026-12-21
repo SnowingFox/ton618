@@ -200,6 +200,15 @@ func (c *Coordinator) prepareBotTurn(
 		Members:       people,
 		Sender:        senderName,
 	}
+	if protocol.IsWorkstream(thread) {
+		if store, ok := c.store.(interface {
+			WorkstreamIssueCode(context.Context, string, string) (string, error)
+		}); ok {
+			issueCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			in.WorkstreamIssueCode, _ = store.WorkstreamIssueCode(issueCtx, thread.WorkspaceID, thread.ID)
+			cancel()
+		}
+	}
 	in.Setup = c.loadBotSetup(ctx, thread)
 	checkout.applyTo(&in.Setup)
 

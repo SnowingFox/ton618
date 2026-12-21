@@ -71,10 +71,11 @@ ton wake list
 ton wake cancel <id>
 ```
 
-Wake-ups are at most 7 days out. While one is pending, the thread's last line reads
-**Waiting until 9:00 · Reminder you set** with a **Stop** button, and the thread shows the slower
-Waiting dot grid. When it fires, the transcript shows a quiet wake row (**Reminder you set ·
-2h ago**, **Scheduled · Daily PR sweep**, **Outcome check · PR required-CI p90**) above the turn it started.
+You can schedule a wake-up up to 7 days ahead. While a reminder is pending, the **Activity** pill above the composer shows **Waiting until…**. Open the pill and look under **Waiting** for the time and reason.
+
+If you can edit the thread, select **Stop** to cancel **all pending wake-ups for this thread**. To cancel just one, use `ton wake list` to find its ID, then run `ton wake cancel <id>`.
+
+When a wake-up fires, the transcript shows a row above the turn it started, such as **Reminder you set · 2h ago**, **Scheduled · Daily PR sweep** or **Outcome check · PR required-CI p90**.
 
 See the [CLI reference](/docs/cli/automations) for every flag.
 

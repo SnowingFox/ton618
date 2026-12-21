@@ -4,7 +4,7 @@ description: Personal and team workspaces, roles, invitations, private threads, 
 icon: UsersRound
 ---
 
-Everything in ton618 lives in a **workspace**: threads, captains, projects, issues, machines, keys and billing. A workspace is either **personal** (just you) or a **team** (shared threads, roles and invitations).
+**Personal** is a workspace. It uses the same [workspace settings](#workspace-settings) as every team workspace. Each workspace has its own projects, Captains, Workstreams, Issues and billing.
 
 ## Auth modes
 
@@ -13,7 +13,7 @@ Everything in ton618 lives in a **workspace**: threads, captains, projects, issu
 | `local` (default) | A single-user install on your own computer | The person at this computer is the owner. No sign-in; the CLI and apps use the [local secret](/docs/account/security#local-owner-and-the-local-secret). |
 | `jwt` | A shared or hosted server (`TON618_AUTH_MODE=jwt`) | Everyone signs in. |
 
-In `jwt` mode people sign in with **GitHub** or **Google**. New users get their own personal workspace and go through a short onboarding. The CLI signs in with `ton login` (browser) or `ton auth login` (GitHub); the desktop app signs in through the browser with either provider and comes back through the `ton618://` link.
+In `jwt` mode people sign in with **GitHub**, **Google**, or a configured **SSO (OIDC / OAuth2)** provider. New users get their own personal workspace and go through a short onboarding. The CLI signs in with `ton login` (browser) or `ton auth login` (GitHub); the desktop app signs in through the browser with any enabled provider and comes back through the `ton618://` link.
 
 ## Sign-in methods
 
@@ -21,9 +21,12 @@ In `jwt` mode people sign in with **GitHub** or **Google**. New users get their 
 | --- | --- |
 | **GitHub** | The [GitHub App](/docs/integrations/github#the-github-app) (it needs the *Email addresses: read* permission), or a standalone OAuth app (`TON618_GITHUB_CLIENT_ID`, `TON618_GITHUB_CLIENT_SECRET`). |
 | **Google** | `TON618_GOOGLE_CLIENT_ID` and `TON618_GOOGLE_CLIENT_SECRET` (OAuth web client, redirect URI `https://<host>/api/auth/google/callback`). |
+| **SSO (OIDC / OAuth2)** | `TON618_SSO_CLIENT_ID`, `TON618_SSO_CLIENT_SECRET`, and either `TON618_SSO_ISSUER` (e.g. `https://sso.example.com`) or explicit `TON618_SSO_AUTH_URL`, `TON618_SSO_TOKEN_URL`, and `TON618_SSO_USERINFO_URL` (redirect URI `https://<host>/api/auth/sso/callback`). Optional `TON618_SSO_NAME`, `TON618_SSO_JWKS_URL`, `TON618_SSO_SCOPES`, `TON618_SSO_PKCE`, `TON618_SSO_TRUST_EMAIL`, `TON618_SSO_ALLOWLIST` (e.g. `alice@example.com,@example.com`), `TON618_SSO_ALLOW_PRIVATE_NETWORK`, `TON618_SSO_ALLOWED_ORIGINS`, and claim overrides (`TON618_SSO_*_CLAIM`). |
 | **Email code** | Off on the hosted service. `TON618_EMAIL_SIGNIN` (`auto` by default) turns it on only with a real mail provider (Cloudflare Email, Resend or SMTP, `TON618_EMAIL_PROVIDER`); the `dev_log` fallback works only on a local server on your own computer. |
 
 The sign-in page shows only the methods the server offers. When it offers none, it says so and links here.
+
+With [generic SSO](/docs/get-started/self-host#generic-sso), your avatar syncs at sign-in when the provider returns a valid picture. If the server uses an SSO allowlist, your verified email must match an allowed address or domain.
 
 ### One account across GitHub and Google
 
@@ -46,7 +49,7 @@ Anyone can leave a workspace. When someone leaves or is removed, the API keys th
 
 ## Invite links
 
-**Settings → Workspace & Members → Invite link**: admins create a link to share in chat or anywhere else.
+In **Settings**, select the workspace and open **Workspace & Members → Invite link**. Admins can create a link to share with teammates.
 
 - Pick the role (*Member* or *Admin*), when it expires (1, 7 or 30 days; 7 by default) and, optionally, how many people may use it.
 - **Create link** copies it. The list shows each live link with its role, uses and expiry; **Copy** copies it again and **Revoke** stops it at once.
@@ -55,16 +58,24 @@ Anyone can leave a workspace. When someone leaves or is removed, the API keys th
 - The link's secret part is after `#`, so browsers never send it to a server and it doesn't show up in server logs. ton618 keeps only a hash of it, plus a copy sealed with the server's secret key so admins can copy the link again. Treat a link like a password: anyone who has it can ask to join until it expires, is used up or is revoked.
 - Accepting is rate-limited, and API keys can't create, list or use links.
 
-Creating a link turns a personal workspace into a team.
-
 ## Invitations
 
-**Settings → Workspace & Members → Invitations**: invite teammates by email address with the role you chose. When the server sends email, they get a link (`/invitations?invite=…`); either way they see the invitation when they sign in with that address. Sending an invitation turns a personal workspace into a team.
+In **Settings**, select the workspace and open **Workspace & Members → Invitations**. Choose a role and invite teammates by email. They see the invitation when they sign in with that address. If email is enabled, they also get a link (`/invitations?invite=…`).
 
 ## Private threads
 
-A team workspace has a **default thread visibility** (*Workspace* or *Private*) and a switch to **allow private threads** at all. Private threads are visible only to their creator, hidden even from admins. Change a thread's visibility from its menu.
+Each workspace can **allow private threads** and set the **default thread visibility** to *Workspace* or *Private*. A private thread is visible to its creator and anyone granted editor access. A workspace owner or admin role alone does not grant access. Change a thread’s visibility from its menu.
 
 ## Workspace settings
 
-**Settings → Workspace & Members** holds the workspace name, kind (personal or team), privacy defaults, members, invite links and invitations.
+Open **Settings**. At the top, **Account** appears next to the active workspace’s badge and name.
+
+- Choose **Account** to edit your profile, appearance, shortcuts or composer defaults.
+- From **Account**, select the workspace name to open its settings.
+- To switch workspaces, select the arrow beside the name and choose **Personal** or a team workspace.
+
+Integrations, [models](/docs/get-started/models), harnesses, members and [billing](/docs/account/billing) apply to the selected workspace. For example, check the workspace name before connecting a team’s GitHub App. Your role determines what you can change. Open **Workspace & Members** to manage the name, privacy defaults, members and invitations.
+
+**Search all settings** finds options in both your account and the selected workspace. On desktop, press `/` to focus the search field.
+
+{/* Show the active workspace beside Account and the open menu with Personal and a team workspace. */}

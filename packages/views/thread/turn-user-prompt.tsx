@@ -482,7 +482,7 @@ export function TurnUserPrompt({
           <div
             data-slot="user-message"
             onDoubleClick={readOnly ? undefined : startEditingUser}
-            className="max-w-full rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
+            className="max-w-full rounded-2xl bg-secondary/75 px-3 py-2 text-[12.5px] leading-[1.55] text-foreground"
           >
             {turn.attachments && turn.attachments.length > 0 && (
               <AttachmentThumbnails
@@ -521,7 +521,7 @@ export function TurnUserPrompt({
             className="mt-1 flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-within:opacity-100"
           >
             {timestampLabel && (
-              <span className="mr-1 text-[11.5px] text-muted-foreground-3 tabular-nums">
+              <span className="mr-1 text-[10.5px] text-muted-foreground-2 tabular-nums">
                 {timestampLabel}
               </span>
             )}
@@ -546,7 +546,7 @@ export function TurnUserPrompt({
               {copiedUser ? (
                 <Check className="size-[13px]" />
               ) : (
-                <Copy className="size-[13px]" />
+                <Copy className="size-3" />
               )}
             </Pressable>
             {!readOnly && (

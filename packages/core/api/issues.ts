@@ -45,6 +45,7 @@ export async function listIssuesReq(
           status: params.status,
           parentIssueId: params.parentIssueId,
           rootOnly: params.rootOnly,
+          ownedWorkstreams: params.ownedWorkstreams,
           threadId: params.threadId,
           assignee: params.assignee,
           mentions: params.mentions,

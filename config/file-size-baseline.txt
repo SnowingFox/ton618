@@ -19,7 +19,6 @@ apps/desktop/src/main/updater.ts 992
 apps/site/components/site/hero-app/app-window.tsx 755
 apps/site/components/site/mini-ui.tsx 657
 packages/core/protocol/targets.ts 663
-packages/core/queries/issues.ts 683
 packages/core/stores/thread-stream-store.test.ts 1495
 packages/ui/components/widgets/effort-slider.tsx 646
 packages/ui/icons/file-type-icons.tsx 676
@@ -36,13 +35,11 @@ packages/views/composer/attachment-intake.ts 682
 packages/views/composer/attachments.ts 690
 packages/views/composer/composer-attachments.tsx 666
 packages/views/home/home-page.tsx 904
-packages/views/issues/issues-page.tsx 772
 packages/views/machines/machine-detail-sheet.tsx 737
 packages/views/outcomes/outcome-action-card.tsx 827
 packages/views/outcomes/outcome-detail.tsx 940
 packages/views/projects/project-environment-tab.tsx 935
 packages/views/settings/mcp-settings.tsx 868
-packages/views/settings/signin-page.tsx 633
 packages/views/thread/cloud-footer.tsx 662
 packages/views/thread/inbound-message.tsx 669
 packages/views/thread/question-tray.tsx 768
@@ -84,7 +81,7 @@ server/internal/cloudsync/upload.go 623
 server/internal/config/config.go 716
 server/internal/connectors/lark.go 677
 server/internal/connectors/manager.go 746
-server/internal/db/repo_connectors.go 718
+server/internal/db/repo_connectors.go 689
 server/internal/db/repo_drive.go 857
 server/internal/db/repo_github.go 602
 server/internal/db/repo_quotas.go 788

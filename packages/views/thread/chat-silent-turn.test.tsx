@@ -261,7 +261,7 @@ describe("TON-317 silent AI emoji-only reactions", () => {
       />,
     );
     expect(liveHtml).toContain('data-slot="chat-captain"');
-    expect(liveHtml).toContain("Thinking");
+    expect(liveHtml).toContain("Working");
 
     const answeredHtml = renderChat(
       <TurnView

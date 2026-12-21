@@ -2,11 +2,9 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,6 +45,9 @@ func (s *Server) mountProductAuthRoutes(api chiRouter) {
 	// Google OAuth2 + PKCE
 	api.Get("/auth/google/login", s.handleGoogleLogin)
 	api.Get("/auth/google/callback", s.handleGoogleCallback)
+
+	// Generic OIDC / OAuth2 SSO (TON-312)
+	s.mountSSOAuthRoutes(api)
 
 	// Desktop (ton618://) & CLI (ton login) secure code exchange
 	api.Post("/auth/desktop/exchange", s.handleDesktopAuthExchange)
@@ -260,11 +261,9 @@ func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 		Return:       safeReturn(r.URL.Query().Get("return")),
 		RedirectURI:  redirectURI,
 		DesktopNonce: strings.TrimSpace(r.URL.Query().Get("desktop_nonce")),
-		BindHash:     s.bindOAuthBrowser(w, r, state, oauthStateTTL),
 	}
-	raw, _ := json.Marshal(st)
-	if err := s.kvValues().SetValue(ctx, kvGoogleOAuthPrefix+state, raw, oauthStateTTL); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+	if err := s.bindAndStoreOAuthState(ctx, w, r, kvGoogleOAuthPrefix+state, state, oauthStateTTL, func(h string) []byte { st.BindHash = h; b, _ := json.Marshal(st); return b }); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "sign-in is temporarily unavailable")
 		return
 	}
 	if r.URL.Query().Get("format") == "json" {
@@ -397,62 +396,9 @@ func (s *Server) findOrProvisionUserByIdentity(
 	githubID *int64,
 	githubLogin string,
 ) (protocol.User, string, error) {
-	email := strings.ToLower(strings.TrimSpace(rawEmail))
-	// Real provider flows never sign into, create or link a developer mock user.
-	if config.IsMockEmail(email) || strings.HasPrefix(provider, "mock_") {
-		return protocol.User{}, "", errMockEmailReserved
-	}
-
-	// 1. Lookup by exact external identity (provider + providerUserID).
-	if ident, err := s.db.GetUserIdentity(ctx, provider, providerUserID); err == nil {
-		u, err := s.db.GetUser(ctx, ident.UserID)
-		if err == nil && config.IsMockEmail(u.Email) {
-			return protocol.User{}, "", errMockEmailReserved
-		}
-		if err == nil {
-			_, _ = s.db.UpsertUserIdentity(ctx, db.UserIdentityRow{
-				UserID: u.ID, Provider: provider, ProviderUserID: providerUserID, Email: email,
-				Profile: map[string]any{"name": name, "avatarUrl": avatarURL, "login": githubLogin},
-			})
-			return u, s.resolveActiveWorkspaceForUser(ctx, u), nil
-		}
-	}
-
-	// 2. Lookup by verified email to unify GitHub / Google / Email into one account. Both
-	// sides must be verified: an existing account whose address was never verified could be
-	// a squatter's, and linking would hand them the real owner's sign-in.
-	if email != "" && emailVerified {
-		if u, err := s.db.GetUserByEmailGlobal(ctx, email); err == nil {
-			if u.EmailVerifiedAt == "" {
-				return protocol.User{}, "", errEmailInUse
-			}
-			_, _ = s.db.UpsertUserIdentity(ctx, db.UserIdentityRow{
-				UserID: u.ID, Provider: provider, ProviderUserID: providerUserID, Email: email,
-				Profile: map[string]any{"name": name, "avatarUrl": avatarURL, "login": githubLogin},
-			})
-			if githubID != nil && *githubID != 0 {
-				_, _ = s.db.LinkUserGitHub(ctx, u.ID, *githubID, githubLogin, name, email, avatarURL)
-			}
-			return u, s.resolveActiveWorkspaceForUser(ctx, u), nil
-		}
-	}
-
-	// 3. Provision a brand-new user with their own personal workspace & Free billing account.
-	u, ws, err := s.db.ProvisionUserWithPersonalWorkspace(ctx, db.ProvisionUserInput{
-		Email:           email,
-		Name:            name,
-		AvatarURL:       avatarURL,
-		EmailVerified:   emailVerified,
-		Provider:        provider,
-		ProviderUserID:  providerUserID,
-		ProviderProfile: map[string]any{"name": name, "avatarUrl": avatarURL, "login": githubLogin},
-		GitHubID:        githubID,
-		GitHubLogin:     githubLogin,
-	})
-	if err != nil {
-		return protocol.User{}, "", err
-	}
-	return u, ws.ID, nil
+	return s.findOrProvisionUserByScopedIdentity(
+		ctx, provider, "", providerUserID, "", "", rawEmail, name, avatarURL, emailVerified, githubID, githubLogin,
+	)
 }
 
 func (s *Server) resolveActiveWorkspaceForUser(ctx context.Context, u protocol.User) string {
@@ -489,14 +435,11 @@ type desktopAuthCodeRecord struct {
 	Nonce       string `json:"nonce"`
 }
 
-func randomHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
 func (s *Server) mintDesktopAuthRedirect(ctx context.Context, userID, workspaceID, nonce string) (string, error) {
-	code := randomHex(24)
+	code, err := secureRandomHex(24)
+	if err != nil {
+		return "", err
+	}
 	raw, _ := json.Marshal(desktopAuthCodeRecord{UserID: userID, WorkspaceID: workspaceID, Nonce: nonce})
 	if err := s.kvValues().SetValue(ctx, kvDesktopCodePrefix+code, raw, desktopCodeTTL); err != nil {
 		return "", err
@@ -595,7 +538,11 @@ func (s *Server) handleCLIAuthApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "state is required")
 		return
 	}
-	code := randomHex(24)
+	code, err := secureRandomHex(24)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not generate authorization code")
+		return
+	}
 	raw, _ := json.Marshal(cliAuthCodeRecord{UserID: p.UserID, WorkspaceID: wsID, State: state})
 	if err := s.kvValues().SetValue(r.Context(), kvCLICodePrefix+code, raw, cliCodeTTL); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -764,7 +711,10 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 			if err != nil {
 				continue
 			}
-			rawTok := randomHex(24)
+			rawTok, err := secureRandomHex(24)
+			if err != nil {
+				continue
+			}
 			inv, err := s.db.CreateWorkspaceInvitation(ctx, db.WorkspaceInvitationRow{
 				WorkspaceID:     wsID,
 				Email:           email,

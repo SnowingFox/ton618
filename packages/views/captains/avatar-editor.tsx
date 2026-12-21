@@ -1,18 +1,57 @@
 import * as React from "react";
-import { ImagePlus, Shuffle } from "lucide-react";
-import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
-import { Button, Popover, PopoverContent, PopoverTrigger, cn } from "@ton618/ui";
+import { Check, ImagePlus, Shuffle, Sparkles } from "lucide-react";
+import { newId, type CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
+import {
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  cn,
+} from "@ton618/ui";
 import {
   CAPTAIN_BACKGROUNDS,
   CaptainAvatar,
   captainAvatarRadius,
+  defaultCaptainAvatar,
 } from "./captain-avatar";
-import { PIXEL_FACES } from "./pixel-faces";
+import { PIXEL_FACE_GROUPS, getPixelFace } from "./pixel-faces";
 
-function pickOther<T>(items: readonly T[], current: (item: T) => boolean): T {
-  const pool = items.filter((item) => !current(item));
-  const from = pool.length > 0 ? pool : items;
-  return from[Math.floor(Math.random() * from.length)]!;
+function AvatarChoice({
+  label,
+  selected,
+  onClick,
+  children,
+}: {
+  label: string;
+  selected: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label={label}
+            aria-pressed={selected}
+            onClick={onClick}
+            className={cn(
+              "h-auto w-8 justify-self-center rounded-lg border-0 p-0 ring-offset-2 ring-offset-popover hover:ring-2 hover:ring-foreground/30 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/70",
+              selected && "ring-2 ring-foreground hover:ring-foreground",
+            )}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 /**
@@ -24,25 +63,27 @@ export function AvatarEditor({
   avatar,
   name,
   onChange,
+  onMatchName,
+  matchingName,
+  onBackgroundChange,
   size = 72,
 }: {
   avatar: CaptainAvatarValue;
   name: string;
   onChange: (next: CaptainAvatarValue) => void;
+  onMatchName?: () => void;
+  matchingName?: boolean;
+  onBackgroundChange?: (color: string) => void;
   /** Avatar size in px (80 in New Workstream, 72 in New Captain, 48 in settings header). */
   size?: number;
 }): React.JSX.Element {
   const background = avatar.background || CAPTAIN_BACKGROUNDS[0]!.value;
+  const selectedFace = avatar.kind === "pixel" ? getPixelFace(avatar.value) : undefined;
   const radius = captainAvatarRadius(size);
 
-  const shuffle = () => {
-    const face = pickOther(
-      PIXEL_FACES,
-      (f) => avatar.kind === "pixel" && avatar.value === f.id,
-    );
-    const bg = pickOther(CAPTAIN_BACKGROUNDS, (b) => b.value === avatar.background);
-    onChange({ kind: "pixel", value: face.id, background: bg.value });
-  };
+  const byName = { ...defaultCaptainAvatar(name), background };
+  const matches = matchingName ?? (avatar.kind === "pixel" && avatar.value === byName.value);
+  const shuffle = () => onChange({ ...defaultCaptainAvatar(newId()), background });
 
   return (
     <Popover>
@@ -63,70 +104,69 @@ export function AvatarEditor({
           <ImagePlus className="size-3" aria-hidden="true" />
         </span>
       </PopoverTrigger>
-      <PopoverContent align="center" className="w-80 gap-2 p-2 flat-overlay">
-        <div className="flex h-6 items-center justify-between gap-2 pl-1">
-          <span className="text-micro text-muted-foreground-2">Face</span>
-          <Button type="button" variant="ghost" size="xs" onClick={shuffle}>
+      <PopoverContent
+        align="center"
+        className="flat-overlay w-[358px] max-w-[calc(100vw-1rem)] max-h-[var(--available-height)] gap-4 overflow-y-auto p-3.5"
+      >
+        <div className="flex items-center justify-between border-b-[0.5px] border-border-1 pb-2">
+          <Button
+            type="button"
+            variant={matches ? "soft" : "ghost"}
+            size="sm"
+            aria-pressed={matches}
+            onClick={onMatchName ?? (() => onChange(byName))}
+          >
+            {matches ? <Check aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
+            Match name
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={shuffle}>
             <Shuffle aria-hidden="true" />
             Shuffle
           </Button>
         </div>
-        <div role="radiogroup" aria-label="Face" className="grid grid-cols-8 gap-1">
-          {PIXEL_FACES.map((face) => {
-            const selected = avatar.kind === "pixel" && avatar.value === face.id;
-            return (
-              <Button
-                key={face.id}
-                type="button"
-                variant="ghost"
-                role="radio"
-                aria-checked={selected}
-                title={face.label}
-                onClick={() =>
-                  onChange({ kind: "pixel", value: face.id, background })
-                }
-                className={cn(
-                  "h-auto aspect-square w-full p-0 rounded-md hover:bg-secondary",
-                  selected && "bg-secondary-hover ring-1 ring-ring/45",
-                )}
-              >
-                <CaptainAvatar
-                  avatar={{ kind: "pixel", value: face.id, background }}
-                  name={face.label}
-                  size={28}
-                />
-              </Button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-col gap-1.5 border-t-[0.5px] border-border-1 pt-2">
-          <span className="pl-1 text-micro text-muted-foreground-2">Background</span>
-          <div role="radiogroup" aria-label="Background" className="grid grid-cols-8 gap-1">
-            {CAPTAIN_BACKGROUNDS.map((bg) => {
-              const selected = avatar.background === bg.value;
-              return (
-                <Button
-                  key={bg.id}
-                  type="button"
-                  variant="ghost"
-                  role="radio"
-                  aria-checked={selected}
-                  title={bg.label}
-                  aria-label={bg.label}
-                  onClick={() => onChange({ ...avatar, background: bg.value })}
-                  className="h-6 w-full p-0 rounded-md hover:bg-secondary"
+        {PIXEL_FACE_GROUPS.map(({ label, faces }) => (
+          <div key={label} role="group" aria-label={label} className="flex flex-col gap-2">
+            <span className="px-1 text-caption font-medium">{label}</span>
+            <div className="grid grid-cols-8 gap-y-3 max-[368px]:grid-cols-4">
+              {faces.map((face) => (
+                <AvatarChoice
+                  key={face.id}
+                  label={face.label}
+                  selected={face === selectedFace}
+                  onClick={() => onChange({ kind: "pixel", value: face.id, background })}
                 >
-                  <span
-                    className={cn(
-                      "size-4 rounded-[4px] shadow-[inset_0_0_0_0.5px_oklch(0%_0_0/0.16)] transition-transform duration-150",
-                      selected && "ring-2 ring-foreground/60 ring-offset-1 ring-offset-popover",
-                    )}
-                    style={{ background: bg.value }}
+                  <CaptainAvatar
+                    avatar={{ kind: "pixel", value: face.id, background }}
+                    name={face.label}
+                    size={32}
                   />
-                </Button>
-              );
-            })}
+                </AvatarChoice>
+              ))}
+            </div>
+          </div>
+        ))}
+        <div
+          role="group"
+          aria-label="Background"
+          className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3"
+        >
+          <span className="px-1 text-caption font-medium">Background</span>
+          <div className="grid grid-cols-8 gap-y-3 max-[368px]:grid-cols-4">
+            {CAPTAIN_BACKGROUNDS.map((bg) => (
+              <AvatarChoice
+                key={bg.id}
+                label={bg.label}
+                selected={background === bg.value}
+                onClick={() => onBackgroundChange
+                  ? onBackgroundChange(bg.value)
+                  : onChange({ ...avatar, background: bg.value })
+                }
+              >
+                <span className="grid h-6 w-full place-items-center rounded-lg" style={{ background: bg.value }}>
+                  {background === bg.value && <Check className="size-3.5 text-white" aria-hidden="true" />}
+                </span>
+              </AvatarChoice>
+            ))}
           </div>
         </div>
       </PopoverContent>

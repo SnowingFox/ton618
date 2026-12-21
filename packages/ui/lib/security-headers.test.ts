@@ -18,6 +18,7 @@ describe("securityHeaders (INF-5)", () => {
   test("the full CSP is report-only and has no eval in production", () => {
     const ro = header(securityHeaders(), "Content-Security-Policy-Report-Only") ?? ""
     expect(ro).toContain("default-src 'self'")
+    expect(ro).toContain("img-src 'self' data: blob: https:")
     expect(ro).toContain("object-src 'none'")
     expect(ro).toContain("frame-ancestors 'none'")
     expect(ro).not.toContain("unsafe-eval")

@@ -1,5 +1,11 @@
 # ton618 project conventions
 
+## UI design philosophy
+
+- Keep surfaces flat and restrained. Section headers above cards and lists stay transparent at rest. Use spacing, quiet icons and muted metadata for hierarchy, with a light hover wash only on interactive headers.
+- Use one 0.5px hairline under the page header. Avoid stacked horizontal dividers. Give sidebar resize handles a generous invisible hit area without a second visible seam, and keep scrollbars unobtrusive.
+- Use an icon-only `+` with an accessible name for header create actions. Keep desktop controls, buttons and rows at 12–13px in normal weights. Reserve 16px for mobile touch inputs.
+
 ## UI
 
 - **No layout shift on load.** Any UI whose data loads asynchronously (thread detail, targets, git status, lists, footers, headers) renders a skeleton with the same footprint as the final content while loading. It never renders nothing and then pops in. Use `Skeleton` from `@ton618/ui`, sized to match the real element (height, rough width, gaps). Switching threads must not move the composer, the footer strip or the header. Example: `TargetFooterSkeleton` in `packages/views/thread/target-footer-popover.tsx`.

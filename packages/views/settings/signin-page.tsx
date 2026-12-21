@@ -17,8 +17,6 @@ import {
   BayerDitherCanvas,
   Button,
   DotGridLoader,
-  GitHubLogo,
-  GoogleLogo,
   IconTile,
   Input,
   Label,
@@ -30,6 +28,7 @@ import {
 } from "@ton618/ui";
 import { signInErrorMessage } from "./github-model";
 import { SIGNIN_DOCS_URL, providerSignInError, signInLayout } from "./signin-model";
+import { SignInOAuthButtons } from "./signin-oauth-buttons";
 import { MockSignInPanel } from "../devtool/mock-signin-panel";
 import { LocalDevSkip } from "./local-dev-skip";
 
@@ -105,11 +104,9 @@ export function SignInPage(): React.JSX.Element {
   };
 
   const layout = signInLayout(providers.data);
-  const hasGitHub = layout.github;
-  const hasGoogle = layout.google;
   const hasEmail = layout.email;
   const hasPassword = layout.password;
-  const hasOAuth = hasGitHub || hasGoogle;
+  const hasOAuth = layout.github || layout.google || layout.sso;
   const isDevLogEmail = layout.devLogNote;
 
   const handleSendCode = (e: React.FormEvent) => {
@@ -327,52 +324,16 @@ export function SignInPage(): React.JSX.Element {
             <NoSignInMethods />
           ) : (
             <div className="flex flex-col gap-5">
-              {/* OAuth providers */}
+              {/* OAuth & SSO providers */}
               {hasOAuth && step === "email" && (
-                <div className="flex flex-col gap-2">
-                  {hasGitHub && (
-                    <a
-                      href={api.githubLoginUrl(returnTo, desktopNonce)}
-                      onClick={
-                        inApp
-                          ? (e) => {
-                              e.preventDefault();
-                              void desktopAuth!.startBrowserSignIn();
-                            }
-                          : undefined
-                      }
-                      className={buttonVariants({
-                        variant: "outline",
-                        size: "lg",
-                        className: "w-full",
-                      })}
-                    >
-                      <GitHubLogo className="size-4" />
-                      <span>Continue with GitHub</span>
-                    </a>
-                  )}
-                  {hasGoogle && (
-                    <a
-                      href={api.googleLoginUrl(returnTo, desktopNonce)}
-                      onClick={
-                        inApp
-                          ? (e) => {
-                              e.preventDefault();
-                              void desktopAuth!.startBrowserSignIn();
-                            }
-                          : undefined
-                      }
-                      className={buttonVariants({
-                        variant: "outline",
-                        size: "lg",
-                        className: "w-full",
-                      })}
-                    >
-                      <GoogleLogo className="size-4" />
-                      <span>Continue with Google</span>
-                    </a>
-                  )}
-                </div>
+                <SignInOAuthButtons
+                  layout={layout}
+                  githubLoginUrl={api.githubLoginUrl(returnTo, desktopNonce)}
+                  googleLoginUrl={api.googleLoginUrl(returnTo, desktopNonce)}
+                  ssoLoginUrl={api.ssoLoginUrl(returnTo, desktopNonce)}
+                  inApp={inApp}
+                  onInAppSignIn={desktopAuth ? () => void desktopAuth.startBrowserSignIn() : undefined}
+                />
               )}
 
               {/* Divider */}
@@ -668,8 +629,8 @@ function NoSignInMethods(): React.JSX.Element {
         <div className="flex min-w-0 flex-col gap-1">
           <p className="text-label font-medium text-foreground">No sign-in methods yet</p>
           <p className="text-caption text-muted-foreground-2">
-            This server has neither GitHub nor Google sign-in turned on yet. Whoever runs it
-            adds a GitHub App or Google OAuth client to its configuration; the guide shows how.
+            This server has no sign-in methods turned on yet. Whoever runs it adds a GitHub App,
+            Google OAuth client, or SSO provider to its configuration; the guide shows how.
           </p>
         </div>
       </div>

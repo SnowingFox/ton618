@@ -211,7 +211,7 @@ func (d *DB) CreateIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 	before, err := scanIssue(tx.QueryRow(ctx, `
 		SELECT `+issueSelectCols+`
 		FROM issues
-		WHERE workspace_id = $1 AND (id = $2 OR UPPER(code) = UPPER($2))
+		WHERE workspace_id = $1 AND deleted_private_thread_id IS NULL AND (id = $2 OR UPPER(code) = UPPER($2))
 		ORDER BY (id = $2) DESC
 		LIMIT 1
 		FOR UPDATE
@@ -333,7 +333,7 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 	before, err := scanIssue(tx.QueryRow(ctx, `
 		SELECT `+issueSelectCols+`
 		FROM issues
-		WHERE workspace_id = $1 AND (id = $2 OR UPPER(code) = UPPER($2))
+		WHERE workspace_id = $1 AND deleted_private_thread_id IS NULL AND (id = $2 OR UPPER(code) = UPPER($2))
 		ORDER BY (id = $2) DESC
 		LIMIT 1
 		FOR UPDATE
@@ -354,17 +354,24 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 		return AnswerIssueAskResult{}, fmt.Errorf("load pending issue ask: %w", pendErr)
 	}
 
-	wantAskID := strings.TrimSpace(in.AskID)
-	if wantAskID != "" && (!hasPending || pending.ID != wantAskID) {
-		return AnswerIssueAskResult{}, ErrAskConflict
+	if !hasPending {
+		if before.Status != protocol.IssueStatusNeedsYou {
+			return AnswerIssueAskResult{}, ErrNoPendingAsk
+		}
+		pending, err = latestLegacyAskTx(ctx, tx, before)
+		if err != nil {
+			return AnswerIssueAskResult{}, err
+		}
 	}
-	if !hasPending && before.Status != protocol.IssueStatusNeedsYou {
-		return AnswerIssueAskResult{}, ErrNoPendingAsk
+	// Never let an omitted ID act as a wildcard, including on older clients.
+	// Both this check and the write happen under the issue lock used by CreateIssueAsk.
+	if want := strings.TrimSpace(in.AskID); want == "" || want != pending.ID {
+		return AnswerIssueAskResult{}, ErrAskConflict
 	}
 
 	now := time.Now().UTC()
 	actor := issueActorFromContext(ctx)
-	var resolvedAsk protocol.IssueAsk
+	resolvedAsk := pending
 	var restoredStatus protocol.IssueStatus
 
 	if hasPending {
@@ -380,28 +387,16 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 		`, pending.ID, answer, strings.TrimSpace(actor.ID), strings.TrimSpace(actor.Name), now); err != nil {
 			return AnswerIssueAskResult{}, fmt.Errorf("mark issue ask answered: %w", err)
 		}
-		resolvedAsk = pending
-		resolvedAsk.Status = protocol.IssueAskAnswered
-		resolvedAsk.Answer = answer
-		resolvedAsk.AnsweredByID = strings.TrimSpace(actor.ID)
-		resolvedAsk.AnsweredByName = strings.TrimSpace(actor.Name)
-		resolvedAsk.AnsweredAt = formatTS(now)
-		resolvedAsk.UpdatedAt = formatTS(now)
 		restoredStatus = resolvePreviousStatusTx(ctx, tx, before, pending.PreviousStatus)
 	} else {
-		// Legacy needs_you issue without a structured ask row: derive metadata from latest captain/crew comment.
-		if leg, ok := latestLegacyAskTx(ctx, tx, before.ID); ok {
-			resolvedAsk = leg
-		} else {
-			resolvedAsk = protocol.IssueAsk{IssueID: before.ID, Question: before.Title, Legacy: true}
-		}
-		resolvedAsk.Status = protocol.IssueAskAnswered
-		resolvedAsk.Answer = answer
-		resolvedAsk.AnsweredByID = strings.TrimSpace(actor.ID)
-		resolvedAsk.AnsweredByName = strings.TrimSpace(actor.Name)
-		resolvedAsk.AnsweredAt = formatTS(now)
 		restoredStatus = resolvePreviousStatusTx(ctx, tx, before, "")
 	}
+	resolvedAsk.Status = protocol.IssueAskAnswered
+	resolvedAsk.Answer = answer
+	resolvedAsk.AnsweredByID = strings.TrimSpace(actor.ID)
+	resolvedAsk.AnsweredByName = strings.TrimSpace(actor.Name)
+	resolvedAsk.AnsweredAt = formatTS(now)
+	resolvedAsk.UpdatedAt = formatTS(now)
 
 	updated := before
 	if before.Status != restoredStatus {

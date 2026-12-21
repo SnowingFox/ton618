@@ -147,6 +147,9 @@ func TestWorkstreamCreateMembersAndRuntime(t *testing.T) {
 	if !protocol.IsWorkstream(d.Thread) || d.RunOn != "cloud" || d.TargetID != db.CloudTargetID(ws) || d.Visibility != "private" {
 		t.Fatalf("created: kind=%q runOn=%q target=%q vis=%q", d.CaptainKind, d.RunOn, d.TargetID, d.Visibility)
 	}
+	if d.Issue == nil || d.Issue.Status != protocol.IssueStatusInProgress || d.Issue.Code == "" {
+		t.Fatalf("missing active tracker: %+v", d.Issue)
+	}
 	if d.Goal == "" || d.BotConfig == nil || d.BotConfig.ChatLayout != protocol.ChatLayoutChat || !d.CloudAvailable || !d.CanManageMembers {
 		t.Fatalf("detail: %+v", d)
 	}

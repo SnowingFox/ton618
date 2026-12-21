@@ -183,6 +183,15 @@ func (d *DB) RemoveIssueLink(ctx context.Context, issueID, linkID string) error 
 		return fmt.Errorf("remove issue link: %w", err)
 	}
 
+	if threadID != nil {
+		var primary bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM issues WHERE id=$1 AND workstream_id=$2)", issueID, *threadID).Scan(&primary); err != nil {
+			return err
+		}
+		if primary {
+			return ErrWorkstreamTracker
+		}
+	}
 	w := newIssueEventWriter(tx, issueActorFromContext(ctx), time.Now().UTC())
 	if err := w.emit(ctx, issueID, issueEventRec{
 		Kind: protocol.IssueEventUnlinked,

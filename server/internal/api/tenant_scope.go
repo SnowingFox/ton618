@@ -155,6 +155,11 @@ func (s *Server) canAccessThread(p auth.Principal, t protocol.Thread) bool {
 	if !s.inCallerWorkspace(p, t.WorkspaceID) {
 		return false
 	}
+	if t.Visibility == "private" && t.CreatedByUserID == "" {
+		// Preserve local legacy data only. A missing owner in a team is
+		// not permission to read, even for stale editors or turn tokens.
+		return !protocol.IsWorkstream(t) && t.WorkspaceID == db.DefaultWorkspaceID && p.Kind == auth.PrincipalLocalOwner
+	}
 	if p.Kind == auth.PrincipalTurn && p.ThreadID != "" && t.ID == p.ThreadID {
 		// A turn always reads its own thread, also when it acts for someone other than the
 		// thread's creator (a chat-started turn in a private captain's conversation, TON-134).
@@ -167,9 +172,6 @@ func (s *Server) canAccessThread(p auth.Principal, t protocol.Thread) bool {
 		return false // parent gone or unreadable: fail closed
 	}
 	if t.Visibility == "private" {
-		if t.CreatedByUserID == "" {
-			return true // legacy ownerless thread: nobody to hide it from
-		}
 		uid := s.principalUserID(p)
 		return uid == t.CreatedByUserID || isThreadEditor(t, uid)
 	}

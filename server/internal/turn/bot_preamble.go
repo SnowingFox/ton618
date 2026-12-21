@@ -16,15 +16,16 @@ type BotPreambleInput struct {
 	// Home is the bot's home folder on its target (absolute); empty when it couldn't be prepared.
 	Home string
 	// Cwd is where the session runs; existing captains keep their old cwd, new bots run in Home.
-	Cwd       string
-	Soul      string
-	Memory    string
+	Cwd    string
+	Soul   string
+	Memory string
 	// HasStructuredMemory is true when Memory holds the budgeted structured memory block from Postgres.
 	HasStructuredMemory bool
-	CrewRules string
-	Notes     string
+	CrewRules           string
+	Notes               string
 	// OpenIssues lists open tracked issues relevant to this bot or its project.
-	OpenIssues []protocol.Issue
+	OpenIssues          []protocol.Issue
+	WorkstreamIssueCode string
 	// Outcomes are the bot's open (or proposed) outcomes with live numbers (TON-169).
 	Outcomes []protocol.Outcome
 	// ActiveFlows lists the bot's active flows so every turn sees ongoing plans (TON-218).

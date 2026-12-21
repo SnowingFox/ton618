@@ -34,7 +34,7 @@ export const GRANTS_GROUP_COMMAND: HelpCommand = {
     },
   ],
   notes: [
-    'Alias: "grant". Machines never hold tokens: git asks the server, which checks grants.',
+    'Alias: "grant". In Cloud, the server checks grants before supplying GitHub credentials to git or gh at runtime.',
     'Machine, thread, project, and api_key principals accept id prefixes or names.',
   ],
 };

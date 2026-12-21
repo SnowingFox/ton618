@@ -104,6 +104,7 @@ const (
 
 // Issue represents a native tracked issue inside a workspace/project.
 type Issue struct {
+	WorkstreamID      string        `json:"workstreamId,omitempty"` // Only on a Workstream's primary tracking issue.
 	ID                string        `json:"id"`
 	WorkspaceID       string        `json:"workspaceId,omitempty"`
 	ProjectID         string        `json:"projectId,omitempty"`

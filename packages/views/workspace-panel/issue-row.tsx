@@ -1,6 +1,7 @@
 import { ThreadEntityChip } from "../entities";
 import * as React from "react";
-import { GitPullRequest } from "lucide-react";
+import { AppLink, workstreamRoutePath } from "../navigation";
+import { GitPullRequest, Workflow } from "lucide-react";
 import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
 import { Pressable, Skeleton, cn, toast } from "@ton618/ui";
 import {
@@ -25,11 +26,13 @@ import {
 } from "./issue-primitives";
 import { issueNeedsYouQuestion } from "./issue-detail/issue-ask-model";
 
+export type IssueRowBot = BotIdentity & { workstream?: boolean };
+
 export interface IssueRowContext {
   /** The captain that owns the panel (or null on the global Issues page). */
   bot: BotIdentity | null;
   /** Other captains by id, for issues owned by a different captain (Mentioned / global list). */
-  botsById?: ReadonlyMap<string, BotIdentity>;
+  botsById?: ReadonlyMap<string, IssueRowBot>;
   crew: CrewLookup;
   onOpenIssue: (issue: Issue) => void;
   /** Currently selected issue id or code (e.g. active split-pane on /issues). */
@@ -38,7 +41,7 @@ export interface IssueRowContext {
   prefetchByCode?: boolean;
 }
 
-function ownerBot(issue: Issue, ctx: IssueRowContext): BotIdentity | null {
+function ownerBot(issue: Issue, ctx: IssueRowContext): IssueRowBot | null {
   if (issue.captainId) {
     if (ctx.bot && issue.captainId === ctx.bot.id) return ctx.bot;
     return ctx.botsById?.get(issue.captainId) ?? ctx.bot;
@@ -178,17 +181,19 @@ function RemoteSubIssues({
   parent,
   ctx,
   depth,
+  showCode,
 }: {
   parent: Issue;
   ctx: IssueRowContext;
   depth: number;
+  showCode: boolean;
 }): React.JSX.Element {
   const query = useIssues({ parentIssueId: parent.id, limit: 100 });
   if (query.isLoading) {
     return (
       <div className="flex flex-col" aria-hidden="true">
         {Array.from({ length: Math.min(parent.subIssueCount ?? 1, 3) }, (_, i) => (
-          <div key={i} className="flex h-8 items-center gap-2 px-1.5" style={{ paddingLeft: 6 + depth * 16 }}>
+          <div key={i} className={cn("flex items-center gap-2 px-1.5", showCode ? "h-10 sm:h-11" : "h-8")} style={{ paddingLeft: 6 + depth * 16 }}>
             <Skeleton className="size-3.5 rounded-full" />
             <Skeleton className="h-3 w-1/2 rounded-[3px]" />
           </div>
@@ -207,7 +212,7 @@ function RemoteSubIssues({
   return (
     <>
       {kids.map((kid) => (
-        <IssueListRow key={kid.id} issue={kid} ctx={ctx} depth={depth} />
+        <IssueListRow key={kid.id} issue={kid} ctx={ctx} depth={depth} showCode={showCode} />
       ))}
     </>
   );
@@ -242,6 +247,9 @@ export function IssueListRow({
   const crewLink = crewAssigned
     ? (issue.links ?? []).find((l) => l.kind === "thread" && l.threadId === issue.assignedThreadId)
     : undefined;
+  const workstreamId = issue.workstreamId ?? (
+    bot?.workstream && bot.id === issue.captainId && issue.labels?.includes("workstream") ? bot.id : undefined
+  );
   const closed = isIssueClosed(issue);
   const needsYou = issueNeedsYou(issue);
   const askQuestion = issueNeedsYouQuestion(issue);
@@ -274,9 +282,12 @@ export function IssueListRow({
         className={cn(
           // Selection is a quiet background, like other lists; no border (TON-90). Keyboard focus
           // inside the row gets the same tint, only while it is focus-visible.
-          "group/iss flex gap-1.5 rounded-md px-1.5 transition-colors has-[:focus-visible]:bg-secondary/60",
-          askQuestion ? "items-start py-1.5" : "h-8 items-center",
-          selected ? "bg-secondary/70" : "hover:bg-secondary/50",
+          "group/iss flex gap-1.5 transition-colors",
+          showCode
+            ? "rounded px-2 duration-100 hover:bg-section has-[:focus-visible]:bg-section sm:gap-2"
+            : "rounded-md px-1.5 hover:bg-secondary/50 has-[:focus-visible]:bg-secondary/60",
+          askQuestion ? "items-start py-1.5" : showCode ? "h-10 items-center sm:h-11" : "h-8 items-center",
+          selected && (showCode ? "bg-section" : "bg-secondary/70"),
         )}
       >
         <span className={askQuestion ? "mt-px" : undefined}>
@@ -332,6 +343,17 @@ export function IssueListRow({
         </Pressable>
 
         <span className={cn("flex shrink-0 items-center gap-1.5", askQuestion && "h-5")}>
+          {workstreamId && (
+            <AppLink
+              to={workstreamRoutePath(workstreamId)}
+              title="Open Workstream chat"
+              aria-label={`Open Workstream for ${issue.code}`}
+              className={cn(PILL, "hover:border-border-3 hover:text-foreground")}
+            >
+              <Workflow className="size-3" aria-hidden="true" />
+              <span className="hidden sm:inline">Workstream</span>
+            </AppLink>
+          )}
           {progress.total > 0 && (
             <Pressable
               type="button"
@@ -344,7 +366,7 @@ export function IssueListRow({
                 expanded && "border-border-3 bg-secondary/60 text-foreground",
               )}
             >
-              <svg viewBox="0 0 12 12" className="size-3 shrink-0" aria-hidden="true">
+              <svg viewBox="0 0 12 12" className={cn("size-3 shrink-0", showCode && "max-sm:hidden")} aria-hidden="true">
                 <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2 1.6" />
               </svg>
               <span>
@@ -355,7 +377,7 @@ export function IssueListRow({
           )}
 
           {prs > 0 && (
-            <span className={PILL} title={`${prs} pull request${prs === 1 ? "" : "s"}`}>
+            <span className={cn(PILL, showCode && progress.total > 0 && "max-sm:hidden")} title={`${prs} pull request${prs === 1 ? "" : "s"}`}>
               <GitPullRequest className="size-3 text-purple" aria-hidden="true" />
               <span>{prs}</span>
             </span>
@@ -363,7 +385,7 @@ export function IssueListRow({
 
           <PriorityBars priority={issue.priority} className="mx-0.5" />
 
-          <span className="flex w-[36px] shrink-0 items-center justify-end gap-1">
+          <span className={cn("flex w-[36px] shrink-0 items-center justify-end gap-1", showCode && "max-sm:w-auto max-sm:empty:hidden")}>
             {crewAssigned && issue.assignedThreadId && (
               <ThreadEntityChip
                 variant="icon"
@@ -402,7 +424,7 @@ export function IssueListRow({
                 ))}
               </div>
             ) : (
-              <RemoteSubIssues parent={issue} ctx={ctx} depth={depth + 1} />
+              <RemoteSubIssues parent={issue} ctx={ctx} depth={depth + 1} showCode={showCode} />
             ))}
         </CollapsibleGroup>
       )}
@@ -410,9 +432,9 @@ export function IssueListRow({
   );
 }
 
-export function IssueListRowSkeleton(): React.JSX.Element {
+export function IssueListRowSkeleton({ fullPage = false }: { fullPage?: boolean } = {}): React.JSX.Element {
   return (
-    <div className="flex h-8 items-center gap-2 px-1.5" aria-hidden="true">
+    <div className={cn("flex items-center gap-2", fullPage ? "h-10 px-2 sm:h-11" : "h-8 px-1.5")} aria-hidden="true">
       <Skeleton className="size-3.5 rounded-full" />
       <Skeleton className="h-3 flex-1 rounded-[3px]" />
       <Skeleton className="h-3 w-3.5 rounded-[2px]" />

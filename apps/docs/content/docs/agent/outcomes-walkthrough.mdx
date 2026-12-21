@@ -4,17 +4,17 @@ description: Create, approve and run one outcome from a single approval card.
 icon: Footprints
 ---
 
-This walkthrough uses a mock outcome for a release team. The captain researches a measurable goal, proposes the complete decision, runs the approved plan and reports evidence. See the [Outcomes reference](/docs/agent/outcomes) for the full lifecycle.
+In this example, a release team uses a [Workstream](/docs/agent/workstreams) to keep CI fast. Its [tracking Issue](/docs/agent/issues#workstream-tracking) shows progress and its ongoing Outcome records CI time. The captain researches a measurable goal, proposes the complete decision, runs the approved plan and reports evidence. See the [Outcomes reference](/docs/agent/outcomes) for the full lifecycle.
 
 <Steps>
 <Step>
 
 ### State the goal
 
-Tell a captain what number should move, or open **Captains → Outcomes → New outcome**. Write the goal in your own words. The captain chooses the metric and measures a baseline with a consistent method.
+Ask in the Workstream room. For a personal Captain, you can also open **Captains → Outcomes → New outcome**. Write the goal in your own words. The captain chooses the metric and measures a baseline with a consistent method.
 
 ```text
-Keep required CI under five minutes and keep it there.
+Keep the 90th percentile of required CI runs below five minutes. Check daily.
 ```
 
 </Step>
@@ -57,10 +57,11 @@ When a one-time outcome reaches its target, the captain writes an acceptance rep
 
 ```bash
 ton outcomes propose --metric 'PR required-CI p90' --unit min \
-  --direction lower --baseline 7.9 --target 5 \
+  --direction lower --baseline 7.9 --target 5 --kind ongoing --cadence daily \
   --budget-tiers '20:Pilot,60:Full:suggested,150:Extended' \
   --machine cloud:medium --proof 'p90 over 14 days, n>=30'
 ton outcomes approve OC-1 --tier 2
 ton outcomes set-tasks OC-1 --task 'cache:Cache dependencies:-1.5 min:30'
-ton outcomes complete OC-1 --report 'p90 4.8 min over 14 days' --evidence reports/ci.md
+ton outcomes measure OC-1 4.8 --note 'p90 over 14 days, 48 required runs'
+ton outcomes readings OC-1
 ```

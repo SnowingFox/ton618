@@ -1,12 +1,22 @@
 ---
 title: Issues
-description: The native ton618 issue tracker your captains and crew file into, with statuses, sub-issues, comments, mentions and GitHub import.
+description: Track Workstreams and crew tasks with native Issues, statuses, sub-issues, comments, mentions and GitHub import.
 icon: CircleDot
 ---
 
 ton618 has its own issue tracker, separate from GitHub Issues. Captains file each piece of work as an issue and assign it to the crew thread doing it, so the tracker doubles as a live record of what the fleet is doing and what is waiting on you.
 
 When you (or a captain) say "issue" in ton618, it means these. GitHub Issues come in only when you [import](#importing-from-github) them or a [connector](/docs/integrations/github#issue-and-pr-mentions) routes a mention.
+
+## Workstream tracking
+
+Creating a [Workstream](/docs/agent/workstreams#track-a-workstream) automatically creates a native Issue labeled `workstream`, even if you start solo. Its status appears on `/workstreams`. Select its code to open the same record, comments and activity in `/issues`. To open the room from Issues, select the **Workstream** badge on the tracking Issue’s row.
+
+A migration might have one tracking Issue and separate crew Issues for the client changes and rollback tests. The Issue for a crew PR can be `in_review` while the migration is still `in_progress`. A [Flow](/docs/cli/flows) shows which steps depend on each other. An optional [Outcome](/docs/agent/outcomes) shows whether the migration met its target.
+
+For [older rooms](/docs/agent/workstreams#older-rooms-after-an-upgrade), the server creates a new tracking Issue in the background. Existing Issues keep their labels and links. Adding the `workstream` label or linking an Issue to the room does not make it the tracking Issue.
+
+Removing a project leaves the Workstream and its tracking history intact. Permanently deleting a private Workstream moves its Issue history into a private archive that does not appear in the Issues or Workstreams lists.
 
 ## Codes
 
@@ -25,7 +35,7 @@ Codes, full ids and unique id prefixes all work wherever an issue is expected.
 | `cancelled` | Dropped |
 | `needs_you` | Blocked on the owner: a decision, an approval or access |
 
-The `open` filter means the first three plus `needs_you`. Separately from the status, an open issue is flagged **needs you** whenever its assigned thread is waiting on an approval, a question or a plan.
+A Workstream can move from `todo` to `in_progress`, then `in_review` and `done`. Use `needs_you` when a decision blocks progress. The `open` filter excludes `done` and `cancelled`. Separately from the status, an open issue is flagged **needs you** whenever its assigned thread is waiting on an approval, a question or a plan.
 
 ### Automatic transitions
 
@@ -47,15 +57,22 @@ ton issues ask TON-12 \
   --context 'Needed before registering callback URLs.'
 ```
 
-Creating an ask sets the issue to `needs_you` and wakes the owner safely. Selecting an option or submitting free text answers the active ask, records the answer in the activity timeline and wakes the assigned thread. A stale answer cannot wake a different ask. Use `ton issues show` or `ton issues events` to inspect the question and answer.
+Creating an ask sets the Issue to `needs_you`. Choose an option or enter a reply. The Issue’s activity timeline records the answer. You can also review the question and answer with `ton issues show` or `ton issues events`.
 
-Moving to `done` is explicit: the captain or you run `ton issues update TON-12 --status done` once the PR merges.
+- If a captain or crew thread asked, only that thread can wake.
+- If a person or the system asked, ton618 tries the assigned thread first, then the Issue’s owning captain.
+
+Only unarchived threads you can write to are eligible. Captains also need automatic wake-ups enabled. If no thread qualifies, the answer stays on the Issue without waking a thread.
+
+If the question changes, refresh the Issue and read the current question before replying. The server rejects an answer sent with an outdated question ID. Older questions based on comments may lack that ID.
+
+When the work is accepted, you or the captain can mark the Issue `done` with `ton issues update TON-12 --status done`.
 
 ## Fields
 
 - **Priority**: `urgent`, `high`, `normal`, `low`.
 - **Sub-issues**: any issue can have a parent (`--parent TON-12`); the parent shows sub-issue progress.
-- **Assignee**: a thread. Its captain owns the issue.
+- **Assignee** identifies the thread responsible for the work. The tracking Issue stays assigned to its Workstream.
 - **Due date**, **labels**, and **links** to threads and pull requests.
 - **Description** in markdown.
 
@@ -71,8 +88,15 @@ Every change is recorded: created, status, priority, assignee, title, descriptio
 
 ## The Issues page
 
-`/issues` lists issues grouped by status (toggle *Group by status*), with scopes **For you**, **Assigned to me**, **Created by me**, **Mentioned** and **All**, and filters for status, priority and label. Opening an issue shows it as a tab in the workspace panel, where you can edit every field, change the owning captain and comment.
+On `/issues`, select **+** beside **Search** in the header to open **New issue**. You can also press `C` when you’re outside an editor or input field.
 
+Enter a title. You can add a description, choose a project or change the default **Todo** status and **Normal** priority. Select **Create** or press `Cmd+Enter` or `Ctrl+Enter` to submit. To close the dialog without creating an Issue, press `Escape` or select **×**.
+
+Use **Search** to find an Issue by code, title, label or pending question. Switch between **For you**, **Assigned to me**, **Created by me**, **Mentioned** and **All**. Beside the tabs, **Filter** narrows the list by status, priority or label. **Display options** lets you group by status and show sub-issues.
+
+Open an Issue in the workspace panel to review its links and history, comment or edit fields you have permission to change.
+
+{/* Show the header controls, scope tabs and a Workstream tracking Issue alongside crew Issues. */}
 <Screenshot src="issues.webp" alt="The Issues page: For you, grouped into Needs you, In progress and In review, with sub-issue progress and the captain on each" />
 
 ## Importing from GitHub

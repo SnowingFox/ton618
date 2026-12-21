@@ -27,7 +27,7 @@ const (
 	hstsValue          = "max-age=31536000; includeSubDomains"
 	cspFrameAncestors  = "frame-ancestors 'none'"
 	cspReportOnlyValue = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
-		"img-src 'self' data: blob: https://avatars.githubusercontent.com https://*.googleusercontent.com; " +
+		"img-src 'self' data: blob: https:; " +
 		"font-src 'self' data:; connect-src 'self'; media-src 'self' blob: data:; worker-src 'self' blob:; " +
 		"frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )

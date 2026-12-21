@@ -157,6 +157,8 @@ export interface DeletedGitHubApp {
 export interface AuthProviders {
   github: boolean;
   google?: boolean;
+  sso?: boolean;
+  ssoName?: string;
   email?: boolean;
   emailProvider?: string;
   /** This server sends email, so an email invitation reaches the person (TON-197). */

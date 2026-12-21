@@ -516,7 +516,7 @@ function MessageFromLine({
     message.kind === "thread" && !captain ? message.threadId : undefined,
     message.kind === "thread" && !captain ? message.threadCode : undefined,
   );
-  const chipClass = "mx-0 text-[12px]";
+  const chipClass = "relative mx-0 text-[12px] before:absolute before:-inset-y-0.5 before:inset-x-0";
   const senderLink =
     "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-sm text-muted-foreground-1 underline decoration-border-3 underline-offset-[3px] outline-none transition-colors hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-1 focus-visible:ring-ring/40";
 
@@ -622,13 +622,13 @@ function MessageFromLine({
     </>
   );
   const stamp = timestamp ? (
-    <span className="ml-1 shrink-0 text-[11.5px] leading-5 text-muted-foreground-3 tabular-nums">{timestamp}</span>
+    <span className="shrink-0 text-[10.5px] leading-5 text-muted-foreground-2 tabular-nums">{timestamp}</span>
   ) : null;
   return (
     <span
       data-slot="inbound-message-from"
       data-sender={captain ? "captain" : message.kind}
-      className="flex min-w-0 max-w-full items-center justify-end gap-x-1.5 pr-1 text-[12px] leading-5 whitespace-nowrap text-muted-foreground-2"
+      className="flex min-w-0 max-w-full items-center justify-end gap-x-1 pr-1 text-micro leading-5 whitespace-nowrap text-muted-foreground-2"
     >
       {!carried && section ? (
         // No sender card (a timer, a schedule, a connector, a captain): the lead opens one

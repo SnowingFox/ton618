@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,9 +15,10 @@ import (
 
 // IssueFilter configures ListIssues filtering.
 type IssueFilter struct {
-	WorkspaceID string
-	ProjectID   string
-	CaptainID   string
+	OwnedWorkstreams bool
+	WorkspaceID      string
+	ProjectID        string
+	CaptainID        string
 	// Status is a canonical status or "open" (needs_you | todo | in_progress | in_review).
 	// needs_you also matches open issues whose assigned thread waits on the owner
 	// (awaiting approval, a question or a plan decision), mirroring Issue.NeedsYou.
@@ -44,11 +46,11 @@ type IssueFilter struct {
 
 const issueSelectCols = `id, workspace_id, project_id, captain_id, code, number,
 	title, description, status, priority, parent_issue_id, assigned_thread_id,
-	labels, github_issue_url, github_issue_number, due_at, created_at, updated_at`
+	labels, github_issue_url, github_issue_number, due_at, created_at, updated_at, COALESCE(workstream_id, '')`
 
 const issueSelectColsAliased = `i.id, i.workspace_id, i.project_id, i.captain_id, i.code, i.number,
 	i.title, i.description, i.status, i.priority, i.parent_issue_id, i.assigned_thread_id,
-	i.labels, i.github_issue_url, i.github_issue_number, i.due_at, i.created_at, i.updated_at`
+	i.labels, i.github_issue_url, i.github_issue_number, i.due_at, i.created_at, i.updated_at, COALESCE(i.workstream_id, '')`
 
 // awaitingOwnerThreadStatuses are the thread statuses in which an assigned crew thread waits
 // on the owner, which makes its open issue read as needing you.
@@ -78,9 +80,18 @@ func scanIssue(row pgx.Row) (protocol.Issue, error) {
 	err := row.Scan(
 		&iss.ID, &iss.WorkspaceID, &projectID, &captainID, &iss.Code, &iss.Number,
 		&iss.Title, &iss.Description, &status, &priority, &parentIssueID, &assignedThreadID,
-		&rawLabels, &iss.GitHubIssueURL, &iss.GitHubIssueNumber, &dueAt, &createdAt, &updatedAt,
+		&rawLabels, &iss.GitHubIssueURL, &iss.GitHubIssueNumber, &dueAt, &createdAt, &updatedAt, &iss.WorkstreamID,
 	)
 	if err != nil {
+		var state interface{ SQLState() string }
+		if errors.As(err, &state) {
+			switch state.SQLState() {
+			case "PT409":
+				return protocol.Issue{}, ErrConflict
+			case "PT404":
+				return protocol.Issue{}, ErrNotFound
+			}
+		}
 		return protocol.Issue{}, err
 	}
 	iss.DueAt = formatIssueDue(dueAt)
@@ -132,7 +143,7 @@ func (d *DB) GetIssue(ctx context.Context, workspaceID, idOrCode string) (protoc
 	iss, err := scanIssue(d.pool.QueryRow(ctx, `
 		SELECT `+issueSelectCols+`
 		FROM issues
-		WHERE workspace_id = $1 AND (id = $2 OR UPPER(code) = UPPER($2))
+		WHERE workspace_id = $1 AND deleted_private_thread_id IS NULL AND (id = $2 OR UPPER(code) = UPPER($2))
 		ORDER BY (id = $2) DESC
 		LIMIT 1
 	`, workspaceID, idOrCode))
@@ -188,7 +199,7 @@ func (d *DB) listDirectSubIssues(ctx context.Context, workspaceID, parentIssueID
 	rows, err := d.pool.Query(ctx, `
 		SELECT `+issueSelectColsAliased+`
 		FROM issues i
-		WHERE i.workspace_id = $1 AND i.parent_issue_id = $2
+		WHERE i.workspace_id = $1 AND i.parent_issue_id = $2 AND i.deleted_private_thread_id IS NULL
 		ORDER BY i.created_at ASC, i.number ASC, i.id ASC
 		LIMIT 500
 	`, workspaceID, parentIssueID)
@@ -236,6 +247,21 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 		return fmt.Sprintf("$%d", len(args))
 	}
 
+	if f.OwnedWorkstreams {
+		// Use the exact same active thread window as the fleet, before
+		// applying issue pagination. Recent unrelated issues cannot evict a room.
+		threads, err := d.ListThreads(ctx, ThreadFilter{WorkspaceID: f.WorkspaceID, ViewerUserID: f.ViewerUserID, Limit: 500})
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0)
+		for _, th := range threads {
+			if protocol.IsWorkstream(th) && f.ViewerUserID != "" && th.CreatedByUserID == f.ViewerUserID {
+				ids = append(ids, th.ID)
+			}
+		}
+		conds = append(conds, "i.workstream_id = ANY("+addArg(ids)+")")
+	}
 	if pid := strings.TrimSpace(f.ProjectID); pid != "" {
 		conds = append(conds, "i.project_id = "+addArg(pid))
 	}
@@ -375,14 +401,13 @@ func (d *DB) hydrateIssues(ctx context.Context, issues []protocol.Issue) error {
 		return fmt.Errorf("iterate issue links: %w", err)
 	}
 
+	// A private child may have a public parent. Count it only for viewers
+	// who can see that child, including when the child is a Workstream.
+	args := []any{ids}
+	clause := issueViewerSQL(ctx, &args)
 	subRows, err := d.pool.Query(ctx, `
-		SELECT parent_issue_id,
-			COUNT(*)::int,
-			COUNT(*) FILTER (WHERE status = 'done')::int
-		FROM issues
-		WHERE parent_issue_id = ANY($1)
-		GROUP BY parent_issue_id
-	`, ids)
+        SELECT i.parent_issue_id, COUNT(*)::int, COUNT(*) FILTER (WHERE i.status = 'done')::int
+        FROM issues i WHERE i.parent_issue_id = ANY($1) AND `+clause+` GROUP BY i.parent_issue_id`, args...)
 	if err != nil {
 		return fmt.Errorf("batch load sub-issue counts: %w", err)
 	}
@@ -401,6 +426,24 @@ func (d *DB) hydrateIssues(ctx context.Context, issues []protocol.Issue) error {
 	subRows.Close()
 	if err := subRows.Err(); err != nil {
 		return fmt.Errorf("iterate sub-issue counts: %w", err)
+	}
+
+	if ctx.Value(issueViewerKey{}) != nil {
+		var parents []string
+		for _, iss := range issues {
+			if iss.ParentIssueID != "" {
+				parents = append(parents, iss.ParentIssueID)
+			}
+		}
+		visible, err := d.VisibleIssueIDs(ctx, parents)
+		if err != nil {
+			return err
+		}
+		for i := range issues {
+			if !visible[issues[i].ParentIssueID] {
+				issues[i].ParentIssueID = ""
+			}
+		}
 	}
 
 	if err := d.hydrateIssueAsks(ctx, issues, ids, idxByID); err != nil {

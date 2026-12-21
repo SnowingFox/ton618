@@ -74,7 +74,7 @@ func (s *Server) Router() http.Handler {
 	// REST API routes matching packages/core/api/client.ts 1:1
 	r.Route("/api", func(api chi.Router) {
 		// W4: resolve the caller of every request; scopes, roles, rate limits.
-		api.Use(s.authMiddleware)
+		api.Use(s.authMiddleware, s.withIssueViewer)
 		api.Get("/health", s.handleHealth)
 		api.Post("/server/reload", s.handleReload)
 		api.Get("/bootstrap", s.handleBootstrap)
@@ -479,6 +479,10 @@ func decodeJSON(r *http.Request, dst any) error {
 }
 
 func handleDBError(w http.ResponseWriter, err error, notFoundMsg string) {
+	if errors.Is(err, db.ErrWorkstreamTracker) {
+		writeError(w, http.StatusConflict, "workstream_tracker", err.Error())
+		return
+	}
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", notFoundMsg)
 		return

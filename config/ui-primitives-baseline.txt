@@ -42,7 +42,6 @@ packages/views/devtool/folders.tsx 4
 packages/views/devtool/mock-signin-panel.tsx 1
 packages/views/git/branch-picker.tsx 7
 packages/views/home/home-page.tsx 10
-packages/views/issues/issues-page.tsx 6
 packages/views/jobs/jobs-indicator.tsx 5
 packages/views/machines/machine-card.tsx 1
 packages/views/machines/new-machine-dialog.tsx 2

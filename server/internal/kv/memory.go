@@ -8,16 +8,28 @@ import (
 	"time"
 )
 
+const memCounterSweepInterval = time.Minute
+
 // Memory is an in-process Store.
 type Memory struct {
-	mu       sync.Mutex
-	locks    map[string]memLock
-	counters map[string]memCounter
-	queues   map[string][][]byte
-	qcond    *sync.Cond
-	subs     map[string]map[chan []byte]struct{}
-	values   map[string]memValue
-	closed   bool
+	mu               sync.Mutex
+	locks            map[string]memLock
+	counters         map[string]memCounter
+	lastCounterSweep time.Time
+	counterSweeps    int // observed in unit tests to verify time-based sweep cadence
+	queues           map[string][][]byte
+	qcond            *sync.Cond
+	subs             map[string]map[chan []byte]struct{}
+	values           map[string]memValue
+	closed           bool
+	nowFn            func() time.Time // optional clock override for tests
+}
+
+func (m *Memory) now() time.Time {
+	if m.nowFn != nil {
+		return m.nowFn()
+	}
+	return time.Now()
 }
 
 type memLock struct {
@@ -84,7 +96,21 @@ func (m *Memory) Unlock(_ context.Context, key, token string) error {
 func (m *Memory) Incr(_ context.Context, key string, window time.Duration) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Now()
+	now := m.now()
+	if m.counters == nil {
+		m.counters = map[string]memCounter{}
+	}
+	if m.lastCounterSweep.IsZero() {
+		m.lastCounterSweep = now
+	} else if len(m.counters) > 0 && now.Sub(m.lastCounterSweep) >= memCounterSweepInterval {
+		for k, entry := range m.counters {
+			if !entry.expires.IsZero() && now.After(entry.expires) {
+				delete(m.counters, k)
+			}
+		}
+		m.lastCounterSweep = now
+		m.counterSweeps++
+	}
 	c := m.counters[key]
 	if c.expires.IsZero() || now.After(c.expires) {
 		c = memCounter{expires: now.Add(window)}

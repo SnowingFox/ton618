@@ -26,8 +26,8 @@ export const CSP_ENFORCED = "frame-ancestors 'none'"
  *   - script-src 'unsafe-inline': Next's inline bootstrap (self.__next_f) and the theme/appearance
  *     boot scripts; a nonce or hash policy would need dynamic rendering. No 'unsafe-eval'.
  *   - style-src 'unsafe-inline': React style attributes and injected styles (mermaid, shiki).
- *   - img-src: own origin (thread images, attachments), data:/blob: previews, and the GitHub and
- *     Google avatar hosts. Any other remote image (in agent Markdown, Lark avatars) is reported.
+ *   - img-src: own origin (thread images, attachments), data:/blob: previews, and https: so
+ *     GitHub, Google, and operator-configured SSO avatar CDNs load without spurious CSP reports.
  *   - connect-src 'self': the API and WebSockets are same-origin.
  *
  * @param {{ dev?: boolean }} [opts] dev adds 'unsafe-eval' (React dev tooling uses eval).
@@ -37,7 +37,7 @@ export function cspReportOnly(opts = {}) {
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${opts.dev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://avatars.githubusercontent.com https://*.googleusercontent.com",
+    "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
     "connect-src 'self'",
     "media-src 'self' blob: data:",

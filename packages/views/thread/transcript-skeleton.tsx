@@ -58,7 +58,7 @@ export function TranscriptSkeleton({
       className={cn("relative flex min-h-0 flex-1 flex-col", className)}
     >
       <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden px-3 sm:px-5">
-        <div className="mx-auto flex w-full max-w-[740px] flex-col pt-3 pb-14">
+        <div className="mx-auto flex w-full max-w-[var(--conversation-width,740px)] flex-col pt-3 pb-14">
           {Array.from({ length: turns }, (_, i) => (
             <TurnSkeleton key={i} index={i} />
           ))}

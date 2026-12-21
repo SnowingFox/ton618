@@ -345,13 +345,15 @@ func (d *DB) ListAssignedIssueCodes(ctx context.Context, workspaceID string, thr
 	if len(threadIDs) == 0 {
 		return out, nil
 	}
+	args := []any{workspaceID, threadIDs}
+	clause := issueViewerSQL(ctx, &args)
 	rows, err := d.pool.Query(ctx, `
 		SELECT DISTINCT ON (assigned_thread_id) assigned_thread_id, code
-		FROM issues
-		WHERE workspace_id = $1 AND assigned_thread_id = ANY($2)
+		FROM issues i
+		WHERE workspace_id = $1 AND assigned_thread_id = ANY($2) AND `+clause+`
 			AND status NOT IN ('done', 'cancelled')
 		ORDER BY assigned_thread_id, updated_at DESC
-	`, workspaceID, threadIDs)
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list assigned issue codes: %w", err)
 	}
@@ -364,4 +366,41 @@ func (d *DB) ListAssignedIssueCodes(ctx context.Context, workspaceID string, thr
 		out[tid] = code
 	}
 	return out, rows.Err()
+}
+
+// hydrateCrewGateIDs reads identities only, in one batch restricted to visible crew.
+// Two approvals can replace each other in one turn without changing the linked issue.
+func (d *DB) hydrateCrewGateIDs(ctx context.Context, crew []protocol.Thread) error {
+	ids := make([]string, 0)
+	byID := make(map[string]*protocol.Thread)
+	for i := range crew {
+		th := &crew[i]
+		if isAwaitingOwnerThreadStatus(string(th.Status)) {
+			ids = append(ids, th.ID)
+			byID[th.ID] = th
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT thread_id, id, COALESCE(payload->>'approvalId', payload->>'questionId', payload->>'planId', '')
+		FROM thread_blocks
+		WHERE thread_id = ANY($1) AND kind IN ('approval', 'question', 'plan')
+		  AND payload->>'status' IN ('pending', 'proposed')
+		ORDER BY thread_id, seq, id
+	`, ids)
+	if err != nil {
+		return fmt.Errorf("list crew gate IDs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var threadID, blockID, requestID string
+		if err := rows.Scan(&threadID, &blockID, &requestID); err != nil {
+			return fmt.Errorf("scan crew gate ID: %w", err)
+		}
+		th := byID[threadID]
+		th.PendingGateIDs = append(th.PendingGateIDs, blockID+":"+requestID)
+	}
+	return rows.Err()
 }

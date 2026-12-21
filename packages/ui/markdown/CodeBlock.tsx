@@ -438,7 +438,7 @@ export function InlineCode({
   return (
     <code
       className={cn(
-        "rounded-[4px] bg-secondary/80 px-1.5 py-[1px] font-mono text-[0.87em] text-foreground",
+        "rounded-[4px] bg-secondary/80 px-1.5 py-[1px] font-mono text-[0.87em] text-foreground in-data-[slot=conversation-column]:px-1 in-data-[slot=conversation-column]:text-[11px]",
         nowrap && "whitespace-nowrap",
         className
       )}

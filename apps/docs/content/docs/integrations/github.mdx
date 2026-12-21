@@ -14,7 +14,7 @@ GitHub shows up in three places in ton618:
 
 ## The GitHub App
 
-The ton618 GitHub App is how a workspace reaches repositories without anyone's personal token on a machine. Agents clone, push and open pull requests through short-lived installation tokens that the server mints per repository.
+The ton618 GitHub App lets a workspace access selected repositories. The server can mint a short-lived installation token for a single repository.
 
 <Screenshot src="github.webp" alt="Settings › Integrations › GitHub: the GitHub App status and self-hosting options" />
 
@@ -58,7 +58,7 @@ ton618 is cloud-first: nobody needs the GitHub CLI.
 - **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) open the PR on the server. It is authored by your own GitHub account when you connected it, otherwise by the app. An agent can only open PRs for its own thread's repository.
 - **Fallback**: for a repository no installation covers, `ton prs create` uses `gh pr create` on the machine it runs on, and lists fall back to `gh` on the project's device.
 
-Tokens are minted per request, scoped to one repository, never logged and never stored on a machine. Official model routes never use your GitHub credentials.
+The server handles these API requests with the selected GitHub identity. Official model routes never use your GitHub credentials.
 
 ## Issue and PR mentions
 
@@ -83,7 +83,9 @@ Replies carry a hidden marker so a captain never answers itself.
 
 ## Credentials for git on machines
 
-On cloud machines, `git` and `gh` use a credential helper that asks the server for a token on every operation. The server checks [grants](/docs/account/security#credential-broker-and-grants) and returns a short-lived token: for `git` clone, fetch and push, the app's installation token scoped to that one repository (your own sign-in only when no installation covers it); for `gh`, your own sign-in first so what it creates is yours. Commits carry your GitHub identity either way. Nothing long-lived is stored on the machine.
+In Cloud, `git` and `gh` can request credentials through the daemon. The server checks [grants](/docs/account/security#credential-broker-and-grants) for the repository and action before returning a credential to the tool.
+
+Git normally prefers a short-lived GitHub App installation token scoped to that repository for clone, fetch and push. Depending on the grant and available accounts, the broker can fall back to a user credential. For writes through `gh`, it can prefer the thread creator’s sign-in. A user token can carry wider permissions than an installation token.
 
 When you add a GitHub project onto a device instead, the server clones it once with a one-shot installation token handed to `git` on stdin through a throwaway credential helper. It never lands in the remote URL, the device's keychain or `.git/config`.
 
