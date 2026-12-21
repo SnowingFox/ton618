@@ -417,11 +417,19 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(revoked))
 }
 
-// Recheck active shells and invalidate previous viewers without exposing
-// the device ID or status to anyone who just lost access.
+// Recheck active shells and send one neutral devices.changed to everyone who
+// could use the device before or after the change: former viewers drop it and
+// newly entitled ones (a re-grant) pick it up, with no device ID or status in
+// the event for either side.
 func (s *Server) deviceAccessChanged(n db.PairedDeviceRow, previous []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if s.realtimeHub != nil {
+		// A revoked or deleted device has no current audience; only the previous one hears.
+		if current, err := s.db.DeviceAudience(ctx, n.NodeID, n.WorkspaceID); err == nil {
+			previous = unionUserIDs(previous, current)
+		}
+	}
 	s.shellSessions.device.revokeWhere(func(ws, nodeID, uid string) bool {
 		if ws != n.WorkspaceID || nodeID != n.NodeID {
 			return false
@@ -434,4 +442,17 @@ func (s *Server) deviceAccessChanged(n db.PairedDeviceRow, previous []string) {
 			Type: "devices.changed", WorkspaceID: n.WorkspaceID, OnlyUserIDs: previous,
 		})
 	}
+}
+
+// unionUserIDs merges two audiences without duplicates, keeping first-seen order.
+func unionUserIDs(a, b []string) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, id := range append(append([]string{}, a...), b...) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }

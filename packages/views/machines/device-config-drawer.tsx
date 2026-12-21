@@ -23,15 +23,14 @@ import {
 } from "@ton618/ui";
 import { useIsPhone } from "../settings/responsive";
 import {
-  DeviceAudienceRows,
-  DeviceScopeTrack,
   isPersonalDevice,
-  scopeCaption,
   useCanManageDevice,
   useCanShareDevices,
   type DeviceSharing,
   currentSharingDraft,
 } from "./device-access-controls";
+import { DeviceAudienceRows, DeviceScopeTrack, scopeCaption } from "./device-audience-controls";
+import { isImeEnter, shareDialogAfterRevision } from "./device-settings-model";
 import { DeviceFacts, DeviceSheetHeader, FactRow, SettingsGroup } from "./device-settings-cards";
 import { SshKeyForm } from "./ssh-host-form";
 
@@ -96,6 +95,14 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
   // Keep the first edit's revision. A live refresh must never rebase the old roster.
   const current = currentSharingDraft(device, draft);
   const stale = draft !== undefined && current === undefined;
+  // A live revision change discards the draft; close a pending Share confirmation with it, the
+  // same way a 409 does, so the next scope pick never reopens a stale "Share device".
+  const revision = device.sharingVersion;
+  const [seenRevision, setSeenRevision] = React.useState(revision);
+  if (seenRevision !== revision) {
+    setSeenRevision(revision);
+    setDialog((open) => shareDialogAfterRevision(open));
+  }
   const sharing = current ?? device;
   const sharingChanged =
     sharing.access !== device.access ||
@@ -173,7 +180,8 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
               disabled={busy}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && renamed && nextName && !sharingChanged) save();
+                if (e.key !== "Enter" || isImeEnter(e)) return;
+                if (renamed && nextName && !sharingChanged) save();
               }}
             />
           </label>

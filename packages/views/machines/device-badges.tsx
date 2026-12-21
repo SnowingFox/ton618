@@ -1,13 +1,11 @@
 /**
- * The small visual vocabulary shared by the Devices list and the Device settings drawer
- * (TON-331, Capy list anatomy from owner/2026-12-21/issues.html):
+ * The small visual vocabulary of the Device settings drawer header and facts (TON-331):
  *
  * - `DeviceKindBadge`: a soft squircle holding the device-kind glyph (Mac, Linux, SSH, Cloud).
  * - `DeviceStatus`: a dot and a quiet word (Online, Offline, Available).
- * - `DeviceScopePill`: the 20px hairline pill issues.html uses for row badges.
  */
 import * as React from "react";
-import { Cloud, Laptop, LockKeyhole, Monitor, Server, SquareTerminal, Users } from "lucide-react";
+import { Cloud, Laptop, Monitor, Server, SquareTerminal } from "lucide-react";
 import type { PairedDevice } from "@ton618/core";
 import { cn } from "@ton618/ui";
 
@@ -77,23 +75,6 @@ export function DeviceStatus({
         )}
       />
       <span className={cn("whitespace-nowrap", online && "text-muted-foreground-1")}>{label}</span>
-    </span>
-  );
-}
-
-/** Row and header pill: 20px, hairline, card fill, 11px, like the issues.html badges. */
-export function DeviceScopePill({ scope, className }: { scope: string; className?: string }): React.JSX.Element {
-  const Icon = scope === "Personal" ? LockKeyhole : scope === "This computer" ? Monitor : Users;
-  return (
-    <span
-      data-slot="device-scope-pill"
-      className={cn(
-        "inline-flex h-5 shrink-0 items-center gap-1 rounded-full border-[0.5px] border-border-2 bg-card px-2 text-micro whitespace-nowrap text-muted-foreground-1",
-        className,
-      )}
-    >
-      <Icon className="-ml-0.5 size-3 text-icon-muted" strokeWidth={1.7} />
-      {scope}
     </span>
   );
 }
