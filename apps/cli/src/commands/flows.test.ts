@@ -109,6 +109,9 @@ describe('rendering', () => {
       '[fix] TON-9 done closed: dropped the manual in_progress status',
     );
     expect(describeFlowEvent({ ...ev, kind: 'auto_closed', from: 'active', to: 'done' })).toBe('every step finished: closed the flow');
+    expect(describeFlowEvent({ ...ev, kind: 'step_idle', stepKey: 'a', from: 'delivered' })).toBe('[a] idle: nudged the captain');
+    expect(describeFlowEvent({ ...ev, kind: 'step_idle', stepKey: 'a', from: 'claimed' })).toBe('[a] idle: nudging the captain');
+    expect(describeFlowEvent({ ...ev, kind: 'step_idle', stepKey: 'a' })).toBe('[a] idle: nudge sent or tried');
   });
 
   test('show prints the request, summary and progress', () => {

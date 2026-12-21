@@ -116,8 +116,8 @@ func (d *DB) LastHumanTurnAt(ctx context.Context, threadID string) (time.Time, e
 }
 
 // flowNudgeClaimed / flowNudgeDelivered mark a step_idle row's from_value: claimed under the flow
-// lock, delivered once the captain's wake was accepted. Rows older binaries wrote have "" and
-// count as delivered.
+// lock, delivered once the captain's wake was accepted. Rows older binaries wrote have "" (the
+// wake may have failed): they spend the window but never count as delivered.
 const (
 	flowNudgeClaimed   = "claimed"
 	flowNudgeDelivered = "delivered"

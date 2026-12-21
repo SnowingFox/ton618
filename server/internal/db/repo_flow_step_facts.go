@@ -63,24 +63,24 @@ const stepFactColsSQL = `s.id AS sid, s.flow_id AS fid, s.status_override AS ov,
 	` + stepLiveSQL + ` AS lv, ` + stepWaitingSQL + ` AS wt,
 	i.id AS iid, i.status AS ist, t.archived AS tarch, a.status AS ast`
 
+// flowHeldByReopenSQL: the latest reopen of f was not ton618's (a person, the captain), and no step
+// has shown open work since. Progress means a step's shown status actually changed: settling
+// records an internal open_work marker the first time it sees the reopened flow with a step that
+// is not finished (flowEventOpenWork). Pin housekeeping (dropping a pin the display already
+// ignored, pinning or clearing with the same shown status), issue changes hidden by a pin, and
+// title or note edits never add one, so they never undo the reopen.
+const flowHeldByReopenSQL = `COALESCE((
+	SELECT r.actor_kind <> 'system'
+		AND NOT EXISTS (SELECT 1 FROM flow_events x WHERE x.flow_id = f.id AND x.kind = 'open_work' AND x.created_at > r.created_at)
+	FROM flow_events r WHERE r.flow_id = f.id AND r.kind = 'state_changed' AND r.to_value = 'active'
+	ORDER BY r.created_at DESC LIMIT 1), FALSE)`
+
 // flowAutoCloseBlockedSQL: a finished flow f stays open while a proposal waits, while it is an
-// open outcome's plan, or after a person reopened it until a step's shown status changed since.
-// Progress is event data only: an explicit step status change (set, cleared, added, removed), or
-// a status change on a linked issue whose step follows it (no pin, or a stale one). An issue
-// change hidden by a pin, and title or note edits, never count. Needs the steps CTE
-// (stepFactColsSQL) in scope.
+// open outcome's plan, or while a reopen holds it (flowHeldByReopenSQL).
 const flowAutoCloseBlockedSQL = `(
 	EXISTS (SELECT 1 FROM flow_proposals p WHERE p.flow_id = f.id AND p.state = 'pending')
 	OR EXISTS (SELECT 1 FROM outcomes o WHERE o.flow_id = f.id AND o.status NOT IN ('completed', 'stopped', 'dismissed'))
-	OR COALESCE((
-		SELECT r.actor_kind <> 'system'
-			AND NOT EXISTS (SELECT 1 FROM flow_events x WHERE x.flow_id = f.id AND x.created_at > r.created_at
-				AND x.kind IN ('step_status', 'step_added', 'step_removed', 'step_unpinned'))
-			AND NOT EXISTS (SELECT 1 FROM steps st JOIN issue_events ie ON ie.issue_id = st.iid
-				WHERE st.fid = f.id AND (st.ov IS NULL OR st.ps)
-				  AND ie.kind = 'status_changed' AND ie.created_at > r.created_at)
-		FROM flow_events r WHERE r.flow_id = f.id AND r.kind = 'state_changed' AND r.to_value = 'active'
-		ORDER BY r.created_at DESC LIMIT 1), FALSE))`
+	OR ` + flowHeldByReopenSQL + `)`
 
 // flowClosedByAutomationSQL: f's latest close was ton618's, so ton618 may reopen it. A close by
 // anyone else (a person, the captain's `ton flows close`) stands.

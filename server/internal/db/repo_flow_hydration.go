@@ -404,7 +404,7 @@ func (d *DB) ListFlowEvents(ctx context.Context, flowID string) ([]protocol.Flow
 	rows, err := d.pool.Query(ctx, `
 		SELECT id, flow_id, kind, actor_kind, actor_id, actor_name, step_key, from_value, to_value, created_at
 		FROM (
-			SELECT * FROM flow_events WHERE flow_id = $1 ORDER BY created_at DESC LIMIT 300
+			SELECT * FROM flow_events WHERE flow_id = $1 AND kind <> 'open_work' ORDER BY created_at DESC LIMIT 300
 		) e ORDER BY created_at ASC`, flowID)
 	if err != nil {
 		return nil, fmt.Errorf("list flow events: %w", err)

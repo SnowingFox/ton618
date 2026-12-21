@@ -373,7 +373,8 @@ func (d *DB) UpdateFlow(ctx context.Context, flowID string, title, summary, stat
 	if err := updateFlowFieldsTx(ctx, tx, w, title, summary, state); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	// A reopen with open work is recorded at once (open_work), so finishing it may close it again.
+	return d.commitAndSettleFlow(ctx, tx, flowID)
 }
 
 func updateFlowFieldsTx(ctx context.Context, tx pgx.Tx, w *flowEventWriter, title, summary, state *string) error {
