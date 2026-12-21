@@ -157,7 +157,7 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
         Discard
       </Button>
       <Button
-        variant="primary"
+        variant="plate"
         size="sm"
         disabled={busy || !nextName}
         onClick={() => (isPersonalDevice(device) && sharingChanged ? setDialog("share") : save())}
@@ -296,7 +296,7 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
           ) : (
             <DialogFooter>
               {dialog === "share" ? (
-                <Button variant="primary" size="sm" disabled={busy} onClick={save}>
+                <Button variant="plate" size="sm" disabled={busy} onClick={save}>
                   Share device
                 </Button>
               ) : (

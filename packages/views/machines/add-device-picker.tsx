@@ -9,13 +9,15 @@
  * - SSH host: host, user and key, connected from this server; the same pair command runs on
  *   the host when it should connect by itself instead.
  *
- * Scope is chosen before the method and applies to every way in.
+ * Scope (Personal/Workspace, optionally narrowed to specific people) sits quietly in the footer
+ * and applies to every way in. TON-340 restored this palette look after TON-331's card layout:
+ * a search field, quiet one-line rows with a keyboard cursor, and the footer scope switch.
  *
  * TON-196: each step opens with a light line drawing of its way in (laptop, terminal, server)
  * and ends in the shared waiting → connected state (device-pairing.tsx).
  */
 import * as React from "react";
-import { ArrowLeft, Check, Copy, ChevronRight, Monitor, Server, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, Check, Copy, Monitor, Search, Server, SquareTerminal } from "lucide-react";
 import {
   deviceInstallCommand,
   useCreateDeviceSetupKey,
@@ -36,8 +38,11 @@ import {
   cn,
   copyText,
 } from "@ton618/ui";
-import { DeviceInvites, DeviceScope, PERSONAL, type DeviceSharing } from "./device-access-controls";
+import { DeviceInvites, PERSONAL, type DeviceSharing } from "./device-access-controls";
 import { PHONE_SHEET } from "../settings/responsive";
+import { PaletteFooter, PaletteInput, ROW, SectionLabel, listKeys, useCursor } from "../projects/new-project-palette";
+import { filterByLabel } from "../projects/new-project-model";
+import { AddDeviceScope } from "./add-device-scope";
 import { SshHostForm } from "./ssh-host-form";
 import { DeviceIllustration } from "./device-illustrations";
 import { PairingConnected, useDeviceSessionKey } from "./device-pairing";
@@ -144,7 +149,7 @@ export function AddDevicePicker({
         showCloseButton={false}
         data-slot="add-device-dialog"
         className={cn(
-          "top-[18%] translate-y-0 gap-0 overflow-x-hidden p-0 max-h-[78dvh] overflow-y-auto sm:max-w-[496px]",
+          "top-[18%] max-h-[78dvh] translate-y-0 gap-0 overflow-x-hidden overflow-y-auto p-0 sm:max-w-[600px]",
           "data-[ending-style]:translate-y-0 data-[starting-style]:translate-y-0",
           PHONE_SHEET,
         )}
@@ -209,47 +214,82 @@ function WayList({
   value: DeviceSharing;
   onChange: (next: DeviceSharing) => void;
   canShare: boolean;
-}) {
+}): React.JSX.Element {
   const platform = usePlatform();
   const isDesktop = platform.isDesktop && Boolean(platform.desktopAuth);
   const info = useDesktopDownloadInfo();
-  const rows = addDeviceRows({
-    isDesktop,
-    os: platform.os,
-    productName: info.data?.productName,
-    version: info.data?.version,
-  });
+  const [query, setQuery] = React.useState("");
+  const rows = filterByLabel(
+    addDeviceRows({ isDesktop, os: platform.os, productName: info.data?.productName, version: info.data?.version }),
+    query,
+  );
+  const cursor = useCursor(rows.length, query);
+  const activeRow = rows[cursor.active];
+
   return (
-    <div className="flex flex-col gap-3 p-4">
-      <div className="flex items-center justify-between">
-        <span className="text-label font-medium">Add a device</span>
-        <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
-          <X />
-        </Button>
-      </div>
-      {canShare && <DeviceScope value={value} onChange={onChange} />}
-      <div className="flex flex-col gap-1.5">
-        {rows.map((row) => (
+    <>
+      <PaletteInput
+        icon={<Search className="size-4 shrink-0 text-muted-foreground-2" />}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => listKeys(e, cursor, { enter: () => activeRow && onPick(activeRow.id) })}
+        placeholder="Search ways to add a device"
+        aria-label="Search ways to add a device"
+        aria-controls="add-device-ways"
+        aria-activedescendant={activeRow ? `add-device-way-${activeRow.id}` : undefined}
+      />
+      <div id="add-device-ways" role="listbox" aria-label="How do you want to add a device?" className="flex flex-col p-1.5">
+        <SectionLabel>How do you want to add a device?</SectionLabel>
+        {rows.map((row, i) => (
           <Pressable
             key={row.id}
+            id={`add-device-way-${row.id}`}
+            role="option"
+            tabIndex={-1}
+            aria-selected={cursor.active === i}
+            data-index={i}
             data-slot={`add-device-${row.id}`}
-            className="flex min-h-[66px] w-full items-center gap-3 rounded-(--radius-card) border-[0.5px] border-border-1 bg-card px-3 py-2 text-left transition-colors hover:bg-section"
+            onMouseMove={() => cursor.active !== i && cursor.setActive(i)}
             onClick={() => onPick(row.id)}
+            className={cn(ROW, "transition-colors duration-100 active:bg-row-active", cursor.active === i && "bg-popover-hover")}
           >
-            <DeviceIllustration kind={row.id} className="h-10 w-[60px]" />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-label font-medium">{row.label}</span>
-              {row.id === "desktop" && !isDesktop && info.isLoading ? (
-                <Skeleton className="h-4 w-24" />
-              ) : (
-                <span className="text-caption text-muted-foreground-2">{row.hint}</span>
+            <span
+              className={cn(
+                "grid size-4 shrink-0 place-items-center transition-colors duration-100",
+                cursor.active === i ? "text-foreground" : "text-muted-foreground-1",
               )}
+            >
+              {ICONS[row.id]}
             </span>
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-2" />
+            <span className="min-w-0 flex-1 truncate text-foreground">{row.label}</span>
+            {row.id === "desktop" && !isDesktop && info.isLoading ? (
+              <Skeleton className="h-3 w-24" />
+            ) : (
+              <span className="shrink-0 truncate text-caption text-muted-foreground-2 tabular-nums">{row.hint}</span>
+            )}
           </Pressable>
         ))}
+        {rows.length === 0 && <div className="px-3 py-4 text-caption text-muted-foreground-2">Nothing matches.</div>}
       </div>
-    </div>
+      <div className="flex h-11 shrink-0 items-center justify-between gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2 max-sm:h-auto max-sm:flex-wrap max-sm:py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <AddDeviceScope value={value} onChange={onChange} canShare={canShare} />
+        <PaletteFooter
+          hints={[
+            { keys: "↵", label: "Open" },
+            { keys: "Esc", label: "Close" },
+          ]}
+          action={
+            <Pressable
+              onClick={onClose}
+              className="hidden h-10 flex-1 rounded-md border border-border-2 text-caption max-sm:inline-flex max-sm:items-center max-sm:justify-center"
+            >
+              Close
+            </Pressable>
+          }
+          bare
+        />
+      </div>
+    </>
   );
 }
 
@@ -279,7 +319,7 @@ function StepFrame({
           type="button"
           onClick={onBack}
           aria-label="Back"
-          className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground-2 outline-none hover:bg-row-hover hover:text-foreground focus-visible:bg-row-hover"
+          className="size-8 text-muted-foreground-2 hover:text-foreground"
         >
           <ArrowLeft className="size-4" />
         </Button>

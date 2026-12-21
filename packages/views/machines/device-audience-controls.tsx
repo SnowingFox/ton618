@@ -68,9 +68,12 @@ export function nextAudience(current: Audience, key: string): Audience | null {
 export function DeviceAudienceRows({
   value,
   onChange,
+  fit = false,
 }: {
   value: DeviceSharing;
   onChange: (next: DeviceSharing) => void;
+  /** Inside a height-capped flex column (Add a device popover): the member list shrinks. */
+  fit?: boolean;
 }): React.JSX.Element {
   const refs = React.useRef<Partial<Record<Audience, HTMLElement | null>>>({});
   const checked: Audience = value.access === "selected" ? "selected" : "shared";
@@ -83,7 +86,7 @@ export function DeviceAudienceRows({
       <div
         role="radiogroup"
         aria-label="Workspace visibility"
-        className="flex flex-col p-1.5"
+        className="flex shrink-0 flex-col p-1.5"
         onKeyDown={(e) => {
           const next = nextAudience(checked, e.key);
           if (!next) return;
@@ -134,6 +137,7 @@ export function DeviceAudienceRows({
         <DeviceMemberPicker
           ids={value.memberUserIds ?? []}
           onChange={(memberUserIds) => onChange({ access: "selected", memberUserIds })}
+          fit={fit}
         />
       )}
     </>
