@@ -115,6 +115,9 @@ type Server struct {
 	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
 	workstreamChat          WorkstreamChatFunc
 	workstreamTrackingReady <-chan struct{}
+	// wsRec is the single Workstream tracking issue status reconciler (TON-342).
+	wsRecOnce sync.Once
+	wsRec     *workstreamReconciler
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
@@ -333,6 +336,7 @@ func NewServer(deps Dependencies) *Server {
 	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
+		s.coordinator.SetOnThreadSnapshot(s.syncWorkstreamIssueFor)
 		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
 		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
 		s.coordinator.SetSenderDeviceCheck(s.turnSenderMayUseThreadDevice)

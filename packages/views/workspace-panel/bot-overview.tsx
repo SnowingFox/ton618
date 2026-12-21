@@ -5,6 +5,7 @@ import {
   useBotStack,
   useCaptainCrew,
   useCaptainCrewUsage,
+  isWorkstream,
   useIssues,
   useThreadLiveStatus,
   usePrefetchThreadOnHover,
@@ -50,7 +51,6 @@ import {
 } from "../thread/transcript-model";
 import { RecruitPopover, SpawnCrewPopover } from "./crew-popovers";
 import {
-  botOverviewSections,
   isThreadAwaitingOwner,
   partitionOverviewSubagents,
   partitionOverviewThreads,
@@ -62,11 +62,7 @@ import {
   PanelIconButton,
   SectionHeader,
 } from "./issue-primitives";
-import {
-  IssueOverviewRow,
-  IssueOverviewRowSkeleton,
-  type IssueRowContext,
-} from "./issue-row";
+import { IssueOverviewRow, IssueOverviewRowSkeleton, type IssueRowContext } from "./issue-row";
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
 import { FlowsSummaryRow } from "./flows-summary";
 import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
@@ -81,6 +77,8 @@ import {
   type PullRequestSort,
 } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
+import { WorkstreamPinnedIssue, useWorkstreamPinnedIssue } from "./workstream-pinned-issue";
+import { overviewSectionsWithoutPinned } from "./workstream-pinned-issue-model";
 
 export interface BotOverviewProps {
   botId: string;
@@ -623,7 +621,8 @@ export function BotOverview({
   );
 
   const issues = React.useMemo(() => issuesQuery.data ?? [], [issuesQuery.data]);
-  const sections = React.useMemo(() => botOverviewSections(issues, crewList), [issues, crewList]);
+  const pinned = useWorkstreamPinnedIssue(thread, botId, issues, issuesQuery.isLoading); // TON-342: by id when off the page
+  const sections = React.useMemo(() => overviewSectionsWithoutPinned(issues, crewList, pinned.issue), [issues, crewList, pinned.issue]);
   const pullRequests = React.useMemo(() => prsQuery.data?.pullRequests ?? [], [prsQuery.data]);
   // Overview is "recent activity": open PRs plus anything merged/closed in the last 24 h. The
   // Pull requests tab keeps the full list.
@@ -705,6 +704,7 @@ export function BotOverview({
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
       {header}
+      {isWorkstream(thread) && <WorkstreamPinnedIssue issue={pinned.issue} loading={pinned.loading} ctx={rowCtx} />}
       {/* Outcome: the captain's open measurable goal, one line */}
       {!hideOutcomes && <OutcomesSummaryRow captainId={botId} onOpen={(ref) => onOpenOutcome?.(ref)} />}
 

@@ -406,6 +406,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if in.Archived != nil && *in.Archived && !before.Archived && strings.TrimSpace(updated.ParentThreadID) == "" && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndRequest) // archived: nothing will run there
 	}
+	if in.Archived != nil && *in.Archived != before.Archived {
+		s.syncWorkstreamIssueFor(updated) // TON-342: archive/restore moves the tracking issue
+	}
 	if switchedRuntime {
 		if err := s.db.SetThreadMachineID(r.Context(), updated.ID, nextMachineID); err != nil {
 			handleDBError(w, err, "bind thread to runtime failed")

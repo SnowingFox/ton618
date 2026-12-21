@@ -738,6 +738,9 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			Thread:   &cp,
 		})
 	}
+	if in.Archived != nil && *in.Archived != before.Archived {
+		s.syncWorkstreamIssueFor(updated)
+	}
 	writeJSON(w, http.StatusOK, s.buildCaptainCard(ctx, updated, s.callerUserID(r)))
 }
 

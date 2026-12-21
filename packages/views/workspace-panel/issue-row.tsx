@@ -1,7 +1,7 @@
 import { ThreadEntityChip } from "../entities";
 import * as React from "react";
 import { AppLink, workstreamRoutePath } from "../navigation";
-import { GitPullRequest, Workflow } from "lucide-react";
+import { GitPullRequest, Pin, Workflow } from "lucide-react";
 import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
 import { Pressable, Skeleton, cn, toast } from "@ton618/ui";
 import {
@@ -76,9 +76,12 @@ function StatusButton({ issue, size = 14 }: { issue: Issue; size?: number }) {
 export function IssueOverviewRow({
   issue,
   ctx,
+  pinned = false,
 }: {
   issue: Issue;
   ctx: IssueRowContext;
+  /** A Workstream's tracking issue pinned on top of its Overview (TON-342). */
+  pinned?: boolean;
 }): React.JSX.Element {
   const prefetchIssue = usePrefetchIssue();
   const bot = ownerBot(issue, ctx);
@@ -146,7 +149,10 @@ export function IssueOverviewRow({
         </span>
       </div>
       <span className="flex shrink-0 flex-col items-end gap-1 pt-0.5">
-        <PriorityBars priority={issue.priority} />
+        <span className="flex items-center gap-1.5">
+          {pinned && <Pin aria-label="Pinned" className="size-3 rotate-45 text-muted-foreground-2" />}
+          <PriorityBars priority={issue.priority} />
+        </span>
         <AgeLabel iso={issue.updatedAt || issue.createdAt} />
       </span>
     </div>

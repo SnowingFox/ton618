@@ -44,6 +44,7 @@ import { IssueDescription } from "./issue-description";
 import { IssueDetailSkeleton } from "./issue-detail-skeleton";
 import { IssueProperties, useIssuePatch } from "./issue-properties";
 import { IssueSubIssues } from "./issue-sub-issues";
+import { IssueWorkstreamSection } from "./issue-workstream-section";
 
 export interface IssueDetailTabProps {
   issueIdOrCode: string;
@@ -328,6 +329,8 @@ export function IssueDetailTab({
           )}
 
           <IssueDescription issue={issue} />
+
+          <IssueWorkstreamSection issue={issue} />
 
           <IssueSubIssues
             issue={issue}

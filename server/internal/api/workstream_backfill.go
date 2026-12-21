@@ -17,6 +17,8 @@ func (s *Server) PrepareWorkstreamTracking(ctx context.Context, waitForReaders f
 			return
 		}
 		close(ready)
+		// TON-342: one status reconciler (its first sweep is the boot pass) beside the backfill.
+		go s.runWorkstreamReconciler(ctx)
 		s.runWorkstreamIssueBackfill(ctx)
 	}
 }
@@ -58,6 +60,7 @@ func (s *Server) runWorkstreamIssueBackfill(ctx context.Context) {
 					log.Printf("backfill workstream %s: %v", id, err)
 				} else if issue != nil {
 					s.broadcastIssueEventContext(writeCtx, "issue.created", issue.ID, issue)
+					s.markWorkstreamDirty(id) // TON-342: a quiet legacy room gets its status now
 				}
 				cancel()
 			}

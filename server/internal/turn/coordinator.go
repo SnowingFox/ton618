@@ -46,6 +46,7 @@ type Coordinator struct {
 	onTurnCompleted       func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource)
 	onLaunchFailed        func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
 	onMessagesDropped     func(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string)
+	onThreadSnapshot      func(thread protocol.Thread)
 	peers                 PeerProxy
 	tonProbe              tonCLIProbe
 	cliBundle             cliBundleSource         // `ton` CLI synced to cloud machines (SetCLIBundlePath)
@@ -571,6 +572,7 @@ func (c *Coordinator) broadcastThreadSnapshot(ctx context.Context, threadID stri
 		ThreadID: threadID,
 		Thread:   &thr,
 	})
+	c.notifyThreadSnapshot(thr)
 }
 
 // loadUsageBaseline returns the thread's stored cumulative usage snapshot when it was recorded

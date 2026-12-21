@@ -273,6 +273,7 @@ func (d *DB) CreateIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 			Kind: protocol.IssueEventStatusChanged,
 			From: string(before.Status),
 			To:   string(protocol.IssueStatusNeedsYou),
+			Data: statusViaAsk(), // TON-342: the ask toggles needs_you; not a status choice
 		}); err != nil {
 			return protocol.Issue{}, err
 		}
@@ -426,6 +427,7 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 			Kind: protocol.IssueEventStatusChanged,
 			From: string(before.Status),
 			To:   string(restoredStatus),
+			Data: statusViaAsk(), // TON-342: a restore, not a person's status choice
 		}); err != nil {
 			return AnswerIssueAskResult{}, err
 		}
@@ -519,5 +521,6 @@ func finishReopenNeedsYouOnUserCommentTx(ctx context.Context, tx pgx.Tx, w *issu
 		Kind: protocol.IssueEventStatusChanged,
 		From: string(reopenFrom),
 		To:   string(reopenTo),
+		Data: statusViaAsk(),
 	})
 }
