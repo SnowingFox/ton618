@@ -108,6 +108,8 @@ export interface WorkspacePanelOpenByKind {
 export type RightPanelState =
   | { kind: "subagent"; threadId: string; taskId: string }
   | { kind: "tasks"; threadId: string; tab: "all" | "working" | "shell" }
+  /** A crew thread opened beside its captain's chat (TON-349): `threadId` is the captain. */
+  | { kind: "crew"; threadId: string; crewId: string }
   | null;
 
 export interface ShellState {

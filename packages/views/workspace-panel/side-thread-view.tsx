@@ -44,6 +44,14 @@ export interface SideThreadViewProps {
   className?: string;
 }
 
+/**
+ * A crew thread opened beside its captain's chat (TON-349): the side tab shows it like a side
+ * thread, with its own full composer (it is not read-only) and a "Crew of" divider.
+ */
+export function isCrewOf(thread: Pick<Thread, "captainId" | "parentThreadId"> | undefined, parent: Pick<Thread, "id"> | undefined): boolean {
+  return Boolean(thread && parent && !thread.parentThreadId && thread.captainId === parent.id);
+}
+
 export function SideThreadView({
   sideThreadId,
   parent,
@@ -60,6 +68,7 @@ export function SideThreadView({
   } = useThreadStream(sideThreadId, { secondary: true });
   const { loadEarlier, loadingEarlier, hasMoreTurns, totalTurns } = useLoadEarlierTurns(sideThreadId);
   const thread = detail?.thread;
+  const crew = isCrewOf(thread, parent);
   const queuedMessages = detail?.queuedMessages;
   const access = useThreadAccess(thread);
   const readOnly = Boolean(thread) && !access.canEdit;
@@ -149,7 +158,7 @@ export function SideThreadView({
         data-side-thread-id={sideThreadId}
         className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
       >
-        <SideThreadDivider parent={parent} onOpenParent={onOpenParent} />
+        <SideThreadDivider parent={parent} onOpenParent={onOpenParent} crew={crew} />
         {isLoading && !stream ? (
           <TranscriptSkeleton />
         ) : error && !stream ? (
@@ -231,10 +240,10 @@ export function SideThreadView({
             <ComposerCard
               threadId={sideThreadId}
               draftKey={sideThreadId}
-              sideThread
+              sideThread={!crew}
               onSubmit={handleSubmit}
               onSteer={steer.handleSteer}
-              onSide={onNewSideThread}
+              onSide={crew ? undefined : onNewSideThread}
               onCancel={() => cancelTurn.mutate(sideThreadId, { onError: (err) => toast.error(err.message) })}
               onClear={() => {
                 clearDraft(sideThreadId);
@@ -246,7 +255,6 @@ export function SideThreadView({
               target={target}
               cwd={thread?.worktreePath || thread?.cwd || target?.defaultCwd}
               harness={thread?.harness ?? parent?.harness ?? "claude-code"}
-              onHarnessChange={() => undefined}
               modelKey={modelKey}
               routeId={routeId}
               onSelectModel={handleSelectModel}
@@ -262,6 +270,7 @@ export function SideThreadView({
               }}
               planMode={false}
               onPlanModeChange={() => undefined}
+              onHarnessChange={() => undefined}
               attachments={attachments}
               onAddAttachment={(att) => addAttachment(att, sideThreadId)}
               onRemoveAttachment={(id) => removeAttachment(id, sideThreadId)}
@@ -273,13 +282,18 @@ export function SideThreadView({
   );
 }
 
-/** "Side thread of <parent>" with the parent's title as the one link (hairlines both sides). */
+/**
+ * "Side thread of <parent>" with the parent's title as the one link (hairlines both sides); a
+ * crew thread opened from its captain reads "Crew of <captain>" (TON-349).
+ */
 export function SideThreadDivider({
   parent,
   onOpenParent,
+  crew = false,
 }: {
   parent?: Thread;
   onOpenParent?: () => void;
+  crew?: boolean;
 }): React.JSX.Element {
   return (
     <div
@@ -288,8 +302,8 @@ export function SideThreadDivider({
     >
       <span aria-hidden="true" className="h-px flex-1 bg-border-1" />
       <span className="flex min-w-0 items-center gap-1.5">
-        <GitFork aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />
-        <span className="shrink-0">Side thread of</span>
+        {!crew && <GitFork aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />}
+        <span className="shrink-0">{crew ? "Crew of" : "Side thread of"}</span>
         {parent ? (
           <Pressable
             type="button"

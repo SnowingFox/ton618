@@ -30,6 +30,7 @@ import {
   type WorkstreamTurnMeta,
 } from "../workstreams/workstream-message-row";
 import type { ChatPerson, messageOrigin } from "../workstreams/workstream-model";
+import { ThreadPromptRow } from "./captain-message-bubble";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, type InboundMessage } from "./inbound-message";
 import { OutcomeCommandStatus, OutcomeCommandToken } from "./outcome-command";
@@ -285,6 +286,19 @@ export function TurnUserPrompt({
       window.setTimeout(() => setCopiedUser(false), 1600);
     }
   };
+
+  // A crew thread's brief or a captain's message to it: the captain's chat message (TON-349).
+  if (inboundMessage && !chatSender && inboundMessage.kind === "thread") {
+    return (
+      <ThreadPromptRow
+        message={inboundMessage}
+        sentAt={turn.startedAt}
+        timestampLabel={timestampLabel}
+        attachments={turn.attachments}
+        onOpenDrivePath={onOpenDrivePath}
+      />
+    );
+  }
 
   if (inboundMessage) {
     return (

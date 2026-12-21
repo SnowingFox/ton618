@@ -36,6 +36,7 @@ import {
   isSilentCompletedChatTurn,
   isSilentReplyText,
 } from "./chat-silent-turn-model";
+import { CrewUpdateTurn, useCrewUpdateDecision } from "./crew-update-turn";
 import { resolveInboundMessage } from "./inbound-message";
 import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./llm-error-notice";
 import { TurnRetryLine } from "./machine-turn-status";
@@ -382,6 +383,7 @@ export const TurnView = React.memo(function TurnView({
   );
   const blockKeysAtMount = useKeysAtMount(blocks.map((b) => b.id));
   const hasChronologicalSteers = segments.length > 1;
+  const crewUpdate = useCrewUpdateDecision({ room, inbound: inboundMessage, turn, segments, chronological: hasChronologicalSteers });
   // The first work group of the first segment (setup's settled row folds into it)
   const firstWorkChunkId = segments[0]?.chunks.find((c) => c.kind === "work")?.id;
   const hasAnyErrorBlock = React.useMemo(
@@ -681,6 +683,14 @@ export const TurnView = React.memo(function TurnView({
   );
   // Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335).
   const sendEnterKey = localSendIdFor(turn.id);
+
+  // Crew traffic in the captain chat is one update line, not a whole turn (TON-349).
+  if (crewUpdate.draw && room) {
+    return (
+      <CrewUpdateTurn room={room} turn={turn} blocks={blocks} segments={segments} items={crewUpdate.items}
+        isActiveTurn={isActiveTurn} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />
+    );
+  }
 
   return (
     <article

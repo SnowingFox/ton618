@@ -400,13 +400,16 @@ export function ChatCaptainColumn({
   timestamp,
   timestampTooltip,
   timestampIso,
+  alwaysShowTime = false,
   children,
 }: {
-  room: ChatRoom;
+  room: Pick<ChatRoom, "captain">;
   working: boolean;
   timestamp?: string;
   timestampTooltip?: string;
   timestampIso?: string;
+  /** Keep the time visible at rest (a captain's message inside a crew thread, TON-349). */
+  alwaysShowTime?: boolean;
   children: React.ReactNode;
 }) {
   const { revealed, containerRef, bubbleTouchProps } = useTouchReveal();
@@ -430,7 +433,11 @@ export function ChatCaptainColumn({
               data-slot="chat-timestamp"
               dateTime={timestampIso}
               title={timestampTooltip || timestamp}
-              className="shrink-0 text-[10.5px] text-muted-foreground-2 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatrow:opacity-100 group-focus-within/chatrow:opacity-100 group-data-[revealed=true]/chatrow:opacity-100 group-has-[[data-open=true]]/chatrow:opacity-100"
+              className={cn(
+                "shrink-0 text-[10.5px] text-muted-foreground-2 tabular-nums",
+                !alwaysShowTime &&
+                  "opacity-0 transition-opacity duration-150 group-hover/chatrow:opacity-100 group-focus-within/chatrow:opacity-100 group-data-[revealed=true]/chatrow:opacity-100 group-has-[[data-open=true]]/chatrow:opacity-100",
+              )}
             >
               {timestamp}
             </time>
