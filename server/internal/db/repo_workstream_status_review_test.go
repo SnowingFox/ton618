@@ -332,6 +332,10 @@ func TestWorkstreamFactsAreOneSnapshot(t *testing.T) {
 	if _, err := blocker.Exec(ctx, `LOCK TABLE issue_events IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
+	var blockerPID int
+	if err := blocker.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID); err != nil {
+		t.Fatal(err)
+	}
 	type outcome struct {
 		got *protocol.Issue
 		err error
@@ -345,8 +349,10 @@ func TestWorkstreamFactsAreOneSnapshot(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		var waiting bool
+		// Blocked by the barrier backend (query text is truncated in pg_stat_activity, so match
+		// on the blocking pid rather than the statement).
 		if err := store.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-            WHERE wait_event_type = 'Lock' AND query LIKE '%issue_events%' AND state = 'active')`).Scan(&waiting); err != nil {
+            WHERE $1 = ANY(pg_blocking_pids(pid)))`, blockerPID).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {
@@ -378,5 +384,42 @@ func TestWorkstreamFactsAreOneSnapshot(t *testing.T) {
 	}
 	if got := syncWorkstream(t, store, room.ID); got != nil {
 		t.Fatalf("running room moved to %s", got.Status)
+	}
+}
+
+// Review v5: a crew turn that already finished counts as work started (durable rows), and a
+// person's Todo still holds until a room or crew turn starts after their pick.
+func TestWorkstreamFinishedCrewTurnStartsWork(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	room, issue := newTrackedWorkstream(t, store, "Crew turn room")
+	crew, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "crew", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: room.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := syncWorkstream(t, store, room.ID); got != nil {
+		t.Fatalf("idle room with idle crew moved to %s", got.Status)
+	}
+	// The crew ran a turn and is idle again before any sync saw it busy.
+	startTurn(t, store, crew.ID)
+	setThreadStatus(t, store, crew.ID, protocol.ThreadStatusIdle)
+	if got := syncWorkstream(t, store, room.ID); got == nil || got.Status != protocol.IssueStatusInProgress {
+		t.Fatalf("finished crew turn not counted as work: %+v", got)
+	}
+
+	// A person sets Todo: it holds, even though the crew worked before the pick.
+	setIssueStatusAsPerson(t, store, issue.ID, protocol.IssueStatusTodo)
+	if got := syncWorkstream(t, store, room.ID); got != nil {
+		t.Fatalf("person's todo overridden by an older crew turn: %s", got.Status)
+	}
+	// A crew turn after the pick ends the hold.
+	if _, err := store.Pool().Exec(ctx, `UPDATE issue_events SET created_at = created_at - interval '1 second' WHERE issue_id = $1`, issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	startTurn(t, store, crew.ID)
+	setThreadStatus(t, store, crew.ID, protocol.ThreadStatusIdle)
+	if got := syncWorkstream(t, store, room.ID); got == nil || got.Status != protocol.IssueStatusInProgress {
+		t.Fatalf("crew turn after the person's todo did not resume work: %+v", got)
 	}
 }

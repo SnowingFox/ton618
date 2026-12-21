@@ -97,7 +97,9 @@ func (d *DB) SyncWorkstreamIssueStatus(ctx context.Context, workstreamID string)
 }
 
 // workstreamFactsCols reads every fact the rule needs for room t and its tracker i in one
-// statement: the room, whether any live crew is busy, whether a PR is linked (probing
+// statement: the room, whether any live crew is busy, whether any crew has ever run a turn
+// (durable, so a crew turn that started and finished between two reads still counts) and
+// whether a crew turn started after the person's latest pick, whether a PR is linked (probing
 // idx_issue_links_issue_id for the tracker and each open room issue via idx_issues_captain_id),
 // the person's latest explicit status pick (ask-lifecycle events excluded) and the latest
 // status change. The same columns serve the locked per-room read and the set-based sweep.
@@ -106,6 +108,10 @@ const workstreamFactsCols = `
   (SELECT tr.created_at FROM turns tr WHERE tr.id = t.last_turn_id),
   EXISTS (SELECT 1 FROM threads c WHERE c.captain_id = t.id AND NOT c.archived
           AND c.status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')),
+  EXISTS (SELECT 1 FROM threads c WHERE c.captain_id = t.id
+          AND (c.message_count > 0 OR COALESCE(c.last_turn_id, '') <> '')),
+  pick.created_at IS NOT NULL AND EXISTS (SELECT 1 FROM threads c JOIN turns tr ON tr.id = c.last_turn_id
+          WHERE c.captain_id = t.id AND tr.created_at > pick.created_at),
   EXISTS (SELECT 1 FROM issue_links l WHERE l.issue_id = i.id AND l.kind = 'pr')
     OR EXISTS (SELECT 1 FROM issues o
                JOIN LATERAL (SELECT 1 FROM issue_links l WHERE l.issue_id = o.id AND l.kind = 'pr' LIMIT 1) pr ON TRUE
@@ -151,23 +157,26 @@ func scanWorkstreamFacts(row pgx.Row) (workstreamFactsRow, error) {
 		status, title, code, threadStatus string
 		lastTurnID                        string
 		archived, crewBusy, hasReview     bool
+		crewWorked, crewTurnSincePick     bool
 		messageCount                      int
 		lastTurnAt, pickAt                *time.Time
 		pick, lastFrom, lastData          *string
 	)
 	if err := row.Scan(&out.roomID, &out.issueID, &status, &title, &code, &threadStatus, &archived, &messageCount,
-		&lastTurnID, &lastTurnAt, &crewBusy, &hasReview, &pick, &pickAt, &lastFrom, &lastData); err != nil {
+		&lastTurnID, &lastTurnAt, &crewBusy, &crewWorked, &crewTurnSincePick, &hasReview, &pick, &pickAt, &lastFrom, &lastData); err != nil {
 		return out, err
 	}
 	f := WorkstreamIssueFacts{Status: protocol.IssueStatus(status), HasReview: hasReview}
 	roomBusy := threadStatus == string(protocol.ThreadStatusRunning) || isAwaitingOwnerThreadStatus(threadStatus)
 	f.Archived = archived || threadStatus == string(protocol.ThreadStatusArchived)
 	f.Busy = roomBusy || crewBusy
-	f.Started = messageCount > 0 || lastTurnID != "" || f.Busy
+	// Work has started once the room or any crew has run a turn (durable rows), or is live now.
+	f.Started = messageCount > 0 || lastTurnID != "" || crewWorked || f.Busy
 	if pick != nil && pickAt != nil {
 		switch protocol.IssueStatus(*pick) {
 		case protocol.IssueStatusTodo:
-			f.HeldTodo = lastTurnAt == nil || !lastTurnAt.After(*pickAt)
+			// A person's Todo holds until a room or crew turn starts after it.
+			f.HeldTodo = (lastTurnAt == nil || !lastTurnAt.After(*pickAt)) && !crewTurnSincePick
 		case protocol.IssueStatusInProgress:
 			f.HeldInProgress = true
 		}

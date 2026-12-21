@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -391,4 +393,92 @@ func TestWorkstreamSweepRunsUnderSustainedMarks(t *testing.T) {
 		t.Fatalf("%d sync attempts: marks bypassed the backoff", attempts)
 	}
 	t.Logf("quiet room reconciled with %d sweeps and %d attempts while the hot room stayed locked", sweeps, attempts)
+}
+
+// Review v5: after a lock timeout, a crew turn that starts AND finishes entirely inside the
+// room's retry delay must still move the tracker to In progress (work is derived from durable
+// turn rows, not only "busy right now"). Covers a short run inside the 1s delay and a 2s run
+// inside the 4s delay.
+func TestWorkstreamCrewTurnInsideRetryDelay(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		priorBusy   int           // consecutive busy syncs before the run (sets the delay)
+		run         time.Duration // how long the crew turn lasts
+		waitTimeout time.Duration
+	}{
+		{"short run inside the 1s delay", 0, 200 * time.Millisecond, 8 * time.Second},
+		{"2s run inside the 4s delay", 2, 2 * time.Second, 12 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSharingFixture(t)
+			ws := f.teamWS.ID
+			room := privateRoom(t, f)
+			crew, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: ws, TargetID: "tgt-" + ws, CreatedByUserID: f.creator.ID,
+				Title: "crew", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: room.ID, Visibility: "private"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := f.srv.workstreamRec()
+			r.mu.Lock()
+			r.busyStreak[room.ID] = tc.priorBusy
+			r.mu.Unlock()
+
+			// The tracker is locked when the reconciler first tries the room: it times out (2s)
+			// and backs off.
+			tx, err := f.store.Pool().Begin(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(f.ctx, `SELECT 1 FROM issues WHERE id = $1 FOR UPDATE`, room.Issue.ID); err != nil {
+				t.Fatal(err)
+			}
+			startReconciler(t, f, time.Hour)
+			f.srv.markWorkstreamDirty(room.ID)
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				r.mu.Lock()
+				_, backingOff := r.retryAt[room.ID]
+				r.mu.Unlock()
+				if backingOff {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the room never entered backoff")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			_ = tx.Rollback(context.Background())
+
+			// Inside the retry delay: the crew turn starts and finishes (snapshots are marks).
+			startTurnRow(t, f, crew.ID)
+			_ = f.store.UpdateThreadStatus(f.ctx, crew.ID, protocol.ThreadStatusRunning)
+			running, _ := f.store.GetThread(f.ctx, crew.ID)
+			f.srv.syncWorkstreamIssueFor(running)
+			time.Sleep(tc.run)
+			_ = f.store.UpdateThreadStatus(f.ctx, crew.ID, protocol.ThreadStatusIdle)
+			idle, _ := f.store.GetThread(f.ctx, crew.ID)
+			f.srv.syncWorkstreamIssueFor(idle)
+
+			deadline = time.Now().Add(tc.waitTimeout)
+			for {
+				iss, _ := f.store.GetIssue(f.ctx, ws, room.Issue.ID)
+				if iss.Status == protocol.IssueStatusInProgress {
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("crew turn inside the retry delay was never observed (status %s)", iss.Status)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// startTurnRow records a turn for threadID the way the coordinator does (turn row + counters).
+func startTurnRow(t *testing.T, f *sharingFixture, threadID string) {
+	t.Helper()
+	if _, err := f.store.CreateTurn(f.ctx, protocol.TurnRecord{ID: uuid.NewString(), ThreadID: threadID,
+		UserMessage: "go", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusRunning}); err != nil {
+		t.Fatal(err)
+	}
 }
