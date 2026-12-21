@@ -204,7 +204,11 @@ func (c chatIssueCreator) CreateIssueFromChat(ctx context.Context, conn protocol
 	}
 	link := ""
 	if c.base != "" {
-		link = c.base + "/bots/" + url.PathEscape(bot.ID) + "?issue=" + url.QueryEscape(iss.Code)
+		route := "/captains/"
+		if protocol.IsWorkstream(bot) {
+			route = "/workstreams/"
+		}
+		link = c.base + route + url.PathEscape(bot.ID) + "?issue=" + url.QueryEscape(iss.Code)
 	}
 	return iss, link, nil
 }

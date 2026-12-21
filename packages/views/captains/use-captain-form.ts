@@ -17,7 +17,7 @@ import {
   type Project,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
-import { useNavigation } from "../navigation";
+import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
 import { defaultCaptainAvatar } from "./captain-avatar";
 import {
   MACHINE_PREFIX,
@@ -464,7 +464,7 @@ export function useCaptainForm(captainId: string | null) {
         onSuccess: (card) => {
           toast.success("Captain created", { description: card.title });
           closeCaptainDialog();
-          nav.push(`/bots/${card.id}`);
+          nav.push(captainRoutePath(card));
         },
         onError: (err) =>
           toast.error(err.message || "Could not create Captain"),
@@ -478,7 +478,7 @@ export function useCaptainForm(captainId: string | null) {
       onSuccess: () => {
         toast.success("Captain deleted");
         closeCaptainDialog();
-        if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
+        if (isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
       },
       onError: (err) => toast.error(err.message || "Could not delete Captain"),
     });
@@ -492,7 +492,7 @@ export function useCaptainForm(captainId: string | null) {
         onSuccess: () => {
           toast.success("Demoted to thread");
           closeCaptainDialog();
-          if (nav.pathname === `/bots/${existing.id}`) {
+          if (isPathnameForThread(nav.pathname, existing.id)) {
             nav.push(`/threads/${existing.id}`);
           }
         },
@@ -509,7 +509,7 @@ export function useCaptainForm(captainId: string | null) {
         onSuccess: () => {
           toast.success("Captain archived");
           closeCaptainDialog();
-          if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
+          if (isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
         },
         onError: (err) => toast.error(err.message),
       },

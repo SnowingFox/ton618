@@ -93,7 +93,7 @@ func (f *fakeIssues) CreateIssueFromChat(_ context.Context, c protocol.Connector
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, userID+"|"+title+"|"+desc)
-	return protocol.Issue{Code: "TON-9", Title: title}, "https://ton.example/bots/" + c.BotID + "?issue=TON-9", nil
+	return protocol.Issue{Code: "TON-9", Title: title}, "https://ton.example/captains/" + c.BotID + "?issue=TON-9", nil
 }
 
 func bindingHarness(t *testing.T, cfg protocol.LarkConnectorConfig) (*larkHarness, protocol.Connector, *memIdentities, *fakeIssues) {

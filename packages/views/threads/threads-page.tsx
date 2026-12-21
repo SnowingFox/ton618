@@ -74,7 +74,7 @@ import { formatRelativeTime } from "../common/format";
 import { isMachineTarget } from "../devboxes/devbox-utils";
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { findModelEntry } from "../model-picker/model-compat";
-import { AppLink, useNavigation } from "../navigation";
+import { AppLink, threadRoutePath, useNavigation } from "../navigation";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
 import { ThreadRowContextMenu } from "../thread/thread-row-context-menu";
 import { openNewThreadPalette } from "./new-thread-palette";
@@ -376,7 +376,7 @@ function ThreadsPageRow({
   const onCloud = Boolean(target && (isMachineTarget(target) || target.kind === "docker"));
   const EnvIcon = onCloud ? Cloud : Laptop;
   const access = threadAccess(thread, ctx.me);
-  const href = thread.isCaptain ? `/bots/${thread.id}` : `/threads/${thread.id}`;
+  const href = threadRoutePath(thread);
   const model = ctx.modelName(thread);
 
   return (
@@ -901,7 +901,7 @@ export function ThreadsListPage(): React.JSX.Element {
                   } else if (e.key === "Enter" && navigable[0]) {
                     e.preventDefault();
                     const first = navigable[0];
-                    nav.push(first.isCaptain ? `/bots/${first.id}` : `/threads/${first.id}`);
+                    nav.push(threadRoutePath(first));
                   }
                 }}
                 placeholder="Search, or status: model: project:"

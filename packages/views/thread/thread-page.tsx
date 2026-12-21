@@ -17,7 +17,7 @@ import {
 import { FundingSheet } from "../billing/funding-sheet";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { ThreadEntityResolverProvider } from "../entities";
-import { useNavigation } from "../navigation";
+import { botIdFromPathname, useNavigation, useOptionalNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { WorkspacePanel, getWorkspacePanelStore } from "../workspace-panel";
 import { ChatRoomContext } from "../workstreams";
@@ -45,7 +45,7 @@ import { useThreadWorkspaceActions } from "./use-thread-workspace-actions";
 import { useThreadWorkspaceStore } from "./workspace-tabs";
 
 export interface ThreadPageProps {
-  /** True when mounted at `/bots/:threadId` so bot panel defaults apply immediately while loading. */
+  /** True when mounted at `/captains/:threadId`, `/workstreams/:threadId`, or legacy `/bots/:threadId` so bot panel defaults apply immediately while loading. */
   isBotRoute?: boolean;
 }
 
@@ -53,6 +53,10 @@ export function ThreadPage({
   isBotRoute = false,
 }: ThreadPageProps = {}): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
+  const nav = useOptionalNavigation();
+  const effectiveIsBotRoute = Boolean(
+    isBotRoute || (nav && botIdFromPathname(nav.pathname)),
+  );
   const api = useApi();
   const threadQuery = useThread(threadId);
   const captainId = React.useMemo(() => {
@@ -60,8 +64,8 @@ export function ThreadPage({
     if (t?.isCaptain) return t.id;
     if (t?.integrationBotId) return t.integrationBotId;
     if (t?.captainId) return t.captainId;
-    return isBotRoute ? threadId : undefined;
-  }, [threadQuery.data?.thread, isBotRoute, threadId]);
+    return effectiveIsBotRoute ? threadId : undefined;
+  }, [threadQuery.data?.thread, effectiveIsBotRoute, threadId]);
   // Local image paths (`![shot](/tmp/shot.png)`) load through the thread image endpoint;
   // Captain Drive URLs (`![shot](/api/drive/...)` or `drive://...`) resolve straight to Drive.
   const resolveMarkdownImage = React.useCallback(
@@ -85,7 +89,7 @@ export function ThreadPage({
       resolve={resolveMarkdownImage}
       retryKey={imageRetryKey}
     >
-      <ThreadPageContent isBotRoute={isBotRoute} />
+      <ThreadPageContent isBotRoute={effectiveIsBotRoute} />
     </MarkdownImageResolverProvider>
   );
 }

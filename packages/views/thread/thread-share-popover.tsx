@@ -22,6 +22,7 @@ import { Pressable,
   copyText,
   toast,
 } from "@ton618/ui";
+import { threadRoutePath } from "../navigation";
 
 export interface ThreadSharePopoverProps {
   thread: Thread;
@@ -100,7 +101,7 @@ export function ThreadSharePanel({ thread }: { thread: Thread }): React.JSX.Elem
     );
 
   const handleCopyLink = async () => {
-    const path = `/${thread.isCaptain ? "bots" : "threads"}/${thread.id}`;
+    const path = threadRoutePath(thread);
     const url = typeof window !== "undefined" ? `${window.location.origin}${path}` : path;
     if (await copyText(url)) toast.success("Link copied");
   };

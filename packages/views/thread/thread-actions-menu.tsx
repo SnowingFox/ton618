@@ -63,7 +63,7 @@ import { Pressable,
 } from "@ton618/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
-import { useNavigation } from "../navigation";
+import { threadRoutePath, useNavigation } from "../navigation";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import { ThreadSharePopover } from "./thread-share-popover";
 import {
@@ -138,10 +138,16 @@ export function ThreadTopBarActions({
 }: ThreadTopBarActionsProps): React.JSX.Element {
   const handleCopyLink = async () => {
     if (!thread) return;
-    const path = `/${thread.isCaptain ? "bots" : "threads"}/${thread.id}`;
+    const path = threadRoutePath(thread);
     const url = typeof window !== "undefined" ? `${window.location.origin}${path}` : path;
     if (await copyText(url)) {
-      toast.success(thread.isCaptain ? "Copied captain link" : "Copied thread link");
+      toast.success(
+        isWorkstream(thread)
+          ? "Copied workstream link"
+          : thread.isCaptain
+            ? "Copied captain link"
+            : "Copied thread link",
+      );
     }
   };
 

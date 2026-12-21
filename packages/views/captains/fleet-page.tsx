@@ -22,7 +22,7 @@ import {
   formatRelativeTime,
   getThreadStatusMeta,
 } from "../common/format";
-import { AppLink } from "../navigation";
+import { AppLink, captainRoutePath, threadRoutePath } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { CaptainAvatar } from "./captain-avatar";
 import { openNewCaptainDialog } from "./captain-dialog-store";
@@ -134,14 +134,18 @@ export function FleetPage(): React.JSX.Element {
           {attention.length > 0 && (
             <SettingsSection title="Needs you" count={attention.length}>
               <SettingsCard>
-                {attention.map((t) => (
-                  <FleetThreadRow
-                    key={t.threadId}
-                    thread={t}
-                    captain={t.captainId ? captainsById.get(t.captainId) : undefined}
-                    showPreview
-                  />
-                ))}
+                {attention.map((t) => {
+                  const selfCaptain = captainsById.get(t.threadId);
+                  return (
+                    <FleetThreadRow
+                      key={t.threadId}
+                      thread={t}
+                      captain={t.captainId ? captainsById.get(t.captainId) : undefined}
+                      selfCaptain={selfCaptain}
+                      showPreview
+                    />
+                  );
+                })}
               </SettingsCard>
             </SettingsSection>
           )}
@@ -210,14 +214,18 @@ export function FleetPage(): React.JSX.Element {
               </EmptyLine>
             ) : (
               <SettingsCard>
-                {threads.map((t) => (
-                  <FleetThreadRow
-                    key={t.threadId}
-                    thread={t}
-                    captain={t.captainId ? captainsById.get(t.captainId) : undefined}
-                    isCaptain={captainsById.has(t.threadId)}
-                  />
-                ))}
+                {threads.map((t) => {
+                  const selfCaptain = captainsById.get(t.threadId);
+                  return (
+                    <FleetThreadRow
+                      key={t.threadId}
+                      thread={t}
+                      captain={t.captainId ? captainsById.get(t.captainId) : undefined}
+                      selfCaptain={selfCaptain}
+                      isCaptain={Boolean(selfCaptain)}
+                    />
+                  );
+                })}
               </SettingsCard>
             )}
           </SettingsSection>
@@ -238,16 +246,20 @@ function EmptyLine({ children }: { children: React.ReactNode }): React.JSX.Eleme
 function FleetThreadRow({
   thread,
   captain,
+  selfCaptain,
   isCaptain = false,
   showPreview = false,
 }: {
   thread: FleetThreadStatus;
   captain?: CaptainCard;
+  selfCaptain?: CaptainCard;
   isCaptain?: boolean;
   showPreview?: boolean;
 }): React.JSX.Element {
   const meta = getThreadStatusMeta(thread.status);
-  const to = isCaptain ? `/bots/${thread.threadId}` : `/threads/${thread.threadId}`;
+  const to = selfCaptain
+    ? captainRoutePath(selfCaptain)
+    : threadRoutePath({ id: thread.threadId, isCaptain });
   return (
     <AppLink
       to={to}
@@ -319,7 +331,7 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
   const working = captain.status === "running";
   return (
     <AppLink
-      to={`/bots/${captain.id}`}
+      to={captainRoutePath(captain)}
       className="group/cap flex min-w-0 items-start gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-3 shadow-card transition-colors hover:bg-card-hover"
     >
       <span className="relative shrink-0">

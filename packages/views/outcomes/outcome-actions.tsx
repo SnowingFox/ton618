@@ -23,7 +23,7 @@ import {
   Textarea,
   toast,
 } from "@ton618/ui";
-import { useOptionalNavigation } from "../navigation";
+import { captainRoutePath, useOptionalNavigation } from "../navigation";
 import type { OutcomeDetailAction } from "./outcome-detail";
 import { formatMetricValue } from "./outcome-model";
 
@@ -82,7 +82,7 @@ export function useOutcomeActionHandler(outcome: Outcome | undefined): {
           return;
         case "edit-in-chat":
           // Plain text (no leading slash: harnesses answer unknown `/words` themselves).
-          nav?.push(`/bots/${outcome.captainId}?draft=${encodeURIComponent(`About ${outcome.code} (${outcome.metric}): `)}`);
+          nav?.push(`${captainRoutePath(outcome.captainId)}?draft=${encodeURIComponent(`About ${outcome.code} (${outcome.metric}): `)}`);
           return;
         case "complete":
           if (!confirmedRef.current && !outcome.pendingCompletion) {
