@@ -547,10 +547,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments)
 		if status == 0 {
 			boundAtts = s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts)
+			// An agent's brief (a captain starting crew) is that agent's message (TON-349).
 			if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
 				Message:     in.InitialMessage,
 				Attachments: boundAtts,
 				UserID:      callerUserID,
+				Source:      s.briefSource(r),
 			}); err == nil {
 				if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
 					created = refreshed

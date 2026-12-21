@@ -278,6 +278,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		}
 		return
 	}
+	s.recordCaptainCrewReply(r, target, "tell", body)
 	if res.Steer != nil {
 		writeJSON(w, http.StatusAccepted, struct {
 			Steered bool   `json:"steered"`

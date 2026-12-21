@@ -123,6 +123,7 @@ func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.recordCaptainCrewDecision(r, threadID, "plan", crewPlanText(in.Decision, in.Feedback))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -147,6 +148,7 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "approval_failed", err.Error())
 		return
 	}
+	s.recordCaptainCrewDecision(r, threadID, "approve", crewApprovalText(in.Decision))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -176,6 +178,7 @@ func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "question_failed", err.Error())
 		return
 	}
+	s.recordCaptainCrewDecision(r, threadID, "answer", crewAnswerText(in.Answers, in.Skipped))
 	w.WriteHeader(http.StatusNoContent)
 }
 

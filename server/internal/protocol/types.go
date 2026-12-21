@@ -75,7 +75,10 @@ const (
 	// budget approval, completion; automation approval). Its state lives server-side; the card
 	// fetches it and its buttons call the API (TON-169).
 	ToolKindActionCard ToolKind = "action_card"
-	ToolKindOther      ToolKind = "other"
+	// ToolKindCrewReply: the record of what a captain told one of its crew threads (TON-349);
+	// hidden from steps, read by the captain chat's crew update line.
+	ToolKindCrewReply ToolKind = "crew_reply"
+	ToolKindOther     ToolKind = "other"
 )
 
 // ToolDisplay says how the transcript shows a tool call.
