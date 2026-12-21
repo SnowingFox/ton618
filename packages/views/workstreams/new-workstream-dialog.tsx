@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, Cloud, Folder, Laptop, Search, Server, X } from "lucide-react";
 import {
   useAuthMe,
+  useBootstrap,
   useCloudConfig,
   useComposerStore,
   useCreateWorkstream,
@@ -9,7 +10,7 @@ import {
   useProjects,
   useTargets,
   useWorkspaceMembers,
-  type CaptainAvatar as CaptainAvatarValue,
+  useWorkspaceStore,
   type EffortLevel,
   type ExecutionTarget,
   type HarnessId,
@@ -33,7 +34,7 @@ import {
 } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { AvatarEditor } from "../captains/avatar-editor";
-import { defaultCaptainAvatar } from "../captains/captain-avatar";
+import { useAvatarDraft } from "../captains/use-avatar-draft";
 import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation, workstreamRoutePath } from "../navigation";
 import { decisionPrimary } from "../outcomes/decision-primary";
@@ -41,12 +42,12 @@ import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-
 import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
-import { WorkstreamPreviewCanvas, type WorkstreamPreviewPerson } from "./workstream-preview-canvas";
+import { WORKSTREAM_VISIBILITY, WorkstreamPreviewCanvas, type WorkstreamPreviewPerson } from "./workstream-preview-canvas";
 
 const NO_PROJECT = "__no_project__";
 
 const BARE_TRIGGER =
-  "h-auto cursor-pointer justify-end gap-1.5 border-0 border-transparent bg-transparent px-2 py-1 text-sm font-normal text-muted-foreground-1 shadow-none transition-colors duration-150 hover:bg-secondary/65 hover:text-foreground data-[popup-open]:bg-secondary/65 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/40 [&>svg:last-child]:size-3.5 [&>svg:last-child]:text-muted-foreground-3";
+  "h-auto cursor-pointer justify-end gap-1.5 border-0 border-transparent bg-transparent px-2 py-1 text-caption font-normal text-muted-foreground-1 shadow-none transition-colors duration-150 hover:bg-secondary/65 hover:text-foreground data-[popup-open]:bg-secondary/65 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/40 [&>svg:last-child]:size-3.5 [&>svg:last-child]:text-muted-foreground-3";
 
 /** Mounted once in the shell; opened with `openNewWorkstreamDialog()`. */
 export function NewWorkstreamDialogHost(): React.JSX.Element {
@@ -73,7 +74,15 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const nav = useNavigation();
   const me = useAuthMe({ staleTime: 60_000 });
   const viewerId = me.data?.userId;
-  const workspaceId = me.data?.activeWorkspaceId || me.data?.workspaceId;
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const workspaceId = activeWorkspaceId || me.data?.activeWorkspaceId || me.data?.workspaceId;
+  const bootstrap = useBootstrap({ refetchOnMount: "always", refetchOnWindowFocus: "always" });
+  // Creation uses the active workspace's policy, independently of the invited editors.
+  const workspace = bootstrap.isSuccess && bootstrap.fetchStatus === "idle" ? bootstrap.data.workspace : undefined;
+  const allowPrivate = workspace && workspace.id === workspaceId
+    ? workspace.allowPrivateThreads
+    : undefined;
+  const visibility = allowPrivate === true ? "private" : allowPrivate === false ? "workspace" : "unknown";
   const membersQuery = useWorkspaceMembers(workspaceId, { staleTime: 60_000 });
   const cloud = useCloudConfig();
   const projects = (useProjects().data ?? []).filter((p) => !p.archived);
@@ -85,7 +94,6 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const [name, setName] = React.useState("");
   const [runtime, setRuntime] = React.useState<"cloud" | string>("cloud");
   const [runtimeTouched, setRuntimeTouched] = React.useState(false);
-  const [avatar, setAvatar] = React.useState<CaptainAvatarValue | null>(null);
   const [memberIds, setMemberIds] = React.useState<string[]>([]);
   const [peopleQuery, setPeopleQuery] = React.useState("");
   const [peopleFocused, setPeopleFocused] = React.useState(false);
@@ -118,7 +126,8 @@ export function NewWorkstreamForm(): React.JSX.Element {
   }, [runtimeTouched, cloudLoading, cloudOn, runtime, deviceTargets]);
 
   const trimmedName = name.trim();
-  const previewAvatar = avatar ?? defaultCaptainAvatar(trimmedName || "workstream");
+  const avatarDraft = useAvatarDraft(trimmedName || "workstream");
+  const previewAvatar = avatarDraft.avatar;
   const selectedProject =
     projectId === NO_PROJECT
       ? undefined
@@ -186,7 +195,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
 
   const runtimeTargetId = runtime === "cloud" ? null : (selectedTarget?.id ?? null);
   const showSearchResults = peopleFocused || peopleQuery.trim().length > 0;
-  const totalPeople = 1 + chosen.length;
+  const editorCount = 1 + memberIds.length;
   const previewPeople = React.useMemo<WorkstreamPreviewPerson[]>(
     () => [
       {
@@ -222,6 +231,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
           avatar={previewAvatar}
           seed={trimmedName || "workstream"}
           people={previewPeople}
+          visibility={visibility}
           runtimeLabel={runtimeLabel}
           runtimeKind={runtimeKind}
           projectName={selectedProject?.name}
@@ -234,7 +244,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
           data-slot="new-workstream-header"
           className="grid h-11 shrink-0 grid-cols-[1fr_auto] items-center gap-2 px-5 pt-2 max-sm:box-content max-sm:h-12 max-sm:border-b-[0.5px] max-sm:border-border-1 max-sm:px-4 max-sm:pt-[env(safe-area-inset-top)]"
         >
-          <DialogTitle className="min-w-0 truncate text-[15px] font-medium tracking-[-0.01em] text-foreground">
+          <DialogTitle className="min-w-0 truncate text-label font-medium tracking-[-0.01em] text-foreground">
             New Workstream
           </DialogTitle>
           <DialogClose
@@ -257,9 +267,8 @@ export function NewWorkstreamForm(): React.JSX.Element {
           {/* Hero: centered 80px avatar + borderless centered name input */}
           <div className="flex shrink-0 flex-col items-center gap-3.5 px-5 pt-4 pb-5 max-sm:px-4">
             <AvatarEditor
-              avatar={previewAvatar}
+              {...avatarDraft}
               name={trimmedName || "Workstream"}
-              onChange={setAvatar}
               size={80}
             />
             <Input
@@ -269,7 +278,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
               placeholder="Name this workstream"
               aria-label="Workstream name"
               maxLength={80}
-              className="h-9 w-full border-0 border-transparent bg-transparent text-center text-xl font-medium tracking-[-0.015em] text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus:border-transparent focus-visible:border-0 focus-visible:border-transparent focus-visible:shadow-none focus-visible:ring-0"
+              className="h-9 w-full border-0 border-transparent bg-transparent text-center text-base font-medium tracking-[-0.015em] text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus:border-transparent focus-visible:border-0 focus-visible:border-transparent focus-visible:shadow-none focus-visible:ring-0"
             />
           </div>
 
@@ -383,7 +392,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                 routeId={routeId}
                 effort={effort}
                 fastMode={false}
-                className="-mr-2 max-w-[260px] text-sm hover:bg-secondary/65"
+                className="-mr-2 max-w-[260px] text-caption hover:bg-secondary/65"
                 onSelectModel={(entry) => {
                   setModelKey(entry.key);
                   setRouteId(entry.routeId);
@@ -399,9 +408,10 @@ export function NewWorkstreamForm(): React.JSX.Element {
             {/* People: invite search + member list with Owner tag */}
             <div className="flex flex-col gap-2.5 py-3">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-medium text-foreground">People</span>
-                <span className="text-caption text-muted-foreground-2 tabular-nums">
-                  {totalPeople === 1 ? "Only you" : `${totalPeople} people`}
+                <span className="text-label font-medium text-foreground">People</span>
+                <span className="text-caption text-muted-foreground-2 tabular-nums" aria-live="polite">
+                  <span className="sm:sr-only">{WORKSTREAM_VISIBILITY[visibility].label} · </span>
+                  {editorCount === 1 ? "1 editor" : `${editorCount} editors`}
                 </span>
               </div>
 
@@ -535,7 +545,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
 function DialogRow({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <div className="flex min-h-11 items-center justify-between gap-3 py-1.5">
-      <span className="shrink-0 text-sm font-medium text-foreground">{label}</span>
+      <span className="shrink-0 text-label font-medium text-foreground">{label}</span>
       <div className="flex min-w-0 flex-1 justify-end">{children}</div>
     </div>
   );

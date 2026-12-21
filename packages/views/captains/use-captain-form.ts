@@ -11,13 +11,13 @@ import {
   useTargets,
   useUpdateCaptain,
   type BotConfig,
-  type CaptainAvatar as CaptainAvatarValue,
   type EffortLevel,
   type HarnessId,
   type Project,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
+import { useAvatarDraft } from "./use-avatar-draft";
 import { defaultCaptainAvatar } from "./captain-avatar";
 import {
   MACHINE_PREFIX,
@@ -97,9 +97,11 @@ export function useCaptainForm(captainId: string | null) {
   const [description, setDescription] = React.useState(
     existing?.captainDescription ?? "",
   );
-  const [avatar, setAvatar] = React.useState<CaptainAvatarValue | null>(
-    existing?.captainAvatar ?? null,
+  const avatarDraft = useAvatarDraft(
+    name,
+    existing?.captainAvatar ?? (captainId ? defaultCaptainAvatar(captainId) : null),
   );
+  const { avatar: previewAvatar, onChange: setAvatar } = avatarDraft;
   const [projectId, setProjectId] = React.useState<string>(
     existing?.projectId || composer.selectedProjectId || NO_PROJECT,
   );
@@ -179,7 +181,7 @@ export function useCaptainForm(captainId: string | null) {
     hydratedRef.current = true;
     setName(existing.title ?? "");
     setDescription(existing.captainDescription ?? "");
-    setAvatar(existing.captainAvatar ?? null);
+    setAvatar(existing.captainAvatar ?? defaultCaptainAvatar(existing.id));
     setProjectId(existing.projectId || NO_PROJECT);
     setRuntimeValue(resolveInitialRuntime(existing.targetId));
     setHarness(existing.harness);
@@ -391,9 +393,6 @@ export function useCaptainForm(captainId: string | null) {
     };
   };
 
-  // Edit mode seeds the default with the captain id, like every other avatar of this captain.
-  const previewAvatar =
-    avatar ?? defaultCaptainAvatar((isEdit && captainId) || name || "captain");
   const trimmedName = name.trim();
   const pending =
     createCaptain.isPending || updateCaptain.isPending || deleteBot.isPending;
@@ -531,8 +530,7 @@ export function useCaptainForm(captainId: string | null) {
     trimmedName,
     description,
     setDescription,
-    previewAvatar,
-    setAvatar,
+    avatarDraft,
     projectId,
     selectedProject,
     noProjectsYet,
