@@ -254,10 +254,15 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 			if cardPreview == "" {
 				cardPreview = truncatePreview(t.CaptainDescription, 140)
 			}
+			tName := strings.TrimSpace(targetNames[t.TargetID])
+			if tName == "" && (isCloudTargetID(t.TargetID) || t.RunOn == "cloud") {
+				tName = "Cloud"
+			}
 			card := protocol.CaptainCard{
-				Thread:   t,
-				NeedsYou: needsAtt,
-				Preview:  cardPreview,
+				Thread:     t,
+				TargetName: tName,
+				NeedsYou:   needsAtt,
+				Preview:    cardPreview,
 			}
 			if cs != nil {
 				card.CrewCount = cs.total
@@ -282,10 +287,19 @@ func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread, 
 			}
 		}
 	}
+	tName := ""
+	if isCloudTargetID(captain.TargetID) || captain.RunOn == "cloud" {
+		tName = "Cloud"
+	} else if s.db != nil && strings.TrimSpace(captain.TargetID) != "" {
+		if tgt, err := s.db.GetTarget(ctx, captain.TargetID); err == nil {
+			tName = strings.TrimSpace(tgt.Name)
+		}
+	}
 	return protocol.CaptainCard{
-		Thread:   captain,
-		NeedsYou: threadNeedsAttention(captain.Status),
-		Preview:  truncatePreview(captain.CaptainDescription, 140),
+		Thread:     captain,
+		TargetName: tName,
+		NeedsYou:   threadNeedsAttention(captain.Status),
+		Preview:    truncatePreview(captain.CaptainDescription, 140),
 	}
 }
 
@@ -583,69 +597,19 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	before := existing
-	var switchedRuntime bool
-	var nextMachineID string
-	toCloud := in.RunOn != nil && strings.EqualFold(strings.TrimSpace(*in.RunOn), "cloud")
-	if in.TargetID != nil || in.MachineID != nil || toCloud {
-		if s.hasActiveTurnOrSideTurn(ctx, existing) {
-			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before switching runtime")
-			return
-		}
-		var newTargetID string
-		if toCloud {
-			ct, ok := s.cloudTargetFor(ctx, w, r, s.callerWorkspaceID(r))
-			if !ok {
-				return
-			}
-			newTargetID = ct
-		} else if in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "" {
-			mid := strings.TrimSpace(*in.MachineID)
-			mt, ok := s.machineTargetForThread(ctx, w, r, mid)
-			if !ok {
-				return
-			}
-			if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" && strings.TrimSpace(*in.TargetID) != mt {
-				writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
-				return
-			}
-			newTargetID = mt
-			nextMachineID = mid
-		} else if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" {
-			tid := strings.TrimSpace(*in.TargetID)
-			tgt, tErr := s.db.GetTarget(ctx, tid)
-			if tErr != nil {
-				handleDBError(w, tErr, "target not found")
-				return
-			}
-			ws := s.callerWorkspaceID(r)
-			if (tgt.WorkspaceID != "" && tgt.WorkspaceID != ws) || !s.targetUsableBy(ctx, auth.FromContext(ctx), tgt) {
-				writeError(w, http.StatusNotFound, "not_found", "target not found")
-				return
-			}
-			newTargetID = tgt.ID
-			nextMachineID = tgt.MachineID
-		}
-		if newTargetID != "" && newTargetID != existing.TargetID {
-			switchedRuntime = true
-			existing.TargetID = newTargetID
-			branch, cwd := s.workstreamLocation(ctx, newTargetID, existing.ProjectID, existing.Title)
-			if isCloudTargetID(newTargetID) && existing.Branch == "" {
-				existing.Branch = branch
-			}
-			existing.Cwd = cwd
-			existing.WorktreePath = ""
-			existing.HarnessSessionID = ""
-			existing.ResumeSessionAt = ""
-			existing.BotHome = ""
-		}
-	}
-
 	if in.ProjectID != nil {
 		if !s.projectAccessibleBy(r, *in.ProjectID) {
 			writeError(w, http.StatusNotFound, "not_found", "project not found")
 			return
 		}
 		existing.ProjectID = strings.TrimSpace(*in.ProjectID)
+	}
+	switchedRuntime, nextMachineID, ok := s.applyCaptainRuntimeSwitch(ctx, w, r, &existing, existing.ProjectID, in.RunOn, in.TargetID, in.MachineID)
+	if !ok {
+		return
+	}
+	if switchedRuntime && in.BotConfig == nil {
+		s.pruneIncompatibleCrewPlacement(ctx, &existing)
 	}
 	if in.Title != nil {
 		trimmed := strings.TrimSpace(*in.Title)

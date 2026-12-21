@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -116,6 +117,12 @@ func ResolveBotSetup(bot protocol.Thread, proj *protocol.Project, tgt protocol.E
 	if s.TargetID == "" {
 		s.TargetID = strings.TrimSpace(bot.TargetID)
 	}
+	if s.TargetKind == "" && (db.IsCloudTargetID(s.TargetID) || strings.EqualFold(strings.TrimSpace(bot.RunOn), "cloud")) {
+		s.TargetKind = protocol.TargetKindCloud
+		if s.TargetName == "" {
+			s.TargetName = "Cloud"
+		}
+	}
 	if proj != nil {
 		s.ProjectID = strings.TrimSpace(proj.ID)
 		s.ProjectName = strings.TrimSpace(proj.Name)
@@ -181,6 +188,27 @@ func (s BotSetup) where() string {
 	return "an unknown target (`ton targets list`)"
 }
 
+// crewWhere names where crew run when explicitly overridden in BotConfig; empty means "where you run".
+func (s BotSetup) crewWhere() string {
+	switch {
+	case s.CrewMachineID != "":
+		if s.CrewWhereName != "" {
+			return fmt.Sprintf("cloud machine %q (machine `%s`)", s.CrewWhereName, s.CrewMachineID)
+		}
+		return "cloud machine `" + s.CrewMachineID + "`"
+	case s.CrewTargetID != "":
+		if s.CrewWhereName != "" {
+			return fmt.Sprintf("target %q (`%s`)", s.CrewWhereName, s.CrewTargetID)
+		}
+		if db.IsCloudTargetID(s.CrewTargetID) {
+			return fmt.Sprintf("cloud target \"Cloud\" (`%s`)", s.CrewTargetID)
+		}
+		return "target `" + s.CrewTargetID + "`"
+	default:
+		return ""
+	}
+}
+
 // botSetupSection is "## Your setup": facts from data, no advice beyond the project rule.
 func botSetupSection(bot protocol.Thread, name string, s BotSetup) string {
 	var lines []string
@@ -229,20 +257,9 @@ func botSetupSection(bot protocol.Thread, name string, s BotSetup) string {
 	if s.ProjectID != "" {
 		crew = append(crew, "project "+projLabel)
 	}
-	switch {
-	case s.CrewMachineID != "":
-		if s.CrewWhereName != "" {
-			crew = append(crew, fmt.Sprintf("run on cloud machine %q (machine `%s`)", s.CrewWhereName, s.CrewMachineID))
-		} else {
-			crew = append(crew, "run on cloud machine `"+s.CrewMachineID+"`")
-		}
-	case s.CrewTargetID != "":
-		if s.CrewWhereName != "" {
-			crew = append(crew, fmt.Sprintf("run on target %q (`%s`)", s.CrewWhereName, s.CrewTargetID))
-		} else {
-			crew = append(crew, "run on target `"+s.CrewTargetID+"`")
-		}
-	default:
+	if cw := s.crewWhere(); cw != "" {
+		crew = append(crew, "run on "+cw)
+	} else {
 		crew = append(crew, "run where you run")
 	}
 	model := "model "
@@ -464,7 +481,7 @@ func BuildBotPreamble(in BotPreambleInput) string {
 			sections = append(sections, "## NOTES.md\n\n"+notes)
 		}
 	}
-	if wsSec := workstreamSection(in); wsSec != "" {
+	if wsSec := workstreamSection(in, setup); wsSec != "" {
 		sections = append(sections, wsSec)
 	}
 	if issuesSec := openIssuesSection(in.OpenIssues); issuesSec != "" {

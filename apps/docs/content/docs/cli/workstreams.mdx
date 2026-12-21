@@ -19,6 +19,7 @@ Commands:
   list                                     Workstreams you are in
   show <id>                                Goal, people, status
   create --name '<name>' [--goal '<goal>'] [--member <email|id> ...] [--project <id>]
+         [--target <id|name|cloud> | --device <id|name>]
          [--model <key> --route <id>] [--agent-model <key> --agent-route <id>]
   invite <id> <email|id> [...]             Add people (owner or admin)
   remove <id> <email|id> [...]             Remove people (owner or admin)
@@ -40,6 +41,8 @@ Aliases: `workstream`, `ws`.
 | `--goal <text>` | What it should get done (create, goal) |
 | `--member <ref>` | Person to invite, by email or user id; repeatable (create) |
 | `--project <id>` | Project (create) |
+| `--target <id>` | Runtime target ID or name, or "cloud" (create) |
+| `--device <id>` | Device target ID or name to run on; alias for --target (create) |
 | `--harness <id>` | Captain harness: claude-code \| codex \| opencode (create) |
 | `--model <key>` | Captain model key (create) |
 | `--route <id>` | Captain model route (create) |

@@ -166,6 +166,7 @@ type Thread struct {
 // CaptainCard pairs a Captain thread with live crew telemetry for sidebar/dashboard cards.
 type CaptainCard struct {
 	Thread
+	TargetName    string `json:"targetName,omitempty"`
 	CrewCount     int    `json:"crewCount"`
 	OpenCrewCount int    `json:"openCrewCount"`
 	NeedsYou      bool   `json:"needsYou"`

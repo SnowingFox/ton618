@@ -159,8 +159,8 @@ export function useCaptainForm(captainId: string | null) {
   const [prDefaultDraft, setPrDefaultDraft] = React.useState<boolean>(
     Boolean(existing?.botConfig?.prDefaultDraft),
   );
-  // Workstreams (TON-228) run only on Cloud: no runtime or crew placement rows, and their chat
-  // layout is fixed. Personal captains can opt into the chat layout (default off).
+  // Workstreams (TON-228) always use the chat layout (their runtime and crew placement follow
+  // whichever Cloud or device target is configured). Personal captains can opt into the chat layout (default off).
   const teamCaptain = existing?.captainKind === "workstream";
   const [chatLayout, setChatLayout] = React.useState<boolean>(
     existing?.botConfig?.chatLayout === "chat",

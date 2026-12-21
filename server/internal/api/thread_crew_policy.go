@@ -17,9 +17,9 @@ import (
 // crewDefaults are the runtime and model a bot's new crew thread gets when the request leaves
 // them out.
 type crewDefaults struct {
-	machineID, targetID string
-	harness             protocol.HarnessID
-	modelKey, routeID   string
+	machineID, targetID, runOn string
+	harness                    protocol.HarnessID
+	modelKey, routeID          string
 	// modelHarness is the harness modelKey was picked for: the model is only inherited by a
 	// crew thread running that harness.
 	modelHarness protocol.HarnessID
@@ -40,8 +40,14 @@ func crewDefaultsFor(bot protocol.Thread) crewDefaults {
 		d.machineID = strings.TrimSpace(cfg.CrewMachineID)
 	case strings.TrimSpace(cfg.CrewTargetID) != "":
 		d.targetID = strings.TrimSpace(cfg.CrewTargetID)
+		if isCloudTargetID(d.targetID) {
+			d.runOn = "cloud"
+		}
 	default:
-		d.targetID = bot.TargetID
+		d.targetID = strings.TrimSpace(bot.TargetID)
+		if isCloudTargetID(d.targetID) || (d.targetID == "" && strings.EqualFold(strings.TrimSpace(bot.RunOn), "cloud")) {
+			d.runOn = "cloud"
+		}
 	}
 	if d.harness == "" {
 		d.harness = bot.Harness

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,9 +66,46 @@ func TestWorkstreamCreateMembersAndRuntime(t *testing.T) {
 	ws := f.teamWS.ID
 	create := map[string]any{"name": "Billing v2", "goal": "Move every account to Billing v2, then retire v1.", "memberUserIds": []string{f.editor.ID}}
 
-	// Cloud off: a clear 409, nothing created.
+	// Cloud off: default (no target/machine) returns 409 without claiming Workstreams are Cloud-only.
 	if rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", create); rec.Code != http.StatusConflict || codeOf(rec) != protocol.CloudErrUnavailable {
 		t.Fatalf("Cloud off: %d %s", rec.Code, rec.Body)
+	} else if body := rec.Body.String(); strings.Contains(body, "only on Cloud") {
+		t.Fatalf("Cloud off error still claims Cloud-only: %s", body)
+	}
+
+	// Cloud off: explicit targetId WITHOUT runOn="target" succeeds and creates a device workstream (TON-321).
+	devProbe := f.thread("private", false)
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{
+		"name":     "Device Without RunOn",
+		"targetId": devProbe.TargetID,
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("Cloud off with explicit targetId (no runOn): %d %s", rec.Code, rec.Body)
+	} else {
+		devWS := decodeDetail(t, rec.Body.Bytes())
+		t.Cleanup(func() {
+			_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1 OR captain_id = $1`, devWS.ID)
+		})
+		if devWS.TargetID != devProbe.TargetID || devWS.RunOn == "cloud" || devWS.TargetName == "" || devWS.TargetName == "Cloud" {
+			t.Fatalf("device workstream without runOn: target=%q runOn=%q targetName=%q", devWS.TargetID, devWS.RunOn, devWS.TargetName)
+		}
+		// Crew under a device workstream inherits the device target (never forced onto Cloud).
+		crewRec := f.do(f.creatorTok, ws, "POST", "/api/threads", map[string]any{"captainId": devWS.ID, "title": "device crew"})
+		if crewRec.Code != http.StatusCreated {
+			t.Fatalf("device workstream crew: %d %s", crewRec.Code, crewRec.Body)
+		}
+		var devCrew protocol.Thread
+		_ = json.Unmarshal(crewRec.Body.Bytes(), &devCrew)
+		if devCrew.TargetID != devProbe.TargetID || devCrew.RunOn == "cloud" {
+			t.Fatalf("device workstream crew got target=%q runOn=%q, want %q", devCrew.TargetID, devCrew.RunOn, devProbe.TargetID)
+		}
+	}
+
+	// Cloud off: explicit cloud targetId is still rejected with 409.
+	if rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{
+		"name":     "Direct Cloud Target",
+		"targetId": db.CloudTargetID(ws),
+	}); rec.Code != http.StatusConflict || codeOf(rec) != protocol.CloudErrUnavailable {
+		t.Fatalf("Cloud off with explicit cloud targetId: %d %s", rec.Code, rec.Body)
 	}
 	enableFakeCloud(t, f)
 
@@ -444,5 +482,192 @@ func TestWorkstreamMemberRemovalImmediatelyClosesCloudWS(t *testing.T) {
 	}
 	if edReadOnlyWS.Load() {
 		t.Fatal("read-only viewer WS on workspace-visible workstream should remain open")
+	}
+}
+
+// TON-321: switching a workstream's runtime between Cloud and a device keeps RunOn, TargetID,
+// TargetName, BotHome, and crew defaults consistent across PATCH /api/captains/{id} and
+// PATCH /api/threads/{id}, while preserving valid explicit crew overrides and pruning only
+// incompatible ones.
+func TestWorkstreamRuntimeSwitchAndCrewInheritance(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := context.Background()
+	ws := f.teamWS.ID
+	enableFakeCloud(t, f)
+
+	devTarget := f.thread("private", false).TargetID
+	devTgt, err := f.store.GetTarget(ctx, devTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTarget, err := f.store.CreateTarget(ctx, protocol.ExecutionTarget{
+		ID:          fmt.Sprintf("tgt-other-%d", time.Now().UnixNano()),
+		WorkspaceID: ws,
+		NodeID:      devTgt.NodeID,
+		Name:        "Secondary Box",
+		Kind:        protocol.TargetKindLocal,
+		Status:      protocol.TargetStatusOnline,
+		DefaultCwd:  "/tmp",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.store.DeleteTarget(context.Background(), otherTarget.ID) })
+
+	// Create on device target without specifying runOn.
+	rec := f.do(f.creatorTok, ws, "POST", "/api/workstreams", map[string]any{
+		"name":     "Switchable WS",
+		"targetId": devTarget,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create device workstream: %d %s", rec.Code, rec.Body)
+	}
+	d := decodeDetail(t, rec.Body.Bytes())
+	t.Cleanup(func() {
+		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1 OR captain_id = $1`, d.ID)
+	})
+	if d.TargetID != devTarget || d.RunOn == "cloud" {
+		t.Fatalf("initial device workstream: target=%q runOn=%q", d.TargetID, d.RunOn)
+	}
+
+	spawnCrew := func(title string) protocol.Thread {
+		t.Helper()
+		crec := f.do(f.creatorTok, ws, "POST", "/api/threads", map[string]any{"captainId": d.ID, "title": title})
+		if crec.Code != http.StatusCreated {
+			t.Fatalf("spawn crew %q: %d %s", title, crec.Code, crec.Body)
+		}
+		var crew protocol.Thread
+		_ = json.Unmarshal(crec.Body.Bytes(), &crew)
+		return crew
+	}
+
+	// 1. Crew inherits the device target.
+	c1 := spawnCrew("crew-device-1")
+	if c1.TargetID != devTarget || c1.RunOn == "cloud" {
+		t.Fatalf("crew on device workstream: target=%q runOn=%q, want %q", c1.TargetID, c1.RunOn, devTarget)
+	}
+
+	decodeCard := func(body []byte) protocol.CaptainCard {
+		t.Helper()
+		var c protocol.CaptainCard
+		if err := json.Unmarshal(body, &c); err != nil {
+			t.Fatalf("decode captain card: %v (%s)", err, body)
+		}
+		return c
+	}
+
+	// 2. Switch device -> Cloud via PATCH /api/captains/{id}: response & crew follow Cloud.
+	rec = f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, map[string]any{"runOn": "cloud"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch device -> cloud: %d %s", rec.Code, rec.Body)
+	}
+	card := decodeCard(rec.Body.Bytes())
+	if card.TargetID != db.CloudTargetID(ws) || card.RunOn != "cloud" || card.TargetName != "Cloud" {
+		t.Fatalf("after device->cloud card: target=%q runOn=%q targetName=%q", card.TargetID, card.RunOn, card.TargetName)
+	}
+	c2 := spawnCrew("crew-cloud")
+	if c2.TargetID != db.CloudTargetID(ws) || c2.RunOn != "cloud" {
+		t.Fatalf("crew after device->cloud: target=%q runOn=%q", c2.TargetID, c2.RunOn)
+	}
+
+	// 3. Explicit compatible CrewTargetID override is preserved across a runtime switch.
+	rec = f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, map[string]any{
+		"botConfig": map[string]any{"crewTargetId": otherTarget.ID},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set crewTargetId: %d %s", rec.Code, rec.Body)
+	}
+	rec = f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, map[string]any{"targetId": devTarget})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch cloud -> device with explicit crew override: %d %s", rec.Code, rec.Body)
+	}
+	card = decodeCard(rec.Body.Bytes())
+	if card.TargetID != devTarget || card.RunOn == "cloud" {
+		t.Fatalf("after cloud->device: target=%q runOn=%q", card.TargetID, card.RunOn)
+	}
+	if card.BotConfig == nil || card.BotConfig.CrewTargetID != otherTarget.ID {
+		t.Fatalf("valid explicit crewTargetId was lost on runtime switch: %+v", card.BotConfig)
+	}
+	c3 := spawnCrew("crew-override")
+	if c3.TargetID != otherTarget.ID || c3.RunOn == "cloud" {
+		t.Fatalf("crew should keep valid override %q, got target=%q runOn=%q", otherTarget.ID, c3.TargetID, c3.RunOn)
+	}
+
+	// 4. Explicitly clearing CrewTargetID restores inheritance of the workstream's current device target.
+	rec = f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, map[string]any{
+		"botConfig": map[string]any{"crewTargetId": ""},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear crewTargetId: %d %s", rec.Code, rec.Body)
+	}
+	c4 := spawnCrew("crew-inherited-device")
+	if c4.TargetID != devTarget || c4.RunOn == "cloud" {
+		t.Fatalf("crew after clearing override: target=%q runOn=%q, want %q", c4.TargetID, c4.RunOn, devTarget)
+	}
+
+	// 5. Incompatible stale Cloud CrewTargetID is pruned on switch when Cloud is turned off.
+	rec = f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, map[string]any{
+		"botConfig": map[string]any{"crewTargetId": db.CloudTargetID(ws)},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set cloud crewTargetId while cloud enabled: %d %s", rec.Code, rec.Body)
+	}
+	f.srv.SetCloud(nil)
+	rec = f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, map[string]any{"targetId": otherTarget.ID})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch target with stale cloud crewTargetId while cloud off: %d %s", rec.Code, rec.Body)
+	}
+	card = decodeCard(rec.Body.Bytes())
+	if card.BotConfig != nil && card.BotConfig.CrewTargetID != "" {
+		t.Fatalf("stale incompatible cloud crewTargetId should be cleared, got %q", card.BotConfig.CrewTargetID)
+	}
+	c5 := spawnCrew("crew-after-prune")
+	if c5.TargetID != otherTarget.ID || c5.RunOn == "cloud" {
+		t.Fatalf("crew after pruning incompatible cloud override: target=%q runOn=%q, want %q", c5.TargetID, c5.RunOn, otherTarget.ID)
+	}
+
+	// 6. PATCH /api/captains/{id} validation for runOn combinations.
+	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, map[string]any{"runOn": "cloud", "targetId": devTarget}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("runOn cloud + targetId should 400, got %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, map[string]any{"runOn": "target"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("runOn target without targetId should 400, got %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/captains/"+d.ID, map[string]any{"runOn": "bogus"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid runOn should 400, got %d %s", rec.Code, rec.Body)
+	}
+
+	// 7. PATCH /api/threads/{id} clears BotHome when switching a workstream's runtime.
+	if err := f.store.SetThreadBotHome(ctx, d.ID, "/workspace/.ton618/bots/old"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do(f.creatorTok, ws, "PATCH", "/api/threads/"+d.ID, map[string]any{"targetId": devTarget}); rec.Code != http.StatusOK {
+		t.Fatalf("thread patch switch runtime: %d %s", rec.Code, rec.Body)
+	}
+	got, _ := f.store.GetThread(ctx, d.ID)
+	if got.TargetID != devTarget || got.BotHome != "" || got.RunOn == "cloud" {
+		t.Fatalf("after thread patch switch: target=%q botHome=%q runOn=%q", got.TargetID, got.BotHome, got.RunOn)
+	}
+}
+
+func TestCrewDefaultsForWorkstreamTargets(t *testing.T) {
+	devBot := protocol.Thread{ID: "ws-dev", TargetID: "local-target", IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream}
+	if d := crewDefaultsFor(devBot); d.targetID != "local-target" || d.runOn != "" || d.machineID != "" {
+		t.Fatalf("device workstream defaults = %+v", d)
+	}
+	cloudBot := protocol.Thread{ID: "ws-cloud", TargetID: db.CloudTargetID("w1"), RunOn: "cloud", IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream}
+	if d := crewDefaultsFor(cloudBot); d.targetID != db.CloudTargetID("w1") || d.runOn != "cloud" {
+		t.Fatalf("cloud workstream defaults = %+v", d)
+	}
+	cloudRunOnOnly := protocol.Thread{ID: "ws-cloud2", RunOn: "cloud", IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream}
+	if d := crewDefaultsFor(cloudRunOnOnly); d.targetID != "" || d.runOn != "cloud" {
+		t.Fatalf("cloud runOn-only defaults = %+v", d)
+	}
+	overrideBot := protocol.Thread{
+		ID: "ws-ov", TargetID: db.CloudTargetID("w1"), RunOn: "cloud", IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+		BotConfig: &protocol.BotConfig{CrewTargetID: "ssh-devbox"},
+	}
+	if d := crewDefaultsFor(overrideBot); d.targetID != "ssh-devbox" || d.runOn != "" {
+		t.Fatalf("override defaults = %+v", d)
 	}
 }
