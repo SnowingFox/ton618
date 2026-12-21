@@ -4,7 +4,8 @@ import type { CaptainAvatar } from "@ton618/core";
  * One avatar writer per captain, shared by every Settings header mount (TON-337). Switching
  * panes or closing and reopening Settings remounts the header; keeping the queue here means
  * a new mount sees the pending choice and only one write per captain is ever in flight. The
- * latest pick always wins: it replaces anything still queued.
+ * latest pick always wins: it replaces anything still queued. Only unacknowledged picks are
+ * held here; once the last write is acknowledged the entry is gone and the card rules.
  */
 export type AvatarWrite = (avatar: CaptainAvatar) => Promise<unknown>;
 
@@ -13,10 +14,12 @@ interface QueuedWrite {
   /** From the mount that made the pick, so a reopened header's client and toasts are used. */
   write: AvatarWrite;
   onError: (err: Error) => void;
+  /** Runs when this is the last write and the server acknowledged it. */
+  onSaved: (avatar: CaptainAvatar) => void;
 }
 
 interface CaptainWriter {
-  /** The person's latest choice, raw, until the refreshed card carries exactly it. */
+  /** The person's latest choice, raw, until the server acknowledges the last write. */
   choice: CaptainAvatar | null;
   writing: boolean;
   next: QueuedWrite | null;
@@ -46,7 +49,7 @@ export function avatarWriter(captainId: string): CaptainWriter {
   return writers.get(captainId) ?? IDLE;
 }
 
-/** True while a choice for this captain is unsaved or not yet reflected by its card. */
+/** True while a choice for this captain has not been acknowledged by the server yet. */
 export function avatarWritePending(captainId: string): boolean {
   return writers.has(captainId);
 }
@@ -66,6 +69,13 @@ async function drain(captainId: string, first: QueuedWrite) {
         return;
       }
       job = avatarWriter(captainId).next;
+      if (!job) {
+        // Acknowledged and nothing newer: the stored card is the source of truth again, so a
+        // later change made elsewhere is never covered by this pick (review v5 M5).
+        current.onSaved(current.avatar);
+        update(captainId, { writing: false, next: null, choice: null });
+        return;
+      }
       update(captainId, { next: null });
     }
   } finally {
@@ -79,20 +89,15 @@ export function chooseAvatar(
   avatar: CaptainAvatar,
   write: AvatarWrite,
   onError: (err: Error) => void,
+  onSaved: (avatar: CaptainAvatar) => void = () => {},
 ) {
-  const job = { avatar, write, onError };
+  const job = { avatar, write, onError, onSaved };
   if (avatarWriter(captainId).writing) {
     update(captainId, { choice: avatar, next: job });
     return;
   }
   update(captainId, { choice: avatar });
   void drain(captainId, job);
-}
-
-/** Forget a choice once the card shows it and nothing is left to write. */
-export function releaseAvatarChoice(captainId: string) {
-  const writer = avatarWriter(captainId);
-  if (writer.choice && !writer.writing && !writer.next) update(captainId, { choice: null });
 }
 
 /** Drop all shared writer state (tests; a sign-out would also be a fine place). */

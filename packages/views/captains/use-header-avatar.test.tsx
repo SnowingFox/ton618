@@ -254,3 +254,40 @@ describe("one writer per captain across header mounts (TON-337 review v4 M4)", (
     expect(box.header.shown).toEqual(NEPTUNE);
   });
 });
+
+describe("an acknowledged write hands control back to the card (TON-337 review v5 M5)", () => {
+  const NEPTUNE: CaptainAvatar = { kind: "pixel", value: "neptune", background: PLUM };
+  const MARS: CaptainAvatar = { kind: "pixel", value: "mars", background: PLUM };
+
+  test("close during a write, change the avatar elsewhere, reopen: the card wins", async () => {
+    const box = await mountHeader({ kind: "pixel", value: "sleepy", background: PLUM });
+    fixture.state.holdPatches = true;
+    await act(async () => box.header.onChange(NEPTUNE));
+    await fixture.flush();
+    await box.close();
+    // Neptune is acknowledged while Settings is closed; nothing newer was picked.
+    await fixture.settleHeld();
+    expect(headerAvatarPending(CAPTAIN_ID)).toBe(false);
+    // Another editor saves Mars; the next list load returns it.
+    fixture.state.holdPatches = false;
+    fixture.state.serverAvatar = MARS;
+    await fixture.refetchCaptains();
+    await box.remount();
+    expect(box.header.shown).toEqual(MARS);
+    await act(async () => box.header.onBackgroundChange(IRIS));
+    await fixture.flush();
+    expect(fixture.state.patches.at(-1)).toEqual({ avatar: { ...MARS, background: IRIS } });
+  });
+
+  test("the acknowledged pick shows at once, without waiting for the list refresh", async () => {
+    const box = await mountHeader({ kind: "pixel", value: "sleepy", background: PLUM });
+    fixture.state.holdLists = true;
+    await act(async () => box.header.onChange(NEPTUNE));
+    await fixture.flush();
+    await fixture.flush();
+    expect(headerAvatarPending(CAPTAIN_ID)).toBe(false);
+    expect(box.header.shown).toEqual(NEPTUNE);
+    await fixture.releaseLists();
+    expect(box.header.shown).toEqual(NEPTUNE);
+  });
+});

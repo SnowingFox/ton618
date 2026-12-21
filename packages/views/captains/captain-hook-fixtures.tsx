@@ -240,6 +240,14 @@ export function useCaptainHookFixture() {
     return state.patches;
   }
 
+  /** Refetch the captain list now (another tab or person changed the captain). */
+  async function refetchCaptains() {
+    const client = state.clients.at(-1)!;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: queryKeys.captains.all });
+    });
+  }
+
   /** Answer every held captain-list refetch and let it land. */
   async function releaseLists() {
     await act(async () => {
@@ -265,5 +273,5 @@ export function useCaptainHookFixture() {
     });
   }
 
-  return { state, mount, flush, settleHeld, releaseLists };
+  return { state, mount, flush, settleHeld, releaseLists, refetchCaptains };
 }
