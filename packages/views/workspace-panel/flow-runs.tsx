@@ -228,7 +228,8 @@ export function JobCard({
   }
   // Two short lines (TON-157): the glyph and the title on one line; under it, muted and small,
   // the loader with the running time while the crew works, else the step's ref and note, then a
-  // quiet "idle 14h" when nothing moved on it for a while (TON-205).
+  // quiet "idle 14h" when nothing moved on it for a while (TON-205) or "ready" on a gate step
+  // whose predecessors are all finished (TON-350).
   const note = step.note?.replace(/\s+/g, " ").trim() ?? "";
   const idle = stepIdleLabel(step, now, working);
   return (
@@ -756,7 +757,7 @@ function runStatus(flow: Flow): FlowStep["status"] {
  * jobs.
  */
 export function wantsTallJobs(flow: Flow, working: ReadonlySet<string>): boolean {
-  return flow.steps.some((s) => working.has(s.key) || stepRef(s) !== "" || !!s.note?.trim() || !!s.idle);
+  return flow.steps.some((s) => working.has(s.key) || stepRef(s) !== "" || !!s.note?.trim() || !!s.idle || !!s.ready);
 }
 
 function RunRow({

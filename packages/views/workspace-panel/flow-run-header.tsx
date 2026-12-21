@@ -60,6 +60,16 @@ export function RunHeader({
           {live && <DotGridLoader size={9} label="Working" className="shrink-0 text-muted-foreground-2" />}
           {finished ? <span>{formatDuration(ms)}</span> : <DurationRoll ms={ms} />}
         </span>
+        {/* TON-350: all finished, but a person reopened it, so only a person closes it. Quiet word. */}
+        {!finished && flow.awaitingClose && (
+          <span
+            data-slot="run-awaiting-close"
+            title="Every step is finished. You reopened this flow, so ton618 will not close it; close it when it is done."
+            className="shrink-0 truncate text-caption text-muted-foreground-3"
+          >
+            ready to close
+          </span>
+        )}
       </div>
     </div>
   );

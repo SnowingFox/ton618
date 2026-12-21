@@ -41,6 +41,10 @@ export interface FlowStepIdle {
   since: string;
   /** Its crew thread was released while its issue is still open. */
   released?: boolean;
+  /** Its crew finished its turn and nothing runs, so the shorter window applied (TON-350). */
+  quiet?: boolean;
+  /** ton618 delivered a [flow stale] wake about this idle window to the captain. */
+  nudged?: boolean;
 }
 
 export interface FlowStepPR {
@@ -58,6 +62,11 @@ export interface FlowStep {
   override?: FlowStepStatus;
   /** A todo step whose predecessors are not all finished. */
   waiting?: boolean;
+  /**
+   * A gate step (nothing linked, no manual status) whose predecessors are all finished, in an
+   * active flow (TON-350): nothing is left but to start it. Never auto-completed.
+   */
+  ready?: boolean;
   note?: string;
   /** Keys of the steps this one waits on. */
   after: string[];
@@ -107,8 +116,14 @@ export interface Flow {
   summary?: string;
   request: FlowRequest;
   state: FlowState;
-  /** Every step done or skipped (the captain may not have closed it yet). */
+  /** Every step done or skipped; ton618 then closes an active flow by itself (TON-350). */
   complete?: boolean;
+  /**
+   * Every step is finished, but a person reopened this flow once, so ton618 never closes it again:
+   * it waits for a person (or the captain's `ton flows close`). Shown as a quiet "ready to close".
+   */
+  awaitingClose?: boolean;
+  awaitingCloseSince?: string;
   progress: FlowProgress;
   steps: FlowStep[];
   /** Changes crew (or the owner) asked for, waiting for the captain. */
@@ -166,6 +181,12 @@ export type FlowEventKind =
   | "step_deps"
   /** ton618 nudged the captain about an idle step (TON-205). */
   | "step_idle"
+  /** The step's linked issue closed, so ton618 dropped its manual status (TON-350). */
+  | "step_unpinned"
+  /** Every step was finished, so ton618 closed the flow (TON-350). */
+  | "auto_closed"
+  /** ton618 asked the captain to close a finished flow a person reopened (TON-350). */
+  | "close_nudge"
   | "proposal_created"
   | "proposal_accepted"
   | "proposal_declined";

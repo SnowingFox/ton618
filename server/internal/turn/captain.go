@@ -205,9 +205,10 @@ func CrewFlowBrief(refs []db.FlowStepRef) string {
 	return sb.String()
 }
 
-// CrewFlowStepOutcomeLine asks crew to leave their step true before they finish (TON-205): the
-// captain moves the step from that note, so a crew that stops without finishing says why.
-const CrewFlowStepOutcomeLine = "Before you finish, note the outcome on your step; if you stopped without finishing, say why in the step note so your captain can move it."
+// CrewFlowStepOutcomeLine asks crew to leave their step true before they finish (TON-205): their
+// issue's status drives the step (TON-350), and the captain moves the step from the note, so a
+// crew that stops without finishing says why.
+const CrewFlowStepOutcomeLine = "Before you finish, move your issue to its real status (it drives the step) and note the outcome on your step; if you stopped without finishing, say why in the step note so your captain can move it."
 
 // CrewIssueWorkflow tells a crew thread how to keep its assigned issue (exported as
 // $TON618_ISSUE_CODE) current with the `ton` CLI. Empty when there is no issue code.

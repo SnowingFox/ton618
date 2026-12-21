@@ -55,24 +55,49 @@ export function isStepWorking(
 }
 
 /**
- * The quiet hint after an idle step's note (TON-205): "idle 14h", coarse (minutes under an
- * hour, hours under two days, then days). Empty when the step is not idle or is at work now.
+ * The quiet hint after a step's note: "idle 14h" for work that sat still (TON-205), "ready" for a
+ * gate step whose predecessors are all finished, "ready 2h" once it waited past the ready window
+ * (TON-350). Coarse: minutes under an hour, hours under two days, then days. Empty when there is
+ * nothing to say or the step is at work now.
  */
-export function stepIdleLabel(step: Pick<FlowStep, "idle">, now: number, working = false): string {
-  if (!step.idle || working) return "";
+export function stepIdleLabel(step: Pick<FlowStep, "idle" | "ready">, now: number, working = false): string {
+  if (working) return "";
+  const word = step.ready ? "ready" : "idle";
+  if (!step.idle) return step.ready ? "ready" : "";
   const since = Date.parse(step.idle.since);
-  if (!Number.isFinite(since)) return "idle";
+  if (!Number.isFinite(since)) return word;
   const m = Math.max(1, Math.floor((now - since) / 60_000));
-  if (m < 60) return `idle ${m}m`;
+  if (m < 60) return `${word} ${m}m`;
   const h = Math.floor(m / 60);
-  if (h < 48) return `idle ${h}h`;
-  return `idle ${Math.floor(h / 24)}d`;
+  if (h < 48) return `${word} ${h}h`;
+  return `${word} ${Math.floor(h / 24)}d`;
 }
 
-/** Hover text for the idle hint: what "idle" means here. */
-export function stepIdleTitle(step: Pick<FlowStep, "idle">): string {
+/**
+ * The hover's quiet line under the title: "idle 14h · crew released", "idle 3h · crew finished its
+ * turn", "ready · everything before it is finished" (TON-205, TON-350).
+ */
+export function stepIdleHoverLine(step: Pick<FlowStep, "idle" | "ready">, now: number): string {
+  const label = stepIdleLabel(step, now);
+  if (!label) return "";
+  if (step.ready) return `${label} · everything before it is finished`;
+  if (step.idle?.released) return `${label} · crew released`;
+  if (step.idle?.quiet) return `${label} · crew finished its turn`;
+  return `${label} · no activity`;
+}
+
+/**
+ * Hover text for the hint: what "idle" or "ready" means here. It says the captain was asked only
+ * once a nudge was delivered (`idle.nudged`), never on eligibility alone (TON-350 L2).
+ */
+export function stepIdleTitle(step: Pick<FlowStep, "idle" | "ready">): string {
+  const asked = step.idle?.nudged ? "; the captain has been asked to " : "";
+  if (step.ready) {
+    return "Everything before it is finished" + (asked ? `${asked}start or settle it` : "; nothing is linked to it yet");
+  }
   if (!step.idle) return "";
-  return step.idle.released ? "Its crew was released; the captain has been asked to update it" : "No activity on this step; the captain has been asked to update it";
+  const why = step.idle.released ? "Its crew was released" : step.idle.quiet ? "Its crew finished its turn" : "No activity on this step";
+  return why + (asked ? `${asked}update it` : "");
 }
 
 /** The one reference a job card shows under its title: crew thread, else issue, else PR. */
@@ -102,9 +127,10 @@ export function isChecklistFlow(steps: readonly Pick<FlowStep, "key" | "after">[
   return steps.every((s) => !s.after.some((a) => known.has(a)));
 }
 
-/** Short state word for a step (waiting todo steps say so). */
-export function stepStateLabel(step: Pick<FlowStep, "status" | "waiting">): string {
+/** Short state word for a step (waiting and ready todo steps say so). */
+export function stepStateLabel(step: Pick<FlowStep, "status" | "waiting" | "ready">): string {
   if (step.status === "todo" && step.waiting) return "Waiting";
+  if (step.status === "todo" && step.ready) return "Ready";
   return FLOW_STATUS_LABEL[step.status] ?? step.status;
 }
 

@@ -446,9 +446,10 @@ func main() {
 	automationSvc := automations.NewService(store, apiServer.AutomationHooks(), automations.Options{Logf: logger.Printf})
 	apiServer.SetAutomations(automationSvc)
 	automationSvc.Start(watchCtx)
-	// TON-205: nudge captains about flow steps that sat idle (the scheduler leader only).
-	store.SetFlowIdleAfter(db.ParseFlowIdleAfter(os.Getenv("TON618_FLOW_STALE_AFTER")))
+	// TON-205/TON-350: nudge captains about flow steps that sat idle (the scheduler leader only).
+	store.SetFlowIdleWindows(db.FlowIdleWindowsFromEnv())
 	apiServer.StartFlowIdleSweep(watchCtx)
+	go apiServer.RunFlowReconciler(watchCtx) // TON-350: one flow freshness reconciler
 	if cloudSvc != nil {
 		cloudSvc.SetCallbacks(apiServer.BroadcastCloudSandbox, apiServer.BroadcastCloudSnapshot, apiServer.BroadcastCloudServiceChange)
 		apiServer.SetCloud(cloudSvc)

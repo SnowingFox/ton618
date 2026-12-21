@@ -154,7 +154,7 @@ func (d *DB) DecideFlowProposal(ctx context.Context, flowID, proposalID string, 
 	if _, err := tx.Exec(ctx, `UPDATE flows SET updated_at = NOW() WHERE id = $1`, flowID); err != nil {
 		return protocol.FlowProposal{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := d.commitAndMarkFlow(ctx, tx, flowID); err != nil {
 		return protocol.FlowProposal{}, err
 	}
 	return d.GetFlowProposal(ctx, proposalID)

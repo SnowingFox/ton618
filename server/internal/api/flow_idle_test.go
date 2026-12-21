@@ -21,9 +21,19 @@ type fakeIdleWaker struct {
 	wakes   []string
 	sources []*protocol.MessageSource
 	to      []string
+	// beforeEligible runs once, on the first eligibility check (a change landing between the
+	// sweep's list and its claim).
+	beforeEligible func()
 }
 
 func (f *fakeIdleWaker) CanAutoWakeCaptain(_ context.Context, id string) bool {
+	f.mu.Lock()
+	hook := f.beforeEligible
+	f.beforeEligible = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return !f.capped[id]
@@ -247,7 +257,8 @@ func TestFormatFlowIdleWakeReleasedCrew(t *testing.T) {
 	msg, _ := formatFlowIdleWake([]idleNudge{{flow: f, step: st}}, now)
 	want := "[flow stale] FL-15\n" +
 		"- FL-15 fix: in progress for 3h, crew TH-40 released (TON-9 still in progress).\n" +
-		"Update it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set FL-15 fix --status <s> --note '...'`)."
+		"Update it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set FL-15 fix --status <s> --note '...'`).\n" +
+		"A step linked to an issue or crew follows it: prefer `--status auto` over a manual status."
 	if msg != want {
 		t.Fatalf("wake =\n%s\nwant\n%s", msg, want)
 	}
@@ -255,5 +266,117 @@ func TestFormatFlowIdleWakeReleasedCrew(t *testing.T) {
 		if got := idleAgo(d); got != want {
 			t.Errorf("idleAgo(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// TON-350: a ready gate step (everything before it finished, nothing linked) nudges after the
+// ready window, and work whose crew finished its turn after the quiet window; work with no crew
+// still waits the long window. The sweep also settles flows whose work finished behind its back.
+func TestSweepNudgesReadyGatesAndQuietCrewSooner(t *testing.T) {
+	store := openAPITestDB(t)
+	store.SetFlowIdleWindows(db.FlowIdleWindows{Idle: 12 * time.Hour, Quiet: 2 * time.Hour, Ready: time.Hour})
+	t.Cleanup(func() { store.SetFlowIdleAfter(12 * time.Hour) })
+	cfg := config.Load()
+	cfg.AuthMode = "local"
+	srv := NewServer(Dependencies{Config: cfg, DB: store})
+	waker := &fakeIdleWaker{busy: map[string]bool{}, capped: map[string]bool{}}
+	srv.flowIdleWaker = waker
+	ctx := context.Background()
+	suffix := uuid.NewString()[:6]
+	mk := func(title string, captain bool, captainID string) protocol.Thread {
+		t.Helper()
+		th, err := store.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: title,
+			Harness: protocol.HarnessClaudeCode, IsCaptain: captain, CaptainID: captainID,
+		})
+		if err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+		return th
+	}
+	captain := mk("ton618 "+suffix, true, "")
+	crew := mk("crew "+suffix, false, captain.ID)
+	botCtx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorBot, ID: captain.ID, Name: captain.Title})
+	f, err := store.CreateFlow(botCtx, db.NewFlow{WorkspaceID: db.DefaultWorkspaceID, CaptainID: captain.ID, Title: "UI round " + suffix, Steps: []db.FlowStepInput{
+		{Key: "device-ui", Title: "Device dialog", Status: "done"},
+		{Key: "setup", Title: "Setup step", ThreadID: crew.ID},
+		{Key: "experiment", Title: "Long experiment", Status: "in_progress"},
+		{Key: "review", Title: "Review & ship", After: []string{"device-ui"}, HasAfter: true},
+	}})
+	if err != nil {
+		t.Fatalf("CreateFlow: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteFlow(context.Background(), f.ID) })
+	old := time.Now().Add(-3 * time.Hour)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := store.Pool().Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`UPDATE flow_steps SET updated_at = $2 WHERE flow_id = $1`, f.ID, old)
+	exec(`UPDATE threads SET status = 'idle', last_activity_at = $2 WHERE id = $1`, crew.ID, old)
+	if _, err := store.CreateTurn(ctx, protocol.TurnRecord{ID: uuid.NewString(), ThreadID: crew.ID, UserMessage: "go",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE threads SET status = 'idle', last_activity_at = $2 WHERE id = $1`, crew.ID, old)
+
+	// Eligible but not yet woken (the captain is mid-turn): idle, but nobody was asked.
+	waker.busy[captain.ID] = true
+	srv.SweepIdleFlowSteps(ctx, time.Now())
+	pending, err := store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range pending.Steps {
+		if s.Idle != nil && s.Idle.Nudged {
+			t.Fatalf("%s says nudged before any wake: %+v", s.Key, s.Idle)
+		}
+	}
+	waker.busy[captain.ID] = false
+
+	now := time.Now()
+	srv.SweepIdleFlowSteps(ctx, now)
+	wakes := waker.wakesFor(captain.ID)
+	if len(wakes) != 1 {
+		t.Fatalf("wakes = %q, want 1", wakes)
+	}
+	msg := wakes[0]
+	for _, want := range []string{
+		"- " + f.Code + " setup: in progress for 3h, crew " + crew.Code + " finished its turn, no activity.",
+		"- " + f.Code + " review: ready for 3h: everything before it is finished and nothing is linked to it.",
+		"Ready steps: start them now",
+		"prefer `--status auto` over a manual status",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("wake missing %q:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "experiment") {
+		t.Errorf("a manual step with no crew keeps the 12h window:\n%s", msg)
+	}
+	// TON-350 L2: the step says the captain was asked only once the wake went out.
+	afterWake, err := store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range afterWake.Steps {
+		if (s.Key == "setup" || s.Key == "review") && (s.Idle == nil || !s.Idle.Nudged) {
+			t.Errorf("%s: delivered nudge not marked: %+v", s.Key, s.Idle)
+		}
+	}
+
+	// Work that finished behind ton618's back (a direct status fix): the flow reconciler's sweep
+	// closes the flow (the idle sweep only nudges).
+	exec(`UPDATE flow_steps SET status_override = 'done' WHERE flow_id = $1`, f.ID)
+	srv.reconcileFlowsOnce(ctx)
+	got, err := store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != protocol.FlowStateDone {
+		t.Fatalf("finished flow state = %s, want closed by the reconciler", got.State)
 	}
 }

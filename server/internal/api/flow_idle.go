@@ -39,7 +39,7 @@ func (s *Server) StartFlowIdleSweep(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				s.SweepIdleFlowSteps(ctx, time.Now())
+				runGuarded("flows: idle sweep", func() { s.SweepIdleFlowSteps(ctx, time.Now()) })
 			}
 		}
 	}()
@@ -52,10 +52,21 @@ type flowIdleWaker interface {
 	AutoWakeCaptain(ctx context.Context, captainID, message string, source *protocol.MessageSource) error
 }
 
-// idleNudge is one step the sweep wakes a captain about.
+// idleNudge is one step the sweep wakes a captain about, or (close) a finished flow a person
+// reopened, which only a person or the captain closes.
 type idleNudge struct {
-	flow protocol.Flow
-	step protocol.FlowStep
+	flow  protocol.Flow
+	step  protocol.FlowStep
+	close bool
+}
+
+// closeNudgeDue: the flow awaits a person's close and has waited the ready window.
+func closeNudgeDue(f protocol.Flow, now time.Time, readyAfter time.Duration) bool {
+	if !f.AwaitingClose || readyAfter <= 0 {
+		return false
+	}
+	since, err := time.Parse(time.RFC3339Nano, f.AwaitingCloseSince)
+	return err == nil && now.Sub(since) >= readyAfter
 }
 
 // SweepIdleFlowSteps nudges captains about idle steps once per step per idle window (a person
@@ -86,8 +97,9 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 	}
 	byCaptain := map[string][]protocol.Flow{}
 	var captains []string
+	readyAfter := s.db.FlowIdleWindows().Ready
 	for _, f := range flows {
-		if f.CaptainID == "" || !hasIdleStep(f) {
+		if f.CaptainID == "" || (!hasIdleStep(f) && !closeNudgeDue(f, now, readyAfter)) {
 			continue
 		}
 		if _, ok := byCaptain[f.CaptainID]; !ok {
@@ -108,6 +120,9 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 			continue
 		}
 		var nudges []idleNudge
+		claimedAt := time.Now()
+		claimedKeys := map[string][]string{}
+		closeClaims := map[string]bool{} // flows whose close reminder this wake carries
 		mine := byCaptain[captainID]
 		sort.SliceStable(mine, func(i, j int) bool { return mine[i].Number < mine[j].Number })
 		for _, f := range mine {
@@ -124,6 +139,17 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 				idle[st.Key] = st
 				claims = append(claims, db.FlowIdleClaim{Key: st.Key, Since: since})
 			}
+			// A person-reopened flow whose steps are all finished: ask the captain to close it. Its
+			// own claim (event kind close_nudge, never a step key), rechecked under the flow lock.
+			if closeNudgeDue(f, now, readyAfter) {
+				ok, err := s.db.ClaimFlowCloseNudge(cctx, f.ID, human, now, readyAfter, after)
+				if err != nil {
+					log.Printf("flows: close claim %s: %v", f.Code, err)
+				} else if ok {
+					nudges = append(nudges, idleNudge{flow: f, close: true})
+					closeClaims[f.ID] = true
+				}
+			}
 			if len(claims) == 0 {
 				continue
 			}
@@ -139,6 +165,7 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 			for _, st := range f.Steps {
 				if ok[st.Key] {
 					nudges = append(nudges, idleNudge{flow: f, step: idle[st.Key]})
+					claimedKeys[f.ID] = append(claimedKeys[f.ID], st.Key)
 				}
 			}
 		}
@@ -149,6 +176,16 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 		if err := waker.AutoWakeCaptain(cctx, captainID, msg, src); err != nil {
 			log.Printf("flows: idle wake %s: %v", captainID, err)
 			continue
+		}
+		for flowID, keys := range claimedKeys {
+			if err := s.db.MarkFlowIdleNudgesDelivered(cctx, flowID, keys, claimedAt.Add(-time.Second)); err != nil {
+				log.Printf("flows: idle delivered %s: %v", flowID, err)
+			}
+		}
+		for flowID := range closeClaims {
+			if err := s.db.MarkFlowCloseNudgeDelivered(cctx, flowID, claimedAt.Add(-time.Second)); err != nil {
+				log.Printf("flows: close delivered %s: %v", flowID, err)
+			}
 		}
 		sent++
 	}
@@ -178,41 +215,66 @@ func formatFlowIdleWake(nudges []idleNudge, now time.Time) (string, *protocol.Me
 	var b strings.Builder
 	b.WriteString("[flow stale] " + strings.Join(codes, ", "))
 	for _, n := range nudges {
+		if n.close {
+			b.WriteString("\n- " + n.flow.Code + ": every step is finished, and a person reopened it, so ton618 will not close it. Close it with `ton flows close " +
+				n.flow.Code + "` if it is done, or add the next step.")
+			continue
+		}
 		b.WriteString("\n- " + n.flow.Code + " " + n.step.Key + ": " + idleStepLine(n.step, now))
 	}
-	if len(nudges) == 1 {
-		n := nudges[0]
+	ready, other := 0, 0
+	var only idleNudge // the single non-ready step reminder, when there is exactly one
+	for _, n := range nudges {
+		if n.close {
+			continue
+		}
+		if n.step.Ready {
+			ready++
+		} else {
+			other++
+			only = n
+		}
+	}
+	if other == 1 && ready == 0 {
+		n := only
 		b.WriteString("\nUpdate it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set " +
 			n.flow.Code + " " + n.step.Key + " --status <s> --note '...'`).")
-	} else {
+	} else if other > 0 {
 		b.WriteString("\nUpdate each: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set <FL-n> <key> --status <s> --note '...'`).")
 	}
+	if ready > 0 {
+		b.WriteString("\nReady steps: start them now (crew with `--flow <FL-n> --step <key>`), or mark them done if they already happened.")
+	}
+	b.WriteString("\nA step linked to an issue or crew follows it: prefer `--status auto` over a manual status.")
 	return b.String(), &protocol.MessageSource{Kind: protocol.MessageSourceFlow, Title: strings.Join(codes, ", ")}
 }
 
-// idleStepLine: "needs you for 14h, no activity. Note: …" / "in progress for 2h, crew TH-12 released."
+// idleStepLine: "needs you for 14h, no activity. Note: …" / "in progress for 2h, crew TH-12
+// released." / "in progress for 2h, crew TH-12 finished its turn." / "ready for 1h: …" (TON-350).
 func idleStepLine(st protocol.FlowStep, now time.Time) string {
-	state := "in progress"
-	if st.Status == protocol.IssueStatusNeedsYou {
-		state = "needs you"
+	line := "in progress"
+	switch {
+	case st.Ready:
+		line = "ready"
+	case st.Status == protocol.IssueStatusNeedsYou:
+		line = "needs you"
 	}
-	line := state
 	if since, err := time.Parse(time.RFC3339Nano, st.Idle.Since); err == nil {
 		line += " for " + idleAgo(now.Sub(since))
 	}
-	if st.Idle.Released {
-		crew := ""
-		if st.Thread != nil && st.Thread.Archived {
-			crew = st.Thread.Code
-		} else if st.Issue != nil && st.Issue.Assignee != nil {
-			crew = st.Issue.Assignee.Code
-		}
+	crew := stepCrewCode(st)
+	switch {
+	case st.Ready:
+		line += ": everything before it is finished and nothing is linked to it."
+	case st.Idle.Released:
 		line += ", crew " + strings.TrimSpace(crew+" released")
 		if st.Issue != nil {
 			line += " (" + st.Issue.Code + " still " + strings.ReplaceAll(string(st.Issue.Status), "_", " ") + ")"
 		}
 		line += "."
-	} else {
+	case st.Idle.Quiet && crew != "":
+		line += ", crew " + crew + " finished its turn, no activity."
+	default:
 		line += ", no activity."
 	}
 	if note := strings.Join(strings.Fields(st.Note), " "); note != "" {
@@ -222,6 +284,17 @@ func idleStepLine(st protocol.FlowStep, now time.Time) string {
 		line += " Note: " + note
 	}
 	return line
+}
+
+// stepCrewCode is the code of the thread working a step: its own, else its issue's assignee.
+func stepCrewCode(st protocol.FlowStep) string {
+	if st.Thread != nil && st.Thread.Code != "" {
+		return st.Thread.Code
+	}
+	if st.Issue != nil && st.Issue.Assignee != nil {
+		return st.Issue.Assignee.Code
+	}
+	return ""
 }
 
 // idleAgo is a coarse duration for the agent: 45m, 14h, 3d 2h.

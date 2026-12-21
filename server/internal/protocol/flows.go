@@ -110,8 +110,11 @@ type FlowStep struct {
 	Status   IssueStatus `json:"status"`
 	Override IssueStatus `json:"override,omitempty"`
 	// Waiting: a todo step whose predecessors are not finished yet (drawn dimmed, like a queued job).
-	Waiting bool   `json:"waiting,omitempty"`
-	Note    string `json:"note,omitempty"`
+	Waiting bool `json:"waiting,omitempty"`
+	// Ready: a gate step (no issue or thread linked, no manual status) whose predecessors are all
+	// finished in an active flow, so nothing is left but to start it (TON-350). Never auto-completed.
+	Ready bool   `json:"ready,omitempty"`
+	Note  string `json:"note,omitempty"`
 	// After lists the keys of the steps this one waits on.
 	After      []string           `json:"after"`
 	Issue      *FlowStepIssueRef  `json:"issue,omitempty"`
@@ -133,6 +136,10 @@ type FlowStepIdle struct {
 	// Released: its crew thread was released (archived) while its issue is still open, so the
 	// step counts as idle at once: the work's owner is gone.
 	Released bool `json:"released,omitempty"`
+	// Quiet: its crew finished its turn and nothing runs, so the shorter window applied (TON-350).
+	Quiet bool `json:"quiet,omitempty"`
+	// Nudged: ton618 delivered a [flow stale] wake about this idle window to the captain.
+	Nudged bool `json:"nudged,omitempty"`
 }
 
 // FlowProgress counts steps by issue status (the Flows tab and `ton flows list` show it).
@@ -171,11 +178,17 @@ type Flow struct {
 	Summary     string      `json:"summary,omitempty"`
 	Request     FlowRequest `json:"request"`
 	State       FlowState   `json:"state"`
-	// Complete is true once every step is done or skipped (the flow may still be active until
-	// the captain closes it).
-	Complete bool         `json:"complete,omitempty"`
-	Progress FlowProgress `json:"progress"`
-	Steps    []FlowStep   `json:"steps"`
+	// Complete is true once every step is done or skipped. ton618 then closes an active flow by
+	// itself (TON-350) unless it is an outcome's plan, has pending proposals or was reopened.
+	Complete bool `json:"complete,omitempty"`
+	// AwaitingClose: every step is finished but a person reopened this flow once, so ton618 never
+	// closes it again; only a person (or the captain's `ton flows close`) does. The captain is
+	// nudged after the ready window (TON-350 review v5). AwaitingCloseSince is the flow's last
+	// step activity (RFC3339).
+	AwaitingClose      bool         `json:"awaitingClose,omitempty"`
+	AwaitingCloseSince string       `json:"awaitingCloseSince,omitempty"`
+	Progress           FlowProgress `json:"progress"`
+	Steps              []FlowStep   `json:"steps"`
 	// Proposals waiting for the captain (crew and the owner propose; the captain applies).
 	Proposals     []FlowProposal `json:"proposals,omitempty"`
 	CreatedByKind IssueActorKind `json:"createdByKind,omitempty"`
@@ -213,6 +226,18 @@ const (
 
 // FlowEventStepIdle: ton618 nudged the captain about an idle step (one per idle window, TON-205).
 const FlowEventStepIdle FlowEventKind = "step_idle"
+
+// TON-350: ton618 keeps a flow current when its work lands.
+const (
+	// FlowEventStepUnpinned: the step's linked issue closed, so ton618 dropped its open manual
+	// status (From) and the step follows its links again; To names the issue ("TON-9 done").
+	FlowEventStepUnpinned FlowEventKind = "step_unpinned"
+	// FlowEventAutoClosed: every step was done or cancelled, so ton618 closed the flow.
+	FlowEventAutoClosed FlowEventKind = "auto_closed"
+	// FlowEventCloseNudge: ton618 asked the captain to close a finished flow a person reopened
+	// (one per idle window; From is "claimed" until the wake is out, then "delivered").
+	FlowEventCloseNudge FlowEventKind = "close_nudge"
+)
 
 // FlowProposalState is a proposal's lifecycle.
 type FlowProposalState string

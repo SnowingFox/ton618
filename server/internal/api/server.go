@@ -118,6 +118,9 @@ type Server struct {
 	// wsRec is the single Workstream tracking issue status reconciler (TON-342).
 	wsRecOnce sync.Once
 	wsRec     *workstreamReconciler
+	// flowRecState is the single flow freshness reconciler (TON-350).
+	flowRecOnce  sync.Once
+	flowRecState *flowReconciler
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
@@ -322,6 +325,10 @@ func NewServer(deps Dependencies) *Server {
 	if s.browserHost != nil {
 		// TON-135: a browser host belongs to the person who connected it.
 		s.browserHost.SetAuthorizer(s.authorizeBrowserHost)
+	}
+	if deps.DB != nil {
+		// TON-350: writes only mark flows dirty in memory; the flow reconciler settles them.
+		deps.DB.SetOnFlowDirty(s.markFlowDirty)
 	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.SetThreadAuthorizer(s.authorizeThreadWS)

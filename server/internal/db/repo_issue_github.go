@@ -204,6 +204,9 @@ func (d *DB) ImportGitHubIssue(ctx context.Context, issue protocol.Issue, mayUpd
 	if err := tx.Commit(ctx); err != nil {
 		return protocol.Issue{}, fmt.Errorf("commit upsert github issue tx: %w", err)
 	}
+	if lookupErr == nil {
+		d.markIssueFlowsDirty(saved.ID, existing.Status, saved.Status)
+	}
 
 	batch := []protocol.Issue{saved}
 	if err := d.hydrateIssues(ctx, batch); err != nil {

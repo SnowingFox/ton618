@@ -15,29 +15,43 @@ import (
 //
 // A step reads exactly like an issue. First match wins:
 //  1. a finished override (done, cancelled) stands;
-//  2. a linked issue that is done or cancelled finishes the step, so a stale override never
-//     outlives the work;
-//  3. any other override stands;
+//  2. any other override stands, unless it is stale: set by the captain or crew before the
+//     linked issue closed (a person's pin, or one set after the close, always stands, TON-350);
+//  3. a linked issue that is done or cancelled finishes the step, unless a crew still waits on a
+//     person (needs_you) or runs (in_progress): live work is never hidden by an early close;
 //  4. the linked issue's status, with needs_you when its crew waits on the owner (issue.NeedsYou);
 //  5. the linked thread: running → in_progress, waiting on the owner or errored → needs_you,
 //     released (archived) → done, idle → in_progress (started, between turns);
-//  6. otherwise todo; Waiting marks a todo step whose predecessors are not all finished.
-func deriveFlowStatuses(f *protocol.Flow) {
+//  6. otherwise todo; Waiting marks a todo step whose predecessors are not all finished, and Ready
+//     a gate step (nothing linked, no override) whose predecessors all are, in an active flow.
+//
+// facts (by step id) carry what links alone cannot say; nil means none known. flowFinishedTx and
+// the sweep's candidates apply the same rules in SQL (repo_flow_step_facts.go).
+func deriveFlowStatuses(f *protocol.Flow) { deriveFlowStatusesWith(f, nil) }
+
+func deriveFlowStatusesWith(f *protocol.Flow, facts map[string]stepFacts) {
 	byKey := make(map[string]*protocol.FlowStep, len(f.Steps))
 	for i := range f.Steps {
 		byKey[f.Steps[i].Key] = &f.Steps[i]
 	}
 	for _, idx := range topoOrder(f.Steps) {
 		st := &f.Steps[idx]
-		st.Status = deriveOneStep(st)
-		st.Waiting = false
+		st.Status = deriveOneStep(st, facts[st.ID])
+		st.Waiting, st.Ready = false, false
 		if st.Status == protocol.IssueStatusTodo {
+			preds := 0
 			for _, k := range st.After {
-				if pred, ok := byKey[k]; ok && !isClosedIssueStatus(pred.Status) {
+				pred, ok := byKey[k]
+				if !ok {
+					continue
+				}
+				preds++
+				if !isClosedIssueStatus(pred.Status) {
 					st.Waiting = true
 					break
 				}
 			}
+			st.Ready = !st.Waiting && preds > 0 && isGateStep(*st) && f.State == protocol.FlowStateActive
 		}
 	}
 	var p protocol.FlowProgress
@@ -62,16 +76,19 @@ func deriveFlowStatuses(f *protocol.Flow) {
 	f.Complete = p.Total > 0 && p.Done+p.Cancelled == p.Total
 }
 
-func deriveOneStep(st *protocol.FlowStep) protocol.IssueStatus {
+func deriveOneStep(st *protocol.FlowStep, fx stepFacts) protocol.IssueStatus {
 	ov := st.Override
-	if isClosedIssueStatus(ov) {
+	if isClosedIssueStatus(ov) || (ov != "" && !fx.pinStale) {
 		return ov
 	}
 	if st.Issue != nil && isClosedIssueStatus(st.Issue.Status) {
+		switch {
+		case fx.waiting:
+			return protocol.IssueStatusNeedsYou
+		case fx.live:
+			return protocol.IssueStatusInProgress
+		}
 		return st.Issue.Status
-	}
-	if ov != "" {
-		return ov
 	}
 	// The crew thread waiting on the owner (or crashed) needs the owner whatever the issue says.
 	if st.Thread != nil && !st.Thread.Archived &&
@@ -99,40 +116,109 @@ func deriveOneStep(st *protocol.FlowStep) protocol.IssueStatus {
 	return protocol.IssueStatusTodo
 }
 
+// isGateStep: a step with nothing linked and no manual status, such as "Review & ship". Its
+// status cannot follow any work, so the captain moves it (TON-350).
+func isGateStep(st protocol.FlowStep) bool {
+	return st.Issue == nil && st.Thread == nil && st.Override == ""
+}
+
 // DefaultFlowIdleAfter is how long a step may sit in progress or needs-you with nothing moving
 // before it counts as idle (TON-205); TON618_FLOW_STALE_AFTER overrides it.
 const DefaultFlowIdleAfter = 12 * time.Hour
 
+// DefaultFlowQuietAfter is the shorter window (TON-350) for a step whose crew finished its turn
+// and nothing runs on it; TON618_FLOW_QUIET_AFTER overrides it.
+const DefaultFlowQuietAfter = 2 * time.Hour
+
+// DefaultFlowReadyAfter is how long a ready gate step may wait before its captain is nudged to
+// start or settle it (TON-350); TON618_FLOW_READY_AFTER overrides it.
+const DefaultFlowReadyAfter = time.Hour
+
 // ParseFlowIdleAfter reads TON618_FLOW_STALE_AFTER: a Go duration ("12h", "90m"), at least a
 // minute; "off" or "0" turns idle detection (and the nudge) off. Anything else is the default.
 func ParseFlowIdleAfter(raw string) time.Duration {
+	return parseFlowWindow(raw, DefaultFlowIdleAfter)
+}
+
+// parseFlowWindow reads one idle window: a Go duration of at least a minute, "off"/"0" for none,
+// anything else the default.
+func parseFlowWindow(raw string, def time.Duration) time.Duration {
 	raw = strings.ToLower(strings.TrimSpace(raw))
 	switch raw {
 	case "":
-		return DefaultFlowIdleAfter
+		return def
 	case "off", "0", "false", "no", "disabled":
 		return 0
 	}
 	d, err := time.ParseDuration(raw)
 	if err != nil || d < time.Minute {
-		return DefaultFlowIdleAfter
+		return def
 	}
 	return d
 }
 
-// SetFlowIdleAfter overrides the idle window (TON618_FLOW_STALE_AFTER at startup, tests).
-// Zero turns idle detection off.
+// FlowIdleWindows are the idle windows in use (TON-205, TON-350). Zero turns that kind off; an
+// Idle of zero turns idle detection (and the nudge) off altogether.
+type FlowIdleWindows struct {
+	// Idle: a step in progress or needs-you with nothing moving, crew between turns or none.
+	Idle time.Duration
+	// Quiet: the same, but its crew finished its turn and sits idle; shorter, since nothing runs.
+	Quiet time.Duration
+	// Ready: a gate step whose predecessors are all finished.
+	Ready time.Duration
+}
+
+// FlowIdleWindowsFromEnv reads TON618_FLOW_STALE_AFTER, TON618_FLOW_QUIET_AFTER and
+// TON618_FLOW_READY_AFTER. The shorter windows never exceed the main one.
+func FlowIdleWindowsFromEnv() FlowIdleWindows {
+	return normalizeFlowWindows(FlowIdleWindows{
+		Idle:  ParseFlowIdleAfter(os.Getenv("TON618_FLOW_STALE_AFTER")),
+		Quiet: parseFlowWindow(os.Getenv("TON618_FLOW_QUIET_AFTER"), DefaultFlowQuietAfter),
+		Ready: parseFlowWindow(os.Getenv("TON618_FLOW_READY_AFTER"), DefaultFlowReadyAfter),
+	})
+}
+
+func normalizeFlowWindows(w FlowIdleWindows) FlowIdleWindows {
+	if w.Idle <= 0 {
+		return FlowIdleWindows{}
+	}
+	if w.Quiet > w.Idle {
+		w.Quiet = w.Idle
+	}
+	if w.Ready > w.Idle {
+		w.Ready = w.Idle
+	}
+	return w
+}
+
+// SetFlowIdleAfter overrides the main idle window and turns the shorter ones off (tests that
+// pin one window). Zero turns idle detection off.
 func (d *DB) SetFlowIdleAfter(after time.Duration) {
-	d.flowIdleAfter.Store(int64(after))
+	d.SetFlowIdleWindows(FlowIdleWindows{Idle: after})
+}
+
+// SetFlowIdleWindows overrides every idle window (the environment at startup, tests).
+func (d *DB) SetFlowIdleWindows(w FlowIdleWindows) {
+	w = normalizeFlowWindows(w)
+	d.flowIdleAfter.Store(int64(w.Idle))
+	d.flowQuietAfter.Store(int64(w.Quiet))
+	d.flowReadyAfter.Store(int64(w.Ready))
 	d.flowIdleSet.Store(true)
 }
 
-// FlowIdleAfter is the idle window in use: SetFlowIdleAfter's, else TON618_FLOW_STALE_AFTER.
-func (d *DB) FlowIdleAfter() time.Duration {
+// FlowIdleAfter is the main idle window in use.
+func (d *DB) FlowIdleAfter() time.Duration { return d.FlowIdleWindows().Idle }
+
+// FlowIdleWindows are the windows in use: SetFlowIdleWindows', else the environment's.
+func (d *DB) FlowIdleWindows() FlowIdleWindows {
 	if d.flowIdleSet.Load() {
-		return time.Duration(d.flowIdleAfter.Load())
+		return FlowIdleWindows{
+			Idle:  time.Duration(d.flowIdleAfter.Load()),
+			Quiet: time.Duration(d.flowQuietAfter.Load()),
+			Ready: time.Duration(d.flowReadyAfter.Load()),
+		}
 	}
-	return ParseFlowIdleAfter(os.Getenv("TON618_FLOW_STALE_AFTER"))
+	return FlowIdleWindowsFromEnv()
 }
 
 // flowStepActivity is what decides whether a step sits idle.
@@ -145,25 +231,40 @@ type flowStepActivity struct {
 	// Released: the step has crew threads and every one was released (archived), while the step
 	// still says work is going on. Its owner is gone, so it is idle at once.
 	Released bool
+	// Quiet: the step has crew and every one sits idle (finished its turn, not waiting on the
+	// owner), so the shorter window applies (TON-350).
+	Quiet bool
 }
 
-// deriveStepIdle marks a step idle (TON-205) when its flow is active, it says work is going on
-// (in_progress or needs_you), no crew thread is live, and nothing moved on it for `after`, or its
-// crew was released. It only describes; the captain decides what the step becomes.
-func deriveStepIdle(state protocol.FlowState, st protocol.FlowStep, act flowStepActivity, now time.Time, after time.Duration) *protocol.FlowStepIdle {
-	if after <= 0 || state != protocol.FlowStateActive {
+// deriveStepIdle marks a step idle (TON-205) when its flow is active, no crew thread is live, and
+// either it says work is going on (in_progress or needs_you) and nothing moved on it for the idle
+// window (the quiet window when its crew finished its turn), or its crew was released; or it is a
+// ready gate step left waiting for the ready window (TON-350). It only describes; the captain
+// decides what the step becomes.
+func deriveStepIdle(state protocol.FlowState, st protocol.FlowStep, act flowStepActivity, now time.Time, w FlowIdleWindows) *protocol.FlowStepIdle {
+	if w.Idle <= 0 || state != protocol.FlowStateActive || act.Live {
 		return nil
+	}
+	if st.Ready {
+		if w.Ready <= 0 || now.Sub(act.Last) < w.Ready {
+			return nil
+		}
+		return &protocol.FlowStepIdle{Since: formatTS(act.Last)}
 	}
 	if st.Status != protocol.IssueStatusInProgress && st.Status != protocol.IssueStatusNeedsYou {
 		return nil
 	}
-	if act.Live {
+	if act.Released {
+		return &protocol.FlowStepIdle{Since: formatTS(act.Last), Released: true}
+	}
+	after, quiet := w.Idle, false
+	if act.Quiet && w.Quiet > 0 && st.Status == protocol.IssueStatusInProgress {
+		after, quiet = w.Quiet, true
+	}
+	if now.Sub(act.Last) < after {
 		return nil
 	}
-	if !act.Released && now.Sub(act.Last) < after {
-		return nil
-	}
-	return &protocol.FlowStepIdle{Since: formatTS(act.Last), Released: act.Released}
+	return &protocol.FlowStepIdle{Since: formatTS(act.Last), Quiet: quiet}
 }
 
 // isLiveCrewStatus: the crew thread is working. A thread waiting on the owner is not: after the
