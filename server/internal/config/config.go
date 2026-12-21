@@ -109,6 +109,7 @@ type Config struct {
 	GoogleClientSecret string // TON618_GOOGLE_CLIENT_SECRET
 	GitHubClientID     string // TON618_GITHUB_CLIENT_ID (standalone OAuth App fallback when platform GitHub App is not created)
 	GitHubClientSecret string // TON618_GITHUB_CLIENT_SECRET
+	SSO                SSOConfig
 	Email              EmailConfig
 	Stripe             StripeConfig
 
@@ -527,6 +528,7 @@ func Load() Config {
 	cfg.GoogleClientSecret = strings.TrimSpace(os.Getenv("TON618_GOOGLE_CLIENT_SECRET"))
 	cfg.GitHubClientID = strings.TrimSpace(os.Getenv("TON618_GITHUB_CLIENT_ID"))
 	cfg.GitHubClientSecret = strings.TrimSpace(os.Getenv("TON618_GITHUB_CLIENT_SECRET"))
+	cfg.SSO = LoadSSOConfig(os.Getenv, cfg.Env)
 	cfg.GitHubApp = LoadGitHubAppConfig(os.Getenv, os.ReadFile)
 	cfg.Email = EmailConfig{
 		Provider:    strings.ToLower(strings.TrimSpace(os.Getenv("TON618_EMAIL_PROVIDER"))),

@@ -11,26 +11,36 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// UserIdentityRow mirrors user_identities (github | google | email).
+// ErrIdentityConflict is returned when an external identity already belongs to another user
+// (either on concurrent provisioning or a conflicting upsert, M-6 / L-9).
+var ErrIdentityConflict = errors.New("external identity already exists")
+
+// ErrEmailConflict is returned when concurrent user provisioning collides on the global unique
+// lower(email) index so the caller can roll back and re-resolve the winner safely (L-8).
+var ErrEmailConflict = errors.New("user email already exists")
+
+// UserIdentityRow mirrors user_identities (github | google | email | sso).
 type UserIdentityRow struct {
-	ID             string         `json:"id"`
-	UserID         string         `json:"userId"`
-	Provider       string         `json:"provider"`
-	ProviderUserID string         `json:"providerUserId"`
-	Email          string         `json:"email,omitempty"`
-	Profile        map[string]any `json:"profile,omitempty"`
-	CreatedAt      time.Time      `json:"createdAt"`
-	UpdatedAt      time.Time      `json:"updatedAt"`
+	ID                string         `json:"id"`
+	UserID            string         `json:"userId"`
+	Provider          string         `json:"provider"`
+	ProviderNamespace string         `json:"providerNamespace,omitempty"`
+	ProviderUserID    string         `json:"providerUserId"`
+	Email             string         `json:"email,omitempty"`
+	Profile           map[string]any `json:"profile,omitempty"`
+	CreatedAt         time.Time      `json:"createdAt"`
+	UpdatedAt         time.Time      `json:"updatedAt"`
 }
 
 func scanIdentity(row pgx.Row) (UserIdentityRow, error) {
 	var r UserIdentityRow
 	var rawProfile []byte
-	err := row.Scan(&r.ID, &r.UserID, &r.Provider, &r.ProviderUserID, &r.Email, &rawProfile, &r.CreatedAt, &r.UpdatedAt)
+	err := row.Scan(&r.ID, &r.UserID, &r.Provider, &r.ProviderNamespace, &r.ProviderUserID, &r.Email, &rawProfile, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return UserIdentityRow{}, mapNotFound(err)
 	}
@@ -44,16 +54,20 @@ func scanIdentity(row pgx.Row) (UserIdentityRow, error) {
 }
 
 func (d *DB) GetUserIdentity(ctx context.Context, provider, providerUserID string) (UserIdentityRow, error) {
+	return d.GetUserIdentityScoped(ctx, provider, "", providerUserID)
+}
+
+func (d *DB) GetUserIdentityScoped(ctx context.Context, provider, providerNamespace, providerUserID string) (UserIdentityRow, error) {
 	return scanIdentity(d.pool.QueryRow(ctx, `
-		SELECT id, user_id, provider, provider_user_id, email, profile, created_at, updated_at
+		SELECT id, user_id, provider, provider_namespace, provider_user_id, email, profile, created_at, updated_at
 		FROM user_identities
-		WHERE provider = $1 AND provider_user_id = $2
-	`, provider, providerUserID))
+		WHERE provider = $1 AND provider_namespace = $2 AND provider_user_id = $3
+	`, provider, providerNamespace, providerUserID))
 }
 
 func (d *DB) ListUserIdentities(ctx context.Context, userID string) ([]UserIdentityRow, error) {
 	rows, err := d.pool.Query(ctx, `
-		SELECT id, user_id, provider, provider_user_id, email, profile, created_at, updated_at
+		SELECT id, user_id, provider, provider_namespace, provider_user_id, email, profile, created_at, updated_at
 		FROM user_identities
 		WHERE user_id = $1
 		ORDER BY created_at ASC
@@ -85,15 +99,27 @@ func (d *DB) UpsertUserIdentity(ctx context.Context, id UserIdentityRow) (UserId
 	if err != nil {
 		return UserIdentityRow{}, fmt.Errorf("marshal identity profile: %w", err)
 	}
-	return scanIdentity(d.pool.QueryRow(ctx, `
-		INSERT INTO user_identities (id, user_id, provider, provider_user_id, email, profile, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
-		ON CONFLICT (provider, provider_user_id) DO UPDATE SET
+	row, err := scanIdentity(d.pool.QueryRow(ctx, `
+		INSERT INTO user_identities (id, user_id, provider, provider_namespace, provider_user_id, email, profile, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+		ON CONFLICT (provider, provider_namespace, provider_user_id) DO UPDATE SET
 			email = COALESCE(NULLIF(EXCLUDED.email, ''), user_identities.email),
 			profile = EXCLUDED.profile,
 			updated_at = NOW()
-		RETURNING id, user_id, provider, provider_user_id, email, profile, created_at, updated_at
-	`, id.ID, id.UserID, id.Provider, id.ProviderUserID, strings.ToLower(strings.TrimSpace(id.Email)), profJSON))
+		WHERE user_identities.user_id = EXCLUDED.user_id
+		RETURNING id, user_id, provider, provider_namespace, provider_user_id, email, profile, created_at, updated_at
+	`, id.ID, id.UserID, id.Provider, id.ProviderNamespace, id.ProviderUserID, strings.ToLower(strings.TrimSpace(id.Email)), profJSON))
+	if errors.Is(err, ErrNotFound) {
+		return UserIdentityRow{}, ErrIdentityConflict
+	}
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return UserIdentityRow{}, ErrIdentityConflict
+		}
+		return UserIdentityRow{}, err
+	}
+	return row, nil
 }
 
 // --- Email Verification Codes ---
@@ -254,13 +280,17 @@ func MakeWorkspaceSlug(base string) string {
 
 // ProvisionUserInput describes a newly signing-up human account.
 type ProvisionUserInput struct {
-	Email           string
-	Name            string
-	AvatarURL       string
-	EmailVerified   bool
-	Provider        string // github | google | email
-	ProviderUserID  string
-	ProviderProfile map[string]any
+	Email string
+	// IdentityEmail optionally records an unverified/pending email on user_identities.email
+	// without reserving the globally unique users.email slot (M-8). Defaults to Email when empty.
+	IdentityEmail     string
+	Name              string
+	AvatarURL         string
+	EmailVerified     bool
+	Provider          string // github | google | email | sso
+	ProviderNamespace string
+	ProviderUserID    string
+	ProviderProfile   map[string]any
 	GitHubID        *int64
 	GitHubLogin     string
 	WorkspaceName   string
@@ -274,12 +304,22 @@ type ProvisionUserInput struct {
 // and external identity row.
 func (d *DB) ProvisionUserWithPersonalWorkspace(ctx context.Context, in ProvisionUserInput) (protocol.User, protocol.Workspace, error) {
 	email := strings.ToLower(strings.TrimSpace(in.Email))
+	identEmail := strings.ToLower(strings.TrimSpace(in.IdentityEmail))
+	if identEmail == "" {
+		identEmail = email
+	}
+	nameEmailHint := identEmail
+	if nameEmailHint == "" && in.ProviderProfile != nil {
+		if pending, ok := in.ProviderProfile["pendingEmail"].(string); ok {
+			nameEmailHint = strings.ToLower(strings.TrimSpace(pending))
+		}
+	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		if in.GitHubLogin != "" {
 			name = in.GitHubLogin
-		} else if idx := strings.IndexByte(email, '@'); idx > 0 {
-			name = email[:idx]
+		} else if idx := strings.IndexByte(nameEmailHint, '@'); idx > 0 {
+			name = nameEmailHint[:idx]
 		} else {
 			name = "User"
 		}
@@ -321,6 +361,10 @@ func (d *DB) ProvisionUserWithPersonalWorkspace(ctx context.Context, in Provisio
 		userID, wsID, email, name, in.AvatarURL, in.GitHubID, in.GitHubLogin, verifiedAt, now, in.IsMock,
 	))
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return protocol.User{}, protocol.Workspace{}, ErrEmailConflict
+		}
 		return protocol.User{}, protocol.Workspace{}, fmt.Errorf("create user: %w", err)
 	}
 
@@ -358,12 +402,21 @@ func (d *DB) ProvisionUserWithPersonalWorkspace(ctx context.Context, in Provisio
 			prof = map[string]any{}
 		}
 		profJSON, _ := json.Marshal(prof)
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO user_identities (id, user_id, provider, provider_user_id, email, profile, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-			ON CONFLICT (provider, provider_user_id) DO NOTHING
-		`, uuid.NewString(), userID, in.Provider, in.ProviderUserID, email, profJSON, now); err != nil {
+		ct, err := tx.Exec(ctx, `
+			INSERT INTO user_identities (id, user_id, provider, provider_namespace, provider_user_id, email, profile, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+			ON CONFLICT (provider, provider_namespace, provider_user_id) DO NOTHING
+		`, uuid.NewString(), userID, in.Provider, in.ProviderNamespace, in.ProviderUserID, identEmail, profJSON, now)
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return protocol.User{}, protocol.Workspace{}, ErrIdentityConflict
+			}
 			return protocol.User{}, protocol.Workspace{}, fmt.Errorf("insert identity: %w", err)
+		}
+		if ct.RowsAffected() == 0 {
+			// Another concurrent login won the identity insert: roll back this orphaned user/workspace (M-6).
+			return protocol.User{}, protocol.Workspace{}, ErrIdentityConflict
 		}
 	}
 

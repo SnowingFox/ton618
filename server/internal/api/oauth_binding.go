@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -48,12 +49,28 @@ func (s *Server) secureCookies(r *http.Request) bool {
 }
 
 // bindOAuthBrowser sets the binding cookie for state on w and returns the hash to store
-// with the state.
-func (s *Server) bindOAuthBrowser(w http.ResponseWriter, r *http.Request, state string, ttl time.Duration) string {
-	nonce := randomHex(32)
+// with the state. Fails closed if secure randomness is unavailable.
+func (s *Server) bindOAuthBrowser(w http.ResponseWriter, r *http.Request, state string, ttl time.Duration) (string, error) {
+	nonce, err := secureRandomHex(32)
+	if err != nil {
+		return "", err
+	}
 	http.SetCookie(w, &http.Cookie{Name: oauthBindCookieName(state), Value: nonce, Path: "/api/",
 		MaxAge: max(int(ttl/time.Second), 1), HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(r)})
-	return oauthBindHash(nonce)
+	return oauthBindHash(nonce), nil
+}
+
+// bindAndStoreOAuthState binds state to the caller's browser and persists the serialized payload.
+func (s *Server) bindAndStoreOAuthState(ctx context.Context, w http.ResponseWriter, r *http.Request, key, state string, ttl time.Duration, encode func(bindHash string) []byte) error {
+	vs := s.kvValues()
+	if vs == nil {
+		return errors.New("flow value store unavailable")
+	}
+	bindHash, err := s.bindOAuthBrowser(w, r, state, ttl)
+	if err != nil {
+		return err
+	}
+	return vs.SetValue(ctx, key, encode(bindHash), ttl)
 }
 
 // oauthBrowserMatches reports whether r carries state's binding cookie with the nonce whose
@@ -98,6 +115,9 @@ func (s *Server) browserUserID(r *http.Request) string {
 // (kv.ValueTaker), so a state or one-time code can't be redeemed twice concurrently.
 func (s *Server) takeFlowValue(ctx context.Context, key string) ([]byte, bool, error) {
 	vs := s.kvValues()
+	if vs == nil {
+		return nil, false, errors.New("flow value store unavailable")
+	}
 	if t, ok := vs.(kv.ValueTaker); ok {
 		return t.TakeValue(ctx, key)
 	}

@@ -9,6 +9,10 @@ export interface SignInLayout {
   github: boolean;
   /** Google button (second, same weight as GitHub). */
   google: boolean;
+  /** Generic OIDC / OAuth2 SSO button (configured via TON618_SSO_*). */
+  sso: boolean;
+  /** Display label for the SSO provider (default "SSO"). */
+  ssoName: string;
   /** The 6-digit email code form. Only when the server offers it (TON618_EMAIL_SIGNIN). */
   email: boolean;
   /** Username + password form (TON618_PASSWORD_SIGNIN, a testing convenience). */
@@ -24,13 +28,17 @@ export interface SignInLayout {
 export function signInLayout(providers: AuthProviders | undefined): SignInLayout {
   const github = providers?.github === true;
   const google = providers?.google === true;
+  const sso = providers?.sso === true;
+  const ssoName = providers?.ssoName?.trim() || "SSO";
   // Email shows only when the server says so; a missing field (older server) means off.
   const email = providers?.email === true;
   const password = providers?.password === true;
-  const oauth = github || google;
+  const oauth = github || google || sso;
   return {
     github,
     google,
+    sso,
+    ssoName,
     email,
     password,
     divider: oauth && (email || password),
@@ -39,7 +47,7 @@ export function signInLayout(providers: AuthProviders | undefined): SignInLayout
   };
 }
 
-/** Sign-in error codes (`/signin?error=…`) from the Google and shared provisioning paths. */
+/** Sign-in error codes (`/signin?error=…`) from the Google, SSO, and shared provisioning paths. */
 export function providerSignInError(code: string | null | undefined): string | null | undefined {
   switch (code) {
     case "google_access_denied":
@@ -48,6 +56,14 @@ export function providerSignInError(code: string | null | undefined): string | n
       return "Google sign-in could not be completed. Your Google account needs a verified email. Try again.";
     case "google_not_configured":
       return "Google sign-in is not configured on this server.";
+    case "sso_access_denied":
+      return "SSO sign-in was cancelled.";
+    case "sso_exchange_failed":
+      return "SSO sign-in could not be completed. Try again.";
+    case "sso_not_configured":
+      return "SSO sign-in is not configured on this server.";
+    case "sso_not_allowed":
+      return "Your account isn’t on the SSO allowlist for this server. Ask an administrator for access.";
     case "email_in_use":
       return "That email already belongs to an account that hasn't verified it. Sign in the way you first did, or ask the workspace owner for help.";
     case "provision_failed":

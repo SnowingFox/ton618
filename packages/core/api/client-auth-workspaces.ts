@@ -195,6 +195,14 @@ export const authWorkspaceClientMethods = {
     });
   },
 
+  /** Where the browser goes to sign in with the server's configured OIDC / OAuth2 SSO provider. */
+  ssoLoginUrl(this: Ton618ApiTransport, returnTo = "/", desktopNonce?: string): string {
+    return this.buildUrl("/api/auth/sso/login", {
+      return: returnTo,
+      desktop_nonce: desktopNonce,
+    });
+  },
+
   startEmailOtp(this: Ton618ApiTransport, email: string): Promise<EmailOtpStartResult> {
     return this.request<EmailOtpStartResult>("/api/auth/email/start", {
       method: "POST",

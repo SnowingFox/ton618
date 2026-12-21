@@ -386,7 +386,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                   <div className="flex min-w-0 items-center gap-3">
                     {member.avatarUrl ? (
                       <img
-                        src={member.avatarUrl}
+                        src={member.avatarUrl} referrerPolicy="no-referrer"
                         alt=""
                         className="size-8 shrink-0 rounded-full object-cover ring-[0.5px] ring-border-2"
                       />
