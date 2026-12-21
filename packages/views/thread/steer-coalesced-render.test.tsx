@@ -187,6 +187,25 @@ describe("TON-332: sender comes from stored data, not from text shape", () => {
       expect(count(html, THUMB)).toBe(1);
     });
 
+    test(`${layout}: M2 v2 a direct agent steer next to the owner's is the agent's row, never "mine"`, () => {
+      const agentSrc: MessageSource = { kind: "thread", threadId: "crew-77", threadCode: "TH-77", title: "Build checks" };
+      const html = render(
+        [
+          steer({ id: "steer-own", steerId: "own", seq: 2, text: "fix the sidebar", steerText: "fix the sidebar", fromPerson: true }),
+          steer({ id: "steer-agent", steerId: "agent", seq: 3, text: "Checking build output", steerText: "Checking build output", source: agentSrc }),
+        ],
+        room,
+      );
+      const area = steerArea(html);
+      expect(count(area, BUBBLE)).toBe(1);
+      expect(count(area, ROW)).toBe(1);
+      expect(area.indexOf("fix the sidebar")).toBeLessThan(area.indexOf(ROW));
+      // The agent's text lives in its row's hover card, not in an owner bubble.
+      expect(area.slice(area.indexOf(BUBBLE), area.indexOf(ROW))).not.toContain("Checking build output");
+      expect(area).toContain("TH-77");
+      if (room) expect(count(area, 'data-mine="true"')).toBe(1);
+    });
+
     test(`${layout}: M2 a source-free [outcome] notification (metadata lost on a peer) is neutral, not the owner's`, () => {
       const text = "[outcome] Track goal approved for OC-3";
       const html = render([steer({ id: "steer-oc", steerId: "oc", text, steerText: text })], room);
@@ -245,5 +264,27 @@ describe("TON-332 M3: text-only turn.steers get the same treatment", () => {
       expect(count(html, BUBBLE)).toBe(1);
       expect(html).not.toContain(GROUP);
     });
+  }
+});
+
+describe("TON-332 H3: folded steers rebuilt from events (no stored block) stay a neutral group", () => {
+  // What GET /threads/{id}, the tail window and a history page return for an event-only steer
+  // once the server keeps mergedSteerIds on the rebuilt block.
+  const rebuilt = (path: string) =>
+    steer({
+      id: `steer-b-${path}`,
+      steerId: "b",
+      mergedSteerIds: ["a", "b"],
+      text: '[message from TH-12 "Review"]\nreport\n\nCheck the screenshot',
+      steerText: '[message from TH-12 "Review"]\nreport\n\nCheck the screenshot',
+      source: thread("TH-12"),
+      attachments: [img("shot")],
+    });
+  for (const path of ["full detail", "window", "history page"]) {
+    for (const [layout, room] of LAYOUTS) {
+      test(`${path} · ${layout}: owner text and screenshot stay visible`, () => {
+        expectNeutralGroup(render([rebuilt(path)], room), ["report", "Check the screenshot"], 1);
+      });
+    }
   }
 });

@@ -64,6 +64,15 @@ func withSteerSender(ctx context.Context, input StartTurnInput) context.Context 
 	return WithSteerSource(ctx, input.Source, !input.AutoWake && steerFromPerson(ctx, input.Source))
 }
 
+// sendSource is who sent input: its own Source, else the sender the caller recorded on ctx (the
+// API records an agent's thread for its CLI calls, which carry the owner's identity).
+func sendSource(ctx context.Context, input StartTurnInput) *protocol.MessageSource {
+	if input.Source != nil {
+		return input.Source
+	}
+	return SteerSourceFrom(ctx)
+}
+
 // rememberSteerPerson / steerPerson track which steer ids a person sent, so the turn_steered the
 // harness emits when it consumes the steer carries FromPerson (like steerSources).
 func (m *managedTurn) rememberSteerPerson(steerID string, person bool) {

@@ -230,3 +230,107 @@ func assertOwnerAndCrewSteers(
 		t.Fatalf("%s: fixture texts overlap", where)
 	}
 }
+
+// TON-332 M2 (review v2): an agent that steers a captain directly (its `ton` CLI with the same
+// user identity as the owner, no `[message from]` header) must stay the agent's message: never
+// folded with the owner's steer, recorded with its thread as source, never drawn as the owner's.
+func TestDirectAgentSteerNeverBecomesTheOwners(t *testing.T) {
+	pg, wsID := cloudFixture(t)
+	ctx := context.Background()
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	nodeID := "node-ton332m2-" + suffix
+	if _, err := pg.UpsertNode(ctx, protocol.NodeInfo{ID: nodeID, WorkspaceID: wsID, Name: "Mac", Kind: "device", Access: "shared", Status: protocol.NodeStatusOnline}); err != nil {
+		t.Fatal(err)
+	}
+	tgt, err := pg.CreateTarget(ctx, protocol.ExecutionTarget{ID: "tgt-ton332m2-" + suffix, WorkspaceID: wsID, NodeID: nodeID, Name: "Mac", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	captain, err := pg.CreateThread(ctx, protocol.Thread{WorkspaceID: wsID, TargetID: tgt.ID, Cwd: "/repo", Title: "ton618", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := pg.CreateUser(ctx, protocol.User{WorkspaceID: wsID, Name: "Owner", Email: "owner-" + suffix + "@example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pg.Pool().Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user.ID) })
+	uid := user.ID
+	cli := &busyClaudeCLI{want: 2, busy: make(chan struct{}), cancelled: map[string]bool{}}
+	reg := harness.NewRegistry(nil)
+	reg.Register(harness.NewClaudeRunner(nil))
+	bc := &captureBroadcaster{}
+	coord := turn.NewCoordinator(pg, stubNodeResolver{rt: &stubNodeRuntime{tgt: &streamExecTarget{handler: cli.handle}}}, reg, bc, nil)
+	rec, err := coord.StartTurn(ctx, captain.ID, turn.StartTurnInput{Message: "Ship wave 1", UserID: uid})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-cli.busy:
+	case <-time.After(5 * time.Second):
+		t.Fatal("turn never got busy")
+	}
+
+	// The owner, from the app.
+	owner, err := coord.SendOrSteer(turn.WithSteerSource(ctx, nil, true), captain.ID, turn.StartTurnInput{Message: "fix the sidebar", UserID: uid})
+	if err != nil || owner.Steer == nil {
+		t.Fatalf("owner steer: %+v %v", owner, err)
+	}
+	// A crew agent's direct steer through the API, same user identity, plain text.
+	agentSrc := &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadID: "crew-77", ThreadCode: "TH-77", Title: "Build"}
+	agent, err := coord.SteerTurnWithAttachments(turn.WithSender(turn.WithSteerSource(ctx, agentSrc, false), uid), captain.ID, "Checking build output", nil)
+	if err != nil {
+		t.Fatalf("agent steer: %v", err)
+	}
+	if err := coord.WaitThreadIdle(ctx, captain.ID); err != nil {
+		t.Fatalf("WaitThreadIdle: %v", err)
+	}
+
+	cli.mu.Lock()
+	cancelled := len(cli.cancelled)
+	cli.mu.Unlock()
+	if cancelled != 0 {
+		t.Fatalf("the agent's steer was folded into the owner's (%d cancel_async_message)", cancelled)
+	}
+
+	check := func(where string, steers map[string]struct {
+		text   string
+		src    *protocol.MessageSource
+		person bool
+	}) {
+		t.Helper()
+		o, a := steers[owner.Steer.SteerID], steers[agent.SteerID]
+		if o.text != "fix the sidebar" || !o.person || o.src != nil {
+			t.Fatalf("%s owner steer = %+v", where, o)
+		}
+		if a.text != "Checking build output" || a.person || a.src == nil || a.src.ThreadCode != "TH-77" {
+			t.Fatalf("%s agent steer = text %q person %v source %+v", where, a.text, a.person, a.src)
+		}
+	}
+	type st = struct {
+		text   string
+		src    *protocol.MessageSource
+		person bool
+	}
+	live := map[string]st{}
+	bc.mu.Lock()
+	for _, ev := range bc.threadEv {
+		if ev.Type == "turn_steered" && ev.ThreadID == captain.ID {
+			live[ev.Event.SteerID] = st{ev.Event.SteerText, ev.Event.Source, ev.Event.FromPerson}
+		}
+	}
+	bc.mu.Unlock()
+	check("live", live)
+
+	detail, err := pg.GetThreadDetail(ctx, captain.ID)
+	if err != nil {
+		t.Fatalf("GetThreadDetail: %v", err)
+	}
+	reloaded := map[string]st{}
+	for _, b := range detail.Blocks {
+		if b.Kind == protocol.BlockKindSteer && b.TurnID == rec.ID {
+			reloaded[b.SteerID] = st{b.SteerText, b.Source, b.FromPerson}
+		}
+	}
+	check("reload", reloaded)
+}

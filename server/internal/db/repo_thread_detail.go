@@ -304,20 +304,23 @@ func synthesizeSteerBlocks(threadID string, blocks []protocol.ChatBlock, steerEv
 			id = "steer-" + se.steerID
 		}
 		blocks = append(blocks, protocol.ChatBlock{
-			ID:          id,
-			ThreadID:    threadID,
-			TurnID:      se.turnID,
-			Kind:        protocol.BlockKindSteer,
-			Seq:         se.seq,
-			SteerID:     se.steerID,
-			Text:        se.text,
-			SteerText:   se.text,
-			Attachments: se.attachments,
-			Source:      se.source,
-			ReplyTo:     se.replyTo,
-			FromPerson:  se.fromPerson && se.source == nil,
-			CreatedAt:   se.createdAt,
-			UpdatedAt:   se.createdAt,
+			ID:       id,
+			ThreadID: threadID,
+			TurnID:   se.turnID,
+			Kind:     protocol.BlockKindSteer,
+			Seq:      se.seq,
+			SteerID:  se.steerID,
+			// Keep a folded steer's ids (TON-332 H3): without them its one surviving source
+			// draws the owner's text and images as a one-line crew row.
+			MergedSteerIDs: se.mergedIDs,
+			Text:           se.text,
+			SteerText:      se.text,
+			Attachments:    se.attachments,
+			Source:         se.source,
+			ReplyTo:        se.replyTo,
+			FromPerson:     se.fromPerson && se.source == nil,
+			CreatedAt:      se.createdAt,
+			UpdatedAt:      se.createdAt,
 		})
 		added = true
 	}
@@ -374,6 +377,7 @@ type turnSteerEvent struct {
 	seq         int64
 	turnID      string
 	steerID     string
+	mergedIDs   []string
 	text        string
 	attachments []protocol.TurnAttachment
 	source      *protocol.MessageSource
@@ -425,6 +429,7 @@ func scanTurnSteerEvents(rows pgx.Rows) ([]turnSteerEvent, error) {
 		}
 		var ev struct {
 			SteerID     string                    `json:"steerId"`
+			MergedIDs   []string                  `json:"mergedSteerIds"`
 			Text        string                    `json:"text"`
 			SteerText   string                    `json:"steerText"`
 			Attachments []protocol.TurnAttachment `json:"attachments"`
@@ -442,6 +447,7 @@ func scanTurnSteerEvents(rows pgx.Rows) ([]turnSteerEvent, error) {
 					seq:         seq,
 					turnID:      turnID,
 					steerID:     strings.TrimSpace(ev.SteerID),
+					mergedIDs:   ev.MergedIDs,
 					text:        txt,
 					attachments: ev.Attachments,
 					source:      ev.Source,
