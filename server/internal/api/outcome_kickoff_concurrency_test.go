@@ -914,6 +914,12 @@ func TestStaleBudgetRequestAfterStopReturns409AndNeverReopens(t *testing.T) {
 	}
 
 	t.Run("old_binary_stale_budget_request_on_stopped_outcome", func(t *testing.T) {
+		// Pins the accepted legacy drain-window behaviour (e2ebaef5 handlers_outcome_budget.go:185-198):
+		// an old-binary stale budget request that loaded status='scoping' before Stop runs
+		// CreateOutcomeRequest (writes 1 request row + 1 budget_requested Activity event), discards
+		// the 23505 from UpdateOutcome(awaiting_approval), and returns HTTP 200. Triggers #2 and #4 in
+		// migration 085 guarantee: HTTP 200 (no 500), status unchanged ('stopped', closedAt kept),
+		// 0 pending requests, 1 declined request row (decided_by_name='closed'), and 1 Activity event.
 		f := newSharingFixture(t)
 		ctx, ws := f.ctx, f.teamWS.ID
 		captain := f.thread("workspace", true)
@@ -926,23 +932,69 @@ func TestStaleBudgetRequestAfterStopReturns409AndNeverReopens(t *testing.T) {
 		if rec := f.do(f.creatorTok, ws, "POST", "/api/outcomes/"+st1.Outcome.ID+"/stop", nil); rec.Code != http.StatusOK {
 			t.Fatalf("stop: %d %s", rec.Code, rec.Body)
 		}
-		// Simulate e2ebaef5 stale budget request: raw INSERT pending request + raw UPDATE to awaiting_approval.
-		if _, err := f.store.Pool().Exec(ctx, `INSERT INTO outcome_requests (id, outcome_id, workspace_id, kind, state)
-			VALUES ($1, $2, $3, 'budget', 'pending')`, uuid.NewString(), st1.Outcome.ID, ws); err != nil {
-			t.Fatalf("legacy insert request: %v", err)
+
+		// Mirror e2ebaef5 handleRequestOutcomeBudget post-loadOutcome path (lines 185-198).
+		legacyStaleBudgetRequest := func() (int, protocol.Outcome) {
+			rec := httptest.NewRecorder()
+			if _, err := f.store.CreateOutcomeRequest(ctx, st1.Outcome.ID, "budget", map[string]any{
+				"oneTimeUsd": 40.0, "reason": "plan tasks",
+			}, captain.ID, "", &db.OutcomeEventInput{
+				Kind: "budget_requested", Summary: "plan tasks",
+				Data: map[string]any{"oneTimeUsd": 40.0},
+			}); err != nil {
+				writeOutcomeError(rec, err, "outcome not found")
+				return rec.Code, protocol.Outcome{}
+			}
+			// e2ebaef5 line 195 discards the UpdateOutcome error (`_ = s.db.UpdateOutcome(...)`).
+			next := protocol.OutcomeAwaitingApproval
+			updateErr := f.store.UpdateOutcome(ctx, st1.Outcome.ID, db.OutcomeUpdate{Status: &next})
+			if updateErr == nil || !strings.Contains(updateErr.Error(), "SQLSTATE 23505") {
+				t.Fatalf("expected 23505 blocking stopped -> awaiting_approval, got %v", updateErr)
+			}
+			reloaded, err := f.store.GetOutcome(ctx, ws, st1.Outcome.ID)
+			if err != nil {
+				writeOutcomeError(rec, err, "outcome not found")
+				return rec.Code, protocol.Outcome{}
+			}
+			writeJSON(rec, http.StatusOK, reloaded.Outcome)
+			var out protocol.Outcome
+			_ = json.Unmarshal(rec.Body.Bytes(), &out)
+			return rec.Code, out
 		}
-		_, err = f.store.Pool().Exec(ctx, `UPDATE outcomes SET status = 'awaiting_approval', closed_at = NULL WHERE id = $1`, st1.Outcome.ID)
-		if err == nil || !strings.Contains(err.Error(), "SQLSTATE 23505") {
-			t.Fatalf("M2 (old binary): stopped -> awaiting_approval must be rejected with 23505, got %v", err)
+
+		httpCode, resp := legacyStaleBudgetRequest()
+		if httpCode != http.StatusOK {
+			t.Fatalf("legacy stale budget request HTTP = %d, want 200 (no 500)", httpCode)
 		}
-		after, err := f.store.GetOutcome(ctx, ws, st1.Outcome.ID)
-		if err != nil || after.Outcome.Status != protocol.OutcomeStopped {
-			t.Fatalf("M2 (old binary): outcome status = %s (%v), want stopped", after.Outcome.Status, err)
+		if resp.Status != protocol.OutcomeStopped || resp.ClosedAt == "" || resp.Budget.PendingRequest != nil {
+			t.Fatalf("legacy stale budget response = status:%s closedAt:%q pending:%+v, want stopped/closed/nil",
+				resp.Status, resp.ClosedAt, resp.Budget.PendingRequest)
 		}
-		var pending int
-		_ = f.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM outcome_requests WHERE outcome_id = $1 AND state = 'pending'`, st1.Outcome.ID).Scan(&pending)
-		if pending != 0 {
-			t.Fatalf("M2 (old binary): closed outcome has %d pending requests, want 0", pending)
+
+		var pending, declinedClosed int
+		if err := f.store.Pool().QueryRow(ctx, `
+			SELECT
+				COUNT(*) FILTER (WHERE state = 'pending'),
+				COUNT(*) FILTER (WHERE state = 'declined' AND decided_by_name = 'closed')
+			FROM outcome_requests WHERE outcome_id = $1 AND kind = 'budget'`, st1.Outcome.ID).
+			Scan(&pending, &declinedClosed); err != nil {
+			t.Fatal(err)
+		}
+		if pending != 0 || declinedClosed != 1 {
+			t.Fatalf("budget requests: pending=%d declined(closed)=%d, want 0 and 1", pending, declinedClosed)
+		}
+		events, err := f.store.ListOutcomeEvents(ctx, st1.Outcome.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		budgetEvents := 0
+		for _, ev := range events {
+			if ev.Kind == "budget_requested" {
+				budgetEvents++
+			}
+		}
+		if budgetEvents != 1 {
+			t.Fatalf("budget_requested Activity events = %d, want 1", budgetEvents)
 		}
 	})
 }

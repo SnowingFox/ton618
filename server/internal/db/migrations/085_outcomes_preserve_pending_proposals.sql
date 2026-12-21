@@ -10,7 +10,13 @@
 -- 2. trg_outcomes_guard_terminal_status: prevents stale legacy writes from resurrecting terminal
 --    outcomes: a dismissed proposal can NEVER transition to another status (e.g. dismissed ->
 --    stopped), and a stopped/completed outcome can NEVER transition back to awaiting_approval.
---    Raises SQLSTATE 23505, which both old (e2ebaef5) and new writers map to HTTP 409 Conflict.
+--    Raises SQLSTATE 23505. Stale lifecycle writes (e.g. old Stop after Dismiss) map 23505 to
+--    HTTP 409 Conflict on both old (e2ebaef5) and new writers. Note: old e2ebaef5
+--    handleRequestOutcomeBudget discards the UpdateOutcome error (`_ = s.db.UpdateOutcome(...)`),
+--    so during the drain window a stale old-binary budget request after Stop/Complete returns
+--    HTTP 200 with status unchanged, 0 pending requests (declined by trigger #4 below), and 1
+--    budget_requested Activity row (accepted legacy drain-window behaviour: no 500, no reopen,
+--    no pending request). New-binary stale budget requests return HTTP 409 atomically.
 --
 -- 3. trg_outcomes_unique_kickoff_claim + trg_outcome_events_sync_kickoff: enforces that a chat
 --    kickoff command (captain_id, kickoff_turn_id, kickoff_steer_id) is claimed by at most one
@@ -20,7 +26,10 @@
 --    started_from_chat Activity row.
 --
 -- 4. trg_outcome_requests_guard_closed: prevents stale legacy writers from leaving pending
---    outcome_requests on an already-closed (stopped/completed/dismissed) outcome.
+--    outcome_requests on an already-closed (stopped/completed/dismissed) outcome by converting
+--    any pending insert to state='declined', decided_by_name='closed' (accepted drain-window
+--    behaviour for old e2ebaef5 budget handlers that return 200 after discarding the status-update
+--    error). New-binary handlers reject closed outcomes with HTTP 409 before inserting.
 
 CREATE OR REPLACE FUNCTION preserve_proposed_outcomes_with_pending_requests()
 RETURNS trigger
@@ -147,6 +156,11 @@ CREATE TRIGGER trg_outcome_events_sync_kickoff
     WHEN (NEW.kind = 'started_from_chat')
     EXECUTE FUNCTION sync_outcome_kickoff_activity_event();
 
+-- Accepted legacy drain-window behaviour: old e2ebaef5 handleRequestOutcomeBudget inserts the
+-- request + budget_requested event, discards the 23505 from trg_outcomes_guard_terminal_status,
+-- and returns HTTP 200. Converting pending inserts on closed outcomes to state='declined'
+-- (decided_by_name='closed') guarantees 0 pending requests and no reopen (no 500), leaving only
+-- the 1 declined request row and 1 Activity event; new writers reject with 409 before inserting.
 CREATE OR REPLACE FUNCTION guard_outcome_request_on_closed_outcome()
 RETURNS trigger
 LANGUAGE plpgsql
