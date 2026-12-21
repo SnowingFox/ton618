@@ -213,4 +213,35 @@ describe("crew pane send (TON-349 H2)", () => {
     expect(useComposerStore.getState().draftsByThread[thread.id]).toBe("/plan Assess the change");
     expect(Object.keys(useThreadStreamStore.getState().threads[thread.id]?.turnsById ?? {}).some((id) => id.startsWith("optimistic-"))).toBe(false);
   });
+
+  // Review v4 H2 + M12 in the pane, closed before the refusal: exact text and its quote come back.
+  test("a closed pane's refused '/plan /plan.md …' comes back verbatim with its quote", async () => {
+    const thread = crewThread();
+    let releaseTurn: (() => void) | null = null;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/threads/th-crew/turns") && init?.method === "POST") {
+        turnBodies.push(JSON.parse(String(init.body)));
+        await new Promise<void>((r) => (releaseTurn = r));
+        return json({ code: "plan_needs_idle", error: "plan_needs_idle", message: "plan_needs_idle" }, 409);
+      }
+      return json({});
+    }) as typeof fetch;
+    const { get, root } = mount(thread, { thread, turns: [], blocks: [], latestSeq: 1, liveActive: false }, true);
+    const typed = "/plan /plan.md needs review";
+    const quote = { turnId: "turn-q", messageKey: "assistant", senderName: "Crew", preview: "earlier" };
+    useComposerStore.getState().setDraft(thread.id, typed);
+    useComposerStore.getState().setReplyTo(thread.id, quote);
+    const action = resolveComposerSubmitAction({ value: typed, isStreaming: false, hasAttachments: false });
+    if (action.type !== "submit") throw new Error("expected submit");
+    flushSync(() => get().handleSubmit(action.text, { planMode: action.planMode, skills: action.skills }));
+    await wait(20);
+    expect((turnBodies[0]!.replyTo as { turnId?: string } | undefined)?.turnId).toBe("turn-q");
+    root.unmount();
+    releaseTurn!();
+    await wait(40);
+    expect(useComposerStore.getState().draftsByThread[thread.id]).toBe(typed);
+    expect(useComposerStore.getState().replyToByThread[thread.id]).toMatchObject({ turnId: "turn-q" });
+    const retry = resolveComposerSubmitAction({ value: typed, isStreaming: false, hasAttachments: false });
+    expect(retry.type === "submit" && retry.planMode).toBe(true);
+  });
 });

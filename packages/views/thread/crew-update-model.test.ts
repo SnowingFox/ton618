@@ -65,6 +65,15 @@ describe("TON-349 crew update model", () => {
     expect(replies[0]).toMatchObject({ threadId: "c7", via: "tell" });
   });
 
+  test("L4: a UUID prefix like abcdef12-1234 is an id, never a thread code", () => {
+    const got = collectCrewReplies([bash("ton threads tell abcdef12-1234 'x'", "Told thread abcdef12: started turn t-1  status=running")]);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.threadCode).toBeUndefined();
+    expect(replyMatches(got[0]!, { threadId: "abcdef12-1234-4768-bf09-f68fb8944117", threadCode: "TH-7" })).toBe(true);
+    // A real code still reads as a code.
+    expect(collectCrewReplies([bash("ton threads tell th-12 'x'", "Told thread abcdef12: started turn t-1  status=running")])[0]!.threadCode).toBe("TH-12");
+  });
+
   test("M6 v3: only the DELIVERED tell line counts; queued and bare lines don't; unique prefixes resolve", () => {
     const got = collectCrewReplies([
       bash("ton threads tell 3c34c340 'x'", "Told thread 3c34c340 (steered running turn t-1, status=queued)."),

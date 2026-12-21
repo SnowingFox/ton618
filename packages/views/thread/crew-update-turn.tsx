@@ -74,7 +74,7 @@ export function useCrewTurnView(args: {
  */
 export function useDeliveredCrewReplies(captainId: string | undefined, blocks: readonly ChatBlock[]) {
   const all = React.useMemo(() => collectCrewReplies(blocks), [blocks]);
-  const deliveredIds = useDeliveredCrewReplyIds(captainId, all.flatMap((r) => (r.callId ? [r.callId] : [])));
+  const deliveredIds = useDeliveredCrewReplyIds(captainId, all.flatMap((r) => (r.callId ? [{ callId: r.callId, crewId: r.threadId }] : [])));
   const deliveredKey = [...deliveredIds].sort().join(",");
   const replies = React.useMemo(
     () => all.filter((r) => !r.callId || deliveredIds.has(r.callId)),

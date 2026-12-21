@@ -51,7 +51,7 @@ describe("crew reply cache follows access (TON-349 H1)", () => {
       client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
       let seen: unknown = null;
       function Reader(): null {
-        seen = useCrewReply("cap-1", "crew-reply-1").data;
+        seen = useCrewReply("cap-1", "crew-7", "crew-reply-1").data;
         return null;
       }
       const mount = () =>
@@ -87,11 +87,11 @@ describe("crew reply cache follows access (TON-349 H1)", () => {
   test("a different viewer never reads another viewer's cached text (viewer in the key)", async () => {
     globalThis.fetch = (async (_input: RequestInfo | URL) => json({ threadId: "crew-7", via: "tell", private: true })) as unknown as typeof fetch;
     const client = createDefaultQueryClient();
-    client.setQueryData(["crew-replies", "u-first", "cap-1", "crew-reply-1"], { threadId: "crew-7", via: "tell", text: "SECRET" });
+    client.setQueryData(["crew-replies", "u-first", "cap-1", "crew-7", "crew-reply-1"], { threadId: "crew-7", via: "tell", text: "SECRET" });
     client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-second", workspaceId: "ws" });
     let seen: unknown = null;
     function Reader(): null {
-      seen = useCrewReply("cap-1", "crew-reply-1").data;
+      seen = useCrewReply("cap-1", "crew-7", "crew-reply-1").data;
       return null;
     }
     const root = mountHeadless(
@@ -121,7 +121,7 @@ describe("crew reply cache follows access (TON-349 H1)", () => {
     client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
     let seen: unknown = null;
     function Reader(): null {
-      seen = useCrewReply("cap-1", "crew-reply-2").data;
+      seen = useCrewReply("cap-1", "crew-7", "crew-reply-2").data;
       return null;
     }
     const root = mountHeadless(
@@ -156,7 +156,7 @@ describe("crew reply cache follows access (TON-349 H1)", () => {
     client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
     client.setQueryData(queryKeys.threads.detail("crew-7"), { thread: { id: "crew-7", visibility: "workspace", editorUserIds: [], captainId: "cap-1" }, turns: [], blocks: [], latestSeq: 0 });
     function Readers(): null {
-      for (let i = 0; i < 5; i++) useCrewReply("cap-1", `r-${i}`); // eslint-disable-line react-hooks/rules-of-hooks
+      for (let i = 0; i < 5; i++) useCrewReply("cap-1", "crew-7", `r-${i}`); // eslint-disable-line react-hooks/rules-of-hooks
       return null;
     }
     const root = mountHeadless(
@@ -204,7 +204,7 @@ describe("crew reply cache follows access (TON-349 H1)", () => {
     client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
     let delivered: ReadonlySet<string> = new Set(["x"]);
     function Reader({ id }: { id: string }): null {
-      delivered = useDeliveredCrewReplyIds("cap-1", [id]);
+      delivered = useDeliveredCrewReplyIds("cap-1", [{ callId: id, crewId: "crew-7" }]);
       return null;
     }
     let root = mountHeadless(
@@ -228,6 +228,91 @@ describe("crew reply cache follows access (TON-349 H1)", () => {
       await wait(80);
       expect(reads).toBe(1);
       expect(delivered.size).toBe(0); // a 503 is not an answer
+    } finally {
+      root.unmount();
+    }
+  });
+
+  // Review v4 H1: a FIRST read still in flight when access changes must not deliver its old text.
+  for (const [label, event] of [
+    ["an id-only notice", { type: "thread.updated", workspaceId: "ws", threadId: "crew-7" }],
+    ["the crew's deletion", { type: "thread.deleted", workspaceId: "ws", threadId: "crew-7" }],
+    ["an editor removal", { type: "thread.updated", workspaceId: "ws", threadId: "crew-7", thread: { id: "crew-7", visibility: "private", editorUserIds: [] } }],
+  ] as const) {
+    test(`a first read in flight during ${label} never delivers its old text`, async () => {
+      let allowed = true;
+      let release: (() => void) | null = null;
+      let reads = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        if (!String(input).includes("/crew-replies/")) return json({});
+        reads += 1;
+        const answer = allowed
+          ? { threadId: "crew-7", via: "tell", status: "delivered", text: "SECRET reply", attachments: [{ id: "a1", kind: "image", name: "s.png" }] }
+          : { threadId: "crew-7", via: "tell", status: "private", private: true };
+        if (reads === 1) await new Promise<void>((r) => (release = r)); // the first read is slow
+        return json(answer);
+      }) as unknown as typeof fetch;
+      const client = createDefaultQueryClient();
+      client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
+      client.setQueryData(queryKeys.threads.detail("crew-7"), { thread: { id: "crew-7", visibility: "workspace", editorUserIds: ["u-viewer"], captainId: "cap-1" }, turns: [], blocks: [], latestSeq: 0 });
+      let seen: unknown = null;
+      function Reader(): null {
+        seen = useCrewReply("cap-1", "crew-7", "crew-reply-late").data;
+        return null;
+      }
+      const root = mountHeadless(
+        <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+          <Reader />
+        </CoreProvider>,
+      );
+      try {
+        await wait(20);
+        expect(reads).toBe(1);
+        // Access changes while the first read is still waiting on the server.
+        allowed = false;
+        applyWorkspaceEventToQueryClient(client, event as never);
+        release!();
+        await wait(80);
+        expect(JSON.stringify(seen ?? null)).not.toContain("SECRET");
+        expect(JSON.stringify(client.getQueryCache().getAll().map((q) => q.state.data))).not.toContain("SECRET");
+      } finally {
+        root.unmount();
+      }
+    });
+  }
+
+  // Review v4 M11: a crew no cache holds still doesn't reload on every unchanged snapshot.
+  test("an uncached crew's unchanged snapshots don't reload its replies", async () => {
+    let reads = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).includes("/crew-replies/")) {
+        reads += 1;
+        return json({ threadId: "crew-9", via: "tell", status: "delivered", text: "ok" });
+      }
+      return json({});
+    }) as unknown as typeof fetch;
+    const client = createDefaultQueryClient();
+    client.setQueryData(queryKeys.auth.me(), { kind: "user", userId: "u-viewer", workspaceId: "ws" });
+    function Readers(): null {
+      for (let i = 0; i < 4; i++) useCrewReply("cap-1", "crew-9", `u-${i}`); // eslint-disable-line react-hooks/rules-of-hooks
+      return null;
+    }
+    const root = mountHeadless(
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <Readers />
+      </CoreProvider>,
+    );
+    try {
+      await wait(40);
+      expect(reads).toBe(4);
+      for (let i = 0; i < 5; i++) {
+        applyWorkspaceEventToQueryClient(client, {
+          type: "thread.updated", workspaceId: "ws", threadId: "crew-9",
+          thread: { id: "crew-9", status: i % 2 ? "running" : "idle", visibility: "workspace", editorUserIds: [], captainId: "cap-1" },
+        } as never);
+      }
+      await wait(60);
+      expect(reads).toBe(4);
     } finally {
       root.unmount();
     }

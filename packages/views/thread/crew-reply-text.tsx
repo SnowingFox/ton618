@@ -8,7 +8,7 @@ import { AttachmentThumbnails } from "./turn-attachments";
 
 /** A reply's text, only for a server record (fallback replies have no text by rule, M6). */
 function useCrewReplyText(captainId: string, reply: CrewReplyEntry | undefined, enabled: boolean) {
-  return useCrewReply(captainId, reply?.callId, enabled);
+  return useCrewReply(captainId, reply?.threadId, reply?.callId, enabled);
 }
 
 /** The reply's body: the agent-facing `[message from …]` envelope stripped, like the crew page. */

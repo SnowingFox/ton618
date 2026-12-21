@@ -128,6 +128,7 @@ export function useThreadSend({
       const targetThreadId = threadId;
       clearCloudThreadManuallySlept(detail?.thread.parentThreadId || targetThreadId);
       const composer = useComposerStore.getState();
+      const planComposerText = composer.draftsByThread[targetThreadId] ?? undefined;
 
       // Pre-send funding check for Cloud / official model turns.
       const currentTarget = targets.find((t) => t.id === detail?.thread.targetId);
@@ -215,6 +216,8 @@ export function useThreadSend({
           // The send's motion bookkeeping settles in the hook, even if this view unmounts (TON-355).
           localSendId: tempTurnId ?? undefined,
           optimisticId: tempTurnId ?? undefined,
+          // The exact draft, so a refused plan comes back verbatim (TON-349 v4 H2).
+          composerText: options.fromComposer ? planComposerText : undefined,
         },
         {
           onSuccess: (res) => {

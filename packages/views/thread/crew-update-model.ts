@@ -118,7 +118,10 @@ function isShellCall(block: ToolCallBlock): boolean {
 }
 
 /** One `ton threads <verb> <target>` and nothing else: no `;`, `&&`, `||`, pipes or new lines. */
-const SINGLE_SEND_RE = /^\s*ton\s+threads\s+(tell|answer|approve|plan)\s+["']?([A-Za-z][A-Za-z0-9]*-\d+|[0-9a-f]{8}[0-9a-f-]{0,28})["']?(?:\s[^;&|\n]*)?$/;
+const SINGLE_SEND_RE = /^\s*ton\s+threads\s+(tell|answer|approve|plan)\s+["']?(TH-\d+|[0-9a-f]{8}[0-9a-f-]{0,28})["']?(?:\s[^;&|\n]*)?$/i;
+
+/** A thread code exactly as the CLI reads one (`^th-\d+$`, any case); anything else is an id. */
+const THREAD_CODE_RE = /^th-\d+$/i;
 
 /**
  * The CLI's COMPLETE delivered-success line for each verb (apps/cli threads), naming the target's
@@ -152,7 +155,7 @@ function confirmedShellSend(block: ToolCallBlock): { via: string; threadId?: str
   if (!ok) return null;
   const ref = m[2]!;
   const shortId = ok[1]!;
-  if (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(ref)) return { via: m[1]!, threadCode: ref.toUpperCase(), shortId };
+  if (THREAD_CODE_RE.test(ref)) return { via: m[1]!, threadCode: ref.toUpperCase(), shortId };
   // An id or id prefix: the CLI resolved it to the thread whose id starts with it, and printed
   // that thread's first 8 characters. Both must agree; full-length ids are kept as-is.
   if (!(ref.startsWith(shortId) || shortId.startsWith(ref))) return null;

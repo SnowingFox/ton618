@@ -114,6 +114,7 @@ export function useSideThreadSend({
     (text: string, options: SendMessageOptions = { fromComposer: true }) => {
       if (!thread) return;
       const composer = useComposerStore.getState();
+      const planComposerText = composer.draftsByThread[sideThreadId] ?? undefined;
       const uploads = options.fromComposer
         ? (composer.attachmentsByThread[sideThreadId] ?? EMPTY_ATTACHMENTS).filter(
             (a) => a.kind !== "skill",
@@ -169,6 +170,8 @@ export function useSideThreadSend({
             intent: options.intent,
           },
           optimisticId: tempId ?? undefined,
+          // The exact draft, so a refused plan comes back verbatim (TON-349 v4 H2).
+          composerText: options.fromComposer ? planComposerText : undefined,
         },
         {
           onSuccess: (res) => {

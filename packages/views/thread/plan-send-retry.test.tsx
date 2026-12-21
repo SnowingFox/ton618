@@ -122,4 +122,49 @@ describe("full-page plan send retry (TON-349 H2)", () => {
       }
     });
   }
+
+  // Review v4 H2 + M12: the draft comes back exactly as typed (even "/plan /plan.md …"), with its
+  // quoted message, and the retry is still a plan quoting the same message.
+  for (const typed of ["/plan /plan.md needs review", "/plan /plan keep the literal", "/plan Assess the change"]) {
+    test(`'${typed}' refused: restored verbatim with its quote; the retry is a plan with the same quote`, async () => {
+      const queryClient = createDefaultQueryClient();
+      queryClient.setQueryData(queryKeys.threads.detail("th-main"), DETAIL);
+      let send: ReturnType<typeof useThreadSend> | null = null;
+      function Harness(): null {
+        send = useThreadSend({
+          threadId: "th-main", detail: DETAIL, targets: [] as ExecutionTarget[], activeTurnId: null, chatRoomViewerId: undefined,
+          questionRouting: { answerAsOther: false, submitText: () => false },
+        });
+        return null;
+      }
+      const root = mountHeadless(
+        <CoreProvider platform={PLATFORM} storage={storage} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
+          <Harness />
+        </CoreProvider>,
+      );
+      const quote = { turnId: "turn-q", messageKey: "assistant", senderName: "Main", preview: "earlier answer" };
+      try {
+        nextError = { status: 409, code: "plan_needs_idle" };
+        useComposerStore.getState().setDraft("th-main", typed);
+        useComposerStore.getState().setReplyTo("th-main", quote);
+        const first = resolveComposerSubmitAction({ value: typed, isStreaming: false, hasAttachments: false });
+        if (first.type !== "submit") throw new Error("expected submit");
+        flushSync(() => send!.handleSend(first.text, { planMode: first.planMode, skills: first.skills }));
+        await wait(1_200);
+        const draft = useComposerStore.getState().draftsByThread["th-main"] ?? "";
+        expect(draft).toBe(typed);
+        expect(useComposerStore.getState().replyToByThread["th-main"]).toMatchObject({ turnId: "turn-q" });
+        const retry = resolveComposerSubmitAction({ value: draft, isStreaming: false, hasAttachments: false });
+        if (retry.type !== "submit") throw new Error("expected submit");
+        flushSync(() => send!.handleSend(retry.text, { planMode: retry.planMode, skills: retry.skills }));
+        await wait(40);
+        expect(bodies.map((b) => [b.message, b.planMode, (b.replyTo as { turnId?: string } | undefined)?.turnId])).toEqual([
+          [first.text, true, "turn-q"],
+          [first.text, true, "turn-q"],
+        ]);
+      } finally {
+        root.unmount();
+      }
+    });
+  }
 });

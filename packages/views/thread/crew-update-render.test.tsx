@@ -50,7 +50,7 @@ function render(turn: TurnRecord, blocks: ChatBlock[], room: ChatRoom | null, th
                 [queryKeys.auth.me(), VIEWER],
                 [queryKeys.threads.detail("crew-7"), { thread: { id: "crew-7", captainId: "cap-1", title: "Fix migrations" }, turns: [], blocks: [], latestSeq: 0 }],
                 ...[...REPLY_TEXT].filter(([, t]) => t !== LOADING).map(([callId, t]) => [
-                  ["crew-replies", "u-owner", "cap-1", callId],
+                  ["crew-replies", "u-owner", "cap-1", "crew-7", callId],
                   t === null
                     ? { threadId: "crew-7", via: "tell", status: "private", private: true }
                     : t === PENDING
