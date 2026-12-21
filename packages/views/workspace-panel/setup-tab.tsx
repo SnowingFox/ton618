@@ -77,6 +77,8 @@ export function SetupTab({
                     type="button"
                     variant="outline"
                     size="xs"
+                    // Edit opens on the stored Captain record; wait for it (TON-333).
+                    disabled={!card && captainsQuery.isLoading}
                     onClick={() =>
                       onOpenEditDialog ? onOpenEditDialog() : openEditCaptainDialog(botId)
                     }

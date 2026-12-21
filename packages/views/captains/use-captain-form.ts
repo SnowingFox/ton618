@@ -93,10 +93,20 @@ export function useCaptainForm(captainId: string | null) {
     [targets, standaloneTargets, machines],
   );
 
-  const [name, setName] = React.useState(existing?.title ?? "");
-  const [description, setDescription] = React.useState(
+  const [name, setNameValue] = React.useState(existing?.title ?? "");
+  const [description, setDescriptionValue] = React.useState(
     existing?.captainDescription ?? "",
   );
+  // Fields the person typed into before the edited Captain loaded keep their draft (TON-333).
+  const touchedRef = React.useRef({ name: false, description: false });
+  const setName = React.useCallback((value: string) => {
+    touchedRef.current.name = true;
+    setNameValue(value);
+  }, []);
+  const setDescription = React.useCallback((value: string) => {
+    touchedRef.current.description = true;
+    setDescriptionValue(value);
+  }, []);
   const avatarDraft = useAvatarDraft(
     name,
     existing?.captainAvatar ?? (captainId ? defaultCaptainAvatar(captainId) : null),
@@ -179,8 +189,8 @@ export function useCaptainForm(captainId: string | null) {
   React.useEffect(() => {
     if (!existing || hydratedRef.current) return;
     hydratedRef.current = true;
-    setName(existing.title ?? "");
-    setDescription(existing.captainDescription ?? "");
+    if (!touchedRef.current.name) setNameValue(existing.title ?? "");
+    if (!touchedRef.current.description) setDescriptionValue(existing.captainDescription ?? "");
     setAvatar(existing.captainAvatar ?? defaultCaptainAvatar(existing.id));
     setProjectId(existing.projectId || NO_PROJECT);
     setRuntimeValue(resolveInitialRuntime(existing.targetId));
@@ -399,7 +409,11 @@ export function useCaptainForm(captainId: string | null) {
   // Don't block cloud machines before they're awake/probed.
   const harnessBlocked =
     !selectedMachineId && !isHarnessInstalled(selectedTarget, harness);
-  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked;
+  // Edit waits for the stored record so a save never sends uninitialised settings (TON-333).
+  const recordLoading = isEdit && !existing;
+  const recordFailed = recordLoading && captainsQuery.isError;
+  const retryRecord = () => void captainsQuery.refetch();
+  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading;
 
   const submit = (event?: React.FormEvent) => {
     event?.preventDefault();
@@ -588,6 +602,9 @@ export function useCaptainForm(captainId: string | null) {
     deletePending: deleteBot.isPending,
     pending,
     harnessBlocked,
+    recordLoading,
+    recordFailed,
+    retryRecord,
     canSubmit,
     submit,
     deleteExisting,

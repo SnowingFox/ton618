@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  TextShimmer,
   cn,
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
@@ -412,7 +413,16 @@ export function CaptainForm({
             f.isEdit && "border-t-[0.5px] border-border-1/60",
           )}
         >
-          {f.harnessBlocked ? (
+          {f.recordFailed ? (
+            <span data-slot="captain-dialog-load-error" className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2">
+              <span className="truncate">Couldn’t load this Captain</span>
+              <Button type="button" variant="ghost" size="xs" onClick={f.retryRecord}>Retry</Button>
+            </span>
+          ) : f.recordLoading ? (
+            <TextShimmer data-slot="captain-dialog-loading" className="min-w-0 truncate text-micro text-muted-foreground-2">
+              Loading Captain…
+            </TextShimmer>
+          ) : f.harnessBlocked ? (
             <span className="min-w-0 truncate text-micro text-muted-foreground-2">
               {HARNESS_META[f.harness]?.label ?? f.harness} isn’t installed on
               this runtime
