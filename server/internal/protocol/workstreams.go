@@ -15,8 +15,16 @@ func IsWorkstream(th Thread) bool {
 	return th.IsCaptain && strings.TrimSpace(th.CaptainKind) == CaptainKindWorkstream
 }
 
+// IsOwnerlessPrivateWorkstream identifies rooms whose editor list can outlive a deleted owner.
+func IsOwnerlessPrivateWorkstream(th Thread) bool {
+	return IsWorkstream(th) && th.Visibility == "private" && strings.TrimSpace(th.CreatedByUserID) == ""
+}
+
 // WorkstreamMemberIDs are th's members: its creator first, then its editors (deduplicated).
 func WorkstreamMemberIDs(th Thread) []string {
+	if IsOwnerlessPrivateWorkstream(th) {
+		return nil
+	}
 	out := make([]string, 0, 1+len(th.EditorUserIDs))
 	seen := make(map[string]bool, 1+len(th.EditorUserIDs))
 	add := func(id string) {
@@ -92,8 +100,29 @@ type WorkstreamMember struct {
 	LastMessageAt string `json:"lastMessageAt,omitempty"`
 }
 
+type WorkstreamTrackingIssue struct {
+	ID             string                    `json:"id"`
+	Code           string                    `json:"code"`
+	Status         IssueStatus               `json:"status"`
+	Priority       IssuePriority             `json:"priority"`
+	SubIssueCounts *WorkstreamSubIssueCounts `json:"subIssueCounts,omitempty"`
+	AssigneeUserID string                    `json:"assigneeUserId,omitempty"`
+	CreatorUserID  string                    `json:"creatorUserId,omitempty"`
+	ActiveAsk      *IssueAsk                 `json:"activeAsk,omitempty"`
+	NeedsYou       bool                      `json:"needsYou,omitempty"`
+	PRCount        int                       `json:"prCount,omitempty"`
+	UpdatedAt      string                    `json:"updatedAt"`
+}
+
+type WorkstreamSubIssueCounts struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
 // WorkstreamCard is a workstream in lists: its captain card plus who is in it.
 type WorkstreamCard struct {
+	Issue         *WorkstreamTrackingIssue `json:"issue,omitempty"`
+	OutcomesCount int                      `json:"outcomesCount,omitempty"`
 	CaptainCard
 	Members []WorkstreamMember `json:"members"`
 	// Chat is the bound chat group (TON-229 / TON-242); nil when chat connectors are unavailable.

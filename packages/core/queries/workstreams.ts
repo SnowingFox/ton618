@@ -16,6 +16,7 @@ import type {
   WorkstreamDetail,
 } from "../protocol/workstreams";
 import { queryKeys } from "./keys";
+import { resetThreadIssueAccess } from "./workstream-access";
 
 type QueryOptionOverrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
   UseQueryOptions<TData, Error, TData, TQueryKey>,
@@ -64,6 +65,7 @@ export function useCreateWorkstream() {
     mutationFn: (input) => api.createWorkstream(input),
     onSuccess: (detail) => {
       queryClient.setQueryData(queryKeys.workstreams.detail(detail.id), detail);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
       invalidateWorkstreams(queryClient, detail.id);
     },
   });
@@ -99,7 +101,7 @@ export function useLeaveWorkstream() {
   return useMutation<void, Error, { id: string }>({
     mutationFn: ({ id }) => api.leaveWorkstream(id),
     onSuccess: (_res, { id }) => {
-      queryClient.removeQueries({ queryKey: queryKeys.workstreams.detail(id) });
+      resetThreadIssueAccess(queryClient, id);
       invalidateWorkstreams(queryClient);
     },
   });

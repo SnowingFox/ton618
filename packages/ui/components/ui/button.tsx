@@ -6,22 +6,15 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "../../lib/utils"
 
 /**
- * The button family (TON-170, Capy study; owner: flat, no black fills). Every variant shares a
- * 4px radius, a 0.5px border, medium text, a colour-only 100ms transition, brightness 97% while
- * pressed and 55% opacity when disabled, plus a 44px hit area on touch. Colours come through
- * intent variables, so `intent="danger"` re-tints ghost / outline / plate in the muted
- * destructive token instead of needing more variants.
+ * Choose the button variant by its role on the surface.
  *
- * - ghost: muted text, secondary wash on hover (⋯, "Edit in chat", "Test").
- * - outline: hairline border, foreground text, no fill: the main action ("Run now", "Approve").
- * - plate: white, hairline, faint plate lift ("Save").
- * - soft (alias secondary): a secondary fill.
- * - destructive: soft red wash + muted red text; destructiveGhost: muted red text only.
- * - default / brand map to outline, brandSubtle to soft: nothing renders as a black block.
- * - primary: the ONE exception (owner, TON-181): a solid graphite fill (inverted to light in dark
- *   mode), no border, for the single primary action of a decision card or row ("Approve",
- *   "Track goal", "Complete", "Add $20"), as a pill (`shape="pill"`).
- *   Don't use it anywhere else.
+ * - Use `primary` once per dialog, form or decision card for its main action.
+ *   The solid Capy finish is graphite in light mode and inverts to light in dark mode.
+ * - Use `plate` or `outline` when the surface needs an explicit secondary action.
+ * - Use `ghost` for toolbar icons such as Add and Search, quiet utility actions and
+ *   inline metadata pickers. Keep Status, Priority and Project pickers borderless.
+ * - Use `destructive` or `destructiveGhost` for destructive actions. Keep the tone
+ *   muted and avoid saturated red fills.
  */
 const INTENT_VARS =
   "[--intent-fg:var(--fg)] [--intent-muted:var(--muted-foreground-1)] [--intent-hover:var(--secondary)] data-[intent=danger]:[--intent-fg:var(--destructive)] data-[intent=danger]:[--intent-muted:var(--destructive)] data-[intent=danger]:[--intent-hover:var(--destructive-soft)]"

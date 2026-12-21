@@ -110,7 +110,8 @@ type Server struct {
 	cloudWS       cloudWSRegistry
 	shellSessions shellSessionTracker
 	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
-	workstreamChat WorkstreamChatFunc
+	workstreamChat          WorkstreamChatFunc
+	workstreamTrackingReady <-chan struct{}
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter

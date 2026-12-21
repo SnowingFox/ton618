@@ -46,7 +46,7 @@ import {
 import { WorkstreamsLarkConnectDialog } from "./workstreams-lark-connect-dialog";
 
 /**
- * Restrained "Lark for Workstreams" block placed LOWER on the top-level Workstreams page (TON-242).
+ * Workspace bot setup and group binding inside the Workstreams toolbar popover.
  * One user-created Lark bot per workspace serves every workstream; each workstream binds 1:1 to
  * an existing Lark group via its header ⋯ menu.
  */
@@ -61,10 +61,6 @@ export function WorkstreamsLarkBlock({
 
   const bot = workstreamsLarkConnector(connectorsQuery.data ?? []);
   const canManage = bot ? bot.canManage !== false : isAdminPrincipal(me.data);
-  const boundWorkstreams = React.useMemo(
-    () => workstreams.filter((w) => Boolean(w.chat?.externalChatId)),
-    [workstreams],
-  );
 
   if (connectorsQuery.isLoading && !bot) {
     return (
@@ -72,7 +68,7 @@ export function WorkstreamsLarkBlock({
         aria-label="Lark for Workstreams"
         data-slot="workstreams-lark-block"
         data-state="loading"
-        className="rounded-(--radius-panel) border-[0.5px] border-card-hairline bg-card px-4 py-3.5 shadow-card sm:px-5"
+        className="bg-popover px-4 py-3.5 sm:px-5"
       >
         <div className="flex items-center justify-between gap-3" aria-hidden="true">
           <div className="flex items-center gap-3">
@@ -95,7 +91,7 @@ export function WorkstreamsLarkBlock({
           aria-label="Lark for Workstreams"
           data-slot="workstreams-lark-block"
           data-state="unconfigured"
-          className="flex flex-col gap-3 rounded-(--radius-panel) border-[0.5px] border-card-hairline bg-card px-4 py-3.5 shadow-card sm:flex-row sm:items-center sm:justify-between sm:px-5"
+          className="flex flex-col gap-3 bg-popover px-4 py-3.5 sm:px-5"
         >
           <div className="flex min-w-0 items-center gap-3">
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary/75">
@@ -109,7 +105,7 @@ export function WorkstreamsLarkBlock({
             </div>
           </div>
           {canManage ? (
-            <div className="flex shrink-0 items-center gap-1.5 self-start sm:self-center">
+            <div className="flex shrink-0 items-center gap-1.5 self-end">
               <Button
                 type="button"
                 variant="ghost"
@@ -204,9 +200,9 @@ function ConnectedWorkspaceLarkCard({
       aria-label="Lark for Workstreams"
       data-slot="workstreams-lark-block"
       data-state="connected"
-      className="overflow-hidden rounded-(--radius-panel) border-[0.5px] border-card-hairline bg-card shadow-card"
+      className="shrink-0 bg-popover"
     >
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:flex-nowrap sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary/75">
             <LarkLogo size={16} aria-hidden="true" />
@@ -314,6 +310,9 @@ function ConnectedWorkspaceLarkCard({
           data-slot="workstreams-lark-bound-list"
           className="flex flex-col divide-y-[0.5px] divide-border-1 border-t-[0.5px] border-border-1"
         >
+          <h3 className="px-4 py-2.5 text-micro font-medium uppercase tracking-[0.08em] text-muted-foreground-2 sm:px-5">
+            Bound groups · {boundWorkstreams.length}
+          </h3>
           {boundWorkstreams.map((ws) => (
             <AppLink
               key={ws.id}
@@ -324,7 +323,7 @@ function ConnectedWorkspaceLarkCard({
                 <CaptainAvatar avatar={ws.captainAvatar} name={ws.title} seed={ws.id} size={20} />
                 <span className="truncate font-medium text-foreground">{ws.title}</span>
               </span>
-              <span className="flex min-w-0 shrink-0 items-center gap-1.5 text-muted-foreground-2">
+              <span className="flex min-w-0 max-w-[48%] shrink-0 items-center gap-1.5 text-muted-foreground-2">
                 <LarkLogo size={12} className="shrink-0" aria-hidden="true" />
                 <span className="max-w-[200px] truncate">{ws.chat?.name || ws.chat?.externalChatId}</span>
               </span>

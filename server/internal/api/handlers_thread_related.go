@@ -161,13 +161,17 @@ func (s *Server) buildRelatedThreads(ctx context.Context, th protocol.Thread, op
 	if err != nil {
 		return protocol.RelatedThreads{}, err
 	}
-	issueThreads := func(iss protocol.Issue, relation string, rank int) {
+	issueThreads := func(iss protocol.Issue, relation string, rank int) bool {
+		if !s.canAccessIssue(ctx, opts.Principal, iss) {
+			return false
+		}
 		addID(iss.AssignedThreadID, relation, rank)
 		for _, l := range iss.Links {
 			if l.Kind == protocol.IssueLinkThread {
 				addID(l.ThreadID, relation, rank)
 			}
 		}
+		return true
 	}
 	// A bot's own issues are its whole backlog: their threads are its crew already.
 	if !th.IsCaptain {
@@ -175,11 +179,15 @@ func (s *Server) buildRelatedThreads(ctx context.Context, th protocol.Thread, op
 			return issues[i].AssignedThreadID == th.ID && issues[j].AssignedThreadID != th.ID
 		})
 		seenParents := map[string]bool{}
-		for i, iss := range issues {
-			if i >= relatedIssueFanout {
+		visible := 0
+		for _, iss := range issues {
+			if visible >= relatedIssueFanout {
 				break
 			}
-			issueThreads(iss, "same issue "+iss.Code, relRankSameIssue)
+			if !issueThreads(iss, "same issue "+iss.Code, relRankSameIssue) {
+				continue
+			}
+			visible++
 			if pid := strings.TrimSpace(iss.ParentIssueID); pid != "" && !seenParents[pid] {
 				seenParents[pid] = true
 				if parent, pErr := s.db.GetIssue(ctx, ws, pid); pErr == nil {

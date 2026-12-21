@@ -53,6 +53,13 @@ func (s *Server) flowEvent(ctx context.Context, evType, workspaceID, captainID, 
 		return ev, false
 	}
 	if evType != "flow.deleted" && flow != nil {
+		// A linked issue can have a smaller audience than its Flow. Send an
+		// invalidation and let each viewer fetch their own step metadata.
+		for _, step := range flow.Steps {
+			if step.Issue != nil {
+				return ev, true
+			}
+		}
 		cp := *flow
 		if ev.OnlyUserIDs == nil {
 			// Workspace-wide event: strip any references to private threads so their titles/status

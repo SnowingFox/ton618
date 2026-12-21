@@ -139,15 +139,17 @@ func (d *DB) hydrateOutcomes(ctx context.Context, list []*outcomeRow, recent int
 	}
 
 	// Links: flow step threads/issues + outcome_links, deduped.
+	linkArgs := []any{ids}
+	issueClause := issueViewerSQL(ctx, &linkArgs)
 	lrows, err := d.pool.Query(ctx, `
 		SELECT l.outcome_id, l.kind, l.via, COALESCE(t.id, ''), COALESCE(t.code, ''), COALESCE(t.title, ''),
 			COALESCE(t.status, ''), t.last_activity_at, COALESCE(i.id, ''), COALESCE(i.code, ''), COALESCE(i.title, ''),
 			COALESCE(i.status, '')
 		FROM outcome_links l
 		LEFT JOIN threads t ON t.id = l.thread_id
-		LEFT JOIN issues i ON i.id = l.issue_id
+		LEFT JOIN issues i ON i.id = l.issue_id AND `+issueClause+`
 		WHERE l.outcome_id = ANY($1)
-		ORDER BY l.created_at ASC`, ids)
+		ORDER BY l.created_at ASC`, linkArgs...)
 	if err != nil {
 		return fmt.Errorf("load outcome links: %w", err)
 	}

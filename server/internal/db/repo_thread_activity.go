@@ -345,13 +345,15 @@ func (d *DB) ListAssignedIssueCodes(ctx context.Context, workspaceID string, thr
 	if len(threadIDs) == 0 {
 		return out, nil
 	}
+	args := []any{workspaceID, threadIDs}
+	clause := issueViewerSQL(ctx, &args)
 	rows, err := d.pool.Query(ctx, `
 		SELECT DISTINCT ON (assigned_thread_id) assigned_thread_id, code
-		FROM issues
-		WHERE workspace_id = $1 AND assigned_thread_id = ANY($2)
+		FROM issues i
+		WHERE workspace_id = $1 AND assigned_thread_id = ANY($2) AND `+clause+`
 			AND status NOT IN ('done', 'cancelled')
 		ORDER BY assigned_thread_id, updated_at DESC
-	`, workspaceID, threadIDs)
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list assigned issue codes: %w", err)
 	}

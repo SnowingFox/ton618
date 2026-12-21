@@ -478,6 +478,7 @@ func main() {
 	})
 
 	runServeLoop(serveLoopDeps{
+		startTracking:     apiServer.PrepareWorkstreamTracking(watchCtx, peerHub.WaitForWorkstreamIssueReaders),
 		cfg:               cfg,
 		execPath:          execPath,
 		reloadDir:         reloadDir,
