@@ -1,10 +1,10 @@
 ---
 title: Machines
-description: Where agents run. Your computer, SSH hosts, paired devices, and managed cloud machines that sleep when idle and checkpoint your work.
+description: Run agents on devices or in Cloud sandboxes and inspect their work with Shell, Desktop and Sandbox Preview.
 icon: Server
 ---
 
-Every thread runs on an **execution target**. The **Machines** page manages all three kinds under one roof, and threads work the same way on each: streaming, steering, worktrees, the Changes tab and `ton` all behave identically.
+Every thread runs on an **execution target**. Choose a [device](/docs/workspace/devices) or **Cloud** when you start a thread. Both support streaming, steering, Git worktrees, the Changes tab and the `ton` CLI.
 
 <Callout title="Cloud sandboxes are the default">
 Cloud work now runs in **Cloud sandboxes**. Pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`ton cloud`](/docs/cli/cloud). The legacy managed-machine API remains operator-only (`TON618_MACHINES_ENABLED`, off by default).
@@ -16,12 +16,45 @@ Cloud work now runs in **Cloud sandboxes**. Pick **Cloud** in the composer, or *
 
 | Section | What it is | Lifecycle |
 | --- | --- | --- |
+| **Cloud sandboxes** | A disposable environment per Cloud thread | Reclaimed when idle. Keep deliverables in [Drive](/docs/workspace/drive). |
 | **Cloud machines** (retired, operator-only) | Managed Linux containers on Cloudflare Containers | Sleep, wake, checkpoint, billed by the minute |
 | **Your devices** | This computer (the embedded node), any paired laptop, workstation or Docker host, and SSH hosts added with their key | Always on |
 
-Pick a default target in **Settings → Machines**, or per project and per thread.
+Choose the runtime for a project or an individual thread.
+
+## Ubuntu cloud template and tabs
+
+The shipped Cloud sandbox template is based on **Ubuntu 24.04**. It starts with a `user` account, passwordless `sudo`, `/workspace`, Chrome, Playwright dependencies and the common development toolchain. The template advertises its capabilities to the provider, so a server can hide controls when a provider does not support them.
+
+| Capability | What it provides | How it starts |
+| --- | --- | --- |
+| **Shell** | An authenticated PTY at `/workspace`, with resize, copy/paste and reconnect | Open **+ → Shell** in the thread panel. A sleeping sandbox wakes first. |
+| **Desktop** | An authenticated remote XFCE desktop with Chrome, clipboard and scale-to-fit | Open **+ → Desktop**. The tab shows **Connecting** and then **Live**. |
+| **Template** | Ubuntu 24.04, Node, Python, Go, Rust, Java, `gh`, `psql`, `ffmpeg` and the desktop stack | Selected by the Cloud provider or project environment. |
+
+The Shell and Desktop tabs are provider-gated. A provider without `PTY` or `Desktop` capability does not show the corresponding action. Cloud sandboxes still follow the normal lifecycle and credential rules. They receive short-lived gateway and git credentials through the server and do not store provider keys.
+
+On a local or paired device, [Shell](/docs/workspace/devices#open-a-shell) is available when the device is online, supports a terminal and you can edit the thread. **Desktop** is Cloud-only.
+
+## Sandbox Preview
+
+Ask an agent to expose a running app or an HTML report. Only an agent in an active turn can create a preview. Open the resulting card in chat or use the thread panel’s **+** menu.
+
+```bash
+# Live HTTP service running inside a Cloud sandbox
+ton preview expose --port 8787 --title "Checkout" --visibility workspace
+
+# A single HTML file from a device or Cloud
+ton preview expose --file ./report.html --title "CI report" --visibility private
+```
+
+A live preview needs the sandbox running. Only its owner can wake it from the preview. A static snapshot stays available while the sandbox sleeps. Visibility defaults to `link`, so anyone with the link can open it. Choose `workspace` or `private` to restrict access. Use [`ton preview ls`](/docs/cli/preview) to find a preview and `ton preview rm <id>` to revoke it.
+
+{/* Add the preview card and open preview tab here. */}
 
 ## Cloud machines
+
+The following machine controls apply to legacy installations with managed machines enabled. For new Cloud threads, use [Cloud sandboxes](/docs/cli/cloud).
 
 A cloud machine is a Linux container with the edge daemon, the `ton` CLI and Claude Code, with your project's repositories cloned under `/workspace`. It connects back to the server on its own, so it needs no inbound access.
 
@@ -108,18 +141,6 @@ Limits: 2 MB per untracked file, 64 MB of session history, 512 MB per checkpoint
 
 Cloud machines never hold provider keys or GitHub tokens. Model calls go through the [gateway](/docs/get-started/models#the-gateway) with a turn token, and `git` / `gh` ask the server for short-lived, repository-scoped credentials through the [credential broker](/docs/account/security#credential-broker-and-grants). A [cloud project](/docs/workspace/projects#adding-a-project) is checked out on each machine under `/workspace/<name>` the first time a thread runs there; no device and no `gh` login are involved. See [GitHub](/docs/integrations/github#credentials-for-git-on-machines).
 
-## Ubuntu cloud template and tabs
-
-The shipped Cloud sandbox template is based on **Ubuntu 24.04**. It starts with a `user` account, passwordless `sudo`, `/workspace`, Chrome, Playwright dependencies and the common development toolchain. The template advertises its capabilities to the provider, so a server can hide controls when a provider does not support them.
-
-| Capability | What it provides | How it starts |
-| --- | --- | --- |
-| **Shell** | An authenticated PTY at `/workspace`, with resize, copy/paste and reconnect | Open **+ → Shell** in the thread panel. A sleeping sandbox wakes first. |
-| **Desktop** | An authenticated remote XFCE desktop with Chrome, clipboard and scale-to-fit | Open **+ → Desktop**. The tab shows **Connecting** and then **Live**. |
-| **Template** | Ubuntu 24.04, Node, Python, Go, Rust, Java, `gh`, `psql`, `ffmpeg` and the desktop stack | Selected by the Cloud provider or project environment. |
-
-The Shell and Desktop tabs are provider-gated. A provider without `PTY` or `Desktop` capability does not show the corresponding action. Cloud sandboxes still follow the normal lifecycle and credential rules. They receive short-lived gateway and git credentials through the server and do not store provider keys.
-
 ## Add an SSH host
 
 **Devices → Add a device → SSH host**: host, port, user and a private key. The server tests the connection, shows the host key to trust, and stores the key encrypted. It never reads `~/.ssh/config` or uses an ssh-agent. See [Devices › SSH hosts](/docs/workspace/devices#ssh-hosts).
@@ -145,6 +166,8 @@ ton targets docker my-container restart
 The computer running the server is always available as the **embedded local node**. Other computers join by pairing; see [Devices & pairing](/docs/workspace/devices).
 
 ## Good to know
+
+For legacy managed machines, the following rules apply.
 
 - You rarely need to wake a machine by hand: sending its thread a message wakes it, and the turn starts once it is ready.
 - Asleep costs nothing. A machine sleeps 2 minutes after its last run, keeping its disk.

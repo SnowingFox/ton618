@@ -26,23 +26,23 @@ Prefer running from source or the desktop app? See [Install](/docs/get-started/i
 
 ### Connect an agent
 
-Connect a model: sign in to Codex (device code) or Claude (setup token) on the web in **Settings → Models**, use the [Official gateway](/docs/get-started/models#official-gateway) on workspace credits, add your own API keys, or sign in to an agent CLI (`claude`, `codex` or `opencode`) on the computer where agents run. See [Models & routes](/docs/get-started/models#sign-in-per-provider).
+In **Settings**, select your [workspace](/docs/account/teams#workspace-settings) and open **Models & Connections**. For Cloud, use the [Official gateway](/docs/get-started/models#official-gateway) or your own API key. On a device you can also [sign in to a subscription](/docs/get-started/models#sign-in-per-provider) or use a CLI that is already signed in.
 
-Running the server in Docker, or using the hosted ton618? Add your own computer (**Devices → Add a device**) so agents can reach your repositories and CLIs: [Devices & pairing](/docs/workspace/devices).
+To run on your computer, [add it as a device](/docs/workspace/devices). You can register a Git URL before pairing a device.
 
 </Step>
 <Step>
 
 ### Set up the project
 
-**Projects → New project**: pick the device that has the code and a folder, or a GitHub repository to clone. For cloud machines, fill in the project's **Environment** with setup scripts. See [Projects](/docs/workspace/projects).
+Open **Projects → New project** and paste a **Git URL** from GitHub, GitLab or a self-hosted Git host. You can also select a repository from the GitHub App or choose an existing Git repository folder on a device. See [Projects](/docs/workspace/projects).
 
 </Step>
 <Step>
 
 ### Start a thread
 
-Pick the project on the home screen, choose the harness, model and effort in the composer, and describe one task. Turn on a worktree in the branch menu so the agent works on its own branch.
+Pick the project on the home screen. Choose Cloud or a device, select the harness, model and effort, and describe one task. Turn on a worktree in the branch menu so the agent works on its own branch.
 
 </Step>
 <Step>
@@ -56,7 +56,7 @@ The transcript streams the agent's text, commands and file changes as they happe
 
 ### Review the pull request
 
-Ask the agent to open a PR. It runs `ton prs create`, which pushes the branch and opens the pull request on GitHub. The PR appears in the **Pull requests** tab of the workspace panel with its checks.
+For a GitHub project, ask the agent to open a PR. It runs `ton prs create`, which pushes the branch and opens the pull request on GitHub. The PR appears in the **Pull requests** tab of the workspace panel with its checks.
 
 </Step>
 <Step>
@@ -75,5 +75,5 @@ Merge on GitHub. If the PR was part of a stack, `ton prs restack --push` moves t
 - ton618 never charges for tokens on your own subscriptions or API keys. Cloud machines and platform-gateway models use your plan's minutes and credits. See [Billing](/docs/account/billing).
 - Turns run on the server and the target, not in your browser. Close the tab and the thread keeps going.
 - A message sent while the agent works is a steer: it reaches the agent at its next step. **Stop turn** interrupts. See [Steering](/docs/agent/threads#send-and-steer-messages).
-- For work that spans several PRs, create a [captain](/docs/agent/bots). It files issues, starts a crew thread per piece and reports back.
+- Ask your [Captain](/docs/agent/bots) to coordinate several PRs, or create a [Workstream](/docs/agent/workstreams) for a goal with its own tracking Issue and room.
 - Everything here is also a command: `ton threads create`, `ton prs create`, `ton fleet`. See the [CLI reference](/docs/cli).

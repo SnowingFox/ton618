@@ -4,7 +4,7 @@ description: Personal and team workspaces, roles, invitations, private threads, 
 icon: UsersRound
 ---
 
-Everything in ton618 lives in a **workspace**: threads, captains, projects, issues, machines, keys and billing. A workspace is either **personal** (just you) or a **team** (shared threads, roles and invitations).
+Your personal workspace and every team workspace have their own projects, Captains, Workstreams, Issues and billing. Use the [workspace switcher](#workspace-settings) in Settings to choose which one to configure.
 
 ## Auth modes
 
@@ -13,7 +13,7 @@ Everything in ton618 lives in a **workspace**: threads, captains, projects, issu
 | `local` (default) | A single-user install on your own computer | The person at this computer is the owner. No sign-in; the CLI and apps use the [local secret](/docs/account/security#local-owner-and-the-local-secret). |
 | `jwt` | A shared or hosted server (`TON618_AUTH_MODE=jwt`) | Everyone signs in. |
 
-In `jwt` mode people sign in with **GitHub** or **Google**. New users get their own personal workspace and go through a short onboarding. The CLI signs in with `ton login` (browser) or `ton auth login` (GitHub); the desktop app signs in through the browser with either provider and comes back through the `ton618://` link.
+In `jwt` mode people sign in with **GitHub**, **Google**, or a configured **SSO (OIDC / OAuth2)** provider. New users get their own personal workspace and go through a short onboarding. The CLI signs in with `ton login` (browser) or `ton auth login` (GitHub); the desktop app signs in through the browser with any enabled provider and comes back through the `ton618://` link.
 
 ## Sign-in methods
 
@@ -24,6 +24,8 @@ In `jwt` mode people sign in with **GitHub** or **Google**. New users get their 
 | **Email code** | Off on the hosted service. `TON618_EMAIL_SIGNIN` (`auto` by default) turns it on only with a real mail provider (Cloudflare Email, Resend or SMTP, `TON618_EMAIL_PROVIDER`); the `dev_log` fallback works only on a local server on your own computer. |
 
 The sign-in page shows only the methods the server offers. When it offers none, it says so and links here.
+
+With [generic SSO](/docs/get-started/self-host#generic-sso), choose the provider’s button in the browser. ton618 syncs your avatar when the provider supplies a valid picture at sign-in. If the server uses an SSO allowlist, your verified email must match an allowed address or domain.
 
 ### One account across GitHub and Google
 
@@ -46,7 +48,7 @@ Anyone can leave a workspace. When someone leaves or is removed, the API keys th
 
 ## Invite links
 
-**Settings → Workspace & Members → Invite link**: admins create a link to share in chat or anywhere else.
+In **Settings**, select the workspace and open **Workspace & Members → Invite link**. Admins can create a link to share with teammates.
 
 - Pick the role (*Member* or *Admin*), when it expires (1, 7 or 30 days; 7 by default) and, optionally, how many people may use it.
 - **Create link** copies it. The list shows each live link with its role, uses and expiry; **Copy** copies it again and **Revoke** stops it at once.
@@ -59,7 +61,7 @@ Creating a link turns a personal workspace into a team.
 
 ## Invitations
 
-**Settings → Workspace & Members → Invitations**: invite teammates by email address with the role you chose. When the server sends email, they get a link (`/invitations?invite=…`); either way they see the invitation when they sign in with that address. Sending an invitation turns a personal workspace into a team.
+In **Settings**, select the workspace and open **Workspace & Members → Invitations**. Choose a role and invite teammates by email. They see the invitation when they sign in with that address. If email is enabled, they also get a link (`/invitations?invite=…`). Sending an invitation turns a personal workspace into a team.
 
 ## Private threads
 
@@ -67,4 +69,11 @@ A team workspace has a **default thread visibility** (*Workspace* or *Private*) 
 
 ## Workspace settings
 
-**Settings → Workspace & Members** holds the workspace name, kind (personal or team), privacy defaults, members, invite links and invitations.
+Open **Settings** and choose the scope of the change.
+
+- **Account** holds your profile and personal preferences, such as appearance and shortcuts.
+- **Workspace** has a switcher for **Personal** and the team workspaces you belong to. Select the workspace before changing integrations, [models](/docs/get-started/models), harnesses, members or [billing](/docs/account/billing). Changes apply to the selected workspace, subject to your role.
+
+For example, select the team workspace before connecting a Git host for a shared project. Switch back to **Personal** to manage your own projects. Use **Workspace & Members** for the workspace name, privacy defaults, members and invitations.
+
+{/* Add the Account and Workspace switcher here, with Personal and a team workspace. */}

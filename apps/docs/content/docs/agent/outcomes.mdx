@@ -1,15 +1,24 @@
 ---
 title: Outcomes
-description: A measurable goal with one approval card, an AI-proposed budget, machine, models and proof.
+description: Set a one-time or ongoing target for a personal Captain or Workstream, approve a budget and review the evidence.
 icon: Target
 ---
 
-An **outcome** is a measurable goal a [captain](/docs/agent/bots) owns. It has a metric, baseline, target, fixed measuring method, proof and a budget for the work. The captain researches first, then proposes the complete plan on **one approval card**. People approve the budget. Nothing is spent and no outcome crew starts before that approval.
+An **Outcome** is a measurable goal owned by a [personal Captain](/docs/agent/bots) or [Workstream](/docs/agent/workstreams). The captain measures a baseline, proposes a target and explains how it will prove the result. You approve the budget before the Outcome crew starts.
+
+## Choose how long to track
+
+| Kind | Example | When the target is met |
+| --- | --- | --- |
+| **One-time** (`--kind one-time`) | Migrate all 12 checkout clients to the new API. | The captain presents evidence and asks you to confirm completion. |
+| **Ongoing** (`--kind ongoing`) | Keep the 90th percentile of required CI runs below five minutes. | Scheduled checks continue so the captain can act on regressions. |
+
+A Workstream always has a [tracking Issue](/docs/agent/issues#workstream-tracking). Add an Outcome when you also need measurements. For example, a CI fix can be **Done** while the Workstream keeps checking CI time. The tracking Issue shows the status of the initiative, the [Flow](/docs/cli/flows) shows the work plan and the Outcome shows readings and spend.
+
+## The approval card
 
 <Screenshot src="outcomes-fl20-light.webp" alt="One proposed outcome approval card with budget tiers, a Cloud machine, models and proof" caption="One card contains the proposed tiers, machine, models and proof." />
 <Screenshot src="outcomes-fl20-dark.webp" alt="The proposed outcome approval card in dark mode with budget tiers, machine, models and proof" caption="The approval card in dark mode." />
-
-## The approval card
 
 The card is titled **Approve goal: _title_** and includes:
 
@@ -21,11 +30,11 @@ The card is titled **Approve goal: _title_** and includes:
 - the proof method, window and sample size;
 - **Nothing is spent until you approve**, **Dismiss** and one **Approve $X** action.
 
-The AI chooses tiers and the execution machine after researching the work. The owner can select another tier, enter a custom amount or change the machine before approving. Humans only approve the budget decision. A proposal is not a second Track goal card followed by a separate budget card.
+Review the proposed measuring method and cost. You can select another tier, enter a custom amount or change the machine before approving.
 
 ## Start an outcome
 
-State a measurable goal in a captain chat, use **New outcome** on the Outcomes tab, or start with `/outcomes new <goal>`. The captain measures the baseline using a comparable method, records the window and sample, and posts the approval card.
+State a measurable goal in your Captain or Workstream chat, use **New outcome** on the Outcomes tab, or start with `/outcomes new <goal>`. The captain measures the baseline using a comparable method, records the window and sample, and posts the approval card.
 
 ```bash
 # Captain proposal. The three tiers are AI-proposed in one call.
@@ -72,7 +81,7 @@ The outcome page shows readings, the target line, plan progress, budget spend, c
 | **Completed** | A person confirmed the captain's acceptance report for a one-time outcome. |
 | **Stopped** | Tracking ended and the history remains readable. |
 
-A one-time outcome posts a **Target met · ready to complete** card with the acceptance report and evidence. An ongoing outcome stays under checks until a person completes or stops it.
+For a one-time Outcome, review the acceptance report and evidence on the **Target met · ready to complete** card. An ongoing Outcome keeps checking until you pause, complete or stop it.
 
 ## Budget behaviour
 

@@ -1,41 +1,41 @@
 ---
 title: Projects
-description: A repository on a target with defaults for new threads, system instructions, an issue prefix and a machine environment.
+description: Add a Git URL without a device, connect a GitHub repository or use Git repository folders on a device.
 icon: Folder
 ---
 
-A **project** is a repository ton618 knows about: where it lives (a target and a directory, or a GitHub repository to clone), and the defaults every thread started in it inherits. Projects group threads in the sidebar, own [issues](/docs/agent/issues) under their prefix, and carry the [environment](/docs/workspace/environments) cloud machines boot with.
-
-Projects keep the order you give them; they never reorder because a thread became active.
+A **project** groups threads, [Issues](/docs/agent/issues) and defaults for working with a repository. A Git URL identifies the source. A device or Cloud sandbox provides the runtime. Projects keep the order you give them in the sidebar.
 
 ## Adding a project
 
-**Projects → New project** (or **+** next to a project group in the sidebar) opens on **GitHub**:
+Open **Projects → New project** or use **+** beside a project group in the sidebar.
 
 <Screenshot src="projects.webp" alt="The Projects page listing a project on this computer" />
 
-1. **Repository**: the repositories the ton618 GitHub App can reach, grouped by owner, with a private badge and the default branch. Search filters them. Nothing to install: the server reads them with the app's short-lived installation tokens.
-2. **Branch** and **Name** fill themselves in from the repository.
-3. **Runs on** defaults to **Cloud machine**: nothing is cloned when you add the project. Each thread's cloud machine checks the repository out under `/workspace/<name>` with a token scoped to that one repository. Pick a device or devbox instead to clone it there now (optional), into `~/.ton618/workbench/<owner>/<repo>` (see [Where repositories are cloned](#where-repositories-are-cloned)).
+### Git URL
 
-| State | What you see |
-| --- | --- |
-| GitHub not connected | One **Connect GitHub** button: authorize your account, then choose the repositories for the app on GitHub, and you come back to the list. |
-| A repository is missing | **Add repositories on GitHub** opens the installation settings; the list refreshes when you come back. |
+Paste a clone URL from GitHub, GitLab or a self-hosted Git host, such as `https://git.example.com/team/api.git`. You can create the project without pairing a device or choosing a destination folder. Choose a device or Cloud when you start a thread.
 
-**Folder** is for code that already sits on a device or devbox: pick the device, then the folder on it. Tick several folders to make one project of them (see [Several folders](#several-folders)).
+ton618 checks repository access as you enter the URL. If authentication is required, follow the prompt to connect the host in the selected [workspace’s settings](/docs/account/teams#workspace-settings). For GitLab or a self-hosted Git server, add an HTTPS access token under **Integrations → GitLab & Self-Hosted Git**. Keep credentials out of the URL. If the server cannot reach a private host, use an existing checkout on a device that can reach it.
 
-| Field | Meaning |
-| --- | --- |
-| Repository / Folder | A GitHub repository (cloud-first), or a folder on a device. |
-| Runs on | **Cloud machine** (default for GitHub) or a device to clone onto. |
-| Name | Shown in the sidebar. Also the source of the issue prefix. |
-| Default harness | Claude Code, Codex or OpenCode for new threads. |
+{/* Add the Git URL access check and credential prompt here. */}
 
-A cloud project's README, commits, files, pull requests and GitHub issues come from GitHub through the app, so the project page works with no device online. When a device project's device is offline, the page says so and offers **Use a cloud machine**.
+### GitHub repository
+
+Choose **GitHub repository** to browse repositories the [GitHub App](/docs/integrations/github#the-github-app) can access. Search by name and check the suggested branch and project name. **Connect GitHub** authorizes the app. If a repository is missing, choose **Add repositories on GitHub** to grant access.
+
+For a Cloud project, the app can show the README, commits, files, pull requests and GitHub issues without a device online. The sandbox checks out the code under `/workspace/<name>` when a thread runs. See [Where repositories are cloned](#where-repositories-are-cloned) for device checkouts.
+
+### Folder on a machine
+
+Choose a device and browse to an existing Git checkout. You can navigate through ordinary directories, but only Git repository folders can be selected. The files stay in place. Choose [several folders](#several-folders) for work that spans repositories.
+
+### Project defaults
+
+The project name appears in the sidebar and supplies the Issue prefix. Choose a default harness for new threads and configure the [environment](/docs/workspace/environments) for Cloud.
 
 ```bash
-ton projects create --repo-url https://github.com/acme/api.git            # cloud project
+ton projects create --repo-url https://gitlab.com/acme/api.git            # no device needed
 ton projects create --name my-app --cwd ~/code/my-app --target my-laptop  # folder on a device
 ton projects create --name api --repo-url https://github.com/acme/api.git --target my-laptop --clone   # → ~/.ton618/workbench/acme/api
 ton projects create --name stack --folder ~/code/web --folder ~/code/api --target my-laptop            # one project, two folders
@@ -124,7 +124,7 @@ An optional shell command run when a new worktree is initialized, for example `b
 
 ## Defaults and captains
 
-Threads created in a project start with its harness, model and route unless you choose otherwise. A [captain](/docs/agent/bots) working in the project uses them for crew when its own crew settings leave them open.
+Threads created in a project start with its harness, model and route unless you choose otherwise. A [Captain](/docs/agent/bots) or [Workstream](/docs/agent/workstreams) uses those defaults for crew unless it has its own overrides.
 
 ## CLI
 

@@ -16,7 +16,7 @@ Yes, MIT licensed. The repository is [SnowingFox/ton618](https://github.com/Snow
 
 ### Do I need Docker?
 
-Only for PostgreSQL in the quickstart and for cloud machines on the Docker provider. Threads on your own computer and on SSH hosts need no Docker.
+The [quickstart](/docs/get-started/quickstart) uses Docker Compose to run the server and PostgreSQL. Threads on your own computer and SSH hosts can run without Docker.
 
 ## Models, subscriptions and keys
 
@@ -42,6 +42,10 @@ Nothing stops. Turns run on the server and the target, not in your browser. Reop
 
 A thread does work. A captain is a long-lived thread that coordinates: it has a home folder with its soul, memory and crew rules, files issues, starts crew threads in worktrees, and tells you only what needs you. See [Captains](/docs/agent/bots).
 
+### Can I use a Workstream on my own?
+
+Yes. Choose a [Workstream](/docs/agent/workstreams) when a feature or ongoing goal needs its own tracking Issue, conversation, crew, Drive and Memory. You can invite teammates later. Your [personal Captain](/docs/agent/bots) can keep handling other requests independently.
+
 ### Can agents approve their own plans?
 
 No. Approvals, plans and questions need a human; the server refuses those decisions from agent turn tokens.
@@ -58,7 +62,7 @@ No. ton618 has its own tracker with codes like `TON-12`. You can import GitHub i
 
 ### Where does my code run?
 
-Wherever you point the thread: a folder on the computer running the server, a git worktree, an SSH host, a paired device, or a managed cloud machine. The server itself only stores conversation state, issues and settings; it does not need a copy of your repository unless it is also the target.
+Choose a local repository, a paired device, an SSH host or a Cloud sandbox for the thread. The server needs a checkout only when it also runs the thread.
 
 ### Do cloud machines cost money when idle?
 
