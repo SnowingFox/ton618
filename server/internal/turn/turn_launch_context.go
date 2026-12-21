@@ -356,6 +356,16 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 		// The `ton` CLI authenticates with the turn token (threads and read access only).
 		extraEnv["TON618_TOKEN"] = res.token
 	}
+	// TON-348: in App mode, the project repository's pushes go through `ton git-credential`
+	// (a short-lived App token for that repository only) and commits carry the App's bot.
+	var pushID PushIdentity
+	if !readOnly {
+		pushID = c.pushIdentityFor(ctx, PushIdentityInput{Thread: thread, Target: tgtCfg, ActingUserID: rc.actingUserID,
+			Unattended: input.AutoWake || unattendedSource(input.Source) || (input.UserID == "" && input.Source != nil)})
+		for k, v := range appPushEnv(pushID, extraEnv["GIT_CONFIG_PARAMETERS"]) {
+			extraEnv[k] = v
+		}
+	}
 
 	// Inject concise workspace CLI brief into non-Captain threads, and full Captain supervision brief into Captains.
 	var brief string
@@ -410,6 +420,9 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 		}
 	} else {
 		systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
+		if note := PushIdentityNote(pushID); note != "" {
+			systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + note)
+		}
 		if cloud != nil {
 			switch {
 			case cloud.folderMode && cloud.folderBrief != "":

@@ -85,6 +85,7 @@ export type UpdateWorkspaceInput = Partial<{
   defaultThreadVisibility: "workspace" | "private";
   allowPrivateThreads: boolean;
   creditsFallback: "ask_before_credits" | "auto_credits" | "block";
+  prIdentity: "" | "app" | "device";
 }>;
 
 export interface CreateWorkspaceInvitationInput {

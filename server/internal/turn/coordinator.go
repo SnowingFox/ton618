@@ -54,6 +54,7 @@ type Coordinator struct {
 	checkouts             projectCheckouts        // per foreign target: where a project's repo is checked out
 	cloneTokens           CloneTokenSource        // GitHub App tokens for device/machine clones (optional)
 	projectCloneTokens    ProjectCloneTokenSource // project-aware clone tokens (GitHub App + GitLab/self-hosted creator tokens)
+	pushIdentity          PushIdentitySource      // TON-348: push/PR through the workspace GitHub App
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
 	crewWakeForward       func(botID, message string, source *protocol.MessageSource)

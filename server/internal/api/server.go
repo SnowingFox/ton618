@@ -140,6 +140,8 @@ type Server struct {
 
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
+	// credentialMints caps App push-credential mints per turn (TON-348).
+	credentialMints credentialMintLimiter
 	// nodeRenewed throttles renewConnectedNodeToken per node (TON-123).
 	nodeRenewMu sync.Mutex
 	nodeRenewed map[string]time.Time

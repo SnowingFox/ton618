@@ -280,9 +280,9 @@ func (s *Server) handleCreateGitHubPull(w http.ResponseWriter, r *http.Request) 
 	if in.Head == "" && thread != nil {
 		in.Head = thread.Branch
 	}
-	token, source, err := s.writeTokenFor(r.Context(), ws, uid, repo)
+	token, source, err := s.prWriteToken(r, ws, uid, repo)
 	if err != nil {
-		s.writeAppError(w, err)
+		s.writePRIdentityError(w, r, ws, repo, err)
 		return
 	}
 	pr, err := s.github.CreatePull(r.Context(), token, repo, in.CreatePullInput)
@@ -321,9 +321,9 @@ func (s *Server) handleMergeGitHubPull(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "repo (owner/name) is required")
 		return
 	}
-	token, source, err := s.writeTokenFor(r.Context(), ws, uid, repo)
+	token, source, err := s.prWriteToken(r, ws, uid, repo)
 	if err != nil {
-		s.writeAppError(w, err)
+		s.writePRIdentityError(w, r, ws, repo, err)
 		return
 	}
 	sha, err := s.github.MergePull(r.Context(), token, repo, number, in.Method)
@@ -362,9 +362,9 @@ func (s *Server) handleUpdateGitHubPull(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", "repo (owner/name) is required")
 		return
 	}
-	token, _, err := s.writeTokenFor(r.Context(), ws, uid, repo)
+	token, _, err := s.prWriteToken(r, ws, uid, repo)
 	if err != nil {
-		s.writeAppError(w, err)
+		s.writePRIdentityError(w, r, ws, repo, err)
 		return
 	}
 	pr, err := s.github.UpdatePullBase(r.Context(), token, repo, number, strings.TrimSpace(in.Base))

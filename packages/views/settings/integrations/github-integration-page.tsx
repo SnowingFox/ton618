@@ -45,6 +45,7 @@ import {
 import { useNavigation } from "../../navigation";
 import { defaultManifestBaseUrl, submitManifestForm } from "../github-model";
 import { IntegrationIconTile, IntegrationStatusPill } from "./integration-row";
+import { PRIdentitySection } from "./pr-identity-section";
 import {
   installationReach,
   parseGitHubReturn,
@@ -126,6 +127,7 @@ export function GitHubIntegrationPage(): React.JSX.Element {
             onError: (e) => toast.error(e.message),
           })} />
           <RepositoriesSection data={data} />
+          <PRIdentitySection data={data} />
         </>
       )}
     </div>
@@ -188,7 +190,7 @@ function AccountSection({ data }: { data: GitHubIntegration }): React.JSX.Elemen
               <>
                 <span className="truncate text-label font-medium text-foreground">Not connected</span>
                 <span className="truncate text-caption text-muted-foreground-2">
-                  Connect your GitHub account so pushes and pull requests are attributed to you
+                  Optional. Credits you as co-author on commits agents make for you
                 </span>
               </>
             )}

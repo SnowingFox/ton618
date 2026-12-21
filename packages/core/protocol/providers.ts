@@ -144,6 +144,8 @@ export interface Workspace {
   defaultThreadVisibility?: "workspace" | "private";
   allowPrivateThreads?: boolean;
   creditsFallback?: "ask_before_credits" | "auto_credits" | "block";
+  /** Who agents push and open PRs as (TON-348): "app" | "device" | "" (auto). */
+  prIdentity?: "" | "app" | "device";
   role?: "owner" | "admin" | "member";
   createdAt: string;
   updatedAt: string;
