@@ -25,8 +25,10 @@ export interface WorkstreamTurnMeta {
   showInlineThinking: boolean;
   humanTime?: string;
   humanTimeFull?: string;
+  humanTimeIso?: string;
   assistantTime?: string;
   assistantTimeFull?: string;
+  assistantTimeIso?: string;
 }
 
 /** Derives chat timestamps and thinking-indicator visibility for a turn in chat presentation. */
@@ -81,8 +83,10 @@ export function deriveWorkstreamTurnMeta({
     showInlineThinking,
     humanTime: formatChatTime(turn.startedAt) || undefined,
     humanTimeFull: formatChatTimeFull(turn.startedAt) || undefined,
+    humanTimeIso: turn.startedAt || undefined,
     assistantTime: formatChatTime(assistantIso) || undefined,
     assistantTimeFull: formatChatTimeFull(assistantIso) || undefined,
+    assistantTimeIso: assistantIso || undefined,
   };
 }
 
@@ -123,6 +127,7 @@ export function WorkstreamHumanTurnRow({
       origin={origin}
       timestamp={meta.humanTime}
       timestampTooltip={meta.humanTimeFull}
+      timestampIso={meta.humanTimeIso}
       actions={
         <ChatMessageActions
           threadId={threadId}
@@ -136,6 +141,7 @@ export function WorkstreamHumanTurnRow({
           captainName={captainName}
           timestamp={meta.humanTime}
           timestampTooltip={meta.humanTimeFull}
+          timestampIso={meta.humanTimeIso}
           showTimestamp={person.isYou}
         />
       }
@@ -201,6 +207,7 @@ export function WorkstreamCaptainFrame({
       showInlineThinking={meta.showInlineThinking}
       timestamp={meta.assistantTime}
       timestampTooltip={meta.assistantTimeFull}
+      timestampIso={meta.assistantTimeIso}
     >
       {children}
       {meta.showThinkingLine && <ChatThinkingLine />}
@@ -254,6 +261,7 @@ export function WorkstreamAnswerText({
       captainName={captainName}
       timestamp={meta.assistantTime}
       timestampTooltip={meta.assistantTimeFull}
+      timestampIso={meta.assistantTimeIso}
     >
       <StreamingMarkdown
         content={content}
