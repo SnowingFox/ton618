@@ -1,16 +1,13 @@
 import * as React from "react";
-import { CircleHelp, Cloud, Folder, Laptop, Lock, Server, Users } from "lucide-react";
+import { CircleHelp, Cloud, Folder, Laptop, Lock, Server, UserRound, Users } from "lucide-react";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { CanvasStars, CrewActivity, PacketLink } from "./workstream-activity";
+import { WORKSTREAM_SEAT_PITCH, workstreamTeamSeats, type WorkstreamPreviewPerson } from "./workstream-preview-model";
 
-export interface WorkstreamPreviewPerson {
-  id: string;
-  name: string;
-  avatarUrl?: string;
-}
+export type { WorkstreamPreviewPerson } from "./workstream-preview-model";
 
 export const WORKSTREAM_VISIBILITY = {
   private: { label: "Private to editors", Icon: Lock },
@@ -29,7 +26,11 @@ export interface WorkstreamPreviewCanvasProps {
   projectName?: string;
 }
 
-/** A quiet architectural preview of the people, captain, and crew that make up a workstream. */
+/**
+ * A quiet architectural preview of a workstream as a team space: three people seats (the real
+ * editors first, open seats otherwise) wired into the workstream node, which hands work to its
+ * crew. Hidden below `md`, where the form fills the dialog.
+ */
 export function WorkstreamPreviewCanvas({
   name,
   avatar,
@@ -40,8 +41,7 @@ export function WorkstreamPreviewCanvas({
   runtimeKind,
   projectName,
 }: WorkstreamPreviewCanvasProps): React.JSX.Element {
-  const shownPeople = people.slice(0, 5);
-  const overflow = people.length - shownPeople.length;
+  const { seats, overflow } = workstreamTeamSeats(people);
   const RuntimeIcon = runtimeKind === "cloud" ? Cloud : runtimeKind === "ssh" ? Server : Laptop;
   const { Icon: VisibilityIcon, label } = WORKSTREAM_VISIBILITY[visibility];
 
@@ -49,7 +49,7 @@ export function WorkstreamPreviewCanvas({
     <div
       data-slot="workstream-preview"
       aria-hidden="true"
-      className="relative hidden w-[290px] shrink-0 border-r-[0.5px] border-border-1 bg-section/60 bg-[radial-gradient(circle,var(--color-border-2)_1px,transparent_1.2px)] bg-[length:14px_14px] sm:flex sm:flex-col"
+      className="relative hidden w-[336px] shrink-0 border-r-[0.5px] border-border-1 bg-section/60 bg-[radial-gradient(circle,var(--color-border-2)_1px,transparent_1.2px)] bg-[length:14px_14px] md:flex md:flex-col"
     >
       <CanvasStars />
       <span className="absolute top-4 left-4 inline-flex max-w-[calc(100%-2rem)] items-center gap-1.5 truncate rounded-md border-[0.5px] border-border-2 bg-card/90 px-2 py-1 font-mono text-[11px] text-muted-foreground-1 shadow-sm">
@@ -58,21 +58,35 @@ export function WorkstreamPreviewCanvas({
       </span>
 
       <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center">
-        <div className="flex max-w-[250px] items-center justify-center gap-2">
-          {shownPeople.map((person) => (
-            <span key={person.id} className="animate-rise-in shrink-0 rounded-full ring-2 ring-section">
-              <PersonAvatar url={person.avatarUrl} seed={person.id} size={28} />
-            </span>
-          ))}
+        <div data-slot="workstream-preview-team" className="relative flex items-center" style={{ gap: WORKSTREAM_SEAT_PITCH - 28 }}>
+          {seats.map((seat) =>
+            seat.kind === "person" ? (
+              <span
+                key={seat.id}
+                data-slot="workstream-preview-person"
+                className="animate-rise-in shrink-0 rounded-full ring-2 ring-section"
+              >
+                <PersonAvatar url={seat.person.avatarUrl} seed={seat.person.id} size={28} />
+              </span>
+            ) : (
+              <span
+                key={seat.id}
+                data-slot="workstream-preview-open-seat"
+                className="grid size-7 shrink-0 place-items-center rounded-full border-[0.5px] border-dashed border-border-3 bg-card/80 text-muted-foreground-3"
+              >
+                <UserRound className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </span>
+            ),
+          )}
           {overflow > 0 && (
-            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-card text-[11px] text-muted-foreground-1 ring-[0.5px] ring-border-2">
+            <span className="absolute top-1/2 left-full ml-1.5 -translate-y-1/2 text-[10px] text-muted-foreground-2 tabular-nums">
               +{overflow}
             </span>
           )}
         </div>
-        <PacketLink />
+        <PacketLink kind="gather" />
 
-        <div className="flex max-w-[238px] items-center gap-2 rounded-xl border-[0.5px] border-border-2 bg-card px-3 py-2 shadow-plate">
+        <div className="flex max-w-[264px] items-center gap-2 rounded-xl border-[0.5px] border-border-2 bg-card px-3 py-2 shadow-plate">
           <CaptainAvatar avatar={avatar} name={name} seed={seed} size={30} />
           <div className="min-w-0">
             <span className={cn("block truncate text-caption font-medium", name === "Untitled workstream" ? "text-muted-foreground-1" : "text-foreground")}>
@@ -86,7 +100,7 @@ export function WorkstreamPreviewCanvas({
             )}
           </div>
         </div>
-        <PacketLink branch />
+        <PacketLink kind="branch" />
 
         <div className="flex items-center gap-1.5">
           {[0, 1, 2].map((slot) => (

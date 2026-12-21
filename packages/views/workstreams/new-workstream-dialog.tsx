@@ -43,6 +43,7 @@ import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picke
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
 import { WORKSTREAM_VISIBILITY, WorkstreamPreviewCanvas, type WorkstreamPreviewPerson } from "./workstream-preview-canvas";
+import { NEW_WORKSTREAM_DIALOG_FRAME, PREVIEW_VISIBILITY_FALLBACK } from "./workstream-preview-model";
 
 const NO_PROJECT = "__no_project__";
 
@@ -58,7 +59,7 @@ export function NewWorkstreamDialogHost(): React.JSX.Element {
         showCloseButton={false}
         className={cn(
           PHONE_SHEET,
-          "flex min-h-[470px] max-h-[85dvh] gap-0 overflow-hidden p-0 flat-overlay max-sm:min-h-0 max-sm:flex-col sm:max-w-[780px] sm:flex-row",
+          NEW_WORKSTREAM_DIALOG_FRAME,
         )}
       >
         {open && <NewWorkstreamForm />}
@@ -410,7 +411,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
               <div className="flex items-center justify-between gap-3">
                 <span className="text-label font-medium text-foreground">People</span>
                 <span className="text-caption text-muted-foreground-2 tabular-nums" aria-live="polite">
-                  <span className="sm:sr-only">{WORKSTREAM_VISIBILITY[visibility].label} · </span>
+                  <span className={PREVIEW_VISIBILITY_FALLBACK}>{WORKSTREAM_VISIBILITY[visibility].label} · </span>
                   {editorCount === 1 ? "1 editor" : `${editorCount} editors`}
                 </span>
               </div>

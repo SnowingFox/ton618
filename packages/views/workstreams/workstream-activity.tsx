@@ -1,14 +1,17 @@
 import * as React from "react";
+import { workstreamSeatOffsets } from "./workstream-preview-model";
 
 // All positions are whole CSS pixels. Without motion the SVG attributes show
 // a still diagram with one completed, one working and one queued task.
 const motion = `
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes ws-packet {
-    0% { opacity: 0; transform: translate(0, 0) }
-    4% { opacity: 1 }
-    32% { opacity: 1; transform: translate(0, 24px) }
-    36%, 100% { opacity: 0; transform: translate(0, 24px) }
+  @keyframes ws-gather {
+    0% { opacity: 0; transform: translate(0, 0); animation-timing-function: steps(5) }
+    3% { opacity: 1 }
+    12% { transform: translate(0, 10px); animation-timing-function: steps(23) }
+    24% { transform: translate(var(--gather), 10px); animation-timing-function: steps(7) }
+    32% { opacity: 1; transform: translate(var(--gather), 24px) }
+    36%, 100% { opacity: 0; transform: translate(var(--gather), 24px) }
   }
   @keyframes ws-distribute {
     0%, 34% { opacity: 0; transform: translate(0, 0) }
@@ -29,7 +32,7 @@ const motion = `
     0%, 60%, 100% { opacity: .12 }
     80% { opacity: .7 }
   }
-  .ws-packet { animation: ws-packet 4.8s steps(8) infinite }
+  .ws-gather { animation: ws-gather 4.8s steps(10) infinite }
   .ws-distribute { animation: ws-distribute 4.8s steps(10) infinite }
   .ws-task { animation: ws-task 9.6s steps(1) infinite }
   .ws-twinkle { animation: ws-twinkle 6s steps(5) infinite }
@@ -40,7 +43,7 @@ export function CanvasStars() {
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden text-muted-foreground-2">
       <style href="workstream-activity" precedence="default">{motion}</style>
-      {[[4, 7], [15, 5], [17, 11], [2, 17], [5, 26], [16, 28], [12, 33]].map(([x, y], i) => (
+      {[[4, 7], [15, 5], [21, 9], [2, 17], [22, 20], [5, 26], [16, 28], [12, 33]].map(([x, y], i) => (
         <svg
           key={i}
           className="ws-twinkle absolute opacity-30"
@@ -55,21 +58,29 @@ export function CanvasStars() {
   );
 }
 
-export function PacketLink({ branch = false }: { branch?: boolean }) {
+const SEATS = workstreamSeatOffsets();
+
+/**
+ * Dashed pixel wiring with travelling packets. `gather` joins the people seats above into the
+ * workstream node; `branch` hands the work from the node out to the crew slots below. Both use
+ * the same 46px seat pitch, so packets line up with avatars and crew slots.
+ */
+export function PacketLink({ kind }: { kind: "gather" | "branch" }) {
+  const gather = kind === "gather";
   return (
     <svg
-      width="132" height={branch ? 30 : 28} shapeRendering="crispEdges"
+      width="132" height={gather ? 28 : 30} shapeRendering="crispEdges"
       className="shrink-0 text-violet-500 dark:text-violet-300"
     >
       <path
-        d={branch ? "M66 0V30 M20 30V12H112V30" : "M66 0V28"}
+        d={gather ? "M20 0V12H112V0 M66 0V28" : "M66 0V30 M20 30V12H112V30"}
         fill="none" stroke="var(--border-3)" strokeDasharray="2 2"
       />
-      {(branch ? [-46, 0, 46] : [0]).map((offset) => (
+      {SEATS.map((offset) => (
         <rect
-          key={offset} x="64" y="0" width="4" height="4" fill="currentColor" opacity="0"
-          className={branch ? "ws-distribute" : "ws-packet"}
-          style={{ "--branch": `${offset}px` } as React.CSSProperties}
+          key={offset} x={gather ? 64 + offset : 64} y="0" width="4" height="4" fill="currentColor" opacity="0"
+          className={gather ? "ws-gather" : "ws-distribute"}
+          style={{ [gather ? "--gather" : "--branch"]: `${gather ? -offset : offset}px` } as React.CSSProperties}
         />
       ))}
     </svg>
