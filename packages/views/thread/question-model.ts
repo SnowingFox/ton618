@@ -389,6 +389,23 @@ export function formatAnswer(question: QuestionLike | undefined, answer: string 
   return Array.isArray(answer) ? answer.join(", ") : answer;
 }
 
+/** The tray footer's quiet keyboard hint for the current step. */
+export function trayKeyHint({
+  review,
+  freeText,
+  multi,
+  multiSelect,
+}: {
+  review: boolean;
+  freeText: boolean;
+  multi: boolean;
+  multiSelect?: boolean;
+}): string {
+  if (review) return "⏎ submit";
+  if (freeText) return multi ? "⏎ continue" : "⏎ submit";
+  return multiSelect ? "Space toggle · ⏎ continue" : "↑↓ move · ⏎ select";
+}
+
 export function questionTitle(question: QuestionLike): string {
   return (question.header?.trim() || question.prompt?.trim() || "Question").replace(/\s+/g, " ");
 }
@@ -486,4 +503,29 @@ export function claimQuestionKeyboard(id: string): () => void {
 
 export function ownsQuestionKeyboard(id: string): boolean {
   return keyboardOwners[keyboardOwners.length - 1] === id;
+}
+
+/**
+ * Whether a tray handles a keydown (TON-341 review M1): a tray with focus inside it always
+ * does, so several inline cards on one page each answer their own keys; keys on the page body
+ * go only to the latest tray that takes body shortcuts (the thread dock), never to inline cards.
+ */
+export function trayHandlesKey({
+  inTray,
+  onBody,
+  bodyShortcuts,
+  owner,
+}: {
+  inTray: boolean;
+  onBody: boolean;
+  bodyShortcuts: boolean;
+  owner: boolean;
+}): boolean {
+  if (inTray) return true;
+  return onBody && bodyShortcuts && owner;
+}
+
+/** Enter / Escape that confirms an IME composition (Chinese, Japanese…), never a command. */
+export function isImeComposing(event: { isComposing?: boolean; keyCode?: number }): boolean {
+  return Boolean(event.isComposing) || event.keyCode === 229;
 }

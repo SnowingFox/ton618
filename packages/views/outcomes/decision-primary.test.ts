@@ -33,7 +33,6 @@ describe("decision primary (TON-181)", () => {
       "outcomes/decision-primary.ts",
       "outcomes/budget-decision.tsx",
       "outcomes/outcome-action-card.tsx",
-      "outcomes/outcome-detail.tsx",
       // Thread decision cards/trays: tool approval, plan approval, agent questions (TON-227)
       "thread/approval-card.tsx",
       "thread/approval-tray.tsx",

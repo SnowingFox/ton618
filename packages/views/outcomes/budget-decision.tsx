@@ -8,6 +8,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  Textarea,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -141,6 +142,14 @@ export function useBudgetDecision(outcomeId: string, ask: BudgetAsk) {
   const [recurring, setRecurring] = React.useState(hasRecurring ? String(ask.recurringUsd) : "");
   const [noteOpen, setNoteOpen] = React.useState(false);
   const [note, setNote] = React.useState("");
+  /** A note belongs to its choice: switching between Change amount and Decline drops it (TON-341 L1). */
+  const switchMode = (next: Mode) => {
+    if (next !== mode) {
+      setNote("");
+      setNoteOpen(false);
+    }
+    setMode(next);
+  };
   const [busy, setBusy] = React.useState(false);
   const reset = React.useCallback(() => {
     setMode("idle");
@@ -153,34 +162,48 @@ export function useBudgetDecision(outcomeId: string, ask: BudgetAsk) {
   const r = hasRecurring ? parseUsd(recurring) : 0;
   const valid = o !== null && r !== null && (o > 0 || (r ?? 0) > 0);
   const changed = mode === "change" && valid && (o !== ask.oneTimeUsd || (hasRecurring && r !== ask.recurringUsd));
-  const submit = (approve: boolean) => {
-    if (approve && mode === "change" && !valid) return;
+  /** `asAsked`: approve the amount as asked, without the note (the one-click option, TON-341). */
+  const submit = (approve: boolean, asAsked = false): Promise<boolean> => {
+    const changing = mode === "change" && !asAsked;
+    if (approve && changing && !valid) return Promise.resolve(false);
     setBusy(true);
-    const trimmed = note.trim() || undefined;
+    const trimmed = asAsked ? undefined : note.trim() || undefined;
     const input = !approve
       ? { approve: false, note: trimmed }
-      : mode === "change"
+      : changing
         ? { approve: true, oneTimeUsd: o!, recurringUsd: hasRecurring ? r! : undefined, note: trimmed }
         : { approve: true, note: trimmed };
-    decide
+    return decide
       .mutateAsync({ id: outcomeId, input })
-      .then(reset)
-      .catch((err: Error) => toast.error(err.message || "That didn't work"))
+      .then(() => (reset(), true))
+      .catch((err: Error) => (toast.error(err.message || "That didn't work"), false))
       .finally(() => setBusy(false));
   };
-  const approveLabel =
-    mode === "change" && valid
-      ? `Approve ${formatBudgetShape(o!, hasRecurring ? r! : undefined, String(ask.recurringPeriod ?? ""))}`
-      : "Approve";
+  /** The changed amount ("$40 + $5/mo") while it is valid. */
+  const grantedShape = valid ? formatBudgetShape(o!, hasRecurring ? r! : undefined, String(ask.recurringPeriod ?? "")) : "";
+  const approveLabel = mode === "change" && valid ? `Approve ${grantedShape}` : "Approve";
   return {
-    mode, setMode, reset, hasRecurring, oneTime, setOneTime, recurring, setRecurring,
-    noteOpen, setNoteOpen, note, setNote, busy, valid, changed, submit, approveLabel,
+    mode, setMode: switchMode, reset, hasRecurring, oneTime, setOneTime, recurring, setRecurring,
+    noteOpen, setNoteOpen, note, setNote, busy, valid, changed, submit, approveLabel, grantedShape,
   };
 }
 export type BudgetDecision = ReturnType<typeof useBudgetDecision>;
 
+/** The chat cards' note: borderless, one line, no field frame. */
+const INLINE_NOTE =
+  "min-h-0 rounded-none border-0 bg-transparent p-0 text-caption placeholder:text-muted-foreground-3 focus-visible:shadow-none";
+
 /** The optional note: a quiet "Add a note" link that becomes a borderless one-line field. */
-export function DecisionNote({ d, placeholder }: { d: BudgetDecision; placeholder: string }): React.JSX.Element | null {
+export function DecisionNote({
+  d,
+  placeholder,
+  className,
+}: {
+  d: BudgetDecision;
+  placeholder: string;
+  /** Replaces the borderless chat look (the outcome ask card keeps the Textarea field frame). */
+  className?: string;
+}): React.JSX.Element | null {
   if (d.mode === "idle") return null;
   if (!d.noteOpen) {
     return (
@@ -194,26 +217,28 @@ export function DecisionNote({ d, placeholder }: { d: BudgetDecision; placeholde
     );
   }
   return (
-    <textarea
+    <Textarea
       data-slot="budget-note"
       autoFocus
       rows={1}
       maxLength={280}
       value={d.note}
       placeholder={placeholder}
-      onChange={(e) => {
-        d.setNote(e.target.value.replace(/\n/g, " "));
-        e.target.style.height = "auto";
-        e.target.style.height = `${e.target.scrollHeight}px`;
-      }}
+      onChange={(e) => d.setNote(e.target.value.replace(/\n/g, " "))}
       onKeyDown={(e) => {
+        // Enter that confirms an IME composition (Chinese input) is never a decision (TON-341 M2).
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter") {
           e.preventDefault();
-          d.submit(d.mode !== "decline");
+          e.stopPropagation();
+          void d.submit(d.mode !== "decline");
         }
-        if (e.key === "Escape") d.reset();
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          d.reset();
+        }
       }}
-      className="field-sizing-content w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
+      className={cn("resize-none overflow-hidden", className ?? INLINE_NOTE)}
     />
   );
 }

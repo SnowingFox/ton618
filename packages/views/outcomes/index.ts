@@ -2,9 +2,9 @@ export { CaptainsPage, CaptainsCanvas, OutcomesBoard, type CaptainsTab } from ".
 export { ApproveGoalCard, OutcomeActionCard, PendingOutcomeApprovalCard } from "./outcome-action-card";
 export { OutcomeCard, OutcomeCardSkeleton, StatusDot } from "./outcome-card";
 export { BudgetRing, OutcomeChart, OutcomeChartSkeleton } from "./outcome-chart";
+export { OutcomeDecisionCards } from "./outcome-decision-asks";
 export {
   ConfirmButton,
-  OutcomeDecisionCards,
   OutcomeDetailSkeleton,
   OutcomeDetailView,
   OutcomeHeaderActions,

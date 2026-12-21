@@ -11,6 +11,8 @@ import {
   AutoHeight,
   ResolvedQuestionPill,
   isEditable,
+  optionListFocusProps,
+  trayKeyScope,
   useElementWidth,
   useIsPhone,
 } from "./question-tray-parts";
@@ -31,6 +33,7 @@ import {
   goToStep,
   isDraftAnswered,
   isFreeTextQuestion,
+  isImeComposing,
   isReviewStep,
   lastStep,
   moveHighlight,
@@ -42,6 +45,7 @@ import {
   setOtherText,
   shouldSubmitOnPick,
   skipCurrent,
+  trayKeyHint,
   updateDraft,
   useQuestionFlow,
   type ComposerQuestionRouting,
@@ -79,6 +83,8 @@ export interface QuestionTrayProps {
   headerIcon?: React.ReactNode;
   /** Optional muted right-side metadata in the header. */
   headerExtra?: React.ReactNode;
+  /** Extra content under the options, inside the card (e.g. an outcome ask's inline amount editor). */
+  children?: React.ReactNode;
   className?: string;
 }
 
@@ -111,6 +117,7 @@ export function QuestionTray({
   readOnlyNotice,
   headerIcon,
   headerExtra,
+  children,
   className,
 }: QuestionTrayProps): React.JSX.Element | null {
   const answerQuestion = useAnswerQuestion();
@@ -166,11 +173,11 @@ export function QuestionTray({
     [block.questionId, step],
   );
 
-  // One mounted tray owns the global keys (the latest one, e.g. a side view)
+  // The latest body-shortcut tray (dock, side view) owns page-body keys; inline cards only their own.
   React.useEffect(() => {
-    if (minimized || readOnly) return;
+    if (minimized || readOnly || !autoFocus) return;
     return claimQuestionKeyboard(instanceId);
-  }, [instanceId, minimized, readOnly]);
+  }, [instanceId, minimized, readOnly, autoFocus]);
 
   // Pull focus into the tray only when nothing else has it (never steal the composer)
   React.useEffect(() => {
@@ -295,13 +302,10 @@ export function QuestionTray({
   React.useEffect(() => {
     if (minimized || readOnly) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (!ownsQuestionKeyboard(instanceId)) return;
-      const tray = trayRef.current;
-      const target = event.target as Node | null;
-      const inTray = Boolean(tray && target && tray.contains(target));
-      const onBody = autoFocus && (!target || target === document.body || target === document.documentElement);
-      if (!inTray && !onBody) return;
+      const scope = trayKeyScope(event, trayRef.current, autoFocus, ownsQuestionKeyboard(instanceId));
+      if (!scope) return;
+      const { inTray } = scope;
+      const target = event.target;
       // Typing into the tray's own inputs is handled by their onKeyDown
       if (isEditable(event.target)) return;
       // Buttons inside the tray keep native Enter/Space
@@ -477,11 +481,9 @@ export function QuestionTray({
     <div
       ref={listRef}
       role="listbox"
-      tabIndex={-1}
       aria-label={question.prompt}
       aria-multiselectable={question.multiSelect || undefined}
-      aria-activedescendant={freeText ? undefined : `${instanceId}-row-${highlight}`}
-      className="no-scrollbar flex max-h-[min(46vh,22rem)] flex-col gap-1 overflow-y-auto outline-none"
+      {...optionListFocusProps({ instanceId, highlight, rowCount: rows.length, focusable: !readOnly && !freeText, onHighlight: setHighlight })}
     >
       {rows.map((row, index) => {
         const id = `${instanceId}-row-${index}`;
@@ -543,6 +545,7 @@ export function QuestionTray({
                       commitFlow(updateDraft(flow, question.id, (d) => setOtherText(d, e.target.value)))
                     }
                     onKeyDown={(e) => {
+                      if (isImeComposing(e.nativeEvent)) return;
                       if (e.key === "Enter") {
                         e.preventDefault();
                         if (e.currentTarget.value.trim()) handlePrimary();
@@ -710,15 +713,7 @@ export function QuestionTray({
     </AutoHeight>
   );
 
-  const hint = review
-    ? "⏎ submit"
-    : freeText
-      ? multi
-        ? "⏎ continue"
-        : "⏎ submit"
-      : question?.multiSelect
-        ? "Space toggle · ⏎ continue"
-        : "↑↓ move · ⏎ select";
+  const hint = trayKeyHint({ review, freeText, multi, multiSelect: question?.multiSelect });
 
   const showFooter = readOnly
     ? Boolean(readOnlyNotice)
@@ -797,6 +792,7 @@ export function QuestionTray({
       )}
       {header}
       {body}
+      {children}
       {footer}
     </div>
   );
