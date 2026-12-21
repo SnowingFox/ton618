@@ -7,14 +7,22 @@ import {
 import {
   useRef,
 } from "react";
-import type {
-  AnswerQuestionInput,
-  DecidePlanInput,
-  EditTurnInput,
-  SendTurnInput,
-  SendTurnResult,
-  Ton618ApiClient,
+import {
+  isSteeredTurnResponse,
+  type AnswerQuestionInput,
+  type DecidePlanInput,
+  type EditTurnInput,
+  type SendTurnInput,
+  type SendTurnResult,
+  type Ton618ApiClient,
 } from "../api/client";
+import {
+  confirmLocalSteer,
+  convertLocalSendToSteer,
+  releaseLocalSteer,
+  settleParkedSend,
+  settleUnconvertedSend,
+} from "../stores/local-send-registry";
 import {
   useApi,
 } from "../platform/context";
@@ -58,14 +66,40 @@ export function useSendTurn() {
   return useMutation<
     SendTurnResult,
     Error,
-    { threadId: string; input: SendTurnInput }
+    {
+      threadId: string;
+      input: SendTurnInput;
+      /**
+       * Client only, never sent: the optimistic id of this tab's send (TON-355). The send's motion
+       * bookkeeping settles here, in the hook-level callbacks, which run even after the view that
+       * sent it unmounted (callbacks passed to `mutate` do not).
+       */
+      localSendId?: string;
+    }
   >({
     mutationFn: ({ threadId, input }) => api.sendTurn(threadId, input),
-    onSuccess: (_turn, { threadId }) => {
+    onSuccess: (res, { threadId, input, localSendId }) => {
+      // A steer reply converts the send, keeping its submission time (the view, if still mounted,
+      // links the same steer again: idempotent); anything else ends it.
+      if (localSendId && isSteeredTurnResponse(res)) {
+        convertLocalSendToSteer(threadId, localSendId, input.message.trim(), res.steerId);
+      } else if (localSendId) {
+        settleParkedSend(localSendId);
+      }
       void queryClient.invalidateQueries({
         queryKey: queryKeys.threads.detail(threadId),
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+    },
+    onError: (err, { localSendId }) => {
+      if (!localSendId) return;
+      // A 409 is handed to /steer as the same send by the view (TON-355 L5). If the view is gone,
+      // nothing converts it: release it shortly after, unless it was converted meanwhile.
+      if ((err as { code?: string }).code === "turn_already_active") {
+        setTimeout(() => settleUnconvertedSend(localSendId), 1_000);
+        return;
+      }
+      settleParkedSend(localSendId);
     },
   });
 }
@@ -126,10 +160,30 @@ export function useSteerTurn() {
   return useMutation<
     SteerReceipt | undefined,
     Error,
-    { threadId: string; text: string; attachments?: TurnAttachment[]; intent?: TurnIntent; replyTo?: TurnReplyRef }
+    {
+      threadId: string;
+      text: string;
+      attachments?: TurnAttachment[];
+      intent?: TurnIntent;
+      replyTo?: TurnReplyRef;
+      /**
+       * Client only, never sent: when this steer is the 409 fallback of a /turns send, its local
+       * steer id and the send's optimistic id (TON-355). The receipt links or the failure releases
+       * that identity here, in the hook-level callbacks, which run even after the view unmounted.
+       */
+      fallbackOf?: { localSteerId: string; tempId: string };
+    }
   >({
     mutationFn: ({ threadId, text, attachments, intent, replyTo }) =>
       api.steerTurn(threadId, text, attachments, intent, replyTo),
+    onSuccess: (receipt, { fallbackOf }) => {
+      if (!fallbackOf) return;
+      if (receipt?.steerId) confirmLocalSteer(fallbackOf.localSteerId, receipt.steerId);
+      else releaseLocalSteer(fallbackOf.localSteerId);
+    },
+    onError: (_err, { fallbackOf }) => {
+      if (fallbackOf) releaseLocalSteer(fallbackOf.localSteerId);
+    },
   });
 }
 

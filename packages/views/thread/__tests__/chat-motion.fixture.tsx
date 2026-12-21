@@ -54,6 +54,8 @@ const room: ChatRoom = {
 };
 
 let setMounted: (on: boolean) => void = () => undefined;
+/** Leaving the chat entirely: the transcript and the send hook both unmount. */
+let setHookMounted: (on: boolean) => void = () => undefined;
 
 let sendViaHook: (text: string, attachments?: unknown[]) => void = () => undefined;
 /** The viewer id the chat room knows (unset = the current-user lookup failed). */
@@ -77,8 +79,14 @@ function SendHook(): null {
 
 function Transcript(): React.JSX.Element | null {
   const [mounted, setOn] = React.useState(true);
-  setMounted = setOn;
+  const [hookMounted, setHookOn] = React.useState(true);
+  setMounted = (on) => {
+    setOn(on);
+    if (on) setHookOn(true);
+  };
+  setHookMounted = setHookOn;
   const stream = useThreadStreamStore((s) => s.threads[THREAD]);
+  if (!hookMounted) return null;
   if (!mounted) return <SendHook />;
   return (
     <ChatRoomContext.Provider value={room}>
@@ -121,6 +129,8 @@ declare global {
       /** A different tab/page load: no in-memory sends, an empty store. */
       freshTab: () => void;
       mount: (on: boolean) => void;
+      /** Leave the chat: unmount the transcript and the send hook. */
+      unmountAll: () => void;
       /** Another thread's sends in this tab (fills the send registry). */
       sendElsewhere: (count: number) => void;
       /** This tab queues a steer (the composer's steer path) and the server acknowledges it. */
@@ -155,6 +165,7 @@ window.fixture = {
     store().clearThread(THREAD);
   },
   mount: (on) => setMounted(on),
+  unmountAll: () => setHookMounted(false),
   sendElsewhere: (count) => {
     for (let i = 0; i < count; i++) {
       const id = `optimistic-other-${i}`;

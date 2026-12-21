@@ -8,9 +8,12 @@ import {
   parkLocalSendAsSteer,
   registerLocalSend,
   registerLocalSteer,
+  releaseLocalSteer,
   resetLocalSends,
+  confirmLocalSteer,
   sendAgeMs,
   settleParkedSend,
+  settleUnconvertedSend,
   steerEnterKey,
 } from "./local-send-registry";
 import { useThreadStreamStore } from "./thread-stream-store";
@@ -523,5 +526,57 @@ describe("TON-335 review v5: sender evidence, file-only time, failed sends", () 
     claimLocalSteerByText("th-1", "st-keep", "Keep", 1_050);
     settleParkedSend("optimistic-s");
     assert.equal(sendAgeMs(steerEnterKey("st-keep")!, 1_100), 100);
+  });
+});
+
+describe("TON-355: settling a send after the view is gone", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+    resetLocalSends();
+  });
+
+  it("settleUnconvertedSend releases a parked send the view never converted", () => {
+    registerLocalSend("th-1", "optimistic-a", "Follow up.", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-a");
+    settleUnconvertedSend("optimistic-a");
+    registerLocalSteer("th-1", "retry-1", "Follow up.", 1_300);
+    claimLocalSteerByText("th-1", "st-retry", "Follow up.", 1_320);
+    assert.equal(sendAgeMs(steerEnterKey("st-retry")!, 1_340), 40);
+  });
+
+  it("settleUnconvertedSend leaves a send the 409 fallback already converted", () => {
+    registerLocalSend("th-1", "optimistic-b", "Keep me.", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-b");
+    const localId = convertLocalSendToSteer("th-1", "optimistic-b", "Keep me.");
+    settleUnconvertedSend("optimistic-b");
+    confirmLocalSteer(localId, "st-fallback");
+    assert.equal(sendAgeMs(steerEnterKey("st-fallback")!, 1_060), 60);
+  });
+});
+
+describe("TON-355 L5a: the 409 fallback identity settles in the steer hook", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+    resetLocalSends();
+  });
+
+  it("a failed fallback releases its candidate, so a same-text retry matches alone", () => {
+    registerLocalSend("th-1", "optimistic-a", "Retry me", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-a");
+    const localId = convertLocalSendToSteer("th-1", "optimistic-a", "Retry me");
+    releaseLocalSteer(localId);
+    registerLocalSteer("th-1", "retry-1", "Retry me", 2_200);
+    claimLocalSteerByText("th-1", "st-retry", "Retry me", 2_230);
+    assert.equal(sendAgeMs(steerEnterKey("st-retry")!, 2_260), 60);
+    // An unrelated equal-text steer never takes the dead fallback.
+    claimLocalSteerByText("th-1", "st-other", "Retry me", 2_300);
+    assert.equal(sendAgeMs(steerEnterKey("st-other")!, 2_310), undefined);
+  });
+
+  it("releasing a steer that already has a server id keeps it", () => {
+    registerLocalSteer("th-1", "local-1", "Kept", 1_000);
+    confirmLocalSteer("local-1", "st-kept");
+    releaseLocalSteer("local-1");
+    assert.equal(sendAgeMs(steerEnterKey("st-kept")!, 1_050), 50);
   });
 });
