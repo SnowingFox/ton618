@@ -10,11 +10,13 @@ import { queryKeys } from "./query-key-factory";
  * Server-paged panel Issues list (TON-338). The tab shows each status group's count and first
  * page from one GET /api/issues/groups request; "Show more" fetches the next page by cursor.
  *
- * One mechanism keeps it consistent: a generation counter per panel query. Every refetch and
- * every "Show more" takes the next generation; a response (or error) whose generation is no
- * longer the latest is dropped. "Show more" waits while a refetch is in flight, and a refetch
- * re-reads exactly the rows currently shown, so a page never disappears and a stale page never
- * lands. Live changes are never patched by hand: events schedule one debounced refetch.
+ * Ordering rule: every response carries the generation it was asked under, and is dropped if a
+ * newer one exists. A whole-panel refetch bumps the query's generation; "Show more" bumps only
+ * its group's, so two groups expanding at once never cancel each other while a refetch still
+ * supersedes every group. Generation state lives on the query object, so it is freed with the
+ * query. "Show more" waits while a refetch is in flight, and a refetch re-reads exactly the rows
+ * shown. Live changes are never patched by hand: events schedule a refresh that never aborts a
+ * read in flight (a dirty flag runs one trailing refresh after it).
  */
 
 /** Panel query kinds under ["issues", kind, query]. */
@@ -25,25 +27,53 @@ export const PANEL_REFRESH_DEBOUNCE_MS = 400;
 /** Longest wait between the first queued event and its refetch, even while events keep coming. */
 export const PANEL_REFRESH_MAX_WAIT_MS = 1500;
 
-interface PendingRefresh {
+interface RefreshState {
   debounce?: ReturnType<typeof setTimeout>;
   maxWait?: ReturnType<typeof setTimeout>;
+  /** A refresh is reading now; new events only mark the panel dirty. */
+  running: boolean;
+  /** Events arrived while running: one more refresh after the current one completes. */
+  dirty: boolean;
 }
 
-const pendingRefresh = new WeakMap<QueryClient, PendingRefresh>();
+const refreshState = new WeakMap<QueryClient, RefreshState>();
 
-function clearPending(client: QueryClient): boolean {
-  const p = pendingRefresh.get(client);
-  if (!p) return false;
-  clearTimeout(p.debounce);
-  clearTimeout(p.maxWait);
-  pendingRefresh.delete(client);
-  return true;
+function stateOf(client: QueryClient): RefreshState {
+  let st = refreshState.get(client);
+  if (!st) refreshState.set(client, (st = { running: false, dirty: false }));
+  return st;
 }
 
+function clearTimers(st: RefreshState): void {
+  clearTimeout(st.debounce);
+  clearTimeout(st.maxWait);
+  st.debounce = st.maxWait = undefined;
+}
+
+/**
+ * Refetch the panel queries without aborting a read in flight (cancelRefetch: false): a slow
+ * response always reaches the screen. Events that arrived meanwhile run exactly one trailing
+ * refresh once it completes.
+ */
 function flushPanelRefresh(client: QueryClient): void {
-  clearPending(client);
-  void client.invalidateQueries({ queryKey: queryKeys.issues.all, predicate: isPanelIssueQuery });
+  const st = stateOf(client);
+  clearTimers(st);
+  if (st.running) {
+    st.dirty = true;
+    return;
+  }
+  st.running = true;
+  st.dirty = false;
+  void client
+    .invalidateQueries({ queryKey: queryKeys.issues.all, predicate: isPanelIssueQuery }, { cancelRefetch: false })
+    .catch(() => undefined)
+    .finally(() => {
+      st.running = false;
+      if (st.dirty) {
+        st.dirty = false;
+        flushPanelRefresh(client);
+      }
+    });
 }
 
 /**
@@ -52,11 +82,10 @@ function flushPanelRefresh(client: QueryClient): void {
  * first queued event, so a steady stream of events still refreshes the panel.
  */
 export function schedulePanelIssueRefresh(client: QueryClient): void {
-  const p = pendingRefresh.get(client) ?? {};
-  clearTimeout(p.debounce);
-  p.debounce = setTimeout(() => flushPanelRefresh(client), PANEL_REFRESH_DEBOUNCE_MS);
-  p.maxWait ??= setTimeout(() => flushPanelRefresh(client), PANEL_REFRESH_MAX_WAIT_MS);
-  pendingRefresh.set(client, p);
+  const st = stateOf(client);
+  clearTimeout(st.debounce);
+  st.debounce = setTimeout(() => flushPanelRefresh(client), PANEL_REFRESH_DEBOUNCE_MS);
+  st.maxWait ??= setTimeout(() => flushPanelRefresh(client), PANEL_REFRESH_MAX_WAIT_MS);
 }
 
 /**
@@ -64,7 +93,9 @@ export function schedulePanelIssueRefresh(client: QueryClient): void {
  * reset). Events that arrive afterwards queue a new one.
  */
 export function cancelPanelIssueRefresh(client: QueryClient): void {
-  clearPending(client);
+  const st = stateOf(client);
+  clearTimers(st);
+  st.dirty = false;
 }
 
 /** True for panel issue queries (counts, groups, flat), which refresh through the debounce. */
@@ -74,24 +105,54 @@ export function isPanelIssueQuery(q: { queryKey: readonly unknown[] }): boolean 
 
 /* ------------------------------ generations ------------------------------ */
 
-const generations = new WeakMap<QueryClient, Map<string, number>>();
-
-function genKey(key: readonly unknown[]): string {
-  return JSON.stringify(key);
+/** Generation state kept on the query object, so it is freed when the cache drops the query. */
+interface PanelGenerations {
+  /** Bumped by every whole-panel refetch; supersedes every group. */
+  refetch: number;
+  /** Bumped per group by its "Show more". */
+  groups: Map<string, number>;
 }
 
-/** Take the next generation of a panel query (every refetch and every "Show more" does). */
-export function nextPanelGeneration(client: QueryClient, key: readonly unknown[]): number {
-  let map = generations.get(client);
-  if (!map) generations.set(client, (map = new Map()));
-  const n = (map.get(genKey(key)) ?? 0) + 1;
-  map.set(genKey(key), n);
-  return n;
+const generationsByQuery = new WeakMap<object, PanelGenerations>();
+
+function generationsOf(client: QueryClient, key: readonly unknown[]): PanelGenerations | undefined {
+  const query = client.getQueryCache().find({ queryKey: key, exact: true });
+  if (!query) return undefined;
+  let g = generationsByQuery.get(query);
+  if (!g) generationsByQuery.set(query, (g = { refetch: 0, groups: new Map() }));
+  return g;
 }
 
-/** True while `gen` is still the latest generation of the query. */
-export function isCurrentPanelGeneration(client: QueryClient, key: readonly unknown[], gen: number): boolean {
-  return generations.get(client)?.get(genKey(key)) === gen;
+/** A request's place in the order: the refetch generation plus, for "Show more", its group's. */
+export interface PanelTicket {
+  refetch: number;
+  group?: string;
+  groupGen?: number;
+}
+
+/** Take the next refetch generation of a panel query (supersedes every group's "Show more"). */
+export function nextPanelRefetch(client: QueryClient, key: readonly unknown[]): PanelTicket {
+  const g = generationsOf(client, key);
+  if (!g) return { refetch: 0 };
+  g.refetch += 1;
+  return { refetch: g.refetch };
+}
+
+/** Take the next "Show more" generation of one group (other groups are untouched). */
+export function nextPanelGroupPage(client: QueryClient, key: readonly unknown[], group: string): PanelTicket {
+  const g = generationsOf(client, key);
+  if (!g) return { refetch: -1, group, groupGen: -1 };
+  const n = (g.groups.get(group) ?? 0) + 1;
+  g.groups.set(group, n);
+  return { refetch: g.refetch, group, groupGen: n };
+}
+
+/** True while no newer refetch, and no newer "Show more" of the same group, exists. */
+export function isCurrentPanelTicket(client: QueryClient, key: readonly unknown[], t: PanelTicket): boolean {
+  const g = client.getQueryCache().find({ queryKey: key, exact: true });
+  const gens = g ? generationsByQuery.get(g) : undefined;
+  if (!gens || gens.refetch !== t.refetch) return false;
+  return t.group === undefined || gens.groups.get(t.group) === t.groupGen;
 }
 
 /* --------------------------------- counts -------------------------------- */
@@ -129,7 +190,7 @@ export function fetchGroupWindows(
   opts: { initialWindows?: Partial<Record<IssueStatus, number>>; signal?: AbortSignal } = {},
 ): Promise<IssueGroups> {
   const key = queryKeys.issues.groups(query);
-  nextPanelGeneration(client, key);
+  nextPanelRefetch(client, key);
   const cached = client.getQueryData<IssueGroups>(key);
   return api.issueGroups(query, { windows: cached ? windowsOf(cached) : (opts.initialWindows ?? {}), signal: opts.signal });
 }
@@ -146,23 +207,23 @@ export async function showMoreInGroup(
   api: PanelApi,
   query: IssuePanelQuery,
   group: IssueStatus,
-  onStart?: (gen: number) => void,
+  onStart?: (ticket: PanelTicket) => void,
 ): Promise<ShowMoreResult> {
   const key = queryKeys.issues.groups(query);
   if (client.isFetching({ queryKey: key, exact: true }) > 0) return "busy";
   const after = client.getQueryData<IssueGroups>(key)?.groups.find((g) => g.status === group)?.nextCursor;
   if (!after) return "done";
-  const gen = nextPanelGeneration(client, key);
-  onStart?.(gen);
+  const ticket = nextPanelGroupPage(client, key, group);
+  onStart?.(ticket);
   try {
     const page = await api.issueGroupPage(query, group, after);
-    if (!isCurrentPanelGeneration(client, key, gen)) return "stale";
+    if (!isCurrentPanelTicket(client, key, ticket)) return "stale";
     client.setQueryData<IssueGroups>(key, (prev) =>
       prev ? { ...prev, groups: prev.groups.map((g) => (g.status === group ? appendTo(g, page.issues, page.nextCursor) : g)) } : prev,
     );
     return "appended";
   } catch (err) {
-    if (!isCurrentPanelGeneration(client, key, gen)) return "stale";
+    if (!isCurrentPanelTicket(client, key, ticket)) return "stale";
     throw err;
   }
 }
@@ -188,7 +249,7 @@ export async function fetchFlatList(
   opts: { initialRows?: number; signal?: AbortSignal } = {},
 ): Promise<IssueFlatList> {
   const key = queryKeys.issues.flat(query);
-  nextPanelGeneration(client, key);
+  nextPanelRefetch(client, key);
   const shown = client.getQueryData<IssueFlatList>(key)?.issues.length ?? opts.initialRows ?? 0;
   const page = await api.issueGroupPage(query, undefined, undefined, {
     limit: Math.min(500, Math.max(ISSUE_GROUP_PAGE_SIZE, shown)),
@@ -202,21 +263,21 @@ export async function showMoreInFlat(
   client: QueryClient,
   api: PanelApi,
   query: IssuePanelQuery,
-  onStart?: (gen: number) => void,
+  onStart?: (ticket: PanelTicket) => void,
 ): Promise<ShowMoreResult> {
   const key = queryKeys.issues.flat(query);
   if (client.isFetching({ queryKey: key, exact: true }) > 0) return "busy";
   const after = client.getQueryData<IssueFlatList>(key)?.nextCursor;
   if (!after) return "done";
-  const gen = nextPanelGeneration(client, key);
-  onStart?.(gen);
+  const ticket = nextPanelGroupPage(client, key, "flat");
+  onStart?.(ticket);
   try {
     const page = await api.issueGroupPage(query, undefined, after);
-    if (!isCurrentPanelGeneration(client, key, gen)) return "stale";
+    if (!isCurrentPanelTicket(client, key, ticket)) return "stale";
     client.setQueryData<IssueFlatList>(key, (prev) => (prev ? appendTo(prev, page.issues, page.nextCursor) : prev));
     return "appended";
   } catch (err) {
-    if (!isCurrentPanelGeneration(client, key, gen)) return "stale";
+    if (!isCurrentPanelTicket(client, key, ticket)) return "stale";
     throw err;
   }
 }
@@ -228,34 +289,45 @@ function isAbort(err: unknown): boolean {
   return err instanceof Error && (err.name === "AbortError" || err.name === "CancelledError");
 }
 
-/** "Show more" state, tied to the query and generation it belongs to. */
-interface MoreState<G> {
+/** "Show more" state of one group, tied to the query and the ticket it ran under. */
+interface MoreState {
   key: string;
-  gen: number;
-  group: G;
+  ticket: PanelTicket;
   status: "loading" | "failed";
 }
 
-/** The loading / failed group of the current query and generation (an old search's never shows). */
-function useMoreState<G>(client: QueryClient, key: readonly unknown[]) {
-  const [state, setState] = React.useState<MoreState<G> | null>(null);
-  const live =
-    state && state.key === genKey(key) && isCurrentPanelGeneration(client, key, state.gen) ? state : null;
+/**
+ * Per-group "Show more" loading / failed state. Each group has its own entry, so expanding two
+ * groups at once keeps both; an entry whose ticket is no longer current (a refetch, a new search)
+ * never shows.
+ */
+function useMoreState<G extends string>(client: QueryClient, key: readonly unknown[]) {
+  const [states, setStates] = React.useState<Partial<Record<G, MoreState>>>({});
+  const k = JSON.stringify(key);
+  const live = (g: G) => {
+    const st = states[g];
+    return st && st.key === k && isCurrentPanelTicket(client, key, st.ticket) ? st : undefined;
+  };
+  const settle = (group: G, ticket: PanelTicket, status: "failed" | null) =>
+    setStates((prev) => {
+      const cur = prev[group];
+      if (!cur || cur.key !== k || cur.ticket !== ticket) return prev;
+      const next = { ...prev };
+      if (status) next[group] = { ...cur, status };
+      else delete next[group];
+      return next;
+    });
   return {
-    loading: live?.status === "loading" ? live.group : null,
-    failed: live?.status === "failed" ? live.group : null,
-    run: (group: G, start: (onStart: (gen: number) => void) => Promise<ShowMoreResult>) => {
-      const k = genKey(key);
-      let gen = 0;
-      start((g) => {
-        gen = g;
-        setState({ key: k, gen: g, group, status: "loading" });
+    isLoading: (g: G) => live(g)?.status === "loading",
+    isFailed: (g: G) => live(g)?.status === "failed",
+    run: (group: G, start: (onStart: (t: PanelTicket) => void) => Promise<ShowMoreResult>) => {
+      let ticket: PanelTicket | undefined;
+      start((t) => {
+        ticket = t;
+        setStates((prev) => ({ ...prev, [group]: { key: k, ticket: t, status: "loading" } }));
       })
-        .then(() => setState((s) => (s && s.key === k && s.gen === gen ? null : s)))
-        .catch((err: unknown) => {
-          if (isAbort(err)) return setState((s) => (s && s.key === k && s.gen === gen ? null : s));
-          setState((s) => (s && s.key === k && s.gen === gen ? { ...s, status: "failed" } : s));
-        });
+        .then(() => ticket && settle(group, ticket, null))
+        .catch((err: unknown) => ticket && settle(group, ticket, isAbort(err) ? null : "failed"));
     },
   };
 }
@@ -268,10 +340,10 @@ export interface IssueGroupsState {
   /** The first load failed (nothing to show yet). */
   isError: boolean;
   refetch: () => void;
-  /** The group whose next page is loading. */
-  loadingMore: IssueStatus | null;
-  /** The group whose last "Show more" failed; showing it again retries. */
-  moreFailed: IssueStatus | null;
+  /** Whether this group's next page is loading. */
+  isLoadingMore: (group: IssueStatus) => boolean;
+  /** Whether this group's last "Show more" failed; showing it again retries. */
+  isMoreFailed: (group: IssueStatus) => boolean;
   /** Fetch and append the next page of one group. */
   showMore: (group: IssueStatus) => void;
 }
@@ -303,8 +375,8 @@ export function useIssueGroups(
     refreshing: result.isFetching,
     isError: result.isError && !result.data,
     refetch: () => void result.refetch(),
-    loadingMore: more.loading,
-    moreFailed: more.failed,
+    isLoadingMore: more.isLoading,
+    isMoreFailed: more.isFailed,
     showMore: (group) => more.run(group, (onStart) => showMoreInGroup(client, api, query, group, onStart)),
   };
 }
@@ -344,8 +416,8 @@ export function useIssueFlatList(
     refreshing: result.isFetching,
     isError: result.isError && !result.data,
     refetch: () => void result.refetch(),
-    loadingMore: more.loading === "flat",
-    moreFailed: more.failed === "flat",
+    loadingMore: more.isLoading("flat"),
+    moreFailed: more.isFailed("flat"),
     showMore: () => more.run("flat", (onStart) => showMoreInFlat(client, api, query, onStart)),
   };
 }

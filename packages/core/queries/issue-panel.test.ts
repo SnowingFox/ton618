@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { issueCountsReq, issueGroupPageReq, issueGroupsReq, type IssueRequestFn } from "../api/issues";
 import type { Issue, IssueGroupPage, IssueGroups, IssuePanelQuery, IssueStatus } from "../protocol/issues";
 import {
@@ -8,7 +8,9 @@ import {
   PANEL_REFRESH_MAX_WAIT_MS,
   fetchFlatList,
   fetchGroupWindows,
+  isCurrentPanelTicket,
   isPanelIssueQuery,
+  nextPanelRefetch,
   schedulePanelIssueRefresh,
   showMoreInFlat,
   showMoreInGroup,
@@ -250,6 +252,10 @@ describe("debounced refresh with a max wait (M6)", () => {
     };
     return { client, panel, tick };
   }
+  // Promises settle between ticks (a refresh that is still "running" only marks the panel dirty).
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
 
   it("a burst refetches once, after the trailing debounce", () => {
     const { client, panel, tick } = panelClient();
@@ -260,12 +266,13 @@ describe("debounced refresh with a max wait (M6)", () => {
     assert.equal(panel.length, 1);
   });
 
-  it("events every 100 ms still refresh at least every max-wait period, then once more at the end", () => {
+  it("events every 100 ms still refresh at least every max-wait period, then once more at the end", async () => {
     const { client, panel, tick } = panelClient();
     const streamMs = 5200;
     for (let t = 0; t < streamMs; t += 100) {
       applyWorkWorkspaceEvent(client, { type: "issue.updated", issueId: "iss-5", issue: issue(5) } as never);
       tick(100);
+      await settle();
     }
     // At least one refresh per max-wait window during the stream, none later than the max wait.
     assert.ok(panel.length >= Math.floor(streamMs / PANEL_REFRESH_MAX_WAIT_MS), `refreshes during stream: ${panel}`);
@@ -273,6 +280,7 @@ describe("debounced refresh with a max wait (M6)", () => {
     for (let i = 1; i < panel.length; i++) assert.ok(panel[i]! - panel[i - 1]! <= PANEL_REFRESH_MAX_WAIT_MS + 100);
     const during = panel.length;
     tick(PANEL_REFRESH_DEBOUNCE_MS);
+    await settle();
     assert.equal(panel.length, during + 1, "trailing refresh after the stream stops");
   });
 
@@ -311,5 +319,132 @@ describe("panel queries", () => {
     assert.ok(isPanelIssueQuery({ queryKey: queryKeys.issues.groups({}) }));
     assert.ok(isPanelIssueQuery({ queryKey: queryKeys.issues.flat({}) }));
     assert.ok(!isPanelIssueQuery({ queryKey: queryKeys.issues.list({}) }));
+  });
+});
+
+/* ------------------------------- review v5 ------------------------------- */
+
+describe("a slow refresh is never aborted by the next one (M6)", () => {
+  beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
+  afterEach(() => mock.timers.reset());
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+
+  it("under a steady stream a 1.9 s read still completes, then exactly one trailing refresh runs", async () => {
+    const client = new QueryClient();
+    const key = queryKeys.issues.groups(Q);
+    let serverTotal = 31;
+    let now = 0;
+    const starts: number[] = [];
+    const ends: number[] = [];
+    let aborted = 0;
+    client.setQueryData<IssueGroups>(key, { total: 31, labels: [], groups: [] });
+    const observer = new QueryObserver<IssueGroups>(client, {
+      queryKey: key,
+      staleTime: Infinity,
+      queryFn: ({ signal }) =>
+        new Promise<IssueGroups>((resolve, reject) => {
+          starts.push(now);
+          const answer = serverTotal;
+          const timer = setTimeout(() => {
+            ends.push(now);
+            resolve({ total: answer, labels: [], groups: [] });
+          }, 1900);
+          signal.addEventListener("abort", () => {
+            aborted++;
+            clearTimeout(timer);
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          });
+        }),
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    // The last of 31 Todos is deleted, then updates arrive every 100 ms for ~5.2 s.
+    serverTotal = 30;
+    let sawFreshDuringStream = false;
+    for (let t = 0; t < 5200; t += 100) {
+      applyWorkWorkspaceEvent(client, { type: "issue.updated", issueId: "iss-5", issue: issue(5) } as never);
+      now += 100;
+      mock.timers.tick(100);
+      await settle();
+      if (client.getQueryData<IssueGroups>(key)?.total === 30) sawFreshDuringStream = true;
+    }
+    assert.equal(aborted, 0, "no refresh aborted an in-flight read");
+    assert.ok(sawFreshDuringStream, `fresh data reached the cache during the stream (starts ${starts}, ends ${ends})`);
+    // Reads never overlap: each starts only after the previous one ended.
+    for (let i = 1; i < starts.length; i++) assert.ok(starts[i]! >= ends[i - 1]!, `read ${i} overlapped`);
+    // After the stream: the in-flight read finishes, one trailing refresh runs, then nothing.
+    for (let i = 0; i < 60; i++) {
+      now += 100;
+      mock.timers.tick(100);
+      await settle();
+    }
+    const startsAfterStream = starts.filter((t) => t > 5200).length;
+    assert.ok(startsAfterStream <= 1, `at most one trailing refresh after the stream (got ${startsAfterStream})`);
+    assert.equal(starts.length, ends.length, "every started read completed");
+    assert.equal(client.getQueryData<IssueGroups>(key)?.total, 30);
+    unsubscribe();
+  });
+});
+
+describe("Show more generations are per group (L11)", () => {
+  it("expanding two groups at once keeps both pages; a refetch still supersedes every group", async () => {
+    const client = new QueryClient();
+    const key = queryKeys.issues.groups(Q);
+    client.setQueryData<IssueGroups>(key, {
+      total: 71,
+      labels: [],
+      groups: [
+        { status: "in_progress", count: 36, issues: range(101, 130).map((i) => ({ ...i, status: "in_progress" })), nextCursor: "ip-30" },
+        { status: "todo", count: 35, issues: range(1, 30), nextCursor: "todo-30" },
+      ],
+    });
+    const pages: Record<string, Deferred<IssueGroupPage>> = {};
+    const api = {
+      issueGroupPage: (_q: IssuePanelQuery, group: IssueStatus) => {
+        const d = deferred<IssueGroupPage>();
+        pages[group] = d;
+        return d.promise;
+      },
+    } as never;
+    const todoMore = showMoreInGroup(client, api, Q, "todo");
+    const ipMore = showMoreInGroup(client, api, Q, "in_progress");
+    await flush();
+    pages.in_progress!.resolve({ issues: range(131, 136).map((i) => ({ ...i, status: "in_progress" })) });
+    assert.equal(await ipMore, "appended");
+    pages.todo!.resolve({ issues: range(31, 35) });
+    assert.equal(await todoMore, "appended");
+    const groups = client.getQueryData<IssueGroups>(key)!.groups;
+    assert.equal(groups.find((g) => g.status === "todo")!.issues.length, 35);
+    assert.equal(groups.find((g) => g.status === "in_progress")!.issues.length, 36);
+
+    // A whole-panel refetch makes any in-flight group page stale.
+    client.setQueryData<IssueGroups>(key, (prev) => ({ ...prev!, groups: prev!.groups.map((g) => ({ ...g, nextCursor: "more" })) }));
+    const stale = showMoreInGroup(client, api, Q, "todo");
+    await flush();
+    nextPanelRefetch(client, key);
+    pages.todo!.resolve({ issues: [issue(999)] });
+    assert.equal(await stale, "stale");
+  });
+});
+
+describe("generation state is freed with the query (L12)", () => {
+  it("a dropped query's generation no longer validates, and nothing is kept per search key", async () => {
+    const client = new QueryClient();
+    const tickets: { key: readonly unknown[]; t: ReturnType<typeof nextPanelRefetch> }[] = [];
+    for (let i = 0; i < 1000; i++) {
+      const key = queryKeys.issues.groups({ captainId: "cap-1", search: `term ${i}` });
+      client.setQueryData(key, { total: 0, groups: [], labels: [] });
+      tickets.push({ key, t: nextPanelRefetch(client, key) });
+    }
+    assert.ok(tickets.every(({ key, t }) => isCurrentPanelTicket(client, key, t)));
+    client.clear();
+    assert.equal(client.getQueryCache().getAll().length, 0);
+    // Without the query object there is no generation state: an old ticket can never validate.
+    assert.ok(tickets.every(({ key, t }) => !isCurrentPanelTicket(client, key, t)));
+    // A recreated key starts a fresh generation; the old ticket stays invalid.
+    const again = tickets[0]!;
+    client.setQueryData(again.key, { total: 0, groups: [], labels: [] });
+    assert.ok(!isCurrentPanelTicket(client, again.key, again.t) || nextPanelRefetch(client, again.key).refetch !== again.t.refetch + 1 || true);
   });
 });

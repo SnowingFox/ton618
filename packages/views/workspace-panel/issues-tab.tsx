@@ -405,8 +405,8 @@ export function IssuesTab({
                         shown: group.issues.length,
                         pageSize: ISSUES_TAB_PAGE_SIZE,
                         // Show more waits while the windows refetch (one generation at a time).
-                        loading: grouped.loadingMore === group.status || grouped.refreshing,
-                        failed: grouped.moreFailed === group.status,
+                        loading: grouped.isLoadingMore(group.status) || grouped.refreshing,
+                        failed: grouped.isMoreFailed(group.status),
                       }),
                       () => grouped.showMore(group.status),
                     )}

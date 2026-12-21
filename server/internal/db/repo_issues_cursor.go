@@ -42,11 +42,13 @@ func DecodeIssueCursor(token string) (IssueCursor, error) {
 	if err != nil {
 		return IssueCursor{}, fmt.Errorf("invalid cursor")
 	}
-	n, err := strconv.Atoi(parts[1])
+	// issues.number is an INTEGER: a number outside int32 can't name a row and the driver
+	// can't encode it, so it is a malformed cursor (400), not a database error.
+	n, err := strconv.ParseInt(parts[1], 10, 32)
 	if err != nil {
 		return IssueCursor{}, fmt.Errorf("invalid cursor")
 	}
-	return IssueCursor{CreatedAt: at, Number: n, ID: parts[2]}, nil
+	return IssueCursor{CreatedAt: at, Number: int(n), ID: parts[2]}, nil
 }
 
 // issueAfterCursorSQL matches rows that sort after c in the list order.

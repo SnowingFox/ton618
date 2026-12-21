@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -150,7 +151,8 @@ func TestIssuePanelMalformedCursorIs400(t *testing.T) {
 	ws := f.teamWS.ID
 	cap := f.thread("workspace", true)
 	good := "/api/issues?paged=true&captainId=" + cap.ID + "&group=todo&limit=30"
-	for _, bad := range []string{"%21%21%21", "bm90LWEtY3Vyc29y", "MjAyNi0xMi0yMVQxNjo1Nzo0Mi4wNDY2", "fHw", "MjAyNi0xMi0yMVQxNjo1Nzo0Mlp8eHx5"} {
+	overflow := base64.RawURLEncoding.EncodeToString([]byte("2026-12-21T16:57:42Z|2147483648|abc"))
+	for _, bad := range []string{"%21%21%21", "bm90LWEtY3Vyc29y", "MjAyNi0xMi0yMVQxNjo1Nzo0Mi4wNDY2", "fHw", "MjAyNi0xMi0yMVQxNjo1Nzo0Mlp8eHx5", overflow} {
 		for _, path := range []string{good, "/api/issues/groups?captainId=" + cap.ID, "/api/issues/counts?captainId=" + cap.ID} {
 			rec := f.do(f.creatorTok, ws, http.MethodGet, path+"&after="+bad, nil)
 			if rec.Code != http.StatusBadRequest {
