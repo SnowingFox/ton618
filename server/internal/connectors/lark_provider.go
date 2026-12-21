@@ -87,6 +87,14 @@ func (p *larkProvider) Run(ctx context.Context, c protocol.Connector, bot ChatBo
 		OnReady:        hooks.OnReady,
 		OnReconnecting: hooks.OnReconnecting,
 		OnError:        hooks.OnError,
+		OnMembershipChanged: func() {
+			if p.m.deps.Broadcaster != nil {
+				p.m.deps.Broadcaster.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+					WorkspaceID: c.WorkspaceID,
+					Type:        protocol.ConnectorsUpdatedEvent,
+				})
+			}
+		},
 	})
 	return stream.Start(ctx)
 }

@@ -14,7 +14,6 @@ import (
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
 	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
-	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher"
 	larkcontact "github.com/larksuite/oapi-sdk-go/v3/service/contact/v3"
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
@@ -59,9 +58,10 @@ type LarkStream interface {
 
 // LarkStreamHooks receives long-connection lifecycle callbacks.
 type LarkStreamHooks struct {
-	OnReady        func()
-	OnReconnecting func()
-	OnError        func(error)
+	OnReady             func()
+	OnReconnecting      func()
+	OnError             func(error)
+	OnMembershipChanged func()
 }
 
 // LarkStreamFactory opens a long connection that calls onMessage for each im.message.receive_v1 event.
@@ -384,25 +384,12 @@ func (a *sdkLarkAPI) UserName(ctx context.Context, openID string) (string, error
 	return p.Name, err
 }
 
-// newLarkEventDispatcher routes the events a QR-created app is subscribed to. Reactions arrive
-// because the app may add the "Typing" reaction (im:message.reactions:write_only); they carry
-// nothing the connector uses, so they get no-op handlers instead of the SDK logging
-// "not found handler" for every one.
-func newLarkEventDispatcher(onMessage func(context.Context, *larkim.P2MessageReceiveV1) error) *dispatcher.EventDispatcher {
-	handler := dispatcher.NewEventDispatcher("", "").
-		OnP2MessageReceiveV1(onMessage).
-		OnP2MessageReactionCreatedV1(func(context.Context, *larkim.P2MessageReactionCreatedV1) error { return nil }).
-		OnP2MessageReactionDeletedV1(func(context.Context, *larkim.P2MessageReactionDeletedV1) error { return nil })
-	handler.Config.Logger = quietLarkLogger{}
-	return handler
-}
-
 type sdkLarkStream struct {
 	client *larkws.Client
 }
 
 func newSDKLarkStream(cfg protocol.LarkConnectorConfig, onMessage func(context.Context, *larkim.P2MessageReceiveV1) error, hooks LarkStreamHooks) LarkStream {
-	handler := newLarkEventDispatcher(onMessage)
+	handler := newLarkEventDispatcher(onMessage, hooks.OnMembershipChanged)
 	opts := []larkws.ClientOption{
 		larkws.WithEventHandler(handler),
 		larkws.WithDomain(LarkBaseURL(cfg.Domain)),
