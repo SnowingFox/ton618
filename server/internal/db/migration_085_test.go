@@ -2,10 +2,14 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -238,4 +242,250 @@ func TestMigration085MultipleOpenOutcomes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMixedVersionKickoffClaimUniqueness verifies M2 across old (503d3e83) and new writers:
+// a kickoff command (captain_id, kickoff_turn_id, kickoff_steer_id) can be claimed by at most one
+// non-dismissed outcome regardless of writer order, with matching started_from_chat Activity.
+func TestMixedVersionKickoffClaimUniqueness(t *testing.T) {
+	ctx := context.Background()
+	d, _ := openIsolatedMigrationDB(t)
+	if err := d.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SeedLocalDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate 503d3e83 LatestOutcomeKickoff (excludes 'proposed', so it can pick an already-proposed kickoff).
+	oldLookupKickoff := func(captainID string) (*OutcomeKickoff, error) {
+		var k OutcomeKickoff
+		err := d.pool.QueryRow(ctx, `
+			SELECT t.thread_id, t.id, '', t.started_at
+			FROM turns t
+			WHERE t.thread_id = $1 AND t.intent = $2
+				AND NOT EXISTS (
+					SELECT 1 FROM outcomes o WHERE o.captain_id = $1 AND o.kickoff_turn_id = t.id
+						AND o.kickoff_steer_id = '' AND o.status NOT IN ('proposed', 'dismissed'))
+			ORDER BY t.started_at DESC LIMIT 1`,
+			captainID, string(protocol.TurnIntentOutcomeNew)).Scan(&k.ThreadID, &k.TurnID, &k.SteerID, &k.At)
+		if err != nil {
+			return nil, err
+		}
+		return &k, nil
+	}
+
+	// Simulate 503d3e83 CreateOutcome with an externally selected kickoff (repo_outcome_create.go:177-189).
+	oldCreateProposal := func(captainID string, k *OutcomeKickoff) (string, error) {
+		tx, err := d.pool.Begin(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		code, num, err := nextOutcomeCode(ctx, tx, DefaultWorkspaceID)
+		if err != nil {
+			return "", err
+		}
+		id := uuid.NewString()
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, metric, status)
+			VALUES ($1, $2, $3, $4, $5, 'Old', 'Old metric', 'proposed')`,
+			id, DefaultWorkspaceID, captainID, code, num); err != nil {
+			return "", err
+		}
+		if k != nil && k.ThreadID != "" && k.TurnID != "" {
+			if _, err := tx.Exec(ctx, `UPDATE outcomes SET kickoff_thread_id = $2, kickoff_turn_id = $3, kickoff_steer_id = $4 WHERE id = $1`,
+				id, k.ThreadID, k.TurnID, k.SteerID); err != nil {
+				return "", err
+			}
+			raw, _ := json.Marshal(map[string]any{"threadId": k.ThreadID, "turnId": k.TurnID, "steerId": k.SteerID})
+			if _, err := tx.Exec(ctx, `INSERT INTO outcome_events (id, outcome_id, workspace_id, kind, actor_kind, actor_id,
+				actor_name, summary, data, created_at) VALUES ($1,$2,$3,'started_from_chat','user','','','',$4,$5)`,
+				uuid.NewString(), id, DefaultWorkspaceID, raw, k.At); err != nil {
+				return "", err
+			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO outcome_requests (id, outcome_id, workspace_id, kind, state)
+			VALUES ($1, $2, $3, 'approve', 'pending')`, uuid.NewString(), id, DefaultWorkspaceID); err != nil {
+			return "", err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+
+	assertInvariants := func(t *testing.T, captainID string, wantClaimed int) {
+		t.Helper()
+		var totalClaims, distinctClaims int
+		if err := d.pool.QueryRow(ctx, `
+			SELECT COUNT(*), COUNT(DISTINCT (kickoff_turn_id, kickoff_steer_id))
+			FROM outcomes
+			WHERE captain_id = $1 AND kickoff_turn_id <> '' AND status <> 'dismissed'`, captainID).
+			Scan(&totalClaims, &distinctClaims); err != nil {
+			t.Fatal(err)
+		}
+		if totalClaims != distinctClaims || totalClaims != wantClaimed {
+			t.Fatalf("M2 invariant broken: totalClaims=%d distinctClaims=%d want=%d", totalClaims, distinctClaims, wantClaimed)
+		}
+		// Every claimed non-dismissed outcome has exactly 1 matching started_from_chat event;
+		// no unclaimed outcome has a started_from_chat event.
+		var mismatched int
+		if err := d.pool.QueryRow(ctx, `
+			SELECT COUNT(*) FROM outcomes o
+			WHERE o.captain_id = $1 AND o.status <> 'dismissed'
+			  AND (
+				(o.kickoff_turn_id <> '' AND (
+					SELECT COUNT(*) FROM outcome_events e
+					WHERE e.outcome_id = o.id AND e.kind = 'started_from_chat'
+					  AND e.data->>'turnId' = o.kickoff_turn_id
+					  AND COALESCE(e.data->>'steerId', '') = o.kickoff_steer_id
+				) <> 1)
+				OR (o.kickoff_turn_id = '' AND EXISTS (
+					SELECT 1 FROM outcome_events e WHERE e.outcome_id = o.id AND e.kind = 'started_from_chat'
+				))
+			  )`, captainID).Scan(&mismatched); err != nil {
+			t.Fatal(err)
+		}
+		if mismatched != 0 {
+			t.Fatalf("M2: %d outcomes have mismatched started_from_chat Activity rows", mismatched)
+		}
+	}
+
+	mkCaptainWithKickoffs := func(t *testing.T, n int) (string, []string) {
+		t.Helper()
+		capTh, err := d.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: DefaultWorkspaceID, TargetID: DefaultLocalTargetID, Title: "Cap-" + uuid.NewString()[:6],
+			Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kids []string
+		for i := 0; i < n; i++ {
+			tr, err := d.CreateTurn(ctx, protocol.TurnRecord{
+				ThreadID: capTh.ID, UserID: DefaultUserID, UserMessage: "New outcome: goal",
+				Intent: protocol.TurnIntentOutcomeNew, Status: protocol.TurnStatusCompleted,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			kids = append(kids, tr.ID)
+			time.Sleep(15 * time.Millisecond)
+		}
+		return capTh.ID, kids
+	}
+
+	t.Run("new_first_then_old_two_commands", func(t *testing.T) {
+		capID, _ := mkCaptainWithKickoffs(t, 2)
+		if _, err := d.CreateOutcome(ctx, NewOutcome{
+			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 1", Direction: "lower",
+			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+		}); err != nil {
+			t.Fatalf("new writer first: %v", err)
+		}
+		staleK, err := oldLookupKickoff(capID)
+		if err != nil || staleK == nil {
+			t.Fatalf("old lookup: %v %v", staleK, err)
+		}
+		if _, err := oldCreateProposal(capID, staleK); !isUniqueViolation(err) {
+			t.Fatalf("M2: old writer stealing proposed kickoff must fail with unique violation, got %v", err)
+		}
+		assertInvariants(t, capID, 1)
+	})
+
+	t.Run("old_first_then_new_two_commands", func(t *testing.T) {
+		capID, _ := mkCaptainWithKickoffs(t, 2)
+		k, err := oldLookupKickoff(capID)
+		if err != nil || k == nil {
+			t.Fatalf("old lookup: %v %v", k, err)
+		}
+		if _, err := oldCreateProposal(capID, k); err != nil {
+			t.Fatalf("old writer first: %v", err)
+		}
+		if _, err := d.CreateOutcome(ctx, NewOutcome{
+			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 2", Direction: "lower",
+			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+		}); err != nil {
+			t.Fatalf("new writer second: %v", err)
+		}
+		assertInvariants(t, capID, 2)
+	})
+
+	t.Run("new_first_then_old_one_command", func(t *testing.T) {
+		capID, _ := mkCaptainWithKickoffs(t, 1)
+		if _, err := d.CreateOutcome(ctx, NewOutcome{
+			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 1", Direction: "lower",
+			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		staleK, err := oldLookupKickoff(capID)
+		if err != nil || staleK == nil {
+			t.Fatalf("old lookup: %v %v", staleK, err)
+		}
+		if _, err := oldCreateProposal(capID, staleK); !isUniqueViolation(err) {
+			t.Fatalf("M2: old writer reusing sole kickoff must fail with unique violation, got %v", err)
+		}
+		assertInvariants(t, capID, 1)
+	})
+
+	t.Run("old_first_then_new_one_command", func(t *testing.T) {
+		capID, _ := mkCaptainWithKickoffs(t, 1)
+		k, err := oldLookupKickoff(capID)
+		if err != nil || k == nil {
+			t.Fatalf("old lookup: %v %v", k, err)
+		}
+		if _, err := oldCreateProposal(capID, k); err != nil {
+			t.Fatal(err)
+		}
+		o2, err := d.CreateOutcome(ctx, NewOutcome{
+			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "New 2", Direction: "lower",
+			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o2.Outcome.KickoffTurnID != "" {
+			t.Fatalf("M2: new writer must not reuse sole claimed kickoff, got %s", o2.Outcome.KickoffTurnID)
+		}
+		assertInvariants(t, capID, 1)
+	})
+
+	t.Run("dismiss_releases_kickoff_and_reopen_guard_blocks_duplicate", func(t *testing.T) {
+		capID, kids := mkCaptainWithKickoffs(t, 1)
+		o1, err := d.CreateOutcome(ctx, NewOutcome{
+			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "First", Direction: "lower",
+			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+		})
+		if err != nil || o1.Outcome.KickoffTurnID != kids[0] {
+			t.Fatalf("first claim: %+v %v", o1.Outcome, err)
+		}
+		dismissed := protocol.OutcomeDismissed
+		if _, err := d.DecideOutcomeTransition(ctx, DecideOutcomeTransitionInput{
+			OutcomeID:       o1.Outcome.ID,
+			AllowedStatuses: []protocol.OutcomeStatus{protocol.OutcomeProposed},
+			RequestID:       o1.Outcome.PendingApproval.ID,
+			RequestKinds:    []string{"approve", "track"},
+			CancelKinds:     []string{"approve", "track", "budget"},
+			Accept:          false,
+			Update:          OutcomeUpdate{Status: &dismissed},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Dismissed outcome released the kickoff; replacement proposal claims it cleanly.
+		o2, err := d.CreateOutcome(ctx, NewOutcome{
+			WorkspaceID: DefaultWorkspaceID, CaptainID: capID, Metric: "Replacement", Direction: "lower",
+			Status: protocol.OutcomeProposed, ClaimLatestKickoff: true,
+		})
+		if err != nil || o2.Outcome.KickoffTurnID != kids[0] {
+			t.Fatalf("replacement claim: %+v %v", o2.Outcome, err)
+		}
+		// Reopening o1 while o2 owns the kickoff must fail cleanly.
+		scoping := protocol.OutcomeScoping
+		if err := d.UpdateOutcome(ctx, o1.Outcome.ID, OutcomeUpdate{Status: &scoping}); !isUniqueViolation(err) {
+			t.Fatalf("reopening dismissed outcome with claimed kickoff must fail with unique violation, got %v", err)
+		}
+		assertInvariants(t, capID, 1)
+	})
 }

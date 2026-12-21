@@ -243,6 +243,8 @@ export const workflowClientMethods = {
             captainId: params.captainId,
             status: params.status,
             startedBy: params.startedBy,
+            kickoffTurnId: params.kickoffTurnId,
+            kickoffSteerId: params.kickoffSteerId,
             limit: params.limit,
           }
         : undefined,

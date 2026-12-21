@@ -315,6 +315,9 @@ export interface ListOutcomesParams {
   status?: OutcomeStatus | "open" | "active" | "closed" | "all";
   /** mine = started by me; others = started by someone else. */
   startedBy?: "mine" | "others";
+  /** Filter by the kickoff chat turn (and optional steer) that started an outcome. */
+  kickoffTurnId?: string;
+  kickoffSteerId?: string;
   limit?: number;
 }
 

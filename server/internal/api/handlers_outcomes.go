@@ -164,6 +164,11 @@ func (s *Server) handleListOutcomes(w http.ResponseWriter, r *http.Request) {
 	case "others":
 		f.NotCreatedByID = s.callerUserID(r)
 	}
+	if kt := strings.TrimSpace(q.Get("kickoffTurnId")); kt != "" {
+		f.HasKickoffFilter = true
+		f.KickoffTurnID = kt
+		f.KickoffSteerID = strings.TrimSpace(q.Get("kickoffSteerId"))
+	}
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil {
 			f.Limit = n

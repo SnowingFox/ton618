@@ -49,7 +49,11 @@ type OutcomeFilter struct {
 	// CreatedByID / NotCreatedByID: "Started by you" / "by others".
 	CreatedByID    string
 	NotCreatedByID string
-	Limit          int
+	// HasKickoffFilter matches outcomes linked to a specific chat command turn (and optional steer).
+	HasKickoffFilter bool
+	KickoffTurnID    string
+	KickoffSteerID   string
+	Limit            int
 }
 
 // NewOutcome is what CreateOutcome stores.
@@ -263,6 +267,10 @@ func (d *DB) ListOutcomes(ctx context.Context, f OutcomeFilter) ([]OutcomeState,
 	}
 	if f.NotCreatedByID != "" {
 		add("o.created_by_id <> $%d", f.NotCreatedByID)
+	}
+	if f.HasKickoffFilter {
+		add("o.kickoff_turn_id = $%d", f.KickoffTurnID)
+		add("o.kickoff_steer_id = $%d", f.KickoffSteerID)
 	}
 	limitSQL := ""
 	if uncapped {

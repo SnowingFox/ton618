@@ -14,6 +14,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { CaptainsCanvas } from "../outcomes/captains-page";
 import { needsYouItems } from "../thread/needs-you-ask-model";
+import { OutcomeCommandStatus } from "../thread/outcome-command";
 import { OutcomesSummaryRow, OutcomesTab, outcomeDecisions, useOutcomeDecisions } from "./outcomes-tab";
 
 const PLATFORM: PlatformAdapter = {
@@ -293,6 +294,69 @@ describe("L1: panel and Needs you fetch active outcomes separately from closed h
 
     const decisionsHtml = wrap(<DecisionsProbe captainId="cap-1" />);
     expect(decisionsHtml).toContain("OC-1:paused");
+  });
+
+  test("OutcomeCommandStatus finds linked running goal at row 101 via active list and retains link when closed via kickoff lookup", () => {
+    const client = createDefaultQueryClient();
+    const newer100 = Array.from({ length: 100 }, (_, i) =>
+      makeOutcome({ id: `r-${i}`, code: `OC-${i + 2}`, metric: `Other ${i}`, status: "running" }),
+    );
+    const oldestLinked = makeOutcome({
+      id: "oc-1",
+      code: "OC-1",
+      metric: "CI p90",
+      status: "running",
+      kickoffThreadId: "cap-1",
+      kickoffTurnId: "turn-kick-1",
+    });
+
+    // status=all only has the 100 newer rows (OC-1 fell off row 100), while status=active has all 101.
+    client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "all" }), newer100);
+    client.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "active" }), [...newer100, oldestLinked]);
+
+    const wrap = (node: React.ReactElement) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+            <WebNavigationProvider>
+              <TooltipProvider>{node}</TooltipProvider>
+            </WebNavigationProvider>
+          </CoreProvider>
+        </MemoryRouter>,
+      );
+
+    const activeHtml = wrap(
+      <OutcomeCommandStatus captainId="cap-1" captainName="Ops" turnId="turn-kick-1" />,
+    );
+    expect(activeHtml).toContain("Tracking");
+    expect(activeHtml).toContain("OC-1");
+    expect(activeHtml).not.toContain("will research and propose");
+
+    // Once OC-1 closes, it leaves status=active and is beyond row 100 of status=all,
+    // so OutcomeCommandStatus falls back to the kickoffTurnId lookup and keeps the link.
+    const closedLinked = makeOutcome({ ...oldestLinked, status: "completed" });
+    const clientClosed = createDefaultQueryClient();
+    clientClosed.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "all" }), newer100);
+    clientClosed.setQueryData(queryKeys.outcomes.list({ captainId: "cap-1", status: "active" }), newer100);
+    clientClosed.setQueryData(
+      queryKeys.outcomes.list({ captainId: "cap-1", status: "all", kickoffTurnId: "turn-kick-1", kickoffSteerId: "" }),
+      [closedLinked],
+    );
+
+    const closedHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <CoreProvider platform={PLATFORM} queryClient={clientClosed} autoConnectWorkspaceEvents={false}>
+          <WebNavigationProvider>
+            <TooltipProvider>
+              <OutcomeCommandStatus captainId="cap-1" captainName="Ops" turnId="turn-kick-1" />
+            </TooltipProvider>
+          </WebNavigationProvider>
+        </CoreProvider>
+      </MemoryRouter>,
+    );
+    expect(closedHtml).toContain("Tracking");
+    expect(closedHtml).toContain("OC-1");
+    expect(closedHtml).not.toContain("will research and propose");
   });
 });
 

@@ -627,4 +627,74 @@ func TestOutcomesListAndPreambleDoNotDropActiveOrPausedBehindHistory(t *testing.
 			t.Fatalf("L1: listOutcomesForBot must place paused_budget first, got %s (%s)", botList[0].ID, botList[0].Status)
 		}
 	})
+
+	t.Run("kickoff_filter_finds_goal_beyond_row_100_active_and_closed", func(t *testing.T) {
+		cap3 := f.thread("workspace", true)
+		kickTurn, err := f.store.CreateTurn(ctx, protocol.TurnRecord{
+			ThreadID: cap3.ID, UserID: f.creator.ID, UserMessage: "New outcome: old kickoff goal",
+			Intent: protocol.TurnIntentOutcomeNew, Status: protocol.TurnStatusCompleted,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stLinked, err := f.store.CreateOutcome(actorCtx, db.NewOutcome{
+			WorkspaceID: ws, CaptainID: cap3.ID, Metric: "Old linked CI", Direction: "lower",
+			Status: protocol.OutcomeScoping,
+			Kickoff: &db.OutcomeKickoff{
+				ThreadID: cap3.ID, TurnID: kickTurn.ID, SteerID: "", At: time.Now().UTC().Add(-3 * time.Hour),
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Pool().Exec(ctx, `
+			UPDATE outcomes SET status = 'running', updated_at = NOW() - interval '3 hours' WHERE id = $1`, stLinked.Outcome.ID); err != nil {
+			t.Fatal(err)
+		}
+		// 100 newer running outcomes push stLinked to position 101 in status=all.
+		if _, err := f.store.Pool().Exec(ctx, `
+			INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, metric, status, updated_at)
+			SELECT 'k101-' || g, $1, $2, 'OC-' || (3000 + g), 3000 + g, 'Newer ' || g, 'Newer ' || g, 'running',
+				NOW() + (g * interval '1 second')
+			FROM generate_series(1, 100) g`, ws, cap3.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		// Kickoff lookup finds stLinked even beyond row 100 while running.
+		recKick := f.do(f.creatorTok, ws, "GET", "/api/outcomes?captainId="+cap3.ID+"&status=all&kickoffTurnId="+kickTurn.ID, nil)
+		if recKick.Code != http.StatusOK {
+			t.Fatalf("kickoff lookup running: %d %s", recKick.Code, recKick.Body)
+		}
+		var found []protocol.Outcome
+		_ = json.Unmarshal(recKick.Body.Bytes(), &found)
+		if len(found) != 1 || found[0].ID != stLinked.Outcome.ID {
+			t.Fatalf("L1: kickoffTurnId lookup while running beyond row 100 returned %d outcomes (want [%s])", len(found), stLinked.Outcome.ID)
+		}
+		// Non-matching steerId must return empty (turn bubble vs steer bubble stay separate).
+		recSteer := f.do(f.creatorTok, ws, "GET", "/api/outcomes?captainId="+cap3.ID+"&status=all&kickoffTurnId="+kickTurn.ID+"&kickoffSteerId=steer-x", nil)
+		var steerFound []protocol.Outcome
+		_ = json.Unmarshal(recSteer.Body.Bytes(), &steerFound)
+		if len(steerFound) != 0 {
+			t.Fatalf("L1: mismatched kickoffSteerId returned %d outcomes, want 0", len(steerFound))
+		}
+
+		// After stLinked closes and 100 newer completed outcomes exist, kickoff lookup STILL finds it.
+		if _, err := f.store.Pool().Exec(ctx, `
+			UPDATE outcomes SET status = 'completed', closed_at = NOW(), updated_at = NOW() - interval '4 hours' WHERE id = $1`, stLinked.Outcome.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Pool().Exec(ctx, `
+			INSERT INTO outcomes (id, workspace_id, captain_id, code, number, title, metric, status, updated_at, closed_at)
+			SELECT 'kdone-' || g, $1, $2, 'OC-' || (4000 + g), 4000 + g, 'Closed ' || g, 'Closed ' || g, 'completed',
+				NOW() + (g * interval '1 second'), NOW()
+			FROM generate_series(1, 100) g`, ws, cap3.ID); err != nil {
+			t.Fatal(err)
+		}
+		recClosed := f.do(f.creatorTok, ws, "GET", "/api/outcomes?captainId="+cap3.ID+"&status=all&kickoffTurnId="+kickTurn.ID, nil)
+		var closedFound []protocol.Outcome
+		_ = json.Unmarshal(recClosed.Body.Bytes(), &closedFound)
+		if len(closedFound) != 1 || closedFound[0].ID != stLinked.Outcome.ID {
+			t.Fatalf("L1: kickoffTurnId lookup after closing beyond row 100 returned %d outcomes (want [%s])", len(closedFound), stLinked.Outcome.ID)
+		}
+	})
 }
