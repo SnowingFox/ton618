@@ -12,6 +12,7 @@ import {
   unpairedReplies,
 } from "./crew-update-model";
 import { CrewUpdateRow } from "./crew-update-row";
+import { CrewSteerLabelsContext } from "./crew-steer-labels";
 import type { InboundMessage } from "./inbound-message-model";
 import type { TurnSegment } from "./transcript-model";
 
@@ -38,28 +39,30 @@ function narrationText(segments: readonly TurnSegment[], last: string): string {
     .join("\n\n");
 }
 
-/** Whether a captain turn draws as a crew update line (conservative, see crew-update-decision). */
-export function useCrewUpdateDecision(args: {
+/**
+ * How TurnView draws crew traffic in the captain chat (TON-349): whether the turn is one update
+ * line (conservative, see crew-update-decision), and the Needs captain / Answered label of each
+ * crew steer when the turn keeps its full view (L3).
+ */
+export function useCrewTurnView(args: {
   room: ChatRoom | null;
   inbound: InboundMessage | null;
   turn: TurnRecord;
   segments: readonly TurnSegment[];
+  blocks: readonly ChatBlock[];
   chronological: boolean;
   hasSetupView: boolean;
-}): CrewUpdateDecision {
-  const { room, inbound, turn, segments, chronological, hasSetupView } = args;
-  return React.useMemo(
+}): { decision: CrewUpdateDecision; steerLabels: ReturnType<typeof crewSteerLabels> | null } {
+  const { room, inbound, turn, segments, blocks, chronological, hasSetupView } = args;
+  const decision = React.useMemo(
     () => decideCrewUpdate({ roomPresent: Boolean(room), inbound, turn, segments, chronological, hasSetupView }),
     [room, inbound, turn, segments, chronological, hasSetupView],
   );
-}
-
-/** Needs captain / Answered per crew steer of a full turn in the captain chat (TON-349 L3). */
-export function useCrewSteerLabelMap(room: ChatRoom | null, segments: readonly TurnSegment[], blocks: readonly ChatBlock[]) {
-  return React.useMemo(
-    () => (room ? crewSteerLabels(segments, collectCrewReplies(blocks)) : null),
-    [room, segments, blocks],
+  const steerLabels = React.useMemo(
+    () => (room && !decision.draw ? crewSteerLabels(segments, collectCrewReplies(blocks)) : null),
+    [room, decision.draw, segments, blocks],
   );
+  return { decision, steerLabels };
 }
 
 /**
@@ -131,4 +134,9 @@ export function CrewUpdateTurn({
       )}
     </article>
   );
+}
+
+/** Provides the crew steer labels of one full turn to its steer rows (TON-349 L3). */
+export function CrewSteerLabels({ labels, children }: { labels: ReturnType<typeof crewSteerLabels> | null; children: React.ReactNode }) {
+  return <CrewSteerLabelsContext.Provider value={labels}>{children}</CrewSteerLabelsContext.Provider>;
 }
