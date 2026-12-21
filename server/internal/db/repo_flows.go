@@ -326,7 +326,7 @@ func (d *DB) CreateFlow(ctx context.Context, in NewFlow) (protocol.Flow, error) 
 	if err := applyFlowStepsTx(ctx, tx, w, id, in.Steps, false, true); err != nil {
 		return protocol.Flow{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := d.commitAndSettleFlow(ctx, tx, id); err != nil {
 		return protocol.Flow{}, fmt.Errorf("commit create flow: %w", err)
 	}
 	return d.GetFlow(ctx, in.WorkspaceID, id)
@@ -360,7 +360,7 @@ func (d *DB) ApplyFlowSpec(ctx context.Context, flowID string, title, summary *s
 	if err := applyFlowStepsTx(ctx, tx, w, flowID, steps, prune, false); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return d.commitAndSettleFlow(ctx, tx, flowID)
 }
 
 // UpdateFlow changes a flow's title, summary or state.

@@ -26,9 +26,14 @@ var ErrNotFound = errors.New("record not found")
 type DB struct {
 	pool   *pgxpool.Pool
 	sealer SecretSealer // set once at startup (SetSecretSealer); nil = plaintext
-	// flowIdleAfter overrides TON618_FLOW_STALE_AFTER once flowIdleSet (SetFlowIdleAfter).
-	flowIdleAfter atomic.Int64
-	flowIdleSet   atomic.Bool
+	// flowIdleAfter, flowQuietAfter and flowReadyAfter override the environment's idle windows
+	// once flowIdleSet (SetFlowIdleWindows).
+	flowIdleAfter  atomic.Int64
+	flowQuietAfter atomic.Int64
+	flowReadyAfter atomic.Int64
+	flowIdleSet    atomic.Bool
+	// onFlowSettled hears about flows settled after an issue change (SetOnFlowSettled).
+	onFlowSettled atomic.Pointer[FlowSettledFunc]
 }
 
 // Open creates a pooled PostgreSQL connection and verifies connectivity. Inside a test binary it

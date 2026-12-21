@@ -20,7 +20,8 @@ import {
   flowPRs,
   isStepFinished,
   stepElapsedMs,
-  stepIdleLabel,
+  stepIdleHoverLine,
+  stepStateLabel,
   stepSuccessors,
   stepThreads,
   type FlowPRRef,
@@ -213,7 +214,7 @@ export function StepHoverBody({
     steps: [step.key],
   }));
   const threads = stepThreads(step);
-  const label = step.status === "todo" && step.waiting ? "Waiting" : FLOW_STATUS_LABEL[step.status];
+  const label = stepStateLabel(step);
   const running = working && Boolean(step.startedAt);
   return (
     <div data-slot="step-hover">
@@ -234,10 +235,9 @@ export function StepHoverBody({
         <div className="flex flex-col gap-1">
           <p className="text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground">{step.title}</p>
           {step.note && <p className="line-clamp-2 text-caption leading-relaxed text-muted-foreground-1">{step.note}</p>}
-          {step.idle && !working && (
+          {(step.idle || step.ready) && !working && (
             <p data-slot="step-hover-idle" className="text-micro text-muted-foreground-3">
-              {stepIdleLabel(step, Date.now())}
-              {step.idle.released ? " · crew released" : " · no activity"}
+              {stepIdleHoverLine(step, Date.now())}
             </p>
           )}
         </div>

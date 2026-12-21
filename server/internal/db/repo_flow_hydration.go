@@ -162,6 +162,10 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 		}
 	}
 
+	waking, err := d.threadsWithPendingWake(ctx, threadIDs)
+	if err != nil {
+		return err
+	}
 	lastActivity := make(map[string]time.Time)
 	stepActivity := make(map[string]flowStepActivity, len(steps))
 	for _, r := range steps {
@@ -170,7 +174,12 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 		if i, ok := idx[r.flowID]; ok {
 			captainID = flows[i].CaptainID
 		}
-		stepActivity[st.ID] = stepActivityOf(r.updated, issues[r.issueID], issueActivity[r.issueID], r.threadID, captainID, threads, threadActivity)
+		act := stepActivityOf(r.updated, issues[r.issueID], issueActivity[r.issueID], r.threadID, captainID, threads, threadActivity)
+		// Crew that set a `ton wake` comes back by itself: the long window still applies.
+		if act.Quiet && (waking[r.threadID] || waking[issues[r.issueID].AssignedThreadID]) {
+			act.Quiet = false
+		}
+		stepActivity[st.ID] = act
 		if a := afterByStep[st.ID]; len(a) > 0 {
 			sort.Strings(a)
 			st.After = a
@@ -204,12 +213,13 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 	if err := d.hydrateFlowProposals(ctx, flows, ids, idx); err != nil {
 		return err
 	}
-	now, idleAfter := time.Now(), d.FlowIdleAfter()
+	now, windows := time.Now(), d.FlowIdleWindows()
 	for i := range flows {
 		deriveFlowStatuses(&flows[i])
+		readyActivity(flows[i].Steps, stepActivity)
 		for j := range flows[i].Steps {
 			st := &flows[i].Steps[j]
-			st.Idle = deriveStepIdle(flows[i].State, *st, stepActivity[st.ID], now, idleAfter)
+			st.Idle = deriveStepIdle(flows[i].State, *st, stepActivity[st.ID], now, windows)
 		}
 		if t, ok := lastActivity[flows[i].ID]; ok {
 			if t.UTC().Format(time.RFC3339Nano) > flows[i].UpdatedAt {
@@ -238,7 +248,7 @@ func stepActivityOf(stepUpdated time.Time, iss protocol.Issue, issueEvent time.T
 		}
 		bump(issueEvent)
 	}
-	crew, released := 0, 0
+	crew, released, waiting := 0, 0, 0
 	for i, tid := range []string{threadID, iss.AssignedThreadID} {
 		if tid == "" || tid == captainID || (i == 1 && tid == threadID) {
 			continue
@@ -254,10 +264,58 @@ func stepActivityOf(stepUpdated time.Time, iss protocol.Issue, issueEvent time.T
 			released++
 		case isLiveCrewStatus(th.Status):
 			act.Live = true
+		case isAwaitingOwnerThreadStatus(string(th.Status)):
+			waiting++
 		}
 	}
 	act.Released = crew > 0 && released == crew
+	// TON-350: crew that finished its turn (or crashed) runs nothing until someone moves it, so the
+	// shorter window applies; crew waiting on the owner, and steps with no crew, keep the long one.
+	act.Quiet = crew > 0 && !act.Live && waiting == 0 && !act.Released
 	return act
+}
+
+// readyActivity starts a ready gate step's clock when its last predecessor moved (TON-350): the
+// step itself may have been drawn hours before the work before it finished.
+func readyActivity(steps []protocol.FlowStep, acts map[string]flowStepActivity) {
+	byKey := make(map[string]string, len(steps))
+	for _, st := range steps {
+		byKey[st.Key] = st.ID
+	}
+	for _, st := range steps {
+		if !st.Ready {
+			continue
+		}
+		act := acts[st.ID]
+		for _, k := range st.After {
+			if p, ok := acts[byKey[k]]; ok && p.Last.After(act.Last) {
+				act.Last = p.Last
+			}
+		}
+		acts[st.ID] = act
+	}
+}
+
+// threadsWithPendingWake returns which of the threads have a wake-up still to fire.
+func (d *DB) threadsWithPendingWake(ctx context.Context, threadIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if len(threadIDs) == 0 {
+		return out, nil
+	}
+	rows, err := d.pool.Query(ctx, `SELECT DISTINCT thread_id FROM thread_wakeups
+		WHERE thread_id = ANY($1) AND status IN ('pending', 'delivering')`, threadIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load flow crew wake-ups: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan flow crew wake-up: %w", err)
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 // issueLastEventAt returns each issue's latest issue event (comments, links, status changes).

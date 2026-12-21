@@ -9,7 +9,7 @@
 apps/cli/src/commands/automations.ts 605
 apps/cli/src/commands/cloud.ts 690
 apps/cli/src/commands/devices.ts 612
-apps/cli/src/commands/flows.ts 661
+apps/cli/src/commands/flows.ts 633
 apps/cli/src/commands/machines.ts 603
 apps/cli/src/commands/outcomes.ts 786
 apps/cli/src/commands/worktree.ts 619

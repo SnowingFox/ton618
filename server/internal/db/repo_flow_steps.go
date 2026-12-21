@@ -364,7 +364,7 @@ func (d *DB) UpdateFlowStep(ctx context.Context, flowID, key string, patch StepP
 	if _, err := tx.Exec(ctx, `UPDATE flows SET updated_at = NOW() WHERE id = $1`, flowID); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return d.commitAndSettleFlow(ctx, tx, flowID)
 }
 
 // AddFlowStep inserts one step (after/before wire it into the graph).
@@ -398,7 +398,7 @@ func (d *DB) AddFlowStep(ctx context.Context, flowID string, spec FlowStepInput,
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return d.commitAndSettleFlow(ctx, tx, flowID)
 }
 
 // RemoveFlowStep deletes a step; its successors inherit its predecessors so the chain stays
@@ -442,5 +442,5 @@ func (d *DB) RemoveFlowStep(ctx context.Context, flowID, key string) error {
 	if _, err := tx.Exec(ctx, `UPDATE flows SET updated_at = NOW() WHERE id = $1`, flowID); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return d.commitAndSettleFlow(ctx, tx, flowID)
 }

@@ -2,7 +2,6 @@ import type {
   CreateFlowInput,
   Flow,
   FlowDetail,
-  FlowEvent,
   FlowStep,
   FlowStepSpec,
   FlowStepStatus,
@@ -23,6 +22,7 @@ import {
 } from '../runtime';
 import { formatRelativeTime, truncate, visibleLength } from '../ui/format';
 import { readTextFile } from './captains';
+import { describeFlowEvent } from './flow-event-describe';
 
 export type FlowsCommandOptions = GlobalCliOptions & {
   step?: string | string[];
@@ -294,7 +294,7 @@ export const formatFlowLanes = (flow: Flow, colorize: boolean, now: Date = new D
     const glyph = paint(GLYPH[st.status] ?? '○');
     const title = st.status === 'needs_you' || st.status === 'in_progress' ? p.bold(st.title) : st.waiting ? p.dim(st.title) : st.title;
     const gutter = rail(new Set([...openNow].filter((l) => !forks.includes(l))), width, { lane, glyph });
-    const status = st.waiting ? p.dim('waiting') : paint(LABEL[st.status] ?? st.status);
+    const status = st.waiting ? p.dim('waiting') : st.ready ? p.dim('ready') : paint(LABEL[st.status] ?? st.status);
     lines.push(`${gutter}${title}  ${status}`);
     const meta: string[] = [];
     if (st.thread?.code) meta.push(st.thread.code + (st.thread.archived ? ' (archived)' : ''));
@@ -306,7 +306,10 @@ export const formatFlowLanes = (flow: Flow, colorize: boolean, now: Date = new D
     if (st.note) meta.push(st.note);
     else if (st.waiting && st.after.length) meta.push(`after ${st.after.join(', ')}`);
     // TON-205: nothing moved on it for the idle window (or its crew was released).
-    if (st.idle) meta.push(`idle ${formatRelativeTime(st.idle.since, now).replace(/ ago$/, '')}${st.idle.released ? ', crew released' : ''}`);
+    if (st.idle) {
+      const why = st.ready ? ', everything before it finished' : st.idle.released ? ', crew released' : st.idle.quiet ? ', crew finished its turn' : '';
+      meta.push(`${st.ready ? 'ready' : 'idle'} ${formatRelativeTime(st.idle.since, now).replace(/ ago$/, '')}${why}`);
+    }
     const keyTag = p.dim(`[${st.key}]`);
     // Lanes forked by this step start on the fork line below, not beside its meta line.
     const metaGutter = rail(new Set([...openNow].filter((l) => !forks.includes(l))), width);
@@ -385,38 +388,6 @@ export const formatFlowList = (flows: Flow[], now: Date, colorize: boolean): str
       return `${p.dim(code)}  ${progressBar(f, colorize, 10)} ${done.padStart(5)}  ${f.title}${counts ? p.dim('  · ' + counts) : ''}  ${p.dim(state)}`;
     })
     .join('\n');
-};
-
-const describeEvent = (ev: FlowEvent): string => {
-  const step = ev.stepKey ? `[${ev.stepKey}]` : '';
-  switch (ev.kind) {
-    case 'created':
-      return `drew the flow "${ev.to ?? ''}"`;
-    case 'renamed':
-      return `renamed it to "${ev.to ?? ''}"`;
-    case 'summary':
-      return `noted: ${ev.to ?? ''}`;
-    case 'state_changed':
-      return `${ev.from ?? ''} → ${ev.to ?? ''}`;
-    case 'step_added':
-      return `added ${step} ${ev.to ?? ''}`;
-    case 'step_removed':
-      return `removed ${step} ${ev.from ?? ''}`;
-    case 'step_renamed':
-      return `renamed ${step} to "${ev.to ?? ''}"`;
-    case 'step_status':
-      return `${step} ${ev.from || 'auto'} → ${ev.to ?? ''}`;
-    case 'step_note':
-      return `${step} ${ev.to ?? ''}`;
-    case 'step_linked':
-      return ev.to ? `linked ${step} to ${ev.to}` : `unlinked ${ev.from ?? ''} from ${step}`;
-    case 'step_deps':
-      return `${step} after ${ev.to || '(nothing)'}`;
-    case 'step_idle':
-      return `${step} idle: nudged the captain`;
-    default:
-      return `${ev.kind} ${step}`;
-  }
 };
 
 /* -------------------------------------------------------------------------- */
@@ -692,7 +663,7 @@ export const runFlowsCommand = async (
       for (const ev of events) {
         writeLine(
           runtime,
-          `${p.dim(formatRelativeTime(ev.createdAt, now).padEnd(8))} ${p.bold(ev.actorName || ev.actorKind)} ${describeEvent(ev)}`
+          `${p.dim(formatRelativeTime(ev.createdAt, now).padEnd(8))} ${p.bold(ev.actorName || ev.actorKind)} ${describeFlowEvent(ev)}`
         );
       }
       return 0;

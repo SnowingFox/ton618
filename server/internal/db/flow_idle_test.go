@@ -36,7 +36,7 @@ func TestDeriveStepIdle(t *testing.T) {
 		{"shorter window", protocol.FlowStateActive, st(protocol.IssueStatusNeedsYou), at(2 * time.Hour), time.Hour, true},
 	}
 	for _, c := range cases {
-		got := deriveStepIdle(c.state, c.step, c.act, now, c.after)
+		got := deriveStepIdle(c.state, c.step, c.act, now, FlowIdleWindows{Idle: c.after})
 		if (got != nil) != c.idle {
 			t.Errorf("%s: idle = %v, want %v", c.name, got != nil, c.idle)
 			continue

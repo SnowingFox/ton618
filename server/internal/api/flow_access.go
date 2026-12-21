@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -77,6 +78,18 @@ func (s *Server) broadcastFlowEvent(evType, workspaceID, captainID, flowID strin
 	}
 	if ev, ok := s.flowEvent(context.Background(), evType, workspaceID, captainID, flowID, flow); ok {
 		s.realtimeHub.BroadcastWorkspaceEvent(ev)
+	}
+}
+
+// broadcastSettledFlow pushes a flow ton618 settled after an issue change (TON-350).
+func (s *Server) broadcastSettledFlow(flowID string, _ db.FlowSettleResult) {
+	if s.realtimeHub == nil || s.db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if f, err := s.db.GetFlowByID(ctx, flowID); err == nil {
+		s.broadcastFlowEvent("flow.updated", f.WorkspaceID, f.CaptainID, f.ID, &f)
 	}
 }
 

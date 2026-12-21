@@ -1,0 +1,59 @@
+import { describe, expect, test } from "bun:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { FlowStep } from "@ton618/core";
+import { FlowChecklist } from "./flow-checklist";
+import { layoutRun, stepIdleHoverLine, stepIdleLabel, stepIdleTitle, stepStateLabel } from "./flow-model";
+import { JobCard, fitGeo, wantsTallJobs } from "./flow-runs";
+
+/*
+ * TON-350: a gate step with nothing linked whose predecessors are all finished reads "ready" (a
+ * quiet muted word, never auto-completed); after the ready window it says how long it waited, and
+ * work whose crew finished its turn says so in the hover.
+ */
+
+const NOW = Date.parse("2026-12-22T12:00:00Z");
+const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+
+function step(key: string, status: FlowStep["status"], extra: Partial<FlowStep> = {}): FlowStep {
+  return { id: key, key, title: `Step ${key}`, position: 1, status, after: [], updatedAt: hoursAgo(1), ...extra };
+}
+
+describe("ready gate steps", () => {
+  test("labels: ready, then how long it waited", () => {
+    expect(stepIdleLabel({ ready: true }, NOW)).toBe("ready");
+    expect(stepIdleLabel({ ready: true, idle: { since: hoursAgo(3) } }, NOW)).toBe("ready 3h");
+    expect(stepIdleLabel({ ready: true }, NOW, true)).toBe("");
+    expect(stepStateLabel({ status: "todo", ready: true })).toBe("Ready");
+    expect(stepStateLabel({ status: "todo", waiting: true })).toBe("Waiting");
+    expect(stepStateLabel({ status: "done", ready: true })).toBe("Done");
+  });
+
+  test("hover lines say why", () => {
+    expect(stepIdleHoverLine({ ready: true }, NOW)).toBe("ready · everything before it is finished");
+    expect(stepIdleHoverLine({ idle: { since: hoursAgo(3), quiet: true } }, NOW)).toBe("idle 3h · crew finished its turn");
+    expect(stepIdleHoverLine({ idle: { since: hoursAgo(3), released: true } }, NOW)).toBe("idle 3h · crew released");
+    expect(stepIdleHoverLine({}, NOW)).toBe("");
+    expect(stepIdleTitle({ ready: true })).toContain("Everything before it is finished");
+    expect(stepIdleTitle({ idle: { since: hoursAgo(3), quiet: true } })).toContain("finished its turn");
+  });
+
+  test("the run card shows a quiet ready word and goes tall", () => {
+    const review = step("review", "todo", { title: "Review & ship", ready: true, after: ["a"] });
+    expect(wantsTallJobs({ steps: [step("a", "done"), review] } as never, new Set())).toBe(true);
+    const geo = fitGeo(720, layoutRun([review]), true);
+    const html = renderToStaticMarkup(<JobCard step={review} geo={geo} now={NOW} working={false} />);
+    expect(html).toContain('data-slot="job-idle"');
+    expect(html).toContain(">ready<");
+    const hint = /<span data-slot="job-idle"[^>]*class="([^"]*)"/.exec(html)?.[1] ?? "";
+    expect(hint).toContain("text-muted-foreground-3");
+    expect(hint).not.toMatch(/red|destructive|danger|badge|bg-/);
+  });
+
+  test("checklist rows show it too", () => {
+    const html = renderToStaticMarkup(
+      <FlowChecklist flow={{ steps: [step("a", "done"), step("review", "todo", { ready: true })] }} working={new Set()} now={NOW} />,
+    );
+    expect((html.match(/>ready</g) ?? []).length).toBe(1);
+  });
+});

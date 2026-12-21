@@ -4,6 +4,7 @@ import { runCli } from '../cli/app';
 import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
 import { missingEndpoint } from '../../tests/unit/cloud-fixtures';
+import { describeFlowEvent } from './flow-event-describe';
 import { formatFlowLanes, formatFlowList, formatFlowShow, orderSteps, parseStepSpec } from './flows';
 
 const BOT_ID = '22222222-2222-4222-8222-222222222222';
@@ -83,6 +84,31 @@ describe('rendering', () => {
     const text = formatFlowLanes(idle, false, new Date('2026-12-14T10:00:00Z')).join('\n');
     expect(text).toContain('[cookies] Waiting on staging · idle 14h');
     expect(text).toContain('· idle 1h, crew released');
+  });
+
+  test('a ready gate step and quiet crew say so (TON-350)', () => {
+    const flow = {
+      ...FLOW,
+      steps: FLOW.steps.map((s) =>
+        s.key === 'land'
+          ? { ...s, status: 'todo' as const, waiting: false, ready: true, idle: { since: '2026-12-14T08:00:00Z' } }
+          : s.key === 'fix'
+            ? { ...s, idle: { since: '2026-12-14T07:00:00Z', quiet: true } }
+            : s,
+      ),
+    };
+    const text = formatFlowLanes(flow, false, new Date('2026-12-14T10:00:00Z')).join('\n');
+    expect(text).toMatch(/Review & land\s+ready/);
+    expect(text).toContain('ready 2h, everything before it finished');
+    expect(text).toContain('idle 3h, crew finished its turn');
+  });
+
+  test('timeline lines for dropped pins and automatic closes (TON-350)', () => {
+    const ev = { id: 'e', flowId: 'f', actorKind: 'system' as const, createdAt: '2026-12-14T10:00:00Z' };
+    expect(describeFlowEvent({ ...ev, kind: 'step_unpinned', stepKey: 'fix', from: 'in_progress', to: 'TON-9 done' })).toBe(
+      '[fix] TON-9 done closed: dropped the manual in_progress status',
+    );
+    expect(describeFlowEvent({ ...ev, kind: 'auto_closed', from: 'active', to: 'done' })).toBe('every step finished: closed the flow');
   });
 
   test('show prints the request, summary and progress', () => {

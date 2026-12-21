@@ -79,6 +79,7 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	s.settleActiveFlows(cctx)
 	flows, err := s.db.ListActiveFlowsForIdleSweep(cctx, 500)
 	if err != nil {
 		log.Printf("flows: idle sweep: %v", err)
@@ -155,6 +156,27 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 	return sent
 }
 
+// settleActiveFlows is the sweep's backstop for flow freshness (TON-350): it settles active flows
+// whose work is all finished or that still pin a step whose issue closed, in case the change that
+// finished them came through a path that does not settle (a direct database fix, an older peer).
+func (s *Server) settleActiveFlows(ctx context.Context) {
+	ids, err := s.db.ListUnsettledFlowIDs(ctx, 200)
+	if err != nil {
+		log.Printf("flows: settle sweep: %v", err)
+		return
+	}
+	for _, id := range ids {
+		res, err := s.db.SettleFlow(ctx, id)
+		if err != nil {
+			log.Printf("flows: settle %s: %v", id, err)
+			continue
+		}
+		if res.Changed() {
+			s.broadcastSettledFlow(id, res)
+		}
+	}
+}
+
 func hasIdleStep(f protocol.Flow) bool {
 	for _, st := range f.Steps {
 		if st.Idle != nil {
@@ -180,39 +202,54 @@ func formatFlowIdleWake(nudges []idleNudge, now time.Time) (string, *protocol.Me
 	for _, n := range nudges {
 		b.WriteString("\n- " + n.flow.Code + " " + n.step.Key + ": " + idleStepLine(n.step, now))
 	}
-	if len(nudges) == 1 {
+	ready, other := 0, 0
+	for _, n := range nudges {
+		if n.step.Ready {
+			ready++
+		} else {
+			other++
+		}
+	}
+	if other == 1 && ready == 0 {
 		n := nudges[0]
 		b.WriteString("\nUpdate it: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set " +
 			n.flow.Code + " " + n.step.Key + " --status <s> --note '...'`).")
-	} else {
+	} else if other > 0 {
 		b.WriteString("\nUpdate each: done / cancelled / todo with a note + wake / keep needs_you with what you need (`ton flows step set <FL-n> <key> --status <s> --note '...'`).")
 	}
+	if ready > 0 {
+		b.WriteString("\nReady steps: start them now (crew with `--flow <FL-n> --step <key>`), or mark them done if they already happened.")
+	}
+	b.WriteString("\nA step linked to an issue or crew follows it: prefer `--status auto` over a manual status.")
 	return b.String(), &protocol.MessageSource{Kind: protocol.MessageSourceFlow, Title: strings.Join(codes, ", ")}
 }
 
-// idleStepLine: "needs you for 14h, no activity. Note: …" / "in progress for 2h, crew TH-12 released."
+// idleStepLine: "needs you for 14h, no activity. Note: …" / "in progress for 2h, crew TH-12
+// released." / "in progress for 2h, crew TH-12 finished its turn." / "ready for 1h: …" (TON-350).
 func idleStepLine(st protocol.FlowStep, now time.Time) string {
-	state := "in progress"
-	if st.Status == protocol.IssueStatusNeedsYou {
-		state = "needs you"
+	line := "in progress"
+	switch {
+	case st.Ready:
+		line = "ready"
+	case st.Status == protocol.IssueStatusNeedsYou:
+		line = "needs you"
 	}
-	line := state
 	if since, err := time.Parse(time.RFC3339Nano, st.Idle.Since); err == nil {
 		line += " for " + idleAgo(now.Sub(since))
 	}
-	if st.Idle.Released {
-		crew := ""
-		if st.Thread != nil && st.Thread.Archived {
-			crew = st.Thread.Code
-		} else if st.Issue != nil && st.Issue.Assignee != nil {
-			crew = st.Issue.Assignee.Code
-		}
+	crew := stepCrewCode(st)
+	switch {
+	case st.Ready:
+		line += ": everything before it is finished and nothing is linked to it."
+	case st.Idle.Released:
 		line += ", crew " + strings.TrimSpace(crew+" released")
 		if st.Issue != nil {
 			line += " (" + st.Issue.Code + " still " + strings.ReplaceAll(string(st.Issue.Status), "_", " ") + ")"
 		}
 		line += "."
-	} else {
+	case st.Idle.Quiet && crew != "":
+		line += ", crew " + crew + " finished its turn, no activity."
+	default:
 		line += ", no activity."
 	}
 	if note := strings.Join(strings.Fields(st.Note), " "); note != "" {
@@ -222,6 +259,17 @@ func idleStepLine(st protocol.FlowStep, now time.Time) string {
 		line += " Note: " + note
 	}
 	return line
+}
+
+// stepCrewCode is the code of the thread working a step: its own, else its issue's assignee.
+func stepCrewCode(st protocol.FlowStep) string {
+	if st.Thread != nil && st.Thread.Code != "" {
+		return st.Thread.Code
+	}
+	if st.Issue != nil && st.Issue.Assignee != nil {
+		return st.Issue.Assignee.Code
+	}
+	return ""
 }
 
 // idleAgo is a coarse duration for the agent: 45m, 14h, 3d 2h.

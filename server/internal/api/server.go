@@ -323,6 +323,10 @@ func NewServer(deps Dependencies) *Server {
 		// TON-135: a browser host belongs to the person who connected it.
 		s.browserHost.SetAuthorizer(s.authorizeBrowserHost)
 	}
+	if deps.DB != nil {
+		// TON-350: flows settled after an issue change (pins dropped, auto-closed) refresh live.
+		deps.DB.SetOnFlowSettled(s.broadcastSettledFlow)
+	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.SetThreadAuthorizer(s.authorizeThreadWS)
 		s.realtimeHub.SetThreadDeviceAuthorizer(s.authorizeThreadDeviceWS)

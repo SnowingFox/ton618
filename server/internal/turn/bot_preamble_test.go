@@ -774,8 +774,9 @@ func TestBuildBotPreambleOutcomeExpectations(t *testing.T) {
 	}
 }
 
-// TON-205 / TON-218: the captain checks/draws/extends flows before starting crew, updates notes
-// when crew report back, and keeps every flow step's status true; the wording is pinned so a later
+// TON-205 / TON-218 / TON-350: the captain checks/draws/extends flows before starting crew,
+// updates the step in the same turn crew report back, prefers `--status auto` over manual pins,
+// moves unlinked gate steps itself and keeps every status true; the wording is pinned so a later
 // trim keeps each instruction.
 func TestBuildBotPreambleFlowStepsStayTrue(t *testing.T) {
 	got := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/dev/.ton618/bots/ops-cap1", APIURL: "http://127.0.0.1:8618"})
@@ -784,8 +785,8 @@ func TestBuildBotPreambleFlowStepsStayTrue(t *testing.T) {
 		t.Fatalf("Rules missing the flows rule:\n%s", rules)
 	}
 	want := "- Flows: check active flows before spawning work. Draw (`ton flows create`) or extend a flow before starting crew whenever a goal has 2+ steps, parallel crew or dependencies — including when follow-ups turn a single task into a multi-step batch; pass `--flow <FL-n> --step <key>` to crew (one-step asks need no flow). " +
-		"When crew report back, update the flow (`ton flows note` / step notes) first and tell your owner only what changed, landed or needs their decision. " +
-		"Keep step statuses true: done or cancelled once finished or dropped; needs_you only while waiting on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; stopped or set-aside work goes to cancelled or todo with a note, not left in progress; `ton flows close` when all are finished. On `[flow stale]` wakes, settle each listed step."
+		"When crew report back, update their step in that same turn (status, note, `ton flows note`), then tell your owner only what changed, landed or needs their decision. " +
+		"Keep statuses true: linked steps follow their issue/crew, so use `--status auto`, not manual pins; done or cancelled once finished or dropped; needs_you only while waiting on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; start or finish unlinked gate steps (review, deploy) yourself. Finished flows close on their own. On `[flow stale]` wakes, settle each listed step."
 	if botFlowsRule != want {
 		t.Fatalf("flows rule =\n%s\nwant\n%s", botFlowsRule, want)
 	}
@@ -910,7 +911,7 @@ func TestBuildBotPreambleActiveFlowsSection(t *testing.T) {
 
 func TestCrewFlowBriefAsksForTheOutcome(t *testing.T) {
 	got := CrewFlowBrief([]db.FlowStepRef{{FlowCode: "FL-15", FlowTitle: "CI p90", StepKey: "runner-size", StepTitle: "Bigger runner"}})
-	want := "Before you finish, note the outcome on your step; if you stopped without finishing, say why in the step note so your captain can move it."
+	want := "Before you finish, move your issue to its real status (it drives the step) and note the outcome on your step; if you stopped without finishing, say why in the step note so your captain can move it."
 	if CrewFlowStepOutcomeLine != want || !strings.HasSuffix(got, " "+want) {
 		t.Fatalf("crew flow brief should end with the outcome line:\n%s", got)
 	}

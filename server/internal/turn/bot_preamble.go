@@ -329,12 +329,13 @@ const BotFlowsTool = "- Flows (owner's Flows tab; you/owner edit, crew propose):
 // BotWakeTool is the Tools entry for durable wake-ups and automations (TON-168).
 const BotWakeTool = "- Later/scheduled: `ton wake in 2h|at 09:00 --message '...'` (≤7d), `ton automations list|create|runs` (`ton help automations`)."
 
-// botFlowsRule: when to draw/extend a flow and how to keep its steps true (TON-205, TON-218).
-// Statuses derive from links, so a step outlives its crew unless the captain moves it; ton618
-// only nudges (`[flow stale]`), it never changes a status itself.
+// botFlowsRule: when to draw/extend a flow and how to keep its steps true (TON-205, TON-218,
+// TON-350). Linked steps derive from their issue and crew, so a manual pin only hides that; ton618
+// drops a pin once its issue closes and closes finished flows, but only nudges (`[flow stale]`)
+// about open work and never finishes a step itself.
 const botFlowsRule = "- Flows: check active flows before spawning work. Draw (`ton flows create`) or extend a flow before starting crew whenever a goal has 2+ steps, parallel crew or dependencies — including when follow-ups turn a single task into a multi-step batch; pass `--flow <FL-n> --step <key>` to crew (one-step asks need no flow). " +
-	"When crew report back, update the flow (`ton flows note` / step notes) first and tell your owner only what changed, landed or needs their decision. " +
-	"Keep step statuses true: done or cancelled once finished or dropped; needs_you only while waiting on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; stopped or set-aside work goes to cancelled or todo with a note, not left in progress; `ton flows close` when all are finished. On `[flow stale]` wakes, settle each listed step."
+	"When crew report back, update their step in that same turn (status, note, `ton flows note`), then tell your owner only what changed, landed or needs their decision. " +
+	"Keep statuses true: linked steps follow their issue/crew, so use `--status auto`, not manual pins; done or cancelled once finished or dropped; needs_you only while waiting on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; start or finish unlinked gate steps (review, deploy) yourself. Finished flows close on their own. On `[flow stale]` wakes, settle each listed step."
 
 const botWakeRule = "- To check back later, `ton wake` and end the turn. Create an automation only after your owner confirms (awaits Approve). If `Run only when` fails, reply `[skip] <reason>`."
 

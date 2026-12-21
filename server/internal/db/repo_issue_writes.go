@@ -435,6 +435,7 @@ func (d *DB) updateIssueLocked(ctx context.Context, lock func(pgx.Tx) (protocol.
 	if err := tx.Commit(ctx); err != nil {
 		return protocol.Issue{}, fmt.Errorf("commit update issue tx: %w", err)
 	}
+	d.settleFlowsAfterIssueStatus(ctx, updated.ID, before.Status, updated.Status)
 
 	batch := []protocol.Issue{updated}
 	if err := d.hydrateIssues(ctx, batch); err != nil {
