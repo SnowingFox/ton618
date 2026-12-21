@@ -174,11 +174,11 @@ func TestWorkstreamSyncReadsRoomAfterLock(t *testing.T) {
 	done := make(chan *protocol.Issue, 1)
 	errs := make(chan error, 1)
 	go func() {
-		got, err := store.SyncWorkstreamIssueStatusWait(ctx, room.ID)
+		got, err := store.SyncWorkstreamIssueStatus(ctx, room.ID)
 		errs <- err
 		done <- got
 	}()
-	time.Sleep(300 * time.Millisecond) // the sync is now parked on the issue lock
+	time.Sleep(300 * time.Millisecond) // the sync is now parked on the issue lock (under lock_timeout)
 	setThreadStatus(t, store, room.ID, protocol.ThreadStatusRunning)
 	if err := blocker.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -194,7 +194,8 @@ func TestWorkstreamSyncReadsRoomAfterLock(t *testing.T) {
 	}
 }
 
-// M3: the default sync skips a tracker another writer holds instead of queueing behind it.
+// The sync gives up on a tracker another writer holds past the short lock_timeout (the
+// reconciler re-marks the room) instead of queueing behind it.
 func TestWorkstreamSyncSkipsLockedTracker(t *testing.T) {
 	store := openTestDB(t)
 	ctx := context.Background()
@@ -213,8 +214,8 @@ func TestWorkstreamSyncSkipsLockedTracker(t *testing.T) {
 	if !db.IsWorkstreamSyncBusy(err) {
 		t.Fatalf("expected busy, got %v", err)
 	}
-	if time.Since(start) > time.Second {
-		t.Fatalf("sync waited %s on a held lock", time.Since(start))
+	if waited := time.Since(start); waited > 3*time.Second {
+		t.Fatalf("sync waited %s on a held lock (lock_timeout is 2s)", waited)
 	}
 }
 
@@ -243,7 +244,7 @@ func TestWorkstreamReviewCheckUsesIssueIndex(t *testing.T) {
 	})
 	exec(`ANALYZE issue_links`)
 	exec(`ANALYZE issues`)
-	plan, err := store.ExplainWorkstreamReviewCheck(ctx, room.ID, issue.ID)
+	plan, err := store.ExplainWorkstreamFacts(ctx, room.ID, issue.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,5 +256,95 @@ func TestWorkstreamReviewCheckUsesIssueIndex(t *testing.T) {
 	}
 	if !strings.Contains(plan, "idx_issue_links_issue_id") {
 		t.Fatalf("review check does not probe links by issue id:\n%s", plan)
+	}
+}
+
+// v2 M1: an ask a PERSON posts must not clear their own Todo / In progress hold. Only the ask
+// lifecycle toggles needs_you; answering restores the held status and the hold stays.
+func TestWorkstreamHumanAskKeepsHold(t *testing.T) {
+	store := openTestDB(t)
+	for _, tc := range []struct {
+		name  string
+		hold  protocol.IssueStatus
+		asker context.Context
+	}{
+		{"human ask, held in_progress", protocol.IssueStatusInProgress, personCtx()},
+		{"bot ask, held in_progress", protocol.IssueStatusInProgress, botCtx()},
+		{"human ask, held todo", protocol.IssueStatusTodo, personCtx()},
+		{"bot ask, held todo", protocol.IssueStatusTodo, botCtx()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			room, issue := heldInProgressRoom(t, store, "Ask hold "+tc.name, 40+len(tc.name))
+			if tc.hold == protocol.IssueStatusTodo {
+				setIssueStatusAsPerson(t, store, issue.ID, protocol.IssueStatusTodo)
+				if got := syncWorkstream(t, store, room.ID); got != nil {
+					t.Fatalf("held todo overridden to %s", got.Status)
+				}
+			}
+			asked, err := store.CreateIssueAsk(tc.asker, db.DefaultWorkspaceID, issue.ID, db.CreateIssueAskInput{Question: "Go?"})
+			if err != nil || asked.ActiveAsk == nil {
+				t.Fatalf("ask: %v", err)
+			}
+			if got := syncWorkstream(t, store, room.ID); got != nil {
+				t.Fatalf("needs_you changed to %s", got.Status)
+			}
+			if _, err := store.AnswerIssueAsk(personCtx(), db.DefaultWorkspaceID, issue.ID, db.AnswerIssueAskInput{AskID: asked.ActiveAsk.ID, Answer: "yes"}); err != nil {
+				t.Fatal(err)
+			}
+			if st := trackingStatus(t, store, issue.ID); st != tc.hold {
+				t.Fatalf("after answer: %s, want %s", st, tc.hold)
+			}
+			if got := syncWorkstream(t, store, room.ID); got != nil {
+				t.Fatalf("hold %s lost after the ask cycle: moved to %s", tc.hold, got.Status)
+			}
+		})
+	}
+}
+
+func botCtx() context.Context {
+	return db.WithIssueActor(context.Background(), db.IssueActor{Kind: protocol.IssueActorBot, ID: "captain-x", Name: "Captain"})
+}
+
+// v2 M2: room, crew and PR facts come from ONE statement after the lock. Pausing between the
+// lock and the facts read, then flipping the room to running and linking the first PR, must
+// never yield a promotion from a mixed (idle + linked) view.
+func TestWorkstreamFactsAreOneSnapshot(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	room, issue := newTrackedWorkstream(t, store, "Snapshot room")
+	startTurn(t, store, room.ID)
+	syncWorkstream(t, store, room.ID)
+	setThreadStatus(t, store, room.ID, protocol.ThreadStatusIdle)
+
+	// Pause the sync after any room read it might do separately: hold issue_events (the status
+	// history) exclusively. The reviewer's barrier sat exactly here.
+	blocker, err := store.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := blocker.Exec(ctx, `LOCK TABLE issue_events IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan *protocol.Issue, 1)
+	go func() {
+		got, _ := store.SyncWorkstreamIssueStatus(ctx, room.ID)
+		result <- got
+	}()
+	time.Sleep(300 * time.Millisecond)
+	// While parked: the room starts running, then the first PR is linked (raw rows on another
+	// connection, so no history write is needed).
+	setThreadStatus(t, store, room.ID, protocol.ThreadStatusRunning)
+	if _, err := store.Pool().Exec(ctx, `INSERT INTO issue_links (id, issue_id, kind, pr_url, created_at)
+        VALUES ($1, $2, 'pr', 'https://github.com/acme/app/pull/77', now())`, "l-snap-"+issue.ID, issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-result; got != nil && got.Status == protocol.IssueStatusInReview {
+		t.Fatal("promotion from a mixed view (idle room + linked PR never coexisted)")
+	}
+	if got := syncWorkstream(t, store, room.ID); got != nil && got.Status == protocol.IssueStatusInReview {
+		t.Fatal("running room promoted to review")
 	}
 }

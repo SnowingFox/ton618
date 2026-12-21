@@ -115,9 +115,9 @@ type Server struct {
 	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
 	workstreamChat          WorkstreamChatFunc
 	workstreamTrackingReady <-chan struct{}
-	// wsSync coalesces Workstream tracking issue status syncs (TON-342).
-	wsSyncOnce sync.Once
-	wsSync     *workstreamSyncer
+	// wsRec is the single Workstream tracking issue status reconciler (TON-342).
+	wsRecOnce sync.Once
+	wsRec     *workstreamReconciler
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter

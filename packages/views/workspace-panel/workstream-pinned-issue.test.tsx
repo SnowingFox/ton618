@@ -108,8 +108,8 @@ test("an older tracker off the loaded page is pinned from its fetched copy (revi
 
 test("an archived Workstream keeps its stored title; lost access says so (review L3)", () => {
   const archived = { id: "room", title: "Roadmap", code: "TH-7", archived: true, members: [] } as unknown as WorkstreamCard;
-  expect(issueWorkstreamRoom("room", [], archived, false)).toMatchObject({ state: "archived", title: "Roadmap", code: "TH-7" });
-  expect(issueWorkstreamRoom("room", [], undefined, true)).toMatchObject({ state: "unavailable" });
+  expect(issueWorkstreamRoom("room", [], archived, null)).toMatchObject({ state: "archived", title: "Roadmap", code: "TH-7" });
+  expect(issueWorkstreamRoom("room", [], undefined, { status: 404 })).toMatchObject({ state: "unavailable" });
   const html = wrap(<IssueWorkstreamSection issue={tracker} />, (client) => {
     client.setQueryData(queryKeys.workstreams.all, []);
     client.setQueryData(queryKeys.workstreams.detail("room"), archived);
@@ -118,4 +118,16 @@ test("an archived Workstream keeps its stored title; lost access says so (review
   expect(html).toContain(">archived<");
   expect(html).toContain('data-archived="true"');
   expect(html).not.toContain("Untitled");
+});
+
+test("a 404 on refetch drops a cached archived link; a transient error keeps it (review v2 L3)", () => {
+  const archived = { id: "room", title: "Roadmap", code: "TH-7", archived: true, members: [] } as unknown as WorkstreamCard;
+  // React Query keeps the earlier data alongside the new error.
+  expect(issueWorkstreamRoom("room", [], archived, { status: 404 })).toMatchObject({ state: "unavailable" });
+  expect(issueWorkstreamRoom("room", [], archived, { status: 403 })).toMatchObject({ state: "unavailable" });
+  expect(issueWorkstreamRoom("room", [], archived, { status: 502 })).toMatchObject({ state: "archived", title: "Roadmap" });
+  expect(issueWorkstreamRoom("room", [], archived, new Error("network"))).toMatchObject({ state: "archived" });
+  // A room still in the reader's active list is never hidden by a stale detail error.
+  const active = { ...archived, archived: false } as WorkstreamCard;
+  expect(issueWorkstreamRoom("room", [active], archived, { status: 404 })).toMatchObject({ state: "active" });
 });

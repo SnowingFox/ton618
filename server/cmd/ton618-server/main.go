@@ -432,7 +432,6 @@ func main() {
 	apiServer.StartAttachmentCleanup(watchCtx)
 	apiServer.StartCloudSyncCleanup(watchCtx)
 	apiServer.StartOutcomeBudgetWatcher(watchCtx)
-	apiServer.StartWorkstreamStatusSync(watchCtx) // TON-342
 	gitWatcher.Start(watchCtx)
 	if machineController != nil {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops

@@ -5,222 +5,212 @@ import (
 	"log"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// Workstream tracking issue status (TON-342): every trigger (thread status snapshots from the
-// turn coordinator, archive/restore, PR links, ask answers) funnels into scheduleWorkstreamSync.
-// Work is filtered in memory first, coalesced per room (one run in flight, a rerun if triggered
-// meanwhile), bounded globally, and tied to the server lifetime.
+// Workstream tracking issue status (TON-342) is kept by one boring reconciler:
+//   - Hooks (thread snapshots, archive/restore, PR links, asks) only mark a room dirty in memory
+//     and signal. No database work and no lookups on the hot path. A crew thread marks its
+//     captain only when the thread in hand already says the captain is a Workstream room
+//     (CaptainKind of a known room, or the in-memory room index); anything else is left to the sweep.
+//   - ONE goroutine under the server lifetime drains the set sequentially (one DB connection at
+//     a time). An id is cleared BEFORE it is processed, so a trigger during processing re-marks it.
+//   - A periodic sweep re-marks every open tracker, so nothing missed (a lock timeout, an error,
+//     a cold crew snapshot, a boot timeout) is ever dropped for good. The boot pass is the first sweep.
+//   - Per room: one transaction, tracker row lock with a short lock_timeout, then one statement
+//     for room, crew, PR and history facts (db.SyncWorkstreamIssueStatus). Timeout: re-mark and move on.
 
 const (
-	workstreamStatusSyncTimeout = 5 * time.Second
-	// workstreamSyncWorkers bounds concurrent syncs so a burst never drains the DB pool.
-	workstreamSyncWorkers = 2
-	// workstreamSyncRetry is the delay before retrying a sync that found its tracker locked.
-	workstreamSyncRetry = 250 * time.Millisecond
+	workstreamSyncTimeout    = 5 * time.Second
+	workstreamRetryAfterBusy = time.Second
 )
 
-// workstreamSyncer coalesces per-room sync requests.
-type workstreamSyncer struct {
-	mu      sync.Mutex
-	ctx     context.Context
-	pending map[string]bool // room id → rerun requested while a run is in flight
-	running map[string]bool
-	// lookingUp single-flights the captain-kind lookup per captain id.
-	lookingUp map[string]bool
-	slots     chan struct{}
-	// rooms caches whether a captain id is a Workstream room (ids never change kind back).
-	rooms sync.Map // id → bool
-	// lookups and runs count room lookups and sync queries (tests assert the hot path is cheap).
-	lookups, runs atomic.Int64
+// workstreamSweepEvery is how often the reconciler re-checks every Workstream (tests shorten it).
+var workstreamSweepEvery = 30 * time.Second
+
+type workstreamReconciler struct {
+	mu    sync.Mutex
+	dirty map[string]bool
+	order []string // FIFO of dirty ids (an id appears at most once while dirty)
+	// rooms is the in-memory index of known Workstream room ids (learned from snapshots, syncs
+	// and sweeps); crew snapshots consult it without a query.
+	rooms map[string]bool
+	wake  chan struct{}
+	// processed counts room syncs (tests); maxConns tracks the reconciler's concurrent DB use.
+	processed int
+	inFlight  int
+	maxConns  int
 }
 
-func (s *Server) workstreamSync() *workstreamSyncer {
-	s.wsSyncOnce.Do(func() {
-		s.wsSync = &workstreamSyncer{
-			ctx:       context.Background(),
-			pending:   map[string]bool{},
-			running:   map[string]bool{},
-			lookingUp: map[string]bool{},
-			slots:     make(chan struct{}, workstreamSyncWorkers),
-		}
-	})
-	return s.wsSync
+func newWorkstreamReconciler() *workstreamReconciler {
+	return &workstreamReconciler{dirty: map[string]bool{}, rooms: map[string]bool{}, wake: make(chan struct{}, 1)}
 }
 
-// StartWorkstreamStatusSync ties scheduled syncs to the server lifetime (start it under watchCtx).
-func (s *Server) StartWorkstreamStatusSync(ctx context.Context) {
-	w := s.workstreamSync()
-	w.mu.Lock()
-	w.ctx = ctx
-	w.mu.Unlock()
+func (s *Server) workstreamRec() *workstreamReconciler {
+	s.wsRecOnce.Do(func() { s.wsRec = newWorkstreamReconciler() })
+	return s.wsRec
 }
 
-// syncWorkstreamIssueFor schedules a sync for the Workstream th belongs to: th itself when it is
-// one, or the captain of a crew thread when that captain is a Workstream. Ordinary threads and
-// ordinary captains cost no query: only crew of a captain is checked, and the answer is cached.
+// markWorkstreamDirty marks a room for reconciliation and wakes the reconciler (never blocks).
+func (s *Server) markWorkstreamDirty(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	r := s.workstreamRec()
+	r.mu.Lock()
+	r.rooms[id] = true
+	if !r.dirty[id] {
+		r.dirty[id] = true
+		r.order = append(r.order, id)
+	}
+	r.mu.Unlock()
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// syncWorkstreamIssueFor is the hot-path hook: in-memory checks only, then mark dirty.
 func (s *Server) syncWorkstreamIssueFor(th protocol.Thread) {
 	if s.db == nil {
 		return
 	}
-	switch {
-	case protocol.IsWorkstream(th):
-		s.scheduleWorkstreamSync(th.ID)
-	case th.CrewOfCaptain && strings.TrimSpace(th.CaptainID) != "" && strings.TrimSpace(th.ParentThreadID) == "":
-		s.syncIfWorkstreamCaptain(strings.TrimSpace(th.CaptainID))
-	}
-}
-
-// syncIfWorkstreamCaptain schedules a sync when captain is a Workstream room. The answer is
-// cached and concurrent misses share one lookup, so a burst of crew snapshots costs one query.
-func (s *Server) syncIfWorkstreamCaptain(captain string) {
-	w := s.workstreamSync()
-	if known, ok := w.rooms.Load(captain); ok {
-		if known.(bool) {
-			s.scheduleWorkstreamSync(captain)
-		}
+	if protocol.IsWorkstream(th) {
+		s.markWorkstreamDirty(th.ID)
 		return
 	}
-	w.mu.Lock()
-	if w.lookingUp[captain] {
-		w.mu.Unlock()
-		return // the in-flight lookup schedules the sync when the captain is a room
+	captain := strings.TrimSpace(th.CaptainID)
+	if captain == "" || !th.CrewOfCaptain || strings.TrimSpace(th.ParentThreadID) != "" {
+		return
 	}
-	w.lookingUp[captain] = true
-	w.mu.Unlock()
-	go func() {
-		ctx, cancel := context.WithTimeout(w.lifetime(), workstreamStatusSyncTimeout)
-		defer cancel()
-		w.lookups.Add(1)
-		isRoom, err := s.db.IsWorkstreamRoom(ctx, captain)
-		if err == nil {
-			w.rooms.Store(captain, isRoom)
-		}
-		w.mu.Lock()
-		delete(w.lookingUp, captain)
-		w.mu.Unlock()
-		if err == nil && isRoom {
-			s.scheduleWorkstreamSync(captain)
-		}
-	}()
+	r := s.workstreamRec()
+	r.mu.Lock()
+	known := r.rooms[captain]
+	r.mu.Unlock()
+	if known {
+		s.markWorkstreamDirty(captain)
+	} // unknown captain: the periodic sweep reconciles it
 }
 
-// syncWorkstreamIssueForIssue schedules a sync for the Workstream that owns iss (its tracking
-// issue or one of its crew issues), for example after a PR was linked.
+// syncWorkstreamIssueForIssue marks the room that owns iss (its tracker or a crew issue).
 func (s *Server) syncWorkstreamIssueForIssue(iss protocol.Issue) {
 	if s.db == nil {
 		return
 	}
 	if id := strings.TrimSpace(iss.WorkstreamID); id != "" {
-		s.scheduleWorkstreamSync(id)
+		s.markWorkstreamDirty(id)
 		return
 	}
 	if captain := strings.TrimSpace(iss.CaptainID); captain != "" {
-		s.syncWorkstreamIssueFor(protocol.Thread{ID: "issue:" + iss.ID, CaptainID: captain, CrewOfCaptain: true})
+		s.syncWorkstreamIssueFor(protocol.Thread{CaptainID: captain, CrewOfCaptain: true})
 	}
 }
 
-func (w *workstreamSyncer) lifetime() context.Context {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.ctx
+// next pops the oldest dirty id, clearing it BEFORE processing.
+func (r *workstreamReconciler) next() (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for len(r.order) > 0 {
+		id := r.order[0]
+		r.order = r.order[1:]
+		if r.dirty[id] {
+			delete(r.dirty, id)
+			return id, true
+		}
+	}
+	return "", false
 }
 
-// scheduleWorkstreamSync runs one sync per room at a time; triggers during a run collapse into
-// a single rerun afterwards (latest state wins).
-func (s *Server) scheduleWorkstreamSync(workstreamID string) {
-	w := s.workstreamSync()
-	w.mu.Lock()
-	if w.running[workstreamID] {
-		w.pending[workstreamID] = true
-		w.mu.Unlock()
+// runWorkstreamReconciler is the single reconciler loop: the first sweep (boot pass), then
+// drain dirty rooms as they are marked and sweep again every workstreamSweepEvery.
+func (s *Server) runWorkstreamReconciler(ctx context.Context) {
+	if s.db == nil {
 		return
 	}
-	w.running[workstreamID] = true
-	ctx := w.ctx
-	w.mu.Unlock()
-	go s.runWorkstreamSyncLoop(ctx, workstreamID)
-}
-
-func (s *Server) runWorkstreamSyncLoop(ctx context.Context, workstreamID string) {
-	w := s.workstreamSync()
-	defer func() {
-		w.mu.Lock()
-		delete(w.running, workstreamID)
-		delete(w.pending, workstreamID)
-		w.mu.Unlock()
-	}()
-	for attempt := 0; ctx.Err() == nil; attempt++ {
+	r := s.workstreamRec()
+	s.sweepWorkstreams(ctx)
+	sweep := time.NewTicker(workstreamSweepEvery)
+	defer sweep.Stop()
+	for ctx.Err() == nil {
+		s.drainWorkstreams(ctx)
 		select {
-		case w.slots <- struct{}{}:
 		case <-ctx.Done():
 			return
-		}
-		busy := s.syncWorkstreamIssue(ctx, workstreamID, false)
-		<-w.slots
-		w.mu.Lock()
-		again := w.pending[workstreamID]
-		delete(w.pending, workstreamID)
-		w.mu.Unlock()
-		if busy && attempt < 8 {
-			again = true // the tracker was locked by another writer: try again shortly
-			select {
-			case <-time.After(workstreamSyncRetry << min(attempt, 4)):
-			case <-ctx.Done():
-				return
-			}
-		}
-		if !again {
-			return
+		case <-r.wake:
+		case <-sweep.C:
+			s.sweepWorkstreams(ctx)
 		}
 	}
 }
 
-// syncWorkstreamIssue applies one sync and broadcasts a change. It reports whether the tracker
-// was busy (locked by another writer) so the caller can retry.
-func (s *Server) syncWorkstreamIssue(ctx context.Context, workstreamID string, wait bool) (busy bool) {
-	if !s.workstreamTrackingAvailable() {
-		return false // the boot pass covers rooms touched before the listener handoff
+// drainWorkstreams processes dirty rooms one at a time until the set is empty. A room whose
+// tracker was busy (lock timeout) or whose sync failed is re-marked after a pause on a timer;
+// the periodic sweep covers it regardless, so no room is ever dropped.
+func (s *Server) drainWorkstreams(ctx context.Context) {
+	r := s.workstreamRec()
+	for ctx.Err() == nil {
+		id, ok := r.next()
+		if !ok {
+			return
+		}
+		if s.reconcileWorkstream(ctx, id) {
+			time.AfterFunc(workstreamRetryAfterBusy, func() {
+				if ctx.Err() == nil {
+					s.markWorkstreamDirty(id)
+				}
+			})
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, workstreamStatusSyncTimeout)
+}
+
+// reconcileWorkstream applies one room sync; it reports whether the room must be retried.
+func (s *Server) reconcileWorkstream(ctx context.Context, id string) (retry bool) {
+	r := s.workstreamRec()
+	r.mu.Lock()
+	r.inFlight++
+	if r.inFlight > r.maxConns {
+		r.maxConns = r.inFlight
+	}
+	r.processed++
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.inFlight--
+		r.mu.Unlock()
+	}()
+	syncCtx, cancel := context.WithTimeout(ctx, workstreamSyncTimeout)
 	defer cancel()
-	run := s.db.SyncWorkstreamIssueStatus
-	if wait {
-		run = s.db.SyncWorkstreamIssueStatusWait
-	}
-	s.workstreamSync().runs.Add(1)
-	updated, err := run(ctx, workstreamID)
+	updated, err := s.db.SyncWorkstreamIssueStatus(syncCtx, id)
 	if db.IsWorkstreamSyncBusy(err) {
 		return true
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Printf("workstream %s: sync tracking issue status: %v", workstreamID, err)
+			log.Printf("workstream %s: reconcile tracking issue status: %v", id, err)
 		}
-		return false
+		return true // transient: retry, and the sweep covers it regardless
 	}
 	if updated != nil {
-		s.broadcastIssueEventContext(ctx, "issue.updated", updated.ID, updated)
+		s.broadcastIssueEventContext(syncCtx, "issue.updated", updated.ID, updated)
 	}
 	return false
 }
 
-// runWorkstreamStatusPass brings every Workstream's tracking issue status in line once per
-// boot (legacy rooms stuck in Todo, archived rooms still open). It repeats harmlessly.
-func (s *Server) runWorkstreamStatusPass(ctx context.Context) {
+// sweepWorkstreams marks every Workstream room with an open (or archive-cancelled) tracker
+// dirty and drains them, so anything a trigger missed is reconciled within one sweep period.
+func (s *Server) sweepWorkstreams(ctx context.Context) {
 	after := ""
 	for ctx.Err() == nil {
-		pageCtx, cancel := context.WithTimeout(ctx, workstreamStatusSyncTimeout)
-		ids, err := s.db.WorkstreamIDsPage(pageCtx, after, 32)
+		pageCtx, cancel := context.WithTimeout(ctx, workstreamSyncTimeout)
+		ids, err := s.db.WorkstreamIDsPage(pageCtx, after, 64)
 		cancel()
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("workstream status pass: %v", err)
+				log.Printf("workstream status sweep: %v", err)
 			}
 			return
 		}
@@ -228,11 +218,9 @@ func (s *Server) runWorkstreamStatusPass(ctx context.Context) {
 			return
 		}
 		for _, id := range ids {
-			if ctx.Err() != nil {
-				return
-			}
-			s.syncWorkstreamIssue(ctx, id, true)
+			s.markWorkstreamDirty(id)
 		}
+		s.drainWorkstreams(ctx)
 		after = ids[len(ids)-1]
 	}
 }

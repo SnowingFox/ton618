@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,47 +14,40 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// statusViaAnswer marks a status_changed event that only restores from needs_you (an ask
-// answer or an owner comment), so it never counts as a person's status choice (TON-342).
-func statusViaAnswer() map[string]any { return map[string]any{"via": "answer"} }
+// statusViaAsk marks the status_changed events the ask lifecycle writes (entering needs_you
+// when an ask is posted, leaving it when it is answered or an owner comment reopens it). They
+// toggle needs_you only and never count as a person's status choice (TON-342).
+func statusViaAsk() map[string]any { return map[string]any{"via": "ask"} }
 
-// ErrWorkstreamSyncBusy: another writer holds the tracking issue. The sync is skipped and runs
-// again on the next trigger (the caller coalesces), instead of queueing behind the lock.
+// ErrWorkstreamSyncBusy: another writer held the tracking issue past the lock timeout. The
+// reconciler marks the room dirty again and moves on.
 var ErrWorkstreamSyncBusy = errors.New("workstream tracking issue is busy")
 
 // IsWorkstreamSyncBusy reports whether err is ErrWorkstreamSyncBusy.
 func IsWorkstreamSyncBusy(err error) bool { return errors.Is(err, ErrWorkstreamSyncBusy) }
 
-// SyncWorkstreamIssueStatus recomputes a Workstream's tracking issue status from the room's
-// current state (TON-342) and applies NextWorkstreamIssueStatus. It locks the tracker without
-// waiting (ErrWorkstreamSyncBusy when held), then reads the room, crew and history in fresh
-// statements, so the answer always reflects state at or after the lock. It returns the updated
-// issue when the status changed, nil when nothing changed or id has no tracking issue.
+// workstreamSyncLockTimeout bounds the wait for the tracker row lock.
+const workstreamSyncLockTimeout = "2s"
+
+// SyncWorkstreamIssueStatus recomputes a Workstream's tracking issue status (TON-342) in one
+// transaction: lock the tracker row (short lock_timeout, ErrWorkstreamSyncBusy on timeout),
+// read the room, crew, PR links and status history in ONE statement (a single snapshot, never
+// split reads), apply NextWorkstreamIssueStatus and write at most once. It returns the updated
+// issue when the status changed, nil when nothing changed or the id has no tracking issue.
 func (d *DB) SyncWorkstreamIssueStatus(ctx context.Context, workstreamID string) (*protocol.Issue, error) {
-	return d.syncWorkstreamIssueStatus(ctx, workstreamID, false)
-}
-
-// SyncWorkstreamIssueStatusWait is SyncWorkstreamIssueStatus that waits for the tracker lock
-// (the boot pass, which must not skip a room).
-func (d *DB) SyncWorkstreamIssueStatusWait(ctx context.Context, workstreamID string) (*protocol.Issue, error) {
-	return d.syncWorkstreamIssueStatus(ctx, workstreamID, true)
-}
-
-func (d *DB) syncWorkstreamIssueStatus(ctx context.Context, workstreamID string, wait bool) (*protocol.Issue, error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-
-	lock := `SELECT id, status FROM issues
-        WHERE workstream_id = $1 AND captain_id = $1 AND deleted_private_thread_id IS NULL
-        FOR NO KEY UPDATE`
-	if !wait {
-		lock += ` NOWAIT`
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+workstreamSyncLockTimeout+"'"); err != nil {
+		return nil, err
 	}
+
 	var issueID, status string
-	err = tx.QueryRow(ctx, lock, workstreamID).Scan(&issueID, &status)
+	err = tx.QueryRow(ctx, `SELECT id, status FROM issues
+        WHERE workstream_id = $1 AND captain_id = $1 AND deleted_private_thread_id IS NULL
+        FOR UPDATE`, workstreamID).Scan(&issueID, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -102,43 +96,71 @@ func (d *DB) syncWorkstreamIssueStatus(ctx context.Context, workstreamID string,
 	return &batch[0], nil
 }
 
-// loadWorkstreamIssueFactsTx reads the room, its crew and the tracker history after the tracker
-// lock is held. It returns the room's display name ("" when the room is not a Workstream).
+// workstreamFactsSQL reads every fact the rule needs in one statement, after the tracker lock:
+// the room, whether any live crew is busy, whether a PR is linked (probing idx_issue_links_issue_id
+// for the tracker and each open room issue via idx_issues_captain_id), the person's latest explicit
+// status pick (ask-lifecycle and answer restores excluded) and the latest status change.
+const workstreamFactsSQL = `
+SELECT t.title, t.code, t.status, t.archived, t.message_count, COALESCE(t.last_turn_id, ''),
+  (SELECT tr.created_at FROM turns tr WHERE tr.id = t.last_turn_id),
+  EXISTS (SELECT 1 FROM threads c WHERE c.captain_id = t.id AND NOT c.archived
+          AND c.status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')),
+  EXISTS (SELECT 1 FROM issue_links l WHERE l.issue_id = $2 AND l.kind = 'pr')
+    OR EXISTS (SELECT 1 FROM issues o
+               JOIN LATERAL (SELECT 1 FROM issue_links l WHERE l.issue_id = o.id AND l.kind = 'pr' LIMIT 1) pr ON TRUE
+               WHERE o.captain_id = $1 AND o.id <> $2 AND o.deleted_private_thread_id IS NULL
+                 AND o.status NOT IN ('done', 'cancelled')),
+  pick.to_value, pick.created_at,
+  last.from_value, COALESCE(last.data, '{}'::jsonb)::text
+FROM threads t
+LEFT JOIN LATERAL (
+  SELECT e.to_value, e.created_at FROM issue_events e
+  WHERE e.issue_id = $2 AND e.kind = 'status_changed' AND e.actor_kind = 'user'
+    AND COALESCE(e.data->>'via', '') NOT IN ('ask', 'answer')
+    AND e.to_value <> 'needs_you'
+  ORDER BY e.created_at DESC, e.id DESC LIMIT 1) pick ON TRUE
+LEFT JOIN LATERAL (
+  SELECT e.from_value, e.data FROM issue_events e
+  WHERE e.issue_id = $2 AND e.kind = 'status_changed'
+  ORDER BY e.created_at DESC, e.id DESC LIMIT 1) last ON TRUE
+WHERE t.id = $1 AND t.is_captain AND t.captain_kind = 'workstream'`
+
+// loadWorkstreamIssueFactsTx evaluates workstreamFactsSQL inside the locked transaction. It
+// returns the room's display name ("" when the room is not a Workstream).
 func loadWorkstreamIssueFactsTx(ctx context.Context, tx pgx.Tx, workstreamID, issueID string, status protocol.IssueStatus) (WorkstreamIssueFacts, string, error) {
 	f := WorkstreamIssueFacts{Status: status}
 	var (
-		title, code, threadStatus string
-		archived, crewBusy        bool
-		messageCount              int
-		lastTurnID                *string
-		lastTurnAt                *time.Time
+		title, code, threadStatus, lastTurnID string
+		archived, crewBusy                    bool
+		messageCount                          int
+		lastTurnAt, pickAt                    *time.Time
+		pick, lastFrom, lastData              *string
 	)
-	err := tx.QueryRow(ctx, `
-        SELECT t.title, t.code, t.status, t.archived, t.message_count, t.last_turn_id,
-          (SELECT tr.created_at FROM turns tr WHERE tr.id = t.last_turn_id),
-          EXISTS (SELECT 1 FROM threads c WHERE c.captain_id = t.id AND NOT c.archived
-                  AND c.status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan'))
-        FROM threads t WHERE t.id = $1 AND t.is_captain AND t.captain_kind = 'workstream'`, workstreamID).
-		Scan(&title, &code, &threadStatus, &archived, &messageCount, &lastTurnID, &lastTurnAt, &crewBusy)
+	err := tx.QueryRow(ctx, workstreamFactsSQL, workstreamID, issueID).Scan(
+		&title, &code, &threadStatus, &archived, &messageCount, &lastTurnID, &lastTurnAt,
+		&crewBusy, &f.HasReview, &pick, &pickAt, &lastFrom, &lastData)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return f, "", nil
 	}
 	if err != nil {
-		return f, "", fmt.Errorf("load workstream room state: %w", err)
+		return f, "", fmt.Errorf("load workstream facts: %w", err)
 	}
 	roomBusy := threadStatus == string(protocol.ThreadStatusRunning) || isAwaitingOwnerThreadStatus(threadStatus)
 	f.Archived = archived || threadStatus == string(protocol.ThreadStatusArchived)
 	f.Busy = roomBusy || crewBusy
-	f.Started = messageCount > 0 || (lastTurnID != nil && *lastTurnID != "") || f.Busy
-	if err := loadWorkstreamStatusHistoryTx(ctx, tx, issueID, lastTurnAt, &f); err != nil {
-		return f, "", err
-	}
-	if workstreamReviewDecides(f) {
-		if err := tx.QueryRow(ctx, workstreamReviewCheckSQL, workstreamID, issueID).Scan(&f.HasReview); err != nil {
-			return f, "", fmt.Errorf("load workstream review state: %w", err)
+	f.Started = messageCount > 0 || lastTurnID != "" || f.Busy
+	if pick != nil && pickAt != nil {
+		switch protocol.IssueStatus(*pick) {
+		case protocol.IssueStatusTodo:
+			f.HeldTodo = lastTurnAt == nil || !lastTurnAt.After(*pickAt)
+		case protocol.IssueStatusInProgress:
+			f.HeldInProgress = true
 		}
 	}
-	name := title
+	if f.Status == protocol.IssueStatusCancelled && lastFrom != nil && lastData != nil && isArchiveStatusEvent([]byte(*lastData)) {
+		f.ArchivedFrom = protocol.IssueStatus(*lastFrom)
+	}
+	name := strings.TrimSpace(title)
 	if name == "" {
 		name = code
 	}
@@ -146,57 +168,6 @@ func loadWorkstreamIssueFactsTx(ctx context.Context, tx pgx.Tx, workstreamID, is
 		name = "Workstream"
 	}
 	return f, name, nil
-}
-
-// workstreamReviewCheckSQL probes PR links by issue id (idx_issue_links_issue_id) for the
-// tracker and the room's open issues (idx_issues_captain_id): never a scan over every link.
-const workstreamReviewCheckSQL = `
-        SELECT EXISTS (SELECT 1 FROM issue_links l WHERE l.issue_id = $2 AND l.kind = 'pr')
-            OR EXISTS (SELECT 1 FROM issues o
-                       JOIN LATERAL (SELECT 1 FROM issue_links l WHERE l.issue_id = o.id AND l.kind = 'pr' LIMIT 1) pr ON TRUE
-                       WHERE o.captain_id = $1 AND o.id <> $2 AND o.deleted_private_thread_id IS NULL
-                         AND o.status NOT IN ('done', 'cancelled'))`
-
-// loadWorkstreamStatusHistoryTx fills HeldTodo, HeldInProgress and ArchivedFrom from the
-// tracker's status events (idx_issue_events_issue_created).
-func loadWorkstreamStatusHistoryTx(ctx context.Context, tx pgx.Tx, issueID string, lastTurnAt *time.Time, f *WorkstreamIssueFacts) error {
-	// The person's latest explicit choice: a user status change that is not an answer restore.
-	var choice string
-	var choiceAt time.Time
-	err := tx.QueryRow(ctx, `
-        SELECT to_value, created_at FROM issue_events
-        WHERE issue_id = $1 AND kind = 'status_changed' AND actor_kind = 'user'
-          AND COALESCE(data->>'via', '') <> 'answer'
-        ORDER BY created_at DESC, id DESC LIMIT 1`, issueID).Scan(&choice, &choiceAt)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("load latest workstream status choice: %w", err)
-	}
-	switch protocol.IssueStatus(choice) {
-	case protocol.IssueStatusTodo:
-		f.HeldTodo = lastTurnAt == nil || !lastTurnAt.After(choiceAt)
-	case protocol.IssueStatusInProgress:
-		f.HeldInProgress = true
-	}
-
-	if f.Status != protocol.IssueStatusCancelled {
-		return nil
-	}
-	var from string
-	var data []byte
-	err = tx.QueryRow(ctx, `
-        SELECT from_value, COALESCE(data, '{}'::jsonb)::text FROM issue_events
-        WHERE issue_id = $1 AND kind = 'status_changed'
-        ORDER BY created_at DESC, id DESC LIMIT 1`, issueID).Scan(&from, &data)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("load latest workstream status change: %w", err)
-	}
-	if isArchiveStatusEvent(data) {
-		f.ArchivedFrom = protocol.IssueStatus(from)
-	}
-	return nil
 }
 
 // isArchiveStatusEvent reports whether a status_changed event's data marks the automatic
@@ -212,10 +183,10 @@ func isArchiveStatusEvent(data []byte) bool {
 	return m.Auto && m.Reason == WorkstreamStatusReasonArchived
 }
 
-// WorkstreamIDsPage pages every Workstream id (archived included) for the boot status pass.
+// WorkstreamIDsPage pages every Workstream id (archived included) for the reconciler sweep.
 func (d *DB) WorkstreamIDsPage(ctx context.Context, after string, limit int) ([]string, error) {
 	if limit <= 0 {
-		limit = 32
+		limit = 64
 	}
 	rows, err := d.pool.Query(ctx, `
         SELECT t.id FROM threads t
@@ -227,17 +198,9 @@ func (d *DB) WorkstreamIDsPage(ctx context.Context, after string, limit int) ([]
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// IsWorkstreamRoom reports whether id is a Workstream captain (used to filter crew snapshots
-// before scheduling a sync; callers cache the answer).
-func (d *DB) IsWorkstreamRoom(ctx context.Context, id string) (bool, error) {
-	var ok bool
-	err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM threads WHERE id = $1 AND is_captain AND captain_kind = 'workstream')`, id).Scan(&ok)
-	return ok, err
-}
-
-// ExplainWorkstreamReviewCheck returns the query plan of the PR check (tests guard the index use).
-func (d *DB) ExplainWorkstreamReviewCheck(ctx context.Context, workstreamID, issueID string) (string, error) {
-	rows, err := d.pool.Query(ctx, `EXPLAIN (ANALYZE, COSTS OFF) `+workstreamReviewCheckSQL, workstreamID, issueID)
+// ExplainWorkstreamFacts returns the query plan of the facts statement (tests guard the indexes).
+func (d *DB) ExplainWorkstreamFacts(ctx context.Context, workstreamID, issueID string) (string, error) {
+	rows, err := d.pool.Query(ctx, `EXPLAIN (ANALYZE, COSTS OFF) `+workstreamFactsSQL, workstreamID, issueID)
 	if err != nil {
 		return "", err
 	}
@@ -245,9 +208,5 @@ func (d *DB) ExplainWorkstreamReviewCheck(ctx context.Context, workstreamID, iss
 	if err != nil {
 		return "", err
 	}
-	out := ""
-	for _, l := range lines {
-		out += l + "\n"
-	}
-	return out, nil
+	return strings.Join(lines, "\n"), nil
 }

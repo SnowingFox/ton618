@@ -8,19 +8,28 @@ export interface IssueWorkstreamRoom {
   avatar?: CaptainAvatar | null;
 }
 
+/** HTTP statuses that definitively mean the reader can no longer open the room. */
+function isGone(error: unknown): boolean {
+  const status = (error as { status?: number } | null)?.status;
+  return status === 404 || status === 403;
+}
+
 /**
- * The Workstream an issue tracks, from the active list first, then the room's own detail (an
- * archived room leaves the active list but keeps its title). Never "Untitled" for a known room.
+ * The Workstream an issue tracks: the active list first, then the room's own detail (an
+ * archived room leaves the active list but keeps its title). A definitive 404/403 on the
+ * detail wins over any cached copy (TON-342 review L3); a transient error keeps the cached room.
  */
 export function issueWorkstreamRoom(
   workstreamId: string,
   list: readonly WorkstreamCard[] | undefined,
   detail: WorkstreamCard | undefined,
-  detailFailed: boolean,
+  detailError: unknown,
 ): IssueWorkstreamRoom {
-  const card = list?.find((w) => w.id === workstreamId) ?? (detail?.id === workstreamId ? detail : undefined);
+  const listed = list?.find((w) => w.id === workstreamId);
+  if (!listed && isGone(detailError)) return { state: "unavailable", title: "Workstream unavailable" };
+  const card = listed ?? (detail?.id === workstreamId ? detail : undefined);
   if (!card) {
-    return detailFailed
+    return detailError
       ? { state: "unavailable", title: "Workstream unavailable" }
       : { state: "active", title: "Workstream" };
   }

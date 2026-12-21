@@ -22,7 +22,7 @@ export function IssueWorkstreamSection({ issue }: { issue: Pick<Issue, "workstre
   const detail = useWorkstream(workstreamId && list.isSuccess && !inList ? workstreamId : undefined, { retry: false });
   const prefetchThread = usePrefetchThread();
   if (!workstreamId) return null;
-  const room = issueWorkstreamRoom(workstreamId, list.data, detail.data, detail.isError);
+  const room = issueWorkstreamRoom(workstreamId, list.data, detail.data, detail.error);
   const loading = list.isLoading || (!inList && list.isSuccess && detail.isLoading);
   return (
     <section data-slot="issue-workstream" className="flex flex-col gap-1">

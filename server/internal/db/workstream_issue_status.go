@@ -85,20 +85,3 @@ func advanceWorkstreamIssueStatus(cur protocol.IssueStatus, f WorkstreamIssueFac
 	}
 	return "", ""
 }
-
-// workstreamReviewDecides reports whether the PR check can change the outcome: only an
-// unheld todo/in_progress with work started and nobody busy can move to review.
-func workstreamReviewDecides(f WorkstreamIssueFacts) bool {
-	if f.Archived || f.Busy || f.HeldInProgress {
-		return false
-	}
-	switch f.Status {
-	case protocol.IssueStatusTodo:
-		return f.Started && !f.HeldTodo
-	case protocol.IssueStatusInProgress:
-		return true
-	case protocol.IssueStatusCancelled:
-		return f.ArchivedFrom != "" && f.Started
-	}
-	return false
-}

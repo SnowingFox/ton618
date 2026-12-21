@@ -2,18 +2,20 @@ package api
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// TON-342: archive/restore through the API, PR links and crew snapshots move a Workstream's
-// tracking issue; the boot pass fixes rooms left behind by older servers.
+// TON-342: one reconciler keeps tracking issue statuses in step. Hooks only mark rooms dirty
+// in memory; a single goroutine drains them (one DB connection), and a periodic sweep catches
+// anything missed.
 
 func waitTrackingStatus(t *testing.T, f *sharingFixture, issueID string, want protocol.IssueStatus) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	for {
 		iss, err := f.store.GetIssue(f.ctx, f.teamWS.ID, issueID)
 		if err == nil && iss.Status == want {
@@ -26,20 +28,36 @@ func waitTrackingStatus(t *testing.T, f *sharingFixture, issueID string, want pr
 	}
 }
 
+// startReconciler runs the reconciler for a test with a short sweep period.
+func startReconciler(t *testing.T, f *sharingFixture, sweep time.Duration) context.CancelFunc {
+	t.Helper()
+	prev := workstreamSweepEvery
+	workstreamSweepEvery = sweep
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); f.srv.runWorkstreamReconciler(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		workstreamSweepEvery = prev
+	})
+	return cancel
+}
+
 func TestWorkstreamStatusTriggers(t *testing.T) {
 	f := newSharingFixture(t)
 	ws := f.teamWS.ID
 	room := privateRoom(t, f, f.editor.ID)
 	issueID := room.Issue.ID
 
-	// A legacy room that worked before this server: the boot pass moves it on.
+	// A legacy room that worked before this server: the first sweep (boot pass) moves it on.
 	if _, err := f.store.Pool().Exec(f.ctx, `UPDATE threads SET message_count = 3 WHERE id = $1`, room.ID); err != nil {
 		t.Fatal(err)
 	}
-	f.srv.runWorkstreamStatusPass(context.Background())
+	startReconciler(t, f, time.Hour)
 	waitTrackingStatus(t, f, issueID, protocol.IssueStatusInProgress)
 
-	// A crew thread's snapshot syncs its Workstream captain: a PR waits and everyone is idle.
+	// A PR on a crew issue with everyone idle: in review (PR link hook).
 	crew, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: ws, TargetID: "tgt-" + ws, CreatedByUserID: f.creator.ID,
 		Title: "crew", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: room.ID, Visibility: "private"})
 	if err != nil {
@@ -65,70 +83,126 @@ func TestWorkstreamStatusTriggers(t *testing.T) {
 		t.Fatalf("restore: %d %s", r.Code, r.Body)
 	}
 	waitTrackingStatus(t, f, issueID, protocol.IssueStatusInReview)
-
-	// A plain crew thread with no Workstream captain is a no-op.
-	f.srv.syncWorkstreamIssueFor(protocol.Thread{ID: "x", CaptainID: "not-a-room"})
-	f.srv.syncWorkstreamIssueFor(crew)
-	waitTrackingStatus(t, f, issueID, protocol.IssueStatusInReview)
 }
 
-// M3: ordinary threads and ordinary captains' crew cost no tracker query, the captain check is
-// cached, and a burst for one room collapses into a couple of runs.
-func TestWorkstreamSyncHotPathIsCheap(t *testing.T) {
+// The hot path does no database work: ordinary threads, ordinary captains and crew of 48
+// distinct cold captains mark nothing and open no connections (the reviewer's cold-lookup case).
+func TestWorkstreamHooksNeverTouchTheDB(t *testing.T) {
 	f := newSharingFixture(t)
-	ws := f.teamWS.ID
-	room := privateRoom(t, f, f.editor.ID)
-	w := f.srv.workstreamSync()
+	r := f.srv.workstreamRec()
+	before := f.store.Pool().Stat().AcquireCount()
+	for i := 0; i < 48; i++ {
+		captain := "cold-captain-" + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		f.srv.syncWorkstreamIssueFor(protocol.Thread{ID: "crew-" + captain, CaptainID: captain, CrewOfCaptain: true})
+		f.srv.syncWorkstreamIssueFor(protocol.Thread{ID: "solo"})
+		f.srv.syncWorkstreamIssueFor(protocol.Thread{ID: captain, IsCaptain: true})
+	}
+	if got := f.store.Pool().Stat().AcquireCount() - before; got != 0 {
+		t.Fatalf("hooks acquired %d DB connections", got)
+	}
+	r.mu.Lock()
+	dirty := len(r.dirty)
+	r.mu.Unlock()
+	if dirty != 0 {
+		t.Fatalf("ordinary and cold-captain snapshots marked %d rooms dirty", dirty)
+	}
+	// A known room's crew marks the room (in-memory index, still no query).
+	f.srv.markWorkstreamDirty("known-room")
+	r.next()
+	f.srv.syncWorkstreamIssueFor(protocol.Thread{ID: "crew-x", CaptainID: "known-room", CrewOfCaptain: true})
+	r.mu.Lock()
+	marked := r.dirty["known-room"]
+	r.mu.Unlock()
+	if !marked {
+		t.Fatal("crew of a known Workstream room did not mark it dirty")
+	}
+	if got := f.store.Pool().Stat().AcquireCount() - before; got != 0 {
+		t.Fatalf("hooks acquired %d DB connections", got)
+	}
+}
 
-	plain, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: ws, TargetID: "tgt-" + ws, CreatedByUserID: f.creator.ID,
-		Title: "plain captain", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, IsCaptain: true})
-	if err != nil {
-		t.Fatal(err)
+// One reconciler, one connection: a burst over many rooms never runs two syncs at once.
+func TestWorkstreamReconcilerUsesOneConnection(t *testing.T) {
+	f := newSharingFixture(t)
+	var rooms []protocol.WorkstreamDetail
+	for i := 0; i < 6; i++ {
+		rooms = append(rooms, privateRoom(t, f))
 	}
-	crewOfPlain, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: ws, TargetID: "tgt-" + ws, CreatedByUserID: f.creator.ID,
-		Title: "crew", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusRunning, CaptainID: plain.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	crewOfPlain, _ = f.store.GetThread(f.ctx, crewOfPlain.ID)
-	if !crewOfPlain.CrewOfCaptain {
-		t.Fatal("fixture: crew thread not marked as crew of a captain")
-	}
-	before := w.runs.Load()
-	for i := 0; i < 60; i++ {
-		f.srv.syncWorkstreamIssueFor(protocol.Thread{ID: "solo"}) // ordinary thread
-		f.srv.syncWorkstreamIssueFor(plain)                       // ordinary captain
-		f.srv.syncWorkstreamIssueFor(crewOfPlain)                 // crew of an ordinary captain
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for w.lookups.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	time.Sleep(100 * time.Millisecond)
-	if got := w.runs.Load() - before; got != 0 {
-		t.Fatalf("ordinary snapshots ran %d tracker syncs", got)
-	}
-	if got := w.lookups.Load(); got > 3 {
-		t.Fatalf("captain kind looked up %d times for one captain (not cached)", got)
-	}
-
-	// A burst of 200 snapshots for one room collapses into a few runs.
-	before = w.runs.Load()
+	startReconciler(t, f, time.Hour)
 	for i := 0; i < 200; i++ {
-		f.srv.syncWorkstreamIssueFor(protocol.Thread{ID: room.ID, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream})
+		f.srv.markWorkstreamDirty(rooms[i%len(rooms)].ID)
 	}
-	deadline = time.Now().Add(5 * time.Second)
+	r := f.srv.workstreamRec()
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		w.mu.Lock()
-		idle := !w.running[room.ID]
-		w.mu.Unlock()
+		r.mu.Lock()
+		idle := len(r.dirty) == 0 && r.inFlight == 0
+		r.mu.Unlock()
 		if idle {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := w.runs.Load() - before; got < 1 || got > 4 {
-		t.Fatalf("200 snapshots for one room ran %d syncs, want 1–4", got)
+	r.mu.Lock()
+	maxConns, processed := r.maxConns, r.processed
+	r.mu.Unlock()
+	if maxConns != 1 {
+		t.Fatalf("reconciler ran %d syncs at once, want 1", maxConns)
+	}
+	if processed > len(rooms)*3 {
+		t.Fatalf("200 marks over %d rooms ran %d syncs (no coalescing)", len(rooms), processed)
+	}
+}
+
+// A trigger that arrives while its room is being processed is kept (the id is cleared BEFORE
+// processing), so the change it reports is reconciled (the reviewer's L4 handoff).
+func TestWorkstreamTriggerDuringProcessingIsKept(t *testing.T) {
+	f := newSharingFixture(t)
+	room := privateRoom(t, f)
+	r := f.srv.workstreamRec()
+	f.srv.markWorkstreamDirty(room.ID)
+	id, ok := r.next()
+	if !ok || id != room.ID {
+		t.Fatalf("next = %q %v", id, ok)
+	}
+	// While "processing", a new trigger arrives.
+	f.srv.markWorkstreamDirty(room.ID)
+	r.mu.Lock()
+	again := r.dirty[room.ID]
+	r.mu.Unlock()
+	if !again {
+		t.Fatal("trigger during processing was lost")
+	}
+	if id2, ok := r.next(); !ok || id2 != room.ID {
+		t.Fatalf("rerun not queued: %q %v", id2, ok)
+	}
+}
+
+// A quiet room whose sync timed out on a held tracker is reconciled later by the sweep, with
+// no further trigger (the reviewer's M5 starvation case), and never dropped after N attempts.
+func TestWorkstreamQuietRoomRecoversAfterBusyTracker(t *testing.T) {
+	f := newSharingFixture(t)
+	room := privateRoom(t, f)
+	if _, err := f.store.Pool().Exec(f.ctx, `UPDATE threads SET message_count = 2 WHERE id = $1`, room.ID); err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := f.store.Pool().Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := blocker.Exec(f.ctx, `SELECT 1 FROM issues WHERE id = $1 FOR UPDATE`, room.Issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	var released atomic.Bool
+	time.AfterFunc(5*time.Second, func() { released.Store(true); _ = blocker.Rollback(context.Background()) })
+	startReconciler(t, f, 500*time.Millisecond) // boot sweep hits the lock and times out
+	time.Sleep(4 * time.Second)
+	if iss, _ := f.store.GetIssue(f.ctx, f.teamWS.ID, room.Issue.ID); iss.Status != protocol.IssueStatusTodo {
+		t.Fatalf("status moved while the tracker was locked: %s", iss.Status)
+	}
+	waitTrackingStatus(t, f, room.Issue.ID, protocol.IssueStatusInProgress)
+	if !released.Load() {
+		t.Fatal("reconciled before the lock was released")
 	}
 }
 
@@ -146,10 +220,11 @@ func TestWorkstreamBackfillSyncsNewTracker(t *testing.T) {
 	if _, err := f.store.Pool().Exec(f.ctx, `UPDATE threads SET message_count = 5 WHERE id = $1`, legacy.ID); err != nil {
 		t.Fatal(err)
 	}
+	startReconciler(t, f, time.Hour)
 	ctx, cancel := context.WithCancel(f.ctx)
 	defer cancel()
 	go f.srv.runWorkstreamIssueBackfill(ctx)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	for {
 		code, err := f.store.WorkstreamIssueCode(f.ctx, ws, legacy.ID)
 		if err == nil && code != "" {
