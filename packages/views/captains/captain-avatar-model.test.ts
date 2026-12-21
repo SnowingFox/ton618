@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CaptainAvatar } from "@ton618/core";
-import { defaultCaptainAvatar, isNameSeed, resolveCaptainAvatar } from "./captain-avatar-model";
+import { defaultCaptainAvatar, isNameSeed, resolveCaptainAvatar, withSky } from "./captain-avatar-model";
 import { LEGACY_ROBOT_FACE_IDS, PIXEL_BACKGROUNDS, PIXEL_FACES, getPixelFace } from "./pixel-faces";
 
 const TON618 = "8ae5e3ba-ef25-4fc3-857b-3402ff03a6bd";
@@ -87,5 +87,28 @@ describe("isNameSeed", () => {
     expect(isNameSeed(v2.replace("celestial2:", "celestial:"), " Atlas ")).toBe(true);
     expect(isNameSeed(v2, "Orbit")).toBe(false);
     expect(isNameSeed("moon", "Atlas")).toBe(false);
+  });
+});
+
+describe("withSky (Settings header sky picks, TON-337 review v2 M1)", () => {
+  const PLUM = "oklch(32% 0.081 337)";
+  const IRIS = "oklch(32% 0.092 298)";
+  for (const value of ["sleepy", "unlisted-id", "saturn", "celestial:734f216c", "celestial2:734f216c"]) {
+    test(`${value}: the current sky is a no-op, a new sky keeps the stored body`, () => {
+      const stored: CaptainAvatar = { kind: "pixel", value, background: PLUM };
+      expect(withSky(stored, TON618, PLUM)).toBeUndefined();
+      expect(withSky(stored, TON618, IRIS)).toEqual({ kind: "pixel", value, background: IRIS });
+    });
+  }
+
+  test("an avatar saved without a sky treats midnight as the current one", () => {
+    const stored: CaptainAvatar = { kind: "pixel", value: "sleepy" };
+    expect(withSky(stored, TON618, PIXEL_BACKGROUNDS[0].value)).toBeUndefined();
+    expect(withSky(stored, TON618, IRIS)).toEqual({ kind: "pixel", value: "sleepy", background: IRIS });
+  });
+
+  test("no saved avatar pins the drawing it showed", () => {
+    const shown = resolveCaptainAvatar(undefined, ARCH);
+    expect(withSky(undefined, ARCH, IRIS)).toEqual({ ...shown, background: IRIS });
   });
 });

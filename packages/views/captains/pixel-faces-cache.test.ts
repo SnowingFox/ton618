@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { defaultCaptainAvatar } from "./captain-avatar-model";
-import { GENERATED_FACE_CACHE_SIZE, getPixelFace } from "./pixel-faces";
+import { GENERATED_FACE_CACHE_SIZE, generatedFaceCacheSize, getPixelFace } from "./pixel-faces";
 
 // TON-337 L1: a long captain, crew or workstream list re-renders every tile. Each pass
 // must reuse the same compiled face object instead of regenerating it.
@@ -25,11 +25,22 @@ describe("generated face cache", () => {
     visible.forEach((id, i) => expect(getPixelFace(id)).toBe(faces[i]));
   });
 
-  test("stays bounded", () => {
-    for (let i = 0; i < GENERATED_FACE_CACHE_SIZE * 2; i++) getPixelFace(defaultCaptainAvatar(`flood-${i}`).value);
-    const probe = defaultCaptainAvatar("flood-0").value;
-    const before = getPixelFace(probe);
-    // Evicted long ago, so this regenerates an equal face rather than returning the old object.
-    expect(getPixelFace(probe)).toEqual(before);
+  test("caps its size and evicts the least recently used face", () => {
+    const first = defaultCaptainAvatar("evict-first").value;
+    const second = defaultCaptainAvatar("evict-second").value;
+    const firstFace = getPixelFace(first);
+    const secondFace = getPixelFace(second);
+    // Fill the rest of the cache, touching `first` so `second` is the oldest entry.
+    for (let i = 0; i < GENERATED_FACE_CACHE_SIZE; i++) {
+      if (i === GENERATED_FACE_CACHE_SIZE - 2) getPixelFace(first);
+      getPixelFace(defaultCaptainAvatar(`evict-fill-${i}`).value);
+    }
+    expect(generatedFaceCacheSize()).toBe(GENERATED_FACE_CACHE_SIZE);
+    // `first` was refreshed, so it is the same object; `second` was evicted and regenerates.
+    expect(getPixelFace(first)).toBe(firstFace);
+    const regenerated = getPixelFace(second);
+    expect(regenerated).not.toBe(secondFace);
+    expect(regenerated).toEqual(secondFace);
+    expect(generatedFaceCacheSize()).toBe(GENERATED_FACE_CACHE_SIZE);
   });
 });

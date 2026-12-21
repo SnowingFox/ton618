@@ -443,6 +443,11 @@ const GENERATORS = {
 export const GENERATED_FACE_CACHE_SIZE = 2048;
 const generatedFaces = new Map<string, PixelFace>();
 
+/** Entries currently held (tests assert the cap). */
+export function generatedFaceCacheSize(): number {
+  return generatedFaces.size;
+}
+
 function cachedFace(id: string): PixelFace | undefined {
   const face = generatedFaces.get(id);
   if (face) {

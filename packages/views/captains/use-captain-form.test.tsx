@@ -1,183 +1,33 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import {
-  CoreProvider,
-  createDefaultQueryClient,
-  queryKeys,
-  type CaptainAvatar,
-  type CaptainCard,
-  type PlatformAdapter,
-} from "@ton618/core";
-import { NavigationProvider, type NavigationAdapter } from "../navigation";
+import type { CaptainAvatar } from "@ton618/core";
+import { CAPTAIN_ID, DOM_KEYS, useCaptainHookFixture } from "./captain-hook-fixtures";
 import { useCaptainForm } from "./use-captain-form";
 
 /*
  * Mounts the real edit hook with a seeded captain list and captures the PATCH it sends
- * (TON-337 M1): a stored avatar the editor didn't touch must go back exactly as stored.
+ * (TON-337): a stored avatar the editor didn't touch must go back exactly as stored.
  */
-
-const g = globalThis as Record<string, unknown>;
-const SAVED = new Map<string, unknown>();
-const DOM_KEYS = ["window", "document", "Node", "Element", "HTMLElement", "HTMLIFrameElement"] as const;
-class FakeNode {
-  addEventListener() {}
-  removeEventListener() {}
-}
-
-const PLATFORM = {
-  isDesktop: false,
-  os: "mac",
-  apiBaseUrl: "http://captain-form.test",
-  wsBaseUrl: "ws://captain-form.test",
-  openExternal() {},
-  notify() {},
-} as unknown as PlatformAdapter;
-
-const NAV: NavigationAdapter = {
-  pathname: "/",
-  searchParams: new URLSearchParams(),
-  hash: "",
-  push() {},
-  replace() {},
-  back() {},
-  forward() {},
-};
-
-const CAPTAIN_ID = "8ae5e3ba-ef25-4fc3-857b-3402ff03a6bd";
-
-function captain(avatar: CaptainAvatar | undefined): CaptainCard {
-  return {
-    id: CAPTAIN_ID,
-    title: "ton618",
-    captainDescription: "Ships the fleet",
-    status: "idle",
-    harness: "claude-code",
-    isCaptain: true,
-    captainAvatar: avatar,
-    archived: false,
-    pinned: false,
-    lastActivityAt: "2026-12-21T12:00:00Z",
-    createdAt: "2026-12-01T12:00:00Z",
-    updatedAt: "2026-12-21T12:00:00Z",
-    crewCount: 0,
-    openCrewCount: 0,
-    needsYou: false,
-  } as unknown as CaptainCard;
-}
 
 type Form = ReturnType<typeof useCaptainForm>;
-let roots: Root[] = [];
-let clients: ReturnType<typeof createDefaultQueryClient>[] = [];
-let patches: Record<string, unknown>[] = [];
-const realFetch = globalThis.fetch;
+const fixture = useCaptainHookFixture();
 
-beforeAll(() => {
-  for (const key of DOM_KEYS) SAVED.set(key, g[key]);
-  g.IS_REACT_ACT_ENVIRONMENT = true;
-  g.window = globalThis;
-  g.Node = FakeNode;
-  g.Element = FakeNode;
-  g.HTMLElement = FakeNode;
-  g.HTMLIFrameElement = class {};
-  g.document = Object.assign(new FakeNode(), { nodeType: 9 });
-});
-
-afterEach(async () => {
-  for (const root of roots) await act(async () => root.unmount());
-  for (const client of clients) client.clear();
-  roots = [];
-  clients = [];
-  patches = [];
-  globalThis.fetch = realFetch;
-});
-
-afterAll(async () => {
-  // TanStack batches notifications on a timer; let them land before `window` goes away.
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  for (const key of DOM_KEYS) {
-    const value = SAVED.get(key);
-    if (value === undefined) delete g[key];
-    else g[key] = value;
-  }
-});
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-
-/**
- * Mount the edit form. `deferred` opens it before the captain list arrives: the list
- * request stays pending until the test releases it, like a slow network.
- */
-async function mountEditForm(avatar: CaptainAvatar | undefined, deferred: boolean) {
-  let releaseList = () => {};
-  const listArrived = new Promise<void>((resolve) => {
-    releaseList = resolve;
-  });
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input instanceof Request ? input.url : input);
-    if (init?.method === "PATCH" && url.includes(`/api/captains/${CAPTAIN_ID}`)) {
-      patches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-      return json(captain(avatar));
-    }
-    if (/\/api\/captains(\?|$)/.test(url)) {
-      await listArrived;
-      return json([captain(avatar)]);
-    }
-    return json([]);
-  }) as typeof fetch;
-
-  const client = createDefaultQueryClient();
-  clients.push(client);
-  client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity, refetchInterval: false } });
-  for (const key of [queryKeys.projects.all, queryKeys.targets.all, queryKeys.machines.all, queryKeys.models.all]) {
-    client.setQueryData(key, []);
-  }
-  if (!deferred) client.setQueryData(queryKeys.captains.all, [captain(avatar)]);
-
-  const box: { form?: Form } = {};
-  function Probe() {
-    box.form = useCaptainForm(CAPTAIN_ID);
-    return null;
-  }
-  const container = Object.assign(new FakeNode(), {
-    nodeType: 1,
-    nodeName: "DIV",
-    tagName: "DIV",
-    namespaceURI: "http://www.w3.org/1999/xhtml",
-    ownerDocument: g.document,
-    childNodes: [],
-  });
-  const root = createRoot(container as unknown as Element);
-  roots.push(root);
-  await act(async () => {
-    root.render(
-      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
-        <NavigationProvider adapter={NAV}>
-          <Probe />
-        </NavigationProvider>
-      </CoreProvider>,
-    );
-  });
-  if (deferred) {
-    expect(box.form?.existing).toBeUndefined();
-    await act(async () => {
-      releaseList();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(box.form?.existing?.id).toBe(CAPTAIN_ID);
-  }
-  return box as { form: Form };
+async function mountEditForm(
+  avatar: CaptainAvatar | undefined,
+  deferred: boolean,
+  beforeLoad?: (form: Form) => void,
+) {
+  const box = await fixture.mount(() => useCaptainForm(CAPTAIN_ID), avatar, { deferred, beforeLoad });
+  expect(box.value.existing?.id).toBe(CAPTAIN_ID);
+  return { get form() { return box.value; } };
 }
 
 async function submit(box: { form: Form }) {
   await act(async () => {
     box.form.submit();
   });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
+  const patches = await fixture.flush();
   expect(patches).toHaveLength(1);
   return patches[0]!;
 }
@@ -227,5 +77,101 @@ describe("useCaptainForm keeps the stored avatar on unrelated edits (TON-337 M1)
     expect(box.form.avatarDraft.avatar.value).toMatch(/^celestial2:[0-9a-f]{8}$/);
     expect(box.form.avatarDraft.avatar.background).toBe("oklch(18% 0.003 286)");
     expect(box.form.existing?.captainAvatar?.value).toBe("sleepy");
+  });
+});
+
+const PLUM = "oklch(32% 0.081 337)";
+const IRIS = "oklch(32% 0.092 298)";
+const NEPTUNE: CaptainAvatar = { kind: "pixel", value: "neptune", background: IRIS };
+
+describe("sky-only edits keep the stored body (TON-337 review v2 M1)", () => {
+  const stored = (value: string): CaptainAvatar => ({ kind: "pixel", value, background: PLUM });
+  for (const deferred of [false, true]) {
+    const when = deferred ? "after a late load" : "when loaded";
+    for (const value of ["sleepy", "unlisted-id", "saturn", "celestial:734f216c"]) {
+      test(`${value}: re-clicking the selected sky sends nothing ${when}`, async () => {
+        const box = await mountEditForm(stored(value), deferred);
+        await act(async () => box.form.avatarDraft.onBackgroundChange?.(PLUM));
+        const patch = await submit(box);
+        expect("avatar" in patch).toBe(false);
+      });
+
+      test(`${value}: a new sky changes only the background ${when}`, async () => {
+        const box = await mountEditForm(stored(value), deferred);
+        await act(async () => box.form.avatarDraft.onBackgroundChange?.(IRIS));
+        const patch = await submit(box);
+        expect(patch.avatar).toEqual({ kind: "pixel", value, background: IRIS });
+      });
+    }
+
+    test(`a sky change after a deliberate body pick keeps the picked body ${when}`, async () => {
+      const box = await mountEditForm(stored("sleepy"), deferred);
+      await act(async () => box.form.avatarDraft.onChange({ kind: "pixel", value: "neptune", background: PLUM }));
+      await act(async () => box.form.avatarDraft.onBackgroundChange?.(IRIS));
+      const patch = await submit(box);
+      expect(patch.avatar).toEqual(NEPTUNE);
+    });
+  }
+
+  test("a sky change on a captain with no saved avatar keeps the default drawing", async () => {
+    const box = await mountEditForm(undefined, false);
+    const shown = box.form.avatarDraft.avatar.value;
+    await act(async () => box.form.avatarDraft.onBackgroundChange?.(IRIS));
+    const patch = await submit(box);
+    expect(patch.avatar).toEqual({ kind: "pixel", value: shown, background: IRIS });
+  });
+});
+
+describe("a pick made before the captain loads survives hydration (TON-337 review v2 M2)", () => {
+  test("Neptune chosen while the list is in flight is saved", async () => {
+    const box = await mountEditForm(stored0(), true, (form) => form.avatarDraft.onChange(NEPTUNE));
+    expect(box.form.avatarDraft.avatar).toEqual(NEPTUNE);
+    const patch = await submit(box);
+    expect(patch.avatar).toEqual(NEPTUNE);
+  });
+
+  test("a sky chosen while the list is in flight applies to the stored body", async () => {
+    const box = await mountEditForm(stored0(), true, (form) => form.avatarDraft.onBackgroundChange?.(IRIS));
+    const patch = await submit(box);
+    expect(patch.avatar).toEqual({ kind: "pixel", value: "sleepy", background: IRIS });
+  });
+
+  test("untouched, hydration still shows the stored captain", async () => {
+    const box = await mountEditForm(stored0(), true);
+    expect(box.form.avatarDraft.avatar.background).toBe("oklch(18% 0.003 286)");
+    expect(box.form.avatarDraft.avatar.value).toMatch(/^celestial2:/);
+  });
+});
+
+function stored0(): CaptainAvatar {
+  return { ...STORED[0]![1]! };
+}
+
+test("the act environment flag is restored for later suites (TON-337 review v2 L3)", () => {
+  expect(DOM_KEYS).toContain("IS_REACT_ACT_ENVIRONMENT");
+});
+
+describe("new drafts keep following the name (no stored base)", () => {
+  test("the preview follows the name until a face is picked; a sky keeps it linked", async () => {
+    const { useAvatarDraft } = await import("./use-avatar-draft");
+    const box = await fixture.mount(() => {
+      const [name, setName] = React.useState("Atlas");
+      return { draft: useAvatarDraft(name), setName };
+    }, undefined);
+    const atlas = box.value.draft.avatar.value;
+    expect(box.value.draft.matchingName).toBe(true);
+    await act(async () => box.value.draft.onBackgroundChange("oklch(32% 0.092 298)"));
+    await act(async () => box.value.setName("Orbit"));
+    expect(box.value.draft.avatar.value).not.toBe(atlas);
+    expect(box.value.draft.avatar.background).toBe("oklch(32% 0.092 298)");
+    expect(box.value.draft.matchingName).toBe(true);
+    await act(async () => box.value.draft.onChange({ kind: "pixel", value: "saturn", background: "oklch(32% 0.092 298)" }));
+    await act(async () => box.value.setName("Vega"));
+    expect(box.value.draft.avatar.value).toBe("saturn");
+    expect(box.value.draft.matchingName).toBe(false);
+    await act(async () => box.value.draft.onMatchName());
+    expect(box.value.draft.avatar.value).toMatch(/^celestial2:/);
+    expect(box.value.draft.avatar.background).toBe("oklch(32% 0.092 298)");
+    expect(box.value.draft.changes).toBeUndefined();
   });
 });

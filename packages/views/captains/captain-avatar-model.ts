@@ -56,3 +56,23 @@ export function isNameSeed(value: string, name: string): boolean {
   const hex = seedHex(name);
   return value === `celestial2:${hex}` || value === `celestial:${hex}`;
 }
+
+/** The sky a tile shows: its own background, or midnight when none was saved. */
+export function shownSky(avatar: CaptainAvatarValue | null | undefined): string {
+  return avatar?.background || PIXEL_BACKGROUNDS[0]!.value;
+}
+
+/**
+ * A sky-only edit of a saved avatar: keep the stored body (a legacy id stays that id) and
+ * swap the background. A missing avatar keeps the drawing it showed. Undefined when the
+ * sky is already the one shown, so a click on the current swatch saves nothing.
+ */
+export function withSky(
+  stored: CaptainAvatarValue | null | undefined,
+  seed: string,
+  color: string,
+): CaptainAvatarValue | undefined {
+  const shown = resolveCaptainAvatar(stored, seed);
+  if (color === shownSky(shown)) return undefined;
+  return { ...(stored?.value ? stored : shown), background: color };
+}
