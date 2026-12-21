@@ -74,6 +74,22 @@ func (d *DB) SetThreadCheckoutStatus(ctx context.Context, threadID string, st *p
 	return nil
 }
 
+// ClearThreadCheckoutFailure clears the thread's checkout status only when it still is expected
+// (the failure the caller saw), in one conditional write: a status written meanwhile, such as a
+// newer failure, is kept. cleared reports whether a row changed (TON-346).
+func (d *DB) ClearThreadCheckoutFailure(ctx context.Context, threadID string, expected protocol.ThreadCheckoutStatus) (bool, error) {
+	raw, err := json.Marshal(expected)
+	if err != nil {
+		return false, fmt.Errorf("marshal checkout status: %w", err)
+	}
+	tag, err := d.pool.Exec(ctx, `UPDATE threads SET checkout_status = NULL
+		WHERE id = $1 AND checkout_status = $2::jsonb AND checkout_status->>'phase' = 'error'`, threadID, raw)
+	if err != nil {
+		return false, fmt.Errorf("clear thread checkout failure: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // ProjectCheckoutRow is one recorded checkout (project_checkouts).
 type ProjectCheckoutRow struct {
 	ProjectID string

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -217,6 +218,19 @@ func (s *checkoutTestStore) SetThreadCheckoutStatus(_ context.Context, id string
 		s.statuses = append(s.statuses, *st)
 	}
 	return nil
+}
+
+// ClearThreadCheckoutFailure clears the status only when it still equals expected, like *db.DB.
+func (s *checkoutTestStore) ClearThreadCheckoutFailure(_ context.Context, id string, expected protocol.ThreadCheckoutStatus) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.threads[id]
+	if t.CheckoutStatus == nil || t.CheckoutStatus.Phase != protocol.CheckoutPhaseError || !reflect.DeepEqual(*t.CheckoutStatus, expected) {
+		return false, nil
+	}
+	t.CheckoutStatus = nil
+	s.threads[id] = t
+	return true, nil
 }
 func (s *checkoutTestStore) phases() []string {
 	s.mu.Lock()

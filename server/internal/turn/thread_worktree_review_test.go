@@ -468,3 +468,111 @@ func (f *listFaultTarget) listCount() int {
 	defer f.mu.Unlock()
 	return f.lists
 }
+
+// --- review v3 ---
+
+// M2: the project's checkout is damaged (HEAD missing): git says "not a git repository". A
+// pinned feat/x must fail with Retry, not run in that folder as if it were plain.
+func TestDamagedCheckoutFailsPinnedTurn(t *testing.T) {
+	store, lf, run, c := setupFaultyDeviceThread(t)
+	runTurnAndWait(t, c, "clone it")
+	ran := promptCount(run)
+	if err := os.Remove(filepath.Join(lf.workbenchCheckout(), ".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	setThreadBranch(store, "feat/x")
+
+	runTurnAndWait(t, c, "work on x")
+	if n := promptCount(run); n != ran {
+		t.Fatalf("the agent ran in a damaged checkout (prompts %d -> %d, cwd %q)", ran, n, lastCwd(run))
+	}
+	last := latestTurn(store)
+	if last.Status != protocol.TurnStatusFailed || last.ErrorCode != ErrorCodeCheckoutFailed {
+		t.Fatalf("turn = %s/%s, want failed/%s", last.Status, last.ErrorCode, ErrorCodeCheckoutFailed)
+	}
+	got, _ := store.GetThread(context.Background(), "thr")
+	if st := got.CheckoutStatus; st == nil || st.Phase != protocol.CheckoutPhaseError || st.Fix != protocol.CheckoutFixRetry {
+		t.Fatalf("status = %+v, want an error with Retry", st)
+	}
+}
+
+// L4: the clear is conditional and reported. A store that refuses the write (or finds a newer
+// status) leaves the thread as it is and broadcasts nothing.
+func TestStaleFailureClearBroadcastsOnlyWhenARowChanged(t *testing.T) {
+	failA := &protocol.ThreadCheckoutStatus{Phase: protocol.CheckoutPhaseError, Error: "A", UpdatedAt: "t1"}
+	for _, tc := range []struct {
+		name      string
+		clearErr  error
+		stored    *protocol.ThreadCheckoutStatus
+		wantClear bool
+	}{
+		{"same failure", nil, failA, true},
+		{"newer failure", nil, &protocol.ThreadCheckoutStatus{Phase: protocol.CheckoutPhaseError, Error: "B", UpdatedAt: "t2"}, false},
+		{"write fails", errors.New("connection refused"), failA, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &clearingStore{checkoutTestStore: newCheckoutTestStore(), clearErr: tc.clearErr}
+			thread := protocol.Thread{ID: "thr-c", ProjectID: "p1", TargetID: "t1", Branch: "main", CheckoutStatus: failA}
+			stored := thread
+			stored.CheckoutStatus = tc.stored
+			store.threads[thread.ID] = stored
+			bc := &countingBroadcaster{}
+			c := NewCoordinator(store, nil, nil, bc, nil)
+			c.newCheckoutReporter(thread, protocol.Project{ID: "p1", DefaultBranch: "main"}, protocol.ExecutionTarget{ID: "t1"}).ready("/repo")
+			got := store.threads[thread.ID].CheckoutStatus
+			if tc.wantClear != (got == nil) {
+				t.Fatalf("stored after ready = %+v, want cleared=%v", got, tc.wantClear)
+			}
+			if n := bc.clears(); (n == 1) != tc.wantClear || n > 1 {
+				t.Fatalf("clear broadcasts = %d, want %v", n, tc.wantClear)
+			}
+			if store.unconditional {
+				t.Fatal("the clear used the unconditional SetThreadCheckoutStatus")
+			}
+		})
+	}
+}
+
+// clearingStore is the test store with a clear that can fail, recording any unconditional clear.
+type clearingStore struct {
+	*checkoutTestStore
+	clearErr      error
+	unconditional bool
+}
+
+func (s *clearingStore) ClearThreadCheckoutFailure(ctx context.Context, threadID string, expected protocol.ThreadCheckoutStatus) (bool, error) {
+	if s.clearErr != nil {
+		return false, s.clearErr
+	}
+	return s.checkoutTestStore.ClearThreadCheckoutFailure(ctx, threadID, expected)
+}
+
+func (s *clearingStore) SetThreadCheckoutStatus(ctx context.Context, id string, st *protocol.ThreadCheckoutStatus) error {
+	if st == nil {
+		s.unconditional = true
+	}
+	return s.checkoutTestStore.SetThreadCheckoutStatus(ctx, id, st)
+}
+
+type countingBroadcaster struct {
+	mu sync.Mutex
+	ev []protocol.WorkspaceEvent
+}
+
+func (b *countingBroadcaster) BroadcastThreadEvent(protocol.ThreadEventRecord) {}
+func (b *countingBroadcaster) BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent) {
+	b.mu.Lock()
+	b.ev = append(b.ev, ev)
+	b.mu.Unlock()
+}
+func (b *countingBroadcaster) clears() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, ev := range b.ev {
+		if ev.Type == "thread.checkout" && ev.Checkout == nil {
+			n++
+		}
+	}
+	return n
+}

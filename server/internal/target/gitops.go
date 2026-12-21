@@ -283,16 +283,21 @@ func resolveAgainst(toplevel, cwd, p string) string {
 // --- Worktrees --------------------------------------------------------------
 
 // ListWorktrees lists the worktrees of the repository containing cwd.
-// A plain folder (or a missing one) returns IsRepo=false and no worktrees. Any other git failure,
-// such as a broken repository config (also exit 128), is a GitError: a caller must never mistake
-// an unreadable repository for a plain folder (TON-346).
+// A plain folder (no .git entry) or a missing one returns IsRepo=false and no worktrees. Any
+// other git failure is a GitError: a broken config (also exit 128), a damaged checkout (git says
+// "not a git repository" though the folder has a .git entry), or a folder that can't be entered.
+// A caller must never mistake an unreadable repository for a plain folder (TON-346).
 func (g GitOps) ListWorktrees(ctx context.Context, cwd string) (*protocol.WorktreeList, error) {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
 		return nil, errors.New("cwd is required")
 	}
 	res, err := g.exec(ctx, ExecRequest{
-		Command: "cd " + shellPathExpr(cwd) + " 2>/dev/null || { echo 'not a git repository: no such folder' >&2; exit 128; }\ngit worktree list --porcelain -z",
+		Command: "p=" + shellPathExpr(cwd) + `; if [ ! -e "$p" ] && [ ! -L "$p" ]; then echo 'not a git repository: no such folder' >&2; exit 128; fi
+cd -- "$p" || exit 1
+git worktree list --porcelain -z; rc=$?
+if [ "$rc" -ne 0 ] && { [ -e .git ] || [ -L .git ]; }; then echo '` + gitEntryMarker + `' >&2; fi
+exit "$rc"`,
 		// English messages, so "not a git repository" is recognised on any device locale.
 		Env:     withEnv(gitNoPromptEnv, "LC_ALL", "C"),
 		Shell:   true,
@@ -305,7 +310,7 @@ func (g GitOps) ListWorktrees(ctx context.Context, cwd string) (*protocol.Worktr
 		return nil, errors.New("git worktree list: empty exec result")
 	}
 	if res.ExitCode != 0 {
-		if isNotRepoStderr(res.Stderr) {
+		if isNotRepoStderr(res.Stderr) && !strings.Contains(res.Stderr, gitEntryMarker) {
 			return &protocol.WorktreeList{IsRepo: false, Worktrees: []protocol.WorktreeInfo{}}, nil
 		}
 		return nil, &GitError{Op: "worktree list", ExitCode: res.ExitCode, Stderr: res.Stderr}
@@ -377,6 +382,10 @@ func ParseWorktreePorcelain(out string) []protocol.WorktreeInfo {
 	}
 	return wts
 }
+
+// gitEntryMarker is what ListWorktrees adds to git's error when the folder has a .git entry: git
+// failed on a checkout, not on a plain folder.
+const gitEntryMarker = "the folder has a .git entry: the checkout is damaged or unreadable"
 
 // withEnv is base plus one variable (base is never modified).
 func withEnv(base map[string]string, key, value string) map[string]string {

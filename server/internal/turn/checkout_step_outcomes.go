@@ -89,32 +89,30 @@ func (r *checkoutReporter) completeRunningLocked(st *protocol.ThreadCheckoutStat
 	}
 }
 
-// clearStaleFailure clears the thread's checkout status when it is still the failure this
-// reporter's thread showed when the setup began (a Retry or a later turn found the checkout
-// ready with nothing to do). A newer status, from another attempt, is left alone: the stored one
-// must match the snapshot taken when the reporter was made.
+// checkoutFailureClearer is implemented by *db.DB: clear the thread's checkout status only when
+// it still is the given failure, in one conditional write.
+type checkoutFailureClearer interface {
+	ClearThreadCheckoutFailure(ctx context.Context, threadID string, expected protocol.ThreadCheckoutStatus) (bool, error)
+}
+
+// clearStaleFailure clears the failure the thread showed when this setup began, now that the
+// setup found the checkout ready with nothing to do (a Retry, a later turn). The store clears it
+// only if it is still that exact failure, so a newer attempt's status is never erased; viewers
+// hear of the clear only when a row changed (TON-346).
 func (r *checkoutReporter) clearStaleFailure() {
 	old := r.thread.CheckoutStatus
 	if old == nil || old.Phase != protocol.CheckoutPhaseError {
 		return
 	}
-	store, ok := r.c.store.(CheckoutStore)
+	store, ok := r.c.store.(checkoutFailureClearer)
 	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	latest, err := r.c.store.GetThread(ctx, r.thread.ID)
-	if err != nil || latest.CheckoutStatus == nil || !sameCheckoutStatus(*latest.CheckoutStatus, *old) {
-		return
+	if cleared, err := store.ClearThreadCheckoutFailure(ctx, r.thread.ID, *old); err == nil && cleared {
+		r.broadcastCheckout(nil)
 	}
-	_ = store.SetThreadCheckoutStatus(ctx, r.thread.ID, nil)
-	r.broadcastCheckout(nil)
-}
-
-// sameCheckoutStatus: the same published status (each publish stamps a new UpdatedAt).
-func sameCheckoutStatus(a, b protocol.ThreadCheckoutStatus) bool {
-	return a.Phase == b.Phase && a.UpdatedAt == b.UpdatedAt && a.StartedAt == b.StartedAt && a.Error == b.Error
 }
 
 // broadcastCheckout sends the thread's checkout status (nil = cleared) to its viewers.
