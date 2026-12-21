@@ -15,8 +15,8 @@ function useHeader() {
   return useHeaderAvatar(captain);
 }
 
-async function mountHeader(stored: CaptainAvatar | undefined) {
-  const box = await fixture.mount(useHeader, stored);
+async function mountHeader(stored: CaptainAvatar | undefined, productionCache = false) {
+  const box = await fixture.mount(useHeader, stored, { productionCache });
   return {
     get header() { return box.value; },
     remount: box.remount,
@@ -289,5 +289,32 @@ describe("an acknowledged write hands control back to the card (TON-337 review v
     expect(box.header.shown).toEqual(NEPTUNE);
     await fixture.releaseLists();
     expect(box.header.shown).toEqual(NEPTUNE);
+  });
+});
+
+describe("a quick reopen still fetches a change made elsewhere (TON-337 review v6 M5)", () => {
+  const NEPTUNE: CaptainAvatar = { kind: "pixel", value: "neptune", background: PLUM };
+  const MARS: CaptainAvatar = { kind: "pixel", value: "mars", background: PLUM };
+
+  test("production cache timing, no observers while closed, no forced refetch", async () => {
+    const box = await mountHeader({ kind: "pixel", value: "sleepy", background: PLUM }, true);
+    fixture.state.holdPatches = true;
+    await act(async () => box.header.onChange(NEPTUNE));
+    await fixture.flush();
+    await box.close();
+    await fixture.settleHeld();
+    expect(headerAvatarPending(CAPTAIN_ID)).toBe(false);
+    // Another editor saves Mars while Settings is closed; nobody refetches by hand.
+    fixture.state.holdPatches = false;
+    fixture.state.serverAvatar = MARS;
+    const getsBefore = fixture.state.listGets;
+    await box.remount();
+    await fixture.settleCaptains();
+    // The save left the list stale, so reopening fetches it on its own and shows Mars.
+    expect(fixture.state.listGets).toBeGreaterThan(getsBefore);
+    expect(box.header.shown).toEqual(MARS);
+    await act(async () => box.header.onBackgroundChange(IRIS));
+    await fixture.flush();
+    expect(fixture.state.patches.at(-1)).toEqual({ avatar: { ...MARS, background: IRIS } });
   });
 });

@@ -14,8 +14,6 @@ interface QueuedWrite {
   /** From the mount that made the pick, so a reopened header's client and toasts are used. */
   write: AvatarWrite;
   onError: (err: Error) => void;
-  /** Runs when this is the last write and the server acknowledged it. */
-  onSaved: (avatar: CaptainAvatar) => void;
 }
 
 interface CaptainWriter {
@@ -72,7 +70,6 @@ async function drain(captainId: string, first: QueuedWrite) {
       if (!job) {
         // Acknowledged and nothing newer: the stored card is the source of truth again, so a
         // later change made elsewhere is never covered by this pick (review v5 M5).
-        current.onSaved(current.avatar);
         update(captainId, { writing: false, next: null, choice: null });
         return;
       }
@@ -89,9 +86,8 @@ export function chooseAvatar(
   avatar: CaptainAvatar,
   write: AvatarWrite,
   onError: (err: Error) => void,
-  onSaved: (avatar: CaptainAvatar) => void = () => {},
 ) {
-  const job = { avatar, write, onError, onSaved };
+  const job = { avatar, write, onError };
   if (avatarWriter(captainId).writing) {
     update(captainId, { choice: avatar, next: job });
     return;

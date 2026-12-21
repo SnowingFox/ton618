@@ -1,5 +1,5 @@
 import * as React from "react";
-import { queryKeys, useCore, useUpdateCaptain, type CaptainAvatar, type CaptainCard } from "@ton618/core";
+import { useUpdateCaptain, type CaptainAvatar, type CaptainCard } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { resolveCaptainAvatar, withSky } from "./captain-avatar-model";
 import {
@@ -23,11 +23,11 @@ export const headerAvatarPending = avatarWritePending;
  * Writes go through one shared writer per captain (`captain-avatar-writer.ts`): one write in
  * flight, the latest pick wins, and a remounted header (another pane, Settings reopened)
  * picks up the pending choice instead of starting a second writer. Once the server
- * acknowledges the last write, the cached card takes over again.
+ * acknowledges the last write the card takes over again: useUpdateCaptain writes the saved
+ * card into the caches and then invalidates them, so a later reopen still refetches.
  */
 export function useHeaderAvatar(captain: CaptainCard) {
   const update = useUpdateCaptain();
-  const { queryClient } = useCore();
   const writer = React.useSyncExternalStore(
     subscribeAvatarWriters,
     () => avatarWriter(captain.id),
@@ -43,11 +43,6 @@ export function useHeaderAvatar(captain: CaptainCard) {
       // mutateAsync settles even after this header unmounts, so the shared loop keeps going.
       (next) => update.mutateAsync({ id: captain.id, patch: { avatar: next } }),
       (err) => toast.error(err.message || "Couldn’t change the picture"),
-      // Put the acknowledged value in the cached card now, so releasing the pick never
-      // flashes back to the old card while the list refetch is on its way.
-      (savedAvatar) =>
-        queryClient.setQueryData<CaptainCard[]>(queryKeys.captains.all, (list) =>
-          list?.map((c) => (c.id === captain.id ? { ...c, captainAvatar: savedAvatar } : c))),
     );
 
   return {

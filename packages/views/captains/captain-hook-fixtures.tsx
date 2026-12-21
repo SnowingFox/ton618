@@ -85,6 +85,8 @@ export function useCaptainHookFixture() {
     serverAvatar: undefined as CaptainAvatar | undefined,
     /** Set to hold the next PATCHes until released (or failed) by the test. */
     holdPatches: false,
+    /** Captain-list GETs answered so far (to see whether a remount refetched naturally). */
+    listGets: 0,
     /** Set to hold captain-list refetches until `releaseLists()`. */
     holdLists: false,
     heldLists: [] as (() => void)[],
@@ -110,6 +112,7 @@ export function useCaptainHookFixture() {
     state.patches = [];
     state.holdPatches = false;
     state.holdLists = false;
+    state.listGets = 0;
     // Answer anything still held so no write loop outlives its test, then reset the writers.
     for (const release of state.heldLists.splice(0)) release();
     for (const job of state.held.splice(0)) job.fail();
@@ -135,7 +138,16 @@ export function useCaptainHookFixture() {
   async function mount<T>(
     useHook: () => T,
     avatar: CaptainAvatar | undefined,
-    { deferred = false, beforeLoad }: { deferred?: boolean; beforeLoad?: (value: T) => void } = {},
+    {
+      deferred = false,
+      beforeLoad,
+      productionCache = false,
+    }: {
+      deferred?: boolean;
+      beforeLoad?: (value: T) => void;
+      /** Keep the app's real staleTime (10s) instead of never-stale test data. */
+      productionCache?: boolean;
+    } = {},
   ) {
     let releaseList = () => {};
     const listArrived = new Promise<void>((resolve) => {
@@ -161,6 +173,7 @@ export function useCaptainHookFixture() {
       if (/\/api\/captains(\?|$)/.test(url)) {
         await listArrived;
         if (state.holdLists) await new Promise<void>((resolve) => state.heldLists.push(resolve));
+        state.listGets += 1;
         return json([captainCard(state.serverAvatar)]);
       }
       return json([]);
@@ -168,7 +181,9 @@ export function useCaptainHookFixture() {
 
     const client = createDefaultQueryClient();
     state.clients.push(client);
-    client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity, refetchInterval: false } });
+    client.setDefaultOptions({
+      queries: { retry: false, staleTime: productionCache ? 10_000 : Infinity, refetchInterval: false },
+    });
     for (const key of [queryKeys.projects.all, queryKeys.targets.all, queryKeys.machines.all, queryKeys.models.all]) {
       client.setQueryData(key, []);
     }
@@ -240,6 +255,17 @@ export function useCaptainHookFixture() {
     return state.patches;
   }
 
+  /** Wait until no captain-list fetch is running (a remount's own refetch has landed). */
+  async function settleCaptains() {
+    const client = state.clients.at(-1)!;
+    await act(async () => {
+      for (let i = 0; i < 100; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        if (client.getQueryState(queryKeys.captains.all)?.fetchStatus === "idle" && i > 3) break;
+      }
+    });
+  }
+
   /** Refetch the captain list now (another tab or person changed the captain). */
   async function refetchCaptains() {
     const client = state.clients.at(-1)!;
@@ -273,5 +299,5 @@ export function useCaptainHookFixture() {
     });
   }
 
-  return { state, mount, flush, settleHeld, releaseLists, refetchCaptains };
+  return { state, mount, flush, settleHeld, releaseLists, refetchCaptains, settleCaptains };
 }
