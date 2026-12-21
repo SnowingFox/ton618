@@ -70,7 +70,7 @@ export function CollapsibleMessageText({
           }}
           onDoubleClick={(e) => e.stopPropagation()}
           aria-expanded={expanded}
-          className="mt-1 inline-flex cursor-pointer items-center gap-1 text-[11.5px] font-medium text-muted-foreground-2 outline-none transition-colors hover:text-foreground focus-visible:text-foreground"
+          className="mt-1 inline-flex cursor-pointer items-center gap-1 text-[11.5px] font-medium text-muted-foreground-2 outline-none transition-colors hover:text-foreground focus-visible:text-foreground [[data-mine=true]_&]:text-chat-bubble-mine-foreground/80 [[data-mine=true]_&]:hover:text-chat-bubble-mine-foreground [[data-mine=true]_&]:focus-visible:text-chat-bubble-mine-foreground"
         >
           <span>{expanded ? "Show less" : "Show more"}</span>
           <ChevronDown

@@ -111,9 +111,9 @@ func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, inpu
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
 	}
-	steerCtx := WithSteerIntent(WithSender(ctx, input.UserID), input.Intent)
+	steerCtx := WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo)
 	atts := c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
-	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, atts, input.Source, input.Intent); ok {
+	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	if !c.canSteer(ctx, threadID) {
@@ -145,6 +145,7 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 		Attachments:  input.Attachments,
 		Source:       input.Source,
 		Intent:       input.Intent,
+		ReplyTo:      cloneTurnReplyRef(input.ReplyTo),
 	}, thread.WorkspaceID)
 	if err != nil {
 		return QueueResult{}, err
@@ -366,7 +367,7 @@ func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
 		}
 		src = &cp
 	}
-	in := StartTurnInput{UserID: head.SenderUserID, Source: src, Intent: head.Intent}
+	in := StartTurnInput{UserID: head.SenderUserID, Source: src, Intent: head.Intent, ReplyTo: cloneTurnReplyRef(head.ReplyTo)}
 	parts := make([]string, 0, len(run))
 	for _, q := range run {
 		if t := strings.TrimSpace(q.Message); t != "" {
@@ -564,8 +565,8 @@ func (c *Coordinator) SetWorkstreamPeopleProvider(fn WorkstreamPeopleProvider) {
 }
 
 // workstreamSection is "## Your workstream" (TON-228): you are a team's captain, who is in it,
-// who wrote this message, the goal, and the Cloud-only rule. Empty for personal captains.
-func workstreamSection(in BotPreambleInput) string {
+// who wrote this message, the goal, and its configured runtime. Empty for personal captains.
+func workstreamSection(in BotPreambleInput, setup BotSetup) string {
 	if !protocol.IsWorkstream(in.Bot) {
 		return ""
 	}
@@ -592,6 +593,11 @@ func workstreamSection(in BotPreambleInput) string {
 		if g := strings.TrimSpace(in.Bot.BotConfig.Workstream.Goal); g != "" {
 			sb.WriteString("- Goal (set by the members; work toward it, report progress against it):\n" + quoteLines(collapseCaptainPreview(g, 1200)) + "\n")
 		}
+	}
+	if cw := setup.crewWhere(); cw != "" {
+		sb.WriteString("- Runtime: this workstream runs on " + setup.where() + "; its crew default to " + cw + ".\n")
+	} else {
+		sb.WriteString("- Runtime: this workstream and its crew run on " + setup.where() + "; omit `--target`/`--machine` when starting crew so they inherit this runtime.\n")
 	}
 	sb.WriteString("- Put renders and reports the team should see in Drive.")
 	return sb.String()

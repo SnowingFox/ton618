@@ -13,7 +13,7 @@ import {
   PreviewCardTrigger,
   cn,
 } from "@ton618/ui";
-import { useOptionalNavigation } from "../navigation";
+import { threadRoutePath, useOptionalNavigation } from "../navigation";
 import { INLINE_ENTITY_CHIP_CLASS } from "./entity-chip-styles";
 import { ThreadGlyph } from "./thread-glyph";
 import {
@@ -22,6 +22,7 @@ import {
 } from "./thread-hover-card";
 import {
   extractSubagentSummaries,
+  getThreadCaptainKind,
   getThreadCode,
   getThreadId,
   getThreadIsCaptain,
@@ -76,8 +77,9 @@ export function ThreadEntityChip({
 
   const threadId = getThreadId(thread);
   const isCaptain = getThreadIsCaptain(thread);
+  const captainKind = getThreadCaptainKind(thread);
   const liveStatus = useThreadLiveStatus(threadId, thread.status);
-  const href = isCaptain ? `/bots/${threadId}` : `/threads/${threadId}`;
+  const href = threadRoutePath({ id: threadId, isCaptain, captainKind });
   const displayCode = codeLabel?.trim() || thread.code?.trim();
   // A title without a TH code is still a named reference, even inside prose.
   const treatment =

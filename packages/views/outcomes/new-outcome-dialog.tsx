@@ -14,7 +14,7 @@ import { Pressable,
   toast,
 } from "@ton618/ui";
 import { outcomeKickoffText } from "../composer/composer-logic";
-import { useNavigation } from "../navigation";
+import { captainRoutePath, useNavigation } from "../navigation";
 import { CaptainAvatar } from "../captains/captain-avatar";
 
 /**
@@ -73,7 +73,8 @@ export function NewOutcomeDialog({
       {
         onSuccess: () => {
           onOpenChange(false);
-          nav.push(`/bots/${selected}`);
+          const selectedCaptain = list.find((c) => c.id === selected);
+          nav.push(captainRoutePath(selectedCaptain ?? selected));
         },
         onError: (err) => toast.error(err.message || "Could not reach the captain"),
       },

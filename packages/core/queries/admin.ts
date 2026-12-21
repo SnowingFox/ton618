@@ -28,6 +28,7 @@ import type {
   UsageSummaryQuery,
 } from "../api/client";
 import { useApi } from "../platform/context";
+import { useWorkspaceMutation } from "./workspace-mutation";
 import type {
   AdminOverview,
   AdminRun,
@@ -205,7 +206,7 @@ function useSetAccount() {
 export function useTopUp() {
   const api = useApi();
   const setAccount = useSetAccount();
-  return useMutation<BillingAccount, Error, TopUpInput>({
+  return useWorkspaceMutation<BillingAccount, Error, TopUpInput>({
     mutationFn: (input) => api.topUp(input),
     onSuccess: setAccount,
   });
@@ -214,7 +215,7 @@ export function useTopUp() {
 export function useChangePlan() {
   const api = useApi();
   const setAccount = useSetAccount();
-  return useMutation<BillingAccount, Error, ChangePlanInput>({
+  return useWorkspaceMutation<BillingAccount, Error, ChangePlanInput>({
     mutationFn: (input) => api.changePlan(input),
     onSuccess: setAccount,
   });
@@ -224,7 +225,7 @@ export function useUpdateBillingPolicy() {
   const api = useApi();
   const queryClient = useQueryClient();
   const setAccount = useSetAccount();
-  return useMutation<BillingAccount, Error, BillingPolicyInput>({
+  return useWorkspaceMutation<BillingAccount, Error, BillingPolicyInput>({
     mutationFn: (input) => api.updateBillingPolicy(input),
     onSuccess: (account) => {
       setAccount(account);
@@ -238,7 +239,7 @@ export function useUpdateBillingPolicy() {
 export function useCheckoutCredits() {
   const api = useApi();
   const setAccount = useSetAccount();
-  return useMutation<BillingCheckoutResult, Error, CheckoutCreditsInput>({
+  return useWorkspaceMutation<BillingCheckoutResult, Error, CheckoutCreditsInput>({
     mutationFn: (input) => api.checkoutCredits(input),
     onSuccess: (result) => {
       if (result.account) {
@@ -251,7 +252,7 @@ export function useCheckoutCredits() {
 export function useCheckoutPlan() {
   const api = useApi();
   const setAccount = useSetAccount();
-  return useMutation<BillingCheckoutResult, Error, CheckoutPlanInput>({
+  return useWorkspaceMutation<BillingCheckoutResult, Error, CheckoutPlanInput>({
     mutationFn: (input) => api.checkoutPlan(input),
     onSuccess: (result) => {
       if (result.account) {
@@ -263,7 +264,7 @@ export function useCheckoutPlan() {
 
 export function useCreateBillingPortal() {
   const api = useApi();
-  return useMutation<{ portalUrl: string }, Error, string | void>({
+  return useWorkspaceMutation<{ portalUrl: string }, Error, string | void>({
     mutationFn: (returnUrl) =>
       api.createBillingPortal(typeof returnUrl === "string" ? returnUrl : undefined),
   });

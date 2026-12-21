@@ -251,6 +251,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		Attachments: input.Attachments,
 		Source:      input.Source,
 		Intent:      input.Intent,
+		ReplyTo:     cloneTurnReplyRef(input.ReplyTo),
 		Harness:     thread.Harness,
 		ModelKey:    thread.ModelKey,
 		RouteID:     thread.RouteID,
@@ -293,6 +294,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		StartedAt:    turnRecord.StartedAt,
 		Source:       input.Source,
 		Intent:       turnRecord.Intent,
+		ReplyTo:      cloneTurnReplyRef(turnRecord.ReplyTo),
 		SenderUserID: workstreamSender(thread, input.UserID),
 	})
 	c.broadcastThreadSnapshot(ctx, thread.ID)

@@ -10,6 +10,12 @@ const inter = localFont({
   variable: "--font-inter",
   weight: "100 900",
   display: "swap",
+  declarations: [
+    {
+      prop: "unicode-range",
+      value: "U+0000-245F, U+2500-2775, U+2794-1F12F, U+1F14A-10FFFF",
+    },
+  ],
 })
 
 const geistMono = localFont({

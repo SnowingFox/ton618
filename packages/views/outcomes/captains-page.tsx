@@ -12,7 +12,7 @@ import {
 } from "@ton618/core";
 import { Pressable, Button, DotGridLoader, Skeleton, TextShimmer, ViewTabs, cn } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
-import { AppLink, useNavigation } from "../navigation";
+import { AppLink, captainRoutePath, useNavigation } from "../navigation";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openNewCaptainDialog } from "../captains/captain-dialog-store";
@@ -383,8 +383,8 @@ function OutcomeDetailRoute({
         range={range}
         onRangeChange={setRange}
         onNavigateThread={(id) => nav.push(`/threads/${id}`)}
-        onViewThreads={() => nav.push(`/bots/${captainId}`)}
-        onOpenCaptain={() => nav.push(`/bots/${captainId}`)}
+        onViewThreads={() => nav.push(captainRoutePath(captainId))}
+        onOpenCaptain={() => nav.push(captainRoutePath(captainId))}
       />
       {actions.dialogs}
     </div>
@@ -481,7 +481,7 @@ function CaptainCanvasCard({
       className="flex min-w-0 flex-col rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card"
     >
       <AppLink
-        to={`/bots/${captain.id}`}
+        to={captainRoutePath(captain)}
         className="flex min-w-0 items-start gap-3 rounded-t-[var(--radius-card)] px-4 pt-3.5 pb-3 transition-colors hover:bg-card-hover"
       >
         <span className="relative shrink-0">
@@ -555,7 +555,7 @@ function CaptainCanvasCard({
         )}
         {more > 0 && (
           <AppLink
-            to={`/bots/${captain.id}`}
+            to={captainRoutePath(captain)}
             className="px-4 py-1.5 text-caption text-muted-foreground-2 hover:text-foreground"
           >
             {more} more

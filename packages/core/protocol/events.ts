@@ -33,6 +33,7 @@ import type {
   Thread,
   TurnAttachment,
   TurnIntent,
+  TurnReplyRef,
   TurnUsage,
 } from "./targets";
 
@@ -50,6 +51,8 @@ export interface TurnStartedEvent {
   source?: MessageSource;
   /** The message was sent as a command (TON-176). */
   intent?: TurnIntent;
+  /** Earlier message in the same thread this turn replies to (TON-316). */
+  replyTo?: TurnReplyRef;
   /** Workstreams (TON-228): the member who sent the message. */
   senderUserId?: string;
   startedAt?: string;
@@ -307,6 +310,8 @@ export interface TurnSteeredEvent {
   source?: MessageSource;
   /** The steer was sent as a command (TON-176). */
   intent?: TurnIntent;
+  /** Earlier message in the same thread this steer replies to (TON-316). */
+  replyTo?: TurnReplyRef;
   ts?: string;
 }
 
@@ -621,7 +626,7 @@ export type WorkspaceEvent =
       type: "turn.reaction";
       threadId: string;
       turnId: string;
-      reaction?: { userId: string; emoji: string; messageKey?: string; turnId?: string; threadId?: string; createdAt?: string; updatedAt?: string };
+      reaction?: { actorKind?: import("./workstreams").ReactionActorKind; userId?: string; botId?: string; emoji: string; messageKey?: string; turnId?: string; threadId?: string; createdAt?: string; updatedAt?: string };
       ts?: string;
     }
   | {

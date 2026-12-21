@@ -45,7 +45,7 @@ import {
   type SettingsNavItem,
 } from "@ton618/ui";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
-import { useNavigation } from "../navigation";
+import { isPathnameForThread, useNavigation } from "../navigation";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
 import { WorkstreamLarkSettingsPane } from "../workstreams/workstream-lark-dialog";
 import { ThreadSharePanel } from "../thread/thread-share-popover";
@@ -435,7 +435,7 @@ function RemoveSection({
   const update = useUpdateCaptain();
   const remove = useDeleteBot();
   const [confirm, setConfirm] = React.useState<RemoveAction>(null);
-  const onPage = [`/bots/${captain.id}`, `/threads/${captain.id}`].includes(nav.pathname);
+  const onPage = isPathnameForThread(nav.pathname, captain.id);
 
   const archive = () =>
     update.mutate(

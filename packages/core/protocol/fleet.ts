@@ -15,6 +15,7 @@ export interface CaptainAvatar {
 
 /** A Captain thread plus live crew telemetry for sidebar / dashboard cards. */
 export interface CaptainCard extends Thread {
+  targetName?: string;
   crewCount: number;
   openCrewCount: number;
   needsYou: boolean;
@@ -431,6 +432,8 @@ export interface RewindTurnResult {
   planMode?: boolean;
   /** The rewound message was a command (TON-176): it goes back as `/outcomes new <goal>`. */
   intent?: TurnIntent;
+  /** The rewound message replied to an earlier surviving turn (TON-316). */
+  replyTo?: import("./targets").TurnReplyRef;
 }
 
 export interface BtwQuestionInput {

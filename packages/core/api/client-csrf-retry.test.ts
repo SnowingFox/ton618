@@ -75,6 +75,23 @@ describe("api client CSRF retry", () => {
     assert.equal(seen.filter((s) => s.method === "POST").length, 2);
   });
 
+  it("does not replay a mutation if the active workspace changes during CSRF refresh", async () => {
+    const store = useWorkspaceStore.getState();
+    store.setActiveWorkspaceId("a");
+    store.setCsrfToken("stale");
+    const { client, seen } = scriptedClient({
+      me: () => {
+        store.setActiveWorkspaceId("b");
+        store.setCsrfToken("current");
+        return Response.json({ csrfToken: "previous" });
+      },
+      mutation: () => csrfRejected(),
+    });
+    await assert.rejects(client.createApiKey({ name: "Test" }));
+    assert.deepEqual(seen.map((s) => s.path), ["/api/api-keys", "/api/auth/me"]);
+    assert.equal(useWorkspaceStore.getState().csrfToken, "current");
+  });
+
   it("never retries other 403s or reads", async () => {
     useWorkspaceStore.getState().setCsrfToken("t");
     const { client, seen } = scriptedClient({

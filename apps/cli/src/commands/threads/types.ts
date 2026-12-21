@@ -86,9 +86,18 @@ export type ThreadsRelatedOptions = GlobalCliOptions & {
   limit?: number | string;
 };
 
+export type ThreadsReactOptions = GlobalCliOptions & {
+  thread?: string;
+  turn?: string;
+  messageKey?: string;
+  toggle?: boolean;
+  clear?: boolean;
+};
+
 export type ThreadsCommandOptions = ThreadsListOptions &
   ThreadsGitOptions &
   ThreadsRelatedOptions &
+  ThreadsReactOptions &
   ThreadsShowOptions &
   ThreadsCreateOptions &
   ThreadsControlOptions &

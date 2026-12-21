@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, type PlatformAdapter } from "@ton618/core";
+import { CoreProvider, queryKeys, useCore, type CaptainCard, type PlatformAdapter } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import {
   crewStackNote,
@@ -31,10 +31,22 @@ const STUB_NAV: NavigationAdapter = {
   forward: () => undefined,
 };
 
-function render(element: React.ReactElement): string {
+function Seed({ entries }: { entries: Array<[readonly unknown[], unknown]> }): null {
+  const { queryClient } = useCore();
+  for (const [key, data] of entries) queryClient.setQueryData(key, data);
+  return null;
+}
+
+function render(
+  element: React.ReactElement,
+  entries: Array<[readonly unknown[], unknown]> = [],
+): string {
   return renderToStaticMarkup(
     <CoreProvider platform={STUB_PLATFORM} autoConnectWorkspaceEvents={false}>
-      <NavigationProvider adapter={STUB_NAV}>{element}</NavigationProvider>
+      <NavigationProvider adapter={STUB_NAV}>
+        <Seed entries={entries} />
+        {element}
+      </NavigationProvider>
     </CoreProvider>,
   );
 }
@@ -245,7 +257,28 @@ describe("MessageFromLine sender", () => {
     expect(html).toContain('data-sender="captain"');
     expect(html).toContain('data-slot="captain-avatar"');
     expect(html).toContain("ton618");
-    expect(html).toContain('href="/bots/bot-1"');
+    expect(html).toContain('href="/captains/bot-1"');
+  });
+
+  test("a Workstream sender links to /workstreams/:id", () => {
+    const msg = resolveInboundMessage('[message from TH-75 "Design Ops"]\nping', {
+      kind: "thread",
+      threadId: "ws-1",
+      threadCode: "TH-75",
+      title: "Design Ops",
+      isBot: true,
+    })!;
+    const wsCard = {
+      id: "ws-1",
+      title: "Design Ops",
+      isCaptain: true,
+      captainKind: "workstream",
+      status: "idle",
+    } as CaptainCard;
+    const html = render(<InboundMessageBubble message={msg} />, [
+      [queryKeys.captains.all, [wsCard]],
+    ]);
+    expect(html).toContain('href="/workstreams/ws-1"');
   });
 
   test("a plain thread sender shows the chat glyph and links to the thread by title", () => {

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createCoreZustandStorage } from "../platform/storage";
-import type { TurnAttachment } from "../protocol/targets";
+import type { TurnAttachment, TurnReplyRef } from "../protocol/targets";
 
 export type ThreadQueuedSteerStatus = "sending" | "queued" | "delivered";
 
@@ -9,6 +9,8 @@ export interface ThreadQueuedSteer {
   id: string;
   text: string;
   attachments?: TurnAttachment[];
+  /** Earlier message this steer replies to (TON-316). */
+  replyTo?: TurnReplyRef;
   /** Turn the message was sent into. */
   turnId: string | null;
   /** How many identical steers that turn already had when this one was queued. */

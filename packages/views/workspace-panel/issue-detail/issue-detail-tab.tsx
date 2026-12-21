@@ -29,6 +29,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
+import { captainRoutePath } from "../../navigation";
 import { issueNeedsYou } from "../issue-model";
 import {
   AssigneePicker,
@@ -181,9 +182,12 @@ export function IssueDetailTab({
     });
   };
 
+  const ownerCaptainCard = ownerBotId
+    ? captainsQuery.data?.find((c) => c.id === ownerBotId)
+    : undefined;
   const issueLink =
     typeof window !== "undefined" && ownerBotId
-      ? `${window.location.origin}/bots/${ownerBotId}?issue=${encodeURIComponent(issue.code)}`
+      ? `${window.location.origin}${captainRoutePath(ownerCaptainCard ?? ownerBotId)}?issue=${encodeURIComponent(issue.code)}`
       : issue.code;
 
   return (

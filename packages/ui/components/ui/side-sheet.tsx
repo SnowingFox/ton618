@@ -184,7 +184,7 @@ export function SideSheet({
         !exiting && "glass-side-sheet-enter",
         "flex flex-col bg-panel",
         docked &&
-          "relative h-full max-w-[45%] min-w-[320px] shrink-0 border-l-[0.5px] border-border-1",
+          "relative h-full max-w-[45%] min-w-[320px] shrink-0 border-l-[0.5px] border-border-1 transition-[border-color] has-[>[data-slot=side-sheet-resize]:hover]:border-border-2",
         presentation === "overlay" &&
           (isModal ? "fixed" : "absolute"),
         presentation === "overlay" &&
@@ -207,7 +207,7 @@ export function SideSheet({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onDoubleClick={() => commitWidth(clampSideSheetWidth(defaultWidth))}
-          className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-1 after:w-px after:bg-transparent after:transition-colors hover:after:bg-border-2"
+          className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none"
         />
       )}
       {children}

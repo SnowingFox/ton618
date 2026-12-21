@@ -8,7 +8,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import { Pressable, Skeleton, cn } from "@ton618/ui";
-import { AppLink } from "../navigation";
+import { AppLink, captainRoutePath } from "../navigation";
 import { ISSUE_STATUS_LABEL, issueNeedsYou, isIssueClosed } from "./issue-model";
 import { BotAvatar, IssueStatusIcon, type BotIdentity } from "./issue-primitives";
 
@@ -33,11 +33,11 @@ function ContextRowSkeleton({ label, avatar }: { label: string; avatar?: boolean
   );
 }
 
-function CaptainRow({ captain }: { captain: BotIdentity & { code?: string } }) {
+function CaptainRow({ captain }: { captain: BotIdentity & { code?: string; captainKind?: string } }) {
   const prefetchThread = usePrefetchThread();
   return (
     <AppLink
-      to={`/bots/${captain.id}`}
+      to={captainRoutePath(captain)}
       data-slot="thread-context-captain"
       onMouseEnter={() => prefetchThread(captain.id)}
       onFocus={() => prefetchThread(captain.id)}
@@ -164,6 +164,7 @@ export function ThreadContextSection({
       name: captainThread?.title || "Captain",
       avatar: captainThread?.captainAvatar,
       code: captainThread?.code,
+      captainKind: captainThread?.captainKind,
     };
   }, [captainId, captainMissing, captainThread]);
 

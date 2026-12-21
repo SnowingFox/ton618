@@ -18,6 +18,29 @@ var allowedTurnReactions = map[string]struct{}{
 
 var reactionMessageKeyRe = regexp.MustCompile(`^[A-Za-z0-9:_-]{1,128}$`)
 
+// captainMayReactOnTurn permits a captain's own turn token to react strictly within its own thread
+// (`PUT /api/threads/{self}/turns/{turnId}/reactions`) (TON-317). Crew and cross-thread targets
+// stay forbidden.
+func captainMayReactOnTurn(method string, seg []string, sc TurnScope) bool {
+	return method == http.MethodPut &&
+		len(seg) == 5 &&
+		seg[0] == "threads" &&
+		seg[1] != "" &&
+		seg[1] == sc.ThreadID &&
+		seg[2] == "turns" &&
+		seg[3] != "" &&
+		seg[4] == "reactions" &&
+		sc.captain()
+}
+
+func normalizeTurnReactionEmoji(raw string) string {
+	emoji := strings.TrimSpace(raw)
+	if emoji == "\u2764" {
+		return "❤️"
+	}
+	return emoji
+}
+
 type turnReactionsResponse struct {
 	Reactions    []db.TurnReaction `json:"reactions"`
 	ViewerEmoji  string            `json:"viewerEmoji,omitempty"`
@@ -48,10 +71,21 @@ func (s *Server) loadReactionTurn(w http.ResponseWriter, r *http.Request) (proto
 	return thread, turn, true
 }
 
-func buildTurnReactionsResponse(items []db.TurnReaction, viewer, filterMessageKey string) turnReactionsResponse {
+func reactionMatchesActor(item db.TurnReaction, viewer db.TurnReactionActor) bool {
+	switch viewer.Kind {
+	case protocol.ReactionActorBot:
+		return viewer.BotID != "" && item.ActorKind == protocol.ReactionActorBot && item.BotID == viewer.BotID
+	case protocol.ReactionActorUser:
+		return viewer.UserID != "" && item.ActorKind != protocol.ReactionActorBot && item.UserID == viewer.UserID
+	default:
+		return false
+	}
+}
+
+func buildTurnReactionsResponse(items []db.TurnReaction, viewer db.TurnReactionActor, filterMessageKey string) turnReactionsResponse {
 	res := turnReactionsResponse{Reactions: items}
 	for _, item := range items {
-		if item.UserID != viewer {
+		if !reactionMatchesActor(item, viewer) {
 			continue
 		}
 		if filterMessageKey != "" && item.MessageKey != filterMessageKey {
@@ -63,6 +97,53 @@ func buildTurnReactionsResponse(items []db.TurnReaction, viewer, filterMessageKe
 		res.ViewerEmojis = append(res.ViewerEmojis, item.Emoji)
 	}
 	return res
+}
+
+func (s *Server) resolveReactionViewer(r *http.Request, thread protocol.Thread) db.TurnReactionActor {
+	p := auth.FromContext(r.Context())
+	if p.Kind == auth.PrincipalTurn {
+		if p.ThreadID == thread.ID && thread.IsCaptain {
+			return db.TurnReactionActor{Kind: protocol.ReactionActorBot, BotID: thread.ID}
+		}
+		return db.TurnReactionActor{}
+	}
+	if actingID := strings.TrimSpace(r.Header.Get(ActingThreadHeader)); actingID != "" {
+		if actingID == thread.ID && thread.IsCaptain && s.mayActAsThread(r.Context(), p, thread) {
+			return db.TurnReactionActor{Kind: protocol.ReactionActorBot, BotID: thread.ID}
+		}
+	}
+	if uid := s.callerUserID(r); uid != "" {
+		return db.TurnReactionActor{Kind: protocol.ReactionActorUser, UserID: uid}
+	}
+	return db.TurnReactionActor{}
+}
+
+func (s *Server) resolveReactionActor(w http.ResponseWriter, r *http.Request, thread protocol.Thread) (db.TurnReactionActor, bool) {
+	p := auth.FromContext(r.Context())
+	if p.Kind == auth.PrincipalTurn {
+		if p.ThreadID != thread.ID || !thread.IsCaptain || thread.Archived {
+			writeError(w, http.StatusForbidden, "forbidden", "only a captain can react to messages in its own thread")
+			return db.TurnReactionActor{}, false
+		}
+		return db.TurnReactionActor{Kind: protocol.ReactionActorBot, BotID: thread.ID}, true
+	}
+	if !s.canWriteThread(r.Context(), writerPrincipal(r), thread) {
+		writeReadOnly(w)
+		return db.TurnReactionActor{}, false
+	}
+	if actingID := strings.TrimSpace(r.Header.Get(ActingThreadHeader)); actingID != "" {
+		if actingID == thread.ID && thread.IsCaptain && !thread.Archived && s.mayActAsThread(r.Context(), p, thread) {
+			return db.TurnReactionActor{Kind: protocol.ReactionActorBot, BotID: thread.ID}, true
+		}
+		writeError(w, http.StatusForbidden, "forbidden", "only people or a captain on its own thread can react to messages")
+		return db.TurnReactionActor{}, false
+	}
+	userID := s.callerUserID(r)
+	if userID == "" {
+		writeError(w, http.StatusForbidden, "forbidden", "a signed-in user is required to react")
+		return db.TurnReactionActor{}, false
+	}
+	return db.TurnReactionActor{Kind: protocol.ReactionActorUser, UserID: userID}, true
 }
 
 func (s *Server) handleListTurnReactions(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +161,7 @@ func (s *Server) handleListTurnReactions(w http.ResponseWriter, r *http.Request)
 		handleDBError(w, err, "list reactions failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, buildTurnReactionsResponse(items, s.callerUserID(r), filterKey))
+	writeJSON(w, http.StatusOK, buildTurnReactionsResponse(items, s.resolveReactionViewer(r, thread), filterKey))
 }
 
 func (s *Server) handleSetTurnReaction(w http.ResponseWriter, r *http.Request) {
@@ -88,12 +169,8 @@ func (s *Server) handleSetTurnReaction(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
-		writeError(w, http.StatusForbidden, "forbidden", "only people can react to messages")
-		return
-	}
-	if !s.canWriteThread(r.Context(), writerPrincipal(r), thread) {
-		writeReadOnly(w)
+	actor, ok := s.resolveReactionActor(w, r, thread)
+	if !ok {
 		return
 	}
 	var input struct {
@@ -110,12 +187,7 @@ func (s *Server) handleSetTurnReaction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid messageKey")
 		return
 	}
-	emoji := strings.TrimSpace(input.Emoji)
-	userID := s.callerUserID(r)
-	if userID == "" {
-		writeError(w, http.StatusForbidden, "forbidden", "a signed-in user is required to react")
-		return
-	}
+	emoji := normalizeTurnReactionEmoji(input.Emoji)
 	if emoji != "" {
 		if _, allowed := allowedTurnReactions[emoji]; !allowed {
 			writeError(w, http.StatusBadRequest, "validation_error", "unsupported reaction")
@@ -127,12 +199,12 @@ func (s *Server) handleSetTurnReaction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", "emoji is required to toggle")
 			return
 		}
-		if _, err := s.db.ToggleTurnReaction(r.Context(), thread.ID, turn.ID, messageKey, userID, emoji); err != nil {
+		if _, err := s.db.ToggleTurnReactionByActor(r.Context(), thread.ID, turn.ID, messageKey, actor, emoji); err != nil {
 			handleDBError(w, err, "save reaction failed")
 			return
 		}
 	} else {
-		if err := s.db.SetTurnReaction(r.Context(), thread.ID, turn.ID, messageKey, userID, emoji); err != nil {
+		if err := s.db.SetTurnReactionByActor(r.Context(), thread.ID, turn.ID, messageKey, actor, emoji); err != nil {
 			handleDBError(w, err, "save reaction failed")
 			return
 		}
@@ -143,14 +215,24 @@ func (s *Server) handleSetTurnReaction(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list reactions failed")
 		return
 	}
-	resp := buildTurnReactionsResponse(items, userID, messageKey)
+	resp := buildTurnReactionsResponse(items, actor, messageKey)
 	if s.realtimeHub != nil {
+		payload := map[string]any{
+			"actorKind":  actor.Kind,
+			"messageKey": messageKey,
+			"emoji":      resp.ViewerEmoji,
+		}
+		if actor.Kind == protocol.ReactionActorBot {
+			payload["botId"] = actor.BotID
+		} else {
+			payload["userId"] = actor.UserID
+		}
 		ev := protocol.WorkspaceEvent{
 			WorkspaceID: thread.WorkspaceID,
 			Type:        "turn.reaction",
 			ThreadID:    thread.ID,
 			TurnID:      turn.ID,
-			Reaction:    map[string]any{"userId": userID, "messageKey": messageKey, "emoji": resp.ViewerEmoji},
+			Reaction:    payload,
 		}
 		if ev.ScopeToThread(thread) {
 			s.realtimeHub.BroadcastWorkspaceEvent(ev)

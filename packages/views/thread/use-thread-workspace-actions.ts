@@ -18,10 +18,11 @@ import {
   type EffortLevel,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
-import { useNavigation } from "../navigation";
+import { captainRoutePath, useNavigation } from "../navigation";
 import {
   getWorkspacePanelStore,
   sideChatUploadAttachments,
+  type WorkspacePanelDefaults,
 } from "../workspace-panel";
 import {
   threadBrowserTabs,
@@ -40,7 +41,7 @@ export interface UseThreadWorkspaceActionsParams {
   readOnly: boolean;
   effectiveCwd: string | undefined;
   filesCwd: string | undefined;
-  panelDefaults: { isBot: boolean; hasProject: boolean };
+  panelDefaults: WorkspacePanelDefaults;
   attachments: readonly TurnAttachment[];
   subagentPanelActive: boolean;
   openWorkspacePanel: () => void;
@@ -319,7 +320,7 @@ export function useThreadWorkspaceActions({
     [threadId, panelDefaults, openWorkspacePanel],
   );
 
-  // Deep link: /bots/:id?issue=TON-3 (the issue tab's "Copy link") opens that issue tab once.
+  // Deep link: /captains/:id?issue=TON-3 or /workstreams/:id?issue=TON-3 (the issue tab's "Copy link") opens that issue tab once.
   // The code is resolved to the issue id first so the tab dedupes with list clicks (which
   // open `issue:<id>`); if the lookup fails the tab opens by the raw code. The param is
   // cleared only after the lookup settles: clearing re-runs this effect, whose cleanup
@@ -453,7 +454,7 @@ export function useThreadWorkspaceActions({
       {
         onSuccess: () => {
           toast.success("Promoted thread to Bot");
-          nav.push(`/bots/${thread.id}`);
+          nav.push(captainRoutePath({ id: thread.id, captainKind: thread.captainKind }));
         },
         onError: (err) => toast.error(err.message),
       },

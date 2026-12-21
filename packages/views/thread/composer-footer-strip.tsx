@@ -1,19 +1,22 @@
 import * as React from "react";
-import {
-  isWorkstream,
-  type ExecutionTarget,
-  type Project,
-  type PullRequestInfo,
-  type Thread,
-  type TurnRecord,
+import type {
+  ExecutionTarget,
+  Project,
+  PullRequestInfo,
+  Thread,
+  TurnRecord,
 } from "@ton618/core";
+import { ContextUsageButton } from "../composer/context-usage-popover";
 import { TargetFooterPopover } from "./target-footer-popover";
 import type { ThreadUsageTotals } from "./thread-metrics";
 import { ThreadUsagePopover, type SubagentUsageItem } from "./thread-usage-popover";
 
 export interface ComposerFooterStripProps {
+  threadId?: string;
   target?: ExecutionTarget;
   thread?: Thread;
+  /** Known from the route before `thread` resolves so captain footer usage never shifts on load. */
+  isCaptain?: boolean;
   project?: Project;
   branch?: string;
   branchPr?: PullRequestInfo;
@@ -26,15 +29,19 @@ export interface ComposerFooterStripProps {
   ownUsage: ThreadUsageTotals;
   usageLoading: boolean;
   subagents: readonly SubagentUsageItem[];
+  onCompact?: () => void;
 }
 
 /**
- * Below-composer runtime/branch strip with live connection hints. Workstreams also anchor their
- * quiet token/cost usage summary here on the right (TON-240), keeping personal threads unchanged.
+ * Below-composer runtime/branch strip with live connection hints. Captains and workstreams anchor
+ * their context-window ring beside their quiet token/cost usage summary here on the right
+ * (TON-240, TON-318), keeping regular non-captain threads unchanged.
  */
 export function ComposerFooterStrip({
+  threadId,
   target,
   thread,
+  isCaptain,
   project,
   branch,
   branchPr,
@@ -47,8 +54,10 @@ export function ComposerFooterStrip({
   ownUsage,
   usageLoading,
   subagents,
+  onCompact,
 }: ComposerFooterStripProps): React.JSX.Element {
-  const workstream = isWorkstream(thread);
+  const showCaptainUsage = Boolean(isCaptain ?? thread?.isCaptain);
+  const resolvedThreadId = thread?.id ?? threadId;
   return (
     <div
       data-slot="composer-footer-strip"
@@ -65,21 +74,31 @@ export function ComposerFooterStrip({
         sandboxStatus={sandboxStatus}
       />
 
-      {(reconnecting || rateLimitMessage || workstream) && (
+      {(reconnecting || rateLimitMessage || showCaptainUsage) && (
         <div className="flex min-w-0 items-center gap-2">
           {reconnecting && <span className="truncate">Reconnecting…</span>}
           {rateLimitMessage && (
             <span className="truncate text-muted-foreground-1">{rateLimitMessage}</span>
           )}
-          {workstream && (
-            <ThreadUsagePopover
-              thread={thread}
-              usage={usage}
-              ownUsage={ownUsage}
-              usageLoading={usageLoading}
-              subagents={subagents}
-              placement="footer"
-            />
+          {showCaptainUsage && (
+            <div
+              data-slot="composer-footer-usage"
+              className="flex shrink-0 items-center gap-0.5"
+            >
+              <ContextUsageButton
+                threadId={resolvedThreadId}
+                onCompact={onCompact}
+                className="size-6 hover:bg-secondary/70 data-[popup-open]:bg-secondary/70"
+              />
+              <ThreadUsagePopover
+                thread={thread}
+                usage={usage}
+                ownUsage={ownUsage}
+                usageLoading={usageLoading}
+                subagents={subagents}
+                placement="footer"
+              />
+            </div>
           )}
         </div>
       )}

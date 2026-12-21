@@ -35,7 +35,7 @@ import { PersonAvatar } from "../automations/person-avatar";
 import { AvatarEditor } from "../captains/avatar-editor";
 import { defaultCaptainAvatar } from "../captains/captain-avatar";
 import { ModelPicker } from "../model-picker/model-picker";
-import { useNavigation } from "../navigation";
+import { useNavigation, workstreamRoutePath } from "../navigation";
 import { decisionPrimary } from "../outcomes/decision-primary";
 import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-dialog";
 import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
@@ -176,7 +176,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
       {
         onSuccess: (detail) => {
           closeNewWorkstreamDialog();
-          nav.push(`/bots/${detail.id}`);
+          nav.push(workstreamRoutePath(detail.id));
           if (detail.startError) toast.error(`Created, but it couldn't start: ${detail.startError}`);
         },
         onError: (err) => toast.error(err.message || "Could not create the workstream"),

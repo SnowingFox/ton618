@@ -20,7 +20,7 @@ import {
   type MarkdownEntityResolver,
   type ParsedEntityRef,
 } from "@ton618/ui";
-import { useOptionalNavigation } from "../navigation";
+import { threadRoutePath, useOptionalNavigation } from "../navigation";
 import {
   IssueEntityChip,
   PREntityChip,
@@ -439,7 +439,9 @@ export function ThreadEntityResolverProvider({
           : entry
             ? entryIsCaptain(entry)
             : false;
-      nav.push(isCaptain ? `/bots/${tid}` : `/threads/${tid}`);
+      const captainKind =
+        entry && "captainKind" in entry ? entry.captainKind : undefined;
+      nav.push(threadRoutePath({ id: tid, isCaptain, captainKind }));
     },
     [maps, nav],
   );

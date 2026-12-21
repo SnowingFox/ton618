@@ -30,6 +30,7 @@ import type {
   TurnAttachment,
   TurnIntent,
   TurnRecord,
+  TurnReplyRef,
 } from "../protocol/targets";
 import {
   useThreadStreamStore,
@@ -125,10 +126,10 @@ export function useSteerTurn() {
   return useMutation<
     SteerReceipt | undefined,
     Error,
-    { threadId: string; text: string; attachments?: TurnAttachment[]; intent?: TurnIntent }
+    { threadId: string; text: string; attachments?: TurnAttachment[]; intent?: TurnIntent; replyTo?: TurnReplyRef }
   >({
-    mutationFn: ({ threadId, text, attachments, intent }) =>
-      api.steerTurn(threadId, text, attachments, intent),
+    mutationFn: ({ threadId, text, attachments, intent, replyTo }) =>
+      api.steerTurn(threadId, text, attachments, intent, replyTo),
   });
 }
 

@@ -11,6 +11,7 @@ import {
 } from "@ton618/core";
 import { Button, DotGridLoader, LarkLogo, PixelIllustration, Skeleton, TextShimmer, Ton618Mark, cn } from "@ton618/ui";
 import { SuccessCheck } from "./connectors/lark-qr-setup";
+import { captainRoutePath } from "../navigation";
 import { BARE_PANEL_CLASS, BareRouteBackdrop } from "../onboarding/bare-route-chrome";
 import { larkBindBotName, larkBindRetryText, larkBindView, type LarkBindView } from "./lark-bind-model";
 
@@ -84,7 +85,7 @@ export function LarkBindPage(): React.JSX.Element {
             onStart={begin}
             onConfirm={(id) => confirm.mutate(id)}
             onOpen={(url) => void platform.openExternal(url)}
-            onDone={() => navigate(view.kind === "linked" && view.botId ? `/bots/${view.botId}` : "/new", { replace: true })}
+            onDone={() => navigate(view.kind === "linked" && view.botId ? captainRoutePath(view.botId) : "/new", { replace: true })}
           />
         )}
       </div>

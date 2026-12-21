@@ -46,7 +46,7 @@ export function SavedToDriveChip({
       : `Saved to Captain Drive:\n${paths.join("\n")}`;
 
   const chipClass =
-    "inline-flex h-5 max-w-full items-center gap-1 rounded-full border-[0.5px] border-border-1 bg-card/75 px-2 text-[10.5px] font-medium text-muted-foreground-2";
+    "inline-flex h-5 max-w-full items-center gap-1 rounded-full border-[0.5px] border-border-1 bg-card/75 px-2 text-[10.5px] font-medium text-muted-foreground-2 [[data-mine=true]_&]:border-white/25 [[data-mine=true]_&]:bg-white/15 [[data-mine=true]_&]:text-chat-bubble-mine-foreground/95";
 
   if (!onOpenDrivePath) {
     return (
@@ -69,7 +69,7 @@ export function SavedToDriveChip({
           e.stopPropagation();
           onOpenDrivePath(paths[0]!);
         }}
-        className={`${chipClass} cursor-pointer outline-none transition-colors hover:border-border-2 hover:bg-card hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40`}
+        className={`${chipClass} cursor-pointer outline-none transition-colors hover:border-border-2 hover:bg-card hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40 [[data-mine=true]_&]:hover:border-white/35 [[data-mine=true]_&]:hover:bg-white/25 [[data-mine=true]_&]:hover:text-chat-bubble-mine-foreground`}
       >
         <HardDrive className="size-2.5 shrink-0" aria-hidden="true" />
         <span className="truncate">{label}</span>

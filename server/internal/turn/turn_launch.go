@@ -170,9 +170,15 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	res.addCleanup(cleanupAttachments)
 
+	isSlashCmd := strings.HasPrefix(strings.TrimSpace(input.Message), "/")
 	prompt := input.Message
-	if input.Source == nil && !strings.HasPrefix(strings.TrimSpace(prompt), "/") {
-		prompt = assembled.workstreamPrefix + prompt
+	if !isSlashCmd {
+		if replyPrefix := formatReplyPromptPrefix(input.ReplyTo); replyPrefix != "" {
+			prompt = replyPrefix + prompt
+		}
+		if input.Source == nil {
+			prompt = assembled.workstreamPrefix + prompt
+		}
 	}
 	if input.PromptPrefix != "" {
 		prompt = input.PromptPrefix + prompt
@@ -250,6 +256,13 @@ func (c *Coordinator) buildTurnCallbacksFactory(
 					}
 					if ev.Intent == "" {
 						ev.Intent = m.steerIntent(ev.SteerID, ev.MergedSteerIDs)
+					}
+					if ev.ReplyTo == nil {
+						ev.ReplyTo = m.steerReplyTo(ev.SteerID, ev.MergedSteerIDs)
+					}
+					if prefixes := m.steerReplyPrefixesFor(ev.SteerID, ev.MergedSteerIDs); len(prefixes) > 0 {
+						ev.Text = stripSteerReplyPrefixes(ev.Text, prefixes)
+						ev.SteerText = stripSteerReplyPrefixes(ev.SteerText, prefixes)
 					}
 					if len(ev.Attachments) > 0 {
 						ev.Attachments = compactBlobAttachmentsForEvent(thread.ID, ev.Attachments)

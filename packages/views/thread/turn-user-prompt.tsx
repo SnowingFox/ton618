@@ -39,6 +39,7 @@ import {
   MESSAGE_ACTION_CLASS,
   PlanToken,
 } from "./turn-attachments";
+import { TurnReplyHeader } from "./turn-reply-header";
 
 /** Quiet confirmation once a rewind put the message back in the composer. */
 export function rewoundToast(result: RewindTurnResult): void {
@@ -444,6 +445,7 @@ export function TurnUserPrompt({
           turnId={turn.id}
           turnStatus={turn.status}
           text={userMessageText}
+          replyTo={turn.replyTo}
           readOnly={readOnly}
           onEdit={startEditingUser}
           blocks={blocks}
@@ -469,6 +471,14 @@ export function TurnUserPrompt({
         </WorkstreamHumanTurnRow>
       ) : (
         <div className="flex max-w-[85%] min-w-0 flex-col items-end">
+          {turn.replyTo && (
+            <TurnReplyHeader
+              threadId={threadId}
+              replyTo={turn.replyTo}
+              align="end"
+              className="max-w-full"
+            />
+          )}
           <div
             data-slot="user-message"
             onDoubleClick={readOnly ? undefined : startEditingUser}

@@ -282,6 +282,8 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 				SteerText:      txt,
 				Attachments:    ev.Attachments,
 				Source:         ev.Source,
+				Intent:         ev.Intent,
+				ReplyTo:        cloneTurnReplyRef(ev.ReplyTo),
 				CreatedAt:      ts,
 				UpdatedAt:      ts,
 			}

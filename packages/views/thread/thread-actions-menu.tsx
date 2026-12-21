@@ -12,6 +12,7 @@ import {
   Forward,
   Hexagon,
   Laptop,
+  Lock,
   Mail,
   MailOpen,
   Minimize2,
@@ -24,6 +25,7 @@ import {
   PinOff,
   Server,
   Trash2,
+  Users,
 } from "lucide-react";
 import {
   isWorkstream,
@@ -41,6 +43,7 @@ import {
 import { Pressable,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuHint,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -60,7 +63,7 @@ import { Pressable,
 } from "@ton618/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
-import { useNavigation } from "../navigation";
+import { threadRoutePath, useNavigation } from "../navigation";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import { ThreadSharePopover } from "./thread-share-popover";
 import {
@@ -74,6 +77,8 @@ export type { SubagentUsageItem };
 
 export interface ThreadTopBarActionsProps {
   thread?: Thread;
+  /** Known from the route before `thread` loads so captain headers never flash a usage skeleton. */
+  isCaptain?: boolean;
   project?: Project;
   /** PRs opened for this thread's branch or created during the thread. */
   pullRequests?: readonly PullRequestInfo[];
@@ -103,11 +108,13 @@ export interface ThreadTopBarActionsProps {
 
 /**
  * Right-side TopBar actions:
- * compact token + USD cost popover (`4.7M $0.39`), `...` overflow menu for
- * thread operations, and the right workspace panel toggle.
+ * compact token + USD cost popover (`4.7M $0.39`) on regular threads, member avatars on
+ * workstreams, `...` overflow menu (including Share) for thread operations, and the right
+ * workspace panel toggle.
  */
 export function ThreadTopBarActions({
   thread,
+  isCaptain,
   project,
   usage,
   ownUsage,
@@ -131,10 +138,16 @@ export function ThreadTopBarActions({
 }: ThreadTopBarActionsProps): React.JSX.Element {
   const handleCopyLink = async () => {
     if (!thread) return;
-    const path = `/${thread.isCaptain ? "bots" : "threads"}/${thread.id}`;
+    const path = threadRoutePath(thread);
     const url = typeof window !== "undefined" ? `${window.location.origin}${path}` : path;
     if (await copyText(url)) {
-      toast.success(thread.isCaptain ? "Copied captain link" : "Copied thread link");
+      toast.success(
+        isWorkstream(thread)
+          ? "Copied workstream link"
+          : thread.isCaptain
+            ? "Copied captain link"
+            : "Copied thread link",
+      );
     }
   };
 
@@ -146,13 +159,14 @@ export function ThreadTopBarActions({
   };
 
   const workstream = isWorkstream(thread);
+  const captain = Boolean(isCaptain ?? thread?.isCaptain);
 
   return (
     <div className="flex items-center gap-1">
-      {/* Workstreams place member avatars here (before Share) and move usage to the composer footer */}
+      {/* Workstreams place member avatars here; all captains (personal + workstream) move usage to the composer footer (TON-240, TON-318). */}
       {workstream && thread ? (
         <WorkstreamHeaderPeople workstreamId={thread.id} />
-      ) : (
+      ) : !captain ? (
         <ThreadUsagePopover
           thread={thread}
           usage={usage}
@@ -160,14 +174,12 @@ export function ThreadTopBarActions({
           usageLoading={usageLoading}
           subagents={subagentUsage}
         />
-      )}
+      ) : null}
 
-      {/* Sharing: general access, editors, copy link */}
-      {thread && <ThreadSharePopover key={thread.id} thread={thread} defaultOpen={shareOpen} />}
-
-      {/* Overflow thread operations menu (`...`), Capy order (TON-170) */}
+      {/* Overflow thread operations menu (`...`), including Share (TON-170, TON-318) */}
       {thread && (
         <ThreadOverflowMenu
+          key={thread.id}
           thread={thread}
           project={project}
           diffStats={diffStats}
@@ -183,6 +195,7 @@ export function ThreadTopBarActions({
           onDelete={onDelete}
           onCopyLink={handleCopyLink}
           onCopyId={handleCopyId}
+          shareOpen={shareOpen}
         />
       )}
 
@@ -253,6 +266,7 @@ interface ThreadOverflowMenuProps {
   onDelete: () => void;
   onCopyLink: () => void;
   onCopyId: () => void;
+  shareOpen?: boolean;
 }
 
 /** Devices a thread can move to: my devices and SSH hosts (cloud machines are not targets here). */
@@ -260,9 +274,163 @@ export function movableDevices(targets: readonly ExecutionTarget[]): ExecutionTa
   return targets.filter((t) => !t.machineId && (t.kind === "local" || t.kind === "ssh"));
 }
 
+export interface ThreadOverflowMenuItemsProps
+  extends Omit<ThreadOverflowMenuProps, "shareOpen"> {
+  onToggleUnread: () => void;
+  onOpenShare: () => void;
+  onOpenLarkDialog: () => void;
+  showWorkstreamLarkItem: boolean;
+  boundLarkId: string;
+  boundLarkName: string;
+}
+
+/**
+ * Menu rows inside the header `...` menu, in Capy's order (TON-170, TON-318): Move to a device ›,
+ * Lark group (workstreams), Captain settings (captains), Pin, Mark as unread (U), Share, Copy link,
+ * then the thread's own tools, a separator, Archive (A). Items hide when the caller may not do them.
+ */
+export function ThreadOverflowMenuItems({
+  thread,
+  project,
+  diffStats,
+  isStreaming,
+  hasWorkspaceFiles,
+  onToggleFileTree,
+  onRename,
+  onPinToggle,
+  onPromoteToCaptain,
+  onCompact,
+  onOpenChanges,
+  onArchiveToggle,
+  onDelete,
+  onCopyLink,
+  onCopyId,
+  onToggleUnread,
+  onOpenShare,
+  onOpenLarkDialog,
+  showWorkstreamLarkItem,
+  boundLarkId,
+  boundLarkName,
+}: ThreadOverflowMenuItemsProps): React.JSX.Element {
+  const nav = useNavigation();
+  // TON-116: read-only viewers keep Share / Mark unread / Copy / Open; write actions hide.
+  const access = useThreadAccess(thread);
+  const isPrivate = thread.visibility === "private";
+
+  return (
+    <>
+      {access.canEdit && !thread.parentThreadId && (
+        <MoveToDeviceSub thread={thread} isStreaming={isStreaming} />
+      )}
+      {showWorkstreamLarkItem && (
+        <DropdownMenuItem
+          data-slot="workstream-lark-menu-item"
+          onClick={onOpenLarkDialog}
+        >
+          <LarkLogo size={14} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate">
+            {boundLarkId ? `Lark group: ${boundLarkName}` : "Bind a Lark group…"}
+          </span>
+        </DropdownMenuItem>
+      )}
+      {thread.isCaptain && access.canEdit && (
+        <DropdownMenuItem
+          data-slot="captain-settings-item"
+          onClick={() => openCaptainSettings(thread.id)}
+        >
+          <Hexagon />
+          <span>Captain settings</span>
+        </DropdownMenuItem>
+      )}
+      {access.canEdit && (
+        <DropdownMenuItem onClick={onPinToggle}>
+          {thread.pinned ? <PinOff /> : <Pin />}
+          <span>{thread.pinned ? "Unpin" : "Pin"}</span>
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem onClick={onToggleUnread} data-slot="mark-unread-item">
+        {thread.unread ? <MailOpen /> : <Mail />}
+        <span>{thread.unread ? "Mark as read" : "Mark as unread"}</span>
+        <DropdownMenuShortcut>U</DropdownMenuShortcut>
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={onOpenShare} data-slot="thread-share-menu-item">
+        {isPrivate ? <Lock /> : <Users />}
+        <span>Share</span>
+        <DropdownMenuHint>{isPrivate ? "Private" : "Workspace"}</DropdownMenuHint>
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={onCopyLink}>
+        <Forward />
+        <span>Copy link</span>
+      </DropdownMenuItem>
+
+      {!thread.isCaptain && (
+        <>
+          <DropdownMenuSeparator />
+          {access.canEdit && (
+            <DropdownMenuItem onClick={onRename}>
+              <Pencil />
+              <span>Rename</span>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onClick={onOpenChanges}>
+            <FileDiff />
+            <span className="flex-1">Review changes</span>
+            {diffStats.fileCount > 0 && (
+              <DropdownMenuShortcut>{diffStats.fileCount}</DropdownMenuShortcut>
+            )}
+          </DropdownMenuItem>
+          {hasWorkspaceFiles && onToggleFileTree && (
+            <DropdownMenuItem onClick={onToggleFileTree}>
+              <FolderTree />
+              <span>Browse files</span>
+            </DropdownMenuItem>
+          )}
+          {access.canEdit && (
+            <DropdownMenuItem onClick={onCompact} disabled={isStreaming}>
+              <Minimize2 />
+              <span>Compact context</span>
+            </DropdownMenuItem>
+          )}
+          {project && (
+            <DropdownMenuItem onClick={() => nav.push(`/projects/${project.id}`)}>
+              <FolderGit2 />
+              <span className="truncate">Open {project.name}</span>
+            </DropdownMenuItem>
+          )}
+          {access.canEdit && (
+            <DropdownMenuItem onClick={onPromoteToCaptain}>
+              <Crown />
+              <span>Promote to Captain</span>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onClick={onCopyId}>
+            <Copy />
+            <span>Copy thread ID</span>
+          </DropdownMenuItem>
+        </>
+      )}
+
+      {(access.canArchive || (access.canDelete && !thread.isCaptain)) && <DropdownMenuSeparator />}
+      {access.canArchive && (
+        <DropdownMenuItem onClick={onArchiveToggle}>
+          {thread.archived ? <ArchiveRestore /> : <Archive />}
+          <span>{thread.archived ? "Unarchive" : "Archive"}</span>
+          <DropdownMenuShortcut>A</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      )}
+      {!thread.isCaptain && access.canDelete && (
+        <DropdownMenuItem variant="destructive" onClick={onDelete}>
+          <Trash2 />
+          <span>Delete thread</span>
+        </DropdownMenuItem>
+      )}
+    </>
+  );
+}
+
 /**
  * The thread / captain ⋯ menu, in Capy's order: Move to a device ›, Captain settings (captains),
- * Pin, Mark as unread (U), Copy link, then the thread's own tools, a separator, Archive (A).
+ * Pin, Mark as unread (U), Share, Copy link, then the thread's own tools, a separator, Archive (A).
  * U and A work while the menu is open. Items hide when the caller may not do them (TON-116).
  */
 function ThreadOverflowMenu({
@@ -281,18 +449,29 @@ function ThreadOverflowMenu({
   onDelete,
   onCopyLink,
   onCopyId,
+  shareOpen,
 }: ThreadOverflowMenuProps): React.JSX.Element {
-  const nav = useNavigation();
-  // TON-116: read-only viewers keep copy/open actions; everything that changes the thread hides.
+  // TON-116: read-only viewers keep copy/open/share actions; everything that changes the thread hides.
   const access = useThreadAccess(thread);
   const workstream = isWorkstream(thread);
   const wsQuery = useWorkstream(workstream ? thread.id : undefined, {
     enabled: workstream,
     staleTime: 10_000,
   });
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [open, setOpen] = React.useState(false);
+  const [sharePanelOpen, setSharePanelOpen] = React.useState(Boolean(shareOpen));
   const [larkDialogOpen, setLarkDialogOpen] = React.useState(false);
   const setUnread = useSetThreadUnread();
+
+  React.useEffect(() => {
+    if (shareOpen) setSharePanelOpen(true);
+  }, [shareOpen]);
+
+  const handleMenuOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (nextOpen) setSharePanelOpen(false);
+  };
 
   const boundLarkId = wsQuery.data?.chat?.externalChatId?.trim() ?? "";
   const boundLarkName = wsQuery.data?.chat?.name?.trim() || boundLarkId;
@@ -325,123 +504,73 @@ function ThreadOverflowMenu({
 
   return (
     <>
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger
-        render={
-          <Pressable
-            type="button"
-            aria-label="Thread actions"
-            data-slot="thread-actions-trigger"
-            className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary aria-expanded:text-foreground"
+      <DropdownMenu open={open} onOpenChange={handleMenuOpenChange}>
+        <DropdownMenuTrigger
+          ref={triggerRef}
+          render={
+            <Pressable
+              type="button"
+              aria-label="Thread actions"
+              data-slot="thread-actions-trigger"
+              data-share-open={sharePanelOpen || undefined}
+              className={cn(
+                "inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary aria-expanded:text-foreground",
+                sharePanelOpen && "bg-secondary text-foreground",
+              )}
+            />
+          }
+        >
+          <MoreHorizontal className="size-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="bottom"
+          align="end"
+          className="w-56"
+          data-slot="thread-actions-menu"
+          finalFocus={sharePanelOpen || larkDialogOpen ? false : undefined}
+        >
+          <ThreadOverflowMenuItems
+            thread={thread}
+            project={project}
+            diffStats={diffStats}
+            isStreaming={isStreaming}
+            hasWorkspaceFiles={hasWorkspaceFiles}
+            onToggleFileTree={onToggleFileTree}
+            onRename={onRename}
+            onPinToggle={onPinToggle}
+            onPromoteToCaptain={onPromoteToCaptain}
+            onCompact={onCompact}
+            onOpenChanges={onOpenChanges}
+            onArchiveToggle={onArchiveToggle}
+            onDelete={onDelete}
+            onCopyLink={onCopyLink}
+            onCopyId={onCopyId}
+            onToggleUnread={toggleUnread}
+            onOpenShare={() => setSharePanelOpen(true)}
+            onOpenLarkDialog={() => setLarkDialogOpen(true)}
+            showWorkstreamLarkItem={showWorkstreamLarkItem}
+            boundLarkId={boundLarkId}
+            boundLarkName={boundLarkName}
           />
-        }
-      >
-        <MoreHorizontal className="size-4" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align="end" className="w-56" data-slot="thread-actions-menu">
-        {access.canEdit && !thread.parentThreadId && <MoveToDeviceSub thread={thread} isStreaming={isStreaming} />}
-        {showWorkstreamLarkItem && (
-          <DropdownMenuItem
-            data-slot="workstream-lark-menu-item"
-            onClick={() => setLarkDialogOpen(true)}
-          >
-            <LarkLogo size={14} className="shrink-0" aria-hidden="true" />
-            <span className="min-w-0 truncate">
-              {boundLarkId ? `Lark group: ${boundLarkName}` : "Bind a Lark group…"}
-            </span>
-          </DropdownMenuItem>
-        )}
-        {thread.isCaptain && access.canEdit && (
-          <DropdownMenuItem data-slot="captain-settings-item" onClick={() => openCaptainSettings(thread.id)}>
-            <Hexagon />
-            <span>Captain settings</span>
-          </DropdownMenuItem>
-        )}
-        {access.canEdit && (
-          <DropdownMenuItem onClick={onPinToggle}>
-            {thread.pinned ? <PinOff /> : <Pin />}
-            <span>{thread.pinned ? "Unpin" : "Pin"}</span>
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onClick={toggleUnread} data-slot="mark-unread-item">
-          {thread.unread ? <MailOpen /> : <Mail />}
-          <span>{thread.unread ? "Mark as read" : "Mark as unread"}</span>
-          <DropdownMenuShortcut>U</DropdownMenuShortcut>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onCopyLink}>
-          <Forward />
-          <span>Copy link</span>
-        </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
-        {!thread.isCaptain && (
-          <>
-            <DropdownMenuSeparator />
-            {access.canEdit && (
-              <DropdownMenuItem onClick={onRename}>
-                <Pencil />
-                <span>Rename</span>
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onClick={onOpenChanges}>
-              <FileDiff />
-              <span className="flex-1">Review changes</span>
-              {diffStats.fileCount > 0 && <DropdownMenuShortcut>{diffStats.fileCount}</DropdownMenuShortcut>}
-            </DropdownMenuItem>
-            {hasWorkspaceFiles && onToggleFileTree && (
-              <DropdownMenuItem onClick={onToggleFileTree}>
-                <FolderTree />
-                <span>Browse files</span>
-              </DropdownMenuItem>
-            )}
-            {access.canEdit && (
-              <DropdownMenuItem onClick={onCompact} disabled={isStreaming}>
-                <Minimize2 />
-                <span>Compact context</span>
-              </DropdownMenuItem>
-            )}
-            {project && (
-              <DropdownMenuItem onClick={() => nav.push(`/projects/${project.id}`)}>
-                <FolderGit2 />
-                <span className="truncate">Open {project.name}</span>
-              </DropdownMenuItem>
-            )}
-            {access.canEdit && (
-              <DropdownMenuItem onClick={onPromoteToCaptain}>
-                <Crown />
-                <span>Promote to Captain</span>
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onClick={onCopyId}>
-              <Copy />
-              <span>Copy thread ID</span>
-            </DropdownMenuItem>
-          </>
-        )}
-
-        {(access.canArchive || (access.canDelete && !thread.isCaptain)) && <DropdownMenuSeparator />}
-        {access.canArchive && (
-          <DropdownMenuItem onClick={onArchiveToggle}>
-            {thread.archived ? <ArchiveRestore /> : <Archive />}
-            <span>{thread.archived ? "Unarchive" : "Archive"}</span>
-            <DropdownMenuShortcut>A</DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
-        {!thread.isCaptain && access.canDelete && (
-          <DropdownMenuItem variant="destructive" onClick={onDelete}>
-            <Trash2 />
-            <span>Delete thread</span>
-          </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-    {workstream && (
-      <WorkstreamLarkGroupDialog
-        workstreamId={thread.id}
-        workstreamName={thread.title || "Workstream"}
-        open={larkDialogOpen}
-        onOpenChange={setLarkDialogOpen}
+      <ThreadSharePopover
+        thread={thread}
+        open={sharePanelOpen}
+        onOpenChange={setSharePanelOpen}
+        anchor={triggerRef}
+        finalFocus={open ? false : triggerRef}
       />
-    )}
+
+      {workstream && (
+        <WorkstreamLarkGroupDialog
+          workstreamId={thread.id}
+          workstreamName={thread.title || "Workstream"}
+          open={larkDialogOpen}
+          onOpenChange={setLarkDialogOpen}
+        />
+      )}
     </>
   );
 }

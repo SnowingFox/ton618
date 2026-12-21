@@ -44,10 +44,10 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
 	}
-	steerCtx := WithSteerIntent(WithSender(ctx, input.UserID), input.Intent)
+	steerCtx := WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo)
 	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
 	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
-	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent); ok {
+	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent, input.ReplyTo); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
@@ -391,8 +391,17 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	}
 	attachments = c.withTypedMentionsFor(ctx, threadID, sender, trimmed, attachments)
 	intent := SteerIntentFrom(ctx)
-	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source, intent); ok {
+	replyTo := SteerReplyToFrom(ctx)
+	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source, intent, replyTo); ok {
 		return receipt, nil
+	}
+	replyPrefix := ""
+	promptText := trimmed
+	if !strings.HasPrefix(trimmed, "/") {
+		replyPrefix = formatReplyPromptPrefix(replyTo)
+		if replyPrefix != "" {
+			promptText = replyPrefix + trimmed
+		}
 	}
 	m, active := c.liveTurn(ctx, threadID)
 	if m != nil && !inputAllowed(m.actingUser, sender) {
@@ -409,7 +418,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 				return protocol.SteerReceipt{}, err
 			}
 			defer cleanupPeer(context.Background())
-			return p.SteerTurn(ctx, threadID, trimmed, peerAtts)
+			return p.SteerTurn(ctx, threadID, promptText, peerAtts)
 		}
 		return protocol.SteerReceipt{}, ErrNoActiveTurn
 	}
@@ -419,6 +428,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	// before SteerWithOptions returns. Roll back if steering fails before the harness accepts it.
 	m.rememberSteerSource(steerID, source)
 	m.rememberSteerIntent(steerID, intent)
+	m.rememberSteerReplyTo(steerID, replyTo, replyPrefix)
 	steerAccepted := false
 	defer func() {
 		if !steerAccepted {
@@ -442,7 +452,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		}
 		receipt, err := steerable.SteerWithOptions(ctx, harness.SteerInput{
 			SteerID:     steerID,
-			Text:        trimmed,
+			Text:        promptText,
 			Attachments: harnessAtts,
 			FromPerson:  sentByPerson(source),
 		})
@@ -477,6 +487,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		if sid != steerID {
 			m.rememberSteerSource(sid, source)
 			m.rememberSteerIntent(sid, intent)
+			m.rememberSteerReplyTo(sid, replyTo, replyPrefix)
 		}
 		return protocol.SteerReceipt{
 			SteerID: sid,
@@ -485,7 +496,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		}, nil
 	}
 
-	if err := active.Steer(ctx, trimmed); err != nil {
+	if err := active.Steer(ctx, promptText); err != nil {
 		if isClosedInputErr(err) {
 			return protocol.SteerReceipt{}, ErrNoActiveTurn
 		}
@@ -502,6 +513,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			Attachments: compactBlobAttachmentsForEvent(threadID, attachments),
 			Source:      source,
 			Intent:      intent,
+			ReplyTo:     replyTo,
 			TS:          time.Now().UTC().Format(time.RFC3339Nano),
 		})
 	}

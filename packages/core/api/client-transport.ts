@@ -232,7 +232,7 @@ export class Ton618ApiTransport {
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const activeWorkspaceId = getActiveWorkspaceId();
+    const { activeWorkspaceId, scopeRevision } = useWorkspaceStore.getState();
     if (activeWorkspaceId) {
       headers["X-Workspace-ID"] = activeWorkspaceId;
     }
@@ -334,7 +334,10 @@ export class Ton618ApiTransport {
         method !== "GET" &&
         method !== "HEAD" &&
         !options.csrfRetried &&
-        (await this.refreshCsrfToken(options.signal))
+        // A retry would otherwise send the old mutation with a new workspace header.
+        scopeRevision === useWorkspaceStore.getState().scopeRevision &&
+        (await this.refreshCsrfToken(scopeRevision, options.signal)) &&
+        scopeRevision === useWorkspaceStore.getState().scopeRevision
       ) {
         return this.request<T>(path, { ...options, csrfRetried: true });
       }
@@ -374,12 +377,12 @@ export class Ton618ApiTransport {
    * Re-read the session's CSRF token from /api/auth/me into the workspace store. True when a
    * different token was stored (worth retrying a refused mutation with it).
    */
-  private async refreshCsrfToken(signal?: AbortSignal): Promise<boolean> {
+  private async refreshCsrfToken(scopeRevision: number, signal?: AbortSignal): Promise<boolean> {
     const before = getCsrfToken();
     try {
       const me = await this.request<AuthMe>("/api/auth/me", { signal });
       const next = me?.csrfToken?.trim();
-      if (!next || next === before) return false;
+      if (!next || next === before || scopeRevision !== useWorkspaceStore.getState().scopeRevision) return false;
       useWorkspaceStore.getState().setCsrfToken(next);
       return true;
     } catch {

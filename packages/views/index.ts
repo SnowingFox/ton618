@@ -3,9 +3,16 @@ export {
   useNavigation,
   useOptionalNavigation,
   AppLink,
+  CAPTAINS_STATIC_SEGMENTS,
+  botIdFromPathname,
+  captainRoutePath,
+  isPathnameForThread,
+  threadRoutePath,
+  workstreamRoutePath,
   type NavigationAdapter,
   type NavigationProviderProps,
   type AppLinkProps,
+  type ThreadRouteTarget,
 } from "./navigation";
 export { WebNavigationProvider } from "./navigation/web";
 export { Ton618WebApp, type Ton618WebAppProps } from "./web-app";

@@ -180,9 +180,9 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", "only the custom template is available")
 		return
 	}
-	// Cloud is the default runtime. Device and machine targets remain usable when Cloud is off.
-	if !strings.EqualFold(strings.TrimSpace(in.RunOn), "target") && !s.cloudEnabled() {
-		writeError(w, http.StatusConflict, protocol.CloudErrUnavailable, "Cloud is off on this server. Workstreams run only on Cloud machines.")
+	// Cloud is the default runtime when no device/machine target is specified; explicit targets work when Cloud is off.
+	if workstreamWantsCloud(in.RunOn, in.TargetID, in.MachineID) && !s.cloudEnabled() {
+		writeError(w, http.StatusConflict, protocol.CloudErrUnavailable, workstreamCloudUnavailableMessage)
 		return
 	}
 	wsID := s.callerWorkspaceID(r)
@@ -255,13 +255,17 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	}
 	botID := uuid.NewString()
 	desc := collapseGoal(goal)
+	resolvedRunOn := "target"
+	if isCloudTargetID(targetID) {
+		resolvedRunOn = "cloud"
+	}
 	branch, cwd := s.workstreamLocation(ctx, targetID, strings.TrimSpace(in.ProjectID), name)
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		ID:                 botID,
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
 		TargetID:           targetID,
-		RunOn:              strings.TrimSpace(in.RunOn),
+		RunOn:              resolvedRunOn,
 		Cwd:                cwd,
 		CreatedByUserID:    uid,
 		Visibility:         visibility,

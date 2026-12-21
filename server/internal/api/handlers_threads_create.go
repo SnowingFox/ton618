@@ -114,7 +114,15 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		d := crewDefaultsFor(*owningBot)
 		explicitCloud := strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && auth.FromContext(ctx).Kind != auth.PrincipalTurn
 		if targetID == "" && machineID == "" && !explicitCloud {
+			// If a stale CrewTargetID points to Cloud while Cloud is off, fall back to the bot's own target.
+			if d.machineID == "" && d.targetID != "" && d.targetID != owningBot.TargetID && isCloudTargetID(d.targetID) && !s.cloudEnabled() {
+				d.targetID = strings.TrimSpace(owningBot.TargetID)
+				d.runOn = ""
+			}
 			machineID, targetID = d.machineID, d.targetID
+			if targetID == "" && machineID == "" && strings.TrimSpace(in.RunOn) == "" && d.runOn != "" {
+				in.RunOn = d.runOn
+			}
 		}
 		if harnessID == "" {
 			harnessID = d.harness

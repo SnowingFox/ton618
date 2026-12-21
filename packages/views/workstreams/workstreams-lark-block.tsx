@@ -33,7 +33,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
-import { AppLink } from "../navigation";
+import { AppLink, workstreamRoutePath } from "../navigation";
 import { StatusDot } from "../settings/settings-page-header";
 import { ConnectorDialog } from "../settings/connectors/connector-dialog";
 import {
@@ -317,7 +317,7 @@ function ConnectedWorkspaceLarkCard({
           {boundWorkstreams.map((ws) => (
             <AppLink
               key={ws.id}
-              to={`/bots/${ws.id}`}
+              to={workstreamRoutePath(ws.id)}
               className="flex min-w-0 items-center justify-between gap-3 px-4 py-2.5 text-caption transition-colors outline-none hover:bg-card-hover focus-visible:bg-card-hover sm:px-5"
             >
               <span className="flex min-w-0 items-center gap-2">
