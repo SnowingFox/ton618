@@ -89,6 +89,7 @@ func (d *DB) SyncWorkstreamIssueStatus(ctx context.Context, workstreamID string)
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit workstream status sync: %w", err)
 	}
+	d.settleFlowsAfterIssueStatus(ctx, issueID, facts.Status, next) // TON-350: archive/restore moves its flows
 	batch := []protocol.Issue{updated}
 	if err := d.hydrateIssues(ctx, batch); err != nil {
 		return nil, err

@@ -80,7 +80,9 @@ func (d *DB) ClaimFlowIdleNudges(ctx context.Context, flowID string, claims []Fl
 		if !FlowIdleNudgeDue(last, humanAt, now, after) {
 			continue
 		}
-		if err := w.emit(ctx, protocol.FlowEventStepIdle, key, "", formatTS(c.Since)); err != nil {
+		// "claimed" until the wake is out (MarkFlowIdleNudgesDelivered): the UI only says the
+		// captain was asked once it was (TON-350 L2). The claim still spends the window.
+		if err := w.emit(ctx, protocol.FlowEventStepIdle, key, flowNudgeClaimed, formatTS(c.Since)); err != nil {
 			return nil, err
 		}
 		claimed = append(claimed, key)
@@ -111,4 +113,26 @@ func (d *DB) LastHumanTurnAt(ctx context.Context, threadID string) (time.Time, e
 		return time.Time{}, nil
 	}
 	return *at, nil
+}
+
+// flowNudgeClaimed / flowNudgeDelivered mark a step_idle row's from_value: claimed under the flow
+// lock, delivered once the captain's wake was accepted. Rows older binaries wrote have "" and
+// count as delivered.
+const (
+	flowNudgeClaimed   = "claimed"
+	flowNudgeDelivered = "delivered"
+)
+
+// MarkFlowIdleNudgesDelivered records that the wake for these claimed steps reached the captain.
+func (d *DB) MarkFlowIdleNudgesDelivered(ctx context.Context, flowID string, keys []string, since time.Time) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	_, err := d.pool.Exec(ctx, `UPDATE flow_events SET from_value = $4
+		WHERE flow_id = $1 AND kind = $2 AND step_key = ANY($3) AND from_value = $5 AND created_at >= $6`,
+		flowID, string(protocol.FlowEventStepIdle), keys, flowNudgeDelivered, flowNudgeClaimed, since)
+	if err != nil {
+		return fmt.Errorf("mark idle nudges delivered: %w", err)
+	}
+	return nil
 }

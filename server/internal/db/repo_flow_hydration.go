@@ -166,6 +166,18 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 	if err != nil {
 		return err
 	}
+	worked, err := d.threadsWithFinishedTurn(ctx, threadIDs)
+	if err != nil {
+		return err
+	}
+	facts, err := d.loadFlowStepFacts(ctx, ids)
+	if err != nil {
+		return err
+	}
+	delivered, err := d.flowNudgesDelivered(ctx, ids)
+	if err != nil {
+		return err
+	}
 	lastActivity := make(map[string]time.Time)
 	stepActivity := make(map[string]flowStepActivity, len(steps))
 	for _, r := range steps {
@@ -175,8 +187,10 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 			captainID = flows[i].CaptainID
 		}
 		act := stepActivityOf(r.updated, issues[r.issueID], issueActivity[r.issueID], r.threadID, captainID, threads, threadActivity)
-		// Crew that set a `ton wake` comes back by itself: the long window still applies.
-		if act.Quiet && (waking[r.threadID] || waking[issues[r.issueID].AssignedThreadID]) {
+		// Crew that set a `ton wake` comes back by itself, and crew that never finished a turn may
+		// not have started: the long window still applies to both.
+		assignee := issues[r.issueID].AssignedThreadID
+		if act.Quiet && (waking[r.threadID] || waking[assignee] || !(worked[r.threadID] || worked[assignee])) {
 			act.Quiet = false
 		}
 		stepActivity[st.ID] = act
@@ -215,11 +229,16 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 	}
 	now, windows := time.Now(), d.FlowIdleWindows()
 	for i := range flows {
-		deriveFlowStatuses(&flows[i])
+		deriveFlowStatusesWith(&flows[i], facts)
 		readyActivity(flows[i].Steps, stepActivity)
 		for j := range flows[i].Steps {
 			st := &flows[i].Steps[j]
 			st.Idle = deriveStepIdle(flows[i].State, *st, stepActivity[st.ID], now, windows)
+			if st.Idle != nil {
+				// "The captain has been asked" only once a nudge for this idle window was delivered.
+				at, ok := delivered[flows[i].ID+"\x00"+st.Key]
+				st.Idle.Nudged = ok && !at.Before(stepActivity[st.ID].Last)
+			}
 		}
 		if t, ok := lastActivity[flows[i].ID]; ok {
 			if t.UTC().Format(time.RFC3339Nano) > flows[i].UpdatedAt {

@@ -43,6 +43,8 @@ export interface FlowStepIdle {
   released?: boolean;
   /** Its crew finished its turn and nothing runs, so the shorter window applied (TON-350). */
   quiet?: boolean;
+  /** ton618 delivered a [flow stale] wake about this idle window to the captain. */
+  nudged?: boolean;
 }
 
 export interface FlowStepPR {

@@ -307,6 +307,25 @@ func TestSweepNudgesReadyGatesAndQuietCrewSooner(t *testing.T) {
 	}
 	exec(`UPDATE flow_steps SET updated_at = $2 WHERE flow_id = $1`, f.ID, old)
 	exec(`UPDATE threads SET status = 'idle', last_activity_at = $2 WHERE id = $1`, crew.ID, old)
+	if _, err := store.CreateTurn(ctx, protocol.TurnRecord{ID: uuid.NewString(), ThreadID: crew.ID, UserMessage: "go",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE threads SET status = 'idle', last_activity_at = $2 WHERE id = $1`, crew.ID, old)
+
+	// Eligible but not yet woken (the captain is mid-turn): idle, but nobody was asked.
+	waker.busy[captain.ID] = true
+	srv.SweepIdleFlowSteps(ctx, time.Now())
+	pending, err := store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range pending.Steps {
+		if s.Idle != nil && s.Idle.Nudged {
+			t.Fatalf("%s says nudged before any wake: %+v", s.Key, s.Idle)
+		}
+	}
+	waker.busy[captain.ID] = false
 
 	now := time.Now()
 	srv.SweepIdleFlowSteps(ctx, now)
@@ -327,6 +346,16 @@ func TestSweepNudgesReadyGatesAndQuietCrewSooner(t *testing.T) {
 	}
 	if strings.Contains(msg, "experiment") {
 		t.Errorf("a manual step with no crew keeps the 12h window:\n%s", msg)
+	}
+	// TON-350 L2: the step says the captain was asked only once the wake went out.
+	afterWake, err := store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range afterWake.Steps {
+		if (s.Key == "setup" || s.Key == "review") && (s.Idle == nil || !s.Idle.Nudged) {
+			t.Errorf("%s: delivered nudge not marked: %+v", s.Key, s.Idle)
+		}
 	}
 
 	// Work that finished behind ton618's back (a direct status fix): the sweep closes the flow.

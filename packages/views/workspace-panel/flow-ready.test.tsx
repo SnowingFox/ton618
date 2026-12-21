@@ -38,6 +38,14 @@ describe("ready gate steps", () => {
     expect(stepIdleTitle({ idle: { since: hoursAgo(3), quiet: true } })).toContain("finished its turn");
   });
 
+  test("never claims the captain was asked before a nudge was delivered (TON-350 L2)", () => {
+    expect(stepIdleTitle({ ready: true, idle: { since: hoursAgo(2) } })).not.toContain("asked");
+    expect(stepIdleTitle({ idle: { since: hoursAgo(3), quiet: true } })).not.toContain("asked");
+    expect(stepIdleTitle({ idle: { since: hoursAgo(14) } })).not.toContain("asked");
+    expect(stepIdleTitle({ ready: true, idle: { since: hoursAgo(2), nudged: true } })).toContain("the captain has been asked to start or settle it");
+    expect(stepIdleTitle({ idle: { since: hoursAgo(3), released: true, nudged: true } })).toContain("the captain has been asked to update it");
+  });
+
   test("the run card shows a quiet ready word and goes tall", () => {
     const review = step("review", "todo", { title: "Review & ship", ready: true, after: ["a"] });
     expect(wantsTallJobs({ steps: [step("a", "done"), review] } as never, new Set())).toBe(true);

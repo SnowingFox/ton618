@@ -86,17 +86,18 @@ export function stepIdleHoverLine(step: Pick<FlowStep, "idle" | "ready">, now: n
   return `${label} · no activity`;
 }
 
-/** Hover text for the hint: what "idle" or "ready" means here. */
+/**
+ * Hover text for the hint: what "idle" or "ready" means here. It says the captain was asked only
+ * once a nudge was delivered (`idle.nudged`), never on eligibility alone (TON-350 L2).
+ */
 export function stepIdleTitle(step: Pick<FlowStep, "idle" | "ready">): string {
+  const asked = step.idle?.nudged ? "; the captain has been asked to " : "";
   if (step.ready) {
-    return step.idle
-      ? "Everything before it is finished; the captain has been asked to start or settle it"
-      : "Everything before it is finished; nothing is linked to it yet";
+    return "Everything before it is finished" + (asked ? `${asked}start or settle it` : "; nothing is linked to it yet");
   }
   if (!step.idle) return "";
-  if (step.idle.released) return "Its crew was released; the captain has been asked to update it";
-  if (step.idle.quiet) return "Its crew finished its turn; the captain has been asked to update it";
-  return "No activity on this step; the captain has been asked to update it";
+  const why = step.idle.released ? "Its crew was released" : step.idle.quiet ? "Its crew finished its turn" : "No activity on this step";
+  return why + (asked ? `${asked}update it` : "");
 }
 
 /** The one reference a job card shows under its title: crew thread, else issue, else PR. */

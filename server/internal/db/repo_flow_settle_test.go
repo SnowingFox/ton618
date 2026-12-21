@@ -164,8 +164,8 @@ func TestSettleFlowDropsStalePinsAndAutoCloses(t *testing.T) {
 	mu.Lock()
 	n := len(settled[f.ID])
 	mu.Unlock()
-	if n != 2 {
-		t.Fatalf("settled callback calls = %d, want 2 (one per issue close)", n)
+	if n != 3 {
+		t.Fatalf("settled callback calls = %d, want 3 (each issue close, then the closing step)", n)
 	}
 
 	// New work on an automatically closed flow reopens it.
@@ -233,28 +233,20 @@ func TestSettleFlowGuards(t *testing.T) {
 		t.Fatalf("a person's close stands: %+v %v", res, err)
 	}
 
-	// The sweep's candidates: a stale pin written behind ton618's back, and nothing else here.
+	// The sweep's candidates: a captain pin made stale behind ton618's back (a raw write closing
+	// the issue later) is one; flows a guard keeps open, and a person's close, are not.
 	iss := fx.issue("Behind the back", protocol.IssueStatusInProgress)
 	stale := fx.flow("Stale pin", []db.FlowStepInput{{Key: "x", Title: "X", IssueID: iss.ID, Status: "in_progress"}, {Key: "y", Title: "Y"}})
-	if _, err := fx.store.Pool().Exec(fx.ctx, `UPDATE issues SET status = 'done' WHERE id = $1`, iss.ID); err != nil {
+	if _, err := fx.store.Pool().Exec(fx.ctx, `UPDATE issues SET status = 'done', updated_at = NOW() + interval '1 second' WHERE id = $1`, iss.ID); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := fx.store.ListUnsettledFlowIDs(fx.ctx, 1000)
-	if err != nil {
-		t.Fatal(err)
+	if !fx.candidate(stale.ID) {
+		t.Error("candidates miss the stale pin")
 	}
-	has := map[string]bool{}
-	for _, id := range ids {
-		has[id] = true
-	}
-	// Finished active flows are candidates even when a guard keeps them open (SettleFlow decides).
-	for name, id := range map[string]string{"stale pin": stale.ID, "outcome plan": plan.ID, "proposal": proposed.ID, "reopened": mine.ID} {
-		if !has[id] {
-			t.Errorf("candidates miss %s: %v", name, ids)
+	for name, id := range map[string]string{"outcome plan": plan.ID, "proposal": proposed.ID, "reopened": mine.ID, "closed by hand": closedByHand.ID} {
+		if fx.candidate(id) {
+			t.Errorf("protected flow (%s) is a candidate", name)
 		}
-	}
-	if has[closedByHand.ID] {
-		t.Fatalf("closed flows are not candidates: %v", ids)
 	}
 	if res, err := fx.store.SettleFlow(fx.ctx, stale.ID); err != nil || len(res.Unpinned) != 1 || res.Closed {
 		t.Fatalf("stale pin settle = %+v %v (y is still open)", res, err)

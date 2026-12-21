@@ -59,19 +59,42 @@ func TestDeriveFlowStatusesUseIssueStatuses(t *testing.T) {
 	}
 }
 
-func TestDeriveIssueDoneBeatsStaleOverride(t *testing.T) {
-	a := step("a")
-	a.Override = protocol.IssueStatusNeedsYou
-	a.Issue = &protocol.FlowStepIssueRef{Status: protocol.IssueStatusDone}
-	b := step("b", "a")
+// TON-350 review: a closed issue beats only a stale pin (the captain's or crew's, set before the
+// close); a fresh pin, or a person's, stands; live or waiting crew keeps a closed issue's step open.
+func TestDeriveIssueDoneBeatsOnlyStaleOverride(t *testing.T) {
+	stale := step("stale")
+	stale.ID = "stale"
+	stale.Override = protocol.IssueStatusNeedsYou
+	stale.Issue = &protocol.FlowStepIssueRef{Status: protocol.IssueStatusDone}
+	fresh := step("fresh")
+	fresh.ID = "fresh"
+	fresh.Override = protocol.IssueStatusNeedsYou
+	fresh.Issue = &protocol.FlowStepIssueRef{Status: protocol.IssueStatusDone}
+	live := step("live")
+	live.ID = "live"
+	live.Issue = &protocol.FlowStepIssueRef{Status: protocol.IssueStatusDone}
+	asking := step("asking")
+	asking.ID = "asking"
+	asking.Issue = &protocol.FlowStepIssueRef{Status: protocol.IssueStatusCancelled}
+	b := step("b", "stale")
 	b.Override = protocol.IssueStatusCancelled
-	f := protocol.Flow{Steps: []protocol.FlowStep{a, b}}
-	deriveFlowStatuses(&f)
-	if f.Steps[0].Status != protocol.IssueStatusDone || f.Steps[1].Status != protocol.IssueStatusCancelled {
-		t.Fatalf("got %q, %q", f.Steps[0].Status, f.Steps[1].Status)
+	f := protocol.Flow{Steps: []protocol.FlowStep{stale, fresh, live, asking, b}}
+	deriveFlowStatusesWith(&f, map[string]stepFacts{"stale": {pinStale: true}, "live": {live: true}, "asking": {waiting: true}})
+	got := map[string]protocol.IssueStatus{}
+	for _, s := range f.Steps {
+		got[s.Key] = s.Status
 	}
-	if !f.Complete {
-		t.Error("done + cancelled should be complete")
+	want := map[string]protocol.IssueStatus{
+		"stale": protocol.IssueStatusDone, "fresh": protocol.IssueStatusNeedsYou, "live": protocol.IssueStatusInProgress,
+		"asking": protocol.IssueStatusNeedsYou, "b": protocol.IssueStatusCancelled,
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s = %q, want %q", k, got[k], w)
+		}
+	}
+	if f.Complete {
+		t.Error("a fresh pin and live crew keep the flow incomplete")
 	}
 }
 

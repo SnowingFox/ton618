@@ -138,6 +138,8 @@ type FlowStepIdle struct {
 	Released bool `json:"released,omitempty"`
 	// Quiet: its crew finished its turn and nothing runs, so the shorter window applied (TON-350).
 	Quiet bool `json:"quiet,omitempty"`
+	// Nudged: ton618 delivered a [flow stale] wake about this idle window to the captain.
+	Nudged bool `json:"nudged,omitempty"`
 }
 
 // FlowProgress counts steps by issue status (the Flows tab and `ton flows list` show it).

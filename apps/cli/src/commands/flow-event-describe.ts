@@ -27,7 +27,7 @@ export const describeFlowEvent = (ev: FlowEvent): string => {
     case 'step_deps':
       return `${step} after ${ev.to || '(nothing)'}`;
     case 'step_idle':
-      return `${step} idle: nudged the captain`;
+      return ev.from === 'claimed' ? `${step} idle: nudging the captain` : `${step} idle: nudged the captain`;
     case 'step_unpinned':
       return `${step} ${ev.to ?? 'issue'} closed: dropped the manual ${ev.from ?? ''} status`;
     case 'auto_closed':

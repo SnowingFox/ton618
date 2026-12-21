@@ -15,22 +15,28 @@ import (
 //
 // A step reads exactly like an issue. First match wins:
 //  1. a finished override (done, cancelled) stands;
-//  2. a linked issue that is done or cancelled finishes the step, so a stale override never
-//     outlives the work;
-//  3. any other override stands;
+//  2. any other override stands, unless it is stale: set by the captain or crew before the
+//     linked issue closed (a person's pin, or one set after the close, always stands, TON-350);
+//  3. a linked issue that is done or cancelled finishes the step, unless a crew still waits on a
+//     person (needs_you) or runs (in_progress): live work is never hidden by an early close;
 //  4. the linked issue's status, with needs_you when its crew waits on the owner (issue.NeedsYou);
 //  5. the linked thread: running → in_progress, waiting on the owner or errored → needs_you,
 //     released (archived) → done, idle → in_progress (started, between turns);
 //  6. otherwise todo; Waiting marks a todo step whose predecessors are not all finished, and Ready
 //     a gate step (nothing linked, no override) whose predecessors all are, in an active flow.
-func deriveFlowStatuses(f *protocol.Flow) {
+//
+// facts (by step id) carry what links alone cannot say; nil means none known. flowFinishedTx and
+// the sweep's candidates apply the same rules in SQL (repo_flow_step_facts.go).
+func deriveFlowStatuses(f *protocol.Flow) { deriveFlowStatusesWith(f, nil) }
+
+func deriveFlowStatusesWith(f *protocol.Flow, facts map[string]stepFacts) {
 	byKey := make(map[string]*protocol.FlowStep, len(f.Steps))
 	for i := range f.Steps {
 		byKey[f.Steps[i].Key] = &f.Steps[i]
 	}
 	for _, idx := range topoOrder(f.Steps) {
 		st := &f.Steps[idx]
-		st.Status = deriveOneStep(st)
+		st.Status = deriveOneStep(st, facts[st.ID])
 		st.Waiting, st.Ready = false, false
 		if st.Status == protocol.IssueStatusTodo {
 			preds := 0
@@ -70,16 +76,19 @@ func deriveFlowStatuses(f *protocol.Flow) {
 	f.Complete = p.Total > 0 && p.Done+p.Cancelled == p.Total
 }
 
-func deriveOneStep(st *protocol.FlowStep) protocol.IssueStatus {
+func deriveOneStep(st *protocol.FlowStep, fx stepFacts) protocol.IssueStatus {
 	ov := st.Override
-	if isClosedIssueStatus(ov) {
+	if isClosedIssueStatus(ov) || (ov != "" && !fx.pinStale) {
 		return ov
 	}
 	if st.Issue != nil && isClosedIssueStatus(st.Issue.Status) {
+		switch {
+		case fx.waiting:
+			return protocol.IssueStatusNeedsYou
+		case fx.live:
+			return protocol.IssueStatusInProgress
+		}
 		return st.Issue.Status
-	}
-	if ov != "" {
-		return ov
 	}
 	// The crew thread waiting on the owner (or crashed) needs the owner whatever the issue says.
 	if st.Thread != nil && !st.Thread.Archived &&

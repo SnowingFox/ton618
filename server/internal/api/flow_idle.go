@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -109,6 +110,8 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 			continue
 		}
 		var nudges []idleNudge
+		claimedAt := time.Now()
+		claimedKeys := map[string][]string{}
 		mine := byCaptain[captainID]
 		sort.SliceStable(mine, func(i, j int) bool { return mine[i].Number < mine[j].Number })
 		for _, f := range mine {
@@ -140,6 +143,7 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 			for _, st := range f.Steps {
 				if ok[st.Key] {
 					nudges = append(nudges, idleNudge{flow: f, step: idle[st.Key]})
+					claimedKeys[f.ID] = append(claimedKeys[f.ID], st.Key)
 				}
 			}
 		}
@@ -151,29 +155,47 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 			log.Printf("flows: idle wake %s: %v", captainID, err)
 			continue
 		}
+		for flowID, keys := range claimedKeys {
+			if err := s.db.MarkFlowIdleNudgesDelivered(cctx, flowID, keys, claimedAt.Add(-time.Second)); err != nil {
+				log.Printf("flows: idle delivered %s: %v", flowID, err)
+			}
+		}
 		sent++
 	}
 	return sent
 }
 
-// settleActiveFlows is the sweep's backstop for flow freshness (TON-350): it settles active flows
-// whose work is all finished or that still pin a step whose issue closed, in case the change that
-// finished them came through a path that does not settle (a direct database fix, an older peer).
+// settleActiveFlows is the sweep's backstop for flow freshness (TON-350): it pages through flows
+// SettleFlow would change (protections applied in the query, so protected flows never crowd out
+// the rest), in case the change came through a path that does not settle (a direct database fix,
+// an older peer, a busy flow skipped earlier). It stops when ctx ends.
 func (s *Server) settleActiveFlows(ctx context.Context) {
-	ids, err := s.db.ListUnsettledFlowIDs(ctx, 200)
-	if err != nil {
-		log.Printf("flows: settle sweep: %v", err)
-		return
-	}
-	for _, id := range ids {
-		res, err := s.db.SettleFlow(ctx, id)
+	after := ""
+	for page := 0; page < 50 && ctx.Err() == nil; page++ {
+		ids, next, err := s.db.ListUnsettledFlowIDs(ctx, after, 200)
 		if err != nil {
-			log.Printf("flows: settle %s: %v", id, err)
-			continue
+			log.Printf("flows: settle sweep: %v", err)
+			return
 		}
-		if res.Changed() {
-			s.broadcastSettledFlow(id, res)
+		for _, id := range ids {
+			if ctx.Err() != nil {
+				return
+			}
+			res, err := s.db.SettleFlow(ctx, id)
+			if err != nil {
+				if !errors.Is(err, db.ErrFlowBusy) && ctx.Err() == nil {
+					log.Printf("flows: settle %s: %v", id, err)
+				}
+				continue
+			}
+			if res.Changed() {
+				s.broadcastSettledFlow(id, res)
+			}
 		}
+		if next == "" {
+			return
+		}
+		after = next
 	}
 }
 

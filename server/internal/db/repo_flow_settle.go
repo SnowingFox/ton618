@@ -2,84 +2,80 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // Flow freshness (TON-350). A flow's steps follow their links, but two things kept a flow saying
-// "running" after its work landed: a manual status pinned on a step outlived its issue closing,
-// and a flow whose steps were all finished stayed open until someone closed it. SettleFlow fixes
-// both, in one place, after any change that can finish work (an issue closing, a step change).
+// "running" after its work landed: a captain's manual status outlived its issue closing, and a
+// flow whose steps were all finished stayed open until someone closed it.
 //
-// It never finishes work by itself: it only drops pins that an issue's own close made stale, and
-// closes a flow whose every step already reads done or cancelled.
+// Automation stays conservative (TON-350 review). SettleFlow may only:
+//   - drop an open pin the captain or crew set before its linked issue closed (step_unpinned);
+//   - close a flow whose steps are all done or cancelled with no live work, no one waiting on a
+//     person, no pending proposal, no open outcome, and no reopen by a person that nothing has
+//     moved since (auto_closed);
+//   - reopen a flow it closed itself once work comes back.
+//
+// Anything a person did wins: their pins, closes and reopens are never undone. The rules live in
+// repo_flow_step_facts.go so display, settling and the sweep agree.
 
 // flowSystemActor is who settles flows in the timeline.
 var flowSystemActor = IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"}
 
+// flowSettleLockTimeout bounds how long settling waits for a flow row someone else holds; the
+// sweep retries later, so a busy flow never stalls the write that triggered it.
+const flowSettleLockTimeout = "2s"
+
+// flowSettleTimeout bounds a follow-up settle after a committed write.
+const flowSettleTimeout = 5 * time.Second
+
 // FlowSettleResult says what SettleFlow changed.
 type FlowSettleResult struct {
-	// Unpinned lists the steps whose manual status was dropped.
+	// Unpinned lists the steps whose stale manual status was dropped.
 	Unpinned []string
-	// Closed: every step was finished, so the flow was closed.
+	// Closed: every step was finished with no live work, so the flow was closed.
 	Closed bool
-	// Reopened: an automatically closed flow had open work again, so it was reopened.
+	// Reopened: a flow ton618 closed had open work again, so it was reopened.
 	Reopened bool
 }
 
 // Changed reports whether SettleFlow wrote anything.
 func (r FlowSettleResult) Changed() bool { return len(r.Unpinned) > 0 || r.Closed || r.Reopened }
 
-// SettleFlow brings one flow up to date with its links, under the flow row lock:
-//   - an open manual status (todo, in_progress, in_review, needs_you) on a step whose linked
-//     issue is done or cancelled is dropped, so the step follows the issue (step_unpinned);
-//   - an active flow whose steps are all done or cancelled is closed (auto_closed), unless it
-//     is an open outcome's plan, has pending proposals, or a person reopened it after ton618
-//     last closed it;
-//   - a flow ton618 closed that has open work again (a step added or reopened) is reopened.
-//
-// Closed flows a person closed are never touched.
+// SettleFlow brings one flow up to date under its row lock (waiting at most
+// flowSettleLockTimeout; ErrFlowBusy when someone else holds it). See the rules above.
 func (d *DB) SettleFlow(ctx context.Context, flowID string) (FlowSettleResult, error) {
 	var res FlowSettleResult
 	ctx = WithIssueActor(ctx, flowSystemActor)
-	tx, w, err := d.beginFlowWrite(ctx, flowID)
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
+		return res, fmt.Errorf("begin settle flow: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+flowSettleLockTimeout+"'"); err != nil {
 		return res, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var state string
-	if err := tx.QueryRow(ctx, `SELECT state FROM flows WHERE id = $1`, flowID).Scan(&state); err != nil {
+	var wsID, state string
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, state FROM flows WHERE id = $1 FOR UPDATE`, flowID).Scan(&wsID, &state); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+			return res, ErrFlowBusy
+		}
 		return res, mapNotFound(err)
 	}
+	w := &flowEventWriter{tx: tx, flowID: flowID, workspaceID: wsID, actor: flowSystemActor, now: time.Now().UTC()}
 	if state == string(protocol.FlowStateActive) {
-		rows, err := tx.Query(ctx, `
-			SELECT s.id, s.key, s.status_override, i.code, i.status
-			FROM flow_steps s JOIN issues i ON i.id = s.issue_id
-			WHERE s.flow_id = $1 AND s.status_override IS NOT NULL
-			  AND s.status_override NOT IN ('done', 'cancelled')
-			  AND i.status IN ('done', 'cancelled')
-			ORDER BY s.position, s.key`, flowID)
+		pins, err := stalePinsTx(ctx, tx, flowID)
 		if err != nil {
-			return res, fmt.Errorf("load stale step pins: %w", err)
-		}
-		type pin struct{ id, key, override, code, status string }
-		var pins []pin
-		for rows.Next() {
-			var p pin
-			if err := rows.Scan(&p.id, &p.key, &p.override, &p.code, &p.status); err != nil {
-				rows.Close()
-				return res, fmt.Errorf("scan stale step pin: %w", err)
-			}
-			pins = append(pins, p)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return res, err
 		}
 		for _, p := range pins {
@@ -93,45 +89,40 @@ func (d *DB) SettleFlow(ctx context.Context, flowID string) (FlowSettleResult, e
 			res.Unpinned = append(res.Unpinned, p.key)
 		}
 	}
-	finished, total, err := flowFinishedTx(ctx, tx, flowID)
-	if err != nil {
-		return res, err
+	var finished, total int
+	var busy, blocked, auto bool
+	if err := tx.QueryRow(ctx, `
+		WITH steps AS (SELECT `+stepFactColsSQL+` `+flowStepJoinsSQL+` WHERE s.flow_id = $1)
+		SELECT (SELECT COUNT(*) FROM steps), (SELECT COUNT(*) FROM steps WHERE `+stepFinishedSQL+`),
+			EXISTS (SELECT 1 FROM steps WHERE lv OR wt), `+flowAutoCloseBlockedSQL+`, `+flowClosedByAutomationSQL+`
+		FROM flows f WHERE f.id = $1`, flowID).Scan(&total, &finished, &busy, &blocked, &auto); err != nil {
+		return res, fmt.Errorf("check flow settle: %w", err)
 	}
 	switch {
-	case state == string(protocol.FlowStateActive) && total > 0 && finished == total:
-		ok, err := flowMayAutoCloseTx(ctx, tx, flowID)
-		if err != nil {
+	// Close only when nothing runs or waits on a person anywhere in the flow, even under a step
+	// someone already marked done.
+	case state == string(protocol.FlowStateActive) && total > 0 && finished == total && !busy && !blocked:
+		if _, err := tx.Exec(ctx, `UPDATE flows SET state = 'done', closed_at = NOW(), updated_at = NOW() WHERE id = $1`, flowID); err != nil {
+			return res, fmt.Errorf("auto-close flow: %w", err)
+		}
+		if err := w.emit(ctx, protocol.FlowEventAutoClosed, "", state, string(protocol.FlowStateDone)); err != nil {
 			return res, err
 		}
-		if ok {
-			if _, err := tx.Exec(ctx, `UPDATE flows SET state = 'done', closed_at = NOW(), updated_at = NOW() WHERE id = $1`, flowID); err != nil {
-				return res, fmt.Errorf("auto-close flow: %w", err)
-			}
-			if err := w.emit(ctx, protocol.FlowEventAutoClosed, "", state, string(protocol.FlowStateDone)); err != nil {
-				return res, err
-			}
-			res.Closed = true
+		res.Closed = true
+	case state == string(protocol.FlowStateDone) && finished < total && auto:
+		if _, err := tx.Exec(ctx, `UPDATE flows SET state = 'active', closed_at = NULL, updated_at = NOW() WHERE id = $1`, flowID); err != nil {
+			return res, fmt.Errorf("reopen flow: %w", err)
 		}
-	case state == string(protocol.FlowStateDone) && finished < total:
-		auto, err := flowLastClosedByTon618Tx(ctx, tx, flowID)
-		if err != nil {
+		if err := w.emit(ctx, protocol.FlowEventStateChanged, "", state, string(protocol.FlowStateActive)); err != nil {
 			return res, err
 		}
-		if auto {
-			if _, err := tx.Exec(ctx, `UPDATE flows SET state = 'active', closed_at = NULL, updated_at = NOW() WHERE id = $1`, flowID); err != nil {
-				return res, fmt.Errorf("reopen flow: %w", err)
-			}
-			if err := w.emit(ctx, protocol.FlowEventStateChanged, "", state, string(protocol.FlowStateActive)); err != nil {
-				return res, err
-			}
-			res.Reopened = true
-		}
+		res.Reopened = true
 	}
 	if !res.Changed() {
 		return res, nil
 	}
 	if len(res.Unpinned) > 0 && !res.Closed && !res.Reopened {
-		if _, err := tx.Exec(ctx, `UPDATE flows SET updated_at = $2 WHERE id = $1`, flowID, time.Now().UTC()); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE flows SET updated_at = NOW() WHERE id = $1`, flowID); err != nil {
 			return res, err
 		}
 	}
@@ -141,62 +132,29 @@ func (d *DB) SettleFlow(ctx context.Context, flowID string) (FlowSettleResult, e
 	return res, nil
 }
 
-// flowFinishedTx counts the flow's steps and how many read done or cancelled, inside the
-// transaction after any pins were dropped. It mirrors deriveOneStep for the finished statuses: a
-// finished override; else a finished linked issue; else, with no other override, a released
-// (archived) linked thread when there is no issue or the issue is still todo.
-func flowFinishedTx(ctx context.Context, tx pgx.Tx, flowID string) (finished, total int, err error) {
-	err = tx.QueryRow(ctx, `
-		SELECT COUNT(*), COUNT(*) FILTER (WHERE
-			s.status_override IN ('done', 'cancelled')
-			OR i.status IN ('done', 'cancelled')
-			OR (s.status_override IS NULL AND t.archived AND (i.id IS NULL OR (i.status = 'todo'
-				AND COALESCE(a.status, '') NOT IN ('awaiting_approval', 'awaiting_question', 'awaiting_plan')))))
-		FROM flow_steps s
-		LEFT JOIN issues i ON i.id = s.issue_id
-		LEFT JOIN threads t ON t.id = s.thread_id
-		LEFT JOIN threads a ON a.id = i.assigned_thread_id
-		WHERE s.flow_id = $1`, flowID).Scan(&total, &finished)
-	if err != nil {
-		return 0, 0, fmt.Errorf("count finished flow steps: %w", err)
-	}
-	return finished, total, nil
-}
+// ErrFlowBusy: another writer holds the flow row; settling gives up and the sweep retries.
+var ErrFlowBusy = errors.New("flow is busy")
 
-// flowMayAutoCloseTx: no pending proposal, not an open outcome's plan, and no person reopened the
-// flow since its steps or their issues last changed (a reopen stands until the work moves again,
-// so "reopen to add a step" is not undone by the next sweep).
-func flowMayAutoCloseTx(ctx context.Context, tx pgx.Tx, flowID string) (bool, error) {
-	var blocked bool
-	err := tx.QueryRow(ctx, `SELECT
-		EXISTS (SELECT 1 FROM flow_proposals WHERE flow_id = $1 AND state = 'pending')
-		OR EXISTS (SELECT 1 FROM outcomes WHERE flow_id = $1 AND status NOT IN ('completed', 'stopped', 'dismissed'))
-		OR COALESCE((
-			SELECT MAX(r.created_at) FROM flow_events r
-			WHERE r.flow_id = $1 AND r.kind = 'state_changed' AND r.to_value = 'active' AND r.actor_kind <> 'system'
-		) > (
-			SELECT GREATEST(MAX(s.updated_at), MAX(i.updated_at)) FROM flow_steps s
-			LEFT JOIN issues i ON i.id = s.issue_id WHERE s.flow_id = $1
-		), FALSE)`,
-		flowID).Scan(&blocked)
-	if err != nil {
-		return false, fmt.Errorf("check flow auto-close: %w", err)
-	}
-	return !blocked, nil
-}
+type stalePin struct{ id, key, override, code, status string }
 
-// flowLastClosedByTon618Tx: the flow's latest close was ton618's (auto_closed after any person's
-// state change), so ton618 may reopen it when work comes back.
-func flowLastClosedByTon618Tx(ctx context.Context, tx pgx.Tx, flowID string) (bool, error) {
-	var auto bool
-	err := tx.QueryRow(ctx, `SELECT COALESCE((
-		SELECT kind = 'auto_closed' FROM flow_events
-		WHERE flow_id = $1 AND kind IN ('auto_closed', 'state_changed')
-		ORDER BY created_at DESC LIMIT 1), FALSE)`, flowID).Scan(&auto)
+// stalePinsTx lists the flow's pins automation may drop (stepPinStaleSQL).
+func stalePinsTx(ctx context.Context, tx pgx.Tx, flowID string) ([]stalePin, error) {
+	rows, err := tx.Query(ctx, `SELECT s.id, s.key, s.status_override, i.code, i.status
+		`+flowStepJoinsSQL+` WHERE s.flow_id = $1 AND `+stepPinStaleSQL+`
+		ORDER BY s.position, s.key`, flowID)
 	if err != nil {
-		return false, fmt.Errorf("check flow auto-closed: %w", err)
+		return nil, fmt.Errorf("load stale step pins: %w", err)
 	}
-	return auto, nil
+	defer rows.Close()
+	var pins []stalePin
+	for rows.Next() {
+		var p stalePin
+		if err := rows.Scan(&p.id, &p.key, &p.override, &p.code, &p.status); err != nil {
+			return nil, fmt.Errorf("scan stale step pin: %w", err)
+		}
+		pins = append(pins, p)
+	}
+	return pins, rows.Err()
 }
 
 // FlowSettledFunc is told about every flow SettleFlowsForIssue changed (the server broadcasts it).
@@ -205,18 +163,21 @@ type FlowSettledFunc func(flowID string, res FlowSettleResult)
 // SetOnFlowSettled registers the callback for flows settled after an issue change.
 func (d *DB) SetOnFlowSettled(fn FlowSettledFunc) { d.onFlowSettled.Store(&fn) }
 
-// settleFlowsAfterIssueStatus settles the issue's flows when its status became done or cancelled,
-// or left them (an automatically closed flow reopens). Best effort: the issue change already
-// committed; a failure is logged, never returned, and the next change or sweep retries.
+// settleFlowsAfterIssueStatus settles the issue's flows when its status entered or left done or
+// cancelled. Best effort and bounded: the issue change already committed, so this follow-up gets
+// its own short deadline (never the caller's cancellation, never longer than
+// flowSettleTimeout); a busy or failed flow is left to the sweep.
 func (d *DB) settleFlowsAfterIssueStatus(ctx context.Context, issueID string, before, after protocol.IssueStatus) {
 	if before == after || (!isClosedIssueStatus(before) && !isClosedIssueStatus(after)) {
 		return
 	}
-	d.SettleFlowsForIssue(context.WithoutCancel(ctx), issueID)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowSettleTimeout)
+	defer cancel()
+	d.SettleFlowsForIssue(sctx, issueID)
 }
 
 // SettleFlowsForIssue settles every flow with a step linked to issueID and reports the changed
-// ones to the SetOnFlowSettled callback.
+// ones to the SetOnFlowSettled callback. It stops when ctx ends.
 func (d *DB) SettleFlowsForIssue(ctx context.Context, issueID string) {
 	rows, err := d.pool.Query(ctx, `SELECT DISTINCT flow_id FROM flow_steps WHERE issue_id = $1`, issueID)
 	if err != nil {
@@ -232,26 +193,38 @@ func (d *DB) SettleFlowsForIssue(ctx context.Context, issueID string) {
 	}
 	rows.Close()
 	for _, id := range ids {
-		res, err := d.SettleFlow(ctx, id)
-		if err != nil {
-			log.Printf("flows: settle %s after issue %s: %v", id, issueID, err)
-			continue
+		if ctx.Err() != nil {
+			return
 		}
-		if fn := d.onFlowSettled.Load(); res.Changed() && fn != nil && *fn != nil {
-			(*fn)(id, res)
+		d.settleAndNotify(ctx, id)
+	}
+}
+
+// settleAndNotify settles one flow and tells the SetOnFlowSettled callback when it changed. A
+// busy flow is skipped quietly: the sweep catches it up.
+func (d *DB) settleAndNotify(ctx context.Context, flowID string) {
+	res, err := d.SettleFlow(ctx, flowID)
+	if err != nil {
+		if !errors.Is(err, ErrFlowBusy) && ctx.Err() == nil {
+			log.Printf("flows: settle %s: %v", flowID, err)
 		}
+		return
+	}
+	if fn := d.onFlowSettled.Load(); res.Changed() && fn != nil && *fn != nil {
+		(*fn)(flowID, res)
 	}
 }
 
 // commitAndSettleFlow commits a plan or step write, then settles the flow (a step marked done may
-// finish it; a step added to an automatically closed flow reopens it). Settling is best effort.
+// finish it; a step added to an automatically closed flow reopens it). The settle is bounded the
+// same way as after an issue change and never fails the committed write.
 func (d *DB) commitAndSettleFlow(ctx context.Context, tx pgx.Tx, flowID string) error {
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	if _, err := d.SettleFlow(context.WithoutCancel(ctx), flowID); err != nil {
-		log.Printf("flows: settle %s: %v", flowID, err)
-	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowSettleTimeout)
+	defer cancel()
+	d.settleAndNotify(sctx, flowID)
 	return nil
 }
 
@@ -264,43 +237,42 @@ func (d *DB) GetFlowByID(ctx context.Context, flowID string) (protocol.Flow, err
 	return d.GetFlow(ctx, wsID, flowID)
 }
 
-// ListUnsettledFlowIDs returns active flows SettleFlow may change: a step still pins an open
-// status while its linked issue is closed, or no step is left open (by the same rule as
-// flowFinishedTx). SettleFlow decides; this only narrows the sweep. Bounded.
-func (d *DB) ListUnsettledFlowIDs(ctx context.Context, limit int) ([]string, error) {
+// ListUnsettledFlowIDs pages, by id after the cursor, through flows SettleFlow would change:
+// active flows with a stale pin or every step finished and nothing blocking the close, and flows
+// automation closed that have open work again. Every protection is applied in the query, so a
+// protected flow never takes a slot, and nothing is locked here (SettleFlow rechecks under lock).
+// next is "" on the last page.
+func (d *DB) ListUnsettledFlowIDs(ctx context.Context, after string, limit int) (ids []string, next string, err error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT f.id FROM flows f
-		WHERE f.state = 'active' AND (
-			EXISTS (SELECT 1 FROM flow_steps s JOIN issues i ON i.id = s.issue_id
-				WHERE s.flow_id = f.id AND s.status_override IS NOT NULL
-				  AND s.status_override NOT IN ('done', 'cancelled') AND i.status IN ('done', 'cancelled'))
-			OR (EXISTS (SELECT 1 FROM flow_steps s WHERE s.flow_id = f.id)
-				AND NOT EXISTS (
-					SELECT 1 FROM flow_steps s
-					LEFT JOIN issues i ON i.id = s.issue_id
-					LEFT JOIN threads t ON t.id = s.thread_id
-					LEFT JOIN threads a ON a.id = i.assigned_thread_id
-					WHERE s.flow_id = f.id AND NOT (
-						COALESCE(s.status_override IN ('done', 'cancelled'), FALSE)
-						OR COALESCE(i.status IN ('done', 'cancelled'), FALSE)
-						OR (s.status_override IS NULL AND COALESCE(t.archived, FALSE) AND (i.id IS NULL OR (i.status = 'todo'
-							AND COALESCE(a.status, '') NOT IN ('awaiting_approval', 'awaiting_question', 'awaiting_plan'))))))))
-		ORDER BY f.updated_at DESC
-		LIMIT $1`, limit)
+		WITH steps AS (SELECT `+stepFactColsSQL+` `+flowStepJoinsSQL+`
+			WHERE f.state IN ('active', 'done') AND f.id > $1),
+		per AS (SELECT fid, COUNT(*) AS total, COUNT(*) FILTER (WHERE `+stepFinishedSQL+`) AS finished,
+			BOOL_OR(ps) AS stale, BOOL_OR(lv OR wt) AS busy FROM steps GROUP BY fid)
+		SELECT f.id FROM flows f JOIN per ON per.fid = f.id
+		WHERE (f.state = 'active' AND (per.stale OR (per.finished = per.total AND NOT per.busy AND NOT `+flowAutoCloseBlockedSQL+`)))
+		   OR (f.state = 'done' AND per.finished < per.total AND `+flowClosedByAutomationSQL+`)
+		ORDER BY f.id
+		LIMIT $2`, after, limit+1)
 	if err != nil {
-		return nil, fmt.Errorf("list unsettled flows: %w", err)
+		return nil, "", fmt.Errorf("list unsettled flows: %w", err)
 	}
 	defer rows.Close()
-	var out []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan unsettled flow: %w", err)
+			return nil, "", fmt.Errorf("scan unsettled flow: %w", err)
 		}
-		out = append(out, id)
+		ids = append(ids, id)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	if len(ids) > limit {
+		ids = ids[:limit]
+		next = ids[limit-1]
+	}
+	return ids, next, nil
 }
