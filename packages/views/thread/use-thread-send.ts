@@ -1,5 +1,7 @@
 import * as React from "react";
 import {
+  convertLocalSendToSteer,
+  settleParkedSend,
   EMPTY_ATTACHMENTS,
   clearCloudThreadManuallySlept,
   isQueuedSendResponse,
@@ -214,13 +216,19 @@ export function useThreadSend({
         {
           onSuccess: (res) => {
             if (isSteeredTurnResponse(res)) {
+              // The server routed the message into the live turn: show it pending → delivered.
+              const trimmed = text.trim();
+              // A send the server turned into a steer keeps its original submission time, so its
+              // entrance never restarts after the reply (TON-335). Convert before the optimistic
+              // turn is removed, which forgets the send.
+              const localSteerId = tempTurnId
+                ? convertLocalSendToSteer(targetThreadId, tempTurnId, trimmed, res.steerId)
+                : newId();
               if (tempTurnId) {
                 useThreadStreamStore
                   .getState()
                   .removeOptimisticTurn(targetThreadId, tempTurnId, res.turnId);
               }
-              // The server routed the message into the live turn: show it pending → delivered.
-              const trimmed = text.trim();
               if (outgoingAttachments.length > 0) {
                 useThreadStreamStore
                   .getState()
@@ -234,7 +242,7 @@ export function useThreadSend({
                 useThreadStreamStore.getState().threads[targetThreadId]?.turnsById[res.turnId]
                   ?.steers ?? [];
               useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
-                id: newId(),
+                id: localSteerId,
                 text: trimmed,
                 attachments:
                   outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
@@ -249,10 +257,12 @@ export function useThreadSend({
               // A workstream member's message while someone else's turn runs (TON-228): it
               // waits on the server, shown to everyone under the transcript, and runs next.
               if (tempTurnId) {
+                settleParkedSend(tempTurnId);
                 useThreadStreamStore.getState().removeOptimisticTurn(targetThreadId, tempTurnId);
               }
               rememberQueued(res.queued);
             } else if (tempTurnId) {
+              settleParkedSend(tempTurnId);
               useThreadStreamStore
                 .getState()
                 .replaceOptimisticTurn(targetThreadId, tempTurnId, res);
@@ -260,6 +270,8 @@ export function useThreadSend({
           },
           onError: (err) => {
             if (tempTurnId) {
+              // The send failed: it is no longer a steer candidate (a retry must not be ambiguous).
+              settleParkedSend(tempTurnId);
               useThreadStreamStore
                 .getState()
                 .removeOptimisticTurn(targetThreadId, tempTurnId);

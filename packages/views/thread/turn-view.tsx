@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  localSendIdFor,
   useApi,
   useComposerStore,
   useEditTurn,
@@ -59,7 +60,10 @@ import {
   PLAN_PREFIX_RE,
 } from "./turn-attachments";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
-import { TurnSegmentStream, buildAggregateSummary } from "./turn-segment-stream";
+import { ChatRowGap, chatPromptRow, useChatTail } from "./chat-row-rhythm";
+import { ChatSendEnter } from "./chat-send-enter";
+import { TurnSegmentStream } from "./turn-segment-stream";
+import { buildAggregateSummary } from "./work-aggregate-summary";
 import { TurnFooter, TurnPreStreamStatus } from "./turn-status-lines";
 import { TurnUserPrompt, rewoundToast } from "./turn-user-prompt";
 
@@ -170,6 +174,8 @@ export interface TurnViewProps {
   setupView?: SetupEnvironmentView | null;
   /** Thread for the setup line's inline fix. */
   setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+  /** The rendered turn right above (chat rhythm: who spoke last, TON-335). */
+  prevTurnId?: string;
 }
 
 export const TurnView = React.memo(function TurnView({
@@ -188,6 +194,7 @@ export const TurnView = React.memo(function TurnView({
   waitingForRepo,
   setupView,
   setupThread,
+  prevTurnId,
 }: TurnViewProps): React.JSX.Element {
   const platform = usePlatform();
   const editTurn = useEditTurn();
@@ -238,6 +245,9 @@ export const TurnView = React.memo(function TurnView({
         : null,
     [room, turn],
   );
+  // Message rhythm (TON-335): who spoke right above this turn, and who its prompt is from.
+  const prevTail = useChatTail(room ? prevTurnId : undefined);
+  const promptRow = room ? chatPromptRow(turn, Boolean(inboundMessage), chatSender) : undefined;
 
   // Retry a failed turn (F14): the same message and attachments, sent again in its place with
   // the composer's current model (so a model or connection fixed meanwhile is used). The
@@ -643,6 +653,7 @@ export const TurnView = React.memo(function TurnView({
       captainTitle={captainTitle}
       steerKeysAtMount={steerKeysAtMount}
       blockKeysAtMount={blockKeysAtMount}
+      chatLeadRow={promptRow ?? prevTail}
       onOpenDiff={onOpenDiff}
       onUrlClick={handleUrlClick}
       onFileClick={handleFileClick}
@@ -650,29 +661,36 @@ export const TurnView = React.memo(function TurnView({
     />
   );
 
+  const userPrompt = (
+    <TurnUserPrompt
+      threadId={threadId}
+      turn={turn}
+      blocks={blocks}
+      userMessageText={userMessageText}
+      outcomeCommand={outcomeCommand}
+      captainTitle={captainTitle}
+      readOnly={readOnly}
+      threadBusy={threadBusy}
+      timestampLabel={timestampLabel}
+      inboundMessage={inboundMessage}
+      chatSender={chatSender}
+      chatOrigin={chatOrigin}
+      chatMeta={chatMeta}
+      onOpenDrivePath={handleOpenDrivePath}
+    />
+  );
+  // Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335).
+  const sendEnterKey = localSendIdFor(turn.id);
+
   return (
     <article
       data-slot="turn-view"
       data-turn-id={turn.id}
       id={`turn-${turn.id}`}
-      className={cn("flex flex-col", room ? "gap-1.5 py-1" : "gap-2.5 py-3")}
+      className={cn("flex flex-col", room ? "gap-1 pt-1" : "gap-2.5 py-3")}
     >
-      <TurnUserPrompt
-        threadId={threadId}
-        turn={turn}
-        blocks={blocks}
-        userMessageText={userMessageText}
-        outcomeCommand={outcomeCommand}
-        captainTitle={captainTitle}
-        readOnly={readOnly}
-        threadBusy={threadBusy}
-        timestampLabel={timestampLabel}
-        inboundMessage={inboundMessage}
-        chatSender={chatSender}
-        chatOrigin={chatOrigin}
-        chatMeta={chatMeta}
-        onOpenDrivePath={handleOpenDrivePath}
-      />
+      {room && promptRow && <ChatRowGap prev={prevTail} next={promptRow} />}
+      <ChatSendEnter enterKey={sendEnterKey}>{userPrompt}</ChatSendEnter>
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       {room ? (

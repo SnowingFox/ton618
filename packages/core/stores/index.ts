@@ -1,4 +1,14 @@
 export * from "./composer-store";
+export {
+  confirmLocalSteer,
+  convertLocalSendToSteer,
+  localSendIdFor,
+  registerLocalSteer,
+  resetLocalSends,
+  sendAgeMs,
+  settleParkedSend,
+  steerEnterKey,
+} from "./local-send-registry";
 export * from "./shell-store";
 export * from "./theme-store";
 export * from "./thread-interaction-store";

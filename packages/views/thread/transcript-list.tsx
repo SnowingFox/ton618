@@ -1,11 +1,6 @@
 import * as React from "react";
 import { ArrowDown } from "lucide-react";
-import type {
-  ChatBlock,
-  Thread,
-  ThreadStreamState,
-  TurnRecord,
-} from "@ton618/core";
+import type { ChatBlock, Thread, ThreadStreamState, TurnRecord } from "@ton618/core";
 import { Pressable, cn, DotGridLoader } from "@ton618/ui";
 import {
   SCROLL_KEYS,
@@ -31,6 +26,7 @@ import {
   type RevealTurnDetail,
 } from "./transcript-paging";
 import { ConversationSkeleton } from "./chat-transcript-skeleton";
+import { useStableTurnKeys } from "./turn-row-keys";
 import { TurnView, type TurnViewProps } from "./turn-view";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import {
@@ -283,6 +279,7 @@ export function TranscriptList({
   // earlier turns" row) until a page is revealed: nothing appears above without anchoring.
   const windowStart = resolveWindowStart(turnIds, windowStartId);
   const visibleTurns = windowStart > 0 ? turns.slice(windowStart) : turns;
+  const rowKey = useStableTurnKeys(turnIds);
   const windowStartRef = React.useRef(windowStart);
   windowStartRef.current = windowStart;
   const turnIdsRef = React.useRef(turnIds);
@@ -838,7 +835,8 @@ export function TranscriptList({
                 const isSetupTurn = turn.id === setupTurnId;
                 return (
                   <TranscriptTurnRow
-                    key={turn.id}
+                    // One row per send made in this tab; a mounted row's key never changes (TON-335)
+                    key={rowKey(turn.id)}
                     threadId={threadId}
                     targetId={targetId}
                     isCloud={isCloud}
@@ -854,6 +852,7 @@ export function TranscriptList({
                     waitingForRepo={isLatest ? waitingForRepo : undefined}
                     setupView={isSetupTurn ? setupView : undefined}
                     setupThread={isSetupTurn ? setupThread : undefined}
+                    prevTurnId={i > 0 ? visibleTurns[i - 1]!.id : undefined}
                   />
                 );
               })}

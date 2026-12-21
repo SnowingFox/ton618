@@ -68,3 +68,28 @@ export function chatActivity(blocks: readonly ChatBlock[]) {
     : activities.find((a) => a.kind === "tools")?.label;
   return { summary, activities };
 }
+
+/**
+ * One live state per chat turn (TON-335): the Working line shows only while the turn is still
+ * working and its newest segment has no visible reply yet. Once the reply bubble is there (even
+ * while it streams), the bubble is the live state and Working goes away, so a finished reply and
+ * "Working · 6s" are never on screen together.
+ */
+export function shouldShowChatWorking({
+  inChat,
+  isLastSegment,
+  tailWaiting,
+  pendingInteractive,
+  captainLive,
+  segmentHasReply,
+}: {
+  inChat: boolean;
+  isLastSegment: boolean;
+  tailWaiting: boolean;
+  pendingInteractive: boolean;
+  /** The turn is running and nothing else (crew, waking, retrying, an error) owns the live line. */
+  captainLive: boolean;
+  segmentHasReply: boolean;
+}): boolean {
+  return inChat && isLastSegment && !tailWaiting && !pendingInteractive && captainLive && !segmentHasReply;
+}

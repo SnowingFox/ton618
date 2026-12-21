@@ -29,6 +29,9 @@ import {
   type ThreadReference,
 } from "./thread-preview-model";
 
+/** Keep the requested side (shift to stay visible), never jump to the side axis (TON-335). */
+const HOVER_CARD_COLLISION = { side: "shift", align: "shift", fallbackAxisSide: "none" } as const;
+
 export interface ThreadEntityChipProps {
   thread: ThreadReference;
   codeLabel?: string;
@@ -181,6 +184,9 @@ export function ThreadEntityChip({
         side="top"
         align="start"
         sideOffset={8}
+        // Grow in place when "Show more" opens the message (TON-335): never fall back to the
+        // perpendicular axis, which threw the card to the right of its chip on a height change.
+        collisionAvoidance={HOVER_CARD_COLLISION}
         className="w-[340px] overflow-hidden p-0 flat-overlay"
       >
         <ThreadPreview

@@ -319,7 +319,7 @@ function StatusGroup({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-lg bg-transparent px-2.5 text-left text-label font-medium text-foreground outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring/25"
+        className="flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/65 px-2.5 text-left text-label font-medium text-foreground outline-none transition-colors hover:bg-secondary/90 focus-visible:ring-2 focus-visible:ring-ring/25"
       >
         <span>{label}</span>
         <span className="text-caption text-muted-foreground-2 tabular-nums">{pullRequests.length}</span>

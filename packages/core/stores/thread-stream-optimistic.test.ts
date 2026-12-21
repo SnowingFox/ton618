@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import type { TurnRecord } from "../protocol/targets";
+import {
+  claimLocalSteerByText,
+  convertLocalSendToSteer,
+  localSendIdFor,
+  parkLocalSendAsSteer,
+  registerLocalSend,
+  registerLocalSteer,
+  resetLocalSends,
+  sendAgeMs,
+  settleParkedSend,
+  steerEnterKey,
+} from "./local-send-registry";
 import { useThreadStreamStore } from "./thread-stream-store";
 
 function makeTurn(patch: Partial<TurnRecord> = {}): TurnRecord {
@@ -320,5 +332,196 @@ describe("replaceOptimisticTurn race protection (TON-293)", () => {
     if (steerBlk?.kind === "steer") {
       assert.deepEqual(steerBlk.replyTo, steerReplyTo);
     }
+  });
+});
+
+describe("local send identity (TON-335 review M1/M1a/L2)", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+    resetLocalSends();
+  });
+
+  const detail = (turns: TurnRecord[], active = true) =>
+    ({
+      thread: { id: "th-1", status: active ? "running" : "idle" },
+      turns,
+      blocks: [],
+      latestSeq: 0,
+      totalTurns: turns.length,
+      hasMoreTurns: false,
+      oldestTurnIndex: 0,
+      liveActive: active,
+      activeTurnId: active ? turns.at(-1)?.id : undefined,
+    }) as never;
+  const turns = () => useThreadStreamStore.getState().threads["th-1"]!.turnsById;
+
+  it("the HTTP confirmation maps the send; a refetch keeps it; nothing is stored on the turn", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a" }));
+    store.replaceOptimisticTurn("th-1", "optimistic-a", makeTurn({ id: "turn-a" }));
+    assert.equal(localSendIdFor("turn-a"), "optimistic-a");
+    store.hydrate("th-1", detail([makeTurn({ id: "turn-a" })]));
+    assert.equal(localSendIdFor("turn-a"), "optimistic-a");
+    assert.equal(JSON.stringify(turns()["turn-a"]).includes("optimistic-a"), false);
+  });
+
+  it("turn_started for the one pending send keeps it; equal-text sends keep distinct ids", () => {
+    const store = useThreadStreamStore.getState();
+    // Chats stamp the sender on both sides (TON-335 v5: inferred matches need both stamps).
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "OK", senderUserId: "u-me" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "turn-a", userMessage: "OK", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.100Z" });
+    store.replaceOptimisticTurn("th-1", "optimistic-a", makeTurn({ id: "turn-a", userMessage: "OK" }));
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-b", userMessage: "OK" }));
+    store.replaceOptimisticTurn("th-1", "optimistic-b", makeTurn({ id: "turn-b", userMessage: "OK" }));
+    assert.equal(localSendIdFor("turn-a"), "optimistic-a");
+    assert.equal(localSendIdFor("turn-b"), "optimistic-b");
+  });
+
+  it("another turn starting while my send is pending never takes my send", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "Mine" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "turn-other", userMessage: "From another tab", startedAt: "2026-12-20T10:00:00.100Z" });
+    assert.equal(localSendIdFor("turn-other"), undefined);
+  });
+
+  it("two pending sends: turn_started is ambiguous, so only the explicit HTTP pairs map", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "OK" }));
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-b", userMessage: "OK" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "turn-b", userMessage: "OK", startedAt: "2026-12-20T10:00:00.100Z" });
+    assert.equal(localSendIdFor("turn-b"), undefined);
+  });
+
+  it("a detail that arrives first claims the one pending send", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "Hi", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.hydrate("th-1", detail([makeTurn({ id: "turn-a", userMessage: "Hi", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.200Z" })]));
+    assert.equal(localSendIdFor("turn-a"), "optimistic-a");
+  });
+
+  it("detail-first: a teammate's equal-text turn never takes my send", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "OK", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.hydrate("th-1", detail([makeTurn({ id: "ana", userMessage: "OK", senderUserId: "u-ana", startedAt: "2026-12-20T10:00:00.200Z" })]));
+    assert.equal(localSendIdFor("ana"), undefined);
+  });
+
+  it("detail-first: two matching real turns are ambiguous, and neither takes my send", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "OK", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.hydrate("th-1", detail([
+      makeTurn({ id: "turn-b", userMessage: "OK", status: "completed", startedAt: "2026-12-20T10:00:00.100Z" }),
+      makeTurn({ id: "turn-a", userMessage: "OK", startedAt: "2026-12-20T10:00:00.200Z" }),
+    ]));
+    assert.equal(localSendIdFor("turn-b"), undefined);
+    assert.equal(localSendIdFor("turn-a"), undefined);
+  });
+
+  it("a turn_started without text or an attachment-only send never transfers", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "Mine" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "turn-x", startedAt: "2026-12-20T10:00:00.100Z" });
+    assert.equal(localSendIdFor("turn-x"), undefined);
+    resetLocalSends();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-b", userMessage: "" }));
+    store.applyEvent("th-1", 2, "2026-12-20T10:00:00.200Z", { type: "turn_started", turnId: "turn-y", userMessage: "", startedAt: "2026-12-20T10:00:00.200Z" });
+    assert.equal(localSendIdFor("turn-y"), undefined);
+  });
+
+  it("an unstamped or non-person turn never takes a stamped send", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "Continue", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "former", userMessage: "Continue", startedAt: "2026-12-20T10:00:00.100Z" });
+    assert.equal(localSendIdFor("former"), undefined);
+    resetLocalSends();
+    store.reset();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-b", userMessage: "Continue", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.hydrate("th-1", detail([makeTurn({ id: "timer", userMessage: "Continue", senderUserId: "u-me", source: { kind: "timer" }, startedAt: "2026-12-20T10:00:00.200Z" })]));
+    assert.equal(localSendIdFor("timer"), undefined);
+    // My own stamped turn still keeps my row.
+    resetLocalSends();
+    store.reset();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-c", userMessage: "Continue", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "mine", userMessage: "Continue", senderUserId: "u-me", startedAt: "2026-12-20T10:00:00.100Z" });
+    assert.equal(localSendIdFor("mine"), "optimistic-c");
+  });
+
+  it("history loaded from the server has no send identity", () => {
+    useThreadStreamStore.getState().hydrate("th-1", detail([makeTurn({ id: "turn-old", status: "completed" })], false));
+    assert.equal(localSendIdFor("turn-old"), undefined);
+  });
+});
+
+describe("a send that becomes a steer keeps its submission time (TON-335 review v4 L3)", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+    resetLocalSends();
+  });
+
+  it("receipt-first: the steer's age counts from the original send, not the reply", () => {
+    registerLocalSend("th-1", "optimistic-a", "Follow up.", "u-me", 1_000);
+    const localId = convertLocalSendToSteer("th-1", "optimistic-a", "Follow up.", "st-1", 1_360);
+    assert.equal(localId, "send:optimistic-a");
+    assert.equal(sendAgeMs(steerEnterKey("st-1")!, 1_360), 360);
+  });
+
+  it("event-first: a placeholder replaced by another turn still matches its steer by text", () => {
+    registerLocalSend("th-1", "optimistic-a", "Follow up.", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-a");
+    claimLocalSteerByText("th-1", "st-1", "Follow up.", 1_040);
+    assert.equal(sendAgeMs(steerEnterKey("st-1")!, 1_065), 65);
+    // The later receipt for the same send keeps that time.
+    convertLocalSendToSteer("th-1", "optimistic-a", "Follow up.", "st-1", 1_400);
+    assert.equal(sendAgeMs(steerEnterKey("st-1")!, 1_400), 400);
+  });
+
+  it("two pending messages with the same text: an event-first steer takes neither", () => {
+    registerLocalSend("th-1", "optimistic-a", "Same", "u-me", 1_000);
+    registerLocalSteer("th-1", "local-b", "Same", 1_010);
+    claimLocalSteerByText("th-1", "st-x", "Same", 1_020);
+    assert.equal(sendAgeMs(steerEnterKey("st-x")!, 1_030), undefined);
+  });
+});
+
+describe("TON-335 review v5: sender evidence, file-only time, failed sends", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+    resetLocalSends();
+  });
+
+  it("L2: two missing sender ids never match (no viewer id, unstamped turn)", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "Continue", startedAt: "2026-12-20T10:00:00.000Z" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", { type: "turn_started", turnId: "former", userMessage: "Continue", startedAt: "2026-12-20T10:00:00.100Z" });
+    assert.equal(localSendIdFor("former"), undefined);
+  });
+
+  it("L3: a file-only send keeps its submission time when another turn replaces its placeholder", () => {
+    registerLocalSend("th-1", "optimistic-f", "", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-f");
+    convertLocalSendToSteer("th-1", "optimistic-f", "", "st-file", 1_335);
+    assert.equal(sendAgeMs(steerEnterKey("st-file")!, 1_375), 375);
+  });
+
+  it("L3: a steer whose submission time is unknown stays settled (no fresh window at receipt)", () => {
+    convertLocalSendToSteer("th-1", "optimistic-unknown", "Hi", "st-unknown", 5_000);
+    assert.ok((sendAgeMs(steerEnterKey("st-unknown")!, 5_000) ?? 0) >= 200);
+  });
+
+  it("L4: a failed send is no longer a steer candidate, so a same-text retry matches alone", () => {
+    registerLocalSend("th-1", "optimistic-r", "Retry me", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-r");
+    settleParkedSend("optimistic-r");
+    registerLocalSteer("th-1", "retry-1", "Retry me", 1_270);
+    claimLocalSteerByText("th-1", "st-retry", "Retry me", 1_300);
+    assert.equal(sendAgeMs(steerEnterKey("st-retry")!, 1_330), 60);
+  });
+
+  it("L4: settling keeps a steer the send already became", () => {
+    registerLocalSend("th-1", "optimistic-s", "Keep", "u-me", 1_000);
+    parkLocalSendAsSteer("optimistic-s");
+    claimLocalSteerByText("th-1", "st-keep", "Keep", 1_050);
+    settleParkedSend("optimistic-s");
+    assert.equal(sendAgeMs(steerEnterKey("st-keep")!, 1_100), 100);
   });
 });

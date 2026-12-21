@@ -1,4 +1,5 @@
 import type { WSConnectionStatus } from "../api/ws-client";
+import { claimLocalSendByMatch } from "./local-send-registry";
 import type {
   ApprovalBlock,
   ChatBlock,
@@ -207,6 +208,18 @@ export function hydrateThreadState(
     }
   } else if (detail.liveActive === false) {
     activeTurnId = null;
+  }
+
+  // A detail that already holds this tab's pending send (it arrived before the HTTP reply) keeps
+  // the send's row, but only on an unambiguous match (TON-335).
+  if (existing) {
+    const shown = existing.turnOrder.filter((id) => id.startsWith("optimistic-"));
+    const earliest = shown.map((id) => existing.turnsById[id]?.startedAt ?? "").sort()[0] ?? "";
+    // Only turns new to this client and started after the send can be it.
+    const fresh = turnOrder
+      .map((tid) => turnsById[tid]!)
+      .filter((t) => t && !existing.turnsById[t.id] && !t.id.startsWith("optimistic-") && t.startedAt >= earliest);
+    if (shown.length > 0 && fresh.length > 0) claimLocalSendByMatch(detail.thread.id, fresh, shown);
   }
 
   // Keep any in-flight optimistic turn across background REST refetches until

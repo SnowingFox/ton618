@@ -264,6 +264,7 @@ export function WorkstreamAnswerText({
   return (
     <MaybeAnswerBubble
       bubble={Boolean(room)}
+      streaming={isStreaming}
       showActions={Boolean(room && !isActiveTurn)}
       text={content}
       threadId={threadId}

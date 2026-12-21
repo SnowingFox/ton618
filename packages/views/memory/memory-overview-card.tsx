@@ -22,12 +22,12 @@ function MemoryOverviewCardSkeleton({ className }: { className?: string }): Reac
       aria-hidden="true"
       className={cn("flex flex-col gap-1.5", className)}
     >
-      <div className="flex h-8 w-full items-center gap-2 rounded-lg bg-transparent px-2.5">
+      <div className="flex h-8 w-full items-center gap-2 rounded-lg bg-secondary/65 px-2.5">
         <Skeleton className="size-3.5 rounded-[3px]" />
         <Skeleton className="h-3.5 w-14 rounded-[3px]" />
         <Skeleton className="ml-auto h-3.5 w-10 rounded-[3px]" />
       </div>
-      <div className="flex flex-col gap-1.5 rounded-lg border-[0.5px] border-border-1 bg-card/55 p-2">
+      <div className="flex flex-col gap-1.5 rounded-lg p-2">
         <Skeleton className="h-5 w-full rounded-[4px]" />
         <Skeleton className="h-5 w-11/12 rounded-[4px]" />
         <Skeleton className="h-5 w-4/5 rounded-[4px]" />
@@ -66,7 +66,7 @@ export function MemoryOverviewCard({
     <section data-slot="memory-overview-card" className={cn("flex flex-col gap-1.5", className)}>
       <div
         data-slot="memory-overview-header"
-        className="flex h-8 w-full shrink-0 items-center gap-2 rounded-lg bg-transparent pl-2.5 pr-1"
+        className="flex h-8 w-full shrink-0 items-center gap-2 rounded-lg bg-secondary/65 pl-2.5 pr-1"
       >
         <BookMarked className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
         <span className="text-label font-medium text-foreground">Memory</span>
@@ -79,7 +79,7 @@ export function MemoryOverviewCard({
           variant="ghost"
           size="xs"
           onClick={() => onOpenMemory?.()}
-          className="ml-auto h-6 gap-0.5 px-1.5 text-caption text-muted-foreground-1 hover:bg-secondary/50"
+          className="ml-auto h-6 gap-0.5 px-1.5 text-caption text-muted-foreground-1"
         >
           <span>Open</span>
           <ChevronRight className="size-3" aria-hidden="true" />
@@ -89,7 +89,7 @@ export function MemoryOverviewCard({
       {latest.length > 0 ? (
         <div
           data-slot="memory-overview-list"
-          className="flex flex-col divide-y-[0.5px] divide-border-1/70 overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/60"
+          className="flex flex-col divide-y-[0.5px] divide-border-1/70 overflow-hidden rounded-lg"
         >
           {latest.map((entry) => {
             const kindLabel = MEMORY_KIND_META[entry.kind]?.label ?? "Fact";
@@ -122,7 +122,7 @@ export function MemoryOverviewCard({
           })}
         </div>
       ) : (
-        <div className="rounded-lg border-[0.5px] border-border-1 bg-card/40 px-2.5 py-2 text-caption text-muted-foreground-3">
+        <div className="rounded-lg px-2.5 py-2 text-caption text-muted-foreground-3">
           No saved memories yet.
         </div>
       )}

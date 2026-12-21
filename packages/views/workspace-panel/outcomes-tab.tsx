@@ -239,7 +239,7 @@ export function OutcomesOverviewList({
       <Pressable
         type="button"
         onClick={() => onOpen()}
-        className="group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-transparent pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/50"
+        className="group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-secondary/65 pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/90"
       >
         <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
         {outcomes.length > 1 ? "Outcomes" : "Outcome"}

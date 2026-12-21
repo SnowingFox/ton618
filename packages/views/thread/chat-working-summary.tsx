@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Brain, ChevronRight, Files, Terminal } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { ChatBlock } from "@ton618/core";
 import {
   Collapsible,
@@ -11,18 +11,36 @@ import {
 } from "@ton618/ui";
 import { useNow } from "../machines/use-live-ui";
 import { chatActivity } from "./chat-working-model";
+import { ChatWorkingTrace } from "./chat-working-trace";
 
 function Elapsed({ since }: { since: number }) {
   const now = useNow();
   return <DurationRoll ms={Math.max(0, now - since)} />;
 }
 
-export function ChatWorkingSummary({ blocks, startedAtMs }: {
+/**
+ * The one live line of a running chat turn: "Working · Ran 2 commands ›". Expanding it shows the
+ * transcript's own step trace for the turn (TON-335), not a second summary list. The rows mount
+ * only while open, so a collapsed summary never builds the trace (TON-147).
+ */
+export function ChatWorkingSummary({ threadId, cwd, blocks, startedAtMs, onOpenDiff, onUrlClick, onFileClick }: {
+  threadId: string;
+  cwd?: string;
   blocks: readonly ChatBlock[];
   startedAtMs?: number;
+  onOpenDiff?: (filePath?: string) => void;
+  onUrlClick?: (url: string) => void;
+  onFileClick?: (path: string, opts?: { isDir?: boolean }) => void;
 }) {
   const { summary, activities } = React.useMemo(() => chatActivity(blocks), [blocks]);
   const [open, setOpen] = React.useState(false);
+  const [rowsMounted, setRowsMounted] = React.useState(false);
+  if (open && !rowsMounted) setRowsMounted(true);
+  React.useEffect(() => {
+    if (open || !rowsMounted) return;
+    const timer = window.setTimeout(() => setRowsMounted(false), 220);
+    return () => window.clearTimeout(timer);
+  }, [open, rowsMounted]);
   const summaryRef = React.useRef<HTMLDivElement>(null);
   const panelRef = React.useRef<HTMLDivElement>(null);
   // The transcript temporarily suspends pinning during pointer input. Reveal the
@@ -61,17 +79,18 @@ export function ChatWorkingSummary({ blocks, startedAtMs }: {
           <CollapsibleContent
             ref={panelRef}
             className="h-[var(--collapsible-panel-height)] overflow-hidden transition-[height,opacity] duration-200 ease-out data-[ending-style]:h-0 data-[starting-style]:h-0 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-reduce:transition-none">
-            <ol className="mt-1 flex max-h-[min(40dvh,20rem)] flex-col gap-2 overflow-y-auto border-t-[0.5px] border-border-1 px-0.5 pt-2.5">
-              {activities.map(({ id, label, kind, since }) => {
-                const Icon = kind === "thinking" ? Brain : kind === "files" ? Files : Terminal;
-                return (
-                  <li key={id} className="flex items-center gap-2 text-caption text-muted-foreground-1">
-                    <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground-2" />
-                    <span>{label}{since !== undefined && Number.isFinite(since) && <> for <Elapsed since={since} /></>}</span>
-                  </li>
-                );
-              })}
-            </ol>
+            <div className="mt-1 max-h-[min(50dvh,28rem)] overflow-y-auto px-0.5 pt-1">
+              {rowsMounted && (
+                <ChatWorkingTrace
+                  threadId={threadId}
+                  cwd={cwd}
+                  blocks={blocks}
+                  onOpenDiff={onOpenDiff}
+                  onUrlClick={onUrlClick}
+                  onFileClick={onFileClick}
+                />
+              )}
+            </div>
           </CollapsibleContent>
         </Collapsible>
       )}

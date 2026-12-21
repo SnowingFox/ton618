@@ -499,7 +499,10 @@ describe("Workstreams v3 polish (TON-240)", () => {
         <TurnView threadId="bot-ws-1" turn={settledTurn} blocks={answerBlocks} />
       </ChatRoomContext.Provider>,
     );
-    expect(chatHtml).toContain("gap-1.5 py-1");
+    // TON-335 rhythm: 4px between rows of the same sender, a spacer before a sender change
+    expect(chatHtml).toContain("gap-1 pt-1");
+    expect(chatHtml.match(/data-slot="chat-row-gap"/g)).toHaveLength(1);
+    expect(chatHtml.indexOf('data-slot="chat-row-gap"')).toBeLessThan(chatHtml.indexOf('data-slot="chat-captain"'));
     expect(chatHtml).toContain('data-mine="true"');
     expect(chatHtml).toContain("bg-chat-bubble-mine");
     expect(chatHtml).toContain("text-chat-bubble-mine-foreground");

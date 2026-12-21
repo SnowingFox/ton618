@@ -328,7 +328,7 @@ export function ChatHumanMessage({
           {replyHeader}
           <div
             data-slot="chat-bubble-anchor"
-            className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-end"
+            className="relative flex w-fit max-w-[92%] min-w-0 flex-col items-end sm:max-w-[77%]"
             {...bubbleTouchProps}
           >
             {children}
@@ -368,7 +368,7 @@ export function ChatHumanMessage({
         {replyHeader}
         <div
           data-slot="chat-bubble-anchor"
-          className="relative flex w-fit max-w-[77%] min-w-0 flex-col items-start"
+          className="relative flex w-fit max-w-[92%] min-w-0 flex-col items-start sm:max-w-[77%]"
           {...bubbleTouchProps}
         >
           {children}
@@ -454,11 +454,26 @@ export function ChatCaptainColumn({
 }
 
 /** The answer bubble of a chat turn, using secondary surface and bottom-left alignment. */
-export function ChatAnswerBubble({ children }: { children: React.ReactNode }) {
+export function ChatAnswerBubble({
+  children,
+  bubbleRef,
+  growing = false,
+}: {
+  children: React.ReactNode;
+  /** The bubble element, for the streaming size transition (TON-335). */
+  bubbleRef?: React.Ref<HTMLDivElement>;
+  /** Size is driven by the streaming content: ease width/height and clip while it changes. */
+  growing?: boolean;
+}) {
   return (
     <div
+      ref={bubbleRef}
       data-slot="chat-answer"
-      className="w-fit max-w-full min-w-0 rounded-2xl rounded-bl-md bg-secondary/80 px-2.5 py-1.5"
+      data-growing={growing || undefined}
+      className={cn(
+        "w-fit max-w-full min-w-0 rounded-2xl rounded-bl-md bg-secondary/80 px-2.5 py-1.5",
+        growing && "overflow-hidden transition-[width,height] duration-[var(--motion-base)] ease-[var(--motion-ease)] motion-reduce:transition-none",
+      )}
     >
       {children}
     </div>

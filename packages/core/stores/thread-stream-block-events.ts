@@ -6,6 +6,7 @@ import type {
   ThinkingBlock,
   ToolCallBlock,
 } from "../protocol/blocks";
+import { claimLocalSteerByText } from "./local-send-registry";
 import type { StreamEvent } from "../protocol/events";
 import type { TurnAttachment } from "../protocol/targets";
 import {
@@ -389,6 +390,8 @@ export function reduceBlockEvent(
       const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
       const rawText = event.steerText || event.text || "";
       const steerText = rawText.trim();
+      // A person's steer that beat its HTTP reply: this tab's steer only on a unique text match.
+      if (event.steerId && !event.source) claimLocalSteerByText(prev.threadId, event.steerId, steerText);
       const id = event.steerId
         ? `steer-${event.steerId}`
         : `steer-${event.turnId}-${seq}`;

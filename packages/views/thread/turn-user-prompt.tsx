@@ -470,7 +470,7 @@ export function TurnUserPrompt({
           )}
         </WorkstreamHumanTurnRow>
       ) : (
-        <div className="flex max-w-[85%] min-w-0 flex-col items-end">
+        <div className="flex max-w-[92%] min-w-0 flex-col items-end sm:max-w-[85%]">
           {turn.replyTo && (
             <TurnReplyHeader
               threadId={threadId}
