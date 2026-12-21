@@ -18,6 +18,7 @@ import { registerFleetCommand } from './fleet';
 import { registerFlowsCommand } from './flows';
 import { registerOutcomesCommand } from './outcomes';
 import { registerGitHubCommands } from './github';
+import { registerGitCredentialCommand } from './git-credential';
 import { registerGrantsCommands } from './grants';
 import { registerHelpCommand } from './help';
 import { registerIssuesCommand } from './issues';
@@ -53,6 +54,7 @@ export const registerCoreCommands = (
   registerAutomationsCommands(cli, runtime);
   registerOutcomesCommand(cli, runtime);
   registerPRsCommand(cli, runtime);
+  registerGitCredentialCommand(cli, runtime);
   registerCaptainsCommand(cli, runtime);
   registerWorkstreamsCommand(cli, runtime);
   registerBotCommand(cli, runtime);

@@ -13,6 +13,7 @@ import {
   originRemoteUrl,
   originRepoSlug,
 } from './prs-githost';
+import { appOnlyMessage, gitIdentityMode, hostFallbackAllowed } from './prs-identity';
 import { trackLayer } from './prs-layers';
 import { resolveStackOnBase, type PRsCommandOptions } from './prs-scope';
 
@@ -76,6 +77,8 @@ export const runCreatePRCommand = async (
   }
 
   if (needsPush) {
+    // In an App-identity turn (TON-348) the environment already routes this repository's push
+    // through `ton git-credential` (a short-lived App token for it only).
     const pushRes = await runtime.runGit(
       ['push', '-u', 'origin', 'HEAD'],
       runtime.cwd
@@ -88,9 +91,9 @@ export const runCreatePRCommand = async (
   }
 
   const body = optString(options.body) ?? '';
-  // Cloud-first (TON-74): the server opens the PR through the ton618 GitHub App (your own
-  // GitHub sign-in when connected, else the app installation), so no gh login is needed.
-  // A repository the app doesn't cover falls back to the local gh CLI.
+  // Cloud-first (TON-74): the server opens the PR through the ton618 GitHub App, so no gh login
+  // is needed. A repository the app doesn't cover falls back to the local gh CLI, except in a
+  // turn whose workspace pushes as the App (TON-348), which never uses the host's gh login.
   let prUrl: string | undefined;
   let via = 'app';
   const head = await currentBranchOf(runtime);
@@ -98,7 +101,8 @@ export const runCreatePRCommand = async (
   const repoSlug = await originRepoSlug(runtime);
   const threadId = runtime.env.TON618_THREAD_ID?.trim() || undefined;
   const isNonGitHubOrigin = Boolean(originUrl && !repoSlug);
-  let fallbackToGh = !isNonGitHubOrigin && (!head || (!repoSlug && !threadId));
+  const appOnly = gitIdentityMode(runtime) === 'app';
+  let fallbackToGh = !isNonGitHubOrigin && !appOnly && (!head || (!repoSlug && !threadId));
   if (isNonGitHubOrigin) {
     ({ prUrl, via } = await createNonGitHubChangeRequest(client, {
       repoUrl: originUrl!, threadId, head, title, body, draft: options.draft === true,
@@ -125,6 +129,7 @@ export const runCreatePRCommand = async (
         prUrl = details.pullRequest.htmlUrl;
         via = 'existing';
       } else if (code === 'github_app_missing' || code === 'not_found' || code === 'http_404' || code === 'validation_error') {
+        if (!hostFallbackAllowed(runtime, err)) throw new SilentError(appOnlyMessage(err));
         fallbackToGh = true;
       } else {
         throw new SilentError(`Creating the pull request failed: ${(err as Error).message}`);

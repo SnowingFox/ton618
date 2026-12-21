@@ -41,14 +41,21 @@ func cloudRepoGitHub(f *integrationFixture) http.Handler {
 	mux.HandleFunc("POST /repos/{owner}/{repo}/pulls", func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ghu_alice-gh") {
-			w.WriteHeader(403) // the PR must be opened with alice's own sign-in
+		authz := r.Header.Get("Authorization")
+		author := ""
+		switch {
+		case strings.HasPrefix(authz, "Bearer ghu_alice-gh"):
+			author = "alice-gh" // a person's PR: their own sign-in
+		case strings.HasPrefix(authz, "Bearer ghs_inst_"):
+			author = "ton618-env[bot]" // an agent's PR in App identity (TON-348)
+		default:
+			w.WriteHeader(403)
 			return
 		}
 		w.WriteHeader(201)
 		_ = json.NewEncoder(w).Encode(map[string]any{"number": 6, "title": in["title"], "html_url": "https://github.com/acme/api/pull/6",
 			"state": "open", "head": map[string]any{"ref": in["head"]}, "base": map[string]any{"ref": in["base"]},
-			"user": map[string]any{"login": strings.TrimPrefix(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), "ghu_")}})
+			"user": map[string]any{"login": author}})
 	})
 	mux.HandleFunc("GET /repos/{owner}/{repo}/issues", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `[{"number":9,"title":"Bug","html_url":"https://github.com/acme/api/issues/9","state":"open","body":"x","labels":[{"name":"bug"}]},
@@ -60,6 +67,14 @@ func cloudRepoGitHub(f *integrationFixture) http.Handler {
 	})
 	mux.HandleFunc("GET /repos/{owner}/{repo}/commits", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `[{"sha":"0123456789abcdef","commit":{"message":"Initial\n\nbody","author":{"name":"A","email":"a@x","date":"2026-12-01T00:00:00Z"}}}]`)
+	})
+	mux.HandleFunc("GET /users/{login}", func(w http.ResponseWriter, r *http.Request) {
+		// The App's bot user (TON-348): public, no auth.
+		if login := r.PathValue("login"); strings.HasSuffix(login, "[bot]") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 4242001, "login": login, "type": "Bot"})
+			return
+		}
+		w.WriteHeader(404)
 	})
 	mux.Handle("/", base)
 	return mux
@@ -142,8 +157,9 @@ func TestCloudProjectFromGitHubViaApp(t *testing.T) {
 		return rec
 	}
 	rec = bearer("POST", "/api/github/pulls", `{"base":"trunk","title":"Agent PR"}`)
-	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"headRef":"feat/agent"`) || !strings.Contains(rec.Body.String(), `"repo":"acme/api"`) {
-		t.Fatalf("agent pull: %d %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"headRef":"feat/agent"`) || !strings.Contains(rec.Body.String(), `"repo":"acme/api"`) ||
+		!strings.Contains(rec.Body.String(), `"via":"app"`) || !strings.Contains(rec.Body.String(), `"author":"ton618-env[bot]"`) {
+		t.Fatalf("agent pull (App identity: the bot opens it, TON-348): %d %s", rec.Code, rec.Body)
 	}
 	rec = bearer("POST", "/api/github/pulls", `{"repo":"acme/web","base":"trunk","title":"Elsewhere"}`)
 	if rec.Code != http.StatusBadRequest {

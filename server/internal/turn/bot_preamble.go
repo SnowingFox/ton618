@@ -369,7 +369,7 @@ func botTools(hasConnectors bool) []string {
 		BotFlowsTool,
 		BotWakeTool,
 		BotOutcomesTool,
-		"- PRs & stacks: `ton prs list|create|stack|restack|land|track` (`ton prs create` links `$TON618_ISSUE_CODE` and moves it to `in_review`; `--base <branch>` to stack; `ton help prs`).",
+		"- PRs & stacks: `ton prs list|create|stack|restack|land|track` (`ton prs create` pushes and opens the PR through the workspace GitHub App, no gh login; links `$TON618_ISSUE_CODE` → `in_review`; `--base <branch>` to stack; `ton help prs`).",
 		"- Your files & bots: `ton bot soul|memory|crew-rules|notes|files` (`ton bot memory add '<fact>'`), `ton bots list|create|update|show`.",
 		"- Memory (durable on Cloud): `ton memory ls|add|edit|rm|show` (`--kind decision|convention|preference|learning|fact`, `--pin`, `--detail`).",
 		BotDriveTool,

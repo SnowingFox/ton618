@@ -165,6 +165,7 @@ func (s *Server) Router() http.Handler {
 
 		// GitHub (first-class App) & Git host compatibility (TON-230: GitLab / self-hosted).
 		s.mountGitHubRepoRoutes(api)
+		s.mountGitHubCredentialRoutes(api) // TON-348: agent pushes through the App
 		s.mountGitHostRoutes(api)
 
 		// Projects

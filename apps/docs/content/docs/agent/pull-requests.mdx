@@ -15,7 +15,7 @@ ton prs create --title "Add rate limiting" --body "…"
 ton prs create --title "Part 2: API handlers" --stack-on 42 --draft
 ```
 
-`ton prs create` pushes `HEAD` (`git push -u origin HEAD`) when needed, then the server opens the PR through the [ton618 GitHub App](/docs/integrations/github#pull-requests-and-issues-without-gh): authored by the thread's creator when they connected GitHub, otherwise by the app. No `gh` login is needed; `gh pr create` is only the fallback for a repository the app doesn't cover. `--stack-on <pr|branch>` sets the base to another PR's branch. If the thread has `$TON618_ISSUE_CODE` (or you pass `--issue`), the new PR is linked to that issue and the issue moves to `in_review`.
+`ton prs create` pushes `HEAD` (`git push -u origin HEAD`) when needed, then the server opens the PR through the [ton618 GitHub App](/docs/integrations/github#pull-requests-and-issues-without-gh). In a workspace that pushes as the App ([PR identity](/docs/integrations/github#pr-identity)), the push itself also goes through the App with a short-lived token for the one repository, and commits are authored by the App bot. No `gh` login is needed; `gh pr create` is only the fallback for a repository the app doesn't cover, on the owner's own computer. `--stack-on <pr|branch>` sets the base to another PR's branch. If the thread has `$TON618_ISSUE_CODE` (or you pass `--issue`), the new PR is linked to that issue and the issue moves to `in_review`.
 
 Captains can default their crew to draft PRs (*Open PRs as draft* in the captain's [setup](/docs/agent/bots#environment)).
 

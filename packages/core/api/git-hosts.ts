@@ -11,6 +11,8 @@ import type {
   CreateGitHubPullInput,
   CreateGitHubPullResult,
   GitHubAppPull,
+  GitHubPushCredential,
+  GitHubPushIdentity,
 } from "../protocol/targets";
 
 export type GitHostsRequestFn = <T>(
@@ -32,6 +34,10 @@ export interface GitHostsApi {
   detect(input: { repoUrl: string; probe?: boolean }): Promise<GitHostDetectResult>;
   createPull(input: CreateGitHostPullInput): Promise<CreateGitHostPullResult>;
   createGitHubPull(input: CreateGitHubPullInput): Promise<CreateGitHubPullResult>;
+  /** How agents push to a GitHub repository in this workspace (TON-348; no secrets). */
+  getGitHubPushIdentity(repo?: string, signal?: AbortSignal): Promise<GitHubPushIdentity>;
+  /** `ton git-credential`: a short-lived push token for the turn's own repository. Never log it. */
+  createGitHubPushCredential(input: { repo: string; action?: "write" | "read" }): Promise<GitHubPushCredential>;
   mergeGitHubPull(
     number: number,
     input: { repo?: string; threadId?: string; projectId?: string; method?: "squash" | "merge" | "rebase" },
@@ -65,6 +71,13 @@ export function createGitHostsApi(req: GitHostsRequestFn): GitHostsApi {
     },
     createGitHubPull(input) {
       return req<CreateGitHubPullResult>("/api/github/pulls", { method: "POST", body: input });
+    },
+    createGitHubPushCredential(input) {
+      return req<GitHubPushCredential>("/api/github/credential", { method: "POST", body: input });
+    },
+    getGitHubPushIdentity(repo, signal) {
+      const q = repo ? `?repo=${enc(repo)}` : "";
+      return req<GitHubPushIdentity>(`/api/github/identity${q}`, { signal });
     },
     mergeGitHubPull(number, input) {
       return req(`/api/github/pulls/${number}/merge`, { method: "POST", body: input });

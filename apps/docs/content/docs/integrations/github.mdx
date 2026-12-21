@@ -55,8 +55,26 @@ With GitHub sign-in on, `TON618_GITHUB_ALLOWED` lists who may join: logins and `
 ton618 is cloud-first: nobody needs the GitHub CLI.
 
 - **Lists**: project, thread and captain pull requests (with check status) and GitHub issues for import are read on the server with a read-only installation token for the one repository. They work while a machine sleeps and with no device online.
-- **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) open the PR on the server. It is authored by your own GitHub account when you connected it, otherwise by the app. An agent can only open PRs for its own thread's repository.
-- **Fallback**: for a repository no installation covers, `ton prs create` uses `gh pr create` on the machine it runs on, and lists fall back to `gh` on the project's device.
+- **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) open the PR on the server. An agent can only open PRs for its own thread's repository. Who the PR is from follows [PR identity](#pr-identity) below.
+- **Fallback**: for a repository no installation covers, `ton prs create` uses `gh pr create` on the machine it runs on, and lists fall back to `gh` on the project's device. Workspaces that push as the App only allow this on the thread owner's own computer.
+
+### PR identity
+
+*Settings → Integrations → GitHub → Pull requests → Agents push as* (admins) decides who agents push and open pull requests as:
+
+| Setting | Push | Commit author | Pull request |
+|---|---|---|---|
+| **Automatic** (default) | the App for repositories it covers, otherwise the computer's own git login | the App bot when the App applies | the App bot when the App applies |
+| **GitHub App bot** | always the App; repositories it doesn't cover can't be pushed by agents | `<app>[bot]` | `<app>[bot]` |
+| **Device git login** | each computer's own git and gh login (cloud sandboxes still use the App) | the computer's git user | your GitHub sign-in, else the App |
+
+Nobody has to authorize anything before agents can push: once the App covers a repository, an agent turn's `git push` and `ton prs create` work on devices, local runtimes and cloud sandboxes alike. Connecting your own GitHub account is optional. When you did, commits made for you end with `Co-authored-by: <your login> <id+login@users.noreply.github.com>` (never your sign-in email).
+
+How a push gets its token: the turn's environment sets a git credential helper (`ton git-credential`) for `https://github.com/<owner>/<repo>` only. Other repositories and hosts keep the computer's own helpers. Whenever git needs to authenticate over HTTPS for that repository (a push, or a fetch that needs credentials), the helper asks the server for a push-capable credential, authenticating with that turn's own short-lived ton618 token (a local run gets one too; the server never accepts the computer's owner secret, a sign-in session or an API key for this), and the server checks that the turn is still running, that the repository is exactly the thread's project repository (no forks or sibling repositories), and limits how many tokens a turn can mint per minute. It then returns an installation token for that one repository that lasts at most an hour, with `contents`, `pull_requests` and `issues` (write) plus `metadata`, `checks` and `statuses` (read) and nothing else (never `workflows`, `administration`, `actions` or `members`). The token is handed to git on stdout only. Explicit read requests receive only read permissions: those same six at read level. Side threads receive no push helper, and the server refuses their write requests. A token is never stored on the computer, written to `.git/config` or a keychain, or printed in the transcript. A checkout whose origin uses SSH pushes over https through the same helper.
+
+A computer whose `ton` CLI is too old to act as that helper keeps its own git login under **Automatic** (run `ton update`). Under **GitHub App bot** its pushes fail until it is updated.
+
+The host's `gh` login is used only on the thread owner's own personal computer, for a turn the owner sent, when the App doesn't cover the repository. Cloud sandboxes, shared devices, another member's turns and unattended runs (automations, wake-ups, flows) never use it. GitLab and self-hosted git hosts are unchanged.
 
 The server handles these API requests with the selected GitHub identity. Official model routes never use your GitHub credentials.
 

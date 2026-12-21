@@ -125,8 +125,8 @@ const GROUPS: Group[] = [
   {
     slug: "prs",
     title: "ton prs",
-    description: "Pull requests, stacked diffs, and restacking.",
-    commands: ["prs"],
+    description: "Pull requests, stacked diffs, restacking, and the git credential helper agent pushes use.",
+    commands: ["prs", "git-credential"],
     guide: { href: "/docs/agent/pull-requests", label: "Pull requests & stacked diffs" },
   },
   {

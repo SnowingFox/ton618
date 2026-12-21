@@ -29,7 +29,10 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/grants"
+	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/kv"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // fakeIntegrationGitHub is github.com + api.github.com for the Integrations → GitHub flow: one
@@ -193,6 +196,8 @@ type integrationFixture struct {
 	alice, bob, carol string
 	// Installation ids (random, so parallel packages sharing the database never collide).
 	instAlice, instHidden, instCarol int64
+	// audits records the GitHub App's audit rows (TON-348).
+	audits *captureAuditSink
 }
 
 func randomInstallationID(t *testing.T) int64 {
@@ -259,14 +264,16 @@ func newIntegrationFixtureWith(t *testing.T, wrap func(*integrationFixture) http
 	t.Cleanup(srv.Close)
 
 	box, _ := grants.NewSecretBox(bytes.Repeat([]byte{5}, 32))
-	platform := githubapp.New(githubapp.Options{DB: store, Secrets: box, APIBaseURL: srv.URL, WebBaseURL: srv.URL,
+	f.audits = &captureAuditSink{}
+	platform := githubapp.New(githubapp.Options{DB: store, Secrets: box, APIBaseURL: srv.URL, WebBaseURL: srv.URL, Telemetry: f.audits,
 		App: &githubapp.StaticApp{AppID: 4242, Slug: "ton618-env", ClientID: "Iv1.env", ClientSecret: "env-secret",
 			PrivateKeyPEM: pemText, WebhookSecret: f.webhook}})
 
 	cfg := config.Load()
 	cfg.AuthMode, cfg.PublicURL, cfg.AllowedOrigins = "jwt", "", ""
 	f.authSvc = auth.NewService(store, kv.NewMemory(), cfg, auth.Options{})
-	s := NewServer(Dependencies{Config: cfg, DB: store, Auth: f.authSvc, KV: kv.NewMemory(), GitHub: platform})
+	coord := turn.NewCoordinator(store, node.NewNodeHub(f.wsA, nil), harness.NewRegistry(nil), nil, nil)
+	s := NewServer(Dependencies{Config: cfg, DB: store, Auth: f.authSvc, KV: kv.NewMemory(), GitHub: platform, Coordinator: coord})
 	f.srv, f.router = s, s.Router()
 	session := func(ws, uid string) string {
 		tok, _, _, err := f.authSvc.CreateSessionWithKind(ctx, ws, uid, "test", "web")

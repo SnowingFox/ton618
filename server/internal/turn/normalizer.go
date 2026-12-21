@@ -133,6 +133,8 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 		n.persistUsageBaseline(ctx, ev.UsageSnapshot)
 	}
 	ev.UsageSnapshot = nil
+	// TON-348: a GitHub token in tool output never reaches the transcript or other clients.
+	redactEventGitHubTokens(&ev)
 
 	// Ensure plan_proposed always carries a normalized Overview for floating plan trays.
 	if ev.Type == "plan_proposed" && ev.Overview == "" && ev.Markdown != "" {

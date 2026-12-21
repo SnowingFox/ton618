@@ -545,7 +545,7 @@ var turnReadPaths = map[string]bool{
 	"/targets": true, "/machines": true, "/machines/config": true, "/billing/account": true,
 	"/billing/usage": true, "/billing/plans": true, "/threads": true, "/issues": true, "/flows": true,
 	"/browser/status": true, "/browser/tabs": true, "/connectors": true, "/connectors/conversations": true,
-	"/automations": true, "/wakeups": true,
+	"/automations": true, "/wakeups": true, "/github/identity": true,
 	// TON-203: Cloud availability and the token's own thread's sandboxes (the handler pins it).
 	"/cloud": true, "/cloud/sandboxes": true, "/cloud/agent/ton618-daemon": true,
 }
@@ -664,6 +664,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		// `ton prs create|land|restack` from inside a turn: the handler pins the request to the
 		// token's own thread (its project's repository, its creator's identity).
 		return method == http.MethodPost || method == http.MethodPatch
+	case p == "/github/credential":
+		return method == http.MethodPost // `ton git-credential` (TON-348): live turn, own repo only
 	case method == http.MethodDelete && seg[0] == "wakeups" && len(seg) == 2:
 		return true // `ton wake cancel`: the handler allows only the token's own thread's wake-ups
 	case method == http.MethodPost && seg[0] == "machines" && len(seg) == 3 && seg[2] == "keep-awake":
