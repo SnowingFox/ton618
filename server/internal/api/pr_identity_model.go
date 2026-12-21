@@ -163,48 +163,27 @@ func (l *credentialMintLimiter) allow(turnID string, now time.Time) bool {
 
 var errTurnEnded = errors.New("this turn has ended")
 
-// agentTurn is the agent turn behind a credential request: a turn token's thread and turn, or
-// (local mode, where agents' CLI uses the owner's local secret) the acting-thread header's
-// thread and its live turn. The turn must still be the thread's live turn: a token that outlives
-// its turn by a few seconds, or a thread with nothing running, never mints.
+// agentTurn is the agent turn behind a credential request: the turn token's own thread and turn
+// (TON-348: the only caller that gets one, in every auth mode). The turn must still be the
+// thread's live turn: a token that outlives its turn by a few seconds never mints.
 func (s *Server) agentTurn(r *http.Request) (protocol.Thread, string, error) {
 	ctx := r.Context()
 	p := auth.FromContext(ctx)
-	var th protocol.Thread
-	turnID := ""
-	switch p.Kind {
-	case auth.PrincipalTurn:
-		if s.db == nil || p.ThreadID == "" || p.TurnID == "" {
-			return protocol.Thread{}, "", db.ErrNotFound
-		}
-		t, err := s.db.GetThread(ctx, p.ThreadID)
-		if err != nil || (t.WorkspaceID != "" && t.WorkspaceID != p.WorkspaceID) {
-			return protocol.Thread{}, "", db.ErrNotFound
-		}
-		th, turnID = t, p.TurnID
-	case auth.PrincipalLocalOwner:
-		t, ok := s.actingThread(r)
-		if !ok {
-			return protocol.Thread{}, "", db.ErrNotFound
-		}
-		th = t
-		if s.coordinator != nil {
-			turnID = s.coordinator.ActiveTurnID(t.ID)
-		}
-		if turnID == "" {
-			return protocol.Thread{}, "", errTurnEnded
-		}
-	default:
+	if p.Kind != auth.PrincipalTurn || s.db == nil || p.ThreadID == "" || p.TurnID == "" {
 		return protocol.Thread{}, "", db.ErrNotFound
 	}
-	if s.coordinator == nil || s.coordinator.ActiveTurnID(th.ID) != turnID {
+	th, err := s.db.GetThread(ctx, p.ThreadID)
+	if err != nil || (th.WorkspaceID != "" && th.WorkspaceID != p.WorkspaceID) {
+		return protocol.Thread{}, "", db.ErrNotFound
+	}
+	if s.coordinator == nil || s.coordinator.ActiveTurnID(th.ID) != p.TurnID {
 		return protocol.Thread{}, "", errTurnEnded
 	}
-	if turn, err := s.db.GetTurn(ctx, turnID); err != nil || turn.ThreadID != th.ID ||
+	if turn, err := s.db.GetTurn(ctx, p.TurnID); err != nil || turn.ThreadID != th.ID ||
 		(turn.Status != protocol.TurnStatusRunning && turn.Status != protocol.TurnStatusQueued) {
 		return protocol.Thread{}, "", errTurnEnded
 	}
-	return th, turnID, nil
+	return th, p.TurnID, nil
 }
 
 // threadProjectRepo is the thread's project GitHub repository ("owner/name", "" when none).

@@ -49,6 +49,7 @@ const REASONS: Record<string, string> = {
   forbidden: 'only agent turns get push credentials',
   not_found: 'thread not found',
   github_error: "GitHub didn't issue a token; try again",
+  no_turn_token: 'this shell has no agent turn token (push credentials are issued only inside an agent turn)',
 };
 
 const readAll = async (): Promise<string> => {
@@ -92,9 +93,16 @@ export const runGitCredential = async (
     runtime.stderr(`ton: no GitHub credential for ${repo}: ${REASONS[code] ?? 'the server refused the request'}\n`);
     return 1;
   };
+  // Only a turn token authenticates this call (the server refuses everything else, TON-348): the
+  // one the turn exported for the helper, else the turn's CLI token. Never the local owner
+  // secret or a saved login, which would otherwise be the client's fallback.
+  const turnToken = [runtime.env.TON618_GIT_CREDENTIAL_TOKEN, runtime.env.TON618_TOKEN]
+    .map((v) => v?.trim() ?? '')
+    .find((v) => v.startsWith('ton_tt_'));
+  if (!turnToken) return fail('no_turn_token');
   let res: { username?: unknown; password?: unknown };
   try {
-    res = await runtime.createClient().gitHosts.createGitHubPushCredential({ repo, action: 'write' });
+    res = await runtime.createClient({ token: turnToken }).gitHosts.createGitHubPushCredential({ repo, action: 'write' });
   } catch (err) {
     // Only the error *code* is used: the message and details are never printed.
     const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : '';

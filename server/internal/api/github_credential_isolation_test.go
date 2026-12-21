@@ -257,6 +257,8 @@ func (f *isoFixture) launchCapture(t *testing.T, ws, projectID, cwd string) harn
 		return turn.RouteInfo{RouteKind: protocol.RouteKindBYOK, Meta: harness.RouteMeta{RouteID: "byok-iso", BaseURL: "https://llm.example", APIKey: "sk-iso", ProviderModelID: "claude-opus-5-5"}}
 	})
 	coord.SetPushIdentitySource(f.srv.pushIdentityFor)
+	coord.SetTurnTokenIssuer(f.authSvc) // the helper authenticates with the turn's own token (M2)
+	f.lastCoord = coord
 	t.Cleanup(func() {
 		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -267,6 +269,7 @@ func (f *isoFixture) launchCapture(t *testing.T, ws, projectID, cwd string) harn
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.lastThread = th.ID
 	if _, err := coord.StartTurn(f.ctx, th.ID, turn.StartTurnInput{Message: "push", UserID: f.alice}); err != nil {
 		t.Fatalf("start turn: %v", err)
 	}

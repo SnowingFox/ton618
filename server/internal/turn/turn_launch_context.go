@@ -363,6 +363,7 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 		pushID = c.pushIdentityFor(ctx, PushIdentityInput{Thread: thread, Target: tgtCfg, ActingUserID: rc.actingUserID,
 			Unattended: input.AutoWake || unattendedSource(input.Source) || (input.UserID == "" && input.Source != nil)})
 		pushID = c.confirmHelper(ctx, pushID, tgtCfg.ID, execTarget, extraEnv)
+		pushID = withHelperToken(pushID, res, rc.issueTurnTok, tokens)
 		for k, v := range appPushEnv(pushID, extraEnv["GIT_CONFIG_PARAMETERS"]) {
 			extraEnv[k] = v
 		}

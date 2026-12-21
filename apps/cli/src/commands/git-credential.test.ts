@@ -5,6 +5,9 @@ import { createTestRuntime } from '../../tests/unit/helpers';
 import { credentialRepo, parseGitCredentialInput, runGitCredential } from './git-credential';
 
 const SECRET = 'ghs_SECRETSECRETSECRET';
+const TURN = 'ton_tt_turnTOKENforTHEhelper';
+// Every helper call below runs inside an agent turn (the turn exported its token).
+const inTurn = { env: { TON618_GIT_CREDENTIAL_TOKEN: TURN } };
 const notFound = { status: 404, body: { error: 'not found' } };
 const gitInput = (path: string, host = 'github.com', protocol = 'https') =>
   async () => `protocol=${protocol}\nhost=${host}\npath=${path}\n\n`;
@@ -22,15 +25,40 @@ describe('ton git-credential', () => {
   });
 
   test('get prints the token to git on stdout only', async () => {
-    const { runtime, output, requests } = createTestRuntime(({ method, path }) =>
-      method === 'POST' && path === '/api/github/credential'
+    let auth = '';
+    const { runtime, output, requests } = createTestRuntime(({ method, path, headers }) => {
+      auth = headers.get('Authorization') ?? '';
+      return method === 'POST' && path === '/api/github/credential'
         ? { status: 200, body: { username: 'x-access-token', password: SECRET, expiresAt: '2026-12-22T00:00:00Z' } }
-        : notFound
-    );
+        : notFound;
+    }, inTurn);
     expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api.git') })).toBe(0);
     expect(output.stdout).toBe(`username=x-access-token\npassword=${SECRET}\n`);
     expect(output.stderr).toBe('');
     expect(requests[0]?.body).toEqual({ repo: 'acme/api', action: 'write' });
+    expect(auth).toBe(`Bearer ${TURN}`);
+  });
+
+  test('only a turn token authenticates the call: never the local secret or a saved login', async () => {
+    // Outside a turn (no token, or a non-turn token in TON618_TOKEN) nothing is sent.
+    for (const env of [{}, { TON618_TOKEN: 'ton_ls_localOWNERsecret' }, { TON618_TOKEN: 'ton_sk_apiKEY' }]) {
+      const { runtime, output, requests } = createTestRuntime(() => notFound, {
+        env, readLocalSecret: () => 'ton_ls_localOWNERsecret', readConfig: () => ({ token: 'ton_ses_saved' }),
+      });
+      expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(1);
+      expect(requests).toEqual([]);
+      expect(output.stdout).toBe('');
+      expect(output.stderr).toContain('no agent turn token');
+      expect(output.stderr).not.toContain('ton_ls_');
+    }
+    // The turn's CLI token is the fallback when the turn exported no dedicated one.
+    let auth = '';
+    const { runtime } = createTestRuntime(({ headers }) => {
+      auth = headers.get('Authorization') ?? '';
+      return { status: 200, body: { username: 'x-access-token', password: SECRET } };
+    }, { env: { TON618_TOKEN: 'ton_tt_cliTURNtoken' } });
+    expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(0);
+    expect(auth).toBe('Bearer ton_tt_cliTURNtoken');
   });
 
   test('failures never print token material or server text to the agent', async () => {
@@ -46,7 +74,7 @@ describe('ton git-credential', () => {
       ['device_identity', 409, "device's own git login"],
       ['', 500, 'the server refused the request'],
     ] as const) {
-      const { runtime, output } = createTestRuntime(() => leaky(code, status));
+      const { runtime, output } = createTestRuntime(() => leaky(code, status), inTurn);
       expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(1);
       expect(output.stdout).toBe('');
       expect(output.stderr).toContain('ton: no GitHub credential for acme/api: ');
@@ -56,7 +84,7 @@ describe('ton git-credential', () => {
     }
     // A malformed success (no password, or a newline that could smuggle lines to git) fails closed.
     for (const body of [{ username: 'x-access-token' }, { username: 'x-access-token', password: `${SECRET}\nquit=1` }]) {
-      const { runtime, output } = createTestRuntime(() => ({ status: 200, body }));
+      const { runtime, output } = createTestRuntime(() => ({ status: 200, body }), inTurn);
       expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(1);
       expect(output.stdout).toBe('');
       expect(output.stderr).not.toContain(SECRET);
@@ -64,13 +92,13 @@ describe('ton git-credential', () => {
     // A network failure whose message carries a secret is not echoed either.
     const { runtime, output } = createTestRuntime(() => {
       throw new Error(`connect failed ${SECRET}`);
-    });
+    }, inTurn);
     expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(1);
     expect(output.stderr).not.toContain(SECRET);
   });
 
   test('other hosts and protocols are left to git; store/erase do nothing', async () => {
-    const { runtime, output, requests } = createTestRuntime(() => notFound);
+    const { runtime, output, requests } = createTestRuntime(() => notFound, inTurn);
     expect(await runGitCredential('get', runtime, { readStdin: gitInput('a/b', 'gitlab.com') })).toBe(0);
     expect(await runGitCredential('get', runtime, { readStdin: gitInput('a/b', 'github.com', 'http') })).toBe(0);
     expect(await runGitCredential('store', runtime, { readStdin: async () => `password=${SECRET}\n` })).toBe(0);

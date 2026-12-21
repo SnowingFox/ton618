@@ -29,12 +29,18 @@ type gitHubCredentialRequest struct {
 }
 
 // POST /api/github/credential {repo, action} → {username, password, expiresAt} for a live
-// agent turn whose thread's project repository is exactly repo, in a workspace that pushes as
-// the App. Everything else is refused with a reason git shows the agent (no token material).
+// agent turn, authenticated by that turn's own token, whose thread's project repository is
+// exactly repo, in a workspace that pushes as the App. Everything else is refused with a reason
+// git shows the agent (no token material).
 func (s *Server) handleGitHubCredential(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
-	if p.Kind != auth.PrincipalTurn && p.Kind != auth.PrincipalLocalOwner {
-		writeCredentialDenied(w, http.StatusForbidden, "forbidden", "GitHub push credentials are only issued to agent turns")
+	if p.Kind != auth.PrincipalTurn {
+		// Only the live turn's own token, in every auth mode: never the local owner (its secret or
+		// cookie, a trusted loopback caller, an acting-thread header), a session or an API key.
+		if s.github != nil {
+			s.github.Audit(p.WorkspaceID, string(p.Kind), "", "github.credential", "denied", map[string]any{"reason": "not_a_turn_token"})
+		}
+		writeCredentialDenied(w, http.StatusForbidden, "forbidden", "GitHub push credentials are only issued to an agent turn's own token")
 		return
 	}
 	var in gitHubCredentialRequest
@@ -89,7 +95,7 @@ func (s *Server) handleGitHubCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	write := !strings.EqualFold(in.Action, "read") && strings.TrimSpace(th.ParentThreadID) == ""
-	tok, inst, err := s.github.RepoToken(ctx, th.WorkspaceID, own, write)
+	tok, inst, err := s.github.AgentRepoToken(ctx, th.WorkspaceID, own, write)
 	if err != nil || strings.TrimSpace(tok.Value) == "" {
 		deny(http.StatusBadGateway, "github_error", "mint_failed", "GitHub didn't issue a token for "+own+"; try again", map[string]any{"repo": own})
 		return

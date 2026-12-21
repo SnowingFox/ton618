@@ -28,6 +28,9 @@ type PushIdentity struct {
 	// Required: the workspace insists on the App ("app"), so the helper is set even when the
 	// runtime's CLI can't be confirmed; Automatic keeps the device's git login in that case.
 	Required bool
+	// HelperToken is the turn's own token the helper authenticates with (the credential endpoint
+	// accepts nothing else, in every auth mode). Set at launch by withHelperToken.
+	HelperToken string
 }
 
 // PushIdentityInput is what the server needs to decide a turn's push identity.
@@ -83,11 +86,41 @@ func unattendedSource(src *protocol.MessageSource) bool {
 	return false
 }
 
+// withHelperToken gives the App helper the turn's own token (TON-348 review M2: the credential
+// endpoint accepts only a turn token, in every auth mode). A turn whose CLI already
+// authenticates with a turn token reuses it. A local launch, whose CLI otherwise uses the
+// owner's local secret, gets one for the helper only, revoked when the turn ends. Without a
+// token issuer the helper can't authenticate: Automatic keeps the device's git login, and a
+// required App keeps the helper (the push then fails visibly instead of borrowing a login).
+func withHelperToken(id PushIdentity, res *turnResources, issue func(routeID, routeKind string) (string, error), tokens TurnTokenIssuer) PushIdentity {
+	if !id.UseApp {
+		return id
+	}
+	if res != nil && res.token != "" {
+		id.HelperToken = res.token
+		return id
+	}
+	if tokens != nil && issue != nil {
+		if tok, err := issue("", ""); err == nil && tok != "" {
+			res.addCleanup(func(ctx context.Context) { tokens.RevokeTurnToken(ctx, tok) })
+			id.HelperToken = tok
+			return id
+		}
+	}
+	if id.Required {
+		return id
+	}
+	return PushIdentity{Repo: id.Repo}
+}
+
 // Env values `ton prs create` reads to know how this turn pushes.
 const (
 	GitIdentityEnv       = "TON618_GIT_IDENTITY" // "app" | "app+host" (unset = device git)
 	GitIdentityApp       = "app"
 	GitIdentityAppOrHost = "app+host"
+	// GitCredentialTokenEnv carries the turn token `ton git-credential` sends (a ton618 turn
+	// token, never a GitHub token).
+	GitCredentialTokenEnv = "TON618_GIT_CREDENTIAL_TOKEN"
 )
 
 // GitCredentialHelperCommand is the git credential helper the turn configures for its repo.
@@ -137,6 +170,9 @@ func appPushEnv(id PushIdentity, existing string) map[string]string {
 	if id.BotName != "" && id.BotEmail != "" {
 		out["GIT_AUTHOR_NAME"], out["GIT_AUTHOR_EMAIL"] = id.BotName, id.BotEmail
 		out["GIT_COMMITTER_NAME"], out["GIT_COMMITTER_EMAIL"] = id.BotName, id.BotEmail
+	}
+	if id.HelperToken != "" {
+		out[GitCredentialTokenEnv] = id.HelperToken
 	}
 	out[GitIdentityEnv] = GitIdentityApp
 	if id.HostFallback {

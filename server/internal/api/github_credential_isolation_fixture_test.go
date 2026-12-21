@@ -139,9 +139,17 @@ type isoFixture struct {
 	wsA, wsB          string
 	alice, bob, carol string
 	target            string
+	localSecret       string // local mode only: the owner's local secret (a bearer the CLI may send)
+	// lastCoord / lastThread: the coordinator and thread of the latest launchCapture.
+	lastCoord  *turn.Coordinator
+	lastThread string
 }
 
-func newIsoFixture(t *testing.T) *isoFixture {
+func newIsoFixture(t *testing.T) *isoFixture { return newIsoFixtureMode(t, "jwt") }
+
+// newIsoFixtureMode builds the fixture in an auth mode: "jwt" (multi-tenant), or "local" (one
+// owner, alice in workspace A, holding the local secret the ton CLI on her computer reads).
+func newIsoFixtureMode(t *testing.T, mode string) *isoFixture {
 	t.Helper()
 	store := openAPITestDB(t)
 	ctx := context.Background()
@@ -181,8 +189,13 @@ func newIsoFixture(t *testing.T) *isoFixture {
 	platform := githubapp.New(githubapp.Options{DB: store, Secrets: box, APIBaseURL: ghSrv.URL, WebBaseURL: ghSrv.URL, Telemetry: f.sink,
 		MultiTenant: true, App: &githubapp.StaticApp{AppID: 4343, Slug: "iso-app", ClientID: "Iv1.iso", ClientSecret: "iso-secret", PrivateKeyPEM: pemText}})
 	cfg := config.Load()
-	cfg.AuthMode, cfg.PublicURL, cfg.AllowedOrigins = "jwt", "", ""
-	f.authSvc = auth.NewService(store, kv.NewMemory(), cfg, auth.Options{})
+	cfg.AuthMode, cfg.PublicURL, cfg.AllowedOrigins = mode, "", ""
+	opts := auth.Options{}
+	if mode == "local" {
+		f.localSecret = "ton_ls_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+		opts = auth.Options{LocalSecret: f.localSecret, LocalWorkspaceID: f.wsA, LocalUserID: f.alice}
+	}
+	f.authSvc = auth.NewService(store, kv.NewMemory(), cfg, opts)
 	coord := turn.NewCoordinator(store, node.NewNodeHub(f.wsA, nil), harness.NewRegistry(nil), nil, nil)
 	f.srv = NewServer(Dependencies{Config: cfg, DB: store, Auth: f.authSvc, KV: kv.NewMemory(), GitHub: platform, Coordinator: coord, Telemetry: f.sink})
 	f.router = f.srv.Router()
@@ -225,10 +238,24 @@ func (f *isoFixture) liveThread(ws, projectID, createdBy string, mutate func(*pr
 }
 
 func (f *isoFixture) credential(tok, repo string) *httptest.ResponseRecorder {
-	body, _ := json.Marshal(map[string]string{"repo": repo})
+	return f.credentialAs(map[string]string{"Authorization": "Bearer " + tok}, repo, "")
+}
+
+// credentialAs calls the endpoint with exactly these headers (no bearer = an ambient caller) and
+// an optional action ("" = write).
+func (f *isoFixture) credentialAs(headers map[string]string, repo, action string) *httptest.ResponseRecorder {
+	in := map[string]string{"repo": repo}
+	if action != "" {
+		in["action"] = action
+	}
+	body, _ := json.Marshal(in)
 	req := httptest.NewRequest(http.MethodPost, "/api/github/credential", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.RemoteAddr = "127.0.0.1:41000"
+	req.Host = "127.0.0.1:8618"
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	rec := httptest.NewRecorder()
 	f.router.ServeHTTP(rec, req)
 	return rec
