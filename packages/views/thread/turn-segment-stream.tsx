@@ -30,7 +30,7 @@ import {
   type ChatRowSender,
 } from "./chat-row-rhythm";
 import { shouldShowChatWorking } from "./chat-working-model";
-import { ChatWorkingPresence } from "./chat-working-presence";
+import { ChatLiveSlot } from "./chat-live-slot";
 import { ChatSteerSlot } from "./chat-steer-slot";
 import { SubagentGroup } from "./subagent-group";
 import {
@@ -271,6 +271,85 @@ export function TurnSegmentStream({
             showChatWorking,
         );
 
+        // The segment's reply blocks; in chat, the last segment's live slot swaps them with Working.
+        const answerNodes = (
+          <>
+        {/* Pure text response (segments without thinking/tools) */}
+        {seg.pureTextBlocks.map((block) =>
+          room && isSilentReplyText(block.content) ? null : (
+            <AgentTranscriptEnter
+              key={block.id}
+              animate={segIsActive && !blockKeysAtMount.has(block.id)}
+            >
+              <WorkstreamAnswerText
+                room={room}
+                meta={segMeta}
+                isActiveTurn={segIsActive}
+                content={block.content}
+                isStreaming={Boolean(block.streaming)}
+                threadId={threadId}
+                turnId={turn.id}
+                blocks={blocks}
+                captainName={captainTitle}
+                messageKey={
+                  isLastSegment && !seg.finalTextBlock && seg.pureTextBlocks.length === 1
+                    ? "assistant"
+                    : `assistant:${block.id}`
+                }
+                onUrlClick={onUrlClick}
+                onFileClick={onFileClick}
+              />
+            </AgentTranscriptEnter>
+          ),
+        )}
+
+        {/* Earlier messages with images: shown in full, never inside the collapsed group */}
+        {seg.liftedTextBlocks.map((block) =>
+          room && isSilentReplyText(block.content) ? null : (
+            <AgentTranscriptEnter key={block.id} animate={false}>
+              <WorkstreamAnswerText
+                room={room}
+                meta={segMeta}
+                isActiveTurn={segIsActive}
+                content={block.content}
+                isStreaming={false}
+                threadId={threadId}
+                turnId={turn.id}
+                blocks={blocks}
+                captainName={captainTitle}
+                messageKey={`assistant:${block.id}`}
+                onUrlClick={onUrlClick}
+                onFileClick={onFileClick}
+              />
+            </AgentTranscriptEnter>
+          ),
+        )}
+
+        {/* Assistant response at the end of this segment */}
+        {seg.finalTextBlock && !(room && isSilentReplyText(seg.finalTextBlock.content)) && (
+          <AgentTranscriptEnter
+            key={seg.finalTextBlock.id}
+            animate={segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)}
+          >
+            <WorkstreamAnswerText
+              room={room}
+              meta={segMeta}
+              isActiveTurn={segIsActive}
+              content={seg.finalTextBlock.content}
+              isStreaming={Boolean(seg.finalTextBlock.streaming)}
+              threadId={threadId}
+              turnId={turn.id}
+              blocks={blocks}
+              captainName={captainTitle}
+              messageKey={isLastSegment ? "assistant" : `assistant:${seg.finalTextBlock.id}`}
+              onUrlClick={onUrlClick}
+              onFileClick={onFileClick}
+            />
+          </AgentTranscriptEnter>
+        )}
+          </>
+        );
+
         const captainBody = (
           <>
             {/* Chronological work & subagent waves in true creation order */}
@@ -416,85 +495,12 @@ export function TurnSegmentStream({
                 );
               })()}
 
-            {/* Pure text response (segments without thinking/tools) */}
-            {seg.pureTextBlocks.map((block) =>
-              room && isSilentReplyText(block.content) ? null : (
-                <AgentTranscriptEnter
-                  key={block.id}
-                  animate={segIsActive && !blockKeysAtMount.has(block.id)}
-                >
-                  <WorkstreamAnswerText
-                    room={room}
-                    meta={segMeta}
-                    isActiveTurn={segIsActive}
-                    content={block.content}
-                    isStreaming={Boolean(block.streaming)}
-                    threadId={threadId}
-                    turnId={turn.id}
-                    blocks={blocks}
-                    captainName={captainTitle}
-                    messageKey={
-                      isLastSegment && !seg.finalTextBlock && seg.pureTextBlocks.length === 1
-                        ? "assistant"
-                        : `assistant:${block.id}`
-                    }
-                    onUrlClick={onUrlClick}
-                    onFileClick={onFileClick}
-                  />
-                </AgentTranscriptEnter>
-              ),
-            )}
-
-            {/* Earlier messages with images: shown in full, never inside the collapsed group */}
-            {seg.liftedTextBlocks.map((block) =>
-              room && isSilentReplyText(block.content) ? null : (
-                <AgentTranscriptEnter key={block.id} animate={false}>
-                  <WorkstreamAnswerText
-                    room={room}
-                    meta={segMeta}
-                    isActiveTurn={segIsActive}
-                    content={block.content}
-                    isStreaming={false}
-                    threadId={threadId}
-                    turnId={turn.id}
-                    blocks={blocks}
-                    captainName={captainTitle}
-                    messageKey={`assistant:${block.id}`}
-                    onUrlClick={onUrlClick}
-                    onFileClick={onFileClick}
-                  />
-                </AgentTranscriptEnter>
-              ),
-            )}
-
-            {/* Assistant response at the end of this segment */}
-            {seg.finalTextBlock && !(room && isSilentReplyText(seg.finalTextBlock.content)) && (
-              <AgentTranscriptEnter
-                key={seg.finalTextBlock.id}
-                animate={segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)}
-              >
-                <WorkstreamAnswerText
-                  room={room}
-                  meta={segMeta}
-                  isActiveTurn={segIsActive}
-                  content={seg.finalTextBlock.content}
-                  isStreaming={Boolean(seg.finalTextBlock.streaming)}
-                  threadId={threadId}
-                  turnId={turn.id}
-                  blocks={blocks}
-                  captainName={captainTitle}
-                  messageKey={isLastSegment ? "assistant" : `assistant:${seg.finalTextBlock.id}`}
-                  onUrlClick={onUrlClick}
-                  onFileClick={onFileClick}
-                />
-              </AgentTranscriptEnter>
-            )}
-
-            {room && isLastSegment && (
-              <ChatWorkingPresence
-                show={showChatWorking}
-                summary={{ threadId, cwd, startedAtMs, segments, onOpenDiff, onUrlClick, onFileClick }}
-              />
+            {room && isLastSegment ? (
+              <ChatLiveSlot working={showChatWorking} summary={{ threadId, cwd, startedAtMs, segments, onOpenDiff, onUrlClick, onFileClick }}>
+                {answerNodes}
+              </ChatLiveSlot>
+            ) : (
+              answerNodes
             )}
 
             {/* Still live after its last message: say so below it (TON-138) */}

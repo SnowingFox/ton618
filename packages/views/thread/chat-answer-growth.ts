@@ -27,11 +27,15 @@ export function useAnswerGrowth(
     const row = anchor?.parentElement;
     if (!enabled || !bubble || !content || !anchor || !row || typeof ResizeObserver === "undefined") return;
     // The anchor's max width (77%/80%/92%/100% by breakpoint and tables) against the row width.
-    const capContent = () => {
+    let cap = -1;
+    const capContent = (): boolean => {
       const max = getComputedStyle(anchor).maxWidth;
       const pct = max.endsWith("%") ? Number.parseFloat(max) / 100 : Number.NaN;
-      const cap = Number.isFinite(pct) ? row.clientWidth * pct : Number.parseFloat(max) || row.clientWidth;
+      const next = Number.isFinite(pct) ? row.clientWidth * pct : Number.parseFloat(max) || row.clientWidth;
+      if (Math.abs(next - cap) < 0.5) return false;
+      cap = next;
       content.style.maxWidth = `${Math.max(0, cap - PAD_X)}px`;
+      return true;
     };
     const apply = () => {
       bubble.style.width = `${content.offsetWidth + PAD_X}px`;
@@ -42,9 +46,10 @@ export function useAnswerGrowth(
     const observer = new ResizeObserver(apply);
     observer.observe(content);
     const rowObserver = new ResizeObserver(() => {
-      // A viewport resize re-caps instantly: no width animation on resize (item 10).
+      // Only a real width or cap change (a viewport resize) re-caps instantly; the row's own
+      // height changing as the reply grows is feedback and must not cancel the easing (L1).
+      if (!capContent()) return;
       bubble.style.transition = "none";
-      capContent();
       apply();
       void bubble.offsetWidth;
       bubble.style.transition = "";

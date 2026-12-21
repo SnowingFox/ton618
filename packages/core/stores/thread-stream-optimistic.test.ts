@@ -322,3 +322,53 @@ describe("replaceOptimisticTurn race protection (TON-293)", () => {
     }
   });
 });
+
+describe("client send id survives confirmation (TON-335 review M1)", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+  });
+
+  const detail = (turns: TurnRecord[]) =>
+    ({
+      thread: { id: "th-1", status: "running" },
+      turns,
+      blocks: [],
+      latestSeq: 0,
+      totalTurns: turns.length,
+      hasMoreTurns: false,
+      oldestTurnIndex: 0,
+      liveActive: true,
+      activeTurnId: turns.at(-1)?.id,
+    }) as never;
+
+  it("the HTTP confirmation carries the optimistic id, and a refetch keeps it", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a" }));
+    store.replaceOptimisticTurn("th-1", "optimistic-a", makeTurn({ id: "turn-a" }));
+    assert.equal(useThreadStreamStore.getState().threads["th-1"]?.turnsById["turn-a"]?.clientSendId, "optimistic-a");
+    store.hydrate("th-1", detail([makeTurn({ id: "turn-a" })]));
+    assert.equal(useThreadStreamStore.getState().threads["th-1"]?.turnsById["turn-a"]?.clientSendId, "optimistic-a");
+  });
+
+  it("turn_started before the HTTP reply carries it too; equal-text sends keep distinct ids", () => {
+    const store = useThreadStreamStore.getState();
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-a", userMessage: "OK" }));
+    store.applyEvent("th-1", 1, "2026-12-20T10:00:00.100Z", {
+      type: "turn_started",
+      turnId: "turn-a",
+      userMessage: "OK",
+      startedAt: "2026-12-20T10:00:00.100Z",
+    });
+    store.replaceOptimisticTurn("th-1", "optimistic-a", makeTurn({ id: "turn-a", userMessage: "OK" }));
+    store.addOptimisticTurn("th-1", makeTurn({ id: "optimistic-b", userMessage: "OK" }));
+    store.replaceOptimisticTurn("th-1", "optimistic-b", makeTurn({ id: "turn-b", userMessage: "OK" }));
+    const turns = useThreadStreamStore.getState().threads["th-1"]!.turnsById;
+    assert.equal(turns["turn-a"]?.clientSendId, "optimistic-a");
+    assert.equal(turns["turn-b"]?.clientSendId, "optimistic-b");
+  });
+
+  it("history loaded from the server never gets a send id", () => {
+    useThreadStreamStore.getState().hydrate("th-1", detail([makeTurn({ id: "turn-old", status: "completed" })]));
+    assert.equal(useThreadStreamStore.getState().threads["th-1"]?.turnsById["turn-old"]?.clientSendId, undefined);
+  });
+});

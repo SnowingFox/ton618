@@ -61,7 +61,7 @@ import {
 } from "./turn-attachments";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
 import { ChatRowGap, chatPromptRow, useChatTail } from "./chat-row-rhythm";
-import { ChatSendEnter, isSendEntering } from "./chat-send-enter";
+import { ChatSendEnter } from "./chat-send-enter";
 import { TurnSegmentStream } from "./turn-segment-stream";
 import { buildAggregateSummary } from "./work-aggregate-summary";
 import { TurnFooter, TurnPreStreamStatus } from "./turn-status-lines";
@@ -679,9 +679,8 @@ export const TurnView = React.memo(function TurnView({
       onOpenDrivePath={handleOpenDrivePath}
     />
   );
-  // A message the viewer just sent enters smoothly; the real turn resumes the optimistic one's entrance.
-  const sendEnterKey = `${threadId}\u0000${turn.userMessage}`;
-  const sendEntering = isOptimisticTurnId(turn.id) || isSendEntering(sendEnterKey);
+  // Only the viewer's own new send enters, keyed by its client send id (never by text, TON-335).
+  const sendEnterKey = turn.clientSendId ?? (isOptimisticTurnId(turn.id) ? turn.id : undefined);
 
   return (
     <article
@@ -691,7 +690,7 @@ export const TurnView = React.memo(function TurnView({
       className={cn("flex flex-col", room ? "gap-1 pt-1" : "gap-2.5 py-3")}
     >
       {room && promptRow && <ChatRowGap prev={prevTail} next={promptRow} />}
-      {sendEntering ? <ChatSendEnter enterKey={sendEnterKey}>{userPrompt}</ChatSendEnter> : userPrompt}
+      <ChatSendEnter enterKey={sendEnterKey}>{userPrompt}</ChatSendEnter>
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       {room ? (

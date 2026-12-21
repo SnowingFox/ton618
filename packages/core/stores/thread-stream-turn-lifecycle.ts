@@ -117,6 +117,7 @@ export function reduceTurnLifecycleEvent(
       let optimisticAttachments: TurnAttachment[] | undefined;
       let optimisticIntent: TurnRecord["intent"];
       let optimisticReplyTo: TurnRecord["replyTo"];
+      let optimisticSendId: string | undefined;
       let nextTurnsById = prev.turnsById;
       let nextTurnOrder = prev.turnOrder;
       // A workstream turn started by another member (TON-228) is not this person's send: their
@@ -139,6 +140,7 @@ export function reduceTurnLifecycleEvent(
           }
           if (opt?.intent && !optimisticIntent) optimisticIntent = opt.intent;
           if (opt?.replyTo && !optimisticReplyTo) optimisticReplyTo = opt.replyTo;
+          if (opt && !optimisticSendId) optimisticSendId = opt.clientSendId ?? opt.id;
           delete nextTurnsById[id];
           return false;
         });
@@ -152,6 +154,7 @@ export function reduceTurnLifecycleEvent(
         source: event.source ?? existingTurn?.source,
         intent: event.intent ?? existingTurn?.intent ?? optimisticIntent,
         replyTo: event.replyTo ?? existingTurn?.replyTo ?? optimisticReplyTo,
+        clientSendId: existingTurn?.clientSendId ?? optimisticSendId,
         senderUserId: event.senderUserId ?? existingTurn?.senderUserId,
         harness: event.harness ?? existingTurn?.harness ?? "claude-code",
         modelKey: event.modelKey ?? existingTurn?.modelKey ?? "",

@@ -106,9 +106,12 @@ function mergeReplacedOptimisticTurn(
     realTurn.attachments && realTurn.attachments.length > 0
       ? realTurn.attachments
       : existingReal?.attachments ?? opt?.attachments;
+  // The send this turn confirms: its optimistic id, so the row keeps its identity (TON-335).
+  const clientSendId = existingReal?.clientSendId ?? opt?.clientSendId ?? opt?.id;
   if (!existingReal) {
     return {
       ...realTurn,
+      clientSendId,
       // The send response may not carry the sender; keep the one the optimistic
       // bubble already had (workstreams draw it, TON-228).
       senderUserId: realTurn.senderUserId ?? opt?.senderUserId,
@@ -120,6 +123,7 @@ function mergeReplacedOptimisticTurn(
   const status = mergeTurnStatus(existingReal.status, realTurn.status);
   return {
     ...existingReal,
+    clientSendId,
     // Backfill non-terminal metadata from POST /turns without downgrading terminal
     // status or wiping WS-populated fields (TON-293).
     turnIndex: realTurn.turnIndex ?? existingReal.turnIndex,

@@ -184,7 +184,9 @@ export function hydrateThreadState(
 
   for (const turn of incomingTurns) {
     const prevTurn = existing?.turnsById[turn.id];
-    turnsById[turn.id] = isTurnUnchanged(prevTurn, turn) ? prevTurn! : turn;
+    // The client-only send id never comes back from the server: keep it across refetches (TON-335).
+    const withSend = prevTurn?.clientSendId && !turn.clientSendId ? { ...turn, clientSendId: prevTurn.clientSendId } : turn;
+    turnsById[turn.id] = isTurnUnchanged(prevTurn, withSend) ? prevTurn! : withSend;
     turnOrder.push(turn.id);
     if (turn.status === "running" || turn.status === "queued") {
       activeTurnId = turn.id;

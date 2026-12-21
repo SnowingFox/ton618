@@ -838,7 +838,8 @@ export function TranscriptList({
                 const isSetupTurn = turn.id === setupTurnId;
                 return (
                   <TranscriptTurnRow
-                    key={turn.id}
+                    // One row per send: the confirmed turn keeps the optimistic row (TON-335)
+                    key={turn.clientSendId ?? turn.id}
                     threadId={threadId}
                     targetId={targetId}
                     isCloud={isCloud}
