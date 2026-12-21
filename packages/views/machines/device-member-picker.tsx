@@ -12,9 +12,12 @@ import { PersonAvatar } from "../automations/person-avatar";
 export function DeviceMemberPicker({
   ids,
   onChange,
+  fit = false,
 }: {
   ids: string[];
   onChange: (ids: string[]) => void;
+  /** Shrink inside a height-capped flex parent; only the member rows scroll. */
+  fit?: boolean;
 }): React.JSX.Element {
   const { data: me } = useAuthMe();
   const members = useWorkspaceMembers(me?.activeWorkspaceId || me?.workspaceId);
@@ -29,8 +32,8 @@ export function DeviceMemberPicker({
     )
     .sort((a, b) => Number(selected.has(b.userId)) - Number(selected.has(a.userId)));
   return (
-    <div data-slot="device-member-picker" className="flex min-w-0 flex-col">
-      <div className="relative px-3 pt-3 pb-2">
+    <div data-slot="device-member-picker" className={cn("flex min-w-0 flex-col", fit && "min-h-0")}>
+      <div className="relative shrink-0 px-3 pt-3 pb-2">
         <Search className="pointer-events-none absolute top-[21px] left-[22px] size-3.5 text-muted-foreground-2" />
         <Input
           type="search"
@@ -41,7 +44,10 @@ export function DeviceMemberPicker({
           className="h-8 border-border-1 bg-secondary/40 pl-8 text-caption shadow-none dark:bg-secondary/50"
         />
       </div>
-      <div className="max-h-[264px] overflow-y-auto px-1.5 pb-1.5">
+      <div
+        data-slot="device-member-list"
+        className={cn("max-h-[264px] overflow-y-auto overscroll-contain px-1.5 pb-1.5", fit && "min-h-11")}
+      >
         {members.isLoading ? (
           <div className="flex h-11 items-center gap-2.5 px-2.5">
             <Skeleton className="size-6 rounded-full" />
@@ -93,7 +99,7 @@ export function DeviceMemberPicker({
           })
         )}
       </div>
-      <p className="border-t-[0.5px] border-border-1 px-4 py-2.5 text-caption text-muted-foreground-2">
+      <p className="shrink-0 border-t-[0.5px] border-border-1 px-4 py-2.5 text-caption text-muted-foreground-2">
         Workspace owners and admins always have access.
       </p>
     </div>

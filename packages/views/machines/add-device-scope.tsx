@@ -103,12 +103,18 @@ function AudiencePicker({
       </PopoverTrigger>
       <PopoverContent
         data-slot="add-device-audience"
-        side="top"
+        // The palette sits high (top 18%, or the top of the phone sheet), so below the footer
+        // is the roomier side. Flip above only when below is tighter; never jump sideways.
+        side="bottom"
         align="start"
         sideOffset={8}
-        className="w-80 max-w-[calc(100vw-2rem)] gap-0 overflow-hidden p-0"
+        collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "none" }}
+        // Short phones (TON-340 review M1): the popup never grows past the space Base UI
+        // measured and the member list shrinks and scrolls, so search and the admin note stay
+        // visible. If even the shortest list cannot fit, the whole popup scrolls instead.
+        className="max-h-(--available-height) w-80 max-w-[calc(100vw-2rem)] gap-0 overflow-x-hidden overflow-y-auto overscroll-contain p-0"
       >
-        <DeviceAudienceRows value={value} onChange={onChange} />
+        <DeviceAudienceRows value={value} onChange={onChange} fit />
       </PopoverContent>
     </Popover>
   );
