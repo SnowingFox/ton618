@@ -60,6 +60,8 @@ export interface OverviewTabProps {
   /** Directory the file tree browses (project checkout on a shared machine). Defaults to cwd. */
   filesCwd?: string;
   isBot: boolean;
+  /** A workstream, known from the route before `thread` loads (TON-345). Defaults to the thread's kind. */
+  isWorkstream?: boolean;
   stream?: ThreadStreamState;
   pendingNeedsYou?: PendingNeedsYou | null;
   onOpenTab: (tab: WorkspacePanelTab) => void;
@@ -115,7 +117,7 @@ function subagentTimestampMs(entry: ThreadTaskEntry): number {
 
 /** Captains get the issue/crew/PR-focused BotOverview; ordinary threads keep the thread overview. */
 export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
-  if (props.isBot && isWorkstream(props.thread)) {
+  if (props.isBot && (props.isWorkstream ?? isWorkstream(props.thread))) {
     // Workstream Overview keeps only work sections (In progress, Threads, Pull requests, Drive).
     // People live in WorkstreamHeaderPeople; Lark binding lives in the header ⋯ menu (TON-242).
     return (

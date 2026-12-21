@@ -32,6 +32,7 @@ import {
   chatBubbleClass,
   type ChatRoom,
 } from "./chat-presentation";
+import { resolveThreadLayoutShape } from "../thread/thread-layout-shape";
 import { useWorkstreamChatRoom } from "./use-chat-room";
 import { deriveWorkstreamTurnMeta } from "./workstream-message-row";
 import { NewWorkstreamForm } from "./new-workstream-dialog";
@@ -555,7 +556,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(usesChatLayout(regularThread)).toBe(false);
 
     function RoomProbe({ thread }: { thread: Thread }) {
-      const room = useWorkstreamChatRoom(thread);
+      const room = useWorkstreamChatRoom(resolveThreadLayoutShape({ threadId: thread.id, thread }));
       return <div data-room={room ? room.captain.name : "none"} data-default-sender={room?.defaultSenderUserId ?? ""} />;
     }
 

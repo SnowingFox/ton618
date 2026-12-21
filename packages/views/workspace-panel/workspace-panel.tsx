@@ -85,6 +85,8 @@ export interface WorkspacePanelProps {
   /** Directory the file views browse (the project checkout on a shared cloud machine). Defaults to cwd. */
   filesCwd?: string;
   isBot: boolean;
+  /** A workstream, known from the route before `thread` loads (TON-345). Defaults to the thread's kind. */
+  isWorkstream?: boolean;
   open: boolean;
   onClose: () => void;
   presentation?: SideSheetPresentation;
@@ -118,6 +120,7 @@ export function WorkspacePanel({
   cwd,
   filesCwd,
   isBot,
+  isWorkstream: isWorkstreamProp,
   open,
   onClose,
   presentation = "docked",
@@ -141,7 +144,7 @@ export function WorkspacePanel({
   const workspacePanelWidth = useShellStore((s) => s.workspacePanelWidth);
   const setWorkspacePanelWidth = useShellStore((s) => s.setWorkspacePanelWidth);
 
-  const teamCaptain = isWorkstream(thread);
+  const teamCaptain = isWorkstreamProp ?? isWorkstream(thread);
   const defaults = React.useMemo(
     () => ({ isBot, hasProject: Boolean(thread?.projectId), isWorkstream: teamCaptain }),
     [isBot, thread?.projectId, teamCaptain],
@@ -465,6 +468,7 @@ export function WorkspacePanel({
                 cwd={cwd}
                 filesCwd={filesCwd ?? cwd}
                 isBot={isBot}
+                isWorkstream={teamCaptain}
                 stream={stream}
                 pendingNeedsYou={pendingNeedsYou}
                 onOpenTab={(tab) => openTab(threadId, tab, defaults)}

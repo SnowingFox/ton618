@@ -180,6 +180,7 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
         existingWsStatus,
         existing?.hydratedFromSnapshot ? snapshotCarryOver(existing) : existing,
       );
+      next.hydratedThread = detail.thread;
       if (fromSnapshot) next.hydratedFromSnapshot = true;
       const threads = { ...store.threads, [threadId]: next };
       if (existing) return { threads };

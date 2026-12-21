@@ -108,6 +108,7 @@ export {
   CAPTAINS_STATIC_SEGMENTS,
   botIdFromPathname,
   captainRoutePath,
+  chatRouteKindFromPathname,
   isPathnameForThread,
   resolveThreadRouteRedirect,
   threadRoutePath,

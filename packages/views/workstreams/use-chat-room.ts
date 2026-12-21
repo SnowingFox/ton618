@@ -1,12 +1,12 @@
 import * as React from "react";
 import {
-  isWorkstream,
   useAuthMe,
   useWorkspaceMembers,
   useWorkstream,
-  type Thread,
+  type WorkstreamCard,
   type WorkstreamMember,
 } from "@ton618/core";
+import type { ThreadLayoutShape } from "../thread/thread-layout-shape";
 import type { ChatRoom } from "./chat-presentation";
 
 /** The chat room of a thread drawn as a chat, with whether the viewer may moderate its queue. */
@@ -14,30 +14,37 @@ export type WorkstreamChatRoom = ChatRoom & { canModerate: boolean };
 
 /**
  * The chat room for a captain's conversation (TON-228, TON-314), or null for the transcript look:
- * - every captain (`thread.isCaptain`), whether a workstream or a personal captain, uses chat
- *   presentation;
+ * - every captain, whether a workstream or a personal captain, uses chat presentation;
  * - traditional non-captain / worktree / crew threads keep the inline trace transcript.
+ *
+ * The layout is decided by `shape` from the first frame (TON-345): the route or a cached record
+ * says "captain" before the thread detail and the member list arrive. Members filling in later
+ * never change the layout; until they do, people other than the viewer draw as same-size
+ * placeholders (`membersPending`).
  */
-export function useWorkstreamChatRoom(thread: Thread | undefined): WorkstreamChatRoom | null {
+export function useWorkstreamChatRoom(shape: ThreadLayoutShape): WorkstreamChatRoom | null {
   const me = useAuthMe({ staleTime: 60_000 });
   const viewerId = me.data?.userId;
-  const team = isWorkstream(thread);
-  const chatLayout = Boolean(thread?.isCaptain);
-  const ws = useWorkstream(team ? thread?.id : undefined, { enabled: team });
+  const { threadId, chat, workstream: team, known } = shape;
+  const ws = useWorkstream(team ? threadId : undefined, { enabled: team });
   // Personal captains load workspace members so owner + any shared editors resolve names/avatars.
-  const ownerMembers = useWorkspaceMembers(chatLayout && !team ? thread?.workspaceId : undefined, {
+  const ownerMembers = useWorkspaceMembers(chat && !team ? known?.workspaceId : undefined, {
     staleTime: 60_000,
   });
+  // A workstream card from the lists already carries its members.
+  const cardMembers = (known as Partial<WorkstreamCard> | undefined)?.members;
 
   return React.useMemo(() => {
-    if (!thread || !chatLayout) return null;
+    if (!threadId || !chat) return null;
     let members: WorkstreamMember[] = [];
+    let membersPending = false;
     if (team) {
-      members = ws.data?.members ?? [];
+      members = ws.data?.members ?? (Array.isArray(cardMembers) ? cardMembers : []);
+      membersPending = !ws.data && !Array.isArray(cardMembers);
     } else {
       const participantIds = new Set<string>();
-      if (thread.createdByUserId) participantIds.add(thread.createdByUserId);
-      for (const editorId of thread.editorUserIds ?? []) {
+      if (known?.createdByUserId) participantIds.add(known.createdByUserId);
+      for (const editorId of known?.editorUserIds ?? []) {
         if (editorId) participantIds.add(editorId);
       }
       const matched = (ownerMembers.data ?? [])
@@ -46,7 +53,7 @@ export function useWorkstreamChatRoom(thread: Thread | undefined): WorkstreamCha
           userId: m.userId,
           name: m.name,
           avatarUrl: m.avatarUrl,
-          owner: m.userId === thread.createdByUserId,
+          owner: m.userId === known?.createdByUserId,
         }));
       members =
         matched.length > 0
@@ -54,13 +61,15 @@ export function useWorkstreamChatRoom(thread: Thread | undefined): WorkstreamCha
           : viewerId
             ? [{ userId: viewerId, name: me.data?.name || "You", avatarUrl: me.data?.avatarUrl, owner: true }]
             : [];
+      membersPending = !ownerMembers.data;
     }
     return {
       members,
+      membersPending,
       viewerId,
-      captain: { id: thread.id, name: thread.title || "Captain", avatar: thread.captainAvatar },
-      defaultSenderUserId: !team ? thread.createdByUserId || viewerId : undefined,
+      captain: { id: threadId, name: known?.title || "Captain", avatar: known?.captainAvatar },
+      defaultSenderUserId: !team ? known?.createdByUserId || viewerId : undefined,
       canModerate: Boolean(team && ws.data?.canManageMembers),
     };
-  }, [thread, chatLayout, team, ws.data, ownerMembers.data, viewerId, me.data?.name, me.data?.avatarUrl]);
+  }, [threadId, chat, team, known, cardMembers, ws.data, ownerMembers.data, viewerId, me.data?.name, me.data?.avatarUrl]);
 }

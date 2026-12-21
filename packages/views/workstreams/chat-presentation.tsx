@@ -10,6 +10,7 @@ import {
 import {
   Button,
   LarkLogo,
+  Skeleton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -36,6 +37,8 @@ import {
 /** What a turn in chat presentation needs to know about the room. */
 export interface ChatRoom {
   members: readonly WorkstreamMember[];
+  /** Members still loading (TON-345): unknown senders draw as same-size placeholders, not names. */
+  membersPending?: boolean;
   viewerId?: string;
   captain: { id: string; name: string; avatar?: CaptainAvatarValue };
   /** Fallback sender id for legacy single-owner captain turns without a stamped senderUserId. */
@@ -170,6 +173,16 @@ export function useChatRowReveal(): ChatRowRevealContextValue | null {
 /* Avatars, labels, and thinking state                                         */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * True while the room's members are still loading and this sender is not known yet (TON-345):
+ * their name and face draw as placeholders of the same size instead of "Former member".
+ */
+function useSenderPending(person: ChatPerson): boolean {
+  const room = useChatRoom();
+  if (!room?.membersPending || person.isYou || !person.userId) return false;
+  return !room.members.some((m) => m.userId === person.userId);
+}
+
 /** A person's face for the chat column (picture or neutral glyph, never a letter tile). */
 export function ChatPersonAvatar({
   person,
@@ -180,6 +193,16 @@ export function ChatPersonAvatar({
   size?: number;
   className?: string;
 }) {
+  const pending = useSenderPending(person);
+  if (pending) {
+    return (
+      <Skeleton
+        data-slot="chat-person-pending"
+        className={cn("shrink-0 rounded-full", className)}
+        style={{ width: size, height: size }}
+      />
+    );
+  }
   return (
     <PersonAvatar
       url={person.avatarUrl}
@@ -228,12 +251,17 @@ function SenderLine({
   timestampTooltip?: string;
   timestampIso?: string;
 }) {
+  const pending = useSenderPending(person);
   return (
     <div
       data-slot="chat-sender"
       className="mb-0.5 flex h-4 min-w-0 items-center gap-1.5 px-0.5 text-micro"
     >
-      <span className="min-w-0 truncate font-medium text-muted-foreground-2">{person.name}</span>
+      {pending ? (
+        <Skeleton className="h-2.5 w-20 rounded-[3px]" />
+      ) : (
+        <span className="min-w-0 truncate font-medium text-muted-foreground-2">{person.name}</span>
+      )}
       {origin && <MessageOriginMark via={origin.via} where={origin.where} />}
       {timestamp && (
         <time

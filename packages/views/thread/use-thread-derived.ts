@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  isWorkstream,
   useBotPRs,
   useCaptainCrew,
   useCaptainCrewUsage,
@@ -41,19 +40,21 @@ import {
   getTaskTokens,
 } from "./transcript-model";
 import { useThreadCloudSandbox } from "./use-auto-wake-cloud";
+import { useThreadLayoutShape, type ChatRouteKind } from "./thread-layout-shape";
 import { useStaleTurn } from "./use-stale-turn";
 import { resolveFilesCwd } from "./workspace-files-state";
 
 export interface UseThreadDerivedParams {
   threadId: string | undefined;
-  isBotRoute: boolean;
+  /** The chat route the page is mounted at (`/workstreams/:id`, `/captains/:id`, `/bots/:id`), else null. */
+  chatRouteKind: ChatRouteKind | null;
   detail: ThreadDetail | undefined;
   stream: ThreadStreamState | undefined;
 }
 
 export function useThreadDerived({
   threadId,
-  isBotRoute,
+  chatRouteKind,
   detail,
   stream,
 }: UseThreadDerivedParams) {
@@ -73,10 +74,12 @@ export function useThreadDerived({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread?.id, thread?.unread]);
 
-  const isBot = Boolean(isBotRoute || thread?.isCaptain);
-  // Workstreams (TON-228): a team captain's chat with avatars on every message; a personal
-  // captain can opt into the same chat look in its settings.
-  const chatRoom = useWorkstreamChatRoom(thread);
+  // Captain chat vs transcript, decided from the first frame (TON-345): the route or a record in
+  // memory says it before the detail answers, so a captain never paints the transcript look first.
+  const layoutShape = useThreadLayoutShape(threadId, thread, stream, chatRouteKind);
+  const isBot = Boolean(chatRouteKind || layoutShape.chat);
+  // Workstreams (TON-228) and personal captains: a chat with avatars on every message.
+  const chatRoom = useWorkstreamChatRoom(layoutShape);
   const queuedMessages = detail?.queuedMessages;
 
   // TON-116: a thread the caller can view but not change is read-only (the server enforces it).
@@ -93,10 +96,11 @@ export function useThreadDerived({
     ? ownerMember.name?.trim() || ownerMember.email?.split("@")[0]
     : undefined;
 
-  const teamCaptain = isWorkstream(thread);
+  const teamCaptain = layoutShape.workstream;
+  const hasProject = Boolean((thread ?? layoutShape.known)?.projectId);
   const panelDefaults = React.useMemo(
-    () => ({ isBot, hasProject: Boolean(thread?.projectId), isWorkstream: teamCaptain }),
-    [isBot, thread?.projectId, teamCaptain],
+    () => ({ isBot, hasProject, isWorkstream: teamCaptain }),
+    [isBot, hasProject, teamCaptain],
   );
 
   const targets = targetsQuery.data ?? [];
@@ -393,6 +397,7 @@ export function useThreadDerived({
 
   return {
     thread,
+    layoutShape,
     isBot,
     chatRoom,
     queuedMessages,
