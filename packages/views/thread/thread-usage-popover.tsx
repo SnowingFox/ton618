@@ -41,7 +41,7 @@ export interface ThreadUsagePopoverProps {
   /** Crew usage totals are still loading (captain); hold the slot with a skeleton. */
   usageLoading?: boolean;
   subagents?: readonly SubagentUsageItem[];
-  /** Where the trigger sits: header (default, personal threads & captains) or composer footer (workstreams). */
+  /** Where the trigger sits: header (default, regular threads) or composer footer (captains & workstreams). */
   placement?: "header" | "footer";
   className?: string;
 }

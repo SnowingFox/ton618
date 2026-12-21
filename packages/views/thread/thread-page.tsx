@@ -196,6 +196,7 @@ function ThreadPageContent({
   const threadTopBarActions = (
     <ThreadTopBarActions
       thread={d.thread}
+      isCaptain={d.isBot}
       project={d.project}
       pullRequests={d.threadPRs}
       usage={d.displayUsageTotals}

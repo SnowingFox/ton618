@@ -11,12 +11,15 @@ import {
   type PlatformAdapter,
   type Project,
   type Thread,
+  type ThreadContextUsage,
   type TurnRecord,
   type WorkstreamDetail,
   type WorkstreamMember,
 } from "@ton618/core";
 import { Dialog, TooltipProvider } from "@ton618/ui";
+import { ComposerCard } from "../composer/composer-card";
 import { WebNavigationProvider } from "../navigation/web";
+import { ComposerFooterStrip } from "../thread/composer-footer-strip";
 import { ThreadTopBarActions } from "../thread/thread-actions-menu";
 import { ThreadUsagePopover } from "../thread/thread-usage-popover";
 import { TurnView } from "../thread/turn-view";
@@ -105,6 +108,24 @@ const PERSONAL_CAPTAIN_THREAD: Thread = {
   targetId: "local",
 };
 
+const REGULAR_THREAD: Thread = {
+  ...PERSONAL_CAPTAIN_THREAD,
+  id: "th-regular-1",
+  title: "Regular Thread",
+  isCaptain: false,
+};
+
+const SAMPLE_CONTEXT = (threadId: string): ThreadContextUsage => ({
+  threadId,
+  harness: "claude-code",
+  source: "harness",
+  usedTokens: 52_000,
+  maxTokens: 200_000,
+  percent: 26,
+  categories: [],
+  updatedAt: "2026-12-20T10:00:00Z",
+});
+
 const SAMPLE_USAGE = {
   totalTokens: 192_300,
   totalCostUsd: 0.57,
@@ -172,7 +193,7 @@ function renderWithProviders(
 const noop = () => undefined;
 
 describe("Workstreams v3 polish (TON-240)", () => {
-  test("Header puts overlapping member avatars (+N) before Share on workstreams and moves usage out of header", () => {
+  test("Header puts overlapping member avatars (+N) before (...) on workstreams, folds Share into (...), and omits usage for all captains while keeping it for regular threads (TON-240, TON-318)", () => {
     const wsHtml = renderWithProviders(
       <ThreadTopBarActions
         thread={WORKSTREAM_THREAD}
@@ -192,11 +213,12 @@ describe("Workstreams v3 polish (TON-240)", () => {
     expect(wsHtml).toContain('data-slot="workstream-header-people-extra"');
     expect(wsHtml).toContain("+2");
     expect(wsHtml).not.toContain('data-slot="thread-usage-summary"');
+    expect(wsHtml).not.toContain('data-slot="thread-share-trigger"');
     expect(wsHtml.indexOf('data-slot="workstream-header-people"')).toBeLessThan(
-      wsHtml.indexOf('data-slot="thread-share-trigger"'),
+      wsHtml.indexOf('data-slot="thread-actions-trigger"'),
     );
 
-    const personalHtml = renderWithProviders(
+    const personalCaptainHtml = renderWithProviders(
       <ThreadTopBarActions
         thread={PERSONAL_CAPTAIN_THREAD}
         usage={SAMPLE_USAGE}
@@ -211,8 +233,105 @@ describe("Workstreams v3 polish (TON-240)", () => {
         onDelete={noop}
       />,
     );
-    expect(personalHtml).toContain('data-slot="thread-usage-summary"');
-    expect(personalHtml).not.toContain('data-slot="workstream-header-people"');
+    expect(personalCaptainHtml).not.toContain('data-slot="thread-usage-summary"');
+    expect(personalCaptainHtml).not.toContain('data-slot="workstream-header-people"');
+    expect(personalCaptainHtml).not.toContain('data-slot="thread-share-trigger"');
+    expect(personalCaptainHtml).toContain('data-slot="thread-actions-trigger"');
+
+    const regularThreadHtml = renderWithProviders(
+      <ThreadTopBarActions
+        thread={REGULAR_THREAD}
+        usage={SAMPLE_USAGE}
+        diffStats={{ fileCount: 0, additions: 0, deletions: 0 } as never}
+        isStreaming={false}
+        onRename={noop}
+        onPinToggle={noop}
+        onPromoteToCaptain={noop}
+        onCompact={noop}
+        onOpenChanges={noop}
+        onArchiveToggle={noop}
+        onDelete={noop}
+      />,
+    );
+    expect(regularThreadHtml).toContain('data-slot="thread-usage-summary"');
+    expect(regularThreadHtml).not.toContain('data-slot="thread-share-trigger"');
+  });
+
+  test("ComposerFooterStrip shows [ContextUsageButton] [ThreadUsagePopover] for all captains (personal + workstream) and omits both on regular threads (TON-318)", () => {
+    for (const thread of [WORKSTREAM_THREAD, PERSONAL_CAPTAIN_THREAD]) {
+      const html = renderWithProviders(
+        <ComposerFooterStrip
+          thread={thread}
+          loading={false}
+          isStreaming={false}
+          reconnecting={false}
+          usage={SAMPLE_USAGE}
+          ownUsage={SAMPLE_USAGE}
+          usageLoading={false}
+          subagents={[]}
+          onCompact={noop}
+        />,
+        [[queryKeys.threads.context(thread.id), SAMPLE_CONTEXT(thread.id)]],
+      );
+      expect(html).toContain('data-slot="composer-footer-usage"');
+      expect(html).toContain('data-slot="context-usage-trigger"');
+      expect(html).toContain("size-6");
+      expect(html).toContain('data-slot="thread-usage-summary"');
+      expect(html).toContain('data-placement="footer"');
+      expect(html.indexOf('data-slot="context-usage-trigger"')).toBeLessThan(
+        html.indexOf('data-slot="thread-usage-summary"'),
+      );
+    }
+
+    const regularHtml = renderWithProviders(
+      <ComposerFooterStrip
+        thread={REGULAR_THREAD}
+        loading={false}
+        isStreaming={false}
+        reconnecting={false}
+        usage={SAMPLE_USAGE}
+        ownUsage={SAMPLE_USAGE}
+        usageLoading={false}
+        subagents={[]}
+        onCompact={noop}
+      />,
+      [[queryKeys.threads.context(REGULAR_THREAD.id), SAMPLE_CONTEXT(REGULAR_THREAD.id)]],
+    );
+    expect(regularHtml).not.toContain('data-slot="composer-footer-usage"');
+    expect(regularHtml).not.toContain('data-slot="context-usage-trigger"');
+    expect(regularHtml).not.toContain('data-slot="thread-usage-summary"');
+  });
+
+  test("ComposerCard hides ContextUsageButton in ComposerToolbar when showContextUsage={false} and keeps it by default (TON-318)", () => {
+    const baseProps = {
+      threadId: PERSONAL_CAPTAIN_THREAD.id,
+      value: "",
+      onChange: noop,
+      onSubmit: noop,
+      harness: "claude-code" as const,
+      onHarnessChange: noop,
+      modelKey: "claude-opus-5-5",
+      routeId: "default",
+      onSelectModel: noop,
+      effort: "high" as const,
+      onEffortChange: noop,
+      fastMode: false,
+      onFastModeChange: noop,
+      planMode: false,
+      onPlanModeChange: noop,
+    };
+    const seeded: Array<[readonly unknown[], unknown]> = [
+      [queryKeys.threads.context(PERSONAL_CAPTAIN_THREAD.id), SAMPLE_CONTEXT(PERSONAL_CAPTAIN_THREAD.id)],
+    ];
+
+    const footerOwnedHtml = renderWithProviders(
+      <ComposerCard {...baseProps} showContextUsage={false} />,
+      seeded,
+    );
+    expect(footerOwnedHtml).not.toContain('data-slot="context-usage-trigger"');
+
+    const toolbarOwnedHtml = renderWithProviders(<ComposerCard {...baseProps} />, seeded);
+    expect(toolbarOwnedHtml).toContain('data-slot="context-usage-trigger"');
   });
 
   test("Footer usage popover uses quiet Button trigger with middot separator", () => {
