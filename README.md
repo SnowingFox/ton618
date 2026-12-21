@@ -53,7 +53,7 @@ Follow the tracking Issue from the Workstreams list, then open the room for deci
 <td width="50%" valign="top">
 <img src="docs/images/issues.webp" alt="The issues board grouped by status, with linked pull requests and assignees" />
 <h3>Native Issues</h3>
-Track work and sub-issues, link PRs, or import from GitHub. Answer a <strong>Needs you</strong> question to wake the assigned thread. <a href="https://docs-ton618.ai-skills.sh/docs/agent/issues">Issues →</a>
+Track work and sub-issues, link PRs, or import from GitHub. Answering a <strong>Needs you</strong> question can wake the captain or crew thread that asked it. <a href="https://docs-ton618.ai-skills.sh/docs/agent/issues">Issues →</a>
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/flows.webp" alt="A flow in the captain's panel: Checkout hardening for 2.4 with its steps and the crew thread on each" />

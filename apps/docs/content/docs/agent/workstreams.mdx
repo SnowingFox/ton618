@@ -15,17 +15,19 @@ A **Workstream** is a captain dedicated to one requirement or initiative. It has
 
 Open **Workstreams → New workstream**. Choose a name and avatar. You can select a [project](/docs/workspace/projects), a device or **Cloud**, and the captain’s model and effort. Use **Add project** to set up a repository in the dialog.
 
-Start solo or invite collaborators. The creator is always a member. Owners and admins can invite or remove people later. Add a goal to send it as the first message, or leave it blank and agree on the brief in chat.
+Start solo or invite collaborators. **Invited members become editors and can approve Outcome budgets.** The creator is always a member. Owners and admins can invite or remove people later. Add a goal to send it as the first message, or leave it blank and agree on the brief in chat.
 
 <Screenshot src="workstreams-new-fl20-light.webp" alt="The Workstreams page with the New Workstream dialog, machine, model and people rows" caption="The New Workstream dialog keeps project, runtime, model and people choices together." />
 <Screenshot src="workstreams-new-fl20-dark.webp" alt="The New Workstream dialog in dark mode" caption="The same setup dialog in dark mode." />
+
+For the CLI, run `ton projects list --json` and copy your project’s full `id` into `--project`. Replace the sample email addresses with your teammates’ addresses.
 
 ```bash
 ton workstreams create \
   --name 'Payments migration' \
   --goal 'Move the checkout service to the new API with a verified rollback' \
   --member sam@example.test --member priya@example.test \
-  --project checkout
+  --project 3f2a91c7-8d04-4b5e-9a62-7c148b52ef30
 ```
 
 Use `ton workstreams list` and `ton workstreams show <id>` to inspect rooms. Send a message with `ton threads send <id> '...'`. The `workstream` and `ws` aliases are accepted.
@@ -52,7 +54,9 @@ As in [Issues](/docs/agent/issues), rows group by status. Look under **In progre
 
 ## Chat and crew
 
-Everyone in the room can talk to the captain and see who sent each message. Use **Reply** to keep a decision attached to the original question and **React** to acknowledge it. Expand **Show steps** during a turn to inspect live tool calls.
+Room members can talk to the captain and see who sent each message. Use **Reply** to keep a decision attached to the original question and **React** to acknowledge it.
+
+During a turn, expand **Working** to see a live summary of activity such as files read and tools used. The summary omits tool arguments and outputs.
 
 <Screenshot src="workstreams-fl20-light.webp" alt="A Workstream room with a seven-person team, Lark-origin messages, crew progress and shared Drive files" caption="A large team room with Lark-origin messages and the Workstream Overview." />
 <Screenshot src="workstreams-fl20-dark.webp" alt="The same Workstream room in dark mode, with team chat, crew progress and shared Drive files" caption="The same room in dark mode." />
@@ -61,7 +65,9 @@ Open **Overview** for active [crew](/docs/agent/crew), decisions that need you a
 
 ## Measure a result
 
-A goal in chat can be as simple as “migrate checkout.” Add an [Outcome](/docs/agent/outcomes) when you want to measure success. Set a **one-time** target to migrate all 12 clients, or run **ongoing** checks that checkout latency stays under 200 ms. The owner, an authorized editor or a workspace admin must approve the budget. Joining the room alone does not grant spending authority. You can also schedule [Automations](/docs/agent/automations) such as a weekly progress report.
+A goal in chat can be as simple as “migrate checkout.” Add an [Outcome](/docs/agent/outcomes) when you want to measure success. Set a **one-time** target to migrate all 12 clients, or run **ongoing** checks that checkout latency stays under 200 ms. You can also schedule [Automations](/docs/agent/automations) such as a weekly progress report.
+
+The Workstream owner, room editors (including invited members) and workspace admins with access to the room can approve the budget or an increase. Read-only access through the workspace alone does not grant approval rights.
 
 ## Shared Drive context
 

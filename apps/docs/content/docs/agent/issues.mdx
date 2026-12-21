@@ -53,7 +53,14 @@ ton issues ask TON-12 \
   --context 'Needed before registering callback URLs.'
 ```
 
-Creating an ask sets the issue to `needs_you` and wakes the owner safely. Selecting an option or submitting free text answers the active ask, records the answer in the activity timeline and wakes the assigned thread. A stale answer cannot wake a different ask. Use `ton issues show` or `ton issues events` to inspect the question and answer.
+Creating an ask sets the Issue to `needs_you`. Choose an option or enter a reply. The Issue’s activity timeline records the answer. You can also review the question and answer with `ton issues show` or `ton issues events`.
+
+- If a captain or crew thread asked, only that thread can wake.
+- If a person or the system asked, ton618 tries the assigned thread first, then the Issue’s owning captain.
+
+Only unarchived threads you can write to are eligible. Captains also need automatic wake-ups enabled. If no thread qualifies, the answer stays on the Issue without waking a thread.
+
+If the question changes, refresh the Issue and read the current question before replying. The server rejects an answer sent with an outdated question ID. Older questions based on comments may lack that ID.
 
 When the work is accepted, you or the captain can mark the Issue `done` with `ton issues update TON-12 --status done`.
 
