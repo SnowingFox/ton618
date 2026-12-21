@@ -80,6 +80,14 @@ export function useCaptainHookFixture() {
     patches: [] as Record<string, unknown>[],
     roots: [] as Root[],
     clients: [] as ReturnType<typeof createDefaultQueryClient>[],
+    /** What the fake server has stored; PATCHes apply in the order they complete. */
+    serverAvatar: undefined as CaptainAvatar | undefined,
+    /** Set to hold the next PATCHes until released (or failed) by the test. */
+    holdPatches: false,
+    /** Set to hold captain-list refetches until `releaseLists()`. */
+    holdLists: false,
+    heldLists: [] as (() => void)[],
+    held: [] as { release: () => void; fail: () => void; body: Record<string, unknown> }[],
   };
 
   beforeAll(() => {
@@ -99,6 +107,10 @@ export function useCaptainHookFixture() {
     state.roots = [];
     state.clients = [];
     state.patches = [];
+    state.holdPatches = false;
+    state.held = [];
+    state.holdLists = false;
+    state.heldLists = [];
     globalThis.fetch = realFetch;
   });
 
@@ -125,15 +137,27 @@ export function useCaptainHookFixture() {
     const listArrived = new Promise<void>((resolve) => {
       releaseList = resolve;
     });
+    // Only the first list load is held, and only when deferred; refetches answer at once.
+    if (!deferred) releaseList();
+    state.serverAvatar = avatar;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       if (init?.method === "PATCH" && url.includes(`/api/captains/${CAPTAIN_ID}`)) {
-        state.patches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-        return json(captainCard(avatar));
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        state.patches.push(body);
+        if (state.holdPatches) {
+          const ok = await new Promise<boolean>((resolve) => {
+            state.held.push({ body, release: () => resolve(true), fail: () => resolve(false) });
+          });
+          if (!ok) return new Response(JSON.stringify({ error: "nope" }), { status: 500 });
+        }
+        if (body.avatar) state.serverAvatar = body.avatar as CaptainAvatar;
+        return json(captainCard(state.serverAvatar));
       }
       if (/\/api\/captains(\?|$)/.test(url)) {
         await listArrived;
-        return json([captainCard(avatar)]);
+        if (state.holdLists) await new Promise<void>((resolve) => state.heldLists.push(resolve));
+        return json([captainCard(state.serverAvatar)]);
       }
       return json([]);
     }) as typeof fetch;
@@ -193,5 +217,30 @@ export function useCaptainHookFixture() {
     return state.patches;
   }
 
-  return { state, mount, flush };
+  /** Answer every held captain-list refetch and let it land. */
+  async function releaseLists() {
+    await act(async () => {
+      for (const release of state.heldLists.splice(0)) release();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+
+  /** Complete (or fail) the oldest held PATCH and wait until its captain-list refetch lands. */
+  async function settleHeld(outcome: "release" | "fail" = "release") {
+    const next = state.held.shift();
+    if (!next) throw new Error("no held PATCH");
+    const client = state.clients.at(-1)!;
+    const before = client.getQueryState(queryKeys.captains.all)?.dataUpdatedAt ?? 0;
+    await act(async () => {
+      next[outcome]();
+      for (let i = 0; i < 100; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        const query = client.getQueryState(queryKeys.captains.all);
+        if ((outcome === "fail" || state.holdLists) && i > 5) break;
+        if ((query?.dataUpdatedAt ?? 0) > before && query?.fetchStatus === "idle") break;
+      }
+    });
+  }
+
+  return { state, mount, flush, settleHeld, releaseLists };
 }
