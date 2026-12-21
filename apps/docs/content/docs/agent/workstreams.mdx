@@ -13,7 +13,7 @@ A **Workstream** is a captain dedicated to one requirement or initiative. It has
 
 ## Create a Workstream
 
-Open **Workstreams → New workstream**. Choose a name and avatar. You can select a [project](/docs/workspace/projects), a device or **Cloud**, and the captain’s model and effort. Use **Add project** to set up a repository in the dialog.
+Open **Workstreams** and select **+** beside **Search** in the header to open **New workstream**. Choose a name and avatar. You can select a [project](/docs/workspace/projects), a device or **Cloud**, and the captain’s model and effort. Use **Add project** to set up a repository in the dialog.
 
 Start solo or invite collaborators. **Invited members become editors and can approve Outcome budgets.** The creator is always a member. Owners and admins can invite or remove people later. Add a goal to send it as the first message, or leave it blank and agree on the brief in chat.
 
@@ -36,7 +36,7 @@ Use `ton workstreams list` and `ton workstreams show <id>` to inspect rooms. Sen
 
 When you create a Workstream, ton618 creates and links a native Issue labeled `workstream` in the same operation. An empty room starts in **Todo**. A room created with a goal starts **In progress**. The tracking Issue covers the whole initiative, even when crew have separate Issues and PRs.
 
-On `/workstreams`, choose a view to narrow the list.
+On `/workstreams`, use **Search** in the header to find a room by title, Issue code, member name or chat group. Choose a tab to narrow the list.
 
 | View | What it shows |
 | --- | --- |
@@ -46,11 +46,17 @@ On `/workstreams`, choose a view to narrow the list.
 | **Outcomes** | Rooms with an open Outcome |
 | **All** | All rooms you can access, including finished work, excluding archived rooms |
 
-As in [Issues](/docs/agent/issues), rows group by status. Look under **In progress**, **In review** or **Done**, or check **Needs you** for a decision. Select the title to open the room, the Issue code to open its record in `/issues`, or the status icon to update it.
+Beside the tabs, use **Filter** to select statuses or show only rooms bound to Lark. Open **Display options** to toggle **Group by status** or **Show members**.
 
-**Older rooms after an upgrade.** The server adds tracking Issues to existing active rooms in batches after startup. Until a room is linked, you can still open it. Its row reflects thread activity and has no status control yet. Archived rooms become eligible when restored.
+The status groups match [Issues](/docs/agent/issues). Check **Needs you** for decisions and follow work through **In progress**, **In review** and **Done**. Select the title to open the room, the Issue code to open its record in `/issues`, or the status icon to update it.
 
-{/* Add the Workstreams list here with status groups, Issue codes and the Lark action. */}
+{/* Show Search and + in the header, the Lark button beside the tabs, status groups and Issue codes. */}
+
+### Older rooms after an upgrade
+
+After an upgrade, the server creates missing tracking Issues in batches and retries missed rooms in the background. Until the Issue appears, the row shows thread activity and has no status control.
+
+The server skips archived rooms until you restore them. It also skips private rooms with no recorded owner until ownership is restored. See [Workstream tracking](/docs/agent/issues#workstream-tracking) for what happens to existing Issues and history.
 
 ## Chat and crew
 
@@ -67,7 +73,7 @@ Open **Overview** for active [crew](/docs/agent/crew), decisions that need you a
 
 A goal in chat can be as simple as “migrate checkout.” Add an [Outcome](/docs/agent/outcomes) when you want to measure success. Set a **one-time** target to migrate all 12 clients, or run **ongoing** checks that checkout latency stays under 200 ms. You can also schedule [Automations](/docs/agent/automations) such as a weekly progress report.
 
-The Workstream owner, room editors (including invited members) and workspace admins with access to the room can approve the budget or an increase. Read-only access through the workspace alone does not grant approval rights.
+Creating a Workstream does not authorize Outcome spending. The Workstream owner, room editors (including invited members) and workspace admins with access to the room can approve the budget or an increase. Read-only access through the workspace alone does not grant approval rights.
 
 ## Shared Drive context
 
@@ -75,7 +81,7 @@ Keep plans, reports and screenshots in the Workstream’s [Drive](/docs/workspac
 
 ## Connect one Lark group
 
-Open the Lark icon at the top right of **Workstreams** and connect a workspace bot. Add it to an existing Lark or Feishu group. In the group list, choose **Bind to…** and select the Workstream. Each Workstream can bind to one group, and a group can belong to only one Workstream.
+On **Workstreams**, select the Lark icon beside the tabs and connect a workspace bot. Add it to an existing Lark or Feishu group. In the group list, choose **Bind to…** and select the Workstream. Each Workstream can bind to one group, and a group can belong to only one Workstream.
 
 In the bound group the captain responds only when someone @mentions the bot. Messages received through the binding carry the Lark mark and the **from Lark** label in the Workstream room, and replies go back to that same group. Invite collaborators separately in ton618. Binding a group leaves room membership unchanged.
 

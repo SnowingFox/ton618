@@ -10,9 +10,13 @@ When you (or a captain) say "issue" in ton618, it means these. GitHub Issues com
 
 ## Workstream tracking
 
-Creating a [Workstream](/docs/agent/workstreams#track-a-workstream) automatically creates a native Issue labeled `workstream`, even if you start solo. Its status appears on `/workstreams`. Select its code to open the same record, comments and activity in `/issues`. Older rooms receive their Issues in the background after an upgrade.
+Creating a [Workstream](/docs/agent/workstreams#track-a-workstream) automatically creates a native Issue labeled `workstream`, even if you start solo. Its status appears on `/workstreams`. Select its code to open the same record, comments and activity in `/issues`.
 
 A migration might have one tracking Issue and separate crew Issues for the client changes and rollback tests. The Issue for a crew PR can be `in_review` while the migration is still `in_progress`. A [Flow](/docs/cli/flows) shows which steps depend on each other. An optional [Outcome](/docs/agent/outcomes) shows whether the migration met its target.
+
+For [older rooms](/docs/agent/workstreams#older-rooms-after-an-upgrade), the server creates a new tracking Issue in the background. Existing Issues keep their labels and links. Adding the `workstream` label or linking an Issue to the room does not make it the tracking Issue.
+
+Removing a project leaves the Workstream and its tracking history intact. Permanently deleting a private Workstream moves its Issue history into a private archive that does not appear in the Issues or Workstreams lists.
 
 ## Codes
 
@@ -84,9 +88,13 @@ Every change is recorded: created, status, priority, assignee, title, descriptio
 
 ## The Issues page
 
-`/issues` lists issues grouped by status (toggle *Group by status*), with scopes **For you**, **Assigned to me**, **Created by me**, **Mentioned** and **All**, and filters for status, priority and label. Open an issue in the workspace panel to review its links and history, comment or edit fields you have permission to change.
+On `/issues`, select **+** beside **Search** in the header to open **New issue**. You can also press `C` when you’re outside an editor or input field. Enter a title. The description, project, status and priority are optional. Select **Create issue** or press `Cmd+Enter` or `Ctrl+Enter` to submit.
 
-{/* Refresh this view with a Workstream tracking Issue alongside crew Issues. */}
+Use **Search** to find an Issue by code, title, label or pending question. Switch between **For you**, **Assigned to me**, **Created by me**, **Mentioned** and **All**. Beside the tabs, **Filter** narrows the list by status, priority or label. **Display options** lets you group by status and show sub-issues.
+
+Open an Issue in the workspace panel to review its links and history, comment or edit fields you have permission to change.
+
+{/* Show the header controls, scope tabs and a Workstream tracking Issue alongside crew Issues. */}
 <Screenshot src="issues.webp" alt="The Issues page: For you, grouped into Needs you, In progress and In review, with sub-issue progress and the captain on each" />
 
 ## Importing from GitHub
