@@ -6,6 +6,7 @@ import {
   type ThreadStreamState,
   type ThreadStreamStore,
 } from "./thread-stream-state";
+import { confirmLocalSend, dropLocalSend, registerLocalSend } from "./local-send-registry";
 import { hydrateThreadState, snapshotCarryOver } from "./thread-stream-hydration";
 import { prependHistoryToState, withoutTurns } from "./thread-stream-history";
 import { reduceThreadEvent } from "./thread-stream-reducer";
@@ -106,12 +107,9 @@ function mergeReplacedOptimisticTurn(
     realTurn.attachments && realTurn.attachments.length > 0
       ? realTurn.attachments
       : existingReal?.attachments ?? opt?.attachments;
-  // The send this turn confirms: its optimistic id, so the row keeps its identity (TON-335).
-  const clientSendId = existingReal?.clientSendId ?? opt?.clientSendId ?? opt?.id;
   if (!existingReal) {
     return {
       ...realTurn,
-      clientSendId,
       // The send response may not carry the sender; keep the one the optimistic
       // bubble already had (workstreams draw it, TON-228).
       senderUserId: realTurn.senderUserId ?? opt?.senderUserId,
@@ -123,7 +121,6 @@ function mergeReplacedOptimisticTurn(
   const status = mergeTurnStatus(existingReal.status, realTurn.status);
   return {
     ...existingReal,
-    clientSendId,
     // Backfill non-terminal metadata from POST /turns without downgrading terminal
     // status or wiping WS-populated fields (TON-293).
     turnIndex: realTurn.turnIndex ?? existingReal.turnIndex,
@@ -273,6 +270,7 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
 
   addOptimisticTurn: (threadId, turn) =>
     set((store) => {
+      registerLocalSend(threadId, turn.id, turn.userMessage);
       const prev =
         store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
       const exists = turn.id in prev.turnsById;
@@ -298,6 +296,7 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
 
   removeOptimisticTurn: (threadId, tempId, restoreActiveTurnId) =>
     set((store) => {
+      dropLocalSend(tempId);
       const prev = store.threads[threadId];
       if (!prev || !(tempId in prev.turnsById)) return store;
       const nextTurns = { ...prev.turnsById };
@@ -334,6 +333,8 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
     set((store) => {
       const prev =
         store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
+      // The reply names the pair; the send keeps its row only if that row is still the one shown.
+      confirmLocalSend(tempId, realTurn.id, tempId in prev.turnsById, realTurn.id in prev.turnsById);
       const opt = prev.turnsById[tempId];
       const nextTurns = { ...prev.turnsById };
       delete nextTurns[tempId];

@@ -849,12 +849,6 @@ export interface TurnRecord {
   intent?: TurnIntent;
   /** Earlier message in the same thread this turn replies to (TON-316). */
   replyTo?: TurnReplyRef;
-  /**
-   * Client only, never sent or stored by the server: the id of the optimistic send this turn
-   * confirms (its temporary turn id). It survives the optimistic → real swap so the transcript
-   * keeps one row (and its entrance) per send (TON-335).
-   */
-  clientSendId?: string;
   harness: HarnessId;
   modelKey: string;
   routeId: string;

@@ -1,4 +1,5 @@
 import type { WSConnectionStatus } from "../api/ws-client";
+import { claimLocalSendByMatch } from "./local-send-registry";
 import type {
   ApprovalBlock,
   ChatBlock,
@@ -184,9 +185,7 @@ export function hydrateThreadState(
 
   for (const turn of incomingTurns) {
     const prevTurn = existing?.turnsById[turn.id];
-    // The client-only send id never comes back from the server: keep it across refetches (TON-335).
-    const withSend = prevTurn?.clientSendId && !turn.clientSendId ? { ...turn, clientSendId: prevTurn.clientSendId } : turn;
-    turnsById[turn.id] = isTurnUnchanged(prevTurn, withSend) ? prevTurn! : withSend;
+    turnsById[turn.id] = isTurnUnchanged(prevTurn, turn) ? prevTurn! : turn;
     turnOrder.push(turn.id);
     if (turn.status === "running" || turn.status === "queued") {
       activeTurnId = turn.id;
@@ -209,6 +208,21 @@ export function hydrateThreadState(
     }
   } else if (detail.liveActive === false) {
     activeTurnId = null;
+  }
+
+  // A detail that already holds this tab's pending send (it arrived before the HTTP reply) keeps
+  // the send's row, but only on an unambiguous match (TON-335).
+  if (existing) {
+    const shown = existing.turnOrder.filter((id) => id.startsWith("optimistic-"));
+    for (const id of shown) {
+      const opt = existing.turnsById[id];
+      if (!opt) continue;
+      const landedAs = turnOrder.find((tid) => {
+        const t = turnsById[tid];
+        return t && !existing.turnsById[tid] && t.userMessage === opt.userMessage && t.startedAt >= opt.startedAt;
+      });
+      if (landedAs) claimLocalSendByMatch(detail.thread.id, landedAs, opt.userMessage, shown);
+    }
   }
 
   // Keep any in-flight optimistic turn across background REST refetches until

@@ -1,11 +1,6 @@
 import * as React from "react";
 import { ArrowDown } from "lucide-react";
-import type {
-  ChatBlock,
-  Thread,
-  ThreadStreamState,
-  TurnRecord,
-} from "@ton618/core";
+import { localSendIdFor, type ChatBlock, type Thread, type ThreadStreamState, type TurnRecord } from "@ton618/core";
 import { Pressable, cn, DotGridLoader } from "@ton618/ui";
 import {
   SCROLL_KEYS,
@@ -838,8 +833,8 @@ export function TranscriptList({
                 const isSetupTurn = turn.id === setupTurnId;
                 return (
                   <TranscriptTurnRow
-                    // One row per send: the confirmed turn keeps the optimistic row (TON-335)
-                    key={turn.clientSendId ?? turn.id}
+                    // One row per send made in this tab: the confirmed turn keeps the optimistic row (TON-335)
+                    key={localSendIdFor(turn.id) ?? turn.id}
                     threadId={threadId}
                     targetId={targetId}
                     isCloud={isCloud}

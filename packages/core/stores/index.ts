@@ -1,4 +1,5 @@
 export * from "./composer-store";
+export { localSendIdFor, resetLocalSends, sendAgeMs } from "./local-send-registry";
 export * from "./shell-store";
 export * from "./theme-store";
 export * from "./thread-interaction-store";

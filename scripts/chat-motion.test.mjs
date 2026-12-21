@@ -103,6 +103,180 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
     }
   });
 
+  test("M1a: completed history never re-enters on remount, snapshot restore or another tab", async () => {
+    const page = await mountChat(browser, { script, css });
+    try {
+      // Send, confirm, complete: a normal local send.
+      await page.evaluate((t) => window.fixture.addOptimistic(t), running("optimistic-a", "Ship it", { startedAt: iso(0) }));
+      await page.evaluate((real) => window.fixture.replaceOptimistic("optimistic-a", real), running("real-a", "Ship it", { startedAt: iso(0) }));
+      await page.evaluate(
+        ([turns, blocks]) => window.fixture.hydrate(turns, blocks),
+        [[turn("real-a", "Ship it", { startedAt: iso(0), completedAt: iso(0) })], [text("real-a", 1, "Shipped.")]],
+      );
+      await page.waitForTimeout(400);
+      // The persisted snapshot carries no local send identity.
+      const snap = await page.evaluate(() => window.fixture.snapshot());
+      expect(snap).not.toContain("optimistic-a");
+      // 1. Remount the transcript after 2.1s: the old row paints settled, no entrance.
+      await page.evaluate(() => window.fixture.mount(false));
+      await page.waitForTimeout(2100);
+      await page.evaluate(() => window.fixture.mount(true));
+      await page.locator('[data-transcript-turn="real-a"]').waitFor();
+      expect(await enteringRows(page)).toEqual([]);
+      // 2. A fresh tab / reload restoring the snapshot: no entrance either.
+      await page.evaluate((json) => {
+        window.fixture.freshTab();
+        window.fixture.restore(json);
+      }, snap);
+      await page.locator('[data-transcript-turn="real-a"]').waitFor();
+      await page.waitForTimeout(20);
+      expect(await enteringRows(page)).toEqual([]);
+
+      // 3. Persist through the real IndexedDB cache, then open a second tab on the same origin.
+      await page.evaluate(() => window.fixture.persist());
+      const tab = await page.context().newPage();
+      try {
+        await tab.goto("https://fixture.invalid/");
+        await tab.waitForFunction(() => Boolean(window.fixture));
+        expect(await tab.evaluate(() => window.fixture.loadPersisted())).toBe(true);
+        await tab.locator('[data-transcript-turn="real-a"]').waitFor();
+        await tab.waitForTimeout(20);
+        expect(await enteringRows(tab)).toEqual([]);
+      } finally {
+        await tab.close();
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("L2: another turn starting while my send is pending never takes my row; ambiguous pairs never transfer", async () => {
+    const page = await mountChat(browser, { script, css });
+    try {
+      // My send A is pending; a same-user turn B (another tab) starts with different text.
+      await page.evaluate((t) => window.fixture.addOptimistic(t), running("optimistic-a", "Mine", { startedAt: iso(0) }));
+      await page.waitForTimeout(20);
+      await page.evaluate(() => {
+        window.__aNode = document.querySelector('[data-transcript-turn="optimistic-a"]');
+      });
+      await page.evaluate(() =>
+        window.fixture.event({ type: "turn_started", turnId: "turn-b", userMessage: "From another tab", senderUserId: "u-me", startedAt: new Date().toISOString() }),
+      );
+      await page.locator('[data-transcript-turn="turn-b"]').waitFor();
+      // B is a new row (A's node is not reused for it) and does not play A's entrance.
+      expect(await page.evaluate(() => window.__aNode?.getAttribute("data-transcript-turn") === "turn-b" && window.__aNode.isConnected)).toBe(false);
+      expect((await enteringRows(page)).includes("turn-b")).toBe(false);
+
+      // Detail-first: send C, the active detail lands before the HTTP reply. C keeps its row.
+      await page.waitForTimeout(400);
+      await page.evaluate((t) => window.fixture.addOptimistic(t), running("optimistic-c", "Third", { startedAt: iso(0) }));
+      await page.waitForTimeout(20);
+      await page.evaluate(() => {
+        window.__cNode = document.querySelector('[data-transcript-turn="optimistic-c"] [data-slot="chat-send-enter"]');
+      });
+      await page.evaluate(
+        ([turns, blocks]) => window.fixture.hydrate(turns, blocks, "real-c"),
+        [[turn("turn-b", "From another tab"), running("real-c", "Third", { startedAt: iso(-50) })], []],
+      );
+      await page.evaluate((real) => window.fixture.replaceOptimistic("optimistic-c", real), running("real-c", "Third", { startedAt: iso(-50) }));
+      await page.locator('[data-transcript-turn="real-c"]').waitFor();
+      expect(await page.evaluate(() => window.__cNode?.isConnected && window.__cNode.closest("[data-transcript-turn]")?.getAttribute("data-transcript-turn"))).toBe("real-c");
+    } finally {
+      await page.close();
+    }
+  });
+
+  for (const [label, resize] of [
+    ["a second delta mid-handoff", false],
+    ["a resize mid-handoff", true],
+  ]) {
+    test(`M2a: the live slot follows the reply (${label}): never clipped, no big one-frame jump`, async () => {
+      const window = {};
+      const page = await mountChat(browser, { script, css, width: 390, height: 844 });
+      try {
+        await page.evaluate(
+          ([turns, blocks]) => window.fixture.hydrate(turns, blocks, "lv"),
+          [[running("lv", "Check")], [shell("lv", 1, "bun test", "running")]],
+        );
+        await page.locator('[data-slot="chat-working-summary"]').waitFor();
+        await page.evaluate(() => {
+          window.__s = [];
+          const tick = () => {
+            const slot = document.querySelector('[data-transcript-turn="lv"] [data-slot="chat-live-slot"]');
+            const turnEl = document.querySelector('[data-transcript-turn="lv"]');
+            const answer = slot?.querySelector('[data-slot="chat-answer"]');
+            window.__s.push({
+              turn: turnEl.getBoundingClientRect().height,
+              clipped: answer && !slot.querySelector("[data-live-slot-ghost]") ? Math.max(0, answer.getBoundingClientRect().bottom - slot.getBoundingClientRect().bottom) : 0,
+            });
+            if (window.__s.length < 60) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+        if (resize) {
+          // The reviewer's case: a long answer, then a breakpoint change before the swap ends.
+          await page.evaluate(() => {
+            window.fixture.event({ type: "tool_call_completed", turnId: "lv", callId: "c-lv-1", output: "ok" });
+            window.fixture.event({ type: "text_delta", turnId: "lv", blockId: "final", delta: "Everything checks out. The storage fixes are isolated per test, the fixtures stay where the docs link to them, both suites pass with the race detector on, and the screenshots are in Drive for review before we merge #195 into main." });
+            window.fixture.event({ type: "turn_completed", turnId: "lv", completedAt: new Date().toISOString() });
+          });
+          await page.waitForTimeout(70);
+          await page.setViewportSize({ width: 850, height: 844 });
+          // Two frames after the resize the slot must already fit the rewrapped reply.
+          window.__fitAfterResize = await page.evaluate(
+            () =>
+              new Promise((resolve) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => {
+                    const slot = document.querySelector('[data-transcript-turn="lv"] [data-slot="chat-live-slot"]');
+                    resolve({ slot: slot.getBoundingClientRect().height, inner: slot.firstElementChild.getBoundingClientRect().height });
+                  }),
+                ),
+              ),
+          );
+        } else {
+          await page.evaluate(() => {
+            window.fixture.event({ type: "tool_call_completed", turnId: "lv", callId: "c-lv-1", output: "ok" });
+            window.fixture.event({ type: "text_delta", turnId: "lv", blockId: "final", delta: "Yes." });
+          });
+          await page.waitForTimeout(46);
+          await page.evaluate(() =>
+            window.fixture.event({ type: "text_delta", turnId: "lv", blockId: "final", delta: " The storage fixes are isolated per test, the fixtures stay where the docs link to them, both suites pass with the race detector on, and the screenshots are in Drive for review before we merge." }),
+          );
+        }
+        await page.waitForFunction(() => window.__s.length >= 60, null, { timeout: 4000 });
+        await page.waitForTimeout(200);
+        const s = await page.evaluate(() => window.__s);
+        const end = s.at(-1).turn;
+        // Settled: the slot holds the whole reply.
+        const finalClip = await page.evaluate(() => {
+          const slot = document.querySelector('[data-transcript-turn="lv"] [data-slot="chat-live-slot"]');
+          const a = slot.querySelector('[data-slot="chat-answer"]');
+          return Math.max(0, a.getBoundingClientRect().bottom - slot.getBoundingClientRect().bottom);
+        });
+        expect(finalClip).toBeLessThan(1);
+        // While growing at a fixed width the slot never hides more than a sliver of the reply.
+        if (!resize) expect(Math.max(...s.map((x) => x.clipped))).toBeLessThan(60);
+        // No single frame jumps by more than half of the total change (the reviewer saw 108px/77px).
+        const steps = s.slice(1).map((x, i) => Math.abs(x.turn - s[i].turn));
+        const total = Math.abs(end - s[0].turn);
+        if (!resize) expect(Math.max(...steps)).toBeLessThan(Math.max(40, total / 2));
+        // A resize settles to the new geometry at once: right after it the slot already fits the
+        // rewrapped reply (no stale height animation that later snaps by tens of px).
+        if (resize) {
+          const fit = window.__fitAfterResize;
+          expect(Math.abs(fit.slot - fit.inner)).toBeLessThan(1);
+          const running = await page.evaluate(() =>
+            document.querySelector('[data-transcript-turn="lv"] [data-slot="chat-live-slot"]').getAnimations().filter((a) => a.playState === "running").length,
+          );
+          expect(running).toBe(0);
+        }
+      } finally {
+        await page.close();
+      }
+    });
+  }
+
   for (const [label, width, expand] of [
     ["collapsed at 1440", 1440, false],
     ["expanded at 390", 390, true],

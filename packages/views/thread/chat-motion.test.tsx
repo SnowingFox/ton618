@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { TooltipProvider } from "@ton618/ui";
 import { ChatAnswerBubble } from "../workstreams/chat-presentation";
 import { ChatLiveSlot } from "./chat-live-slot";
-import { ChatSendEnter, SEND_ENTER_MS, claimSendEntrance } from "./chat-send-enter";
+import { ChatSendEnter, SEND_ENTER_MS, sendEntranceElapsed } from "./chat-send-enter";
 
 /*
  * TON-335 motion: Working hands over to the reply, a streaming bubble eases its size, a sent
@@ -69,12 +69,12 @@ describe("send entrance", () => {
     expect(sent).toContain("<p>hello</p>");
   });
 
-  test("each send id gets its own entrance, resumable once, then over", () => {
-    expect(claimSendEntrance("s-a", 1_000)).toBe(0);
+  test("only a send this tab just made may enter; history and old sends never do", () => {
+    expect(sendEntranceElapsed(undefined)).toBeNull();
+    expect(sendEntranceElapsed(0)).toBe(0);
     // The confirmed turn remounting 40ms later resumes the same entrance.
-    expect(claimSendEntrance("s-a", 1_040)).toBe(40);
-    // An identical message is a different send: it starts its own entrance.
-    expect(claimSendEntrance("s-b", 1_255)).toBe(0);
-    expect(claimSendEntrance("s-a", 1_000 + SEND_ENTER_MS + 1)).toBeNull();
+    expect(sendEntranceElapsed(40)).toBe(40);
+    expect(sendEntranceElapsed(SEND_ENTER_MS)).toBeNull();
+    expect(sendEntranceElapsed(2_100)).toBeNull();
   });
 });

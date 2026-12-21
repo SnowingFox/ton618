@@ -42,9 +42,13 @@ export async function buildAppCss() {
 }
 
 export async function mountChat(browser, { script, css, width = 1440, height = 900, reducedMotion = "no-preference" }) {
-  const page = await browser.newPage({ viewport: { width, height }, reducedMotion });
+  // One context per mount, so a second tab shares this origin's IndexedDB and mocked routes.
+  const context = await browser.newContext({ viewport: { width, height }, reducedMotion });
+  const page = await context.newPage();
   page.setDefaultTimeout(4000);
-  await page.route("**/*", async (route) => {
+  // Closing the page closes its context (and any second tab); a context already gone is fine.
+  page.on("close", () => void context.close().catch(() => undefined));
+  await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/") {
       return route.fulfill({

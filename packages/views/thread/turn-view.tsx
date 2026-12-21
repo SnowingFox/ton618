@@ -1,6 +1,6 @@
 import * as React from "react";
 import {
-  isOptimisticTurnId,
+  localSendIdFor,
   useApi,
   useComposerStore,
   useEditTurn,
@@ -679,8 +679,8 @@ export const TurnView = React.memo(function TurnView({
       onOpenDrivePath={handleOpenDrivePath}
     />
   );
-  // Only the viewer's own new send enters, keyed by its client send id (never by text, TON-335).
-  const sendEnterKey = turn.clientSendId ?? (isOptimisticTurnId(turn.id) ? turn.id : undefined);
+  // Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335).
+  const sendEnterKey = localSendIdFor(turn.id);
 
   return (
     <article

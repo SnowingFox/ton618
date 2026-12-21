@@ -8,7 +8,10 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import {
   CoreProvider,
+  buildThreadSnapshot,
   createDefaultQueryClient,
+  createIndexedDbSnapshotCache,
+  resetLocalSends,
   useThreadStreamStore,
   type ChatBlock,
   type ThreadDetail,
@@ -47,8 +50,13 @@ const room: ChatRoom = {
   captain: { id: THREAD, name: "Atlas" },
 };
 
-function Transcript(): React.JSX.Element {
+let setMounted: (on: boolean) => void = () => undefined;
+
+function Transcript(): React.JSX.Element | null {
+  const [mounted, setOn] = React.useState(true);
+  setMounted = setOn;
   const stream = useThreadStreamStore((s) => s.threads[THREAD]);
+  if (!mounted) return null;
   return (
     <ChatRoomContext.Provider value={room}>
       <div data-slot="conversation-column" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
@@ -82,6 +90,16 @@ declare global {
       replaceOptimistic: (tempId: string, real: TurnRecord) => void;
       event: (event: Record<string, unknown>) => void;
       state: () => unknown;
+      /** The disk snapshot the app would persist for the thread right now (JSON round trip). */
+      snapshot: () => string | null;
+      /** Restore a snapshot the way a cold load does (as if from IndexedDB). */
+      restore: (json: string) => void;
+      /** A different tab/page load: no in-memory sends, an empty store. */
+      freshTab: () => void;
+      mount: (on: boolean) => void;
+      /** Persist the thread through the real IndexedDB snapshot cache, then read it back. */
+      persist: () => Promise<void>;
+      loadPersisted: () => Promise<boolean>;
     };
   }
 }
@@ -92,6 +110,28 @@ window.fixture = {
   replaceOptimistic: (tempId, real) => store().replaceOptimisticTurn(THREAD, tempId, real),
   event: (event) => store().applyEvent(THREAD, ++seq + 10_000, new Date().toISOString(), event as never),
   state: () => store().threads[THREAD],
+  snapshot: () => {
+    const state = store().threads[THREAD];
+    if (!state) return null;
+    const snap = buildThreadSnapshot(state, detail(state.turnOrder.map((id) => state.turnsById[id]!), state.blockOrder.map((id) => state.blocksById[id]!)));
+    return snap ? JSON.stringify(snap) : null;
+  },
+  restore: (json) => store().hydrate(THREAD, JSON.parse(json) as ThreadDetail, { fromSnapshot: true }),
+  freshTab: () => {
+    resetLocalSends();
+    store().clearThread(THREAD);
+  },
+  mount: (on) => setMounted(on),
+  persist: async () => {
+    const json = window.fixture.snapshot();
+    if (json) await createIndexedDbSnapshotCache()?.put("u-me:team", THREAD, JSON.parse(json) as ThreadDetail, 0);
+  },
+  loadPersisted: async () => {
+    const hit = await createIndexedDbSnapshotCache()?.get("u-me:team", THREAD);
+    if (!hit) return false;
+    store().hydrate(THREAD, hit.detail, { fromSnapshot: true });
+    return true;
+  },
 };
 
 createRoot(document.getElementById("root")!).render(

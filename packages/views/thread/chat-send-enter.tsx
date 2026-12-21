@@ -1,31 +1,19 @@
 import * as React from "react";
+import { sendAgeMs } from "@ton618/core";
 import { MOTION_EASE_CSS, prefersReducedMotion } from "@ton618/ui";
 
 /** Length of the send entrance (ms): inside the 180–220ms the composer and rows use. */
 export const SEND_ENTER_MS = 200;
 
-/*
- * When each send's entrance started, by its client send id (the optimistic turn or steer id).
- * The optimistic row and the confirmed turn share that id, so a remount during the swap resumes
- * the same entrance instead of restarting it. Two sends never share an id, even with equal text,
- * and history (no send id) never enters (TON-335).
+/**
+ * How far into its entrance a send is, from when this tab sent it (in memory only, TON-335).
+ * Null once over, and always null for anything this tab did not just send: history, a restored
+ * snapshot, a reload or another tab never animate. The optimistic row and its confirmed turn
+ * share the send, so a remount during the swap resumes instead of restarting.
  */
-const starts = new Map<string, number>();
-
-function prune(now: number): void {
-  for (const [key, at] of starts) if (now - at > 2_000) starts.delete(key);
-}
-
-/** Starts (or resumes) a send's entrance; returns ms already elapsed, or null once it is over. */
-export function claimSendEntrance(sendId: string, now: number): number | null {
-  prune(now);
-  const started = starts.get(sendId);
-  if (started === undefined) {
-    starts.set(sendId, now);
-    return 0;
-  }
-  const elapsed = now - started;
-  return elapsed < SEND_ENTER_MS ? elapsed : null;
+export function sendEntranceElapsed(ageMs: number | undefined): number | null {
+  if (ageMs === undefined || ageMs < 0 || ageMs >= SEND_ENTER_MS) return null;
+  return ageMs;
 }
 
 /**
@@ -49,7 +37,7 @@ export function ChatSendEnter({
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!enterKey || !el || typeof el.animate !== "function" || prefersReducedMotion()) return;
-    const elapsed = claimSendEntrance(enterKey, performance.now());
+    const elapsed = sendEntranceElapsed(sendAgeMs(enterKey));
     if (elapsed === null) return;
     const timing: KeyframeAnimationOptions = { duration: SEND_ENTER_MS, delay: -elapsed, easing: MOTION_EASE_CSS };
     el.style.overflow = "hidden";
