@@ -27,6 +27,7 @@ import {
   DriveQuotaFooter,
   type DriveViewMode,
 } from "./drive-browser-views";
+import { PanelScrollArea } from "../workspace-panel/panel-scroll-area";
 import { DriveFilePreviewPane } from "./drive-file-preview";
 import {
   OWNER_UPLOADS_DIR,
@@ -361,7 +362,7 @@ export function CaptainDriveTab({
           />
 
           {/* Main browser area */}
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <PanelScrollArea>
             <DriveBrowserBody
               captainId={captainId}
               viewMode={viewMode}
@@ -388,7 +389,7 @@ export function CaptainDriveTab({
               onMove={openMoveDialog}
               onDelete={handleDeleteEntry}
             />
-          </div>
+          </PanelScrollArea>
 
           {/* Quiet quota footer — fixed height, one line, bar only above 50% */}
           <DriveQuotaFooter

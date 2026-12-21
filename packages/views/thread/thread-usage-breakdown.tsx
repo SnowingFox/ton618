@@ -1,6 +1,8 @@
 import * as React from "react";
 import { Pressable, Skeleton, cn, ModelName } from "@ton618/ui";
 import { formatTokens } from "../common/format";
+import { ShowMoreButton } from "../common/show-more-button";
+import { nextShowMoreLimit, showMoreWindow } from "../common/show-more-paging";
 import {
   formatCompactCost,
   formatModelDisplayName,
@@ -10,6 +12,9 @@ import {
 
 export type UsageTab = "breakdown" | "secondary";
 export type DistributionKey = "cached" | "input" | "cacheWrite" | "output";
+
+/** Rows in the first page of the Crew / Subagents list; "Show N more" reveals the next page. */
+export const USAGE_MEMBERS_PAGE_SIZE = 20;
 
 export interface MemberUsageRow {
   id: string;
@@ -77,6 +82,14 @@ export function ThreadUsageBreakdown({
   const anyModelCost = models.some((m) => m.costUsd > 0);
   const anyMemberCost = memberRows.some((r) => (r.costUsd ?? 0) > 0);
   const maxMemberTokens = Math.max(1, ...memberRows.map((r) => Math.max(0, r.totalTokens)));
+  // Paging restarts when the list changes (another thread, crew reloaded); the popover keeps
+  // its fixed-height scroll box, so revealing more rows never grows it.
+  const membersKey = `${memberRows.length}:${memberRows[0]?.id ?? ""}`;
+  const [membersPaging, setMembersPaging] = React.useState<{ key: string; limit?: number }>({
+    key: membersKey,
+  });
+  const membersLimit = membersPaging.key === membersKey ? membersPaging.limit : undefined;
+  const members = showMoreWindow(memberRows, membersLimit, USAGE_MEMBERS_PAGE_SIZE);
 
   return (
     <>
@@ -266,9 +279,9 @@ export function ThreadUsageBreakdown({
       ) : (
         <div
           data-slot="thread-usage-members"
-          className="mt-2.5 flex max-h-[260px] flex-col gap-0.5 overflow-y-auto"
+          className="mt-2.5 flex max-h-[260px] flex-col gap-0.5 overflow-y-auto overscroll-contain"
         >
-          {memberRows.map((row) => {
+          {members.visible.map((row) => {
             const barPct =
               row.totalTokens > 0
                 ? Math.max(4, Math.min(100, (row.totalTokens / maxMemberTokens) * 100))
@@ -334,6 +347,20 @@ export function ThreadUsageBreakdown({
               </div>
             );
           })}
+
+          {members.nextCount > 0 && (
+            <ShowMoreButton
+              data-slot="thread-usage-members-show-more"
+              count={members.nextCount}
+              className="shrink-0 text-[12px] hover:bg-popover-hover"
+              onClick={() =>
+                setMembersPaging({
+                  key: membersKey,
+                  limit: nextShowMoreLimit(membersLimit, memberRows.length, USAGE_MEMBERS_PAGE_SIZE),
+                })
+              }
+            />
+          )}
 
           {isCaptain && crewLoading && (
             <div data-slot="thread-usage-crew-skeleton" aria-hidden="true" className="flex flex-col gap-1 pt-0.5">

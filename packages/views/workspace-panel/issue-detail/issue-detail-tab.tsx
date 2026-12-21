@@ -45,6 +45,7 @@ import { IssueDetailSkeleton } from "./issue-detail-skeleton";
 import { IssueProperties, useIssuePatch } from "./issue-properties";
 import { IssueSubIssues } from "./issue-sub-issues";
 import { IssueWorkstreamSection } from "./issue-workstream-section";
+import { PanelScrollArea } from "../panel-scroll-area";
 
 export interface IssueDetailTabProps {
   issueIdOrCode: string;
@@ -162,9 +163,9 @@ export function IssueDetailTab({
 
   if (!detail || !issue) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <PanelScrollArea>
         <IssueDetailSkeleton />
-      </div>
+      </PanelScrollArea>
     );
   }
 
@@ -193,7 +194,7 @@ export function IssueDetailTab({
 
   return (
     <div data-slot="issue-detail-tab" data-issue-code={issue.code} className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <PanelScrollArea>
         <div className="flex flex-col gap-4 px-4 pt-3 pb-6">
           {/* Owner · assignee · more */}
           <div className="flex h-7 items-center justify-end gap-1">
@@ -350,7 +351,7 @@ export function IssueDetailTab({
             crew={crew}
           />
         </div>
-      </div>
+      </PanelScrollArea>
 
       <IssueCommentComposer issue={issue} bots={bots} crew={crew} />
     </div>

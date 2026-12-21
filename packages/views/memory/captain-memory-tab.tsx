@@ -8,6 +8,7 @@ import {
   type CaptainMemory,
 } from "@ton618/core";
 import { Button, Input, Skeleton, cn, toast } from "@ton618/ui";
+import { PanelScrollArea } from "../workspace-panel/panel-scroll-area";
 import { MemoryEntryForm, type MemoryFormValues } from "./memory-entry-form";
 import { MemoryEntryRow } from "./memory-entry-row";
 import { filterMemories, groupMemoriesByKind } from "./memory-model";
@@ -233,7 +234,7 @@ export function CaptainMemoryTab({
       </div>
 
       {/* Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+      <PanelScrollArea contentClassName="px-3 py-3">
         <div className="flex flex-col gap-3">
           {adding && canEdit && (
             <MemoryEntryForm
@@ -337,7 +338,7 @@ export function CaptainMemoryTab({
             </div>
           )}
         </div>
-      </div>
+      </PanelScrollArea>
     </div>
   );
 }

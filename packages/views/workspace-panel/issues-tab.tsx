@@ -1,12 +1,5 @@
 import * as React from "react";
-import {
-  Check,
-  ListFilter,
-  Plus,
-  Search,
-  SlidersHorizontal,
-  X,
-} from "lucide-react";
+import { Check, ListFilter, Search, SlidersHorizontal, X } from "lucide-react";
 import {
   useCaptainCrew,
   useCaptains,
@@ -18,12 +11,16 @@ import {
   type Thread,
 } from "@ton618/core";
 import {
-  Pressable, Popover,
+  Input,
+  Pressable,
+  Popover,
   PopoverContent,
   PopoverTrigger,
   Switch,
   cn,
 } from "@ton618/ui";
+import { ShowMoreButton } from "../common/show-more-button";
+import { nextShowMoreLimit, showMoreWindow } from "../common/show-more-paging";
 import {
   ISSUE_PRIORITY_LABEL,
   ISSUE_PRIORITY_ORDER,
@@ -36,7 +33,6 @@ import {
   normalizeIssuePriority,
   splitIssueTree,
 } from "./issue-model";
-import { GitHubImportPopover, InlineIssueComposer } from "./issue-composer";
 import {
   CollapsibleGroup,
   IssueStatusIcon,
@@ -110,6 +106,13 @@ export function useBotIdentity(
   }, [isBot, threadId, thread?.title, thread?.captainAvatar]);
 }
 
+/** Rows per page in the Issues tab: each status group (or the flat list) shows this many, then "Show N more". */
+export const ISSUES_TAB_PAGE_SIZE = 30;
+
+/** Paging key for the flat (ungrouped) list. */
+const FLAT_PAGE = "flat";
+type PageKey = IssueStatus | typeof FLAT_PAGE;
+
 const CHIP =
   "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-caption font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/25";
 
@@ -126,7 +129,6 @@ export function IssuesTab({
   const [filters, setFilters] = React.useState<IssueFilters>(EMPTY_FILTERS);
   const [groupByStatus, setGroupByStatus] = React.useState(true);
   const [showSubIssues, setShowSubIssues] = React.useState(false);
-  const [composerOpen, setComposerOpen] = React.useState(false);
   const [collapsed, setCollapsed] = React.useState<Set<IssueStatus>>(
     () => new Set(ISSUE_STATUS_ORDER.filter(isStatusCollapsedByDefault)),
   );
@@ -198,6 +200,28 @@ export function IssuesTab({
 
   const groups = React.useMemo(() => groupIssues(visible), [visible]);
 
+  // Paging restarts from the first page whenever the list itself changes shape (scope, search,
+  // filters, display options); "Show more" only grows the group it belongs to.
+  const pagingKey = JSON.stringify([
+    threadId,
+    scope,
+    search.trim().toLowerCase(),
+    [...filters.statuses],
+    [...filters.priorities],
+    [...filters.labels],
+    showSubIssues,
+    groupByStatus,
+  ]);
+  const [paging, setPaging] = React.useState<{ key: string; limits: Partial<Record<PageKey, number>> }>(
+    () => ({ key: pagingKey, limits: {} }),
+  );
+  const limits = paging.key === pagingKey ? paging.limits : {};
+  const showMore = (page: PageKey, total: number) =>
+    setPaging({
+      key: pagingKey,
+      limits: { ...limits, [page]: nextShowMoreLimit(limits[page], total, ISSUES_TAB_PAGE_SIZE) },
+    });
+
   const rowCtx: IssueRowContext = React.useMemo(
     () => ({ bot, botsById, crew: crewLookup, onOpenIssue }),
     [bot, botsById, crewLookup, onOpenIssue],
@@ -210,16 +234,30 @@ export function IssuesTab({
 
   const toggleGroup = (st: IssueStatus) => setCollapsed((prev) => toggleIn(prev, st));
 
-  const renderRows = (list: readonly Issue[]) =>
-    list.map((issue) => (
-      <IssueListRow
-        key={issue.id}
-        issue={issue}
-        ctx={rowCtx}
-        childrenIssues={showSubIssues ? [] : childrenByParent.get(issue.id)}
-        childrenByParent={childrenByParent}
-      />
-    ));
+  const renderRows = (list: readonly Issue[], page: PageKey) => {
+    const shown = showMoreWindow(list, limits[page], ISSUES_TAB_PAGE_SIZE);
+    return (
+      <>
+        {shown.visible.map((issue) => (
+          <IssueListRow
+            key={issue.id}
+            issue={issue}
+            ctx={rowCtx}
+            childrenIssues={showSubIssues ? [] : childrenByParent.get(issue.id)}
+            childrenByParent={childrenByParent}
+          />
+        ))}
+        {shown.nextCount > 0 && (
+          <ShowMoreButton
+            data-slot="issues-show-more"
+            data-page={page}
+            count={shown.nextCount}
+            onClick={() => showMore(page, list.length)}
+          />
+        )}
+      </>
+    );
+  };
 
   return (
     <div data-slot="workspace-issues-tab" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
@@ -291,29 +329,12 @@ export function IssuesTab({
             </label>
           </PopoverContent>
         </Popover>
-
-        <PanelIconButton
-          aria-label="New issue"
-          title="New issue"
-          active={composerOpen}
-          onClick={() => setComposerOpen((v) => !v)}
-        >
-          <Plus />
-        </PanelIconButton>
-
-        {thread?.projectId && (
-          <GitHubImportPopover
-            projectId={thread.projectId}
-            captainId={isBot ? threadId : thread.captainId}
-            triggerClassName="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-card-hover hover:text-foreground"
-          />
-        )}
       </div>
 
       {searchOpen && (
         <div className="relative flex items-center">
           <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground-3" />
-          <input
+          <Input
             autoFocus
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -325,7 +346,7 @@ export function IssuesTab({
             }}
             placeholder="Search issues…"
             aria-label="Search issues"
-            className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
+            className="h-7 border-border-1 bg-card/60 py-0 pr-6 pl-7 text-caption placeholder:text-muted-foreground-3"
           />
           {search && (
             <Pressable
@@ -338,14 +359,6 @@ export function IssuesTab({
             </Pressable>
           )}
         </div>
-      )}
-
-      {composerOpen && (
-        <InlineIssueComposer
-          projectId={thread?.projectId}
-          captainId={isBot ? threadId : thread?.captainId}
-          onCancel={() => setComposerOpen(false)}
-        />
       )}
 
       {loading ? (
@@ -375,7 +388,7 @@ export function IssuesTab({
           <p className="mt-0.5 text-micro text-muted-foreground-2">
             {narrowed
               ? "Try a different filter or search term."
-              : "Create an issue to track work and spawn crew threads from it."}
+              : "Issues the captain and crew file show up here."}
           </p>
         </div>
       ) : groupByStatus ? (
@@ -393,14 +406,14 @@ export function IssuesTab({
                   onToggle={() => toggleGroup(group.status)}
                 />
                 <CollapsibleGroup open={open}>
-                  <div className="flex flex-col pt-0.5">{renderRows(group.issues)}</div>
+                  <div className="flex flex-col pt-0.5">{renderRows(group.issues, group.status)}</div>
                 </CollapsibleGroup>
               </section>
             );
           })}
         </div>
       ) : (
-        <div className="flex flex-col">{renderRows(visible)}</div>
+        <div className="flex flex-col">{renderRows(visible, FLAT_PAGE)}</div>
       )}
     </div>
   );

@@ -45,6 +45,7 @@ import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import type { PanelAddMenuPage } from "./panel-add-menu-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PanelPRsTab } from "./panel-prs-tab";
+import { PanelScrollArea } from "./panel-scroll-area";
 import { workspacePanelTabBodyKey } from "./panel-tab-ids";
 import { SetupTab } from "./setup-tab";
 import { ShellTab } from "./shell-tab";
@@ -460,7 +461,7 @@ export function WorkspacePanel({
       >
         <div key={activeTabBodyKey} className="ton-tab-enter flex min-h-0 flex-1 flex-col overflow-hidden">
           {activeTab === "overview" && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea>
               <OverviewTab
                 threadId={threadId}
                 thread={thread}
@@ -492,11 +493,11 @@ export function WorkspacePanel({
                 }}
                 onJumpToRequest={handleJumpToRequest}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           {activeTab === "issues" && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea>
               <IssuesTab
                 threadId={threadId}
                 thread={thread}
@@ -504,18 +505,18 @@ export function WorkspacePanel({
                 onOpenIssue={handleOpenIssue}
                 onNavigateThread={onNavigateThread}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           {activeTab === "integrations" && isBot && !teamCaptain && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea>
               <IntegrationsTab
                 botId={threadId}
                 thread={thread}
                 onOpenIssue={handleOpenIssue}
                 onNavigateThread={onNavigateThread}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           {activeIssueId && (
@@ -531,7 +532,7 @@ export function WorkspacePanel({
           )}
 
           {activeTab === "outcomes" && isBot && !teamCaptain && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea>
               <OutcomesTab
                 captainId={threadId}
                 focus={outcomeFocus}
@@ -539,7 +540,7 @@ export function WorkspacePanel({
                 onNavigateThread={onNavigateThread}
                 onOpenIssue={handleOpenIssue}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           <CaptainSharedContextTabs
@@ -599,13 +600,13 @@ export function WorkspacePanel({
           )}
 
           {activeTab === "setup" && isBot && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <PanelScrollArea>
               <SetupTab
                 botId={threadId}
                 thread={thread}
                 onOpenEditDialog={onOpenEditBotDialog}
               />
-            </div>
+            </PanelScrollArea>
           )}
 
           {activeTab === "prs" && (

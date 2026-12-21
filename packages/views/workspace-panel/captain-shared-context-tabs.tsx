@@ -2,6 +2,7 @@ import * as React from "react";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
 import { CaptainDriveTab } from "../drive";
 import { CaptainMemoryTab } from "../memory";
+import { PanelScrollArea } from "./panel-scroll-area";
 import type { WorkspacePanelTabId } from "./workspace-panel-store";
 
 export interface CaptainSharedContextTabsProps {
@@ -38,9 +39,9 @@ export function CaptainSharedContextTabs({
   }
   if (activeTab === "automations") {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+      <PanelScrollArea contentClassName="px-3 py-3">
         <CaptainAutomationsPane captainId={captainId} canEdit={canEdit} />
-      </div>
+      </PanelScrollArea>
     );
   }
   return null;
