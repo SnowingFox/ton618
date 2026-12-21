@@ -31,18 +31,10 @@ import {
   Skeleton,
   toast,
 } from "@ton618/ui";
+import { SettingsAvatar } from "./settings-identity";
 import { useSettingsWorkspace } from "./settings-workspace";
 import { WorkspaceProfile } from "./workspace-profile";
 import { WorkspaceInviteLinks } from "./workspace-invite-links";
-
-function getInitials(name: string, email?: string): string {
-  const src = name.trim() || email?.split("@")[0] || "U";
-  const parts = src.split(/[\s._-]+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
-  }
-  return src.slice(0, 2).toUpperCase();
-}
 
 function formatDate(iso?: string): string {
   if (!iso) return "";
@@ -157,17 +149,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                   className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-3">
-                    {member.avatarUrl ? (
-                      <img
-                        src={member.avatarUrl}
-                        alt=""
-                        className="size-8 shrink-0 rounded-full object-cover ring-[0.5px] ring-border-2"
-                      />
-                    ) : (
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-caption font-medium text-foreground">
-                        {getInitials(member.name, member.email)}
-                      </span>
-                    )}
+                    <SettingsAvatar person={member} size={32} />
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate text-label font-medium text-foreground">
@@ -316,6 +298,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                 </Label>
                 <Input
                   id="ws-invite-email"
+                  className="h-7"
                   type="email"
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
@@ -335,7 +318,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                       if (v === "member" || v === "admin") setInviteRole(v);
                     }}
                   >
-                    <SelectTrigger id="ws-invite-role" className="w-28 capitalize">
+                    <SelectTrigger size="sm" id="ws-invite-role" className="w-28 capitalize">
                       <SelectValue>{inviteRole}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
@@ -345,7 +328,7 @@ export function WorkspaceSettings(): React.JSX.Element {
                   </Select>
                 </div>
 
-                <Button variant="plate"
+                <Button variant="plate" size="sm"
                   type="submit"
                   disabled={createInvitation.isPending || !inviteEmail.trim() || !workspaceId}
                 >
@@ -368,7 +351,7 @@ export function WorkspaceSettings(): React.JSX.Element {
           {loading || invitationsQuery.isLoading ? (
             <RowsSkeleton count={1} />
           ) : invitations.length === 0 ? (
-            <div className="px-4 py-7 text-center text-caption text-muted-foreground-2">
+            <div className="px-4 py-4 text-center text-caption text-muted-foreground-2">
               No pending invitations.
             </div>
           ) : (

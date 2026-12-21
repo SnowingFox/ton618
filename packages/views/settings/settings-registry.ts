@@ -30,8 +30,10 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     path: "/settings/account",
     group: "preferences",
     title: "Account",
-    description: "Where you're signed in: browsers, the desktop app and the CLI.",
+    description: "Your profile, password and sessions in browsers, the desktop app and the CLI.",
     rows: [
+      { title: "Account profile", keywords: ["email address", "account name"] },
+      { title: "Password", keywords: ["change password", "security"] },
       { title: "Sessions", keywords: ["sessions", "sign out", "log out", "logout", "devices", "browser", "desktop", "cli", "signed in", "everywhere", "revoke", "security"] },
     ],
   },

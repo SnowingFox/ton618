@@ -5,7 +5,7 @@ import {
   SlidersHorizontal, Sparkles, Users, X,
 } from "lucide-react";
 import { useUpdaterStore } from "@ton618/core";
-import { Button, Input, cn } from "@ton618/ui";
+import { Button, Input, Kbd, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { settingsNavigation, type SettingsScope } from "./settings-registry";
 
@@ -40,20 +40,40 @@ export function SettingsNavigation({
   const hasPendingUpdate = updateState === "downloaded" || updateState === "available";
   const [search, setSearch] = React.useState("");
   const clearSearch = () => setSearch("");
+  const searchRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (compact) return;
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.defaultPrevented || event.isComposing ||
+          event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable ||
+          target.closest('input, textarea, select, [role="textbox"], [role="combobox"]'))) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      event.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, [compact]);
+
   const { groups, rows, destination } = settingsNavigation(scope, search);
 
   return (
     <nav
       aria-label="Settings"
       className={cn(
-        "flex min-h-0 flex-col gap-3 pt-3 select-none",
+        "flex min-h-0 flex-col gap-3 pt-4 select-none",
         compact ? "flex-1 px-4" : "w-[240px] shrink-0 border-r-[0.5px] border-border-1 px-3",
       )}
     >
       <div className="relative flex shrink-0 items-center">
         <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground-2" />
         <Input
+          ref={searchRef}
           type="search"
+          aria-keyshortcuts={compact ? undefined : "/"}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
@@ -67,10 +87,15 @@ export function SettingsNavigation({
           aria-label="Search all settings"
           placeholder="Search all settings"
           className={cn(
-            "px-8 text-caption [&::-webkit-search-cancel-button]:hidden",
+            "peer h-8 rounded-[7px] border-border-1 bg-card px-8 text-[12.5px] [&::-webkit-search-cancel-button]:hidden",
             compact && "h-10 rounded-lg text-[16px]",
           )}
         />
+        {!compact && !search && (
+          <Kbd aria-hidden="true" className="absolute right-2 h-[18px] min-w-[17px] border-[0.5px] bg-secondary/50 font-normal text-muted-foreground-2 peer-focus:hidden">
+            /
+          </Kbd>
+        )}
         {search && (
           <Button
             size="icon-xs" variant="ghost" aria-label="Clear search"
@@ -83,7 +108,7 @@ export function SettingsNavigation({
       </div>
       <div
         key={search.trim() ? "results" : scope}
-        className="scroll-fade-y -mx-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-1 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        className="scroll-fade-y -mx-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-1 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
       >
         {!groups.length && (
           <div className="py-6 text-center text-caption text-muted-foreground-2">
@@ -93,7 +118,7 @@ export function SettingsNavigation({
         {groups.map((group, index) => (
           <div key={group.label} className="flex flex-col gap-1">
             {(index > 0 || search.trim()) && (
-              <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">
+              <div className="px-2.5 text-[11px] font-medium text-muted-foreground-2">
                 {group.label}
               </div>
             )}
@@ -116,9 +141,9 @@ export function SettingsNavigation({
                       "flex min-w-0 items-center gap-2.5 transition-colors",
                       compact
                         ? "min-h-12 px-3 text-label text-foreground active:bg-secondary"
-                        : "h-8 rounded-md px-2 text-caption font-medium",
+                        : "h-[30px] rounded-[6px] px-2.5 text-[13px] font-normal",
                       !compact && (active
-                        ? "bg-card text-foreground shadow-plate"
+                        ? "bg-secondary font-medium text-foreground"
                         : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground"),
                     )}
                   >
@@ -137,7 +162,7 @@ export function SettingsNavigation({
 
         {rows.length > 0 && (
           <div className="flex flex-col gap-0.5 border-t border-border-1 pt-3">
-            <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">
+            <div className="px-2.5 text-[11px] font-medium text-muted-foreground-2">
               Matching options
             </div>
             {rows.map((hit) => (

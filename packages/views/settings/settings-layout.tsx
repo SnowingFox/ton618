@@ -86,7 +86,7 @@ export function SettingsLayout(): React.JSX.Element {
   );
 
   return (
-    <div data-slot="settings-layout" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+    <div data-slot="settings-layout" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel">
       <header
         className={cn(
           "desktop-drag-region grid h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center border-b-[0.5px] border-border-1 px-2 md:grid-cols-[1fr_auto_1fr] md:px-3",
@@ -97,7 +97,7 @@ export function SettingsLayout(): React.JSX.Element {
           to={backTo}
           aria-label={backLabel}
           className={cn(
-            "desktop-no-drag inline-flex size-10 items-center justify-center gap-1.5 justify-self-start rounded-md text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-row-hover hover:text-foreground md:h-8 md:w-fit md:px-2",
+            "desktop-no-drag inline-flex size-10 items-center justify-center gap-1.5 justify-self-start rounded-md text-[12.5px] text-muted-foreground-1 transition-colors hover:bg-row-hover hover:text-foreground md:h-8 md:w-fit md:px-2",
             platform.isDesktop && platform.os === "macos" && "md:ml-[64px]",
           )}
         >
@@ -107,7 +107,7 @@ export function SettingsLayout(): React.JSX.Element {
         <div className="flex min-w-0 justify-center">
           <SettingsScopeSwitcher scope={scope} index={showList} workspace={workspace} />
         </div>
-        <div className="w-10 max-[400px]:w-7 max-[360px]:w-1 md:hidden" />
+        <div className="w-10 md:hidden" />
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -122,9 +122,12 @@ export function SettingsLayout(): React.JSX.Element {
         {!showList && (
           <div
             key={nav.pathname}
-            className="min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))] md:px-6 md:py-7 lg:px-10"
+            className="min-w-0 flex-1 overflow-y-auto overscroll-contain bg-chrome/65 px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))] md:px-6 md:py-8 lg:px-10"
           >
-            <div className={cn("mx-auto min-w-0 pb-6", wideContent ? "max-w-4xl" : page?.slug === "workspace" ? "max-w-3xl" : "max-w-2xl")}>
+            <div className={cn(
+              "mx-auto min-w-0 pb-6 [&_[data-slot=settings-section]_h2]:text-muted-foreground-1",
+              wideContent ? "max-w-4xl" : "max-w-[680px]",
+            )}>
               {!compact && nested && (
                 <AppLink
                   to={page.path}

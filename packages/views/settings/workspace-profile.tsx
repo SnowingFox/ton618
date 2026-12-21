@@ -4,7 +4,7 @@ import {
   Button, Input, Pill, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
   SettingsCard, SettingsRow, SettingsSection, Skeleton, Switch, toast,
 } from "@ton618/ui";
-import { WorkspaceBadge } from "./settings-scope-switcher";
+import { WorkspaceBadge } from "./settings-identity";
 
 export function WorkspaceProfile({
   workspace, canAdmin,
@@ -39,7 +39,7 @@ export function WorkspaceProfile({
           <div className="flex items-center gap-3 px-4 py-4">
             {!workspace ? (
               <>
-                <Skeleton className="size-11 rounded-lg" />
+                <Skeleton className="size-10 rounded-[10px]" />
                 <Skeleton className="h-5 w-36" />
               </>
             ) : draft !== null && canAdmin ? (
@@ -75,16 +75,16 @@ export function WorkspaceProfile({
               </form>
             ) : (
               <>
-                <WorkspaceBadge name={workspace.name} className="size-11 rounded-lg text-title-sm" />
+                <WorkspaceBadge name={workspace.name} className="size-10 rounded-[10px] text-[17px] font-medium" />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate text-label font-medium" title={workspace.name}>{workspace.name}</span>
-                  <span className="truncate text-caption text-muted-foreground-2" title={workspace.slug}>
+                  <span className="truncate text-[14px] font-medium tracking-[-0.01em]" title={workspace.name}>{workspace.name}</span>
+                  <span className="truncate font-mono text-micro text-muted-foreground-2" title={workspace.slug}>
                     {workspace.slug}
                   </span>
                 </div>
                 {canAdmin ? (
                   <Button
-                    variant="outline" size="sm" aria-label="Edit workspace name"
+                    variant="plate" size="sm" className="md:px-3" aria-label="Edit workspace name"
                     onClick={() => setDraft(workspace.name)}
                   >
                     Edit
@@ -101,7 +101,7 @@ export function WorkspaceProfile({
         <SettingsCard>
           <SettingsRow
             title="Default thread visibility"
-            description="Who can see new threads by default."
+            description="Who can see new threads."
             control={!workspace ? <Skeleton className="h-7 w-28" /> : (
               <Select
                 value={visibility}

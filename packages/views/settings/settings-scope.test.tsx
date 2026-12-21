@@ -21,6 +21,7 @@ const personal: Workspace = {
 const team: Workspace = { ...personal, id: "b", name: "Acme Core", slug: "acme", role: "member", kind: "team" };
 const me: AuthMe = {
   kind: "user", signedIn: true, userId: "alex", role: "owner",
+  name: "Alex Kim", email: "alex@example.com", avatarUrl: "/alex.png",
   workspaceId: personal.id, activeWorkspaceId: personal.id, workspaces: [personal, team],
 };
 
@@ -67,6 +68,7 @@ describe("Search across Settings", () => {
     expect(hosts.groups.map((group) => group.label)).toEqual(["Workspace"]);
     expect(hosts.rows[0]?.path).toBe("/settings/integrations/git-hosts");
     expect(hosts.destination).toBe("/settings/integrations/git-hosts");
+    expect(settingsNavigation("workspace", "change password").destination).toBe("/settings/account");
     expect(settingsNavigation("account", "devices").destination).toBe("/settings/machines");
     expect(settingsNavigation("account", "allow private threads").destination).toBe("/settings/workspace");
     expect(settingsScope(hosts.rows[0]!.path)).toBe("workspace");
@@ -137,6 +139,8 @@ describe("Settings shell", () => {
   test("a single workspace still has a named menu and no kind toggle", () => {
     const html = renderSettings("/settings/workspace", personal);
     expect(html).toContain('aria-label="Switch workspace, Personal"');
+    expect(html).not.toContain('aria-label="Workspace settings, Personal"');
+    expect(html).toContain('aria-keyshortcuts="/"');
     expect(html).toContain('href="/settings/integrations"');
     expect(html).not.toContain('href="/settings/appearance"');
     expect(html).not.toContain("Workspace kind");
@@ -148,6 +152,16 @@ describe("Settings shell", () => {
     expect(html).toContain("Member view");
     expect(html).not.toContain("Edit workspace name");
     expect(html).not.toContain("Create an invite link");
+  });
+
+  test("Account offers both a direct workspace link and a workspace menu", () => {
+    const html = renderSettings("/settings/account", team);
+    expect(html).toContain('aria-label="Workspace settings, Acme Core"');
+    expect(html).toContain('href="/settings/workspace"');
+    expect(html).toContain('aria-label="Switch workspace, Acme Core"');
+    expect(html).toContain('src="/alex.png"');
+    expect(html).toContain("Alex Kim");
+    expect(html).toContain("alex@example.com");
   });
 
   test("Account shows user preferences only", () => {
