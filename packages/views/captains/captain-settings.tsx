@@ -20,7 +20,6 @@ import {
   useThreadAccess,
   useUpdateCaptain,
   useUpdateThread,
-  type CaptainAvatar as CaptainAvatarValue,
   type CaptainCard,
 } from "@ton618/core";
 import {
@@ -50,7 +49,8 @@ import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
 import { WorkstreamLarkSettingsPane } from "../workstreams/workstream-lark-dialog";
 import { ThreadSharePanel } from "../thread/thread-share-popover";
 import { InstructionsMemoryCard, SetupTab } from "../workspace-panel/setup-tab";
-import { CaptainAvatar, defaultCaptainAvatar } from "./captain-avatar";
+import { CaptainAvatar } from "./captain-avatar";
+import { useHeaderAvatar } from "./use-header-avatar";
 import { AvatarEditor } from "./captain-dialog";
 import {
   CAPTAIN_SETTINGS_PANES,
@@ -177,24 +177,15 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
 
 /** The header picture: click to pick a face and background; each pick saves at once. */
 function HeaderAvatar({ captain, canEdit }: { captain: CaptainCard; canEdit: boolean }): React.JSX.Element {
-  const update = useUpdateCaptain();
-  const saved = captain.captainAvatar ?? defaultCaptainAvatar(captain.id);
-  const [shown, setShown] = React.useState<CaptainAvatarValue>(saved);
-  const savedKey = JSON.stringify(saved);
-  React.useEffect(() => setShown(JSON.parse(savedKey) as CaptainAvatarValue), [savedKey]);
-  if (!canEdit) return <CaptainAvatar avatar={saved} name={captain.title} seed={captain.id} size={48} />;
+  const picture = useHeaderAvatar(captain);
+  if (!canEdit) return <CaptainAvatar avatar={picture.saved} name={captain.title} seed={captain.id} size={48} />;
   return (
     <AvatarEditor
-      avatar={shown}
+      avatar={picture.shown}
       name={captain.title}
       size={48}
-      onChange={(avatar) => {
-        setShown(avatar);
-        update.mutate(
-          { id: captain.id, patch: { avatar } },
-          { onError: (err) => { setShown(saved); toast.error(err.message || "Couldn’t change the picture"); } },
-        );
-      }}
+      onChange={picture.onChange}
+      onBackgroundChange={picture.onBackgroundChange}
     />
   );
 }

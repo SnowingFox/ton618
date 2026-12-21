@@ -1,4 +1,9 @@
-export { CaptainAvatar, defaultCaptainAvatar, type CaptainAvatarProps } from "./captain-avatar";
+export {
+  CaptainAvatar,
+  defaultCaptainAvatar,
+  resolveCaptainAvatar,
+  type CaptainAvatarProps,
+} from "./captain-avatar";
 export { CaptainDialogHost } from "./captain-dialog";
 export {
   openNewCaptainDialog,

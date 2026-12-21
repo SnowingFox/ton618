@@ -21,7 +21,6 @@ import { toast } from "@ton618/ui";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
 import { useAvatarDraft } from "./use-avatar-draft";
 import { changedCaptainFields } from "./captain-edit-patch";
-import { defaultCaptainAvatar } from "./captain-avatar";
 import {
   MACHINE_PREFIX,
   NO_PROJECT,
@@ -119,9 +118,9 @@ export function useCaptainForm(captainId: string | null) {
   }, []);
   const avatarDraft = useAvatarDraft(
     name,
-    existing?.captainAvatar ?? (captainId ? defaultCaptainAvatar(captainId) : null),
+    captainId ? { stored: existing?.captainAvatar, seed: captainId } : null,
   );
-  const { avatar: previewAvatar, onChange: setAvatar } = avatarDraft;
+  const previewAvatar = avatarDraft.avatar;
   const [projectId, setProjectId] = React.useState<string>(
     existing?.projectId || composer.selectedProjectId || NO_PROJECT,
   );
@@ -203,7 +202,7 @@ export function useCaptainForm(captainId: string | null) {
     setHydrated(true);
     if (!touchedRef.current.name) setNameValue(existing.title ?? "");
     if (!touchedRef.current.description) setDescriptionValue(existing.captainDescription ?? "");
-    setAvatar(existing.captainAvatar ?? defaultCaptainAvatar(existing.id));
+    avatarDraft.hydrate({ stored: existing.captainAvatar, seed: existing.id });
     setProjectId(existing.projectId || NO_PROJECT);
     setRuntimeValue(resolveInitialRuntime(existing.targetId));
     setHarness(existing.harness);
@@ -430,7 +429,8 @@ export function useCaptainForm(captainId: string | null) {
   const buildEditPatch = (): UpdateCaptainInput => ({
     name: trimmedName,
     description: description.trim(),
-    avatar: previewAvatar,
+    // Only the user's own avatar changes, never a previewed legacy body (TON-337).
+    avatar: avatarDraft.changes,
     projectId: selectedProject?.id,
     targetId: selectedTargetId,
     machineId: selectedMachineId,
@@ -449,6 +449,8 @@ export function useCaptainForm(captainId: string | null) {
       ...buildEditPatch(),
       name: (existing.title ?? "").trim(),
       description: (existing.captainDescription ?? "").trim(),
+      // The avatar baseline is "no change", so a pick made before load is still sent.
+      avatar: undefined,
     };
   });
 

@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { cn } from "@ton618/ui";
+import { resolveCaptainAvatar } from "./captain-avatar-model";
 import {
   PIXEL_BACKGROUNDS,
   PIXEL_GRID,
@@ -34,6 +35,8 @@ import {
   pixelBackground,
   type PixelFace,
 } from "./pixel-faces";
+
+export { defaultCaptainAvatar, resolveCaptainAvatar } from "./captain-avatar-model";
 
 /* -------------------------------------------------------------------------- */
 /* Presets                                                                     */
@@ -73,27 +76,6 @@ export const CAPTAIN_PRESET_GLYPHS: readonly CaptainPresetGlyph[] = [
 
 export const CAPTAIN_BACKGROUNDS = PIXEL_BACKGROUNDS;
 
-function hashString(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-/**
- * New drafts follow the name. Save the resulting seed so later renames keep
- * the same drawing. Existing captains without a saved avatar use their ID.
- */
-export function defaultCaptainAvatar(seed: string): CaptainAvatarValue {
-  const h = hashString(seed.trim().normalize("NFC") || "captain");
-  const value = `celestial:${h.toString(16).padStart(8, "0")}`;
-  // Midnight gives the full range of generated palettes a consistent contrast.
-  const bg = PIXEL_BACKGROUNDS[0]!;
-  return { kind: "pixel", value, background: bg.value };
-}
-
 /** Parse the lightness of an `oklch(L% …)` / hex color to choose glyph ink. */
 export function isDarkBackground(color: string | undefined): boolean {
   if (!color) return true;
@@ -114,7 +96,14 @@ export function isDarkBackground(color: string | undefined): boolean {
   return true;
 }
 
-function PixelFaceSvg({ face, size }: { face: PixelFace; size: number }): React.JSX.Element {
+/** Memoized: a long list re-rendering for unrelated reasons skips every unchanged tile's rects. */
+const PixelFaceSvg = React.memo(function PixelFaceSvg({
+  face,
+  size,
+}: {
+  face: PixelFace;
+  size: number;
+}): React.JSX.Element {
   return (
     <svg
       aria-hidden="true"
@@ -136,7 +125,7 @@ function PixelFaceSvg({ face, size }: { face: PixelFace; size: number }): React.
       ))}
     </svg>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /* Avatar                                                                      */
@@ -165,8 +154,17 @@ export function CaptainAvatar({
   size = 32,
   className,
 }: CaptainAvatarProps): React.JSX.Element {
-  const fallback = () => defaultCaptainAvatar(seed || name);
-  const resolved = avatar?.value ? avatar : fallback();
+  // Resolve on scalars so callers passing a fresh avatar object each render still hit.
+  const fallbackSeed = seed || name;
+  const resolved = React.useMemo(
+    () => resolveCaptainAvatar(avatar, fallbackSeed),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by value, not identity
+    [avatar?.kind, avatar?.value, avatar?.background, fallbackSeed],
+  );
+  const face = React.useMemo(
+    () => (resolved.kind === "pixel" ? getPixelFace(resolved.value) : undefined),
+    [resolved.kind, resolved.value],
+  );
   const background = resolved.kind === "pixel"
     ? pixelBackground(resolved.background)
     : resolved.background || "oklch(30% 0.004 286)";
@@ -175,8 +173,7 @@ export function CaptainAvatar({
 
   let content: React.ReactNode;
   if (resolved.kind === "pixel") {
-    const face = getPixelFace(resolved.value) ?? getPixelFace(fallback().value)!;
-    content = <PixelFaceSvg face={face} size={size} />;
+    content = <PixelFaceSvg face={face!} size={size} />;
   } else if (
     resolved.kind === "image" &&
     /^(?:data:image\/(?:png|jpeg|webp|gif|avif);base64,|\/api\/attachments\/[\w-]+$)/i.test(resolved.value)
