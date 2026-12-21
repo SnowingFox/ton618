@@ -78,7 +78,7 @@ export const AUTOMATIONS_GROUP_COMMAND: HelpCommand = {
 export const WAKE_GROUP_COMMAND: HelpCommand = {
   name: 'wake',
   description:
-    "Set a reminder for yourself: this thread is woken with your message at that time, as a quiet \"Reminder you set\" row in the transcript. While it waits, the thread's last line says \"Waiting until …\" with a Stop button. At most 7 days out. Use it when you promise to check back later (a deploy, a CI run, an answer you are waiting for), then end your turn.",
+    'When you promise to check back on a deploy, a CI run or a reply, set a reminder up to 7 days ahead and end your turn. To cancel all pending wake-ups for this thread, open the Activity pill above the composer and select Stop under Waiting. When a reminder fires, it wakes the thread with your message and adds a "Reminder you set" row to the transcript.',
   usageText: 'ton wake <in|at|list|cancel> [...args] [options]',
   subcommands: [
     ["wake in <2h|30m|1d|1h30m> --message '...'", 'Wake this thread after a duration'],

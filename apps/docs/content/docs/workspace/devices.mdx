@@ -99,6 +99,12 @@ Pool nodes (servers that hosted the retired docker cloud machines) are no longer
 
 The computer running the server is already connected as the **embedded local node** (`TON618_EMBEDDED_LOCAL_NODE=true`), so you only add *other* computers.
 
+## Open a shell
+
+In the thread panel, choose **+ → Shell** for a terminal on the local computer or a paired device. You need edit access to the thread and an online node with PTY support. On a personal device, only its owner can open Shell. SSH and Docker targets do not offer this tab.
+
+Use [Sandbox Preview](/docs/workspace/machines#sandbox-preview) to share an HTML report from a device. Live port previews and the [Desktop tab](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) require Cloud.
+
 ## Files on a device
 
 ton618 keeps everything it creates on a device under `~/.ton618` (the device's own home directory):
@@ -117,7 +123,7 @@ Folders you chose for a project stay where they are, and a project already check
 - **Shared** devices are usable by everyone in the workspace. Only admins can share a device.
 - Removing someone from the workspace revokes the devices they added there.
 
-Paired devices don't receive GitHub tokens from ton618: they use the `git` and `gh` login of the person at that computer. Clones for a project on a device use a short-lived, read-only token for that one repository. Device tokens expire after 30 days without a connection; pair again to reconnect.
+On a paired device, ordinary Git operations use the device’s own `git` and `gh` logins. For an initial clone, ton618 can supply a read-only [GitHub App token](/docs/integrations/github#credentials-for-git-on-machines) or your saved HTTPS token for the Git host. Device tokens expire after 30 days without a connection; pair again to reconnect.
 
 The desktop app adds its own computer when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it. Its Claude Code and Codex logins are found, not used, until you connect them.
 

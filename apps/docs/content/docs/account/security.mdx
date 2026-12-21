@@ -1,16 +1,14 @@
 ---
 title: Security
-description: The local owner and local secret, the machine listener, the credential broker and grants, and what cloud machines never hold.
+description: Where credentials are stored, what Cloud agents receive at runtime and how the server checks access.
 icon: Lock
 ---
 
-ton618 runs agents with broad permissions, so its security model is about **where credentials live** and **who can reach the server**, not about prompting on every command.
+## Stored credentials and runtime access [#credentials-stay-on-the-control-plane]
 
-## Credentials stay on the control plane
-
-- **Provider keys** (Anthropic, OpenAI, OpenRouter…) are encrypted on the server (`TON618_SECRET_KEY` / `~/.ton618/secret.key`). Agents reach models through the [gateway](/docs/get-started/models#the-gateway) with a turn token; the key is attached server-side.
-- **GitHub** access on machines comes from short-lived, repository-scoped tokens minted on demand by the credential broker.
-- **Cloud machines** hold neither: a compromised machine can use what its grants allow while it runs, and nothing else.
+- **Model provider keys** stay on the server. Agents call the [gateway](/docs/get-started/models#the-gateway) with a turn token. The gateway attaches the key.
+- **GitHub** credentials can reach `git` and `gh` in Cloud after the server checks access. A GitHub App installation token can be limited to one repository. An authorized user credential may have broader permissions.
+- **GitLab and self-hosted Git** tokens are encrypted on the server per user and host. A token enabled for Cloud can be passed to the sandbox with its original permissions. Review [Git host tokens](/docs/workspace/projects#git-host-tokens) before granting access.
 
 ## Local owner and the local secret
 
@@ -35,7 +33,7 @@ Connector accounts (for example the workspace's GitHub account) hold credentials
 | Resource | e.g. `repo:owner/name` |
 | Actions | `read`, `write`, `admin` |
 
-When `git` on a machine needs a token, its credential helper asks the daemon socket, the server checks the grants, mints a short-lived credential (cached for a minute) and records the decision in the audit log.
+For a GitHub request from a Cloud sandbox, the server checks the thread’s project repository, the requested action and the applicable grants. The broker can then supply the [appropriate credential](/docs/integrations/github#credentials-for-git-on-machines) to the requesting tool. A side thread can only request read access.
 
 ```bash
 ton grants connectors                      # connectors, resource syntax, accounts

@@ -67,6 +67,15 @@ A server is **internet-facing** when `TON618_ENV=production`, `TON618_ADDR` bind
 | `TON618_SSO_CLIENT_ID`, `TON618_SSO_CLIENT_SECRET`, `TON618_SSO_ISSUER` (or `TON618_SSO_AUTH_URL`, `TON618_SSO_TOKEN_URL`, `TON618_SSO_USERINFO_URL`) | None | Generic OIDC / OAuth2 SSO sign-in (redirect URI `https://<host>/api/auth/sso/callback`, e.g. `TON618_SSO_ISSUER=https://sso.example.com`). Optional: `TON618_SSO_NAME` (default `SSO`), `TON618_SSO_JWKS_URL`, `TON618_SSO_SCOPES` (`openid email profile`), `TON618_SSO_PKCE` (`true`), `TON618_SSO_TRUST_EMAIL` (`false`), `TON618_SSO_ALLOWLIST` (e.g. `alice@example.com,@example.com`), `TON618_SSO_ALLOW_PRIVATE_NETWORK` (`false`), `TON618_SSO_ALLOWED_ORIGINS`, and claim overrides (`TON618_SSO_SUB_CLAIM`, `TON618_SSO_EMAIL_CLAIM`, `TON618_SSO_NAME_CLAIM`, `TON618_SSO_AVATAR_CLAIM`). |
 | `TON618_EMAIL_SIGNIN` | `auto` | Email-code sign-in: `on`, `off` or `auto`. `auto` turns it on with a real mail provider, and with the `dev_log` fallback only on a `local` mode server nobody else can reach. See [Sign-in methods](/docs/account/teams#sign-in-methods). |
 
+### Generic SSO
+
+Configure OIDC or OAuth2 on the server with environment variables. Register `https://<host>/api/auth/sso/callback` as the redirect URI at your identity provider, using the origin of `TON618_PUBLIC_URL`.
+
+1. Set `TON618_AUTH_MODE=jwt`, `TON618_SSO_CLIENT_ID` and `TON618_SSO_CLIENT_SECRET`. Keep the secret in the server’s protected environment.
+2. For OIDC discovery, set `TON618_SSO_ISSUER` to the issuer URL. For OAuth2 without discovery, set `TON618_SSO_AUTH_URL`, `TON618_SSO_TOKEN_URL` and `TON618_SSO_USERINFO_URL`. Set `TON618_SSO_SCOPES` to the provider’s supported scopes, omitting `openid` for OAuth2-only providers.
+3. Optionally set `TON618_SSO_NAME` for the sign-in button. At each login ton618 syncs the avatar if the provider returns a valid image URL. Set `TON618_SSO_AVATAR_CLAIM` if the provider uses a custom field.
+4. To restrict SSO sign-in, set `TON618_SSO_ALLOWLIST` to a comma-separated list such as `sam@example.org,@example.com`. A verified email must match an address or exact domain. By default the provider must confirm `email_verified`. Only use `TON618_SSO_TRUST_EMAIL=true` if the provider independently verifies every email it supplies. The allowlist applies only to SSO. Review the other enabled [sign-in methods](/docs/account/teams#sign-in-methods) separately.
+
 ### Email
 
 Mail carries sign-in codes and workspace invitations.
