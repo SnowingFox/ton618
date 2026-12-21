@@ -145,6 +145,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	// A session the route under-reports never auto-compacts on its own: compact it now, while
+	// messages sent meanwhile still queue for this turn (TON-329).
+	c.compactBeforeTurn(ctx, thread, execTarget, turnReq, turnRecord.ID, input.Message, norm, res)
+	if ctx.Err() != nil {
+		c.failLaunch(l, "", nil)
+		return
+	}
+
 	// Messages sent while setup or carry-over ran are folded into this turn's prompt and
 	// attachments right before the harness starts.
 	if pending := l.m.drainPending(); len(pending) > 0 {
