@@ -32,8 +32,8 @@ import {
   PIXEL_FACES,
   PIXEL_GRID,
   getPixelFace,
-  pixelCellSize,
-  pixelFaceRects,
+  pixelBackground,
+  type PixelFace,
 } from "./pixel-faces";
 
 /* -------------------------------------------------------------------------- */
@@ -72,10 +72,6 @@ export const CAPTAIN_PRESET_GLYPHS: readonly CaptainPresetGlyph[] = [
   { id: "sparkles", label: "Sparkles", icon: Sparkles },
 ];
 
-/**
- * Tile backgrounds: the restrained graphite ramp and muted earth tones the presets always
- * used, plus a few saturated-but-tasteful tones that hold up in both themes. No blue.
- */
 export const CAPTAIN_BACKGROUNDS = PIXEL_BACKGROUNDS;
 
 function hashString(input: string): number {
@@ -98,13 +94,6 @@ export function defaultCaptainAvatar(seed: string): CaptainAvatarValue {
   return { kind: "pixel", value: face.id, background: bg.value };
 }
 
-function parseOklch(color: string): { l: number; c: number; h: number } | null {
-  const m = /oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)/i.exec(color);
-  if (!m) return null;
-  const raw = Number(m[1]);
-  return { l: m[2] === "%" ? raw / 100 : raw, c: Number(m[3]), h: Number(m[4]) };
-}
-
 /** Parse the lightness of an `oklch(L% …)` / hex color to choose glyph ink. */
 export function isDarkBackground(color: string | undefined): boolean {
   if (!color) return true;
@@ -125,72 +114,24 @@ export function isDarkBackground(color: string | undefined): boolean {
   return true;
 }
 
-const round3 = (n: number) => Math.round(n * 1000) / 1000;
-
-/**
- * Ink and accent colours for a pixel face on `background`. Ink is near-white on dark tiles
- * and near-black on light ones; the accent sits between ink and tile and borrows the tile's
- * hue with a little more chroma, so a neutral tile gets a grey accent and a tinted tile a
- * deeper (or lighter) tone of its own colour. Non-oklch colours fall back to the ink at
- * reduced opacity.
- */
-export function pixelFacePalette(background: string | undefined): {
-  ink: string;
-  accent: string;
-  accentOpacity: number;
-} {
-  const dark = isDarkBackground(background);
-  const ok = background ? parseOklch(background) : null;
-  if (!ok) {
-    const ink = dark ? "oklch(97% 0 0)" : "oklch(22% 0 0)";
-    return { ink, accent: ink, accentOpacity: 0.55 };
-  }
-  const { c, h } = ok;
-  if (dark) {
-    return {
-      ink: `oklch(96% ${round3(Math.min(c * 0.25, 0.02))} ${h})`,
-      accent: `oklch(78% ${round3(Math.min(c * 1.1 + 0.01, 0.13))} ${h})`,
-      accentOpacity: 1,
-    };
-  }
-  return {
-    ink: `oklch(24% ${round3(Math.min(c * 0.5, 0.04))} ${h})`,
-    accent: `oklch(50% ${round3(Math.min(c * 1.8 + 0.01, 0.16))} ${h})`,
-    accentOpacity: 1,
-  };
-}
-
-function PixelFaceSvg({
-  rows,
-  size,
-  background,
-}: {
-  rows: readonly string[];
-  size: number;
-  background: string;
-}): React.JSX.Element {
-  const cell = pixelCellSize(size);
-  const offset = Math.floor((size - cell * PIXEL_GRID) / 2);
-  const { ink, accent, accentOpacity } = pixelFacePalette(background);
-  const rects = pixelFaceRects(rows, cell, offset);
+function PixelFaceSvg({ face, size }: { face: PixelFace; size: number }): React.JSX.Element {
   return (
     <svg
       aria-hidden="true"
       width={size}
       height={size}
-      viewBox={`0 0 ${size} ${size}`}
+      viewBox={`0 0 ${PIXEL_GRID} ${PIXEL_GRID}`}
       shapeRendering="crispEdges"
       className="absolute inset-0 size-full"
     >
-      {rects.map((r) => (
+      {face.rects.map((r) => (
         <rect
           key={`${r.x}-${r.y}`}
           x={r.x}
           y={r.y}
           width={r.width}
-          height={r.height}
-          fill={r.tone === "ink" ? ink : accent}
-          fillOpacity={r.tone === "accent" && accentOpacity < 1 ? accentOpacity : undefined}
+          height={1}
+          fill={r.fill}
         />
       ))}
     </svg>
@@ -226,14 +167,16 @@ export function CaptainAvatar({
 }: CaptainAvatarProps): React.JSX.Element {
   const fallback = () => defaultCaptainAvatar(seed || name);
   const resolved = avatar?.value ? avatar : fallback();
-  const background = resolved.background || "oklch(30% 0.004 286)";
-  const dark = isDarkBackground(background);
+  const background = resolved.kind === "pixel"
+    ? pixelBackground(resolved.background)
+    : resolved.background || "oklch(30% 0.004 286)";
+  const dark = resolved.kind === "pixel" || isDarkBackground(background);
   const radius = captainAvatarRadius(size);
 
   let content: React.ReactNode;
   if (resolved.kind === "pixel") {
     const face = getPixelFace(resolved.value) ?? getPixelFace(fallback().value)!;
-    content = <PixelFaceSvg rows={face.rows} size={size} background={background} />;
+    content = <PixelFaceSvg face={face} size={size} />;
   } else if (resolved.kind === "emoji") {
     content = (
       <span

@@ -1,326 +1,466 @@
 /**
- * Hand-authored 8×8 pixel faces for Bot avatars.
- *
- * Each face is eight rows of eight cells:
- *   `.` transparent (the tile background shows through)
- *   `#` ink
- *   `o` accent (a tinted variant of the ink)
- *
- * Faces are original robot / abstract heads (no animals, no mascots). They are drawn so
- * the silhouette alone tells them apart at 16px and the details hold up at 72px.
+ * Original 16×16 sprites. The margin is part of each drawing, leaving extra
+ * room for rings, flares and tails. Dots reveal the sky, 1–4 index the palette.
  */
+export const PIXEL_GRID = 16;
 
-export type PixelCell = "." | "#" | "o";
-
-export interface PixelFace {
+interface Sprite {
   id: string;
   label: string;
+  palette: readonly [string, string, string, string];
   rows: readonly string[];
 }
 
-export const PIXEL_GRID = 8;
+const planets = [
+  {
+    id: "mercury",
+    label: "Mercury",
+    palette: ["#59637f", "#8995ac", "#becbda", "#edf2f5"],
+    rows: [
+      "................",
+      "................",
+      "......4443......",
+      "....44333332....",
+      "...4333322332...",
+      "...4323323332...",
+      "..432223333222..",
+      "..433333322212..",
+      "..333332211112..",
+      "..332233221211..",
+      "...3211322211...",
+      "...2322221111...",
+      "....22211111....",
+      "......1111......",
+      "................",
+      "................",
+    ],
+  },
+  {
+    id: "venus",
+    label: "Venus",
+    palette: ["#bd623e", "#ed9850", "#ffcd7b", "#fff1bc"],
+    rows: [
+      "................",
+      "................",
+      "......4443......",
+      "....44333332....",
+      "...4333222332...",
+      "...3322444333...",
+      "..432443333222..",
+      "..444333222211..",
+      "..333322233321..",
+      "..322233332211..",
+      "...3333322112...",
+      "...2222111221...",
+      "....11122211....",
+      "......1111......",
+      "................",
+      "................",
+    ],
+  },
+  {
+    id: "earth",
+    label: "Earth",
+    palette: ["#204bb4", "#368bee", "#67e49a", "#e3faff"],
+    rows: [
+      "................",
+      "................",
+      "......4444......",
+      "....23344222....",
+      "...3333222332...",
+      "...3433223333...",
+      "..333322233321..",
+      "..233222333331..",
+      "..442322233111..",
+      "..122333223441..",
+      "...1233322111...",
+      "...1123211111...",
+      "....11311111....",
+      "......4444......",
+      "................",
+      "................",
+    ],
+  },
+  {
+    id: "mars",
+    label: "Mars",
+    palette: ["#973d42", "#d2583d", "#f48a5a", "#ffdec1"],
+    rows: [
+      "................",
+      "................",
+      "......4444......",
+      "....34444332....",
+      "...3333333322...",
+      "...3433223332...",
+      "..333322223322..",
+      "..333332222211..",
+      "..322333221111..",
+      "..222222111121..",
+      "...2211122221...",
+      "...2222222111...",
+      "....22211111....",
+      "......1111......",
+      "................",
+      "................",
+    ],
+  },
+  {
+    id: "jupiter",
+    label: "Jupiter",
+    palette: ["#b24631", "#d88e5d", "#efbe8a", "#fff0c9"],
+    rows: [
+      "................",
+      "................",
+      "......3332......",
+      "....44444333....",
+      "...3333333322...",
+      "...2222222221...",
+      "..444433333332..",
+      "..334444444433..",
+      "..222333444322..",
+      "..112222411132..",
+      "...3333411132...",
+      "...4444433322...",
+      "....22222211....",
+      "......3332......",
+      "................",
+      "................",
+    ],
+  },
+  {
+    id: "saturn",
+    label: "Saturn",
+    palette: ["#ac6e48", "#e7a953", "#ffdb86", "#fff3c1"],
+    rows: [
+      "................",
+      "................",
+      "................",
+      "......4443.122..",
+      "....444433321.3.",
+      "....33333332.34.",
+      "...43333332243..",
+      "...3333222441...",
+      "..13322444112...",
+      ".3.2244112221...",
+      ".43441122211....",
+      "..3212221111....",
+      "......1111......",
+      "................",
+      "................",
+      "................",
+    ],
+  },
+  {
+    id: "uranus",
+    label: "Uranus",
+    palette: ["#4797ba", "#77d5df", "#a4f3f0", "#ebffff"],
+    rows: [
+      "................",
+      "....12..........",
+      "..12..1.........",
+      "..1...3333......",
+      "..1.34433332....",
+      "..2.43333332....",
+      "...4233333322...",
+      "...3423333222...",
+      "...3342222221...",
+      "...3224422211...",
+      "....22224111.1..",
+      "....22211411.2..",
+      "......11114..2..",
+      "..........342...",
+      "................",
+      "................",
+    ],
+  },
+  {
+    id: "neptune",
+    label: "Neptune",
+    palette: ["#323698", "#4257df", "#4c96ff", "#a1e5ff"],
+    rows: [
+      "................",
+      "................",
+      "......4333......",
+      "....33333332....",
+      "...3333333322...",
+      "...2222333332...",
+      "..333222222222..",
+      "..443333222221..",
+      "..334444333321..",
+      "..222223333211..",
+      "...2211122211...",
+      "...2222222111...",
+      "....11222111....",
+      "......1111......",
+      "................",
+      "................",
+    ],
+  },
+] as const satisfies readonly Sprite[];
 
-export const PIXEL_FACES: readonly PixelFace[] = [
+const deepSpace = [
   {
-    id: "visor",
-    label: "Visor",
+    id: "black-hole",
+    label: "Black Hole",
+    palette: ["#03030a", "#c44d2a", "#ff9d38", "#fff0ac"],
     rows: [
-      ".######.",
-      "########",
-      "#oooooo#",
-      "#oooooo#",
-      "########",
-      "###..###",
-      "########",
-      ".######.",
+      "................",
+      "................",
+      "......2222......",
+      ".....234432.....",
+      "....24111142....",
+      "...2311111132...",
+      "...341111114323.",
+      "..2311113444432.",
+      ".344444443322...",
+      ".223332111112...",
+      "...2311111132...",
+      "....23111132....",
+      ".....233332.....",
+      ".......22.......",
+      "................",
+      "................",
     ],
   },
   {
-    id: "twin-lens",
-    label: "Twin lens",
+    id: "spiral-galaxy",
+    label: "Spiral Galaxy",
+    palette: ["#6653cb", "#a58aff", "#efb4ff", "#fff4d5"],
     rows: [
-      ".######.",
-      "########",
-      "ooo##ooo",
-      "o.o##o.o",
-      "ooo##ooo",
-      "########",
-      "##....##",
-      ".######.",
+      "................",
+      "................",
+      "...4...11221....",
+      ".....12333321...",
+      "....121...1221..",
+      "....1...11.131..",
+      "......1233322...",
+      ".....12344321...",
+      "...12344321.....",
+      "...2233321......",
+      "..131.11...1....",
+      "..1221...121....",
+      "...12333321.....",
+      "....12211...4...",
+      "................",
+      "................",
     ],
   },
   {
-    id: "antenna",
-    label: "Antenna",
+    id: "nebula",
+    label: "Nebula",
+    palette: ["#6451c1", "#bd77ef", "#ff9ec6", "#94f5ff"],
     rows: [
-      "...oo...",
-      "...##...",
-      ".######.",
-      "##.##.##",
-      "########",
-      "##....##",
-      "########",
-      ".######.",
+      "................",
+      "..........1.....",
+      ".....4...112.3..",
+      "...1....12321...",
+      "..121..12233.1..",
+      "..11211233321...",
+      "...12122343211..",
+      "..111233443122..",
+      ".1212344311223..",
+      "..12343211233...",
+      "..133211.1221...",
+      ".2.3211...11.4..",
+      "...211..4..1....",
+      "..1.1...........",
+      "................",
+      "................",
     ],
   },
   {
-    id: "cyclops",
-    label: "Cyclops",
+    id: "sun",
+    label: "Sun",
+    palette: ["#ef6730", "#ff9f1c", "#ffcf3a", "#fff29a"],
     rows: [
-      ".######.",
-      "##....##",
-      "#..oo..#",
-      "#..oo..#",
-      "##....##",
-      "########",
-      "###..###",
-      ".######.",
+      "................",
+      ".......2........",
+      "...1...2....1...",
+      "....21333212....",
+      "...1344433321...",
+      "...2443333332...",
+      "..134333333321..",
+      ".22343333333221.",
+      "..233333333221..",
+      "..123333332221..",
+      "...2333322221...",
+      "...1222222111...",
+      "....11222112....",
+      "...2....2...2...",
+      "........2.......",
+      "................",
     ],
   },
   {
-    id: "grille",
-    label: "Grille",
+    id: "moon",
+    label: "Crescent Moon",
+    palette: ["#8a99c8", "#c9d4ec", "#ffedbb", "#fff9e1"],
     rows: [
-      ".######.",
-      "########",
-      "##o##o##",
-      "########",
-      "#......#",
-      "########",
-      "#......#",
-      ".######.",
+      "................",
+      "................",
+      "......34........",
+      "....344.........",
+      "...344....3.....",
+      "...44....343....",
+      "..344.....3.....",
+      "..444...........",
+      "..3442.......2..",
+      "..34442.........",
+      "...244422...3...",
+      "...1244444444...",
+      "....12244432....",
+      "......1222......",
+      "................",
+      "................",
     ],
   },
   {
-    id: "monocle",
-    label: "Monocle",
+    id: "comet",
+    label: "Comet",
+    palette: ["#3559b8", "#469de8", "#7de4fa", "#f1ffff"],
     rows: [
-      ".######.",
-      "########",
-      "#..#ooo#",
-      "#..#o.o#",
-      "####ooo#",
-      "########",
-      "##...###",
-      ".######.",
+      "................",
+      ".............2..",
+      "...........12...",
+      ".........122..1.",
+      "....3...122.12..",
+      ".......123122...",
+      "......123322..2.",
+      "....1223322.12..",
+      "...2333322122...",
+      "..2344332221....",
+      "..34443221......",
+      "..234332....3...",
+      "...2332.........",
+      "....11..........",
+      "................",
+      "................",
     ],
   },
   {
-    id: "boxy",
-    label: "Boxy",
+    id: "pulsar",
+    label: "Pulsar",
+    palette: ["#594ada", "#8186ff", "#6ae4ff", "#f6ffff"],
     rows: [
-      "########",
-      "#......#",
-      "#.o..o.#",
-      "#.o..o.#",
-      "#......#",
-      "#.####.#",
-      "#......#",
-      "########",
+      "................",
+      ".....2..........",
+      ".....3..........",
+      ".....23.........",
+      "......3....112..",
+      "......32.12..1..",
+      "....123333.12...",
+      "...2.1344321....",
+      "....1234431.2...",
+      "...21.333321....",
+      "..1..21.23......",
+      "..211....3......",
+      ".........32.....",
+      "..........3.....",
+      "..........2.....",
+      "................",
     ],
   },
   {
-    id: "crt",
-    label: "CRT",
+    id: "supernova",
+    label: "Supernova",
+    palette: ["#843869", "#ff8198", "#ffca99", "#fff9e4"],
     rows: [
-      "########",
-      "#oooooo#",
-      "#o#oo#o#",
-      "#oooooo#",
-      "#oo##oo#",
-      "#oooooo#",
-      "########",
-      ".#....#.",
+      "................",
+      ".......3........",
+      ".......4........",
+      "...2.11411.2....",
+      "....1.242.1.....",
+      "...1.12321.1....",
+      "...123444321....",
+      ".3444444444443..",
+      "...123444321....",
+      "...1.12321.1....",
+      "....1.242.1.....",
+      "...2.11411.2....",
+      ".......4........",
+      ".......3........",
+      "................",
+      "................",
     ],
   },
-  {
-    id: "headset",
-    label: "Headset",
-    rows: [
-      "..####..",
-      ".#....#.",
-      "o######o",
-      "o#.##.#o",
-      "o######o",
-      "o##..##o",
-      ".######.",
-      "..####..",
-    ],
-  },
-  {
-    id: "sleepy",
-    label: "Sleepy",
-    rows: [
-      "....oooo",
-      "......o.",
-      ".....o..",
-      "....oooo",
-      "#######.",
-      "#..#..#.",
-      "#######.",
-      ".#####..",
-    ],
-  },
-  {
-    id: "grin",
-    label: "Grin",
-    rows: [
-      ".######.",
-      "########",
-      "##.##.##",
-      "##.##.##",
-      "########",
-      "#o####o#",
-      "##oooo##",
-      ".######.",
-    ],
-  },
-  {
-    id: "glitch",
-    label: "Glitch",
-    rows: [
-      ".#####..",
-      "#######o",
-      "#..#..#.",
-      "#######.",
-      ".#######",
-      "o##..###",
-      ".#######",
-      "..#####.",
-    ],
-  },
-  {
-    id: "mask",
-    label: "Mask",
-    rows: [
-      ".oooooo.",
-      "oooooooo",
-      "########",
-      "#..##..#",
-      "########",
-      ".oooooo.",
-      "..oooo..",
-      "...oo...",
-    ],
-  },
-  {
-    id: "periscope",
-    label: "Periscope",
-    rows: [
-      "..ooooo.",
-      "..#..oo.",
-      ".....oo.",
-      ".######.",
-      "##.##.##",
-      "########",
-      "##....##",
-      ".######.",
-    ],
-  },
-  {
-    id: "bolt",
-    label: "Bolt",
-    rows: [
-      "..####..",
-      ".#o##o#.",
-      "########",
-      "#..##..#",
-      "########",
-      "##oooo##",
-      ".######.",
-      "..####..",
-    ],
-  },
-  {
-    id: "dial",
-    label: "Dial",
-    rows: [
-      "..####..",
-      ".#....#.",
-      "#.o..o.#",
-      "#......#",
-      "#..##..#",
-      "#......#",
-      ".#....#.",
-      "..####..",
-    ],
-  },
+] as const satisfies readonly Sprite[];
+
+/** Merge horizontal runs once, in viewBox coordinates shared by every tile size. */
+export function pixelFaceRects({ rows, palette }: Pick<Sprite, "rows" | "palette">) {
+  return rows.flatMap((row, y) =>
+    Array.from(row.matchAll(/([1-4])\1*/g), (run) => ({
+      x: run.index,
+      y,
+      width: run[0].length,
+      fill: palette[Number(run[1]) - 1]!,
+    })),
+  );
+}
+
+function compileSprite(sprite: Sprite) {
+  return { ...sprite, rects: pixelFaceRects(sprite) };
+}
+
+export type PixelFace = ReturnType<typeof compileSprite>;
+
+export const PIXEL_FACE_GROUPS = [
+  { label: "Solar System", faces: planets.map(compileSprite) },
+  { label: "Deep Space", faces: deepSpace.map(compileSprite) },
 ];
 
+export const PIXEL_FACES: readonly PixelFace[] = PIXEL_FACE_GROUPS.flatMap((group) => group.faces);
 export const PIXEL_FACE_IDS: readonly string[] = PIXEL_FACES.map((f) => f.id);
 
 const FACE_BY_ID = new Map(PIXEL_FACES.map((f) => [f.id, f] as const));
+
+// Keep saved IDs stable across catalog reordering. Only the picker writes new IDs.
+type CelestialId = (typeof planets | typeof deepSpace)[number]["id"];
+const legacyFaces: Record<string, CelestialId> = {
+  visor: "black-hole",
+  "twin-lens": "spiral-galaxy",
+  antenna: "saturn",
+  cyclops: "jupiter",
+  grille: "venus",
+  monocle: "uranus",
+  boxy: "mercury",
+  crt: "neptune",
+  headset: "earth",
+  sleepy: "moon",
+  grin: "sun",
+  glitch: "nebula",
+  mask: "mars",
+  periscope: "comet",
+  bolt: "pulsar",
+  dial: "supernova",
+  smile: "sun",
+  cat: "moon",
+  bot: "black-hole",
+};
+for (const [legacy, id] of Object.entries(legacyFaces)) {
+  FACE_BY_ID.set(legacy, FACE_BY_ID.get(id)!);
+}
 
 export function getPixelFace(id: string | undefined | null): PixelFace | undefined {
   return id ? FACE_BY_ID.get(id) : undefined;
 }
 
-/**
- * Tile backgrounds. The first ten are the restrained graphite ramp and muted earth tones
- * the presets always used; the rest are saturated-but-tasteful tones that hold up in both
- * themes. No blue.
- */
+/** Dark skies keep the sprites' highlights bright in both themes. */
 export const PIXEL_BACKGROUNDS: readonly { id: string; label: string; value: string }[] = [
+  { id: "midnight", label: "Midnight", value: "oklch(23% 0.047 268)" },
   { id: "graphite", label: "Graphite", value: "oklch(30% 0.004 286)" },
-  { id: "ink", label: "Ink", value: "oklch(18% 0.003 286)" },
-  { id: "stone", label: "Stone", value: "oklch(88% 0.004 286)" },
-  { id: "paper", label: "Paper", value: "oklch(96% 0.003 286)" },
-  { id: "sand", label: "Sand", value: "oklch(88% 0.035 80)" },
-  { id: "clay", label: "Clay", value: "oklch(76% 0.07 45)" },
-  { id: "rose", label: "Rose", value: "oklch(85% 0.045 10)" },
-  { id: "lilac", label: "Lilac", value: "oklch(84% 0.04 320)" },
-  { id: "sage", label: "Sage", value: "oklch(84% 0.045 150)" },
-  { id: "olive", label: "Olive", value: "oklch(78% 0.06 115)" },
-  { id: "ember", label: "Ember", value: "oklch(56% 0.15 38)" },
-  { id: "mustard", label: "Mustard", value: "oklch(82% 0.12 92)" },
-  { id: "moss", label: "Moss", value: "oklch(50% 0.09 150)" },
-  { id: "lagoon", label: "Lagoon", value: "oklch(54% 0.08 200)" },
-  { id: "plum", label: "Plum", value: "oklch(44% 0.1 340)" },
-  { id: "coral", label: "Coral", value: "oklch(74% 0.11 25)" },
+  { id: "lagoon", label: "Lagoon", value: "oklch(32% 0.055 204)" },
+  { id: "dusk", label: "Dusk", value: "oklch(32% 0.085 261)" },
+  { id: "iris", label: "Iris", value: "oklch(32% 0.092 298)" },
+  { id: "plum", label: "Plum", value: "oklch(32% 0.081 337)" },
+  { id: "garnet", label: "Garnet", value: "oklch(32% 0.077 15)" },
+  { id: "umber", label: "Umber", value: "oklch(32% 0.057 55)" },
 ];
 
-export interface PixelRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  tone: "ink" | "accent";
-}
-
-/**
- * Turn a face into rects: one rect per horizontal run of the same tone in a row, scaled
- * by an integer `cell` size and shifted by `offset` so the art sits centered in the tile.
- */
-export function pixelFaceRects(
-  rows: readonly string[],
-  cell: number,
-  offset = 0,
-): PixelRect[] {
-  const rects: PixelRect[] = [];
-  rows.forEach((row, y) => {
-    let x = 0;
-    while (x < row.length) {
-      const ch = row[x];
-      if (ch !== "#" && ch !== "o") {
-        x += 1;
-        continue;
-      }
-      let end = x + 1;
-      while (end < row.length && row[end] === ch) end += 1;
-      rects.push({
-        x: offset + x * cell,
-        y: offset + y * cell,
-        width: (end - x) * cell,
-        height: cell,
-        tone: ch === "#" ? "ink" : "accent",
-      });
-      x = end;
-    }
-  });
-  return rects;
-}
-
-/** Integer cell size so the 8×8 art covers about 75% of a `size`px tile. */
-export function pixelCellSize(size: number): number {
-  return Math.max(1, Math.floor((size * 0.75) / PIXEL_GRID));
+/** Tint legacy tiles toward midnight without changing the saved color. */
+export function pixelBackground(color?: string): string {
+  const midnight = PIXEL_BACKGROUNDS[0].value;
+  if (!color) return midnight;
+  return PIXEL_BACKGROUNDS.some((bg) => bg.value === color)
+    ? color
+    : `color-mix(in oklab, ${midnight} 78%, ${color})`;
 }
