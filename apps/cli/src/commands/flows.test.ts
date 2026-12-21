@@ -112,6 +112,7 @@ describe('rendering', () => {
     expect(describeFlowEvent({ ...ev, kind: 'step_idle', stepKey: 'a', from: 'delivered' })).toBe('[a] idle: nudged the captain');
     expect(describeFlowEvent({ ...ev, kind: 'step_idle', stepKey: 'a', from: 'claimed' })).toBe('[a] idle: nudging the captain');
     expect(describeFlowEvent({ ...ev, kind: 'step_idle', stepKey: 'a' })).toBe('[a] idle: nudge sent or tried');
+    expect(describeFlowEvent({ ...ev, kind: 'step_idle', stepKey: '_close', from: 'delivered' })).toBe('every step finished: asked the captain to close it');
   });
 
   test('show prints the request, summary and progress', () => {

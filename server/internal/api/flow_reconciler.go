@@ -41,11 +41,18 @@ type flowReconciler struct {
 	streak map[string]int
 	wake   chan struct{}
 	now    func() time.Time
+	// lookup resolves an issue mark to its flows (db.FlowIDsForIssue; tests swap it).
+	lookup func(ctx context.Context, issueID string) ([]string, error)
+	// issueRetry: an issue whose lookup failed waits until then (its mark stays set).
+	issueRetry map[string]time.Time
+	// resolved counts issues resolved to their flows (tests).
+	resolved map[string]bool
 }
 
 func newFlowReconciler() *flowReconciler {
 	return &flowReconciler{flows: map[string]bool{}, issues: map[string]bool{}, retry: map[string]time.Time{},
-		streak: map[string]int{}, wake: make(chan struct{}, 1), now: time.Now}
+		streak: map[string]int{}, issueRetry: map[string]time.Time{}, resolved: map[string]bool{},
+		wake: make(chan struct{}, 1), now: time.Now}
 }
 
 func (s *Server) flowRec() *flowReconciler {
@@ -77,16 +84,29 @@ func (r *flowReconciler) isDirty(flowID string) bool {
 	return r.flows[flowID] || len(r.issues) > 0
 }
 
-// takeIssues pops the issue marks (cleared before they are resolved, so a new mark re-queues).
+// takeIssues pops the issue marks that are due (cleared before they are resolved, so a new mark
+// re-queues); an issue whose lookup failed stays marked until its retry time.
 func (r *flowReconciler) takeIssues() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.now()
 	out := make([]string, 0, len(r.issues))
 	for id := range r.issues {
+		if at, ok := r.issueRetry[id]; ok && now.Before(at) {
+			continue
+		}
 		out = append(out, id)
 		delete(r.issues, id)
 	}
 	return out
+}
+
+// requeueIssue keeps an issue mark after a failed lookup, due again after flowRetryAfterBusy.
+func (r *flowReconciler) requeueIssue(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.issues[id] = true
+	r.issueRetry[id] = r.now().Add(flowRetryAfterBusy)
 }
 
 // takeBatch pops the dirty flows that are due, clearing each before it is processed; flows in
@@ -115,10 +135,16 @@ func (r *flowReconciler) takeBatch() []string {
 func (r *flowReconciler) nextDue() (due bool, at time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.issues) > 0 {
-		return true, time.Time{}
-	}
 	now := r.now()
+	for id := range r.issues {
+		t, backoff := r.issueRetry[id]
+		if !backoff || !now.Before(t) {
+			return true, time.Time{}
+		}
+		if at.IsZero() || t.Before(at) {
+			at = t
+		}
+	}
 	for _, id := range r.order {
 		if !r.flows[id] {
 			continue
@@ -182,17 +208,34 @@ func (s *Server) reconcileFlowsOnce(ctx context.Context) {
 // drainFlows resolves issue marks to their flows, then settles the due flows one at a time.
 func (s *Server) drainFlows(ctx context.Context) {
 	r := s.flowRec()
-	for _, issueID := range r.takeIssues() {
-		lctx, cancel := context.WithTimeout(ctx, flowIssueLookupLimit)
-		ids, err := s.db.FlowIDsForIssue(lctx, issueID)
-		cancel()
-		if err != nil {
-			if ctx.Err() == nil {
-				s.markFlowDirty("", issueID) // transient: try again on the next turn
-				log.Printf("flows: resolve issue %s: %v", issueID, err)
+	issues := r.takeIssues()
+	for i, issueID := range issues {
+		if ctx.Err() != nil {
+			for _, rest := range issues[i:] { // shutting down: keep every unprocessed mark
+				r.requeueIssue(rest)
 			}
 			return
 		}
+		lctx, cancel := context.WithTimeout(ctx, flowIssueLookupLimit)
+		lookup := r.lookup
+		if lookup == nil {
+			lookup = s.db.FlowIDsForIssue
+		}
+		ids, err := lookup(lctx, issueID)
+		cancel()
+		if err != nil {
+			// Keep this mark with a retry delay and go on: one slow lookup never drops the rest
+			// of the batch or holds up flows that are already due.
+			r.requeueIssue(issueID)
+			if ctx.Err() == nil {
+				log.Printf("flows: resolve issue %s: %v", issueID, err)
+			}
+			continue
+		}
+		r.mu.Lock()
+		delete(r.issueRetry, issueID)
+		r.resolved[issueID] = true
+		r.mu.Unlock()
 		for _, id := range ids {
 			s.markFlowDirty(id, "")
 		}

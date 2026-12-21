@@ -52,10 +52,24 @@ type flowIdleWaker interface {
 	AutoWakeCaptain(ctx context.Context, captainID, message string, source *protocol.MessageSource) error
 }
 
-// idleNudge is one step the sweep wakes a captain about.
+// idleNudge is one step the sweep wakes a captain about, or (close) a finished flow a person
+// reopened, which only a person or the captain closes.
 type idleNudge struct {
-	flow protocol.Flow
-	step protocol.FlowStep
+	flow  protocol.Flow
+	step  protocol.FlowStep
+	close bool
+}
+
+// closeNudgeKey is the step key a close nudge is claimed under (one per idle window, like steps).
+const closeNudgeKey = "_close"
+
+// closeNudgeDue: the flow awaits a person's close and has waited the ready window.
+func closeNudgeDue(f protocol.Flow, now time.Time, readyAfter time.Duration) bool {
+	if !f.AwaitingClose || readyAfter <= 0 {
+		return false
+	}
+	since, err := time.Parse(time.RFC3339Nano, f.AwaitingCloseSince)
+	return err == nil && now.Sub(since) >= readyAfter
 }
 
 // SweepIdleFlowSteps nudges captains about idle steps once per step per idle window (a person
@@ -86,8 +100,9 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 	}
 	byCaptain := map[string][]protocol.Flow{}
 	var captains []string
+	readyAfter := s.db.FlowIdleWindows().Ready
 	for _, f := range flows {
-		if f.CaptainID == "" || !hasIdleStep(f) {
+		if f.CaptainID == "" || (!hasIdleStep(f) && !closeNudgeDue(f, now, readyAfter)) {
 			continue
 		}
 		if _, ok := byCaptain[f.CaptainID]; !ok {
@@ -126,6 +141,13 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 				idle[st.Key] = st
 				claims = append(claims, db.FlowIdleClaim{Key: st.Key, Since: since})
 			}
+			// A person-reopened flow whose steps are all finished: ask the captain to close it.
+			if closeNudgeDue(f, now, readyAfter) {
+				if since, err := time.Parse(time.RFC3339Nano, f.AwaitingCloseSince); err == nil {
+					idle[closeNudgeKey] = protocol.FlowStep{Key: closeNudgeKey}
+					claims = append(claims, db.FlowIdleClaim{Key: closeNudgeKey, Since: since})
+				}
+			}
 			if len(claims) == 0 {
 				continue
 			}
@@ -143,6 +165,10 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 					nudges = append(nudges, idleNudge{flow: f, step: idle[st.Key]})
 					claimedKeys[f.ID] = append(claimedKeys[f.ID], st.Key)
 				}
+			}
+			if ok[closeNudgeKey] {
+				nudges = append(nudges, idleNudge{flow: f, close: true})
+				claimedKeys[f.ID] = append(claimedKeys[f.ID], closeNudgeKey)
 			}
 		}
 		if len(nudges) == 0 {
@@ -186,10 +212,18 @@ func formatFlowIdleWake(nudges []idleNudge, now time.Time) (string, *protocol.Me
 	var b strings.Builder
 	b.WriteString("[flow stale] " + strings.Join(codes, ", "))
 	for _, n := range nudges {
+		if n.close {
+			b.WriteString("\n- " + n.flow.Code + ": every step is finished, and a person reopened it, so ton618 will not close it. Close it with `ton flows close " +
+				n.flow.Code + "` if it is done, or add the next step.")
+			continue
+		}
 		b.WriteString("\n- " + n.flow.Code + " " + n.step.Key + ": " + idleStepLine(n.step, now))
 	}
 	ready, other := 0, 0
 	for _, n := range nudges {
+		if n.close {
+			continue
+		}
 		if n.step.Ready {
 			ready++
 		} else {

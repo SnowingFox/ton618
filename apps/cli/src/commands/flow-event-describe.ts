@@ -27,6 +27,9 @@ export const describeFlowEvent = (ev: FlowEvent): string => {
     case 'step_deps':
       return `${step} after ${ev.to || '(nothing)'}`;
     case 'step_idle':
+      if (ev.stepKey === '_close') {
+        return ev.from === 'delivered' ? 'every step finished: asked the captain to close it' : 'every step finished: asking the captain to close it';
+      }
       return ev.from === 'delivered'
         ? `${step} idle: nudged the captain`
         : ev.from === 'claimed'

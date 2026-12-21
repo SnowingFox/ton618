@@ -160,11 +160,12 @@ func TestSettleReopenSurvivesMetadataEdits(t *testing.T) {
 	if got, _ := fx.load(f.ID); got.State != protocol.FlowStateActive {
 		t.Fatalf("a note/title edit re-closed a reopened flow: %s", got.State)
 	}
-	// A real transition after the reopen: b goes back to in progress and finishes again.
+	// v5 rule: even a real transition after a person's reopen never re-closes it; it waits for a
+	// person (awaiting close).
 	fx.setStep(fx.botCx, f.ID, "b", db.StepPatch{Status: strp("in_progress")})
 	fx.setStep(fx.botCx, f.ID, "b", db.StepPatch{Status: strp("done")})
-	if got, _ := fx.load(f.ID); got.State != protocol.FlowStateDone {
-		t.Fatalf("finished again after the reopen: %s, want closed", got.State)
+	if got, _ := fx.load(f.ID); got.State != protocol.FlowStateActive || !got.AwaitingClose {
+		t.Fatalf("finished again after a person's reopen: %s awaitingClose=%v, want open, awaiting close", got.State, got.AwaitingClose)
 	}
 }
 

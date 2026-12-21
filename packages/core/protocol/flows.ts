@@ -118,6 +118,12 @@ export interface Flow {
   state: FlowState;
   /** Every step done or skipped; ton618 then closes an active flow by itself (TON-350). */
   complete?: boolean;
+  /**
+   * Every step is finished, but a person reopened this flow once, so ton618 never closes it again:
+   * it waits for a person (or the captain's `ton flows close`). Shown as a quiet "ready to close".
+   */
+  awaitingClose?: boolean;
+  awaitingCloseSince?: string;
   progress: FlowProgress;
   steps: FlowStep[];
   /** Changes crew (or the owner) asked for, waiting for the captain. */

@@ -180,9 +180,15 @@ type Flow struct {
 	State       FlowState   `json:"state"`
 	// Complete is true once every step is done or skipped. ton618 then closes an active flow by
 	// itself (TON-350) unless it is an outcome's plan, has pending proposals or was reopened.
-	Complete bool         `json:"complete,omitempty"`
-	Progress FlowProgress `json:"progress"`
-	Steps    []FlowStep   `json:"steps"`
+	Complete bool `json:"complete,omitempty"`
+	// AwaitingClose: every step is finished but a person reopened this flow once, so ton618 never
+	// closes it again; only a person (or the captain's `ton flows close`) does. The captain is
+	// nudged after the ready window (TON-350 review v5). AwaitingCloseSince is the flow's last
+	// step activity (RFC3339).
+	AwaitingClose      bool         `json:"awaitingClose,omitempty"`
+	AwaitingCloseSince string       `json:"awaitingCloseSince,omitempty"`
+	Progress           FlowProgress `json:"progress"`
+	Steps              []FlowStep   `json:"steps"`
 	// Proposals waiting for the captain (crew and the owner propose; the captain applies).
 	Proposals     []FlowProposal `json:"proposals,omitempty"`
 	CreatedByKind IssueActorKind `json:"createdByKind,omitempty"`

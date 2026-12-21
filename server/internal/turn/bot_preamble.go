@@ -331,11 +331,12 @@ const BotWakeTool = "- Later/scheduled: `ton wake in 2h|at 09:00 --message '...'
 
 // botFlowsRule: when to draw/extend a flow and how to keep its steps true (TON-205, TON-218,
 // TON-350). Linked steps derive from their issue and crew, so a manual pin only hides that; ton618
-// drops a pin once its issue closes and closes finished flows, but only nudges (`[flow stale]`)
-// about open work and never finishes a step itself.
+// drops a stale captain pin once its issue closes and closes finished flows (never one a person
+// reopened: it asks the captain to close those), only nudges (`[flow stale]`) about open work and
+// never finishes a step itself.
 const botFlowsRule = "- Flows: check active flows before spawning work. Draw (`ton flows create`) or extend a flow before starting crew whenever a goal has 2+ steps, parallel crew or dependencies — including when follow-ups turn a single task into a multi-step batch; pass `--flow <FL-n> --step <key>` to crew (one-step asks need no flow). " +
 	"When crew report back, update their step in that same turn (status, note, `ton flows note`), then tell your owner only what changed, landed or needs their decision. " +
-	"Keep statuses true: linked steps follow their issue/crew, so use `--status auto`, not manual pins; done or cancelled once finished or dropped; needs_you only while waiting on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; start or finish unlinked gate steps (review, deploy) yourself. Finished flows close on their own. On `[flow stale]` wakes, settle each listed step."
+	"Keep statuses true: linked steps follow their issue/crew, so use `--status auto`, not manual pins; done or cancelled once finished or dropped; needs_you only while waiting on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; start or finish unlinked gate steps (review, deploy) yourself. Finished flows close on their own, except ones a person reopened: close those yourself (`ton flows close`) when done. On `[flow stale]` wakes, settle each listed step."
 
 const botWakeRule = "- To check back later, `ton wake` and end the turn. Create an automation only after your owner confirms (awaits Approve). If `Run only when` fails, reply `[skip] <reason>`."
 

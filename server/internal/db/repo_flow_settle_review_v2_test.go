@@ -75,8 +75,8 @@ func TestSettleReopenIgnoresMaskedIssueChanges(t *testing.T) {
 	fx.setState(fx.person(), g.ID, "active")
 	fx.setIssue(open.ID, protocol.IssueStatusInProgress)
 	fx.setIssue(open.ID, protocol.IssueStatusDone)
-	if got, _ := fx.load(g.ID); got.State != protocol.FlowStateDone {
-		t.Fatalf("a step that reopened and finished after the reopen closes the flow: %s", got.State)
+	if got, _ := fx.load(g.ID); got.State != protocol.FlowStateActive || !got.AwaitingClose {
+		t.Fatalf("v5 rule: a person-reopened flow is never auto-closed: %s awaitingClose=%v", got.State, got.AwaitingClose)
 	}
 }
 

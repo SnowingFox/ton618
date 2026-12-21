@@ -178,6 +178,10 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 	if err != nil {
 		return err
 	}
+	reopened, err := d.flowsReopenedByPerson(ctx, ids)
+	if err != nil {
+		return err
+	}
 	lastActivity := make(map[string]time.Time)
 	stepActivity := make(map[string]flowStepActivity, len(steps))
 	for _, r := range steps {
@@ -250,6 +254,18 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 			if t.UTC().Format(time.RFC3339Nano) > flows[i].UpdatedAt {
 				flows[i].LastActivityAt = formatTS(t)
 			}
+		}
+		// A person reopened it once: ton618 never closes it again; when every step is finished and
+		// no crew is at work, it waits for a person (or the captain's explicit close).
+		if f := &flows[i]; f.State == protocol.FlowStateActive && f.Complete && reopened[f.ID] && !flowBusy(*f, facts) {
+			f.AwaitingClose = true
+			var last time.Time
+			for _, st := range f.Steps {
+				if t := stepActivity[st.ID].Last; t.After(last) {
+					last = t
+				}
+			}
+			f.AwaitingCloseSince = formatTS(last)
 		}
 	}
 	return nil
@@ -404,7 +420,7 @@ func (d *DB) ListFlowEvents(ctx context.Context, flowID string) ([]protocol.Flow
 	rows, err := d.pool.Query(ctx, `
 		SELECT id, flow_id, kind, actor_kind, actor_id, actor_name, step_key, from_value, to_value, created_at
 		FROM (
-			SELECT * FROM flow_events WHERE flow_id = $1 AND kind <> 'reopened_open' ORDER BY created_at DESC LIMIT 300
+			SELECT * FROM flow_events WHERE flow_id = $1 ORDER BY created_at DESC LIMIT 300
 		) e ORDER BY created_at ASC`, flowID)
 	if err != nil {
 		return nil, fmt.Errorf("list flow events: %w", err)

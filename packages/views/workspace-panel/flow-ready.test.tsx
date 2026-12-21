@@ -5,6 +5,7 @@ import type { FlowStep } from "@ton618/core";
 import { FlowChecklist } from "./flow-checklist";
 import { layoutRun, stepIdleHoverLine, stepIdleLabel, stepIdleTitle, stepStateLabel } from "./flow-model";
 import { JobCard, fitGeo, wantsTallJobs } from "./flow-runs";
+import { RunHeader } from "./flow-run-header";
 
 /*
  * TON-350: a gate step with nothing linked whose predecessors are all finished reads "ready" (a
@@ -63,5 +64,24 @@ describe("ready gate steps", () => {
       <FlowChecklist flow={{ steps: [step("a", "done"), step("review", "todo", { ready: true })] }} working={new Set()} now={NOW} />,
     );
     expect((html.match(/>ready</g) ?? []).length).toBe(1);
+  });
+});
+
+describe("person-reopened flows awaiting close (TON-350 review v5)", () => {
+  const base = {
+    id: "f", captainId: "c", code: "FL-9", number: 9, title: "Reopened", request: { turnIndex: 0 }, state: "active" as const,
+    progress: { total: 1, done: 1, inProgress: 0, needsYou: 0, todo: 0 }, steps: [], createdAt: hoursAgo(5), updatedAt: hoursAgo(1), lastActivityAt: hoursAgo(1),
+  };
+  test("shows a quiet ready-to-close word only when awaiting a person's close", () => {
+    const waiting = renderToStaticMarkup(<RunHeader flow={{ ...base, complete: true, awaitingClose: true }} finished={false} live={false} ms={0} />);
+    expect(waiting).toContain('data-slot="run-awaiting-close"');
+    expect(waiting).toContain(">ready to close<");
+    const hint = /<span data-slot="run-awaiting-close"[^>]*class="([^"]*)"/.exec(waiting)?.[1] ?? "";
+    expect(hint).toContain("text-muted-foreground-3");
+    expect(hint).not.toMatch(/red|destructive|danger|badge|bg-/);
+    const plain = renderToStaticMarkup(<RunHeader flow={{ ...base, complete: true }} finished={false} live={false} ms={0} />);
+    expect(plain).not.toContain("run-awaiting-close");
+    const closed = renderToStaticMarkup(<RunHeader flow={{ ...base, state: "done", awaitingClose: true }} finished live={false} ms={0} />);
+    expect(closed).not.toContain("run-awaiting-close");
   });
 });

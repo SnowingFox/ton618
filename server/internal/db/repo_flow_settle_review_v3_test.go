@@ -73,7 +73,7 @@ func TestSettleReopenHeldThroughPinHousekeeping(t *testing.T) {
 	fx.setIssue(todo.ID, protocol.IssueStatusDone)
 	open("released crew, issue closed", d)
 
-	// Real progress after the reopen: a step shown open, then finished, closes the flow again.
+	// v5 rule: real progress after a person's reopen still never re-closes it (awaiting close).
 	e := fx.flow("Real progress", []db.FlowStepInput{{Key: "a", Title: "A", Status: "done"}})
 	fx.setState(fx.person(), e.ID, "active")
 	fx.setStep(fx.botCx, e.ID, "a", db.StepPatch{Status: strp("in_progress")})
@@ -81,12 +81,8 @@ func TestSettleReopenHeldThroughPinHousekeeping(t *testing.T) {
 		t.Fatalf("open work: %s", got.State)
 	}
 	fx.setStep(fx.botCx, e.ID, "a", db.StepPatch{Status: strp("done")})
-	if got, _ := fx.load(e.ID); got.State != protocol.FlowStateDone {
-		t.Fatalf("shown open then finished after the reopen: flow = %s, want closed", got.State)
-	}
-	// The bookkeeping that remembers it is not part of the flow's timeline.
-	for _, ev := range fx.events(e.ID, "open_work") {
-		t.Fatalf("internal marker listed in the timeline: %+v", ev)
+	if got, _ := fx.load(e.ID); got.State != protocol.FlowStateActive || !got.AwaitingClose {
+		t.Fatalf("shown open then finished after a person's reopen: %s awaitingClose=%v, want open, awaiting close", got.State, got.AwaitingClose)
 	}
 }
 

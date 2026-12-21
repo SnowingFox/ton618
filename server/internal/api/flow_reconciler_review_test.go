@@ -103,8 +103,10 @@ func TestReconcileSeesWorkThatFinishedBeforeTheSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	fx.srv.reconcileFlowsOnce(fx.ctx)
-	if st, step := fx.flowState(f.ID); st != protocol.FlowStateDone || step != protocol.IssueStatusDone {
-		t.Fatalf("work reopened and finished after the owner's reopen: flow = %s / %s, want closed", st, step)
+	// v5 rule: after a person's reopen the reconciler never closes it, even once the work that
+	// reopened and finished between reconciles is all done; it awaits a person's close.
+	if st, step := fx.flowState(f.ID); st != protocol.FlowStateActive || step != protocol.IssueStatusDone {
+		t.Fatalf("after the owner's reopen: flow = %s / %s, want open with the step done", st, step)
 	}
 }
 

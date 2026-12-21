@@ -52,8 +52,9 @@ type FlowSettleResult struct {
 func (r FlowSettleResult) Changed() bool { return len(r.Unpinned) > 0 || r.Closed || r.Reopened }
 
 // SettleFlow brings one flow up to date in one short transaction. Only the flow reconciler calls
-// it (never a request): it waits at most flowSettleLockTimeout for the flow or a step row someone
-// else holds, then returns ErrFlowBusy and the reconciler marks the flow again. See the rules above.
+// it (never a request). It never waits on a row someone else holds: step rows, then the flow row,
+// are taken with NOWAIT, and on contention it returns ErrFlowBusy so the reconciler marks the flow
+// again with backoff. See the rules above.
 func (d *DB) SettleFlow(ctx context.Context, flowID string) (FlowSettleResult, error) {
 	var res FlowSettleResult
 	ctx = WithIssueActor(ctx, flowSystemActor)
@@ -65,14 +66,17 @@ func (d *DB) SettleFlow(ctx context.Context, flowID string) (FlowSettleResult, e
 	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+flowSettleLockTimeout+"'"); err != nil {
 		return res, err
 	}
-	var wsID, state string
-	if err := tx.QueryRow(ctx, `SELECT workspace_id, state FROM flows WHERE id = $1 FOR UPDATE`, flowID).Scan(&wsID, &state); err != nil {
-		return res, settleLockErr(err)
+	// Lock order (TON-350 review v5 M6): never wait while holding the flow row, or a person's edit
+	// on the same flow would queue behind us. Take the stale step rows first, then the flow row,
+	// both with NOWAIT: any contention rolls back at once and the reconciler retries the flow.
+	// The flow row lock rechecks the state; the pins are recomputed under it.
+	var state string
+	if err := tx.QueryRow(ctx, `SELECT state FROM flows WHERE id = $1`, flowID).Scan(&state); err != nil {
+		return res, mapNotFound(err)
 	}
-	w := &flowEventWriter{tx: tx, flowID: flowID, workspaceID: wsID, actor: flowSystemActor, now: time.Now().UTC()}
+	var pins []stalePin
 	if state == string(protocol.FlowStateActive) {
-		pins, err := stalePinsTx(ctx, tx, flowID)
-		if err != nil {
+		if pins, err = stalePinsTx(ctx, tx, flowID); err != nil {
 			return res, err
 		}
 		if len(pins) > 0 {
@@ -81,9 +85,31 @@ func (d *DB) SettleFlow(ctx context.Context, flowID string) (FlowSettleResult, e
 				ids[i] = p.id
 			}
 			// A crew delete (ON DELETE SET NULL) can hold a step row without the flow row.
-			if _, err := tx.Exec(ctx, `SELECT 1 FROM flow_steps WHERE id = ANY($1) FOR UPDATE`, ids); err != nil {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM flow_steps WHERE id = ANY($1) FOR UPDATE NOWAIT`, ids); err != nil {
 				return res, settleLockErr(err)
 			}
+		}
+	}
+	var wsID string
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, state FROM flows WHERE id = $1 FOR UPDATE NOWAIT`, flowID).Scan(&wsID, &state); err != nil {
+		return res, settleLockErr(err)
+	}
+	w := &flowEventWriter{tx: tx, flowID: flowID, workspaceID: wsID, actor: flowSystemActor, now: time.Now().UTC()}
+	if state == string(protocol.FlowStateActive) {
+		locked := make(map[string]bool, len(pins))
+		for _, p := range pins {
+			locked[p.id] = true
+		}
+		fresh, err := stalePinsTx(ctx, tx, flowID)
+		if err != nil {
+			return res, err
+		}
+		pins = pins[:0]
+		for _, p := range fresh {
+			if !locked[p.id] {
+				return res, ErrFlowBusy // a pin went stale between the two reads: retry the flow
+			}
+			pins = append(pins, p)
 		}
 		for _, p := range pins {
 			if _, err := tx.Exec(ctx, `UPDATE flow_steps SET status_override = NULL,
@@ -143,7 +169,8 @@ func (d *DB) SettleFlow(ctx context.Context, flowID string) (FlowSettleResult, e
 // sweep retries.
 var ErrFlowBusy = errors.New("flow is busy")
 
-// settleLockErr maps a lock that was not granted within lock_timeout to ErrFlowBusy.
+// settleLockErr maps a lock that was not granted (NOWAIT, or lock_timeout on anything else) to
+// ErrFlowBusy.
 func settleLockErr(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {

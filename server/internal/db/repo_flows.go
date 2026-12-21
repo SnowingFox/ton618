@@ -370,18 +370,11 @@ func (d *DB) UpdateFlow(ctx context.Context, flowID string, title, summary, stat
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var before string
-	if err := tx.QueryRow(ctx, `SELECT state FROM flows WHERE id = $1`, flowID).Scan(&before); err != nil {
-		return mapNotFound(err)
-	}
 	if err := updateFlowFieldsTx(ctx, tx, w, title, summary, state); err != nil {
 		return err
 	}
-	if state != nil && before != string(protocol.FlowStateActive) &&
-		protocol.NormalizeFlowState(*state) == protocol.FlowStateActive && w.actor.Kind != protocol.IssueActorSystem {
-		if err := recordReopenedWithOpenWorkTx(ctx, tx, w, flowID); err != nil {
-			return err
-		}
+	if state == nil {
+		return tx.Commit(ctx) // a title or summary edit never changes what settling would do
 	}
 	// A state change (reopen, close) may make the flow settle-able: mark it for the reconciler.
 	return d.commitAndMarkFlow(ctx, tx, flowID)
