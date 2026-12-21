@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -81,5 +83,27 @@ func TestDirectSteerSenderIsTheAgentThreadOrThePerson(t *testing.T) {
 	}
 	if src := peer.sources[1]; peer.persons[1] || src == nil || src.Kind != protocol.MessageSourceThread || src.ThreadID != crew.ID || src.Title != "Build checks" {
 		t.Fatalf("agent steer (acting-thread header) forwarded as source=%+v person=%v", src, peer.persons[1])
+	}
+}
+
+// TON-332 L1 (review v3): a turn token already names its thread. If the thread's display data
+// can't be read, the steer still comes from that thread: never the person whose identity it uses.
+func TestTurnTokenSteerKeepsItsThreadWhenTheLookupFails(t *testing.T) {
+	f := newSharingFixture(t)
+	r := httptest.NewRequest(http.MethodPost, "/api/threads/x/steer", nil)
+	ctx := auth.WithPrincipal(r.Context(), auth.Principal{Kind: auth.PrincipalTurn, WorkspaceID: f.teamWS.ID, UserID: f.creator.ID, ThreadID: "gone-thread", TurnID: "turn-x"})
+	got := f.srv.withSteerSenderOf(ctx, r.WithContext(ctx))
+	src := turn.SteerSourceFrom(got)
+	if turn.SteerFromPersonFrom(got) || src == nil || src.Kind != protocol.MessageSourceThread || src.ThreadID != "gone-thread" {
+		t.Fatalf("turn-token steer with no thread row = source %+v person %v", src, turn.SteerFromPersonFrom(got))
+	}
+
+	// A caller-supplied acting-thread header still needs a real thread the caller may act as.
+	h := httptest.NewRequest(http.MethodPost, "/api/threads/x/steer", nil)
+	h.Header.Set(ActingThreadHeader, "gone-thread")
+	uctx := auth.WithPrincipal(h.Context(), auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: f.teamWS.ID, UserID: f.creator.ID})
+	got = f.srv.withSteerSenderOf(uctx, h.WithContext(uctx))
+	if turn.SteerSourceFrom(got) != nil || !turn.SteerFromPersonFrom(got) {
+		t.Fatalf("unknown acting-thread header = source %+v person %v", turn.SteerSourceFrom(got), turn.SteerFromPersonFrom(got))
 	}
 }

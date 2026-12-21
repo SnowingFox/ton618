@@ -207,9 +207,12 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 	}
 	head := queue[0]
 	key := func(q protocol.QueuedMessage) string {
+		// Who sent it: the person (no source), or the agent thread / integration conversation that
+		// used their identity. A run never mixes a person with an agent, nor two agents (TON-332).
 		kind := ""
 		if q.Source != nil {
-			kind = string(q.Source.Kind) + "/" + q.Source.Via + "/" + strings.TrimSpace(q.Source.ConversationID)
+			kind = string(q.Source.Kind) + "/" + q.Source.Via + "/" + strings.TrimSpace(q.Source.ConversationID) +
+				"/" + strings.TrimSpace(q.Source.ThreadID)
 		}
 		replyKey := ""
 		if q.ReplyTo != nil {

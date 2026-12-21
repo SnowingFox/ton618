@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -170,5 +171,50 @@ func TestWorkspaceWorkstreamsLarkBotUniqueAndMultiWorkstreamBindings(t *testing.
 	byConn, err := store.ListChatBindingsByConnector(ctx, bot.ID)
 	if err != nil || len(byConn) != 2 {
 		t.Fatalf("ListChatBindingsByConnector = %+v, %v", byConn, err)
+	}
+}
+
+// TON-332 M2 (review v3): one person's queued messages from the app, and messages an agent sent
+// with that person's identity, are different senders. A run never mixes them, nor two agents.
+func TestQueuedRunNeverMixesAPersonAndAgentThreads(t *testing.T) {
+	agent := func(id string) *protocol.MessageSource {
+		return &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadID: id}
+	}
+	cases := []struct {
+		name  string
+		queue []protocol.QueuedMessage
+		want  []string
+	}{
+		{"agent then person", []protocol.QueuedMessage{
+			{ID: "a1", SenderUserID: "u-bob", Source: agent("crew-1")},
+			{ID: "p1", SenderUserID: "u-bob"},
+		}, []string{"a1"}},
+		{"person then agent", []protocol.QueuedMessage{
+			{ID: "p1", SenderUserID: "u-bob"},
+			{ID: "a1", SenderUserID: "u-bob", Source: agent("crew-1")},
+		}, []string{"p1"}},
+		{"two agents, same user", []protocol.QueuedMessage{
+			{ID: "a1", SenderUserID: "u-bob", Source: agent("crew-1")},
+			{ID: "b1", SenderUserID: "u-bob", Source: agent("crew-2")},
+		}, []string{"a1"}},
+		{"same agent twice still runs together", []protocol.QueuedMessage{
+			{ID: "a1", SenderUserID: "u-bob", Source: agent("crew-1")},
+			{ID: "a2", SenderUserID: "u-bob", Source: agent("crew-1")},
+			{ID: "p1", SenderUserID: "u-bob"},
+		}, []string{"a1", "a2"}},
+		{"same person twice still runs together", []protocol.QueuedMessage{
+			{ID: "p1", SenderUserID: "u-bob"},
+			{ID: "p2", SenderUserID: "u-bob"},
+		}, []string{"p1", "p2"}},
+	}
+	for _, tc := range cases {
+		run := db.QueuedRun(tc.queue)
+		got := make([]string, len(run))
+		for i, q := range run {
+			got[i] = q.ID
+		}
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Fatalf("%s: run = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

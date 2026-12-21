@@ -35,14 +35,23 @@ func (s *Server) steerAgentThread(r *http.Request) (protocol.Thread, bool) {
 	case auth.PrincipalLocalOwner, auth.PrincipalUser:
 		threadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
 	}
-	if threadID == "" || s.db == nil {
+	if threadID == "" {
 		return protocol.Thread{}, false
 	}
-	th, err := s.db.GetThread(r.Context(), threadID)
-	if err != nil {
-		return protocol.Thread{}, false
+	var th protocol.Thread
+	var err error
+	if s.db != nil {
+		th, err = s.db.GetThread(r.Context(), threadID)
 	}
-	if p.Kind != auth.PrincipalTurn && !s.mayActAsThread(r.Context(), p, th) {
+	if p.Kind == auth.PrincipalTurn {
+		// The token itself names the thread: without its row (title, code) it is still that
+		// thread's message, never the person whose identity the token carries.
+		if s.db == nil || err != nil {
+			return protocol.Thread{ID: threadID}, true
+		}
+		return th, true
+	}
+	if s.db == nil || err != nil || !s.mayActAsThread(r.Context(), p, th) {
 		return protocol.Thread{}, false
 	}
 	return th, true
