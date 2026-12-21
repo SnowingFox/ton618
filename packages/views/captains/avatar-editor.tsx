@@ -17,6 +17,7 @@ import {
   captainAvatarRadius,
   defaultCaptainAvatar,
 } from "./captain-avatar";
+import { isNameSeed } from "./captain-avatar-model";
 import { PIXEL_FACE_GROUPS, getPixelFace } from "./pixel-faces";
 
 function AvatarChoice({
@@ -82,7 +83,7 @@ export function AvatarEditor({
   const radius = captainAvatarRadius(size);
 
   const byName = { ...defaultCaptainAvatar(name), background };
-  const matches = matchingName ?? (avatar.kind === "pixel" && avatar.value === byName.value);
+  const matches = matchingName ?? (avatar.kind === "pixel" && isNameSeed(avatar.value, name));
   const shuffle = () => onChange({ ...defaultCaptainAvatar(newId()), background });
 
   return (

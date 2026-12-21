@@ -50,7 +50,7 @@ import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
 import { WorkstreamLarkSettingsPane } from "../workstreams/workstream-lark-dialog";
 import { ThreadSharePanel } from "../thread/thread-share-popover";
 import { InstructionsMemoryCard, SetupTab } from "../workspace-panel/setup-tab";
-import { CaptainAvatar, defaultCaptainAvatar } from "./captain-avatar";
+import { CaptainAvatar, resolveCaptainAvatar } from "./captain-avatar";
 import { AvatarEditor } from "./captain-dialog";
 import {
   CAPTAIN_SETTINGS_PANES,
@@ -178,7 +178,7 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
 /** The header picture: click to pick a face and background; each pick saves at once. */
 function HeaderAvatar({ captain, canEdit }: { captain: CaptainCard; canEdit: boolean }): React.JSX.Element {
   const update = useUpdateCaptain();
-  const saved = captain.captainAvatar ?? defaultCaptainAvatar(captain.id);
+  const saved = resolveCaptainAvatar(captain.captainAvatar, captain.id);
   const [shown, setShown] = React.useState<CaptainAvatarValue>(saved);
   const savedKey = JSON.stringify(saved);
   React.useEffect(() => setShown(JSON.parse(savedKey) as CaptainAvatarValue), [savedKey]);

@@ -1,3 +1,4 @@
+import { generateCelestialSpriteV2 } from "./celestial-archetypes";
 import { generateCelestialSprite } from "./celestial-generator";
 
 /**
@@ -415,32 +416,22 @@ export const PIXEL_FACE_IDS: readonly string[] = PIXEL_FACES.map((f) => f.id);
 
 const FACE_BY_ID = new Map(PIXEL_FACES.map((f) => [f.id, f] as const));
 
-// Keep saved IDs stable across catalog reordering. Only the picker writes new IDs.
-type CelestialId = (typeof planets | typeof otherObjects)[number]["id"];
-const legacyFaces: Record<string, CelestialId> = {
-  visor: "black-hole",
-  "twin-lens": "spiral-galaxy",
-  antenna: "saturn",
-  cyclops: "jupiter",
-  grille: "venus",
-  monocle: "uranus",
-  boxy: "mercury",
-  crt: "neptune",
-  headset: "earth",
-  sleepy: "moon",
-  grin: "sun",
-  glitch: "nebula",
-  mask: "mars",
-  periscope: "comet",
-  bolt: "pulsar",
-  dial: "supernova",
-  smile: "sun",
-  cat: "moon",
-  bot: "black-hole",
-};
-for (const [legacy, id] of Object.entries(legacyFaces)) {
-  FACE_BY_ID.set(legacy, FACE_BY_ID.get(id)!);
-}
+/**
+ * Robot faces from before the celestial redesign. They used to map onto one fixed curated
+ * body each, so every captain that stored "sleepy" looked the same (TON-337). They are now
+ * unknown on purpose: `CaptainAvatar` draws a seeded body from the captain's own ID instead.
+ */
+export const LEGACY_ROBOT_FACE_IDS: readonly string[] = [
+  "visor", "twin-lens", "antenna", "cyclops", "grille", "monocle", "boxy", "crt", "headset",
+  "sleepy", "grin", "glitch", "mask", "periscope", "bolt", "dial", "smile", "cat", "bot",
+];
+
+// Saved seeds keep the generator they were made with: `celestial:` is the frozen first
+// catalog, `celestial2:` the wider second one that new drafts and shuffles use.
+const GENERATORS = {
+  celestial: generateCelestialSprite,
+  celestial2: generateCelestialSpriteV2,
+} as const;
 
 // Share generated geometry across sidebar, chat and previews. Typing generates
 // transient seeds, so cap the cache independently of the permanent catalog.
@@ -450,10 +441,11 @@ export function getPixelFace(id: string | undefined | null): PixelFace | undefin
   if (!id) return undefined;
   const known = FACE_BY_ID.get(id) ?? generatedFaces.get(id);
   if (known) return known;
-  const match = /^celestial:([0-9a-f]{8})$/.exec(id);
+  const match = /^(celestial2?):([0-9a-f]{8})$/.exec(id);
   if (!match) return undefined;
 
-  const face = compileSprite({ id, ...generateCelestialSprite(Number.parseInt(match[1]!, 16)) });
+  const generate = GENERATORS[match[1] as keyof typeof GENERATORS];
+  const face = compileSprite({ id, ...generate(Number.parseInt(match[2]!, 16)) });
   if (generatedFaces.size >= 128) generatedFaces.delete(generatedFaces.keys().next().value!);
   generatedFaces.set(id, face);
   return face;

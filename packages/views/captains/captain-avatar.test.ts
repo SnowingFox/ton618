@@ -6,7 +6,7 @@ import {
   CaptainAvatar,
   defaultCaptainAvatar,
 } from "./captain-avatar";
-import { PIXEL_FACES, getPixelFace } from "./pixel-faces";
+import { LEGACY_ROBOT_FACE_IDS, PIXEL_FACES, getPixelFace, pixelBackground } from "./pixel-faces";
 
 const render = (props: React.ComponentProps<typeof CaptainAvatar>) =>
   renderToStaticMarkup(React.createElement(CaptainAvatar, props));
@@ -17,20 +17,20 @@ describe("defaultCaptainAvatar", () => {
       const a = defaultCaptainAvatar(seed);
       expect(defaultCaptainAvatar(seed)).toEqual(a);
       expect(a.kind).toBe("pixel");
-      expect(a.value).toMatch(/^celestial:[a-f0-9]{8}$/);
+      expect(a.value).toMatch(/^celestial2:[a-f0-9]{8}$/);
       expect(getPixelFace(a.value)?.id).toBe(a.value);
       expect(CAPTAIN_BACKGROUNDS.map((b) => b.value)).toContain(a.background!);
     }
   });
 
   test("trims names, normalizes Unicode, and keeps the saved seed stable", () => {
-    expect(defaultCaptainAvatar(" Atlas ").value).toBe("celestial:734f216c");
-    expect(defaultCaptainAvatar("星河").value).toBe("celestial:87007327");
+    expect(defaultCaptainAvatar(" Atlas ").value).toBe("celestial2:734f216c");
+    expect(defaultCaptainAvatar("星河").value).toBe("celestial2:87007327");
     expect(defaultCaptainAvatar("é")).toEqual(defaultCaptainAvatar("e\u0301"));
     expect(defaultCaptainAvatar("  ")).toEqual(defaultCaptainAvatar("captain"));
   });
 
-  test("keeps the artwork for an already saved seed stable", () => {
+  test("keeps the artwork for an already saved first-catalog seed stable", () => {
     const atlas = getPixelFace("celestial:734f216c")!;
     expect(atlas.label).toBe("Comet");
     expect(atlas.palette).toEqual(["#2857a9", "#5090ed", "#65e3f3", "#defeff"]);
@@ -54,8 +54,35 @@ describe("defaultCaptainAvatar", () => {
     ]);
   });
 
+  test("keeps the artwork for a saved second-catalog seed stable", () => {
+    const atlas = getPixelFace("celestial2:734f216c")!;
+    expect(atlas.label).toBe("Planetary nebula");
+    expect(atlas.palette).toEqual(["#5d4dbe", "#cd65be", "#ffa09d", "#ffebd5"]);
+    expect(atlas.rows).toEqual([
+      "................",
+      ".......2........",
+      "..............3.",
+      "......3333......",
+      ".....3333331....",
+      "....33111133....",
+      "...3311111122...",
+      "...3311131122.3.",
+      "...3311343122...",
+      ".4.3311131122...",
+      "...1221111221...",
+      ".....222222.....",
+      "......2222......",
+      "................",
+      "................",
+      "................",
+    ]);
+  });
+
   test("recognizes only exact generated IDs", () => {
-    for (const id of ["celestial:", "celestial:123", "celestial:abcd1234extra", "celestial:zzzzzzzz"]) {
+    for (const id of [
+      "celestial:", "celestial:123", "celestial:abcd1234extra", "celestial:zzzzzzzz",
+      "celestial2:", "celestial3:734f216c", "celestial2:734F216C", "celestial22:734f216c",
+    ]) {
       expect(getPixelFace(id)).toBeUndefined();
     }
   });
@@ -74,12 +101,8 @@ describe("defaultCaptainAvatar", () => {
       expect(face.rows[0] + face.rows[15]).toBe(".".repeat(32));
       expect(new Set(face.rects.map((r) => r.fill))).toEqual(new Set(face.palette));
     }
-    expect(shapes.size).toBeGreaterThan(260);
-    expect(kinds).toEqual(new Set([
-      "Ringed giant", "Ocean world", "Desert world", "Ice world", "Volcanic world",
-      "Cratered world", "Spiral galaxy", "Barred galaxy", "Reflection nebula",
-      "Emission nebula", "Black hole", "Quasar", "Comet", "Pulsar", "Star", "Binary star",
-    ]));
+    expect(shapes.size).toBeGreaterThan(290);
+    expect(kinds.size).toBeGreaterThan(24);
     expect(getPixelFace(id)).toEqual(atlas);
   });
 });
@@ -107,21 +130,22 @@ describe("CaptainAvatar", () => {
     }
   });
 
-  test("saved robot IDs and aliases render the same art as their celestial replacements", () => {
-    const legacy = {
-      visor: "black-hole", "twin-lens": "spiral-galaxy", antenna: "saturn", cyclops: "jupiter",
-      grille: "venus", monocle: "uranus", boxy: "mercury", crt: "neptune",
-      headset: "earth", sleepy: "moon", grin: "sun", glitch: "nebula",
-      mask: "mars", periscope: "comet", bolt: "pulsar", dial: "supernova",
-      smile: "sun", cat: "moon", bot: "black-hole",
-    };
-    const markup = (value: string) => render({
-      avatar: { kind: "pixel", value, background: "oklch(96% 0.003 286)" },
+  test("saved robot IDs draw a body from the captain's seed and keep the saved sky", () => {
+    const sky = "oklch(84% 0.04 320)";
+    const markup = (value: string, seed: string) => render({
+      avatar: { kind: "pixel", value, background: sky },
       name: "Atlas",
+      seed,
     });
-    for (const [oldId, newId] of Object.entries(legacy)) {
-      expect(getPixelFace(oldId)?.id).toBe(newId);
-      expect(markup(oldId)).toBe(markup(newId));
+    const seeded = (seed: string) => render({
+      avatar: { ...defaultCaptainAvatar(seed), background: sky },
+      name: "Atlas",
+      seed: "unused",
+    });
+    for (const oldId of LEGACY_ROBOT_FACE_IDS) {
+      expect(getPixelFace(oldId)).toBeUndefined();
+      expect(markup(oldId, "8ae5e3ba-ef25")).toBe(seeded("8ae5e3ba-ef25"));
+      expect(markup(oldId, "8ae5e3ba-ef25")).toContain(pixelBackground(sky));
     }
   });
 
