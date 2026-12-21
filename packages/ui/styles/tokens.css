@@ -13,6 +13,11 @@
   font-weight: 100 900;
   font-display: swap;
   src: url("../assets/fonts/InterVariable.woff2") format("woff2");
+  /* Inter 4.x ships oversized circled digits & enclosed alphanumerics (~1.37em).
+     Exclude Enclosed Alphanumerics (U+2460–24FF), Dingbats circled digits
+     (U+2776–2793), and squared capitals (U+1F130–1F149) so they render via
+     matched-height system glyphs instead (TON-322). */
+  unicode-range: U+0000-245F, U+2500-2775, U+2794-1F12F, U+1F14A-10FFFF;
 }
 
 @font-face {
@@ -21,6 +26,58 @@
   font-weight: 100 900;
   font-display: swap;
   src: url("../assets/fonts/InterVariable-Italic.woff2") format("woff2");
+  unicode-range: U+0000-245F, U+2500-2775, U+2794-1F12F, U+1F14A-10FFFF;
+}
+
+@font-face {
+  font-family: "Inter Enclosed";
+  font-style: normal;
+  font-weight: 100 499;
+  src:
+    local("PingFangSC-Regular"),
+    local("PingFang SC Regular"),
+    local("HiraginoSans-W3"),
+    local("Microsoft YaHei"),
+    local("Noto Sans CJK SC");
+  size-adjust: 95%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+  unicode-range: U+2460-24FF, U+2776-2793;
+}
+
+@font-face {
+  font-family: "Inter Enclosed";
+  font-style: normal;
+  font-weight: 500 599;
+  src:
+    local("PingFangSC-Medium"),
+    local("PingFang SC Medium"),
+    local("HiraginoSans-W5"),
+    local("Microsoft YaHei"),
+    local("Noto Sans CJK SC");
+  size-adjust: 95%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+  unicode-range: U+2460-24FF, U+2776-2793;
+}
+
+@font-face {
+  font-family: "Inter Enclosed";
+  font-style: normal;
+  font-weight: 600 900;
+  src:
+    local("PingFangSC-Semibold"),
+    local("PingFang SC Semibold"),
+    local("HiraginoSans-W6"),
+    local("Microsoft YaHei Bold"),
+    local("Noto Sans CJK SC Bold");
+  size-adjust: 95%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+  unicode-range: U+2460-24FF, U+2776-2793;
 }
 
 @font-face {
@@ -30,6 +87,7 @@
   ascent-override: 90%;
   descent-override: 22.5%;
   line-gap-override: 0%;
+  unicode-range: U+0000-245F, U+2500-2775, U+2794-1F12F, U+1F14A-10FFFF;
 }
 
 @font-face {
@@ -51,7 +109,7 @@
 /* ── Font stacks, geometry, radii & control dimensions ───────────────────── */
 
 :root {
-  --font-inter: "Inter", "Inter Fallback", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-inter: "Inter", "Inter Enclosed", "Inter Fallback", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-geist-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-terminal: "JetBrainsMono Nerd Font Mono", var(--font-geist-mono);
 
