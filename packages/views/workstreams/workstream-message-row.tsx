@@ -4,6 +4,7 @@ import { StreamingMarkdown } from "@ton618/ui";
 import { MaybeAnswerBubble } from "../thread/chat-answer-bubble";
 import { ChatMessageActions } from "../thread/chat-message-actions";
 import { ChatReactionChips } from "../thread/chat-reaction-chips";
+import { isSilentReplyText } from "../thread/chat-silent-turn-model";
 import { OutcomeCommandStatus } from "../thread/outcome-command";
 import {
   ChatCaptainColumn,
@@ -174,16 +175,20 @@ export function WorkstreamCaptainFrame({
   room,
   meta,
   cancelledNote,
+  silent = false,
   children,
 }: {
   room: ChatRoom | null;
   meta: WorkstreamTurnMeta;
   cancelledNote?: string;
+  /** Suppress the empty captain row/avatar for completed emoji-only / silent turns (TON-317). */
+  silent?: boolean;
   children: React.ReactNode;
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   if (!room) {
     return <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">{children}</div>;
   }
+  if (silent) return null;
   return (
     <ChatCaptainColumn
       room={room}
@@ -230,7 +235,8 @@ export function WorkstreamAnswerText({
   captainName?: string;
   onUrlClick: (url: string) => void;
   onFileClick: (path: string, opts?: { isDir?: boolean }) => void;
-}): React.JSX.Element {
+}): React.JSX.Element | null {
+  if (room && isSilentReplyText(content)) return null;
   return (
     <MaybeAnswerBubble
       bubble={Boolean(room)}

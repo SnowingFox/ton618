@@ -31,6 +31,7 @@ Aliases: `thread`, `th`.
 | `ton threads send <id> <message>` | Send a new user turn to an idle thread |
 | `ton threads steer <id> <text>` | Steer an actively running turn mid-flight |
 | `ton threads tell <id> <message>` | Message another thread as yourself (shown as from you, not the owner); steers it if running, starts a turn if idle. |
+| `ton threads react <emoji> [options]` | React with an emoji (👍 ❤️ 🎉 👀 ✅ 😂) to a turn message (defaults to $TON618_THREAD_ID, latest/current turn, messageKey=user) |
 | `ton threads cancel <id>` | Cancel the active turn on a thread |
 | `ton threads compact <id>` | Compact conversation context on a thread |
 | `ton threads update <id> [options]` | Update title, harness, model, effort, permission, pin, archive |
@@ -53,7 +54,11 @@ Aliases: `thread`, `th`.
 | `--archived` | Include archived threads (list) |
 | `-q, --query <text>` | Search query (list) |
 | `--limit <n>` | Max threads to return (list, related) |
-| `--thread <id>` | Thread to inspect instead of $TON618_THREAD_ID (whoami, git, related) |
+| `--thread <id>` | Thread to inspect or react on instead of $TON618_THREAD_ID (whoami, git, related, react) |
+| `--turn <id>` | Turn ID to react to (react; default: current/latest turn) |
+| `--message-key <key>` | Message bubble key to react to: user \| assistant (react; default: user) |
+| `--toggle` | Toggle the reaction on/off instead of replacing (react) |
+| `--clear` | Clear your reaction on the target message (react) |
 | `--tail <n>` | Show last N blocks (show) |
 | `--full` | Disable truncation in show output (show) |
 | `--blocks` | Include tool calls and thinking blocks (show) |
@@ -128,6 +133,12 @@ ton threads steer abe88bb5 "Skip UI tests for now"
 
 # From inside a thread: message your captain or a crew thread as yourself (not as the owner).
 ton threads tell TH-74 "TON-57 is ready for review"
+
+# Inside a captain turn: react with 👍 on the current user message without needing a text reply.
+ton threads react 👍
+
+# React on a specific turn and bubble.
+ton threads react 🎉 --turn <turnId> --message-key assistant
 
 # Wait until the thread finishes or needs attention.
 ton threads watch abe88bb5 --wait-timeout 180

@@ -30,6 +30,10 @@ import {
   stripConnectorMetadata,
   turnSenderId,
 } from "../workstreams/workstream-model";
+import {
+  isSilentCompletedChatTurn,
+  isSilentReplyText,
+} from "./chat-silent-turn-model";
 import { resolveInboundMessage } from "./inbound-message";
 import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./llm-error-notice";
 import { isOutcomeCommand, outcomeCommandGoal } from "./outcome-command";
@@ -406,10 +410,13 @@ export const TurnView = React.memo(function TurnView({
   const fullAssistantText = React.useMemo(() => {
     const parts: string[] = [];
     for (const seg of segments) {
-      if (seg.finalTextBlock?.content.trim()) {
+      if (seg.finalTextBlock && !isSilentReplyText(seg.finalTextBlock.content)) {
         parts.push(seg.finalTextBlock.content);
       } else if (seg.pureTextBlocks.length > 0) {
-        parts.push(seg.pureTextBlocks.map((b) => b.content).join("\n\n"));
+        const visible = seg.pureTextBlocks
+          .filter((b) => !isSilentReplyText(b.content))
+          .map((b) => b.content);
+        if (visible.length > 0) parts.push(visible.join("\n\n"));
       }
     }
     return parts.join("\n\n");
@@ -498,8 +505,26 @@ export const TurnView = React.memo(function TurnView({
   // the answer reads as a chat bubble (TON-228). A failed or cancelled turn stays unfolded.
   const chatHasAnswer = segments.some(
     (seg) =>
-      (seg.finalTextBlock?.content.trim().length ?? 0) > 0 || seg.pureTextBlocks.length > 0,
+      Boolean(seg.finalTextBlock && !isSilentReplyText(seg.finalTextBlock.content)) ||
+      seg.pureTextBlocks.some((b) => !isSilentReplyText(b.content)),
   );
+  const hasPreStreamStatus = Boolean(
+    machineStatus ||
+      sandboxStatus ||
+      ((setupRunning || setupFailedLive) && setupView) ||
+      (!machineStatus && (setupFailedNote || setupStandaloneRow)) ||
+      repoWaiting ||
+      (!machineWaking && retrying),
+  );
+  const silentChatTurn = isSilentCompletedChatTurn({
+    room,
+    turnStatus: turn.status,
+    isActiveTurn,
+    segments,
+    steers: !hasChronologicalSteers ? turn.steers : undefined,
+    hasPreStreamStatus,
+    canRetry,
+  });
   const chatFolded = Boolean(
     room && isSettled && turn.status === "completed" && chatHasAnswer,
   );
@@ -545,6 +570,7 @@ export const TurnView = React.memo(function TurnView({
       <WorkstreamCaptainFrame
         room={room}
         meta={chatMeta}
+        silent={silentChatTurn}
         cancelledNote={
           isSettled && turn.status === "cancelled" && !canRetry
             ? interruptedByServer

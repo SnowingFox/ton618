@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_REACTION_MESSAGE_KEY,
+  isBotReaction,
   isOptimisticTurnId,
   useAuthMe,
   useComposerStore,
@@ -90,7 +91,9 @@ export function ChatMessageActions({
     const out = new Set<string>();
     for (const r of reactionsQuery.data?.reactions ?? []) {
       const rKey = r.messageKey || DEFAULT_REACTION_MESSAGE_KEY;
-      if (rKey === messageKey && viewerId && r.userId === viewerId) out.add(r.emoji);
+      if (rKey === messageKey && !isBotReaction(r) && viewerId && r.userId === viewerId) {
+        out.add(r.emoji);
+      }
     }
     return out;
   }, [reactionsQuery.data?.reactions, messageKey, viewerId]);

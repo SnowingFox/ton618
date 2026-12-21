@@ -258,6 +258,9 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 	for k, v := range AgentEnv(thread, effectiveAPIURL) {
 		extraEnv[k] = v
 	}
+	if turnID := strings.TrimSpace(l.turnRecord.ID); turnID != "" {
+		extraEnv["TON618_TURN_ID"] = turnID
+	}
 	// A captain's project checkout, only once it exists (TON-140): its tools can cd there.
 	if p := strings.TrimSpace(ws.botCheckout.path); p != "" {
 		extraEnv["TON618_PROJECT_DIR"] = p
