@@ -250,7 +250,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key expired or was already used; copy a fresh command from Add a device")
 				return
 			}
-			writeError(w, http.StatusInternalServerError, "internal_error", "failed to claim setup key")
+			writeError(w, http.StatusServiceUnavailable, "service_unavailable", "temporarily unable to claim setup key")
 			return
 		}
 		claimed.Admin = liveAdmin

@@ -1023,3 +1023,80 @@ func TestSetupKeyHTTPClaimReevaluatesExpiryAfterRowLockWait(t *testing.T) {
 		})
 	}
 }
+
+// failingLockKV injects a transient backend error on TryLock (distinct from kv.ErrLockHeld) to verify L4.
+type failingLockKV struct {
+	*kv.Memory
+	failLock atomic.Bool
+}
+
+func (f *failingLockKV) TryLock(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if f.failLock.Load() {
+		return "", errors.New("redis connection refused")
+	}
+	return f.Memory.TryLock(ctx, key, ttl)
+}
+
+// TestSetupKeyLegacyKVTryLockOutageReturnsRetryable503 reproduces L4: a backend TryLock failure
+// on a legacy KV grant must return HTTP 503 (never 401 invalid_setup_key), keep the grant intact,
+// and allow a subsequent healthy request to succeed.
+func TestSetupKeyLegacyKVTryLockOutageReturnsRetryable503(t *testing.T) {
+	for _, mode := range []string{"redeem", "pair"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newJWTDeviceFixture(t)
+			ctx := context.Background()
+			flk := &failingLockKV{Memory: kv.NewMemory()}
+			f.srv.kv = flk
+
+			_, _, nodeTok := pairDeviceWithSetupKey(t, f, f.victimTok, "mbp-l4-"+mode, "L4 Mac")
+
+			// Seed a legacy KV grant directly in flk.
+			legacyKey := setupKeyPrefix + "l4_outage_" + mode + "_" + randomHex(6)
+			kvKey := setupKeyKV + sha256Hex(legacyKey)
+			raw, _ := json.Marshal(setupKeyGrant{
+				WorkspaceID: f.wsVictim.ID,
+				UserID:      f.victim.ID,
+				Access:      deviceAccessPrivate,
+				ExpiresAt:   time.Now().UTC().Add(10 * time.Minute),
+			})
+			if err := flk.SetValue(ctx, kvKey, raw, 10*time.Minute); err != nil {
+				t.Fatal(err)
+			}
+
+			// 1. Simulated KV backend outage during TryLock -> must return retryable 503, NOT 401.
+			flk.failLock.Store(true)
+			var failRec *httptest.ResponseRecorder
+			if mode == "redeem" {
+				failRec = f.do(t, nodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": legacyKey})
+			} else {
+				failRec = f.do(t, "", "", http.MethodPost, "/api/devices/pair/start", map[string]string{
+					"hostname": "mbp-l4-new", "os": "darwin", "arch": "arm64", "name": "L4 New", "setupKey": legacyKey,
+				})
+			}
+			if failRec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("L4 (%s): transient TryLock backend error returned %d %s, want 503", mode, failRec.Code, failRec.Body.String())
+			}
+			// Grant must still exist in KV after the transient outage.
+			if _, ok, err := flk.GetValue(ctx, kvKey); err != nil || !ok {
+				t.Fatalf("L4 (%s): legacy grant should remain intact after 503 (ok=%v err=%v)", mode, ok, err)
+			}
+
+			// 2. Store recovers -> subsequent healthy request succeeds cleanly!
+			flk.failLock.Store(false)
+			var okRec *httptest.ResponseRecorder
+			if mode == "redeem" {
+				okRec = f.do(t, nodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": legacyKey})
+				if okRec.Code != http.StatusOK {
+					t.Fatalf("L4 (redeem): recovery after outage returned %d %s, want 200", okRec.Code, okRec.Body.String())
+				}
+			} else {
+				okRec = f.do(t, "", "", http.MethodPost, "/api/devices/pair/start", map[string]string{
+					"hostname": "mbp-l4-new", "os": "darwin", "arch": "arm64", "name": "L4 New", "setupKey": legacyKey,
+				})
+				if okRec.Code != http.StatusCreated {
+					t.Fatalf("L4 (pair): recovery after outage returned %d %s, want 201", okRec.Code, okRec.Body.String())
+				}
+			}
+		})
+	}
+}

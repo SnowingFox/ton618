@@ -430,7 +430,11 @@ export function MagpieGuideSheet({
   const activeConnected = connected?.session === session ? connected : null;
   const cliKeyPending = pendingCli.session === session && pendingCli.active && !activeConnected;
   const hasDevice = cliKeyPending ? false : setup.hasDevice || Boolean(activeConnected);
-  const stage = magpieGuideStage({ hasDevice, magpieFound: setup.magpieFound });
+  // While an identified CLI setup key is outstanding, keep Step 1 mounted across both
+  // device-list and gateway/quota refreshes so unrelated devices never preempt it (M4).
+  const stage = cliKeyPending
+    ? "device"
+    : magpieGuideStage({ hasDevice, magpieFound: setup.magpieFound });
   const liveConnectedDevice = activeConnected
     ? (devices.data ?? []).find((d) => d.nodeId === activeConnected.device.nodeId && !d.revokedAt) ??
       activeConnected.device

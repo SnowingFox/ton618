@@ -82,11 +82,16 @@ function Fixture() {
     const onRefresh = () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
     };
+    const onRefreshGateway = () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.gateway.status() });
+    };
     window.addEventListener("fixture:switch-b", onSwitch);
     window.addEventListener("fixture:refresh-devices", onRefresh);
+    window.addEventListener("fixture:refresh-gateway", onRefreshGateway);
     return () => {
       window.removeEventListener("fixture:switch-b", onSwitch);
       window.removeEventListener("fixture:refresh-devices", onRefresh);
+      window.removeEventListener("fixture:refresh-gateway", onRefreshGateway);
     };
   }, [switchToB]);
 

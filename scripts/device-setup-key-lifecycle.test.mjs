@@ -217,12 +217,17 @@ test.skipIf(!existsSync(chromium.executablePath()))(
         await page.close();
       }
 
-      // ── Scenario 3: Magpie preserves already-connected ack (L2) and resets on workspace switch (H2) ──
+      // ── Scenario 3: Magpie preserves already-connected ack (L2), holds CLI across list+gateway refreshes (M4), and resets on workspace switch (H2) ──
       {
         const page = await browser.newPage();
         page.setDefaultTimeout(10_000);
         let devicesByWs = { "ws-a": [], "ws-b": [] };
+        let gatewayByWs = {
+          "ws-a": { connected: false, magpieReachable: false },
+          "ws-b": { connected: false, magpieReachable: false },
+        };
         let statusA = { id: "sk-mag-a", status: "pending", expiresAt: "2099-01-01T00:00:00Z" };
+        let statusACalls = 0;
 
         await page.route("**/*", async (route) => {
           const url = new URL(route.request().url());
@@ -251,10 +256,12 @@ test.skipIf(!existsSync(chromium.executablePath()))(
           if (url.pathname === "/api/bootstrap") {
             return route.fulfill({ json: { projects: [], targets: [], providers: [], nodes: [] } });
           }
-          if (url.pathname === "/api/providers" || url.pathname === "/api/models" || url.pathname === "/api/model-connections" || url.pathname === "/api/targets") {
+          if (url.pathname === "/api/providers" || url.pathname === "/api/models" || url.pathname === "/api/model-connections" || url.pathname === "/api/targets" || url.pathname === "/api/quotas" || url.pathname === "/api/threads") {
             return route.fulfill({ json: [] });
           }
-          if (url.pathname === "/api/gateway/status") return route.fulfill({ json: { connected: false } });
+          if (url.pathname === "/api/auth/providers") return route.fulfill({ json: { providers: [] } });
+          if (url.pathname === "/api/github/status") return route.fulfill({ json: { connected: false } });
+          if (url.pathname === "/api/gateway/status") return route.fulfill({ json: gatewayByWs[ws] || { connected: false, magpieReachable: false } });
           if (url.pathname === "/api/devices/setup-keys" && route.request().method() === "POST") {
             const id = ws === "ws-b" ? "sk-mag-b" : "sk-mag-a";
             const key = ws === "ws-b" ? "ton_dk_mag_b" : "ton_dk_mag_a";
@@ -263,7 +270,10 @@ test.skipIf(!existsSync(chromium.executablePath()))(
               json: { id, key, access: "personal", expiresAt: "2099-01-01T00:00:00Z", serverUrl: "https://ton.example" },
             });
           }
-          if (url.pathname === "/api/devices/setup-keys/sk-mag-a") return route.fulfill({ json: statusA });
+          if (url.pathname === "/api/devices/setup-keys/sk-mag-a") {
+            statusACalls += 1;
+            return route.fulfill({ json: statusA });
+          }
           if (url.pathname === "/api/devices/setup-keys/sk-mag-b") {
             return route.fulfill({ json: { id: "sk-mag-b", status: "pending", expiresAt: "2099-01-01T00:00:00Z" } });
           }
@@ -276,15 +286,23 @@ test.skipIf(!existsSync(chromium.executablePath()))(
         await page.getByRole("tab", { name: "Command line" }).click();
         await page.locator('[data-slot="pair-command"]').filter({ hasText: "ton_dk_mag_a" }).waitFor();
 
-        // M4: an unrelated device arrives in ws-a while sk-mag-a is STILL pending.
-        // Magpie must NOT advance to Unrelated Mac or unmount the CLI watcher!
+        // M4: an unrelated device arrives AND a positive gateway refresh reports magpieReachable=true
+        // while sk-mag-a is STILL pending. Magpie must keep the CLI command & watcher mounted and
+        // must NOT advance to "found" / Unrelated Mac!
         devicesByWs["ws-a"] = [unrelated];
-        await page.evaluate(() => window.dispatchEvent(new Event("fixture:refresh-devices")));
-        await page.waitForTimeout(350);
+        gatewayByWs["ws-a"] = { connected: true, magpieReachable: true };
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event("fixture:refresh-devices"));
+          window.dispatchEvent(new Event("fixture:refresh-gateway"));
+        });
+        await page.waitForTimeout(400);
         await page.locator('[data-slot="pairing-waiting"]').filter({ hasText: "Waiting for your device…" }).waitFor();
+        await page.locator('[data-slot="pair-command"]').filter({ hasText: "ton_dk_mag_a" }).waitFor();
         expect(await page.locator('[data-slot="magpie-guide"]').textContent()).not.toContain("Unrelated Mac");
+        expect(await page.locator('[data-slot="magpie-guide"]').textContent()).not.toContain("Pick a model");
 
-        // Resolve ws-a's key to already-registered Studio Mac.
+        const callsBeforeResolve = statusACalls;
+        // Resolve ws-a's key to already-registered Studio Mac; polling must still be live and deliver it!
         devicesByWs["ws-a"] = [unrelated, studio];
         statusA = {
           id: "sk-mag-a",
@@ -294,12 +312,14 @@ test.skipIf(!existsSync(chromium.executablePath()))(
           device: studio,
           expiresAt: "2099-01-01T00:00:00Z",
         };
-        // L2: Magpie advances to Install Magpie for Studio Mac AND preserves the already-connected ack in Step 1.
+        // L2: Magpie selects Studio Mac (not Unrelated Mac) AND preserves the already-connected ack in Step 1.
         await page
           .locator('[data-slot="magpie-already-paired"]')
           .filter({ hasText: "This computer is already connected as Studio Mac." })
           .waitFor();
-        expect(await page.locator('[data-slot="magpie-guide"]').textContent()).not.toContain("Install Magpie on Unrelated Mac");
+        expect(statusACalls).toBeGreaterThan(callsBeforeResolve);
+        expect(await page.locator('[data-slot="magpie-guide"]').textContent()).toContain("Device: Studio Mac");
+        expect(await page.locator('[data-slot="magpie-guide"]').textContent()).not.toContain("Device: Unrelated Mac");
 
         // H2: switching to empty ws-b clears ws-a's computer and returns to Step 1 Add a device.
         await page.evaluate(() => window.dispatchEvent(new Event("fixture:switch-b")));

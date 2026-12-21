@@ -308,7 +308,7 @@ func (s *Server) handleRedeemSetupKey(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, errSetupKeyScopeConflict):
 			writeError(w, http.StatusConflict, "setup_key_scope_conflict", "this device is already paired with different sharing settings; update sharing on Devices or re-run with --force")
 		default:
-			writeError(w, http.StatusInternalServerError, "internal_error", "failed to redeem setup key")
+			writeError(w, http.StatusServiceUnavailable, "service_unavailable", "temporarily unable to redeem setup key")
 		}
 		return
 	}

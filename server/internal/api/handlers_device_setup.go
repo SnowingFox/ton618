@@ -181,8 +181,12 @@ func (s *Server) takeKVSetupKey(ctx context.Context, kvKey string) ([]byte, bool
 	if s.kv != nil {
 		tok, err := s.kv.TryLock(ctx, kvKey+":lock", 10*time.Second)
 		if err != nil {
-			// Another generation or concurrent consumer holds the legacy claim lease.
-			return nil, false, nil
+			if errors.Is(err, kv.ErrLockHeld) {
+				// Another generation or concurrent consumer holds the legacy claim lease.
+				return nil, false, nil
+			}
+			// Transient KV store error (e.g. Redis outage): propagate as retryable 5xx (L4).
+			return nil, false, err
 		}
 		defer func() { _ = s.kv.Unlock(context.WithoutCancel(ctx), kvKey+":lock", tok) }()
 	}
