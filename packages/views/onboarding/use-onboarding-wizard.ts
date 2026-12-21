@@ -28,6 +28,7 @@ import {
   hasIncludedPlan,
   paidPlansAvailable as paidPlansAvailableFor,
 } from "../billing/billing-checkout-model";
+import { useDeviceSessionKey } from "../machines/device-pairing";
 import { toast } from "@ton618/ui";
 import { resolveOnboardingSources } from "./onboarding-sources-model";
 import { useSetupState } from "../setup/use-setup-state";
@@ -134,8 +135,17 @@ export function useOnboardingWizard() {
     mcps: number;
   } | null>(null);
 
-  // Step 3: a device connected or was added here (Skip becomes Continue).
-  const [deviceAdded, setDeviceAdded] = React.useState(false);
+  // Step 3: a device connected or was added in the current workspace/identity session (Skip becomes Continue, L3).
+  const deviceSession = useDeviceSessionKey();
+  const [deviceAddedSession, setDeviceAddedSession] = React.useState<string | null>(null);
+  const deviceAdded = deviceAddedSession === deviceSession;
+  const setDeviceAdded = React.useCallback(
+    (added: boolean) => setDeviceAddedSession(added ? deviceSession : null),
+    [deviceSession],
+  );
+  React.useEffect(() => {
+    setDeviceAddedSession((prev) => (prev && prev !== deviceSession ? null : prev));
+  }, [deviceSession]);
 
   // Step 7: Billing plan state
   const [interval, setInterval] = React.useState<"monthly" | "annual">("monthly");

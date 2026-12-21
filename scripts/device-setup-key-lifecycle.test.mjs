@@ -276,8 +276,16 @@ test.skipIf(!existsSync(chromium.executablePath()))(
         await page.getByRole("tab", { name: "Command line" }).click();
         await page.locator('[data-slot="pair-command"]').filter({ hasText: "ton_dk_mag_a" }).waitFor();
 
+        // M4: an unrelated device arrives in ws-a while sk-mag-a is STILL pending.
+        // Magpie must NOT advance to Unrelated Mac or unmount the CLI watcher!
+        devicesByWs["ws-a"] = [unrelated];
+        await page.evaluate(() => window.dispatchEvent(new Event("fixture:refresh-devices")));
+        await page.waitForTimeout(350);
+        await page.locator('[data-slot="pairing-waiting"]').filter({ hasText: "Waiting for your device…" }).waitFor();
+        expect(await page.locator('[data-slot="magpie-guide"]').textContent()).not.toContain("Unrelated Mac");
+
         // Resolve ws-a's key to already-registered Studio Mac.
-        devicesByWs["ws-a"] = [studio];
+        devicesByWs["ws-a"] = [unrelated, studio];
         statusA = {
           id: "sk-mag-a",
           status: "already_paired",
@@ -286,11 +294,12 @@ test.skipIf(!existsSync(chromium.executablePath()))(
           device: studio,
           expiresAt: "2099-01-01T00:00:00Z",
         };
-        // L2: Magpie advances to Install Magpie AND preserves the already-connected ack in Step 1.
+        // L2: Magpie advances to Install Magpie for Studio Mac AND preserves the already-connected ack in Step 1.
         await page
           .locator('[data-slot="magpie-already-paired"]')
           .filter({ hasText: "This computer is already connected as Studio Mac." })
           .waitFor();
+        expect(await page.locator('[data-slot="magpie-guide"]').textContent()).not.toContain("Install Magpie on Unrelated Mac");
 
         // H2: switching to empty ws-b clears ws-a's computer and returns to Step 1 Add a device.
         await page.evaluate(() => window.dispatchEvent(new Event("fixture:switch-b")));
@@ -434,9 +443,81 @@ test.skipIf(!existsSync(chromium.executablePath()))(
         expect(mintCount).toBe(2);
         await page.close();
       }
+
+      // ── Scenario 6: L3 onboarding wizard footer resets "Continue" -> "Skip for now" on workspace switch ──
+      {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(8_000);
+        let devicesByWs = { "ws-a": [studio], "ws-b": [] };
+
+        await page.route("**/*", async (route) => {
+          const url = new URL(route.request().url());
+          const ws = route.request().headers()["x-workspace-id"] || "ws-a";
+          if (url.pathname === "/") {
+            return route.fulfill({ contentType: "text/html", body: '<div id="root"></div><script type="module" src="/fixture.js"></script>' });
+          }
+          if (url.pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
+          if (url.pathname === "/api/auth/me") {
+            return route.fulfill({
+              json: {
+                userId: "owner",
+                kind: "user",
+                role: "owner",
+                activeWorkspaceId: ws,
+                workspaceId: ws,
+                workspaces: [
+                  { id: "ws-a", role: "owner" },
+                  { id: "ws-b", role: "owner" },
+                ],
+              },
+            });
+          }
+          if (url.pathname === "/api/desktop/download") return route.fulfill({ json: downloadInfo });
+          if (url.pathname === "/api/devices") return route.fulfill({ json: devicesByWs[ws] || [] });
+          if (url.pathname === "/api/billing/plans") return route.fulfill({ json: [] });
+          if (url.pathname === "/api/auth/providers") return route.fulfill({ json: { providers: [] } });
+          if (url.pathname === "/api/billing/account") return route.fulfill({ json: { plan: "free", officialRoutes: false } });
+          if (url.pathname === "/api/devices/setup-keys" && route.request().method() === "POST") {
+            const id = ws === "ws-b" ? "sk-wiz-b" : "sk-wiz-a";
+            const key = ws === "ws-b" ? "ton_dk_wiz_b" : "ton_dk_wiz_a";
+            return route.fulfill({
+              status: 201,
+              json: { id, key, access: "personal", expiresAt: "2099-01-01T00:00:00Z", serverUrl: "https://ton.example" },
+            });
+          }
+          if (url.pathname === "/api/devices/setup-keys/sk-wiz-a") {
+            return route.fulfill({
+              json: {
+                id: "sk-wiz-a",
+                status: "already_paired",
+                alreadyPaired: true,
+                nodeId: studio.nodeId,
+                device: studio,
+                expiresAt: "2099-01-01T00:00:00Z",
+              },
+            });
+          }
+          if (url.pathname === "/api/devices/setup-keys/sk-wiz-b") {
+            return route.fulfill({ json: { id: "sk-wiz-b", status: "pending", expiresAt: "2099-01-01T00:00:00Z" } });
+          }
+          if (url.pathname.endsWith("/facts")) return route.fulfill({ json: facts });
+          return route.fulfill({ json: {} });
+        });
+
+        await page.goto("https://fixture.invalid/?mode=wizard");
+        await page.getByRole("button", { name: "Skip for now" }).waitFor();
+        await page.locator('[data-slot="onboarding-device-cli"]').click();
+        await page.getByRole("button", { name: "Continue" }).waitFor();
+
+        // L3: in-place switch to ws-b resets the footer label back to "Skip for now".
+        await page.evaluate(() => window.dispatchEvent(new Event("fixture:switch-b")));
+        await page.getByRole("button", { name: "Skip for now" }).waitFor();
+        expect(await page.getByRole("button", { name: "Continue" }).count()).toBe(0);
+        await page.close();
+      }
     } finally {
       await browser.close();
     }
   },
-  35_000,
+  45_000,
 );

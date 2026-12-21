@@ -102,28 +102,36 @@ func (s *Server) recordKVSetupKeyResolution(ctx context.Context, grant setupKeyG
 	return lastErr
 }
 
-// markSetupKeyFailed marks a consumed setup key as failed if downstream pairing persistence
-// errors out, so the dialog sees a terminal failure instead of staying pending forever (M5).
-func (s *Server) markSetupKeyFailed(ctx context.Context, grant setupKeyGrant, source setupKeySource) {
+// markSetupKeyFailed transitions ONLY the matching provisional claim (status='claiming' and
+// node_id=expectedNodeID) to failed if downstream pairing persistence errors out (M9), so
+// late error handlers can never overwrite a committed paired or already_paired outcome.
+func (s *Server) markSetupKeyFailed(ctx context.Context, grant setupKeyGrant, source setupKeySource, expectedNodeID string) {
 	if strings.TrimSpace(grant.ID) == "" {
 		return
 	}
 	bgCtx := context.WithoutCancel(ctx)
 	if source == setupKeySourceDB && s.db != nil {
-		_ = s.db.MarkDeviceSetupKeyStatus(bgCtx, grant.ID, db.SetupKeyFailed, "", s.setupKeyNow())
+		_ = s.db.FailClaimedDeviceSetupKey(bgCtx, grant.ID, expectedNodeID, s.setupKeyNow())
+		return
+	}
+	if cur, ok, err := s.readKVSetupKeyStatus(bgCtx, grant.ID); err == nil && ok &&
+		(cur.Status == setupKeyStatusAlreadyPaired || cur.Status == setupKeyStatusPaired) {
 		return
 	}
 	_ = s.recordKVSetupKeyResolution(bgCtx, grant, setupKeyStatusFailed, "")
 }
 
-// invalidateSetupKeyForRemovedMember burns a key whose minter is no longer in the workspace.
+// invalidateSetupKeyForRemovedMember burns ONLY a still-pending key whose minter is no longer
+// in the workspace (M9: never overwrites an already-claimed or committed result).
 func (s *Server) invalidateSetupKeyForRemovedMember(ctx context.Context, grant setupKeyGrant, source setupKeySource, rawKey string) {
+	bgCtx := context.WithoutCancel(ctx)
 	if source == setupKeySourceDB && s.db != nil {
-		_ = s.db.MarkDeviceSetupKeyStatus(context.WithoutCancel(ctx), grant.ID, db.SetupKeyFailed, "", s.setupKeyNow())
+		_ = s.db.InvalidatePendingDeviceSetupKey(bgCtx, grant.ID, s.setupKeyNow())
 		return
 	}
-	_, _, _ = s.takeKVSetupKey(context.WithoutCancel(ctx), setupKeyKV+sha256Hex(strings.TrimSpace(rawKey)))
-	_ = s.recordKVSetupKeyResolution(context.WithoutCancel(ctx), grant, setupKeyStatusFailed, "")
+	if _, ok, _ := s.takeKVSetupKey(bgCtx, setupKeyKV+sha256Hex(strings.TrimSpace(rawKey))); ok {
+		_ = s.recordKVSetupKeyResolution(bgCtx, grant, setupKeyStatusFailed, "")
+	}
 }
 
 func deviceMatchesSetupKeyOwner(dev db.PairedDeviceRow, grant setupKeyGrant, authMode, localOwnerUserID string) bool {
@@ -191,17 +199,19 @@ func (s *Server) redeemSetupKeyForDevice(ctx context.Context, key string, dev db
 	}
 
 	// Account / workspace ownership check runs before scope checks so keys from another
-	// workspace or user always yield setup_key_mismatch without revealing existing device scope.
+	// workspace or user yield setup_key_mismatch without revealing existing device scope.
 	if dev.WorkspaceID != grant.WorkspaceID || !deviceMatchesSetupKeyOwner(dev, grant, s.cfg.AuthMode, s.userID) {
 		return setupKeyGrant{}, errSetupKeyMismatch
 	}
+	// Same workspace & same owner, but excluded from a selected device's live access list (M10):
+	// return a non-switching denial so the daemon never auto-re-pairs over this device.
 	if dev.Access == db.DeviceSelected {
 		allowed, allowErr := s.db.DeviceAllowsChecked(ctx, dev.NodeID, dev.WorkspaceID, grant.UserID)
 		if allowErr != nil {
 			return setupKeyGrant{}, allowErr
 		}
 		if !allowed {
-			return setupKeyGrant{}, errSetupKeyMismatch
+			return setupKeyGrant{}, errSetupKeyAccessDenied
 		}
 	}
 
@@ -289,6 +299,8 @@ func (s *Server) handleRedeemSetupKey(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key expired or was already used; copy a fresh command from Add a device")
 		case errors.Is(err, errSetupKeyMismatch):
 			writeError(w, http.StatusForbidden, "setup_key_mismatch", "this setup key belongs to another workspace or user")
+		case errors.Is(err, errSetupKeyAccessDenied):
+			writeError(w, http.StatusForbidden, "device_access_denied", "you no longer have access to this workspace device; ask an admin or re-run with --force")
 		case errors.Is(err, errSetupKeyForbidden):
 			writeError(w, http.StatusForbidden, "forbidden", "only admins can share devices")
 		case errors.Is(err, errSetupKeyInvalidMembers):
@@ -397,7 +409,11 @@ func (s *Server) handleGetSetupKeyStatus(w http.ResponseWriter, r *http.Request)
 			"expiresAt": st.ExpiresAt.Format(time.RFC3339),
 		})
 	case setupKeyStatusAlreadyPaired, setupKeyStatusPaired:
-		if s.db == nil || st.NodeID == "" {
+		if s.db == nil {
+			writeError(w, http.StatusServiceUnavailable, "service_unavailable", "temporarily unable to load setup key status")
+			return
+		}
+		if st.NodeID == "" {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"id":        st.ID,
 				"status":    setupKeyStatusExpired,
@@ -406,7 +422,34 @@ func (s *Server) handleGetSetupKeyStatus(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		dev, err := s.db.GetPairedDevice(ctx, st.NodeID)
-		if err != nil || dev.WorkspaceID != st.WorkspaceID || dev.RevokedAt != nil || !s.canSeeDevice(ctx, caller, dev) {
+		if err != nil {
+			if !errors.Is(err, db.ErrNotFound) {
+				// M6: transient storage failures return a retryable 503 with no device data,
+				// never HTTP 200 "expired" which would permanently halt fallback polling.
+				writeError(w, http.StatusServiceUnavailable, "service_unavailable", "temporarily unable to load setup key status")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"id":        st.ID,
+				"status":    setupKeyStatusExpired,
+				"expiresAt": st.ExpiresAt.Format(time.RFC3339),
+			})
+			return
+		}
+		if dev.WorkspaceID != st.WorkspaceID || dev.RevokedAt != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"id":        st.ID,
+				"status":    setupKeyStatusExpired,
+				"expiresAt": st.ExpiresAt.Format(time.RFC3339),
+			})
+			return
+		}
+		visible, visErr := s.canSeeDeviceChecked(ctx, caller, dev)
+		if visErr != nil {
+			writeError(w, http.StatusServiceUnavailable, "service_unavailable", "temporarily unable to load setup key status")
+			return
+		}
+		if !visible {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"id":        st.ID,
 				"status":    setupKeyStatusExpired,

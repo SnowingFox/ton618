@@ -823,8 +823,203 @@ func TestSetupKeyRedeemLocalMode(t *testing.T) {
 	if status.Code != http.StatusOK {
 		t.Fatalf("local status: %d %s", status.Code, status.Body.String())
 	}
+	// Local status check.
 	st := decodeBody[setupKeyStatusResp](t, status)
 	if st.Status != setupKeyStatusAlreadyPaired || !st.AlreadyPaired || st.NodeID != polled.NodeID {
 		t.Fatalf("local resolved status = %+v", st)
+	}
+}
+
+// TestSetupKeyLegacyKVHonorsSharedLeaseDuringMixedGeneration reproduces H1: an old-generation
+// consumer holding kvKey+":lock" (between GetValue and DeleteValue) must block the updated
+// consumer from also claiming the same legacy KV grant.
+func TestSetupKeyLegacyKVHonorsSharedLeaseDuringMixedGeneration(t *testing.T) {
+	f := newJWTDeviceFixture(t)
+	ctx := context.Background()
+	_, _, nodeTok := pairDeviceWithSetupKey(t, f, f.victimTok, "mbp-h1", "H1 Mac")
+
+	// Seed a legacy KV-only grant (as minted by base 7d06c3fe before 084_device_setup_keys).
+	legacyKey := setupKeyPrefix + "legacy_mixed_gen_" + randomHex(8)
+	kvKey := setupKeyKV + sha256Hex(legacyKey)
+	grant := setupKeyGrant{
+		WorkspaceID: f.wsVictim.ID,
+		UserID:      f.victim.ID,
+		Access:      deviceAccessPrivate,
+		ExpiresAt:   time.Now().UTC().Add(10 * time.Minute),
+	}
+	raw, _ := json.Marshal(grant)
+	if err := f.srv.kvValues().SetValue(ctx, kvKey, raw, 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate the old binary (7d06c3fe) acquiring the legacy shared lease and reading the grant,
+	// paused before DeleteValue.
+	leaseTok, err := f.srv.kv.TryLock(ctx, kvKey+":lock", 10*time.Second)
+	if err != nil {
+		t.Fatalf("old gen TryLock: %v", err)
+	}
+	defer func() { _ = f.srv.kv.Unlock(context.Background(), kvKey+":lock", leaseTok) }()
+
+	// While old gen holds the lease, BOTH new redeem and new pair/start must fail with 401.
+	if rec := f.do(t, nodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": legacyKey}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("H1: new redeem bypassed old-gen shared lease: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(t, "", "", http.MethodPost, "/api/devices/pair/start", map[string]string{
+		"hostname": "mbp-h1-new", "os": "darwin", "arch": "arm64", "name": "H1 New", "setupKey": legacyKey,
+	}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("H1: new pair/start bypassed old-gen shared lease: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Old gen finishes its DeleteValue and unlocks -> grant is gone for everyone.
+	if err := f.srv.kvValues().DeleteValue(ctx, kvKey); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.srv.kv.Unlock(ctx, kvKey+":lock", leaseTok)
+	if rec := f.do(t, nodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": legacyKey}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("after old-gen delete, redeem = %d, want 401", rec.Code)
+	}
+}
+
+// TestSetupKeyRedeemSameAccountVisibilityDenialNeverSwitches reproduces M10: a demoted creator
+// excluded from their selected device's member list gets a non-switching denial, never
+// 403 setup_key_mismatch.
+func TestSetupKeyRedeemSameAccountVisibilityDenialNeverSwitches(t *testing.T) {
+	f := newJWTDeviceFixture(t)
+	ctx := context.Background()
+
+	// Promote mate to admin so mate can create a selected device with ONLY mallory invited.
+	if _, err := f.store.Pool().Exec(ctx,
+		`UPDATE workspace_members SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2`,
+		f.wsMallory.ID, f.mate.ID); err != nil {
+		t.Fatal(err)
+	}
+	mateAdminTok, _, _, err := f.authSvc.CreateSessionWithKind(ctx, f.wsMallory.ID, f.mate.ID, "test", "desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, selNodeTok := pairDeviceWithSetupKeyAccess(t, f, mateAdminTok, "m10-sel", "M10 Selected", "selected", []string{f.mallory.ID})
+
+	// Demote mate back to member: mate still owns the row & belongs to wsMallory, but is NOT in node_members.
+	if _, err := f.store.Pool().Exec(ctx,
+		`UPDATE workspace_members SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`,
+		f.wsMallory.ID, f.mate.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mate mints a personal key in wsMallory and tries to redeem it on that device.
+	mateKey := decodeBody[setupKeyRespWithID](t, f.do(t, f.mateTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"}))
+	rec := f.do(t, selNodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": mateKey.Key})
+	errBody := decodeBody[apiErrorBody](t, rec)
+	if rec.Code != http.StatusForbidden || errBody.Code != "device_access_denied" {
+		t.Fatalf("M10: demoted creator excluded from selected list got %d %+v, want 403 device_access_denied (never setup_key_mismatch)", rec.Code, errBody)
+	}
+	// Key stays unconsumed so the user can recover with --force if desired.
+	if st := decodeBody[setupKeyStatusResp](t, f.do(t, f.mateTok, "", http.MethodGet, "/api/devices/setup-keys/"+mateKey.ID, nil)); st.Status != setupKeyStatusPending {
+		t.Fatalf("M10: key should stay pending after visibility denial, got %+v", st)
+	}
+}
+
+// TestSetupKeyStatusTransientDBErrorReturnsRetryable503 reproduces M6: a temporary lookup failure
+// on a resolved setup key must return HTTP 503 (retryable), never HTTP 200 "expired".
+func TestSetupKeyStatusTransientDBErrorReturnsRetryable503(t *testing.T) {
+	f := newJWTDeviceFixture(t)
+	_, nodeID, nodeTok := pairDeviceWithSetupKey(t, f, f.victimTok, "mbp-m6", "M6 Mac")
+	sk := decodeBody[setupKeyRespWithID](t, f.do(t, f.victimTok, "", http.MethodPost, "/api/devices/setup-keys", map[string]string{"access": "personal"}))
+	if rec := f.do(t, nodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": sk.Key}); rec.Code != http.StatusOK {
+		t.Fatalf("redeem: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Simulate a transient DB outage on the device lookup while status exists in KV/DB.
+	origDB := f.srv.db
+	_ = f.srv.writeKVSetupKeyStatus(context.Background(), setupKeyStatus{
+		ID:          sk.ID,
+		WorkspaceID: f.wsVictim.ID,
+		UserID:      f.victim.ID,
+		Status:      setupKeyStatusAlreadyPaired,
+		NodeID:      nodeID,
+		ExpiresAt:   time.Now().UTC().Add(10 * time.Minute),
+	}, 10*time.Minute)
+	f.srv.db = nil
+	// With auth already resolved in context, handleGetSetupKeyStatus must return 503, NOT 200 expired.
+	req := httptest.NewRequest(http.MethodGet, "/api/devices/setup-keys/"+sk.ID, nil)
+	req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{
+		Kind: auth.PrincipalUser, WorkspaceID: f.wsVictim.ID, UserID: f.victim.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll},
+	}))
+	recFail := httptest.NewRecorder()
+	f.srv.Router().ServeHTTP(recFail, req)
+	f.srv.db = origDB
+
+	if recFail.Code != http.StatusServiceUnavailable {
+		t.Fatalf("M6: transient device lookup error returned %d %s, want 503 (never 200 expired)", recFail.Code, recFail.Body.String())
+	}
+	if strings.Contains(recFail.Body.String(), nodeID) || strings.Contains(recFail.Body.String(), "M6 Mac") {
+		t.Fatalf("M6: 503 must not leak device data: %s", recFail.Body.String())
+	}
+
+	// Subsequent healthy lookup recovers cleanly with 200 already_paired.
+	recOK := f.do(t, f.victimTok, "", http.MethodGet, "/api/devices/setup-keys/"+sk.ID, nil)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("recovery lookup: %d %s", recOK.Code, recOK.Body.String())
+	}
+	st := decodeBody[setupKeyStatusResp](t, recOK)
+	if st.Status != setupKeyStatusAlreadyPaired || st.NodeID != nodeID || st.Device == nil {
+		t.Fatalf("recovery status = %+v", st)
+	}
+}
+
+// TestSetupKeyHTTPClaimReevaluatesExpiryAfterRowLockWait verifies M8 at the HTTP layer for BOTH
+// existing-device redemption and fresh pairing when a DB row lock delays the claim past expiry.
+func TestSetupKeyHTTPClaimReevaluatesExpiryAfterRowLockWait(t *testing.T) {
+	for _, mode := range []string{"redeem", "pair"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newJWTDeviceFixture(t)
+			ctx := context.Background()
+			_, _, nodeTok := pairDeviceWithSetupKey(t, f, f.victimTok, "mbp-m8-"+mode, "M8 Mac")
+
+			skID := "sk-http-m8-" + mode + "-" + randomHex(4)
+			expiresAt := time.Now().UTC().Add(200 * time.Millisecond)
+			key, err := f.srv.mintSetupKey(ctx, setupKeyGrant{
+				ID:          skID,
+				WorkspaceID: f.wsVictim.ID,
+				UserID:      f.victim.ID,
+				Access:      deviceAccessPrivate,
+				ExpiresAt:   expiresAt,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM device_setup_keys WHERE id = $1`, skID)
+			})
+
+			// Hold the row lock across expiresAt starting right before the claim call.
+			f.srv.setupKeyBeforeClaim = func(context.Context) {
+				tx, txErr := f.store.Pool().Begin(context.Background())
+				if txErr != nil {
+					return
+				}
+				var locked string
+				if err := tx.QueryRow(context.Background(), `SELECT id FROM device_setup_keys WHERE id = $1 FOR UPDATE`, skID).Scan(&locked); err != nil {
+					_ = tx.Rollback(context.Background())
+					return
+				}
+				go func() {
+					time.Sleep(380 * time.Millisecond)
+					_ = tx.Rollback(context.Background())
+				}()
+			}
+
+			var rec *httptest.ResponseRecorder
+			if mode == "redeem" {
+				rec = f.do(t, nodeTok, "", http.MethodPost, "/api/devices/setup-keys/redeem", map[string]string{"setupKey": key})
+			} else {
+				rec = f.do(t, "", "", http.MethodPost, "/api/devices/pair/start", map[string]string{
+					"hostname": "mbp-m8-late", "os": "darwin", "arch": "arm64", "name": "Late", "setupKey": key,
+				})
+			}
+			if rec.Code != http.StatusUnauthorized || decodeBody[apiErrorBody](t, rec).Code != "invalid_setup_key" {
+				t.Fatalf("M8 (%s): claim after row-lock wait past expiry = %d %s, want 401 invalid_setup_key", mode, rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

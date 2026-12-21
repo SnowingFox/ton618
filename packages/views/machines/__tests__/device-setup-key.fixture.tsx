@@ -1,5 +1,6 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import {
   CoreProvider,
   createDefaultQueryClient,
@@ -10,6 +11,9 @@ import {
 import { Button } from "@ton618/ui";
 import { NavigationProvider } from "../../navigation";
 import { OnboardingDeviceStep } from "../../onboarding/onboarding-device-step";
+import { ONBOARDING_STEPS } from "../../onboarding/onboarding-model";
+import { OnboardingFooter } from "../../onboarding/onboarding-wizard-nav";
+import { useOnboardingWizard } from "../../onboarding/use-onboarding-wizard";
 import { MagpieGuideSheet } from "../../setup/magpie-guide";
 import { AddDeviceDialog } from "../desktop-device-cards";
 
@@ -34,6 +38,31 @@ function setMe(workspaceId: string) {
       { id: "ws-b", role: "owner" },
     ],
   });
+}
+
+function OnboardingWizardFixture() {
+  const w = useOnboardingWizard();
+  return (
+    <div data-slot="wizard-fixture">
+      <OnboardingDeviceStep onAdded={() => w.setDeviceAdded(true)} />
+      <OnboardingFooter
+        step={ONBOARDING_STEPS.device}
+        canAdvance
+        deviceAdded={w.deviceAdded}
+        official={false}
+        included={false}
+        billingLoading={false}
+        submittingPlan={null}
+        desktopRequired={false}
+        totalSelectedImport={0}
+        importing={false}
+        onBack={() => undefined}
+        onNext={() => undefined}
+        onImportSelected={() => undefined}
+        onFinishFree={() => undefined}
+      />
+    </div>
+  );
 }
 
 function Fixture() {
@@ -85,6 +114,11 @@ function Fixture() {
           Refresh devices
         </Button>
         {mode === "onboarding" && <OnboardingDeviceStep onAdded={onAdded} />}
+        {mode === "wizard" && (
+          <MemoryRouter initialEntries={["/onboarding"]}>
+            <OnboardingWizardFixture />
+          </MemoryRouter>
+        )}
         {mode === "dialog" && (
           <AddDeviceDialog open initialMode="cli" onOpenChange={() => undefined} />
         )}

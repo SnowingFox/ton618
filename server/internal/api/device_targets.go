@@ -164,17 +164,27 @@ func personalDevice(n db.PairedDeviceRow) bool {
 	return n.Kind != "pool" && n.Access == deviceAccessPrivate && n.OwnerUserID != ""
 }
 
+// canSeeDeviceChecked returns whether p may view n, propagating storage errors distinctly
+// from a confirmed denial so callers never fold transient DB failures into permanent denials (M6).
+func (s *Server) canSeeDeviceChecked(ctx context.Context, p auth.Principal, n db.PairedDeviceRow) (bool, error) {
+	uid := s.principalUserID(p)
+	if personalDevice(n) && n.OwnerUserID != uid {
+		return false, nil
+	}
+	if n.Access == db.DeviceSelected || (s.cfg.AuthMode == "jwt" && n.RevokedAt == nil) {
+		if s.db == nil {
+			return false, errors.New("database unavailable")
+		}
+		return s.db.DeviceAllowsChecked(ctx, n.NodeID, n.WorkspaceID, uid)
+	}
+	return true, nil
+}
+
 // The local owner may predate membership rows. Selected lists always use
 // current membership, including for admins and the original device creator.
 func (s *Server) canSeeDevice(ctx context.Context, p auth.Principal, n db.PairedDeviceRow) bool {
-	uid := s.principalUserID(p)
-	if personalDevice(n) && n.OwnerUserID != uid {
-		return false
-	}
-	if n.Access == db.DeviceSelected || (s.cfg.AuthMode == "jwt" && n.RevokedAt == nil) {
-		return s.db != nil && s.db.DeviceAllows(ctx, n.NodeID, n.WorkspaceID, uid)
-	}
-	return true
+	allowed, err := s.canSeeDeviceChecked(ctx, p, n)
+	return err == nil && allowed
 }
 
 func canManageDevice(p auth.Principal, n db.PairedDeviceRow) bool {

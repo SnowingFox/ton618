@@ -46,6 +46,7 @@ const (
 var (
 	errSetupKeyInvalid        = errors.New("setup key is invalid, expired or already used")
 	errSetupKeyMismatch       = errors.New("setup key belongs to another workspace or user")
+	errSetupKeyAccessDenied   = errors.New("you no longer have access to this workspace device")
 	errSetupKeyForbidden      = errors.New("only admins can share devices")
 	errSetupKeyInvalidMembers = db.ErrDeviceMembers
 	errSetupKeyScopeConflict  = errors.New("this device is already paired with different sharing settings")
@@ -168,12 +169,22 @@ func (s *Server) mintKVSetupKey(ctx context.Context, key, hash string, grant set
 	return key, nil
 }
 
-// takeKVSetupKey atomically removes and returns the grant bytes from KV (ValueTaker.TakeValue on
-// Memory and Redis, avoiding any read-then-delete race across lock expiry).
+// takeKVSetupKey atomically removes and returns a legacy KV grant. When a shared KV store is
+// wired, it acquires the same `<kvKey>:lock` lease used by the previous server generation so
+// overlapping generations during hot reload / rolling deploy cannot both claim the same legacy
+// grant (H1). No DB work happens inside this lease.
 func (s *Server) takeKVSetupKey(ctx context.Context, kvKey string) ([]byte, bool, error) {
 	values := s.kvValues()
 	if values == nil {
 		return nil, false, nil
+	}
+	if s.kv != nil {
+		tok, err := s.kv.TryLock(ctx, kvKey+":lock", 10*time.Second)
+		if err != nil {
+			// Another generation or concurrent consumer holds the legacy claim lease.
+			return nil, false, nil
+		}
+		defer func() { _ = s.kv.Unlock(context.WithoutCancel(ctx), kvKey+":lock", tok) }()
 	}
 	if taker, ok := values.(kv.ValueTaker); ok {
 		return taker.TakeValue(ctx, kvKey)
@@ -252,10 +263,10 @@ func (s *Server) claimSetupKeyAtomic(ctx context.Context, key string, source set
 		return setupKeyGrant{}, errSetupKeyInvalid
 	}
 	hash := sha256Hex(key)
-	now := s.setupKeyNow()
-
 	if source == setupKeySourceDB && s.db != nil {
-		row, err := s.db.ClaimDeviceSetupKey(ctx, hash, nextStatus, nodeID, now)
+		// Pass s.setupKeyClock (nil in production → DB evaluates clock_timestamp() strictly AFTER
+		// acquiring FOR UPDATE so expiry is re-checked after any row-lock wait, M8).
+		row, err := s.db.ClaimDeviceSetupKey(ctx, hash, nextStatus, nodeID, s.setupKeyClock)
 		if errors.Is(err, db.ErrNotFound) {
 			return setupKeyGrant{}, errSetupKeyInvalid
 		}
@@ -272,6 +283,7 @@ func (s *Server) claimSetupKeyAtomic(ctx context.Context, key string, source set
 	if !ok {
 		return setupKeyGrant{}, errSetupKeyInvalid
 	}
+	now := s.setupKeyNow()
 	var grant setupKeyGrant
 	if err := json.Unmarshal(raw, &grant); err != nil || grant.UserID == "" || grant.WorkspaceID == "" {
 		return setupKeyGrant{}, errSetupKeyInvalid

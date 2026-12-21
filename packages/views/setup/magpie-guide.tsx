@@ -207,8 +207,10 @@ function ExternalLink({ href, children }: { href: string; children: React.ReactN
 /** Step 1 when there is no device: Desktop (recommended) or one CLI command, then waiting. */
 function DeviceFirst({
   onConnected,
+  onPendingCliChange,
 }: {
   onConnected: (resolved: { device: PairedDevice; alreadyConnected: boolean }) => void;
+  onPendingCliChange?: (pending: boolean) => void;
 }): React.JSX.Element {
   const platform = usePlatform();
   const [way, setWay] = React.useState<"desktop" | "cli">("desktop");
@@ -221,7 +223,13 @@ function DeviceFirst({
     ? watch.resolution?.device ?? (allowListFallback ? fresh : null)
     : fresh;
   const alreadyConnected = way === "cli" && Boolean(watch.resolution?.alreadyConnected);
+  const holdCliStep = way === "cli" && !allowListFallback && !device;
   const notifiedRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    onPendingCliChange?.(holdCliStep);
+    return () => onPendingCliChange?.(false);
+  }, [holdCliStep, onPendingCliChange]);
 
   React.useEffect(() => {
     if (!device) return;
@@ -415,8 +423,13 @@ export function MagpieGuideSheet({
     device: PairedDevice;
     alreadyConnected: boolean;
   } | null>(null);
+  const [pendingCli, setPendingCli] = React.useState<{ session: string; active: boolean }>({
+    session,
+    active: false,
+  });
   const activeConnected = connected?.session === session ? connected : null;
-  const hasDevice = setup.hasDevice || Boolean(activeConnected);
+  const cliKeyPending = pendingCli.session === session && pendingCli.active && !activeConnected;
+  const hasDevice = cliKeyPending ? false : setup.hasDevice || Boolean(activeConnected);
   const stage = magpieGuideStage({ hasDevice, magpieFound: setup.magpieFound });
   const liveConnectedDevice = activeConnected
     ? (devices.data ?? []).find((d) => d.nodeId === activeConnected.device.nodeId && !d.revokedAt) ??
@@ -431,13 +444,19 @@ export function MagpieGuideSheet({
       setConnected({ session, ...resolved }),
     [session],
   );
+  const onPendingCliChange = React.useCallback(
+    (active: boolean) => setPendingCli({ session, active }),
+    [session],
+  );
 
   React.useEffect(() => {
     if (!open) {
       setConnected(null);
+      setPendingCli({ session, active: false });
       return;
     }
     setConnected((prev) => (prev && prev.session !== session ? null : prev));
+    setPendingCli((prev) => (prev.session !== session ? { session, active: false } : prev));
   }, [open, session]);
 
   const pickModel = () => {
@@ -488,7 +507,7 @@ export function MagpieGuideSheet({
                 active={stage === "device"}
               >
                 {stage === "device" ? (
-                  <DeviceFirst key={session} onConnected={onConnected} />
+                  <DeviceFirst key={session} onConnected={onConnected} onPendingCliChange={onPendingCliChange} />
                 ) : activeConnected?.alreadyConnected && device ? (
                   <p data-slot="magpie-already-paired" className="text-caption text-muted-foreground-1">
                     {device.online

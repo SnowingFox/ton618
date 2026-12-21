@@ -166,6 +166,8 @@ func (p pairer) redeemSetupKey(ctx context.Context, existing savedConfig, setupK
 		return setupKeyRedeemResult{}, errors.New("could not verify this computer's existing pairing with the server; run again with --force to pair fresh")
 	case resp.StatusCode == http.StatusConflict && apiErr.Code == "setup_key_scope_conflict":
 		return setupKeyRedeemResult{}, errors.New("this computer is already paired with different sharing settings; update sharing on Devices or run again with --force")
+	case resp.StatusCode == http.StatusForbidden && apiErr.Code == "device_access_denied":
+		return setupKeyRedeemResult{}, errors.New("this computer is already paired to a workspace device you no longer have access to; ask an admin or run again with --force")
 	case resp.StatusCode == http.StatusForbidden && apiErr.Code == "forbidden":
 		return setupKeyRedeemResult{}, errors.New("this setup key cannot be used for sharing; copy a fresh command from Add a device")
 	case resp.StatusCode == http.StatusBadRequest && apiErr.Code == "invalid_device_members":

@@ -266,7 +266,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	pollSecret, err := randomToken(32)
 	if err != nil {
 		if key != nil {
-			s.markSetupKeyFailed(ctx, *key, keySource)
+			s.markSetupKeyFailed(ctx, *key, keySource, keyNodeID)
 		}
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to create pairing")
 		return
@@ -276,7 +276,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		code, err := newPairingCode()
 		if err != nil {
 			if key != nil {
-				s.markSetupKeyFailed(ctx, *key, keySource)
+				s.markSetupKeyFailed(ctx, *key, keySource, keyNodeID)
 			}
 			writeError(w, http.StatusInternalServerError, "internal_error", "failed to create pairing")
 			return
@@ -298,7 +298,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			if key != nil {
-				s.markSetupKeyFailed(ctx, *key, keySource)
+				s.markSetupKeyFailed(ctx, *key, keySource, keyNodeID)
 			}
 			writeError(w, http.StatusInternalServerError, "internal_error", "failed to create pairing")
 			return
@@ -316,7 +316,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			setupKeyID = key.ID
 		}
 		if _, err := s.approvePairingForNode(ctx, caller, created, key.WorkspaceID, "", access, key.MemberUserIDs, keyNodeID, setupKeyID); err != nil {
-			s.markSetupKeyFailed(ctx, *key, keySource)
+			s.markSetupKeyFailed(ctx, *key, keySource, keyNodeID)
 			writePairingDecisionError(w, err)
 			return
 		}

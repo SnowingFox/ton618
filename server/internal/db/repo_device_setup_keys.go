@@ -20,6 +20,10 @@ const (
 	SetupKeyFailed        = "failed"
 )
 
+// ErrSetupKeyClaimLost means finalization found the setup key no longer in its expected
+// provisional claiming state for the allocated node (M9).
+var ErrSetupKeyClaimLost = errors.New("setup key claim is no longer active")
+
 // DeviceSetupKeyRow is a durable single-use setup key stored in device_setup_keys.
 // Only the SHA-256 hex digest of the plaintext secret is stored in key_hash.
 type DeviceSetupKeyRow struct {
@@ -105,34 +109,87 @@ func (d *DB) GetDeviceSetupKeyByID(ctx context.Context, id string) (DeviceSetupK
 		`SELECT `+deviceSetupKeyColumns+` FROM device_setup_keys WHERE id = $1`, id))
 }
 
-// ClaimDeviceSetupKey atomically transitions a pending, unexpired setup key to nextStatus
-// (e.g. SetupKeyAlreadyPaired or SetupKeyClaiming) in one conditional UPDATE ... RETURNING.
-// Returns ErrNotFound when the key does not exist, was already claimed, or has expired at now.
-func (d *DB) ClaimDeviceSetupKey(ctx context.Context, keyHash, nextStatus, nodeID string, now time.Time) (DeviceSetupKeyRow, error) {
-	return scanDeviceSetupKey(d.pool.QueryRow(ctx, `
+// ClaimDeviceSetupKey locks the setup-key row in a short transaction, evaluates current wall
+// time strictly AFTER acquiring the row lock (M8: clock_timestamp() in production, or clock()
+// in controlled-clock tests), and atomically transitions pending → nextStatus. Returns
+// ErrNotFound when the key is missing, already claimed, or expired after the lock wait.
+func (d *DB) ClaimDeviceSetupKey(ctx context.Context, keyHash, nextStatus, nodeID string, clock func() time.Time) (DeviceSetupKeyRow, error) {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return DeviceSetupKeyRow{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	locked, err := scanDeviceSetupKey(tx.QueryRow(ctx, `
+		SELECT `+deviceSetupKeyColumns+`
+		FROM device_setup_keys
+		WHERE key_hash = $1
+		FOR UPDATE`,
+		keyHash))
+	if err != nil {
+		return DeviceSetupKeyRow{}, err
+	}
+
+	var now time.Time
+	if clock != nil {
+		now = clock().UTC()
+	} else {
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+			return DeviceSetupKeyRow{}, err
+		}
+		now = now.UTC()
+	}
+	if locked.Status != SetupKeyPending || !now.Before(locked.ExpiresAt) {
+		return DeviceSetupKeyRow{}, ErrNotFound
+	}
+
+	out, err := scanDeviceSetupKey(tx.QueryRow(ctx, `
 		UPDATE device_setup_keys
 		SET status = $2, node_id = $3, used_at = $4
-		WHERE key_hash = $1 AND status = 'pending' AND expires_at > $4
+		WHERE id = $1 AND status = 'pending' AND expires_at > $4
 		RETURNING `+deviceSetupKeyColumns,
-		keyHash, nextStatus, nodeID, now.UTC()))
+		locked.ID, nextStatus, nodeID, now))
+	if err != nil {
+		return DeviceSetupKeyRow{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return DeviceSetupKeyRow{}, err
+	}
+	return out, nil
 }
 
-// MarkDeviceSetupKeyStatus updates an existing setup key's status and node_id (e.g. moving a
-// claimed key to failed when pairing creation fails, or invalidating a removed member's key).
-func (d *DB) MarkDeviceSetupKeyStatus(ctx context.Context, id, status, nodeID string, now time.Time) error {
+// InvalidatePendingDeviceSetupKey transitions ONLY a still-pending setup key to failed (M9),
+// never overwriting a committed paired, already_paired, or claiming row.
+func (d *DB) InvalidatePendingDeviceSetupKey(ctx context.Context, id string, now time.Time) error {
 	if strings.TrimSpace(id) == "" {
 		return nil
 	}
 	_, err := d.pool.Exec(ctx, `
 		UPDATE device_setup_keys
-		SET status = $2, node_id = $3, used_at = COALESCE(used_at, $4)
-		WHERE id = $1`,
-		id, status, nodeID, now.UTC())
+		SET status = $2, node_id = '', used_at = COALESCE(used_at, $3)
+		WHERE id = $1 AND status = 'pending'`,
+		id, SetupKeyFailed, now.UTC())
+	return err
+}
+
+// FailClaimedDeviceSetupKey transitions ONLY the matching provisional claiming row for
+// expectedNodeID to failed (M9), never overwriting already_paired, paired, or another node.
+func (d *DB) FailClaimedDeviceSetupKey(ctx context.Context, id, expectedNodeID string, now time.Time) error {
+	if strings.TrimSpace(id) == "" || strings.TrimSpace(expectedNodeID) == "" {
+		return nil
+	}
+	_, err := d.pool.Exec(ctx, `
+		UPDATE device_setup_keys
+		SET status = $3, node_id = '', used_at = COALESCE(used_at, $4)
+		WHERE id = $1 AND status = 'claiming' AND node_id = $2`,
+		id, expectedNodeID, SetupKeyFailed, now.UTC())
 	return err
 }
 
 // ApproveDevicePairingWithSetupKey approves a pending pairing, registers the device node (and
-// selected members), and atomically marks the setup key paired in the same database transaction.
+// selected members), and atomically transitions the matching provisional setup-key claim
+// (status='claiming' AND node_id=$n.NodeID) to 'paired' in the same transaction (M9). Rolls
+// back the entire transaction if the setup-key CAS does not match exactly one row.
 func (d *DB) ApproveDevicePairingWithSetupKey(ctx context.Context, id string, now time.Time, n PairedDeviceRow, setupKeyID string) (DevicePairing, PairedDeviceRow, error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
@@ -151,12 +208,16 @@ func (d *DB) ApproveDevicePairingWithSetupKey(ctx context.Context, id string, no
 		return DevicePairing{}, PairedDeviceRow{}, err
 	}
 	if strings.TrimSpace(setupKeyID) != "" {
-		if _, err := tx.Exec(ctx, `
+		ct, err := tx.Exec(ctx, `
 			UPDATE device_setup_keys
-			SET status = $2, node_id = $3
-			WHERE id = $1`,
-			setupKeyID, SetupKeyPaired, dev.NodeID); err != nil {
+			SET status = $2
+			WHERE id = $1 AND status = 'claiming' AND node_id = $3`,
+			setupKeyID, SetupKeyPaired, dev.NodeID)
+		if err != nil {
 			return DevicePairing{}, PairedDeviceRow{}, fmt.Errorf("finalize device setup key: %w", err)
+		}
+		if ct.RowsAffected() != 1 {
+			return DevicePairing{}, PairedDeviceRow{}, ErrSetupKeyClaimLost
 		}
 	}
 	return p, dev, tx.Commit(ctx)

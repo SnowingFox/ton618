@@ -168,6 +168,11 @@ func TestRunPairAlreadyPairedRejectsInvalidAndAmbiguousResponses(t *testing.T) {
 			body:   `{"code":"setup_key_scope_conflict","message":"different sharing"}`,
 		},
 		{
+			name:   "same-account selected-device visibility denial must not auto re-pair (M10)",
+			status: http.StatusForbidden,
+			body:   `{"code":"device_access_denied","message":"no longer on selected list"}`,
+		},
+		{
 			name:   "incomplete 200 without alreadyPaired rejected (L1)",
 			status: http.StatusOK,
 			body:   `{"nodeId":"device-existing"}`,
