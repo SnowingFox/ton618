@@ -348,7 +348,7 @@ describe("Workstreams v4 (TON-242)", () => {
     expect(summaryHtml).toContain("Continue on a device…");
   });
 
-  test("Per-message reactions render chips at rest under bubble without user/assistant collision, and hover actions attach to top-right edge", () => {
+  test("Per-message reactions tuck crisply against bubble bottom edge without user/assistant collision, and hover actions use borderless side-mounted sticky rails (TON-315)", () => {
     const reactions: TurnReaction[] = [
       { turnId: "t-1", threadId: "bot-ws-1", messageKey: "user", userId: "u-ana", userName: "Ana Ruiz", emoji: "👍", createdAt: "", updatedAt: "" },
       { turnId: "t-1", threadId: "bot-ws-1", messageKey: "user", userId: "u-ben", userName: "Ben Okafor", emoji: "👍", createdAt: "", updatedAt: "" },
@@ -378,6 +378,9 @@ describe("Workstreams v4 (TON-242)", () => {
       [[queryKeys.reactions.turn("bot-ws-1", "t-1"), { reactions }]],
     );
     expect(userChipsHtml).toContain('data-slot="chat-reaction-chips"');
+    expect(userChipsHtml).toContain("-mt-1.5");
+    expect(userChipsHtml).toContain("mr-1.5");
+    expect(userChipsHtml).toContain("bg-card");
     expect(userChipsHtml).toContain('data-mine="true"');
     expect(userChipsHtml).toContain("👍");
     expect(userChipsHtml).toContain(">2<");
@@ -390,15 +393,60 @@ describe("Workstreams v4 (TON-242)", () => {
       </ChatRoomContext.Provider>,
       [[queryKeys.reactions.turn("bot-ws-1", "t-1"), { reactions }]],
     );
+    expect(assistantChipsHtml).toContain("-mt-1.5");
+    expect(assistantChipsHtml).toContain("ml-1.5");
     expect(assistantChipsHtml).toContain("🎉");
     expect(assistantChipsHtml).toContain(">1<");
     expect(assistantChipsHtml).toContain("Ben Okafor");
     expect(assistantChipsHtml).not.toContain('data-mine="true"');
     expect(assistantChipsHtml).not.toContain("👍");
 
-    const actionsHtml = renderWithProviders(
+    // Left-aligned captain/teammate rail: right side of bubble, sticky, borderless (no bg-popover pill)
+    const leftActionsHtml = renderWithProviders(
       <ChatMessageActions threadId="bot-ws-1" turnId="t-1" messageKey="assistant" text="hi" />,
     );
-    expect(actionsHtml).toContain("sm:absolute sm:right-0 sm:bottom-full");
+    expect(leftActionsHtml).toContain('data-bubble-actions="true"');
+    expect(leftActionsHtml).toContain("sm:pointer-events-none sm:absolute sm:inset-y-0");
+    expect(leftActionsHtml).toContain("sm:left-full sm:pl-1");
+    expect(leftActionsHtml).toContain(
+      "sm:*:pointer-events-auto sm:*:sticky sm:*:top-0 md:*:top-(--scroll-fade-ramp,32px)",
+    );
+    expect(leftActionsHtml).toContain("max-sm:hidden");
+    expect(leftActionsHtml).toContain('aria-label="React to message"');
+    expect(leftActionsHtml).toContain('aria-label="Reply to message"');
+    expect(leftActionsHtml).toContain('aria-label="Copy message"');
+    expect(leftActionsHtml).toContain('aria-label="More message actions"');
+    expect(leftActionsHtml).not.toContain("bg-popover");
+    expect(leftActionsHtml).not.toContain("shadow-plate");
+    expect(leftActionsHtml).not.toContain("sm:bottom-full");
+
+    // Right-aligned own rail: mirrored on left side with Reply, Copy, Edit, More + inline <time>
+    const ownActionsHtml = renderWithProviders(
+      <ChatMessageActions
+        threadId="bot-ws-1"
+        turnId="t-1"
+        messageKey="user"
+        text="cool"
+        isMine
+        onEdit={() => {}}
+        timestamp="1:07 PM"
+        timestampIso="2026-12-21T13:07:00Z"
+        showTimestamp
+      />,
+    );
+    expect(ownActionsHtml).toContain('data-bubble-actions="true"');
+    expect(ownActionsHtml).toContain("sm:right-full sm:justify-end sm:pr-1");
+    expect(ownActionsHtml).toContain('aria-label="Reply to message"');
+    expect(ownActionsHtml).toContain('aria-label="Copy message"');
+    expect(ownActionsHtml).toContain('aria-label="Edit message"');
+    expect(ownActionsHtml).toContain('aria-label="More message actions"');
+    expect(ownActionsHtml).not.toContain('aria-label="React to message"');
+    expect(ownActionsHtml).toContain('<time data-slot="chat-action-timestamp"');
+    expect(ownActionsHtml).toContain("1:07 PM");
+    expect(ownActionsHtml).not.toContain("bg-popover");
+    // <time> sits beside the bubble after the action icons (matching image-6.png)
+    expect(ownActionsHtml.indexOf('aria-label="More message actions"')).toBeLessThan(
+      ownActionsHtml.indexOf('data-slot="chat-action-timestamp"'),
+    );
   });
 });

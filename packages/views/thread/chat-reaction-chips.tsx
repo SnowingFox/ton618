@@ -1,6 +1,8 @@
 import * as React from "react";
 import {
+  DEFAULT_REACTION_MESSAGE_KEY,
   groupMessageReactions,
+  isBotReaction,
   isOptimisticTurnId,
   useAuthMe,
   useSetTurnReaction,
@@ -14,6 +16,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { CaptainAvatar } from "../captains/captain-avatar";
 import { useChatRoom } from "../workstreams/chat-presentation";
 
 export interface ChatReactionChipsProps {
@@ -48,10 +51,38 @@ export function ChatReactionChips({
     return map;
   }, [room?.members]);
 
+  const botNames = React.useMemo(() => {
+    const map = new Map<string, string>();
+    if (room?.captain.id && room?.captain.name) {
+      map.set(room.captain.id, room.captain.name);
+    }
+    return map;
+  }, [room?.captain.id, room?.captain.name]);
+
+  const captainReactedEmojis = React.useMemo(() => {
+    const set = new Set<string>();
+    const key = messageKey || DEFAULT_REACTION_MESSAGE_KEY;
+    for (const r of reactionsQuery.data?.reactions ?? []) {
+      const rKey = r.messageKey || DEFAULT_REACTION_MESSAGE_KEY;
+      if (rKey !== key || !r.emoji || !isBotReaction(r)) continue;
+      if (!room?.captain.id || !r.botId || r.botId === room.captain.id) {
+        set.add(r.emoji);
+      }
+    }
+    return set;
+  }, [reactionsQuery.data?.reactions, messageKey, room?.captain.id]);
+
   const viewerId = room?.viewerId || me.data?.userId;
   const groups = React.useMemo(
-    () => groupMessageReactions(reactionsQuery.data?.reactions, messageKey, viewerId, memberNames),
-    [reactionsQuery.data?.reactions, messageKey, viewerId, memberNames],
+    () =>
+      groupMessageReactions(
+        reactionsQuery.data?.reactions,
+        messageKey,
+        viewerId,
+        memberNames,
+        botNames,
+      ),
+    [reactionsQuery.data?.reactions, messageKey, viewerId, memberNames, botNames],
   );
 
   const isPendingTurn = isOptimisticTurnId(turnId);
@@ -70,8 +101,9 @@ export function ChatReactionChips({
       data-slot="chat-reaction-chips"
       data-message-key={messageKey}
       className={cn(
-        "mt-1 flex flex-wrap items-center gap-1",
-        isMine ? "justify-end" : "justify-start",
+        "relative z-[1] -mt-1.5 mb-0.5 flex max-w-[77%] flex-wrap items-center gap-1",
+        "max-sm:group-data-[revealed=true]/chatmsg:mt-1",
+        isMine ? "mr-1.5 justify-end" : "ml-1.5 justify-start",
       )}
     >
       {groups.map((group) => {
@@ -94,10 +126,10 @@ export function ChatReactionChips({
                   aria-label={`${group.emoji} ${group.count} (${namesLabel})`}
                   onClick={() => toggle(group.emoji)}
                   className={cn(
-                    "h-6 gap-1 rounded-full border-[0.5px] px-2 text-micro transition-colors",
+                    "h-[22px] gap-1 rounded-full border-[0.5px] bg-card px-1.5 text-micro shadow-plate transition-colors hover:bg-card-hover",
                     group.mine
-                      ? "border-foreground/30 bg-secondary font-medium text-foreground hover:bg-secondary-hover"
-                      : "border-border-2 bg-card/85 text-muted-foreground-1 hover:bg-secondary/70 hover:text-foreground",
+                      ? "border-foreground/30 font-medium text-foreground"
+                      : "border-border-2 text-muted-foreground-1 hover:text-foreground",
                   )}
                 />
               }
@@ -107,7 +139,21 @@ export function ChatReactionChips({
               </span>
               <span className="tabular-nums leading-none">{group.count}</span>
             </TooltipTrigger>
-            <TooltipContent side="bottom">{namesLabel}</TooltipContent>
+            <TooltipContent side="bottom">
+              {captainReactedEmojis.has(group.emoji) && room?.captain ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <CaptainAvatar
+                    avatar={room.captain.avatar}
+                    name={room.captain.name}
+                    seed={room.captain.id}
+                    size={14}
+                  />
+                  <span>{namesLabel}</span>
+                </span>
+              ) : (
+                namesLabel
+              )}
+            </TooltipContent>
           </Tooltip>
         );
       })}

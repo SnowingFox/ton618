@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  useBootstrap,
   useComposerStore,
   usePlatform,
   useShellStore,
@@ -35,7 +34,6 @@ const DEFAULT_REMOTE_URL = "https://ton618.ai-skills.sh";
 
 export function GeneralSettings(): React.JSX.Element {
   const platform = usePlatform();
-  const bootstrapQuery = useBootstrap();
   const updatePrefs = useUpdatePreferences();
 
   const harness = useComposerStore((s) => s.harness);
@@ -51,13 +49,11 @@ export function GeneralSettings(): React.JSX.Element {
   const welcomeDismissed = useShellStore((s) => s.welcomeDismissed);
   const setWelcomeDismissed = useShellStore((s) => s.setWelcomeDismissed);
 
-  const workspace = bootstrapQuery.data?.workspace;
-
   return (
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="General"
-        description="Default agent harness, composer input behavior, and workspace basics."
+        description="Default agent harness, composer behavior, and Home preferences."
       />
 
       <SettingsSection title="Composer Defaults">
@@ -159,18 +155,8 @@ export function GeneralSettings(): React.JSX.Element {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Workspace">
+      <SettingsSection title="Home">
         <SettingsCard>
-          <SettingsRow
-            title="Active workspace"
-            description={workspace?.slug || "local"}
-            control={
-              <span className="text-caption font-medium text-foreground">
-                {workspace?.name || "TON 618 Local"}
-              </span>
-            }
-          />
-
           <SettingsRow
             title="Welcome quick-start pills"
             description="Show quick-start project and onboarding pills on the Home screen."

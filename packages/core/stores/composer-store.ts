@@ -9,6 +9,7 @@ import {
   type PermissionMode,
   type Thread,
   type TurnAttachment,
+  type TurnReplyRef,
 } from "../protocol/targets";
 
 export const NEW_THREAD_DRAFT_KEY = "__new__";
@@ -42,6 +43,7 @@ export const EMPTY_ATTACHMENTS: TurnAttachment[] = [];
 export interface ComposerState {
   draftsByThread: Record<string, string>;
   attachmentsByThread: Record<string, TurnAttachment[]>;
+  replyToByThread: Record<string, TurnReplyRef | null>;
   harness: HarnessId;
   modelKey: string;
   routeId: string;
@@ -61,6 +63,8 @@ export interface ComposerState {
 export interface ComposerActions {
   setDraft: (threadId: string, text: string) => void;
   clearDraft: (threadId: string) => void;
+  setReplyTo: (threadId: string, replyTo: TurnReplyRef | null) => void;
+  clearReplyTo: (threadId: string) => void;
   /**
    * Put a message back in a thread's composer (rewind, an unsent queued message, a failed
    * send): its text goes before the current draft and its attachments before the current
@@ -116,6 +120,7 @@ export type ComposerStore = ComposerState & ComposerActions;
 export const DEFAULT_COMPOSER_STATE: ComposerState = {
   draftsByThread: {},
   attachmentsByThread: {},
+  replyToByThread: {},
   harness: "claude-code",
   modelKey: "",
   routeId: "",
@@ -155,6 +160,32 @@ export const useComposerStore = create<ComposerStore>()(
           const next = { ...state.draftsByThread };
           delete next[key];
           return { draftsByThread: next };
+        }),
+
+      setReplyTo: (threadId, replyTo) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          if (!replyTo) {
+            if (!(key in state.replyToByThread)) return state;
+            const next = { ...state.replyToByThread };
+            delete next[key];
+            return { replyToByThread: next };
+          }
+          return {
+            replyToByThread: {
+              ...state.replyToByThread,
+              [key]: replyTo,
+            },
+          };
+        }),
+
+      clearReplyTo: (threadId) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          if (!(key in state.replyToByThread)) return state;
+          const next = { ...state.replyToByThread };
+          delete next[key];
+          return { replyToByThread: next };
         }),
 
       restoreDraft: (threadId, text, attachments) =>

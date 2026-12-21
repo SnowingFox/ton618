@@ -15,6 +15,7 @@ import {
   type ThreadDetail,
   type ThreadStreamState,
   type TurnAttachment,
+  type TurnReplyRef,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
@@ -64,19 +65,27 @@ export function useSideThreadSend({
   const steerTurn = useSteerTurn();
   const clearDraft = useComposerStore((s) => s.clearDraft);
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
+  const clearReplyTo = useComposerStore((s) => s.clearReplyTo);
 
   const restoreToComposer = React.useCallback(
-    (text: string, restoredAttachments?: TurnAttachment[]) => {
+    (text: string, restoredAttachments?: TurnAttachment[], restoredReplyTo?: TurnReplyRef) => {
       const uploads = restoredAttachments?.filter((a) => a.kind !== "skill");
-      useComposerStore
-        .getState()
-        .restoreDraft(sideThreadId, text, uploads && uploads.length > 0 ? uploads : undefined);
+      const store = useComposerStore.getState();
+      store.restoreDraft(sideThreadId, text, uploads && uploads.length > 0 ? uploads : undefined);
+      if (restoredReplyTo && !store.replyToByThread[sideThreadId]) {
+        store.setReplyTo(sideThreadId, restoredReplyTo);
+      }
     },
     [sideThreadId],
   );
 
   const enqueueLocalPending = React.useCallback(
-    (targetThreadId: string, text: string, pendingAttachments?: TurnAttachment[]) => {
+    (
+      targetThreadId: string,
+      text: string,
+      pendingAttachments?: TurnAttachment[],
+      replyTo?: TurnReplyRef,
+    ) => {
       const trimmed = text.trim();
       if (!trimmed && (!pendingAttachments || pendingAttachments.length === 0)) return;
       useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
@@ -86,6 +95,7 @@ export function useSideThreadSend({
           pendingAttachments && pendingAttachments.length > 0
             ? [...pendingAttachments]
             : undefined,
+        replyTo,
         turnId: activeTurnId,
         baseline: 0,
         status: "queued",
@@ -108,10 +118,14 @@ export function useSideThreadSend({
       const extraAttachments = options.attachments ?? [];
       const outgoing = options.fromComposer ? [...uploads, ...extraAttachments] : extraAttachments;
       if (!text.trim() && outgoing.length === 0) return;
+      const replyTo = options.fromComposer
+        ? (composer.replyToByThread[sideThreadId] ?? undefined)
+        : options.replyTo;
 
       if (options.fromComposer) {
         clearDraft(sideThreadId);
         clearAttachments(sideThreadId);
+        clearReplyTo(sideThreadId);
       }
 
       // Optimistic: the message shows the moment it is sent (CLAUDE.md).
@@ -122,6 +136,7 @@ export function useSideThreadSend({
           threadId: sideThreadId,
           userMessage: text,
           attachments: outgoing.length > 0 ? outgoing : undefined,
+          replyTo,
           harness: thread.harness,
           modelKey,
           routeId,
@@ -139,6 +154,7 @@ export function useSideThreadSend({
           input: {
             message: text,
             attachments: outgoing.length > 0 ? outgoing : undefined,
+            replyTo,
             modelKey,
             routeId,
             effort,
@@ -202,6 +218,7 @@ export function useSideThreadSend({
                 sideThreadId,
                 text,
                 outgoing.length > 0 ? outgoing : undefined,
+                replyTo,
               );
               return;
             }
@@ -225,13 +242,14 @@ export function useSideThreadSend({
                 id: queueId,
                 text: trimmed,
                 attachments: att,
+                replyTo,
                 turnId,
                 baseline,
                 status: "sending",
                 createdAt: Date.now(),
               });
               steerTurn.mutate(
-                { threadId: sideThreadId, text: trimmed, attachments: att },
+                { threadId: sideThreadId, text: trimmed, attachments: att, replyTo },
                 {
                   onSuccess: (receipt) => {
                     if (att && receipt?.steerId) {
@@ -264,14 +282,22 @@ export function useSideThreadSend({
                       return;
                     }
                     useThreadInteractionStore.getState().removeSteer(sideThreadId, queueId);
-                    restoreToComposer(text, att);
+                    restoreToComposer(
+                      text,
+                      att,
+                      errorCode(steerErr) === "invalid_reply_to" ? undefined : replyTo,
+                    );
                     toast.error(steerErr.message);
                   },
                 },
               );
               return;
             }
-            restoreToComposer(text, outgoing.length > 0 ? outgoing : undefined);
+            restoreToComposer(
+              text,
+              outgoing.length > 0 ? outgoing : undefined,
+              errorCode(err) === "invalid_reply_to" ? undefined : replyTo,
+            );
             toast.error(err.message);
           },
         },
@@ -287,6 +313,7 @@ export function useSideThreadSend({
       activeTurnId,
       clearDraft,
       clearAttachments,
+      clearReplyTo,
       sendTurn,
       rememberQueued,
       steerTurn,

@@ -40,6 +40,20 @@ describe("presentToolCall", () => {
     expect(presentToolCall(tool("imageView", { path: "/tmp/a.png" }))).toEqual({ kind: "quiet", action: "Viewed image", detail: "/tmp/a.png" });
   });
 
+  test("compacting before the turn reads as one quiet line with the token drop (TON-329)", () => {
+    const pre = (status: ToolCallBlock["status"], output?: unknown) =>
+      presentToolCall({ ...tool("compact", { trigger: "before_turn", usedTokens: 930000 }, status, output), toolKind: "compaction", display: "quiet" } as ToolCallBlock);
+    expect(pre("running")).toEqual({ kind: "quiet", action: "Compacting context before this turn" });
+    expect(pre("completed", { preTokens: 930000, postTokens: 40600 })).toEqual({
+      kind: "quiet",
+      action: "Compacted context before this turn",
+      detail: "930k → 41k",
+    });
+    expect(pre("completed")).toEqual({ kind: "quiet", action: "Compacted context before this turn", detail: undefined });
+    expect(pre("error")).toEqual({ kind: "quiet", action: "Couldn't compact context", detail: "turn ran anyway" });
+    expect(pre("cancelled")).toEqual({ kind: "quiet", action: "Stopped compacting context" });
+  });
+
   test("a carried-over conversation is one quiet status line (TON-141)", () => {
     const carry = (input: Record<string, unknown>) =>
       presentToolCall({ ...tool("ton618_carryover", input), toolKind: "carryover", display: "quiet" } as ToolCallBlock);

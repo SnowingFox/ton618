@@ -14,7 +14,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
-import { useOptionalNavigation } from "../navigation";
+import { threadRoutePath, useOptionalNavigation } from "../navigation";
 import { stripMarkdownInline } from "../projects/project-ui";
 import {
   INLINE_ENTITY_CHIP_CLASS,
@@ -319,7 +319,7 @@ export function IssueEntityChip({
     if (onNavigateThread) {
       onNavigateThread(threadId, isCaptain);
     } else if (nav) {
-      nav.push(isCaptain ? `/bots/${threadId}` : `/threads/${threadId}`);
+      nav.push(threadRoutePath({ id: threadId, isCaptain }));
     }
   };
 

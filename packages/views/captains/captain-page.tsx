@@ -4,8 +4,8 @@ import { RouteErrorBoundary } from "../shell/route-error-boundary";
 import { ThreadPage } from "../thread/thread-page";
 
 /**
- * `/bots/:threadId` — a bot (captain thread) IS a thread, rendered with the unified
- * workspace panel defaulting open in bot mode (`Overview | Issues | Files | Setup`).
+ * `/captains/:threadId` and `/workstreams/:threadId` — a captain or workstream thread IS a thread,
+ * rendered with the unified workspace panel defaulting open in bot mode.
  */
 export function CaptainPage(): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();

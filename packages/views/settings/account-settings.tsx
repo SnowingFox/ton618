@@ -22,6 +22,7 @@ import {
   Input,
   Label,
   SettingsCard,
+  SettingsRow,
   SettingsSection,
   Skeleton,
   toast,
@@ -29,7 +30,7 @@ import {
 import { formatRelativeTimeAgo } from "../common/format";
 import { LineStrut } from "../machines/machine-status";
 import { useSkeletonCount } from "../machines/use-live-ui";
-import { SettingsPageHeader } from "./settings-page-header";
+import { SettingsAvatar } from "./settings-identity";
 import { sessionDeviceLabel, sortSessions } from "./sessions-model";
 
 /**
@@ -39,6 +40,7 @@ import { sessionDeviceLabel, sortSessions } from "./sessions-model";
 export function AccountSettings(): React.JSX.Element {
   const me = useAuthMe();
   const signedIn = Boolean(me.data?.signedIn);
+  const name = me.data?.name || me.data?.githubLogin || me.data?.email;
   const sessionsQuery = useAuthSessions({ enabled: signedIn });
   const revokeOthers = useRevokeOtherAuthSessions();
   const [confirmOthers, setConfirmOthers] = React.useState(false);
@@ -52,17 +54,30 @@ export function AccountSettings(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <SettingsPageHeader title="Account" description="Where you're signed in." />
+      {signedIn && name && (
+        <SettingsSection title="Account profile">
+          <SettingsCard>
+            <div className="flex items-center gap-3 p-4">
+              <SettingsAvatar person={me.data} size={40} />
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="truncate text-[14px] font-medium tracking-[-0.01em]">{name}</span>
+                {me.data?.email && me.data.email !== name && (
+                  <span className="truncate text-caption text-muted-foreground-2">{me.data.email}</span>
+                )}
+              </div>
+            </div>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       <SettingsSection
         title="Sessions"
         count={!loading && signedIn && sessions.length > 0 ? sessions.length : undefined}
-        description="Sign out a browser, the desktop app or the CLI you no longer use."
         action={
           signedIn ? (
             <Button
-              size="xs"
-              variant="outline"
+              size="sm"
+              variant="plate"
               disabled={loading || others === 0 || revokeOthers.isPending}
               onClick={() => setConfirmOthers(true)}
             >
@@ -89,15 +104,19 @@ export function AccountSettings(): React.JSX.Element {
       </SettingsSection>
 
       {hasPassword && (
-        <SettingsSection
-          title="Password"
-          description="You sign in to this server with a username and password."
-          action={
-            <Button size="xs" variant="outline" onClick={() => setChangingPassword(true)}>
-              Change password
-            </Button>
-          }
-        />
+        <SettingsSection title="Security">
+          <SettingsCard>
+            <SettingsRow
+              title="Password"
+              description="You sign in with a username and password."
+              control={
+                <Button size="sm" variant="plate" onClick={() => setChangingPassword(true)}>
+                  Change password
+                </Button>
+              }
+            />
+          </SettingsCard>
+        </SettingsSection>
       )}
       <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />
 
@@ -281,7 +300,7 @@ function SessionRow({ session }: { session: AuthSession }): React.JSX.Element {
       <Button
         type="button"
         size="xs"
-        variant={session.current ? "ghost" : "destructiveGhost"}
+        variant="ghost"
         disabled={busy}
         onClick={signOut}
       >

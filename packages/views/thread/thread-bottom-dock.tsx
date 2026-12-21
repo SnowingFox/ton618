@@ -143,6 +143,7 @@ export function ThreadBottomDock({
   thread,
   target,
   project,
+  isBot,
   isPhone,
   isLoading,
   targetsLoading,
@@ -222,6 +223,8 @@ export function ThreadBottomDock({
   usageLoading,
   subagentUsage,
 }: ThreadBottomDockProps): React.JSX.Element {
+  const showFooterUsage = Boolean(isBot || thread?.isCaptain);
+
   return (
     <div
       className={cn(
@@ -476,6 +479,7 @@ export function ThreadBottomDock({
           <ComposerCard
             threadId={threadId}
             sideThread={Boolean(thread?.parentThreadId)}
+            showContextUsage={!showFooterUsage}
             docked={isPhone}
             draftKey={threadId ?? null}
             onSubmit={onSubmit}
@@ -511,8 +515,10 @@ export function ThreadBottomDock({
 
         {/* 5. Below-composer environment & branch strip (with popover) + live hints */}
         <ComposerFooterStrip
+          threadId={threadId}
           target={target}
           thread={thread}
+          isCaptain={showFooterUsage}
           project={project}
           branch={branch}
           branchPr={branchPr}
@@ -528,6 +534,7 @@ export function ThreadBottomDock({
           ownUsage={ownUsageTotals}
           usageLoading={usageLoading}
           subagents={subagentUsage}
+          onCompact={readOnly ? undefined : onCompact}
         />
       </div>
     </div>

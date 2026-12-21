@@ -139,6 +139,11 @@ export function useSetTurnReaction() {
   });
 }
 
+/** True when a persisted reaction was placed by a bot/captain actor rather than a human user. */
+export function isBotReaction(reaction: Pick<TurnReaction, "actorKind" | "userId" | "botId">): boolean {
+  return reaction.actorKind === "bot" || (!reaction.userId && Boolean(reaction.botId));
+}
+
 /**
  * Groups persisted reactions for a single message bubble (`messageKey`) into display chips
  * (emoji + count + whether viewer reacted + display names for the tooltip).
@@ -148,6 +153,7 @@ export function groupMessageReactions(
   messageKey: string,
   viewerId?: string,
   memberNames?: ReadonlyMap<string, string>,
+  botNames?: ReadonlyMap<string, string>,
 ): ReactionChipGroup[] {
   if (!reactions || reactions.length === 0) return [];
   const key = messageKey || DEFAULT_REACTION_MESSAGE_KEY;
@@ -161,11 +167,14 @@ export function groupMessageReactions(
       byEmoji.set(r.emoji, bucket);
     }
     bucket.count += 1;
-    const isMine = Boolean(viewerId && r.userId === viewerId);
+    const isBot = isBotReaction(r);
+    const isMine = !isBot && Boolean(viewerId && r.userId === viewerId);
     if (isMine) bucket.mine = true;
     const label = isMine
       ? "You"
-      : r.userName?.trim() || memberNames?.get(r.userId) || "Someone";
+      : isBot
+        ? r.userName?.trim() || (r.botId ? botNames?.get(r.botId) : undefined) || "Captain"
+        : r.userName?.trim() || (r.userId ? memberNames?.get(r.userId) : undefined) || "Someone";
     if (!bucket.names.includes(label)) bucket.names.push(label);
   }
   return Array.from(byEmoji.entries()).map(([emoji, v]) => ({

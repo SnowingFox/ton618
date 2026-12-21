@@ -64,9 +64,6 @@ export interface CaptainCrewSectionProps {
   onMaxConcurrentCrewChange: (max: number) => void;
   branchPrefix: string;
   onBranchPrefixChange: (prefix: string) => void;
-  teamCaptain: boolean;
-  chatLayout: boolean;
-  onChatLayoutChange: (checked: boolean) => void;
   prDefaultDraft: boolean;
   onPrDefaultDraftChange: (checked: boolean) => void;
   autoWakeOnCrewDone: boolean;
@@ -105,9 +102,6 @@ export function CaptainCrewSection({
   onMaxConcurrentCrewChange,
   branchPrefix,
   onBranchPrefixChange,
-  teamCaptain,
-  chatLayout,
-  onChatLayoutChange,
   prDefaultDraft,
   onPrDefaultDraftChange,
   autoWakeOnCrewDone,
@@ -315,19 +309,6 @@ export function CaptainCrewSection({
                 className="h-7 w-[140px] border-[0.5px] border-border-2/70 bg-transparent px-2 text-right font-mono text-micro transition-colors duration-150 hover:border-border-3 focus-visible:bg-card"
               />
             </DialogRow>
-
-            {!teamCaptain && (
-              <DialogRow
-                label="Chat layout"
-                hint="Avatars, steps folded after each answer"
-              >
-                <Switch
-                  size="sm"
-                  checked={chatLayout}
-                  onCheckedChange={onChatLayoutChange}
-                />
-              </DialogRow>
-            )}
 
             <DialogRow label="Draft PRs" hint="Open crew PRs as drafts">
               <Switch

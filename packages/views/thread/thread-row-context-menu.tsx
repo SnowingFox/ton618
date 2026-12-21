@@ -13,10 +13,11 @@ import {
   useMenuShortcuts,
 } from "@ton618/ui";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
+import { threadRoutePath } from "../navigation";
 
-/** `/bots/<id>` for captains, `/threads/<id>` otherwise, on this origin. */
-export function threadLink(thread: Pick<Thread, "id" | "isCaptain">): string {
-  const path = `/${thread.isCaptain ? "bots" : "threads"}/${thread.id}`;
+/** `/workstreams/<id>` for workstreams, `/captains/<id>` for captains, `/threads/<id>` otherwise, on this origin. */
+export function threadLink(thread: Pick<Thread, "id" | "isCaptain" | "captainKind">): string {
+  const path = threadRoutePath(thread);
   return typeof window !== "undefined" ? `${window.location.origin}${path}` : path;
 }
 

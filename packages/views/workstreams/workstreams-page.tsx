@@ -5,7 +5,7 @@ import { Button, DotGridLoader, LarkLogo, Skeleton, TextShimmer, cn } from "@ton
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
-import { AppLink } from "../navigation";
+import { AppLink, workstreamRoutePath } from "../navigation";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
 import { openNewWorkstreamDialog } from "./workstream-dialog-store";
 import { WorkstreamsLarkBlock } from "./workstreams-lark-block";
@@ -112,7 +112,7 @@ function WorkstreamListRow({
 
   return (
     <AppLink
-      to={`/bots/${workstream.id}`}
+      to={workstreamRoutePath(workstream.id)}
       data-slot="workstreams-list-row"
       className="group/workstream flex min-w-0 items-center gap-3 border-b-[0.5px] border-border-1 px-4 py-3.5 outline-none transition-colors last:border-b-0 hover:bg-card-hover focus-visible:bg-card-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/25 sm:px-5"
     >

@@ -62,7 +62,8 @@ function findTurnRow(scroller: HTMLElement, turnId: string): HTMLElement | null 
  *
  * `contain: layout` keeps a growing (streaming) turn from invalidating every other loaded turn:
  * with 190 turns loaded, pre-paint per streamed delta went from 90 ms to 6 ms per 1,500 deltas.
- * It clips nothing (unlike paint containment), and a turn has no fixed or sticky descendants.
+ * It clips nothing (unlike paint containment) and does not establish a scroll container, so
+ * `position: sticky` bubble action rails still stick against `transcript-scroll` (verified in Chrome, TON-315).
  */
 const TURN_ROW_STYLE: React.CSSProperties = { contain: "layout" };
 

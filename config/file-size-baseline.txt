@@ -20,7 +20,6 @@ apps/site/components/site/hero-app/app-window.tsx 755
 apps/site/components/site/mini-ui.tsx 657
 packages/core/protocol/targets.ts 663
 packages/core/queries/issues.ts 683
-packages/core/queries/machines.ts 689
 packages/core/stores/thread-stream-store.test.ts 1495
 packages/ui/components/widgets/effort-slider.tsx 646
 packages/ui/icons/file-type-icons.tsx 676
@@ -43,7 +42,6 @@ packages/views/outcomes/outcome-action-card.tsx 827
 packages/views/outcomes/outcome-detail.tsx 940
 packages/views/projects/project-environment-tab.tsx 935
 packages/views/settings/mcp-settings.tsx 868
-packages/views/settings/workspace-settings.tsx 647
 packages/views/thread/cloud-footer.tsx 662
 packages/views/thread/inbound-message.tsx 669
 packages/views/thread/question-tray.tsx 768

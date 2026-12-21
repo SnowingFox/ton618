@@ -18,9 +18,12 @@ func requireGit(t *testing.T) {
 	}
 }
 
-// TestMain keeps checkouts out of a real /workspace when the tests run on a cloud machine.
+// TestMain keeps checkouts out of a real /workspace when the tests run on a cloud machine, and
+// turns the pre-turn compaction probe off: it would spawn an extra `claude` on the scripted
+// stub machines. precompact_test.go turns it on per test.
 func TestMain(m *testing.M) {
 	checkoutRoot = filepath.Join(os.TempDir(), "ton618-turn-test-no-workspace")
+	preTurnCompactor = PreTurnCompactor{}
 	os.Exit(m.Run())
 }
 

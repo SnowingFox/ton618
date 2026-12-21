@@ -4,7 +4,8 @@ import "strings"
 
 // Workstreams (TON-228): a workstream is a team captain. It is a captain thread (IsCaptain) with
 // CaptainKind "workstream": its creator and editors are its members, all of them chat with it,
-// every human message makes it answer, and it (and its crew) run only on Cloud machines.
+// every human message makes it answer, and it (and its crew) run on whichever Cloud or device
+// runtime is configured.
 
 // CaptainKindWorkstream marks a team captain.
 const CaptainKindWorkstream = "workstream"
@@ -75,6 +76,7 @@ type QueuedMessage struct {
 	Attachments  []TurnAttachment `json:"attachments,omitempty"`
 	Source       *MessageSource   `json:"source,omitempty"`
 	Intent       TurnIntent       `json:"intent,omitempty"`
+	ReplyTo      *TurnReplyRef    `json:"replyTo,omitempty"`
 	CreatedAt    string           `json:"createdAt"`
 }
 
@@ -105,7 +107,7 @@ type WorkstreamDetail struct {
 	// CanManageMembers: the caller may invite and remove members (the creator, workspace
 	// owners and admins).
 	CanManageMembers bool `json:"canManageMembers,omitempty"`
-	// CloudAvailable: Cloud is on, so the workstream can run.
+	// CloudAvailable: whether Cloud sandboxes are enabled on this server.
 	CloudAvailable bool `json:"cloudAvailable"`
 }
 
@@ -129,20 +131,18 @@ type WorkstreamChatBinding struct {
 
 // Error codes of the workstream rules.
 const (
-	// ErrCodeWorkstreamCloudOnly: a workstream, or its crew, may not run on a device.
+	// ErrCodeWorkstreamCloudOnly is retained for legacy callers from when workstreams were Cloud-only.
 	ErrCodeWorkstreamCloudOnly = "workstream_cloud_only"
 	// ErrCodeWorkstreamNotMember: the caller is not a member of the workstream.
 	ErrCodeWorkstreamNotMember = "workstream_not_member"
 )
 
-// WorkstreamCloudOnlyMessage is the plain refusal for a device target on a workstream.
-const WorkstreamCloudOnlyMessage = "Workstreams run only on Cloud machines, so their captain and crew can't use a device."
+// WorkstreamCloudOnlyMessage is retained for legacy error mapping (ErrWorkstreamCloudOnly).
+const WorkstreamCloudOnlyMessage = "This workstream is configured for Cloud and cannot use a device target."
 
-// UsesChatLayout reports whether th is drawn as a chat (avatars, senders): a workstream, or a
-// captain whose owner turned the chat layout on.
+// UsesChatLayout reports whether th is drawn as a chat (avatars, senders): every captain
+// (both personal captains and workstreams) uses chat presentation; non-captain threads keep
+// the transcript layout.
 func UsesChatLayout(th Thread) bool {
-	if IsWorkstream(th) {
-		return true
-	}
-	return th.IsCaptain && th.BotConfig != nil && strings.TrimSpace(th.BotConfig.ChatLayout) == ChatLayoutChat
+	return th.IsCaptain
 }

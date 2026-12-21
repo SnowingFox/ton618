@@ -15,7 +15,7 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { CaptainRowSkeleton } from "../captains/captain-sidebar-section";
 import { plainPreview } from "../captains/fleet-shared";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
-import { AppLink, useNavigation } from "../navigation";
+import { AppLink, useNavigation, workstreamRoutePath } from "../navigation";
 import { openNewWorkstreamDialog } from "./workstream-dialog-store";
 
 /**
@@ -97,7 +97,7 @@ export function SidebarWorkstreamsSection({
         </Pressable>
       ) : (
         rows.map((w) => (
-          <WorkstreamRow key={w.id} ws={w} active={nav.pathname === `/bots/${w.id}`} onNavigate={onNavigate} />
+          <WorkstreamRow key={w.id} ws={w} active={nav.pathname === workstreamRoutePath(w.id)} onNavigate={onNavigate} />
         ))
       )}
     </div>
@@ -138,7 +138,7 @@ function WorkstreamRow({ ws, active, onNavigate }: { ws: WorkstreamCard; active:
       )}
     >
       <AppLink
-        to={`/bots/${ws.id}`}
+        to={workstreamRoutePath(ws.id)}
         onClick={onNavigate}
         data-slot="workstream-row"
         className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 pl-1.5 outline-none"

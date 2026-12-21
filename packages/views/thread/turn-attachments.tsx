@@ -32,7 +32,7 @@ export function PlanToken(): React.JSX.Element {
   return (
     <span
       data-slot="plan-token"
-      className="mr-1.5 text-token-plan decoration-[1.5px] underline-offset-[3px] hover:underline"
+      className="mr-1.5 text-token-plan decoration-[1.5px] underline-offset-[3px] hover:underline [[data-mine=true]_&]:font-medium [[data-mine=true]_&]:text-chat-bubble-mine-foreground"
     >
       /plan
     </span>
@@ -82,7 +82,7 @@ export function InlineHighlightedText({
             key={idx}
             data-slot={`${seg.kind}-token`}
             className={cn(
-              "decoration-[1.5px] underline-offset-[3px] hover:underline",
+              "decoration-[1.5px] underline-offset-[3px] hover:underline [[data-mine=true]_&]:font-medium [[data-mine=true]_&]:text-chat-bubble-mine-foreground",
               (seg.kind === "plan" || seg.kind === "outcomes") && "text-token-plan",
               seg.kind === "btw" && "text-token-btw",
               seg.kind === "skill" && "text-token-skill",

@@ -12,10 +12,10 @@ import {
   type Thread,
   type WorkspaceMember,
 } from "@ton618/core";
-import { TooltipProvider } from "@ton618/ui";
+import { DropdownMenu, TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { ReadOnlyComposer } from "./read-only-composer";
-import { ThreadTopBarActions } from "./thread-actions-menu";
+import { ThreadOverflowMenuItems, ThreadTopBarActions } from "./thread-actions-menu";
 import { ThreadReadOnlyContext } from "./thread-read-only";
 import { ThreadSharePanel } from "./thread-share-popover";
 import { SetupEnvironmentLine } from "./setup-environment-block";
@@ -83,7 +83,7 @@ function render(element: React.ReactElement, who: AuthMe | undefined): string {
 }
 
 const noop = () => undefined;
-const topBar = (thread: Thread) => (
+const topBar = (thread: Thread, shareOpen?: boolean) => (
   <ThreadTopBarActions
     thread={thread}
     usage={{ totalTokens: 0, totalCostUsd: 0, turnCount: 0, byModel: [] } as never}
@@ -96,7 +96,33 @@ const topBar = (thread: Thread) => (
     onOpenChanges={noop}
     onArchiveToggle={noop}
     onDelete={noop}
+    shareOpen={shareOpen}
   />
+);
+
+const overflowItems = (thread: Thread) => (
+  <DropdownMenu>
+    <ThreadOverflowMenuItems
+      thread={thread}
+      diffStats={{ fileCount: 0, additions: 0, deletions: 0 } as never}
+      isStreaming={false}
+      onRename={noop}
+      onPinToggle={noop}
+      onPromoteToCaptain={noop}
+      onCompact={noop}
+      onOpenChanges={noop}
+      onArchiveToggle={noop}
+      onDelete={noop}
+      onCopyLink={noop}
+      onCopyId={noop}
+      onToggleUnread={noop}
+      onOpenShare={noop}
+      onOpenLarkDialog={noop}
+      showWorkstreamLarkItem={false}
+      boundLarkId=""
+      boundLarkName=""
+    />
+  </DropdownMenu>
 );
 
 describe("ReadOnlyComposer (TON-116)", () => {
@@ -124,11 +150,42 @@ describe("ReadOnlyComposer (TON-116)", () => {
   });
 });
 
-describe("Share control (TON-116)", () => {
-  test("the header shows Share for every viewer", () => {
+describe("Share control (TON-116, TON-318)", () => {
+  test("Share is folded into the overflow (...) menu rather than a standalone header trigger", () => {
     for (const who of [me("u-ana"), me("u-cy"), undefined]) {
-      expect(render(topBar(THREAD), who)).toContain('data-slot="thread-share-trigger"');
+      const html = render(topBar(THREAD), who);
+      expect(html).not.toContain('data-slot="thread-share-trigger"');
+      expect(html).toContain('data-slot="thread-actions-trigger"');
     }
+
+    const openHtml = render(topBar(THREAD, true), me("u-ana"));
+    expect(openHtml).toContain('data-share-open="true"');
+  });
+
+  test("the overflow menu shows Share with a visibility hint for every viewer", () => {
+    // Viewers (canEdit=false) see Share alongside Copy link while write actions stay hidden.
+    const viewerHtml = render(overflowItems(THREAD), me("u-cy"));
+    expect(viewerHtml).toContain('data-slot="thread-share-menu-item"');
+    expect(viewerHtml).toContain(">Share<");
+    expect(viewerHtml).toContain(">Workspace<");
+
+    // Owners, editors, and local-mode callers (canEdit=true) also see Share
+    // (side-thread fixture avoids Menu.Sub portal outside Positioner in SSR).
+    const editableThread: Thread = { ...THREAD, parentThreadId: "th-parent" };
+    for (const who of [me("u-ana"), me("u-ben"), undefined]) {
+      const html = render(overflowItems(editableThread), who);
+      expect(html).toContain('data-slot="thread-share-menu-item"');
+      expect(html).toContain(">Share<");
+      expect(html).toContain(">Workspace<");
+    }
+
+    const privateHtml = render(
+      overflowItems({ ...editableThread, visibility: "private" }),
+      me("u-ana"),
+    );
+    expect(privateHtml).toContain('data-slot="thread-share-menu-item"');
+    expect(privateHtml).toContain(">Private<");
+    expect(privateHtml).not.toContain(">Workspace<");
   });
 
   test("the open popover lists the owner and editors; the owner can add and remove", () => {

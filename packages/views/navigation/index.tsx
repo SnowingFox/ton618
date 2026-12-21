@@ -103,3 +103,16 @@ export const AppLink = React.forwardRef<HTMLAnchorElement, AppLinkProps>(
     );
   },
 );
+
+export {
+  CAPTAINS_STATIC_SEGMENTS,
+  botIdFromPathname,
+  captainRoutePath,
+  isPathnameForThread,
+  resolveThreadRouteRedirect,
+  threadRoutePath,
+  workstreamRoutePath,
+  type ThreadRouteKind,
+  type ThreadRouteTarget,
+} from "./thread-route";
+

@@ -184,3 +184,106 @@ func TestListTurnReactionsForTurnsBatchAndIsolation(t *testing.T) {
 		t.Fatalf("expected only t3 reaction, got %+v", windowOnly)
 	}
 }
+
+func TestBotTurnReactionsAttributionCoexistenceAndConstraints(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+
+	capTh, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "Captain AAA", Harness: protocol.HarnessClaudeCode,
+		IsCaptain: true, CreatedByUserID: db.DefaultUserID,
+	})
+	if err != nil {
+		t.Fatalf("create captain thread: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), capTh.ID) })
+
+	tr, err := store.CreateTurn(ctx, protocol.TurnRecord{
+		ThreadID:    capTh.ID,
+		UserID:      db.DefaultUserID,
+		UserMessage: "cool",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.TurnStatusCompleted,
+	})
+	if err != nil {
+		t.Fatalf("create turn: %v", err)
+	}
+
+	botActor := db.TurnReactionActor{Kind: protocol.ReactionActorBot, BotID: capTh.ID}
+
+	// Bot reacts 👍 on user bubble without needing a users(id) row.
+	if err := store.SetTurnReactionByActor(ctx, capTh.ID, tr.ID, "user", botActor, "👍"); err != nil {
+		t.Fatalf("bot set reaction: %v", err)
+	}
+	// Repeating SetTurnReactionByActor is idempotent.
+	if err := store.SetTurnReactionByActor(ctx, capTh.ID, tr.ID, "user", botActor, "👍"); err != nil {
+		t.Fatalf("bot repeat set reaction: %v", err)
+	}
+
+	// Human user ALSO reacts 👍 on the same (turn, messageKey) without collision.
+	if _, err := store.ToggleTurnReaction(ctx, capTh.ID, tr.ID, "user", db.DefaultUserID, "👍"); err != nil {
+		t.Fatalf("human toggle reaction: %v", err)
+	}
+
+	got, err := store.ListTurnReactions(ctx, capTh.ID, tr.ID, "user")
+	if err != nil {
+		t.Fatalf("list reactions: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 reactions (1 bot + 1 user), got %d: %+v", len(got), got)
+	}
+	var sawBot, sawUser bool
+	for _, r := range got {
+		if r.ActorKind == protocol.ReactionActorBot {
+			sawBot = true
+			if r.BotID != capTh.ID || r.UserID != "" || r.UserName != "Captain AAA" || r.Emoji != "👍" {
+				t.Fatalf("unexpected bot reaction row: %+v", r)
+			}
+		} else {
+			sawUser = true
+			if r.ActorKind != protocol.ReactionActorUser || r.UserID != db.DefaultUserID || r.BotID != "" {
+				t.Fatalf("unexpected user reaction row: %+v", r)
+			}
+		}
+	}
+	if !sawBot || !sawUser {
+		t.Fatalf("expected both bot and user reactions, got %+v", got)
+	}
+
+	// Concurrent bot toggles on 🎉 maintain exact parity.
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, err := store.ToggleTurnReactionByActor(ctx, capTh.ID, tr.ID, "user", botActor, "🎉"); err != nil {
+				t.Errorf("concurrent bot toggle: %v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	// Clearing bot's reactions removes only bot's row and leaves human's 👍 intact.
+	if err := store.SetTurnReactionByActor(ctx, capTh.ID, tr.ID, "user", botActor, ""); err != nil {
+		t.Fatalf("clear bot reaction: %v", err)
+	}
+	afterClear, err := store.ListTurnReactionsForTurns(ctx, capTh.ID, []string{tr.ID})
+	if err != nil {
+		t.Fatalf("batch list after bot clear: %v", err)
+	}
+	if len(afterClear) != 1 || afterClear[0].ActorKind != protocol.ReactionActorUser || afterClear[0].UserID != db.DefaultUserID {
+		t.Fatalf("expected only human reaction after bot clear, got %+v", afterClear)
+	}
+
+	// Check constraint rejects mixed/invalid actor rows.
+	if _, err := store.Pool().Exec(ctx, `
+		INSERT INTO turn_reactions (turn_id, thread_id, message_key, actor_kind, user_id, bot_id, emoji)
+		VALUES ($1, $2, 'user', 'bot', $3, $4, '👀')`,
+		tr.ID, capTh.ID, db.DefaultUserID, capTh.ID); err == nil {
+		t.Fatal("expected turn_reactions_actor_check to reject bot row with non-null user_id")
+	}
+}

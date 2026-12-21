@@ -22,6 +22,8 @@ type StreamEvent struct {
 	Source *MessageSource `json:"source,omitempty"`
 	// Intent (turn_started / turn_steered): the message was sent as a command (TON-176).
 	Intent TurnIntent `json:"intent,omitempty"`
+	// ReplyTo (turn_started / turn_steered): earlier message in the same thread this message replies to (TON-316).
+	ReplyTo *TurnReplyRef `json:"replyTo,omitempty"`
 	// SenderUserID (turn_started, workstreams only): the member who sent the message (TON-228).
 	SenderUserID string `json:"senderUserId,omitempty"`
 

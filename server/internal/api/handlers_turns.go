@@ -32,7 +32,8 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		PlanMode       *bool                     `json:"planMode"`
 		PermissionMode string                    `json:"permissionMode"`
 		// Intent: the message was sent as a command (TON-176); unknown values are dropped.
-		Intent string `json:"intent"`
+		Intent  string                 `json:"intent"`
+		ReplyTo *protocol.TurnReplyRef `json:"replyTo"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -50,6 +51,11 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+	replyTo, rStatus, rCode, rMsg := s.resolveTurnReplyTo(r.Context(), thread, in.ReplyTo)
+	if rStatus != 0 {
+		writeError(w, rStatus, rCode, rMsg)
 		return
 	}
 	if !s.turnKeepsPermissionMode(w, r, threadID, in.PermissionMode) {
@@ -106,6 +112,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		PermissionMode: strings.TrimSpace(in.PermissionMode),
 		UserID:         callerUserID,
 		Intent:         protocol.NormalizeTurnIntent(in.Intent),
+		ReplyTo:        replyTo,
 	}
 	var res turn.SendResult
 	var err error
@@ -301,6 +308,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		PlanMode       *bool                      `json:"planMode"`
 		PermissionMode string                     `json:"permissionMode"`
 		Intent         string                     `json:"intent"`
+		ReplyTo        *protocol.TurnReplyRef     `json:"replyTo"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -331,6 +339,11 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	if in.RouteID != thread.RouteID && !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
 		return
 	}
+	replyTo, rStatus, rCode, rMsg := s.resolveTurnReplyTo(r.Context(), thread, in.ReplyTo)
+	if rStatus != 0 {
+		writeError(w, rStatus, rCode, rMsg)
+		return
+	}
 	if attachmentsProvided && len(attachments) > 0 {
 		attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, attachments)
 	}
@@ -346,6 +359,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		PermissionMode:      strings.TrimSpace(in.PermissionMode),
 		UserID:              callerUserID,
 		Intent:              protocol.NormalizeTurnIntent(in.Intent),
+		ReplyTo:             replyTo,
 	})
 	if err != nil {
 		switch {
@@ -393,6 +407,7 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 		Text        string                    `json:"text"`
 		Attachments []protocol.TurnAttachment `json:"attachments"`
 		Intent      string                    `json:"intent"`
+		ReplyTo     *protocol.TurnReplyRef    `json:"replyTo"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -412,11 +427,16 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
 	}
+	replyTo, rStatus, rCode, rMsg := s.resolveTurnReplyTo(r.Context(), thread, in.ReplyTo)
+	if rStatus != 0 {
+		writeError(w, rStatus, rCode, rMsg)
+		return
+	}
 	if !s.enforceOutcomeThreadGate(w, r, thread) {
 		return
 	}
 	in.Attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, in.Attachments)
-	steerCtx := turn.WithSteerIntent(r.Context(), protocol.NormalizeTurnIntent(in.Intent))
+	steerCtx := turn.WithSteerReplyTo(turn.WithSteerIntent(r.Context(), protocol.NormalizeTurnIntent(in.Intent)), replyTo)
 	receipt, err := s.coordinator.SteerTurnWithAttachments(steerCtx, threadID, in.Text, in.Attachments)
 	if err != nil {
 		if errors.Is(err, turn.ErrTurnOwnerOnly) {

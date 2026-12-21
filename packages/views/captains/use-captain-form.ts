@@ -17,7 +17,7 @@ import {
   type Project,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
-import { useNavigation } from "../navigation";
+import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
 import { defaultCaptainAvatar } from "./captain-avatar";
 import {
   MACHINE_PREFIX,
@@ -159,12 +159,6 @@ export function useCaptainForm(captainId: string | null) {
   const [prDefaultDraft, setPrDefaultDraft] = React.useState<boolean>(
     Boolean(existing?.botConfig?.prDefaultDraft),
   );
-  // Workstreams (TON-228) run only on Cloud: no runtime or crew placement rows, and their chat
-  // layout is fixed. Personal captains can opt into the chat layout (default off).
-  const teamCaptain = existing?.captainKind === "workstream";
-  const [chatLayout, setChatLayout] = React.useState<boolean>(
-    existing?.botConfig?.chatLayout === "chat",
-  );
   const [autoWakeOnCrewDone, setAutoWakeOnCrewDone] = React.useState<boolean>(
     existing?.botConfig?.autoWakeOnCrewDone ?? true,
   );
@@ -210,7 +204,6 @@ export function useCaptainForm(captainId: string | null) {
         setMaxConcurrentCrew(cfg.maxConcurrentCrew);
       }
       if (cfg.branchPrefix !== undefined) setBranchPrefix(cfg.branchPrefix);
-      setChatLayout(cfg.chatLayout === "chat");
       setPrDefaultDraft(Boolean(cfg.prDefaultDraft));
       setAutoWakeOnCrewDone(cfg.autoWakeOnCrewDone ?? true);
       setAutoSaveUploadsToDrive(cfg.autoSaveUploadsToDrive ?? true);
@@ -375,7 +368,9 @@ export function useCaptainForm(captainId: string | null) {
       ...(existing?.botConfig?.workstream
         ? { workstream: existing.botConfig.workstream }
         : {}),
-      chatLayout: teamCaptain || chatLayout ? "chat" : undefined,
+      ...(existing?.botConfig?.chatLayout
+        ? { chatLayout: existing.botConfig.chatLayout }
+        : {}),
       crewTargetId,
       crewMachineId,
       crewHarness: crewHarness === SAME_AS_CAPTAIN ? undefined : crewHarness,
@@ -464,7 +459,7 @@ export function useCaptainForm(captainId: string | null) {
         onSuccess: (card) => {
           toast.success("Captain created", { description: card.title });
           closeCaptainDialog();
-          nav.push(`/bots/${card.id}`);
+          nav.push(captainRoutePath(card));
         },
         onError: (err) =>
           toast.error(err.message || "Could not create Captain"),
@@ -478,7 +473,7 @@ export function useCaptainForm(captainId: string | null) {
       onSuccess: () => {
         toast.success("Captain deleted");
         closeCaptainDialog();
-        if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
+        if (isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
       },
       onError: (err) => toast.error(err.message || "Could not delete Captain"),
     });
@@ -492,7 +487,7 @@ export function useCaptainForm(captainId: string | null) {
         onSuccess: () => {
           toast.success("Demoted to thread");
           closeCaptainDialog();
-          if (nav.pathname === `/bots/${existing.id}`) {
+          if (isPathnameForThread(nav.pathname, existing.id)) {
             nav.push(`/threads/${existing.id}`);
           }
         },
@@ -509,7 +504,7 @@ export function useCaptainForm(captainId: string | null) {
         onSuccess: () => {
           toast.success("Captain archived");
           closeCaptainDialog();
-          if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
+          if (isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
         },
         onError: (err) => toast.error(err.message),
       },
@@ -581,9 +576,6 @@ export function useCaptainForm(captainId: string | null) {
     setMaxConcurrentCrew,
     branchPrefix,
     setBranchPrefix,
-    teamCaptain,
-    chatLayout,
-    setChatLayout,
     prDefaultDraft,
     setPrDefaultDraft,
     autoWakeOnCrewDone,

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { GitHubIntegrationInstallation } from "@ton618/core";
-import { SETTINGS_PAGES } from "../settings-registry";
-import { activeSettingsPage } from "../settings-layout";
+import { activeSettingsPage, SETTINGS_PAGES } from "../settings-registry";
 import {
   installationReach,
   integrationStatusLabel,
@@ -58,9 +57,9 @@ describe("integrations model", () => {
 });
 
 describe("settings registry", () => {
-  test("Integrations sits in Personal right after Workspace & Members", () => {
-    const personal = SETTINGS_PAGES.filter((p) => p.group === "personal").map((p) => p.slug);
-    expect(personal.indexOf("integrations")).toBe(personal.indexOf("workspace") + 1);
+  test("Integrations sits in Workspace right after Workspace & Members", () => {
+    const workspace = SETTINGS_PAGES.filter((p) => p.group === "workspace").map((p) => p.slug);
+    expect(workspace.indexOf("integrations")).toBe(workspace.indexOf("workspace") + 1);
     expect(SETTINGS_PAGES.some((p) => p.slug === "github")).toBe(false);
     // Lark / Feishu now lives under Integrations; there is no separate Connectors entry.
     expect(SETTINGS_PAGES.some((p) => p.slug === "connectors")).toBe(false);

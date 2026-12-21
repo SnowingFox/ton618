@@ -379,15 +379,52 @@ func TestPersonalCaptainKeepsOwnerOnlyRule(t *testing.T) {
 }
 
 func TestWorkstreamPreambleNamesPeopleAndGoal(t *testing.T) {
-	th := protocol.Thread{ID: "b1", Title: "Billing v2", IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+	th := protocol.Thread{ID: "b1", Title: "Billing v2", TargetID: "tgt-cloud-ws", RunOn: "cloud", IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
 		BotConfig: &protocol.BotConfig{Workstream: &protocol.WorkstreamConfig{Goal: "Move every account to Billing v2.\nRetire v1."}}}
 	got := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: th, Home: "/workspace/.ton618/bots/b", APIURL: "http://x",
 		Members: []turn.WorkstreamPerson{{UserID: "u-a", Name: "Alice", Owner: true}, {UserID: "u-b", Name: "Bob"}}, Sender: "Bob"})
-	for _, want := range []string{"## Your workstream", "Alice (owner), Bob", "This message is from Bob", "> Move every account", "Drive"} {
+	for _, want := range []string{
+		"## Your workstream",
+		"Alice (owner), Bob",
+		"This message is from Bob",
+		"> Move every account",
+		`this workstream and its crew run on cloud target "Cloud"`,
+		"Drive",
+	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("preamble lacks %q:\n%s", want, got)
 		}
 	}
+	if strings.Contains(got, "only on Cloud") {
+		t.Fatalf("workstream preamble must not claim Cloud-only:\n%s", got)
+	}
+
+	// Device workstream: both setup and workstream section name the device for captain and crew.
+	devWS := protocol.Thread{ID: "b-dev", Title: "Local Ops", TargetID: "local-target", IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream}
+	devSetup := turn.ResolveBotSetup(devWS, nil, protocol.ExecutionTarget{ID: "local-target", Name: "Local Machine", Kind: protocol.TargetKindLocal})
+	devGot := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: devWS, Home: "/Users/me/.ton618/bots/b-dev", APIURL: "http://x", Setup: devSetup})
+	for _, want := range []string{
+		`- You run on: local target "Local Machine" (` + "`local-target`" + `).`,
+		`this workstream and its crew run on local target "Local Machine" (` + "`local-target`" + `)`,
+	} {
+		if !strings.Contains(devGot, want) {
+			t.Fatalf("device workstream preamble lacks %q:\n%s", want, devGot)
+		}
+	}
+	if strings.Contains(devGot, "only on Cloud") {
+		t.Fatalf("device workstream preamble must not claim Cloud-only:\n%s", devGot)
+	}
+
+	// Device workstream with explicit crew override names both runtimes clearly.
+	ovWS := devWS
+	ovWS.BotConfig = &protocol.BotConfig{CrewTargetID: "ssh-devbox"}
+	ovSetup := turn.ResolveBotSetup(ovWS, nil, protocol.ExecutionTarget{ID: "local-target", Name: "Local Machine", Kind: protocol.TargetKindLocal})
+	ovSetup.CrewWhereName = "Devbox"
+	ovGot := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: ovWS, Home: "/Users/me/.ton618/bots/b-dev", APIURL: "http://x", Setup: ovSetup})
+	if !strings.Contains(ovGot, `this workstream runs on local target "Local Machine" (`+"`local-target`"+`); its crew default to target "Devbox" (`+"`ssh-devbox`"+`).`) {
+		t.Fatalf("override workstream preamble missing expected runtime line:\n%s", ovGot)
+	}
+
 	personal := turn.BuildBotPreamble(turn.BotPreambleInput{Bot: protocol.Thread{ID: "b2", Title: "Ops", IsCaptain: true}, APIURL: "http://x"})
 	if strings.Contains(personal, "## Your workstream") {
 		t.Fatal("personal captain got the workstream section")

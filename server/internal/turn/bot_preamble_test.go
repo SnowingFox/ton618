@@ -74,6 +74,9 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 		"`ton bot memory add '<fact>'`",
 		"`ton bots list|create|update|show`",
 		"`ton threads tell <id> '...'`",
+		"`ton threads react <emoji>`",
+		"`ton threads react 👍`",
+		"`[no-reply]`",
 		"`ton help <command>`",
 		"`ton agent-context`",
 		"`ton threads create --crew [--issue <code>] --worktree --message '...'",
@@ -854,5 +857,18 @@ func TestCrewWakeCoalescerCapCountsNudges(t *testing.T) {
 	w.Stop()
 	if w.allows("cap") {
 		t.Fatal("stopped coalescer allows nothing")
+	}
+}
+
+func TestIsSilentReplyText(t *testing.T) {
+	for _, silent := range []string{"", "   \n\t ", "[no-reply]", "[NO-REPLY]", "[no_reply]", "[no reply]", "`[no-reply]`", "  [ no-reply ] "} {
+		if !IsSilentReplyText(silent) {
+			t.Errorf("IsSilentReplyText(%q) = false, want true", silent)
+		}
+	}
+	for _, visible := range []string{"cool", "Done!", "[skip] not ready", "[no-reply] extra words", "no-reply"} {
+		if IsSilentReplyText(visible) {
+			t.Errorf("IsSilentReplyText(%q) = true, want false", visible)
+		}
 	}
 }

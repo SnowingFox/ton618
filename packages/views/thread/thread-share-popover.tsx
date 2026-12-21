@@ -17,49 +17,46 @@ import { Pressable,
   DropdownMenuTrigger,
   Popover,
   PopoverContent,
-  PopoverTrigger,
   Skeleton,
   cn,
   copyText,
   toast,
 } from "@ton618/ui";
+import { threadRoutePath } from "../navigation";
 
 export interface ThreadSharePopoverProps {
   thread: Thread;
-  /** Open on mount (screenshots, deep links). */
-  defaultOpen?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Anchor element (the header `...` button) for positioning the popover. */
+  anchor: React.RefObject<HTMLElement | null>;
+  /** Focus target when closing; pass `false` when transitioning back to the overflow menu. */
+  finalFocus?: boolean | React.RefObject<HTMLElement | null>;
 }
 
 type Access = "workspace" | "private";
 
 /**
- * Share control in the thread header (TON-116): general access (Private / Workspace can view),
- * the people with edit access, and Copy link. The creator and workspace owners/admins change
- * sharing; everyone else sees it read-only.
+ * Anchored Share popover opened from the thread header's `...` menu (TON-116, TON-318):
+ * general access (Private / Workspace can view), people with edit access, and Copy link.
+ * Rendered as a standalone Popover (not inside a DropdownMenuSub) so ThreadSharePanel's
+ * AccessPicker and Add people dropdowns open cleanly without nested-menu conflicts.
  */
-export function ThreadSharePopover({ thread, defaultOpen }: ThreadSharePopoverProps): React.JSX.Element {
-  const [open, setOpen] = React.useState(Boolean(defaultOpen));
-  const Icon = thread.visibility === "private" ? Lock : Users;
+export function ThreadSharePopover({
+  thread,
+  open,
+  onOpenChange,
+  anchor,
+  finalFocus,
+}: ThreadSharePopoverProps): React.JSX.Element {
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <Pressable
-            type="button"
-            data-slot="thread-share-trigger"
-            aria-label={thread.visibility === "private" ? "Share (private)" : "Share (workspace can view)"}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40 data-[popup-open]:bg-secondary data-[popup-open]:text-foreground"
-          />
-        }
-      >
-        <Icon className="size-3.5" />
-        <span>Share</span>
-      </PopoverTrigger>
-
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverContent
+        anchor={anchor}
         side="bottom"
         align="end"
         sideOffset={6}
+        finalFocus={finalFocus}
         data-slot="thread-share-popover"
         className="w-[320px] max-w-[calc(100vw-1.5rem)] gap-0 border border-border-1 bg-popover p-0 ring-0 flat-overlay"
       >
@@ -104,7 +101,7 @@ export function ThreadSharePanel({ thread }: { thread: Thread }): React.JSX.Elem
     );
 
   const handleCopyLink = async () => {
-    const path = `/${thread.isCaptain ? "bots" : "threads"}/${thread.id}`;
+    const path = threadRoutePath(thread);
     const url = typeof window !== "undefined" ? `${window.location.origin}${path}` : path;
     if (await copyText(url)) toast.success("Link copied");
   };

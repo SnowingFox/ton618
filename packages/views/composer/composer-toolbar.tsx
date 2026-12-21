@@ -44,6 +44,7 @@ export interface ComposerToolbarProps {
   onFastModeChange: (fastMode: boolean) => void;
   resolvedThreadId?: string | null;
   onCompact?: () => void;
+  showContextUsage?: boolean;
   showRunningIndicator: boolean;
   primaryControl: "stop" | "send";
   onCancel?: () => void;
@@ -76,6 +77,7 @@ export function ComposerToolbar({
   onFastModeChange,
   resolvedThreadId,
   onCompact,
+  showContextUsage = true,
   showRunningIndicator,
   primaryControl,
   onCancel,
@@ -176,10 +178,12 @@ export function ComposerToolbar({
           says the turn is live (TON-138). The loader is not a button: a mistap next to Send
           must never cancel the turn. */}
       <div className="flex shrink-0 items-center gap-1.5">
-        <MemoContextUsageButton
-          threadId={resolvedThreadId}
-          onCompact={onCompact}
-        />
+        {showContextUsage && (
+          <MemoContextUsageButton
+            threadId={resolvedThreadId}
+            onCompact={onCompact}
+          />
+        )}
 
         {showRunningIndicator && (
           <span

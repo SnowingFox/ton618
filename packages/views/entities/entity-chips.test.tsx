@@ -532,7 +532,7 @@ describe("flat hover card bodies", () => {
       React.createElement(ThreadHoverCardBody, {
         code: "TH-12",
         title: "Coordinate P4 hover cards",
-        href: "/bots/thr-12",
+        href: "/captains/thr-12",
         status: "running",
         isCaptain: true,
         projectName: "ton618",
