@@ -442,16 +442,27 @@ export function isSSHRepoUrl(raw: string | undefined): boolean {
   return /^ssh:\/\//i.test(s) || /^[\w.-]+@[\w.-]+:/.test(s);
 }
 
+export interface UserGitHostTokenLike {
+  host: string;
+  allowSandbox?: boolean;
+  expiresAt?: string | null;
+  lastVerifiedAt?: string | null;
+}
+
 /**
- * Per-user Cloud readiness derived from the current user's own saved git host tokens (never stored
- * on the shared project row, M5). Returns:
- * - `false` for SSH repos or hosts where this user has a saved token with `allowSandbox === false`
- * - `true` when this user has a saved token for that host with `allowSandbox === true`
- * - `undefined` when readiness is unknown (ordinary reselection / reload of an unverified HTTPS repo)
+ * Per-user Cloud readiness hint derived from the current user's own saved git host tokens (never
+ * persisted on the shared project row, M5a/M5b).
+ *
+ * Host-level metadata can ONLY prove a negative (Cloud denied -> `false`). It NEVER returns `true`
+ * on its own: an expired token, an unverified token, or a host-level `allowSandbox: true` flag does
+ * not establish current repository-level Cloud access, so ordinary selection keeps the user's
+ * chosen device (`undefined`). Positive Cloud switching requires a current repository probe result
+ * (`meta.cloudReady === true`) or an explicit Cloud choice by the user.
  */
 export function userCloudReadinessForProject(
   project: Pick<Project, "targetId" | "repoUrl">,
-  userTokens: readonly { host: string; allowSandbox?: boolean }[] | undefined,
+  userTokens: readonly UserGitHostTokenLike[] | undefined,
+  nowMs: number = Date.now(),
 ): boolean | undefined {
   const url = project.repoUrl?.trim();
   if (!url) return undefined;
@@ -461,7 +472,15 @@ export function userCloudReadinessForProject(
   if (!det || det.kind === "github") return undefined;
   const tok = userTokens.find((t) => t.host.toLowerCase() === det.host.toLowerCase());
   if (!tok) return undefined;
-  return Boolean(tok.allowSandbox);
+  if (tok.expiresAt) {
+    const expMs = Date.parse(tok.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowMs) {
+      // Server ignores expired tokens (gitlab.go:123-126); treat as unknown.
+      return undefined;
+    }
+  }
+  if (!tok.allowSandbox) return false;
+  return undefined;
 }
 
 export function isCloudProject(

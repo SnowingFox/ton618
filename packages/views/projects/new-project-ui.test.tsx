@@ -8,9 +8,12 @@ import {
   type ExecutionTarget,
   type PlatformAdapter,
 } from "@ton618/core";
+import { TooltipProvider } from "@ton618/ui";
 import { CloneToStep, CreateStep } from "./new-project-create-steps";
 import { GitUrlStep } from "./new-project-git-url-step";
+import { userCloudReadinessForProject } from "./new-project-model";
 import { PaletteFooter, PaletteInput, PrimaryButton } from "./new-project-palette";
+import { ProjectRow } from "./projects-page";
 import { LarkBoundGroupSection } from "../settings/connectors/lark-bound-group";
 
 const PLATFORM: PlatformAdapter = {
@@ -238,5 +241,60 @@ describe("Machine-free GitUrlStep (TON-323)", () => {
     expect(html).toContain('data-status="unsupported_ssh"');
     expect(html).toContain("Use HTTPS URL");
     expect(html).toContain("Create service");
+  });
+
+  test("M5b: ProjectRow renders Devices only and omits Cloud in both row and expanded Machines when allowSandbox is false", () => {
+    const project = {
+      id: "proj-priv",
+      workspaceId: "ws-1",
+      name: "private-api",
+      slug: "private-api",
+      targetId: "",
+      cwd: "",
+      repoUrl: "https://git.example.org/acme/private-api.git",
+      machineCheckoutPath: "/workspace/private-api",
+      createdAt: "2026-12-21T00:00:00Z",
+      updatedAt: "2026-12-21T00:00:00Z",
+    };
+    const deniedReadiness = userCloudReadinessForProject(project, [
+      { host: "git.example.org", allowSandbox: false },
+    ]);
+    expect(deniedReadiness).toBe(false);
+
+    const deniedHtml = renderWithCore(
+      <TooltipProvider>
+        <ProjectRow
+          project={project}
+          cloudReady={deniedReadiness}
+          pinned={false}
+          targetsById={new Map()}
+          expanded
+          onToggle={() => undefined}
+          onOpen={() => undefined}
+          onTogglePin={() => undefined}
+          onAddMachine={() => undefined}
+        />
+      </TooltipProvider>,
+    );
+    expect(deniedHtml).toContain("Devices only");
+    expect(deniedHtml).not.toContain(">Cloud<");
+    expect(deniedHtml).not.toContain("/workspace/private-api");
+
+    const normalHtml = renderWithCore(
+      <TooltipProvider>
+        <ProjectRow
+          project={project}
+          cloudReady={undefined}
+          pinned={false}
+          targetsById={new Map()}
+          expanded
+          onToggle={() => undefined}
+          onOpen={() => undefined}
+          onTogglePin={() => undefined}
+          onAddMachine={() => undefined}
+        />
+      </TooltipProvider>,
+    );
+    expect(normalHtml).toContain(">Cloud<");
   });
 });

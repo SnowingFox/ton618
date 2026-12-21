@@ -216,28 +216,60 @@ describe("composer project ↔ machine", () => {
     expect(targetForPickedProject(folder, { onCloud: true }, CLOUD)).toBe("tgt-a");
   });
 
-  test("preserves chosen device when targetless HTTPS readiness is unknown or device-only; switches only when verified or without a device (M5)", () => {
-    expect(targetForPickedProject(repo, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe("tgt-a");
-    // Ordinary reselection of a targetless HTTPS project with unknown readiness keeps user's chosen device!
-    expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBeNull();
-    // Explicitly verified Cloud readiness or no device selected picks Cloud.
-    expect(targetForPickedProject(cloud, { onCloud: false, targetId: "tgt-c" }, CLOUD, { cloudReady: true })).toBe(CLOUD);
-    expect(targetForPickedProject(cloud, { onCloud: false, targetId: null }, CLOUD)).toBe(CLOUD);
-    // M5: targetless SSH project and device-only HTTPS project (cloudReady: false) NEVER switch a selected device to Cloud.
-    const sshProj = { targetId: "", cwd: "", repoUrl: "git@git.example.org:acme/private.git" };
+  test("preserves chosen device unless positive repo readiness is established; host flags, expired or unverified tokens keep device (M5a)", () => {
+    const NOW = Date.parse("2026-12-21T12:00:00Z");
     const privHttps = { targetId: "", cwd: "", repoUrl: "https://git.example.org/acme/private.git" };
-    expect(locationSummary(sshProj, () => undefined)).toBe("Device (SSH)");
+    const sshProj = { targetId: "", cwd: "", repoUrl: "git@git.example.org:acme/private.git" };
+
+    // Ordinary selection from both picker dropdown and quick-selection pill (no meta.cloudReady):
+    const selectFromUI = (
+      proj: typeof privHttps,
+      tokens: Parameters<typeof userCloudReadinessForProject>[1],
+      metaCloudReady?: boolean,
+      current = { onCloud: false, targetId: "laptop-a" as string | null },
+    ) => {
+      const readiness = metaCloudReady ?? userCloudReadinessForProject(proj, tokens, NOW);
+      return targetForPickedProject(proj, current, CLOUD, { cloudReady: readiness, fallbackDeviceId: "laptop-a" });
+    };
+
+    // 1. Absent token -> unknown -> keeps Laptop A.
+    expect(userCloudReadinessForProject(privHttps, [], NOW)).toBeUndefined();
+    expect(selectFromUI(privHttps, [])).toBeNull();
+
+    // 2. Disabled (allowSandbox: false, non-expired) -> false -> keeps Laptop A and shows "Devices only".
+    const disabledTok = [{ host: "git.example.org", allowSandbox: false, lastVerifiedAt: "2026-12-20T00:00:00Z" }];
+    expect(userCloudReadinessForProject(privHttps, disabledTok, NOW)).toBe(false);
+    expect(selectFromUI(privHttps, disabledTok)).toBeNull();
     expect(locationSummary(privHttps, () => undefined, { cloudReady: false })).toBe("Devices only");
-    expect(targetForPickedProject(sshProj, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBeNull();
-    expect(targetForPickedProject(privHttps, { onCloud: false, targetId: "tgt-c" }, CLOUD, { cloudReady: false })).toBeNull();
-    // On Cloud, selecting a device-only project switches to a fallback device when available, or returns null (no-device case).
-    expect(targetForPickedProject(privHttps, { onCloud: true }, CLOUD, { cloudReady: false, fallbackDeviceId: "tgt-mac" })).toBe("tgt-mac");
+    expect(selectFromUI(privHttps, disabledTok, undefined, { onCloud: true, targetId: null })).toBe("laptop-a");
+
+    // 3. Expired token (even with allowSandbox: true) -> unknown -> keeps Laptop A.
+    const expiredTok = [{ host: "git.example.org", allowSandbox: true, expiresAt: "2026-12-20T00:00:00Z", lastVerifiedAt: "2026-12-19T00:00:00Z" }];
+    expect(userCloudReadinessForProject(privHttps, expiredTok, NOW)).toBeUndefined();
+    expect(selectFromUI(privHttps, expiredTok)).toBeNull();
+
+    // 4. Never-verified token with allowSandbox: true -> unknown -> keeps Laptop A.
+    const unverifiedTok = [{ host: "git.example.org", allowSandbox: true }];
+    expect(userCloudReadinessForProject(privHttps, unverifiedTok, NOW)).toBeUndefined();
+    expect(selectFromUI(privHttps, unverifiedTok)).toBeNull();
+
+    // 5. Previously verified host-level token with allowSandbox: true (no current repo probe) -> unknown -> keeps Laptop A.
+    const verifiedHostTok = [{ host: "git.example.org", allowSandbox: true, lastVerifiedAt: "2026-12-20T00:00:00Z" }];
+    expect(userCloudReadinessForProject(privHttps, verifiedHostTok, NOW)).toBeUndefined();
+    expect(selectFromUI(privHttps, verifiedHostTok)).toBeNull();
+
+    // 6. Explicit positive repo-level probe readiness (meta.cloudReady === true) -> switches to Cloud.
+    expect(selectFromUI(privHttps, verifiedHostTok, true)).toBe(CLOUD);
+    expect(targetForPickedProject(cloud, { onCloud: false, targetId: null }, CLOUD)).toBe(CLOUD);
+
+    // 7. SSH project -> always false (device-only), keeps Laptop A and shows "Device (SSH)".
+    expect(userCloudReadinessForProject(sshProj, verifiedHostTok, NOW)).toBe(false);
+    expect(locationSummary(sshProj, () => undefined)).toBe("Device (SSH)");
+    expect(selectFromUI(sshProj, verifiedHostTok)).toBeNull();
+
+    // 8. Primary device project still switches to its primary machine; Cloud without fallback device stays null.
+    expect(targetForPickedProject(repo, { onCloud: false, targetId: "tgt-c" }, CLOUD)).toBe("tgt-a");
     expect(targetForPickedProject(privHttps, { onCloud: true }, CLOUD, { cloudReady: false })).toBeNull();
-    // Per-user readiness reads ONLY the current user's own saved host tokens (never shared project state).
-    expect(userCloudReadinessForProject(privHttps, [{ host: "git.example.org", allowSandbox: false }])).toBe(false);
-    expect(userCloudReadinessForProject(privHttps, [{ host: "git.example.org", allowSandbox: true }])).toBe(true);
-    expect(userCloudReadinessForProject(privHttps, [])).toBeUndefined();
-    expect(userCloudReadinessForProject(sshProj, [{ host: "git.example.org", allowSandbox: true }])).toBe(false);
   });
 
   test("thread cwd: a repo project off its primary sends none; folders send their path", () => {

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   useAddProjectLocation,
+  useGitHostTokens,
   useProjects,
   useRemoveProjectLocation,
   useTargets,
@@ -47,6 +48,7 @@ import {
   locationSummary,
   projectLocations,
   projectSourceLabel,
+  userCloudReadinessForProject,
   type LocationLike,
 } from "./new-project-model";
 import { ProjectGlyph, formatCompactAge, usePinnedProjects } from "./project-ui";
@@ -102,6 +104,7 @@ export function ProjectsPage(): React.JSX.Element {
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
   const threadsQuery = useThreads({ archived: false, limit: 200 });
+  const gitHostTokens = useGitHostTokens({ retry: false, staleTime: 30_000 }).data;
   const addLocation = useAddProjectLocation();
   const { pinnedSet, togglePin } = usePinnedProjects();
 
@@ -216,6 +219,7 @@ export function ProjectsPage(): React.JSX.Element {
                   <ProjectRow
                     key={project.id}
                     project={project}
+                    cloudReady={userCloudReadinessForProject(project, gitHostTokens)}
                     stats={stats.get(project.id)}
                     pinned={pinnedSet.has(project.id)}
                     targetsById={targetsById}
@@ -285,8 +289,9 @@ function SourceCell({ project }: { project: Project }): React.JSX.Element {
   );
 }
 
-function ProjectRow({
+export function ProjectRow({
   project,
+  cloudReady,
   stats,
   pinned,
   targetsById,
@@ -297,6 +302,8 @@ function ProjectRow({
   onAddMachine,
 }: {
   project: Project;
+  /** Per-user Cloud readiness hint (never persisted on the shared project row, M5b). */
+  cloudReady?: boolean;
   stats?: ProjectStats;
   pinned: boolean;
   targetsById: ReadonlyMap<string, ExecutionTarget>;
@@ -307,8 +314,8 @@ function ProjectRow({
   onAddMachine: () => void;
 }): React.JSX.Element {
   const locations = projectLocations(project);
-  const cloud = isCloudProject(project);
-  const summary = locationSummary(project, (id) => targetsById.get(id)?.name);
+  const cloud = isCloudProject(project, { cloudReady });
+  const summary = locationSummary(project, (id) => targetsById.get(id)?.name, { cloudReady });
   const age = formatCompactAge(stats?.lastActivityAt ?? project.updatedAt);
 
   return (
