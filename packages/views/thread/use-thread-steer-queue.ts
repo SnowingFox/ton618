@@ -349,7 +349,8 @@ export function useThreadSteerQueue({
       clearDraft(targetThreadId);
       if (steerAttachments) clearAttachments(targetThreadId);
       clearReplyTo(targetThreadId);
-      if (composer.planMode) composer.setPlanMode(false);
+      // With its own settings this is a thread beside the page: the composer's plan mode is the page's.
+      if (composer.planMode && !getSendSettings) composer.setPlanMode(false);
     }
 
     // If messages are already held locally waiting for a draining turn to settle,

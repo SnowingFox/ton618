@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Minus, ShieldOff } from "lucide-react";
 import {
+  onAnswer,
   useDecideApproval,
   useEnableTargetBypassPermissions,
   type ApprovalBlock,
@@ -71,18 +72,15 @@ export function ApprovalTray({
     item: ApprovalBlock,
     decision: ApprovalDecision,
   ) => {
+    const free = () => setBusyId((curr) => (curr === item.approvalId ? null : curr));
     setBusyId(item.approvalId);
-    decideApproval.mutate(
-      {
-        threadId,
-        approvalId: item.approvalId,
-        decision,
+    onAnswer(decideApproval.mutateAsync({ threadId, approvalId: item.approvalId, decision }), {
+      onSuccess: free,
+      onError: (err) => {
+        free();
+        toast.error(err.message);
       },
-      {
-        onSettled: () => setBusyId((curr) => (curr === item.approvalId ? null : curr)),
-        onError: (err) => toast.error(err.message),
-      },
-    );
+    });
   };
 
   return (

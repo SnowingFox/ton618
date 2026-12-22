@@ -2,7 +2,6 @@ import * as React from "react";
 import { Check, Copy, FileCode2, History, ImagePlus, Pencil, X } from "lucide-react";
 import {
   trimBlankLines,
-  useComposerStore,
   useEditTurn,
   useRewindTurn,
   type ChatBlock,
@@ -41,6 +40,7 @@ import {
   MESSAGE_ACTION_CLASS,
   PlanToken,
 } from "./turn-attachments";
+import { useThreadRunSettings } from "./thread-run-settings";
 import { TurnReplyHeader } from "./turn-reply-header";
 
 /** Quiet confirmation once a rewind put the message back in the composer. */
@@ -227,10 +227,10 @@ export function TurnUserPrompt({
     editTextareaRef.current?.focus();
   };
 
+  const runSettings = useThreadRunSettings();
   const submitEditedUser = () => {
     // Read at submit time: subscribing re-rendered every mounted turn on each composer change.
-    const { harness, modelKey, routeId, effort, fastMode, planMode, permissionMode } =
-      useComposerStore.getState();
+    const { harness, modelKey, routeId, effort, fastMode, planMode, permissionMode } = runSettings.read();
     const trimmed = trimBlankLines(editDraft);
     const visibleEditAttachments = editAttachments.filter((a) => a.kind !== "skill");
     if ((!trimmed && visibleEditAttachments.length === 0) || editTurn.isPending) return;
