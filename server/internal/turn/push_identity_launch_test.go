@@ -17,6 +17,7 @@ func TestCoordinatorInjectsAppPushIdentity(t *testing.T) {
 	store := newMemStore()
 	store.targets["ssh-devbox"] = protocol.ExecutionTarget{ID: "ssh-devbox", NodeID: "local-node", Name: "Devbox",
 		Kind: protocol.TargetKindSSH, Status: protocol.TargetStatusOnline, DefaultCwd: "/home/dev"}
+	store.projects["proj-1"] = protocol.Project{ID: "proj-1", WorkspaceID: "default", Name: "repo", TargetID: "ssh-devbox", Cwd: "/home/dev/repo"}
 	crew := protocol.Thread{ID: "crew-1", WorkspaceID: "default", ProjectID: "proj-1", TargetID: "ssh-devbox", Cwd: "/home/dev/repo",
 		Branch: "feat/api", Title: "Build API", Harness: protocol.HarnessClaudeCode, ModelKey: "auto/claude-opus-5-5", RouteID: "magpie",
 		Status: protocol.ThreadStatusIdle, CaptainID: "cap-1", CreatedByUserID: "u-owner"}
@@ -112,6 +113,7 @@ func TestCoordinatorAppPushNeedsATurnToken(t *testing.T) {
 	store := newMemStore()
 	store.targets["ssh-devbox"] = protocol.ExecutionTarget{ID: "ssh-devbox", NodeID: "local-node", Name: "Devbox",
 		Kind: protocol.TargetKindSSH, Status: protocol.TargetStatusOnline, DefaultCwd: "/home/dev"}
+	store.projects["proj-1"] = protocol.Project{ID: "proj-1", WorkspaceID: "default", Name: "repo", TargetID: "ssh-devbox", Cwd: "/home/dev/repo"}
 	store.threads["crew-2"] = protocol.Thread{ID: "crew-2", WorkspaceID: "default", ProjectID: "proj-1", TargetID: "ssh-devbox", Cwd: "/home/dev/repo",
 		Harness: protocol.HarnessClaudeCode, ModelKey: "auto/claude-opus-5-5", RouteID: "magpie", Status: protocol.ThreadStatusIdle, CreatedByUserID: "u-owner"}
 	var captured harness.TurnRequest

@@ -237,6 +237,10 @@ func (s *Server) handleCreateTargetWorktree(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if strings.TrimSpace(in.Cwd) == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "cwd is required")
+		return
+	}
 	tgtCfg, gt, cwd, ok := s.targetGitContext(w, r, in.Cwd)
 	if !ok {
 		return
@@ -442,7 +446,7 @@ func (s *Server) broadcastThreadUpdated(t protocol.Thread) {
 
 // --- Thread-level git -------------------------------------------------------
 
-// threadGitContext resolves a thread's target and effective cwd (worktree > cwd > project > target default).
+// threadGitContext resolves a thread's target and effective cwd (worktree > cwd > project folder there; target default without a project).
 func (s *Server) threadGitContext(ctx context.Context, threadID string) (protocol.Thread, protocol.ExecutionTarget, target.GitTarget, string, error) {
 	thread, err := s.db.GetThread(ctx, threadID)
 	if err != nil {
@@ -464,16 +468,7 @@ func (s *Server) threadGitContext(ctx context.Context, threadID string) (protoco
 		}
 		return thread, tgtCfg, target.Git(execTarget), cwd, nil
 	}
-	fallback := ""
-	if thread.ProjectID != "" {
-		if proj, perr := s.db.GetProject(ctx, thread.ProjectID); perr == nil {
-			fallback = proj.Cwd
-		}
-	}
-	if fallback == "" {
-		fallback = tgtCfg.DefaultCwd
-	}
-	return thread, tgtCfg, target.Git(execTarget), threadEffectiveCwd(thread, fallback), nil
+	return thread, tgtCfg, target.Git(execTarget), threadEffectiveCwd(thread, s.threadFolderFallback(ctx, thread, tgtCfg)), nil
 }
 
 func (s *Server) handleGetThreadGit(w http.ResponseWriter, r *http.Request) {
@@ -567,6 +562,9 @@ func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request)
 	}
 	if strings.TrimSpace(thread.ParentThreadID) != "" {
 		writeError(w, http.StatusBadRequest, "side_thread_locked", "a side thread runs where its parent thread runs")
+		return
+	}
+	if !s.requireProjectOnTarget(w, r, thread) {
 		return
 	}
 	if cwd == "" {

@@ -533,6 +533,20 @@ describe("SetupEnvironmentLine", () => {
     expect(html).not.toContain("rounded-xl");
   });
 
+  test("a project that isn't on the device: the whole reason and the Add a machine fix", () => {
+    const error =
+      "web isn't on MacBook: it's on Studio Mac. Connect its folder in Projects → Add a machine";
+    const view = setupEnvironmentView(
+      { phase: "error", repo: "web", error, fix: "add_machine", updatedAt: at(0) },
+      { now },
+    )!;
+    const html = renderToStaticMarkup(<SetupEnvironmentLine view={view} onFix={() => undefined} />);
+    expect(html).toContain('data-slot="setup-error-reason"');
+    expect(html).toContain("s on Studio Mac. Connect its folder in Projects → Add a machine<");
+    expect(html).not.toContain("truncate");
+    expect(html).toContain(">Add a machine<");
+  });
+
   test("an earlier turn's checkout failure is the same line, without a fix", () => {
     const html = renderToStaticMarkup(
       <SetupErrorLine message="Couldn't clone acme/web: network error" />,

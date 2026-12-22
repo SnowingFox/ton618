@@ -363,6 +363,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		in.CreateWorktree = false
 	}
 	if in.CreateWorktree {
+		if !s.requireProjectOnTarget(w, r, protocol.Thread{WorkspaceID: wsID, ProjectID: strings.TrimSpace(in.ProjectID), TargetID: targetID, Cwd: cwd, CreatedByUserID: callerUserID, IsCaptain: in.IsCaptain}) {
+			return
+		}
 		if cwd == "" || branch == "" {
 			writeError(w, http.StatusBadRequest, "validation_error", "createWorktree needs a git working directory and a branch")
 			return

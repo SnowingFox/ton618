@@ -252,7 +252,10 @@ func (f *isoFixture) launchCapture(t *testing.T, ws, projectID, cwd string) harn
 	calls := make(chan harness.TurnRequest, 1)
 	reg := harness.NewRegistry(nil)
 	reg.Register(&envCaptureRunner{calls: calls})
-	hub := newIsoHub(t, ws, cwd)
+	if _, err := os.Stat(filepath.Join(cwd, ".git")); err != nil {
+		isolatedGit(t, cwd, "init", "-q") // a project thread starts only in a Git repository (TON-367)
+	}
+	hub := newIsoHub(t, ws)
 	coord := turn.NewCoordinator(f.store, hub.hub, reg, nil, func(context.Context, string, string, string) turn.RouteInfo {
 		return turn.RouteInfo{RouteKind: protocol.RouteKindBYOK, Meta: harness.RouteMeta{RouteID: "byok-iso", BaseURL: "https://llm.example", APIKey: "sk-iso", ProviderModelID: "claude-opus-5-5"}}
 	})
@@ -299,6 +302,7 @@ func TestIsolationLaunchEnvHasNoTokenAndWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	isolatedGit(t, repo, "init", "-q")
 	before := snapshotFiles(t, home, repo)
 	req := f.launchCapture(t, f.wsA, f.project(f.wsA, "https://github.com/acme/api.git"), repo)
 

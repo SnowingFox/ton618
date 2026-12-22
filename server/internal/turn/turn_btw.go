@@ -80,7 +80,10 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 
 	// 2. Otherwise dispatch an ephemeral forked/side-question call against the thread's harness & route.
 	if answer == "" {
-		execTarget, _, turnReq := c.buildAuxTurnRequest(btwCtx, thread)
+		execTarget, _, turnReq, folderErr := c.auxTurnRequest(btwCtx, thread)
+		if folderErr != nil {
+			return protocol.BtwAnswer{}, folderErr
+		}
 		if execTarget == nil {
 			return protocol.BtwAnswer{}, errors.New("execution target unavailable")
 		}
@@ -139,9 +142,16 @@ func (c *Coordinator) BuildAuxTurnRequest(ctx context.Context, thread protocol.T
 }
 
 func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.Thread) (target.ExecutionTarget, string, harness.TurnRequest) {
+	execTarget, cwd, req, _ := c.auxTurnRequest(ctx, thread)
+	return execTarget, cwd, req
+}
+
+// auxTurnRequest is buildAuxTurnRequest with the reason when the thread's project has no folder
+// to run in (*ProjectFolderError); any other unavailable target is a nil target and no error.
+func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread) (target.ExecutionTarget, string, harness.TurnRequest, error) {
 	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
 	if err != nil {
-		return nil, "", harness.TurnRequest{}
+		return nil, "", harness.TurnRequest{}, nil
 	}
 	var owner protocol.Thread
 	cloud := isCloudTarget(tgtCfg) || isCloudThreadTarget(thread)
@@ -150,22 +160,22 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		var oerr error
 		owner, _, oerr = c.cloudSandboxOwner(ctx, thread)
 		if oerr != nil {
-			return nil, "", harness.TurnRequest{}
+			return nil, "", harness.TurnRequest{}, nil
 		}
 		node := c.runningSandboxNode(ctx, owner.ID)
 		if node == "" {
-			return nil, "", harness.TurnRequest{}
+			return nil, "", harness.TurnRequest{}, nil
 		}
 		tgtCfg.NodeID = node
 		tgtCfg.Kind = protocol.TargetKindLocal
 	}
 	rt, err := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
 	if err != nil {
-		return nil, "", harness.TurnRequest{}
+		return nil, "", harness.TurnRequest{}, nil
 	}
 	execTarget, err := rt.Target(tgtCfg)
 	if err != nil {
-		return nil, "", harness.TurnRequest{}
+		return nil, "", harness.TurnRequest{}, nil
 	}
 
 	effectiveCwd := strings.TrimSpace(thread.WorktreePath)
@@ -179,15 +189,13 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 			effectiveCwd = parentCwd
 		}
 	}
-	if effectiveCwd == "" && thread.ProjectID != "" {
-		if proj, pErr := c.store.GetProject(ctx, thread.ProjectID); pErr == nil {
-			if projectOnTarget(proj, thread.TargetID) {
-				effectiveCwd = strings.TrimSpace(proj.Cwd)
-			} else {
-				// The checkout turns run in on a foreign target (never cloned from here).
-				effectiveCwd = c.cachedProjectCheckout(tgtCfg, proj)
-			}
+	if thread.ProjectID != "" && !cloud && !c.runsInOwnFolder(ctx, thread) {
+		// The folder its turns use, or none at all: never the device's default folder (TON-367).
+		folder, ferr := c.auxProjectFolder(ctx, thread, execTarget, tgtCfg, effectiveCwd)
+		if ferr != nil {
+			return nil, "", harness.TurnRequest{}, ferr
 		}
+		effectiveCwd = folder
 	}
 	if effectiveCwd == "" {
 		effectiveCwd = strings.TrimSpace(tgtCfg.DefaultCwd)
@@ -195,7 +203,7 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 
 	routeInfo := c.resolveRouteForActor(ctx, thread, SenderFrom(ctx))
 	if routeInfo.ForeignPersonal {
-		return nil, "", harness.TurnRequest{}
+		return nil, "", harness.TurnRequest{}, nil
 	}
 	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
 		c.cfgMu.RLock()
@@ -211,7 +219,7 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	// A running sandbox may predate a route change. Do not start a CLI there for a
 	// context probe, summary or side question that a normal cloud turn would refuse.
 	if cloud && cloudRouteError(thread.Harness, thread.RouteID, routeInfo, true) != nil {
-		return nil, "", harness.TurnRequest{}
+		return nil, "", harness.TurnRequest{}, nil
 	}
 	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
 	actingUserID := TurnActingUser(thread, SenderFrom(ctx))
@@ -231,7 +239,7 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 			tok, _ = tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, "", routeInfo.Meta.RouteID, string(routeInfo.RouteKind), 15*time.Minute)
 		}
 		if tok == "" {
-			return nil, "", harness.TurnRequest{}
+			return nil, "", harness.TurnRequest{}, nil
 		}
 		base := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
 		if cloud {
@@ -277,5 +285,5 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		ProviderSessionID: thread.HarnessSessionID,
 		PermissionMode:    thread.PermissionMode,
 		ExtraEnv:          extraEnv,
-	}
+	}, nil
 }

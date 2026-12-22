@@ -52,6 +52,7 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()
 	base := t.TempDir()
+	isolatedGit(t, base, "init", "-q") // project threads start only in a Git repository (TON-367)
 
 	provision := func(name string) (protocol.User, protocol.Workspace) {
 		t.Helper()

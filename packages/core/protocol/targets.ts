@@ -625,7 +625,7 @@ export interface Thread {
 export type CheckoutPhase = "cloning" | "preparing" | "ready" | "error";
 
 /** One fix action for a failed checkout; the thread shows a single button for it. */
-export type CheckoutFix = "retry" | "connect_github" | "add_repo_access" | "use_cloud";
+export type CheckoutFix = "retry" | "connect_github" | "add_repo_access" | "use_cloud" | "add_machine";
 
 /**
  * Lifecycle state of a single step inside the thread's Setup environment block. `skipped`: the

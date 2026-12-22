@@ -20,6 +20,7 @@ import {
   type SetupEnvironmentStep,
   type SetupEnvironmentView,
 } from "./setup-environment-model";
+import { AddMachineFix } from "./add-machine-fix";
 import { useThreadReadOnly } from "./thread-read-only";
 import { openModelPicker } from "../model-picker/model-picker";
 
@@ -284,6 +285,8 @@ function SetupErrorLineForView({
   ) : view.fix && !readOnly ? (
     onFix ? (
       <SetupFixAction label={view.fix.label} onClick={onFix} pending={fixPending} />
+    ) : thread && view.fix.kind === "add_machine" ? (
+      <AddMachineFix thread={thread} label={view.fix.label} />
     ) : thread ? (
       <SetupFixButton thread={thread} fix={view.fix} />
     ) : null
@@ -356,6 +359,8 @@ export function SetupErrorLine({
   className?: string;
 }): React.JSX.Element {
   const split = title ? { title, reason } : splitSetupError(message || "Couldn't check out the repository");
+  // A reason that says what to do (". Connect its folder in …") is shown whole, never cut off.
+  const longReason = Boolean(split.reason?.includes(". "));
   const safeTooltip = [split.title, split.reason].filter(Boolean).join(": ");
   return (
     <div
@@ -375,13 +380,26 @@ export function SetupErrorLine({
           className="size-1.5 shrink-0 rounded-full bg-destructive/60"
         />
         <span className="shrink-0 font-medium text-foreground/85">{split.title}</span>
-        {split.reason && (
+        {split.reason && !longReason && (
           <span className="min-w-0 truncate text-muted-foreground-2">{split.reason}</span>
         )}
       </span>
+      {longReason && (
+        <span data-slot="setup-error-reason" className="min-w-0 pl-3 break-words text-muted-foreground-2 sm:pl-0">
+          {split.reason}
+        </span>
+      )}
       {action && (
-        <span className="inline-flex shrink-0 flex-wrap items-center gap-1.5 whitespace-nowrap">
-          <span aria-hidden="true" className="shrink-0 text-muted-foreground-3">
+        <span
+          className={cn(
+            "inline-flex shrink-0 flex-wrap items-center gap-1.5 whitespace-nowrap",
+            longReason && "max-sm:pl-3",
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className={cn("shrink-0 text-muted-foreground-3", longReason && "max-sm:hidden")}
+          >
             ·
           </span>
           {action}
@@ -530,7 +548,7 @@ function SkippedStepRow({ step }: { step: SetupEnvironmentStep }): React.JSX.Ele
 }
 
 /** The inline fix: a quiet muted link that underlines on hover, not a call to action. */
-function SetupFixAction({
+export function SetupFixAction({
   label,
   onClick,
   pending,
