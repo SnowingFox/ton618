@@ -24,3 +24,11 @@ func (d *DB) AdvisoryLockHolder(ctx context.Context, id int64) (session int32, e
 	}
 	return session, nil
 }
+
+// NoticeLostHost makes Postgres check conn while it is idle, so its session, and any lock it holds,
+// ends about a minute after its computer is lost. By default that takes two hours.
+func NoticeLostHost(ctx context.Context, conn *pgx.Conn) error {
+	_, err := conn.Exec(ctx, `SELECT set_config('tcp_keepalives_idle', '30', false),
+		set_config('tcp_keepalives_interval', '10', false), set_config('tcp_keepalives_count', '3', false)`)
+	return err
+}

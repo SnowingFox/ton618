@@ -93,7 +93,7 @@ func refuseSecondServer(ctx context.Context, store *db.DB, patience time.Duratio
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("another ton618-server is using this database (database session %d). Stop it first, reload it instead (`make reload`), or give this one its own DATABASE_URL", session)
+			return fmt.Errorf("another ton618-server is using this database (database session %d). Stop it first, reload it instead (`make reload`), or give this one its own DATABASE_URL. If its computer is gone, Postgres notices in about a minute: start again then", session)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
