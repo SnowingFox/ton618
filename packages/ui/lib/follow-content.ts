@@ -11,18 +11,21 @@ export interface FollowContentOptions {
 }
 
 /**
- * Lets a box follow its content's size (TON-389). While it moves, the content is already laid out at
- * its final width, so nothing wraps again on the way, and nothing is ever cut off. At rest the box has
- * no inline size: it looks and behaves like any other.
+ * Lets a box follow its content's size (TON-389). While it moves, the content is laid out at its final
+ * width, so nothing wraps again on the way, and nothing is ever cut off. When the box may become wider
+ * than before (a table arrived), the text already in it widens with the box and never sticks out. At
+ * rest the box has no inline size: it looks and behaves like any other.
  */
 export class ContentFollower {
-  /** Keep the size on the box between changes (the content is still streaming). */
-  hold = false
+  private held = false
   private follower: SizeFollower
   private padding: BoxSize
   private engaged = false
   private shown: BoxSize
   private frameWidth: number
+  /** The content's widest layout now, and where it is going. */
+  private laid = 0
+  private widest = 0
   private observer: ResizeObserver
 
   constructor(private readonly parts: FollowContentOptions) {
@@ -47,19 +50,29 @@ export class ContentFollower {
     this.release()
   }
 
+  /** The content is streaming: keep the size on the box between its changes. */
+  hold(): void {
+    this.held = true
+    if (this.engaged) return
+    this.follower.jump(this.shown)
+    this.engage()
+    this.measure()
+  }
+
   /** The stream ended: give the size back once the box has arrived. */
   settle(): void {
-    this.hold = false
+    this.held = false
     if (!this.follower.moving) this.release()
   }
 
   private changed = (): void => {
-    const target = this.measure()
     const resized = Math.abs(this.parts.frame.clientWidth - this.frameWidth) >= 0.5
     this.frameWidth = this.parts.frame.clientWidth
+    if (resized) this.laid = 0
+    const target = this.measure()
     if (resized) {
       this.follower.jump(target)
-      if (!this.hold) this.release()
+      if (!this.held) this.release()
       return
     }
     if (!this.engaged && Math.abs(target.width - this.shown.width) < 0.2 && Math.abs(target.height - this.shown.height) < 0.2) return
@@ -73,18 +86,33 @@ export class ContentFollower {
 
   /** The size the box ends up with. Read from layout, so a running scale does not count. */
   private measure(): BoxSize {
-    const { content } = this.parts
-    const max = `${Math.max(0, this.parts.maxWidth() - this.padding.width)}px`
-    if (this.engaged && content.style.maxWidth !== max) content.style.maxWidth = max
-    const style = getComputedStyle(content)
+    if (!this.engaged) return this.contentSize()
+    this.widest = Math.max(0, this.parts.maxWidth() - this.padding.width)
+    const before = this.laid
+    this.lay(this.widest)
+    const size = this.contentSize()
+    if (before === 0 || before >= this.widest - 0.5) return size
+    // Wider than so far: the box goes there first, as high as the text is until it has the room.
+    this.lay(before)
+    return { width: size.width, height: this.contentSize().height }
+  }
+
+  private contentSize(): BoxSize {
+    const style = getComputedStyle(this.parts.content)
     return { width: Number.parseFloat(style.width) + this.padding.width, height: Number.parseFloat(style.height) + this.padding.height }
+  }
+
+  private lay(width: number): void {
+    if (this.laid === width) return
+    this.laid = width
+    this.parts.content.style.maxWidth = `${width}px`
   }
 
   private engage(): void {
     const { content } = this.parts
     this.engaged = true
     content.style.width = "max-content"
-    content.style.maxWidth = `${Math.max(0, this.parts.maxWidth() - this.padding.width)}px`
+    this.laid = 0
     this.write(this.shown)
   }
 
@@ -105,9 +133,10 @@ export class ContentFollower {
     if (!this.engaged) return
     this.parts.box.style.width = `${size.width}px`
     this.parts.box.style.height = `${size.height}px`
+    if (this.laid > 0 && this.laid < this.widest) this.lay(Math.min(this.widest, Math.max(this.laid, size.width - this.padding.width)))
   }
 
   private rest = (): void => {
-    if (!this.hold) this.release()
+    if (!this.held) this.release()
   }
 }

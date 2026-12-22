@@ -42,7 +42,7 @@ export function useAnswerGrowth(
   React.useLayoutEffect(() => {
     const follow = follower.current;
     if (!follow) return;
-    follow.hold = streaming;
-    if (!streaming) follow.settle();
+    if (streaming) follow.hold();
+    else follow.settle();
   }, [streaming, streamed]);
 }
