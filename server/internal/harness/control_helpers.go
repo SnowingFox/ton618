@@ -41,12 +41,12 @@ func RewindCodexThread(
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexRouteProviderArgs(req)...)
+	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexConfigArgs(req)...)
 	proc, err := execTarget.ExecStream(callCtx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    appArgs,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 	})
 	if err != nil {
 		return "", false
@@ -126,7 +126,7 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 
 	// Fallback: one-shot `codex exec --sandbox read-only --json`.
 	args := []string{"exec", "--json", "--sandbox", "read-only"}
-	args = append(args, codexRouteProviderArgs(req)...)
+	args = append(args, codexConfigArgs(req)...)
 	if model := codexEffectiveModelID(req); model != "" {
 		args = append(args, "-m", model)
 	}
@@ -145,10 +145,10 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 	}
 
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    args,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 		Stdin:   stdin,
 		Timeout: 110 * time.Second,
 	})
@@ -185,12 +185,12 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
-	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexRouteProviderArgs(req)...)
+	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexConfigArgs(req)...)
 	proc, err := execTarget.ExecStream(callCtx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    appArgs,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 	})
 	if err != nil {
 		return "", err

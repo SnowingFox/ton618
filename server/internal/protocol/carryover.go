@@ -49,6 +49,11 @@ type SessionOrigin struct {
 	LastTurnID string `json:"lastTurnId,omitempty"`
 }
 
+// RuntimeCLIToolName is the synthetic tool_call that says why the agent's `ton` CLI could not be
+// set up on someone's computer (TON-370). Input: {reason, ownCli}; ownCli means it falls back to
+// the one installed there. It isn't a step: the turn shows it as one line above its work.
+const RuntimeCLIToolName = "ton618_runtime_cli"
+
 // ActionCardToolName is the synthetic tool_call that shows a decision card (outcome or
 // automation request) in a captain's transcript. Input: {domain, entityId, requestId, kind}.
 const ActionCardToolName = "ton618_action_card"
