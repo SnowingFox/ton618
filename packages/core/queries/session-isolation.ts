@@ -72,14 +72,13 @@ export function isWorkspaceScopedQuery(query: Pick<Query, "queryKey">): boolean 
   return true;
 }
 
-/** `coming`: who signs in, once the server named them. `signedOut`: the person asked to sign out. */
-function resetPersistedAuthStores(clearWorkspaceStorage: boolean, coming: string | null, signedOut = false): void {
+/** `coming`: who signs in, once the server named them. */
+function resetPersistedAuthStores(clearWorkspaceStorage: boolean, coming: string | null): void {
   forgetAllOwnTurns();
   clearThreadSnapshots();
   useThreadStreamStore.getState().reset();
   const leaving = useWorkspaceStore.getState().lastUserId;
-  if (signedOut) forgetPersonStorage();
-  else closePersonStorage();
+  closePersonStorage();
   useShellStore.getState().reset();
   void useShellStore.persist?.clearStorage?.();
   useWorkspaceStore.getState().clear();
@@ -126,8 +125,6 @@ export interface AuthResetOptions {
     workspaceId?: string | null;
     userId?: string | null;
   };
-  /** The person asked to sign out: what they wrote in this browser goes too. It stays when a session just ends. */
-  signedOut?: boolean;
   /** Keep `["devAuth", ...]` personas cached on TON618_DEV_AUTH servers. */
   preserveDevAuth?: boolean;
 }
@@ -144,7 +141,7 @@ export function resetClientStateForAuthChange(options: AuthResetOptions): void {
       options.nextSession?.workspaceId ||
       options.nextSession?.userId,
   );
-  resetPersistedAuthStores(!hasNextSession, options.nextSession?.userId?.trim() || null, options.signedOut);
+  resetPersistedAuthStores(!hasNextSession, options.nextSession?.userId?.trim() || null);
 
   if (options.nextSession) {
     const store = useWorkspaceStore.getState();
@@ -164,6 +161,20 @@ export function resetClientStateForAuthChange(options: AuthResetOptions): void {
   } else {
     resetAndClearQueries(options.queryClient);
   }
+}
+
+/**
+ * `leaving` asked to sign out and is out: what they wrote in this browser goes too (it stays when a
+ * session just ends). The answer may be late: a page that shows somebody else by now is left alone.
+ */
+export function resetClientStateForSignOut(leaving: string | null, options: Omit<AuthResetOptions, "nextSession">): void {
+  if (leaving) forgetPersonStorage(leaving);
+  if (!isSomebodyElseHere(leaving)) resetClientStateForAuthChange(options);
+}
+
+export function isSomebodyElseHere(leaving: string | null): boolean {
+  const here = useWorkspaceStore.getState().lastUserId;
+  return here !== null && here !== leaving;
 }
 
 export interface WorkspaceSwitchResetOptions {

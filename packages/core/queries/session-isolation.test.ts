@@ -18,6 +18,7 @@ import {
   isWorkspaceScopedQuery,
   registerClientStateResetListener,
   resetClientStateForAuthChange,
+  resetClientStateForSignOut,
   resetClientStateForWorkspaceSwitch,
   syncAuthIdentityToClientState,
   type ClientStateResetScope,
@@ -136,7 +137,7 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
       storage.setItem("ton618.workspace-panel", JSON.stringify({ state: { byThread: { "th-alice": {} } } }));
       storage.setItem("ton618.side-chats", JSON.stringify({ state: { byThread: { "th-alice": [] } } }));
 
-      resetClientStateForAuthChange({ queryClient, workspaceWs: ws, signedOut: true });
+      resetClientStateForSignOut("u-alice", { queryClient, workspaceWs: ws });
       await inFlight;
       unsubObs();
 

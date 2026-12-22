@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { AuthMe } from "../protocol/auth";
-import { resetClientStateForAuthChange, syncAuthIdentityToClientState } from "../queries/session-isolation";
+import { resetClientStateForAuthChange, resetClientStateForSignOut, syncAuthIdentityToClientState } from "../queries/session-isolation";
 import { useComposerStore } from "../stores/composer-store";
 import { useThreadInteractionStore } from "../stores/thread-interaction-store";
 import { useWorkspaceStore } from "../stores/workspace-store";
@@ -25,7 +25,8 @@ async function freshPage(): Promise<void> {
 /** `undefined`: a caller that is no user. */
 const serverSays = (userId: string | undefined) =>
   syncAuthIdentityToClientState({ kind: "user", userId, signedIn: true } as AuthMe, new QueryClient());
-const signOut = () => resetClientStateForAuthChange({ queryClient: new QueryClient(), signedOut: true });
+/** The answer to a sign-out that `userId` asked for. */
+const signedOut = (userId: string) => resetClientStateForSignOut(userId, { queryClient: new QueryClient() });
 const write = (text: string) => useComposerStore.getState().setDraft("t1", text);
 const draft = () => useComposerStore.getState().draftsByThread.t1;
 const everything = () => disk.keys().map((key) => `${key}=${disk.getItem(key)}`).join("\n");
@@ -95,11 +96,26 @@ describe("what a person wrote belongs to them (TON-394)", () => {
     serverSays("ana");
     write("of ana");
     personStorage.setItem("needs-you:a", "an answer of ana");
-    signOut();
+    signedOut("ana");
     assert.ok(!everything().includes("of ana\"") && !everything().includes("an answer of ana"));
     assert.deepEqual(disk.keys().filter((key) => key.startsWith("ton618.person-used:")), ["ton618.person-used:ana%3Ax"]);
     serverSays("ana:x");
     assert.equal(draft(), "of ana:x");
+  });
+
+  it("a late answer to a sign-out removes only what that person wrote, whoever is here by then", () => {
+    serverSays("ana");
+    write("of ana");
+    serverSays("ben");
+    write("of ben");
+    signedOut("ana");
+    assert.equal(draft(), "of ben");
+    assert.equal(useWorkspaceStore.getState().lastUserId, "ben");
+    assert.ok(!everything().includes("of ana") && everything().includes("of ben"));
+    // The session check was faster than the answer: nobody is here any more.
+    resetClientStateForAuthChange({ queryClient: new QueryClient() });
+    signedOut("ben");
+    assert.ok(!everything().includes("of ben"));
   });
 
   it("a late answer for the last person removes nothing of the new one", async () => {
@@ -134,6 +150,12 @@ describe("what a person wrote belongs to them (TON-394)", () => {
       assert.equal(everything().includes("ana's words"), kept);
     }
     assert.equal(disk.getItem("ton618.person-used:ana"), null);
+    // Also when they come back themselves.
+    write("ben's words");
+    disk.setItem("ton618.person-used:ben", String(Date.now() - 31 * day));
+    await freshPage();
+    serverSays("ben");
+    assert.equal(draft(), undefined);
   });
 
   it("text saved by a tab that missed the sign-out in another tab is cleaned up later too", () => {

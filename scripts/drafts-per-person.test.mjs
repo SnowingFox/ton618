@@ -35,7 +35,10 @@ async function profile(browser, script, server) {
         const { pathname } = new URL(route.request().url());
         if (pathname === "/") return route.fulfill({ contentType: "text/html", body: '<div id="root"></div><script type="module" src="/fixture.js"></script>' });
         if (pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
-        if (pathname === "/api/auth/logout") server.user = null;
+        if (pathname === "/api/auth/logout") {
+          server.user = null;
+          await server.logoutAnswer;
+        }
         if (pathname === "/api/auth/me") {
           const user = server.user; // the server answers now; the page may hear it later
           asked.resolve();
@@ -137,6 +140,28 @@ test.skipIf(!existsSync(chromium.executablePath()))("two people in one browser n
     await next.box.waitFor({ state: "detached" });
     await until(async () => (await next.stored()).includes("ben's words"), false);
     expect(await next.stored()).toContain("ana's words, typed late");
+
+    // Ana logs out, and Ben signs in in another tab before the answer arrives.
+    server.user = "ana";
+    const leaving = await browserProfile.tab();
+    await leaving.open();
+    await until(() => leaving.box.inputValue(), "ana's words, typed late");
+    let answered;
+    server.logoutAnswer = new Promise((r) => { answered = r; });
+    await leaving.page.getByRole("button", { name: "Log out" }).click();
+    await until(() => server.user, null);
+    server.user = "ben";
+    const arriving = await browserProfile.tab();
+    await arriving.open();
+    await arriving.box.fill("ben is back");
+    await until(() => leaving.page.locator("output").innerText(), "ben");
+    answered();
+    await until(async () => (await arriving.stored()).includes("ana's words"), false);
+    await arriving.page.reload();
+    await arriving.box.waitFor();
+    expect(await arriving.box.inputValue()).toBe("ben is back");
+    // The page Ana left is Ben's now, and the late answer did not sign them out of it.
+    expect([await leaving.page.locator("output").innerText(), await leaving.box.count()]).toEqual(["ben", 1]);
     expect(browserProfile.errors).toEqual([]);
     await browserProfile.close();
   } finally {

@@ -1,10 +1,12 @@
 import * as React from "react";
 import {
+  forgetPersonStorage,
   useComposerStore,
   usePlatform,
   useShellStore,
   useThemeStore,
   useUpdatePreferences,
+  useWorkspaceStore,
   type EffortLevel,
   type HarnessId,
   type ModelGroupingMode,
@@ -349,8 +351,11 @@ function DesktopServerConnectionSection({
                       disabled={busy}
                       onClick={async () => {
                         setBusy(true);
+                        const leaving = useWorkspaceStore.getState().lastUserId;
                         try {
                           const res = await desktopAuth.signOut();
+                          // The app is signed out now, whatever the server said.
+                          if (leaving) forgetPersonStorage(leaving);
                           await refresh();
                           if (res && !res.revoked) {
                             // Signed out here, but the server did not confirm the session ended.

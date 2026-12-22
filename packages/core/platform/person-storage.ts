@@ -32,6 +32,7 @@ export interface PersonStore {
 const stores = new Set<PersonStore>();
 let person: { id: string; area: string } | null = null;
 
+const areaOf = (id: string) => `${AREA_PREFIX}${id}:`;
 const isOldKey = (key: string) => OLD_KEYS.includes(key) || OLD_PREFIXES.some((prefix) => key.startsWith(prefix));
 
 /** A store kept in `personStorage` follows the person: emptied when they leave, loaded when they come. */
@@ -70,10 +71,10 @@ export function openPersonStorage(userId: string, lastUserId: string | null): vo
   const id = encodeURIComponent(userId);
   if (person?.id === id) return;
   if (person) closePersonStorage();
-  person = { id, area: `${AREA_PREFIX}${id}:` };
+  dropUnusedAreas(); // before this visit counts as use
+  person = { id, area: areaOf(id) };
   noteUse(id);
   settleOldValues(person.area, userId === lastUserId);
-  dropUnusedAreas();
   for (const store of stores) store.load();
 }
 
@@ -93,7 +94,7 @@ function dropUnusedAreas(): void {
   const keys = storage.keys();
   for (const usedKey of keys.filter((key) => key.startsWith(USED_PREFIX))) {
     if (Date.now() - Number(storage.getItem(usedKey)) < KEPT_MS) continue;
-    const area = `${AREA_PREFIX}${usedKey.slice(USED_PREFIX.length)}:`;
+    const area = areaOf(usedKey.slice(USED_PREFIX.length));
     for (const key of keys) if (key === usedKey || key.startsWith(area)) storage.removeItem(key);
   }
 }
@@ -104,11 +105,13 @@ export function closePersonStorage(): void {
   for (const store of stores) store.reset();
 }
 
-/** The person this tab is signed in as asked to sign out: what they wrote here goes. */
-export function forgetPersonStorage(): void {
+/** This person asked to sign out: what they wrote here goes. By now somebody else may be signed in. */
+export function forgetPersonStorage(userId: string): void {
+  const id = encodeURIComponent(userId);
+  if (person?.id === id) closePersonStorage();
   const storage = getCoreStorageAdapter();
-  for (const key of personStorage.keys()) personStorage.removeItem(key);
-  if (person) storage.removeItem(USED_PREFIX + person.id);
-  for (const key of storage.keys().filter(isOldKey)) storage.removeItem(key);
-  closePersonStorage();
+  for (const key of storage.keys()) {
+    const theirs = key.startsWith(areaOf(id)) || key === USED_PREFIX + id;
+    if (theirs || (!person && isOldKey(key))) storage.removeItem(key);
+  }
 }

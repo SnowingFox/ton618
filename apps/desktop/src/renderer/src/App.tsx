@@ -46,7 +46,7 @@ function DesktopAuthSync({
       }
 
       if (!payload.connection.signedIn && payload.connection.mode === "remote") {
-        resetClientStateForAuthChange({ queryClient, workspaceWs, signedOut: true });
+        resetClientStateForAuthChange({ queryClient, workspaceWs });
       } else {
         void queryClient.invalidateQueries();
         const wsStatus = workspaceWs.getStatus();
