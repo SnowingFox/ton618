@@ -243,7 +243,6 @@ func setupSecretsAndGrants(
 		hostGH = grants.NoHostGitHubResolver // TON-119: never another tenant's gh login/token
 	}
 	githubConnector := grants.NewGitHubConnector(hostGH)
-	githubConnector.SetGitHubApp(githubapp.BrokerSource{P: githubPlatform})
 	credentialBroker.RegisterConnector(githubConnector)
 	return secretBox, csrfSecret, grantStore, credentialBroker, githubPlatform
 }

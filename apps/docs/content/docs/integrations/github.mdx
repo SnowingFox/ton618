@@ -1,6 +1,6 @@
 ---
 title: GitHub
-description: Sign in with GitHub, give agents repository access through the ton618 GitHub App, and let captains answer @ton618 mentions on issues and pull requests.
+description: Connect your own GitHub account so agents clone, push and open pull requests as you, and let captains answer @ton618 mentions.
 icon: Github
 ---
 
@@ -8,13 +8,14 @@ GitHub shows up in three places in ton618:
 
 | Piece | What it does | Set up in |
 | --- | --- | --- |
-| **GitHub App** | Sign-in, the repository list in **Add project**, clone, push, pull requests (list, open, merge, retarget) and issue import, all server-side | **Settings → Integrations → GitHub**, `ton github-app` |
-| **`gh` on a device** (optional) | Fallback for repositories the app doesn't cover | Your `gh auth login` on that device |
+| **Your GitHub account** | The repository list in **Add project**, clone, push, pull requests (list, open, merge, retarget) and issue import, as you | **Settings → Account → Integrations → GitHub** |
+| **The GitHub App** | What you authorize and install, and sign-in. One per ton618 server | `ton github-app` (self-hosting) |
+| **`gh` on your own computer** (optional) | Used for you there while no account is connected | Your `gh auth login` |
 | **Issue & PR triggers** | Routes `@ton618` mentions on issues and PRs into a captain | **Settings → Integrations → Lark / Feishu → GitHub issue & PR triggers** |
 
 ## The GitHub App
 
-The ton618 GitHub App lets a workspace access selected repositories. The server can mint a short-lived installation token for a single repository.
+GitHub gives ton618 access through a GitHub App. A repository can be used when **both** you and the App reach it: you connect your account, and the App is installed on the account that owns the repository.
 
 <Screenshot src="github.webp" alt="Settings › Integrations › GitHub: the GitHub App status and self-hosting options" />
 
@@ -26,7 +27,7 @@ A hosted ton618 ships with its own app. When you self-host, register one through
 ton github-app create                 # or: --org acme
 ```
 
-The browser opens GitHub; click **Create GitHub App**, and the callback on your ton618 finishes the setup. You can do the same from **Settings → Integrations → GitHub → Create GitHub App** (owners and admins). The private key and client secret stay on the server, encrypted, and are never printed.
+The browser opens GitHub; click **Create GitHub App**, and the callback on your ton618 finishes the setup. You can do the same from **Settings → Account → Integrations → GitHub → Create GitHub App** (owners and admins). The private key and client secret stay on the server, encrypted, and are never printed.
 
 Default permissions: contents, pull requests, issues, statuses and workflows (write); metadata, actions, checks, members and email addresses (read). Locally there is no public webhook URL, so installations are re-listed on demand.
 
@@ -34,11 +35,13 @@ A deployment can instead pin its own app with `TON618_GITHUB_APP_ID`, `TON618_GI
 
 ### Connecting your account and repositories
 
-**Settings → Integrations → GitHub**:
+**Settings → Account → Integrations → GitHub** is about you alone. Other members don't see it, and nothing is shared with the workspace:
 
-- **Your account**: connect your GitHub login. Pushes made on your behalf are attributed to you.
-- **Workspace app**: the accounts and organizations where the app is installed. **Install on GitHub** (or *Install on another account*) and **Manage access on GitHub** choose which repositories it can reach.
-- **Repositories**: what agents can clone, push to and open pull requests on.
+- **Your account**: connect, reconnect, use another account, or disconnect. Disconnecting ends the access of runs that are going on too.
+- **Connections**: the accounts and organizations where the App is installed, as your GitHub account sees them, with the number of repositories you can use. **Install on another account** adds one; **Manage on GitHub** changes its repositories. An organization may need one of its owners to approve the install: the page shows the request until then.
+- **Repositories**: what agents working for you can use, with the access you have on GitHub.
+
+Public repositories clone without an account. For anything else a thread that can't use a repository stops before the agent starts, says whose account needs what, and goes on once that is done.
 
 ```bash
 ton github-app show             # the app, its owner, install link and installations
@@ -54,41 +57,46 @@ With GitHub sign-in on, `TON618_GITHUB_ALLOWED` lists who may join: logins and `
 
 ton618 is cloud-first: nobody needs the GitHub CLI.
 
-- **Lists**: project, thread and captain pull requests (with check status) and GitHub issues for import are read on the server with a read-only installation token for the one repository. They work while a machine sleeps and with no device online.
-- **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) open the PR on the server. An agent can only open PRs for its own thread's repository. Who the PR is from follows [PR identity](#pr-identity) below.
-- **Fallback**: for a repository no installation covers, `ton prs create` uses `gh pr create` on the machine it runs on, and lists fall back to `gh` on the project's device. Workspaces that push as the App only allow this on the thread owner's own computer.
+- **Lists**: project, thread and captain pull requests (with check status) and GitHub issues for import are read on the server with your own access. They work while a machine sleeps and with no device online. Someone without access to the repository sees none of it.
+- **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) act on the server with your account. An agent can only open PRs for its own thread's repository.
+- **`gh`**: while you haven't connected an account, `ton prs create` and the lists use `gh` on your own computer. It never answers for anybody else, also when you share that computer.
 
-### PR identity
+### Whose access is used
 
-*Settings → Integrations → GitHub → Pull requests → Agents push as* (admins) decides who agents push and open pull requests as:
+| Work | Uses the account of |
+| --- | --- |
+| A thread | the person who sent the message |
+| A captain, its crew, and their unattended turns | the captain's owner, whoever messages it. People who can message a captain can work in its project repository with the owner's access |
+| A workstream | the member who sent the message; crew keep the member whose message started them |
+| An automation or a timer | the person it runs as, never whoever triggered it |
 
-| Setting | Push | Commit author | Pull request |
-|---|---|---|---|
-| **Automatic** (default) | the App for repositories it covers, otherwise the computer's own git login | the App bot when the App applies | the App bot when the App applies |
-| **GitHub App bot** | always the App; repositories it doesn't cover can't be pushed by agents | `<app>[bot]` | `<app>[bot]` |
-| **Device git login** | each computer's own git and gh login (cloud sandboxes still use the App) | the computer's git user | your GitHub sign-in, else the App |
+If that person disconnects, loses access or leaves the workspace, the run stops with the reason. No other member's account and no App bot stands in.
 
-Nobody has to authorize anything before agents can push: once the App covers a repository, an agent turn's `git push` and `ton prs create` work on devices, local runtimes and cloud sandboxes alike. Connecting your own GitHub account is optional. When you did, commits made for you end with `Co-authored-by: <your login> <id+login@users.noreply.github.com>` (never your sign-in email).
+**On your own computer** git keeps its own login, author and signing. **On a shared computer and in the cloud** commits are authored by the person with their GitHub noreply address, pushes and pull requests go out as them, and no login of that computer applies. Commits made by agents also carry the ton618 co-author line.
 
-How a push gets its token: the turn's environment sets a git credential helper (`ton git-credential`) for `https://github.com/<owner>/<repo>` only. Other repositories and hosts keep the computer's own helpers. Whenever git needs to authenticate over HTTPS for that repository (a push, or a fetch that needs credentials), the helper asks the server for a push-capable credential, authenticating with that turn's own short-lived ton618 token (a local run gets one too; the server never accepts the computer's owner secret, a sign-in session or an API key for this), and the server checks that the turn is still running, that the repository is exactly the thread's project repository (no forks or sibling repositories), and limits how many tokens a turn can mint per minute. It then returns an installation token for that one repository that lasts at most an hour, with `contents`, `pull_requests` and `issues` (write) plus `metadata`, `checks` and `statuses` (read) and nothing else (never `workflows`, `administration`, `actions` or `members`). The token is handed to git on stdout only. Explicit read requests receive only read permissions: those same six at read level. Side threads receive no push helper, and the server refuses their write requests. A token is never stored on the computer, written to `.git/config` or a keychain, or printed in the transcript. A checkout whose origin uses SSH pushes over https through the same helper.
+How a push gets its token there: git asks the server at every operation (`ton git-credential` on a shared computer, the daemon in the cloud), authenticated with that turn's own short-lived ton618 token. The server checks that the turn is running and that the repository is exactly the thread's project repository, and returns that person's access narrowed to this one repository: `contents`, `pull_requests` and `issues` (write) plus `metadata`, `checks` and `statuses` (read), nothing else. Side threads get read access only. The token is handed to git on stdout, never stored on the computer, written to `.git/config` or a keychain, or printed. Because git asks again each time, long turns keep working when a token expires.
 
-A computer whose `ton` CLI is too old to act as that helper keeps its own git login under **Automatic** (run `ton update`). Under **GitHub App bot** its pushes fail until it is updated.
+When GitHub no longer accepts a token, the same person gets a new one and the clone, fetch or push that ton618 runs is tried once more. An agent is told to do the same with its own pushes. If GitHub refuses again, the message says to reconnect or where the App is missing. If the person connects another GitHub account while something runs as the old one, that request stops with "your GitHub account changed, try again".
 
-The host's `gh` login is used only on the thread owner's own personal computer, for a turn the owner sent, when the App doesn't cover the repository. Cloud sandboxes, shared devices, another member's turns and unattended runs (automations, wake-ups, flows) never use it. GitLab and self-hosted git hosts are unchanged.
+Pushing to a public repository can need the App on the account that owns it. Cloning it never does.
 
-The server handles these API requests with the selected GitHub identity. Official model routes never use your GitHub credentials.
+Pushes that change files in `.github/workflows` are refused by GitHub, because ton618 doesn't ask for that permission: a pushed workflow can read the repository's Actions secrets. Push those files yourself.
+
+Official model routes never use your GitHub credentials.
 
 ## Issue and PR mentions
 
-A **GitHub trigger** polls repositories through a device's `gh` login (optional; moving it onto the app is planned) and routes issues, pull requests and comments that contain the trigger word (default `@ton618`) to a captain. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
+A **GitHub trigger** polls repositories through the `gh` login of the computer the server runs on (single-user servers; servers with sign-in don't poll yet) and routes issues, pull requests and comments that contain the trigger word (default `@ton618`) to a captain. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
 
 | Setting | Meaning |
 | --- | --- |
 | Repositories | `owner/name` list to watch |
 | Trigger word | Default `@ton618` |
-| Allowed logins | Only these GitHub users can trigger it (empty: only the account `gh` is signed in as) |
+| Allowed logins | Optional. Only these GitHub users can trigger it (empty: members who may message the captain) |
 | Poll interval | Default 45 seconds, minimum 15, backing off to 10 minutes on errors |
 | Bot that answers | The captain that answers |
+
+A mention counts only from an active member of the workspace who connected the GitHub account that wrote it, and it acts as that member. On a pull request it goes to the thread that works on its branch, when they may message that thread; otherwise to the captain. The connection says which mention it ignored last, and why.
 
 The captain sees the message as `[via github · conversation <id> · from <login> · <owner/repo#n>]` followed by the text, and answers with a comment:
 
@@ -101,11 +109,9 @@ Replies carry a hidden marker so a captain never answers itself.
 
 ## Credentials for git on machines
 
-In Cloud, `git` and `gh` can request credentials through the daemon. The server checks [grants](/docs/account/security#credential-broker-and-grants) for the repository and action before returning a credential to the tool.
+In the cloud `git` and `gh` ask the server through the sandbox's daemon. The server checks [grants](/docs/account/security#credential-broker-and-grants) for the repository and action, then returns the access of the person the turn works for, for the project's repository only.
 
-Git normally prefers a short-lived GitHub App installation token scoped to that repository for clone, fetch and push. Depending on the grant and available accounts, the broker can fall back to a user credential. For writes through `gh`, it can prefer the thread creator’s sign-in. A user token can carry wider permissions than an installation token.
-
-When you add a GitHub project onto a device instead, the server clones it once with a one-shot installation token handed to `git` on stdin through a throwaway credential helper. It never lands in the remote URL, the device's keychain or `.git/config`.
+When a project is cloned onto a shared computer, the server hands git the same one-repository token on stdin through a throwaway credential helper. It never lands in the remote URL, the computer's keychain or `.git/config`. On your own computer git's own login works too.
 
 ```bash
 ton grants discover github        # connect the GitHub account from `gh auth`

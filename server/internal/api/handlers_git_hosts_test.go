@@ -19,6 +19,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 func TestGitHostAbstractionEndToEnd(t *testing.T) {
@@ -50,6 +51,10 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 	const hostileCanaryTok = "canary-secret-echo-777777"
 
 	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pass, ok := r.BasicAuth(); ok && r.URL.Path == "/team/sub/service.git/info/refs" && (pass == aliceAccountTok || pass == aliceProjectTok) {
+			gitRefsAnswer(w)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		tok := r.Header.Get("PRIVATE-TOKEN")
 		if tok == "" {
@@ -251,7 +256,7 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 	if len(aliceGLPRs.PullRequests) != 1 || aliceGLPRs.PullRequests[0].Number != 9 {
 		t.Fatalf("expected alice to see private gitlab.com MR #9, got %+v", aliceGLPRs)
 	}
-	// Bob (no token, shareCreatorGitToken=false) calls WITHOUT refresh=1 -> MUST NOT see Alice's cached private MR!
+	// Bob (no token) calls WITHOUT refresh=1 -> MUST NOT see Alice's cached private MR!
 	rec = do("GET", "/api/projects/"+glProj.ID+"/prs", "", bobSession, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("bob list gitlab.com MRs (cache isolation): %d %s", rec.Code, rec.Body)
@@ -262,8 +267,8 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatalf("shared MR cache leaked Alice's private gitlab.com MRs to Bob: %+v", bobGLPRs.PullRequests)
 	}
 
-	// Bob (no token) also CANNOT list private MRs on code.example.org while ShareCreatorGitToken is false,
-	// CANNOT flip ShareCreatorGitToken himself, and can NEVER write/create MRs using Alice's token.
+	// Bob (no token) also CANNOT list private MRs on code.example.org, and can NEVER create MRs
+	// using Alice's token.
 	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSession, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list project MRs as bob: %d %s", rec.Code, rec.Body)
@@ -271,11 +276,7 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 	var bobPRList protocol.ProjectPullRequestsResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &bobPRList)
 	if len(bobPRList.PullRequests) != 0 {
-		t.Fatalf("bob must not read MRs via Alice's unshared token, got %+v", bobPRList.PullRequests)
-	}
-	rec = do("PATCH", "/api/projects/"+proj.ID, `{"shareCreatorGitToken":true}`, bobSession, "")
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("bob enabling shareCreatorGitToken = %d %s, want 403", rec.Code, rec.Body)
+		t.Fatalf("bob must not read MRs via Alice's token, got %+v", bobPRList.PullRequests)
 	}
 	rec = do("POST", "/api/git-hosts/pulls", `{"projectId":"`+proj.ID+`","head":"feat/new","base":"develop","title":"Bob MR","draft":true}`, bobSession, "")
 	if rec.Code != http.StatusUnprocessableEntity && rec.Code != http.StatusConflict {
@@ -287,23 +288,17 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatalf("bob write on gitlab.com must require Bob's own token: got %d %s", rec.Code, rec.Body)
 	}
 
-	// Alice explicitly opts the project into read-only creator token sharing: Bob can now list MRs,
-	// but STILL cannot mutate/create MRs as Alice!
+	// Sharing a project's token no longer exists (TON-371): asking for it, or having it on from
+	// before, gives Bob nothing.
 	rec = do("PATCH", "/api/projects/"+proj.ID, `{"shareCreatorGitToken":true}`, aliceSession, "")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("alice enable shareCreatorGitToken: %d %s", rec.Code, rec.Body)
+		t.Fatalf("an older client's request must still be accepted: %d %s", rec.Code, rec.Body)
 	}
+	mustExecAPI(t, store, `UPDATE projects SET share_creator_git_token = TRUE WHERE id = $1`, proj.ID)
 	rec = do("GET", "/api/projects/"+proj.ID+"/prs?refresh=1", "", bobSession, "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("bob list MRs after opt-in: %d %s", rec.Code, rec.Body)
-	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &bobPRList)
-	if len(bobPRList.PullRequests) != 1 || bobPRList.PullRequests[0].Number != 9 || bobPRList.PullRequests[0].Kind != "mr" || bobPRList.PullRequests[0].ChecksState != "passing" {
-		t.Fatalf("unexpected project MRs after opt-in: %+v", bobPRList)
-	}
-	rec = do("POST", "/api/git-hosts/pulls", `{"projectId":"`+proj.ID+`","head":"feat/new","base":"develop","title":"Bob MR after opt-in"}`, bobSession, "")
-	if rec.Code != http.StatusUnprocessableEntity && rec.Code != http.StatusConflict {
-		t.Fatalf("bob write must STILL require Bob's own token even after read sharing opt-in: got %d %s", rec.Code, rec.Body)
+	if len(bobPRList.PullRequests) != 0 {
+		t.Fatalf("bob reads MRs with Alice's token: %+v", bobPRList)
 	}
 
 	// Alice creates a Draft MR using her own token.
@@ -363,15 +358,24 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 	})
 	sbIdentity := node.NodeIdentity{WorkspaceID: ws, NodeID: "sb-" + sbID, Kind: "sandbox", MachineID: sbID}
 
-	// 9a. High 4: Account-wide PAT (allowSandbox=false) MUST be refused in cloud sandboxes & cloneAuthForProject.
+	// 9a. High 4: Account-wide PAT (allowSandbox=false) MUST be refused in cloud sandboxes, for the broker as for the clone.
 	if _, err := s.brokerCredential(sbIdentity, node.CredentialRequestPayload{
 		Protocol: "https", Host: "code.example.org", Path: "team/sub/service.git", ThreadID: aliceThread.ID, Action: "read",
-	}); err == nil || !strings.Contains(err.Error(), "not enabled for cloud sandboxes") {
+	}); err == nil || !strings.Contains(err.Error(), "may only be used on their own computer") {
 		t.Fatalf("account-wide token must be refused in sandbox, got %v", err)
 	}
-	proj.ShareCreatorGitToken = true
-	if cauth := s.cloneAuthForProject(ctx, ws, proj); cauth.Token != "" {
-		t.Fatalf("cloneAuthForProject must not return account-wide non-sandbox token: %+v", cauth)
+	clone := func(repoURL string) turn.GitAccess {
+		t.Helper()
+		p := proj
+		p.RepoURL = repoURL
+		a, err := s.turnGitAccess(ctx, turn.GitAccessInput{WorkspaceID: ws, PersonID: aliceID, Target: cloudTarget, Project: p, Credential: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	if a := clone(proj.RepoURL); a.Token != "" || a.Usable || a.Message == "" {
+		t.Fatalf("the clone got an account-wide token: %+v", a)
 	}
 
 	// 9b. Alice replaces with a single-project GitLab Project Access Token (bot=true, project_55_bot_abc) -> auto allowSandbox=true!
@@ -384,11 +388,9 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 		t.Fatalf("expected project-scoped GitLab bot token to auto-enable allowSandbox")
 	}
 
-	// cloneAuthForProject now returns canonical HTTPS CloneURL even when project stored an SSH URL.
-	sshProj := proj
-	sshProj.RepoURL = "git@code.example.org:team/sub/service.git"
-	if cauth := s.cloneAuthForProject(ctx, ws, sshProj); cauth.State != "ok" || cauth.Username != "oauth2" || cauth.CloneURL != "https://code.example.org/team/sub/service.git" {
-		t.Fatalf("cloneAuthForProject(ssh, project-scoped) = %+v", cauth)
+	// The clone goes over https with the token even when the project stores an SSH URL.
+	if a := clone("git@code.example.org:team/sub/service.git"); !a.Usable || a.Username != "oauth2" || a.Token != aliceProjectTok || a.CloneURL != "https://code.example.org/team/sub/service.git" {
+		t.Fatalf("clone of an ssh address = %+v", a)
 	}
 
 	// 9c. High 2: Side threads MUST be rejected for Action:"write" AND Action:"" (fail closed);
@@ -452,8 +454,8 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 }
 
 // Medium 1 regression: user_git_host_tokens is global per user across workspaces; replacing or
-// deleting a user's token in workspace A must immediately invalidate private MR cache entries
-// served to teammates in workspace B (both via token-version keying and cross-workspace sweep).
+// deleting a user's token in workspace A must immediately change what they see in workspace B
+// (both via token-version keying and cross-workspace sweep). A teammate never sees any of it.
 func TestGitHostMultiWorkspaceTokenCacheInvalidation(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()
@@ -537,7 +539,7 @@ func TestGitHostMultiWorkspaceTokenCacheInvalidation(t *testing.T) {
 		return rec
 	}
 
-	// 1. Alice saves tokV1 in wsA, then creates a shared project in wsB.
+	// 1. Alice saves tokV1 in wsA, then creates a project in wsB.
 	rec := do("POST", "/api/git-hosts/tokens", `{"host":"gitlab.com","hostKind":"gitlab","tokenKind":"pat","token":"`+tokV1+`"}`, aliceSessA)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("save tokV1: %d %s", rec.Code, rec.Body)
@@ -547,41 +549,44 @@ func TestGitHostMultiWorkspaceTokenCacheInvalidation(t *testing.T) {
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &saved)
 
-	rec = do("POST", "/api/projects", `{"name":"mwrepo","targetId":"cloud","repoUrl":"https://gitlab.com/team/mwrepo.git","clone":true,"shareCreatorGitToken":true}`, aliceSessB)
+	rec = do("POST", "/api/projects", `{"name":"mwrepo","targetId":"cloud","repoUrl":"https://gitlab.com/team/mwrepo.git","clone":true}`, aliceSessB)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create project in wsB: %d %s", rec.Code, rec.Body)
 	}
 	var proj protocol.Project
 	_ = json.Unmarshal(rec.Body.Bytes(), &proj)
 
-	// 2. Bob in wsB warms the MR cache with tokV1 -> sees MR #9.
-	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSessB)
+	// 2. Alice warms wsB's MR cache with tokV1 -> sees MR #9.
+	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", aliceSessB)
 	var list protocol.ProjectPullRequestsResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if len(list.PullRequests) != 1 || list.PullRequests[0].Number != 9 {
 		t.Fatalf("expected MR #9 from tokV1, got %+v", list.PullRequests)
 	}
+	if rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSessB); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "MR from") {
+		t.Fatalf("bob sees alice's cached private MRs: %d %s", rec.Code, rec.Body)
+	}
 
 	// 3. Alice replaces her global gitlab.com token with tokV2 while acting in wsA.
-	//    Bob in wsB (WITHOUT refresh=1) MUST immediately see MR #42, not stale cached MR #9!
+	//    In wsB (WITHOUT refresh=1) she MUST immediately see MR #42, not stale cached MR #9!
 	rec = do("POST", "/api/git-hosts/tokens", `{"host":"gitlab.com","hostKind":"gitlab","tokenKind":"pat","token":"`+tokV2+`"}`, aliceSessA)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("replace with tokV2 in wsA: %d %s", rec.Code, rec.Body)
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &saved)
-	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSessB)
+	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", aliceSessB)
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if len(list.PullRequests) != 1 || list.PullRequests[0].Number != 42 {
 		t.Fatalf("expected wsB cache invalidation on wsA token replace -> MR #42, got %+v", list.PullRequests)
 	}
 
 	// 4. Alice deletes her global gitlab.com token while acting in wsA.
-	//    Bob in wsB (WITHOUT refresh=1) MUST immediately see empty [], not stale cached MR #42!
+	//    In wsB (WITHOUT refresh=1) she MUST immediately see empty [], not stale cached MR #42!
 	rec = do("DELETE", "/api/git-hosts/tokens/"+saved.Token.ID, "", aliceSessA)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete token in wsA: %d %s", rec.Code, rec.Body)
 	}
-	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", bobSessB)
+	rec = do("GET", "/api/projects/"+proj.ID+"/prs", "", aliceSessB)
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if len(list.PullRequests) != 0 {
 		t.Fatalf("expected wsB cache invalidation on wsA token delete -> [], got %+v", list.PullRequests)

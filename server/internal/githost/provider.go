@@ -6,63 +6,18 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 )
 
-// AuthContext names who is performing an operation so each provider can resolve the right
-// credential:
-//   - GitHub uses the workspace's GitHub App installation (read/push) and ActingUserID (PR writes).
-//   - GitLab / self-hosted GitLab-compatible hosts resolve a sealed per-user token from
-//     ProjectCreatorUserID and/or ActingUserID (see TokenResolutionOrder).
+// AuthContext names the person an operation is for. Every provider uses that person's own
+// account and nobody else's (TON-371).
 type AuthContext struct {
-	WorkspaceID          string
-	ActingUserID         string
-	ProjectCreatorUserID string
-	// Write requests write-scoped credentials (push, MR create/merge/update).
-	// Write operations NEVER borrow another user's personal token; they require ActingUserID's own token.
+	WorkspaceID  string
+	ActingUserID string
+	// Write requests write-scoped credentials (push, PR/MR create, merge, update).
 	Write bool
-	// AllowCreatorFallback permits falling back to ProjectCreatorUserID for read-only operations
-	// (clones, fetches, MR listing) when the project creator explicitly enabled token sharing
-	// (projects.share_creator_git_token) or in single-user local mode. Ignored when Write is true
-	// and ActingUserID is set.
-	AllowCreatorFallback bool
-	// ForSandbox indicates the minted credential will enter an untrusted cloud sandbox/machine.
-	// Account-wide personal tokens (allow_sandbox=false) are refused with ErrSandboxTokenNotAllowed.
+	// ForSandbox: the credential goes to a computer that isn't the person's own. Account-wide
+	// tokens (allow_sandbox=false) are refused with ErrSandboxTokenNotAllowed.
 	ForSandbox bool
-	// AllowAnonymous permits unauthenticated reads for public repositories (e.g. gitlab.com public repos).
+	// AllowAnonymous permits unauthenticated reads of public repositories.
 	AllowAnonymous bool
-}
-
-// CandidateUserIDs returns the ordered list of user IDs eligible to supply a per-user git host token.
-//   - Writes (MR create/merge/update, git push): strictly ActingUserID when present (never borrows
-//     another workspace member's personal token).
-//   - Reads (clones, fetches, MR listing): ActingUserID first, then ProjectCreatorUserID only when
-//     AllowCreatorFallback is explicitly enabled by the project creator.
-func (a AuthContext) CandidateUserIDs() []string {
-	var order []string
-	add := func(id string) {
-		if id == "" {
-			return
-		}
-		for _, prev := range order {
-			if prev == id {
-				return
-			}
-		}
-		order = append(order, id)
-	}
-	if a.Write {
-		if a.ActingUserID != "" {
-			add(a.ActingUserID)
-			return order
-		}
-		if a.AllowCreatorFallback {
-			add(a.ProjectCreatorUserID)
-		}
-		return order
-	}
-	add(a.ActingUserID)
-	if a.AllowCreatorFallback {
-		add(a.ProjectCreatorUserID)
-	}
-	return order
 }
 
 // ListCROptions filters ListChangeRequests.

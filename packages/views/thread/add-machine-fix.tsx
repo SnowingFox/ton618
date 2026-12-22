@@ -2,7 +2,7 @@ import * as React from "react";
 import { useAddProjectLocation, useProject, useRetryCheckout, type Thread } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { NewProjectDialog } from "../projects/new-project-dialog";
-import { SetupFixAction } from "./setup-environment-block";
+import { CheckoutFixAction } from "./checkout-fix-button";
 
 /** Whether adding the project to addedTargetId lets a thread on threadTargetId start. */
 export function retriesAfterAdding(threadTargetId: string, addedTargetId: string): boolean {
@@ -30,7 +30,7 @@ export function AddMachineFix({
   targetId.current = thread.targetId;
   return (
     <>
-      <SetupFixAction
+      <CheckoutFixAction
         label={label}
         onClick={() => setOpen(true)}
         pending={!project.data || retry.isPending}

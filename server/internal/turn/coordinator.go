@@ -50,14 +50,13 @@ type Coordinator struct {
 	onThreadSnapshot      func(thread protocol.Thread)
 	peers                 PeerProxy
 	tonProbe              tonCLIProbe
-	gitCredProbe          gitCredentialProbe      // TON-348: the runtime's ton can serve as the git helper
+	gitHelper             gitHelperCheck
 	cliBundle             cliBundleSource         // the server's `ton` CLI for agents (SetCLIBundlePath)
 	cliSync               cliSyncer               // per machine: which CLI bundle is installed
 	runtimeCLI            runtimeCLIs             // TON-370: `ton` for agents on personal computers
 	checkouts             projectCheckouts        // per foreign target: where a project's repo is checked out
-	cloneTokens           CloneTokenSource        // GitHub App tokens for device/machine clones (optional)
-	projectCloneTokens    ProjectCloneTokenSource // project-aware clone tokens (GitHub App + GitLab/self-hosted creator tokens)
-	pushIdentity          PushIdentitySource      // TON-348: push/PR through the workspace GitHub App
+	gitAccessSource       GitAccessSource         // the turn's person's own access to its repository (TON-371)
+	pushIdentity          PushIdentitySource      // whose identity git uses (TON-371)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
 	crewWakeForward       func(botID, message string, source *protocol.MessageSource)

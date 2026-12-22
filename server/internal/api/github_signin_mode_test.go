@@ -69,7 +69,7 @@ func TestGitHubSignInOffKeepsTheAppButNotSignIn(t *testing.T) {
 	}
 
 	// No other path admits or provisions a GitHub identity either (shared provisioning).
-	if _, err := f.srv.admitGitHubUser(context.Background(), githubapp.GitHubUser{ID: 4402, Login: "direct", Email: "direct@example.com"}, "ghu_direct", true); err != errGitHubSignInOff {
+	if _, err := f.srv.admitGitHubUser(context.Background(), githubapp.GitHubUser{ID: 4402, Login: "direct", Email: "direct@example.com"}, nil, true); err != errGitHubSignInOff {
 		t.Fatalf("admitGitHubUser with sign-in off: %v", err)
 	}
 	if _, _, err := f.srv.findOrProvisionUserByIdentity(context.Background(), "github", "4403", "prov@example.com", "P", "", true, nil, "prov"); err != errGitHubSignInOff {
@@ -119,8 +119,8 @@ func TestGitHubSignInOffIntegrationLinkingStillWorks(t *testing.T) {
 	if tok, err := f.store.GetUserGitHubToken(context.Background(), f.userOf(f.alice)); err != nil || tok.GitHubLogin != "alice-gh" {
 		t.Fatalf("alice's GitHub token: %+v %v", tok, err)
 	}
-	if got := f.linked(f.wsA); len(got) != 1 || got[0] != f.instAlice {
-		t.Fatalf("linked = %v", got)
+	if got := f.sees(f.alice); len(got) != 1 || got[0] != f.instAlice {
+		t.Fatalf("alice sees %v", got)
 	}
 	// The connect callback still demands the starter's session: it is not a way to sign in.
 	state, challenge, ab2 := f.connect(f.bob)

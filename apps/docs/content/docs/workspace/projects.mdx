@@ -24,15 +24,15 @@ Paste an HTTPS clone URL from GitHub, GitLab or a self-hosted Git host, such as 
 
 ### Git host tokens
 
-For GitLab or self-hosted Git, select the [workspace](/docs/account/teams#workspace-settings) in Settings and open **Integrations → GitLab & Self-Hosted Git**. Save an HTTPS token for the host. The server encrypts it per user. A successful repository check alone does not grant Cloud access.
+For GitLab or self-hosted Git, open **Settings → Account → Integrations → GitLab** and connect the host with an access token. It is yours alone: the server encrypts it, never shows it again, and no other member's work uses it. The page shows the account, what the token can do, and when it expires.
 
-Enable **Allow in cloud machines** to let Cloud Git operations use a personal token. Account-wide tokens default to off. A verified GitLab project access token can be enabled automatically when no explicit choice is supplied. Check the saved entry for **Cloud machines**.
+Turn on **Use in the cloud and on shared computers** to let threads there use it. It is off by default, because the token opens everything it can reach, not one repository. A verified GitLab project access token can be enabled automatically when no explicit choice is supplied.
 
-The broker checks the project URL before returning the saved token. The token retains its original permissions and expiry, so prefer one limited to the repository and actions you need. Pushes require the acting user’s own token. In a multi-user workspace, reads can fall back to the project creator’s token only when the project allows sharing and that token is enabled for Cloud.
+The broker checks the project URL before returning the saved token. The token keeps its original permissions and expiry, so prefer one limited to the repository and actions you need.
 
 ### GitHub repository
 
-Choose **GitHub repository** to browse repositories the [GitHub App](/docs/integrations/github#the-github-app) can access. Search by name and check the suggested branch and project name. **Connect GitHub** authorizes the app. If a repository is missing, choose **Add repositories on GitHub** to grant access.
+Choose **GitHub repository** to browse the repositories your [connected GitHub account](/docs/integrations/github#connecting-your-account-and-repositories) can use. Search by name and check the suggested branch and project name. **Connect GitHub** connects your account. If a repository is missing, choose **Add repositories on GitHub** to grant access.
 
 For a Cloud project, the app can show the README, commits, files, pull requests and GitHub issues without a device online. The sandbox checks out the code under `/workspace/<name>` when a thread runs. See [Where repositories are cloned](#where-repositories-are-cloned) for device checkouts.
 

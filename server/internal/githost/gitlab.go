@@ -97,32 +97,32 @@ func (g *GitLabProvider) httpClient(host string) *http.Client {
 	return g.policy.NewHTTPClientWithTransport(targetHost, g.timeout, tr)
 }
 
-// resolveToken resolves the first usable sealed token for host from auth.CandidateUserIDs().
+// resolveToken resolves the acting person's usable sealed token for host.
 // Returns (row, true, nil) when found; (zero, false, nil) when none exists; non-nil error only
 // when stored secrets cannot be opened or another store failure happens.
 func (g *GitLabProvider) resolveToken(ctx context.Context, host string, auth AuthContext) (db.GitHostTokenRow, bool, error) {
 	if g.store == nil {
 		return db.GitHostTokenRow{}, false, nil
 	}
-	for _, uid := range auth.CandidateUserIDs() {
+	if uid := auth.ActingUserID; uid != "" {
 		row, err := g.store.GetUserGitHostToken(ctx, uid, host)
 		if errors.Is(err, db.ErrNotFound) {
-			continue
+			return db.GitHostTokenRow{}, false, nil
 		}
 		if err != nil {
 			return db.GitHostTokenRow{}, false, err
 		}
 		if strings.TrimSpace(row.AccessToken) == "" {
-			continue
+			return db.GitHostTokenRow{}, false, nil
 		}
 		// M2b: a credential explicitly saved for plain HTTPS Git transport must NEVER be sent to
 		// GitLab REST API v4 endpoints.
 		if HostKind(row.HostKind) == HostGeneric {
-			continue
+			return db.GitHostTokenRow{}, false, nil
 		}
-		// Skip a token known to be expired unless no other candidate exists.
+		// Skip a token known to be expired.
 		if row.ExpiresAt != nil && time.Now().UTC().After(*row.ExpiresAt) {
-			continue
+			return db.GitHostTokenRow{}, false, nil
 		}
 		return row, true, nil
 	}

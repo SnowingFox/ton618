@@ -144,7 +144,7 @@ Folders you chose for a project stay where they are, and a project already check
 - **Shared** devices are usable by everyone in the workspace. Only admins can share a device.
 - Removing someone from the workspace revokes the devices they added there.
 
-On a paired device, ordinary Git operations use the device’s own `git` and `gh` logins. For an initial clone, ton618 can supply a read-only [GitHub App token](/docs/integrations/github#credentials-for-git-on-machines) or your saved HTTPS token for the Git host. Device tokens expire after 30 days without a connection; pair again to reconnect.
+On your own device, Git keeps using the device’s `git` and `gh` logins. On a device somebody shared, those logins never apply to your threads: Git uses [your own connected account](/docs/integrations/github#whose-access-is-used), for the project’s repository only. Device tokens expire after 30 days without a connection; pair again to reconnect.
 
 The desktop app adds its own computer when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it. Its Claude Code and Codex logins are found, not used, until you connect them.
 

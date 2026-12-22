@@ -38,6 +38,17 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
   {
+    slug: "account-integrations",
+    path: "/settings/account/integrations",
+    group: "preferences",
+    title: "Integrations",
+    description: "Your own GitHub and GitLab accounts. Agents working for you clone, push and open pull requests with them.",
+    rows: [
+      { title: "GitHub", path: "/settings/account/integrations/github", keywords: ["github", "repos", "repositories", "install", "app", "account", "pull request", "connect", "oauth", "reconnect", "disconnect"] },
+      { title: "GitLab", path: "/settings/account/integrations/gitlab", keywords: ["gitlab", "self-hosted", "git hosts", "merge request", "mr", "pat", "personal access token", "oauth", "expiry"] },
+    ],
+  },
+  {
     slug: "general",
     path: "/settings/general",
     group: "preferences",
@@ -71,12 +82,10 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     path: "/settings/integrations",
     group: "workspace",
     title: "Integrations",
-    description: "Connected accounts and workspaces: GitHub and Lark / Feishu.",
+    description: "Lark / Feishu, shared by the workspace.",
     rows: [
-      { title: "GitHub", path: "/settings/integrations/github", keywords: ["github", "repos", "repositories", "install", "app", "account", "pull request", "connect", "oauth"] },
-      { title: "GitLab & Self-Hosted Git", path: "/settings/integrations/git-hosts", keywords: ["gitlab", "self-hosted", "git hosts", "merge request", "mr", "pat", "personal access token", "oauth"] },
       { title: "Lark / Feishu", path: "/settings/integrations/lark", keywords: ["lark", "feishu", "飞书", "chat", "bot", "qr", "scan", "create bot", "app id", "app secret", "access", "long connection", "connectors"] },
-      { title: "GitHub issue & PR triggers", path: "/settings/integrations/github", keywords: ["issues", "pull request", "pr", "comments", "trigger", "@ton618", "connector"] },
+      { title: "GitHub issue & PR triggers", path: "/settings/integrations/lark", keywords: ["issues", "pull request", "pr", "comments", "trigger", "@ton618", "connector"] },
     ],
   },
   {
@@ -236,8 +245,11 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
 const ALIASES: Readonly<Record<string, string>> = {
   "/settings/devboxes": "/settings/machines",
   "/settings/connectors": "/settings/integrations/lark",
-  "/settings/github": "/settings/integrations/github",
-  "/settings/github-app": "/settings/integrations/github",
+  "/settings/github": "/settings/account/integrations/github",
+  "/settings/github-app": "/settings/account/integrations/github",
+  // GitHub and GitLab became personal (TON-371); older links and GitHub App setup URLs keep working.
+  "/settings/integrations/github": "/settings/account/integrations/github",
+  "/settings/integrations/git-hosts": "/settings/account/integrations/gitlab",
 };
 
 /** Rewrite only the pathname. Keep raw encoding, repeated parameters and anchors intact. */
@@ -250,8 +262,10 @@ export function legacySettingsRedirect({ pathname, search, hash }: Pick<URL, "pa
 export function activeSettingsPage(pathname: string): SettingsPageEntry | undefined {
   const path = pathname.replace(/\/+$/, "").toLowerCase();
   // The callback must execute in place, even though it highlights Integrations.
-  const target = path === "/settings/github-app/callback" ? "/settings/integrations/github" : ALIASES[path] ?? path;
-  return SETTINGS_PAGES.find((page) => target === page.path || target.startsWith(`${page.path}/`));
+  const target = path === "/settings/github-app/callback" ? "/settings/account/integrations/github" : ALIASES[path] ?? path;
+  // The longest match wins: /settings/account/integrations is its own page, not part of Account.
+  return SETTINGS_PAGES.filter((page) => target === page.path || target.startsWith(`${page.path}/`))
+    .sort((a, b) => b.path.length - a.path.length)[0];
 }
 
 export function settingsScope(pathname: string, indexScope?: string | null): SettingsScope {

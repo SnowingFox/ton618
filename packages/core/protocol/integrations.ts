@@ -28,16 +28,25 @@ export interface GitHubIntegrationInstallation {
   accountType: "User" | "Organization" | (string & {});
   avatarUrl?: string;
   repositorySelection: "all" | "selected" | (string & {});
-  /** Selected repositories (0 when the installation covers all repositories). */
+  /** Repositories both the person and the app reach there. */
   repositoryCount: number;
   suspended: boolean;
   suspendedAt?: string;
   /** GitHub page where an account admin changes the installation's repositories. */
   manageUrl: string;
-  linked: boolean;
-  updatedAt: string;
+  /** Permissions the app asks for that an owner of the account hasn't accepted yet. */
+  pendingPermissions?: string[];
 }
 
+/** An organization the person asked to install the app on, waiting for one of its owners. */
+export interface GitHubInstallRequest {
+  account: string;
+  accountType: string;
+  accountId: number;
+  requestedAt: string;
+}
+
+/** GET /api/integrations/github: everything here is what the caller's own account sees (TON-371). */
 export interface GitHubIntegration {
   appConfigured: boolean;
   /** env: the deployment's own app; manifest: registered from TON 618 (self-hosting). */
@@ -47,14 +56,20 @@ export interface GitHubIntegration {
   installUrl?: string;
   account: GitHubIntegrationAccount | null;
   installations: GitHubIntegrationInstallation[];
+  /** The account is connected, but GitHub couldn't be asked where the app is installed. */
+  installationsError?: string;
+  /** Missing on servers from before TON-371. */
+  installRequests?: GitHubInstallRequest[];
+  /** The workspace worked through the shared app before: members connect their own account once. */
+  workspaceUsedApp?: boolean;
   needsUserAuth: boolean;
-  /** Owner/admin: may unlink installations and register a self-host app. */
+  /** Owner/admin: may register a self-host app. */
   canManage: boolean;
   configProblem?: string;
 }
 
 export interface ConnectGitHubIntegrationInput {
-  /** Site-relative path to come back to (default /settings/integrations/github). */
+  /** Site-relative path to come back to (default /settings/account/integrations/github). */
   returnTo?: string;
   /** "connect" forces the account authorization (Reconnect); default picks install when connected. */
   intent?: "connect" | "install";

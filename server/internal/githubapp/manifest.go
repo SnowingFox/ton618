@@ -135,7 +135,7 @@ func BuildManifest(in ManifestInput, webBase, suffix string) (ManifestForm, erro
 		Name:                  name,
 		URL:                   base,
 		Description:           "ton618 cloud agents: sign in with GitHub and let agents clone, push and open pull requests on the repositories you choose.",
-		HookAttributes:        HookAttributes{URL: base + "/api/github-app/webhook", Active: false},
+		HookAttributes:        HookAttributes{URL: base + "/api/webhooks/github", Active: false},
 		RedirectURL:           base + ManifestCallbackPath,
 		CallbackURLs:          []string{base + OAuthCallbackPath},
 		SetupURL:              base + SetupPath,

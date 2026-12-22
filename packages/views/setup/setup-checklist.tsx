@@ -97,6 +97,27 @@ export function SetupChecklist({
   );
 }
 
+/** The one step for people whose workspace used a shared GitHub connection before (TON-371). */
+export function ConnectOwnGitHubCard({ onConnect, onClose }: { onConnect: () => void; onClose: () => void }): React.JSX.Element {
+  return (
+    <section data-slot="connect-own-github" aria-label="Connect your GitHub" className={cn(CARD_CLASS, "flex flex-col gap-2 px-3 pt-2.5 pb-3")}>
+      <div className="flex h-6 items-center justify-between gap-2">
+        <h2 className="truncate text-label font-medium text-foreground">Connect your GitHub</h2>
+        <Button variant="ghost" size="icon-xs" aria-label="Close Connect your GitHub" className="-mr-1" onClick={onClose}>
+          <X className="size-3.5 text-muted-foreground-2" />
+        </Button>
+      </div>
+      <p className="text-caption text-muted-foreground-2">
+        Agents now use your own GitHub account, not a shared one. Until you connect it they can only clone public
+        repositories.
+      </p>
+      <Button type="button" variant="primary" size="sm" className="mt-0.5 w-full" onClick={onConnect}>
+        Connect GitHub
+      </Button>
+    </section>
+  );
+}
+
 /** What each step's action does (the card's one action). */
 export function useSetupActions(): {
   run: (step: SetupStepId) => void;
@@ -121,7 +142,7 @@ export function useSetupActions(): {
                   window.location.assign(url);
                 }
               },
-              onError: () => nav.push("/settings/integrations/github"),
+              onError: () => nav.push("/settings/account/integrations/github"),
             },
           );
           return;
@@ -164,13 +185,20 @@ export function SidebarSetupCard({ className }: { className?: string }): React.J
   }, [dismissed]);
 
   const { progress } = setup;
+  const ownGitHub = !forced && dismissed.loaded && setup.needsOwnGitHub && !dismissed.isDismissed("connect-github");
   const show =
+    !ownGitHub &&
     progress.ready &&
     dismissed.loaded &&
     (forced || (!progress.complete && !dismissed.isDismissed("finish-setup")));
 
   return (
     <>
+      {ownGitHub && (
+        <div className={cn("glass-rise-in px-2 pb-2", className)}>
+          <ConnectOwnGitHubCard onConnect={() => actions.run("github")} onClose={() => dismissed.dismiss("connect-github")} />
+        </div>
+      )}
       {show && (
         <div className={cn("glass-rise-in px-2 pb-2", className)} data-slot="sidebar-setup-card">
           <SetupChecklist

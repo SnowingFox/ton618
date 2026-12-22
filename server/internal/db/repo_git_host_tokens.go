@@ -251,6 +251,15 @@ func (d *DB) DeleteUserGitHostToken(ctx context.Context, userID, id string) erro
 	return nil
 }
 
+// SetUserGitHostTokenAllowSandbox lets a user's own token be used in the cloud and on shared
+// computers, or stops that (ErrNotFound when missing or not theirs).
+func (d *DB) SetUserGitHostTokenAllowSandbox(ctx context.Context, userID, id string, allow bool) (GitHostTokenRow, error) {
+	return d.scanGitHostToken(d.pool.QueryRow(ctx, `
+		UPDATE user_git_host_tokens SET allow_sandbox = $3, updated_at = NOW()
+		WHERE id = $1 AND user_id = $2
+		RETURNING `+gitHostTokenSelectCols, strings.TrimSpace(id), strings.TrimSpace(userID), allow), false)
+}
+
 // UpdateUserGitHostTokenVerification updates metadata learned during a live verification call
 // without touching the sealed token bytes.
 func (d *DB) UpdateUserGitHostTokenVerification(ctx context.Context, userID, id, hostKind, login, email string, scopes []string, expiresAt *time.Time, verifiedAt time.Time) (GitHostTokenRow, error) {

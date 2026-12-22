@@ -2,8 +2,8 @@
  * "Finish setting up" (TON-196): the steps a new person still has, derived from real state, never
  * from a stored checklist. Pure so the card, the avatar menu and tests read the same answer.
  *
- *  1. Connect GitHub: a GitHub App installation reaches the workspace (only on servers that have
- *     the app configured; otherwise the step is not offered).
+ *  1. Connect GitHub: their own account is connected and reaches a GitHub App installation (only on
+ *     servers that have the app configured; otherwise the step is not offered).
  *  2. Set up a device: a computer or SSH host the person can use is paired (theirs or shared).
  *  3. Use your subscription: a Magpie route answers, or the person connected a subscription
  *     (Connect, web sign-in or an API key of their own). Magpie stays the only automatic route.
@@ -131,6 +131,16 @@ export function resolveSetupProgress(input: SetupInputs, loaded: { github: boole
     next,
     complete: next === null,
   };
+}
+
+/**
+ * The workspace used one shared GitHub connection before access became personal (TON-371), and this
+ * person hasn't connected their own yet: they get that one step instead of the whole checklist.
+ */
+export function needsOwnGitHub(
+  github: Pick<GitHubIntegration, "appConfigured" | "workspaceUsedApp" | "needsUserAuth"> | null | undefined,
+): boolean {
+  return Boolean(github?.appConfigured && github.workspaceUsedApp && github.needsUserAuth);
 }
 
 /** The Magpie guide's first step (brief §5): no device yet → Desktop/CLI first; else install Magpie. */

@@ -215,6 +215,13 @@ describe("Share control (TON-116, TON-318)", () => {
   });
 
   test("a private thread says so", () => {
+    // A captain works with its owner's Git access, whoever messages it (TON-371).
+    const captain = { ...THREAD, isCaptain: true };
+    const line = "People who can message it can work in its project repository with";
+    expect(render(<ThreadSharePanel thread={captain} />, me("u-ana"))).toContain(`${line} your access.`);
+    expect(render(<ThreadSharePanel thread={captain} />, me("u-ben"))).toContain("Ana Ruiz&#x27;s access.");
+    expect(render(<ThreadSharePanel thread={{ ...captain, captainKind: "workstream" }} />, me("u-ana"))).not.toContain(line);
+    expect(render(<ThreadSharePanel thread={THREAD} />, me("u-ana"))).not.toContain(line);
     const html = render(<ThreadSharePanel thread={{ ...THREAD, visibility: "private" }} />, me("u-ana"));
     expect(html).toContain("Private");
     expect(html).toContain("Only people below can open it");

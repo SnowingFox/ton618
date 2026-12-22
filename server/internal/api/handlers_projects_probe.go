@@ -111,9 +111,9 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Explicit policy (M1): only interactive human sessions or local owner may mint GitHub App
-	// tokens or attach personal saved git host credentials; full-scope user API keys probe
-	// anonymously without touching personal or App secrets.
+	// Explicit policy (M1): only interactive human sessions or local owner may use personal GitHub
+	// access or attach personal saved git host credentials; full-scope user API keys probe
+	// anonymously without touching personal secrets.
 	humanSession := p.Kind == auth.PrincipalLocalOwner || (p.Kind == auth.PrincipalUser && p.APIKeyID == "" && uid != "")
 
 	resp := ProjectGitURLProbeResponse{
@@ -124,7 +124,7 @@ func (s *Server) handleProbeProjectGitURL(w http.ResponseWriter, r *http.Request
 		HTTPSURL: ref.HTTPSURL,
 	}
 
-	// Return SSH guidance BEFORE any credential lookup or GitHub App token mint (M1).
+	// Return SSH guidance BEFORE any credential lookup (M1).
 	if ref.Scheme == "ssh" || ref.Scheme == "scp" {
 		if humanSession && ref.HostKind != githost.HostGitHub && s.db != nil && uid != "" {
 			if row, gerr := s.db.GetUserGitHostToken(r.Context(), uid, ref.Host); gerr == nil &&
@@ -282,9 +282,9 @@ func (s *Server) doSmartHTTPInfoRefs(
 	return client.Do(httpReq)
 }
 
-// verifyGenericGitTokenAgainstRepo validates a candidate generic HTTPS Git token against a target
-// repository's Smart HTTP info/refs endpoint BEFORE overwriting any saved token row (M3).
-func (s *Server) verifyGenericGitTokenAgainstRepo(ctx context.Context, ref githost.RepoRef, username, secret string) error {
+// askRepository asks a host for a repository the way git does (Smart HTTP info/refs), with an HTTPS
+// login or without one ("" = as anybody). A *githost.APIError is the host's answer when it refuses.
+func (s *Server) askRepository(ctx context.Context, ref githost.RepoRef, username, secret string) error {
 	reg := s.gitHostRegistry()
 	if !reg.Policy().AllowsProbePort(ref.Host) {
 		return fmt.Errorf("%w: non-standard port refused", githost.ErrBlockedHost)
@@ -328,19 +328,17 @@ func (s *Server) lookupProbeCredential(
 	if !humanSession {
 		return "", "", false, ""
 	}
-	// M1: mint/attach a GitHub App token ONLY for the exact canonical https://github.com origin
+	// M1: attach a GitHub token ONLY for the exact canonical https://github.com origin
 	// (default port 443; never nondefault ports like github.com:8443).
 	if ref.HostKind == githost.HostGitHub {
 		if ref.Scheme != "https" || ref.Host != "github.com" {
 			return "", "", false, ""
 		}
-		if s.github != nil && s.github.Configured(ctx) {
-			if inst, err := s.github.InstallationForRepo(ctx, wsID, ref.RepoPath); err == nil {
-				if tok, _, terr := s.github.RepoToken(ctx, wsID, ref.RepoPath, false); terr == nil && strings.TrimSpace(tok.Value) != "" {
-					resp.HasSavedToken = true
-					resp.AccountLogin = inst.AccountLogin
-					return "x-access-token", tok.Value, true, githost.HostGitHub
-				}
+		if a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: wsID, PersonID: uid, RepoURL: ref.HTTPSURL}); err == nil {
+			resp.AccountLogin = a.Login
+			if a.State == gitAccessOK {
+				resp.HasSavedToken = true
+				return a.Username, a.Token, true, githost.HostGitHub
 			}
 		}
 		return "", "", false, ""
@@ -387,9 +385,11 @@ func (s *Server) maybeRefineGenericHostKind(ctx context.Context, ref *githost.Re
 // generic HTTPS Git token is never sent to GitLab project APIs (M2b).
 func (s *Server) fallbackProbeDefaultBranch(ctx context.Context, wsID, uid string, humanSession bool, ref githost.RepoRef, hostKind string, savedKind githost.HostKind) string {
 	if hostKind == "github" && humanSession && ref.Scheme == "https" && ref.Host == "github.com" &&
-		s.github != nil && s.appRepoReady(ctx, wsID, ref.RepoPath) {
-		if info, err := s.github.RepoInfo(ctx, wsID, ref.RepoPath); err == nil {
-			return strings.TrimSpace(info.DefaultBranch)
+		s.github != nil {
+		if who, err := s.repoReader(ctx, wsID, uid, ref.RepoPath); err == nil {
+			if info, err := who.RepoInfo(ctx); err == nil {
+				return strings.TrimSpace(info.DefaultBranch)
+			}
 		}
 		return ""
 	}

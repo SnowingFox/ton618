@@ -1,9 +1,6 @@
 package githubapp
 
-import (
-	"context"
-	"strings"
-)
+import "strings"
 
 // Agent push credentials (TON-348): the endpoint behind `ton git-credential` mints with fixed
 // positive lists instead of the shared read policy (ReadPermissions keeps every permission the
@@ -27,25 +24,4 @@ func AgentReadPermissions(app map[string]string) map[string]string {
 		out["contents"] = "read"
 	}
 	return out
-}
-
-// AgentRepoToken mints the one-repository token an agent push (write) or fetch (read) uses:
-// WritePermissions for a write, AgentReadPermissions for a read. db.ErrNotFound when no
-// installation covers the repository.
-func (p *Platform) AgentRepoToken(ctx context.Context, workspaceID, ownerRepo string, write bool) (Token, int64, error) {
-	in, err := p.InstallationForRepo(ctx, workspaceID, ownerRepo)
-	if err != nil {
-		return Token{}, 0, err
-	}
-	_, name, _ := strings.Cut(ownerRepo, "/")
-	a, err := p.loadApp(ctx)
-	if err != nil {
-		return Token{}, 0, err
-	}
-	perms := AgentReadPermissions(p.appPermissions(ctx, a))
-	if write {
-		perms = WritePermissions(p.appPermissions(ctx, a))
-	}
-	t, err := p.InstallationToken(ctx, in.InstallationID, []string{name}, perms)
-	return t, in.InstallationID, err
 }

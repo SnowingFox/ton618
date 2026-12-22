@@ -17,11 +17,11 @@ make dev-web
 In `dev-auth` mode:
 - **Email 6-digit OTP** works out of the box using `TON618_EMAIL_PROVIDER=dev_log` (the 6-digit login code is printed to server stderr). `make dev-auth` sets `TON618_EMAIL_SIGNIN=on` for that; see "Email sign-in" below.
 - **GitHub Sign-In** works via either:
-  1. Platform GitHub App (`ton github-app create` — supports both Sign-In and repo installation tokens), OR
+  1. Platform GitHub App (`ton github-app create` — supports both Sign-In and personal repository access), OR
   2. Standalone GitHub OAuth App (`TON618_GITHUB_CLIENT_ID` + `TON618_GITHUB_CLIENT_SECRET`), callback URL:
      - Local: `http://localhost:5178/api/auth/github/callback`
      - Production: `https://ton618.ai-skills.sh/api/auth/github/callback`
-- **Settings → Integrations → GitHub** (users connect their account and install the app on the repositories they choose) uses the deployment's own GitHub App when these are set, and the manifest-registered app otherwise (self-hosting, owners/admins only):
+- **Settings → Account → Integrations → GitHub** (users connect their account and install the app on the repositories they choose) uses the deployment's own GitHub App when these are set, and the manifest-registered app otherwise (self-hosting, owners/admins only):
   - `TON618_GITHUB_APP_ID`, `TON618_GITHUB_APP_SLUG`, `TON618_GITHUB_APP_CLIENT_ID`, `TON618_GITHUB_APP_CLIENT_SECRET`
   - `TON618_GITHUB_APP_PRIVATE_KEY` (PEM; literal `\n` allowed) or `TON618_GITHUB_APP_PRIVATE_KEY_FILE`
   - `TON618_GITHUB_APP_WEBHOOK_SECRET` (optional): webhook URL `https://<host>/api/webhooks/github`, events *Installation* and *Installation repositories*

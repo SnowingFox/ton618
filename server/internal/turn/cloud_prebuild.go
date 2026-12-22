@@ -42,7 +42,7 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	// The thread's next turn waits for this (the sandbox is still held): keep it short.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	res, err := branchPush(cl.exec, cwd, thread.ID, branch, def).Push(ctx)
+	res, err := pushOnceMore(ctx, branchPush(cl.exec, cwd, thread.ID, branch, def).Push)
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = fmt.Errorf("the checkout is not on %s", branch)
 	}
@@ -53,17 +53,6 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if err != nil {
 		log.Printf("cloud: thread %s: push %s at the end of the turn: %v (request_id=%s)", thread.ID, branch, err, cl.started.Row.RequestID)
 	}
-}
-
-// pushRefusal turns a push that ton618 refused to make into a sandbox.ErrNotPushed.
-func pushRefusal(res cloudsync.PushResult, err error) error {
-	switch {
-	case err == nil && len(res.Refused) > 0:
-		return sandbox.SecretsInCommits(res.Refused)
-	case errors.Is(err, cloudsync.ErrUnchecked):
-		return fmt.Errorf("%w: %w", sandbox.ErrNotPushed, err)
-	}
-	return err
 }
 
 // branchPush is ton618's own push of a thread's branch from its sandbox checkout.
@@ -128,7 +117,11 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	if cwd == "" {
 		return sandbox.SavedWork{Branch: branch}, errors.New("the thread has no checkout in its sandbox")
 	}
-	res, err := branchPush(tgt, cwd, thread.ID, branch, def).SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended")
+	push := branchPush(tgt, cwd, thread.ID, branch, def)
+	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)
+	res, err := pushOnceMore(ctx, func(ctx context.Context) (cloudsync.PushResult, error) {
+		return push.SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended\n\n"+CommitCoAuthorTrailer)
+	})
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = sandbox.ErrProtectedBranch
 	}
@@ -172,8 +165,7 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	path := co.path
 	if err != nil {
 		// The same one-line reason a thread's clone gives ("repository not found", "no access").
-		auth := c.cloneAuth(ctx, job.WorkspaceID, proj.RepoURL)
-		line, _ := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, auth, true)
+		line, _ := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, true)
 		logf(err.Error())
 		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, withRetryNote(line, co.retried))
 		return sandbox.SetupResult{}, fmt.Errorf("clone: %s", line)

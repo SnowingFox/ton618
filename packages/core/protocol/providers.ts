@@ -128,13 +128,13 @@ export interface UserPreferences {
   defaultFastMode: boolean;
   modelGrouping: ModelGroupingMode;
   favorites: FavoriteModelSlot[];
-  /** Sidebar cards this person closed (TON-196): "finish-setup", "magpie-guide". */
+  /** Sidebar cards this person closed (TON-196): "finish-setup", "magpie-guide", "connect-github". */
   dismissedCards?: DismissibleCard[];
   updatedAt?: string;
 }
 
 /** Sidebar cards a person may close; the server keeps only these ids. */
-export type DismissibleCard = "finish-setup" | "magpie-guide";
+export type DismissibleCard = "finish-setup" | "magpie-guide" | "connect-github";
 
 export interface Workspace {
   id: string;
@@ -144,8 +144,6 @@ export interface Workspace {
   defaultThreadVisibility?: "workspace" | "private";
   allowPrivateThreads?: boolean;
   creditsFallback?: "ask_before_credits" | "auto_credits" | "block";
-  /** Who agents push and open PRs as (TON-348): "app" | "device" | "" (auto). */
-  prIdentity?: "" | "app" | "device";
   role?: "owner" | "admin" | "member";
   createdAt: string;
   updatedAt: string;

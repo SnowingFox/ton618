@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -47,6 +48,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.openPending()
 	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (or a person's computer).
 	var machineCLI machineCLIPath
+
+	l.gitTarget = l.tgtCfg
+	ctx = gitperson.With(ctx, GitPerson(ctx, c.store, thread, input.UserID, input.Source))
+	if !c.checkGitAccess(ctx, l, thread, res) {
+		return
+	}
 
 	// Cloud sandbox (TON-203 / TON-217): resolve ownership to the main/root thread, serialize
 	// cold-start/attach setup per owner thread, resume or start the owner's sandbox, inject

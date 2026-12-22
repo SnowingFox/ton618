@@ -290,18 +290,15 @@ export interface CreateGitHubPullResult {
   via: "user" | "app" | (string & {});
 }
 
-/** Who agents push and open pull requests as (workspace setting, TON-348). "" = auto. */
-export type PRIdentitySetting = "" | "app" | "device";
-
-/** GET /api/github/identity: how agents push to one GitHub repository (no secrets). */
+/** GET /api/github/identity: who commits, pushes and opens pull requests for the caller (no secrets). */
 export interface GitHubPushIdentity {
-  setting: PRIdentitySetting;
   repo: string;
-  /** Pushes and PRs go through the workspace GitHub App's short-lived repository token. */
-  useApp: boolean;
-  /** The setting requires the App but no installation covers the repository. */
-  appMissing: boolean;
-  bot?: { login: string; id: number; name: string; email: string };
+  host: string;
+  /** The connected account on the Git host, "" when none is. */
+  login: string;
+  name: string;
+  email: string;
+  connected: boolean;
 }
 
 /** POST /api/github/credential (turn tokens only). `password` is a secret: never print or log it. */
@@ -625,7 +622,14 @@ export interface Thread {
 export type CheckoutPhase = "cloning" | "preparing" | "ready" | "error";
 
 /** One fix action for a failed checkout; the thread shows a single button for it. */
-export type CheckoutFix = "retry" | "connect_github" | "add_repo_access" | "use_cloud" | "add_machine";
+export type CheckoutFix =
+  | "retry"
+  | "connect_github"
+  | "connect_gitlab"
+  | "install_github_app"
+  | "add_repo_access"
+  | "use_cloud"
+  | "add_machine";
 
 /**
  * Lifecycle state of a single step inside the thread's Setup environment block. `skipped`: the
@@ -670,6 +674,8 @@ export interface ThreadCheckoutStatus {
   /** One line: "Couldn't clone acme/web: permission denied". */
   error?: string;
   fix?: CheckoutFix;
+  /** Whose Git account the fix is about (TON-371): only they can do it, others get Retry. */
+  fixUserId?: string;
   startedAt?: string;
   updatedAt?: string;
   elapsedMs?: number;

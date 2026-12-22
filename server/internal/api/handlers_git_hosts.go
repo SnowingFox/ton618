@@ -25,6 +25,7 @@ func (s *Server) mountGitHostRoutes(api chi.Router) {
 	api.Get("/git-hosts/tokens", s.handleListGitHostTokens)
 	api.Post("/git-hosts/tokens", s.handleSaveGitHostToken)
 	api.Delete("/git-hosts/tokens/{id}", s.handleDeleteGitHostToken)
+	api.Patch("/git-hosts/tokens/{id}", s.handleUpdateGitHostToken)
 	api.Post("/git-hosts/tokens/{id}/test", s.handleTestGitHostToken)
 	api.Post("/git-hosts/detect", s.handleDetectGitHost)
 
@@ -33,15 +34,13 @@ func (s *Server) mountGitHostRoutes(api chi.Router) {
 	api.Patch("/git-hosts/pulls/{number}", s.handleUpdateGitHostPull)
 }
 
-// wireCloneTokenSources attaches both the GitHub App and project-aware git host clone sources
-// to the coordinator.
+// wireCloneTokenSources gives the coordinator the turn's person's Git access and identity (TON-371).
 func (s *Server) wireCloneTokenSources() {
 	if s.coordinator == nil {
 		return
 	}
-	s.coordinator.SetCloneTokenSource(s.cloneAuthFor)
-	s.coordinator.SetProjectCloneTokenSource(s.cloneAuthForProject)
-	s.coordinator.SetPushIdentitySource(s.pushIdentityFor) // TON-348
+	s.coordinator.SetGitAccessSource(s.turnGitAccess)
+	s.coordinator.SetPushIdentitySource(s.pushIdentityFor)
 }
 
 // SetGitHosts overrides the Server's githost.Registry (used by tests to inject mock upstreams).
@@ -196,7 +195,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 	}
 	if githost.DetectHostKind(host) == githost.HostGitHub {
 		writeError(w, http.StatusBadRequest, "github_first_class",
-			"GitHub uses the first-class GitHub App integration. Connect it in Settings → Integrations → GitHub.")
+			"GitHub uses the first-class GitHub App integration. Connect it in Settings → Account → Integrations → GitHub.")
 		return
 	}
 	token := strings.TrimSpace(in.Token)
@@ -264,7 +263,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		vctx, cancel := context.WithTimeout(r.Context(), gitURLProbeTimeout)
-		verr := s.verifyGenericGitTokenAgainstRepo(vctx, ref, githost.GitUsernameFor(githost.TokenKind(tokenKind), gitUser), token)
+		verr := s.askRepository(vctx, ref, githost.GitUsernameFor(githost.TokenKind(tokenKind), gitUser), token)
 		cancel()
 		release()
 		if verr != nil {
@@ -446,6 +445,11 @@ func (s *Server) gitHostsIntegrationSummary(ctx context.Context, uid string) Int
 		return out
 	}
 	out.Status = integrationConnected
+	for _, row := range rows {
+		if row.ExpiresAt != nil && !time.Now().Before(*row.ExpiresAt) {
+			out.Status = integrationNeedsReconnect
+		}
+	}
 	if len(rows) == 1 {
 		if rows[0].AccountLogin != "" {
 			out.Summary = rows[0].Host + " · @" + rows[0].AccountLogin

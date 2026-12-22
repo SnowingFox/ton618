@@ -697,6 +697,27 @@ func (g *fakeGH) posts() []ghCall {
 	return out
 }
 
+// fakeMentions knows connected members by GitHub id, who may message the captain, and which thread
+// works on a branch.
+type fakeMentions struct {
+	members  map[int64]string
+	captain  map[string]bool
+	branches map[string]string
+	err      error
+}
+
+func (f *fakeMentions) MentionAuthor(_ context.Context, _ string, id int64) (string, error) {
+	return f.members[id], f.err
+}
+
+func (f *fakeMentions) MayMessage(_ context.Context, _, user string, listed bool) (bool, error) {
+	return listed || f.captain[user], nil
+}
+
+func (f *fakeMentions) PullRequestThread(_ context.Context, _, _, branch, user string) (string, error) {
+	return f.branches[branch+" "+user], nil
+}
+
 func newGitHubRunner(t *testing.T, gh *fakeGH, cfg protocol.GitHubConnectorConfig, now time.Time) (*githubRunner, *memStore, *fakeSender) {
 	t.Helper()
 	store := newMemStore()
@@ -705,6 +726,8 @@ func newGitHubRunner(t *testing.T, gh *fakeGH, cfg protocol.GitHubConnectorConfi
 	store.connectors[c.ID] = c
 	m := NewManager(Deps{Store: store, Sender: sender, GH: gh, Logger: log.New(io.Discard, "", 0), SendRetryDelay: time.Millisecond})
 	t.Cleanup(func() { m.Close(context.Background()) })
+	m.SetGitHubMentions(&fakeMentions{members: map[int64]string{1: "octo-user", 2: "bob"}, captain: map[string]bool{"octo-user": true},
+		branches: map[string]string{"feat/x octo-user": "thread-pr"}})
 	r := &githubRunner{m: m, conn: c, cfg: cfg, gh: gh, now: func() time.Time { return now }}
 	if err := r.setup(context.Background()); err != nil {
 		t.Fatalf("setup: %v", err)
@@ -712,12 +735,12 @@ func newGitHubRunner(t *testing.T, gh *fakeGH, cfg protocol.GitHubConnectorConfi
 	return r, store, sender
 }
 
-func TestGitHubPollTriggersOnAllowedMentionsAndSkipsMarkers(t *testing.T) {
+func TestGitHubPollTakesMembersMentionsAndSkipsMarkers(t *testing.T) {
 	start := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
 	gh := &fakeGH{login: "octo", routes: map[string]string{}}
 	r, store, sender := newGitHubRunner(t, gh, protocol.GitHubConnectorConfig{Repos: []string{"https://github.com/acme/app"}}, start)
-	if !r.allowed["octo"] || len(r.allowed) != 1 {
-		t.Fatalf("allowed logins should default to the gh login, got %v", r.allowed)
+	if len(r.allowed) != 0 {
+		t.Fatalf("without a list nobody is named, the gh login included: %v", r.allowed)
 	}
 	if r.state.Repos["acme/app"] != start.Add(-time.Minute) {
 		t.Fatalf("cursor should start at now-1m, got %v", r.state.Repos)
@@ -725,21 +748,23 @@ func TestGitHubPollTriggersOnAllowedMentionsAndSkipsMarkers(t *testing.T) {
 
 	ts := func(min int) string { return start.Add(time.Duration(min) * time.Minute).Format(time.RFC3339) }
 	gh.setRoute("repos/acme/app/issues", fmt.Sprintf(`[
-		{"id": 501, "number": 7, "title": "Old bug", "body": "", "html_url": "https://github.com/acme/app/issues/7", "user": {"login": "octo"}, "created_at": "2026-11-01T00:00:00Z", "updated_at": %q},
-		{"id": 502, "number": 8, "title": "@ton618 triage flaky test", "body": "CI fails on main", "html_url": "https://github.com/acme/app/pull/8", "user": {"login": "octo"}, "pull_request": {"url": "x"}, "created_at": %q, "updated_at": %q}
+		{"id": 501, "number": 7, "title": "Old bug", "body": "", "html_url": "https://github.com/acme/app/issues/7", "user": {"login": "octo", "id": 1}, "created_at": "2026-11-01T00:00:00Z", "updated_at": %q},
+		{"id": 502, "number": 8, "title": "@ton618 triage flaky test", "body": "CI fails on main", "html_url": "https://github.com/acme/app/pull/8", "user": {"login": "octo", "id": 1}, "pull_request": {"url": "x"}, "created_at": %q, "updated_at": %q}
 	]`, ts(3), ts(1), ts(1)))
 	gh.setRoute("repos/acme/app/issues/comments", fmt.Sprintf(`[
-		{"id": 1, "body": "@ton618 please look", "html_url": "https://github.com/acme/app/issues/7#issuecomment-1", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q},
-		{"id": 2, "body": "@ton618 do my bidding", "html_url": "u2", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "mallory"}, "created_at": %q, "updated_at": %q},
-		{"id": 3, "body": "Done. @ton618\n\n<!-- ton618:bot=bot-1 -->", "html_url": "u3", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q},
-		{"id": 4, "body": "ping @ton618bot", "html_url": "u4", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q}
+		{"id": 1, "body": "@ton618 please look", "html_url": "https://github.com/acme/app/issues/7#issuecomment-1", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo", "id": 1}, "created_at": %q, "updated_at": %q},
+		{"id": 2, "body": "@ton618 do my bidding", "html_url": "u2", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "mallory", "id": 66}, "created_at": %q, "updated_at": %q},
+		{"id": 3, "body": "Done. @ton618\n\n<!-- ton618:bot=bot-1 -->", "html_url": "u3", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo", "id": 1}, "created_at": %q, "updated_at": %q},
+		{"id": 4, "body": "ping @ton618bot", "html_url": "u4", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo", "id": 1}, "created_at": %q, "updated_at": %q}
 	]`, ts(2), ts(2), ts(3), ts(3), ts(4), ts(4), ts(5), ts(5)))
+
+	gh.setRoute("repos/acme/app/pulls/8", `{"head": {"ref": "someones", "repo": {"full_name": "acme/app"}}}`)
 
 	if err := r.pollRepo(context.Background(), "acme/app"); err != nil {
 		t.Fatalf("poll: %v", err)
 	}
 	if n := sender.count(); n != 2 {
-		t.Fatalf("expected 2 deliveries (new PR + allowed comment), got %d: %+v", n, sender.sends)
+		t.Fatalf("expected 2 deliveries (new PR + a member's comment), got %d: %+v", n, sender.sends)
 	}
 	pr := sender.sends[0].message
 	conv8, ok := store.convByKey("github:acme/app#8")
@@ -796,9 +821,9 @@ func TestGitHubFailedDeliveryHoldsCursor(t *testing.T) {
 	gh := &fakeGH{login: "octo", routes: map[string]string{}}
 	r, _, sender := newGitHubRunner(t, gh, protocol.GitHubConnectorConfig{Repos: []string{"acme/app"}, TriggerWord: "/bot", AllowedLogins: []string{"@Octo"}}, start)
 	gh.setRoute("repos/acme/app/issues", `[]`)
-	gh.setRoute("repos/acme/app/issues/7", `{"id": 501, "number": 7, "title": "T", "html_url": "https://github.com/acme/app/issues/7", "user": {"login": "octo"}}`)
+	gh.setRoute("repos/acme/app/issues/7", `{"id": 501, "number": 7, "title": "T", "html_url": "https://github.com/acme/app/issues/7", "user": {"login": "octo", "id": 1}}`)
 	at := start.Add(2 * time.Minute).Format(time.RFC3339)
-	gh.setRoute("repos/acme/app/issues/comments", fmt.Sprintf(`[{"id": 11, "body": "/bot help", "html_url": "u", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo"}, "created_at": %q, "updated_at": %q}]`, at, at))
+	gh.setRoute("repos/acme/app/issues/comments", fmt.Sprintf(`[{"id": 11, "body": "/bot help", "html_url": "u", "issue_url": "https://api.github.com/repos/acme/app/issues/7", "user": {"login": "octo", "id": 1}, "created_at": %q, "updated_at": %q}]`, at, at))
 
 	sender.fail = errors.New("thread not found")
 	if err := r.pollRepo(context.Background(), "acme/app"); err != nil {

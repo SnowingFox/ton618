@@ -8,7 +8,7 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['prs list [options]', 'List pull requests with state, stack position, checks, branches, and diff'],
     ['prs stack [options]', 'Show stacked PR chains and branch layers bottom-up (parent, ahead/behind, needs restack); with --bot, your crew\'s layers'],
-    ['prs create --title "..." [options]', 'Push HEAD and open a PR through the workspace GitHub App (no gh login), optionally stack on another PR and link an issue'],
+    ['prs create --title "..." [options]', 'Push HEAD and open a PR with your connected GitHub or GitLab account (no gh login), optionally stack on another PR and link an issue'],
     ['prs restack [options]', 'Rebase stacked layers bottom-up onto their parents, branch chains first, else PR stacks (--dry-run, --push)'],
     ['prs land [<branch>] [options]', 'Merge a finished layer into its parent or batch branch (fast-forward or --squash), then re-parent and restack its children'],
     ['prs track [<branch>] --base <parent>', 'Record a branch as a layer on <parent> (done for you by --base on crew/worktree creation)'],
@@ -87,7 +87,7 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
   options: [],
   notes: [
     'Alias: "pr" (e.g. `ton pr ls`, `ton pr stack`, `ton pr restack --dry-run`).',
-    '`prs create` runs `git push -u origin HEAD` when needed, then the server opens the PR through the workspace GitHub App. In a turn whose workspace pushes as the App, the push itself uses a short-lived token for this repository only (`ton git-credential`), commits are authored by the App bot, and gh on the computer is never used. Never ask for `gh auth login` when the App covers the repository.',
+    '`prs create` runs `git push -u origin HEAD` when needed, then the server opens the PR with the connected account of the person the turn works for. On a shared computer or in the cloud the push uses the same access, for this repository only (`ton git-credential`), and gh there is never used. On their own computer git keeps its own login, and gh steps in when no account is connected. Never ask for `gh auth login`.',
     '`gh pr create` is only a fallback for a repository the App doesn\'t cover, and only on the owner\'s own computer (never in cloud sandboxes, on shared devices, for another member\'s turn or in unattended runs).',
     'When `--issue <code|id>` or $TON618_ISSUE_CODE is set on `prs create`, the new PR is automatically linked and the issue transitions to `in_review`.',
     'Layers are git metadata shared by every worktree of a repository: `branch.<name>.ton-parent` (parent branch), `ton-parent-sha` (fork point) and `ton-landed`. They are recorded by `--base` on `ton threads create --crew --worktree` and `ton worktree create`, by `prs create --stack-on`, and by `prs track`.',

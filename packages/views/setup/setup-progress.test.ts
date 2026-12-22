@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   hasUsableDevice,
   magpieGuideStage,
+  needsOwnGitHub,
   resolveSetupProgress,
   subscriptionReady,
 } from "./setup-progress";
@@ -26,6 +27,15 @@ describe("Finish setting up", () => {
     const p = resolveSetupProgress({ github: { appConfigured: false, installations: [] }, devices: [] }, LOADED);
     expect(p.steps.map((s) => s.id)).toEqual(["device", "subscription", "thread"]);
     expect(p.next?.id).toBe("device");
+  });
+
+  test("a workspace that used the shared App asks each member once, until they connect", () => {
+    const github = { appConfigured: true, workspaceUsedApp: true, needsUserAuth: true };
+    expect(needsOwnGitHub(github)).toBe(true);
+    expect(needsOwnGitHub({ ...github, needsUserAuth: false })).toBe(false);
+    expect(needsOwnGitHub({ ...github, workspaceUsedApp: false })).toBe(false);
+    expect(needsOwnGitHub({ ...github, appConfigured: false })).toBe(false);
+    expect(needsOwnGitHub(undefined)).toBe(false);
   });
 
   test("steps follow real state: installation, device, Magpie, a thread", () => {

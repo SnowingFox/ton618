@@ -260,6 +260,7 @@ type turnLaunch struct {
 	turnRecord      protocol.TurnRecord
 	input           StartTurnInput
 	tgtCfg          protocol.ExecutionTarget
+	gitTarget       protocol.ExecutionTarget // tgtCfg as the thread names it (a sandbox re-points it)
 	execTarget      target.ExecutionTarget
 	runner          harness.Runner
 	norm            *Normalizer
