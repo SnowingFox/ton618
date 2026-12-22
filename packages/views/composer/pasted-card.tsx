@@ -2,6 +2,7 @@ import * as React from "react";
 import { ClipboardList, X } from "lucide-react";
 import type { PastedCard } from "@ton618/core";
 import {
+  AutoHeight,
   Button,
   EdgeFadeScrollArea,
   Popover,
@@ -26,6 +27,15 @@ export function UnsavedDraftNote(): React.JSX.Element {
     <p role="status" className="w-full text-caption text-muted-foreground-1">
       This draft can't be saved in this browser
     </p>
+  );
+}
+
+/** Attachments and large pastes above the text box, in one row. It opens and closes smoothly (TON-389). */
+export function ComposerCardRow({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return (
+    <AutoHeight>
+      <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3 empty:hidden">{children}</div>
+    </AutoHeight>
   );
 }
 

@@ -1,5 +1,5 @@
 import type { ChatBlock, MessageSource, SteerBlock, TextBlock, TurnAttachment, TurnRecord } from "@ton618/core";
-import { isSilentReplyText } from "./chat-silent-turn-model";
+import { isSilentReplyText, mayBecomeSilentReply } from "./chat-silent-turn-model";
 import { steerPresentation } from "./coalesced-steer-model";
 import { decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
 import { isCrewTraffic } from "./crew-update-model";
@@ -41,10 +41,18 @@ export function isHiddenCrewSteer(steer: SteerBlock): boolean {
 }
 
 /** `[no-reply]` while it streams in: "[no-re" must not flash as a bubble. */
-const SENTINEL = "[no-reply]";
 function mutedWhileArriving(block: TextBlock): TextBlock {
-  const text = block.content.trim().toLowerCase();
-  return block.streaming && text && SENTINEL.startsWith(text) ? { ...block, content: "" } : block;
+  return block.streaming && block.content && mayBecomeSilentReply(block.content) ? { ...block, content: "" } : block;
+}
+
+/** The same turn while a text in it may still turn out silent, whoever started the turn (TON-389). */
+function muteArriving(segments: readonly TurnSegment[]): readonly TurnSegment[] {
+  const muted = segments.map((seg) => {
+    const finalTextBlock = seg.finalTextBlock && mutedWhileArriving(seg.finalTextBlock);
+    const pureTextBlocks = seg.pureTextBlocks.map(mutedWhileArriving);
+    return finalTextBlock === seg.finalTextBlock && pureTextBlocks.every((b, i) => b === seg.pureTextBlocks[i]) ? seg : { ...seg, finalTextBlock, pureTextBlocks };
+  });
+  return muted.every((seg, i) => seg === segments[i]) ? segments : muted;
 }
 
 /** The text a segment ends on: nothing the captain did or said comes after it, thoughts and blanks aside. */
@@ -107,7 +115,7 @@ export interface CrewTurnView {
 }
 
 /** How a chat turn treats the crew messages in it. Outside a chat nothing changes. */
-export function crewTurnView({ inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn }: {
+export function crewTurnView({ inChat, inbound, turn, segments: all, chronological, hasSetupView, isActiveTurn }: {
   inChat: boolean;
   inbound: InboundMessage | null;
   turn: TurnRecord;
@@ -116,6 +124,7 @@ export function crewTurnView({ inChat, inbound, turn, segments, chronological, h
   hasSetupView: boolean;
   isActiveTurn: boolean;
 }): CrewTurnView {
+  const segments = inChat && isActiveTurn ? muteArriving(all) : all;
   const asIs: CrewTurnView = { mode: "full", hidePrompt: false, segments, decision: { draw: false, requests: [] } };
   if (!inChat || turn.status === "failed" || turn.status === "cancelled" || turn.errorCode || turn.errorMessage) return asIs;
   const hide = (hidePrompt: boolean): CrewTurnView => {
@@ -127,8 +136,6 @@ export function crewTurnView({ inChat, inbound, turn, segments, chronological, h
       shown,
       segments: (shown ? showOnly(segments, shown) : segments).map((seg) => ({
         ...seg,
-        finalTextBlock: seg.finalTextBlock && mutedWhileArriving(seg.finalTextBlock),
-        pureTextBlocks: seg.pureTextBlocks.map(mutedWhileArriving),
         steerAfter: seg.steerAfter && isHiddenCrewSteer(seg.steerAfter) ? undefined : seg.steerAfter,
       })),
     };

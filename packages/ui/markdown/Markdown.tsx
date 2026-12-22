@@ -21,7 +21,9 @@ import { isServerAssetSrc, markdownUrlTransform, parseDriveFileHref } from "./im
 import { useMarkdownEntityResolver, type MarkdownEntityResolver } from "./MarkdownEntityResolver"
 import { markdownTableComponents } from "./MarkdownTable"
 import { MarkdownImage } from "./MarkdownImage"
-import { rehypeStreamFade, type StreamFadeMarks } from "./stream-fade"
+import { remarkOpenEnd, remarkPlacedBreaks } from "./remark-open-end"
+import { rehypeStreamFade, streamPieceComponents } from "./stream-fade"
+import type { StreamPiece } from "./stream-plan"
 import { SvgBlock } from "./SvgBlock"
 
 export type RenderMode = "terminal" | "minimal" | "full"
@@ -35,8 +37,6 @@ export interface MarkdownProps {
   id?: string
   onUrlClick?: (url: string) => void
   onFileClick?: MarkdownFileClickHandler
-  /** Streaming only: source offsets where freshly arrived text starts fading in (TON-335). */
-  fadeMarks?: StreamFadeMarks
 }
 
 /**
@@ -223,7 +223,7 @@ function createFencedCodeRenderer(blockClassName: string): NonNullable<Component
         node.position.start.line !== node.position.end.line)
 
     if (isBlock) {
-      const code = String(children).replace(/\n$/, "")
+      const code = String(children ?? "").replace(/\n$/, "")
       return (
         <FencedCode
           code={code}
@@ -378,16 +378,32 @@ export function getMarkdownParseCount(): number {
   return markdownParseCount
 }
 
-/** A streaming block's parse with fade spans: never cached (it changes on every delta). */
-function parsedStreamingMarkdown(text: string, mode: RenderMode, marks: StreamFadeMarks): React.ReactElement {
+interface StreamEnd {
+  pieces: readonly StreamPiece[]
+  offset: number
+  open: boolean
+  label: boolean
+}
+
+/** A part that is still changing or fading in: never cached. */
+function parsedStreamingMarkdown(text: string, mode: RenderMode, { pieces, offset, open, label }: StreamEnd): React.ReactElement {
   markdownParseCount += 1
-  return ReactMarkdown({
-    remarkPlugins: mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS,
-    rehypePlugins: [[rehypeStreamFade, { marks }]],
-    components: COMPONENTS_BY_MODE[mode],
+  const plugins = mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS
+  const draw = (open: boolean) => ReactMarkdown({
+    remarkPlugins: [...(open ? [[remarkOpenEnd, { label }] as const] : []), remarkPlacedBreaks, ...plugins] as RemarkPluginsList,
+    rehypePlugins: [[rehypeStreamFade, { pieces, offset }]],
+    components: { ...COMPONENTS_BY_MODE[mode], ...streamPieceComponents(pieces) },
     urlTransform: markdownUrlTransform,
     children: text,
   })
+  if (!open) return draw(false)
+  try {
+    return draw(true)
+  } catch (error) {
+    // It only makes open marks look closed: without it the marks show, and the chat stays.
+    console.error("Could not complete the end of a streaming message", error)
+    return draw(false)
+  }
 }
 
 function parsedMarkdown(text: string, mode: RenderMode): React.ReactElement {
@@ -422,43 +438,77 @@ function parsedMarkdown(text: string, mode: RenderMode): React.ReactElement {
   return element
 }
 
-export function Markdown({
-  children,
-  mode = "minimal",
-  className,
-  onUrlClick,
-  onFileClick,
-  fadeMarks,
-}: MarkdownProps): React.JSX.Element {
-  const resolveEntity = useMarkdownEntityResolver()
+const NO_PIECES: readonly StreamPiece[] = []
 
-  const handlers = React.useMemo<MarkdownHandlersContextValue>(
-    () => ({ onUrlClick, onFileClick, resolveEntity }),
-    [onUrlClick, onFileClick, resolveEntity]
-  )
-
+/**
+ * One parsed text without a box of its own. Several in one `MarkdownFrame` look like one document.
+ * `pieces` (streaming only) are the parts of the whole text still fading in; `offset` is where this
+ * text starts in it.
+ */
+export function MarkdownPart({
+  text,
+  mode,
+  pieces = NO_PIECES,
+  offset = 0,
+  open = false,
+  label = false,
+}: {
+  text: string
+  mode: RenderMode
+  pieces?: readonly StreamPiece[]
+  offset?: number
+  /** More text is coming behind this. */
+  open?: boolean
+  /** It ends with a link's label. */
+  label?: boolean
+}): React.JSX.Element {
   // Parse only when the text or mode changes (TON-147). ReactMarkdown parses the whole
   // document on every render, and a Markdown re-renders whenever its parent or the entity
   // resolver context changes, which during a stream was every delta. The same element
   // makes React skip it; links and code blocks read the handlers context themselves.
-  const fading = Boolean(fadeMarks && fadeMarks.length > 0)
   const tree = React.useMemo(
-    () => (fading && fadeMarks ? parsedStreamingMarkdown(children, mode, fadeMarks) : parsedMarkdown(children, mode)),
-    [children, mode, fading, fadeMarks]
+    () => (open || pieces.length > 0 ? parsedStreamingMarkdown(text, mode, { pieces, offset, open, label }) : parsedMarkdown(text, mode)),
+    [text, mode, pieces, offset, open, label]
   )
+  return <MarkdownSourceContext.Provider value={text}>{tree}</MarkdownSourceContext.Provider>
+}
 
+/** The box, type size and link handlers every rendered message shares. */
+export function MarkdownFrame({
+  mode = "minimal",
+  className,
+  onUrlClick,
+  onFileClick,
+  frameRef,
+  children,
+}: Omit<MarkdownProps, "children" | "id"> & {
+  frameRef?: React.Ref<HTMLDivElement>
+  children: React.ReactNode
+}): React.JSX.Element {
+  const resolveEntity = useMarkdownEntityResolver()
+  const handlers = React.useMemo<MarkdownHandlersContextValue>(
+    () => ({ onUrlClick, onFileClick, resolveEntity }),
+    [onUrlClick, onFileClick, resolveEntity]
+  )
   return (
     <div
+      ref={frameRef}
       className={cn(
         "markdown-content break-words",
         mode === "full" ? "text-[14px] leading-[1.68]" : "text-[13.5px] leading-relaxed",
         className
       )}
     >
-      <MarkdownHandlersContext.Provider value={handlers}>
-        <MarkdownSourceContext.Provider value={children}>{tree}</MarkdownSourceContext.Provider>
-      </MarkdownHandlersContext.Provider>
+      <MarkdownHandlersContext.Provider value={handlers}>{children}</MarkdownHandlersContext.Provider>
     </div>
+  )
+}
+
+export function Markdown({ children, mode = "minimal", ...frame }: MarkdownProps): React.JSX.Element {
+  return (
+    <MarkdownFrame mode={mode} {...frame}>
+      <MarkdownPart text={children} mode={mode} />
+    </MarkdownFrame>
   )
 }
 

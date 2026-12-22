@@ -18,6 +18,7 @@ import {
 } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
+import { Arrival } from "../thread/chat-arrival";
 import { formatRelativeTimeAgo } from "../common/format";
 import type { RowPlace } from "../thread/chat-row-groups";
 import { useGroupEnd } from "../thread/chat-row-rhythm";
@@ -245,7 +246,7 @@ function GroupAvatar({ place, children }: { place?: RowPlace; children: React.Re
   const last = useGroupEnd(place);
   return (
     <span data-slot="chat-avatar" className="col-start-1 row-start-2 flex min-h-6.5 w-6 self-end pb-0.5">
-      {last && children}
+      {last && <Arrival className="flex">{children}</Arrival>}
     </span>
   );
 }
@@ -507,23 +508,16 @@ export function ChatCaptainColumn({
 export function ChatAnswerBubble({
   children,
   bubbleRef,
-  growing = false,
 }: {
   children: React.ReactNode;
-  /** The bubble element, for the streaming size transition (TON-335). */
+  /** The bubble element: it follows the size of a streaming reply (chat-answer-growth). */
   bubbleRef?: React.Ref<HTMLDivElement>;
-  /** Size is driven by the streaming content: ease width/height and clip while it changes. */
-  growing?: boolean;
 }) {
   return (
     <div
       ref={bubbleRef}
       data-slot="chat-answer"
-      data-growing={growing || undefined}
-      className={cn(
-        "w-fit max-w-full min-w-0 rounded-2xl rounded-bl-md bg-secondary/80 px-2.5 py-1.5",
-        growing && "overflow-hidden transition-[width,height] duration-[var(--motion-base)] ease-[var(--motion-ease)] motion-reduce:transition-none",
-      )}
+      className="w-fit max-w-full min-w-0 rounded-2xl rounded-bl-md bg-secondary/80 px-2.5 py-1.5"
     >
       {children}
     </div>

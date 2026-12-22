@@ -61,7 +61,7 @@ describe.skipIf(!hasChromium())("crew messages stay out of the captain chat (TON
           window.fixture.event({ type: "text_delta", turnId: "cw", blockId: "end", delta: "reply]" });
           window.fixture.event({ type: "turn_completed", turnId: "cw", completedAt: new Date().toISOString(), durationMs: 4000 });
         });
-        await page.waitForFunction(() => document.querySelector('[data-transcript-turn="cw"] > [data-quiet]'));
+        await page.waitForFunction(() => document.querySelector('[data-transcript-turn="cw"] [data-quiet]'));
         await page.waitForTimeout(500);
         const trace = await page.evaluate(() => (cancelAnimationFrame(window.tracing), window.trace));
         expect(trace.some((f) => f.text.includes("reply"))).toBe(false);
@@ -96,7 +96,7 @@ describe.skipIf(!hasChromium())("crew messages stay out of the captain chat (TON
           window.fixture.event({ type: "text_delta", turnId: "cw", blockId: "end", delta: "[no-reply]" });
           window.fixture.event({ type: "turn_completed", turnId: "cw", completedAt: new Date().toISOString(), durationMs: 4000 });
         });
-        await page.waitForFunction(() => document.querySelector('[data-transcript-turn="cw"] > [data-quiet]'));
+        await page.waitForFunction(() => document.querySelector('[data-transcript-turn="cw"] [data-quiet]'));
         await page.waitForTimeout(500);
         expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
       } finally {

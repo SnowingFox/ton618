@@ -1,67 +1,48 @@
 import * as React from "react";
-import { prefersReducedMotion } from "@ton618/ui";
-
-/** Horizontal and vertical padding of the answer bubble (px-2.5 / py-1.5), border-box. */
-const PAD_X = 20;
-const PAD_Y = 12;
+import { ContentFollower, prefersReducedMotion } from "@ton618/ui";
 
 /**
- * While a reply streams, the bubble eases to its content's size instead of snapping (TON-335):
- * the content box is measured (it lays out at its natural width, capped at the anchor's own max
- * width so it wraps exactly like the settled bubble) and the bubble's width and height follow it
- * through a short transition. Styles are written straight to
- * the element from the observer, so growth never re-renders React (TON-147). Off when the reply
- * is done (the bubble returns to its normal fit-content size, which matches the last frame) and
- * under reduced motion.
+ * A reply's bubble follows its text as it streams, and any change after that (an image that loads, code
+ * that gets its colours), without a render per step (TON-147, TON-389). A reply that was already there
+ * when the chat opened never moves. Nothing runs while the size stays the same, and everything is
+ * instant under reduced motion.
  */
 export function useAnswerGrowth(
   bubbleRef: React.RefObject<HTMLDivElement | null>,
   contentRef: React.RefObject<HTMLDivElement | null>,
-  active: boolean,
-): boolean {
-  const enabled = active && !prefersReducedMotion();
+  streaming: boolean,
+): void {
+  const [streamed, setStreamed] = React.useState(streaming);
+  if (streaming && !streamed) setStreamed(true);
+  const follower = React.useRef<ContentFollower | null>(null);
   React.useLayoutEffect(() => {
-    const bubble = bubbleRef.current;
+    const box = bubbleRef.current;
     const content = contentRef.current;
-    const anchor = bubble?.parentElement;
+    const anchor = box?.parentElement;
     const row = anchor?.parentElement;
-    if (!enabled || !bubble || !content || !anchor || !row || typeof ResizeObserver === "undefined") return;
-    // The anchor's max width (77%/80%/92%/100% by breakpoint and tables) against the row width.
-    let cap = -1;
-    const capContent = (): boolean => {
-      const max = getComputedStyle(anchor).maxWidth;
-      const pct = max.endsWith("%") ? Number.parseFloat(max) / 100 : Number.NaN;
-      const next = Number.isFinite(pct) ? row.clientWidth * pct : Number.parseFloat(max) || row.clientWidth;
-      if (Math.abs(next - cap) < 0.5) return false;
-      cap = next;
-      content.style.maxWidth = `${Math.max(0, cap - PAD_X)}px`;
-      return true;
-    };
-    const apply = () => {
-      bubble.style.width = `${content.offsetWidth + PAD_X}px`;
-      bubble.style.height = `${content.offsetHeight + PAD_Y}px`;
-    };
-    capContent();
-    apply();
-    const observer = new ResizeObserver(apply);
-    observer.observe(content);
-    const rowObserver = new ResizeObserver(() => {
-      // Only a real width or cap change (a viewport resize) re-caps instantly; the row's own
-      // height changing as the reply grows is feedback and must not cancel the easing (L1).
-      if (!capContent()) return;
-      bubble.style.transition = "none";
-      apply();
-      void bubble.offsetWidth;
-      bubble.style.transition = "";
+    if (!streamed || prefersReducedMotion() || !box || !content || !anchor || !row || typeof ResizeObserver === "undefined") return;
+    const follow = new ContentFollower({
+      box,
+      content,
+      frame: row,
+      // The anchor's max width: 77%, 92% or, with a table in it, the whole row.
+      maxWidth: () => {
+        const max = getComputedStyle(anchor).maxWidth;
+        const style = getComputedStyle(row);
+        const room = Number.parseFloat(style.width) - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+        return max.endsWith("%") ? (room * Number.parseFloat(max)) / 100 : Number.parseFloat(max) || room;
+      },
     });
-    rowObserver.observe(row);
+    follower.current = follow;
     return () => {
-      observer.disconnect();
-      rowObserver.disconnect();
-      bubble.style.width = "";
-      bubble.style.height = "";
-      content.style.maxWidth = "";
+      follow.stop();
+      follower.current = null;
     };
-  }, [bubbleRef, contentRef, enabled]);
-  return enabled;
+  }, [bubbleRef, contentRef, streamed]);
+  React.useLayoutEffect(() => {
+    const follow = follower.current;
+    if (!follow) return;
+    if (streaming) follow.hold();
+    else follow.settle();
+  }, [streaming, streamed]);
 }
