@@ -64,6 +64,7 @@ import {
   seedThreadDetailReactions,
   seedThreadHistoryReactions,
 } from "./reactions";
+import { patchThreadInLists, removeThreadFromLists, scheduleThreadRefresh } from "./thread-refresh";
 
 export function useThreads(
   params?: ListThreadsParams,
@@ -383,7 +384,7 @@ export function useCreateThread() {
   return useMutation<Thread, Error, CreateThreadInput>({
     mutationFn: (input) => api.createThread(input),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
     },
   });
 }
@@ -400,7 +401,9 @@ export function useUpdateThread() {
         // The PATCH reply has no per-person fields (unread, TON-170): keep the cached ones.
         (prev) => (prev ? { ...prev, thread: { ...updated, unread: prev.thread.unread } } : prev),
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      const { unread: _unread, ...known } = updated;
+      patchThreadInLists(queryClient, updated.id, known);
+      scheduleThreadRefresh(queryClient);
       if (vars.patch.targetId !== undefined || vars.patch.machineId !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.machines.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
@@ -480,7 +483,7 @@ export function useSetThreadWorktree() {
         queryKeys.threads.detail(updated.id),
         (prev) => (prev ? { ...prev, thread: updated } : prev),
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
       void queryClient.invalidateQueries({
         queryKey: ["targets", updated.targetId],
       });
@@ -497,8 +500,9 @@ export function useDeleteThread() {
       discardThreadSnapshot(id);
       useThreadStreamStore.getState().clearThread(id);
       queryClient.removeQueries({ queryKey: queryKeys.threads.detail(id) });
+      removeThreadFromLists(queryClient, id);
       void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
     },
   });
 }

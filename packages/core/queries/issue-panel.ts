@@ -5,6 +5,7 @@ import type { Ton618ApiClient } from "../api/client";
 import { useApi } from "../platform/context";
 import type { Issue, IssueCounts, IssueGroups, IssueGroupWindow, IssuePanelQuery, IssueStatus } from "../protocol/issues";
 import { queryKeys } from "./query-key-factory";
+import { createRefreshScheduler } from "./refresh-scheduler";
 
 /**
  * Server-paged panel Issues list (TON-338). The tab shows each status group's count and first
@@ -22,93 +23,15 @@ import { queryKeys } from "./query-key-factory";
 /** Panel query kinds under ["issues", kind, query]. */
 const PANEL_KINDS = new Set(["counts", "groups", "flat"]);
 
-/** Trailing debounce for coalescing a burst of events into one panel refetch. */
-export const PANEL_REFRESH_DEBOUNCE_MS = 400;
-/** Longest wait between the first queued event and its refetch, even while events keep coming. */
-export const PANEL_REFRESH_MAX_WAIT_MS = 1500;
-
-interface RefreshState {
-  debounce?: ReturnType<typeof setTimeout>;
-  maxWait?: ReturnType<typeof setTimeout>;
-  /** An event arrived while a panel read was in flight: one trailing refresh after it settles. */
-  dirty: boolean;
-  /** Unsubscribes the cache watcher that runs the trailing refresh. */
-  watching?: () => void;
-}
-
-const refreshState = new WeakMap<QueryClient, RefreshState>();
-
-function stateOf(client: QueryClient): RefreshState {
-  let st = refreshState.get(client);
-  if (!st) refreshState.set(client, (st = { dirty: false }));
-  return st;
-}
-
-function clearTimers(st: RefreshState): void {
-  clearTimeout(st.debounce);
-  clearTimeout(st.maxWait);
-  st.debounce = st.maxWait = undefined;
-}
-
-/** True while any panel query is reading, whoever started it (this scheduler, a mutation, a mount). */
-function panelReadInFlight(client: QueryClient): boolean {
-  return client.isFetching({ queryKey: queryKeys.issues.all, predicate: isPanelIssueQuery }) > 0;
-}
-
-/**
- * Run one refresh when the panel reads in flight settle. Watches the query cache, so it also
- * covers reads this scheduler didn't start (a mutation's invalidation, a mount).
- */
-function refreshWhenIdle(client: QueryClient, st: RefreshState): void {
-  if (st.watching) return;
-  const unsubscribe = client.getQueryCache().subscribe(() => {
-    if (panelReadInFlight(client)) return;
-    st.watching = undefined;
-    unsubscribe();
-    if (st.dirty) startPanelRefresh(client, st);
-  });
-  st.watching = unsubscribe;
-}
-
-/**
- * Start a panel refresh. It reads the server after every event queued so far, so their pending
- * timers are dropped (a timer firing mid-read would only schedule a redundant read).
- */
-function startPanelRefresh(client: QueryClient, st: RefreshState): void {
-  clearTimers(st);
-  st.dirty = false;
-  // Never abort a read in flight (cancelRefetch: false): a slow response always reaches the screen.
-  void client
-    .invalidateQueries({ queryKey: queryKeys.issues.all, predicate: isPanelIssueQuery }, { cancelRefetch: false })
-    .catch(() => undefined);
-}
-
-/**
- * Refresh the panel queries now, unless a panel read is already in flight (whoever started it):
- * then mark the panel dirty, and exactly one trailing refresh runs when that read settles, so
- * an event that arrived mid-read is always read.
- */
-function flushPanelRefresh(client: QueryClient): void {
-  const st = stateOf(client);
-  clearTimers(st);
-  if (panelReadInFlight(client)) {
-    st.dirty = true;
-    refreshWhenIdle(client, st);
-    return;
-  }
-  startPanelRefresh(client, st);
-}
+const panelRefresh = createRefreshScheduler((query) => isPanelIssueQuery(query));
 
 /**
  * Refetch the panel queries (counts, group windows, flat lists) once events settle: a trailing
- * debounce of PANEL_REFRESH_DEBOUNCE_MS, but never later than PANEL_REFRESH_MAX_WAIT_MS after the
+ * debounce of REFRESH_DEBOUNCE_MS, but never later than REFRESH_MAX_WAIT_MS after the
  * first queued event, so a steady stream of events still refreshes the panel.
  */
 export function schedulePanelIssueRefresh(client: QueryClient): void {
-  const st = stateOf(client);
-  clearTimeout(st.debounce);
-  st.debounce = setTimeout(() => flushPanelRefresh(client), PANEL_REFRESH_DEBOUNCE_MS);
-  st.maxWait ??= setTimeout(() => flushPanelRefresh(client), PANEL_REFRESH_MAX_WAIT_MS);
+  panelRefresh.schedule(client);
 }
 
 /**
@@ -116,11 +39,7 @@ export function schedulePanelIssueRefresh(client: QueryClient): void {
  * reset). Events that arrive afterwards queue a new one.
  */
 export function cancelPanelIssueRefresh(client: QueryClient): void {
-  const st = stateOf(client);
-  clearTimers(st);
-  st.dirty = false;
-  st.watching?.();
-  st.watching = undefined;
+  panelRefresh.cancel(client);
 }
 
 /** True for panel issue queries (counts, groups, flat), which refresh through the debounce. */

@@ -130,9 +130,16 @@ export function CoreProvider({
   useEffect(() => {
     if (!autoConnectWorkspaceEvents) return;
     const key = queryKeys.auth.me();
+    // Only a real change sets state. This query sends an event for every render of every component
+    // that reads it, and React keeps each same-value update until this provider renders again,
+    // which it hardly ever does: half a million of them after 20 minutes (TON-360).
+    let shown: boolean | undefined;
     const read = () => {
       const state = queryClient.getQueryState(key);
-      setSessionReady(Boolean(state?.data) && !isUnauthorizedError(state?.error));
+      const ready = Boolean(state?.data) && !isUnauthorizedError(state?.error);
+      if (ready === shown) return;
+      shown = ready;
+      setSessionReady(ready);
     };
     read();
     // Cache events also fire while a component renders (its useQuery adds an observer), so the

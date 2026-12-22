@@ -14,6 +14,7 @@ import { queryKeys } from "./query-key-factory";
 import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { resetThreadIssueAccess } from "./workstream-access";
 import { refreshPendingCrewReplies, resetCrewReplies, threadAccessChanged } from "./crew-replies";
+import { patchThreadInLists, refreshThreadsNow, removeThreadFromLists, scheduleThreadRefresh } from "./thread-refresh";
 import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
 import {
   applyWorkWorkspaceEvent,
@@ -65,7 +66,7 @@ export function applyWorkspaceEventToQueryClient(
           return [event.thread, ...prev];
         },
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
       break;
     }
 
@@ -90,17 +91,12 @@ export function applyWorkspaceEventToQueryClient(
             };
           },
         );
-        queryClient.setQueriesData<Thread[]>(
-          { queryKey: ["threads", "list"] },
-          (prev) => {
-            if (!Array.isArray(prev)) return prev;
-            return prev.map((item) =>
-              item.id === event.threadId ? { ...item, ...patch } : item,
-            );
-          },
-        );
+        patchThreadInLists(queryClient, event.threadId, patch);
       }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      // The snapshot is in the caches already: refetch once per burst. An id-only notice can mean
+      // lost access, so it never waits (TON-360).
+      if (event.thread) scheduleThreadRefresh(queryClient);
+      else refreshThreadsNow(queryClient);
       if (event.thread?.captainKind === "workstream") {
         void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all, predicate: (q) => !isPanelIssueQuery(q) });
         schedulePanelIssueRefresh(queryClient);
@@ -154,14 +150,8 @@ export function applyWorkspaceEventToQueryClient(
       queryClient.removeQueries({
         queryKey: queryKeys.threads.detail(event.threadId),
       });
-      queryClient.setQueriesData<Thread[]>(
-        { queryKey: ["threads", "list"] },
-        (prev) => {
-          if (!Array.isArray(prev)) return prev;
-          return prev.filter((item) => item.id !== event.threadId);
-        },
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      removeThreadFromLists(queryClient, event.threadId);
+      scheduleThreadRefresh(queryClient);
       break;
     }
 

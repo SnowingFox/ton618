@@ -4,8 +4,6 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { issueCountsReq, issueGroupPageReq, issueGroupsReq, type IssueRequestFn } from "../api/issues";
 import type { Issue, IssueGroupPage, IssueGroups, IssuePanelQuery, IssueStatus } from "../protocol/issues";
 import {
-  PANEL_REFRESH_DEBOUNCE_MS,
-  PANEL_REFRESH_MAX_WAIT_MS,
   fetchFlatList,
   fetchGroupWindows,
   isCurrentPanelTicket,
@@ -17,6 +15,7 @@ import {
   type IssueFlatList,
 } from "./issue-panel";
 import { queryKeys } from "./query-key-factory";
+import { REFRESH_DEBOUNCE_MS as PANEL_REFRESH_DEBOUNCE_MS, REFRESH_MAX_WAIT_MS as PANEL_REFRESH_MAX_WAIT_MS } from "./refresh-scheduler";
 import { applyWorkWorkspaceEvent } from "./workspace-event-work";
 import { resetThreadIssueAccess } from "./workstream-access";
 

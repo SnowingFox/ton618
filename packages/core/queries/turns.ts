@@ -60,6 +60,7 @@ import { restoreRefusedPlanSend } from "./plan-send-restore";
 import {
   seedThreadDetailReactions,
 } from "./reactions";
+import { scheduleThreadRefresh } from "./thread-refresh";
 
 export function useSendTurn() {
   const api = useApi();
@@ -94,7 +95,7 @@ export function useSendTurn() {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.threads.detail(threadId),
       });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
     },
     onError: (err, { threadId, input, localSendId, optimisticId, composerText }) => {
       // A refused plan request goes back exactly as typed, with its quote, mounted or not (H2/M12).
@@ -147,7 +148,7 @@ export function useEditTurn() {
           queryKey: queryKeys.threads.detail(threadId),
         });
       }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
     },
   });
 }
@@ -257,7 +258,7 @@ export function rewindTurnMutationOptions(
       void queryClient.invalidateQueries({
         queryKey: queryKeys.threads.context(threadId),
       });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
       getOptions()?.onRewound?.(result);
     },
     onError: (error) => getOptions()?.onError?.(error),
