@@ -9,6 +9,10 @@ import { useSignOut } from "./use-sign-out";
 useHeadlessReactRoot();
 
 const PLATFORM: PlatformAdapter = { isDesktop: false, os: "web", apiBaseUrl: "http://127.0.0.1:1", wsBaseUrl: "ws://127.0.0.1:1", openExternal: () => undefined };
+// The React Query instance @ton618/core runs on (this package does not depend on it itself).
+const { onlineManager } = (await import(Bun.resolveSync("@tanstack/react-query", `${import.meta.dir}/../../core`))) as {
+  onlineManager: { setOnline: (online: boolean) => void; isOnline: () => boolean };
+};
 const origFetch = globalThis.fetch;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -79,6 +83,32 @@ describe("signing out (TON-383)", () => {
       }
     } finally {
       error.mockRestore();
+    }
+  });
+
+  // Review of #335 (TH-2783, M1): the default mutation waits for the network, then logs out by itself.
+  test("offline, it says at once that it failed, and does not log out later on its own", async () => {
+    const error = spyOn(toast, "error").mockImplementation(() => 1);
+    onlineManager.setOnline(false);
+    let act = () => {};
+    const page = open("/threads", () => (onlineManager.isOnline() ? json({ ok: true, revoked: true }) : Promise.reject(new TypeError("offline"))), () => ((act = useSignOut().signOut), null));
+    try {
+      act();
+      await tick();
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(page.calls).toEqual(["/api/auth/logout"]);
+      onlineManager.setOnline(true);
+      await tick();
+      expect(page.calls).toEqual(["/api/auth/logout"]);
+      expect(page.where.current).toBe("/threads");
+      // Pressing it again works.
+      act();
+      await tick();
+      expect(page.where.current).toBe("/signin?return=%2Fthreads");
+    } finally {
+      onlineManager.setOnline(true);
+      error.mockRestore();
+      page.root.unmount();
     }
   });
 

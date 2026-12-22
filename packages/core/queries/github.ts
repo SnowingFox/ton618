@@ -165,6 +165,8 @@ export function useLogout() {
   const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
   return useMutation<{ ok: boolean }, Error, void>({
+    // Offline it must fail now. The default waits for the network and would log out later by itself.
+    networkMode: "always",
     mutationFn: () => api.logout(),
     onSuccess: () => {
       api.clearBrowserCache();
