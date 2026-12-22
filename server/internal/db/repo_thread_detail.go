@@ -104,6 +104,11 @@ func (d *DB) GetThreadDetailWindow(ctx context.Context, threadID string, opts Th
 		}
 	}
 
+	if n := len(turns); n > 0 && turns[n-1].Status == protocol.TurnStatusRunning {
+		if latestSeq, err = d.seqCoveredByBlocks(ctx, threadID, turns[n-1].ID, blocks, latestSeq); err != nil {
+			return protocol.ThreadDetail{}, err
+		}
+	}
 	attachTurnUsageAndSteers(turns, usages, steerEvents)
 	blocks = synthesizeSteerBlocks(threadID, blocks, steerEvents)
 	if opts.CompactAttachments {
