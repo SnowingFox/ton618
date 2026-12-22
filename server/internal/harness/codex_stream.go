@@ -203,6 +203,7 @@ func (t *codexAppServerTurn) handleNotification(method string, params json.RawMe
 			emitUsage = u
 		}
 		t.turnCompleted = true
+		t.inputClosed = true
 		t.stopReason = firstNonEmpty(status, "completed")
 		if strings.EqualFold(status, "interrupted") || strings.EqualFold(status, "cancelled") {
 			t.cancelled.Store(true)

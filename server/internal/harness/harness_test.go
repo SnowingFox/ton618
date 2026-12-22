@@ -653,7 +653,7 @@ func TestClaudeRunnerCancel(t *testing.T) {
 	}
 }
 
-func TestCodexAppServerAndWarmPool(t *testing.T) {
+func TestCodexAppServerRunsPerTurn(t *testing.T) {
 	pool := harness.NewWarmSessionPool(5 * time.Minute)
 	defer pool.CloseAll()
 
@@ -790,7 +790,7 @@ func TestCodexAppServerAndWarmPool(t *testing.T) {
 		t.Fatalf("unexpected codex turn1 outcome: sid=%q out=%+v", sid, out1)
 	}
 
-	// Turn 2 with the same session should reuse the warm app-server process!
+	// Turn 2 resumes the session in a process of its own: the first one has the first turn's env (TON-388).
 	turn2, err := runner.StartTurn(context.Background(), mock, harness.TurnRequest{
 		TurnID:            "turn-c2",
 		TargetID:          "tgt-1",
@@ -810,8 +810,8 @@ func TestCodexAppServerAndWarmPool(t *testing.T) {
 	spawnMu.Lock()
 	spawns := spawnCount
 	spawnMu.Unlock()
-	if spawns != 1 {
-		t.Fatalf("expected warm pool reuse (1 app-server spawn), got %d spawns", spawns)
+	if spawns != 2 || pool.Len() != 0 {
+		t.Fatalf("want one app-server per turn and none kept, got %d spawns, %d kept", spawns, pool.Len())
 	}
 
 	var sawRateLimit, sawUsage, sawToolDelta bool
