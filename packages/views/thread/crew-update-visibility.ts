@@ -1,5 +1,4 @@
 import type { MessageSource, SteerBlock, TextBlock, TurnAttachment, TurnRecord } from "@ton618/core";
-import { isSilentReplyText } from "./chat-silent-turn-model";
 import { steerPresentation } from "./coalesced-steer-model";
 import { decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
 import { isCrewTraffic } from "./crew-update-model";
@@ -8,9 +7,10 @@ import type { TurnSegment } from "./transcript-segments";
 
 /**
  * Crew messages stay out of the captain chat (TON-357, owner): crew talk is read in the crew
- * threads. Only the crew's message rows go. What the captain wrote, a person's messages, cards,
- * errors and files are drawn as in any other turn, and a turn with none of that draws nothing. The
- * captain stays silent by ending with `[no-reply]`; nothing it wrote is dropped.
+ * threads. Only the crew's message rows go. The captain's replies, a person's messages, cards,
+ * errors and files are drawn as in any other turn, and a turn with none of that draws nothing.
+ * Ending with `[no-reply]` is the captain saying "nothing here for the owner": working notes between
+ * its steps then draw nothing either, no row and no link to them (TON-379). They stay stored.
  *
  * A crew row goes only on positive evidence in what the server stored: a sender's thread id and a
  * report that asks for nothing. It stays when the crew failed, asks, proposes a plan or a flow change,
@@ -46,15 +46,18 @@ function mutedWhileArriving(block: TextBlock): TextBlock {
   return block.streaming && text && SENTINEL.startsWith(text) ? { ...block, content: "" } : block;
 }
 
-/** What the captain said between its steps, which a finished chat turn shows only in its trace. */
-function hasNarration(segments: readonly TurnSegment[]): boolean {
-  return segments.some((seg) => seg.workBlocks.some((b) => b.kind === "text" && !isSilentReplyText(b.content)));
-}
-
-/** Text of the captain that no bubble leads to: every bubble opens the trace of its whole turn. */
-function hasUnreachableText(segments: readonly TurnSegment[]): boolean {
-  const bubble = (seg: TurnSegment) => [seg.finalTextBlock, ...seg.pureTextBlocks, ...seg.liftedTextBlocks].some((b) => b && !isSilentReplyText(b.content));
-  return hasNarration(segments) && !segments.some(bubble);
+/**
+ * The captain's last word counts as its reply also when a thought or a blank text came after it: a
+ * segment keeps such a text among its steps, where a finished chat turn doesn't show it.
+ */
+function withLastWord(segments: readonly TurnSegment[]): readonly TurnSegment[] {
+  const said = (b: TurnSegment["blocks"][number]) => b.kind !== "thinking" && !(b.kind === "text" && !b.content.trim());
+  const at = segments.findLastIndex((seg) => seg.blocks.some(said));
+  const seg = segments[at];
+  const last = seg?.blocks.findLast(said);
+  if (!seg || last?.kind !== "text" || !seg.workBlocks.includes(last)) return segments;
+  const ended = { ...seg, finalTextBlock: last, workBlocks: seg.workBlocks.filter((b) => b !== last) };
+  return segments.map((s, i) => (i === at ? ended : s));
 }
 
 export interface CrewTurnView {
@@ -63,8 +66,6 @@ export interface CrewTurnView {
   /** The turn's own message is a crew message that stays out of the chat. */
   hidePrompt: boolean;
   segments: readonly TurnSegment[];
-  /** The turn has no bubble, but the captain said something between its steps: offer the trace. */
-  offerTrace: boolean;
   /** The crew requests of the row. */
   decision: CrewUpdateDecision;
 }
@@ -79,15 +80,14 @@ export function crewTurnView({ inChat, inbound, turn, segments, chronological, h
   hasSetupView: boolean;
   isActiveTurn: boolean;
 }): CrewTurnView {
-  const asIs: CrewTurnView = { mode: "full", hidePrompt: false, segments, offerTrace: false, decision: { draw: false, requests: [] } };
+  const asIs: CrewTurnView = { mode: "full", hidePrompt: false, segments, decision: { draw: false, requests: [] } };
   if (!inChat || turn.status === "failed" || turn.status === "cancelled" || turn.errorCode || turn.errorMessage) return asIs;
   const hide = (hidePrompt: boolean): CrewTurnView => {
     if (!hidePrompt && !segments.some((seg) => seg.steerAfter && isHiddenCrewSteer(seg.steerAfter))) return asIs;
     return {
       ...asIs,
       hidePrompt,
-      offerTrace: !isActiveTurn && hasUnreachableText(segments),
-      segments: segments.map((seg) => ({
+      segments: (isActiveTurn ? segments : withLastWord(segments)).map((seg) => ({
         ...seg,
         finalTextBlock: seg.finalTextBlock && mutedWhileArriving(seg.finalTextBlock),
         pureTextBlocks: seg.pureTextBlocks.map(mutedWhileArriving),
@@ -101,7 +101,7 @@ export function crewTurnView({ inChat, inbound, turn, segments, chronological, h
   if (!isActiveTurn && turn.source && isCrewTraffic(inbound)) {
     const decision = decideCrewUpdate({ roomPresent: true, inbound, turn, segments, chronological, hasSetupView });
     const routine = routinePrompt && segments.every((seg) => !seg.steerAfter || isHiddenCrewSteer(seg.steerAfter));
-    if (decision.draw && (!routine || hasUnreachableText(segments))) return { ...asIs, mode: "row", decision };
+    if (decision.draw && !routine) return { ...asIs, mode: "row", decision };
   }
   return hide(routinePrompt);
 }

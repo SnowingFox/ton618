@@ -62,7 +62,6 @@ import {
   PLAN_PREFIX_RE,
 } from "./turn-attachments";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
-import { ChatTraceDialog } from "./chat-trace-dialog";
 import { ChatRowGap, ChatTailPublisher, chatPromptRow, useChatTail } from "./chat-row-rhythm";
 import { ChatSendEnter } from "./chat-send-enter";
 import { TurnArticle } from "./turn-article";
@@ -598,7 +597,7 @@ export const TurnView = React.memo(function TurnView({
   );
 
   // Nothing but crew messages here: no row, gap or avatar, just the turn's anchor.
-  if (crew.hidePrompt && silentChatTurn && !crew.offerTrace && !segments.some((seg) => seg.steerAfter)) {
+  if (crew.hidePrompt && silentChatTurn && !segments.some((seg) => seg.steerAfter)) {
     return (
       <TurnArticle turnId={turn.id} quiet>
         <ChatTailPublisher turnId={turn.id} above={prevTurnId} />
@@ -631,14 +630,7 @@ export const TurnView = React.memo(function TurnView({
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       {room ? (
-        <>
-          <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
-          {crew.offerTrace && (
-            <div className="pl-8">
-              <ChatTraceDialog turnId={turn.id} threadId={threadId} blocks={blocks} captainName={captainTitle} />
-            </div>
-          )}
-        </>
+        <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
       ) : (
         <WorkstreamCaptainFrame room={null} meta={chatMeta}>
           {setupPreStreamNode}
