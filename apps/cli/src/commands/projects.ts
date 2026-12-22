@@ -32,6 +32,17 @@ export type ProjectsCommandOptions = GlobalCliOptions & {
 const folderList = (raw: string | string[] | undefined): string[] =>
   (Array.isArray(raw) ? raw : raw ? [raw] : []).map((f) => String(f).trim()).filter(Boolean);
 
+/** `--repo-url` of an update: undefined = not given, '' = remove ("none" or ""). */
+const repoUrlPatch = (raw: unknown): string | undefined => {
+  if (raw === undefined) return undefined;
+  const value = String(raw).trim();
+  return value.toLowerCase() === 'none' ? '' : value;
+};
+
+/** Why the cloud can't use the project, when the server just found out. */
+const cloudNote = (project: Project): string | undefined =>
+  project.gitCheck && !project.gitCheck.ok ? `Not available in the cloud: ${project.gitCheck.message}` : undefined;
+
 /** A project's folders, primary first (older servers: its one folder). */
 export const projectFolderList = (project: Project): ProjectFolder[] => {
   if (project.folders && project.folders.length > 0) {
@@ -236,9 +247,11 @@ export const runProjectsCommand = async (
         writeJson(runtime, created);
         return 0;
       }
+      const note = cloudNote(created);
       if ((created.folders?.length ?? 0) > 1) {
         writeLine(runtime, `Created project ${created.id} (${shortId(created.id)})  name=${created.name}`);
         writeLine(runtime, formatProjectFoldersText(created, colorize));
+        if (note) writeLine(runtime, note);
         return 0;
       }
       writeLine(
@@ -247,6 +260,7 @@ export const runProjectsCommand = async (
           ? `Created project ${created.id} (${shortId(created.id)})  name=${created.name}  cwd=${created.cwd}`
           : `Created cloud project ${created.id} (${shortId(created.id)})  name=${created.name}  repo=${created.repoUrl ?? ''}  (checked out on a cloud machine per thread)`
       );
+      if (note) writeLine(runtime, note);
       return 0;
     }
 
@@ -263,6 +277,7 @@ export const runProjectsCommand = async (
         description: options.description,
         targetId,
         cwd: options.cwd,
+        repoUrl: repoUrlPatch(options.repoUrl),
         defaultBranch: options.branch,
         defaultHarness: options.harness,
         defaultModelKey: options.model,
@@ -272,7 +287,9 @@ export const runProjectsCommand = async (
         writeJson(runtime, updated);
         return 0;
       }
-      writeLine(runtime, `Updated project ${shortId(updated.id)} (${updated.name}).`);
+      const address = options.repoUrl === undefined ? '' : updated.repoUrl ? `  repo=${updated.repoUrl}` : '  repo cleared';
+      writeLine(runtime, `Updated project ${shortId(updated.id)} (${updated.name}).${address}`);
+      if (updated.gitCheck?.note) writeLine(runtime, updated.gitCheck.note);
       return 0;
     }
 
@@ -325,7 +342,7 @@ export const registerProjectsCommand = (
     .option('--target <id>', 'Execution target ID or name, or "cloud" (default for --repo-url without --cwd)')
     .option('--cwd <path>', 'Project directory on target')
     .option('--folder <path>', `A project folder, repeatable (up to ${MAX_PROJECT_FOLDERS}): on create the first is the primary (working directory); also for folders add`)
-    .option('--repo-url <url>', 'Git remote URL')
+    .option('--repo-url <url>', 'Git address the cloud clones; on update "none" removes it')
     .option('--clone', 'Clone repository if missing')
     .option('--branch <name>', 'Default branch')
     .option('--harness <id>', 'Default harness')

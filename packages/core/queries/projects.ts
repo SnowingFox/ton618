@@ -129,6 +129,18 @@ export function useProjectPRs(
   });
 }
 
+/** The project's Git address, whether the cloud can clone it now, and the folder's own origin. */
+export function useProjectGitAddress(project: Pick<Project, "id" | "repoUrl">) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.projectGitAddress(project.id, project.repoUrl ?? ""),
+    queryFn: ({ signal }) => api.getProjectGitAddress(project.id, signal),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+}
+
 /** Puts a just-created project in the cached list so pickers can show it as selected
  * before the refetch lands (TON-139). */
 export function upsertProjectInList(

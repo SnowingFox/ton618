@@ -367,6 +367,19 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		extraAdd = add
 	}
 
+	// A project made from a folder keeps the folder's origin, or the address it was given, when the
+	// cloud can clone it (TON-368).
+	var gitCheck *protocol.ProjectGitCheck
+	if isNewExistingFolderProject {
+		var check protocol.ProjectGitCheck
+		if repoURL != "" {
+			repoURL, check = s.checkProjectGitAddress(r, wsID, repoURL)
+		} else {
+			repoURL, _, check = s.checkFolderOrigin(r, wsID, execTarget, cwd)
+		}
+		gitCheck = &check
+	}
+
 	created, err := s.db.CreateProject(ctx, protocol.Project{
 		WorkspaceID:     wsID,
 		TargetID:        targetID,
@@ -401,6 +414,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.broadcastProjectsUpdated(wsID)
+	created.GitCheck = gitCheck
 	writeJSON(w, http.StatusCreated, s.withProjectLocationsOne(r, created))
 }
 
@@ -457,116 +471,65 @@ func validateProjectGitInput(repoURL, defaultBranch, cwd string) error {
 }
 
 func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
-	existing, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	before, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
 	}
-	before := existing
-
-	var in struct {
-		Name            *string             `json:"name"`
-		Description     *string             `json:"description"`
-		TargetID        *string             `json:"targetId"`
-		Cwd             *string             `json:"cwd"`
-		DefaultBranch   *string             `json:"defaultBranch"`
-		DefaultHarness  *protocol.HarnessID `json:"defaultHarness"`
-		DefaultModelKey *string             `json:"defaultModelKey"`
-		DefaultRouteID  *string             `json:"defaultRouteId"`
-		SetupScript     *string             `json:"setupScript"`
-		Instructions    *string             `json:"instructions"`
-		Color           *string             `json:"color"`
-		IssuePrefix     *string             `json:"issuePrefix"`
-		Archived *bool `json:"archived"`
-		// SortOrder moves the project to this 1-based sidebar position; the others are renumbered.
-		SortOrder *int `json:"sortOrder"`
-		// ShareCreatorGitToken is accepted from older clients and ignored (TON-371).
-		ShareCreatorGitToken *bool `json:"shareCreatorGitToken"`
-	}
+	var in projectPatch
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
 
-	if in.Name != nil {
-		existing.Name = strings.TrimSpace(*in.Name)
-	}
-	if in.Description != nil {
-		existing.Description = strings.TrimSpace(*in.Description)
-	}
-	if in.TargetID != nil {
-		next := strings.TrimSpace(*in.TargetID)
-		if strings.EqualFold(next, "cloud") || next == "" {
-			if strings.TrimSpace(existing.RepoURL) == "" {
-				writeError(w, http.StatusBadRequest, "validation_error", "only a project with a repository can move to the cloud")
-				return
-			}
-			next = ""
-		}
-		existing.TargetID = next
-	}
-	if in.Cwd != nil {
-		existing.Cwd = strings.TrimSpace(*in.Cwd)
-		if err := target.ValidateTargetPath(existing.Cwd); err != nil {
-			writeError(w, http.StatusBadRequest, "validation_error", "cwd: "+err.Error())
-			return
-		}
-	}
-	if in.DefaultBranch != nil {
-		existing.DefaultBranch = strings.TrimSpace(*in.DefaultBranch)
-		if existing.DefaultBranch != "" && target.ValidateBranchName(existing.DefaultBranch) != nil {
-			writeError(w, http.StatusBadRequest, "validation_error", "defaultBranch is not a valid branch name")
-			return
-		}
-	}
-	if in.DefaultHarness != nil {
-		existing.DefaultHarness = *in.DefaultHarness
-	}
-	if in.DefaultModelKey != nil {
-		existing.DefaultModelKey = strings.TrimSpace(*in.DefaultModelKey)
-	}
-	if in.DefaultRouteID != nil {
-		existing.DefaultRouteID = strings.TrimSpace(*in.DefaultRouteID)
-	}
-	if (in.DefaultRouteID != nil || in.DefaultModelKey != nil) &&
-		!s.refuseOfficialOff(w, existing.DefaultRouteID, existing.DefaultModelKey) {
+	// Everything is checked on the project as it is now. Asking the Git host takes a while, so the
+	// fields are applied again below, to the project as it is then.
+	wanted := before
+	if err := in.apply(&wanted); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
-	if in.SetupScript != nil {
-		existing.SetupScript = *in.SetupScript
+	if in.toCloud() && in.addressAfter(before) == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "only a project with a repository can move to the cloud")
+		return
 	}
-	if in.Instructions != nil {
-		existing.Instructions = *in.Instructions
+	if (in.DefaultRouteID != nil || in.DefaultModelKey != nil) &&
+		!s.refuseOfficialOff(w, wanted.DefaultRouteID, wanted.DefaultModelKey) {
+		return
 	}
-	if in.Color != nil {
-		existing.Color = strings.TrimSpace(*in.Color)
-	}
-	if in.IssuePrefix != nil {
-		raw := strings.TrimSpace(*in.IssuePrefix)
-		if raw != "" {
-			norm, vErr := db.ValidateIssuePrefix(raw)
-			if vErr != nil {
-				writeError(w, http.StatusBadRequest, "validation_error", vErr.Error())
-				return
-			}
-			existing.IssuePrefix = norm
-		}
-	}
-	if in.Archived != nil {
-		existing.Archived = *in.Archived
-	}
-	if projectSharedConfigChanged(before, existing) && !s.requireWorkspaceConfigAdmin(w, r) {
+	if projectSharedConfigChanged(before, wanted) && !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
 	// Where the project runs and reads files from: another workspace's target or a teammate's
 	// personal device is 404 for everyone, admins included (only a device's owner binds to it).
 	// Changing only the path re-checks the current target too (TON-126: cwd "~" on a device).
-	if (existing.TargetID != before.TargetID || existing.Cwd != before.Cwd) && existing.TargetID != "" &&
-		!s.callerMayAccessTarget(r, existing.TargetID) {
+	if (wanted.TargetID != before.TargetID || wanted.Cwd != before.Cwd) && wanted.TargetID != "" &&
+		!s.callerMayAccessTarget(r, wanted.TargetID) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
+	address, ok := s.checkGitAddressChange(w, r, wanted, in.RepoURL)
+	if !ok {
+		return
+	}
 
-	updated, err := s.db.UpdateProject(r.Context(), existing)
+	oldAddress := ""
+	updated, err := s.db.EditProject(r.Context(), before.ID, func(now *protocol.Project) error {
+		saved := *now
+		oldAddress = saved.RepoURL
+		if err := in.apply(now); err != nil {
+			return err
+		}
+		if address.set {
+			now.RepoURL = address.address
+		}
+		switch {
+		case in.moves() && (saved.TargetID != before.TargetID || saved.Cwd != before.Cwd),
+			(in.toCloud() || address.set) && isCloudProject(*now) && now.RepoURL == "",
+			projectSharedConfigChanged(saved, *now) && !s.canChangeWorkspaceConfig(auth.FromContext(r.Context())):
+			return db.ErrConflict // what was checked above isn't true any more
+		}
+		return nil
+	})
 	if err != nil {
 		handleDBError(w, err, "project not found")
 		return
@@ -580,6 +543,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			updated = refreshed
 		}
 	}
+	s.finishGitAddressChange(r.Context(), &updated, oldAddress, address)
 	s.broadcastProjectsUpdated(updated.WorkspaceID)
 	writeJSON(w, http.StatusOK, s.withProjectLocationsOne(r, updated))
 }

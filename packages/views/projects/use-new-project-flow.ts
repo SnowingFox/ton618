@@ -144,6 +144,10 @@ export function useNewProjectFlow({
       meta?.cloudReady === false
         ? `Created ${project.name} (devices only — enable Cloud access in Git host settings to use Cloud sandboxes)`
         : `Created ${project.name}`,
+      // Created, but the cloud can't clone it: say why (TON-368).
+      project.gitCheck && !project.gitCheck.ok
+        ? { description: `Not in the cloud yet: ${project.gitCheck.message}`, duration: 10_000 }
+        : undefined,
     );
     onClose();
     onCreated?.(project, meta);
