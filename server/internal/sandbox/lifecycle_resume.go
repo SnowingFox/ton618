@@ -172,7 +172,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	started := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: wasPaused, Reused: !wasPaused}
 	if berr := s.bootstrap(ctx, req, started); berr != nil {
 		if wasPaused {
-			s.cleanupFailedPausedResume(r, e, conn.Ref, berr.Error(), ctx.Err() == nil)
+			s.cleanupFailedPausedResume(r, e, conn.Ref, berr.Error(), ctx.Err() == nil && !notPushed(r))
 		}
 		return nil, berr
 	}

@@ -26,10 +26,11 @@ func TestCloudPushesNeverPublishSecretFiles(t *testing.T) {
 		agent  func(cwd string)
 		pushed string // a file that must be on the remote branch ("" = the branch is not there)
 		event  string
+		state  protocol.CloudSandboxState // of the sandbox after the move
 	}{
 		"uncommitted": {
 			agent:  func(cwd string) { write(cwd, ".env", secretText); write(cwd, "work.txt", "work") },
-			pushed: "work.txt", event: protocol.CloudEventWIPPushed,
+			pushed: "work.txt", event: protocol.CloudEventWIPPushed, state: protocol.CloudSandboxKilled,
 		},
 		"committed, then deleted": {
 			agent: func(cwd string) {
@@ -38,8 +39,9 @@ func TestCloudPushesNeverPublishSecretFiles(t *testing.T) {
 				gitT(t, cwd, "commit", "-qm", "add")
 				gitT(t, cwd, "rm", "-q", ".env")
 				gitT(t, cwd, "commit", "-qm", "remove")
+				write(cwd, "later.txt", "ordinary work")
 			},
-			event: protocol.CloudEventWIPFailed,
+			event: protocol.CloudEventWIPFailed, state: protocol.CloudSandboxPaused,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -61,6 +63,10 @@ func TestCloudPushesNeverPublishSecretFiles(t *testing.T) {
 			}
 			e.svc.EndThread(ctx, "th-cloud", protocol.CloudEndMoved)
 
+			// A refused push has the only copy of later.txt in the sandbox.
+			if r, err := e.pg.GetCloudSandbox(ctx, live.ID); err != nil || r.State != tc.state {
+				t.Errorf("sandbox %s (%s), %v, want %s", r.State, r.EndReason, err, tc.state)
+			}
 			if strings.Contains(gitT(t, remote, "cat-file", "--batch-all-objects", "--batch"), secretText) {
 				t.Error("a secret file reached the remote")
 			}

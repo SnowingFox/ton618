@@ -46,15 +46,24 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = fmt.Errorf("the checkout is not on %s", branch)
 	}
-	if len(res.Refused) > 0 {
-		err = sandbox.SecretsInCommits(res.Refused)
-		if svc, _ := c.cloudService(); svc != nil {
-			svc.NoteUnpushed(ctx, cl.started.Row, branch, res.Refused)
-		}
+	err = pushRefusal(res, err)
+	if svc, _ := c.cloudService(); svc != nil {
+		svc.NotePush(ctx, cl.started.Row.ID, branch, res.Refused, err)
 	}
 	if err != nil {
 		log.Printf("cloud: thread %s: push %s at the end of the turn: %v (request_id=%s)", thread.ID, branch, err, cl.started.Row.RequestID)
 	}
+}
+
+// pushRefusal turns a push that ton618 refused to make into a sandbox.ErrNotPushed.
+func pushRefusal(res cloudsync.PushResult, err error) error {
+	switch {
+	case err == nil && len(res.Refused) > 0:
+		return sandbox.SecretsInCommits(res.Refused)
+	case errors.Is(err, cloudsync.ErrUnchecked):
+		return fmt.Errorf("%w: %w", sandbox.ErrNotPushed, err)
+	}
+	return err
 }
 
 // branchPush is ton618's own push of a thread's branch from its sandbox checkout.
@@ -120,15 +129,10 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 		return sandbox.SavedWork{Branch: branch}, errors.New("the thread has no checkout in its sandbox")
 	}
 	res, err := branchPush(tgt, cwd, thread.ID, branch, def).SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended")
-	saved := sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: res.LeftOut}
-	switch {
-	case errors.Is(err, cloudsync.ErrWrongBranch):
+	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = sandbox.ErrProtectedBranch
-	case err == nil && len(res.Refused) > 0:
-		saved.NotSaved = append(res.LeftOut, res.Refused...)
-		err = sandbox.SecretsInCommits(res.Refused)
 	}
-	return saved, err
+	return sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: append(res.LeftOut, res.Refused...)}, pushRefusal(res, err)
 }
 
 // --- prebuilds (sandbox.SetupRunner) ---

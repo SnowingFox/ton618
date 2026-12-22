@@ -16,6 +16,9 @@ import (
 // ErrWrongBranch: the checkout is not on the thread's own branch, or that is the default branch.
 var ErrWrongBranch = errors.New("the checkout is not on the thread's own branch")
 
+// ErrUnchecked: the push was not made because what it would publish can't be checked.
+var ErrUnchecked = errors.New("the push can't be checked")
+
 // maxPathListBytes bounds the unpacked path list of one push (a million files is about 80 MB).
 const maxPathListBytes = 128 << 20
 
@@ -42,8 +45,9 @@ type PushResult struct {
 	Commit string // the pushed commit ("" = nothing was pushed)
 	// LeftOut: changed files that were not committed, because of the deny list.
 	LeftOut []string
-	// Refused: denied files in commits that are not on the remote yet. Nothing was pushed: a later
-	// commit that deletes the file does not take it out of the history.
+	// Refused: denied files in commits that are not on the remote yet (a later commit that deletes
+	// the file does not take it out of the history), or in a merge conflict. Nothing was pushed, so
+	// the sandbox has the only copy of the work.
 	Refused []string
 }
 
@@ -66,21 +70,24 @@ func (p BranchPush) SaveAndPush(ctx context.Context, message string) (PushResult
 	if len(out.denied) > 0 {
 		return PushResult{Refused: out.denied}, nil
 	}
-	leftOut, err := p.stage(ctx)
+	work, err := p.stage(ctx)
 	if err != nil {
 		return PushResult{}, err
 	}
-	res, err := p.run(ctx, commitScript(message), nil)
-	if err != nil {
-		return PushResult{LeftOut: leftOut}, err
+	if len(work.conflicts) > 0 {
+		return PushResult{Refused: work.conflicts}, nil
 	}
-	if strings.TrimSpace(res) == "committed" {
+	committed, err := p.commit(ctx, work, message)
+	if err != nil {
+		return PushResult{LeftOut: work.leftOut}, err
+	}
+	if committed {
 		if out, err = p.outgoing(ctx); err != nil {
-			return PushResult{LeftOut: leftOut}, err
+			return PushResult{LeftOut: work.leftOut}, err
 		}
 	}
 	pushed, err := p.push(ctx, out)
-	pushed.LeftOut = leftOut
+	pushed.LeftOut = work.leftOut
 	return pushed, err
 }
 
@@ -102,7 +109,7 @@ func (p BranchPush) outgoing(ctx context.Context) (outgoingCommits, error) {
 	}
 	head, list, _ := strings.Cut(res, "\n")
 	if len(head) < 40 {
-		return outgoingCommits{}, errors.New("could not tell which commits a push would publish")
+		return outgoingCommits{}, fmt.Errorf("%w: unknown commits", ErrUnchecked)
 	}
 	if list == "none" {
 		return outgoingCommits{head: head, none: true}, nil
@@ -128,59 +135,6 @@ func (p BranchPush) push(ctx context.Context, out outgoingCommits) (PushResult, 
 	return PushResult{Commit: out.head}, nil
 }
 
-// stage puts every change into the index except denied files, which it returns by name.
-func (p BranchPush) stage(ctx context.Context) ([]string, error) {
-	res, err := p.run(ctx, "git add -A\n"+stagedScript, nil)
-	if err != nil {
-		return nil, err
-	}
-	var leftOut []string
-	// Taking files out can change which files git pairs as renames: look again until none is left.
-	for range 20 {
-		denied, err := stagedDenied(res)
-		if err != nil {
-			return nil, err
-		}
-		if len(denied) == 0 {
-			slices.Sort(leftOut)
-			return slices.Compact(leftOut), nil
-		}
-		var paths strings.Builder
-		for _, c := range denied {
-			leftOut = append(leftOut, c.name)
-			// Both names of a rename, or the commit would only delete the old one.
-			for _, name := range append(c.from, c.name) {
-				paths.WriteString(name + "\x00")
-			}
-		}
-		if res, err = p.run(ctx, unstageScript+stagedScript, []byte(paths.String())); err != nil {
-			return nil, err
-		}
-	}
-	return nil, errors.New("could not leave the secret files out of the commit")
-}
-
-// stagedDenied reads stagedScript's output: the staged changes and, while a merge is in progress,
-// the changes compared with the merged side. A file the merge brought in as it is counts for
-// neither side; taking it out would undo the other side's change.
-func stagedDenied(res string) ([]fileChange, error) {
-	ours, theirs, merging := strings.Cut(strings.TrimSpace(res), "\n")
-	changes, err := decodeChanges(ours)
-	if err != nil {
-		return nil, err
-	}
-	denied := deniedChanges(changes)
-	if !merging || len(denied) == 0 {
-		return denied, nil
-	}
-	if changes, err = decodeChanges(theirs); err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(denied, func(c fileChange) bool {
-		return !slices.ContainsFunc(changes, func(t fileChange) bool { return t.name == c.name })
-	}), nil
-}
-
 func (p BranchPush) run(ctx context.Context, script string, stdin []byte) (string, error) {
 	res, err := p.Run(ctx, "branch="+shQuote(p.Branch)+"\ndefault="+shQuote(p.Default)+"\n"+checkoutScript+script, stdin)
 	switch {
@@ -188,6 +142,8 @@ func (p BranchPush) run(ctx context.Context, script string, stdin []byte) (strin
 		return "", err
 	case res.ExitCode == 3:
 		return "", ErrWrongBranch
+	case res.ExitCode == 4:
+		return "", fmt.Errorf("%w: %s", ErrUnchecked, strings.TrimSpace(res.Stderr))
 	case res.ExitCode != 0:
 		msg := strings.TrimSpace(res.Stderr)
 		if len(msg) > 400 {
@@ -232,7 +188,7 @@ func changeNames(changes []fileChange) []string {
 
 // decodeChanges reads what emit printed. A cut or damaged list is an error, never a shorter list.
 func decodeChanges(encoded string) ([]fileChange, error) {
-	unreadable := errors.New("could not read the list of changed files")
+	unreadable := fmt.Errorf("%w: unreadable list of files", ErrUnchecked)
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil, unreadable
@@ -275,7 +231,7 @@ func shQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'"'"'`)
 
 // checkoutScript starts every script: only the thread's own branch, git's real history (no replaced
 // commits), file names taken literally. A failing git command ends the script, so none runs
-// inside a pipe.
+// inside a pipe. Exit 3: wrong branch. Exit 4: the push can't be checked.
 const checkoutScript = `set -eu
 export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1 GIT_LITERAL_PATHSPECS=1
 cur=$(git symbolic-ref -q --short HEAD) || cur=
@@ -330,28 +286,6 @@ git rev-list --ignore-missing --stdin < "$tmp/range" > "$tmp/commits"
 git diff-tree --stdin -r --root -c -M --combined-all-paths --no-commit-id --name-status -z < "$tmp/commits" > "$tmp/files"
 emit "$tmp/files"
 `
-
-const stagedScript = `git diff-index --cached -M --name-status -z "$against" -- > "$tmp/files"
-emit "$tmp/files"
-if [ -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then
-  git diff-index --cached --name-status -z MERGE_HEAD -- > "$tmp/files"
-  emit "$tmp/files"
-fi
-`
-
-const unstageScript = `git reset -q --pathspec-from-file=- --pathspec-file-nul
-`
-
-// commitScript commits the index when it differs from HEAD, or to finish a merge.
-func commitScript(message string) string {
-	return `differs=0
-git diff-index --cached --quiet "$against" -- || differs=$?
-[ "$differs" -le 1 ] || exit "$differs"
-if [ "$differs" = 0 ] && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then echo nothing; exit 0; fi
-git -c user.name=ton618 -c user.email=noreply@ton618.dev commit -q --no-verify -m ` + shQuote(message) + ` >&2
-echo committed
-`
-}
 
 // pushScript publishes $sha and nothing along with it (no tags, no submodules), then makes the
 // remote branch the upstream, as git push -u does for a branch name.

@@ -40,15 +40,9 @@ func (s *Service) recordSavedWork(ctx context.Context, r db.CloudSandboxRow, sav
 	_ = s.db.AppendCloudSandboxEvent(ctx, ev)
 }
 
-// NoteUnpushed records that the branch was not pushed at the end of a turn because its commits
-// contain the named secret files.
-func (s *Service) NoteUnpushed(ctx context.Context, r db.CloudSandboxRow, branch string, files []string) {
-	s.recordSavedWork(ctx, r, SavedWork{Branch: branch, NotSaved: files}, SecretsInCommits(files))
-}
-
 // SecretsInCommits is why a branch was not pushed: its unpublished commits contain secret files.
 func SecretsInCommits(files []string) error {
-	return fmt.Errorf("not pushed: commits on this branch contain %s", FileNames(files))
+	return fmt.Errorf("%w: commits on this branch contain %s", ErrNotPushed, FileNames(files))
 }
 
 // FileNames lists a few file names on one line: ".env, config/id_rsa and 3 more". A name with

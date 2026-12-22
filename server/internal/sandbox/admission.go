@@ -215,5 +215,9 @@ func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, p
 		}
 	}
 
+	if notPushed(r) {
+		s.logSandbox(r, "couldn't wake it (%s) or pause it again: kept, it has the only copy of the work", detail)
+		return
+	}
 	s.retireFailedBootstrap(r, e, providerRef, detail)
 }

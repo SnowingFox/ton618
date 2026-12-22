@@ -27,6 +27,12 @@ func (s *Service) Pause(ctx context.Context, id string, actor Actor, reason stri
 // pauseAt is Pause for a decision made on the row at version: it refuses with
 // db.ErrCloudStateConflict when the sandbox changed since.
 func (s *Service) pauseAt(ctx context.Context, id string, version int64, actor Actor, reason string) (db.CloudSandboxRow, error) {
+	return s.pauseSandbox(ctx, id, version, actor, reason, nil)
+}
+
+// pauseSandbox pauses at version. why (ErrNotPushed) = instead of a kill for reason: it marks the
+// sandbox, and a running turn stops it only where it would have stopped the kill.
+func (s *Service) pauseSandbox(ctx context.Context, id string, version int64, actor Actor, reason string, why error) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	if err != nil {
 		return r, err
@@ -63,13 +69,19 @@ func (s *Service) pauseAt(ctx context.Context, id string, version int64, actor A
 		unlockOp()
 		return r, db.ErrCloudStateConflict
 	}
-	if reason != protocol.CloudEndMaxRun && s.Busy(id) {
+	force := reason == protocol.CloudEndMaxRun || (why != nil && reason != protocol.CloudEndIdle)
+	if !force && s.Busy(id) {
 		unlockOp()
 		return r, fmt.Errorf("%w: sandbox is busy with an active turn", db.ErrConflict)
 	}
 	// Transition to Pausing FIRST so a CAS conflict never drops an active turn's lease/heartbeat;
 	// Service.View already gates Busy on CloudSandboxRunning so Pausing never broadcasts busy=true.
-	r, err = s.transition(ctx, r, protocol.CloudSandboxPausing, db.CloudSandboxPatch{BusyHolder: strp("")}, &db.CloudEventRow{Type: protocol.CloudEventPausing, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID})
+	patch := db.CloudSandboxPatch{}
+	if why != nil {
+		patch = notPushedPatch(why)
+	}
+	patch.BusyHolder = strp("")
+	r, err = s.transition(ctx, r, protocol.CloudSandboxPausing, patch, &db.CloudEventRow{Type: protocol.CloudEventPausing, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID})
 	if err != nil {
 		unlockOp()
 		return r, err
@@ -140,7 +152,9 @@ func (s *Service) killAt(ctx context.Context, id string, version int64, actor Ac
 	// concurrent lease transitions on this sandbox (TON-213 + TON-217).
 	if reason != protocol.CloudEndThreadDeleted && actor.Kind == protocol.CloudActorUser {
 		if pre, perr := s.db.GetCloudSandbox(ctx, id); perr == nil && pre.State == protocol.CloudSandboxRunning {
-			s.saveWorkBeforeKill(ctx, pre)
+			if pre, why := s.saveWorkBeforeKill(ctx, pre); why != nil {
+				return s.keepNotPushed(ctx, pre, version, actor, reason, why)
+			}
 		}
 	}
 	unlockOp := s.lockSandboxOp(id)
@@ -228,7 +242,8 @@ func actorOr(a, def string) string {
 
 // EndThread ends a thread's live sandbox (thread deleted, archived, or moved to a device).
 // A running sandbox first saves uncommitted work as a WIP commit on the thread's branch (moved,
-// archived); a deleted thread has nowhere to keep it.
+// archived); a deleted thread has nowhere to keep it. A sandbox whose branch ton618 refuses to push
+// stays paused (keepNotPushed).
 func (s *Service) EndThread(ctx context.Context, threadID, reason string) {
 	s.endThread(ctx, threadID, reason, reason != protocol.CloudEndThreadDeleted)
 }
@@ -244,10 +259,18 @@ func (s *Service) endThread(ctx context.Context, threadID, reason string, saveFi
 	if err != nil {
 		return
 	}
-	if saveFirst {
-		s.saveWorkBeforeKill(ctx, live)
+	system := Actor{Kind: protocol.CloudActorSystem}
+	if reason != protocol.CloudEndThreadDeleted && notPushed(live) && live.State != protocol.CloudSandboxRunning {
+		s.logSandbox(live, "end thread (%s): kept, %s", reason, live.Error)
+		return
 	}
-	if _, err := s.Kill(ctx, live.ID, Actor{Kind: protocol.CloudActorSystem}, reason); err != nil {
+	if saveFirst {
+		if r, why := s.saveWorkBeforeKill(ctx, live); why != nil {
+			_, _ = s.keepNotPushed(ctx, r, anyVersion, system, reason, why)
+			return
+		}
+	}
+	if _, err := s.Kill(ctx, live.ID, system, reason); err != nil {
 		s.logSandbox(live, "end thread: %v", err)
 	}
 }

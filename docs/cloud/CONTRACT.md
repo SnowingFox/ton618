@@ -45,6 +45,7 @@ Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sa
 - **ton618's own pushes never publish a secret file.** The two pushes above (end of turn, and before a kill) use the deny list of cloud folder uploads (`cloudsync.IsSecretPath`: `.env`, keys, credential files).
   - The WIP commit leaves such files out, and the event names them in `not_saved` (at most 50 names, never content) with the full number in `not_saved_count`. When nothing else changed, the event is `wip_failed`.
   - When a commit the remote doesn't have yet contains one, the branch is not pushed, even if a later commit deletes the file: `wip_failed` names the files. When ton618 can't tell which commits a push would publish, it doesn't push.
+  - After such a refusal the sandbox has the only copy of the work, so everything that would end it (idle, longest run, End, archive, move) pauses it instead, for the paused retention. The sandbox has `stateReason: "not_pushed"` and `error` says why, until a push works. A person can End the paused sandbox to delete it; deleting the thread deletes it too.
   - What an agent or a person pushes is not affected.
 - The next sandbox gets everything back through injection.
 

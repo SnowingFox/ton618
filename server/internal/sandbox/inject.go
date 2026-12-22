@@ -141,25 +141,33 @@ func (s *Service) workSaver() WorkSaver {
 // ErrProtectedBranch is returned by a WorkSaver asked to commit on a branch it must not touch.
 var ErrProtectedBranch = errors.New("refusing to commit work on the default branch or another person's branch")
 
-// saveWorkBeforeKill runs the WorkSaver for a running thread sandbox before a policy kill and
-// records the outcome as an event. It never blocks the kill on failure.
-func (s *Service) saveWorkBeforeKill(ctx context.Context, r db.CloudSandboxRow) {
+// saveWorkBeforeKill runs the WorkSaver for a running thread sandbox before a kill and records the
+// outcome as an event. It returns the row to act on, and an ErrNotPushed when the kill must not
+// happen (see keepNotPushed). Any other failure never blocks the kill.
+func (s *Service) saveWorkBeforeKill(ctx context.Context, r db.CloudSandboxRow) (db.CloudSandboxRow, error) {
 	if r.Kind != string(protocol.CloudSandboxKindThread) || r.ThreadID == "" || r.State != protocol.CloudSandboxRunning {
-		return
+		return r, nil
 	}
 	saver := s.workSaver()
 	if saver == nil {
-		return
+		return r, nil
 	}
 	e := s.entry(r.ServiceID)
 	if e == nil || e.driver == nil || !s.reachable(e, s.now()) {
-		return
+		return r, stillNotPushed(r)
 	}
 	st := &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	saved, err := saver.SaveWork(cctx, st, r.ThreadID)
 	s.recordSavedWork(ctx, r, saved, err)
+	switch {
+	case errors.Is(err, ErrNotPushed):
+		return r, err
+	case err != nil:
+		return r, stillNotPushed(r)
+	}
+	return s.clearNotPushed(ctx, r), nil
 }
 
 func shortSHA(s string) string {

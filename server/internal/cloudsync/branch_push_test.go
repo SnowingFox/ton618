@@ -205,6 +205,25 @@ func TestSaveAndPushLeavesSecretFilesOut(t *testing.T) {
 			change: func(r *pushRig) { r.git(r.work, "rm", "-q", ".env") },
 			pushed: []string{"app.txt"},
 		},
+		"staged, then put back in the file": {
+			change: func(r *pushRig) {
+				r.write("app.txt", "only staged\n")
+				r.git(r.work, "add", "app.txt")
+				r.write("app.txt", "v1\n")
+			},
+			pushed: []string{"app.txt"},
+		},
+		"a secret only in the index": {
+			change: func(r *pushRig) {
+				r.write(".env", secretText)
+				r.git(r.work, "add", ".env")
+				if err := os.Remove(filepath.Join(r.work, ".env")); err != nil {
+					r.t.Fatal(err)
+				}
+				r.write(".env", "")
+			},
+			leftOut: []string{".env"}, pushed: []string{"app.txt"},
+		},
 		"only secret files": {
 			change:  func(r *pushRig) { r.write(".env", secretText); r.write("server.key", secretText) },
 			leftOut: []string{".env", "server.key"}, pushed: []string{"app.txt"},

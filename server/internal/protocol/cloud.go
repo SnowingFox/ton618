@@ -189,6 +189,10 @@ const (
 	// CloudEventWIPFailed: the WIP push before a kill, or the push at the end of a turn, did not
 	// happen (data: branch, error, and not_saved, not_saved_count as above).
 	CloudEventWIPFailed = "wip_failed"
+	// CloudStateNotPushed (stateReason; error says why): ton618 refused to push the thread's branch,
+	// for example because its commits contain a secret file. The sandbox has the only copy of the
+	// work, so it is paused instead of ended.
+	CloudStateNotPushed = "not_pushed"
 	// CloudEventCreateAttemptFailed: one service refused or failed a create; the next one is
 	// tried (data: service_id, service_name, provider, error, retryable, provider_request_id).
 	CloudEventCreateAttemptFailed = "create_attempt_failed"
