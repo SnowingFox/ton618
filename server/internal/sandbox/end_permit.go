@@ -161,10 +161,16 @@ func (s *Service) Use(ctx context.Context, id string) error {
 	return err
 }
 
-// keepDate is until when a sandbox that is paused now is kept. A date that a failed save set stays.
+// keepDate is until when a sandbox that is paused now is kept. A date that a failed save set stays. So does the
+// date of one whose wake did not get through: the provider still counts from the pause before, and would delete
+// it before a later date.
 func (s *Service) keepDate(r db.CloudSandboxRow) time.Time {
-	if notPushed(r) && r.KeepUntil != nil {
+	waking := r.State == protocol.CloudSandboxResuming
+	if r.KeepUntil != nil && (waking || notPushed(r)) {
 		return *r.KeepUntil
+	}
+	if waking && r.PausedAt != nil {
+		return r.PausedAt.Add(s.cfg.PausedRetention)
 	}
 	return s.now().Add(s.cfg.PausedRetention)
 }
