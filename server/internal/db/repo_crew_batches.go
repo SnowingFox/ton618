@@ -15,7 +15,7 @@ type CrewBatchMember struct {
 	ThreadID, Code, Title, State string
 }
 
-// CrewBatchWake is the "all finished" wake of a batch nobody summarised (migration 088).
+// CrewBatchWake is the "all finished" wake of a batch nobody summarised (migration 095).
 type CrewBatchWake struct {
 	BatchID   string
 	CaptainID string
