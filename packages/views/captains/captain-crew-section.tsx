@@ -2,6 +2,7 @@ import * as React from "react";
 import { ChevronRight, RotateCcw } from "lucide-react";
 import {
   MAX_CONCURRENT_CREW,
+  projectPlaceProblem,
   type EffortLevel,
   type ExecutionTarget,
   type HarnessId,
@@ -26,7 +27,7 @@ import {
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { ModelPicker } from "../model-picker/model-picker";
-import { projectRunsOn } from "../projects/project-access-model";
+import { PlaceProblem } from "../projects/place-problem";
 import {
   DialogRow,
   FLAT_SELECT_TRIGGER,
@@ -49,8 +50,10 @@ export interface CaptainCrewSectionProps {
   routeId: string;
   effort: EffortLevel;
   /** The captain's project: its crew works there. */
-  project?: Project;
+  project?: Project | null;
   crewRuntime: string;
+  /** Why the crew can't run there in the project. */
+  crewProblem?: string;
   onCrewRuntimeChange: (value: string) => void;
   crewHarness: HarnessId | typeof SAME_AS_CAPTAIN;
   onCrewHarnessChange: (value: HarnessId | typeof SAME_AS_CAPTAIN) => void;
@@ -90,6 +93,7 @@ export function CaptainCrewSection({
   effort,
   project,
   crewRuntime,
+  crewProblem,
   onCrewRuntimeChange,
   crewHarness,
   onCrewHarnessChange,
@@ -157,6 +161,7 @@ export function CaptainCrewSection({
                   <SelectTrigger
                     size="sm"
                     aria-label="Crew runtime"
+                    aria-invalid={crewProblem ? true : undefined}
                     className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[190px]")}
                   >
                     <SelectValue className="min-w-0 justify-end">
@@ -179,7 +184,7 @@ export function CaptainCrewSection({
                           <SelectItem
                             key={t.id}
                             value={`${TARGET_PREFIX}${t.id}`}
-                            disabled={!projectRunsOn(project, t)}
+                            disabled={Boolean(projectPlaceProblem(project, t))}
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
                               <TargetIcon kind={t.kind} />
@@ -192,6 +197,7 @@ export function CaptainCrewSection({
                   </SelectContent>
                 </Select>
               </DialogRow>
+              <PlaceProblem className="-mt-1 pb-1.5 text-right">{crewProblem}</PlaceProblem>
               {crewRuntime === SAME_AS_CAPTAIN && (
                 <p
                   data-slot="crew-inherit-hint"

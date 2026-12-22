@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Check, X } from "lucide-react";
-import type { HarnessId } from "@ton618/core";
+import { projectPlaceProblem, type HarnessId } from "@ton618/core";
 import {
   Button,
   Dialog,
@@ -46,7 +46,7 @@ import {
   projectPickPatch,
   renderRuntimeTriggerLabel,
 } from "./captain-dialog-model";
-import { projectRunsOn } from "../projects/project-access-model";
+import { PlaceProblem } from "../projects/place-problem";
 import {
   closeCaptainDialog,
   useCaptainDialogState,
@@ -231,6 +231,7 @@ export function CaptainForm({
                     <SelectTrigger
                       size="sm"
                       aria-label="Runtime"
+                      aria-invalid={f.runtimeProblem ? true : undefined}
                       className={cn(FLAT_SELECT_TRIGGER, "max-w-[205px]")}
                     >
                       <SelectValue className="min-w-0 justify-end">
@@ -249,7 +250,7 @@ export function CaptainForm({
                             <SelectItem
                               key={t.id}
                               value={`${TARGET_PREFIX}${t.id}`}
-                              disabled={!projectRunsOn(f.selectedProject, t)}
+                              disabled={Boolean(projectPlaceProblem(f.placesProject, t))}
                             >
                               <span className="flex min-w-0 items-center gap-1.5">
                                 <span
@@ -273,6 +274,7 @@ export function CaptainForm({
                   </Select>
                 </div>
               </DialogRow>
+              <PlaceProblem className="mb-2.5 text-right">{f.runtimeProblem}</PlaceProblem>
               {f.machineProjectMismatch && (
                 <p
                   data-slot="captain-runtime-project-warning"
@@ -364,8 +366,9 @@ export function CaptainForm({
                 modelKey={f.modelKey}
                 routeId={f.routeId}
                 effort={f.effort}
-                project={f.selectedProject}
+                project={f.placesProject}
                 crewRuntime={f.crewRuntime}
+                crewProblem={f.crewProblem}
                 onCrewRuntimeChange={f.setCrewRuntime}
                 crewHarness={f.crewHarness}
                 onCrewHarnessChange={f.setCrewHarness}

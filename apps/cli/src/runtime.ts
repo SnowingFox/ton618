@@ -9,6 +9,7 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Ton618ApiClient, Ton618ApiError } from '@ton618/core/api';
+import { projectPlaceProblem, type Project, type ProjectPlace } from '@ton618/core/protocol';
 import { defaultConfirm } from './cli/confirm';
 import { SilentError } from './errors';
 
@@ -661,13 +662,29 @@ export const resolveTargetId = async (
   return trimmed;
 };
 
+/** The place a resolved target id is, for `projectPlaceProblem`. */
+export const targetPlace = (targetId: string): ProjectPlace =>
+  targetId === 'cloud' || targetId.startsWith('tgt-cloud-') ? 'cloud' : { id: targetId };
+
 /**
- * Resolve a project ID, short prefix, slug, or exact case-insensitive name.
+ * Resolve a project ID, short prefix, slug, or exact case-insensitive name. With a place it also
+ * refuses one that the project can't run on, as the app does (`projectPlaceProblem`, TON-369).
  */
 export const resolveProjectId = async (
   client: Ton618ApiClient,
-  input: string
+  input: string,
+  place?: ProjectPlace
 ): Promise<string> => {
+  const { id, project } = await findProject(client, input);
+  const problem = place && projectPlaceProblem(project, place);
+  if (problem) throw new SilentError(`${problem}.`);
+  return id;
+};
+
+const findProject = async (
+  client: Ton618ApiClient,
+  input: string
+): Promise<{ id: string; project?: Project }> => {
   const trimmed = input.trim();
   if (!trimmed) {
     throw new SilentError('Project ID or name is required.');
@@ -680,18 +697,18 @@ export const resolveProjectId = async (
       p.id.toLowerCase() === lower ||
       (p.slug && p.slug.toLowerCase() === lower)
   );
-  if (exact) return exact.id;
+  if (exact) return { id: exact.id, project: exact };
 
   const byName = projects.filter((p) => p.name.trim().toLowerCase() === lower);
-  if (byName.length === 1) return byName[0]!.id;
+  if (byName.length === 1) return { id: byName[0]!.id, project: byName[0] };
 
   const prefix = projects.filter((p) => p.id.toLowerCase().startsWith(lower));
-  if (prefix.length === 1) return prefix[0]!.id;
+  if (prefix.length === 1) return { id: prefix[0]!.id, project: prefix[0] };
   if (prefix.length > 1) {
     throw new SilentError(
       `Ambiguous project prefix "${trimmed}": ${prefix.map((p) => `${p.id.slice(0, 8)} (${p.name})`).join(', ')}`
     );
   }
 
-  return trimmed;
+  return { id: trimmed };
 };

@@ -102,6 +102,11 @@ func (s *Server) withProjectLocations(r *http.Request, projects []protocol.Proje
 			}
 		}
 		p.TargetID, p.Cwd = "", ""
+		if p.RunsOn != nil && len(p.RunsOn.Devices) > 0 {
+			places := *p.RunsOn // the caller may not use that device: its id stays hidden here too
+			places.Devices = nil
+			p.RunsOn = &places
+		}
 	}
 	return projects
 }

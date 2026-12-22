@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useUpdateProject, type Project } from "@ton618/core";
+import { projectPlaceProblem, useUpdateProject, type Project } from "@ton618/core";
 import {
   Button,
   Dialog,
@@ -12,7 +12,6 @@ import {
   SettingsRow,
   toast,
 } from "@ton618/ui";
-import { isDeviceOnlyProject } from "./project-access-model";
 
 /** "Access" in the settings of a project only one person sees (TON-369). Sharing it is their own
  * choice, and there is no way back. */
@@ -20,7 +19,7 @@ export function ProjectAccessRow({ project }: { project: Project }): React.JSX.E
   const update = useUpdateProject();
   const [confirm, setConfirm] = React.useState(false);
   if (!project.onlyUserId) return null;
-  const deviceOnly = isDeviceOnlyProject(project);
+  const deviceOnly = Boolean(projectPlaceProblem(project, "cloud"));
   const share = () =>
     update.mutate(
       { id: project.id, patch: { shared: true } },
@@ -39,7 +38,7 @@ export function ProjectAccessRow({ project }: { project: Project }): React.JSX.E
         title="Access"
         description={
           deviceOnly
-            ? "Only you see this project, and it runs only on its device. It can be shared once its Git address works."
+            ? `Only you see this project, and ${project.targetId ? "it runs only on its device" : "its device was removed"}. It can be shared once its Git address works.`
             : "Only you see this project. It can run in the cloud."
         }
         className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"

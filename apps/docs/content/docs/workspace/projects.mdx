@@ -71,7 +71,7 @@ One project can hold up to **10 folders**, for work that spans repositories (a w
 
 Every agent's brief also lists them with absolute paths, for example *This project has 3 folders: web (primary, cwd), api, docs*, and says which folders are not on the current machine. The extra folders are used in place, not in worktrees, so changes there are visible to other threads at once.
 
-**The Folders card.** The project page's **Folders** card lists each folder with its path, its git branch when it is a repository, and a *Primary* mark. Its **⋯** has **Make primary** and **Remove from project** (files stay). **+ Add folder** opens the folder browser with room for the folders the project has left; it is disabled at 10. On a project that lives on [several machines](#several-machines), each folder shows its path per machine, and a folder that isn't on a machine shows *Not on &lt;machine&gt;* with **Locate** to pick it there.
+**The Folders card.** The project page's **Folders** card lists each folder with its path, its git branch when it is a repository, and a *Primary* mark. Its **⋯** has **Make primary** and **Remove from project** (files stay). Each folder has its own Git address, so making another folder primary also changes the repository that Cloud clones. **+ Add folder** opens the folder browser with room for the folders the project has left; it is disabled at 10. On a project that lives on [several machines](#several-machines), each folder shows its path per machine, and a folder that isn't on a machine shows *Not on &lt;machine&gt;* with **Locate** to pick it there.
 
 A single-folder project looks and works exactly as before; its Folders card has one row.
 
@@ -143,7 +143,7 @@ An existing project is never changed on its own. When the folder has a remote th
 A project from a Git folder is yours alone when the folder has no remote, when your account can't reach it, or when the Git host doesn't answer. The dialog says which one it is and what you can do about it. With [several folders](#several-folders), one such folder is enough. The dialog names it and offers **Leave it out**.
 
 - Nobody else sees the project, its threads, issues or automations. That includes workspace owners and admins. Its threads are always private, so a workspace that doesn't allow private threads refuses the folder.
-- It runs only on the device you made it on, not on another computer of yours. Cloud isn't offered, and no files of the folder are uploaded.
+- It runs only on the device you made it on, not on another computer of yours. Cloud isn't offered, and no files of the folder are uploaded. If a thread, captain or workstream was set to run somewhere else, that choice is marked and you change it before you start or save.
 - **Settings → Git address → Check again** tries the remote again. When it works for every folder, the address is saved, and Cloud and your other devices are available. The project stays yours alone.
 - **Settings → Access → Share with the workspace** shows it to everyone. It needs a Git address that works, your threads stay private, and you can't undo it.
 

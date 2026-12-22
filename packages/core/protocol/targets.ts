@@ -1,3 +1,4 @@
+import type { ProjectPlaces } from "./project-places";
 import type { ProjectGitCheck } from "./project-git";
 import type { CaptainKind } from "./workstreams";
 import type { ThreadUsageSummary } from "./thread-detail";
@@ -393,6 +394,8 @@ export interface Project {
   gitCheck?: ProjectGitCheck;
   /** The one person who sees the project (TON-369); empty: everybody in the workspace. */
   onlyUserId?: string;
+  /** Where it may run; ask `projectPlaceProblem`. */
+  runsOn?: ProjectPlaces;
   /** User who created the project (used to resolve creator tokens on non-GitHub hosts). */
   createdByUserId?: string;
   /** Where the server checks the project out on a cloud machine (e.g. `/workspace/skills`). */

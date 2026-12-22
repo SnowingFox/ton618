@@ -222,23 +222,37 @@ func (d *DB) AddProjectFolders(ctx context.Context, projectID string, folders []
 	return ids, nil
 }
 
-// PutProjectFolderPath records (or replaces) where an extra folder is on one machine.
-func (d *DB) PutProjectFolderPath(ctx context.Context, folderID, targetID, path string) error {
+// PutProjectFolderPath records (or replaces) where an extra folder is on one machine. address, when
+// given, is the Git address of the folder there, for the project's own machine: it goes with the path.
+func (d *DB) PutProjectFolderPath(ctx context.Context, folderID, targetID, path string, address *string) error {
 	if strings.TrimSpace(folderID) == "" || strings.TrimSpace(targetID) == "" || strings.TrimSpace(path) == "" {
 		return errors.New("a folder path needs a folder, a target and a path")
 	}
 	if err := target.ValidateProjectFolderPath(path); err != nil {
 		return err
 	}
-	_, err := d.pool.Exec(ctx, `
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// The project row lock: saveCheckedFoldersTx compares the path that was checked.
+	if _, err := tx.Exec(ctx, `SELECT p.id FROM projects p JOIN project_folders f ON f.project_id = p.id WHERE f.id = $1 FOR UPDATE OF p`, folderID); err != nil {
+		return fmt.Errorf("put project folder path: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO project_folder_paths (folder_id, target_id, path)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (folder_id, target_id) DO UPDATE SET path = EXCLUDED.path, updated_at = NOW()
-	`, folderID, targetID, strings.TrimSpace(path))
-	if err != nil {
+	`, folderID, targetID, strings.TrimSpace(path)); err != nil {
 		return fmt.Errorf("put project folder path: %w", err)
 	}
-	return nil
+	if address != nil {
+		if _, err := tx.Exec(ctx, `UPDATE project_folders SET repo_url = $2, updated_at = NOW() WHERE id = $1`, folderID, strings.TrimSpace(*address)); err != nil {
+			return fmt.Errorf("put project folder path: address: %w", err)
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // DeleteProjectFolderPath forgets where an extra folder is on one machine.
@@ -277,8 +291,9 @@ func (d *DB) RemoveProjectFolder(ctx context.Context, projectID, folderID string
 // own paths (every member's machines) move into project_folder_paths, so nothing about either
 // folder is lost: on a machine where the new primary has no path yet, the primary is "Not on" it
 // and the old folder stays found where it was. homeTarget is the machine the project's home moves
-// to (one where the new primary has a path). The old primary takes the new one's position. The
-// default branch is cleared here; the caller sets the new primary's current branch.
+// to (one where the new primary has a path). A Git address belongs to its folder: the new primary's
+// becomes the project's, and the old one keeps the project's. The old primary takes the new one's
+// position. The default branch is cleared here; the caller sets the new primary's current branch.
 func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTarget string) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
@@ -304,8 +319,8 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTar
 		Scan(&newPos, &newRepo); err != nil {
 		return mapNotFound(err)
 	}
-	if onlyUserID != "" {
-		newRepo = "" // an address opens the cloud, and nobody checked this folder's (TON-369)
+	if onlyUserID != "" && oldRepo == "" {
+		newRepo = "" // it runs only on its device: an address would open the cloud (TON-369)
 	}
 
 	// The old primary's paths: home + recorded checkouts.

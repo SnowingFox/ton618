@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { CoreProvider, createDefaultQueryClient, useComposerStore, useProjects, type ExecutionTarget, type PlatformAdapter, type Thread } from "@ton618/core";
 import { Button, Toaster, TooltipProvider } from "@ton618/ui";
 import { CaptainDialogHost } from "../../captains/captain-dialog";
-import { openNewCaptainDialog } from "../../captains/captain-dialog-store";
+import { openEditCaptainDialog, openNewCaptainDialog } from "../../captains/captain-dialog-store";
 import { HomePage } from "../../home/home-page";
 import { WebNavigationProvider } from "../../navigation/web";
 import { TargetFooterPopover } from "../../thread/target-footer-popover";
@@ -12,6 +12,7 @@ import { NewThreadPalette, openNewThreadPalette } from "../../threads/new-thread
 import { NewWorkstreamDialogHost } from "../../workstreams/new-workstream-dialog";
 import { openNewWorkstreamDialog } from "../../workstreams/workstream-dialog-store";
 import { NewProjectDialog } from "../new-project-dialog";
+import { ProjectGitAddressRow } from "../project-git-address-row";
 
 // Every place that starts work in a project, on the real hooks: scripts/only-you-projects.test.mjs
 // picks one by the path and answers its requests.
@@ -20,7 +21,9 @@ const platform: PlatformAdapter = {
   os: "web",
   apiBaseUrl: "https://fixture.invalid",
   wsBaseUrl: "wss://fixture.invalid",
-  openExternal: () => undefined,
+  openExternal: (url) => {
+    document.body.dataset.opened = url;
+  },
 };
 const MAC = { id: "mac", kind: "local", name: "Mac", status: "online", defaultCwd: "/home/mac" } as ExecutionTarget;
 const THREAD = { id: "t", targetId: "mac", projectId: "p", runOn: "target", cwd: "/w/notes", branch: "main" } as Thread;
@@ -34,9 +37,10 @@ function Opened({ open, children }: { open: () => void; children: React.ReactNod
   );
 }
 
-const remember = (): void => {
+const remember = (targetId: string | null = new URLSearchParams(window.location.search).get("device")): void => {
   useComposerStore.getState().setModel("m", "r");
   useComposerStore.getState().setSelectedProjectId("p");
+  useComposerStore.getState().setSelectedTargetId(targetId);
 };
 
 function Footer(): React.JSX.Element {
@@ -58,10 +62,15 @@ function Folder(): React.JSX.Element {
   );
 }
 
+function Settings(): React.JSX.Element | null {
+  const project = useProjects().data?.find((p) => p.id === "p");
+  return project ? <ProjectGitAddressRow project={project} /> : null;
+}
+
 function Page(): React.JSX.Element {
   switch (window.location.pathname.slice(1)) {
     case "home":
-      return <Opened open={remember}><HomePage /></Opened>;
+      return <Opened open={() => remember()}><HomePage /></Opened>;
     case "palette":
       return <Opened open={() => { useComposerStore.getState().setModel("m", "r"); openNewThreadPalette({ projectId: "p" }); }}><NewThreadPalette /></Opened>;
     case "resume":
@@ -70,6 +79,12 @@ function Page(): React.JSX.Element {
       return <Opened open={openNewWorkstreamDialog}><NewWorkstreamDialogHost /></Opened>;
     case "captain":
       return <Opened open={openNewCaptainDialog}><CaptainDialogHost /></Opened>;
+    case "remembered-captain":
+      return <Opened open={() => { remember(); openNewCaptainDialog(); }}><CaptainDialogHost /></Opened>;
+    case "edit-captain":
+      return <Opened open={() => openEditCaptainDialog("c")}><CaptainDialogHost /></Opened>;
+    case "settings":
+      return <Settings />;
     case "footer":
       return <Footer />;
     default:

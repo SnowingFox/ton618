@@ -1,27 +1,12 @@
-import type { CheckoutFix, Project, ProjectFolderCheck } from "@ton618/core";
+import { projectPlaceProblem, type CheckoutFix, type ExecutionTarget, type Project, type ProjectFolderCheck } from "@ton618/core";
+import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { basenameOfPath, detectGitHostFromUrl } from "./new-project-model";
 import { gitCheckReason } from "./project-git-address-model";
 
 // A project only one person sees (TON-369): its Git remote is missing or their account can't reach it.
 
-/** It runs only on its device, and none of its files leave it, until its Git address is saved. */
-export function isDeviceOnlyProject(project: Pick<Project, "onlyUserId" | "repoUrl"> | null | undefined): boolean {
-  return Boolean(project?.onlyUserId && !project.repoUrl?.trim());
-}
-
+/** In a menu, next to a place the project can't run on. The full reason is `projectPlaceProblem`. */
 export const DEVICE_ONLY_HINT = "Only on its device";
-
-/** Whether a project may run on a machine, or in the cloud. The server refuses the same
- * (`Project.PlaceProblem`): one that is only yours stays on its device until its address works, and
- * never goes to a cloud machine that everybody sees. */
-export function projectRunsOn(
-  project: Pick<Project, "onlyUserId" | "repoUrl" | "targetId"> | null | undefined,
-  place: "cloud" | { id: string; machineId?: string },
-): boolean {
-  if (!project?.onlyUserId) return true;
-  if (isDeviceOnlyProject(project)) return place !== "cloud" && place.id === project.targetId;
-  return place === "cloud" || !place.machineId;
-}
 
 export interface PickedProject {
   project: Project | null;
@@ -41,6 +26,40 @@ export function pickedProject(
 }
 
 export const PROJECT_GONE = "The project you picked isn't available. Pick another one, or No project";
+
+export interface StartPlace {
+  onCloud: boolean;
+  target?: ExecutionTarget;
+  /** A device was chosen, not only a default taken. */
+  chosen: boolean;
+  /** The project can't run there. A choice is shown as not valid and kept until the person changes it. */
+  problem?: string;
+}
+
+/**
+ * Where a new thread or workstream starts: the person's choice (a device id, or the cloud), else the
+ * cloud when the server has it, the project's own device, the default one. A default always fits the
+ * project; when nothing does, `problem` says why.
+ */
+export function startPlace(input: {
+  project: Project | null | undefined;
+  /** False while the project is loading or gone: then nothing starts in the cloud. */
+  projectKnown?: boolean;
+  choice?: string | null;
+  devices: readonly ExecutionTarget[];
+  cloudEnabled: boolean;
+}): StartPlace {
+  const { project, projectKnown = true, choice, devices, cloudEnabled } = input;
+  const picked = choice && choice !== CLOUD_AUTO_TARGET_ID ? devices.find((t) => t.id === choice) : undefined;
+  if (picked) return { onCloud: false, target: picked, chosen: true, problem: projectPlaceProblem(project, picked) };
+  if (cloudEnabled && projectKnown) {
+    const problem = projectPlaceProblem(project, "cloud");
+    if (!problem || choice === CLOUD_AUTO_TARGET_ID) return { onCloud: true, chosen: false, problem };
+  }
+  const fits = devices.filter((t) => !projectPlaceProblem(project, t));
+  const target = fits.find((t) => t.id === project?.targetId) ?? fits.find((t) => t.isDefault) ?? fits[0];
+  return { onCloud: false, target, chosen: false, problem: target ? undefined : projectPlaceProblem(project, {}) };
+}
 
 /** Who sees a new thread: in a project of one person always that person alone. */
 export function newThreadVisibility(

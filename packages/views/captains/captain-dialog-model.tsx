@@ -13,16 +13,16 @@ import type {
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { machineStatusMeta } from "../machines/machine-model";
-import { isDeviceOnlyProject } from "../projects/project-access-model";
+import { MACHINE_PREFIX, TARGET_PREFIX } from "./captain-runtime-model";
+
+export { MACHINE_PREFIX, TARGET_PREFIX };
 
 export const NO_PROJECT = "__none__";
 export const SAME_AS_CAPTAIN = "__same__";
-export const TARGET_PREFIX = "target:";
-export const MACHINE_PREFIX = "machine:";
 export const DESCRIPTION_MAX = 280;
 
 export const FLAT_SELECT_TRIGGER =
-  "cursor-pointer justify-end gap-1.5 border-transparent bg-transparent px-2 py-0 text-caption font-medium text-foreground transition-colors duration-150 hover:bg-secondary/65 data-[popup-open]:bg-secondary/65 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/40 [&>svg:last-child]:size-3 [&>svg:last-child]:text-muted-foreground-3";
+  "cursor-pointer justify-end gap-1.5 border-transparent bg-transparent px-2 py-0 text-caption font-medium text-foreground transition-colors duration-150 hover:bg-secondary/65 data-[popup-open]:bg-secondary/65 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/40 [&>svg:last-child]:size-3 [&>svg:last-child]:text-muted-foreground-3 aria-invalid:border-transparent aria-invalid:text-destructive aria-invalid:ring-0";
 
 export function buildCreateCaptainInput(params: {
   name: string;
@@ -64,17 +64,14 @@ export function buildCreateCaptainInput(params: {
  * (only for a new captain whose runtime the user hasn't chosen). A project created from
  * the picker goes through the same path, so it behaves exactly like picking it. */
 export function projectPickPatch(
-  project: Pick<Project, "id" | "defaultHarness" | "targetId" | "onlyUserId" | "repoUrl"> | undefined,
+  project: Pick<Project, "id" | "defaultHarness" | "targetId"> | undefined,
   value: string,
   opts: { isEdit: boolean; runtimeTouched: boolean },
 ): { projectId: string; harness?: HarnessId; runtimeTargetId?: string } {
   return {
     projectId: value,
     harness: project?.defaultHarness || undefined,
-    runtimeTargetId:
-      project?.targetId && ((!opts.isEdit && !opts.runtimeTouched) || isDeviceOnlyProject(project))
-        ? project.targetId
-        : undefined,
+    runtimeTargetId: !opts.isEdit && !opts.runtimeTouched ? project?.targetId || undefined : undefined,
   };
 }
 

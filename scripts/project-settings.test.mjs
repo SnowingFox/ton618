@@ -27,7 +27,10 @@ async function open(repoUrl, git, more = {}) {
   const page = await browser.newPage();
   page.setDefaultTimeout(4000);
   const patches = [];
+  // As the server says it (protocol.Project.Places).
+  const runsOn = (p) => ({ anyDevice: Boolean(!p.onlyUserId || p.repoUrl), devices: [p.targetId], cloud: Boolean(!p.onlyUserId || p.repoUrl), machines: !p.onlyUserId, why: "It runs only on its device" });
   let project = { id: "p", name: "web", description: "", targetId: "mac", cwd: "/w/web", repoUrl, ...more };
+  project.runsOn = runsOn(project);
   await page.route("**/*", (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -40,7 +43,7 @@ async function open(repoUrl, git, more = {}) {
       if (request.postDataJSON().shared) project = { ...project, onlyUserId: undefined };
       else project = { ...project, repoUrl: SAVED }; // the server saves the https form
     }
-    return route.fulfill({ json: path === "/api/projects/p" ? project : [] });
+    return route.fulfill({ json: path === "/api/projects/p" ? { ...project, runsOn: runsOn(project) } : [] });
   });
   await page.goto("https://fixture.invalid/");
   return { page, patches, field: page.getByRole("textbox", { name: "Git address" }) };

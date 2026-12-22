@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  projectPlaceProblem,
   useAddProjectLocation,
   useGitHostTokens,
   useProjects,
@@ -44,7 +45,7 @@ import { useNavigation } from "../navigation";
 import { compareProjectsStable } from "../shell/sidebar-grouping";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
 import { NewProjectDialog } from "./new-project-dialog";
-import { DEVICE_ONLY_HINT, isDeviceOnlyProject } from "./project-access-model";
+import { DEVICE_ONLY_HINT } from "./project-access-model";
 import {
   isCloudProject,
   locationSummary,
@@ -497,8 +498,10 @@ function ProjectLocations({
         );
       })}
       <div className="flex flex-wrap items-center gap-1 pt-1">
-        {isDeviceOnlyProject(project) ? (
-          <span className="text-micro text-muted-foreground-3">{DEVICE_ONLY_HINT} until its Git address works</span>
+        {projectPlaceProblem(project, {}) ? (
+          <span className="text-micro text-muted-foreground-3">
+            {project.targetId ? `${DEVICE_ONLY_HINT} until its Git address works` : "Its device was removed"}
+          </span>
         ) : (
           <Button size="xs" variant="ghost" onClick={onAddMachine} className="-ml-2 text-muted-foreground-1">
             <Plus className="size-3" />

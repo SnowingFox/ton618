@@ -87,7 +87,7 @@ func (s *Server) askAboutGitAddress(ctx context.Context, r *http.Request, worksp
 		if fix == protocol.CheckoutFixRetry {
 			fix = ""
 		}
-		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoAccess, Message: message, Fix: fix}
+		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoAccess, Message: message, Fix: fix, Address: ref.HTTPSURL}
 	}
 	check = protocol.ProjectGitCheck{OK: true, Status: protocol.GitCheckOK, Message: "The cloud can clone it with your account"}
 	if a.State == gitAccessPublic {
@@ -127,8 +127,8 @@ const maxFolderChecks = 4
 
 // checkFolders is the one decision about the folders of a project, for the dialog and for creating it
 // (TON-369): only when the cloud can clone every one of them with the person's account the project can
-// be everybody's, and address is the first folder's.
-func (s *Server) checkFolders(r *http.Request, workspaceID string, exec target.ExecutionTarget, folders []folderToCheck) (address string, out protocol.ProjectFolderCheck) {
+// be everybody's. addresses are the folders' own then, in their order, else nil.
+func (s *Server) checkFolders(r *http.Request, workspaceID string, exec target.ExecutionTarget, folders []folderToCheck) (addresses []string, out protocol.ProjectFolderCheck) {
 	type answer struct {
 		address, origin string
 		check           protocol.ProjectGitCheck
@@ -171,13 +171,43 @@ func (s *Server) checkFolders(r *http.Request, workspaceID string, exec target.E
 	reason := max(slices.IndexFunc(answers, func(a answer) bool { return !a.check.OK }), 0)
 	out.Detected, out.Check = httpsAddress(answers[reason].origin), answers[reason].check
 	if out.OnlyYou = !out.Check.OK; !out.OnlyYou {
-		return answers[0].address, out
+		for _, a := range answers {
+			addresses = append(addresses, a.address)
+		}
+		return addresses, out
 	}
 	if folders[reason].name != "" {
 		out.Folder = folders[reason].path
 		out.Check.Message = folders[reason].name + ": " + out.Check.Message
 	}
-	return "", out
+	return nil, out
+}
+
+// pickFolders reads how a request names the folders of a new project, the same way for the check and
+// for the creation (TON-194): the primary one is cwd, or the first listed when there is no cwd. Every
+// other one listed is an extra folder, once. ok is false when it answered the request itself.
+func pickFolders(w http.ResponseWriter, cwd string, listed []string) (primary string, extra []string, ok bool) {
+	primary = strings.TrimSpace(cwd)
+	for _, f := range listed {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		if err := target.ValidateProjectFolderPath(f); err != nil {
+			writeProjectFolderPathError(w, "folders", err)
+			return "", nil, false
+		}
+		if primary == "" {
+			primary = f
+		}
+		if !sameDirPath(f, primary) && !slices.ContainsFunc(extra, func(e string) bool { return sameDirPath(e, f) }) {
+			extra = append(extra, f)
+		}
+	}
+	if len(extra)+1 > protocol.MaxProjectFolders {
+		writeTooManyFolders(w)
+		return "", nil, false
+	}
+	return primary, extra, true
 }
 
 // selectedFolders are the folders a person picked for a new project, the first one first.
@@ -193,13 +223,17 @@ func selectedFolders(paths ...string) []folderToCheck {
 	return out
 }
 
-// checkOtherFolders is checkFolders for the folders of a project beside its first one. nil: it has
-// none, or the cloud can clone them all.
-func (s *Server) checkOtherFolders(r *http.Request, proj protocol.Project) *protocol.ProjectGitCheck {
+// checkOtherFolders is checkFolders for the folders of a project beside its first one. problem is nil
+// when it has none, or the cloud can clone them all: checked is what was found then, to save with the
+// change that it allows (EditCheckedProject).
+func (s *Server) checkOtherFolders(r *http.Request, proj protocol.Project) (checked *db.CheckedFolders, problem *protocol.ProjectGitCheck) {
 	rows, err := s.db.ProjectFolders(r.Context(), proj.ID)
 	if err != nil {
-		return &protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: "The project's folders couldn't be read. Try again"}
+		return nil, &protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: "The project's folders couldn't be read. Try again"}
 	}
+	// The project as it is, not as the request leaves it: that is where its folders are.
+	now, exec, _ := s.resolveProjectTarget(r.Context(), proj.ID)
+	checked = &db.CheckedFolders{TargetID: now.TargetID}
 	var others []folderToCheck
 	for _, row := range rows {
 		if row.Primary {
@@ -207,24 +241,31 @@ func (s *Server) checkOtherFolders(r *http.Request, proj protocol.Project) *prot
 		}
 		f := folderToCheck{name: row.Name, address: row.RepoURL}
 		for _, p := range row.Paths {
-			if p.TargetID == proj.TargetID {
+			if p.TargetID == now.TargetID {
 				f.path, f.address = p.Path, "" // its origin now, not when it was added
 			}
 		}
 		others = append(others, f)
+		checked.Folders = append(checked.Folders, db.CheckedFolder{ID: row.ID, Path: f.path})
 	}
 	if len(others) == 0 {
-		return nil
+		return checked, nil
 	}
-	_, exec, _ := s.resolveProjectTarget(r.Context(), proj.ID)
-	if _, out := s.checkFolders(r, proj.WorkspaceID, exec, others); out.OnlyYou {
-		return &out.Check
+	addresses, out := s.checkFolders(r, proj.WorkspaceID, exec, others)
+	if out.OnlyYou {
+		return nil, &out.Check
 	}
-	return nil
+	for i, address := range addresses {
+		checked.Folders[i].RepoURL = address
+	}
+	return checked, nil
 }
 
 // originToCheck is folderOrigin, or why there is none to check.
 func originToCheck(ctx context.Context, exec target.ExecutionTarget, path string) (origin string, check protocol.ProjectGitCheck) {
+	if path == "" {
+		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoRemote, Message: "The folder isn't on the project's device, so its Git remote is unknown"}
+	}
 	origin, err := folderOrigin(ctx, exec, path)
 	switch {
 	case err != nil:
@@ -249,6 +290,7 @@ type gitAddressChange struct {
 	set     bool
 	address string
 	check   *protocol.ProjectGitCheck
+	others  *db.CheckedFolders // the project's other folders, when they had to be checked too
 }
 
 // checkGitAddressChange checks what PATCH /api/projects/{id} {repoUrl} asks for (nil = nothing), and
@@ -275,10 +317,12 @@ func (s *Server) checkGitAddressChange(w http.ResponseWriter, r *http.Request, p
 		return change, false
 	}
 	address, check := s.checkProjectGitAddress(r, proj.WorkspaceID, next)
+	var others *db.CheckedFolders
 	if check.OK && proj.OnlyUserID != "" && strings.TrimSpace(proj.RepoURL) == "" {
 		// The address opens the project for the cloud, with everything in it.
-		if other := s.checkOtherFolders(r, proj); other != nil {
-			check = *other
+		var problem *protocol.ProjectGitCheck
+		if others, problem = s.checkOtherFolders(r, proj); problem != nil {
+			check = *problem
 		}
 	}
 	if !check.OK {
@@ -286,7 +330,7 @@ func (s *Server) checkGitAddressChange(w http.ResponseWriter, r *http.Request, p
 			"code": "git_address_unusable", "error": check.Message, "message": check.Message, "gitCheck": check})
 		return change, false
 	}
-	return gitAddressChange{set: true, address: address, check: &check}, true
+	return gitAddressChange{set: true, address: address, check: &check, others: others}, true
 }
 
 // finishGitAddressChange is what follows once a change is saved. The old repository's cloud snapshots
@@ -334,8 +378,8 @@ func (s *Server) handleGetProjectGitAddress(w http.ResponseWriter, r *http.Reque
 		_, folder := s.checkFolders(r, proj.WorkspaceID, exec, selectedFolders(proj.Cwd))
 		out.Detected, out.Check = folder.Detected, folder.Check
 		if proj.OnlyUserID != "" && out.Check.OK {
-			if other := s.checkOtherFolders(r, proj); other != nil {
-				out.Check = *other
+			if _, problem := s.checkOtherFolders(r, proj); problem != nil {
+				out.Check = *problem
 			}
 		}
 		writeJSON(w, http.StatusOK, out)

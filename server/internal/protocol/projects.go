@@ -1,7 +1,5 @@
 package protocol
 
-import "strings"
-
 // Project matches @ton618/core/protocol Project.
 type Project struct {
 	ID string `json:"id"`
@@ -23,6 +21,8 @@ type Project struct {
 	CreatedByUserID string `json:"createdByUserId,omitempty"`
 	// OnlyUserID is the one person who sees the project (TON-369), "" = everybody in the workspace.
 	OnlyUserID string `json:"onlyUserId,omitempty"`
+	// RunsOn is Places(), set on every read: every place that offers a computer or the cloud goes by it.
+	RunsOn *ProjectPlaces `json:"runsOn,omitempty"`
 	// ShareCreatorGitToken is not used any more (TON-371): Git access is always the acting
 	// person's own. It stays because servers of the previous version still read the column.
 	ShareCreatorGitToken bool `json:"shareCreatorGitToken,omitempty"`
@@ -50,25 +50,6 @@ type Project struct {
 	// one a worktree is made for. The others are extra roots the agent may read and edit in place.
 	// Filtered per caller like Locations; nil when the response is not caller-specific.
 	Folders []ProjectFolder `json:"folders,omitempty"`
-}
-
-// PlaceProblem is why the project can't run on tgt, "" when it can. A project of one person whose Git
-// address isn't saved stays on the device it was made on, by its id: not in the cloud, and not on
-// another computer of the same person. A legacy cloud machine is listed for the whole workspace with
-// its project.
-func (p Project) PlaceProblem(tgt ExecutionTarget) string {
-	switch {
-	case p.OnlyUserID == "":
-		return ""
-	case strings.TrimSpace(p.RepoURL) == "":
-		if p.TargetID != "" && tgt.ID == p.TargetID && tgt.Kind != TargetKindCloud && tgt.MachineID == "" {
-			return ""
-		}
-		return p.Name + " runs only on its device until its Git address works. Check it again in the project's settings"
-	case tgt.MachineID != "":
-		return p.Name + " is only yours, and everybody in the workspace sees this cloud machine"
-	}
-	return ""
 }
 
 // MaxProjectFolders is the most folders one project may have (owner 2026-12-18: 最多选10个).

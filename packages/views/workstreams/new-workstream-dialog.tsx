@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, Cloud, Folder, Laptop, Search, Server, X } from "lucide-react";
 import {
+  projectPlaceProblem,
   useAuthMe,
   useBootstrap,
   useCloudConfig,
@@ -35,12 +36,13 @@ import {
 } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { AvatarEditor } from "../captains/avatar-editor";
+import { runtimePlace } from "../captains/captain-runtime-model";
 import { useAvatarDraft } from "../captains/use-avatar-draft";
 import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation, workstreamRoutePath } from "../navigation";
 import { decisionPrimary } from "../outcomes/decision-primary";
 import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-dialog";
-import { DEVICE_ONLY_HINT, isDeviceOnlyProject, projectRunsOn } from "../projects/project-access-model";
+import { DEVICE_ONLY_HINT, startPlace } from "../projects/project-access-model";
 import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
@@ -100,8 +102,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const create = useCreateWorkstream();
 
   const [name, setName] = React.useState("");
-  const [runtime, setRuntime] = React.useState<"cloud" | string>("cloud");
-  const [runtimeTouched, setRuntimeTouched] = React.useState(false);
+  const [pickedRuntime, setPickedRuntime] = React.useState<"cloud" | string | null>(null);
   const [memberIds, setMemberIds] = React.useState<string[]>([]);
   const [peopleQuery, setPeopleQuery] = React.useState("");
   const [peopleFocused, setPeopleFocused] = React.useState(false);
@@ -126,13 +127,6 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const cloudOn = cloud.data?.enabled ?? false;
   const cloudLoading = cloud.isLoading;
 
-  // When Cloud is off and a device exists, preselect the default device until the user picks one.
-  React.useEffect(() => {
-    if (runtimeTouched || cloudLoading || cloudOn || runtime !== "cloud") return;
-    const def = deviceTargets.find((t) => t.isDefault) ?? deviceTargets[0];
-    if (def) setRuntime(`target:${def.id}`);
-  }, [runtimeTouched, cloudLoading, cloudOn, runtime, deviceTargets]);
-
   const trimmedName = name.trim();
   const avatarDraft = useAvatarDraft(trimmedName || "workstream");
   const previewAvatar = avatarDraft.avatar;
@@ -143,12 +137,9 @@ export function NewWorkstreamForm(): React.JSX.Element {
         (createdProject && createdProject.id === projectId ? createdProject : undefined));
   // A project only you see takes nobody else in, and runs where the server lets it (TON-369).
   const onlyYou = Boolean(selectedProject?.onlyUserId);
-  const deviceOnly = isDeviceOnlyProject(selectedProject);
-  const homeDevice = onlyYou ? selectedProject?.targetId : undefined;
-  React.useEffect(() => {
-    const home = `target:${homeDevice}`;
-    if (homeDevice && runtime !== home && (deviceOnly || runtime.startsWith("machine:"))) setRuntime(home);
-  }, [homeDevice, deviceOnly, runtime]);
+  // Until the person picks a place: Cloud when the server has it, else a device, one that fits the project.
+  const start = startPlace({ project: selectedProject, devices: deviceTargets, cloudEnabled: cloudOn || cloudLoading });
+  const runtime = pickedRuntime ?? (start.target ? `target:${start.target.id}` : "cloud");
   const selectedMachine = runtime.startsWith("machine:")
     ? activeMachines.find((m) => m.id === runtime.slice("machine:".length))
     : undefined;
@@ -157,7 +148,9 @@ export function NewWorkstreamForm(): React.JSX.Element {
     : selectedMachine?.targetId
       ? targets.find((t) => t.id === selectedMachine.targetId)
       : undefined;
-  const canCreate = Boolean(trimmedName && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending && !(onlyYou && memberIds.length > 0));
+  const placeProblem = projectPlaceProblem(selectedProject, runtime === "cloud" ? "cloud" : (runtimePlace(runtime, targets) ?? {}));
+  const cloudProblem = projectPlaceProblem(selectedProject, "cloud");
+  const canCreate = Boolean(trimmedName && !placeProblem && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending && !(onlyYou && memberIds.length > 0));
 
   const others = React.useMemo(
     () => (membersQuery.data ?? []).filter((m) => m.userId !== viewerId),
@@ -342,8 +335,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                 value={runtime}
                 onValueChange={(value) => {
                   if (!value) return;
-                  setRuntime(value);
-                  setRuntimeTouched(true);
+                  setPickedRuntime(value);
                 }}
               >
                 <SelectTrigger
@@ -370,14 +362,14 @@ export function NewWorkstreamForm(): React.JSX.Element {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent align="end" className="flat-overlay">
-                  <SelectItem value="cloud" disabled={!cloudOn || deviceOnly}>
+                  <SelectItem value="cloud" disabled={!cloudOn || Boolean(cloudProblem)}>
                     <span className="flex items-center gap-2">
                       <Cloud className="size-3.5" aria-hidden="true" />
-                      Cloud{!cloudOn ? " · unavailable" : deviceOnly ? ` · ${DEVICE_ONLY_HINT.toLowerCase()}` : ""}
+                      Cloud{!cloudOn ? " · unavailable" : cloudProblem ? ` · ${DEVICE_ONLY_HINT.toLowerCase()}` : ""}
                     </span>
                   </SelectItem>
                   {activeMachines.map((machine) => (
-                    <SelectItem key={machine.id} value={`machine:${machine.id}`} disabled={!projectRunsOn(selectedProject, { id: machine.targetId ?? "", machineId: machine.id })}>
+                    <SelectItem key={machine.id} value={`machine:${machine.id}`} disabled={Boolean(projectPlaceProblem(selectedProject, { machineId: machine.id }))}>
                       <span className="flex items-center gap-2">
                         <Laptop className="size-3.5" aria-hidden="true" />
                         {machine.name}
@@ -385,7 +377,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                     </SelectItem>
                   ))}
                   {deviceTargets.map((target: ExecutionTarget) => (
-                    <SelectItem key={target.id} value={`target:${target.id}`} disabled={!projectRunsOn(selectedProject, target)}>
+                    <SelectItem key={target.id} value={`target:${target.id}`} disabled={Boolean(projectPlaceProblem(selectedProject, target))}>
                       <span className="flex items-center gap-2">
                         {target.kind === "ssh" ? (
                           <Server className="size-3.5" aria-hidden="true" />
@@ -538,7 +530,12 @@ export function NewWorkstreamForm(): React.JSX.Element {
               Only you see {selectedProject?.name}. Remove the others, or pick another project.
             </span>
           )}
-          {!cloudLoading && !cloudOn && runtime === "cloud" && (
+          {placeProblem && (
+            <span role="alert" data-slot="place-problem" className="mr-auto text-micro text-destructive">
+              {placeProblem}.
+            </span>
+          )}
+          {!placeProblem && !cloudLoading && !cloudOn && runtime === "cloud" && (
             <span data-slot="workstream-create-note" className="mr-auto truncate text-micro text-muted-foreground-2">
               Cloud is off. Choose a device in Machine.
             </span>

@@ -13,6 +13,7 @@ import {
   Settings,
 } from "lucide-react";
 import {
+  projectPlaceProblem,
   useProject,
   useProjectOverview,
   useTargets,
@@ -267,7 +268,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                 ) : !project.targetId ? (
                   <span className="inline-flex items-center gap-1.5">
                     <Cloud className="size-3 text-muted-foreground-3" />
-                    <span>Cloud machines</span>
+                    <span>{projectPlaceProblem(project, "cloud") ? "Its device was removed" : "Cloud machines"}</span>
                   </span>
                 ) : null}
                 <span className="inline-flex items-center font-mono text-muted-foreground-2">

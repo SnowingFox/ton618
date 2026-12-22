@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Cloud, GitBranch, Laptop } from "lucide-reac
 import {
   messageOf,
   newThreadDraftKey,
+  projectPlaceProblem,
   useBootstrap,
   useCloudConfig,
   useComposerStore,
@@ -37,7 +38,8 @@ import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
 import { usePastedDraft } from "../composer/use-pasted-draft";
 import { useStableCallback } from "../composer/use-stable-callback";
-import { DEVICE_ONLY_HINT, PROJECT_GONE, isDeviceOnlyProject, pickedProject, projectRunsOn } from "../projects/project-access-model";
+import { PlaceProblem } from "../projects/place-problem";
+import { DEVICE_ONLY_HINT, PROJECT_GONE, pickedProject, startPlace } from "../projects/project-access-model";
 import { getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
 import { findModelEntry, isModelSelectable, pickCompatibleModel } from "../model-picker/model-compat";
 import { useNavigation } from "../navigation";
@@ -151,18 +153,11 @@ function NewThreadPaletteBody({
   const [initial, setInitial] = React.useState(initialProjectId);
   const { project, state: projectState } = pickedProject(initial ?? selectedProjectId, projectsQuery);
   const projectKnown = projectState === "none" || projectState === "ready";
-  const explicitDevice =
-    selectedTargetId && selectedTargetId !== CLOUD_AUTO_TARGET_ID
-      ? devices.find((t) => t.id === selectedTargetId)
-      : undefined;
   // Cloud when chosen (or nothing chosen) and the server has it; else the default device.
-  const deviceOnly = isDeviceOnlyProject(project);
-  const onCloud = !explicitDevice && cloudEnabled && !deviceOnly && projectKnown;
-  const target = onCloud
-    ? undefined
-    : deviceOnly
-      ? devices.find((t) => t.id === project?.targetId)
-      : (explicitDevice ?? devices.find((t) => t.isDefault) ?? devices[0]);
+  const place = startPlace({ project, projectKnown, choice: selectedTargetId, devices, cloudEnabled });
+  const { onCloud, target, chosen: deviceChosen } = place;
+  const placeProblem = targetsQuery.isLoading || cloudLoading ? undefined : place.problem;
+  const cloudProblem = projectPlaceProblem(project, "cloud");
   const branch = selectedBranch || project?.defaultBranch || "";
   // The model a send would use: the chosen one when it fits the harness, else the same pick the
   // composer makes (so a fresh session still shows a real model, not an empty chip).
@@ -191,9 +186,13 @@ function NewThreadPaletteBody({
 
   const start = async () => {
     const { text } = messageOf(draft);
-    if (!text || !pasted.checkComplete() || createThread.isPending || (cloudLoading && !explicitDevice)) return;
+    if (!text || !pasted.checkComplete() || createThread.isPending || (cloudLoading && !deviceChosen)) return;
     if (!projectKnown) {
       if (projectState === "gone") toast.error(PROJECT_GONE);
+      return;
+    }
+    if (placeProblem) {
+      toast.error(placeProblem);
       return;
     }
     const resolved = model;
@@ -286,6 +285,7 @@ function NewThreadPaletteBody({
         className="block field-sizing-fixed min-h-28 w-full flex-1 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-label text-foreground shadow-none outline-none placeholder:text-muted-foreground-2 focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 max-sm:min-h-40"
       />
 
+      <PlaceProblem className="px-4 pb-1.5">{placeProblem}</PlaceProblem>
       {/* Where it runs: machine, branch, model. */}
       <div className="flex min-w-0 flex-wrap items-center gap-1 px-3 pb-2 text-caption text-muted-foreground-1">
         <DropdownMenu>
@@ -299,7 +299,7 @@ function NewThreadPaletteBody({
             }
           >
             {onCloud ? <Cloud className="size-3.5 shrink-0" /> : <Laptop className="size-3.5 shrink-0" />}
-            {(cloudLoading || projectState === "loading") && !explicitDevice ? (
+            {(cloudLoading || projectState === "loading") && !deviceChosen ? (
               <Skeleton className="h-3 w-16 rounded-[3px]" />
             ) : (
             <span className="max-w-[200px] truncate">
@@ -319,7 +319,7 @@ function NewThreadPaletteBody({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64 flat-overlay">
             <DropdownMenuLabel>Run in</DropdownMenuLabel>
-            {cloudEnabled && !deviceOnly ? (
+            {cloudEnabled && !cloudProblem ? (
               <DropdownMenuItem data-slot="palette-cloud" onClick={() => pickTarget("cloud")}>
                 <Cloud className="size-3.5" />
                 <span className="flex-1">Cloud</span>
@@ -337,7 +337,7 @@ function NewThreadPaletteBody({
               </DropdownMenuItem>
             )}
             {devices.map((t) => (
-              <DropdownMenuItem key={t.id} disabled={!projectRunsOn(project, t)} onClick={() => pickTarget(t)}>
+              <DropdownMenuItem key={t.id} disabled={Boolean(projectPlaceProblem(project, t))} onClick={() => pickTarget(t)}>
                 <Laptop className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate">{t.name}</span>
                 <span className="max-w-[45%] truncate text-micro text-muted-foreground-3">

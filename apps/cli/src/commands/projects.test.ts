@@ -121,3 +121,42 @@ describe('ton projects: Git address (TON-368)', () => {
     expect(stripAnsi(output.stdout)).toContain('Only you see it, and it runs only on its device: The folder has no Git remote.');
   });
 });
+
+// Where a project may run comes with it from the server (TON-369): the CLI refuses the same as the app.
+describe('a place the project cannot run on', () => {
+  const why = "stack runs only on its device until its Git address works. Check it again in the project's settings";
+  const targets = [{ id: 'local-target', name: 'Mac', kind: 'local' }, { id: 'box', name: 'Linux', kind: 'ssh' }, { id: 'tgt-cloud-w', name: 'Cloud', kind: 'cloud' }];
+  const machine = { id: '22222222-2222-4222-8222-222222222222', name: 'old', state: 'running', targetId: 'vm' };
+  const run = async (args: string[], runsOn: Project['runsOn'] = { anyDevice: false, devices: ['local-target'], cloud: false, machines: false, why }) => {
+    const stack: Project = { ...TWO, onlyUserId: 'u', runsOn };
+    const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
+      if (method !== 'GET') return { status: 201, body: { ...stack, title: 't', status: 'idle', harness: 'codex', members: [] } };
+      if (path === '/api/projects') return { body: [stack] };
+      if (path === `/api/projects/${PROJ_ID}`) return { body: stack };
+      if (path === '/api/targets') return { body: targets };
+      if (path === '/api/machines') return { body: [machine] };
+      return { status: 404, body: { error: 'nope' } };
+    });
+    const code = await runCli(['node', 'ton', ...args], '/repo', runtime);
+    return { code, said: output.stderr, sent: requests.filter((r) => r.method !== 'GET').length };
+  };
+  const everywhere = { anyDevice: true, cloud: true, machines: true };
+  for (const [name, args] of Object.entries({
+    'threads create': ['threads', 'create', '--project', 'stack', '--target', 'Linux', '-m', 'go'],
+    'threads create --machine': ['threads', 'create', '--project', 'stack', '--machine', 'old', '-m', 'go'],
+    'bots create': ['bots', 'create', '--name', 'Ops', '--project', 'stack', '--target', 'Linux'],
+    'workstreams create': ['workstreams', 'create', '--name', 'Room', '--project', 'stack', '--target', 'cloud'],
+    'projects update': ['projects', 'update', 'stack', '--target', 'Linux'],
+    'projects folders add': ['projects', 'folders', 'add', 'stack', '/w/docs', '--target', 'Linux'],
+  })) {
+    test(name, async () => {
+      expect(await run(args)).toEqual({ code: 1, said: expect.stringContaining(`${why}.`), sent: 0 });
+      expect(await run(args, everywhere)).toMatchObject({ code: 0, sent: 1 });
+    });
+  }
+
+  test('its own device, and an address given in the same request, are the server\'s to check', async () => {
+    expect(await run(['threads', 'create', '--project', 'stack', '--target', 'Mac', '-m', 'go'])).toMatchObject({ code: 0, sent: 1 });
+    expect(await run(['projects', 'update', 'stack', '--target', 'Linux', '--repo-url', 'https://github.com/acme/web.git'])).toMatchObject({ code: 0, sent: 1 });
+  });
+});

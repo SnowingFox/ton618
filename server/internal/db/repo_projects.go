@@ -169,6 +169,8 @@ func scanProject(row pgx.Row) (protocol.Project, error) {
 	p.CreatedAt = formatTS(createdAt)
 	p.UpdatedAt = formatTS(updatedAt)
 	p.MachineCheckoutPath = protocol.MachineCheckoutPathFor(p)
+	places := p.Places()
+	p.RunsOn = &places
 	return p, nil
 }
 
@@ -303,6 +305,13 @@ func (d *DB) ListProjects(ctx context.Context, workspaceID string, includeArchiv
 // Another Git address releases the old repository's cloud snapshots if no other project of the
 // workspace still uses it (TON-212).
 func (d *DB) EditProject(ctx context.Context, id string, edit func(*protocol.Project) error) (protocol.Project, error) {
+	return d.EditCheckedProject(ctx, id, nil, edit)
+}
+
+// EditCheckedProject is EditProject for a change that was allowed because of the project's other
+// folders (nil: it wasn't). It fails with ErrConflict when those aren't what was checked any more, and
+// saves the address that each of them was found to have.
+func (d *DB) EditCheckedProject(ctx context.Context, id string, checked *CheckedFolders, edit func(*protocol.Project) error) (protocol.Project, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return protocol.Project{}, fmt.Errorf("edit project: %w", err)
@@ -313,6 +322,11 @@ func (d *DB) EditProject(ctx context.Context, id string, edit func(*protocol.Pro
 		return protocol.Project{}, mapNotFound(err)
 	}
 	old := p.RepoURL
+	if checked != nil {
+		if err := saveCheckedFoldersTx(ctx, tx, p, *checked); err != nil {
+			return protocol.Project{}, err
+		}
+	}
 	if err := edit(&p); err != nil {
 		return protocol.Project{}, err
 	}

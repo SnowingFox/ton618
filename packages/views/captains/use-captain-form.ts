@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   MAX_CONCURRENT_CREW,
+  projectPlaceProblem,
   useBotCard,
   useCaptains,
   useComposerStore,
@@ -18,7 +19,11 @@ import {
   type UpdateCaptainInput,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
+import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
+import { startPlace } from "../projects/project-access-model";
+import { useProjectPlaces } from "../projects/use-project-places";
+import { runtimePlace, runtimeValueFor } from "./captain-runtime-model";
 import { useAvatarDraft } from "./use-avatar-draft";
 import { changedCaptainFields } from "./captain-edit-patch";
 import {
@@ -78,28 +83,12 @@ export function useCaptainForm(captainId: string | null) {
   const updateCaptain = useUpdateCaptain();
   const deleteBot = useDeleteBot();
 
+  // The composers' "Cloud" isn't a computer a captain runs on, so it counts as no choice here.
+  const rememberedTargetId =
+    composer.selectedTargetId === CLOUD_AUTO_TARGET_ID ? undefined : composer.selectedTargetId || undefined;
   const resolveInitialRuntime = React.useCallback(
-    (targetIdCandidate?: string): string => {
-      if (targetIdCandidate) {
-        const t = targets.find((item) => item.id === targetIdCandidate);
-        if (t?.machineId) return `${MACHINE_PREFIX}${t.machineId}`;
-        const m = machines.find((item) => item.targetId === targetIdCandidate);
-        if (m) return `${MACHINE_PREFIX}${m.id}`;
-        return `${TARGET_PREFIX}${targetIdCandidate}`;
-      }
-      const def =
-        standaloneTargets.find((t) => t.isDefault) ??
-        standaloneTargets[0] ??
-        targets[0];
-      if (def) {
-        return def.machineId
-          ? `${MACHINE_PREFIX}${def.machineId}`
-          : `${TARGET_PREFIX}${def.id}`;
-      }
-      if (machines[0]) return `${MACHINE_PREFIX}${machines[0].id}`;
-      return "";
-    },
-    [targets, standaloneTargets, machines],
+    (targetId?: string) => runtimeValueFor(targetId, targets, machines),
+    [targets, machines],
   );
 
   const [name, setNameValue] = React.useState(existing?.title ?? "");
@@ -126,7 +115,7 @@ export function useCaptainForm(captainId: string | null) {
   );
   const [runtimeValue, setRuntimeValue] = React.useState<string>(() =>
     resolveInitialRuntime(
-      existing?.targetId || composer.selectedTargetId || undefined,
+      existing?.targetId || rememberedTargetId,
     ),
   );
   const [runtimeTouched, setRuntimeTouched] = React.useState(false);
@@ -238,9 +227,7 @@ export function useCaptainForm(captainId: string | null) {
     if (targets.length === 0 && machines.length === 0) return;
     if (!runtimeValue) {
       setRuntimeValue(
-        resolveInitialRuntime(
-          existing?.targetId || composer.selectedTargetId || undefined,
-        ),
+        resolveInitialRuntime(existing?.targetId || rememberedTargetId),
       );
       return;
     }
@@ -259,11 +246,14 @@ export function useCaptainForm(captainId: string | null) {
     targets,
     machines,
     existing?.targetId,
-    composer.selectedTargetId,
+    rememberedTargetId,
     resolveInitialRuntime,
   ]);
 
-  const selectedProject = projects.find((p) => p.id === projectId);
+  // Where the project may run (TON-369). A project that was just made may not be in the list yet.
+  const places = useProjectPlaces(projectId === NO_PROJECT ? null : projectId);
+  const selectedProject =
+    projects.find((p) => p.id === projectId) ?? (places.project && !places.project.archived ? places.project : undefined);
   // Only once the list has loaded, so the hint never flashes while projects are loading.
   const noProjectsYet = projectsQuery.isSuccess && projects.length === 0;
 
@@ -424,9 +414,27 @@ export function useCaptainForm(captainId: string | null) {
   const recordLoading = isEdit && !existing;
   const recordFailed = recordLoading && (captainsQuery.isError || cardQuery.isError);
   const retryRecord = () => void (listMissed ? cardQuery.refetch() : captainsQuery.refetch());
-  // A remembered project counts only once it is known (TON-369).
-  const projectLoading = projectId !== NO_PROJECT && projectsQuery.isPending;
-  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading && !projectLoading;
+  // A stored or remembered computer that doesn't fit the project stays shown, as not valid, until the
+  // person changes it (TON-369). A default that nobody chose fits from the start.
+  const placesProject = isEdit ? places.project : selectedProject;
+  const problemOf = (value: string) => {
+    const place = runtimePlace(value, targets);
+    return place && targetsQuery.isSuccess ? projectPlaceProblem(placesProject, place) : undefined;
+  };
+  const runtimeProblem = problemOf(runtimeValue);
+  const crewProblem = isEdit ? problemOf(crewRuntime) : undefined;
+  const nothingChosen = !isEdit && !runtimeTouched && !rememberedTargetId;
+  const fitting = nothingChosen && runtimeProblem
+    ? startPlace({ project: placesProject, devices: standaloneTargets, cloudEnabled: false }).target?.id
+    : undefined;
+  React.useEffect(() => {
+    if (fitting) setRuntimeValue(`${TARGET_PREFIX}${fitting}`);
+  }, [fitting]);
+  React.useEffect(() => {
+    if (crewProblem) setCrewSectionOpen(true);
+  }, [crewProblem]);
+  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading &&
+    places.state !== "loading" && !runtimeProblem && !crewProblem;
 
   const buildEditPatch = (): UpdateCaptainInput => ({
     name: trimmedName,
@@ -574,6 +582,9 @@ export function useCaptainForm(captainId: string | null) {
     projectId,
     selectedProject,
     noProjectsYet,
+    placesProject,
+    runtimeProblem,
+    crewProblem,
     applyProject,
     runtimeValue,
     setRuntimeValue,

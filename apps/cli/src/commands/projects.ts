@@ -1,5 +1,5 @@
 import * as p from '@clack/prompts';
-import { MAX_PROJECT_FOLDERS, type HarnessId, type Project, type ProjectFolder } from '@ton618/core/protocol';
+import { MAX_PROJECT_FOLDERS, projectPlaceProblem, type HarnessId, type Project, type ProjectFolder } from '@ton618/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { canPrompt, isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -8,6 +8,7 @@ import { SilentError } from '../errors';
 import {
   resolveProjectId,
   resolveTargetId,
+  targetPlace,
   type GlobalCliOptions,
   type TonCommandRuntime,
 } from '../runtime';
@@ -44,6 +45,11 @@ const cloudNote = (project: Project): string | undefined => {
   if (!project.gitCheck || project.gitCheck.ok) return undefined;
   const why = project.gitCheck.message;
   return project.onlyUserId ? `Only you see it, and it runs only on its device: ${why}` : `Not available in the cloud: ${why}`;
+};
+
+const refusePlace = (project: Project, targetId: string): void => {
+  const problem = projectPlaceProblem(project, targetPlace(targetId));
+  if (problem) throw new SilentError(`${problem}.`);
 };
 
 /** A project's folders, primary first (older servers: its one folder). */
@@ -118,7 +124,7 @@ export const formatProjectListText = (
   const rows = projects.map((proj) => [
     shortId(proj.id),
     proj.name,
-    proj.targetId || 'cloud',
+    proj.targetId || (projectPlaceProblem(proj, 'cloud') ? 'device removed' : 'cloud'),
     proj.defaultBranch || '-',
     proj.defaultHarness || '-',
     truncate(proj.cwd || proj.repoUrl || '', 44),
@@ -177,6 +183,7 @@ export const runProjectsCommand = async (
             ? await resolveTargetId(client, options.target)
             : project.targetId || project.locations?.[0]?.targetId;
           if (!targetId) throw new SilentError('This project has no machine; pass --target <id>.');
+          refusePlace(project, targetId);
           updated = await client.addProjectFolders(projectId, { targetId, folders: paths.map((path) => ({ path })) });
           break;
         }
@@ -271,10 +278,12 @@ export const runProjectsCommand = async (
       if (!rest[0]) {
         throw new SilentError('Usage: ton projects update <projectId> [options]');
       }
-      const projectId = await resolveProjectId(client, rest[0]);
       const targetId = options.target
         ? await resolveTargetId(client, options.target)
         : undefined;
+      // With an address in the same request the server decides: one that works opens other places.
+      const place = targetId && options.repoUrl === undefined ? targetPlace(targetId) : undefined;
+      const projectId = await resolveProjectId(client, rest[0], place);
       const updated = await client.updateProject(projectId, {
         name: options.name,
         description: options.description,

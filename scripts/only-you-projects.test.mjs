@@ -15,16 +15,21 @@ afterAll(() => browser?.close());
 const DENIED = { onlyYou: true, detected: "https://github.com/acme/story.git", check: { ok: false, status: "no_access", message: "Connect GitHub to use acme/story: Settings → Account", fix: "connect_github" } };
 const OPEN = { onlyYou: false, check: { ok: true, status: "ok", message: "" } };
 const GITHUB = "https://provider.invalid/start";
+// The reasons as the server writes them (protocol.Project.Places).
+const STAYS = "Notes runs only on its device until its Git address works. Check it again in the project's settings";
+const REMOVED = "Notes ran only on its device, which was removed. Give it a Git address that works in the project's settings";
 const gate = () => Promise.withResolvers();
 
 /** Opens a page of the fixture and answers its requests; `check` answers each folder check in turn. */
-async function open(place, { projects, saved, cloud = true, machines = true, check = [DENIED], create, connect, blocked } = {}) {
+async function open(place, { projects, saved, orphan, device, cloud = true, machines = true, check = [DENIED], create, connect, blocked } = {}) {
   const context = await browser.newContext({ serviceWorkers: "block" });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   const sent = [], checked = [], errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  const notes = { id: "p", name: "Notes", targetId: "mac", cwd: "/w/notes", onlyUserId: "u", ...(saved ? { repoUrl: "https://github.com/acme/notes.git" } : {}) };
+  // `runsOn` as the server says it (protocol.Project.Places).
+  const runsOn = saved ? { anyDevice: true, cloud: true, machines: false, why: "Notes is only yours" } : { anyDevice: false, devices: orphan ? undefined : ["mac"], cloud: false, machines: false, why: orphan ? REMOVED : STAYS };
+  const notes = { id: "p", name: "Notes", targetId: orphan ? "" : "mac", cwd: "/w/notes", onlyUserId: "u", runsOn, ...(saved ? { repoUrl: "https://github.com/acme/notes.git" } : {}) };
   const answers = {
     "/api/auth/me": { userId: "u", kind: "user", role: "owner", activeWorkspaceId: "ws" },
     "/api/bootstrap": { workspace: { id: "ws", name: "Acme", allowPrivateThreads: true, defaultThreadVisibility: "workspace" }, user: { id: "u" } },
@@ -39,7 +44,10 @@ async function open(place, { projects, saved, cloud = true, machines = true, che
     "/api/cloud": { enabled: cloud },
     "/api/targets/mac/dirs": ["story", "notes"].map((name) => ({ path: `/home/mac/${name}`, name, isGitRepo: true, branch: "main" })),
     "/api/targets/mac/branches": { current: "main", defaultBranch: "main", branches: ["main"] },
-    "/api/integrations/github": { installations: [] },
+    "/api/integrations/github": { installations: ["primary", "secondary"].map((account) => ({ account, manageUrl: `https://provider.invalid/${account}` })) },
+    "/api/projects/p/git-address": { address: "", detected: "https://github.com/primary/story.git", canEdit: true,
+      check: { ok: false, status: "no_access", message: "notes: the ton618 GitHub App on secondary doesn't include secondary/notes", fix: "add_repo_access", address: "https://github.com/secondary/notes.git" } },
+    "/api/captains": [{ id: "c", title: "Review", workspaceId: "ws", visibility: "private", harness: "claude-code", modelKey: "m", routeId: "r", targetId: "mac", botConfig: { crewTargetId: "linux", branchPrefix: "lee" } }],
     "/api/threads": { id: "thread" },
   };
   await context.routeWebSocket("**/*", (socket) => socket.close());
@@ -62,6 +70,8 @@ async function open(place, { projects, saved, cloud = true, machines = true, che
       return connect?.fails ? route.fulfill({ status: 500, json: { message: "No" } }) : route.fulfill({ json: { url: GITHUB } });
     }
     if (body) sent.push({ path, body });
+    if (path.startsWith("/api/captains") && body) return route.fulfill({ json: { ...answers["/api/captains"][0], ...body } });
+    if (path === "/api/projects/p") return projects?.list ? route.fulfill({ status: 404, json: { message: "project not found" } }) : route.fulfill({ json: notes });
     if (path === "/api/projects") {
       if (body) return route.fulfill(create?.(body) ?? { json: { ...notes, id: "new", onlyUserId: body.onlyYou ? "u" : undefined } });
       await projects?.promise;
@@ -70,8 +80,8 @@ async function open(place, { projects, saved, cloud = true, machines = true, che
     return route.fulfill({ json: answers[path] ?? [] });
   });
   if (blocked) await page.addInitScript(() => { window.open = () => null; });
-  await page.goto(`https://fixture.invalid/${place}`);
-  if (place !== "footer") await page.getByRole("button", { name: "Open it" }).click();
+  await page.goto(`https://fixture.invalid/${place}${device ? `?device=${device}` : ""}`);
+  if (place !== "footer" && place !== "settings") await page.getByRole("button", { name: "Open it" }).click();
   const posted = (path) => sent.filter((s) => s.path === path).map((s) => s.body);
   return { context, page, checked, posted, errors, close: () => context.close() };
 }
@@ -249,6 +259,109 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await t.page.getByRole("combobox", { name: "Machine", exact: true }).click();
     expect(await t.page.getByRole("option", { name: /Cloud/ }).isEnabled()).toBe(true);
     expect(await t.page.getByRole("option", { name: "Old machine" }).isDisabled()).toBe(true);
+    await t.close();
+  }, 30_000);
+
+  const pick = async (page, label, option) => {
+    await page.getByRole("combobox", { name: label, exact: true }).click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+    await settle(page);
+  };
+
+  test("the footer offers no move while the thread's project can't be found", async () => {
+    const t = await open("footer", { projects: { list: [] } });
+    await t.page.locator('[data-slot="composer-target-footer"]').click();
+    await t.page.getByText("Its project isn't available.").waitFor();
+    expect(await t.page.locator('[data-slot="footer-switch-runtime"]').count()).toBe(0);
+    await t.close();
+  }, 30_000);
+
+  test("a captain's crew computer that doesn't fit the new project has to be changed before saving", async () => {
+    const t = await open("edit-captain");
+    await t.page.waitForFunction(() => document.querySelector('[aria-label="Captain name"]')?.value === "Review");
+    const save = t.page.getByRole("button", { name: "Save", exact: true });
+    await pick(t.page, "Project", "Notes");
+    // The crew section opens by itself, with the stored choice still shown.
+    await t.page.locator('[data-slot="crew-environment-section"]').getByText(`${STAYS}.`).waitFor();
+    const crew = t.page.getByRole("combobox", { name: "Crew runtime", exact: true });
+    expect(await crew.innerText()).toContain("Linux");
+    expect(await crew.getAttribute("aria-invalid")).toBe("true");
+    expect(await save.isDisabled()).toBe(true);
+    await pick(t.page, "Crew runtime", "Same as captain");
+    await save.click();
+    await settle(t.page);
+    const [patch] = t.posted("/api/captains/c");
+    expect(patch.projectId).toBe("p");
+    expect(patch.botConfig).toMatchObject({ branchPrefix: "lee" }); // the other settings stay
+    expect(patch.botConfig.crewTargetId).toBeUndefined();
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("a remembered device that doesn't fit is shown, not sent and not swapped", async () => {
+    const t = await open("remembered-captain", { device: "linux" });
+    await t.page.getByRole("textbox", { name: "Captain name" }).fill("New captain");
+    await t.page.getByText(`${STAYS}.`).waitFor();
+    const create = t.page.getByRole("button", { name: "Create Captain" });
+    expect(await t.page.getByRole("combobox", { name: "Runtime", exact: true }).innerText()).toContain("Linux");
+    expect(await create.isDisabled()).toBe(true);
+    await pick(t.page, "Runtime", "Mac");
+    await create.click();
+    await settle(t.page);
+    expect(t.posted("/api/captains")).toMatchObject([{ projectId: "p", targetId: "mac" }]);
+    await t.close();
+  }, 30_000);
+
+  for (const device of [null, "__cloud_auto__"]) {
+    test(`a captain nobody chose a device for starts on the project's (${device ?? "nothing"} remembered)`, async () => {
+      const t = await open("remembered-captain", { device });
+      await t.page.getByRole("textbox", { name: "Captain name" }).fill("New captain");
+      await t.page.getByRole("button", { name: "Create Captain" }).click();
+      await settle(t.page);
+      expect(t.posted("/api/captains")).toMatchObject([{ projectId: "p", targetId: "mac" }]);
+      await t.close();
+    }, 30_000);
+  }
+
+  for (const place of ["resume", "home"]) {
+    for (const device of ["linux", "__cloud_auto__"]) {
+      test(`${place}: a remembered ${device === "linux" ? "device" : "cloud"} that doesn't fit is shown and sends nothing`, async () => {
+        const t = await open(place, { device });
+        const field = t.page.locator(place === "home" ? '[data-slot="composer-card"] textarea' : "textarea").first();
+        await t.page.locator('[data-slot="place-problem"]').getByText(`${STAYS}.`).waitFor();
+        const where = t.page.locator(place === "home" ? '[data-slot="target-select"]' : '[data-slot="palette-machine"]');
+        expect(await where.innerText()).toContain(device === "linux" ? "Linux" : "Cloud");
+        await field.fill("Review my notes");
+        await field.press("Enter");
+        await settle(t.page);
+        expect(t.posted("/api/threads")).toEqual([]);
+        expect(await field.inputValue()).toBe("Review my notes");
+        await where.click();
+        if (place === "home") await t.page.getByText("Other devices").click();
+        await t.page.getByRole("menuitem", { name: /^Mac/ }).click();
+        await t.page.locator('[data-slot="place-problem"]').waitFor({ state: "detached" });
+        await field.press("Enter");
+        await settle(t.page);
+        expect(t.posted("/api/threads")).toMatchObject([{ projectId: "p", targetId: "mac", runOn: "target" }]);
+        await t.close();
+      }, 30_000);
+    }
+  }
+
+  test("the repair opens the GitHub account of the folder it is shown at", async () => {
+    const t = await open("settings");
+    await t.page.getByRole("button", { name: "Add repository access" }).click();
+    await t.page.waitForFunction(() => document.body.dataset.opened);
+    expect(await t.page.evaluate(() => document.body.dataset.opened)).toBe("https://provider.invalid/secondary");
+    await t.close();
+  }, 30_000);
+
+  test("a project whose device was removed starts no workstream, and says why", async () => {
+    const t = await open("workstream", { orphan: true });
+    await t.page.getByRole("textbox", { name: "Workstream name" }).fill("Review");
+    await pickNotes(t.page);
+    await t.page.locator('[data-slot="new-workstream-footer"]').getByText(`${REMOVED}.`).waitFor();
+    expect(await t.page.getByRole("button", { name: "Create workstream" }).isDisabled()).toBe(true);
     await t.close();
   }, 30_000);
 });

@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   MAX_CONCURRENT_CREW,
+  projectPlaceProblem,
   useMachines,
   useModels,
   useTargets,
@@ -9,9 +10,12 @@ import {
   type BotConfig,
   type EffortLevel,
   type HarnessId,
+  type ProjectPlace,
   type Thread,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
+import { MACHINE_PREFIX, TARGET_PREFIX, runtimePlace } from "../captains/captain-runtime-model";
+import { useProjectPlaces } from "../projects/use-project-places";
 import {
   machineStatusMeta,
   resolveDisplayStatus,
@@ -23,8 +27,7 @@ import {
 } from "./setup-env-vars-editor";
 
 export const SAME_AS_BOT = "__same__";
-export const TARGET_PREFIX = "target:";
-export const MACHINE_PREFIX = "machine:";
+export { MACHINE_PREFIX, TARGET_PREFIX };
 
 export function useSetupRuntimeForm(botId: string, bot?: Thread) {
   const targetsQuery = useTargets();
@@ -170,7 +173,15 @@ export function useSetupRuntimeForm(botId: string, bot?: Thread) {
       ? botRuntime.slice(TARGET_PREFIX.length)
       : bot?.targetId ?? null;
 
+  // Where the captain's project may run (TON-369): a computer that doesn't fit has to be changed first.
+  const places = useProjectPlaces(bot?.projectId);
+  const problemAt = (place: ProjectPlace | undefined) =>
+    place && targetsQuery.isSuccess ? projectPlaceProblem(places.project, place) : undefined;
+  const botProblem = problemAt(runtimePlace(botRuntime, targets));
+  const crewProblem = problemAt(runtimePlace(crewRuntime, targets));
+
   const saveRuntimeConfig = () => {
+    if (botProblem || crewProblem) return;
     const clampedMax = Math.min(
       MAX_CONCURRENT_CREW,
       Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)),
@@ -249,6 +260,10 @@ export function useSetupRuntimeForm(botId: string, bot?: Thread) {
     envEntries,
     dirty,
     saving: updateCaptain.isPending,
+    problemAt,
+    botProblem,
+    crewProblem,
+    canSave: !updateCaptain.isPending && places.state !== "loading" && !botProblem && !crewProblem,
     wakingMachine: wakeMachine.isPending,
     activeBotMachine,
     activeBotMachineStatus,

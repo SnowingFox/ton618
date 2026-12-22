@@ -88,50 +88,21 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	folders := make([]string, 0, len(in.Folders))
-	for _, f := range in.Folders {
-		if f = strings.TrimSpace(f); f != "" {
-			folders = append(folders, f)
-		}
-	}
-	if len(folders) > protocol.MaxProjectFolders {
-		writeTooManyFolders(w)
+	cwd, extraFolders, ok := pickFolders(w, in.Cwd, in.Folders)
+	if !ok {
 		return
 	}
-	if strings.TrimSpace(in.Cwd) == "" && len(folders) > 0 {
-		in.Cwd = folders[0]
-	}
-	var extraFolders []string
-	if len(folders) > 0 {
-		if !sameDirPath(folders[0], in.Cwd) {
-			// cwd given separately: it is the primary and every listed folder is an extra one.
-			extraFolders = folders
-		} else {
-			extraFolders = folders[1:]
-		}
-		if len(extraFolders)+1 > protocol.MaxProjectFolders {
-			writeTooManyFolders(w)
+	if len(extraFolders) > 0 {
+		if !s.requireWorkspaceConfigAdmin(w, r) {
 			return
-		}
-		if len(extraFolders) > 0 && !s.requireWorkspaceConfigAdmin(w, r) {
-			return
-		}
-		for _, f := range folders {
-			if err := target.ValidateProjectFolderPath(f); err != nil {
-				writeProjectFolderPathError(w, "folders", err)
-				return
-			}
 		}
 		if in.Empty || strings.TrimSpace(in.RepoURL) != "" {
-			if len(extraFolders) > 0 {
-				writeError(w, http.StatusBadRequest, "validation_error", "several folders need existing folders on one machine")
-				return
-			}
+			writeError(w, http.StatusBadRequest, "validation_error", "several folders need existing folders on one machine")
+			return
 		}
 	}
 
 	name := strings.TrimSpace(in.Name)
-	cwd := strings.TrimSpace(in.Cwd)
 	repoURL := strings.TrimSpace(in.RepoURL)
 	defaultBranch := strings.TrimSpace(in.DefaultBranch)
 	targetID := strings.TrimSpace(in.TargetID)
@@ -388,10 +359,18 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		for _, f := range extraAdd {
 			paths = append(paths, f.Path)
 		}
-		picked, decided := selectedFolders(paths...), false
+		picked := selectedFolders(paths...)
 		picked[0].address = repoURL
-		if repoURL, gitCheck, decided = s.decideFolders(w, r, wsID, execTarget, picked, in.OnlyYou, in.NotChecked); !decided {
+		addresses, check, decided := s.decideFolders(w, r, wsID, execTarget, picked, in.OnlyYou, in.NotChecked)
+		if !decided {
 			return
+		}
+		repoURL, gitCheck = "", check
+		if len(addresses) > 0 {
+			repoURL = addresses[0]
+			for i := range extraAdd {
+				extraAdd[i].RepoURL = addresses[i+1]
+			}
 		}
 	} else if gitCheck != nil && !gitCheck.OK {
 		repoURL = ""
@@ -525,7 +504,8 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if projectSharedConfigChanged(before, wanted) && !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
-	if in.Shared != nil && !s.checkProjectSharing(w, r, before, in) {
+	others, ok := s.checkProjectSharing(w, r, before, in)
+	if !ok {
 		return
 	}
 	// Where the project runs and reads files from: another workspace's target or a teammate's
@@ -540,6 +520,9 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if address.others != nil {
+		others = address.others
+	}
 	// An address that works opens other devices and the cloud, also in the same request.
 	stays := before
 	if address.set {
@@ -550,7 +533,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	oldAddress := ""
-	updated, err := s.db.EditProject(r.Context(), before.ID, func(now *protocol.Project) error {
+	updated, err := s.db.EditCheckedProject(r.Context(), before.ID, others, func(now *protocol.Project) error {
 		saved := *now
 		oldAddress = saved.RepoURL
 		if err := in.apply(now); err != nil {

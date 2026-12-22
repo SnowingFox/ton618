@@ -107,6 +107,34 @@ func (s *Server) refuseProjectPlace(ctx context.Context, w http.ResponseWriter, 
 	return false
 }
 
+// refuseCrewPlace is refusePlace for the computer that a captain's crew is set to run on. An override
+// that doesn't fit the project would refuse every new crew thread, so it has to be changed first: it is
+// never kept or dropped without saying so.
+func (s *Server) refuseCrewPlace(ctx context.Context, w http.ResponseWriter, projectID string, cfg *protocol.BotConfig) bool {
+	if projectID = strings.TrimSpace(projectID); projectID == "" || cfg == nil {
+		return false
+	}
+	place := protocol.ExecutionTarget{ID: strings.TrimSpace(cfg.CrewTargetID), MachineID: strings.TrimSpace(cfg.CrewMachineID)}
+	if place.ID == "" && place.MachineID == "" {
+		return false // the captain's own
+	}
+	proj, err := s.db.GetProject(ctx, projectID)
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return true
+	}
+	if isCloudTargetID(place.ID) {
+		place.Kind = protocol.TargetKindCloud
+	} else if tgt, err := s.db.GetTarget(ctx, place.ID); err == nil && place.MachineID == "" {
+		place = tgt
+	}
+	if why := proj.PlaceProblem(place); why != "" {
+		writeError(w, http.StatusConflict, errCodeDeviceOnly, "The crew is set to run somewhere else. "+why)
+		return true
+	}
+	return false
+}
+
 // refuseSharedReader answers 409 when a project of one person would show up in a captain or thread
 // that others can read: its chat names what its crew and its issues are about.
 func (s *Server) refuseSharedReader(ctx context.Context, w http.ResponseWriter, projectID, threadID string) bool {
@@ -132,30 +160,34 @@ func (s *Server) refuseSharedReader(ctx context.Context, w http.ResponseWriter, 
 
 // checkProjectSharing answers the request itself (false) when PATCH {shared: true} can't be done.
 // Showing a project to the workspace is the decision of the person it belongs to, never an agent's,
-// and there is no way back: by then others may work in it.
-func (s *Server) checkProjectSharing(w http.ResponseWriter, r *http.Request, proj protocol.Project, in projectPatch) bool {
+// and there is no way back: by then others may work in it. checked: checkOtherFolders.
+func (s *Server) checkProjectSharing(w http.ResponseWriter, r *http.Request, proj protocol.Project, in projectPatch) (checked *db.CheckedFolders, ok bool) {
+	if in.Shared == nil {
+		return nil, true
+	}
 	if _, agent := s.actingThread(r); agent || auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
 		writeError(w, http.StatusForbidden, "forbidden", "Only the person a project belongs to can share it")
-		return false
+		return nil, false
 	}
 	switch {
 	case !*in.Shared && proj.OnlyUserID == "":
 		writeError(w, http.StatusBadRequest, "validation_error", "a project the workspace sees can't be made private again")
-		return false
+		return nil, false
 	case !*in.Shared:
 		writeError(w, http.StatusBadRequest, "validation_error", "shared can only be true")
-		return false
+		return nil, false
 	case proj.OnlyUserID != "" && in.addressAfter(proj) == "":
 		writeError(w, http.StatusConflict, errCodeDeviceOnly, "Your account can't reach the project's Git remote yet, so it can't be shared. Check it again first")
-		return false
+		return nil, false
 	case proj.OnlyUserID == "":
-		return true
+		return nil, true
 	}
-	if other := s.checkOtherFolders(r, proj); other != nil {
-		writeError(w, http.StatusConflict, errCodeDeviceOnly, "The project can't be shared with this folder in it. "+other.Message)
-		return false
+	checked, problem := s.checkOtherFolders(r, proj)
+	if problem != nil {
+		writeError(w, http.StatusConflict, errCodeDeviceOnly, "The project can't be shared with this folder in it. "+problem.Message)
+		return nil, false
 	}
-	return true
+	return checked, true
 }
 
 // onlyYouSharing is why a thread can't be shared: its project is only one person's.
@@ -235,46 +267,51 @@ func (s *Server) sayRefused(w http.ResponseWriter, r *http.Request, workspaceID 
 // before: only they will see it, or everybody (nil: nothing). Not known is never shared: when the
 // dialog couldn't check, the project is theirs alone and nothing is asked. When the answer is another
 // one by now, the request is answered with it (ok = false), so that they decide on what is true.
-func (s *Server) decideFolders(w http.ResponseWriter, r *http.Request, workspaceID string, exec target.ExecutionTarget, folders []folderToCheck, shown *bool, notChecked bool) (address string, check *protocol.ProjectGitCheck, ok bool) {
+func (s *Server) decideFolders(w http.ResponseWriter, r *http.Request, workspaceID string, exec target.ExecutionTarget, folders []folderToCheck, shown *bool, notChecked bool) (addresses []string, check *protocol.ProjectGitCheck, ok bool) {
 	if notChecked {
-		return "", &protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: "The Git remote wasn't checked"}, true
+		return nil, &protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: "The Git remote wasn't checked"}, true
 	}
-	address, out := s.checkFolders(r, workspaceID, exec, folders)
+	addresses, out := s.checkFolders(r, workspaceID, exec, folders)
 	if shown == nil || out.OnlyYou == *shown {
-		return address, &out.Check, true
+		return addresses, &out.Check, true
 	}
 	if !s.sayRefused(w, r, workspaceID, &out) {
-		return "", nil, false
+		return nil, nil, false
 	}
 	message := "This changed since you looked: only you would see the project now. Look again, then create it"
 	if !out.OnlyYou {
 		message = "This changed since you looked: everyone in the workspace would see the project now. Look again, then create it"
 	}
 	writeJSON(w, http.StatusConflict, map[string]any{"code": errCodeAccessChanged, "error": message, "message": message, "folderCheck": out})
-	return "", nil, false
+	return nil, nil, false
 }
 
 // mayAddFolders: a project that others see, or that can run in the cloud, takes no Git folder that the
 // person's account can't reach (TON-369). It isn't made private for that: they add the folder as a
-// project of its own. A plain folder in a project everybody sees stays allowed, as before.
+// project of its own. A plain folder in a project everybody sees stays allowed, as before. The address
+// that was checked is the one to save, so it is set on add.
 func (s *Server) mayAddFolders(w http.ResponseWriter, r *http.Request, proj protocol.Project, exec target.ExecutionTarget, add []db.ProjectFolderInput) bool {
 	if proj.OnlyUserID != "" && strings.TrimSpace(proj.RepoURL) == "" {
 		return true // it stays on its device anyway
 	}
 	var folders []folderToCheck
-	for _, f := range add {
+	var at []int
+	for i, f := range add {
 		if proj.OnlyUserID == "" {
 			if _, _, err := verifyGitRootOnTarget(r.Context(), exec, f.Path); errors.Is(err, errProjectFolderNotGitRepo) {
 				continue
 			}
 		}
-		folders = append(folders, folderToCheck{path: f.Path, name: f.Name})
+		folders, at = append(folders, folderToCheck{path: f.Path, name: f.Name}), append(at, i)
 	}
 	if len(folders) == 0 {
 		return true
 	}
-	_, out := s.checkFolders(r, proj.WorkspaceID, exec, folders)
+	addresses, out := s.checkFolders(r, proj.WorkspaceID, exec, folders)
 	if !out.OnlyYou {
+		for i, address := range addresses {
+			add[at[i]].RepoURL = address
+		}
 		return true
 	}
 	writeJSON(w, http.StatusConflict, map[string]any{"code": errCodeOnlyYouProject, "folderCheck": out,
@@ -326,18 +363,13 @@ func (s *Server) handleCheckProjectFolder(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if len(in.Folders) == 0 {
-		in.Folders = []string{in.Cwd}
-	}
-	if len(in.Folders) > protocol.MaxProjectFolders {
-		writeTooManyFolders(w)
+	primary, extra, ok := pickFolders(w, in.Cwd, in.Folders)
+	if !ok {
 		return
 	}
-	for _, path := range in.Folders {
-		if err := target.ValidateProjectFolderPath(strings.TrimSpace(path)); err != nil {
-			writeProjectFolderPathError(w, "folders", err)
-			return
-		}
+	if err := target.ValidateProjectFolderPath(primary); err != nil {
+		writeProjectFolderPathError(w, "cwd", err)
+		return
 	}
 	ctx := r.Context()
 	tgt, err := s.db.GetTarget(ctx, strings.TrimSpace(in.TargetID))
@@ -350,7 +382,7 @@ func (s *Server) handleCheckProjectFolder(w http.ResponseWriter, r *http.Request
 		exec, _ = rt.Target(tgt)
 	}
 	wsID := s.callerWorkspaceID(r)
-	_, out := s.checkFolders(r, wsID, exec, selectedFolders(in.Folders...))
+	_, out := s.checkFolders(r, wsID, exec, selectedFolders(append([]string{primary}, extra...)...))
 	if !s.sayRefused(w, r, wsID, &out) {
 		return
 	}

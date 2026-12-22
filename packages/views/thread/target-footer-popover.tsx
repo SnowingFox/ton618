@@ -9,7 +9,6 @@ import {
   Server,
 } from "lucide-react";
 import {
-  useProjects,
   useTargetGit,
   useTargets,
   useUpdateThread,
@@ -30,7 +29,7 @@ import { Pressable,
   toast,
 } from "@ton618/ui";
 import { projectCwdOnTarget } from "../projects/new-project-model";
-import { isDeviceOnlyProject } from "../projects/project-access-model";
+import { useProjectPlaces } from "../projects/use-project-places";
 import { extraFoldersOnTarget } from "../projects/project-folders-model";
 import { compactPath } from "../common/format";
 import { PullRequestBadge } from "../git/pr-badge";
@@ -144,9 +143,9 @@ function DeviceTargetFooter({
   const [open, setOpen] = React.useState(false);
   const [openedView, setView] = React.useState<"summary" | "runtime">("summary");
   // Moving a project's thread waits for the project: it may be one that stays on its device (TON-369).
-  const projectsQuery = useProjects({ enabled: Boolean(thread.projectId) });
-  const projectPending = Boolean(thread.projectId) && !projectsQuery.data;
-  const mayMove = !projectPending && !isDeviceOnlyProject(project ?? projectsQuery.data?.find((p) => p.id === thread.projectId));
+  const places = useProjectPlaces(thread.projectId);
+  const stays = places.problemAt("cloud");
+  const mayMove = !stays;
   const view = mayMove ? openedView : "summary";
   const updateThread = useUpdateThread();
   // TON-116: viewers see where the thread runs, but cannot move it.
@@ -337,7 +336,7 @@ function DeviceTargetFooter({
                     key={t.id}
                     target={t}
                     current={!legacyMachine && target?.id === t.id}
-                    disabled={isStreaming || updateThread.isPending}
+                    disabled={isStreaming || updateThread.isPending || Boolean(places.problemAt(t))}
                     onClick={() => handleSwitchToTarget(t)}
                   />
                 ))
@@ -404,7 +403,12 @@ function DeviceTargetFooter({
               )}
             </div>
 
-            {!readOnly && projectPending && !projectsQuery.isError && (
+            {!readOnly && stays && places.state !== "loading" && (
+              <p data-slot="footer-stays" className="px-3.5 py-2.5 text-micro text-muted-foreground-2">
+                {stays}.
+              </p>
+            )}
+            {!readOnly && places.state === "loading" && (
               <div className="p-1.5">
                 <div className="flex h-8 items-center px-2.5">
                   <Skeleton className="h-3 w-32 rounded-[3px]" />

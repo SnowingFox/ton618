@@ -110,7 +110,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
                   Use the folder's remote
                 </Button>
               )}
-              {view.fix && canEdit && <GitFixButton fix={view.fix} address={draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
+              {view.fix && canEdit && <GitFixButton fix={view.fix} address={view.fixAddress || draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
               {view.canRecheck && (
                 <Button type="button" variant="ghost" size="xs" disabled={state.isFetching} onClick={() => void recheck()}>
                   {state.isFetching && <DotGridLoader size={8} label="Checking" />}

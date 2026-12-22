@@ -9,6 +9,8 @@ export interface ProjectGitCheck {
   message: string;
   /** What the person can do about it from here. */
   fix?: CheckoutFix;
+  /** The repository `fix` is for. It may be another folder's than the project's own. */
+  address?: string;
   /** Something else to know after a change of the address. */
   note?: string;
 }

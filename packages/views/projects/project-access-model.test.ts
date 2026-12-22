@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { ProjectFolderCheck } from "@ton618/core";
-import { folderAccessView, isDeviceOnlyProject, newThreadVisibility, pickedProject, projectRunsOn } from "./project-access-model";
+import type { ExecutionTarget, Project, ProjectFolderCheck } from "@ton618/core";
+import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
+import { folderAccessView, newThreadVisibility, pickedProject, startPlace } from "./project-access-model";
 
 const view = (check?: ProjectFolderCheck, more: { failed?: boolean; cloudEnabled?: boolean | undefined } = {}) =>
   folderAccessView({ check, workspaceName: "Acme", cloudEnabled: true, ...more });
@@ -74,25 +75,37 @@ test("threads in one person's project are private whatever is chosen", () => {
   expect(newThreadVisibility(null, { ...team, allowPrivateThreads: false }, "private")).toBe("workspace");
 });
 
-test("only one person's project without an address stays on its device", () => {
-  expect(isDeviceOnlyProject({ onlyUserId: "ada" })).toBe(true);
-  expect(isDeviceOnlyProject({ onlyUserId: "ada", repoUrl: "https://github.com/acme/web.git" })).toBe(false);
-  expect(isDeviceOnlyProject({ repoUrl: "" })).toBe(false);
-  expect(isDeviceOnlyProject(null)).toBe(false);
-});
+describe("startPlace", () => {
+  const mac = { id: "mac", isDefault: true } as ExecutionTarget, linux = { id: "linux" } as ExecutionTarget;
+  const why = "Notes runs only on its device";
+  const project = (runsOn: Project["runsOn"], targetId = "mac") => ({ id: "p", targetId, onlyUserId: "ada", runsOn }) as Project;
+  const onMac = project({ anyDevice: false, devices: ["mac"], cloud: false, machines: false, why });
+  const start = (more: Partial<Parameters<typeof startPlace>[0]>) =>
+    startPlace({ project: null, choice: null, devices: [linux, mac], cloudEnabled: true, ...more });
 
-describe("projectRunsOn", () => {
-  const mac = { id: "mac" }, other = { id: "linux" }, machine = { id: "vm", machineId: "m" };
-  const places = (p: Parameters<typeof projectRunsOn>[0]) => [mac, other, machine, "cloud" as const].map((x) => projectRunsOn(p, x));
-  test("without an address only its own device", () => {
-    expect(places({ onlyUserId: "ada", targetId: "mac" })).toEqual([true, false, false, false]);
+  test("a default fits the project", () => {
+    expect(start({})).toEqual({ onCloud: true, chosen: false, problem: undefined });
+    expect(start({ project: onMac })).toMatchObject({ onCloud: false, target: mac, chosen: false, problem: undefined });
+    expect(start({ cloudEnabled: false }).target).toBe(mac);
+    expect(start({ cloudEnabled: false, project: { id: "p", targetId: "linux" } as Project }).target).toBe(linux);
+    expect(start({ projectKnown: false }).onCloud).toBe(false); // it may be one that stays on its device
   });
-  test("with one everything but the machines everybody sees", () => {
-    expect(places({ onlyUserId: "ada", targetId: "mac", repoUrl: "https://github.com/acme/web.git" })).toEqual([true, true, false, true]);
+
+  test("a choice that doesn't fit is kept and says why", () => {
+    expect(start({ project: onMac, choice: "linux" })).toEqual({ onCloud: false, target: linux, chosen: true, problem: why });
+    expect(start({ project: onMac, choice: CLOUD_AUTO_TARGET_ID })).toEqual({ onCloud: true, chosen: false, problem: why });
+    expect(start({ project: onMac, choice: "mac" }).problem).toBeUndefined();
+    expect(start({ choice: "linux" }).problem).toBeUndefined();
   });
-  test("a shared project, and none, run everywhere", () => {
-    expect(places({ targetId: "mac" })).toEqual([true, true, true, true]);
-    expect(places(null)).toEqual([true, true, true, true]);
+
+  test("a device that is gone counts as no choice", () => {
+    expect(start({ project: onMac, choice: "sold" })).toMatchObject({ target: mac, problem: undefined });
+  });
+
+  test("a project whose device was removed runs nowhere, and says so", () => {
+    const orphan = project({ anyDevice: false, cloud: false, machines: false, why: "Its device was removed" }, "");
+    for (const choice of [null, "mac", CLOUD_AUTO_TARGET_ID]) expect(start({ project: orphan, choice }).problem).toBe("Its device was removed");
+    expect(start({ project: orphan, devices: [] }).problem).toBe("Its device was removed");
   });
 });
 

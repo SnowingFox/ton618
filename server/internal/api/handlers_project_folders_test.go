@@ -351,7 +351,7 @@ func TestProjectFolderWriteRoutesAuthz(t *testing.T) {
 	hub.SetNoDefaultNode(true)
 	hub.RegisterRuntime(&dirNode{id: sharedNode, dirs: map[string]bool{
 		"/srv/web": true, "/srv/api": true, "/srv/docs": true, "/srv/extra": true,
-	}, nonGit: map[string]bool{"/srv/docs": true}})
+	}, nonGit: map[string]bool{"/srv/docs": true, "/srv/extra": true}})
 	hub.RegisterRuntime(&dirNode{id: adaNode, dirs: map[string]bool{
 		"/Users/ada/api": true, "/Users/ada/docs": true,
 	}})

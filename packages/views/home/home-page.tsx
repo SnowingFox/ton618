@@ -1,13 +1,7 @@
 import * as React from "react";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
-import {
-  DEVICE_ONLY_HINT,
-  PROJECT_GONE,
-  isDeviceOnlyProject,
-  newThreadVisibility,
-  pickedProject,
-  projectRunsOn,
-} from "../projects/project-access-model";
+import { PlaceProblem } from "../projects/place-problem";
+import { DEVICE_ONLY_HINT, PROJECT_GONE, newThreadVisibility, pickedProject, startPlace } from "../projects/project-access-model";
 import { CloudPlaceItem } from "./cloud-place-item";
 import {
   Check,
@@ -35,6 +29,7 @@ import {
   draftAt,
   mapTyped,
   newThreadDraftKey,
+  projectPlaceProblem,
   useBootstrap,
   useComposerStore,
   useCloudConfig,
@@ -218,41 +213,16 @@ export function HomePage(): React.JSX.Element {
   const cloudConfig = cloudConfigQuery.data;
   const cloudEnabled = Boolean(cloudConfig?.enabled);
 
-  const explicitLocalTarget = React.useMemo(() => {
-    if (!selectedTargetId || selectedTargetId === CLOUD_AUTO_TARGET_ID) {
-      return undefined;
-    }
-    return targets.find((t) => t.id === selectedTargetId);
-  }, [selectedTargetId, targets]);
-
   const { project: selectedProject, state: projectState } = pickedProject(selectedProjectId, projectsQuery);
   const projectKnown = projectState === "none" || projectState === "ready";
-  const deviceOnly = isDeviceOnlyProject(selectedProject);
   const onlyYou = Boolean(selectedProject?.onlyUserId); // its threads are always private
   const threadVisibility = newThreadVisibility(selectedProject, workspace, visibilityChoice);
 
   // Cloud (a sandbox per thread, TON-204) is the default when the server has it and no device
   // was explicitly chosen. Size comes from the project's setup (no picker here).
-  const isCloudAuto = cloudEnabled && !explicitLocalTarget && !deviceOnly && projectKnown;
-
-  // Auto-resolve target: cloud -> undefined, explicit device -> project's device -> default local
-  const activeTarget = React.useMemo(() => {
-    if (isCloudAuto) return undefined;
-    if (deviceOnly) return targets.find((t) => t.id === selectedProject?.targetId);
-    if (explicitLocalTarget) return explicitLocalTarget;
-    if (selectedProject) {
-      const projTarget = targets.find((t) => t.id === selectedProject.targetId);
-      if (projTarget) return projTarget;
-    }
-    return defaultLocalTarget;
-  }, [
-    isCloudAuto,
-    deviceOnly,
-    explicitLocalTarget,
-    selectedProject,
-    targets,
-    defaultLocalTarget,
-  ]);
+  const place = startPlace({ project: selectedProject, projectKnown, choice: selectedTargetId, devices: targets, cloudEnabled });
+  const { onCloud: isCloudAuto, target: activeTarget, chosen: deviceChosen } = place;
+  const placeProblem = targetsQuery.isLoading || cloudConfigQuery.isLoading ? undefined : place.problem;
 
   // A project lives on one or more of my machines, each with its own path (TON-161). On a
   // machine where it isn't checked out yet the target's default folder stands in (a repo project
@@ -324,6 +294,10 @@ export function HomePage(): React.JSX.Element {
     ) => {
       if (!projectKnown) {
         if (projectState === "gone") toast.error(PROJECT_GONE);
+        return;
+      }
+      if (placeProblem) {
+        toast.error(placeProblem);
         return;
       }
       if (!isCloudAuto && !activeTarget) {
@@ -450,6 +424,7 @@ export function HomePage(): React.JSX.Element {
       models,
       nav,
       permissionMode,
+      placeProblem,
       projectKnown,
       projectState,
       removeAttachment,
@@ -514,7 +489,7 @@ export function HomePage(): React.JSX.Element {
                   />
                 }
               >
-                {(cloudConfigQuery.isLoading || projectState === "loading") && !explicitLocalTarget ? (
+                {(cloudConfigQuery.isLoading || projectState === "loading") && !deviceChosen ? (
                   <>
                     <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
                     <Skeleton className="h-3.5 w-14" />
@@ -558,7 +533,7 @@ export function HomePage(): React.JSX.Element {
                   config={cloudConfig}
                   loading={cloudConfigQuery.isLoading}
                   selected={isCloudAuto}
-                  unavailable={deviceOnly ? DEVICE_ONLY_HINT : undefined}
+                  unavailable={projectPlaceProblem(selectedProject, "cloud") && DEVICE_ONLY_HINT}
                   onSelect={() => {
                     selectCloudAuto();
                     setTargetMenuOpen(false);
@@ -600,7 +575,7 @@ export function HomePage(): React.JSX.Element {
                         return (
                           <DropdownMenuItem
                             key={target.id}
-                            disabled={!projectRunsOn(selectedProject, target)}
+                            disabled={Boolean(projectPlaceProblem(selectedProject, target))}
                             onClick={() => selectTarget(target)}
                             className="flex items-start gap-2 py-1.5"
                           >
@@ -759,6 +734,8 @@ export function HomePage(): React.JSX.Element {
               )}
             </div>
           </div>
+
+          <PlaceProblem className="mb-2 px-1">{placeProblem}</PlaceProblem>
 
           {/* Credits only where they matter: an Official model or Cloud on a server
               that bills them, and the workspace can't pay (TON-92). */}

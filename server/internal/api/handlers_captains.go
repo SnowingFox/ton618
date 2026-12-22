@@ -419,7 +419,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
-	if s.refusePlace(ctx, w, in.ProjectID, targetID) {
+	if s.refusePlace(ctx, w, in.ProjectID, targetID) || s.refuseCrewPlace(ctx, w, in.ProjectID, in.BotConfig) {
 		return
 	}
 	if harnessID == "" {
@@ -664,6 +664,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		!s.refuseIncompatibleModel(w, r, existing.Harness, existing.RouteID, existing.ModelKey) {
 		return
 	}
+	crewPlaceSet := in.ProjectID != nil && existing.ProjectID != before.ProjectID
 	if in.BotConfig != nil {
 		prevTarget, prevMachine := "", ""
 		if existing.BotConfig != nil {
@@ -674,7 +675,11 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		if crewChanged && !s.botConfigTargetsUsable(w, r, in.BotConfig) {
 			return
 		}
+		crewPlaceSet = crewPlaceSet || crewChanged
 		existing.BotConfig = in.BotConfig
+	}
+	if crewPlaceSet && s.refuseCrewPlace(ctx, w, existing.ProjectID, existing.BotConfig) {
+		return
 	}
 	if in.Archived != nil {
 		if *in.Archived && !before.Archived && isCloudTargetID(existing.TargetID) && s.hasActiveTurnOrSideTurn(ctx, existing) {
