@@ -13,7 +13,6 @@ import {
   type SequencedItem,
 } from "./crew-update-model";
 import { resolveInboundMessage } from "./inbound-message-model";
-import { runningCrew } from "./crew-live-line";
 
 let seq = 0;
 const tool = (over: Partial<ToolCallBlock>): ToolCallBlock => ({
@@ -165,16 +164,5 @@ describe("TON-349 crew update model", () => {
     expect(replyMatches({ threadId: "c1" }, { threadId: "c1" })).toBe(true);
     expect(replyMatches({ threadId: "c5", threadCode: "TH-4" }, { threadId: "c4", threadCode: "TH-4" })).toBe(false);
     expect(replyMatches({ threadCode: "th-4" }, { threadId: "c4", threadCode: "TH-4" })).toBe(true);
-  });
-
-  test("live line: running crew by live status first, archived left out", () => {
-    const crew = [
-      { id: "a", title: "A", code: "TH-1", status: "idle" as const, archived: false },
-      { id: "b", title: "B", code: "TH-2", status: "running" as const, archived: false },
-      { id: "c", title: "C", code: "TH-3", status: "running" as const, archived: true },
-      { id: "d", title: "D", code: "TH-4", status: "running" as const, archived: false },
-    ];
-    const live = new Map([["a", "awaiting_question"], ["d", "idle"]]);
-    expect(runningCrew(crew, live).map((t) => t.id)).toEqual(["a", "b"]);
   });
 });

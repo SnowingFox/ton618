@@ -351,6 +351,21 @@ export function openSideTabState(
   return openWorkspacePanelTabState(prev, sideTabId(clean));
 }
 
+/**
+ * Opens a crew thread in its captain's right pane as the tab next to Overview (TON-357). The strip
+ * scrolls, so a tab added at its end pushed Overview out of view; side by side, the way back is
+ * always one click. Tabs opened from the strip itself keep their place.
+ */
+export function openCrewTabState(prev: WorkspacePanelThreadState, crewId: string): WorkspacePanelThreadState {
+  const opened = openSideTabState(prev, crewId);
+  const tab = sideTabId(crewId.trim());
+  const at = opened.openTabs.indexOf("overview");
+  if (at < 0 || !opened.openTabs.includes(tab) || opened.openTabs[at + 1] === tab) return opened;
+  const rest = opened.openTabs.filter((t) => t !== tab);
+  rest.splice(rest.indexOf("overview") + 1, 0, tab);
+  return { ...opened, openTabs: rest };
+}
+
 export function closeSideTabState(
   prev: WorkspacePanelThreadState,
   sideId: string,
@@ -618,6 +633,7 @@ export interface WorkspacePanelStore {
     sideId: string,
     defaults?: WorkspacePanelDefaults,
   ) => void;
+  openCrewTab: (threadId: string, crewId: string, defaults?: WorkspacePanelDefaults) => void;
   closeSideTab: (
     threadId: string,
     sideId: string,
@@ -750,6 +766,8 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => closeIssueTabState(cur, issueIdOrCode, defaults), defaults),
         openSideTab: (threadId, sideId, defaults) =>
           updateThread(threadId, (cur) => openSideTabState(cur, sideId), defaults),
+        openCrewTab: (threadId, crewId, defaults) =>
+          updateThread(threadId, (cur) => openCrewTabState(cur, crewId), defaults),
         closeSideTab: (threadId, sideId, defaults) =>
           updateThread(threadId, (cur) => closeSideTabState(cur, sideId, defaults), defaults),
         openFlowTab: (threadId, flowIdOrCode, defaults) =>

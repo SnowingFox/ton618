@@ -4,21 +4,24 @@ import { join } from "node:path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SectionHeader } from "./issue-primitives";
+import { SECTION_BAR, SECTION_BAR_INTERACTIVE } from "./section-bar";
 
 /*
- * TON-335 (owner, image-43/44): Overview section header bars keep their light grey pill fill
- * (bg-secondary/65, hover bg-secondary/90); the content cards under them have no background.
+ * Overview section header bars keep one light grey fill (TON-335, TON-357): every bar and its
+ * placeholder uses the shared value, and the content cards under them have no background.
  */
 
-const VIEWS = join(import.meta.dir, "..");
-const read = (rel: string) => readFileSync(join(VIEWS, rel), "utf8");
-const FILL = "bg-secondary/65";
+const read = (rel: string) => readFileSync(join(import.meta.dir, "..", rel), "utf8");
 
 describe("Overview section headers keep the grey pill fill", () => {
-  test("the shared panel SectionHeader (Flows, Issues, Needs you) has the fill and hover", () => {
+  test("the fill is the full secondary grey, not a fraction of it (a 3% grey was too faint to see)", () => {
+    expect(SECTION_BAR.split(" ")).toContain("bg-secondary");
+    expect(SECTION_BAR_INTERACTIVE.split(" ")).toEqual(["bg-secondary", "hover:bg-secondary-hover"]);
+  });
+
+  test("the shared SectionHeader (Flows, Needs you, In progress, Threads, Pull requests, Subagents, Stack) has it", () => {
     const html = renderToStaticMarkup(<SectionHeader label="Issues" open onToggle={() => undefined} />);
-    expect(html).toContain(FILL);
-    expect(html).toContain("hover:bg-secondary/90");
+    expect(html).toContain(SECTION_BAR_INTERACTIVE);
     expect(html).not.toContain("bg-transparent");
   });
 
@@ -30,8 +33,10 @@ describe("Overview section headers keep the grey pill fill", () => {
     ["workspace-panel/issues-tab.tsx", 1],
     ["drive/drive-overview-card.tsx", 2],
     ["memory/memory-overview-card.tsx", 2],
-  ])("%s header bars (and their skeletons) use the fill", (file, count) => {
-    expect(read(file).split(FILL).length - 1).toBe(count);
+  ])("%s header bars (and their skeletons) use the shared fill", (file, count) => {
+    const src = read(file);
+    expect(src.split(/className=\{cn\("[^"]*", SECTION_BAR(?:_INTERACTIVE)?\)\}/).length - 1).toBe(count);
+    expect(src).not.toContain("bg-secondary/65");
   });
 
   test("Drive and Memory content cards under the headers have no background or border", () => {

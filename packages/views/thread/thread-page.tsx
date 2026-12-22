@@ -21,7 +21,6 @@ import { chatRouteKindFromPathname, useNavigation, useOptionalNavigation } from 
 import { TopBar } from "../shell/topbar";
 import { WorkspacePanel, getWorkspacePanelStore } from "../workspace-panel";
 import { ChatRoomContext } from "../workstreams";
-import { CrewLiveLine } from "./crew-live-line";
 import { BrowserWorkspaceView } from "./browser-workspace";
 import { isCheckoutPreparing } from "./checkout-status-model";
 import { SandboxIdleLine } from "./cloud-transcript-lines";
@@ -394,11 +393,6 @@ function ThreadPageContent({
                           }
                           setupView={d.setupView}
                           setupThread={d.thread}
-                          tailLine={
-                            d.chatRoom && d.thread?.isCaptain ? (
-                              <CrewLiveLine room={d.chatRoom} crew={d.crew} />
-                            ) : undefined
-                          }
                           cloudIdleLine={
                             d.onCloud ? (
                               <SandboxIdleLine

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Check, ChevronRight } from "lucide-react";
-import { useShellStore, type ChatBlock, type TurnRecord } from "@ton618/core";
+import type { ChatBlock, TurnRecord } from "@ton618/core";
 import {
   DotGridLoader,
   Pressable,
@@ -12,6 +12,7 @@ import {
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { ThreadEntityChip } from "../entities/entity-chips";
+import { openCrewBeside } from "../entities/open-crew-beside";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
 import { ChatTraceDialog } from "./chat-trace-dialog";
@@ -28,12 +29,6 @@ import { useResolvedThreadRef } from "./inbound-message";
 import { presentToolCall } from "./tool-presentation";
 import { AttachmentThumbnails } from "./turn-attachments";
 
-/** Opens a crew thread in the captain's right pane (TON-349); the captain page routes it. */
-export function openCrewInPane(captainId: string, crewId: string): void {
-  if (!captainId || !crewId) return;
-  useShellStore.getState().openRightPanel({ kind: "crew", threadId: captainId, crewId });
-}
-
 /** A crew thread chip that opens the crew beside the captain chat instead of navigating. */
 export function CrewChip({ item, captainId }: { item: { threadId?: string; threadCode?: string; title?: string }; captainId: string }) {
   const resolved = useResolvedThreadRef(item.threadId || undefined, item.threadCode);
@@ -46,7 +41,7 @@ export function CrewChip({ item, captainId }: { item: { threadId?: string; threa
     <ThreadEntityChip
       variant="reference"
       thread={{ id, code: item.threadCode || resolved?.code, title }}
-      onNavigateThread={(threadId) => openCrewInPane(captainId, threadId)}
+      onNavigateThread={(threadId) => openCrewBeside(captainId, threadId)}
       className="min-w-0 max-w-[16rem] text-[12px] text-foreground/90"
     />
   );

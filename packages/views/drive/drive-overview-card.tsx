@@ -15,6 +15,7 @@ import {
   formatDriveBytes,
   partitionOverviewDrive,
 } from "./drive-model";
+import { SECTION_BAR, SECTION_BAR_INTERACTIVE } from "../workspace-panel/section-bar";
 
 export interface DriveOverviewCardProps {
   captainId: string;
@@ -48,7 +49,7 @@ function DriveOverviewCardSkeleton({ className }: { className?: string }): React
       aria-hidden="true"
       className={cn("flex flex-col gap-1.5", className)}
     >
-      <div className="flex h-8 w-full items-center gap-2 rounded-lg bg-secondary/65 px-2.5">
+      <div className={cn("flex h-8 w-full items-center gap-2 rounded-lg px-2.5", SECTION_BAR)}>
         <Skeleton className="size-3.5 rounded-[3px]" />
         <Skeleton className="h-3.5 w-12 rounded-[3px]" />
         <Skeleton className="ml-auto h-3 w-24 rounded-[3px]" />
@@ -108,7 +109,7 @@ export function DriveOverviewCard({
         type="button"
         data-slot="drive-overview-header"
         onClick={() => onOpenDrive?.()}
-        className="flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-secondary/65 px-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/90 focus-visible:ring-2 focus-visible:ring-ring/25"
+        className={cn("flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-label font-medium text-foreground transition-colors focus-visible:ring-2 focus-visible:ring-ring/25", SECTION_BAR_INTERACTIVE)}
       >
         <HardDrive className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
         <span>Drive</span>

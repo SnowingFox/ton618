@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { SECTION_BAR_INTERACTIVE } from "./section-bar";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CoreProvider, createDefaultQueryClient, queryKeys, type Flow, type PlatformAdapter } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
@@ -33,8 +34,7 @@ test("Flows starts expanded with a grey pill disclosure and a separate full-tab 
   expect(html).toContain('aria-label="Open all flows"');
   expect(html).toContain("1 more in Flows");
   // Overview section header bars keep their light grey pill fill (TON-335).
-  expect(html).toContain("bg-secondary/65");
-  expect(html).toContain("hover:bg-secondary/90");
+  expect(html).toContain(SECTION_BAR_INTERACTIVE);
 });
 
 test("nothing is shown for empty or outcome-only flows", () => {

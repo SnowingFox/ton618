@@ -19,6 +19,7 @@ import {
 } from "../outcomes/outcome-model";
 import { StatusDot } from "../outcomes/outcome-card";
 import type { IssueTabRef } from "./workspace-panel-store";
+import { SECTION_BAR_INTERACTIVE } from "./section-bar";
 
 export function useCaptainOutcomes(captainId: string, enabled = true, includeClosed = true) {
   const activeQuery = useOutcomes(
@@ -239,7 +240,7 @@ export function OutcomesOverviewList({
       <Pressable
         type="button"
         onClick={() => onOpen()}
-        className="group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-secondary/65 pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors hover:bg-secondary/90"
+        className={cn("group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors", SECTION_BAR_INTERACTIVE)}
       >
         <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
         {outcomes.length > 1 ? "Outcomes" : "Outcome"}

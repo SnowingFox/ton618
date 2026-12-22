@@ -7,6 +7,7 @@ import {
   formatMemoryDate,
   selectOverviewMemories,
 } from "./memory-model";
+import { SECTION_BAR } from "../workspace-panel/section-bar";
 
 export interface MemoryOverviewCardProps {
   captainId: string;
@@ -22,7 +23,7 @@ function MemoryOverviewCardSkeleton({ className }: { className?: string }): Reac
       aria-hidden="true"
       className={cn("flex flex-col gap-1.5", className)}
     >
-      <div className="flex h-8 w-full items-center gap-2 rounded-lg bg-secondary/65 px-2.5">
+      <div className={cn("flex h-8 w-full items-center gap-2 rounded-lg px-2.5", SECTION_BAR)}>
         <Skeleton className="size-3.5 rounded-[3px]" />
         <Skeleton className="h-3.5 w-14 rounded-[3px]" />
         <Skeleton className="ml-auto h-3.5 w-10 rounded-[3px]" />
@@ -66,7 +67,7 @@ export function MemoryOverviewCard({
     <section data-slot="memory-overview-card" className={cn("flex flex-col gap-1.5", className)}>
       <div
         data-slot="memory-overview-header"
-        className="flex h-8 w-full shrink-0 items-center gap-2 rounded-lg bg-secondary/65 pl-2.5 pr-1"
+        className={cn("flex h-8 w-full shrink-0 items-center gap-2 rounded-lg pl-2.5 pr-1", SECTION_BAR)}
       >
         <BookMarked className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
         <span className="text-label font-medium text-foreground">Memory</span>

@@ -21,6 +21,8 @@ import {
   type ParsedEntityRef,
 } from "@ton618/ui";
 import { threadRoutePath, useOptionalNavigation } from "../navigation";
+import { useIsMobile } from "../composer/use-is-mobile";
+import { openCrewBeside, opensBesideCaptain } from "./open-crew-beside";
 import {
   IssueEntityChip,
   PREntityChip,
@@ -429,10 +431,15 @@ export function ThreadEntityResolverProvider({
     [maps],
   );
 
+  const isPhone = useIsMobile();
   const handleNavigateThread = React.useCallback(
     (tid: string, isCaptainHint?: boolean) => {
       if (!nav) return;
       const entry = maps.threadsById.get(tid);
+      if (captainId && opensBesideCaptain({ pageThreadId: threadId, captainId, threadCaptainId: entry?.captainId, isPhone })) {
+        openCrewBeside(captainId, tid);
+        return;
+      }
       const isCaptain =
         isCaptainHint !== undefined
           ? isCaptainHint
@@ -443,7 +450,7 @@ export function ThreadEntityResolverProvider({
         entry && "captainKind" in entry ? entry.captainKind : undefined;
       nav.push(threadRoutePath({ id: tid, isCaptain, captainKind }));
     },
-    [maps, nav],
+    [maps, nav, isPhone, threadId, captainId],
   );
 
   const resolveEntity = React.useCallback<MarkdownEntityResolver>(
