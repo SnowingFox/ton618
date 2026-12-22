@@ -29,6 +29,7 @@ const enc = (segment: string): string => encodeURIComponent(segment);
 export interface GitHostsApi {
   listTokens(signal?: AbortSignal): Promise<GitHostToken[]>;
   saveToken(input: SaveGitHostTokenInput): Promise<SaveGitHostTokenResult>;
+  updateToken(id: string, input: { allowSandbox: boolean }): Promise<GitHostToken>;
   deleteToken(id: string): Promise<void>;
   testToken(id: string): Promise<TestGitHostTokenResult>;
   detect(input: { repoUrl: string; probe?: boolean }): Promise<GitHostDetectResult>;
@@ -62,6 +63,9 @@ export function createGitHostsApi(req: GitHostsRequestFn): GitHostsApi {
     },
     deleteToken(id) {
       return req<void>(`/api/git-hosts/tokens/${enc(id)}`, { method: "DELETE" });
+    },
+    updateToken(id, input) {
+      return req<GitHostToken>(`/api/git-hosts/tokens/${enc(id)}`, { method: "PATCH", body: input });
     },
     testToken(id) {
       return req<TestGitHostTokenResult>(`/api/git-hosts/tokens/${enc(id)}/test`, { method: "POST", body: {} });

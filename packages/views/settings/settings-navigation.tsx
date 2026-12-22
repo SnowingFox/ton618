@@ -14,6 +14,7 @@ const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
   account: CircleUser,
   workspace: Users,
   integrations: Blocks,
+  "account-integrations": Blocks,
   appearance: Palette,
   shortcuts: Keyboard,
   models: Sparkles,

@@ -307,3 +307,34 @@ func TestAccessWaitingForAnOwnerOrGone(t *testing.T) {
 		t.Errorf("ada left: %s %q", st, msg)
 	}
 }
+
+// A GitLab token may leave its owner's computers only when they allow it, and only they can.
+func TestOwnerDecidesWhereTheirTokenIsUsed(t *testing.T) {
+	f := newGitPeople(t)
+	var tokens []gitHostTokenDTO
+	_ = json.Unmarshal(f.call("GET", "/api/git-hosts/tokens", f.session(f.ada), "").Body.Bytes(), &tokens)
+	if len(tokens) != 1 || tokens[0].AllowSandbox {
+		t.Fatalf("ada's tokens: %+v", tokens)
+	}
+	inCloud := func() gitAccessState {
+		a, err := f.srv.gitAccessFor(f.ctx, gitAccessRequest{WorkspaceID: f.ws, PersonID: f.ada, RepoURL: gitLabPrivate, Shared: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.State
+	}
+	path := "/api/git-hosts/tokens/" + tokens[0].ID
+	if rec := f.call("PATCH", path, f.session(f.bob), `{"allowSandbox":true}`); rec.Code != http.StatusNotFound || inCloud() != gitAccessNotForShared {
+		t.Errorf("bob changed ada's token: %d %s", rec.Code, inCloud())
+	}
+	if rec := f.call("PATCH", path, f.session(f.ada), `{}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("nothing to change: %d", rec.Code)
+	}
+	for _, allow := range []bool{true, false} {
+		want := map[bool]gitAccessState{true: gitAccessOK, false: gitAccessNotForShared}[allow]
+		rec := f.call("PATCH", path, f.session(f.ada), fmt.Sprintf(`{"allowSandbox":%v}`, allow))
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), adaGitLabToken) || inCloud() != want {
+			t.Errorf("allow=%v: %d, %s", allow, rec.Code, inCloud())
+		}
+	}
+}

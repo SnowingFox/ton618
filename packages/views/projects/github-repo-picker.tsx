@@ -162,8 +162,8 @@ export interface GitHubRepoPickerProps {
 }
 
 /**
- * Repositories the workspace's ton618 GitHub App installations reach (installation tokens on
- * the server; no gh CLI, no device). Not connected: one "Connect GitHub" button. A repository
+ * Repositories the person's own GitHub account and the ton618 GitHub App both reach (TON-371; no
+ * gh CLI, no device). Not connected: one "Connect GitHub" button. A repository
  * missing: "Add repositories on GitHub" opens the installation settings and re-syncs on return.
  */
 export function GitHubRepoPicker({
@@ -446,7 +446,7 @@ function GitHubConnectNotice({
     state.kind === "unavailable"
       ? {
           title: "GitHub isn’t set up on this server",
-          body: state.problem || "An admin registers the ton618 GitHub App in Settings → Integrations → GitHub.",
+          body: state.problem || "An admin registers the ton618 GitHub App in Settings → Account → Integrations → GitHub.",
         }
       : state.kind === "connect"
         ? {

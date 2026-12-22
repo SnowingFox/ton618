@@ -25,6 +25,7 @@ func (s *Server) mountGitHostRoutes(api chi.Router) {
 	api.Get("/git-hosts/tokens", s.handleListGitHostTokens)
 	api.Post("/git-hosts/tokens", s.handleSaveGitHostToken)
 	api.Delete("/git-hosts/tokens/{id}", s.handleDeleteGitHostToken)
+	api.Patch("/git-hosts/tokens/{id}", s.handleUpdateGitHostToken)
 	api.Post("/git-hosts/tokens/{id}/test", s.handleTestGitHostToken)
 	api.Post("/git-hosts/detect", s.handleDetectGitHost)
 
@@ -194,7 +195,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 	}
 	if githost.DetectHostKind(host) == githost.HostGitHub {
 		writeError(w, http.StatusBadRequest, "github_first_class",
-			"GitHub uses the first-class GitHub App integration. Connect it in Settings → Integrations → GitHub.")
+			"GitHub uses the first-class GitHub App integration. Connect it in Settings → Account → Integrations → GitHub.")
 		return
 	}
 	token := strings.TrimSpace(in.Token)
@@ -444,6 +445,11 @@ func (s *Server) gitHostsIntegrationSummary(ctx context.Context, uid string) Int
 		return out
 	}
 	out.Status = integrationConnected
+	for _, row := range rows {
+		if row.ExpiresAt != nil && !time.Now().Before(*row.ExpiresAt) {
+			out.Status = integrationNeedsReconnect
+		}
+	}
 	if len(rows) == 1 {
 		if rows[0].AccountLogin != "" {
 			out.Summary = rows[0].Host + " · @" + rows[0].AccountLogin

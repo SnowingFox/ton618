@@ -223,7 +223,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
             onClose={onClose}
             onManageGitHub={() => {
               onClose();
-              nav.push("/settings/integrations/github");
+              nav.push("/settings/account/integrations/github");
             }}
           />
         );

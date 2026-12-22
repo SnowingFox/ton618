@@ -622,7 +622,13 @@ export interface Thread {
 export type CheckoutPhase = "cloning" | "preparing" | "ready" | "error";
 
 /** One fix action for a failed checkout; the thread shows a single button for it. */
-export type CheckoutFix = "retry" | "connect_github" | "add_repo_access" | "use_cloud";
+export type CheckoutFix =
+  | "retry"
+  | "connect_github"
+  | "connect_gitlab"
+  | "install_github_app"
+  | "add_repo_access"
+  | "use_cloud";
 
 /**
  * Lifecycle state of a single step inside the thread's Setup environment block. `skipped`: the
@@ -667,6 +673,8 @@ export interface ThreadCheckoutStatus {
   /** One line: "Couldn't clone acme/web: permission denied". */
   error?: string;
   fix?: CheckoutFix;
+  /** Whose Git account the fix is about (TON-371): only they can do it, others get Retry. */
+  fixUserId?: string;
   startedAt?: string;
   updatedAt?: string;
   elapsedMs?: number;

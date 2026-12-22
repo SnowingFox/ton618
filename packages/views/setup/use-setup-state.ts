@@ -21,6 +21,7 @@ import { SIDEBAR_MY_THREADS_PARAMS } from "../shell/sidebar-params";
 import {
   hasUsableDevice,
   magpieAvailable,
+  needsOwnGitHub,
   resolveSetupProgress,
   subscriptionReady,
   type SetupProgress,
@@ -32,6 +33,8 @@ export interface SetupState {
   magpieFound: boolean;
   subscriptionReady: boolean;
   localMode: boolean;
+  /** Show "Connect your GitHub" alone (see needsOwnGitHub). */
+  needsOwnGitHub: boolean;
 }
 
 export function useSetupState(options?: { enabled?: boolean }): SetupState {
@@ -78,6 +81,7 @@ export function useSetupState(options?: { enabled?: boolean }): SetupState {
       magpieFound: magpieAvailable(subscription),
       subscriptionReady: subscriptionReady(subscription),
       localMode,
+      needsOwnGitHub: needsOwnGitHub(github.data),
     };
   }, [
     me.data?.userId,

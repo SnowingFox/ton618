@@ -34,7 +34,7 @@ const (
 	// IntegrationCallbackPath is the app's setup URL (and an accepted OAuth callback URL).
 	IntegrationCallbackPath = "/api/integrations/github/callback"
 	integrationHandoffPath  = "/api/integrations/github/handoff"
-	integrationReturnPath   = "/settings/integrations/github"
+	integrationReturnPath   = "/settings/account/integrations/github"
 	webhookGitHubPath       = "/api/webhooks/github"
 )
 
@@ -163,6 +163,9 @@ type GitHubIntegration struct {
 	Account       *GitHubIntegrationAccount       `json:"account"`
 	Installations []GitHubIntegrationInstallation `json:"installations"`
 	NeedsUserAuth bool                            `json:"needsUserAuth"`
+	// WorkspaceUsedApp: this workspace worked through the shared App before access became personal
+	// (TON-371), so its members have to connect their own account once.
+	WorkspaceUsedApp bool `json:"workspaceUsedApp,omitempty"`
 	// InstallRequests: organizations the caller asked to install the App, waiting for an owner.
 	InstallRequests []githubapp.InstallRequest `json:"installRequests"`
 	// InstallationsError: the account is connected but GitHub couldn't be asked for the list.
@@ -215,6 +218,9 @@ func (s *Server) handleGetGitHubIntegration(w http.ResponseWriter, r *http.Reque
 		out.Account = &GitHubIntegrationAccount{Login: conn.Login, AvatarURL: githubAvatarURL(conn.GitHubID), Connected: !conn.Stale}
 	}
 	out.NeedsUserAuth = conn == nil || conn.Stale
+	if rows, err := s.db.ListGitHubInstallations(ctx, ws); err == nil {
+		out.WorkspaceUsedApp = len(rows) > 0
+	}
 	if conn != nil && !conn.Stale {
 		list, err := s.github.PersonalInstallations(ctx, ws, uid)
 		switch {
@@ -403,7 +409,7 @@ func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.R
 	var st integrationState
 	if state == "" || err != nil || !ok || json.Unmarshal(raw, &st) != nil || st.WorkspaceID == "" || st.UserID == "" {
 		writeCalmPage(w, http.StatusBadRequest, "This GitHub link expired",
-			"Links to connect GitHub work once, for a few minutes. Start again from Settings → Integrations → GitHub in TON 618.")
+			"Links to connect GitHub work once, for a few minutes. Start again from Settings → Account → Integrations → GitHub in TON 618.")
 		return
 	}
 	uid := s.browserUserID(r)
@@ -415,13 +421,13 @@ func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.R
 			return
 		}
 		writeCalmPage(w, http.StatusUnauthorized, "Sign in to TON 618 in this browser",
-			"Connecting GitHub needs this browser to be signed in to TON 618 as you. Open TON 618 here, then start again from Settings → Integrations → GitHub.")
+			"Connecting GitHub needs this browser to be signed in to TON 618 as you. Open TON 618 here, then start again from Settings → Account → Integrations → GitHub.")
 		return
 	}
 	if uid != st.UserID {
 		s.github.Audit(st.WorkspaceID, "user", st.UserID, "integrations.github_handoff", "denied", map[string]any{"reason": "different user", "browserUser": uid})
 		writeCalmPage(w, http.StatusForbidden, "This GitHub link belongs to someone else",
-			"It was started by a different TON 618 account than the one signed in here, so nothing was connected. To connect your own GitHub account, start from Settings → Integrations → GitHub while signed in as yourself.")
+			"It was started by a different TON 618 account than the one signed in here, so nothing was connected. To connect your own GitHub account, start from Settings → Account → Integrations → GitHub while signed in as yourself.")
 		return
 	}
 	target, err := s.integrationGitHubURL(ctx, state, st)

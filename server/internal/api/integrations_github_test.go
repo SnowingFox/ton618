@@ -441,12 +441,12 @@ func TestIntegrationsGitHubStateMismatchRejected(t *testing.T) {
 	if rec := f.authorize(ab, "alice-gh", "forged-state", challenge, ""); rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "error=") {
 		t.Fatalf("forged state: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
-	if rec := f.do("GET", "/api/integrations/github/callback?code=x&state=forged", "", ""); rec.Header().Get("Location") != "/settings/integrations/github?error=invalid_state" {
+	if rec := f.do("GET", "/api/integrations/github/callback?code=x&state=forged", "", ""); rec.Header().Get("Location") != "/settings/account/integrations/github?error=invalid_state" {
 		t.Fatalf("forged integration state: %s", rec.Header().Get("Location"))
 	}
 	// A wrong PKCE verifier (stolen code replayed elsewhere) fails the exchange.
 	rec = f.authorize(ab, "alice-gh", state, "not-the-challenge", "")
-	if loc := rec.Header().Get("Location"); !strings.HasSuffix(loc, "/settings/integrations/github?error=exchange_failed") {
+	if loc := rec.Header().Get("Location"); !strings.HasSuffix(loc, "/settings/account/integrations/github?error=exchange_failed") {
 		t.Fatalf("bad verifier: %s", loc)
 	}
 	// The state is single use, even after a failure.
@@ -467,7 +467,7 @@ func TestIntegrationsGitHubIsTheCallersOwnView(t *testing.T) {
 	// The query names an installation alice can't see: it stays out.
 	rec := f.authorize(ab, "alice-gh", state, challenge, fmt.Sprintf("&installation_id=%d&setup_action=install", f.instHidden))
 	loc := rec.Header().Get("Location")
-	if rec.Code != http.StatusFound || !strings.HasPrefix(loc, "http://localhost:5178/settings/integrations/github?") || !strings.Contains(loc, "error=installation_not_visible") {
+	if rec.Code != http.StatusFound || !strings.HasPrefix(loc, "http://localhost:5178/settings/account/integrations/github?") || !strings.Contains(loc, "error=installation_not_visible") {
 		t.Fatalf("callback: %d %s", rec.Code, loc)
 	}
 	if got := f.sees(f.alice); len(got) != 1 || got[0] != f.instAlice {

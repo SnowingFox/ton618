@@ -27,7 +27,7 @@ const me: AuthMe = {
 
 describe("Settings routes", () => {
   test("the two sidebars partition the full registry and agree with each deep link", () => {
-    const account = ["account", "general", "appearance", "shortcuts", "diagnostics", "updates"];
+    const account = ["account", "account-integrations", "general", "appearance", "shortcuts", "diagnostics", "updates"];
     const workspace = [
       "workspace", "integrations", "models", "harnesses", "mcp", "machines", "git",
       "api-keys", "usage", "billing",
@@ -40,11 +40,15 @@ describe("Settings routes", () => {
     expect(SETTINGS_PAGES).toHaveLength(account.length + workspace.length);
   });
 
-  test("integration children, legacy redirects, and the callback use Workspace", () => {
+  test("GitHub and GitLab are the person's own, with every older link; Lark is the workspace's", () => {
     for (const path of [
-      "integrations/git-hosts/", "integrations/github", "integrations/lark",
-      "connectors", "github", "github-app", "github-app/callback",
+      "account/integrations", "account/integrations/github", "account/integrations/gitlab/",
+      "integrations/git-hosts/", "integrations/github", "github", "github-app", "github-app/callback",
     ]) {
+      expect(activeSettingsPage(`/settings/${path}`)?.slug).toBe("account-integrations");
+      expect(settingsScope(`/settings/${path}`)).toBe("account");
+    }
+    for (const path of ["integrations", "integrations/lark", "connectors"]) {
       expect(activeSettingsPage(`/settings/${path}`)?.slug).toBe("integrations");
       expect(settingsScope(`/settings/${path}`)).toBe("workspace");
     }
@@ -57,7 +61,8 @@ describe("Settings routes", () => {
     const hash = "#link%2Faccount";
     for (const [from, to] of [
       ["connectors", "integrations/lark"], ["devboxes", "machines"],
-      ["github", "integrations/github"], ["github-app", "integrations/github"],
+      ["github", "account/integrations/github"], ["github-app", "account/integrations/github"],
+      ["integrations/github", "account/integrations/github"], ["integrations/git-hosts", "account/integrations/gitlab"],
     ]) {
       expect(legacySettingsRedirect({ pathname: `/settings/${from}/`, search, hash })).toEqual({
         pathname: `/settings/${to}`, search, hash,
@@ -78,14 +83,14 @@ describe("Settings routes", () => {
 
 describe("Search across Settings", () => {
   test("matching options link into the other scope, including nested pages", () => {
-    const hosts = settingsNavigation("account", "  GitLab  ");
-    expect(hosts.groups.map((group) => group.label)).toEqual(["Workspace"]);
-    expect(hosts.rows[0]?.path).toBe("/settings/integrations/git-hosts");
-    expect(hosts.destination).toBe("/settings/integrations/git-hosts");
+    const hosts = settingsNavigation("workspace", "  GitLab  ");
+    expect(hosts.groups.map((group) => group.label)).toEqual(["Account"]);
+    expect(hosts.rows[0]?.path).toBe("/settings/account/integrations/gitlab");
+    expect(hosts.destination).toBe("/settings/account/integrations/gitlab");
     expect(settingsNavigation("workspace", "change password").destination).toBe("/settings/account");
     expect(settingsNavigation("account", "devices").destination).toBe("/settings/machines");
     expect(settingsNavigation("account", "allow private threads").destination).toBe("/settings/workspace");
-    expect(settingsScope(hosts.rows[0]!.path)).toBe("workspace");
+    expect(settingsScope(hosts.rows[0]!.path)).toBe("account");
     const theme = settingsNavigation("workspace", "dark");
     expect(theme.groups[0]?.pages[0]?.path).toBe("/settings/appearance");
     expect(settingsScope(theme.rows[0]!.path)).toBe("account");
@@ -181,6 +186,7 @@ describe("Settings shell", () => {
   test("Account shows user preferences only", () => {
     const html = renderSettings("/settings/account", team);
     expect(html).toContain('href="/settings/appearance"');
+    expect(html).toContain('href="/settings/account/integrations"');
     expect(html).not.toContain('href="/settings/billing"');
     expect(html).not.toContain('href="/settings/integrations"');
   });

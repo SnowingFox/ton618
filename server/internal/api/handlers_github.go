@@ -27,7 +27,7 @@ var ghSlugRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 func (s *Server) resolveHostLocalTarget(r *http.Request, nodeID string) (target.ExecutionTarget, error) {
 	rt, ok := s.resolveCallerNode(r, nodeID)
 	if !ok {
-		return nil, fmt.Errorf("no device is online; connect GitHub in Settings → Integrations → GitHub instead")
+		return nil, fmt.Errorf("no device is online; connect GitHub in Settings → Account → Integrations → GitHub instead")
 	}
 	return rt.Target(protocol.ExecutionTarget{
 		ID:   rt.Info().ID,

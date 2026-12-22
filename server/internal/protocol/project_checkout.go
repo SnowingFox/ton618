@@ -251,7 +251,7 @@ type ThreadCheckoutStatus struct {
 	Error   string `json:"error,omitempty"`
 	Fix     string `json:"fix,omitempty"`
 	// FixUserID: whose Git account Fix is about (TON-371). Only that person can connect it;
-	// everybody else sees the text without the button.
+	// everybody else reads who has to, and gets Retry.
 	FixUserID string         `json:"fixUserId,omitempty"`
 	StartedAt string         `json:"startedAt,omitempty"`
 	UpdatedAt string         `json:"updatedAt,omitempty"`
