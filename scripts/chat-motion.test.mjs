@@ -721,7 +721,8 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
       await page.evaluate(() => window.fixture.unmountAll());
       await page.waitForTimeout(20);
       releaseSteer();
-      await page.waitForTimeout(150);
+      // Short: the steer below has to come within the 200 ms in which a send may still animate.
+      await page.waitForTimeout(30);
       await page.evaluate(() => window.fixture.mount(true));
       await page.locator('[data-transcript-turn="turn-live"]').waitFor();
       // Someone else's steer (no local retry) with the same text: it must not take the dead send.
