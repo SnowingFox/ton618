@@ -23,7 +23,9 @@ export function issueAskToQuestionBlock(ask: IssueAsk): QuestionBlock {
     header,
     prompt: ask.question,
     context: ask.context?.trim() || undefined,
-    allowOther: ask.allowOther,
+    // People can always answer in their own words. When the asker offered only its options, the
+    // answer tells it so (TON-387).
+    allowOther: true,
     options: (ask.options ?? []).map((o) => ({
       label: o.label,
       description: o.description?.trim() || undefined,

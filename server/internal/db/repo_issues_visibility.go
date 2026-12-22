@@ -61,6 +61,17 @@ func appendIssueVisibilityCond(conds []string, addArg func(any) string, f IssueF
 	return conds
 }
 
+// issueEditableCond is the rule of the API's canHumanEditIssue: the viewer writes the owning captain or
+// the assigned thread (a side thread through its parent), or nobody owns the issue.
+func issueEditableCond(viewer string) string {
+	return fmt.Sprintf(`(COALESCE(i.captain_id, i.assigned_thread_id) IS NULL OR EXISTS (
+		SELECT 1 FROM threads t JOIN threads w ON w.id = COALESCE(t.parent_thread_id, t.id)
+		WHERE t.id IN (i.captain_id, i.assigned_thread_id) AND (
+			COALESCE(w.created_by_user_id, '') = '' OR
+			(%[1]s <> '' AND (w.created_by_user_id = %[1]s OR %[1]s = ANY(w.editor_user_ids))))
+	))`, viewer)
+}
+
 // issueViewerSQL is used for embedded issue references. Filter them before
 // aggregating counts or copying titles and activity into another resource.
 func issueViewerSQL(ctx context.Context, args *[]any) string {

@@ -73,6 +73,32 @@ export type AnswerIssueAskInput = {
   askId: string;
 } & ({ answer: string } | { skipped: true });
 
+/** One question of a submission that answers several (TON-387). */
+export type IssueAnswerItem = AnswerIssueAskInput & { issueId: string };
+
+/** Every copy of one submission has the same id and gets the first one's result. */
+export interface IssueAnswerSubmission {
+  id: string;
+  items: IssueAnswerItem[];
+}
+
+export interface IssueAnswerResult {
+  issueId: string;
+  askId: string;
+  /**
+   * sent: this answer or skip counts. taken: closed before, by `by`. changed: the question was
+   * replaced or withdrawn. failed: nothing was decided (`error`).
+   */
+  status: "sent" | "taken" | "changed" | "failed";
+  /** The issue as it is now. */
+  issue?: Issue;
+  by?: string;
+  /** taken: it was skipped, not answered. */
+  skipped?: boolean;
+  code?: string;
+  error?: string;
+}
+
 export interface Issue {
   id: string;
   workspaceId?: string;
@@ -185,6 +211,8 @@ export interface ListIssuesParams {
   projectId?: string;
   captainId?: string;
   status?: IssueStatus | "open";
+  /** Only open requests the caller may answer; with captainId, its crew's issues too. */
+  answerable?: boolean;
   parentIssueId?: string;
   rootOnly?: boolean;
   threadId?: string;

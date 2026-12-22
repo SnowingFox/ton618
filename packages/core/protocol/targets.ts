@@ -812,7 +812,7 @@ export interface MessageSource {
   conversationId?: string;
   /** connector: specific external message id to reply to (TON-229 queued workstream turns). */
   externalMessageId?: string;
-  /** crew_update: one per crew thread. */
+  /** crew_update: one per crew thread. issue_comment: one per issue when one submission answered several. */
   items?: MessageSourceItem[];
   /** automation / outcome: the automation that fired (outcome checks run through one too). */
   automationId?: string;

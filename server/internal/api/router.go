@@ -484,20 +484,21 @@ func decodeJSON(r *http.Request, dst any) error {
 }
 
 func handleDBError(w http.ResponseWriter, err error, notFoundMsg string) {
-	if errors.Is(err, db.ErrWorkstreamTracker) {
-		writeError(w, http.StatusConflict, "workstream_tracker", err.Error())
-		return
-	}
-	if errors.Is(err, db.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", notFoundMsg)
-		return
-	}
-	if errors.Is(err, db.ErrConflict) {
-		writeError(w, http.StatusConflict, "conflict", "this changed at the same time somewhere else; reload and try again")
-		return
+	status, code, msg := dbErrorResponse(err, notFoundMsg)
+	writeError(w, status, code, msg)
+}
+
+func dbErrorResponse(err error, notFoundMsg string) (status int, code, msg string) {
+	switch {
+	case errors.Is(err, db.ErrWorkstreamTracker):
+		return http.StatusConflict, "workstream_tracker", err.Error()
+	case errors.Is(err, db.ErrNotFound):
+		return http.StatusNotFound, "not_found", notFoundMsg
+	case errors.Is(err, db.ErrConflict):
+		return http.StatusConflict, "conflict", "this changed at the same time somewhere else; reload and try again"
 	}
 	logInternalError(nil, "internal_error", err)
-	writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong on our side; try again")
+	return http.StatusInternalServerError, "internal_error", "something went wrong on our side; try again"
 }
 
 // writeTurnBusy writes the 409 for a send or steer the live turn refused: turn_owner_only when

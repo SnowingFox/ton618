@@ -17,6 +17,8 @@ import type {
   Issue,
   IssueComment,
   IssueDetail,
+  IssueAnswerItem,
+  IssueAnswerResult,
   IssueEvent,
   IssueEventsFilter,
   IssueCounts,
@@ -32,6 +34,7 @@ import {
   addIssueCommentReq,
   addIssueLinkReq,
   answerIssueAskReq,
+  submitIssueAnswersReq,
   askIssueReq,
   createIssueReq,
   deleteIssueReq,
@@ -405,6 +408,10 @@ export const workflowClientMethods = {
 
   answerIssueAsk(this: Ton618ApiTransport, idOrCode: string, input: AnswerIssueAskInput): Promise<Issue> {
     return answerIssueAskReq(this.request.bind(this), idOrCode, input);
+  },
+
+  submitIssueAnswers(this: Ton618ApiTransport, submissionId: string, items: readonly IssueAnswerItem[]): Promise<IssueAnswerResult[]> {
+    return submitIssueAnswersReq(this.request.bind(this), submissionId, items);
   },
 
   async listProjectGitHubIssues(

@@ -317,7 +317,7 @@ export const registerIssuesCommand = (
     .option('--context <text>', 'Optional short context for the question (ask)')
     .option('--for <who>', 'Who the question is directed at (ask)')
     .option('--confirm', 'Add a single "Done" confirmation option when no --option is passed (ask)')
-    .option('--no-other', 'Disable custom free-text "Other" answer alongside options (ask)')
+    .option('--no-other', 'Say that you expect one of the options; people can still answer in their own words (ask)')
     .option('--state <state>', 'GitHub issue state: open|closed|all (import-github)')
     .option('--numbers <list>', 'Comma-separated GitHub issue numbers to import (import-github)')
     .action((args: string[] | undefined, options: IssuesCommandOptions) =>

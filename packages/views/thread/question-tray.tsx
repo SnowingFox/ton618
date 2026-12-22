@@ -9,6 +9,8 @@ import {
 import { Pressable, Button, Kbd, StreamingMarkdown, cn, toast } from "@ton618/ui";
 import {
   AutoHeight,
+  QuestionReview,
+  QuestionSteps,
   ResolvedQuestionPill,
   isEditable,
   optionListFocusProps,
@@ -21,11 +23,9 @@ import {
   allowsOther,
   applyComposerAnswer,
   applyPick,
-  buildQuestionAnswers,
   canSubmit,
   claimQuestionKeyboard,
-  draftAnswer,
-  formatAnswer,
+  confirmShownText,
   getComposerQuestionRouting,
   getQuestionRows,
   getQuestions,
@@ -39,7 +39,7 @@ import {
   moveHighlight,
   ownsQuestionKeyboard,
   questionFlowStore,
-  questionTitle,
+  questionSubmission,
   rowIndexForDigit,
   setOtherOpen,
   setOtherText,
@@ -49,9 +49,11 @@ import {
   updateDraft,
   useQuestionFlow,
   type ComposerQuestionRouting,
+  type QuestionDraft,
   type QuestionFlowState,
   type QuestionLike,
   type QuestionRow,
+  type QuestionSubmission,
 } from "./question-model";
 
 export interface QuestionTrayProps {
@@ -67,18 +69,35 @@ export interface QuestionTrayProps {
    * "inline": a plain card for embedding (e.g. the subagent side view or an issue ask).
    */
   variant?: "dock" | "inline";
-  /** Custom answer handler (e.g. issue asks). When omitted, submits to the thread question API. */
-  onSubmit?: (answers: QuestionAnswers, skipped: boolean) => void;
+  /**
+   * Custom answer handler (e.g. issue asks). When omitted, submits to the thread question API.
+   * `skipped`: nothing was answered. `skippedIds`: the questions given up on one by one.
+   */
+  onSubmit?: (answers: QuestionAnswers, skipped: boolean, skippedIds: string[]) => void;
   /** External pending state paired with `onSubmit`. */
   submitting?: boolean;
-  /** Offer Skip and its Esc key; "button" drops the key where a skip can't be undone. Default true. */
+  /**
+   * Offer Skip and its Esc key; "button" drops the key where a skip can't be undone (Esc then
+   * minimizes, when the tray can). Default true.
+   */
   allowSkip?: boolean | "button";
+  /**
+   * Questions may stay open: Next never waits for an answer, the review step says which ones go,
+   * and Submit sends only those.
+   */
+  optional?: boolean;
+  /** Quiet line under a question, e.g. the issue it belongs to. */
+  questionMeta?: (question: QuestionLike) => React.ReactNode;
   /** Pull focus & bind document-level keys when nothing else has focus. Default true. */
   autoFocus?: boolean;
   /** Render the question without interactive answer controls (read-only viewers). */
   readOnly?: boolean;
   /** Quiet footer notice shown when `readOnly` is true. */
   readOnlyNotice?: string;
+  /** What is left to do while `readOnly`, beside the notice. The last one is the main one. */
+  readOnlyActions?: ReadonlyArray<{ label: string; onAction: () => void }>;
+  /** The person changed a question here. Changes made to the shared flow from outside don't count. */
+  onDraftChange?: (questionId: string, draft: QuestionDraft, before: QuestionDraft) => void;
   /** Optional leading icon in the single-question header. */
   headerIcon?: React.ReactNode;
   /** Optional muted right-side metadata in the header. */
@@ -112,9 +131,13 @@ export function QuestionTray({
   onSubmit,
   submitting,
   allowSkip = true,
+  optional = false,
+  questionMeta,
   autoFocus = true,
   readOnly = false,
   readOnlyNotice,
+  readOnlyActions = [],
+  onDraftChange,
   headerIcon,
   headerExtra,
   children,
@@ -144,6 +167,7 @@ export function QuestionTray({
   const freeText = question ? isFreeTextQuestion(question) : false;
   const otherRowIndex = rows.findIndex((row) => row.kind === "other");
   const pending = submitting ?? answerQuestion.isPending;
+  const locked = readOnly || Boolean(question?.closed);
 
   const [highlight, setHighlight] = React.useState(autoFocus ? 0 : -1);
   // Re-seed the highlight on each step: the picked option, "Other", or the first row (when focused)
@@ -159,7 +183,7 @@ export function QuestionTray({
       setHighlight(index >= 0 ? index : autoFocus ? 0 : -1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [block.questionId, step, autoFocus]);
+  }, [block.questionId, step, question?.id, autoFocus]);
 
   // A pending auto-advance belongs to the step and question it was picked on: moving to
   // another step by hand, or a new question replacing this one, cancels it (TON-45).
@@ -170,7 +194,7 @@ export function QuestionTray({
         advanceTimerRef.current = null;
       }
     },
-    [block.questionId, step],
+    [block.questionId, step, question?.id],
   );
 
   // The latest body-shortcut tray (dock, side view) owns page-body keys; inline cards only their own.
@@ -193,14 +217,17 @@ export function QuestionTray({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [minimized, autoFocus, readOnly, block.questionId, step]);
 
+  const submission = questionSubmission(questions, flow.drafts, harness);
+  const decided = Object.keys(submission.answers).length + submission.skipped.length > 0;
+
   // ── actions ──────────────────────────────────────────────────────────────
 
   const submitAnswers = React.useCallback(
-    (answers: QuestionAnswers) => {
+    ({ answers, skipped: skippedIds }: QuestionSubmission) => {
       if (pending || readOnly) return;
       const skipped = Object.keys(answers).length === 0;
       if (onSubmit) {
-        onSubmit(answers, skipped);
+        onSubmit(answers, skipped, skippedIds);
         return;
       }
       if (!threadId) return;
@@ -219,15 +246,18 @@ export function QuestionTray({
     [answerQuestion, threadId, block.questionId, onSubmit, pending, readOnly],
   );
 
-  const skipAll = React.useCallback(() => submitAnswers({}), [submitAnswers]);
+  const submitFlow = (from: QuestionFlowState) => submitAnswers(questionSubmission(questions, from.drafts, harness));
+  const skipAll = () => submitAnswers({ answers: {}, skipped: questions.map((q) => q.id) });
 
-  const commitFlow = (next: QuestionFlowState) => setFlow(next);
+  const commitFlow = (next: QuestionFlowState) => {
+    setFlow(next);
+    const after = question && (next.drafts[question.id] ?? EMPTY_DRAFT);
+    if (question && after && after !== draft) onDraftChange?.(question.id, after, draft);
+  };
 
   const continueFrom = (current: QuestionFlowState) => {
     if (questions.length <= 1) {
-      if (canSubmit(questions, current, harness)) {
-        submitAnswers(buildQuestionAnswers(questions, current.drafts, harness));
-      }
+      if (canSubmit(questions, current, harness)) submitFlow(current);
       return;
     }
     commitFlow(goToStep(current, questions, step + 1));
@@ -239,7 +269,7 @@ export function QuestionTray({
     commitFlow(next);
     if (question.multiSelect) return;
     if (shouldSubmitOnPick(questions, question)) {
-      submitAnswers(buildQuestionAnswers(questions, next.drafts, harness));
+      submitFlow(next);
       return;
     }
     if (advanceTimerRef.current !== null) window.clearTimeout(advanceTimerRef.current);
@@ -263,7 +293,7 @@ export function QuestionTray({
   };
 
   const activateRow = (index: number) => {
-    if (readOnly || pending) return;
+    if (locked || pending) return;
     const row = rows[index];
     if (!row) return;
     setHighlight(index);
@@ -272,22 +302,27 @@ export function QuestionTray({
   };
 
   const handleSkip = () => {
-    if (pending || readOnly || !allowSkip) return;
+    if (pending || locked || !allowSkip) return;
     const outcome = skipCurrent(questions, flow, harness);
     if (outcome.kind === "skip-all") skipAll();
-    else if (outcome.kind === "submit") submitAnswers(outcome.answers);
+    else if (outcome.kind === "submit") submitFlow(flow);
     else commitFlow(outcome.flow);
+  };
+
+  const canMinimize = Boolean(onMinimizedChange);
+  const handleEscape = () => {
+    if (allowSkip === true) handleSkip();
+    else onMinimizedChange?.(true);
   };
 
   const handlePrimary = () => {
     if (pending) return;
     if (review) {
-      if (canSubmit(questions, flow, harness)) {
-        submitAnswers(buildQuestionAnswers(questions, flow.drafts, harness));
-      } else skipAll();
+      if (optional ? decided : canSubmit(questions, flow, harness)) submitFlow(flow);
+      else if (!optional) skipAll();
       return;
     }
-    continueFrom(flow);
+    continueFrom(question ? updateDraft(flow, question.id, (d) => confirmShownText(question, d)) : flow);
   };
 
   // ── keyboard ─────────────────────────────────────────────────────────────
@@ -296,8 +331,8 @@ export function QuestionTray({
   highlightRef.current = highlight;
   const draftRef = React.useRef(draft);
   draftRef.current = draft;
-  const handlersRef = React.useRef({ activateRow, handleSkip, handlePrimary, pickOption });
-  handlersRef.current = { activateRow, handleSkip, handlePrimary, pickOption };
+  const handlersRef = React.useRef({ activateRow, handleEscape, handlePrimary });
+  handlersRef.current = { activateRow, handleEscape, handlePrimary };
 
   React.useEffect(() => {
     if (minimized || readOnly) return;
@@ -316,9 +351,9 @@ export function QuestionTray({
       const h = handlersRef.current;
       if (event.key === "Escape") {
         // Skipping is only on purpose: focus must be inside the tray and skip must be allowed
-        if (!inTray || allowSkip !== true) return;
+        if (!inTray || (allowSkip !== true && !canMinimize)) return;
         event.preventDefault();
-        h.handleSkip();
+        h.handleEscape();
         return;
       }
       if (review) {
@@ -358,7 +393,7 @@ export function QuestionTray({
     // handled key can preventDefault them
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [minimized, readOnly, autoFocus, allowSkip, instanceId, review, rows.length, question, harness]);
+  }, [minimized, readOnly, autoFocus, allowSkip, canMinimize, instanceId, review, rows.length, question, harness]);
 
   // Keep the highlighted row visible inside long lists
   React.useEffect(() => {
@@ -371,7 +406,7 @@ export function QuestionTray({
   // ── render ───────────────────────────────────────────────────────────────
 
   const multi = questions.length > 1;
-  const answeredCurrent = question ? isDraftAnswered(question, draft, harness) : false;
+  const answeredCurrent = question ? isDraftAnswered(question, confirmShownText(question, draft), harness) : false;
   const highlighted = rows[highlight];
   const highlightedOption = highlighted?.kind === "option" ? highlighted.option : undefined;
   const hasPreview = Boolean(question && (question.preview || question.options.some((o) => o.preview)));
@@ -381,7 +416,7 @@ export function QuestionTray({
   const primaryLabel = review
     ? pending
       ? "Submitting…"
-      : canSubmit(questions, flow, harness)
+      : optional || canSubmit(questions, flow, harness)
         ? "Submit"
         : "Skip all"
     : multi
@@ -392,70 +427,14 @@ export function QuestionTray({
         ? "Submitting…"
         : "Submit";
   const showPrimary =
-    review || multi || Boolean(question && (question.multiSelect || freeText || draft.otherOpen));
-  // Review can always submit (or skip all when nothing was answered)
-  const primaryDisabled = pending || (!review && !answeredCurrent);
+    review || multi || Boolean(question && !locked && (question.multiSelect || freeText || draft.otherOpen));
+  // Review can always submit (or skip all when nothing was answered), unless questions may stay open
+  const primaryDisabled = pending || (review ? optional && !decided : !answeredCurrent && !(optional && multi));
 
   const header = (
     <div className="flex min-h-6 items-center gap-2">
       {multi ? (
-        <>
-          <span className="shrink-0 text-[12px] font-medium text-muted-foreground-2 tabular-nums">
-            {review ? "Review" : `${step + 1}/${questions.length}`}
-          </span>
-          <div
-            role="tablist"
-            aria-label="Questions"
-            className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-          >
-            {questions.map((q, index) => {
-              const d = flow.drafts[q.id];
-              const done = isDraftAnswered(q, d, harness);
-              const current = !review && index === step;
-              const reachable = index <= flow.reached;
-              return (
-                <Pressable
-                  key={q.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={current}
-                  disabled={!reachable || pending}
-                  onClick={() => commitFlow(goToStep(flow, questions, index))}
-                  className={cn(
-                    "inline-flex h-6 max-w-[11rem] shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[11.5px] font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default",
-                    current
-                      ? "bg-secondary text-foreground"
-                      : done
-                        ? "text-muted-foreground-1 hover:bg-secondary/60"
-                        : reachable
-                          ? "text-muted-foreground-2 hover:bg-secondary/60"
-                          : "text-muted-foreground-3",
-                  )}
-                >
-                  {done && <Check className="size-3 shrink-0" />}
-                  <span className="truncate">{q.header?.trim() || `Question ${index + 1}`}</span>
-                </Pressable>
-              );
-            })}
-            <Pressable
-              type="button"
-              role="tab"
-              aria-selected={review}
-              disabled={flow.reached < questions.length || pending}
-              onClick={() => commitFlow(goToStep(flow, questions, questions.length))}
-              className={cn(
-                "inline-flex h-6 shrink-0 cursor-pointer items-center rounded-full px-2 text-[11.5px] font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default",
-                review
-                  ? "bg-secondary text-foreground"
-                  : flow.reached >= questions.length
-                    ? "text-muted-foreground-2 hover:bg-secondary/60"
-                    : "text-muted-foreground-3",
-              )}
-            >
-              Submit
-            </Pressable>
-          </div>
-        </>
+        <QuestionSteps questions={questions} flow={flow} step={step} harness={harness} optional={optional} disabled={pending} onStep={(index) => commitFlow(goToStep(flow, questions, index))} />
       ) : (
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-muted-foreground-2">
           {headerIcon}
@@ -483,7 +462,7 @@ export function QuestionTray({
       role="listbox"
       aria-label={question.prompt}
       aria-multiselectable={question.multiSelect || undefined}
-      {...optionListFocusProps({ instanceId, highlight, rowCount: rows.length, focusable: !readOnly && !freeText, onHighlight: setHighlight })}
+      {...optionListFocusProps({ instanceId, highlight, rowCount: rows.length, focusable: !locked && !freeText, onHighlight: setHighlight })}
     >
       {rows.map((row, index) => {
         const id = `${instanceId}-row-${index}`;
@@ -497,13 +476,13 @@ export function QuestionTray({
               role="option"
               aria-selected={open && Boolean(draft.otherText.trim())}
               data-row-index={index}
-              onMouseMove={() => !freeText && !readOnly && setHighlight(index)}
-              onClick={() => !open && !readOnly && activateRow(index)}
+              onMouseMove={() => !freeText && !locked && setHighlight(index)}
+              onClick={() => !open && !locked && activateRow(index)}
               className={cn(
                 "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors",
-                !open && !readOnly && "cursor-pointer",
-                readOnly && "opacity-75",
-                !readOnly && isHighlighted ? "bg-secondary/70" : !open && !readOnly && "hover:bg-secondary/40",
+                !open && !locked && "cursor-pointer",
+                locked && "opacity-75",
+                !locked && isHighlighted ? "bg-secondary/70" : !open && !locked && "hover:bg-secondary/40",
               )}
             >
               {!freeText && (
@@ -531,6 +510,9 @@ export function QuestionTray({
                     Other…
                   </span>
                 )}
+                {!open && !question.secret && draft.otherText.trim() && (
+                  <span className="truncate text-[12px] leading-snug text-muted-foreground-3">{draft.otherText.trim()}</span>
+                )}
                 {open && (
                   <input
                     ref={otherInputRef}
@@ -538,7 +520,7 @@ export function QuestionTray({
                     autoComplete={question.secret ? "off" : undefined}
                     spellCheck={question.secret ? false : undefined}
                     value={draft.otherText}
-                    disabled={pending || readOnly}
+                    disabled={pending || locked}
                     aria-label={question.secret ? "Secret answer" : "Your answer"}
                     placeholder={question.secret ? "Enter value…" : freeText ? "Type your answer…" : "Type a different answer…"}
                     onChange={(e) =>
@@ -553,7 +535,7 @@ export function QuestionTray({
                         e.preventDefault();
                         e.stopPropagation();
                         if (!freeText) closeOther();
-                        else if (allowSkip === true) handleSkip();
+                        else handleEscape();
                       } else if (!freeText && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
                         e.preventDefault();
                         setHighlight(moveHighlight(index, e.key === "ArrowDown" ? 1 : -1, rows.length));
@@ -576,12 +558,12 @@ export function QuestionTray({
             role="option"
             aria-selected={selected}
             data-row-index={index}
-            onMouseMove={() => !readOnly && setHighlight(index)}
-            onClick={() => !readOnly && activateRow(index)}
+            onMouseMove={() => !locked && setHighlight(index)}
+            onClick={() => !locked && activateRow(index)}
             className={cn(
               "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors",
-              readOnly ? "cursor-default opacity-80" : "cursor-pointer",
-              !readOnly && isHighlighted ? "bg-secondary/70" : !readOnly && "hover:bg-secondary/40",
+              locked ? "cursor-default opacity-80" : "cursor-pointer",
+              !locked && isHighlighted ? "bg-secondary/70" : !locked && "hover:bg-secondary/40",
             )}
           >
             {question.multiSelect ? (
@@ -650,34 +632,12 @@ export function QuestionTray({
   );
 
   const reviewList = review && (
-    <div className="flex flex-col gap-0.5">
-      {questions.map((q, index) => {
-        const answer = draftAnswer(q, flow.drafts[q.id], harness);
-        return (
-          <Pressable
-            key={q.id}
-            type="button"
-            onClick={() => commitFlow(goToStep(flow, questions, index))}
-            className="flex w-full cursor-pointer items-baseline gap-3 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/60"
-          >
-            <span className="w-[38%] shrink-0 truncate text-muted-foreground-2">{questionTitle(q)}</span>
-            <span
-              className={cn(
-                "min-w-0 flex-1 truncate",
-                answer === undefined ? "text-muted-foreground-3" : "font-medium text-foreground",
-              )}
-            >
-              {answer === undefined ? "Skipped" : formatAnswer(q, answer)}
-            </span>
-          </Pressable>
-        );
-      })}
-    </div>
+    <QuestionReview questions={questions} flow={flow} optional={optional} harness={harness} onStep={(index) => commitFlow(goToStep(flow, questions, index))} />
   );
 
   const body = (
     <AutoHeight>
-      <div key={review ? "review" : `q:${step}`} className="glass-rise-in flex flex-col gap-2.5 pt-2">
+      <div key={review ? "review" : `q:${step}:${question?.id}`} className="glass-rise-in flex flex-col gap-2.5 pt-2">
         {question && (
           <div className="flex flex-col gap-1 px-0.5">
             <p className="text-[13.5px] leading-snug font-medium break-words text-foreground">
@@ -691,6 +651,7 @@ export function QuestionTray({
             {question.multiSelect && !freeText && (
               <p className="text-[12px] text-muted-foreground-2">Select all that apply</p>
             )}
+            {questionMeta?.(question)}
           </div>
         )}
         {review && (
@@ -713,7 +674,7 @@ export function QuestionTray({
     </AutoHeight>
   );
 
-  const hint = trayKeyHint({ review, freeText, multi, multiSelect: question?.multiSelect });
+  const hint = question?.closed ? "" : trayKeyHint({ review, freeText, multi, multiSelect: question?.multiSelect });
 
   const showFooter = readOnly
     ? Boolean(readOnlyNotice)
@@ -721,11 +682,25 @@ export function QuestionTray({
 
   const footer = showFooter ? (
     readOnly ? (
-      <p className="mt-2 px-0.5 text-[12px] text-muted-foreground-2">{readOnlyNotice}</p>
+      <div className="mt-2 flex items-center justify-between gap-3 px-0.5">
+        <p className="text-[12px] text-muted-foreground-2">{readOnlyNotice}</p>
+        {readOnlyActions.length > 0 && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {readOnlyActions.map(({ label, onAction }, index) => {
+              const main = index === readOnlyActions.length - 1;
+              return (
+                <Button key={index} type="button" variant={main ? "primary" : "ghost"} size="sm" className={cn(main && "px-3 md:px-3")} disabled={pending} onClick={onAction}>
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+        )}
+      </div>
     ) : (
       <div className="mt-2.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          {allowSkip && (
+          {allowSkip && !locked && !(optional && review) && (
             <Button
               type="button"
               variant="ghost"

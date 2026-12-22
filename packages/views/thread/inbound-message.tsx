@@ -173,12 +173,12 @@ export function useCaptainSender(message: InboundMessage) {
  * "Crew update from", "Comment from", "Message from", "Scheduled ·", "Reminder you set ·",
  * "Outcome check ·" (an outcome decision wake reads "Outcome ·"), "Idle steps ·" (TON-205).
  */
-export function wakeLead(message: Pick<InboundMessage, "kind" | "wakeupId" | "automationId" | "triggerKind" | "setAt">): string {
+export function wakeLead(message: Pick<InboundMessage, "kind" | "wakeupId" | "automationId" | "triggerKind" | "setAt"> & Partial<Pick<InboundMessage, "items">>): string {
   switch (message.kind) {
     case "crew_update":
       return "Crew update from";
     case "issue_comment":
-      return "Comment from";
+      return message.items?.length ? "Answers from" : "Comment from";
     case "automation":
       if (message.triggerKind === "manual") return "Run now ·";
       if (message.triggerKind === "test") return "Test run ·";
@@ -284,15 +284,21 @@ function MessageFromLine({
       break;
     case "issue_comment":
       // The issue chip carries its status glyph.
-      if (message.issueCode) icon = null;
+      if (message.issueCode || message.items.length > 0) icon = null;
       from = (
         <span className="inline-flex items-center gap-1">
           {message.author && <span className="text-muted-foreground-1">{message.author}</span>}
           <span>on</span>
-          {message.issueCode ? <IssueRefChip code={message.issueCode} className={chipClass} footer={section} /> : <span>an issue</span>}
+          {message.issueCode ? (
+            <IssueRefChip code={message.issueCode} className={chipClass} footer={section} />
+          ) : message.items.some((it) => it.issueCode) ? (
+            message.items.map((it) => it.issueCode && <IssueRefChip key={it.issueCode} code={it.issueCode} className={chipClass} footer={section} />)
+          ) : (
+            <span>an issue</span>
+          )}
         </span>
       );
-      carried = Boolean(message.issueCode);
+      carried = Boolean(message.issueCode) || message.items.some((it) => it.issueCode);
       break;
     case "automation": {
       icon = <CalendarClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;

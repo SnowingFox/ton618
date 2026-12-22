@@ -47,7 +47,7 @@ A Workstream can move from `todo` to `in_progress`, then `in_review` and `done`.
 
 ### Needs-you asks
 
-When a captain needs a decision, it can attach a structured **Needs you** ask to an issue. The ask keeps the question, optional context and up to four options together. The issue detail shows the same option card used for thread questions, with a free-text **Other** answer unless the ask disables it.
+When a captain needs a decision, it can attach a structured **Needs you** ask to an issue. The ask keeps the question, optional context and up to four options together. The issue detail shows the same option card used for thread questions. People can always choose **Other** and answer in their own words; the thread that asked is told when an answer is none of its options.
 
 ```bash
 ton issues ask TON-12 \
@@ -59,9 +59,11 @@ ton issues ask TON-12 \
 
 Creating an ask sets the Issue to `needs_you`. Choose an option or enter a reply. The Issue’s activity timeline records the answer. You can also review the question and answer with `ton issues show` or `ton issues events`.
 
+In a captain's chat, the **Needs you** button above the message box shows how many open questions on that captain's and its crew's Issues you can answer. It opens them one after another. Answer or skip the ones you want, check them in the review step, then choose **Submit** to send them together. Questions without an answer stay open. If someone else answered a question first, or it was withdrawn, that question says so and the others still go through. Answers you haven't sent stay in this browser until you send them or sign out. If the connection breaks while sending, you see the answers that were on their way and can choose **Send again** or **Change answers**.
+
 If you don't want to answer, choose **Skip**. The Issue returns to its status from before the question, the timeline records that you skipped it, and the thread that asked is told once to use its own judgement and not ask again. Skipping needs the same access as answering.
 
-Answering or skipping wakes one thread:
+Answering or skipping wakes one thread. When you submit several answers together, each thread gets a single message with all the answers for it.
 
 - If a captain or crew thread asked, only that thread can wake.
 - If a person or the system asked, ton618 tries the assigned thread first, then the Issue’s owning captain.

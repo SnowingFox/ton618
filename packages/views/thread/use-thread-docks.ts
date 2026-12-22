@@ -19,6 +19,7 @@ import {
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
 import { activityDockState, type ActivitySummary, type ActivityTab } from "./activity-tray";
 import { isPlanStale, resolvePlanDockState } from "./dock-model";
+import { useCaptainRequests } from "./captain-requests-pill";
 import { useIntegrationNeedsYou } from "./integration-needs-you";
 import { useQuestionComposerRouting } from "./question-tray";
 import type { DiffChangeStats } from "./thread-metrics";
@@ -71,6 +72,8 @@ export function useThreadDocks({
   >(null);
   // A plan whose pill was dismissed stays out of the dock until a new plan arrives
   const [dismissedPlanId, setDismissedPlanId] = React.useState<string | null>(null);
+  // The captain's open requests (TON-387): only a click on their pill opens the tray.
+  const [requestsOpen, setRequestsOpen] = React.useState(false);
 
   // Reset per-thread transient UI state cleanly on thread switch so trays and
   // scroll-pin pills never carry stale state or flash between threads.
@@ -79,6 +82,7 @@ export function useThreadDocks({
     setMinimizedQuestionId(null);
     setMinimizedApprovalId(null);
     setDismissedPlanId(null);
+    setRequestsOpen(false);
     setPinnedToBottom(true);
   }, [threadId]);
 
@@ -128,23 +132,32 @@ export function useThreadDocks({
     activeQuestion && minimizedQuestionId === activeQuestion.questionId,
   );
 
-  // Priority stack above composer: ApprovalTray > QuestionTray > PlanTray
+  const captainRequests = useCaptainRequests(thread?.isCaptain ? threadId : undefined);
+
+  // Priority stack above composer: ApprovalTray > QuestionTray > the captain's requests > PlanTray
   const planDock = resolvePlanDockState(
     activePlan?.planId,
     minimizedPlanId,
     dismissedPlanId,
     Boolean(
-      (activeApproval && !approvalMinimized) || (activeQuestion && !questionMinimized),
+      (activeApproval && !approvalMinimized) || (activeQuestion && !questionMinimized) || requestsOpen,
     ),
   );
-  const activeTrayKind: "approval" | "question" | "plan" | null =
+  const activeTrayKind: "approval" | "question" | "requests" | "plan" | null =
     activeApproval && !approvalMinimized
       ? "approval"
       : activeQuestion && !questionMinimized
         ? "question"
-        : planDock === "open"
-          ? "plan"
-          : null;
+        : requestsOpen
+          ? "requests"
+          : planDock === "open"
+            ? "plan"
+            : null;
+  const openCaptainRequests = () => {
+    if (activeApproval) setMinimizedApprovalId(activeApproval.approvalId);
+    if (activeQuestion) setMinimizedQuestionId(activeQuestion.questionId);
+    setRequestsOpen(true);
+  };
 
   const subagentPanel =
     rightPanel?.kind === "subagent" && rightPanel.threadId === threadId
@@ -329,6 +342,7 @@ export function useThreadDocks({
       jumpPresence.value ||
       activityPillPresence.value ||
       integrationNotice ||
+      (captainRequests?.length && activeTrayKind !== "requests") ||
       crewPillPresence.value,
   );
   const showPillStrip = Boolean(
@@ -370,6 +384,10 @@ export function useThreadDocks({
     crewPillPresence,
     openCrewOverview,
     integrationNotice,
+    captainRequests,
+    requestsOpen,
+    openCaptainRequests,
+    closeCaptainRequests: () => setRequestsOpen(false),
     openIntegrationNotice,
     showOtherPills,
     showPillStrip,

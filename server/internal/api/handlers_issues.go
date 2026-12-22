@@ -143,6 +143,9 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	p := auth.FromContext(r.Context())
 	visible := func(items []protocol.Issue) []protocol.Issue { return s.filterAccessibleIssues(r.Context(), p, items) }
+	if filter.OpenRequests {
+		visible = func(items []protocol.Issue) []protocol.Issue { return s.filterAnswerableIssues(r, items) }
+	}
 	if empty {
 		writeJSON(w, http.StatusOK, issueListResponse(r, filter, []protocol.Issue{}, visible))
 		return

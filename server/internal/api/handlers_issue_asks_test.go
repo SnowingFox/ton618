@@ -41,6 +41,8 @@ func TestTurnTokenMayCallIssueAsks(t *testing.T) {
 		{"captain asks", http.MethodPost, "/api/issues/TON-221/ask", capScope, true},
 		{"crew cannot answer", http.MethodPost, "/api/issues/TON-221/answer", crewScope, false},
 		{"captain cannot answer", http.MethodPost, "/api/issues/TON-221/answer", capScope, false},
+		{"crew cannot answer several", http.MethodPost, "/api/issues/answers", crewScope, false},
+		{"captain cannot answer several", http.MethodPost, "/api/issues/answers", capScope, false},
 	} {
 		if got := TurnTokenMayCall(tc.method, tc.path, tc.sc); got != tc.want {
 			t.Errorf("%s: TurnTokenMayCall(%s %s) = %v, want %v", tc.name, tc.method, tc.path, got, tc.want)
