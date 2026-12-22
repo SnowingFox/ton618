@@ -7,6 +7,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
   DurationRoll,
+  MOTION_SIZE_MS,
   Pressable,
   StepDetailPartsInline,
   TextRoll,
@@ -75,7 +76,7 @@ export function ChatWorkingSummary({ threadId, cwd, blocks, startedAtMs, onOpenD
   if (open && !rowsMounted) setRowsMounted(true);
   React.useEffect(() => {
     if (open || !rowsMounted) return;
-    const timer = window.setTimeout(() => setRowsMounted(false), 220);
+    const timer = window.setTimeout(() => setRowsMounted(false), MOTION_SIZE_MS + 40);
     return () => window.clearTimeout(timer);
   }, [open, rowsMounted]);
   const summaryRef = React.useRef<HTMLDivElement>(null);
@@ -129,7 +130,7 @@ export function ChatWorkingSummary({ threadId, cwd, blocks, startedAtMs, onOpenD
         {expandable && (
           <CollapsibleContent
             ref={panelRef}
-            className="h-[var(--collapsible-panel-height)] overflow-hidden transition-[height,opacity] duration-200 ease-out data-[ending-style]:h-0 data-[starting-style]:h-0 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-reduce:transition-none">
+            className="h-[var(--collapsible-panel-height)] overflow-hidden transition-[height,opacity] duration-[var(--motion-size)] ease-[var(--motion-size-ease)] data-[ending-style]:h-0 data-[starting-style]:h-0 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-reduce:transition-none">
             <div className="mt-1 max-h-[min(50dvh,28rem)] overflow-y-auto px-0.5 pt-1">
               {rowsMounted && (
                 <ChatWorkingTrace

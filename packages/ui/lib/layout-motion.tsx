@@ -1,6 +1,6 @@
 import * as React from "react"
 import { cn } from "./utils"
-import { MOTION_MS, prefersReducedMotion } from "./motion"
+import { MOTION_MS, MOTION_SIZE_MS, prefersReducedMotion } from "./motion"
 
 /*
  * Shared layout motion (TON-161). Small pieces that make size and position changes glide instead
@@ -14,7 +14,7 @@ import { MOTION_MS, prefersReducedMotion } from "./motion"
  * - <AutoHeight>: a menu/popover body whose content changes eases to its new height.
  * - <SlideIndicator>: one bar/plate that slides to the active tab ([data-indicator-key]).
  *
- * CSS lives in styles/motion.css section 11.
+ * CSS lives in styles/layout-motion.css.
  */
 
 /* -------------------------------------------------------------------------- */
@@ -49,7 +49,7 @@ export function Collapse({
       setRendered(false)
       return
     }
-    const timer = window.setTimeout(() => setRendered(false), MOTION_MS.base + 20)
+    const timer = window.setTimeout(() => setRendered(false), MOTION_SIZE_MS + 20)
     return () => window.clearTimeout(timer)
   }, [open, unmountWhenClosed])
   const showChildren = open || rendered || !unmountWhenClosed

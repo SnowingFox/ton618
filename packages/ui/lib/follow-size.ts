@@ -30,6 +30,17 @@ export interface BoxSize {
   height: number
 }
 
+/** Marks a row that smooths its own height changes (absorb-height). */
+export const SMOOTH_ROW = "data-smooth-row"
+const movedInRow = new WeakMap<Element, number>()
+
+/** How much boxes that move by themselves have changed a row's height since the last call. */
+export function takeMovedHeight(row: Element): number {
+  const moved = movedInRow.get(row) ?? 0
+  movedInRow.delete(row)
+  return moved
+}
+
 /**
  * Follows a box size. `write` puts a size on screen; it runs once per frame while the box moves and
  * never while it is still.
@@ -45,6 +56,7 @@ export class SizeFollower {
     from: BoxSize,
     private readonly write: (size: BoxSize) => void,
     private readonly onRest?: () => void,
+    private readonly box?: Element,
   ) {
     this.width = { value: from.width, speed: 0 }
     this.height = { value: from.height, speed: 0 }
@@ -82,8 +94,11 @@ export class SizeFollower {
     const seconds = this.last ? Math.min(0.064, (now - this.last) / 1000) : 1 / 60
     this.last = now
     this.width = springStep(this.width, this.target.width, seconds)
+    const before = this.height.value
     this.height = springStep(this.height, this.target.height, seconds)
     const rest = springAtRest(this.width, this.target.width) && springAtRest(this.height, this.target.height)
+    const row = this.box?.closest(`[${SMOOTH_ROW}]`)
+    if (row) movedInRow.set(row, (movedInRow.get(row) ?? 0) + (rest ? this.target.height : this.height.value) - before)
     if (rest) {
       this.jump(this.target)
       this.onRest?.()

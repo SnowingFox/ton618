@@ -40,7 +40,8 @@ describe("Working → reply handover", () => {
 
   test("the shared collapse and transcript-enter motion are instant under reduced motion", () => {
     const css = readFileSync(join(import.meta.dir, "../../ui/styles/motion.css"), "utf8");
-    const reduced = css.slice(css.lastIndexOf("@media (prefers-reduced-motion: reduce)"));
+    const layout = readFileSync(join(import.meta.dir, "../../ui/styles/layout-motion.css"), "utf8");
+    const reduced = layout.slice(layout.lastIndexOf("@media (prefers-reduced-motion: reduce)"));
     expect(reduced).toContain(".ton-collapse");
     expect(css).toMatch(/prefers-reduced-motion: reduce\)[\s\S]*\.glass-transcript-enter/);
     expect(css).toMatch(/prefers-reduced-motion: reduce\)[\s\S]*\.sd-fade-in/);

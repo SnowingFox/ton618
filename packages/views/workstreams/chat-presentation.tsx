@@ -18,6 +18,7 @@ import {
 } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
+import { Arrival } from "../thread/chat-arrival";
 import { formatRelativeTimeAgo } from "../common/format";
 import type { RowPlace } from "../thread/chat-row-groups";
 import { useGroupEnd } from "../thread/chat-row-rhythm";
@@ -245,7 +246,7 @@ function GroupAvatar({ place, children }: { place?: RowPlace; children: React.Re
   const last = useGroupEnd(place);
   return (
     <span data-slot="chat-avatar" className="col-start-1 row-start-2 flex min-h-6.5 w-6 self-end pb-0.5">
-      {last && children}
+      {last && <Arrival className="flex">{children}</Arrival>}
     </span>
   );
 }

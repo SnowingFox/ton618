@@ -18,13 +18,20 @@ export const MOTION_MS = {
   slow: 220,
 } as const
 
-/** Same curve as `--motion-ease` in motion.css. */
+/** Same curve as `--motion-ease` in layout-motion.css. */
 export const MOTION_EASE_CSS = "cubic-bezier(0.22, 1, 0.36, 1)"
 
 /** Streamed text fades in this long (`--motion-text`), slow at first, so its box has grown by then. */
 export const MOTION_TEXT_MS = 340
-/** Same curve as `--motion-text-ease` in motion.css. */
+/** Same curve as `--motion-text-ease` in layout-motion.css. */
 export const MOTION_TEXT_EASE_CSS = "cubic-bezier(0.37, 0, 0.63, 1)"
+
+/** Something new in the chat fades in this long; what it replaces is gone after `MOTION_EXIT_MS`. */
+export const MOTION_ENTER_MS = 220
+export const MOTION_EXIT_MS = 100
+
+/** A size that changes once (`--motion-size`). */
+export const MOTION_SIZE_MS = 240
 
 /** How fast a box follows a size that keeps changing (1/s): most of the way in about 150ms. */
 export const MOTION_FOLLOW_RATE = 24

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chromium } from "playwright";
 import { buildAppCss, buildFixture, hasChromium, iso, mountChat, shell, turn } from "./chat-motion-browser.mjs";
 
-// TON-363: the Working → reply handoff (chat-live-slot.tsx) must always end. It used to wait on
+// TON-363: the handoff between Working and the reply (chat-live-slot.tsx) must always end. It used to wait on
 // `height.finished` again and again once that animation had finished in the same frame as the
 // fades: an endless microtask loop that froze the tab and ate memory until Chrome killed it.
 // One slow frame (a GC pause, a busy tab) during the handoff was enough.
@@ -71,7 +71,7 @@ async function withWorkingTurn(options, body) {
           return finished.get.call(this);
         },
       });
-      // Each handoff adds one ghost of Working and removes it once, when it ends.
+      // Each handoff adds one ghost of what was there and removes it once, when it ends.
       const remove = Element.prototype.remove;
       Element.prototype.remove = function () {
         if (this instanceof HTMLElement && this.dataset.liveSlotGhost) probe.ended += 1;
@@ -166,8 +166,9 @@ describe.skipIf(!hasChromium())("the Working → reply handoff always ends (TON-
         await wait(900);
       }
       const r = await result();
-      expect(r.slowFrames).toBe(4);
-      expectSettled(r, 4);
+      // Four replies, and three times back to Working: each of them is a handoff.
+      expect(r.slowFrames).toBe(7);
+      expectSettled(r, 7);
     });
   }, 30_000);
 
@@ -179,7 +180,7 @@ describe.skipIf(!hasChromium())("the Working → reply handoff always ends (TON-
       await page.locator('[data-slot="chat-live-slot"][data-state="working"]').waitFor();
       await reply(2, "Yes.");
       await wait(700);
-      expectSettled(await result(), 2);
+      expectSettled(await result(), 3);
     });
   }, 20_000);
 
@@ -243,7 +244,7 @@ describe.skipIf(!hasChromium())("the Working → reply handoff always ends (TON-
       await wait(60);
       await reply(2, REPLY);
       await wait(900);
-      expectSettled(await result(), 2);
+      expectSettled(await result(), 3);
     });
   }, 20_000);
 

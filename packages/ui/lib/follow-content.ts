@@ -43,7 +43,7 @@ export class ContentFollower {
     }
     this.frameWidth = frame.clientWidth
     this.shown = this.measure()
-    this.follower = new SizeFollower(this.shown, this.write, this.rest)
+    this.follower = new SizeFollower(this.shown, this.write, this.rest, box)
     this.observer = new ResizeObserver(this.changed)
     this.observer.observe(content)
     this.observer.observe(frame)

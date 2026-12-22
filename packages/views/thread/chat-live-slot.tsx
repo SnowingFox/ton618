@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { ChatBlock } from "@ton618/core";
-import { MOTION_EASE_CSS, MOTION_MS, prefersReducedMotion } from "@ton618/ui";
+import { MOTION_ENTER_MS, MOTION_EXIT_MS, MOTION_TEXT_EASE_CSS, SizeFollower, prefersReducedMotion } from "@ton618/ui";
 import { ChatWorkingSummary } from "./chat-working-summary";
 
 interface SummaryProps {
@@ -21,13 +21,12 @@ interface Snapshot {
 }
 
 /**
- * One measured slot for a chat turn's live state (TON-335 review M2/M2a). When Working hands over
- * to the reply, the outgoing Working is kept as a static overlay that fades out over the first
- * half, and the reply fades in over the second half (never both visible). Meanwhile the slot's
- * height eases toward the reply's current height and follows it: a ResizeObserver retargets
- * from the displayed height when the reply grows or rewraps, and a width change (a viewport
- * resize) settles at once. Content is never clipped once the handoff ends. Instant under reduced
- * motion. Only the Working → reply/none handoff animates; history and first paint never do.
+ * One measured slot for a chat turn's live state (TON-335 review M2/M2a, TON-389). When it changes
+ * (Working hands over to the reply, or the turn goes on after one), what was there stays as a still
+ * overlay that fades out, and then the new content fades in: never both at once. Meanwhile the slot's
+ * height follows the new content with the shared spring, from what is on screen; a width change (a
+ * viewport resize) settles at once. Nothing is clipped once the handoff ends. Instant under reduced
+ * motion. History and first paint never move.
  */
 class LiveSlotFrame extends React.Component<{ state: SlotState; children: React.ReactNode }> {
   private slot = React.createRef<HTMLDivElement>();
@@ -35,10 +34,10 @@ class LiveSlotFrame extends React.Component<{ state: SlotState; children: React.
   private stop: (() => void) | null = null;
 
   override getSnapshotBeforeUpdate(prev: { state: SlotState }): Snapshot | null {
-    if (prev.state !== "working" || this.props.state === "working") return null;
+    if (prev.state === this.props.state) return null;
     const slot = this.slot.current;
     const inner = this.inner.current;
-    if (!slot || !inner || typeof slot.animate !== "function" || prefersReducedMotion()) return null;
+    if (!slot || !inner || !slot.offsetHeight || typeof slot.animate !== "function" || prefersReducedMotion()) return null;
     return { height: slot.offsetHeight, ghost: inner.cloneNode(true) as HTMLElement };
   }
 
@@ -56,15 +55,13 @@ class LiveSlotFrame extends React.Component<{ state: SlotState; children: React.
     slot.style.overflow = "hidden";
     slot.appendChild(ghost);
 
-    const half = MOTION_MS.base / 2;
-    const out = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: half, easing: "ease-out", fill: "forwards" });
-    const enter = inner.animate([{ opacity: 0 }, { opacity: 1 }], { duration: half, delay: half, easing: "ease-out", fill: "backwards" });
+    const out = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MOTION_EXIT_MS, easing: "ease-out", fill: "forwards" });
+    const enter = inner.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION_ENTER_MS, delay: MOTION_EXIT_MS, easing: MOTION_TEXT_EASE_CSS, fill: "backwards" });
 
-    // The handoff ends once both fades are done and the height has caught up. Both are tracked by
-    // events, which fire once per animation, each as its own task. Never wait on
-    // `Animation.finished` here: it can resolve before `onfinish` runs, and asking again for an
-    // animation that is already over re-queues itself forever, which froze the tab (TON-363).
-    let height: Animation | null = null;
+    // The handoff ends once both fades are done and the height has caught up. Fades report by event,
+    // once per animation. Never wait on `Animation.finished` here: it can resolve before `onfinish`
+    // runs, and asking again for an animation that is already over re-queues itself forever, which
+    // froze the tab (TON-363).
     let faded = false;
     let ended = false;
     let width = slot.clientWidth;
@@ -72,59 +69,45 @@ class LiveSlotFrame extends React.Component<{ state: SlotState; children: React.
       if (ended) return;
       ended = true;
       observer.disconnect();
-      height?.cancel();
-      height = null;
+      height.stop();
       out.cancel();
       enter.cancel();
       ghost.remove();
       slot.style.position = "";
       slot.style.overflow = "";
+      slot.style.height = "";
       this.stop = null;
     };
     const settle = () => {
-      if (faded && !height) done();
+      if (faded && !height.moving) done();
     };
-    const stopHeight = () => {
-      height?.cancel();
-      height = null;
-    };
-
-    // Height follows the reply: ease from what is shown now to its current height, and again
-    // whenever it grows or rewraps; a width change jumps straight to the new geometry.
-    const easeTo = (from: number) => {
-      stopHeight();
-      const to = inner.offsetHeight;
-      if (Math.abs(to - from) < 0.5) {
-        settle();
-        return;
-      }
-      const ease = slot.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: MOTION_MS.base, easing: MOTION_EASE_CSS });
-      // Only the current ease counts: one replaced by a newer one reports its cancel later.
-      const over = () => {
-        if (height !== ease) return;
-        height = null;
-        settle();
-      };
-      ease.onfinish = over;
-      ease.oncancel = over;
-      height = ease;
-    };
-    const observer = new ResizeObserver(() => {
+    const height = new SizeFollower(
+      { width: 0, height: snap.height },
+      (size) => {
+        slot.style.height = `${size.height}px`;
+      },
+      settle,
+      slot,
+    );
+    const follow = () => {
       if (ended) return;
+      const target = { width: 0, height: inner.offsetHeight };
       if (Math.abs(slot.clientWidth - width) >= 0.5) {
         width = slot.clientWidth;
-        stopHeight();
-        settle();
-        return;
+        height.jump(target);
+      } else {
+        height.to(target);
       }
-      easeTo(slot.getBoundingClientRect().height);
-    });
+      settle();
+    };
+    const observer = new ResizeObserver(follow);
     enter.onfinish = () => {
       faded = true;
       settle();
     };
     enter.oncancel = done;
-    easeTo(snap.height);
+    slot.style.height = `${snap.height}px`;
+    follow();
     observer.observe(inner);
     observer.observe(slot);
     this.stop = done;
