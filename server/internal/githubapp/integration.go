@@ -54,6 +54,9 @@ type ghRepo struct {
 	SSHURL        string `json:"ssh_url"`
 	UpdatedAt     string `json:"updated_at"`
 	PushedAt      string `json:"pushed_at"`
+	Permissions   struct {
+		Push bool `json:"push"`
+	} `json:"permissions"`
 }
 
 type repoCacheEntry struct {

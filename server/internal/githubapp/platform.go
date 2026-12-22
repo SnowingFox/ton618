@@ -91,7 +91,7 @@ type Platform struct {
 	app        *loadedApp
 	instTokens map[string]Token
 	lastSync   map[string]time.Time
-	userLocks  map[string]*sync.Mutex
+	users      userTokenState
 	repos      repoCache
 }
 
@@ -115,7 +115,7 @@ func New(opts Options) *Platform {
 		db: opts.DB, box: opts.Secrets, http: opts.HTTPClient, sink: opts.Telemetry, now: opts.Now,
 		api: strings.TrimRight(opts.APIBaseURL, "/"), web: strings.TrimRight(opts.WebBaseURL, "/"),
 		syncGap: opts.InstallSyncInterval, static: opts.App, multiTenant: opts.MultiTenant,
-		instTokens: map[string]Token{}, lastSync: map[string]time.Time{}, userLocks: map[string]*sync.Mutex{},
+		instTokens: map[string]Token{}, lastSync: map[string]time.Time{},
 	}
 	if p.http == nil {
 		p.http = &http.Client{Timeout: 30 * time.Second}

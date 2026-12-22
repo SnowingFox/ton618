@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -209,22 +208,14 @@ func (p *Platform) SaveUserToken(ctx context.Context, workspaceID, userID string
 	if p.box == nil {
 		return errors.New("no secret key configured: can't store GitHub tokens")
 	}
-	access, err := p.box.Seal([]byte(t.AccessToken), userAAD(userID))
+	row, err := p.sealUserToken(userID, u, t)
 	if err != nil {
 		return err
 	}
-	var refresh []byte
-	if t.RefreshToken != "" {
-		if refresh, err = p.box.Seal([]byte(t.RefreshToken), userAAD(userID)); err != nil {
-			return err
-		}
-	}
-	if err := p.db.SaveUserGitHubToken(ctx, db.UserGitHubTokenRow{
-		UserID: userID, GitHubID: u.ID, GitHubLogin: u.Login, AccessTokenEnc: access, RefreshTokenEnc: refresh,
-		ExpiresAt: t.ExpiresAt, RefreshExpiresAt: t.RefreshExpiresAt,
-	}); err != nil {
+	if err := p.db.SaveUserGitHubToken(ctx, row); err != nil {
 		return err
 	}
+	p.forgetScopedTokens(userID)
 	return p.upsertUserAccount(ctx, workspaceID, userID, u.ID, u.Login, "connected")
 }
 
@@ -236,76 +227,6 @@ func (p *Platform) upsertUserAccount(ctx context.Context, workspaceID, userID st
 		Metadata: map[string]any{"userId": userID, "githubId": githubID, "login": login},
 	})
 	return err
-}
-
-func (p *Platform) userLock(userID string) *sync.Mutex {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	l := p.userLocks[userID]
-	if l == nil {
-		l = &sync.Mutex{}
-		p.userLocks[userID] = l
-	}
-	return l
-}
-
-// UserAccessToken returns a usable access token for a signed-in user, refreshing it (and
-// storing the new pair) when it expires within TokenRefreshMargin. ErrNoUserToken when the
-// user never signed in; ErrReauthorize when the refresh token is gone or rejected (the
-// user's github_user account is then marked needs_reconnect).
-func (p *Platform) UserAccessToken(ctx context.Context, workspaceID, userID string) (Token, GitHubUser, error) {
-	l := p.userLock(userID)
-	l.Lock()
-	defer l.Unlock()
-	row, err := p.db.GetUserGitHubToken(ctx, userID)
-	if errors.Is(err, db.ErrNotFound) {
-		return Token{}, GitHubUser{}, ErrNoUserToken
-	}
-	if err != nil {
-		return Token{}, GitHubUser{}, err
-	}
-	if p.box == nil {
-		return Token{}, GitHubUser{}, errors.New("no secret key configured")
-	}
-	who := GitHubUser{ID: row.GitHubID, Login: row.GitHubLogin}
-	access, err := p.box.Open(row.AccessTokenEnc, userAAD(userID))
-	if err != nil {
-		return Token{}, who, err
-	}
-	now := p.now()
-	if row.ExpiresAt == nil {
-		return Token{Value: string(access)}, who, nil
-	}
-	if now.Add(TokenRefreshMargin).Before(*row.ExpiresAt) {
-		return Token{Value: string(access), ExpiresAt: *row.ExpiresAt}, who, nil
-	}
-	if len(row.RefreshTokenEnc) == 0 || (row.RefreshExpiresAt != nil && !now.Before(*row.RefreshExpiresAt)) {
-		_ = p.upsertUserAccount(ctx, workspaceID, userID, row.GitHubID, row.GitHubLogin, "needs_reconnect")
-		return Token{}, who, ErrReauthorize
-	}
-	refresh, err := p.box.Open(row.RefreshTokenEnc, userAAD(userID))
-	if err != nil {
-		return Token{}, who, err
-	}
-	fresh, err := p.refresh(ctx, string(refresh))
-	var oe *OAuthError
-	if errors.As(err, &oe) {
-		_ = p.upsertUserAccount(ctx, workspaceID, userID, row.GitHubID, row.GitHubLogin, "needs_reconnect")
-		p.audit(workspaceID, "user", userID, "github.token_refresh", "error", map[string]any{"error": oe.Code})
-		return Token{}, who, ErrReauthorize
-	}
-	if err != nil {
-		return Token{}, who, err
-	}
-	if err := p.SaveUserToken(ctx, workspaceID, userID, who, fresh); err != nil {
-		return Token{}, who, err
-	}
-	p.audit(workspaceID, "user", userID, "github.token_refresh", "allowed", map[string]any{"login": row.GitHubLogin})
-	out := Token{Value: fresh.AccessToken}
-	if fresh.ExpiresAt != nil {
-		out.ExpiresAt = *fresh.ExpiresAt
-	}
-	return out, who, nil
 }
 
 // ForgetUser drops a user's stored token and marks its account needs_reconnect.
@@ -320,6 +241,7 @@ func (p *Platform) ForgetUser(ctx context.Context, workspaceID, userID string) e
 	if err := p.db.DeleteUserGitHubToken(ctx, userID); err != nil {
 		return err
 	}
+	p.forgetScopedTokens(userID)
 	return p.upsertUserAccount(ctx, workspaceID, userID, row.GitHubID, row.GitHubLogin, "needs_reconnect")
 }
 
