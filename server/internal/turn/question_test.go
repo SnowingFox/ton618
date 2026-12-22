@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -169,8 +170,16 @@ func TestCoordinatorQuestionStatusTransitionsRunningThenIdle(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	if err := coord.AnswerQuestion(context.Background(), "thr-q-status", qID, protocol.QuestionAnswers{"color": "Green"}, false); err != nil {
-		t.Fatalf("AnswerQuestion failed: %v", err)
+	// The status changes a moment before the turn waits for the answer.
+	for {
+		err := coord.AnswerQuestion(context.Background(), "thr-q-status", qID, protocol.QuestionAnswers{"color": "Green"}, false)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, turn.ErrPendingNotFound) || time.Now().After(deadline) {
+			t.Fatalf("AnswerQuestion failed: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	st := <-statusAfterAnswer
