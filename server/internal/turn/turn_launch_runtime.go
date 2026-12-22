@@ -361,8 +361,7 @@ func (c *Coordinator) resolveLaunchWorkspace(
 						c.failLaunch(l, "", nil)
 						return launchWorkspace{}, false
 					}
-					auth := c.cloneAuth(ctx, thread.WorkspaceID, proj.RepoURL)
-					line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, auth, tgtCfg.MachineID != "")
+					line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
 					rep.fail(line, fix)
 					c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
 					return launchWorkspace{}, false

@@ -25,11 +25,19 @@ type threadReader interface {
 //   - a workstream (a captain its members share): the person who sent the message. Its crew keep
 //     the person whose message started them, and a turn their report starts is that person's too.
 //     A turn nobody's message started is the creator's;
-//   - any other thread: the sender, else the thread's owner.
+//   - any other thread: the sender, else the thread's owner;
+//   - a side thread: as in its parent, except that its own creator stands in when nobody sent it.
 //
 // Only Git follows this rule. Model routes, personal MCP servers and the ton CLI keep acting as
 // TurnActingUser.
 func GitPerson(ctx context.Context, threads threadReader, thread protocol.Thread, senderUserID string, source *protocol.MessageSource) string {
+	if parentID := strings.TrimSpace(thread.ParentThreadID); parentID != "" {
+		parent, err := threads.GetThread(ctx, parentID)
+		if err != nil || parent.WorkspaceID != thread.WorkspaceID || strings.TrimSpace(parent.ParentThreadID) != "" {
+			return ""
+		}
+		return GitPerson(ctx, threads, parent, TurnActingUser(thread, senderUserID), nil)
+	}
 	owner := strings.TrimSpace(thread.CreatedByUserID)
 	if strings.TrimSpace(thread.AutomationID) != "" {
 		return owner

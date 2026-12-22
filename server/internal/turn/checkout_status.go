@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -32,6 +33,8 @@ type checkoutReporter struct {
 	// previewWorktree lists a pending Create worktree step while a fresh clone runs: only when
 	// the thread's branch isn't the one the clone checks out (previewsWorktree).
 	previewWorktree bool
+	// fixUserID: whose Git account a failure is about ("" = not about one).
+	fixUserID string
 
 	mu  sync.Mutex
 	cur *protocol.ThreadCheckoutStatus
@@ -138,7 +141,7 @@ func (r *checkoutReporter) fail(message, fix string) {
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
-		st.Error, st.Fix = message, fix
+		st.Error, st.Fix, st.FixUserID = message, fix, r.fixUserID
 		r.finishStepsLocked(st, protocol.CheckoutStepError, now)
 	})
 }
@@ -152,7 +155,7 @@ func (r *checkoutReporter) failContinued(message, fix string) {
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
-		st.Error, st.Fix, st.Continued = message, fix, true
+		st.Error, st.Fix, st.FixUserID, st.Continued = message, fix, r.fixUserID, true
 		r.finishStepsLocked(st, protocol.CheckoutStepError, now)
 	})
 }
@@ -364,9 +367,13 @@ var (
 )
 
 // describeCheckoutError turns a checkout failure into one short line ("Couldn't clone acme/web:
-// permission denied") and one fix action. auth says what the GitHub App can do for the
-// repository; onMachine is true on a cloud machine (where "use a cloud machine" is no fix).
-func describeCheckoutError(repo, repoURL string, err error, auth CloneAuth, onMachine bool) (string, string) {
+// permission denied") and one fix action. Missing access has its own message, which
+// names who has to act; onMachine is true on a cloud machine (where "use a cloud machine" is no fix).
+func describeCheckoutError(repo, repoURL string, err error, onMachine bool) (string, string) {
+	var denied *gitAccessError
+	if errors.As(err, &denied) {
+		return denied.message, denied.fix
+	}
 	msg := ""
 	if err != nil {
 		msg = err.Error()
@@ -395,11 +402,7 @@ func describeCheckoutError(repo, repoURL string, err error, auth CloneAuth, onMa
 			reason = "repository not found"
 		}
 		switch {
-		case isGitHub && auth.State == "not_connected":
-			fix = protocol.CheckoutFixConnectGitHub
-		case isGitHub && auth.State == "no_access":
-			fix = protocol.CheckoutFixRepoAccess
-		case isGitHub && auth.State == "" && auth.Token == "":
+		case isGitHub: // the person's own computer: its git login doesn't reach the repository
 			fix = protocol.CheckoutFixConnectGitHub
 		case !onMachine:
 			fix = protocol.CheckoutFixUseCloud
@@ -527,14 +530,15 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 	if err != nil {
 		return
 	}
+	ctx = gitperson.With(ctx, GitPerson(ctx, c.store, thread, "", nil))
 	rep := c.newCheckoutReporter(thread, proj, tgtCfg)
+	rep.fixUserID = gitperson.From(ctx)
 	path, err := c.ensureProjectCheckoutWithProgress(ctx, execTarget, tgtCfg, proj, thread.WorkspaceID, rep.progress)
 	if err != nil {
 		if ctx.Err() != nil {
 			return
 		}
-		auth := c.cloneAuth(ctx, thread.WorkspaceID, proj.RepoURL)
-		line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, auth, false)
+		line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, false)
 		rep.fail(line, fix)
 		return
 	}

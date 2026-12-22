@@ -1,0 +1,125 @@
+package turn
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// GitAccessInput asks what one person can do with a project's repository on a target.
+type GitAccessInput struct {
+	WorkspaceID string
+	PersonID    string // GitPerson; "" = nobody
+	Target      protocol.ExecutionTarget
+	Project     protocol.Project
+	// Credential: a clone or fetch follows. On the person's own computer their connected account
+	// is only looked up then.
+	Credential bool
+}
+
+// GitAccess is the API server's answer (TON-371).
+type GitAccess struct {
+	// OwnComputer: the target is the person's own computer. Its git config and login apply, so
+	// missing access never stops a turn there.
+	OwnComputer bool
+	// Usable: the repository can be cloned, with Token or because it is public.
+	Usable bool
+	// Username, Token: the person's own credential for this repository ("" = none).
+	Username, Token string
+	// CloneURL is the https address to use instead of the project's where the computer isn't the
+	// person's own, so that an ssh address neither ignores the credential nor uses its key.
+	CloneURL string
+	// Message, Fix: when not usable, who has to do what, and the button the thread offers.
+	Message, Fix string
+}
+
+// GitAccessSource is how the coordinator learns a person's access. An error means the Git host
+// couldn't be asked.
+type GitAccessSource func(ctx context.Context, in GitAccessInput) (GitAccess, error)
+
+// SetGitAccessSource wires the API server's access check.
+func (c *Coordinator) SetGitAccessSource(fn GitAccessSource) {
+	c.cfgMu.Lock()
+	c.gitAccessSource = fn
+	c.cfgMu.Unlock()
+}
+
+// gitAccess asks for the access of ctx's person. Without a source (tests, a server with no API)
+// the computer's own git applies.
+func (c *Coordinator) gitAccess(ctx context.Context, workspaceID string, tgt protocol.ExecutionTarget, project protocol.Project, credential bool) (GitAccess, error) {
+	c.cfgMu.RLock()
+	fn := c.gitAccessSource
+	c.cfgMu.RUnlock()
+	if fn == nil {
+		return GitAccess{OwnComputer: true}, nil
+	}
+	actx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return fn(actx, GitAccessInput{WorkspaceID: firstNonEmptyStr(workspaceID, project.WorkspaceID), PersonID: gitperson.From(ctx), Target: tgt, Project: project, Credential: credential})
+}
+
+// gitAccessError: the person can't use the project's repository. Its text names who has to act.
+type gitAccessError struct{ message, fix string }
+
+func (e *gitAccessError) Error() string { return e.message }
+
+// requireGitAccess is gitAccess, or a gitAccessError when the repository can't be used on tgt.
+// When the host can't be asked it refuses too: the code may already be on that computer.
+func (c *Coordinator) requireGitAccess(ctx context.Context, workspaceID string, tgt protocol.ExecutionTarget, project protocol.Project) (GitAccess, error) {
+	a, err := c.gitAccess(ctx, workspaceID, tgt, project, false)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return a, ctx.Err()
+	case err != nil:
+		return a, &gitAccessError{fix: protocol.CheckoutFixRetry,
+			message: "Couldn't check access to " + protocol.RepoDisplayName(project) + ": its Git host didn't answer. Try again"}
+	case !a.OwnComputer && !a.Usable:
+		return a, &gitAccessError{message: a.Message, fix: a.Fix}
+	}
+	return a, nil
+}
+
+// checkGitAccess stops a turn before anything starts when its person can't use the project's
+// repository (TON-371): no sandbox, no clone, and no reuse of a checkout someone else made. A
+// captain's conversation goes on without its checkout (ensureBotProjectCheckout says why). A
+// workstream and an automation's run stop: there the person who has to connect is not always the
+// one reading.
+func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread protocol.Thread, res *turnResources) bool {
+	if strings.TrimSpace(thread.ProjectID) == "" {
+		return true
+	}
+	automation := l.input.Source != nil && l.input.Source.Kind == protocol.MessageSourceAutomation
+	if persona, ok := c.botProjectPersona(ctx, thread); ok && !protocol.IsWorkstream(persona) && !automation {
+		return true
+	}
+	proj, err := c.store.GetProject(ctx, thread.ProjectID)
+	if err != nil || strings.TrimSpace(proj.RepoURL) == "" {
+		return true
+	}
+	start := time.Now()
+	_, err = c.requireGitAccess(ctx, thread.WorkspaceID, l.tgtCfg, proj)
+	res.addSpan("git.access", start, err, map[string]any{"projectId": proj.ID})
+	if err == nil {
+		return true
+	}
+	var denied *gitAccessError
+	if !errors.As(err, &denied) {
+		c.failLaunch(l, "", nil) // cancelled meanwhile
+		return false
+	}
+	rep := c.newCheckoutReporter(thread, proj, l.tgtCfg)
+	rep.fixUserID = gitperson.From(ctx)
+	rep.fail(denied.message, denied.fix)
+	c.failLaunch(l, ErrorCodeCheckoutFailed, denied)
+	return false
+}
+
+// gitCredential is what a clone or fetch authenticates with.
+func (a GitAccess) gitCredential() target.GitCredential {
+	return target.GitCredential{Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer}
+}

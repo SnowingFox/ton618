@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -17,12 +15,9 @@ import (
 // Settings → Integrations → GitHub: the workspace's installations of the platform app, the
 // repositories they reach and the signed-in user's connection.
 //
-// Security model: an installation is linked to a workspace only through a user token that can
-// see it (GET /user/installations), never from an installation id the browser sends. Once
-// linked, every member of that workspace may use the installation's repositories.
-
-// RepoCacheTTL is how long an installation's repository list is reused.
-const RepoCacheTTL = time.Minute
+// What a person sees and may use comes from their own token (TON-371, repo_access.go). The
+// installations stored per workspace below give nobody access any more: webhooks keep them
+// current for servers from before that still read them.
 
 // Repo is a repository an installation can reach.
 type Repo struct {
@@ -59,74 +54,6 @@ type ghRepo struct {
 	} `json:"permissions"`
 }
 
-type repoCacheEntry struct {
-	repos []Repo
-	at    time.Time
-}
-
-// repoCache keeps installation repository lists for RepoCacheTTL (zero value usable).
-type repoCache struct {
-	mu      sync.Mutex
-	entries map[int64]repoCacheEntry
-}
-
-func (p *Platform) repoCache() *repoCache { return &p.repos }
-
-// ForgetRepos drops cached repository lists (all installations when ids is empty).
-func (p *Platform) ForgetRepos(ids ...int64) {
-	c := p.repoCache()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(ids) == 0 {
-		c.entries = nil
-		return
-	}
-	for _, id := range ids {
-		delete(c.entries, id)
-	}
-}
-
-// InstallationRepos lists the repositories an installation can reach (installation token,
-// max 1000), cached for RepoCacheTTL. Callers must have checked the installation is linked to
-// the caller's workspace.
-func (p *Platform) InstallationRepos(ctx context.Context, installationID int64) ([]Repo, error) {
-	c := p.repoCache()
-	now := p.now()
-	c.mu.Lock()
-	if e, ok := c.entries[installationID]; ok && now.Sub(e.at) < RepoCacheTTL {
-		c.mu.Unlock()
-		return e.repos, nil
-	}
-	c.mu.Unlock()
-	tok, err := p.InstallationToken(ctx, installationID, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	out := []Repo{}
-	for page := 1; page <= 10; page++ {
-		var list struct {
-			TotalCount   int      `json:"total_count"`
-			Repositories []ghRepo `json:"repositories"`
-		}
-		if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/installation/repositories?per_page=100&page=%d", p.api, page), bearer(tok.Value), nil, &list); err != nil {
-			return nil, err
-		}
-		for _, g := range list.Repositories {
-			out = append(out, repoFrom(g, installationID))
-		}
-		if len(list.Repositories) < 100 || len(out) >= list.TotalCount {
-			break
-		}
-	}
-	c.mu.Lock()
-	if c.entries == nil {
-		c.entries = map[int64]repoCacheEntry{}
-	}
-	c.entries[installationID] = repoCacheEntry{repos: out, at: now}
-	c.mu.Unlock()
-	return out, nil
-}
-
 func repoFrom(g ghRepo, installationID int64) Repo {
 	owner := g.Owner.Login
 	if owner == "" {
@@ -139,82 +66,6 @@ func repoFrom(g ghRepo, installationID int64) Repo {
 	return Repo{FullName: g.FullName, Name: g.Name, Owner: owner, Description: g.Description, Private: g.Private,
 		DefaultBranch: g.DefaultBranch, HTMLURL: g.HTMLURL, CloneURL: clone, SSHURL: g.SSHURL,
 		UpdatedAt: g.UpdatedAt, PushedAt: g.PushedAt, InstallationID: installationID}
-}
-
-// WorkspaceRepos lists the repositories of every live installation linked to the workspace
-// (or only installationID when non-zero; db.ErrNotFound when the workspace didn't link it),
-// most recently pushed first. An installation GitHub refuses is skipped; its error is returned
-// only when nothing could be listed.
-func (p *Platform) WorkspaceRepos(ctx context.Context, workspaceID string, installationID int64) ([]Repo, error) {
-	rows, err := p.db.ListGitHubInstallations(ctx, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	found := installationID == 0
-	out := []Repo{}
-	var firstErr error
-	seen := map[string]bool{}
-	for _, r := range rows {
-		if installationID != 0 && r.InstallationID != installationID {
-			continue
-		}
-		found = true
-		if r.SuspendedAt != nil {
-			continue
-		}
-		repos, err := p.InstallationRepos(ctx, r.InstallationID)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		for _, repo := range repos {
-			key := strings.ToLower(repo.FullName)
-			if !seen[key] {
-				seen[key] = true
-				out = append(out, repo)
-			}
-		}
-	}
-	if !found {
-		return nil, db.ErrNotFound
-	}
-	if len(out) == 0 && firstErr != nil {
-		return nil, firstErr
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i].PushedAt, out[j].PushedAt
-		if a == "" {
-			a = out[i].UpdatedAt
-		}
-		if b == "" {
-			b = out[j].UpdatedAt
-		}
-		if a != b {
-			return a > b
-		}
-		return strings.ToLower(out[i].FullName) < strings.ToLower(out[j].FullName)
-	})
-	return out, nil
-}
-
-// HasLiveInstallations reports whether the workspace linked at least one installation that
-// isn't suspended.
-func (p *Platform) HasLiveInstallations(ctx context.Context, workspaceID string) bool {
-	if p.db == nil || !p.Configured(ctx) {
-		return false
-	}
-	rows, err := p.db.ListGitHubInstallations(ctx, workspaceID)
-	if err != nil {
-		return false
-	}
-	for _, r := range rows {
-		if r.SuspendedAt == nil {
-			return true
-		}
-	}
-	return false
 }
 
 // fetchInstallation reads one installation with the app JWT.
@@ -249,7 +100,6 @@ func (p *Platform) RefreshLinkedInstallations(ctx context.Context, workspaceID s
 				return nil, err
 			}
 			_ = p.markAppAccount(ctx, workspaceID, r.AccountLogin, "needs_reconnect")
-			p.ForgetRepos(r.InstallationID)
 			continue
 		}
 		if err != nil {
@@ -264,7 +114,6 @@ func (p *Platform) RefreshLinkedInstallations(ctx context.Context, workspaceID s
 				return nil, err
 			}
 		}
-		p.ForgetRepos(in.ID)
 		out = append(out, in)
 	}
 	if err := p.storeInstallations(ctx, workspaceID, out, "", false); err != nil {
@@ -276,7 +125,6 @@ func (p *Platform) RefreshLinkedInstallations(ctx context.Context, workspaceID s
 // RefreshInstallationEverywhere refreshes one installation in every workspace that linked it
 // (webhook: repositories added or removed, permissions accepted).
 func (p *Platform) RefreshInstallationEverywhere(ctx context.Context, installationID int64) error {
-	p.ForgetRepos(installationID)
 	wss, err := p.db.GitHubInstallationWorkspaces(ctx, installationID)
 	if err != nil || len(wss) == 0 {
 		return err
@@ -323,7 +171,6 @@ func (p *Platform) RemoveInstallationEverywhere(ctx context.Context, installatio
 			}
 		}
 	}
-	p.ForgetRepos(installationID)
 	p.forgetInstallationTokens(installationID)
 	return p.db.DeleteGitHubInstallation(ctx, installationID)
 }
@@ -336,7 +183,6 @@ func (p *Platform) SetInstallationSuspended(ctx context.Context, installationID 
 		at = &now
 		p.forgetInstallationTokens(installationID)
 	}
-	p.ForgetRepos(installationID)
 	return p.db.SetGitHubInstallationSuspended(ctx, installationID, at)
 }
 
@@ -421,42 +267,4 @@ func (p *Platform) InstallationManageURL(accountLogin, accountType string, insta
 		return fmt.Sprintf("%s/organizations/%s/settings/installations/%d", p.web, url.PathEscape(accountLogin), installationID)
 	}
 	return fmt.Sprintf("%s/settings/installations/%d", p.web, installationID)
-}
-
-// RepoBranches lists a repository's branches through the installation linked to the workspace
-// (default branch first). db.ErrNotFound when no linked installation covers the repository.
-func (p *Platform) RepoBranches(ctx context.Context, workspaceID, ownerRepo string) (string, []string, error) {
-	tok, _, err := p.RepoToken(ctx, workspaceID, ownerRepo, false)
-	if err != nil {
-		return "", nil, err
-	}
-	owner, name, _ := strings.Cut(ownerRepo, "/")
-	base := fmt.Sprintf("%s/repos/%s/%s", p.api, url.PathEscape(owner), url.PathEscape(name))
-	var repo struct {
-		DefaultBranch string `json:"default_branch"`
-	}
-	if err := p.call(ctx, http.MethodGet, base, bearer(tok.Value), nil, &repo); err != nil {
-		return "", nil, err
-	}
-	branches := []string{}
-	if repo.DefaultBranch != "" {
-		branches = append(branches, repo.DefaultBranch)
-	}
-	for page := 1; page <= 5; page++ {
-		var list []struct {
-			Name string `json:"name"`
-		}
-		if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/branches?per_page=100&page=%d", base, page), bearer(tok.Value), nil, &list); err != nil {
-			return "", nil, err
-		}
-		for _, b := range list {
-			if b.Name != "" && b.Name != repo.DefaultBranch {
-				branches = append(branches, b.Name)
-			}
-		}
-		if len(list) < 100 {
-			break
-		}
-	}
-	return repo.DefaultBranch, branches, nil
 }

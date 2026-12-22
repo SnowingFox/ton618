@@ -287,7 +287,7 @@ func (s *Server) handleMyGitHubInstallations(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p := auth.FromContext(r.Context())
-	list, err := s.github.UserInstallations(r.Context(), s.requestWorkspaceID(r), p.UserID)
+	list, err := s.github.PersonalInstallations(r.Context(), s.requestWorkspaceID(r), p.UserID)
 	switch {
 	case errors.Is(err, githubapp.ErrNoUserToken), errors.Is(err, githubapp.ErrReauthorize):
 		writeError(w, http.StatusConflict, "github_signin_required", err.Error())
@@ -537,14 +537,6 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(st.RedirectURI, "https://")})
 	if s.github != nil {
 		s.github.Audit(user.WorkspaceID, "user", user.UserID, "auth.github_login", "allowed", map[string]any{"login": gu.Login, "role": user.Role})
-		if !st.Standalone {
-			// Installations are polled (no webhooks locally): refresh what this user can see.
-			go func(ws, uid string) {
-				c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_, _ = s.github.UserInstallations(c, ws, uid)
-			}(user.WorkspaceID, user.UserID)
-		}
 	}
 	http.Redirect(w, r, st.Return, http.StatusFound)
 }

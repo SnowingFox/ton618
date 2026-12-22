@@ -33,15 +33,13 @@ func (s *Server) mountGitHostRoutes(api chi.Router) {
 	api.Patch("/git-hosts/pulls/{number}", s.handleUpdateGitHostPull)
 }
 
-// wireCloneTokenSources attaches both the GitHub App and project-aware git host clone sources
-// to the coordinator.
+// wireCloneTokenSources gives the coordinator the turn's person's Git access and identity (TON-371).
 func (s *Server) wireCloneTokenSources() {
 	if s.coordinator == nil {
 		return
 	}
-	s.coordinator.SetCloneTokenSource(s.cloneAuthFor)
-	s.coordinator.SetProjectCloneTokenSource(s.cloneAuthForProject)
-	s.coordinator.SetPushIdentitySource(s.pushIdentityFor) // TON-348
+	s.coordinator.SetGitAccessSource(s.turnGitAccess)
+	s.coordinator.SetPushIdentitySource(s.pushIdentityFor)
 }
 
 // SetGitHosts overrides the Server's githost.Registry (used by tests to inject mock upstreams).

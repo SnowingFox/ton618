@@ -135,6 +135,12 @@ func pathOf(url string) string {
 	return url
 }
 
-func bearer(token string) string { return "Bearer " + token }
+// bearer is the Authorization value for token ("" = an anonymous request).
+func bearer(token string) string {
+	if token == "" {
+		return ""
+	}
+	return "Bearer " + token
+}
 
 func timePtr(t time.Time) *time.Time { return &t }

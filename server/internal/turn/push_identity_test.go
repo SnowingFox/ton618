@@ -1,189 +1,117 @@
 package turn
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-func TestAppPushEnvDeviceModeAddsNothing(t *testing.T) {
-	if env := appPushEnv(PushIdentity{Repo: "acme/api"}, ""); len(env) != 0 {
-		t.Fatalf("device identity must not touch git: %v", env)
+func sharedIdentity() PushIdentity {
+	return PushIdentity{Computer: GitSharedComputer, RepoURL: "https://github.com/Acme/Api.git", SSHURLs: []string{"git@github.com:Acme/Api.git"},
+		AuthorName: "ada-gh", AuthorEmail: "201+ada-gh@users.noreply.github.com", Account: "@ada-gh on github.com", HelperToken: "ton_tt_x"}
+}
+
+// On the person's own computer ton618 leaves git alone: no author, helper or login changes.
+func TestOwnComputerGitStaysUntouched(t *testing.T) {
+	id := PushIdentity{AuthorName: "x", AuthorEmail: "x@example.com", RepoURL: "https://github.com/acme/api.git", HelperToken: "ton_tt_x"}
+	if env := gitEnv(id, "'a.b=c'"); len(env) != 0 {
+		t.Errorf("env = %v, want nothing", env)
 	}
-	if env := appPushEnv(PushIdentity{UseApp: true}, ""); len(env) != 0 {
-		t.Fatalf("no repository, no env: %v", env)
-	}
-	if PushIdentityNote(PushIdentity{Repo: "acme/api"}) != "" {
-		t.Fatal("device identity gets no note")
+	if note := PushIdentityNote(id); !strings.Contains(note, "own computer") || !strings.Contains(note, "Never change them") {
+		t.Errorf("note = %q", note)
 	}
 }
 
-func TestAppPushEnvIdentityAndModes(t *testing.T) {
-	id := PushIdentity{Repo: "acme/api", UseApp: true, BotName: "app[bot]", BotEmail: "1+app[bot]@users.noreply.github.com",
-		CoAuthor: "alice <7+alice@users.noreply.github.com>"}
-	env := appPushEnv(id, "'core.autocrlf=false'")
+func TestGitIdentityPerComputer(t *testing.T) {
+	env := gitEnv(sharedIdentity(), "'a.b=c'")
 	for k, want := range map[string]string{
-		"GIT_AUTHOR_NAME": "app[bot]", "GIT_COMMITTER_NAME": "app[bot]",
-		"GIT_AUTHOR_EMAIL": "1+app[bot]@users.noreply.github.com", "GIT_COMMITTER_EMAIL": "1+app[bot]@users.noreply.github.com",
-		GitIdentityEnv: GitIdentityApp, "GIT_TERMINAL_PROMPT": "0",
+		"GIT_AUTHOR_NAME": "ada-gh", "GIT_AUTHOR_EMAIL": "201+ada-gh@users.noreply.github.com",
+		"GIT_COMMITTER_NAME": "ada-gh", "GIT_COMMITTER_EMAIL": "201+ada-gh@users.noreply.github.com",
+		GitIdentityEnv: GitIdentityApp, GitCredentialTokenEnv: "ton_tt_x", "GH_TOKEN": "",
 	} {
-		if env[k] != want {
-			t.Errorf("%s = %q, want %q", k, env[k], want)
+		if got, ok := env[k]; !ok || got != want {
+			t.Errorf("%s = %q (set %v), want %q", k, got, ok, want)
 		}
 	}
-	if !strings.HasPrefix(env["GIT_CONFIG_PARAMETERS"], "'core.autocrlf=false' ") {
-		t.Fatalf("existing GIT_CONFIG_PARAMETERS must be kept: %q", env["GIT_CONFIG_PARAMETERS"])
+	if !strings.HasPrefix(env["GIT_CONFIG_PARAMETERS"], "'a.b=c' ") {
+		t.Errorf("existing parameters were dropped: %s", env["GIT_CONFIG_PARAMETERS"])
 	}
-	for k, v := range env {
-		if strings.Contains(v, "ghs_") || strings.Contains(v, "x-access-token") {
-			t.Fatalf("no token material in the environment: %s=%s", k, v)
-		}
+	cloud := sharedIdentity()
+	cloud.Computer = GitCloudComputer
+	env = gitEnv(cloud, "")
+	if env["GIT_AUTHOR_NAME"] != "ada-gh" || env[GitIdentityEnv] != GitIdentityApp || env["GIT_CONFIG_PARAMETERS"] != "" || env["GIT_SSH_COMMAND"] != "" {
+		t.Errorf("the sandbox has its own credential helper; env = %v", env)
 	}
-	id.HostFallback = true
-	if appPushEnv(id, "")[GitIdentityEnv] != GitIdentityAppOrHost {
-		t.Fatal("host fallback mode")
-	}
-	note := PushIdentityNote(id)
-	for _, want := range []string{"`acme/api`", "`app[bot]`", "ton prs create", "gh auth login", "Co-authored-by: alice <7+alice@users.noreply.github.com>"} {
+	note := PushIdentityNote(sharedIdentity())
+	for _, want := range []string{"ada-gh <201+ada-gh@users.noreply.github.com>", "@ada-gh on github.com", ".github/workflows", "Before your first commit"} {
 		if !strings.Contains(note, want) {
-			t.Errorf("note missing %q:\n%s", want, note)
+			t.Errorf("note does not say %q: %s", want, note)
 		}
 	}
 }
 
-func TestUnattendedSource(t *testing.T) {
-	for _, k := range []protocol.MessageSourceKind{protocol.MessageSourceAutomation, protocol.MessageSourceTimer, protocol.MessageSourceFlow,
-		protocol.MessageSourceCrewUpdate, protocol.MessageSourceOutcome, protocol.MessageSourceThread} {
-		if !unattendedSource(&protocol.MessageSource{Kind: k}) {
-			t.Errorf("%s must count as unattended", k)
-		}
-	}
-	if unattendedSource(nil) || unattendedSource(&protocol.MessageSource{Kind: protocol.MessageSourceConnector}) ||
-		unattendedSource(&protocol.MessageSource{Kind: protocol.MessageSourceIssueComment}) {
-		t.Fatal("a person's message (owner, connector sender, issue commenter) is attended")
-	}
-}
-
-// TestAppPushEnvRoutesOnlyTheRepoThroughTheHelper runs the real git: with the turn's env, the
-// project repository's credentials come from our helper (host helpers reset), any other repo or
-// host still reaches the host's own helper, and an SSH origin pushes over https.
-func TestAppPushEnvRoutesOnlyTheRepoThroughTheHelper(t *testing.T) {
+// Real git with a shared computer's turn environment: the project's repository asks our helper,
+// also when its origin is ssh; every other repository, and the computer's own helper, ssh key and
+// signing, get nothing.
+func TestSharedComputerRoutesOnlyTheProjectRepository(t *testing.T) {
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git not installed")
 	}
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
+	bin, home := filepath.Join(dir, "bin"), filepath.Join(dir, "home")
+	for _, d := range []string{bin, filepath.Join(home, ".ssh")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// A stand-in `ton` on PATH: `ton git-credential get` echoes which repo git asked for.
-	ton := "#!/bin/sh\nin=$(cat)\necho \"ours:$2:$(echo \"$in\" | sed -n 's/^path=//p')\" >&2\nexit 0\n"
-	host := "#!/bin/sh\ncat >/dev/null\necho \"host:$1\" >&2\nexit 0\n"
-	for name, body := range map[string]string{"ton": ton, "host-helper": host} {
+	// `ton git-credential get` answers with what git asked for; the computer's helper says so too.
+	for name, body := range map[string]string{
+		"ton":  "#!/bin/sh\nin=$(cat)\n[ \"$2\" = get ] && printf 'username=x\\npassword=ours:%s\\n' \"$(echo \"$in\" | sed -n 's/^path=//p')\"\nexit 0\n",
+		"host": "#!/bin/sh\ncat >/dev/null\n[ \"$1\" = get ] && printf 'username=x\\npassword=host\\n'\nexit 0\n",
+	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	home := filepath.Join(dir, "home")
-	_ = os.MkdirAll(home, 0o755)
-	base := []string{"HOME=" + home, "PATH=" + strings.Join([]string{bin, filepath.Dir(gitBin), "/usr/bin", "/bin"}, string(os.PathListSeparator)), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
-	if out, err := exec.Command(gitBin, "config", "--file", filepath.Join(home, ".gitconfig"), "credential.helper", filepath.Join(bin, "host-helper")).CombinedOutput(); err != nil {
-		t.Fatalf("git config: %v %s", err, out)
+	config := "[credential]\n\thelper = " + filepath.Join(bin, "host") + "\n[commit]\n\tgpgsign = true\n[user]\n\tname = Owner\n\temail = owner@example.com\n"
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	env := append([]string{}, base...)
-	for k, v := range appPushEnv(PushIdentity{Repo: "Acme/Api", UseApp: true}, "") {
+	env := []string{"HOME=" + home, "PATH=" + strings.Join([]string{bin, filepath.Dir(gitBin), "/usr/bin", "/bin"}, ":"), "GIT_CONFIG_NOSYSTEM=1"}
+	for k, v := range gitEnv(sharedIdentity(), "") {
 		env = append(env, k+"="+v)
 	}
-	fill := func(url string) string {
-		cmd := exec.Command(gitBin, "credential", "fill")
-		cmd.Env, cmd.Dir = env, dir
-		cmd.Stdin = strings.NewReader("url=" + url + "\n\n")
+	run := func(stdin string, args ...string) string {
+		cmd := exec.Command(gitBin, args...)
+		cmd.Env, cmd.Dir, cmd.Stdin = env, dir, strings.NewReader(stdin)
 		out, _ := cmd.CombinedOutput()
 		return string(out)
 	}
 	for url, want := range map[string]string{
-		"https://github.com/Acme/Api.git":    "ours:get:Acme/Api.git",
-		"https://github.com/Acme/Api":        "ours:get:Acme/Api",
-		"https://github.com/Acme/Other.git":  "host:get",
-		"https://github.com/Acme/Api2.git":   "host:get",
-		"https://gitlab.com/Acme/Api.git":    "host:get",
-		"http://github.com/Acme/Api.git":     "host:get",
-		"https://github.com/Acme/Api.io.git": "host:get",
+		"https://github.com/Acme/Api.git":    "ours:Acme/Api.git",
+		"https://github.com/Acme/Api":        "ours:Acme/Api",
+		"https://github.com/Acme/Other.git":  "",
+		"https://github.com/Acme/Api2.git":   "",
+		"https://gitlab.com/Acme/Api.git":    "",
+		"http://github.com/Acme/Api.git":     "",
+		"https://github.com/Acme/Api.io.git": "",
 	} {
-		got := fill(url)
-		if !strings.Contains(got, want) || (strings.HasPrefix(want, "ours") && strings.Contains(got, "host:")) {
-			t.Errorf("%s: want %q, got %q", url, want, got)
+		got := run("url="+url+"\n\n", "credential", "fill")
+		if strings.Contains(got, "password=host") || (want != "") != strings.Contains(got, "password=") || !strings.Contains(got, want) {
+			t.Errorf("%s: %q, want %q", url, got, want)
 		}
 	}
 	repo := filepath.Join(dir, "repo")
-	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "remote", "add", "origin", "git@github.com:Acme/Api.git"}, {"-C", repo, "remote", "add", "other", "git@github.com:Acme/Other.git"}} {
-		cmd := exec.Command(gitBin, args...)
-		cmd.Env = env
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
+	run("", "init", "-q", repo)
+	run("", "-C", repo, "remote", "add", "origin", "git@github.com:Acme/Api.git")
+	if out := run("", "-C", repo, "remote", "-v"); strings.Count(out, "https://github.com/Acme/Api.git") != 2 {
+		t.Errorf("an ssh origin must use the person's account for fetch and push: %s", out)
 	}
-	cmd := exec.Command(gitBin, "-C", repo, "remote", "-v")
-	cmd.Env = env
-	out, _ := cmd.CombinedOutput()
-	if !strings.Contains(string(out), "origin\thttps://github.com/Acme/Api.git (push)") ||
-		!strings.Contains(string(out), "origin\tgit@github.com:Acme/Api.git (fetch)") ||
-		!strings.Contains(string(out), "other\tgit@github.com:Acme/Other.git (push)") {
-		t.Fatalf("pushInsteadOf: %s", out)
-	}
-}
-
-// probeTarget answers `ton git-credential probe` with a fixed exit code and counts probes.
-type probeTarget struct {
-	target.ExecutionTarget
-	exit  int
-	calls int
-}
-
-func (p *probeTarget) ExecOnce(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
-	if strings.Contains(req.Command, "ton git-credential probe") {
-		p.calls++
-	}
-	return &target.ExecResult{ExitCode: p.exit}, nil
-}
-
-// An Automatic-mode turn on a runtime whose ton predates `git-credential` keeps the device's
-// own git login (switching would break a push that works today); a required App keeps the
-// helper; answers are cached per target and dropped when the CLI is synced.
-func TestConfirmHelperKeepsDeviceGitForOlderCLI(t *testing.T) {
-	c := &Coordinator{}
-	app := PushIdentity{Repo: "acme/api", UseApp: true, BotName: "b[bot]", BotEmail: "1+b[bot]@users.noreply.github.com"}
-	old := &probeTarget{exit: 127}
-	if got := c.confirmHelper(context.Background(), app, "t-old", old, nil); got.UseApp || got.Repo != "acme/api" {
-		t.Fatalf("older CLI in Automatic must keep device git: %+v", got)
-	}
-	req := app
-	req.Required = true
-	if got := c.confirmHelper(context.Background(), req, "t-old", old, nil); !got.UseApp {
-		t.Fatalf("a required App keeps the helper: %+v", got)
-	}
-	cur := &probeTarget{exit: 0}
-	for i := 0; i < 3; i++ {
-		if got := c.confirmHelper(context.Background(), app, "t-new", cur, map[string]string{"PATH": "/x"}); !got.UseApp {
-			t.Fatalf("current CLI: %+v", got)
-		}
-	}
-	if cur.calls != 1 {
-		t.Fatalf("probe must be cached per target, ran %d times", cur.calls)
-	}
-	c.gitCredProbe.invalidate("t-new")
-	c.confirmHelper(context.Background(), app, "t-new", cur, nil)
-	if cur.calls != 2 {
-		t.Fatalf("invalidate must re-probe, ran %d times", cur.calls)
-	}
-	if got := c.confirmHelper(context.Background(), PushIdentity{Repo: "acme/api"}, "t-x", old, nil); got.UseApp || old.calls != 1 {
-		t.Fatalf("device identity never probes: %+v calls=%d", got, old.calls)
+	run("", "-C", repo, "commit", "-q", "--allow-empty", "-m", "x")
+	if got := run("", "-C", repo, "log", "-1", "--format=%an <%ae>|%cn"); strings.TrimSpace(got) != "ada-gh <201+ada-gh@users.noreply.github.com>|ada-gh" {
+		t.Errorf("commit is by %q (a signing key of the computer must not be needed)", got)
 	}
 }

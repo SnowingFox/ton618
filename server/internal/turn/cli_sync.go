@@ -438,7 +438,6 @@ func (c *Coordinator) syncCLI(ctx context.Context, execTarget target.ExecutionTa
 	where := firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.NodeID, tgtCfg.ID)
 	if uploaded {
 		c.tonProbe.invalidate(tgtCfg.ID)
-		c.gitCredProbe.invalidate(tgtCfg.ID)
 		log.Printf("machine %s: synced ton CLI %s", where, shortSHA(b.sha))
 	}
 	if err != nil {

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/githost"
+	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -18,8 +18,7 @@ import (
 )
 
 // verifiedWorkspaceUser returns userID only when userID is non-empty and belongs to workspaceID
-// (so a project creator's sealed token can never be borrowed across workspace boundaries after
-// they leave the workspace).
+// (so a token is never used in a workspace its owner has left).
 func (s *Server) verifiedWorkspaceUser(ctx context.Context, workspaceID, userID string) string {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
@@ -34,78 +33,95 @@ func (s *Server) verifiedWorkspaceUser(ctx context.Context, workspaceID, userID 
 	return ""
 }
 
-// cloneWithHostToken clones repoURL on a device target using either the GitHub App (for github.com,
-// keeping GitHub first-class) or userID's own sealed token (for GitLab / self-hosted HTTPS hosts).
-// ok=false when no server-managed credential applies (caller falls back to plain target.CloneRepo).
-func (s *Server) cloneWithHostToken(ctx context.Context, execTarget target.ExecutionTarget, workspaceID, userID, repoURL, dest, branch string) (string, bool, error) {
-	if path, ok, err := s.cloneWithAppToken(ctx, execTarget, workspaceID, repoURL, dest, branch); ok {
-		return path, true, err
+// personsOwnComputer reports whether tgt is personID's own computer: a device or SSH host they
+// added, or, on a server without sign-in, the server's own. Its git login is theirs. Cloud
+// sandboxes, pool hosts and other members' devices are not, however they are shared.
+func (s *Server) personsOwnComputer(ctx context.Context, tgt protocol.ExecutionTarget, personID string) bool {
+	if personID == "" || s.db == nil || tgt.Kind == protocol.TargetKindCloud || tgt.MachineID != "" {
+		return false
 	}
-	authCtx := githost.AuthContext{
-		WorkspaceID:  workspaceID,
-		ActingUserID: userID,
+	if n, err := s.db.GetPairedDevice(ctx, tgt.NodeID); err == nil {
+		return n.Kind != "pool" && n.OwnerUserID == personID
 	}
-	ref, prov, err := s.gitHostRegistry().Resolve(ctx, repoURL, authCtx)
-	if err != nil || ref.HostKind == githost.HostGitHub {
-		return "", false, nil
+	if s.cfg.AuthMode == "jwt" || personID != s.userID {
+		return false
 	}
-	cred, err := prov.GitCredentials(ctx, ref, authCtx)
-	if err != nil || strings.TrimSpace(cred.Secret) == "" {
-		return "", false, nil
-	}
-	path, err := target.CloneRepoWithCredential(ctx, execTarget, ref.HTTPSURL, dest, branch, cred.Username, cred.Secret)
-	return path, true, err
+	n, err := s.db.GetNode(ctx, tgt.NodeID)
+	return err != nil || n.Embedded
 }
 
-// cloneAuthForProject resolves HTTPS git read credentials for any project repository (GitHub App
-// for github.com; for GitLab / self-hosted hosts, only a sandbox-allowed token of the project
-// creator when the project opted into sharing or in local single-user mode).
-func (s *Server) cloneAuthForProject(ctx context.Context, workspaceID string, proj protocol.Project) turn.CloneAuth {
-	if a := s.cloneAuthFor(ctx, workspaceID, proj.RepoURL); a.State != "" || a.Token != "" {
-		if a.Token != "" {
-			if a.Username == "" {
-				a.Username = "x-access-token"
-			}
-			if slug := githubapp.RepoSlugFromURL(proj.RepoURL); slug != "" {
-				a.CloneURL = "https://github.com/" + slug + ".git"
-			}
+// turnGitAccess is the coordinator's GitAccessSource.
+func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (turn.GitAccess, error) {
+	person := s.gitPersonIn(ctx, in.WorkspaceID, in.PersonID)
+	own := s.personsOwnComputer(ctx, in.Target, person)
+	if own && !in.Credential {
+		return turn.GitAccess{OwnComputer: true, Usable: true}, nil
+	}
+	if _, err := githost.ParseURL(in.Project.RepoURL); err != nil {
+		// A path on that computer, or an address no person's account applies to.
+		return turn.GitAccess{OwnComputer: own, Usable: true}, nil
+	}
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: person, RepoURL: in.Project.RepoURL, Shared: !own})
+	if err != nil {
+		return turn.GitAccess{OwnComputer: own}, err
+	}
+	out := turn.GitAccess{OwnComputer: own, Usable: own || a.usable(), Username: a.Username, Token: a.Token}
+	switch {
+	case own && a.Ref.Scheme != "https":
+		out.Username, out.Token = "", "" // their ssh key does it
+	case own:
+	case a.usable():
+		out.CloneURL = a.Ref.HTTPSURL
+	default:
+		out.Message, out.Fix = s.gitAccessHelp(ctx, a)
+	}
+	return out, nil
+}
+
+// cloneAsPerson clones repoURL on tgt for a person who asked for it in the browser or the CLI: with
+// their account, on their own computer also with its git login.
+func (s *Server) cloneAsPerson(ctx context.Context, exec target.ExecutionTarget, tgt protocol.ExecutionTarget, workspaceID, personID, repoURL, dest, branch string) (string, error) {
+	a, err := s.turnGitAccess(ctx, turn.GitAccessInput{WorkspaceID: workspaceID, PersonID: personID, Target: tgt, Project: protocol.Project{RepoURL: repoURL}, Credential: true})
+	if err != nil && !a.OwnComputer {
+		return "", errors.New("the repository's Git host didn't answer; try again")
+	}
+	if !a.OwnComputer && !a.Usable {
+		return "", errors.New(a.Message)
+	}
+	return target.CloneRepoWithProgress(ctx, exec, target.CloneRequest{RepoURL: firstNonEmpty(a.CloneURL, repoURL), Dest: dest, Branch: branch,
+		Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Timeout: 2 * time.Minute}, nil)
+}
+
+// threadGitPerson is whose Git access a thread's work uses now: its live turn's person, else its
+// last turn's (a cloud thread's branch is pushed right after the turn ended).
+func (s *Server) threadGitPerson(ctx context.Context, th protocol.Thread) string {
+	turnID := ""
+	if s.coordinator != nil {
+		turnID = s.coordinator.ActiveTurnID(th.ID)
+	}
+	if turnID == "" || turnID == "launching" {
+		turnID = th.LastTurnID
+	}
+	return s.turnGitPerson(ctx, th, turnID)
+}
+
+func (s *Server) turnGitPerson(ctx context.Context, th protocol.Thread, turnID string) string {
+	rec := protocol.TurnRecord{}
+	if turnID != "" {
+		got, err := s.db.GetTurn(ctx, turnID)
+		if err != nil || got.ThreadID != th.ID {
+			return ""
 		}
-		return a
+		rec = got
 	}
-	creatorID := s.verifiedWorkspaceUser(ctx, workspaceID, proj.CreatedByUserID)
-	if creatorID == "" && s.cfg.AuthMode != "jwt" {
-		creatorID = s.userID
-	}
-	allowCreator := proj.ShareCreatorGitToken || s.cfg.AuthMode != "jwt"
-	authCtx := githost.AuthContext{
-		WorkspaceID:          workspaceID,
-		ProjectCreatorUserID: creatorID,
-		AllowCreatorFallback: allowCreator,
-		// Clone auth may run inside cloud sandboxes; never emit account-wide non-sandbox tokens.
-		ForSandbox: true,
-	}
-	ref, prov, err := s.gitHostRegistry().Resolve(ctx, proj.RepoURL, authCtx)
-	if err != nil || ref.HostKind == githost.HostGitHub {
-		return turn.CloneAuth{}
-	}
-	cred, err := prov.GitCredentials(ctx, ref, authCtx)
-	if err != nil || strings.TrimSpace(cred.Secret) == "" {
-		return turn.CloneAuth{State: "not_connected"}
-	}
-	return turn.CloneAuth{State: "ok", Username: cred.Username, Token: cred.Secret, CloneURL: ref.HTTPSURL}
+	return s.gitPersonIn(ctx, th.WorkspaceID, turn.GitPerson(ctx, s.db, th, rec.UserID, rec.Source))
 }
 
 // safeGitHostAuditError reduces a credential error to a fixed, non-secret audit code.
 func safeGitHostAuditError(err error) string {
 	switch {
-	case errors.Is(err, githost.ErrSandboxTokenNotAllowed):
-		return "sandbox_token_disallowed"
-	case errors.Is(err, githost.ErrAuthRequired):
-		return "auth_required"
 	case errors.Is(err, githost.ErrBlockedHost):
 		return "blocked_host"
-	case errors.Is(err, githost.ErrHostUnsupported):
-		return "host_unsupported"
 	case errors.Is(err, db.ErrSecretsUnavailable):
 		return "secrets_unavailable"
 	default:
@@ -113,148 +129,134 @@ func safeGitHostAuditError(err error) string {
 	}
 }
 
-// brokerNonGitHubCredential serves git-over-HTTPS credentials for GitLab.com and self-hosted
-// GitLab-compatible hosts to cloud sandboxes/machines via `ton618-daemon credential`.
-//
-// Security boundaries:
-//   - Only explicitly recognized git actions ("read" | "write") are permitted; empty or unknown
-//     actions fail closed so direct non-git invocations of the helper cannot extract tokens.
-//   - Side threads are checked BEFORE resolving to their parent and are strictly read-only.
-//   - The requested (host, repo path) MUST exactly match the thread's project RepoURL.
-//   - Account-wide tokens (allow_sandbox=false) are never exposed to untrusted sandboxes;
-//     only single-project tokens or explicitly opted-in tokens (allow_sandbox=true) are minted.
-//   - Write operations (git push) require the acting thread creator's own token (never another
-//     member's personal token). Read operations fall back to the project creator's token only
-//     when the project explicitly opted into ShareCreatorGitToken (or single-user local mode).
-func (s *Server) brokerNonGitHubCredential(id node.NodeIdentity, req node.CredentialRequestPayload) (node.CredentialResultPayload, error) {
+// brokerCredential answers a git credential request from a cloud sandbox or cloud machine
+// (`ton618-daemon credential`), for GitHub and every other host:
+//   - only for a thread the server knows runs there, and only for its project's repository;
+//   - with the account of the person the thread's turn works for, and nobody else's;
+//   - never write access for a side thread.
+func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialRequestPayload) (node.CredentialResultPayload, error) {
+	none := node.CredentialResultPayload{}
 	if p := strings.TrimSpace(req.Protocol); p != "" && p != "https" {
-		return node.CredentialResultPayload{}, fmt.Errorf("unsupported protocol %q", req.Protocol)
+		return none, fmt.Errorf("unsupported protocol %q", req.Protocol)
 	}
-	reqHost, err := githost.NormalizeHost(req.Host)
+	host, err := githost.NormalizeHost(req.Host)
 	if err != nil {
-		return node.CredentialResultPayload{}, fmt.Errorf("invalid host %q", req.Host)
+		return none, fmt.Errorf("invalid host %q", req.Host)
 	}
-	reqPath := node.FullRepoPathFromCredentialPath(req.Path)
-	if reqPath == "" {
-		return node.CredentialResultPayload{}, fmt.Errorf("git credential request for %s has no repository path (set credential.useHttpPath)", reqHost)
+	path := node.FullRepoPathFromCredentialPath(req.Path)
+	if path == "" {
+		return none, fmt.Errorf("git credential request for %s has no repository path (set credential.useHttpPath)", host)
 	}
-
 	action := strings.ToLower(strings.TrimSpace(req.Action))
-	if action != "read" && action != "write" {
-		return node.CredentialResultPayload{}, errors.New("unrecognized git operation action; credential requests must come from a read or write git command")
+	if action != string(grants.ActionRead) && action != string(grants.ActionWrite) {
+		return none, errors.New("unrecognized git operation action; credential requests must come from a read or write git command")
 	}
-
-	workspaceID := id.WorkspaceID
-	if workspaceID == "" {
-		workspaceID = s.workspaceID
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	workspaceID := firstNonEmpty(id.WorkspaceID, s.workspaceID)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	var (
-		threadID  string
-		actingUID string
-		proj      protocol.Project
-	)
-	if id.Kind == "sandbox" {
-		scope, serr := s.resolveSandboxCredentialScope(ctx, id, workspaceID, req.ThreadID, action, true)
-		if serr != nil {
-			return node.CredentialResultPayload{}, serr
-		}
-		// Non-GitHub write pushes require an explicit thread ID; server-initiated read fetches
-		// (e.g. fetchCheckout on resume) may omit TON618_THREAD_ID.
-		if strings.TrimSpace(req.ThreadID) == "" && action != "read" {
-			s.auditSandboxCredentialDenied(workspaceID, id, "missing_thread_id", map[string]any{
-				"host":          reqHost,
-				"action":        action,
-				"boundThreadId": scope.ownerThread.ID,
-			})
-			return node.CredentialResultPayload{}, fmt.Errorf("no active thread authorized to request credentials for %s", reqHost)
-		}
-		threadID = scope.ownerThread.ID
-		actingUID = scope.actingUserID
-		proj = scope.project
-	} else {
-		// Check side-thread status BEFORE credentialThread maps a side thread to its parent.
-		sideThread := s.isSideThreadRequest(ctx, workspaceID, req.ThreadID)
-		if sideThread && action != "read" {
-			return node.CredentialResultPayload{}, errors.New("side threads are read-only and cannot receive write credentials")
-		}
-		threadID = s.credentialThread(ctx, id, workspaceID, req.ThreadID)
-		if sideThread && threadID == "" {
-			return node.CredentialResultPayload{}, errors.New("side thread does not belong to this node")
-		}
-		if threadID == "" || s.db == nil {
-			return node.CredentialResultPayload{}, fmt.Errorf("no active thread authorized to request credentials for %s", reqHost)
-		}
-		th, terr := s.db.GetThread(ctx, threadID)
-		if terr != nil || strings.TrimSpace(th.ProjectID) == "" {
-			return node.CredentialResultPayload{}, fmt.Errorf("thread has no project repository for %s", reqHost)
-		}
-		// Preserve the side thread's own creator as the acting user when a side thread made the request.
-		actingUID = th.CreatedByUserID
-		if sideThread && strings.TrimSpace(req.ThreadID) != "" {
-			if sideRow, serr := s.db.GetThread(ctx, strings.TrimSpace(req.ThreadID)); serr == nil && sideRow.WorkspaceID == workspaceID {
-				actingUID = sideRow.CreatedByUserID
-			}
-		}
-		var perr error
-		proj, perr = s.db.GetProject(ctx, th.ProjectID)
-		if perr != nil || proj.WorkspaceID != workspaceID || strings.TrimSpace(proj.RepoURL) == "" {
-			return node.CredentialResultPayload{}, fmt.Errorf("project has no repository URL for %s", reqHost)
-		}
-	}
-	projRef, err := githost.ParseURL(proj.RepoURL)
+	th, proj, err := s.credentialSubject(ctx, id, workspaceID, req.ThreadID, action)
 	if err != nil {
-		return node.CredentialResultPayload{}, errors.New("project repository URL is not valid")
+		return none, err
 	}
-	if !strings.EqualFold(reqHost, projRef.Host) || !strings.EqualFold(reqPath, projRef.RepoPath) {
-		s.telemetry.Audit(telemetry.AuditEntry{
-			Time: time.Now().UTC(), WorkspaceID: workspaceID, ActorKind: "node", ActorID: id.NodeID,
-			Action: "credential.mint", Resource: "githost:" + reqHost + "/" + reqPath, Outcome: "denied",
-			Detail: map[string]any{"reason": "repo_mismatch", "threadId": threadID, "projectRepo": projRef.NormalizedRemote()},
-		})
-		return node.CredentialResultPayload{}, fmt.Errorf("credential request for %s/%s does not match this thread's project repository", reqHost, reqPath)
+	audit := func(outcome string, detail map[string]any) {
+		detail["threadId"], detail["action"] = th.ID, action
+		s.telemetry.Audit(telemetry.AuditEntry{Time: time.Now().UTC(), WorkspaceID: workspaceID, ActorKind: "node", ActorID: id.NodeID,
+			Action: "credential.mint", Resource: "githost:" + host + "/" + path, Outcome: outcome, Detail: detail})
 	}
-
-	write := action == "write"
-	verifiedActing := s.verifiedWorkspaceUser(ctx, workspaceID, actingUID)
-	verifiedCreator := s.verifiedWorkspaceUser(ctx, workspaceID, proj.CreatedByUserID)
-	if verifiedActing == "" && s.cfg.AuthMode != "jwt" {
-		verifiedActing = s.userID
+	ref, err := githost.ParseURL(proj.RepoURL)
+	if err != nil || !strings.EqualFold(host, ref.Host) || !strings.EqualFold(path, ref.RepoPath) {
+		audit("denied", map[string]any{"reason": "repo_mismatch"})
+		return none, fmt.Errorf("credential request for %s/%s does not match this thread's project repository", host, path)
 	}
-	authCtx := githost.AuthContext{
-		WorkspaceID:          workspaceID,
-		ActingUserID:         verifiedActing,
-		ProjectCreatorUserID: verifiedCreator,
-		Write:                write,
-		AllowCreatorFallback: !write && (proj.ShareCreatorGitToken || s.cfg.AuthMode != "jwt"),
-		ForSandbox:           true,
+	// Grants can still forbid the workspace, this project or this thread the repository.
+	if s.grants != nil && ref.HostKind == githost.HostGitHub {
+		if err := s.grants.Check(ctx, grants.Request{WorkspaceID: workspaceID, Connector: grants.ConnectorGitHub, Resource: "repo:" + ref.RepoPath,
+			Action: grants.Action(action), Purpose: grants.PurposeGitCredential,
+			Principals: []grants.PrincipalRef{{Type: grants.PrincipalThread, ID: th.ID}, {Type: grants.PrincipalWorkspace, ID: workspaceID}}}); errors.Is(err, grants.ErrDenied) {
+			audit("denied", map[string]any{"reason": "grant"})
+			return none, err
+		}
 	}
-	ref, prov, err := s.gitHostRegistry().Resolve(ctx, proj.RepoURL, authCtx)
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.threadGitPerson(ctx, th), RepoURL: proj.RepoURL, Write: action == string(grants.ActionWrite), Shared: true})
 	if err != nil {
-		return node.CredentialResultPayload{}, err
+		audit("error", map[string]any{"error": safeGitHostAuditError(err)})
+		return none, fmt.Errorf("%s didn't answer; try again", host)
 	}
-	cred, err := prov.GitCredentials(ctx, ref, authCtx)
-	if err != nil {
-		s.telemetry.Audit(telemetry.AuditEntry{
-			Time: time.Now().UTC(), WorkspaceID: workspaceID, ActorKind: "node", ActorID: id.NodeID,
-			Action: "credential.mint", Resource: string(ref.HostKind) + ":" + ref.NormalizedRemote(), Outcome: "denied",
-			Detail: map[string]any{"threadId": threadID, "action": action, "error": safeGitHostAuditError(err)},
-		})
-		return node.CredentialResultPayload{}, err
+	if a.State != gitAccessOK {
+		audit("denied", map[string]any{"reason": string(a.State), "person": a.PersonID})
+		msg, _ := s.gitAccessHelp(ctx, a)
+		return none, errors.New(msg)
 	}
-	s.telemetry.Audit(telemetry.AuditEntry{
-		Time: time.Now().UTC(), WorkspaceID: workspaceID, ActorKind: "node", ActorID: id.NodeID,
-		Action: "credential.mint", Resource: string(ref.HostKind) + ":" + ref.NormalizedRemote(), Outcome: "allowed",
-		Detail: map[string]any{"threadId": threadID, "action": action, "source": cred.Source},
-	})
-	out := node.CredentialResultPayload{
-		Username: cred.Username,
-		Password: cred.Secret,
-	}
-	if cred.ExpiresAt != nil {
-		out.ExpiresAt = cred.ExpiresAt.UTC().Format(time.RFC3339)
+	audit("allowed", map[string]any{"source": "user:" + a.Login, "person": a.PersonID})
+	out := node.CredentialResultPayload{Username: a.Username, Password: a.Token}
+	if !a.ExpiresAt.IsZero() {
+		out.ExpiresAt = a.ExpiresAt.UTC().Format(time.RFC3339)
 	}
 	return out, nil
+}
+
+// credentialSubject is the thread a cloud computer may ask a credential for, and its project. A side
+// thread asks as itself, for reading only.
+func (s *Server) credentialSubject(ctx context.Context, id node.NodeIdentity, workspaceID, threadID, action string) (protocol.Thread, protocol.Project, error) {
+	threadID = strings.TrimSpace(threadID)
+	if id.Kind == "sandbox" {
+		scope, err := s.resolveSandboxCredentialScope(ctx, id, workspaceID, threadID, action, true)
+		if err != nil {
+			return protocol.Thread{}, protocol.Project{}, err
+		}
+		th := scope.ownerThread
+		if threadID != "" && threadID != th.ID {
+			if th, err = s.db.GetThread(ctx, threadID); err != nil {
+				return protocol.Thread{}, protocol.Project{}, errors.New("thread not found")
+			}
+		}
+		return th, scope.project, nil
+	}
+	if s.isSideThreadRequest(ctx, workspaceID, threadID) && action != string(grants.ActionRead) {
+		return protocol.Thread{}, protocol.Project{}, errors.New("side threads are read-only and cannot receive write credentials")
+	}
+	tid := s.credentialThread(ctx, id, workspaceID, threadID)
+	if tid == "" || s.db == nil {
+		return protocol.Thread{}, protocol.Project{}, errors.New("no active thread is authorized to request credentials here")
+	}
+	th, err := s.db.GetThread(ctx, tid)
+	if err != nil {
+		return protocol.Thread{}, protocol.Project{}, errors.New("thread not found")
+	}
+	proj, err := s.db.GetProject(ctx, th.ProjectID)
+	if err != nil || proj.WorkspaceID != workspaceID || strings.TrimSpace(proj.RepoURL) == "" {
+		return protocol.Thread{}, protocol.Project{}, errors.New("thread has no project repository")
+	}
+	return th, proj, nil
+}
+
+// brokerGitIdentity answers node.git_identity: the commit identity of the person a cloud thread
+// works for. No identity is an empty answer with a reason: the daemon then leaves git alone.
+func (s *Server) brokerGitIdentity(id node.NodeIdentity, req node.GitIdentityRequestPayload) node.GitIdentityPayload {
+	workspaceID := firstNonEmpty(id.WorkspaceID, s.workspaceID)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var th protocol.Thread
+	if id.Kind == "sandbox" {
+		scope, err := s.resolveSandboxCredentialScope(ctx, id, workspaceID, req.ThreadID, "", false)
+		if err != nil {
+			return node.GitIdentityPayload{Reason: err.Error()}
+		}
+		th = scope.ownerThread
+	} else {
+		tid := s.credentialThread(ctx, id, workspaceID, req.ThreadID)
+		if tid == "" {
+			return node.GitIdentityPayload{Reason: "no thread runs here"}
+		}
+		var err error
+		if th, err = s.db.GetThread(ctx, tid); err != nil {
+			return node.GitIdentityPayload{Reason: "thread not found"}
+		}
+	}
+	who := s.commitIdentity(ctx, workspaceID, s.threadGitPerson(ctx, th))
+	if who.Email == "" {
+		return node.GitIdentityPayload{Reason: "the person this thread works for hasn't connected GitHub"}
+	}
+	return node.GitIdentityPayload{Name: who.Name, Email: who.Email, Login: who.Login, ID: who.ID, Source: grants.SourceGitHubUser}
 }

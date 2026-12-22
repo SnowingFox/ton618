@@ -64,6 +64,8 @@ func TestGitPerson(t *testing.T) {
 		{"workstream crew woken by the server", threads["crew-bob"], "", nil, "bob"},
 		{"parent is an ordinary thread", started("plain", "bob"), "", nil, "bob"},
 		{"captain of another workspace", started("foreign", "bob"), "", nil, "bob"},
+		{"side thread of an ordinary thread", protocol.Thread{WorkspaceID: "w", ParentThreadID: "plain", CreatedByUserID: "bob"}, "", nil, "bob"},
+		{"side thread of a captain", protocol.Thread{WorkspaceID: "w", ParentThreadID: "captain", CreatedByUserID: "bob"}, "bob", nil, "ada"},
 		{"captain was deleted", started("gone", "bob"), "bob", nil, "bob"},
 		{"captain can't be read", started("unreadable", "bob"), "bob", nil, ""},
 		{"automation on another person's captain", threads["captain"], "bob", &protocol.MessageSource{Kind: protocol.MessageSourceAutomation}, "bob"},

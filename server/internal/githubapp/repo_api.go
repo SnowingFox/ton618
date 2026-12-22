@@ -12,9 +12,8 @@ import (
 )
 
 // Repository REST calls the server makes on a user's behalf (cloud-first: no gh CLI, no online
-// device). Reads use a read-only installation token scoped to the one repository; writes take
-// a token the caller picked (the user's own sign-in for attribution, else a write installation
-// token). Tokens never leave this package except as the Authorization header to GitHub.
+// device). Every call takes the token of the person it is for ("" = anonymous, for a public
+// repository; TON-371). Tokens never leave this package except as the Authorization header to GitHub.
 
 // PullRequest is the subset of a GitHub pull request the UI shows.
 type PullRequest struct {
@@ -79,41 +78,23 @@ func (p *Platform) repoBase(ownerRepo string) (string, error) {
 	return fmt.Sprintf("%s/repos/%s/%s", p.api, url.PathEscape(owner), url.PathEscape(name)), nil
 }
 
-// readToken is a read-only installation token for ownerRepo through the workspace's
-// installations (db.ErrNotFound when none covers it).
-func (p *Platform) readToken(ctx context.Context, workspaceID, ownerRepo string) (string, error) {
-	t, _, err := p.RepoToken(ctx, workspaceID, ownerRepo, false)
-	if err != nil {
-		return "", err
-	}
-	return t.Value, nil
-}
-
-// RepoInfo is GET /repos/{owner}/{repo} through the workspace's installation.
-func (p *Platform) RepoInfo(ctx context.Context, workspaceID, ownerRepo string) (Repo, error) {
-	tok, inst, err := p.RepoToken(ctx, workspaceID, ownerRepo, false)
-	if err != nil {
-		return Repo{}, err
-	}
+// RepoInfo is GET /repos/{owner}/{repo} with token.
+func (p *Platform) RepoInfo(ctx context.Context, token, ownerRepo string) (Repo, error) {
 	base, err := p.repoBase(ownerRepo)
 	if err != nil {
 		return Repo{}, err
 	}
 	var g ghRepo
-	if err := p.call(ctx, http.MethodGet, base, bearer(tok.Value), nil, &g); err != nil {
+	if err := p.call(ctx, http.MethodGet, base, bearer(token), nil, &g); err != nil {
 		return Repo{}, err
 	}
-	return repoFrom(g, inst), nil
+	return repoFrom(g, 0), nil
 }
 
 // RepoPulls lists a repository's pull requests (state open|closed|all, newest first, at most
 // limit), with the checks state of up to 15 open ones.
-func (p *Platform) RepoPulls(ctx context.Context, workspaceID, ownerRepo, state string, limit int) ([]PullRequest, error) {
-	tok, err := p.readToken(ctx, workspaceID, ownerRepo)
-	if err != nil {
-		return nil, err
-	}
-	return p.listPulls(ctx, tok, ownerRepo, state, "", limit)
+func (p *Platform) RepoPulls(ctx context.Context, token, ownerRepo, state string, limit int) ([]PullRequest, error) {
+	return p.listPulls(ctx, token, ownerRepo, state, "", limit)
 }
 
 func (p *Platform) listPulls(ctx context.Context, token, ownerRepo, state, head string, limit int) ([]PullRequest, error) {
@@ -287,11 +268,7 @@ type Issue struct {
 }
 
 // RepoIssues lists issues (not pull requests) of a repository, newest activity first.
-func (p *Platform) RepoIssues(ctx context.Context, workspaceID, ownerRepo, state string, limit int) ([]Issue, error) {
-	tok, err := p.readToken(ctx, workspaceID, ownerRepo)
-	if err != nil {
-		return nil, err
-	}
+func (p *Platform) RepoIssues(ctx context.Context, token, ownerRepo, state string, limit int) ([]Issue, error) {
 	base, err := p.repoBase(ownerRepo)
 	if err != nil {
 		return nil, err
@@ -315,7 +292,7 @@ func (p *Platform) RepoIssues(ctx context.Context, workspaceID, ownerRepo, state
 		} `json:"labels"`
 	}
 	q := url.Values{"state": {state}, "per_page": {fmt.Sprint(limit)}, "sort": {"updated"}}
-	if err := p.call(ctx, http.MethodGet, base+"/issues?"+q.Encode(), bearer(tok), nil, &list); err != nil {
+	if err := p.call(ctx, http.MethodGet, base+"/issues?"+q.Encode(), bearer(token), nil, &list); err != nil {
 		return nil, err
 	}
 	out := make([]Issue, 0, len(list))
@@ -343,11 +320,7 @@ type Commit struct {
 }
 
 // RepoCommits lists the latest commits of ref (default branch when empty).
-func (p *Platform) RepoCommits(ctx context.Context, workspaceID, ownerRepo, ref string, limit int) ([]Commit, error) {
-	tok, err := p.readToken(ctx, workspaceID, ownerRepo)
-	if err != nil {
-		return nil, err
-	}
+func (p *Platform) RepoCommits(ctx context.Context, token, ownerRepo, ref string, limit int) ([]Commit, error) {
 	base, err := p.repoBase(ownerRepo)
 	if err != nil {
 		return nil, err
@@ -370,7 +343,7 @@ func (p *Platform) RepoCommits(ctx context.Context, workspaceID, ownerRepo, ref 
 			} `json:"author"`
 		} `json:"commit"`
 	}
-	if err := p.call(ctx, http.MethodGet, base+"/commits?"+q.Encode(), bearer(tok), nil, &list); err != nil {
+	if err := p.call(ctx, http.MethodGet, base+"/commits?"+q.Encode(), bearer(token), nil, &list); err != nil {
 		return nil, err
 	}
 	out := make([]Commit, 0, len(list))
@@ -384,20 +357,12 @@ func (p *Platform) RepoCommits(ctx context.Context, workspaceID, ownerRepo, ref 
 
 // RepoFile reads one file at ref (the default branch when empty). ok=false when it doesn't
 // exist; content is decoded and cut at max bytes (truncated reports the cut).
-func (p *Platform) RepoFile(ctx context.Context, workspaceID, ownerRepo, path, ref string, max int) (content []byte, size int64, truncated, ok bool, err error) {
-	tok, err := p.readToken(ctx, workspaceID, ownerRepo)
-	if err != nil {
-		return nil, 0, false, false, err
-	}
-	return p.contents(ctx, tok, ownerRepo, "/contents/"+escapePath(path), ref, max)
+func (p *Platform) RepoFile(ctx context.Context, token, ownerRepo, path, ref string, max int) (content []byte, size int64, truncated, ok bool, err error) {
+	return p.contents(ctx, token, ownerRepo, "/contents/"+escapePath(path), ref, max)
 }
 
 // RepoReadme reads the repository's README (GitHub picks the file). ok=false when none.
-func (p *Platform) RepoReadme(ctx context.Context, workspaceID, ownerRepo, ref string, max int) (path string, content []byte, ok bool, err error) {
-	tok, err := p.readToken(ctx, workspaceID, ownerRepo)
-	if err != nil {
-		return "", nil, false, err
-	}
+func (p *Platform) RepoReadme(ctx context.Context, token, ownerRepo, ref string, max int) (path string, content []byte, ok bool, err error) {
 	base, err := p.repoBase(ownerRepo)
 	if err != nil {
 		return "", nil, false, err
@@ -407,7 +372,7 @@ func (p *Platform) RepoReadme(ctx context.Context, workspaceID, ownerRepo, ref s
 		u += "?ref=" + url.QueryEscape(ref)
 	}
 	var f ghContent
-	err = p.call(ctx, http.MethodGet, u, bearer(tok), nil, &f)
+	err = p.call(ctx, http.MethodGet, u, bearer(token), nil, &f)
 	if IsStatus(err, http.StatusNotFound) {
 		return "", nil, false, nil
 	}
@@ -516,11 +481,7 @@ type TreeEntry struct {
 
 // RepoTree lists the files of ref (recursive git tree, files only, at most limit, filtered by a
 // case-insensitive substring of the path when query is set).
-func (p *Platform) RepoTree(ctx context.Context, workspaceID, ownerRepo, ref, query string, limit int) ([]TreeEntry, error) {
-	tok, err := p.readToken(ctx, workspaceID, ownerRepo)
-	if err != nil {
-		return nil, err
-	}
+func (p *Platform) RepoTree(ctx context.Context, token, ownerRepo, ref, query string, limit int) ([]TreeEntry, error) {
 	base, err := p.repoBase(ownerRepo)
 	if err != nil {
 		return nil, err
@@ -535,7 +496,7 @@ func (p *Platform) RepoTree(ctx context.Context, workspaceID, ownerRepo, ref, qu
 			Size int64  `json:"size"`
 		} `json:"tree"`
 	}
-	if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/git/trees/%s?recursive=1", base, url.PathEscape(ref)), bearer(tok), nil, &tree); err != nil {
+	if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/git/trees/%s?recursive=1", base, url.PathEscape(ref)), bearer(token), nil, &tree); err != nil {
 		return nil, err
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
@@ -550,4 +511,37 @@ func (p *Platform) RepoTree(ctx context.Context, workspaceID, ownerRepo, ref, qu
 		}
 	}
 	return out, nil
+}
+
+// RepoBranches lists a repository's branches with token ("" = anonymous), the default one first.
+func (p *Platform) RepoBranches(ctx context.Context, token, ownerRepo string) (string, []string, error) {
+	base, err := p.repoBase(ownerRepo)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := p.RepoInfo(ctx, token, ownerRepo)
+	if err != nil {
+		return "", nil, err
+	}
+	branches := []string{}
+	if info.DefaultBranch != "" {
+		branches = append(branches, info.DefaultBranch)
+	}
+	for page := 1; page <= 5; page++ {
+		var list []struct {
+			Name string `json:"name"`
+		}
+		if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/branches?per_page=100&page=%d", base, page), bearer(token), nil, &list); err != nil {
+			return "", nil, err
+		}
+		for _, b := range list {
+			if b.Name != "" && b.Name != info.DefaultBranch {
+				branches = append(branches, b.Name)
+			}
+		}
+		if len(list) < 100 {
+			break
+		}
+	}
+	return info.DefaultBranch, branches, nil
 }

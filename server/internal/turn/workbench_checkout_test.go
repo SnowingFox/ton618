@@ -3,6 +3,7 @@ package turn
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,24 +163,25 @@ func TestDescribeCheckoutError(t *testing.T) {
 		name      string
 		url       string
 		err       error
-		auth      CloneAuth
 		onMachine bool
 		line, fix string
 	}{
-		{"auth, not connected", gh, errors.New("fatal: could not read Username for 'https://github.com': terminal prompts disabled"), CloneAuth{State: "not_connected"}, false,
+		{"auth, not connected", gh, errors.New("fatal: could not read Username for 'https://github.com': terminal prompts disabled"), false,
 			"Couldn't clone acme/web: permission denied", protocol.CheckoutFixConnectGitHub},
-		{"404, app lacks the repo", gh, errors.New("remote: Repository not found.\nfatal: repository 'https://github.com/acme/web.git/' not found"), CloneAuth{State: "no_access"}, true,
-			"Couldn't clone acme/web: repository not found", protocol.CheckoutFixRepoAccess},
-		{"auth with app token, device", "git@gitlab.com:acme/web.git", errors.New("git@gitlab.com: Permission denied (publickey)."), CloneAuth{}, false,
+		{"404 on the person's own computer", gh, errors.New("remote: Repository not found.\nfatal: repository 'https://github.com/acme/web.git/' not found"), false,
+			"Couldn't clone acme/web: repository not found", protocol.CheckoutFixConnectGitHub},
+		{"no access", gh, fmt.Errorf("clone: %w", &gitAccessError{message: "Bob has to connect GitHub", fix: protocol.CheckoutFixConnectGitHub}), true,
+			"Bob has to connect GitHub", protocol.CheckoutFixConnectGitHub},
+		{"GitLab over ssh, device", "git@gitlab.com:acme/web.git", errors.New("git@gitlab.com: Permission denied (publickey)."), false,
 			"Couldn't clone acme/web: permission denied", protocol.CheckoutFixUseCloud},
-		{"network", gh, errors.New("fatal: unable to access 'https://github.com/acme/web.git/': Could not resolve host: github.com"), CloneAuth{State: "ok", Token: "x"}, false,
+		{"network", gh, errors.New("fatal: unable to access 'https://github.com/acme/web.git/': Could not resolve host: github.com"), false,
 			"Couldn't clone acme/web: network error", protocol.CheckoutFixRetry},
-		{"offline", gh, errors.New("probe checkout: remote daemon disconnected"), CloneAuth{}, false,
+		{"offline", gh, errors.New("probe checkout: remote daemon disconnected"), false,
 			"Couldn't reach acme/web: the device is offline", protocol.CheckoutFixUseCloud},
-		{"occupied", gh, &checkoutOccupiedError{"x exists and is not a git repository"}, CloneAuth{}, false,
+		{"occupied", gh, &checkoutOccupiedError{"x exists and is not a git repository"}, false,
 			"Couldn't check out acme/web: the folder is already in use", protocol.CheckoutFixRetry},
 	} {
-		line, fix := describeCheckoutError("acme/web", tc.url, tc.err, tc.auth, tc.onMachine)
+		line, fix := describeCheckoutError("acme/web", tc.url, tc.err, tc.onMachine)
 		if line != tc.line || fix != tc.fix {
 			t.Errorf("%s: got (%q, %q), want (%q, %q)", tc.name, line, fix, tc.line, tc.fix)
 		}

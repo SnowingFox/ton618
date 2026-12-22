@@ -2,7 +2,6 @@ package githubapp
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,9 +20,14 @@ type scopedTokenKey struct {
 }
 
 type scopedToken struct {
-	parent string // the user token it was narrowed from
-	token  Token
+	parent  string // the user token it was narrowed from
+	token   Token
+	checked time.Time // when GitHub last confirmed that it reaches the repository
 }
+
+// scopedTokenRecheck is how long a cached token is trusted before GitHub is asked again whether
+// it still reaches its repository, so that lost access is noticed within minutes.
+const scopedTokenRecheck = 5 * time.Minute
 
 // ScopedUserToken is the person's own access narrowed to one repository: the only GitHub token
 // that is ever handed to a runtime or to git (TON-371). It reads, or with write pushes and opens
@@ -41,7 +45,7 @@ func (p *Platform) ScopedUserToken(ctx context.Context, workspaceID, userID, own
 		return Token{}, who, err
 	}
 	key := scopedTokenKey{userID: userID, repo: strings.ToLower(ownerRepo), write: write}
-	if t, ok := p.reusableScopedToken(key, parent.Value); ok {
+	if t, ok := p.reusableScopedToken(ctx, key, parent.Value); ok {
 		return t, who, nil
 	}
 	a, err := p.loadApp(ctx)
@@ -56,8 +60,7 @@ func (p *Platform) ScopedUserToken(ctx context.Context, workspaceID, userID, own
 		Token     string     `json:"token"`
 		ExpiresAt *time.Time `json:"expires_at"`
 	}
-	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(a.row.ClientID+":"+a.clientSecret))
-	err = p.call(ctx, http.MethodPost, fmt.Sprintf("%s/applications/%s/token/scoped", p.api, url.PathEscape(a.row.ClientID)), basic,
+	err = p.call(ctx, http.MethodPost, fmt.Sprintf("%s/applications/%s/token/scoped", p.api, url.PathEscape(a.row.ClientID)), clientBasic(a),
 		map[string]any{"access_token": parent.Value, "target": owner, "repositories": []string{name}, "permissions": perms}, &resp)
 	if IsStatus(err, http.StatusNotFound, http.StatusUnprocessableEntity, http.StatusForbidden) {
 		// A revoked user token is refused the same way as a repository it can't reach.
@@ -77,7 +80,7 @@ func (p *Platform) ScopedUserToken(ctx context.Context, workspaceID, userID, own
 	if resp.ExpiresAt != nil {
 		t.ExpiresAt = resp.ExpiresAt.UTC()
 	}
-	p.keepScopedToken(key, scopedToken{parent: parent.Value, token: t})
+	p.keepScopedToken(key, scopedToken{parent: parent.Value, token: t, checked: p.now()})
 	return t, who, nil
 }
 
@@ -85,13 +88,22 @@ func (p *Platform) scopedUsable(s scopedToken) bool {
 	return s.token.ExpiresAt.IsZero() || p.now().Add(TokenRefreshMargin).Before(s.token.ExpiresAt)
 }
 
-func (p *Platform) reusableScopedToken(key scopedTokenKey, parent string) (Token, bool) {
+func (p *Platform) reusableScopedToken(ctx context.Context, key scopedTokenKey, parent string) (Token, bool) {
 	p.users.mu.Lock()
-	defer p.users.mu.Unlock()
 	s, ok := p.users.scoped[key]
+	p.users.mu.Unlock()
 	if !ok || s.parent != parent || !p.scopedUsable(s) {
 		return Token{}, false
 	}
+	if p.now().Sub(s.checked) < scopedTokenRecheck {
+		return s.token, true
+	}
+	base, err := p.repoBase(key.repo)
+	if err != nil || p.call(ctx, http.MethodGet, base, bearer(s.token.Value), nil, nil) != nil {
+		return Token{}, false
+	}
+	s.checked = p.now()
+	p.keepScopedToken(key, s)
 	return s.token, true
 }
 

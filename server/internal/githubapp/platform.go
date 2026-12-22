@@ -92,7 +92,6 @@ type Platform struct {
 	instTokens map[string]Token
 	lastSync   map[string]time.Time
 	users      userTokenState
-	repos      repoCache
 }
 
 type loadedApp struct {
@@ -588,29 +587,6 @@ func (p *Platform) Installations(ctx context.Context, workspaceID string) ([]Ins
 	return out, nil
 }
 
-// InstallationForRepo returns the installation covering ownerRepo ("owner/name"). When the
-// table has none it re-syncs from GitHub at most every InstallSyncInterval, so a fresh install
-// is picked up without webhooks. db.ErrNotFound when no installation covers the repo.
-func (p *Platform) InstallationForRepo(ctx context.Context, workspaceID, ownerRepo string) (db.GitHubInstallationRow, error) {
-	if !p.Configured(ctx) {
-		return db.GitHubInstallationRow{}, ErrNotConfigured
-	}
-	in, err := p.db.FindGitHubInstallationForRepo(ctx, workspaceID, ownerRepo)
-	if err == nil || !errors.Is(err, db.ErrNotFound) {
-		return in, err
-	}
-	p.mu.Lock()
-	last := p.lastSync[workspaceID]
-	p.mu.Unlock()
-	if !last.IsZero() && p.now().Sub(last) < p.syncGap {
-		return db.GitHubInstallationRow{}, db.ErrNotFound
-	}
-	if _, err := p.SyncInstallations(ctx, workspaceID); err != nil {
-		return db.GitHubInstallationRow{}, err
-	}
-	return p.db.FindGitHubInstallationForRepo(ctx, workspaceID, ownerRepo)
-}
-
 // InstallationToken mints (or reuses) an installation access token, optionally limited to
 // repository names (without owner) and permissions. Tokens are cached in memory until
 // TokenRefreshMargin before they expire.
@@ -706,27 +682,6 @@ func WritePermissions(app map[string]string) map[string]string {
 		out["contents"] = "read"
 	}
 	return out
-}
-
-// RepoToken mints an installation token limited to one repository ("owner/name"): read-only
-// permissions unless write, and a write token only with WritePermissions. db.ErrNotFound when
-// no installation covers the repository.
-func (p *Platform) RepoToken(ctx context.Context, workspaceID, ownerRepo string, write bool) (Token, int64, error) {
-	in, err := p.InstallationForRepo(ctx, workspaceID, ownerRepo)
-	if err != nil {
-		return Token{}, 0, err
-	}
-	_, name, _ := strings.Cut(ownerRepo, "/")
-	a, err := p.loadApp(ctx)
-	if err != nil {
-		return Token{}, 0, err
-	}
-	perms := ReadPermissions(p.appPermissions(ctx, a))
-	if write {
-		perms = WritePermissions(p.appPermissions(ctx, a))
-	}
-	t, err := p.InstallationToken(ctx, in.InstallationID, []string{name}, perms)
-	return t, in.InstallationID, err
 }
 
 // --- connector accounts (grants) ---

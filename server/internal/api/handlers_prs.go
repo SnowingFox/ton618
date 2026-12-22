@@ -505,12 +505,12 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 	// The GitHub App first (server-side, no gh, no online device); GitLab / self-hosted hosts via
 	// the project creator's sealed token next; the gh CLI on the project's target stays the fallback.
 	if slug := projectRepoSlug(proj); slug != "" {
-		if prs, aerr := s.appRepoPRs(r.Context(), proj.WorkspaceID, slug, refresh); aerr == nil {
+		if prs, aerr := s.gitHubPRs(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug, refresh); aerr == nil {
 			writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: slug, PullRequests: prs})
 			return
 		}
 	}
-	if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.callerUserID(r), refresh); ok {
+	if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.requestGitPerson(r), refresh); ok {
 		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: repo, PullRequests: prs})
 		return
 	}
@@ -556,13 +556,13 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 	if thread.ProjectID != "" {
 		if proj, perr := s.db.GetProject(r.Context(), thread.ProjectID); perr == nil {
 			if slug := projectRepoSlug(proj); slug != "" {
-				if prs, aerr := s.appRepoPRs(r.Context(), proj.WorkspaceID, slug, refresh); aerr == nil {
+				if prs, aerr := s.gitHubPRs(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug, refresh); aerr == nil {
 					writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: slug,
 						BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
 					return
 				}
 			}
-			if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.callerUserID(r), refresh); ok {
+			if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.requestGitPerson(r), refresh); ok {
 				writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: repo,
 					BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
 				return
@@ -789,7 +789,8 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	seenPRs := make(map[string]bool)
 	combined := make([]protocol.PullRequestInfo, 0)
 
-	// Every GitHub project repository the bot and its crew work in, through the GitHub App first.
+	// Every GitHub project repository the bot and its crew work in, as the asking person.
+	gitPerson := s.requestGitPerson(r)
 	appRepos := map[string]bool{}
 	addAppPRs := func(projectID string) {
 		proj, ok := getProject(projectID)
@@ -802,7 +803,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		appRepos[key] = true
-		prs, aerr := s.appRepoPRs(ctx, wsID, slug, refresh)
+		prs, aerr := s.gitHubPRs(ctx, wsID, gitPerson, slug, refresh)
 		if aerr != nil {
 			return
 		}
@@ -820,7 +821,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		projectIDs = append(projectIDs, th.ProjectID)
 		addAppPRs(th.ProjectID)
 	}
-	combined = s.appendBotHostMRs(ctx, s.callerUserID(r), projectIDs, getProject, refresh, seenPRs, combined)
+	combined = s.appendBotHostMRs(ctx, gitPerson, projectIDs, getProject, refresh, seenPRs, combined)
 
 	rootRepo := make(map[string]string, len(roots))
 	for _, root := range roots {

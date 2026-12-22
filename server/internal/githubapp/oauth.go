@@ -3,6 +3,7 @@ package githubapp
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -229,7 +230,9 @@ func (p *Platform) upsertUserAccount(ctx context.Context, workspaceID, userID st
 	return err
 }
 
-// ForgetUser drops a user's stored token and marks its account needs_reconnect.
+// ForgetUser ends a person's connection: the App's authorization on GitHub, which ends every token
+// issued for them (tokens already handed to a running turn too), and the stored pair. When GitHub
+// can't be asked the pair is still dropped; what was handed out then ends by itself.
 func (p *Platform) ForgetUser(ctx context.Context, workspaceID, userID string) error {
 	row, err := p.db.GetUserGitHubToken(ctx, userID)
 	if errors.Is(err, db.ErrNotFound) {
@@ -238,6 +241,11 @@ func (p *Platform) ForgetUser(ctx context.Context, workspaceID, userID string) e
 	if err != nil {
 		return err
 	}
+	if t, usable, err := p.openUserToken(row); err == nil && usable {
+		if err := p.deleteGrant(ctx, t.Value); err != nil && !IsStatus(err, http.StatusNotFound) {
+			p.audit(workspaceID, "user", userID, "github.grant_delete", "error", map[string]any{"error": err.Error()})
+		}
+	}
 	if err := p.db.DeleteUserGitHubToken(ctx, userID); err != nil {
 		return err
 	}
@@ -245,44 +253,17 @@ func (p *Platform) ForgetUser(ctx context.Context, workspaceID, userID string) e
 	return p.upsertUserAccount(ctx, workspaceID, userID, row.GitHubID, row.GitHubLogin, "needs_reconnect")
 }
 
-// UserInstallations lists the app's installations the user can access (with repositories of
-// selected installations) and stores them for the workspace, attributed to the user.
-func (p *Platform) UserInstallations(ctx context.Context, workspaceID, userID string) ([]Installation, error) {
-	tok, _, err := p.UserAccessToken(ctx, workspaceID, userID)
+func (p *Platform) deleteGrant(ctx context.Context, accessToken string) error {
+	a, err := p.loadApp(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var resp struct {
-		Installations []ghInstallation `json:"installations"`
-	}
-	if err := p.call(ctx, http.MethodGet, p.api+"/user/installations?per_page=100", bearer(tok.Value), nil, &resp); err != nil {
-		return nil, err
-	}
-	out := make([]Installation, 0, len(resp.Installations))
-	for _, g := range resp.Installations {
-		in := g.toInstallation()
-		if in.SuspendedAt == nil {
-			repos, err := p.listRepos(ctx, fmt.Sprintf("%s/user/installations/%d/repositories", p.api, in.ID), bearer(tok.Value))
-			if err != nil {
-				return nil, err
-			}
-			in.Repositories = repos
-		}
-		out = append(out, in)
-	}
-	stored := make([]Installation, 0, len(out))
-	for _, in := range out {
-		s := in
-		if s.RepositorySelection != "selected" {
-			// "all" installations cover every repo of the account; keep the table small.
-			s.Repositories = []string{}
-		}
-		stored = append(stored, s)
-	}
-	if err := p.storeInstallations(ctx, workspaceID, stored, userID, false); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return p.call(ctx, http.MethodDelete, fmt.Sprintf("%s/applications/%s/grant", p.api, url.PathEscape(a.row.ClientID)), clientBasic(a), map[string]string{"access_token": accessToken}, nil)
+}
+
+// clientBasic authenticates as the App's OAuth client.
+func clientBasic(a *loadedApp) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(a.row.ClientID+":"+a.clientSecret))
 }
 
 func (p *Platform) audit(workspaceID, actorKind, actorID, action, outcome string, detail map[string]any) {

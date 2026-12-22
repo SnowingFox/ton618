@@ -10,137 +10,100 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
-// A crew turn in a workspace that pushes as its GitHub App (TON-348) gets the repo-scoped
-// credential helper, the bot identity and the brief note; a side thread (read-only) and a
-// device-git workspace get none of it. The resolver sees who acts and whether anyone does.
-func TestCoordinatorInjectsAppPushIdentity(t *testing.T) {
-	store := newMemStore()
-	store.targets["ssh-devbox"] = protocol.ExecutionTarget{ID: "ssh-devbox", NodeID: "local-node", Name: "Devbox",
-		Kind: protocol.TargetKindSSH, Status: protocol.TargetStatusOnline, DefaultCwd: "/home/dev"}
-	crew := protocol.Thread{ID: "crew-1", WorkspaceID: "default", ProjectID: "proj-1", TargetID: "ssh-devbox", Cwd: "/home/dev/repo",
-		Branch: "feat/api", Title: "Build API", Harness: protocol.HarnessClaudeCode, ModelKey: "auto/claude-opus-5-5", RouteID: "magpie",
-		Status: protocol.ThreadStatusIdle, CaptainID: "cap-1", CreatedByUserID: "u-owner"}
-	store.threads[crew.ID] = crew
+type identityLaunch struct {
+	t        *testing.T
+	store    *memStore
+	coord    *turn.Coordinator
+	issuer   *recordingIssuer
+	seen     []turn.PushIdentityInput
+	captured harness.TurnRequest
+}
 
-	var captured harness.TurnRequest
+func newIdentityLaunch(t *testing.T, answer *turn.PushIdentity, withTokens bool) *identityLaunch {
+	t.Helper()
+	f := &identityLaunch{t: t, store: newMemStore(), issuer: &recordingIssuer{}}
+	f.store.targets["box"] = protocol.ExecutionTarget{ID: "box", NodeID: "local-node", Name: "Devbox", Kind: protocol.TargetKindSSH,
+		Status: protocol.TargetStatusOnline, DefaultCwd: "/home/dev"}
 	reg := harness.NewRegistry(nil)
 	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
-		captured = req
+		f.captured = req
 		return &harness.TurnOutcome{FinalText: "ok"}, nil
 	}})
 	route := func(_ context.Context, _, _, modelKey string) turn.RouteInfo {
 		return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: harness.RouteMeta{RouteID: "magpie", BaseURL: "http://127.0.0.1:3425", ProviderModelID: modelKey}}
 	}
-	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, route)
-	coord.SetCaptainConfig("http://127.0.0.1:8618", nil)
-	issuer := &recordingIssuer{}
-	coord.SetTurnTokenIssuer(issuer) // the helper authenticates with the turn's own token
-
-	var seen []turn.PushIdentityInput
-	useApp := true
-	coord.SetPushIdentitySource(func(_ context.Context, in turn.PushIdentityInput) turn.PushIdentity {
-		seen = append(seen, in)
-		return turn.PushIdentity{Repo: "acme/api", UseApp: useApp, BotName: "app[bot]", BotEmail: "9+app[bot]@users.noreply.github.com",
-			CoAuthor: "alice <7+alice@users.noreply.github.com>"}
+	f.coord = turn.NewCoordinator(f.store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, route)
+	f.coord.SetCaptainConfig("http://127.0.0.1:8618", nil)
+	if withTokens {
+		f.coord.SetTurnTokenIssuer(f.issuer)
+	}
+	f.coord.SetPushIdentitySource(func(_ context.Context, in turn.PushIdentityInput) turn.PushIdentity {
+		f.seen = append(f.seen, in)
+		return *answer
 	})
-	run := func(threadID string, in turn.StartTurnInput) harness.TurnRequest {
-		t.Helper()
-		captured = harness.TurnRequest{}
-		if _, err := coord.StartTurn(context.Background(), threadID, in); err != nil {
-			t.Fatalf("StartTurn %s: %v", threadID, err)
-		}
-		if err := coord.WaitThreadIdle(context.Background(), threadID); err != nil {
-			t.Fatalf("WaitThreadIdle %s: %v", threadID, err)
-		}
-		return captured
-	}
+	return f
+}
 
-	req := run(crew.ID, turn.StartTurnInput{Message: "ship it", UserID: "u-owner"})
-	if req.ExtraEnv[turn.GitIdentityEnv] != turn.GitIdentityApp || req.ExtraEnv["GIT_AUTHOR_NAME"] != "app[bot]" ||
-		!strings.Contains(req.ExtraEnv["GIT_CONFIG_PARAMETERS"], "credential.https://github.com/acme/api.git.helper=!ton git-credential") {
-		t.Fatalf("app push env missing: %+v", req.ExtraEnv)
+func (f *identityLaunch) run(id string, th protocol.Thread, in turn.StartTurnInput) harness.TurnRequest {
+	f.t.Helper()
+	th.ID, th.WorkspaceID, th.ProjectID, th.TargetID, th.Cwd = id, "default", "proj-1", "box", "/home/dev/repo"
+	th.Harness, th.ModelKey, th.RouteID, th.Status = protocol.HarnessClaudeCode, "auto/claude-opus-5-5", "magpie", protocol.ThreadStatusIdle
+	f.store.threads[id] = th
+	f.captured = harness.TurnRequest{}
+	if _, err := f.coord.StartTurn(context.Background(), id, in); err != nil {
+		f.t.Fatal(err)
 	}
-	if !strings.Contains(req.SystemInstructions, "## GitHub identity") || !strings.Contains(req.SystemInstructions, "Co-authored-by: alice <7+alice@users.noreply.github.com>") ||
-		!strings.Contains(req.SystemInstructions, turn.CommitCoAuthorTrailer) {
-		t.Fatalf("brief note missing: %q", req.SystemInstructions)
+	if err := f.coord.WaitThreadIdle(context.Background(), id); err != nil {
+		f.t.Fatal(err)
 	}
-	if len(seen) != 1 || seen[0].ActingUserID != "u-owner" || seen[0].Unattended || seen[0].Target.ID != "ssh-devbox" {
-		t.Fatalf("resolver input = %+v", seen)
+	return f.captured
+}
+
+// The launch asks for the turn's person, and on a shared computer hands the helper this turn's
+// own token, which ends with the turn.
+func TestLaunchUsesThePersonsIdentity(t *testing.T) {
+	answer := &turn.PushIdentity{Computer: turn.GitSharedComputer, RepoURL: "https://github.com/acme/api.git",
+		AuthorName: "ada-gh", AuthorEmail: "201+ada-gh@users.noreply.github.com", Account: "@ada-gh on github.com"}
+	f := newIdentityLaunch(t, answer, true)
+	f.store.threads["cap"] = protocol.Thread{ID: "cap", WorkspaceID: "default", IsCaptain: true, CreatedByUserID: "ada"}
+
+	req := f.run("crew", protocol.Thread{CaptainID: "cap", CreatedByUserID: "bob"}, turn.StartTurnInput{Message: "go", UserID: "bob"})
+	if len(f.seen) != 1 || f.seen[0].PersonID != "ada" || f.seen[0].Target.ID != "box" {
+		t.Fatalf("asked for %+v, want the captain's owner", f.seen)
 	}
-	// The helper's token is this turn's own (issued for it even though this target's CLI gets
-	// none) and is revoked when the turn ends.
 	helper := req.ExtraEnv[turn.GitCredentialTokenEnv]
-	if helper == "" || helper != "ton_tt_"+req.TurnID {
-		t.Fatalf("helper token = %q (turn %s)", helper, req.TurnID)
+	if req.ExtraEnv["GIT_AUTHOR_NAME"] != "ada-gh" || helper != "ton_tt_"+req.TurnID ||
+		!strings.Contains(req.ExtraEnv["GIT_CONFIG_PARAMETERS"], "credential.https://github.com/acme/api.git.helper=!ton git-credential") {
+		t.Errorf("env = %+v", req.ExtraEnv)
 	}
-	issuer.mu.Lock()
-	revoked := strings.Join(issuer.revoked, ",")
-	issuer.mu.Unlock()
+	if !strings.Contains(req.SystemInstructions, "ada-gh <201+ada-gh@users.noreply.github.com>") || !strings.Contains(req.SystemInstructions, turn.CommitCoAuthorTrailer) {
+		t.Error("the brief must name the author and keep the Ton618 co-author line")
+	}
+	f.issuer.mu.Lock()
+	revoked := strings.Join(f.issuer.revoked, ",")
+	f.issuer.mu.Unlock()
 	if !strings.Contains(revoked, helper) {
-		t.Fatalf("helper token not revoked at turn end: %q", revoked)
+		t.Errorf("the helper's token outlives the turn: revoked %q", revoked)
 	}
 
-	// An automation's turn is unattended.
-	run(crew.ID, turn.StartTurnInput{Message: "nightly", Source: &protocol.MessageSource{Kind: protocol.MessageSourceAutomation}})
-	if len(seen) != 2 || !seen[1].Unattended {
-		t.Fatalf("automation turn must be unattended: %+v", seen)
+	*answer = turn.PushIdentity{} // the person's own computer
+	req = f.run("own", protocol.Thread{CreatedByUserID: "ada"}, turn.StartTurnInput{Message: "go", UserID: "ada"})
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_CONFIG_PARAMETERS", "GIT_SSH_COMMAND", "GH_CONFIG_DIR", turn.GitIdentityEnv, turn.GitCredentialTokenEnv} {
+		if v, ok := req.ExtraEnv[k]; ok {
+			t.Errorf("own computer: %s = %q", k, v)
+		}
 	}
-
-	// Device git: nothing changes in the environment or the brief.
-	useApp = false
-	req = run(crew.ID, turn.StartTurnInput{Message: "again", UserID: "u-owner"})
-	if _, ok := req.ExtraEnv[turn.GitIdentityEnv]; ok || req.ExtraEnv["GIT_CONFIG_PARAMETERS"] != "" || req.ExtraEnv[turn.GitCredentialTokenEnv] != "" ||
-		strings.Contains(req.SystemInstructions, "## GitHub identity") {
-		t.Fatalf("device identity must not touch git: %+v", req.ExtraEnv)
-	}
-
-	// A read-only side thread never asks (it must not push at all).
-	useApp = true
-	side := crew
-	side.ID, side.ParentThreadID, side.CaptainID = "side-1", crew.ID, ""
-	store.threads[side.ID] = side
-	n := len(seen)
-	req = run(side.ID, turn.StartTurnInput{Message: "look", UserID: "u-owner"})
-	if len(seen) != n || req.ExtraEnv["GIT_CONFIG_PARAMETERS"] != "" {
-		t.Fatalf("side thread got push identity: %+v", req.ExtraEnv)
+	if !strings.Contains(req.SystemInstructions, turn.CommitCoAuthorTrailer) {
+		t.Error("own computer: the co-author line is missing")
 	}
 }
 
-// Without a token issuer the helper can't authenticate: Automatic keeps the device's git login
-// (no helper is configured), a required App keeps the helper so the push fails visibly.
-func TestCoordinatorAppPushNeedsATurnToken(t *testing.T) {
-	store := newMemStore()
-	store.targets["ssh-devbox"] = protocol.ExecutionTarget{ID: "ssh-devbox", NodeID: "local-node", Name: "Devbox",
-		Kind: protocol.TargetKindSSH, Status: protocol.TargetStatusOnline, DefaultCwd: "/home/dev"}
-	store.threads["crew-2"] = protocol.Thread{ID: "crew-2", WorkspaceID: "default", ProjectID: "proj-1", TargetID: "ssh-devbox", Cwd: "/home/dev/repo",
-		Harness: protocol.HarnessClaudeCode, ModelKey: "auto/claude-opus-5-5", RouteID: "magpie", Status: protocol.ThreadStatusIdle, CreatedByUserID: "u-owner"}
-	var captured harness.TurnRequest
-	reg := harness.NewRegistry(nil)
-	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
-		captured = req
-		return &harness.TurnOutcome{FinalText: "ok"}, nil
-	}})
-	route := func(_ context.Context, _, _, modelKey string) turn.RouteInfo {
-		return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: harness.RouteMeta{RouteID: "magpie", BaseURL: "http://127.0.0.1:3425", ProviderModelID: modelKey}}
-	}
-	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, route)
-	coord.SetCaptainConfig("http://127.0.0.1:8618", nil)
-	required := false
-	coord.SetPushIdentitySource(func(context.Context, turn.PushIdentityInput) turn.PushIdentity {
-		return turn.PushIdentity{Repo: "acme/api", UseApp: true, Required: required}
-	})
-	for _, req := range []bool{false, true} {
-		required = req
-		captured = harness.TurnRequest{}
-		if _, err := coord.StartTurn(context.Background(), "crew-2", turn.StartTurnInput{Message: "go", UserID: "u-owner"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := coord.WaitThreadIdle(context.Background(), "crew-2"); err != nil {
-			t.Fatal(err)
-		}
-		hasHelper := strings.Contains(captured.ExtraEnv["GIT_CONFIG_PARAMETERS"], "git-credential")
-		if hasHelper != req || captured.ExtraEnv[turn.GitCredentialTokenEnv] != "" {
-			t.Fatalf("required=%v: helper=%v env=%+v", req, hasHelper, captured.ExtraEnv)
-		}
+// Without a token the helper can't authenticate, so a push fails visibly. The computer's own login
+// still never answers for the person.
+func TestSharedComputerWithoutATurnTokenKeepsTheHelper(t *testing.T) {
+	f := newIdentityLaunch(t, &turn.PushIdentity{Computer: turn.GitSharedComputer, RepoURL: "https://github.com/acme/api.git"}, false)
+	req := f.run("th", protocol.Thread{CreatedByUserID: "ada"}, turn.StartTurnInput{Message: "go", UserID: "ada"})
+	if !strings.Contains(req.ExtraEnv["GIT_CONFIG_PARAMETERS"], "'credential.helper='") || req.ExtraEnv[turn.GitCredentialTokenEnv] != "" {
+		t.Errorf("env = %+v", req.ExtraEnv)
 	}
 }

@@ -6,46 +6,49 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-// PushIdentity is how a turn's agent pushes to and opens pull requests on its project's GitHub
-// repository (TON-348), decided by the API server from the workspace's PR identity setting.
+// PushIdentity is how a turn's agent uses git and opens pull requests (TON-371), decided by the
+// API server from the turn's GitPerson and the computer it runs on.
 type PushIdentity struct {
-	// Repo is the thread's project repository ("owner/name"); "" = not a GitHub repository.
-	Repo string
-	// UseApp: git pushes through `ton git-credential` (a short-lived App installation token for
-	// Repo only) and commits are authored by the App's bot.
-	UseApp bool
-	// HostFallback: when the App can't serve the repository, `ton prs create` may fall back to the
-	// host's gh login. Only the owner's own personal runtime, driven by the owner, gets it.
-	HostFallback bool
-	// BotName / BotEmail: the App bot's git identity (empty when unknown; git keeps its own).
-	BotName, BotEmail string
-	// CoAuthor: the triggering human's linked GitHub identity as a trailer value
-	// ("login <id+login@users.noreply.github.com>"); empty when they never linked GitHub.
-	CoAuthor string
-	// Required: the workspace insists on the App ("app"), so the helper is set even when the
-	// runtime's CLI can't be confirmed; Automatic keeps the device's git login in that case.
-	Required bool
-	// HelperToken is the turn's own token the helper authenticates with (the credential endpoint
-	// accepts nothing else, in every auth mode). Set at launch by withHelperToken.
+	// Computer says whose git setup the turn finds there.
+	Computer GitComputer
+	// RepoURL is the project repository's https address ("" = the project has none), and SSHURLs
+	// its ssh spellings.
+	RepoURL string
+	SSHURLs []string
+	// AuthorName, AuthorEmail: the person's commit identity, for computers that aren't theirs.
+	AuthorName, AuthorEmail string
+	// Account is how the agent names the identity ("@ada on GitHub"), "" when nothing is connected.
+	Account string
+	// HelperToken is the turn's own token that `ton git-credential` authenticates with. Set at
+	// launch by withHelperToken.
 	HelperToken string
 }
 
+// GitComputer is whose computer a turn runs on, as far as git is concerned.
+type GitComputer string
+
+const (
+	// GitOwnComputer: the person's own. Its git config, login, author and signing stay as they are.
+	GitOwnComputer GitComputer = ""
+	// GitSharedComputer: someone else's logins may be on it, and they never answer for the person.
+	GitSharedComputer GitComputer = "shared"
+	// GitCloudComputer: no logins; the sandbox's credential helper asks the server.
+	GitCloudComputer GitComputer = "cloud"
+)
+
 // PushIdentityInput is what the server needs to decide a turn's push identity.
 type PushIdentityInput struct {
-	Thread       protocol.Thread
-	Target       protocol.ExecutionTarget
-	ActingUserID string
-	// Unattended: no person sent this message (automation, timer, flow, crew wake, outcome).
-	Unattended bool
+	Thread   protocol.Thread
+	Target   protocol.ExecutionTarget
+	PersonID string // GitPerson
 }
 
-// PushIdentitySource decides a turn's push identity (nil = device git, as before TON-348).
+// PushIdentitySource decides a turn's push identity (nil = the computer's own git).
 type PushIdentitySource func(ctx context.Context, in PushIdentityInput) PushIdentity
 
-// SetPushIdentitySource wires the server's PR identity resolver.
+// SetPushIdentitySource wires the server's identity resolver.
 func (c *Coordinator) SetPushIdentitySource(fn PushIdentitySource) {
 	c.cfgMu.Lock()
 	c.pushIdentity = fn
@@ -56,44 +59,18 @@ func (c *Coordinator) pushIdentityFor(ctx context.Context, in PushIdentityInput)
 	c.cfgMu.RLock()
 	fn := c.pushIdentity
 	c.cfgMu.RUnlock()
-	if fn == nil || strings.TrimSpace(in.Thread.ProjectID) == "" {
+	if fn == nil {
 		return PushIdentity{}
 	}
 	return fn(ctx, in)
 }
 
-// confirmHelper keeps an Automatic-mode turn on the device's own git login when the runtime's
-// `ton` can't serve as the credential helper (an older CLI): switching it would break a push
-// that works today. A required App identity keeps the helper either way.
-func (c *Coordinator) confirmHelper(ctx context.Context, id PushIdentity, targetID string, execTarget target.ExecutionTarget, env map[string]string) PushIdentity {
-	if !id.UseApp || id.Required || c.gitCredProbe.available(ctx, targetID, execTarget, env) {
-		return id
-	}
-	return PushIdentity{Repo: id.Repo}
-}
-
-// unattendedSource reports whether a turn's message came from no person (TON-348: unattended
-// runs never use host credentials).
-func unattendedSource(src *protocol.MessageSource) bool {
-	if src == nil {
-		return false
-	}
-	switch src.Kind {
-	case protocol.MessageSourceAutomation, protocol.MessageSourceTimer, protocol.MessageSourceFlow,
-		protocol.MessageSourceCrewUpdate, protocol.MessageSourceOutcome, protocol.MessageSourceThread:
-		return true
-	}
-	return false
-}
-
-// withHelperToken gives the App helper the turn's own token (TON-348 review M2: the credential
-// endpoint accepts only a turn token, in every auth mode). A turn whose CLI already
-// authenticates with a turn token reuses it. A local launch, whose CLI otherwise uses the
-// owner's local secret, gets one for the helper only, revoked when the turn ends. Without a
-// token issuer the helper can't authenticate: Automatic keeps the device's git login, and a
-// required App keeps the helper (the push then fails visibly instead of borrowing a login).
+// withHelperToken gives the credential helper the turn's own token: the endpoint accepts nothing
+// else, in every auth mode. A turn whose CLI already has a turn token reuses it; otherwise one is
+// issued for the helper only and revoked when the turn ends. Without a token issuer a push fails
+// visibly instead of borrowing the computer's login.
 func withHelperToken(id PushIdentity, res *turnResources, issue func(routeID, routeKind string) (string, error), tokens TurnTokenIssuer) PushIdentity {
-	if !id.UseApp {
+	if id.Computer != GitSharedComputer || id.RepoURL == "" {
 		return id
 	}
 	if res != nil && res.token != "" {
@@ -104,27 +81,27 @@ func withHelperToken(id PushIdentity, res *turnResources, issue func(routeID, ro
 		if tok, err := issue("", ""); err == nil && tok != "" {
 			res.addCleanup(func(ctx context.Context) { tokens.RevokeTurnToken(ctx, tok) })
 			id.HelperToken = tok
-			return id
 		}
 	}
-	if id.Required {
-		return id
-	}
-	return PushIdentity{Repo: id.Repo}
+	return id
 }
 
-// Env values `ton prs create` reads to know how this turn pushes.
+// Env values `ton prs create` and `ton git-credential` read.
 const (
-	GitIdentityEnv       = "TON618_GIT_IDENTITY" // "app" | "app+host" (unset = device git)
-	GitIdentityApp       = "app"
-	GitIdentityAppOrHost = "app+host"
+	GitIdentityEnv = "TON618_GIT_IDENTITY"
+	// GitIdentityApp: open pull requests through the server only, never with this computer's gh
+	// login. The value is what CLIs from before TON-371 know.
+	GitIdentityApp = "app"
 	// GitCredentialTokenEnv carries the turn token `ton git-credential` sends (a ton618 turn
-	// token, never a GitHub token).
+	// token, never a Git host's).
 	GitCredentialTokenEnv = "TON618_GIT_CREDENTIAL_TOKEN"
 )
 
 // GitCredentialHelperCommand is the git credential helper the turn configures for its repo.
 const GitCredentialHelperCommand = "!ton git-credential"
+
+// noSSHLogin is an ssh that finds none of the computer's keys, agents or configuration.
+const noSSHLogin = "ssh -F /dev/null -o IdentityFile=/dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes"
 
 // gitConfigParam quotes one `key=value` for GIT_CONFIG_PARAMETERS (git's sq_quote: single
 // quotes, an embedded ' becomes '\”).
@@ -132,34 +109,39 @@ func gitConfigParam(kv string) string {
 	return "'" + strings.ReplaceAll(kv, "'", `'\''`) + "'"
 }
 
-// appPushEnv is the environment that sends the repository's git traffic through the App:
-//   - a credential helper for https://github.com/<repo> (with and without .git) that first
-//     resets the helper chain (so a host osxkeychain/manager/gh helper neither answers nor
-//     stores the token) and then runs `ton git-credential`; other repositories and hosts keep
-//     the host's helpers untouched;
-//   - useHttpPath for those URLs so the helper learns which repository git asks for;
-//   - pushInsteadOf for the SSH spellings of the same repository, so a checkout whose origin is
-//     git@github.com:<repo> pushes over https through the helper (fetches stay on SSH);
-//   - the App bot as author and committer (when known).
+// gitEnv is the environment that makes git act as the person:
+//   - on their own computer, nothing: it already does;
+//   - in the cloud, their commit identity;
+//   - on a shared computer, also: no saved git login, ssh key, gh login or signing key of that
+//     computer applies, and the project's repository (also through its ssh spellings) asks
+//     `ton git-credential` for a token at every operation.
 //
 // existing is the GIT_CONFIG_PARAMETERS already in the environment (kept, ours appended).
-func appPushEnv(id PushIdentity, existing string) map[string]string {
+func gitEnv(id PushIdentity, existing string) map[string]string {
 	out := map[string]string{}
-	repo := strings.TrimSpace(id.Repo)
-	if !id.UseApp || repo == "" {
+	if id.Computer == GitOwnComputer {
 		return out
 	}
-	base := "https://github.com/" + repo
-	var params []string
-	for _, u := range []string{base + ".git", base} {
-		params = append(params,
-			gitConfigParam("credential."+u+".helper="),
-			gitConfigParam("credential."+u+".helper="+GitCredentialHelperCommand),
-			gitConfigParam("credential."+u+".useHttpPath=true"),
-		)
+	if id.AuthorName != "" && id.AuthorEmail != "" {
+		out["GIT_AUTHOR_NAME"], out["GIT_AUTHOR_EMAIL"] = id.AuthorName, id.AuthorEmail
+		out["GIT_COMMITTER_NAME"], out["GIT_COMMITTER_EMAIL"] = id.AuthorName, id.AuthorEmail
 	}
-	for _, ssh := range []string{"git@github.com:" + repo + ".git", "git@github.com:" + repo, "ssh://git@github.com/" + repo + ".git", "ssh://git@github.com/" + repo} {
-		params = append(params, gitConfigParam("url."+base+".git.pushInsteadOf="+ssh))
+	out[GitIdentityEnv] = GitIdentityApp
+	if id.Computer == GitCloudComputer {
+		return out
+	}
+	params := []string{gitConfigParam("credential.helper="), gitConfigParam("commit.gpgsign=false"), gitConfigParam("tag.gpgsign=false")}
+	if id.RepoURL != "" {
+		for _, u := range []string{id.RepoURL, strings.TrimSuffix(id.RepoURL, ".git")} {
+			params = append(params,
+				gitConfigParam("credential."+u+".helper="),
+				gitConfigParam("credential."+u+".helper="+GitCredentialHelperCommand),
+				gitConfigParam("credential."+u+".useHttpPath=true"),
+			)
+		}
+		for _, ssh := range id.SSHURLs {
+			params = append(params, gitConfigParam("url."+id.RepoURL+".insteadOf="+ssh))
+		}
 	}
 	joined := strings.Join(params, " ")
 	if e := strings.TrimSpace(existing); e != "" {
@@ -167,35 +149,30 @@ func appPushEnv(id PushIdentity, existing string) map[string]string {
 	}
 	out["GIT_CONFIG_PARAMETERS"] = joined
 	out["GIT_TERMINAL_PROMPT"] = "0"
-	if id.BotName != "" && id.BotEmail != "" {
-		out["GIT_AUTHOR_NAME"], out["GIT_AUTHOR_EMAIL"] = id.BotName, id.BotEmail
-		out["GIT_COMMITTER_NAME"], out["GIT_COMMITTER_EMAIL"] = id.BotName, id.BotEmail
-	}
+	out["GIT_SSH_COMMAND"] = noSSHLogin
+	out["GH_CONFIG_DIR"], out["GH_TOKEN"], out["GITHUB_TOKEN"] = "/nonexistent/ton618-no-gh-login", "", ""
 	if id.HelperToken != "" {
 		out[GitCredentialTokenEnv] = id.HelperToken
-	}
-	out[GitIdentityEnv] = GitIdentityApp
-	if id.HostFallback {
-		out[GitIdentityEnv] = GitIdentityAppOrHost
 	}
 	return out
 }
 
-// PushIdentityNote tells the agent how this turn pushes (appended to the commit attribution
-// note). Device-git turns get nothing new.
+// PushIdentityNote tells the agent whose identity it uses (appended to the commit attribution
+// note).
 func PushIdentityNote(id PushIdentity) string {
-	if !id.UseApp {
-		return ""
+	const say = " Before your first commit in this thread, say in one short line which identity you commit as."
+	if id.Computer == GitOwnComputer {
+		return "## Git identity\nThis is the person's own computer: commits, signing and pushes use its git config and login. Never change them." + say
 	}
 	var sb strings.Builder
-	sb.WriteString("## GitHub identity\n")
-	who := "the workspace GitHub App"
-	if id.BotName != "" {
-		who += " (`" + id.BotName + "`)"
+	sb.WriteString("## Git identity\n")
+	if id.AuthorName != "" {
+		sb.WriteString(fmt.Sprintf("Commits are authored by %s <%s>, the person this turn works for.", id.AuthorName, id.AuthorEmail))
 	}
-	sb.WriteString(fmt.Sprintf("Pushes and pull requests for `%s` go through %s: plain `git push` and `ton prs create` already authenticate with a short-lived token scoped to this repository. Never run `gh auth login`, ask for a personal token, or change git credential settings; open PRs with `ton prs create`.", id.Repo, who))
-	if id.CoAuthor != "" {
-		sb.WriteString(fmt.Sprintf("\nAlso end commit messages with `Co-authored-by: %s` (the person this turn works for).", id.CoAuthor))
+	if id.RepoURL != "" && id.Account != "" {
+		sb.WriteString(fmt.Sprintf(" Pushes and pull requests go out as %s: plain `git push` and `ton prs create` already authenticate, for this repository only.", id.Account))
+		sb.WriteString(" GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push.")
 	}
+	sb.WriteString(" Never run `gh auth login`, ask for a token, or change git credential or identity settings." + say)
 	return sb.String()
 }

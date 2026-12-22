@@ -90,6 +90,9 @@ func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAcce
 func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitAccess) (gitAccess, error) {
 	if s.github == nil || s.db == nil || !s.github.Configured(ctx) {
 		out.State = gitAccessNotConfigured
+		if s.publicOnHost(ctx, s.gitHostRegistry(), out.Ref) {
+			out.State = gitAccessPublic
+		}
 		return out, nil
 	}
 	repo := out.Ref.RepoPath

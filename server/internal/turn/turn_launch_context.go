@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -356,17 +357,11 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 		// The `ton` CLI authenticates with the turn token (threads and read access only).
 		extraEnv["TON618_TOKEN"] = res.token
 	}
-	// TON-348: in App mode, the project repository's pushes go through `ton git-credential`
-	// (a short-lived App token for that repository only) and commits carry the App's bot.
-	var pushID PushIdentity
-	if !readOnly {
-		pushID = c.pushIdentityFor(ctx, PushIdentityInput{Thread: thread, Target: tgtCfg, ActingUserID: rc.actingUserID,
-			Unattended: input.AutoWake || unattendedSource(input.Source) || (input.UserID == "" && input.Source != nil)})
-		pushID = c.confirmHelper(ctx, pushID, tgtCfg.ID, execTarget, extraEnv)
-		pushID = withHelperToken(pushID, res, rc.issueTurnTok, tokens)
-		for k, v := range appPushEnv(pushID, extraEnv["GIT_CONFIG_PARAMETERS"]) {
-			extraEnv[k] = v
-		}
+	// Git acts as the turn's person (TON-371). A side thread is read-only but reads as them too.
+	pushID := c.pushIdentityFor(ctx, PushIdentityInput{Thread: thread, Target: l.gitTarget, PersonID: gitperson.From(ctx)})
+	pushID = withHelperToken(pushID, res, rc.issueTurnTok, tokens)
+	for k, v := range gitEnv(pushID, extraEnv["GIT_CONFIG_PARAMETERS"]) {
+		extraEnv[k] = v
 	}
 
 	// Inject concise workspace CLI brief into non-Captain threads, and full Captain supervision brief into Captains.

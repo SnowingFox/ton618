@@ -193,8 +193,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if slug := githubapp.RepoSlugFromURL(repoURL); slug != "" {
-			if s.appRepoReady(ctx, wsID, slug) {
-				if info, err := s.github.RepoInfo(ctx, wsID, slug); err == nil {
+			access, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: wsID, PersonID: s.requestGitPerson(r), RepoURL: repoURL})
+			switch {
+			case err == nil && access.usable():
+				if info, err := s.github.RepoInfo(ctx, access.Token, slug); err == nil {
 					// Preserve explicit SSH URLs for device checkouts when clone:false (L1).
 					if in.Clone || strings.HasPrefix(strings.ToLower(repoURL), "https://") {
 						repoURL = "https://github.com/" + info.FullName + ".git"
@@ -203,9 +205,12 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 						defaultBranch = info.DefaultBranch
 					}
 				}
-			} else if in.Clone && s.github != nil && s.github.Configured(ctx) {
-				writeError(w, http.StatusConflict, "github_app_missing",
-					"The ton618 GitHub App doesn't cover "+slug+" yet. Connect GitHub, or add the repository to the installation.")
+			case err != nil && in.Clone:
+				writeError(w, http.StatusBadGateway, "github_error", "GitHub didn't answer; try again")
+				return
+			case in.Clone && access.State != gitAccessNotConfigured:
+				msg, _ := s.gitAccessHelp(ctx, access)
+				writeError(w, http.StatusConflict, "github_app_missing", msg)
 				return
 			}
 		} else {
@@ -213,8 +218,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			// git over HTTPS + sealed tokens, or on devices with the user's own credentials.
 			authCtx := githost.AuthContext{
 				WorkspaceID:          wsID,
-				ProjectCreatorUserID: s.callerUserID(r),
-				ActingUserID:         s.callerUserID(r),
+				ActingUserID:         s.requestGitPerson(r),
 				AllowAnonymous:       true,
 			}
 			ref, prov, rerr := s.gitHostRegistry().Resolve(ctx, repoURL, authCtx)
@@ -254,8 +258,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var execTarget target.ExecutionTarget
+	var tgtForClone protocol.ExecutionTarget
 	if !cloud {
 		tgtCfg, err := s.db.GetTarget(ctx, targetID)
+		tgtForClone = tgtCfg
 		// TON-114: canAccessTarget keeps the Local Machine exemption in local mode only; in jwt
 		// mode it is the server host and belongs to the server's own workspace.
 		if err != nil || !s.canAccessTarget(ctx, auth.FromContext(ctx), tgtCfg) {
@@ -302,12 +308,8 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline. Add the project on a cloud machine instead, or reconnect the device.")
 				return
 			}
-			// The App's one-shot token first (GitHub), then a user's sealed token (GitLab /
-			// self-hosted HTTPS); repositories neither covers clone with the device's own credentials.
-			clonedPath, viaToken, err := s.cloneWithHostToken(ctx, execTarget, wsID, s.callerUserID(r), repoURL, cwd, defaultBranch)
-			if !viaToken {
-				clonedPath, err = target.CloneRepo(ctx, execTarget, repoURL, cwd, defaultBranch)
-			}
+			// As the person who asks: their account, and on their own computer its git login.
+			clonedPath, err := s.cloneAsPerson(ctx, execTarget, tgtForClone, wsID, s.requestGitPerson(r), repoURL, cwd, defaultBranch)
 			if err != nil {
 				writeError(w, http.StatusBadGateway, "clone_failed", err.Error())
 				return
@@ -375,7 +377,6 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Cwd:                  cwd,
 		RepoURL:              repoURL,
 		CreatedByUserID:      s.callerUserID(r),
-		ShareCreatorGitToken: in.ShareCreatorGitToken,
 		DefaultBranch:        defaultBranch,
 		DefaultHarness:  in.DefaultHarness,
 		DefaultModelKey: strings.TrimSpace(in.DefaultModelKey),
@@ -553,16 +554,6 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Archived != nil {
 		existing.Archived = *in.Archived
-	}
-	if in.ShareCreatorGitToken != nil && *in.ShareCreatorGitToken != existing.ShareCreatorGitToken {
-		callerUID := s.callerUserID(r)
-		isCreator := existing.CreatedByUserID != "" && callerUID == existing.CreatedByUserID
-		if s.cfg.AuthMode == "jwt" && !isCreator {
-			writeError(w, http.StatusForbidden, "forbidden", "only the project creator can change creator git token sharing")
-			return
-		}
-		existing.ShareCreatorGitToken = *in.ShareCreatorGitToken
-		s.forgetWorkspaceHostPRCache(existing.WorkspaceID)
 	}
 	if projectSharedConfigChanged(before, existing) && !s.requireWorkspaceConfigAdmin(w, r) {
 		return

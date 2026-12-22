@@ -209,11 +209,11 @@ func TestCloudSnapshotsGitKeyed(t *testing.T) {
 	if again, _ := store.EnsureCloudSnapshot(ctx, "snp_other"+suffix, db.DefaultWorkspaceID, repo, "main", true); again.ID != main.ID {
 		t.Fatal("ensure must return the existing row for the key")
 	}
-	row, queued, err := store.QueueCloudSnapshotBuild(ctx, main.ID, projects[0], protocol.CloudTriggerFirstUse)
+	row, queued, err := store.QueueCloudSnapshotBuild(ctx, main.ID, projects[0], protocol.CloudTriggerFirstUse, "ada")
 	if err != nil || !queued || row.Status != "queued" {
 		t.Fatalf("queue: %+v %v %v", row, queued, err)
 	}
-	if _, queued, _ := store.QueueCloudSnapshotBuild(ctx, main.ID, projects[1], protocol.CloudTriggerManual); queued {
+	if _, queued, _ := store.QueueCloudSnapshotBuild(ctx, main.ID, projects[1], protocol.CloudTriggerManual, ""); queued {
 		t.Fatal("second queue while queued must not report queued")
 	}
 	if ok, err := store.StartCloudSnapshotBuild(ctx, main.ID, "sbx_build1", time.Now()); err != nil || !ok {
@@ -222,7 +222,7 @@ func TestCloudSnapshotsGitKeyed(t *testing.T) {
 	if again, _ := store.StartCloudSnapshotBuild(ctx, main.ID, "sbx_build2", time.Now()); again {
 		t.Fatal("start must be single-flight")
 	}
-	if _, queued, _ := store.QueueCloudSnapshotBuild(ctx, main.ID, projects[0], protocol.CloudTriggerLockfile); queued {
+	if _, queued, _ := store.QueueCloudSnapshotBuild(ctx, main.ID, projects[0], protocol.CloudTriggerLockfile, ""); queued {
 		t.Fatal("queue while building must not report queued")
 	}
 	pending, err := store.FinishCloudSnapshotBuild(ctx, main.ID, db.CloudSnapshotResult{OK: true, Provider: "e2b", ServiceID: "svc_a", SnapshotRef: "ref-1",
@@ -244,7 +244,7 @@ func TestCloudSnapshotsGitKeyed(t *testing.T) {
 		t.Fatalf("after second build: %+v", row)
 	}
 	// A failed build keeps the previous snapshot.
-	_, _, _ = store.QueueCloudSnapshotBuild(ctx, main.ID, projects[0], protocol.CloudTriggerManual)
+	_, _, _ = store.QueueCloudSnapshotBuild(ctx, main.ID, projects[0], protocol.CloudTriggerManual, "")
 	_, _ = store.StartCloudSnapshotBuild(ctx, main.ID, "sbx_build4", time.Now())
 	if _, err := store.FinishCloudSnapshotBuild(ctx, main.ID, db.CloudSnapshotResult{OK: false, Error: "initialize failed", FinishedAt: time.Now()}); err != nil {
 		t.Fatalf("finish failed: %v", err)

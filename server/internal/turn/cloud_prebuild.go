@@ -164,8 +164,7 @@ func (r cloudSetupRunner) RunSetup(ctx context.Context, st *sandbox.Started, job
 	path := co.path
 	if err != nil {
 		// The same one-line reason a thread's clone gives ("repository not found", "no access").
-		auth := c.cloneAuth(ctx, job.WorkspaceID, proj.RepoURL)
-		line, _ := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, auth, true)
+		line, _ := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, true)
 		logf(err.Error())
 		job.Report(protocol.SnapshotStepClone, protocol.CheckoutStepError, withRetryNote(line, co.retried))
 		return sandbox.SetupResult{}, fmt.Errorf("clone: %s", line)

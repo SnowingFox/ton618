@@ -142,8 +142,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		path := co.path
 		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path, "retried": co.retried})
 		if err != nil {
-			auth := c.cloneAuth(ctx, owner.WorkspaceID, proj.RepoURL)
-			line, _ := describeCheckoutError(repoName, proj.RepoURL, err, auth, true)
+			line, _ := describeCheckoutError(repoName, proj.RepoURL, err, true)
 			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, withRetryNote(line, co.retried), "", "")
 			return errors.New(line)
 		}

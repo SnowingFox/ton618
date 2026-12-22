@@ -27,7 +27,7 @@ func readySnapshot(t *testing.T, store *db.DB, ws, repo, branch, svc, ref, repla
 		t.Fatal(err)
 	}
 	finish := func(r string) {
-		if _, _, err := store.QueueCloudSnapshotBuild(ctx, row.ID, "", protocol.CloudTriggerManual); err != nil {
+		if _, _, err := store.QueueCloudSnapshotBuild(ctx, row.ID, "", protocol.CloudTriggerManual, ""); err != nil {
 			t.Fatal(err)
 		}
 		if ok, err := store.StartCloudSnapshotBuild(ctx, row.ID, "", time.Now()); err != nil || !ok {

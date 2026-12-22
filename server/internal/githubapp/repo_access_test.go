@@ -193,3 +193,20 @@ func TestPersonalInstallationsArePerPerson(t *testing.T) {
 		t.Errorf("listing one person's installations stored %d for the workspace (%v)", len(rows), err)
 	}
 }
+
+// Access taken away on GitHub is noticed although the token handed out before is still alive.
+func TestLostAccessIsNoticed(t *testing.T) {
+	f := newPersonalFixture(t)
+	ada, _, _ := f.members()
+	now := time.Now().UTC()
+	p := githubapp.New(githubapp.Options{DB: f.store, Secrets: mustBox(t), APIBaseURL: f.url, WebBaseURL: f.url, Now: func() time.Time { return now },
+		App: &githubapp.StaticApp{AppID: 1, Slug: "stub-app", ClientID: f.gh.ClientID, ClientSecret: f.gh.ClientSecret, PrivateKeyPEM: f.pem}})
+	if _, _, err := p.ScopedUserToken(f.ctx, f.ws, ada, "acme/api", false); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.SetRepo(githubstub.Repo{FullName: "acme/api", Private: true, Access: map[string]githubstub.Perm{"bob": githubstub.Read}})
+	now = now.Add(6 * time.Minute)
+	if _, _, err := p.ScopedUserToken(f.ctx, f.ws, ada, "acme/api", false); !errors.Is(err, githubapp.ErrRepoUnreachable) {
+		t.Errorf("ada lost access: %v", err)
+	}
+}

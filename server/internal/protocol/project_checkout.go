@@ -246,10 +246,13 @@ type ThreadCheckoutStatus struct {
 	// Step is the current sub-step ("Receiving objects", "Creating worktree", ...).
 	Step string `json:"step,omitempty"`
 	// Percent is git's own progress (0-100), when it reports any.
-	Percent   *int           `json:"percent,omitempty"`
-	Path      string         `json:"path,omitempty"`
-	Error     string         `json:"error,omitempty"`
-	Fix       string         `json:"fix,omitempty"`
+	Percent *int   `json:"percent,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Fix     string `json:"fix,omitempty"`
+	// FixUserID: whose Git account Fix is about (TON-371). Only that person can connect it;
+	// everybody else sees the text without the button.
+	FixUserID string         `json:"fixUserId,omitempty"`
 	StartedAt string         `json:"startedAt,omitempty"`
 	UpdatedAt string         `json:"updatedAt,omitempty"`
 	ElapsedMS int64          `json:"elapsedMs,omitempty"`
@@ -288,8 +291,8 @@ type CheckoutSandboxInfo struct {
 	ProjectID           string `json:"projectId,omitempty"`
 	// NoCode: the sandbox has no project code (no project, no git remote, or an empty project);
 	// NoCodeReason is the one-line why the Setup block and the agent brief both say.
-	NoCode        bool   `json:"noCode,omitempty"`
-	NoCodeReason  string `json:"noCodeReason,omitempty"`
+	NoCode       bool   `json:"noCode,omitempty"`
+	NoCodeReason string `json:"noCodeReason,omitempty"`
 	// SharedWithCode / SharedAttached (TON-217): a side thread shares its parent thread's
 	// sandbox. SharedWithCode is the parent's code ("TH-7"); SharedAttached is true when the
 	// parent's sandbox was already running and the side turn attached directly without setup.
@@ -312,16 +315,16 @@ const (
 	CheckoutStepSnapshot     = "snapshot"
 	CheckoutStepAgentRestart = "agent_restart" // "Restart agent" (filesystem-only resume)
 	// Injection steps (docs/cloud/CONTRACT.md "Injection"), in this order after every start:
-	CheckoutStepAgentBootstrap = "agent_bootstrap" // "Bootstrap agent" (scoped node token, sandbox-<id>)
-	CheckoutStepGitFetch       = "git_fetch"       // "Fetch <repo>"
-	CheckoutStepGitCheckout    = "git_checkout"    // "Switch to <branch>" (detail "new from main" when created)
-	CheckoutStepFolderSync     = "folder_sync"     // "Upload folder" (non-git folder copy into /workspace/<folder>)
-	CheckoutStepLocalChanges   = "local_changes"   // "Apply local changes" (git bundle overlay from device)
+	CheckoutStepAgentBootstrap = "agent_bootstrap"       // "Bootstrap agent" (scoped node token, sandbox-<id>)
+	CheckoutStepGitFetch       = "git_fetch"             // "Fetch <repo>"
+	CheckoutStepGitCheckout    = "git_checkout"          // "Switch to <branch>" (detail "new from main" when created)
+	CheckoutStepFolderSync     = "folder_sync"           // "Upload folder" (non-git folder copy into /workspace/<folder>)
+	CheckoutStepLocalChanges   = "local_changes"         // "Apply local changes" (git bundle overlay from device)
 	CheckoutStepApplyBack      = "cloud_changes_applied" // "Cloud changes applied" (on Continue on device)
-	CheckoutStepEnvInject      = "env_inject"      // "Write project secrets" (values never shown)
-	CheckoutStepHarnessConfig  = "harness_config"  // "Configure harness" (detail "MCP · instructions")
-	CheckoutStepRefresh        = "refresh"         // "Run refresh" (command, or detail "skipped: inputs unchanged")
-	CheckoutStepStartup        = "startup"         // "Start <entry>" (one per entry: id startup:<name>)
+	CheckoutStepEnvInject      = "env_inject"            // "Write project secrets" (values never shown)
+	CheckoutStepHarnessConfig  = "harness_config"        // "Configure harness" (detail "MCP · instructions")
+	CheckoutStepRefresh        = "refresh"               // "Run refresh" (command, or detail "skipped: inputs unchanged")
+	CheckoutStepStartup        = "startup"               // "Start <entry>" (one per entry: id startup:<name>)
 	// CheckoutStepTonCLI is the server's `ton` CLI synced into the sandbox (TON-347), listed only
 	// when there is news: "Install ton CLI" completed when (re)installed, error when the install
 	// failed (the turn still runs), skipped "skipped: this server has no ton CLI bundle".

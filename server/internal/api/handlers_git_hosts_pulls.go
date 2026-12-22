@@ -28,7 +28,8 @@ type gitHostPRWriteInput struct {
 	Project  string `json:"projectId"`
 }
 
-func (s *Server) resolveGitHostTarget(ctx context.Context, in gitHostPRWriteInput, thread *protocol.Thread) (repoURL string, creatorUserID string, proj *protocol.Project) {
+func (s *Server) resolveGitHostTarget(ctx context.Context, in gitHostPRWriteInput, thread *protocol.Thread) string {
+	repoURL := ""
 	p := auth.FromContext(ctx)
 	pid := strings.TrimSpace(in.Project)
 	if p.Kind == auth.PrincipalTurn && thread != nil {
@@ -39,8 +40,6 @@ func (s *Server) resolveGitHostTarget(ctx context.Context, in gitHostPRWriteInpu
 	}
 	if pid != "" && s.db != nil {
 		if got, err := s.db.GetProject(ctx, pid); err == nil && s.canAccessProject(p, got) {
-			proj = &got
-			creatorUserID = strings.TrimSpace(got.CreatedByUserID)
 			repoURL = strings.TrimSpace(got.RepoURL)
 		}
 	}
@@ -49,11 +48,11 @@ func (s *Server) resolveGitHostTarget(ctx context.Context, in gitHostPRWriteInpu
 		if named := strings.TrimSpace(firstNonEmpty(in.RepoURL, in.Repo)); named != "" && repoURL != "" {
 			if a, ea := githost.ParseURL(named); ea == nil {
 				if b, eb := githost.ParseURL(repoURL); eb == nil && !strings.EqualFold(a.NormalizedRemote(), b.NormalizedRemote()) {
-					return "", "", nil
+					return ""
 				}
 			}
 		}
-		return repoURL, creatorUserID, proj
+		return repoURL
 	}
 	var explicitURL string
 	if e := strings.TrimSpace(in.RepoURL); e != "" {
@@ -67,19 +66,9 @@ func (s *Server) resolveGitHostTarget(ctx context.Context, in gitHostPRWriteInpu
 		}
 	}
 	if explicitURL != "" {
-		// Security boundary: a caller passing an explicit repoUrl/repo that does NOT match the
-		// referenced project's remote must never borrow that project creator's sealed token.
-		if repoURL == "" {
-			return explicitURL, "", nil
-		}
-		a, ea := githost.ParseURL(explicitURL)
-		b, eb := githost.ParseURL(repoURL)
-		if ea != nil || eb != nil || !strings.EqualFold(a.NormalizedRemote(), b.NormalizedRemote()) {
-			return explicitURL, "", nil
-		}
-		return explicitURL, creatorUserID, proj
+		return explicitURL
 	}
-	return repoURL, creatorUserID, proj
+	return repoURL
 }
 
 func (s *Server) handleCreateGitHostPull(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +85,7 @@ func (s *Server) handleCreateGitHostPull(w http.ResponseWriter, r *http.Request)
 		s.writeAppError(w, err)
 		return
 	}
-	repoURL, creatorID, _ := s.resolveGitHostTarget(r.Context(), in.gitHostPRWriteInput, thread)
+	repoURL := s.resolveGitHostTarget(r.Context(), in.gitHostPRWriteInput, thread)
 	if repoURL == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "repoUrl (or a thread/project with a git remote) is required")
 		return
@@ -105,12 +94,9 @@ func (s *Server) handleCreateGitHostPull(w http.ResponseWriter, r *http.Request)
 		in.Head = thread.Branch
 	}
 	authCtx := githost.AuthContext{
-		WorkspaceID:          ws,
-		ActingUserID:         uid,
-		ProjectCreatorUserID: s.verifiedWorkspaceUser(r.Context(), ws, creatorID),
-		Write:                true,
-		// Writes never borrow another member's personal token; ActingUserID must own a token.
-		AllowCreatorFallback: false,
+		WorkspaceID:  ws,
+		ActingUserID: uid,
+		Write:        true,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(r.Context(), repoURL, authCtx)
 	if err != nil {
@@ -157,18 +143,15 @@ func (s *Server) handleMergeGitHostPull(w http.ResponseWriter, r *http.Request) 
 		s.writeAppError(w, err)
 		return
 	}
-	repoURL, creatorID, _ := s.resolveGitHostTarget(r.Context(), in.gitHostPRWriteInput, thread)
+	repoURL := s.resolveGitHostTarget(r.Context(), in.gitHostPRWriteInput, thread)
 	if repoURL == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "repoUrl is required")
 		return
 	}
 	authCtx := githost.AuthContext{
-		WorkspaceID:          ws,
-		ActingUserID:         uid,
-		ProjectCreatorUserID: s.verifiedWorkspaceUser(r.Context(), ws, creatorID),
-		Write:                true,
-		// Writes never borrow another member's personal token; ActingUserID must own a token.
-		AllowCreatorFallback: false,
+		WorkspaceID:  ws,
+		ActingUserID: uid,
+		Write:        true,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(r.Context(), repoURL, authCtx)
 	if err != nil {
@@ -203,18 +186,15 @@ func (s *Server) handleUpdateGitHostPull(w http.ResponseWriter, r *http.Request)
 		s.writeAppError(w, err)
 		return
 	}
-	repoURL, creatorID, _ := s.resolveGitHostTarget(r.Context(), in.gitHostPRWriteInput, thread)
+	repoURL := s.resolveGitHostTarget(r.Context(), in.gitHostPRWriteInput, thread)
 	if repoURL == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "repoUrl is required")
 		return
 	}
 	authCtx := githost.AuthContext{
-		WorkspaceID:          ws,
-		ActingUserID:         uid,
-		ProjectCreatorUserID: s.verifiedWorkspaceUser(r.Context(), ws, creatorID),
-		Write:                true,
-		// Writes never borrow another member's personal token; ActingUserID must own a token.
-		AllowCreatorFallback: false,
+		WorkspaceID:  ws,
+		ActingUserID: uid,
+		Write:        true,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(r.Context(), repoURL, authCtx)
 	if err != nil {
@@ -262,11 +242,11 @@ func (s *Server) writeGitHostError(w http.ResponseWriter, err error) {
 	case errors.Is(err, githost.ErrSandboxTokenNotAllowed):
 		writeError(w, http.StatusForbidden, "sandbox_token_disallowed", githost.ErrSandboxTokenNotAllowed.Error())
 	case errors.Is(err, githost.ErrAuthRequired):
-		writeError(w, http.StatusConflict, "git_host_auth_missing", "no saved git host token for this host; add your own token in Settings → Integrations → GitLab & Self-Hosted Git")
+		writeError(w, http.StatusConflict, "git_host_auth_missing", "no saved git host token for this host; connect your own account in Settings → Account → Integrations → GitLab")
 	case errors.Is(err, githost.ErrHostUnsupported):
 		writeError(w, http.StatusUnprocessableEntity, "git_host_unsupported", "this git host does not support that operation")
 	case errors.Is(err, githost.ErrNotConfigured):
-		writeError(w, http.StatusConflict, "github_app_missing", "git host provider is not configured")
+		writeError(w, http.StatusConflict, "github_app_missing", "GitHub isn't set up on this server")
 	case errors.Is(err, db.ErrSecretsUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "secrets_unavailable", "stored secrets are unavailable on this server")
 	case errors.As(err, &apiErr):
@@ -340,7 +320,12 @@ func (s *Server) forgetHostPRCache(workspaceID string, ref githost.RepoRef) {
 		}
 	}
 	if ref.HostKind == githost.HostGitHub {
-		delete(s.prCache, "app\x00"+workspaceID+"\x00"+strings.ToLower(ref.RepoPath))
+		appPrefix := gitHubPRCacheKey(workspaceID, "", ref.RepoPath)
+		for k := range s.prCache {
+			if strings.HasPrefix(k, appPrefix) {
+				delete(s.prCache, k)
+			}
+		}
 	}
 	s.prCacheMu.Unlock()
 }
@@ -372,19 +357,16 @@ func (s *Server) forgetUserHostPRCache(userID string) {
 }
 
 // nonGitHubProjectMRs lists Merge Requests for a GitLab / self-hosted GitLab-compatible project
-// through the githost registry. Authorization and credential ownership are resolved BEFORE
-// consulting the cache so one user's private MRs are never served to another member without
-// a valid credential or explicit ShareCreatorGitToken opt-in.
+// through the githost registry, as actingUserID. Whose credential applies is resolved before
+// the cache is read, so one person's private MRs are never served to another member.
 func (s *Server) nonGitHubProjectMRs(ctx context.Context, proj protocol.Project, actingUserID string, refresh bool) ([]protocol.PullRequestInfo, string, bool) {
 	if strings.TrimSpace(proj.RepoURL) == "" {
 		return nil, "", false
 	}
 	authCtx := githost.AuthContext{
-		WorkspaceID:          proj.WorkspaceID,
-		ActingUserID:         actingUserID,
-		ProjectCreatorUserID: s.verifiedWorkspaceUser(ctx, proj.WorkspaceID, proj.CreatedByUserID),
-		AllowCreatorFallback: proj.ShareCreatorGitToken || (actingUserID == "" && s.cfg.AuthMode != "jwt"),
-		AllowAnonymous:       true,
+		WorkspaceID:    proj.WorkspaceID,
+		ActingUserID:   actingUserID,
+		AllowAnonymous: true,
 	}
 	ref, prov, err := s.gitHostRegistry().Resolve(ctx, proj.RepoURL, authCtx)
 	if err != nil || ref.HostKind != githost.HostGitLab {

@@ -736,18 +736,18 @@ func normalizeGitHubIssueState(raw string, defaultState string) (string, bool) {
 	}
 }
 
-func (s *Server) fetchProjectGitHubIssues(ctx context.Context, proj protocol.Project, state string) ([]protocol.GitHubIssueSummary, error) {
-	// The GitHub App first (no gh, no online device); gh on the target is the fallback.
+func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, proj protocol.Project, state string) ([]protocol.GitHubIssueSummary, error) {
+	// The person's GitHub account first (no gh, no online device); gh on the target is the fallback.
 	if slug := projectRepoSlug(proj); slug != "" {
-		issues, err := s.appRepoIssues(ctx, proj.WorkspaceID, slug, state)
+		issues, err := s.gitHubIssues(ctx, proj.WorkspaceID, personID, slug, state)
 		if err == nil {
 			return issues, nil
 		}
-		if !errors.Is(err, errNoAppRepo) {
+		if !errors.Is(err, errNoRepoAccess) {
 			return nil, errors.New(githubErrorMessage(err))
 		}
 		if isCloudProject(proj) {
-			return nil, errors.New("Connect GitHub (Settings → Integrations → GitHub) and add " + slug + " to the installation to import its issues.")
+			return nil, errors.New(strings.TrimPrefix(err.Error(), errNoRepoAccess.Error()+": "))
 		}
 	}
 	cwd := strings.TrimSpace(proj.Cwd)
@@ -840,7 +840,7 @@ func (s *Server) handleListProjectGitHubIssues(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	issues, err := s.fetchProjectGitHubIssues(r.Context(), proj, state)
+	issues, err := s.fetchProjectGitHubIssues(r.Context(), s.requestGitPerson(r), proj, state)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
 		return
@@ -890,7 +890,7 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ghIssues, err := s.fetchProjectGitHubIssues(ctx, proj, state)
+	ghIssues, err := s.fetchProjectGitHubIssues(ctx, s.requestGitPerson(r), proj, state)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
 		return

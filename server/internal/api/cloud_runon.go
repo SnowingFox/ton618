@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -238,7 +239,8 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 }
 
 // lockfileBlobs returns the blob SHAs of the repo's lockfiles at branch (path → sha), read from
-// GitHub's tree API with the workspace's App token. Cached per (repo, branch) for a minute.
+// GitHub's tree API as ctx's gitperson, so what starts a snapshot build must carry one. The hashes
+// are cached per (repo, branch) for a minute; they say nothing about the files.
 func (s *Server) lockfileBlobs(ctx context.Context, workspaceID, repoURL, branch string) (map[string]string, bool) {
 	slug := githubapp.RepoSlugFromURL(repoURL)
 	branch = strings.TrimSpace(branch)
@@ -249,7 +251,10 @@ func (s *Server) lockfileBlobs(ctx context.Context, workspaceID, repoURL, branch
 	if v, ok := lockfileCache.get(key); ok {
 		return v, true
 	}
-	auth := s.cloneAuthFor(ctx, workspaceID, repoURL)
+	token, err := s.repoReadToken(ctx, workspaceID, gitperson.From(ctx), slug)
+	if err != nil {
+		return nil, false
+	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, "https://api.github.com/repos/"+slug+"/git/trees/"+url.PathEscape(branch)+"?recursive=1", nil)
@@ -257,8 +262,8 @@ func (s *Server) lockfileBlobs(ctx context.Context, workspaceID, repoURL, branch
 		return nil, false
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if auth.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+auth.Token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
