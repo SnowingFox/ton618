@@ -55,6 +55,7 @@ const room: ChatRoom = {
 };
 
 let setMounted: (on: boolean) => void = () => undefined;
+let setInChat: (on: boolean) => void = () => undefined;
 /** Leaving the chat entirely: the transcript and the send hook both unmount. */
 let setHookMounted: (on: boolean) => void = () => undefined;
 
@@ -81,6 +82,8 @@ function SendHook(): null {
 function Transcript(): React.JSX.Element | null {
   const [mounted, setOn] = React.useState(true);
   const [hookMounted, setHookOn] = React.useState(true);
+  const [inChat, setChat] = React.useState(true);
+  setInChat = setChat;
   setMounted = (on) => {
     setOn(on);
     if (on) setHookOn(true);
@@ -91,7 +94,7 @@ function Transcript(): React.JSX.Element | null {
   if (!hookMounted) return null;
   if (!mounted) return <SendHook />;
   return (
-    <ChatRoomContext.Provider value={room}>
+    <ChatRoomContext.Provider value={inChat ? room : null}>
       <div data-slot="conversation-column" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
         <SendHook />
         <TranscriptList
@@ -141,6 +144,8 @@ declare global {
       /** A different tab/page load: no in-memory sends, an empty store. */
       freshTab: () => void;
       mount: (on: boolean) => void;
+      /** Draw the thread as a crew thread (the transcript look) instead of a chat. */
+      asCrewThread: () => void;
       /** Leave the chat: unmount the transcript and the send hook. */
       unmountAll: () => void;
       /** Another thread's sends in this tab (fills the send registry). */
@@ -179,6 +184,7 @@ window.fixture = {
     store().clearThread(THREAD);
   },
   mount: (on) => setMounted(on),
+  asCrewThread: () => setInChat(false),
   unmountAll: () => setHookMounted(false),
   sendElsewhere: (count) => {
     for (let i = 0; i < count; i++) {

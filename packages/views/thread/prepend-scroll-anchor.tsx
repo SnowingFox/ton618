@@ -16,15 +16,17 @@ interface PrependAnchorProps {
 
 interface PrependAnchorSnapshot {
   turnId: string;
-  top: number;
+  bottom: number;
 }
 
 /**
  * Keeps the reading position when a page is added above. Right before React changes the DOM it
- * notes the first turn on screen and where it sits; right after (before paint) it scrolls so
- * that turn sits there again. Taken at commit time, not when the page was asked for, so a scroll
- * made while a page loads is never undone. The browser's own scroll anchoring usually already
- * did the same; this covers what it skips (a scroller sitting at offset 0).
+ * notes the first turn on screen and where it ends; right after (before paint) it scrolls so
+ * that turn ends there again. The end, not the start: when the page above turns out to have the
+ * same sender, that turn loses its name line, and its messages must not move (TON-382). Taken at
+ * commit time, not when the page was asked for, so a scroll made while a page loads is never
+ * undone. The browser's own scroll anchoring usually already did the same; this covers what it
+ * skips (a scroller sitting at offset 0).
  */
 export class PrependScrollAnchor extends React.Component<PrependAnchorProps> {
   override getSnapshotBeforeUpdate(prevProps: PrependAnchorProps): PrependAnchorSnapshot | null {
@@ -36,7 +38,7 @@ export class PrependScrollAnchor extends React.Component<PrependAnchorProps> {
     for (let i = 0; i < rows.length; i += 1) {
       const rect = rows[i]!.getBoundingClientRect();
       if (rect.bottom > elTop + 1) {
-        return { turnId: rows[i]!.dataset.transcriptTurn!, top: rect.top - elTop };
+        return { turnId: rows[i]!.dataset.transcriptTurn!, bottom: rect.bottom - elTop };
       }
     }
     return null;
@@ -51,7 +53,7 @@ export class PrependScrollAnchor extends React.Component<PrependAnchorProps> {
     if (!snapshot || !el) return;
     const node = findTurnRow(el, snapshot.turnId);
     if (!node) return;
-    const delta = node.getBoundingClientRect().top - el.getBoundingClientRect().top - snapshot.top;
+    const delta = node.getBoundingClientRect().bottom - el.getBoundingClientRect().top - snapshot.bottom;
     if (Math.abs(delta) > 0.5) {
       el.scrollTop += delta;
       this.props.onCorrected();

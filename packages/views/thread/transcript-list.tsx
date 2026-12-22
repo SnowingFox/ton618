@@ -801,7 +801,8 @@ export function TranscriptList({
                     waitingForRepo={isLatest ? waitingForRepo : undefined}
                     setupView={isSetupTurn ? setupView : undefined}
                     setupThread={isSetupTurn ? setupThread : undefined}
-                    prevTurnId={i > 0 ? visibleTurns[i - 1]!.id : undefined}
+                    prevTurnId={visibleTurns[i - 1]?.id}
+                    nextTurnId={visibleTurns[i + 1]?.id}
                   />
                 );
               })}
