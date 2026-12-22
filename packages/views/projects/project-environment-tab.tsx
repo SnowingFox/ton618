@@ -350,7 +350,7 @@ function EnvironmentEditor({
 
           <SettingsSection
             title="Environment variables"
-            description="Non-secret values loaded into setup scripts, startup tasks and the agent's shell. One KEY=value per line."
+            description="Non-secret values for setup scripts, startup tasks and the agent. One KEY=value per line. On people's own computers the agent doesn't get names that change how programs run, such as PATH or NODE_OPTIONS."
           >
             <SettingsCard>
               <div className="flex flex-col gap-1.5 px-4 py-3">

@@ -58,6 +58,9 @@ func codexEnv(req TurnRequest) map[string]string {
 // the values are set through Codex's own policy (TON-370).
 func codexShellEnvArgs(req TurnRequest) []string {
 	if len(req.ShellEnv) == 0 {
+		if req.EnvOffDisk {
+			return []string{"-c", "features.shell_snapshot=false"}
+		}
 		return nil
 	}
 	args := []string{"-c", "features.shell_snapshot=false", "-c", "allow_login_shell=false"}

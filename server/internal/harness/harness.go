@@ -90,6 +90,9 @@ type TurnRequest struct {
 	// ShellEnv are the values Codex must set itself in the shells it starts, whatever the
 	// person's shell files say. They show in the process list, so none may be a secret.
 	ShellEnv           map[string]string
+	// EnvOffDisk: ExtraEnv holds project variables, which must not be written to disk. Codex does
+	// that with its shell snapshot.
+	EnvOffDisk         bool
 	// UsageBaseline is the harness session's cumulative usage after the thread's previous
 	// turn (nil when unknown). Harnesses whose usage counters are running session totals
 	// subtract it to report this turn's own usage.

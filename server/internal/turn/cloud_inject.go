@@ -209,7 +209,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 	case sandbox.StepLocalChanges:
 		return c.cloudApplyLocalChangesStep(ctx, in)
 	case sandbox.StepEnvInject:
-		vars := c.cloudEnvVars(ctx, proj)
+		vars := c.projectVariables(ctx, proj)
 		if len(vars) == 0 {
 			return skip(protocol.CheckoutStepEnvInject, "Write secrets", "no project variables or secrets")
 		}
@@ -367,9 +367,8 @@ func harnessMissingDetail(err error) string {
 	return "couldn't install: " + sanitizeSetupDetail(msg)
 }
 
-// cloudEnvVars is the project's environment variables for the sandbox (non-secret env from the
-// environment spec; secret values arrive through the same file and are never shown).
-func (c *Coordinator) cloudEnvVars(ctx context.Context, proj *protocol.Project) map[string]string {
+// projectVariables is the project's environment variables, from its environment spec.
+func (c *Coordinator) projectVariables(ctx context.Context, proj *protocol.Project) map[string]string {
 	if proj == nil {
 		return nil
 	}

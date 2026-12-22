@@ -112,6 +112,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 	}
 	codexCommand, shellEnv := ownCLI.apply(thread.Harness, extraEnv)
+	projectVars := 0
+	if cloud == nil && l.tgtCfg.MachineID == "" {
+		var leftOut []string
+		projectVars, leftOut = c.addProjectVariables(ctx, thread, extraEnv)
+		if note := leftOutVariablesNote(leftOut); note != "" {
+			assembled.systemInstructions = strings.TrimSpace(assembled.systemInstructions + "\n\n" + note)
+		}
+	}
 	c.evictWarmForOtherUser(thread, rc.actingUserID)
 	turnReq := harness.TurnRequest{
 		ThreadID:           thread.ID,
@@ -136,6 +144,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		ExtraEnv:           extraEnv,
 		CodexCommand:       codexCommand,
 		ShellEnv:           shellEnv,
+		EnvOffDisk:         projectVars > 0,
 		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
 	}
 
