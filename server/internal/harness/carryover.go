@@ -64,7 +64,7 @@ func completeOnceClaude(ctx context.Context, execTarget target.ExecutionTarget, 
 
 func completeOnceCodex(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, prompt string, timeout time.Duration) (string, error) {
 	args := []string{"exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral"}
-	args = append(args, codexRouteProviderArgs(req)...)
+	args = append(args, codexConfigArgs(req)...)
 	if model := codexEffectiveModelID(req); model != "" {
 		args = append(args, "-m", model)
 	}

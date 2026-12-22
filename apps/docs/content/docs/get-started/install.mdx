@@ -77,7 +77,13 @@ ton --version
 ton status         # server health, gateway, nodes, machines, fleet, jobs
 ```
 
-Every agent thread ton618 starts gets `ton` on its `PATH` (it is baked into the cloud machine image too) along with `TON618_API_URL`, `TON618_THREAD_ID` and friends, so agents can inspect and coordinate the workspace themselves.
+Every agent thread ton618 starts gets `ton` on its `PATH` along with `TON618_API_URL`, `TON618_THREAD_ID` and friends, so agents can inspect and coordinate the workspace themselves.
+
+### The ton CLI your agents use
+
+Agents always run the version that belongs to their server, in Cloud, on your devices and on SSH hosts. At the start of a turn the server puts a copy in `~/.ton618/agent-cli` on that computer and adds it to the agent's `PATH` only. The `ton` you installed yourself, your shell files and `~/.local/bin` stay as they are. Copies that nothing used for two weeks are removed when a new version arrives.
+
+The copy needs Node.js 20.19 or later on the computer. When it can't be set up (no Node.js, no space, no access to the folder), the turn runs anyway and says why.
 
 ### Signing the CLI in
 

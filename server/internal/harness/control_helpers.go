@@ -41,7 +41,7 @@ func RewindCodexThread(
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexRouteProviderArgs(req)...)
+	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexConfigArgs(req)...)
 	proc, err := execTarget.ExecStream(callCtx, target.ExecRequest{
 		Command: "codex",
 		Args:    appArgs,
@@ -126,7 +126,7 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 
 	// Fallback: one-shot `codex exec --sandbox read-only --json`.
 	args := []string{"exec", "--json", "--sandbox", "read-only"}
-	args = append(args, codexRouteProviderArgs(req)...)
+	args = append(args, codexConfigArgs(req)...)
 	if model := codexEffectiveModelID(req); model != "" {
 		args = append(args, "-m", model)
 	}
@@ -185,7 +185,7 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
-	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexRouteProviderArgs(req)...)
+	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexConfigArgs(req)...)
 	proc, err := execTarget.ExecStream(callCtx, target.ExecRequest{
 		Command: "codex",
 		Args:    appArgs,

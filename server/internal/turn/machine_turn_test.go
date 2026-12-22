@@ -298,12 +298,10 @@ func TestMachineTurnSyncsTheCLIAndPutsItFirstOnPATH(t *testing.T) {
 		t.Fatalf("unchanged bundle re-uploaded (%d uploads)", n)
 	}
 
-	// Local targets never get the machine wrapper or an upload.
+	// The local runtime never gets the machine wrapper: its agent has its own copy (TON-370).
 	local := f.run(t, "local")
-	if _, ok := local.ExtraEnv["PATH"]; ok {
-		t.Fatalf("local turn PATH override = %q", local.ExtraEnv["PATH"])
-	}
-	if n := f.mach.count(isUpload); n != 1 {
-		t.Fatalf("local turn uploaded the CLI (%d uploads)", n)
+	copies := filepath.Join(f.mach.home, ".ton618", "agent-cli") + "/"
+	if p := local.ExtraEnv["PATH"]; !strings.HasPrefix(p, copies) || strings.Contains(p, wrapperDir) {
+		t.Fatalf("local turn PATH = %q, want a copy under %s first and no machine wrapper", p, copies)
 	}
 }

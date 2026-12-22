@@ -95,9 +95,8 @@ func codexEffectiveModelID(req TurnRequest) string {
 
 func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
 	env := BuildRouteEnv(protocol.HarnessCodex, req)
-	routeArgs := codexRouteProviderArgs(req)
 	// Detached from ctx: finish stops the process, after a cancel has been told to the agent.
-	appArgs := append([]string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, routeArgs...)
+	appArgs := append([]string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, codexConfigArgs(req)...)
 	proc, err := execTarget.ExecStream(context.Background(), target.ExecRequest{
 		Command: "codex",
 		Args:    appArgs,

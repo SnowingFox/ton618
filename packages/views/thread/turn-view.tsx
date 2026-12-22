@@ -70,6 +70,7 @@ import { ChatSendEnter } from "./chat-send-enter";
 import { TurnArticle } from "./turn-article";
 import { TurnSegmentStream } from "./turn-segment-stream";
 import { buildAggregateSummary } from "./work-aggregate-summary";
+import { turnSetupNote } from "./turn-setup-note";
 import { ReconnectingLine, TurnFooter, TurnPreStreamStatus } from "./turn-status-lines";
 import { TurnUserPrompt, rewoundToast } from "./turn-user-prompt";
 
@@ -403,10 +404,7 @@ export const TurnView = React.memo(function TurnView({
     (isActiveTurn || turn.status === "running" || turn.status === "queued");
   // The checkout failed but the turn ran anyway (a captain in its home, TON-140): one quiet
   // note on this turn, alongside its work, never in place of it.
-  const setupFailedNote =
-    setupView?.phase === "error" && setupView.continued ? (
-      <SetupEnvironmentLine view={setupView} thread={setupThread} />
-    ) : null;
+  const setupFailedNote = turnSetupNote(setupView, setupThread, blocks);
   const repoWaiting =
     !setupRunning &&
     !setupFailedLive &&

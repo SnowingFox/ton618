@@ -69,6 +69,8 @@ const (
 	// ToolKindCarryover: ton618 carried the conversation into a new native session (another
 	// machine, model or agent), or moved the native session file; one quiet status line.
 	ToolKindCarryover ToolKind = "carryover"
+	// ToolKindRuntimeCLI: why the agent has no current `ton` on this computer (TON-370).
+	ToolKindRuntimeCLI ToolKind = "runtime_cli"
 	ToolKindImageView ToolKind = "image_view"
 	ToolKindSchedule  ToolKind = "schedule"
 	// ToolKindActionCard: a decision card ton618 adds to a captain's turn (outcome Track goal,

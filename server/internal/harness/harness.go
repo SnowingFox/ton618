@@ -84,6 +84,10 @@ type TurnRequest struct {
 	MCPServers         []protocol.MCPServer
 	PermissionMode     string
 	ExtraEnv           map[string]string
+	// ShellEnv are the ExtraEnv values that must also hold in the shells the harness starts,
+	// whatever the person's shell files set (the agent's `ton` first on PATH, TON-370). Only a
+	// harness that starts its commands from the person's login shell needs it (Codex).
+	ShellEnv           map[string]string
 	// UsageBaseline is the harness session's cumulative usage after the thread's previous
 	// turn (nil when unknown). Harnesses whose usage counters are running session totals
 	// subtract it to report this turn's own usage.

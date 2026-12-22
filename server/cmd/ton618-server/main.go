@@ -292,8 +292,8 @@ func main() {
 	// W11: machines reach the server through the machine listener (TON618_MACHINE_ADDR) or
 	// TON618_PUBLIC_URL, never the main listener where local callers are the owner.
 	coordinator.SetMachineServerURL(cfg.MachineBaseURL())
-	// Cloud sandboxes and machines run the server's current `ton` CLI: synced at turn start when
-	// it changed. Say at boot which bundle that is, or that there is none (TON-347).
+	// Agents run the server's current `ton` CLI on every runtime: copied at turn start when it
+	// changed. Say at boot which bundle that is, or that there is none (TON-347).
 	cliBundle := turn.LocateCLIBundle(execPath)
 	coordinator.SetCLIBundlePath(cliBundle)
 	logger.Print(turn.DescribeCLIBundle(cliBundle))

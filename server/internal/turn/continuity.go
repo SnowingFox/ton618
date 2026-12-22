@@ -380,7 +380,7 @@ func attachmentRefs(atts []protocol.TurnAttachment) string {
 // renderToolCall is one compact line per tool call: what it did and a short result.
 func renderToolCall(b protocol.ChatBlock) string {
 	name := strings.TrimSpace(b.ToolName)
-	if name == "" || name == protocol.CarryoverToolName {
+	if name == "" || name == protocol.CarryoverToolName || name == protocol.RuntimeCLIToolName {
 		return ""
 	}
 	info := protocol.DescribeTool(name)

@@ -23,7 +23,7 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 	} else {
 		args = append(args, "--json")
 	}
-	args = append(args, codexRouteProviderArgs(req)...)
+	args = append(args, codexConfigArgs(req)...)
 	normPerm := NormalizePermissionMode(req.PermissionMode)
 	if req.Mode == "plan" || req.ReadOnly {
 		args = append(args, "--sandbox", "read-only")
