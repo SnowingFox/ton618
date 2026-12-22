@@ -1,3 +1,4 @@
+import * as React from "react";
 import type { ChatBlock } from "@ton618/core";
 import { isSilentReplyText } from "./chat-silent-turn-model";
 import { presentToolCall } from "./tool-presentation";
@@ -8,8 +9,12 @@ import { presentToolCall } from "./tool-presentation";
  * mid-turn messages, a stretch of only text is shown whole; in a stretch with work, only its last
  * block can be on screen. A closing `[no-reply]` or blank text takes that last place without being
  * shown, so the words before it are listed. Bookkeeping calls and `[no-reply]` itself never are.
+ * With `shown` (a turn with crew messages, TON-379) the texts on screen are known, not worked out.
  */
-export function traceSteps(blocks: readonly ChatBlock[]): ChatBlock[] {
+export function traceSteps(blocks: readonly ChatBlock[], shown?: ReadonlySet<ChatBlock> | null): ChatBlock[] {
+  if (shown) {
+    return blocks.filter((b) => (b.kind === "text" ? !shown.has(b) && !isSilentReplyText(b.content) : b.kind === "tool_call" && presentToolCall(b)?.kind !== "hidden"));
+  }
   const steps: ChatBlock[] = [];
   let stretch: ChatBlock[] = [];
   const close = () => {
@@ -26,6 +31,17 @@ export function traceSteps(blocks: readonly ChatBlock[]): ChatBlock[] {
   }
   close();
   return steps;
+}
+
+/** The captain's texts on screen in the turn being drawn (`shownTexts`), or null to work them out. */
+export const ShownTextsContext = React.createContext<ReadonlySet<ChatBlock> | null>(null);
+
+const NO_BLOCKS: readonly ChatBlock[] = [];
+
+/** The trace of the turn being drawn. */
+export function useTraceSteps(blocks: readonly ChatBlock[] = NO_BLOCKS): ChatBlock[] {
+  const shown = React.useContext(ShownTextsContext);
+  return React.useMemo(() => traceSteps(blocks, shown), [blocks, shown]);
 }
 
 /** How many of the listed steps are tools. */

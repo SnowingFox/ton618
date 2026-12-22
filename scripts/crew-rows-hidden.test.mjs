@@ -140,11 +140,26 @@ describe.skipIf(!hasChromium())("crew messages stay out of the captain chat (TON
       const page = await mountChat(browser, { script, css, width, height: h });
       try {
         const note = (id, n) => [text(id, n, `Note of ${id}.`), shell(id, n + 1, "ton threads list"), text(id, n + 2, "[no-reply]")];
-        const turns = [turn("own", "How is it going?"), ...["n1", "n2", "n3"].map((id) => fromCrew(id))];
-        await page.evaluate(([t, b]) => window.fixture.hydrate(t, b), [turns, [text("own", 1, "All good."), ...note("n1", 10), ...note("n2", 20), ...note("n3", 30)]]);
+        const quiet = ["n1", "n2", "n3", "short", "long", "alone"];
+        const turns = [turn("own", "How is it going?"), ...quiet.map((id) => fromCrew(id)), fromCrew("said"), fromCrew("file")];
+        await page.evaluate(([t, b]) => window.fixture.hydrate(t, b), [turns, [text("own", 1, "All good."), ...note("n1", 10), ...note("n2", 20), ...note("n3", 30),
+          // Review of #331: length and place don't make a note a message (M2), files always show (M1).
+          text("short", 40, `Note of ${"S".repeat(271)}`), shell("short", 41, "pwd"), text("long", 50, `Note of ${"S".repeat(272)}`), shell("long", 51, "pwd"),
+          text("alone", 60, "Note of alone."), text("alone", 61, "[no-reply]"),
+          shell("said", 70, "pwd"), text("said", 71, "REPLYFINAL"), { ...text("said", 72, "hm"), kind: "thinking" },
+          text("file", 80, "The export:\n\n```files\nreports/q4.csv\n```"), shell("file", 81, "pwd"), text("file", 82, "[no-reply]"), text("file", 83, "  ")]]);
         await page.getByText("All good.").waitFor();
-        for (const id of ["n1", "n2", "n3"]) expect(await page.locator(`[data-transcript-turn="${id}"]`).evaluate((el) => el.offsetHeight)).toBe(0);
+        for (const id of quiet) expect(await page.locator(`[data-transcript-turn="${id}"]`).evaluate((el) => el.offsetHeight)).toBe(0);
         expect(await page.locator('[data-slot="transcript-turns"]').innerText()).not.toMatch(/TH-7|Note of|View|wrote/);
+        await page.getByText("q4.csv").first().waitFor();
+        if (width > 640) {
+          // The trace doesn't repeat the answer in the bubble (L1).
+          await page.locator('[data-transcript-turn="said"] [data-slot="chat-answer"]').hover();
+          await page.locator('[data-transcript-turn="said"] [aria-label="More message actions"]').click();
+          await page.getByText("View trace").click();
+          await page.getByRole("dialog").getByText("pwd").first().waitFor();
+          expect(await page.getByRole("dialog").innerText()).not.toContain("REPLYFINAL");
+        }
       } finally {
         await page.close();
       }

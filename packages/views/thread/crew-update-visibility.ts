@@ -1,9 +1,10 @@
-import type { MessageSource, SteerBlock, TextBlock, TurnAttachment, TurnRecord } from "@ton618/core";
+import type { ChatBlock, MessageSource, SteerBlock, TextBlock, TurnAttachment, TurnRecord } from "@ton618/core";
+import { isSilentReplyText } from "./chat-silent-turn-model";
 import { steerPresentation } from "./coalesced-steer-model";
 import { decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
 import { isCrewTraffic } from "./crew-update-model";
 import type { InboundMessage } from "./inbound-message-model";
-import type { TurnSegment } from "./transcript-segments";
+import { findImageTextIndexes, isActionCardBlock, type TurnSegment } from "./transcript-segments";
 
 /**
  * Crew messages stay out of the captain chat (TON-357, owner): crew talk is read in the crew
@@ -46,18 +47,45 @@ function mutedWhileArriving(block: TextBlock): TextBlock {
   return block.streaming && text && SENTINEL.startsWith(text) ? { ...block, content: "" } : block;
 }
 
+/** The captain's last word in the turn: nothing it did or said comes after it, thoughts and blanks aside. */
+function lastWord(segments: readonly TurnSegment[]): TextBlock | null {
+  const counts = (b: ChatBlock) =>
+    b.kind !== "thinking" && b.kind !== "diff" && b.kind !== "error" && !(b.kind === "text" && !b.content.trim()) && !(b.kind === "tool_call" && isActionCardBlock(b));
+  const seg = segments.findLast((s) => s.subagentTasks.length > 0 || s.blocks.some(counts));
+  const last = seg?.blocks.findLast(counts);
+  if (!seg || last?.kind !== "text" || isSilentReplyText(last.content)) return null;
+  return seg.subagentTasks.some((t) => t.seq > last.seq) ? null : last;
+}
+
+/** A file list, chart, diagram or image in a text; any `![` counts, also one with a reference link. */
+const holdsMedia = (block: TextBlock) => block.content.includes("![") || findImageTextIndexes([block], -1).length > 0;
+
 /**
- * The captain's last word counts as its reply also when a thought or a blank text came after it: a
- * segment keeps such a text among its steps, where a finished chat turn doesn't show it.
+ * What an ended turn shows of the captain's text; its bubbles, the crew row and the trace all go by it
+ * (TON-379). Media always shows. A turn that ends on a real text shows that and what a chat turn
+ * shows anyway. Any other turn of only crew messages has nothing for the owner: its plain texts are
+ * working notes, whatever their length or place.
  */
-function withLastWord(segments: readonly TurnSegment[]): readonly TurnSegment[] {
-  const said = (b: TurnSegment["blocks"][number]) => b.kind !== "thinking" && !(b.kind === "text" && !b.content.trim());
-  const at = segments.findLastIndex((seg) => seg.blocks.some(said));
-  const seg = segments[at];
-  const last = seg?.blocks.findLast(said);
-  if (!seg || last?.kind !== "text" || !seg.workBlocks.includes(last)) return segments;
-  const ended = { ...seg, finalTextBlock: last, workBlocks: seg.workBlocks.filter((b) => b !== last) };
-  return segments.map((s, i) => (i === at ? ended : s));
+export function shownTexts(segments: readonly TurnSegment[], onlyCrew: boolean): ReadonlySet<ChatBlock> {
+  const last = lastWord(segments);
+  const shown = new Set<ChatBlock>();
+  for (const seg of segments) {
+    const drawn = new Set<ChatBlock>([...seg.pureTextBlocks, ...seg.liftedTextBlocks, ...(seg.finalTextBlock ? [seg.finalTextBlock] : [])]);
+    for (const b of seg.blocks) {
+      if (b.kind !== "text" || isSilentReplyText(b.content)) continue;
+      if (holdsMedia(b) || b === last || (drawn.has(b) && (last || !onlyCrew))) shown.add(b);
+    }
+  }
+  return shown;
+}
+
+/** The segments with exactly the texts in `shown` on screen, in the order they were written. */
+function showOnly(segments: readonly TurnSegment[], shown: ReadonlySet<ChatBlock>): TurnSegment[] {
+  return segments.map((seg) => {
+    const texts = seg.blocks.filter((b): b is TextBlock => b.kind === "text" && shown.has(b));
+    if (!seg.hasWork) return { ...seg, pureTextBlocks: texts };
+    return { ...seg, liftedTextBlocks: texts.slice(0, -1), finalTextBlock: texts.at(-1) ?? null, workBlocks: seg.workBlocks.filter((b) => !shown.has(b)) };
+  });
 }
 
 export interface CrewTurnView {
@@ -66,6 +94,8 @@ export interface CrewTurnView {
   /** The turn's own message is a crew message that stays out of the chat. */
   hidePrompt: boolean;
   segments: readonly TurnSegment[];
+  /** The captain's texts on screen, once the turn has ended. Unset when the turn is drawn as any other. */
+  shown?: ReadonlySet<ChatBlock>;
   /** The crew requests of the row. */
   decision: CrewUpdateDecision;
 }
@@ -82,12 +112,14 @@ export function crewTurnView({ inChat, inbound, turn, segments, chronological, h
 }): CrewTurnView {
   const asIs: CrewTurnView = { mode: "full", hidePrompt: false, segments, decision: { draw: false, requests: [] } };
   if (!inChat || turn.status === "failed" || turn.status === "cancelled" || turn.errorCode || turn.errorMessage) return asIs;
-  const hide = (hidePrompt: boolean): CrewTurnView => {
+  const hide = (hidePrompt: boolean, routine: boolean): CrewTurnView => {
     if (!hidePrompt && !segments.some((seg) => seg.steerAfter && isHiddenCrewSteer(seg.steerAfter))) return asIs;
+    const shown = isActiveTurn ? undefined : shownTexts(segments, routine);
     return {
       ...asIs,
       hidePrompt,
-      segments: (isActiveTurn ? segments : withLastWord(segments)).map((seg) => ({
+      shown,
+      segments: (shown ? showOnly(segments, shown) : segments).map((seg) => ({
         ...seg,
         finalTextBlock: seg.finalTextBlock && mutedWhileArriving(seg.finalTextBlock),
         pureTextBlocks: seg.pureTextBlocks.map(mutedWhileArriving),
@@ -98,10 +130,11 @@ export function crewTurnView({ inChat, inbound, turn, segments, chronological, h
   if (segments.some((seg) => seg.blocks.some((b) => b.kind === "plan" || b.kind === "question" || b.kind === "approval"))) return asIs;
 
   const routinePrompt = isRoutineCrewMessage(turn.source, turn.userMessage, turn.attachments);
-  if (!isActiveTurn && turn.source && isCrewTraffic(inbound)) {
+  const routine = routinePrompt && segments.every((seg) => !seg.steerAfter || isHiddenCrewSteer(seg.steerAfter));
+  if (!isActiveTurn && !routine && turn.source && isCrewTraffic(inbound)) {
     const decision = decideCrewUpdate({ roomPresent: true, inbound, turn, segments, chronological, hasSetupView });
-    const routine = routinePrompt && segments.every((seg) => !seg.steerAfter || isHiddenCrewSteer(seg.steerAfter));
-    if (decision.draw && !routine) return { ...asIs, mode: "row", decision };
+    const media = segments.some((seg) => seg.blocks.some((b) => b.kind === "text" && holdsMedia(b)));
+    if (decision.draw && !media) return { ...asIs, mode: "row", shown: shownTexts(segments, true), decision };
   }
-  return hide(routinePrompt);
+  return hide(routinePrompt, routine);
 }

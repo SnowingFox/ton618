@@ -63,6 +63,7 @@ import {
 } from "./turn-attachments";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
 import { ChatRowGap, ChatTailPublisher, chatPromptRow, useChatTail } from "./chat-row-rhythm";
+import { ShownTextsContext } from "./chat-trace-steps";
 import { ChatSendEnter } from "./chat-send-enter";
 import { TurnArticle } from "./turn-article";
 import { TurnSegmentStream } from "./turn-segment-stream";
@@ -630,7 +631,9 @@ export const TurnView = React.memo(function TurnView({
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       {room ? (
-        <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
+        <ShownTextsContext.Provider value={crew.mode === "full" ? (crew.shown ?? null) : null}>
+          <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
+        </ShownTextsContext.Provider>
       ) : (
         <WorkstreamCaptainFrame room={null} meta={chatMeta}>
           {setupPreStreamNode}
@@ -643,6 +646,6 @@ export const TurnView = React.memo(function TurnView({
   );
   // A crew message that needs a look (a failure, a question, a file) is one update line; an error
   // while drawing it shows the full turn (review v5 M15).
-  if (crew.mode === "row" && room) return <CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} segments={allSegments} decision={crew.decision} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />;
+  if (crew.mode === "row" && room) return <ShownTextsContext.Provider value={crew.shown ?? null}><CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} segments={allSegments} decision={crew.decision} shown={crew.shown} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} /></ShownTextsContext.Provider>;
   return fullTurn;
 });

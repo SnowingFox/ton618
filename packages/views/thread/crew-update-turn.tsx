@@ -18,14 +18,10 @@ import { CrewSteerLabelsContext } from "./crew-steer-labels";
 import type { InboundMessage } from "./inbound-message-model";
 import type { TurnSegment } from "./transcript-model";
 
-/** The captain's last text in the turn, the part it wrote for the owner. */
-function lastCaptainText(segments: readonly TurnSegment[]): string {
-  for (let i = segments.length - 1; i >= 0; i -= 1) {
-    const seg = segments[i]!;
-    const text = seg.finalTextBlock?.content ?? seg.pureTextBlocks[seg.pureTextBlocks.length - 1]?.content;
-    if (text !== undefined) return captainOwnerText(text);
-  }
-  return "";
+/** The captain's text for the owner: the last one the turn shows. */
+function lastCaptainText(blocks: readonly ChatBlock[], shown: ReadonlySet<ChatBlock> | undefined): string {
+  const last = blocks.findLast((b) => b.kind === "text" && shown?.has(b));
+  return last?.kind === "text" ? captainOwnerText(last.content) : "";
 }
 
 /** Earlier captain narration in the turn (everything but the last text), for the expanded line. */
@@ -111,6 +107,8 @@ type CrewUpdateTurnProps = {
   blocks: readonly ChatBlock[];
   segments: readonly TurnSegment[];
   decision: CrewUpdateDecision;
+  /** The captain's texts the turn shows (`shownTexts`). */
+  shown: ReadonlySet<ChatBlock> | undefined;
   isActiveTurn: boolean;
   durationMs?: number;
   onUrlClick: (url: string) => void;
@@ -137,6 +135,7 @@ function CrewUpdateLine({
   blocks,
   segments,
   decision,
+  shown,
   isActiveTurn,
   durationMs,
   onUrlClick,
@@ -149,7 +148,7 @@ function CrewUpdateLine({
   const extra = React.useMemo(() => unpairedReplies(pairs, allReplies), [pairs, allReplies]);
   const label = crewUpdateLabel(pairs);
   const working = isActiveTurn || turn.status === "running" || turn.status === "queued";
-  const ownerText = working ? "" : lastCaptainText(segments);
+  const ownerText = working ? "" : lastCaptainText(blocks, shown);
   const narration = working ? "" : narrationText(segments, ownerText);
   const endIso = turn.completedAt ?? turn.startedAt;
   return (
