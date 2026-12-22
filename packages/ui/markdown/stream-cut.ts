@@ -131,7 +131,7 @@ export function readyTo(text: string, from: number, wait: StreamWait, code = new
   }
   if (line.trim() && code.isIndented(text, lineStart, line)) return late ? text.length : hold(lineStart)
   // The end of its line makes it a block, with its Copy button.
-  if (!line && code.followsIndented(text, lineStart)) return text.length
+  if (!line.trim() && code.followsIndented(text, lineStart)) return text.length
   const inner = line.replace(CONTAINER_RE, "")
   if (FENCE_RE.test(inner) || FENCE_START_RE.test(inner)) return hold(lineStart)
 
