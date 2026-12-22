@@ -250,7 +250,7 @@ func parseProjectOverviewOutput(projectID, stdout string, summaryOnly bool) prot
 			case "__TON_BRANCH__":
 				out.Branch = strings.TrimSpace(v)
 			case "__TON_REMOTE__":
-				out.RemoteURL = strings.TrimSpace(v)
+				out.RemoteURL = target.SanitizeRemoteURL(v)
 			case "__TON_DIRTY__":
 				out.Dirty = v == "1"
 			case "__TON_TOTAL_COMMITS__":

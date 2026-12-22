@@ -44,7 +44,7 @@ func (d *DB) GetProjectRepoInfo(ctx context.Context, projectID string) (ProjectR
 	return p, nil
 }
 
-// SetProjectRepoURL records the repository URL a project was created from or discovered at.
+// SetProjectRepoURL changes a project's Git address ("" clears it).
 // When the repository changes, the old one's cloud snapshots are released if no other project
 // of the workspace still uses it (TON-212).
 func (d *DB) SetProjectRepoURL(ctx context.Context, projectID, repoURL string) error {

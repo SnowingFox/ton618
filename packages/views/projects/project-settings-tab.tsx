@@ -27,6 +27,7 @@ import {
 } from "@ton618/ui";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
+import { ProjectGitAddressRow } from "./project-git-address-row";
 
 const ACCENT_SWATCHES = [
   "",
@@ -134,6 +135,7 @@ export function ProjectSettingsTab({
                 />
               }
             />
+            <ProjectGitAddressRow project={project} />
             <SettingsRow
               title="Default branch"
               description="Base branch used when creating new threads or worktrees."

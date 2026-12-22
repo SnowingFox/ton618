@@ -25,6 +25,7 @@ Aliases: `project`, `proj`.
 | `ton projects create --name <name> --cwd <path> [options]` | Register a new project |
 | `ton projects create --name <name> --folder <a> --folder <b> [options]` | One project with several folders (first = primary, max 10) |
 | `ton projects update <id> [options]` | Update project defaults or instructions |
+| `ton projects update <id> --repo-url <url\|none>` | Set, change or remove the Git address (checked before it is saved) |
 | `ton projects delete <id> [--yes]` | Delete a project |
 | `ton projects folders list <project>` | A project's folders and where each is on your machines |
 | `ton projects folders add <project> <path...> [--target <id>]` | Add existing folders (up to 10 per project) |
@@ -39,7 +40,7 @@ Aliases: `project`, `proj`.
 | `--target <id>` | Execution target ID or name, or "cloud" (default for --repo-url without --cwd) |
 | `--cwd <path>` | Project directory on target |
 | `--folder <path>` | A project folder, repeatable (up to 10): on create the first is the primary (working directory); also for folders add |
-| `--repo-url <url>` | Git remote URL |
+| `--repo-url <url>` | Git address the cloud clones; on update "none" removes it |
 | `--clone` | Clone repository if missing |
 | `--branch <name>` | Default branch |
 | `--harness <id>` | Default harness |

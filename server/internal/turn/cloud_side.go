@@ -94,10 +94,10 @@ func (c *Coordinator) cloudSideCanAttach(ctx context.Context, cl *cloudLaunch, o
 	if cl == nil || !cl.reused {
 		return false
 	}
+	if _, _, isFolder, onDisk := c.cloudOwnerFolderMode(ctx, cl, owner); isFolder {
+		return onDisk
+	}
 	if cl.project == nil || strings.TrimSpace(cl.project.RepoURL) == "" {
-		if _, _, isFolder, onDisk := c.cloudOwnerFolderMode(ctx, cl, owner); isFolder {
-			return onDisk
-		}
 		return true
 	}
 	if wp := strings.TrimSpace(owner.WorktreePath); wp != "" {

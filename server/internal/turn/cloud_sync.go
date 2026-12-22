@@ -104,11 +104,8 @@ func safeSandboxFolderName(proj protocol.Project, sourcePath string) string {
 // expected sandbox folder directory, folder brief, and whether the unpacked folder baseline exists
 // on disk in the current sandbox (TON-213 x TON-217).
 func (c *Coordinator) cloudOwnerFolderMode(ctx context.Context, cl *cloudLaunch, owner protocol.Thread) (folderDir, brief string, isFolder, onDisk bool) {
-	if cl == nil || cl.project == nil || strings.TrimSpace(cl.project.RepoURL) != "" {
-		return "", "", false, false
-	}
 	ss, _, _, ok := c.cloudSyncReady()
-	if !ok {
+	if !ok || cl == nil || cl.project == nil {
 		return "", "", false, false
 	}
 	row, err := ss.GetCloudThreadSync(ctx, owner.ID)
@@ -153,7 +150,7 @@ func (c *Coordinator) cloudOwnerFolderMode(ctx context.Context, cl *cloudLaunch,
 // background uploads).
 func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector) (bool, error) {
 	proj := in.cl.project
-	if proj == nil || strings.TrimSpace(proj.RepoURL) != "" {
+	if proj == nil {
 		return false, nil
 	}
 	ss, blobs, uploader, ok := c.cloudSyncReady()
@@ -165,7 +162,7 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 	if err != nil {
 		return false, nil
 	}
-	if row.Mode != "folder" && !row.HandoffPending {
+	if !cloudWorksOnFolder(row, proj) {
 		return false, nil
 	}
 
@@ -380,6 +377,9 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 					uploadedAt = &tCopy
 				}
 			}
+		}
+		if baseKey == "" && c.leaveCloudFolder(ctx, in, ss, row) {
+			return false, nil
 		}
 		if baseKey == "" {
 			reason := fmt.Sprintf("saved folder copy expired (reconnect %s to upload again)", deviceName)

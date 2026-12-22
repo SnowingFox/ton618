@@ -367,6 +367,19 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		extraAdd = add
 	}
 
+	// A project made from a folder keeps the folder's origin, or the address it was given, when the
+	// cloud can clone it (TON-368).
+	var gitCheck *protocol.ProjectGitCheck
+	if isNewExistingFolderProject {
+		var check protocol.ProjectGitCheck
+		if repoURL != "" {
+			repoURL, check = s.checkProjectGitAddress(r, wsID, repoURL)
+		} else {
+			repoURL, _, check = s.checkFolderOrigin(r, wsID, execTarget, cwd)
+		}
+		gitCheck = &check
+	}
+
 	created, err := s.db.CreateProject(ctx, protocol.Project{
 		WorkspaceID:     wsID,
 		TargetID:        targetID,
@@ -401,6 +414,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.broadcastProjectsUpdated(wsID)
+	created.GitCheck = gitCheck
 	writeJSON(w, http.StatusCreated, s.withProjectLocationsOne(r, created))
 }
 
@@ -468,6 +482,8 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		Description     *string             `json:"description"`
 		TargetID        *string             `json:"targetId"`
 		Cwd             *string             `json:"cwd"`
+		// RepoURL is the project's Git address ("" clears it), see checkGitAddressChange.
+		RepoURL         *string             `json:"repoUrl"`
 		DefaultBranch   *string             `json:"defaultBranch"`
 		DefaultHarness  *protocol.HarnessID `json:"defaultHarness"`
 		DefaultModelKey *string             `json:"defaultModelKey"`
@@ -566,7 +582,14 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	address, ok := s.checkGitAddressChange(w, r, existing, in.RepoURL)
+	if !ok {
+		return
+	}
 	updated, err := s.db.UpdateProject(r.Context(), existing)
+	if err == nil {
+		err = s.saveGitAddress(r.Context(), &updated, address)
+	}
 	if err != nil {
 		handleDBError(w, err, "project not found")
 		return
@@ -577,6 +600,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if refreshed, err := s.db.GetProject(r.Context(), updated.ID); err == nil {
+			refreshed.GitCheck = updated.GitCheck
 			updated = refreshed
 		}
 	}

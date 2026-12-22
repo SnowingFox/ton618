@@ -75,3 +75,38 @@ describe('ton projects folders (TON-194)', () => {
     expect(stripAnsi(output.stdout)).toContain('stack: 2 of 10 folders');
   });
 });
+
+describe('ton projects: Git address (TON-368)', () => {
+  const setup = (answer: Project) =>
+    createTestRuntime(({ method, path }) => {
+      if (path === '/api/projects' && method === 'GET') return { body: [TWO] };
+      if (path === '/api/projects' && method === 'POST') return { status: 201, body: answer };
+      if (path === `/api/projects/${PROJ_ID}` && method === 'PATCH') return { body: answer };
+      return { status: 404, body: { error: 'nope' } };
+    });
+
+  test('update --repo-url sets it, "none" and "" remove it, and without the flag it is not sent', async () => {
+    const web = 'https://git.example.org/acme/web.git';
+    for (const [args, sent, says] of [
+      [['--repo-url', web], web, `repo=${web}`],
+      [['--repo-url', 'none'], '', 'repo cleared'],
+      [['--repo-url', ''], '', 'repo cleared'],
+      [['--name', 'renamed'], undefined, 'Updated project'],
+    ] as const) {
+      const { runtime, output, requests } = setup({ ...TWO, repoUrl: sent || undefined });
+      expect(await runCli(['node', 'ton', 'projects', 'update', 'stack', ...args], '/repo', runtime)).toBe(0);
+      const body = requests.find((r) => r.method === 'PATCH')?.body as { repoUrl?: string };
+      expect(body.repoUrl).toBe(sent as string);
+      expect(stripAnsi(output.stdout)).toContain(says);
+    }
+  });
+
+  test('create says why the cloud cannot use the project', async () => {
+    const { runtime, output } = setup({
+      ...TWO,
+      gitCheck: { ok: false, status: 'no_remote', message: 'The folder has no Git remote.' },
+    });
+    expect(await runCli(['node', 'ton', 'projects', 'create', '--name', 'stack', '--cwd', '/w/web'], '/repo', runtime)).toBe(0);
+    expect(stripAnsi(output.stdout)).toContain('Not available in the cloud: The folder has no Git remote.');
+  });
+});
