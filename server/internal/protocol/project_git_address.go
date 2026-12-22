@@ -3,7 +3,7 @@ package protocol
 // What a check of a project's Git address found (ProjectGitCheck.Status).
 const (
 	GitCheckOK            = "ok"
-	GitCheckNoRemote      = "no_remote"      // the folder has no origin
+	GitCheckNoRemote      = "no_remote"      // the folder has no origin, or the address was cleared
 	GitCheckNotCloneable  = "not_cloneable"  // a local path, file:// or plain http
 	GitCheckDeviceOffline = "device_offline" // the folder's device can't be asked
 	GitCheckNoAccess      = "no_access"      // the person's own account doesn't reach it

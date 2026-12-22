@@ -172,7 +172,7 @@ func (s *Server) finishGitAddressChange(ctx context.Context, proj *protocol.Proj
 		s.cloud.DeleteReleasedSnapshots()
 	}
 	proj.GitCheck = change.check
-	if old == "" || change.check == nil || envs.RepoKey(old) == envs.RepoKey(change.address) {
+	if old == "" || envs.RepoKey(old) == envs.RepoKey(change.address) {
 		return
 	}
 	env, err := s.db.GetEnvironmentByProject(ctx, proj.ID)
@@ -180,9 +180,17 @@ func (s *Server) finishGitAddressChange(ctx context.Context, proj *protocol.Proj
 		return // nobody opened its environment, so there is no script
 	}
 	for _, repo := range env.Spec.Repositories {
-		if envs.RepoKey(repo.URL) == envs.RepoKey(old) && (repo.Scripts.Initialize != "" || repo.Scripts.Refresh != "") {
-			change.check.Note = fmt.Sprintf("The setup script stays with %s. Add one for the new address under Dev environment", protocol.RepoFullPath(old))
+		if envs.RepoKey(repo.URL) != envs.RepoKey(old) || (repo.Scripts.Initialize == "" && repo.Scripts.Refresh == "") {
+			continue
 		}
+		name := firstNonEmpty(protocol.RepoFullPath(old), old)
+		if change.address != "" {
+			proj.GitCheck.Note = fmt.Sprintf("The setup script stays with %s. Add one for the new address under Dev environment", name)
+			return
+		}
+		proj.GitCheck = &protocol.ProjectGitCheck{Status: protocol.GitCheckNoRemote, Message: "The project has no Git address, so the cloud has nothing to clone",
+			Note: fmt.Sprintf("The setup script is kept for %s. It runs only where that repository is checked out", name)}
+		return
 	}
 }
 

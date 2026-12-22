@@ -53,7 +53,7 @@ func folderAddressTurn(t *testing.T, e *cloudSyncEnv, threadID string, fn func(h
 	return got
 }
 
-// folderAddressEndSandbox ends the thread's sandbox; the next one starts with an empty disk.
+// folderAddressEndSandbox ends the thread's sandbox; the next one is another node with an empty disk.
 func folderAddressEndSandbox(t *testing.T, e *cloudSyncEnv, threadID string) {
 	t.Helper()
 	live, err := e.pg.GetLiveThreadSandbox(context.Background(), threadID)
@@ -67,7 +67,7 @@ func folderAddressEndSandbox(t *testing.T, e *cloudSyncEnv, threadID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.resolver.sandbox = &syncNodeRuntime{id: "sandbox-any", tgt: &machineShellTarget{home: home}, ep: &cloudsync.Endpoint{}, sandbox: true}
+	e.resolver.sandbox = &syncNodeRuntime{id: "sandbox-after-" + live.ID, tgt: &machineShellTarget{home: home}, ep: &cloudsync.Endpoint{}, sandbox: true}
 }
 
 // TON-368: a cloud thread that works on a copied folder keeps the folder and its changes when the
@@ -219,10 +219,10 @@ func TestCloudFolderThreadClonesWhenItsCopyExpired(t *testing.T) {
 	}
 }
 
-// A setup script is for a repository. A folder copied before the project had an address keeps its own
-// files when a script for the new repository exists; clones run it. Without an address nothing
-// changes: the environment's script runs in the copy.
-func TestCloudFolderCopyDoesNotRunTheRepositorysSetup(t *testing.T) {
+// A setup script belongs to the repository of its entry and runs only where that is checked out. A
+// copied folder runs none of them, whatever happens to the project's address; only an entry
+// without a repository is for the folder.
+func TestSetupRunsOnlyWhereItsRepositoryIs(t *testing.T) {
 	ctx := context.Background()
 	e := newCloudSyncEnv(t)
 	local := filepath.Join(t.TempDir(), "notes")
@@ -232,8 +232,12 @@ func TestCloudFolderCopyDoesNotRunTheRepositorysSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	address := bareRemote(t)
-	if _, err := e.pg.CreateEnvironment(ctx, machines.Environment{WorkspaceID: e.wsID, ProjectID: proj.ID, Name: "notes", Spec: machines.EnvironmentSpec{
-		Repositories: []machines.EnvironmentRepo{{URL: address, Scripts: machines.SetupScripts{Initialize: "printf x >> setup-ran"}}}}}, "test", ""); err != nil {
+	script := func(name string) machines.SetupScripts {
+		return machines.SetupScripts{Initialize: "printf " + name + " >> setup-ran"}
+	}
+	env, err := e.pg.CreateEnvironment(ctx, machines.Environment{WorkspaceID: e.wsID, ProjectID: proj.ID, Name: "notes", Spec: machines.EnvironmentSpec{
+		Repositories: []machines.EnvironmentRepo{{URL: "https://git.example.org/acme/other.git", Scripts: script("other")}, {URL: address, Scripts: script("repo")}}}}, "test", "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	thread := func(title string) protocol.Thread {
@@ -244,11 +248,14 @@ func TestCloudFolderCopyDoesNotRunTheRepositorysSetup(t *testing.T) {
 		}
 		return th
 	}
-	runs := func(threadID string) (got string) {
+	// Each run starts in a sandbox of its own: the test's sandboxes share one disk.
+	runs := func(threadID string) string {
+		got := "no turn"
 		folderAddressTurn(t, e, threadID, func(req harness.TurnRequest) {
 			b, _ := os.ReadFile(filepath.Join(req.Cwd, "setup-ran"))
 			got = string(b)
 		})
+		folderAddressEndSandbox(t, e, threadID)
 		return got
 	}
 	copied := thread("Copied")
@@ -256,17 +263,29 @@ func TestCloudFolderCopyDoesNotRunTheRepositorysSetup(t *testing.T) {
 		HandoffPending: true, HandoffSourceTargetID: e.devTgt.ID, HandoffSourceDeviceName: e.devTgt.Name, HandoffSourcePath: local, FolderName: "notes"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := runs(copied.ID); got != "x" {
-		t.Fatalf("without an address the script ran %q", got)
+	for _, step := range []struct{ name, address string }{{"before it had an address", ""}, {"with an address", address}, {"after clearing it", ""}} {
+		if err := e.pg.SetProjectRepoURL(ctx, proj.ID, step.address); err != nil {
+			t.Fatal(err)
+		}
+		if got := runs(copied.ID); got != "" {
+			t.Errorf("%s the copied folder ran the script of %q", step.name, got)
+		}
 	}
 	if err := e.pg.SetProjectRepoURL(ctx, proj.ID, address); err != nil {
 		t.Fatal(err)
 	}
-	folderAddressEndSandbox(t, e, copied.ID)
-	if got := runs(copied.ID); got != "x" { // the saved file of the first run, not a second run
-		t.Errorf("in the copied folder the script ran %q", got)
+	if got := runs(thread("Cloned").ID); got != "repo" {
+		t.Errorf("the clone ran the script of %q", got)
 	}
-	if got := runs(thread("Cloned").ID); got != "x" {
-		t.Errorf("in the clone the script ran %q", got)
+
+	env.Spec.Repositories = append(env.Spec.Repositories, machines.EnvironmentRepo{Scripts: script("folder")})
+	if _, err := e.pg.AddEnvironmentVersion(ctx, env.ID, env.CurrentVersion, env.Spec, env.Source, "test", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := runs(copied.ID); got != "folder" {
+		t.Errorf("the copied folder ran the script of %q", got)
+	}
+	if got := runs(thread("Cloned too").ID); got != "repo" {
+		t.Errorf("the second clone ran the script of %q", got)
 	}
 }

@@ -133,7 +133,7 @@ The repository a Cloud sandbox clones. Workspace admins can set, change or remov
 An existing project is never changed on its own. When the folder has a remote that isn't saved, or its remote changed, the settings show it with **Use the folder's remote**.
 
 - An SSH remote is saved with its HTTPS address, because a sandbox has no SSH key.
-- A setup script belongs to its repository. It doesn't move to the new address.
+- A setup script belongs to its repository and runs only where that repository is checked out. It doesn't move to a new address, it is kept when you remove the address, and it doesn't run in a copied folder.
 - Threads that already work on a copy of the folder in Cloud keep that copy and their changes. Threads you start afterwards clone the repository.
 
 **Context & environment**:

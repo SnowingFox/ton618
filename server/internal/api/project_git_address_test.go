@@ -326,9 +326,14 @@ func TestNewGitAddressSaysThatTheSetupScriptStays(t *testing.T) {
 	change := func(address string) *protocol.ProjectGitCheck {
 		return f.read(f.as(f.ada, "PATCH", "/api/projects/"+p.ID, map[string]any{"repoUrl": address}), http.StatusOK).GitCheck
 	}
-	if got := change(gitHubPrivate); got == nil || !strings.Contains(got.Note, "open/tool") {
+	if got := change(gitHubPrivate); got == nil || !strings.Contains(got.Note, "stays with open/tool") {
 		t.Errorf("another repository: %+v", got)
 	}
+	f.read(f.as(f.ada, "PATCH", "/api/projects/"+p.ID, map[string]any{"repoUrl": gitHubPublic}), http.StatusOK)
+	if got := change(""); got == nil || got.OK || !strings.Contains(got.Note, "kept for open/tool") {
+		t.Errorf("no address any more: %+v", got)
+	}
+	change(gitHubPrivate)
 	if got := change("https://github.com/acme/web.git"); got == nil || got.Note != "" {
 		t.Errorf("no script for the address it had: %+v", got)
 	}
