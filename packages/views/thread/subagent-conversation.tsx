@@ -29,6 +29,7 @@ import {
   SubagentPromptCard,
   SubagentResultCard,
 } from "./subagent-conversation-cards";
+import { ScrollTopFade } from "./scroll-top-fade";
 import { SubagentConversationHeader } from "./subagent-conversation-header";
 import { SubagentChildRow, subagentActivityText, useLiveClock } from "./subagent-group";
 import {
@@ -367,10 +368,10 @@ export function SubagentConversation({
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* Soft scroll fade directly under the subagent header — no hard clipping line */}
-        <div
-          aria-hidden="true"
+        <ScrollTopFade
           data-slot="subagent-body-top-fade"
-          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-gradient-to-b from-panel from-15% via-panel/70 via-55% to-transparent"
+          scroller='[data-slot="side-sheet-body"]'
+          className="via-panel/70"
         />
         <SideSheetBody
           ref={bodyRef}
