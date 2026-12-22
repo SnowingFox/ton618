@@ -117,6 +117,17 @@ func TestRevokedConnectionNeedsReconnectEverywhere(t *testing.T) {
 			t.Errorf("workspace %s: %+v %v", ws, conn, err)
 		}
 	}
+	// Connecting again in one workspace is enough for all of them.
+	access, refresh := f.gh.IssueUserToken("ada", 8*time.Hour)
+	exp := time.Now().Add(8 * time.Hour)
+	if err := p.SaveUserToken(f.ctx, other, ada, githubapp.GitHubUser{ID: 1, Login: "ada"}, githubapp.UserToken{AccessToken: access, RefreshToken: refresh, ExpiresAt: &exp}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ws := range []string{f.ws, other} {
+		if conn, err := f.server().UserConnectionStatus(f.ctx, ws, ada); err != nil || conn == nil || conn.Stale {
+			t.Errorf("reconnected, workspace %s: %+v %v", ws, conn, err)
+		}
+	}
 }
 
 func TestCheckRepoAccessStates(t *testing.T) {
