@@ -68,8 +68,8 @@ func newSSHEnvSentinel() string {
 // prepareSSHRemoteCommand constructs the remote `sh -lc ...` command string and an optional
 // stdin env prelude. Environment variables (which carry API keys, OAuth tokens, turn tokens,
 // and bot secrets) are NEVER placed in the remote command string / argv visible in ps or
-// /proc/pid/cmdline: instead they are streamed over stdin into a mode-0600 temp file created
-// under umask 077, sourced, and rm -f'd before the target command executes.
+// /proc/pid/cmdline, nor in a file on the host: the shell reads them from stdin into a variable
+// and evaluates it before the target command executes (TON-370).
 func prepareSSHRemoteCommand(merged ExecRequest, extraPath string) (string, []byte) {
 	if !merged.Shell {
 		merged.Command = SanitizeRemoteCommand(merged.Command)
@@ -86,21 +86,14 @@ func prepareSSHRemoteCommand(merged ExecRequest, extraPath string) (string, []by
 	prelude := []byte(exports + sentinel + "\n")
 
 	var script strings.Builder
-	script.WriteString("_ton618_um=$(umask)\n")
-	script.WriteString("umask 077\n")
-	script.WriteString(`_ton618_env=$(mktemp "${TMPDIR:-/tmp}/.ton618-env.XXXXXX") || exit 1` + "\n")
-	script.WriteString(`umask "$_ton618_um"` + "\n")
-	script.WriteString("unset _ton618_um\n")
-	script.WriteString(`chmod 600 "$_ton618_env" 2>/dev/null || true` + "\n")
-	script.WriteString(`trap 'rm -f "$_ton618_env"' EXIT HUP INT TERM` + "\n")
-	script.WriteString("_ton618_ok=0\n")
+	script.WriteString("_ton618_env=\n_ton618_ok=0\n")
 	script.WriteString("while IFS= read -r _ton618_l; do\n")
 	script.WriteString(`  if [ "$_ton618_l" = ` + ShellQuote(sentinel) + ` ]; then` + "\n")
 	script.WriteString("    _ton618_ok=1\n")
 	script.WriteString("    break\n")
 	script.WriteString("  fi\n")
-	script.WriteString(`  printf '%s\n' "$_ton618_l"` + "\n")
-	script.WriteString(`done >"$_ton618_env"` + "\n")
+	script.WriteString("  _ton618_env=\"$_ton618_env$_ton618_l\n\"\n")
+	script.WriteString("done\n")
 	script.WriteString(`[ "$_ton618_ok" = 1 ] || exit 1` + "\n")
 
 	if extraPath != "" {
@@ -109,10 +102,8 @@ func prepareSSHRemoteCommand(merged ExecRequest, extraPath string) (string, []by
 	if merged.Cwd != "" {
 		script.WriteString("cd " + ShellPathExpr(merged.Cwd) + " || exit $?\n")
 	}
-	script.WriteString(`. "$_ton618_env" || exit $?` + "\n")
-	script.WriteString(`rm -f "$_ton618_env"` + "\n")
+	script.WriteString(`eval "$_ton618_env" || exit $?` + "\n")
 	script.WriteString("unset _ton618_env _ton618_l _ton618_ok\n")
-	script.WriteString("trap - EXIT HUP INT TERM\n")
 
 	if merged.Shell {
 		script.WriteString(merged.Command)

@@ -125,6 +125,7 @@ type cloudLaunch struct {
 	exec    target.ExecutionTarget
 	rep     *checkoutReporter
 	project *protocol.Project
+	vars    map[string]string // the project's variables
 	repo    sandbox.RepoInfo
 	// After injection: the project checkout (/workspace/<name>), the thread's worktree, and
 	// why there is no code when there is none (TON-209; the agent brief says it).
@@ -211,9 +212,15 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		return nil, false
 	}
 	var proj *protocol.Project
+	var vars map[string]string
 	if owner.ProjectID != "" {
-		if p, err := c.store.GetProject(ctx, owner.ProjectID); err == nil {
-			proj = &p
+		var verr error
+		if proj, vars, verr = c.loadProjectVariables(ctx, owner.ProjectID); ctx.Err() != nil {
+			c.failLaunch(l, "", nil)
+			return nil, false
+		} else if verr != nil {
+			c.failLaunch(l, "start_turn_failed", verr) // before a sandbox starts
+			return nil, false
 		}
 	}
 	var repo sandbox.RepoInfo
@@ -405,7 +412,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		c.failLaunch(l, protocol.CloudErrSandboxStartFailed, err)
 		return nil, false
 	}
-	cl := &cloudLaunch{started: st, release: release, tgtCfg: cfg, exec: built, rep: rep, project: proj, repo: repo, reused: st.Reused,
+	cl := &cloudLaunch{started: st, release: release, tgtCfg: cfg, exec: built, rep: rep, project: proj, vars: vars, repo: repo, reused: st.Reused,
 		isSide: isSide, owner: owner, branch: strings.TrimSpace(owner.Branch)}
 	if proj != nil && repo.Repo != "" && repo.Enabled && !st.Reused {
 		// Prebuild yes, prewarm no: queue the snapshot this start would have liked to use. The

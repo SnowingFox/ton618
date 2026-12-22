@@ -14,6 +14,7 @@ import (
 )
 
 type managedTurn struct {
+	projectVars    map[string]string // for this turn's agent on someone's computer (forAgent)
 	turnID         string
 	threadID       string
 	parentThreadID string

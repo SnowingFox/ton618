@@ -208,7 +208,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 	case sandbox.StepLocalChanges:
 		return c.cloudApplyLocalChangesStep(ctx, in)
 	case sandbox.StepEnvInject:
-		vars := c.cloudEnvVars(ctx, proj)
+		vars := cl.vars
 		if len(vars) == 0 {
 			return skip(protocol.CheckoutStepEnvInject, "Write secrets", "no project variables or secrets")
 		}
@@ -366,24 +366,27 @@ func harnessMissingDetail(err error) string {
 	return "couldn't install: " + sanitizeSetupDetail(msg)
 }
 
-// cloudEnvVars is the project's environment variables for the sandbox (non-secret env from the
-// environment spec; secret values arrive through the same file and are never shown).
-func (c *Coordinator) cloudEnvVars(ctx context.Context, proj *protocol.Project) map[string]string {
-	if proj == nil {
-		return nil
+// projectVariables is the project's environment variables, from its environment spec. A project
+// without one has none; any other error means that they are unknown.
+func (c *Coordinator) projectVariables(ctx context.Context, proj *protocol.Project) (map[string]string, error) {
+	es, ok := c.store.(CloudEnvironmentStore)
+	if proj == nil || !ok {
+		return nil, nil
 	}
-	if es, ok := c.store.(CloudEnvironmentStore); ok {
-		if env, err := es.GetEnvironmentByProject(ctx, proj.ID); err == nil && len(env.Spec.EnvVars) > 0 {
-			out := make(map[string]string, len(env.Spec.EnvVars))
-			for k, v := range env.Spec.EnvVars {
-				if validEnvName(k) {
-					out[k] = v
-				}
-			}
-			return out
+	env, err := es.GetEnvironmentByProject(ctx, proj.ID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(env.Spec.EnvVars))
+	for k, v := range env.Spec.EnvVars {
+		if validEnvName(k) {
+			out[k] = v
 		}
 	}
-	return nil
+	return out, nil
 }
 
 func validEnvName(k string) bool {
