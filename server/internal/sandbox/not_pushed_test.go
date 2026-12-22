@@ -25,10 +25,18 @@ func newRefusedEnv(t *testing.T) (*env, *saver, *fake.Driver, db.CloudSandboxRow
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range e.drivers {
-		return e, sv, d, st.Row
+	return e, sv, e.drivers[st.Row.ServiceID], e.use(st)
+}
+
+// use is a turn in the sandbox that has ended.
+func (e *env) use(st *sandbox.Started) db.CloudSandboxRow {
+	e.t.Helper()
+	release, err := e.svc.HoldChecked(context.Background(), st, "turn", "")
+	if err != nil {
+		e.t.Fatal(err)
 	}
-	return nil, nil, nil, db.CloudSandboxRow{}
+	release(context.Background())
+	return e.get(st.Row.ID)
 }
 
 func (e *env) idle(id string) {
@@ -104,7 +112,7 @@ func TestKeptSandboxEnds(t *testing.T) {
 		}, protocol.CloudEndRequest},
 		"thread deleted": {func(e *env, _ string) { e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndThreadDeleted) }, protocol.CloudEndThreadDeleted},
 		"paused retention": {func(e *env, id string) {
-			e.sql(`UPDATE cloud_sandboxes SET paused_at = NOW() - INTERVAL '61 minutes' WHERE id = $1`, id)
+			e.sql(`UPDATE cloud_sandboxes SET keep_until = NOW() - INTERVAL '1 minute' WHERE id = $1`, id)
 			e.svc.Reconcile(ctx)
 		}, protocol.CloudEndRetention},
 	} {
@@ -120,13 +128,20 @@ func TestKeptSandboxEnds(t *testing.T) {
 	}
 }
 
-// After the commits are fixed the next push works, and the sandbox ends as usual.
-func TestKeptSandboxEndsAfterAGoodPush(t *testing.T) {
+// The date of a sandbox whose save failed stays through more use, more failures and a push that proves
+// nothing. A complete push clears it, and the sandbox is kept like any other used one.
+func TestDateStaysUntilACompletePush(t *testing.T) {
 	ctx := context.Background()
 	e, sv, d, r := newRefusedEnv(t)
 	e.idle(r.ID)
 	e.svc.Reconcile(ctx)
-	e.wantKept(d, r.ID)
+	date := *e.wantKept(d, r.ID).KeepUntil
+	sameDate := func(when string) {
+		t.Helper()
+		if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.KeepUntil == nil || !got.KeepUntil.Equal(date) || got.StateReason != protocol.CloudStateNotPushed {
+			t.Fatalf("%s: sandbox %s (%s), date %v, reason %q, want it kept until %v", when, got.State, got.EndReason, got.KeepUntil, got.StateReason, date)
+		}
+	}
 	if st, err := e.ensure(); err != nil || st.Row.ID != r.ID {
 		t.Fatalf("the next message must wake the same sandbox: %+v, %v", st, err)
 	}
@@ -139,19 +154,24 @@ func TestKeptSandboxEndsAfterAGoodPush(t *testing.T) {
 	sv.mu.Unlock()
 	e.idle(r.ID)
 	e.svc.Reconcile(ctx)
-	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused {
-		t.Fatalf("sandbox %s (%s), want it kept", got.State, got.EndReason)
+	sameDate("after another failure")
+	for _, complete := range []bool{false, true} {
+		st, err := e.ensure()
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.use(st)
+		sv.mu.Lock()
+		sv.commit, sv.err, sv.complete = "1234567abc", nil, complete
+		sv.mu.Unlock()
+		e.idle(r.ID)
+		e.svc.Reconcile(ctx)
+		if !complete {
+			sameDate("after a push that proves nothing")
+		}
 	}
-	if _, err := e.ensure(); err != nil {
-		t.Fatal(err)
-	}
-	sv.mu.Lock()
-	sv.commit, sv.err = "1234567abc", nil
-	sv.mu.Unlock()
-	e.idle(r.ID)
-	e.svc.Reconcile(ctx)
-	if got := e.get(r.ID); got.State != protocol.CloudSandboxKilled || got.StateReason != "" || got.Error != "" {
-		t.Fatalf("sandbox %s, reason %q, error %q, want ended without them", got.State, got.StateReason, got.Error)
+	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.StateReason != "" || got.Error != "" || !got.KeepUntil.After(date) {
+		t.Fatalf("sandbox %s, reason %q, error %q, date %v, want it kept without them", got.State, got.StateReason, got.Error, got.KeepUntil)
 	}
 }
 
@@ -171,59 +191,67 @@ func TestRefusedPushWhenThePauseFails(t *testing.T) {
 	e.wantKept(d, r.ID)
 }
 
-// The provider refuses the pause until the paused retention after the longest run is over: then the
-// sandbox ends, in the database and at the provider, also when the first kill fails (TON-377).
-func TestRefusedPushEndsAtItsLimit(t *testing.T) {
+// The provider refuses the pause until the date: then the sandbox ends, in the database and at the
+// provider, also when the first kill fails. The date does not move meanwhile (TON-377).
+func TestRefusedPauseEndsAtTheDate(t *testing.T) {
 	ctx := context.Background()
 	for name, killFails := range map[string]bool{"at once": false, "the provider refuses the kill once": true} {
 		t.Run(name, func(t *testing.T) {
 			e, _, d, r := newRefusedEnv(t)
-			pass := func(hoursRunning int) db.CloudSandboxRow {
-				e.sql(`UPDATE cloud_sandboxes SET last_running_at = NOW() - make_interval(hours => $2) WHERE id = $1`, r.ID, hoursRunning)
+			pass := func() db.CloudSandboxRow {
+				e.sql(`UPDATE cloud_sandboxes SET last_running_at = NOW() - INTERVAL '25 hours' WHERE id = $1`, r.ID)
 				d.FailNext("pause", errors.New("too many paused"))
 				e.svc.Reconcile(ctx)
 				return e.get(r.ID)
 			}
-			// The longest run is 24 hours and the paused retention 1 hour.
+			first := pass()
 			for range 3 {
-				if got := pass(24); got.State != protocol.CloudSandboxRunning || got.StateReason != protocol.CloudStateNotPushed {
-					t.Fatalf("before the limit: sandbox %s (%s), reason %q", got.State, got.EndReason, got.StateReason)
+				if got := pass(); got.State != protocol.CloudSandboxRunning || got.StateReason != protocol.CloudStateNotPushed || !got.KeepUntil.Equal(*first.KeepUntil) {
+					t.Fatalf("before the date: sandbox %s (%s), reason %q, date %v, first %v", got.State, got.EndReason, got.StateReason, got.KeepUntil, first.KeepUntil)
 				}
 			}
+			e.sql(`UPDATE cloud_sandboxes SET keep_until = NOW() - INTERVAL '1 second' WHERE id = $1`, r.ID)
 			if killFails {
 				d.FailNext("kill", errors.New("unavailable"))
-				if got := pass(27); got.State != protocol.CloudSandboxKilling {
+				if got := pass(); got.State != protocol.CloudSandboxKilling {
 					t.Fatalf("sandbox %s, want it ending", got.State)
 				}
 			}
-			got := pass(27)
+			got := pass()
 			if got.State != protocol.CloudSandboxKilled || got.EndReason != protocol.CloudEndRetention {
 				t.Fatalf("sandbox %s (%s), want ended (retention); events %v", got.State, got.EndReason, eventTypes(e.events(r.ID)))
 			}
-			if st := d.State(r.ProviderRef); st == sandbox.ProviderRunning || st == sandbox.ProviderPaused {
+			if st := d.State(r.ProviderRef); st != "" {
 				t.Fatalf("the provider still has it: %s", st)
 			}
 		})
 	}
 }
 
-// A turn wakes the sandbox while the refused pause is on its way back: it keeps its sandbox, before the
-// limit and at it.
-func TestRefusedPauseSparesATurnThatWokeTheSandbox(t *testing.T) {
+// A turn comes while the refused pause is on its way back: it waits for the answer and keeps its sandbox.
+func TestRefusedPauseSparesATurnThatWaits(t *testing.T) {
 	ctx := context.Background()
-	for _, hours := range []int{24, 27} {
-		e, sv, d, r := newRefusedEnv(t)
-		sweep, hook := e.sweeper(e.store)
-		sweep.SetWorkSaver(sv)
-		e.sql(`UPDATE cloud_sandboxes SET last_running_at = NOW() - make_interval(hours => $2) WHERE id = $1`, r.ID, hours)
-		d.FailNext("pause", errors.New("too many paused"))
-		hook.afterPause = func() { e.work() }
-		sweep.Reconcile(ctx)
-		if hook.afterPause != nil {
-			t.Fatal("the pass did not try to pause")
+	e, sv, d, r := newRefusedEnv(t)
+	sweep, hook := e.sweeper(e.store)
+	sweep.SetWorkSaver(sv)
+	e.idle(r.ID)
+	d.FailNext("pause", errors.New("too many paused"))
+	working := make(chan struct{})
+	hook.afterPause = func() {
+		go func() { defer close(working); e.work() }()
+		select {
+		case <-working:
+			t.Error("the turn started before the pause had an answer")
+		case <-time.After(300 * time.Millisecond):
 		}
-		e.assertWorking(sweep, hook, r.ID)
 	}
+	sweep.Reconcile(ctx)
+	select {
+	case <-working:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn never started")
+	}
+	e.assertWorking(sweep, hook, r.ID)
 }
 
 // A turn that starts during the save keeps its sandbox running.
@@ -254,7 +282,7 @@ func (f saverFunc) SaveWork(context.Context, *sandbox.Started, string) (sandbox.
 func TestNotePushMarksTheSandbox(t *testing.T) {
 	ctx := context.Background()
 	e, _, d, r := newRefusedEnv(t)
-	e.svc.NotePush(ctx, r.ID, "ton/x", []string{".env"}, sandbox.SecretsInCommits([]string{".env"}))
+	e.svc.NotePush(ctx, r.ID, "ton/x", []string{".env"}, false, sandbox.SecretsInCommits([]string{".env"}))
 	if _, err := e.svc.Pause(ctx, r.ID, person, "user"); err != nil {
 		t.Fatal(err)
 	}
@@ -264,11 +292,12 @@ func TestNotePushMarksTheSandbox(t *testing.T) {
 	if _, err := e.ensure(); err != nil {
 		t.Fatal(err)
 	}
-	e.svc.NotePush(ctx, r.ID, "ton/x", nil, errors.New("no network"))
-	if got := e.get(r.ID); got.StateReason != protocol.CloudStateNotPushed {
-		t.Fatalf("a failed push cleared the mark: %+v", got)
+	e.svc.NotePush(ctx, r.ID, "ton/x", nil, false, errors.New("no network"))
+	e.svc.NotePush(ctx, r.ID, "ton/x", nil, false, nil)
+	if !e.svc.HasUnsavedWork(ctx, r.ID) {
+		t.Fatalf("a failed or partial push cleared the mark: %+v", e.get(r.ID))
 	}
-	e.svc.NotePush(ctx, r.ID, "ton/x", nil, nil)
+	e.svc.NotePush(ctx, r.ID, "ton/x", nil, true, nil)
 	if got := e.get(r.ID); got.StateReason != "" || got.Error != "" {
 		t.Fatalf("reason %q, error %q after a push that worked", got.StateReason, got.Error)
 	}

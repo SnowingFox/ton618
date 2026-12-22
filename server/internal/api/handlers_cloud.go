@@ -62,6 +62,7 @@ func (s *Server) mountCloudAdminRoutes(r chi.Router) {
 	r.Post("/cloud/services/{id}/test", s.handleAdminCloudTestService)
 	r.Get("/cloud/sandboxes", s.handleAdminCloudSandboxes)
 	r.Get("/cloud/sandboxes/{id}", s.handleAdminCloudSandbox)
+	r.Get("/cloud/kept", s.handleAdminCloudKept)
 }
 
 // --- access ---
@@ -154,14 +155,6 @@ func (s *Server) loadCloudSandbox(w http.ResponseWriter, r *http.Request) (db.Cl
 		return db.CloudSandboxRow{}, c, false, false, false
 	}
 	return row, c, true, full, manage
-}
-
-// stateOnly strips what a thread viewer who is not the owner may not see.
-func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
-	return protocol.CloudSandbox{ID: v.ID, Kind: v.Kind, ThreadID: v.ThreadID, Thread: v.Thread, State: v.State, Display: v.Display,
-		Busy: v.Busy, StartedFrom: v.StartedFrom, ProviderLabel: v.ProviderLabel, ServiceName: v.ServiceName, Size: v.Size,
-		RequestID: v.RequestID, Unavailable: v.Unavailable, RequestedAt: v.RequestedAt, StartedAt: v.StartedAt, EndedAt: v.EndedAt,
-		EndReason: v.EndReason, ExpiresAt: v.ExpiresAt, PausedAt: v.PausedAt}
 }
 
 // --- member routes ---

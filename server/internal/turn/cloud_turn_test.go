@@ -216,7 +216,7 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 	}
 	req := reqs[0]
 	// It ran in the thread's worktree of a fresh clone, with the cloud wording.
-	if !strings.Contains(req.Cwd, "ton") || !strings.Contains(req.SystemInstructions, "disposable cloud sandbox") {
+	if !strings.Contains(req.Cwd, "ton") || !strings.Contains(req.SystemInstructions, "temporary cloud sandbox") {
 		t.Fatalf("cwd %q / instructions missing cloud note", req.Cwd)
 	}
 	if got := req.ExtraEnv["TON618_API_URL"]; got != "https://cloud-test.example" {

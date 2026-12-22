@@ -415,7 +415,7 @@ func decodeAttachmentImageDataURL(dataURL, fallbackMIME string) (string, []byte,
 func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	existing, ok := s.loadDeletableThread(w, r, id)
-	if !ok {
+	if !ok || s.refuseSandboxLoss(w, r, existing) {
 		return
 	}
 	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {

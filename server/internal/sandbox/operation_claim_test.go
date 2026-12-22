@@ -1,0 +1,141 @@
+package sandbox_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
+)
+
+// noAnswer is a provider call that may or may not have taken effect.
+func noAnswer() error {
+	return &sandbox.ProviderError{Op: "pause sandbox", Message: "timed out", Kind: sandbox.ErrRetryable}
+}
+
+// The answer to a pause got lost. When the provider says that the sandbox is paused, that is the answer.
+// Otherwise it stays "pausing" and nobody uses it as it is: the next pass repeats the pause, or the next
+// turn does and then wakes it.
+func TestPauseWithoutAnAnswer(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct{ tookEffect, turnComes bool }{
+		"it took effect":           {true, false},
+		"it did not, a pass comes": {false, false},
+		"it did not, a turn comes": {false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+			svc, hook := e.sweeper(e.store)
+			hook.pauseAnswer = func() error {
+				if tc.tookEffect {
+					_, _, _ = d.Pause(ctx, sandbox.CallMeta{}, r.ProviderRef)
+				}
+				return noAnswer()
+			}
+			_, err := svc.Pause(ctx, r.ID, person, "user")
+			got := e.get(r.ID)
+			if tc.tookEffect {
+				if err != nil || got.State != protocol.CloudSandboxPaused {
+					t.Fatalf("sandbox %s, %v, want paused", got.State, err)
+				}
+				return
+			}
+			if err == nil || got.State != protocol.CloudSandboxPausing || got.OpOpen {
+				t.Fatalf("sandbox %s, claimed %v, %v, want it to stay pausing until that is clear", got.State, got.OpOpen, err)
+			}
+			if tc.turnComes {
+				if st, err := e.ensure(); err != nil || st.Row.ID != r.ID || !st.Resumed || d.State(r.ProviderRef) != sandbox.ProviderRunning {
+					t.Fatalf("the turn = %+v, %v, want the same sandbox paused and then woken", st, err)
+				}
+				return
+			}
+			e.svc.Reconcile(ctx)
+			if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || d.State(r.ProviderRef) != sandbox.ProviderPaused {
+				t.Fatalf("sandbox %s, provider %s, want paused", got.State, d.State(r.ProviderRef))
+			}
+		})
+	}
+}
+
+// expireOperation is the time an open operation gets before another server may look into it.
+func (e *env) expireOperation(id string) {
+	e.sql(`UPDATE cloud_sandboxes SET op_until = NOW() - INTERVAL '1 second' WHERE id = $1`, id)
+}
+
+// The answer to a pause comes so late that another server has settled it and woken the sandbox for a turn:
+// the late answer changes nothing.
+func TestLatePauseAnswerChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	for name, late := range map[string]error{"it worked": nil, "it was refused": errors.New("too many paused")} {
+		t.Run(name, func(t *testing.T) {
+			e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+			svc, hook := e.sweeper(e.store)
+			hook.pauseAnswer = func() error {
+				_, _, _ = d.Pause(ctx, sandbox.CallMeta{}, r.ProviderRef)
+				e.expireOperation(r.ID)
+				e.svc.Reconcile(ctx) // another server settles it
+				e.work()             // and a turn wakes the sandbox
+				return late
+			}
+			_, _ = svc.Pause(ctx, r.ID, person, "user")
+			got := e.get(r.ID)
+			if got.State != protocol.CloudSandboxRunning || got.BusyHolder == "" || d.State(r.ProviderRef) != sandbox.ProviderRunning {
+				t.Fatalf("sandbox %s, busy %q, provider %s, want the turn untouched", got.State, got.BusyHolder, d.State(r.ProviderRef))
+			}
+		})
+	}
+}
+
+// A turn that comes while a pause is on its way waits for it and then wakes the sandbox.
+func TestTurnWaitsForAnOpenPause(t *testing.T) {
+	ctx := context.Background()
+	e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+	svc, hook := e.sweeper(e.store)
+	started := make(chan *sandbox.Started, 1)
+	hook.pauseAnswer = func() error {
+		go func() { st, _ := e.ensure(); started <- st }()
+		select {
+		case <-started:
+			t.Error("the turn started before the pause was over")
+		case <-time.After(300 * time.Millisecond):
+		}
+		_, _, err := d.Pause(ctx, sandbox.CallMeta{}, r.ProviderRef)
+		return err
+	}
+	if _, err := svc.Pause(ctx, r.ID, person, "user"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case st := <-started:
+		if st == nil || st.Row.ID != r.ID || !st.Resumed {
+			t.Fatalf("started %+v, want the same sandbox woken", st)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn never started")
+	}
+}
+
+// The server died while it woke or paused a sandbox: another one settles it from what the provider says.
+func TestOpenOperationOfADeadServer(t *testing.T) {
+	ctx := context.Background()
+	for _, state := range []protocol.CloudSandboxState{protocol.CloudSandboxPausing, protocol.CloudSandboxResuming} {
+		t.Run(string(state), func(t *testing.T) {
+			e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+			e.sql(`UPDATE cloud_sandboxes SET state = '`+string(state)+`', op_seq = op_seq + 1, op_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, r.ID)
+			e.svc.Reconcile(ctx)
+			if got := e.get(r.ID); got.State != state {
+				t.Fatalf("settled while its server may still be at it: %s", got.State)
+			}
+			e.expireOperation(r.ID)
+			e.svc.Reconcile(ctx)
+			if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || d.State(r.ProviderRef) != sandbox.ProviderPaused {
+				t.Fatalf("sandbox %s, provider %s, want paused and kept", got.State, d.State(r.ProviderRef))
+			}
+			if st, err := e.ensure(); err != nil || st.Row.ID != r.ID {
+				t.Fatalf("the next turn = %+v, %v, want the same sandbox", st, err)
+			}
+		})
+	}
+}

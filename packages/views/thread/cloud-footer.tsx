@@ -56,6 +56,7 @@ import { Pressable,
 import { cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, type CloudStateMeta } from "../cloud/cloud-model";
 import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";
+import { EndSandboxWarning } from "../cloud/end-sandbox-warning";
 import { useNavigation } from "../navigation";
 import { useThreadReadOnly } from "./thread-read-only";
 
@@ -456,11 +457,7 @@ function CloudOwnerMenu({
             <span className="flex-1">End sandbox</span>
           </DropdownMenuItem>
         ))}
-        {canManage && confirmEnd && (
-          <p className="px-2 pt-0.5 pb-1.5 text-micro text-muted-foreground-2">
-            Its disk is deleted; pushed work is safe. The next message starts a fresh sandbox.
-          </p>
-        )}
+        {canManage && confirmEnd && <EndSandboxWarning sandbox={sandbox} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
       </DropdownMenuContent>
     </DropdownMenu>
   );

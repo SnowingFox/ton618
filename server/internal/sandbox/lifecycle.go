@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -165,6 +164,13 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 
 		for attempt := 0; attempt < 2; attempt++ {
 			live, err := s.db.GetLiveThreadSandbox(ctx, req.ThreadID)
+			if err == nil && s.datePassed(live) && !s.Busy(live.ID) && live.BusyHolder == "" && !underway(live) {
+				// Its date has passed: no new turn starts on it. It ends, and this one gets a fresh one.
+				if _, eerr := s.endAt(ctx, live.ID, live.StateVersion, db.CloudPermitDate, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention); eerr != nil {
+					return nil, eerr
+				}
+				break
+			}
 			if err == nil {
 				started, rerr := s.resume(ctx, req, live)
 				if rerr == nil {
@@ -187,8 +193,8 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 				if s.Busy(live.ID) || errors.Is(rerr, db.ErrCloudStateConflict) {
 					return nil, rerr
 				}
-				// It has the only copy of the thread's work: wait for its service.
-				if cur, cerr := s.db.GetCloudSandbox(ctx, live.ID); cerr == nil && notPushed(cur) {
+				// It may have the only copy of the thread's work: wait for its service. A person can end it.
+				if cur, cerr := s.db.GetCloudSandbox(ctx, live.ID); cerr != nil || (cur.UseCount > 0 && !cur.State.Terminal()) {
 					return nil, rerr
 				}
 				// Its service is down or the sandbox is gone: end it (moved) and start fresh elsewhere.
@@ -206,25 +212,27 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 	return s.create(ctx, req)
 }
 
-// retire marks a sandbox ended without waiting for its service (it may be down); the
-// reconciler kills it at the provider once the service is back (orphan GC by scope).
+// retire marks a sandbox that nobody ever used as ended without waiting for its service, which may be down.
+// The orphan sweep deletes it once the service is back.
 func (s *Service) retire(ctx context.Context, r db.CloudSandboxRow, reason, detail string) {
 	unlockOp := s.lockSandboxOp(r.ID)
-	s.releaseLease(r.ID)
 	end := s.now()
-	_, err := s.forceTransition(ctx, r.ID, protocol.CloudSandboxKilled,
-		db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime(), Error: strp(detail)},
-		&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorSystem, Data: map[string]any{"detail": detail}})
-	if err != nil {
-		s.logSandbox(r, "retire: %v", err)
+	patch := db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime(), Error: strp(detail)}
+	out, err := s.db.PermitCloudSandboxEnd(ctx, r.ID, anyVersion, db.CloudPermitUnused, patch, nil)
+	if err == nil {
+		out, err = s.forceTransition(ctx, r.ID, protocol.CloudSandboxKilled, patch,
+			&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorSystem, Data: map[string]any{"detail": detail}})
 	}
+	if err != nil {
+		unlockOp()
+		s.logSandbox(r, "retire: %v", err)
+		return
+	}
+	s.releaseLease(r.ID)
 	unlockOp()
 	s.teardownNode(ctx, r.ID)
-	// Best effort: kill at the provider now when it is reachable.
-	if e := s.entry(r.ServiceID); e != nil && e.driver != nil && r.ProviderRef != "" && s.reachable(e, s.now()) {
-		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		_, _ = e.driver.Kill(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
+	if e := s.entry(r.ServiceID); e != nil && s.reachable(e, s.now()) {
+		s.settleLeftover(ctx, out, e, "delete after a failed start")
 	}
 }
 

@@ -31,6 +31,8 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 		defer cancel()
 		if _, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd); err != nil {
 			log.Printf("cloud: thread %s: capture changes at end of turn: %v (request_id=%s)", thread.ID, err, cl.started.Row.RequestID)
+		} else if svc, _ := c.cloudService(); svc != nil {
+			svc.NotePush(ctx, cl.started.Row.ID, "", nil, false, nil)
 		}
 		return
 	}
@@ -48,11 +50,22 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	}
 	err = pushRefusal(res, err)
 	if svc, _ := c.cloudService(); svc != nil {
-		svc.NotePush(ctx, cl.started.Row.ID, branch, res.Refused, err)
+		// Only a complete push settles an earlier failure, so look only when there is one.
+		complete := err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) && pushIsComplete(ctx, cl.exec, cwd, thread, branch, def)
+		svc.NotePush(ctx, cl.started.Row.ID, branch, res.Refused, complete, err)
 	}
 	if err != nil {
 		log.Printf("cloud: thread %s: push %s at the end of the turn: %v (request_id=%s)", thread.ID, branch, err, cl.started.Row.RequestID)
 	}
+}
+
+// pushIsComplete: after a push that worked, nothing that somebody made is only in the sandbox.
+func pushIsComplete(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) bool {
+	ok, why := branchPush(tgt, cwd, thread.ID, branch, def).Complete(ctx, sandboxWorkspaceRoot(ctx, tgt))
+	if !ok {
+		log.Printf("cloud: thread %s: the push of %s is not everything: %s", thread.ID, branch, why)
+	}
+	return ok
 }
 
 // branchPush is ton618's own push of a thread's branch from its sandbox checkout.
@@ -125,7 +138,11 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = sandbox.ErrProtectedBranch
 	}
-	return sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: append(res.LeftOut, res.Refused...)}, pushRefusal(res, err)
+	saved := sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: append(res.LeftOut, res.Refused...)}
+	if err = pushRefusal(res, err); err == nil && len(saved.NotSaved) == 0 {
+		saved.Complete = pushIsComplete(ctx, tgt, cwd, thread, branch, def)
+	}
+	return saved, err
 }
 
 // --- prebuilds (sandbox.SetupRunner) ---

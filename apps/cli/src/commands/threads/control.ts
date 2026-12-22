@@ -1,5 +1,5 @@
 import * as p from '@clack/prompts';
-import { isQueuedSendResponse, isSteeredTurnResponse, type UpdateThreadInput } from '@ton618/core/api';
+import { isQueuedSendResponse, isSteeredTurnResponse, Ton618ApiError, type UpdateThreadInput } from '@ton618/core/api';
 import { canPrompt, isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
@@ -270,7 +270,18 @@ export const runThreadsDeleteCommand = async (
     }
   }
 
-  await client.deleteThread(threadId);
+  try {
+    await client.deleteThread(threadId, { deleteSandbox: options.deleteSandbox });
+  } catch (error) {
+    if (!(error instanceof Ton618ApiError) || error.code !== 'sandbox_has_work') throw error;
+    const loss = 'Its cloud sandbox is deleted too, with all work in it that is not pushed.';
+    if (!canPrompt(options, runtime)) {
+      throw new SilentError(`${loss} Nothing was deleted yet. Add --delete-sandbox to delete both.`);
+    }
+    const both = await p.confirm({ message: `${loss} Delete both?`, initialValue: false });
+    if (p.isCancel(both) || !both) throw new SilentError('Cancelled.');
+    await client.deleteThread(threadId, { deleteSandbox: true });
+  }
 
   if (isJsonMode(options)) {
     writeJson(runtime, { ok: true, threadId, action: 'delete' });

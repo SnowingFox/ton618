@@ -73,6 +73,10 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 	if cur.State != protocol.CloudSandboxRunning {
 		return nil, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, cur.State)
 	}
+	if cur, gerr = s.markUsed(ctx, cur); gerr != nil {
+		return nil, gerr
+	}
+	st.Row = cur
 
 	s.mu.Lock()
 	s.leaseSeq++
@@ -123,12 +127,8 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 				s.mu.Unlock()
 				l.stopHeartbeat()
 				if errors.Is(serr, ErrNotFound) {
-					end := s.now()
-					reason := protocol.CloudEndLost
-					_, _ = s.forceTransition(context.WithoutCancel(ctx), cur.ID, protocol.CloudSandboxKilled,
-						db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp("")},
-						&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorProvider, Data: map[string]any{"error": serr.Error()}})
-					s.teardownNode(context.WithoutCancel(ctx), cur.ID)
+					unlockOp() // markGone takes it
+					_, _ = s.markGone(context.WithoutCancel(ctx), cur, anyVersion, protocol.CloudEndLost, "", serr)
 					return nil, fmt.Errorf("%w: sandbox %s is no longer at the provider", db.ErrConflict, cur.ID)
 				}
 				s.logSandbox(cur, "hold set timeout: %v", serr)

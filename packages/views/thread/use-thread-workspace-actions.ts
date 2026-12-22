@@ -5,7 +5,6 @@ import {
   useApi,
   useComposerStore,
   useCreateSideThread,
-  useDeleteThread,
   useShellStore,
   useThreadStreamStore,
   useUpdateThread,
@@ -19,6 +18,7 @@ import {
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { captainRoutePath, useNavigation } from "../navigation";
+import { useDeleteAskingAboutSandbox } from "./delete-with-sandbox";
 import {
   getWorkspacePanelStore,
   sideChatUploadAttachments,
@@ -66,7 +66,7 @@ export function useThreadWorkspaceActions({
   const api = useApi();
   const nav = useNavigation();
   const updateThread = useUpdateThread();
-  const deleteThread = useDeleteThread();
+  const deleteThread = useDeleteAskingAboutSandbox("thread");
   const createSideThread = useCreateSideThread();
 
   const setDraft = useComposerStore((s) => s.setDraft);
@@ -478,13 +478,7 @@ export function useThreadWorkspaceActions({
 
   const handleDeleteThread = () => {
     if (!thread) return;
-    deleteThread.mutate(thread.id, {
-      onSuccess: () => {
-        toast.success("Thread deleted");
-        nav.push("/new");
-      },
-      onError: (err) => toast.error(err.message),
-    });
+    deleteThread.remove(thread.id, () => nav.push("/new"));
   };
 
   const activeWorkspaceTab = workspace.activeTab;

@@ -1,7 +1,8 @@
 import * as React from "react";
 import { Archive, ArrowDownLeft, Trash2 } from "lucide-react";
-import { useDeleteBot, useUpdateCaptain } from "@ton618/core";
+import { useUpdateCaptain } from "@ton618/core";
 import { Button, toast } from "@ton618/ui";
+import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
 import { useNavigation } from "../navigation";
 
 export interface SetupLifecycleCardProps {
@@ -17,7 +18,7 @@ export function SetupLifecycleCard({
 }: SetupLifecycleCardProps): React.JSX.Element {
   const nav = useNavigation();
   const updateCaptain = useUpdateCaptain();
-  const deleteBot = useDeleteBot();
+  const deleteBot = useDeleteAskingAboutSandbox("captain");
 
   const [confirmDemote, setConfirmDemote] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
@@ -111,14 +112,9 @@ export function SetupLifecycleCard({
               size="xs"
               disabled={deleteBot.isPending}
               onClick={() =>
-                deleteBot.mutate(botId, {
-                  onSuccess: () => {
-                    toast.success("Captain deleted");
-                    if (onDeleted) onDeleted();
-                    else nav.push("/fleet");
-                  },
-                  onError: (err) =>
-                    toast.error(err.message || "Couldn't delete bot"),
+                deleteBot.remove(botId, () => {
+                  if (onDeleted) onDeleted();
+                  else nav.push("/fleet");
                 })
               }
             >

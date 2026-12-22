@@ -143,7 +143,7 @@ func (d *holdAt) hold(ctx context.Context, now *bool) {
 	}
 }
 
-func (d *holdAt) AdmitCreateCloudSandbox(ctx context.Context, row db.CloudSandboxRow, limit int, c []db.CloudServiceAdmission, a, b db.CloudEventRow) (db.CloudAdmissionOutcome, error) {
+func (d *holdAt) AdmitCreateCloudSandbox(ctx context.Context, row db.CloudSandboxRow, limit db.CloudLimits, c []db.CloudServiceAdmission, a, b db.CloudEventRow) (db.CloudAdmissionOutcome, error) {
 	d.hold(ctx, &d.admit)
 	return d.DB.AdmitCreateCloudSandbox(ctx, row, limit, c, a, b)
 }

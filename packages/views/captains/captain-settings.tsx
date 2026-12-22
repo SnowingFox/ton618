@@ -16,7 +16,6 @@ import {
   isWorkstream,
   useBootstrap,
   useCaptains,
-  useDeleteBot,
   useThreadAccess,
   useUpdateCaptain,
   useUpdateThread,
@@ -44,6 +43,7 @@ import {
   type SettingsNavItem,
 } from "@ton618/ui";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
+import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
 import { isPathnameForThread, useNavigation } from "../navigation";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
 import { WorkstreamLarkSettingsPane } from "../workstreams/workstream-lark-dialog";
@@ -424,7 +424,7 @@ function RemoveSection({
 }): React.JSX.Element {
   const nav = useNavigation();
   const update = useUpdateCaptain();
-  const remove = useDeleteBot();
+  const remove = useDeleteAskingAboutSandbox("captain");
   const [confirm, setConfirm] = React.useState<RemoveAction>(null);
   const onPage = isPathnameForThread(nav.pathname, captain.id);
 
@@ -453,14 +453,10 @@ function RemoveSection({
       },
     );
   const destroy = () =>
-    remove.mutate(captain.id, {
-      onSuccess: () => {
-        setConfirm(null);
-        closeCaptainSettings();
-        if (onPage) nav.push("/new");
-        toast.success("Captain deleted");
-      },
-      onError: (err) => toast.error(err.message || "Couldn’t delete"),
+    remove.remove(captain.id, () => {
+      setConfirm(null);
+      closeCaptainSettings();
+      if (onPage) nav.push("/new");
     });
 
   return (

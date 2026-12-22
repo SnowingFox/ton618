@@ -158,11 +158,20 @@ func TestCloudDesktopEndToEnd(t *testing.T) {
 		t.Fatalf("viewer started stopped desktop: %d %s", rec.Code, rec.Body)
 	}
 
-	// Creator starts the desktop on demand.
+	wantUses := func(want int64, when string) {
+		t.Helper()
+		if row, err := f.store.GetCloudSandbox(context.Background(), sb.ID); err != nil || row.UseCount != want {
+			t.Fatalf("%s: %d uses, want %d (%v)", when, row.UseCount, want, err)
+		}
+	}
+	wantUses(0, "after a wake and a refused viewer")
+
+	// Creator starts the desktop on demand. That is a use of the sandbox (TON-362).
 	rec = f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/start", map[string]any{"width": 1280, "height": 800})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("start desktop: %d %s", rec.Code, rec.Body)
 	}
+	wantUses(1, "after the desktop started")
 	var sess protocol.CloudDesktopSession
 	if err := json.Unmarshal(rec.Body.Bytes(), &sess); err != nil {
 		t.Fatal(err)

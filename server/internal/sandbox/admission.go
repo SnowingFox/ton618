@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -88,136 +89,55 @@ func (s *Service) recordRefusedCreate(
 	return row
 }
 
-// killProviderRef best-effort terminates providerRef at e.driver with a bounded timeout.
-func (s *Service) killProviderRef(ctx context.Context, r db.CloudSandboxRow, e *svcEntry, providerRef, op string) {
-	if e == nil || e.driver == nil || providerRef == "" {
+// retireFailedBootstrap ends a fresh sandbox whose agent never came up, so it holds no slot and no
+// thread, and costs nothing (TON-272). Nobody has used it.
+func (s *Service) retireFailedBootstrap(r db.CloudSandboxRow, detail string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cur, err := s.db.GetCloudSandbox(ctx, r.ID)
+	if err == nil && cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID)) {
 		return
 	}
-	kctx, kcancel := context.WithTimeout(ctx, 15*time.Second)
-	defer kcancel()
-	if _, kerr := e.driver.Kill(kctx, CallMeta{RequestID: r.RequestID}, providerRef); kerr != nil {
-		s.logSandbox(r, "%s: %v", op, kerr)
+	if err == nil && cur.State == protocol.CloudSandboxRunning {
+		s.meter(ctx, cur, s.now())
 	}
+	s.retire(ctx, r, protocol.CloudEndCreateFailed, detail)
 }
 
-// retireFailedBootstrap immediately kills and retires a sandbox whose bootstrap failed, freeing
-// billing, MaxRunning slots, cached connection, live node, and thread ownership (TON-272).
-func (s *Service) retireFailedBootstrap(r db.CloudSandboxRow, e *svcEntry, providerRef, detail string) {
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+// cleanupFailedPausedResume puts a sandbox back to sleep whose provider woke it, when the wake could not be
+// recorded or its agent did not come up (TON-272), so it costs nothing and holds no slot. Its own context,
+// because the caller may be gone. One that nobody ever used is ended when forceRetire says so or when it
+// can't be paused.
+func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, detail string, forceRetire bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), pauseClaim)
 	defer cancel()
-
-	unlockOp := s.lockSandboxOp(r.ID)
-	cur, cerr := s.db.GetCloudSandbox(cleanupCtx, r.ID)
-	if cerr == nil && cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID)) {
-		unlockOp()
+	cur, err := s.db.GetCloudSandbox(ctx, r.ID)
+	if err != nil || (cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID))) {
 		return
 	}
 	s.releaseLease(r.ID)
-	if cerr != nil || !cur.State.Terminal() {
-		end := s.now()
-		if cerr == nil && cur.State == protocol.CloudSandboxRunning {
-			s.meter(cleanupCtx, cur, end)
-		}
-		reason := protocol.CloudEndCreateFailed
-		_, err := s.forceTransition(cleanupCtx, r.ID, protocol.CloudSandboxKilled,
-			db.CloudSandboxPatch{
-				EndedAt:          &end,
-				EndReason:        &reason,
-				BusyHolder:       strp(""),
-				ExpiresAt:        nilTime(),
-				AgentConnectedAt: nilTime(),
-				Error:            strp(detail),
-			},
-			&db.CloudEventRow{
-				Type:      protocol.CloudEventKilled,
-				Reason:    reason,
-				ActorKind: protocol.CloudActorSystem,
-				Data:      map[string]any{"detail": detail},
-			})
-		if err != nil {
-			s.logSandbox(r, "retire failed bootstrap: %v", err)
-		}
-	}
-	unlockOp()
-
-	s.teardownNode(cleanupCtx, r.ID)
-	s.killProviderRef(cleanupCtx, r, e, providerRef, "kill after failed bootstrap")
-}
-
-// cleanupFailedPausedResume cleans up after a paused/pausing/resuming sandbox's provider Connect
-// succeeded but the DB transition to 'running' or daemon bootstrap failed (TON-272 / YM-1).
-// Uses an independent bounded context so caller cancellation cannot abort cleanup: tears down
-// cached conn & node, and either pauses & restores 'paused' (when !forceRetire and Pause is
-// supported) or retires & kills the sandbox so no billed running sandbox or MaxRunning slot leaks.
-func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, providerRef, detail string, forceRetire bool) {
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	fresh, gerr := s.db.GetCloudSandbox(cleanupCtx, r.ID)
-	if gerr == nil && fresh.State == protocol.CloudSandboxRunning && (fresh.BusyHolder != "" || s.Busy(r.ID)) {
+	s.teardownNode(ctx, r.ID)
+	if cur.State.Terminal() || cur.State == protocol.CloudSandboxKilling {
+		s.settleLeftover(ctx, cur, e, "end after a failed wake")
 		return
 	}
-	s.releaseLease(r.ID)
-	s.teardownNode(cleanupCtx, r.ID)
-
-	if gerr == nil && (fresh.State.Terminal() || fresh.State == protocol.CloudSandboxKilling) {
-		s.killProviderRef(cleanupCtx, r, e, providerRef, "kill after failed resume")
+	if forceRetire && cur.UseCount == 0 {
+		s.retireFailedBootstrap(cur, detail)
 		return
 	}
-
-	if !forceRetire && e != nil && e.driver != nil && e.driver.Capabilities().Pause && providerRef != "" {
-		pctx, pcancel := context.WithTimeout(cleanupCtx, 15*time.Second)
-		pr, pres, perr := e.driver.Pause(pctx, CallMeta{RequestID: r.RequestID}, providerRef)
-		pcancel()
-		if perr == nil {
-			unlockOp := s.lockSandboxOp(r.ID)
-			cur, cerr := s.db.GetCloudSandbox(cleanupCtx, r.ID)
-			if cerr == nil && (cur.State.Terminal() || cur.State == protocol.CloudSandboxKilling) {
-				unlockOp()
-				s.killProviderRef(cleanupCtx, r, e, providerRef, "kill after concurrent end during resume cleanup")
-				return
-			}
-			if cerr == nil && cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID)) {
-				unlockOp()
-				return
-			}
-			if cerr == nil {
-				s.releaseLease(r.ID)
-				now := s.now()
-				if cur.State == protocol.CloudSandboxRunning {
-					s.meter(cleanupCtx, cur, now)
-				}
-				exp := now.Add(s.cfg.PausedRetention)
-				_, terr := s.transition(cleanupCtx, cur, protocol.CloudSandboxPaused,
-					db.CloudSandboxPatch{
-						PauseMode:        strp(pr.Mode),
-						PausedAt:         timepp(&now),
-						ExpiresAt:        timepp(&exp),
-						BusyHolder:       strp(""),
-						AgentConnectedAt: nilTime(),
-					},
-					&db.CloudEventRow{
-						Type:              protocol.CloudEventPaused,
-						ActorKind:         protocol.CloudActorSystem,
-						Reason:            "resume_failed",
-						RequestID:         r.RequestID,
-						ProviderRequestID: pres.ProviderRequestID,
-						Data:              map[string]any{"pause_mode": pr.Mode, "error": detail},
-					})
-				unlockOp()
-				if terr == nil {
-					s.teardownNode(cleanupCtx, r.ID)
-					return
-				}
-			} else {
-				unlockOp()
-			}
-		}
+	if cur.OpSeq != r.OpSeq {
+		return // another server is at it
 	}
-
-	if notPushed(r) {
-		s.logSandbox(r, "couldn't wake it (%s) or pause it again: kept, it has the only copy of the work", detail)
+	if cur, err = s.transition(ctx, cur, protocol.CloudSandboxPausing, db.CloudSandboxPatch{BusyHolder: strp(""), ClaimFor: durp(pauseClaim)}, nil); err == nil {
+		cur, err = s.finishPause(ctx, e, cur, Actor{Kind: protocol.CloudActorSystem}, "resume_failed", r.RequestID, false)
+	}
+	if err == nil {
 		return
 	}
-	s.retireFailedBootstrap(r, e, providerRef, detail)
+	s.logSandbox(r, "couldn't wake it (%s) or pause it again: %v", detail, err)
+	if fresh, gerr := s.db.GetCloudSandbox(ctx, r.ID); gerr == nil && (fresh.State.Terminal() || fresh.State == protocol.CloudSandboxKilling) {
+		s.settleLeftover(ctx, fresh, e, "end after a failed wake")
+	} else if cur.UseCount == 0 && !errors.Is(err, db.ErrCloudStateConflict) {
+		s.retireFailedBootstrap(cur, detail)
+	}
 }

@@ -5,6 +5,7 @@ import {
 } from "@ton618/core";
 import { Sheet, SheetContent, TooltipProvider, cn } from "@ton618/ui";
 import { CaptainDialogHost } from "../captains/captain-dialog";
+import { DeleteSandboxDialogHost } from "../thread/delete-with-sandbox";
 import { NewWorkstreamDialogHost } from "../workstreams/new-workstream-dialog";
 import { CaptainSettingsHost } from "../captains/captain-settings";
 import { GrainOverlay } from "../common/grain-overlay";
@@ -196,6 +197,7 @@ export function Ton618Shell({
         </SectionErrorBoundary>
         <SectionErrorBoundary>
           <CaptainDialogHost />
+          <DeleteSandboxDialogHost />
           <NewWorkstreamDialogHost />
         </SectionErrorBoundary>
         <SectionErrorBoundary>

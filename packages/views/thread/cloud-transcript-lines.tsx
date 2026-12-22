@@ -5,7 +5,8 @@ import { FundingSheet } from "../billing/funding-sheet";
 import { CopyableId } from "../cloud/cloud-state";
 import { formatRetention, shortRequestId } from "../cloud/cloud-model";
 import { openModelPicker } from "../model-picker/model-picker";
-import { SandboxNotPushedLine, isSandboxNotPushed } from "./sandbox-not-pushed-line";
+import { useOptionalNavigation } from "../navigation";
+import { SandboxNotPushedLine, SandboxWorkLostLine, isSandboxNotPushed, keptUntil } from "./sandbox-not-pushed-line";
 import { SetupErrorLine } from "./setup-environment-block";
 
 /**
@@ -57,6 +58,7 @@ const FAILED_REASON: Record<string, string> = {
   sandbox_start_failed: "",
   out_of_credits: "out of credits",
   limit_reached: "too many sandboxes running",
+  kept_limit_reached: "",
   cloud_unavailable: "Cloud is unavailable",
   harness_missing: "",
 };
@@ -82,6 +84,7 @@ export function CloudStartFailedLine({
   onRetry?: () => void;
 }): React.JSX.Element {
   const [fundingOpen, setFundingOpen] = React.useState(false);
+  const nav = useOptionalNavigation();
   const harness = code === "harness_missing";
   const reason = harness ? undefined : (code && FAILED_REASON[code]) || shortReason(message);
   const credits = code === "out_of_credits";
@@ -90,6 +93,8 @@ export function CloudStartFailedLine({
   ) : harness ? (
     // TON-209: the harness CLI isn't in the sandbox and couldn't be installed.
     <QuietAction onClick={() => openModelPicker()}>Switch harness</QuietAction>
+  ) : code === "kept_limit_reached" && nav ? (
+    <QuietAction onClick={() => nav.push("/devices/cloud")}>Show sandboxes</QuietAction>
   ) : onRetry ? (
     <QuietAction onClick={onRetry}>Retry</QuietAction>
   ) : null;
@@ -143,7 +148,7 @@ function QuietAction({ onClick, children }: { onClick: () => void; children: Rea
 
 /**
  * The quiet line under the last turn once the thread's sandbox is idle:
- * "◐ Sandbox paused · resumes on next message", or after it ended
+ * "◐ Sandbox paused · resumes on next message · kept until Dec 29, 14:02", or after it ended
  * "○ Sandbox ended after 7 days idle · next message starts a fresh one".
  */
 export function SandboxIdleLine({
@@ -151,24 +156,32 @@ export function SandboxIdleLine({
   retentionSeconds,
   className,
 }: {
-  sandbox: Pick<CloudSandbox, "display" | "state" | "stateReason" | "error" | "expiresAt" | "endReason" | "unavailable"> | null;
+  sandbox: Pick<CloudSandbox, "display" | "state" | "stateReason" | "error" | "keepUntil" | "endReason" | "unavailable" | "used" | "workLost" | "savedAt" | "pauseError"> | null;
   /** The ended-by-retention wording uses the configured retention ("7 days"). */
   retentionSeconds?: number;
   className?: string;
 }): React.JSX.Element | null {
   if (!sandbox) return null;
   if (isSandboxNotPushed(sandbox)) return <SandboxNotPushedLine sandbox={sandbox} className={className} />;
+  if (sandbox.workLost) return <SandboxWorkLostLine savedAt={sandbox.savedAt} className={className} />;
+  const until = keptUntil(sandbox.keepUntil);
   let mark: "paused" | "ended" | null = null;
   let text = "";
   let hint = "";
   if (sandbox.unavailable && sandbox.display !== "ended" && sandbox.display !== "failed") {
     mark = "paused";
     text = "Sandbox unavailable";
-    hint = "next message starts a fresh one";
+    hint = sandbox.used
+      ? `its service doesn't answer, the work in it is kept${until && ` until ${until}`}`
+      : "next message starts a fresh one";
   } else if (sandbox.display === "paused") {
     mark = "paused";
     text = "Sandbox paused";
-    hint = "resumes on next message";
+    hint = `resumes on next message${until && ` · kept until ${until}`}`;
+  } else if (sandbox.state === "running" && sandbox.pauseError && until) {
+    mark = "paused";
+    text = "Sandbox can't be paused now";
+    hint = `it runs on and is deleted on ${until}`;
   } else if (sandbox.state === "killed") {
     // Sandboxes are disposable (E2B default: kill at the idle timeout); the next message starts
     // a fresh one from the snapshot and gets the work back through injection.
@@ -186,16 +199,21 @@ export function SandboxIdleLine({
       data-slot="sandbox-idle-line"
       data-mark={mark}
       className={cn(
-        "glass-rise-in flex min-h-6 min-w-0 items-center gap-2 text-[13px] leading-[18px] text-muted-foreground-2",
+        "glass-rise-in flex min-w-0 items-start gap-2 py-[3px] text-[13px] leading-[18px] text-muted-foreground-2",
         className,
       )}
     >
-      <IdleMark kind={mark} />
-      <span className="shrink-0 text-muted-foreground-1">{text}</span>
-      <span aria-hidden className="text-muted-foreground-3">
-        ·
+      <span className="flex h-[18px] shrink-0 items-center">
+        <IdleMark kind={mark} />
       </span>
-      <span className="min-w-0 truncate">{hint}</span>
+      {/* It wraps: the date has to be readable on a phone too. */}
+      <span className="min-w-0 break-words">
+        <span className="text-muted-foreground-1">{text}</span>
+        <span aria-hidden className="mx-2 text-muted-foreground-3">
+          ·
+        </span>
+        <span>{hint}</span>
+      </span>
     </div>
   );
 }

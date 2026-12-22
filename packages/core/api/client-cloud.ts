@@ -1,5 +1,6 @@
 import type {
   CloudAdminOverview,
+  CloudKept,
   CloudApplyResult,
   CloudConfig,
   CloudDesktopSession,
@@ -233,6 +234,10 @@ export const cloudClientMethods = {
 
   testCloudService(this: Ton618ApiTransport, id: string): Promise<CloudServiceTestResult> {
     return this.request<CloudServiceTestResult>(`/api/admin/cloud/services/${enc(id)}/test`, { method: "POST", body: {} });
+  },
+
+  getCloudKept(this: Ton618ApiTransport, signal?: AbortSignal): Promise<CloudKept> {
+    return this.request<CloudKept>("/api/admin/cloud/kept", { signal });
   },
 
   async listAdminCloudSandboxes(this: Ton618ApiTransport, params?: ListAdminCloudSandboxesParams, signal?: AbortSignal): Promise<CloudSandboxPage> {

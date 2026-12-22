@@ -253,11 +253,7 @@ func (s *Service) testServerReachable(ctx context.Context, e *svcEntry, reqID st
 		step.Error = "start a test sandbox: " + err.Error()
 		return step
 	}
-	defer func() {
-		kctx, kcancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer kcancel()
-		_, _ = e.driver.Kill(kctx, CallMeta{RequestID: reqID}, conn.Ref)
-	}()
+	defer func() { _ = s.discardFresh(e, reqID, conn.Ref) }()
 	base := s.serverBase
 	script := `set -u
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$1/api/health" 2>/dev/null || wget -q -S -O /dev/null -T 15 "$1/api/health" 2>&1 | awk '/HTTP\//{c=$2} END{print c}')

@@ -557,7 +557,7 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 			switch ge.Code {
 			case protocol.CloudErrOutOfCredits:
 				status = http.StatusPaymentRequired
-			case protocol.CloudErrLimitReached:
+			case protocol.CloudErrLimitReached, protocol.CloudErrKeptLimitReached:
 				status = http.StatusTooManyRequests
 			case protocol.CloudErrUnavailable:
 				status = http.StatusServiceUnavailable

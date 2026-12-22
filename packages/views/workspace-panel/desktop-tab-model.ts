@@ -88,6 +88,13 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
       canRetry: false,
     };
   }
+  if (code === "kept_limit_reached") {
+    return {
+      title: "Too many machines keep unsaved work",
+      detail: raw || "End one under Devices › Cloud, then try again.",
+      canRetry: true,
+    };
+  }
   if (code === "limit_reached" || status === 429) {
     return {
       title: "Running machine limit reached",

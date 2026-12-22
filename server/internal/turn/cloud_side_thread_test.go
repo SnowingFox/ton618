@@ -417,8 +417,11 @@ func TestCloudSideThreadStartsIdleOrEndedMainSandboxKeyedToMain(t *testing.T) {
 		t.Fatalf("side turn ran git push (%d times)", pushes)
 	}
 
-	// 2. Kill main's sandbox (ended): next side turn starts a fresh sandbox STILL keyed to th-cloud.
-	if _, err := e.svc.Kill(ctx, sb1.ID, sandbox.Actor{Kind: protocol.CloudActorSystem}, protocol.CloudEndIdle); err != nil {
+	// 2. A person ends main's sandbox: next side turn starts a fresh sandbox STILL keyed to th-cloud.
+	if _, err := e.svc.Pause(ctx, sb1.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, "user"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	if _, err := e.svc.Kill(ctx, sb1.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, protocol.CloudEndRequest); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}
 	rec2, err := e.coord.StartTurn(ctx, "th-side", turn.StartTurnInput{Message: "inspect after end"})
@@ -558,6 +561,7 @@ func TestCloudSideThreadSecurityNodeTenancyAndMissingParent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed legacy side sandbox: %v", err)
 	}
+	e.svc.Hold(ctx, legacySideSt, "legacy", "")(ctx)
 	wipBefore := e.f.mach.count(func(r target.ExecRequest) bool {
 		return strings.Contains(strings.Join(r.Args, " "), "WIP:")
 	})

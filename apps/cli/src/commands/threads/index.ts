@@ -82,6 +82,7 @@ export const registerThreadsCommand = (
     .option('--interval <sec>', 'Poll interval in seconds (watch)')
     .option('--wait-timeout <sec>', 'Watch timeout in seconds (watch)')
     .option('-y, --yes', 'Skip delete confirmation')
+    .option('--delete-sandbox', 'Delete the thread also when its cloud sandbox has work (delete)')
     .action((args: string[] | undefined, options: ThreadsCommandOptions) =>
       runThreadsCommand(args ?? [], options, runtime)
     );

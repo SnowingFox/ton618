@@ -650,6 +650,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.cloud != nil {
 		s.cloud.DeleteReleasedSnapshots()
+		go s.cloud.KeepProjectSandboxes(context.WithoutCancel(r.Context()), id)
 	}
 	s.broadcastProjectsUpdated(existing.WorkspaceID)
 	w.WriteHeader(http.StatusNoContent)

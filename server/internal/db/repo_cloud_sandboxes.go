@@ -67,8 +67,19 @@ type CloudSandboxRow struct {
 	CostMicros       int64
 	Metadata         map[string]string
 	Error            string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// UseCount: 0 = nobody ever used it. EndPermit and its disk and use: why it may be deleted.
+	UseCount     int64
+	EndPermit    CloudEndPermit
+	EndPermitRef string
+	EndPermitUse int64
+	KeepUntil    *time.Time // the disk is kept at least until then
+	SaveTries    int        // saves since the last use that did not work
+	PauseError   string     // why the provider refused the last pause
+	SavedAt      *time.Time // the last push, or copy to the server, that worked
+	OpSeq        int64      // the claim on the pause or wake under way
+	OpOpen       bool       // its server may still be at it
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 
 	// Joined, read-only.
 	ThreadCode  string
@@ -85,7 +96,8 @@ const cloudSandboxCols = `s.id, s.request_id, s.workspace_id, s.owner_user_id, s
 	s.state, s.state_version, s.state_reason, s.pause_mode, s.execution_seq, s.attempts, s.busy_holder, s.unavailable,
 	s.node_id, s.agent_connected_at, s.requested_at, s.started_at, s.last_running_at, s.last_active_at, s.expires_at,
 	s.paused_at, s.ended_at, s.end_reason, s.run_seconds, s.metered_at, s.cost_micros, s.metadata, s.error,
-	s.created_at, s.updated_at,
+	s.use_count, s.end_permit, s.end_permit_ref, s.end_permit_use, s.keep_until,
+	CASE WHEN s.save_tries_use = s.use_count THEN s.save_tries ELSE 0 END, s.pause_error, s.saved_at, s.op_seq, COALESCE(s.op_until > clock_timestamp(), FALSE), s.created_at, s.updated_at,
 	COALESCE(t.code, ''), COALESCE(t.title, ''), COALESCE(p.name, ''), COALESCE(u.name, ''), COALESCE(cs.name, ''),
 	COALESCE(w.name, '')`
 
@@ -110,7 +122,7 @@ func (d *DB) scanCloudSandbox(row pgx.Row) (CloudSandboxRow, error) {
 		&state, &s.StateVersion, &s.StateReason, &s.PauseMode, &s.ExecutionSeq, &s.Attempts, &s.BusyHolder, &s.Unavailable,
 		&s.NodeID, &s.AgentConnectedAt, &s.RequestedAt, &s.StartedAt, &s.LastRunningAt, &s.LastActiveAt, &s.ExpiresAt,
 		&s.PausedAt, &s.EndedAt, &s.EndReason, &s.RunSeconds, &s.MeteredAt, &s.CostMicros, &meta, &s.Error,
-		&s.CreatedAt, &s.UpdatedAt,
+		&s.UseCount, &s.EndPermit, &s.EndPermitRef, &s.EndPermitUse, &s.KeepUntil, &s.SaveTries, &s.PauseError, &s.SavedAt, &s.OpSeq, &s.OpOpen, &s.CreatedAt, &s.UpdatedAt,
 		&s.ThreadCode, &s.ThreadTitle, &s.ProjectName, &s.OwnerName, &s.ServiceName, &s.WorkspaceNm); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return s, ErrNotFound
@@ -210,6 +222,14 @@ type CloudSandboxPatch struct {
 	EndedAt          *time.Time
 	EndReason        *string
 	Error            *string
+	KeepUntil        **time.Time
+	SaveTries        *int // of the use as it is now
+	PauseError       *string
+	SavedAt          *time.Time
+	// ClaimFor begins a pause or a wake, or takes one over, for that long. Op ends one, or refuses with
+	// ErrCloudStateConflict when another server has taken it over.
+	ClaimFor *time.Duration
+	Op       *int64
 }
 
 // TransitionCloudSandbox moves a sandbox from its current state (checked against
@@ -217,6 +237,11 @@ type CloudSandboxPatch struct {
 // keeps the state (a non-state update, e.g. busy or expires_at) but still bumps the version.
 // It returns ErrCloudStateConflict when the row moved.
 func (d *DB) TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch CloudSandboxPatch, ev *CloudEventRow) (CloudSandboxRow, error) {
+	return d.transitionCloudSandbox(ctx, id, expectVersion, to, patch, ev, nil)
+}
+
+// transitionCloudSandbox also runs check on the locked row, before the change. Its error ends it all.
+func (d *DB) transitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch CloudSandboxPatch, ev *CloudEventRow, check func(context.Context, pgx.Tx) error) (CloudSandboxRow, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return CloudSandboxRow{}, err
@@ -225,18 +250,23 @@ func (d *DB) TransitionCloudSandbox(ctx context.Context, id string, expectVersio
 
 	var cur struct {
 		state, ws, request, service string
-		version                     int64
+		version, op                 int64
 		seq                         int
 	}
-	if err := tx.QueryRow(ctx, `SELECT state, workspace_id, request_id, service_id, state_version, execution_seq
-		FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, id).Scan(&cur.state, &cur.ws, &cur.request, &cur.service, &cur.version, &cur.seq); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT state, workspace_id, request_id, service_id, state_version, execution_seq, op_seq
+		FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, id).Scan(&cur.state, &cur.ws, &cur.request, &cur.service, &cur.version, &cur.seq, &cur.op); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return CloudSandboxRow{}, ErrNotFound
 		}
 		return CloudSandboxRow{}, err
 	}
-	if expectVersion >= 0 && cur.version != expectVersion {
+	if (expectVersion >= 0 && cur.version != expectVersion) || (patch.Op != nil && cur.op != *patch.Op) {
 		return CloudSandboxRow{}, ErrCloudStateConflict
+	}
+	if check != nil {
+		if err := check(ctx, tx); err != nil {
+			return CloudSandboxRow{}, err
+		}
 	}
 
 	sets := []string{"state_version = state_version + 1", "updated_at = NOW()"}
@@ -270,6 +300,11 @@ func (d *DB) TransitionCloudSandbox(ctx context.Context, id string, expectVersio
 	str("node_id", patch.NodeID)
 	str("end_reason", patch.EndReason)
 	str("error", patch.Error)
+	str("pause_error", patch.PauseError)
+	if patch.SaveTries != nil {
+		add("save_tries", *patch.SaveTries)
+		sets = append(sets, "save_tries_use = use_count")
+	}
 	if patch.AccessToken != nil {
 		enc, plain, err := d.sealString(*patch.AccessToken, cloudSandboxAAD(id))
 		if err != nil {
@@ -310,16 +345,30 @@ func (d *DB) TransitionCloudSandbox(ctx context.Context, id string, expectVersio
 	tm("last_running_at", patch.LastRunningAt)
 	tm("last_active_at", patch.LastActiveAt)
 	tm("ended_at", patch.EndedAt)
+	tm("saved_at", patch.SavedAt)
 	if patch.ExpiresAt != nil {
 		add("expires_at", *patch.ExpiresAt)
 	}
 	if patch.PausedAt != nil {
 		add("paused_at", *patch.PausedAt)
 	}
+	if patch.KeepUntil != nil {
+		add("keep_until", *patch.KeepUntil)
+	}
+	if patch.ClaimFor != nil {
+		sets = append(sets, "op_seq = op_seq + 1")
+		args = append(args, patch.ClaimFor.Seconds())
+		sets = append(sets, fmt.Sprintf("op_until = clock_timestamp() + make_interval(secs => $%d)", len(args)))
+	} else if patch.Op != nil {
+		sets = append(sets, "op_until = NULL")
+	}
 	if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET `+strings.Join(sets, ", ")+` WHERE id = $1`, args...); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && strings.Contains(pgErr.ConstraintName, "thread_live") {
 			return CloudSandboxRow{}, ErrCloudThreadBusy
+		}
+		if pgErr != nil && pgErr.Code == "PT409" {
+			return CloudSandboxRow{}, ErrCloudNoPermit // the guard of migration 100
 		}
 		return CloudSandboxRow{}, fmt.Errorf("update cloud sandbox: %w", err)
 	}

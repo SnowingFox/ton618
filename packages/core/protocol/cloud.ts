@@ -250,6 +250,25 @@ export interface CloudAdminOverview {
   sizes?: CloudSize[];
 }
 
+/** GET /api/admin/cloud/kept: what is kept and nobody sees in a thread. */
+export interface CloudKept {
+  /** Running sandboxes whose last pause the provider refused. */
+  cantPause: CloudSandbox[];
+  /** Sandboxes at a service that no live record owns. They are paused, and the provider removes them. */
+  leftovers: CloudLeftover[];
+  /** Services that did not answer. */
+  problems?: string[];
+}
+
+export interface CloudLeftover {
+  serviceId: string;
+  serviceName: string;
+  providerRef: string;
+  state: string;
+  startedAt?: string;
+  sandboxId?: string;
+}
+
 /** What members see of a service (GET /api/cloud). */
 export interface CloudServiceSummary {
   id: string;
@@ -368,6 +387,15 @@ export interface CloudSandbox {
   /** Executions: create + every resume. */
   runs: number;
   error?: string;
+  /** A turn, a shell, a desktop or an edit in the browser ran in it: it is deleted only by a person or at `keepUntil`. */
+  used?: boolean;
+  keepUntil?: string;
+  /** The provider lost it, with all work that was not pushed. */
+  workLost?: boolean;
+  /** The last push, or copy to the server, of its work. */
+  savedAt?: string;
+  /** Why it can't be paused now: it runs on until `keepUntil`. */
+  pauseError?: string;
   /** Prebuild sandboxes: the build's steps (TON-209), the same rows as the project's snapshot list. */
   setupSteps?: import("./targets").CheckoutStep[];
 }
@@ -597,6 +625,8 @@ export type CloudTurnErrorCode =
   | "sandbox_start_failed"
   | "out_of_credits"
   | "limit_reached"
+  /** Too many sandboxes keep unsaved work: a person has to end one. */
+  | "kept_limit_reached"
   | "cloud_unavailable"
   /** The thread's harness CLI isn't in the sandbox and couldn't be installed (TON-209). */
   | "harness_missing";

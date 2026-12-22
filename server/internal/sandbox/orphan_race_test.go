@@ -21,6 +21,9 @@ import (
 type passHookDriver struct {
 	*fake.Driver
 	onInfo, afterInfo, onList, afterPause func()
+	// pauseAnswer replaces the next pause: it decides what happens and what the answer is.
+	pauseAnswer func() error
+	noPause     bool // a provider without pause
 }
 
 func once(fn *func()) {
@@ -37,12 +40,23 @@ func (d *passHookDriver) Info(ctx context.Context, meta sandbox.CallMeta, ref st
 	return info, err
 }
 
+func (d *passHookDriver) Capabilities() sandbox.Capabilities {
+	c := d.Driver.Capabilities()
+	c.Pause = c.Pause && !d.noPause
+	return c
+}
+
 func (d *passHookDriver) List(ctx context.Context, meta sandbox.CallMeta, scope string) ([]sandbox.Info, error) {
 	once(&d.onList)
 	return d.Driver.List(ctx, meta, scope)
 }
 
 func (d *passHookDriver) Pause(ctx context.Context, meta sandbox.CallMeta, ref string) (sandbox.PauseResult, sandbox.CallResult, error) {
+	if answer := d.pauseAnswer; answer != nil {
+		d.pauseAnswer = nil
+		err := answer()
+		return sandbox.PauseResult{Mode: "full"}, sandbox.CallResult{}, err
+	}
 	pr, res, err := d.Driver.Pause(ctx, meta, ref)
 	once(&d.afterPause)
 	return pr, res, err

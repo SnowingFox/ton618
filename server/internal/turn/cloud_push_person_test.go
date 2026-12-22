@@ -56,7 +56,7 @@ func TestCloudSavedWorkIsThePersonsAndSurvivesARefusal(t *testing.T) {
 				return
 			}
 			got := gitT(t, remote, "log", "-1", "--format=%an <%ae>|%cn|%(trailers:key=Co-Authored-By,valueonly)", "ton/fix")
-			if r.State != protocol.CloudSandboxKilled || !strings.HasPrefix(got, "ada-gh <201+ada-gh@users.noreply.github.com>|ada-gh|Ton618 <noreply@ton618.dev>") {
+			if r.State != protocol.CloudSandboxPaused || !strings.HasPrefix(got, "ada-gh <201+ada-gh@users.noreply.github.com>|ada-gh|Ton618 <noreply@ton618.dev>") {
 				t.Errorf("sandbox %s, commit %q", r.State, got)
 			}
 		})

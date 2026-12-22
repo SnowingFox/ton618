@@ -67,6 +67,8 @@ import {
   shortSandboxId,
   type TimelineRow,
 } from "./cloud-model";
+import { EndSandboxWarning } from "./end-sandbox-warning";
+import { KeptChips } from "./kept-chips";
 import { SetupStepRows } from "../thread/setup-environment-block";
 import { normalizeServerSteps } from "../thread/setup-environment-model";
 import { CloudStateMark, CopyableId } from "./cloud-state";
@@ -287,8 +289,8 @@ function CloudPropertyChips({
     sb.expiresAt && isCloudSandboxLive(sb)
       ? sb.display === "paused"
         ? { label: "Deleted", at: sb.expiresAt }
-        : sb.display === "running"
-          ? { label: idleAction === "pause" ? "Pauses" : "Ends", at: sb.expiresAt }
+        : sb.display === "running" && !sb.pauseError
+          ? { label: idleAction === "pause" || sb.used ? "Pauses" : "Ends", at: sb.expiresAt }
           : null
       : null;
   return (
@@ -317,6 +319,7 @@ function CloudPropertyChips({
           </span>
         </PropertyChip>
       )}
+      <KeptChips sandbox={sb} now={now} />
       {sb.display === "ended" && sb.endReason && (
         <PropertyChip>
           <span className="text-muted-foreground-2">Ended</span>
@@ -440,10 +443,7 @@ function CloudSandboxActions({
         <PopoverContent align="end" className="w-72">
           <div className="flex flex-col gap-1">
             <span className="text-label font-medium text-foreground">End this sandbox?</span>
-            <span className="text-caption text-muted-foreground-2">
-              Its disk is deleted. Pushed work is safe; the next message starts a fresh sandbox
-              {sb.busy ? " and the running turn stops" : ""}.
-            </span>
+            <EndSandboxWarning sandbox={sb} className="text-caption" />
           </div>
           <div className="flex justify-end gap-1.5">
             <Button variant="ghost" size="sm" onClick={() => setConfirmOpen(false)}>

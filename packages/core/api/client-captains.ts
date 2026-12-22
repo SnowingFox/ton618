@@ -147,9 +147,11 @@ export const captainClientMethods = {
     });
   },
 
-  deleteBot(this: Ton618ApiTransport, botId: string): Promise<void> {
+  /** Refused with `sandbox_has_work` while its cloud sandbox has work, unless `deleteSandbox`. */
+  deleteBot(this: Ton618ApiTransport, botId: string, options?: { deleteSandbox?: boolean }): Promise<void> {
     return this.request<void>(`/api/bots/${enc(botId)}`, {
       method: "DELETE",
+      query: options?.deleteSandbox ? { deleteSandbox: "true" } : undefined,
     });
   },
 

@@ -61,6 +61,7 @@ export type ThreadsControlOptions = GlobalCliOptions & {
   pin?: boolean;
   archive?: boolean;
   yes?: boolean;
+  deleteSandbox?: boolean;
 };
 
 export type ThreadsInteractOptions = GlobalCliOptions & {

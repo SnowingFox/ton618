@@ -189,6 +189,7 @@ export const queryKeys = {
     snapshotLog: (projectId: string, snapshotId: string) => ["cloud", "snapshot-log", projectId, snapshotId] as const,
     admin: () => ["cloud", "admin"] as const,
     adminSandboxes: (params?: ListAdminCloudSandboxesParams) => ["cloud", "admin-sandboxes", params ?? {}] as const,
+    kept: () => ["cloud", "kept"] as const,
     adminSandbox: (id: string) => ["cloud", "admin-sandbox", id] as const,
   },
   machines: {

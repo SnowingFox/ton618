@@ -8,6 +8,7 @@ import {
 import { Button, SettingsCard, SettingsSection } from "@ton618/ui";
 import { AdminSandboxSearch } from "./admin-sandbox-search";
 import { AdminNotice, AdminPageHeader } from "./admin-shared";
+import { CloudKeptSection } from "./cloud-kept-list";
 import { ServiceDialog } from "./cloud-service-dialog";
 import {
   DeploymentDefaultsSection,
@@ -102,6 +103,8 @@ export function AdminCloudProvidersPage(): React.JSX.Element {
         defaultSize={overview.data?.defaultSize}
         sizes={overview.data?.sizes}
       />
+
+      <CloudKeptSection />
 
       <AdminSandboxSearch />
 

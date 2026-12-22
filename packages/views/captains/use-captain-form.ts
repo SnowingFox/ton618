@@ -5,7 +5,6 @@ import {
   useCaptains,
   useComposerStore,
   useCreateCaptain,
-  useDeleteBot,
   useMachines,
   useModels,
   useProjects,
@@ -19,6 +18,7 @@ import {
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
+import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
 import { useAvatarDraft } from "./use-avatar-draft";
 import { changedCaptainFields } from "./captain-edit-patch";
 import {
@@ -76,7 +76,7 @@ export function useCaptainForm(captainId: string | null) {
   const composer = useComposerStore();
   const createCaptain = useCreateCaptain();
   const updateCaptain = useUpdateCaptain();
-  const deleteBot = useDeleteBot();
+  const deleteBot = useDeleteAskingAboutSandbox("captain");
 
   const resolveInitialRuntime = React.useCallback(
     (targetIdCandidate?: string): string => {
@@ -506,13 +506,9 @@ export function useCaptainForm(captainId: string | null) {
 
   const deleteExisting = () => {
     if (!existing) return;
-    deleteBot.mutate(existing.id, {
-      onSuccess: () => {
-        toast.success("Captain deleted");
-        closeCaptainDialog();
-        if (isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
-      },
-      onError: (err) => toast.error(err.message || "Could not delete Captain"),
+    deleteBot.remove(existing.id, () => {
+      closeCaptainDialog();
+      if (isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
     });
   };
 

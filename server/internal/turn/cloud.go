@@ -19,8 +19,8 @@ import (
 // live sandbox or starts one (from the repo's snapshot when there is one), waits for the agent
 // inside (node "sandbox-<id>"), runs the ordered injection steps, and holds the sandbox for the
 // turn. The sandbox is stateless: everything it needs is injected on every start, and nothing
-// lives only there (the branch is pushed at the end of each turn; a WIP commit is pushed before
-// a policy kill).
+// should live only there (the branch is pushed at the end of each turn; a WIP commit is pushed before
+// a policy end, and a used sandbox is paused and kept until its date, TON-362).
 
 // CloudRepoInfoFunc describes a project's primary repository for snapshot decisions (the API
 // layer knows environments and lockfiles).
@@ -31,8 +31,8 @@ type CloudSandboxStore interface {
 	SetTurnSandboxRequestID(ctx context.Context, turnID, requestID string) error
 }
 
-// CloudPushNote is the agent wording for cloud threads (the sandbox is disposable).
-const CloudPushNote = "## Cloud sandbox\nThis thread runs in a disposable cloud sandbox: it is deleted when it goes idle, and the next message starts a fresh one from the repository. Commit and push your work to this thread's branch before you finish a turn; anything not pushed can be lost. For renders, screenshots, and reports that should survive sandbox reclaim, upload them with `ton drive put` (or save them in `/workspace/.drive`, which syncs automatically with Captain Drive at turn end and before reclaim) and embed their `/api/drive/...` links."
+// CloudPushNote is the agent wording for cloud threads.
+const CloudPushNote = "## Cloud sandbox\nThis thread runs in a temporary cloud sandbox. When it goes idle it is paused, which stops every process, and the next message wakes it. After some days without a message it is deleted, and the next one starts fresh from the repository. Commit and push your work to this thread's branch before you finish a turn; anything not pushed can be lost. For renders, screenshots, and reports that should survive sandbox reclaim, upload them with `ton drive put` (or save them in `/workspace/.drive`, which syncs automatically with Captain Drive at turn end and before reclaim) and embed their `/api/drive/...` links."
 
 // CloudSideThreadNote is the agent wording for read-only side threads sharing their parent's cloud sandbox (TON-217).
 const CloudSideThreadNote = "## Shared cloud sandbox\nThis side thread shares its parent thread's cloud sandbox in read-only mode. You can inspect the same workspace, files, and /tmp, but must not modify files, commit, or push."
@@ -193,6 +193,8 @@ func cloudGateMessage(err error) string {
 	switch cloudGateCode(err) {
 	case protocol.CloudErrOutOfCredits:
 		return "Out of credits for cloud sandboxes"
+	case protocol.CloudErrKeptLimitReached:
+		return strings.TrimPrefix(msg, sandbox.ErrKeptLimit.Error()+": ")
 	case protocol.CloudErrLimitReached:
 		return "Too many cloud sandboxes are running in this workspace: " + msg
 	case protocol.CloudErrUnavailable:

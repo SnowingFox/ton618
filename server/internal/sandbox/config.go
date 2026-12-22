@@ -22,6 +22,10 @@ type Config struct {
 	PausedRetention time.Duration
 	MaxRun          time.Duration
 	MaxRunning      int // per workspace
+	// MaxKept and MaxKeptService bound the sandboxes that have a disk, running or paused, per workspace and
+	// per service. A provider refuses pauses above its own limit (300 on E2B-compatible ones we know), and
+	// then nothing could be kept: stay below it.
+	MaxKept, MaxKeptService int
 	// SnapshotExpireAfter: a snapshot that started no sandbox for this long is deleted.
 	SnapshotExpireAfter time.Duration
 
@@ -31,7 +35,8 @@ type Config struct {
 	TurnLeaseHeartbeat time.Duration
 
 	// AgentWait bounds waiting for the daemon inside to register.
-	AgentWait time.Duration
+	AgentWait    time.Duration
+	SaveRetryGap time.Duration // between two tries to save a sandbox's work
 	// Reconcile / health intervals.
 	ReconcileEvery   time.Duration
 	HealthEvery      time.Duration
@@ -142,10 +147,13 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		PausedRetention:     dur("TON618_CLOUD_PAUSED_RETENTION", 7*24*time.Hour, time.Second),
 		MaxRun:              dur("TON618_CLOUD_MAX_RUN", 24*time.Hour, time.Second),
 		MaxRunning:          integer("TON618_CLOUD_MAX_RUNNING", 5),
+		MaxKept:             integer("TON618_CLOUD_MAX_KEPT", 100),
+		MaxKeptService:      integer("TON618_CLOUD_MAX_KEPT_SERVICE", 250),
 		SnapshotExpireAfter: dur("TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER", 7*24*time.Hour, time.Second),
 		TurnLeaseTTL:        dur("TON618_CLOUD_TURN_TTL", 5*time.Minute, time.Second),
 		TurnLeaseHeartbeat:  dur("TON618_CLOUD_TURN_HEARTBEAT", time.Minute, 100*time.Millisecond),
 		AgentWait:           dur("TON618_CLOUD_AGENT_WAIT", 90*time.Second, time.Second),
+		SaveRetryGap:        5 * time.Second,
 		ReconcileEvery:      dur("TON618_CLOUD_RECONCILE_EVERY", 30*time.Second, 100*time.Millisecond),
 		HealthEvery:         dur("TON618_CLOUD_HEALTH_EVERY", 30*time.Second, 100*time.Millisecond),
 		CircuitAfter:        integer("TON618_CLOUD_CIRCUIT_AFTER", 3),

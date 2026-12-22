@@ -85,7 +85,7 @@ func (s *Server) botHomeContext(w http.ResponseWriter, r *http.Request) (protoco
 		writeReadOnly(w)
 		return protocol.Thread{}, nil, bothome.Files{}, false
 	}
-	_, execTarget, err := s.execTargetForThread(r.Context(), bot)
+	_, execTarget, err := s.execTargetForThread(withCloudEdit(r.Context(), r), bot)
 	if err != nil {
 		writeTargetResolveError(w, err)
 		return protocol.Thread{}, nil, bothome.Files{}, false
@@ -396,6 +396,9 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 	}
 	if !bot.IsCaptain {
 		writeError(w, http.StatusNotFound, "not_found", "bot not found")
+		return
+	}
+	if s.refuseSandboxLoss(w, r, bot) {
 		return
 	}
 	if s.coordinator != nil && s.coordinator.IsTurnActive(bot.ID) {

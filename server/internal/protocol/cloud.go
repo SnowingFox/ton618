@@ -487,6 +487,14 @@ type CloudSandbox struct {
 	CostMicros int64  `json:"costMicros"`
 	Runs       int    `json:"runs"` // execution count (create + every resume)
 	Error      string `json:"error,omitempty"`
+	// Used: a turn, a shell, a desktop or an edit in the browser ran in it (TON-362). It is deleted only when
+	// a person says so or at KeepUntil. WorkLost: the provider lost it. SavedAt: the last push or copy of its
+	// work. PauseError: why it can't be paused now.
+	Used       bool   `json:"used,omitempty"`
+	KeepUntil  string `json:"keepUntil,omitempty"`
+	WorkLost   bool   `json:"workLost,omitempty"`
+	SavedAt    string `json:"savedAt,omitempty"`
+	PauseError string `json:"pauseError,omitempty"`
 	// SetupSteps: a prebuild sandbox's build steps (TON-209), the same rows as the project's
 	// Cloud snapshots list. Owner/admin view only.
 	SetupSteps []CheckoutStep `json:"setupSteps,omitempty"`
@@ -542,6 +550,27 @@ type CloudSandboxDetail struct {
 type CloudSandboxPage struct {
 	Sandboxes []CloudSandbox `json:"sandboxes"`
 	Next      string         `json:"next,omitempty"`
+}
+
+// CloudKept is what a server operator should know about kept sandboxes (GET /api/admin/cloud/kept).
+type CloudKept struct {
+	// CantPause: running sandboxes whose last pause the provider refused. They run on until their date.
+	CantPause []CloudSandbox `json:"cantPause"`
+	// Leftovers: sandboxes that a service has and no live record owns. They may have work, so they are paused
+	// and the provider's own retention removes them.
+	Leftovers []CloudLeftover `json:"leftovers"`
+	// Problems: services that did not answer.
+	Problems []string `json:"problems,omitempty"`
+}
+
+// CloudLeftover is one sandbox at a service without a live record here.
+type CloudLeftover struct {
+	ServiceID   string `json:"serviceId"`
+	ServiceName string `json:"serviceName"`
+	ProviderRef string `json:"providerRef"`
+	State       string `json:"state"`
+	StartedAt   string `json:"startedAt,omitempty"`
+	SandboxID   string `json:"sandboxId,omitempty"` // of the record it was made for, which has ended or is gone
 }
 
 // CloudAdminOverview is GET /api/admin/cloud: services grouped by provider type, plus deployment
@@ -712,7 +741,9 @@ const (
 	CloudErrSandboxStartFailed = "sandbox_start_failed"
 	CloudErrOutOfCredits       = "out_of_credits"
 	CloudErrLimitReached       = "limit_reached"
-	CloudErrUnavailable        = "cloud_unavailable"
+	// CloudErrKeptLimitReached: too many sandboxes keep unsaved work. No kept one is deleted for a new one.
+	CloudErrKeptLimitReached = "kept_limit_reached"
+	CloudErrUnavailable      = "cloud_unavailable"
 	// CloudErrHarnessMissing: the thread's harness CLI isn't in the sandbox and couldn't be
 	// installed ("OpenCode isn't available in this cloud sandbox · Switch harness").
 	CloudErrHarnessMissing = "harness_missing"

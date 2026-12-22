@@ -112,6 +112,7 @@ func newEnv(t *testing.T, mutate func(*sandbox.Config), services ...string) *env
 	cfg.CircuitOpenFor = time.Minute
 	cfg.SnapshotExpireAfter = 500 * time.Millisecond
 	cfg.MaxRunning = 5
+	cfg.SaveRetryGap = 10 * time.Millisecond
 	if mutate != nil {
 		mutate(&cfg)
 	}
@@ -171,14 +172,6 @@ func (e *env) get(id string) db.CloudSandboxRow {
 		e.t.Fatalf("get %s: %v", id, err)
 	}
 	return r
-}
-
-func (e *env) events(id string) []db.CloudEventRow {
-	evs, err := e.store.ListCloudSandboxEvents(context.Background(), id, 0, 500)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	return evs
 }
 
 func (e *env) waitState(id string, want protocol.CloudSandboxState, d time.Duration) db.CloudSandboxRow {
@@ -310,7 +303,7 @@ func TestReclaimOrphansAndStuckRows(t *testing.T) {
 	for id, drv := range e.drivers {
 		svcID, d = id, drv
 	}
-	// An orphan in our scope, one in another scope.
+	// One in our scope that no row knows, one in another scope.
 	d.Inject("orphan1", map[string]string{"ton618.scope": e.svc.Scope(), "ton618.request": "req_orphan"})
 	d.Inject("other1", map[string]string{"ton618.scope": "someone-else"})
 	// A row stuck in creating.
@@ -337,8 +330,8 @@ func TestReclaimOrphansAndStuckRows(t *testing.T) {
 	for _, r := range d.Refs() {
 		refs[r] = true
 	}
-	if refs["orphan1"] {
-		t.Fatal("orphan in our scope must be killed")
+	if d.State("orphan1") != sandbox.ProviderPaused {
+		t.Fatalf("a sandbox that no row knows may have work: it is %q, want it paused", d.State("orphan1"))
 	}
 	if !refs["other1"] {
 		t.Fatal("a sandbox in another scope must never be touched")
@@ -543,21 +536,29 @@ func TestUnavailableServiceStartsFreshElsewhere(t *testing.T) {
 	}
 }
 
+// The idle action "kill" ends only a sandbox that nobody used.
 func TestIdleActionKill(t *testing.T) {
-	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.OnTimeoutKill }, "a")
-	st, err := e.ensure()
-	if err != nil {
-		t.Fatal(err)
-	}
-	release := e.svc.Hold(context.Background(), st, "trn", "trn")
-	release(context.Background())
-	r := e.waitState(st.Row.ID, protocol.CloudSandboxKilled, 3*time.Second)
-	if r.EndReason != protocol.CloudEndIdle && r.EndReason != protocol.CloudEndLost {
-		t.Fatalf("idle kill end reason: %q", r.EndReason)
+	for _, used := range []bool{false, true} {
+		e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.IdleAction = sandbox.OnTimeoutKill }, "a")
+		st, err := e.ensure()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := protocol.CloudSandboxKilled
+		if used {
+			e.use(st)
+			want = protocol.CloudSandboxPaused
+		}
+		e.idle(st.Row.ID)
+		e.svc.Reconcile(context.Background())
+		if r := e.get(st.Row.ID); r.State != want {
+			t.Fatalf("used %v: sandbox %s (%s), want %s", used, r.State, r.EndReason, want)
+		}
 	}
 }
 
-func TestReclaimMissedHeartbeatProviderKillsByDefault(t *testing.T) {
+// The server dies: the provider pauses the sandbox at its timeout, whatever the idle action is.
+func TestMissedHeartbeatWithIdleActionKillPauses(t *testing.T) {
 	e := newEnv(t, nil, "a")
 	st, err := e.ensure()
 	if err != nil {
@@ -570,8 +571,8 @@ func TestReclaimMissedHeartbeatProviderKillsByDefault(t *testing.T) {
 	}
 	time.Sleep(100 * time.Millisecond)
 	for _, d := range e.drivers {
-		if got := d.State(st.Row.ProviderRef); got != "" {
-			t.Fatalf("with onTimeout kill the provider must end the sandbox on its own, got %q", got)
+		if got := d.State(st.Row.ProviderRef); got != sandbox.ProviderPaused {
+			t.Fatalf("the provider has it as %q, want paused", got)
 		}
 	}
 	svc2 := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
@@ -586,7 +587,7 @@ func TestReclaimMissedHeartbeatProviderKillsByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc2.Reconcile(context.Background())
-	if r := e.get(st.Row.ID); r.State != protocol.CloudSandboxKilled {
+	if r := e.get(st.Row.ID); r.State != protocol.CloudSandboxPaused {
 		t.Fatalf("after restart: %s (events %v)", r.State, eventTypes(e.events(st.Row.ID)))
 	}
 }

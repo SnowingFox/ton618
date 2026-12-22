@@ -488,12 +488,18 @@ export function useSetThreadWorktree() {
   });
 }
 
+/** A thread or a captain to delete. `deleteSandbox`: also when its cloud sandbox has work (error `sandbox_has_work`). */
+export interface DeleteTarget {
+  id: string;
+  deleteSandbox?: boolean;
+}
+
 export function useDeleteThread() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, string>({
-    mutationFn: (id) => api.deleteThread(id),
-    onSuccess: (_data, id) => {
+  return useMutation<void, Error, DeleteTarget>({
+    mutationFn: ({ id, deleteSandbox }) => api.deleteThread(id, { deleteSandbox }),
+    onSuccess: (_data, { id }) => {
       discardThreadSnapshot(id);
       useThreadStreamStore.getState().clearThread(id);
       queryClient.removeQueries({ queryKey: queryKeys.threads.detail(id) });

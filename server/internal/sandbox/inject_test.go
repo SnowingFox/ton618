@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -64,96 +65,51 @@ func TestInjectionRunsInOrder(t *testing.T) {
 }
 
 type saver struct {
-	mu     sync.Mutex
-	calls  int
-	branch string
-	commit string
-	left   []string // files the save left out
-	err    error
+	mu       sync.Mutex
+	calls    int
+	branch   string
+	commit   string
+	left     []string // files the save left out
+	err      error
+	complete bool
 }
 
 func (s *saver) SaveWork(_ context.Context, st *sandbox.Started, threadID string) (sandbox.SavedWork, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
-	return sandbox.SavedWork{Branch: s.branch, Commit: s.commit, NotSaved: s.left}, s.err
+	return sandbox.SavedWork{Branch: s.branch, Commit: s.commit, NotSaved: s.left, Complete: s.complete}, s.err
 }
 
-func TestWIPPushedBeforeIdleKill(t *testing.T) {
-	e := newEnv(t, nil, "a") // idle action kill is the default
-	sv := &saver{branch: "ton/fix-login", commit: "abc1234def"}
-	e.svc.SetWorkSaver(sv)
-	st, err := e.ensure()
-	if err != nil {
-		t.Fatal(err)
-	}
-	release := e.svc.Hold(context.Background(), st, "trn", "trn")
-	release(context.Background())
-	// Make the provider miss its own timeout so our policy (with the WIP save) runs the kill.
-	for _, d := range e.drivers {
-		_ = d
-	}
-	r := e.waitState(st.Row.ID, protocol.CloudSandboxKilled, 4*time.Second)
-	evs := e.events(st.Row.ID)
-	if r.EndReason != protocol.CloudEndIdle {
-		t.Fatalf("end reason %q, want idle (events %v)", r.EndReason, eventTypes(evs))
-	}
-	sv.mu.Lock()
-	calls := sv.calls
-	sv.mu.Unlock()
-	if calls == 0 {
-		// The provider killed it on its own before our policy ran (allowed: provider timeouts
-		// act first). Force the policy path: a sandbox whose provider has no timeout action.
-		t.Skip("provider timeout acted first; covered by TestWIPPushedBeforePolicyKill")
-	}
-	if !hasEvent(evs, protocol.CloudEventWIPPushed, func(ev db.CloudEventRow) bool {
-		return ev.Data["branch"] == "ton/fix-login" && ev.Data["commit"] == "abc1234def"
-	}) {
-		t.Fatalf("wip_pushed event: %v", eventTypes(evs))
-	}
-}
-
-func TestWIPPushedBeforePolicyKill(t *testing.T) {
-	// A long provider TTL: only our policy (idle after 300ms) can end it, after saving work.
-	e := newEnv(t, func(c *sandbox.Config) { c.TurnLeaseTTL = time.Hour }, "a")
-	sv := &saver{branch: "ton/x", commit: "1234567abc"}
-	e.svc.SetWorkSaver(sv)
-	st, err := e.ensure()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Policy kill path: expires_at passed, provider still running (its TTL is long).
-	ctx := context.Background()
-	past := time.Now().Add(-time.Minute)
-	if _, err := e.store.TransitionCloudSandbox(ctx, st.Row.ID, -1, "", db.CloudSandboxPatch{ExpiresAt: &[]*time.Time{&past}[0]}, nil); err != nil {
-		t.Fatal(err)
-	}
-	r := e.waitState(st.Row.ID, protocol.CloudSandboxKilled, 3*time.Second)
-	evs := e.events(st.Row.ID)
-	if r.EndReason != protocol.CloudEndIdle || !hasEvent(evs, protocol.CloudEventWIPPushed, nil) {
-		t.Fatalf("idle kill after a WIP push: %s %v", r.EndReason, eventTypes(evs))
-	}
-	// The push comes before the kill.
-	var wipAt, killAt int
-	for i, ev := range evs {
-		switch ev.Type {
-		case protocol.CloudEventWIPPushed:
-			wipAt = i
-		case protocol.CloudEventKilling:
-			killAt = i
-		}
-	}
-	if wipAt == 0 || killAt == 0 || wipAt > killAt {
-		t.Fatalf("wip_pushed must precede killing: %v", eventTypes(evs))
-	}
-	// A failing save is recorded and never blocks the kill.
-	e2 := newEnv(t, func(c *sandbox.Config) { c.TurnLeaseTTL = time.Hour }, "b")
-	e2.svc.SetWorkSaver(&saver{branch: "main", err: sandbox.ErrProtectedBranch})
-	st2, _ := e2.ensure()
-	_, _ = e2.store.TransitionCloudSandbox(ctx, st2.Row.ID, -1, "", db.CloudSandboxPatch{ExpiresAt: &[]*time.Time{&past}[0]}, nil)
-	e2.waitState(st2.Row.ID, protocol.CloudSandboxKilled, 3*time.Second)
-	if !hasEvent(e2.events(st2.Row.ID), protocol.CloudEventWIPFailed, nil) {
-		t.Fatal("wip_failed event when the save is refused")
+// Work in a used sandbox is pushed before the idle action. Whether that works or not, and whatever the
+// action is, the sandbox is paused and kept.
+func TestWorkIsPushedBeforeTheIdlePause(t *testing.T) {
+	for name, sv := range map[string]*saver{
+		"pushed":  {branch: "ton/x", commit: "1234567abc"},
+		"refused": {branch: "main", err: sandbox.ErrProtectedBranch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, longLived, "a") // the idle action is kill, the default
+			e.svc.SetWorkSaver(sv)
+			st, err := e.ensure()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := e.use(st)
+			e.idle(r.ID)
+			e.svc.Reconcile(context.Background())
+			if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || (got.StateReason != "") != (sv.err != nil) {
+				t.Fatalf("sandbox %s (%s), reason %q", got.State, got.EndReason, got.StateReason)
+			}
+			want := protocol.CloudEventWIPPushed
+			if sv.err != nil {
+				want = protocol.CloudEventWIPFailed
+			}
+			types := eventTypes(e.events(r.ID))
+			if save, pause := slices.Index(types, want), slices.Index(types, protocol.CloudEventPausing); save < 0 || pause < save {
+				t.Fatalf("events %v, want %s and then the pause", types, want)
+			}
+		})
 	}
 }
 
@@ -182,6 +138,7 @@ func TestSavedWorkEventNamesWhatStayedBehind(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			e.use(st)
 			e.svc.EndThread(context.Background(), st.Row.ThreadID, protocol.CloudEndMoved)
 			if !hasEvent(e.events(st.Row.ID), tc.typ, func(ev db.CloudEventRow) bool {
 				names, _ := ev.Data["not_saved"].([]any)

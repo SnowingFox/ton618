@@ -24,8 +24,8 @@ type Store interface {
 	CountLiveCloudSandboxesByService(ctx context.Context) (map[string]int, error)
 
 	CreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, ev db.CloudEventRow) (db.CloudSandboxRow, error)
-	AdmitCreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, maxWorkspaceRunning int, candidates []db.CloudServiceAdmission, evRequested, evCreating db.CloudEventRow) (db.CloudAdmissionOutcome, error)
-	ClaimNextCloudService(ctx context.Context, id string, expectVersion int64, candidates []db.CloudServiceAdmission) (db.CloudSandboxRow, bool, error)
+	AdmitCreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, limits db.CloudLimits, candidates []db.CloudServiceAdmission, evRequested, evCreating db.CloudEventRow) (db.CloudAdmissionOutcome, error)
+	ClaimNextCloudService(ctx context.Context, id string, expectVersion int64, serviceKept int, candidates []db.CloudServiceAdmission) (db.CloudSandboxRow, bool, error)
 	AdmitResumeCloudSandbox(ctx context.Context, id string, expectVersion int64, workspaceID, serviceID string, maxWorkspaceRunning, maxServiceRunning int, evResuming db.CloudEventRow) (db.CloudAdmissionOutcome, error)
 	GetTurnHold(ctx context.Context) (db.TurnHold, error)
 	BeginCloudStart(ctx context.Context, id string) error
@@ -33,6 +33,9 @@ type Store interface {
 	GetCloudSandbox(ctx context.Context, id string) (db.CloudSandboxRow, error)
 	GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
 	TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
+	// MarkCloudSandboxUsed and PermitCloudSandboxEnd: see end_permit.go.
+	MarkCloudSandboxUsed(ctx context.Context, id string) (db.CloudSandboxRow, error)
+	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
 	MeterCloudSandbox(ctx context.Context, id string, seconds, micros int64, at time.Time) error
 	SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error
@@ -178,6 +181,7 @@ type Service struct {
 	sandboxOpLocks map[string]*opLock     // sandbox id → lease transition serialization lock
 	building       map[string]bool        // snapshot ids being built in this process
 	orphansSeen    map[string]bool        // service id + provider ref: orphaned in the last reconcile pass
+	wokenToSave    map[string]time.Time   // sandboxes woken for a last save, and when
 	deletingSnaps  bool                   // background released-snapshot delete worker is active
 	deleteDirty    bool                   // another release arrived while the delete worker ran
 	lastEventPrune time.Time              // last periodic cloud_sandbox_events data retention pass
@@ -239,6 +243,7 @@ var (
 	ErrCloudOff       = errors.New("cloud is not set up on this server")
 	ErrOutOfCredits   = errors.New("out of credits")
 	ErrLimitReached   = errors.New("too many running cloud sandboxes")
+	ErrKeptLimit      = errors.New("too many sandboxes keep unsaved work")
 	ErrNoService      = errors.New("no cloud service can start a sandbox right now")
 	ErrStartFailed    = errors.New("couldn't start a cloud sandbox")
 	ErrAgentTimeout   = errors.New("the agent inside the sandbox did not connect")
@@ -275,8 +280,10 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		LastRunningAt: rfcPtr(r.LastRunningAt), LastActiveAt: rfcPtr(r.LastActiveAt), ExpiresAt: rfcPtr(r.ExpiresAt),
 		PausedAt: rfcPtr(r.PausedAt), EndedAt: rfcPtr(r.EndedAt), EndReason: r.EndReason, RunSeconds: r.RunSeconds,
 		MeteredAt: rfcPtr(r.MeteredAt), CostMicros: r.CostMicros, Runs: r.ExecutionSeq, Attempts: r.Attempts, Error: r.Error,
-		Unavailable: r.Unavailable,
+		Unavailable: r.Unavailable, Used: r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread),
+		KeepUntil: rfcPtr(r.KeepUntil), SavedAt: rfcPtr(r.SavedAt), PauseError: r.PauseError,
 	}
+	v.WorkLost = v.Used && r.EndPermit == db.CloudPermitGone && r.EndReason != protocol.CloudEndRetention
 	if v.ServiceName == "" && e != nil {
 		v.ServiceName = e.row.Name
 	}

@@ -93,7 +93,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 		Type: protocol.CloudEventCreating, ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,
 		Data: map[string]any{"started_from": startedFrom, "snapshot_ref": snapRef},
 	}
-	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, s.cfg.MaxRunning, serviceAdmissions(healthy), reqEv, creatingEv)
+	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, db.CloudLimits{WorkspaceRunning: s.cfg.MaxRunning, WorkspaceKept: s.cfg.MaxKept, ServiceKept: s.cfg.MaxKeptService}, serviceAdmissions(healthy), reqEv, creatingEv)
 	if err != nil {
 		if errors.Is(err, db.ErrCloudThreadBusy) {
 			// A concurrent start made one; use it.
@@ -111,6 +111,11 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 			s.logSandbox(row, "admission refused: %v", aerr)
 			req.progress(protocol.SandboxStageFailed, aerr.Error(), &row)
 			return nil, gateErr(protocol.CloudErrLimitReached, row, aerr)
+		}
+		if outcome.RefusedCode == protocol.CloudErrKeptLimitReached {
+			s.logSandbox(row, "admission refused: %s", row.Error)
+			req.progress(protocol.SandboxStageFailed, row.Error, &row)
+			return nil, gateErr(protocol.CloudErrKeptLimitReached, row, fmt.Errorf("%w: %s", ErrKeptLimit, row.Error))
 		}
 		req.progress(protocol.SandboxStageFailed, ErrNoService.Error(), &row)
 		return nil, gateErr(protocol.CloudErrUnavailable, row, ErrNoService)
@@ -134,7 +139,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 		spec := CreateSpec{
 			Key: row.ID + fmt.Sprintf("-%d", attempt), Template: firstNonEmpty(size.Template, s.serviceTemplate(e)),
 			Hostname: s.sandboxHostname(), Size: size,
-			Timeout: s.cfg.TurnLeaseTTL, OnTimeout: s.timeoutAction(e), PausedRetention: s.cfg.PausedRetention,
+			Timeout: s.cfg.TurnLeaseTTL, OnTimeout: s.timeoutAction(e), PausedRetention: s.providerRetention(),
 			Metadata: map[string]string{"ton618.scope": s.scope, "ton618.sandbox": row.ID, "ton618.workspace": row.WorkspaceID,
 				"ton618.thread": row.ThreadID, "ton618.request": row.RequestID},
 		}
@@ -180,7 +185,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 			if len(rem) == 0 {
 				break
 			}
-			nextRow, claimed, claimErr := s.db.ClaimNextCloudService(ctx, row.ID, row.StateVersion, serviceAdmissions(rem))
+			nextRow, claimed, claimErr := s.db.ClaimNextCloudService(ctx, row.ID, row.StateVersion, s.cfg.MaxKeptService, serviceAdmissions(rem))
 			if claimErr != nil || !claimed {
 				break
 			}
@@ -209,7 +214,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 			// Our row moved under us (killed concurrently) or ctx cancelled: don't leak the provider sandbox
 			// or leave the row stuck in 'creating' holding a MaxRunning slot.
 			kctx, kcancel := context.WithTimeout(context.Background(), 15*time.Second)
-			_, _ = e.driver.Kill(kctx, CallMeta{RequestID: row.RequestID}, conn.Ref)
+			_ = s.discardFresh(e, row.RequestID, conn.Ref)
 			if ctx.Err() != nil {
 				end := s.now()
 				reason := protocol.CloudEndCreateFailed
@@ -231,7 +236,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 		if berr := s.bootstrap(ctx, req, started); berr != nil {
 			// Immediately kill and retire the freshly created sandbox so it never leaks billing,
 			// holds a MaxRunning slot, or pins the next turn to a broken service (TON-272).
-			s.retireFailedBootstrap(row, e, conn.Ref, berr.Error())
+			s.retireFailedBootstrap(row, berr.Error())
 			return nil, berr
 		}
 		return started, nil
@@ -286,10 +291,18 @@ func (s *Service) serviceTemplate(e *svcEntry) string {
 	return s.cfg.Template
 }
 
-// timeoutAction is what the provider does at the TTL for a service.
+// timeoutAction is what the provider does at the TTL: always pause where it can, whatever the idle action
+// is. It acts when this server can't, and then nobody has saved the work.
 func (s *Service) timeoutAction(e *svcEntry) TimeoutAction {
-	if s.cfg.IdleAction == OnTimeoutKill || e.driver == nil || !e.driver.Capabilities().Pause {
+	if e.driver == nil || !e.driver.Capabilities().Pause {
 		return OnTimeoutKill
 	}
 	return OnTimeoutPause
+}
+
+// providerRetention is how long the provider keeps a paused sandbox on its own: longer than the date we
+// show, so it never deletes one before that.
+func (s *Service) providerRetention() time.Duration {
+	const day = 24 * time.Hour
+	return max(s.cfg.PausedRetention, min(s.cfg.PausedRetention+2*day, 30*day))
 }

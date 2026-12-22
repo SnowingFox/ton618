@@ -41,7 +41,7 @@ func TestReconcileKillOrphansSparesUnrelatedAndFreshTestSandboxes(t *testing.T) 
 	startedAt := now.Format(time.RFC3339)
 
 	var killedMu sync.Mutex
-	killed := map[string]bool{}
+	killed, paused := map[string]bool{}, map[string]bool{}
 
 	// E2B server that deliberately ignores ?metadata=... on GET /v2/sandboxes.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +68,11 @@ func TestReconcileKillOrphansSparesUnrelatedAndFreshTestSandboxes(t *testing.T) 
 			id := strings.TrimPrefix(r.URL.Path, "/sandboxes/")
 			killedMu.Lock()
 			killed[id] = true
+			killedMu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pause"):
+			killedMu.Lock()
+			paused[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/sandboxes/"), "/pause")] = true
 			killedMu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -116,16 +121,17 @@ func TestReconcileKillOrphansSparesUnrelatedAndFreshTestSandboxes(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// Two passes (at t+30s < StuckAfter): only real_orphan_sbx is killed.
+	// Two passes (at t+30s < StuckAfter): only real_orphan_sbx is touched. No row knows it, so it may have
+	// somebody's work: it is paused, not deleted.
 	// Unrelated sandboxes and the fresh ton618.kind=test sandbox MUST survive.
 	advance(30 * time.Second)
 	svc.Reconcile(ctx)
 	svc.Reconcile(ctx)
 
 	killedMu.Lock()
-	if !killed["real_orphan_sbx"] {
+	if killed["real_orphan_sbx"] || len(paused) != 1 || !paused["real_orphan_sbx"] {
 		killedMu.Unlock()
-		t.Fatalf("real orphan in our scope was not killed: killed=%v", killed)
+		t.Fatalf("the orphan in our scope: killed=%v paused=%v, want only it paused", killed, paused)
 	}
 	for _, mustSurvive := range []string{"ext_no_meta", "ext_other_app", "ext_other_scope", "test_probe_sbx"} {
 		if killed[mustSurvive] {

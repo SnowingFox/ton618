@@ -425,6 +425,15 @@ export function useAdminCloudSandboxes(
   });
 }
 
+/** Sandboxes that can't be paused, and those that no live record owns. */
+export function useCloudKept() {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.cloud.kept(),
+    queryFn: ({ signal }) => api.getCloudKept(signal),
+  });
+}
+
 export function useAdminCloudSandbox(
   id: string | null | undefined,
   options?: QueryOptionOverrides<CloudSandboxDetail, ReturnType<typeof queryKeys.cloud.adminSandbox>>,

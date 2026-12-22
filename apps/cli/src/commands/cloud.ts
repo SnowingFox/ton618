@@ -294,6 +294,11 @@ export const formatSandboxDetailText = (
     const what = s.display === 'paused' ? 'deleted' : s.busy ? 'lease renews' : 'idle action';
     lines.push(`  expires:   ${formatUntil(s.expiresAt, now)} (${what})`);
   }
+  if (s.display === 'running' && s.keepUntil) lines.push(`  deleted:   ${formatUntil(s.keepUntil, now)}, unless all work is pushed before`);
+  if (s.pauseError) lines.push(`  pause:     can't be paused now: ${s.pauseError}`);
+  if (s.workLost) {
+    lines.push(`  lost:      the provider lost it${s.savedAt ? `; its work was last saved ${formatRelativeTime(s.savedAt, now)}` : ', and its work was never saved'}`);
+  }
   if (s.endedAt) {
     lines.push(`  ended:     ${formatRelativeTime(s.endedAt, now)}${s.endReason ? `: ${endReasonLabel(s.endReason)}` : ''}`);
   }
@@ -620,7 +625,7 @@ export const runCloudCommand = async (
         await confirmDestructive(
           runtime,
           options,
-          `End sandbox ${id}? Its disk is deleted; the thread and anything pushed stay, and the next message starts a fresh sandbox.`,
+          `End sandbox ${id}? A running one pushes the thread's branch first and is only paused when that fails. A paused one, or one whose push failed before, is deleted with all work in it that isn't pushed. The next message starts a fresh sandbox.`,
           `end sandbox ${id}`
         );
         const s = await client.killCloudSandbox(id);

@@ -70,7 +70,7 @@ func TestCloudAdmissionAtomicWorkspaceAndServiceLimits(t *testing.T) {
 				Kind:        string(protocol.CloudSandboxKindPrebuild),
 				RequestedAt: time.Now().UTC(),
 			}
-			out, err := store.AdmitCreateCloudSandbox(ctx, row, 2, cands,
+			out, err := store.AdmitCreateCloudSandbox(ctx, row, db.CloudLimits{WorkspaceRunning: 2}, cands,
 				db.CloudEventRow{Type: protocol.CloudEventRequested},
 				db.CloudEventRow{Type: protocol.CloudEventCreating})
 			if err != nil {
@@ -121,7 +121,7 @@ func TestCloudAdmissionAtomicWorkspaceAndServiceLimits(t *testing.T) {
 			rowA = r
 		}
 	}
-	if _, claimed, err := store.ClaimNextCloudService(ctx, rowA.ID, rowA.StateVersion, []db.CloudServiceAdmission{cands[1]}); err != nil || claimed {
+	if _, claimed, err := store.ClaimNextCloudService(ctx, rowA.ID, rowA.StateVersion, 0, []db.CloudServiceAdmission{cands[1]}); err != nil || claimed {
 		t.Fatalf("ClaimNextCloudService onto full svcB: claimed=%v err=%v, want false, nil", claimed, err)
 	}
 

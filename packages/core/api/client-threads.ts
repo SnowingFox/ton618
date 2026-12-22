@@ -299,9 +299,11 @@ export const threadClientMethods = {
     );
   },
 
-  deleteThread(this: Ton618ApiTransport, id: string): Promise<void> {
+  /** Refused with `sandbox_has_work` while its cloud sandbox has work, unless `deleteSandbox`. */
+  deleteThread(this: Ton618ApiTransport, id: string, options?: { deleteSandbox?: boolean }): Promise<void> {
     return this.request<void>(`/api/threads/${enc(id)}`, {
       method: "DELETE",
+      query: options?.deleteSandbox ? { deleteSandbox: "true" } : undefined,
     });
   },
 
