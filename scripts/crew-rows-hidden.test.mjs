@@ -141,17 +141,23 @@ describe.skipIf(!hasChromium())("crew messages stay out of the captain chat (TON
       try {
         const note = (id, n) => [text(id, n, `Note of ${id}.`), shell(id, n + 1, "ton threads list"), text(id, n + 2, "[no-reply]")];
         const quiet = ["n1", "n2", "n3", "short", "long", "alone"];
-        const turns = [turn("own", "How is it going?"), ...quiet.map((id) => fromCrew(id)), fromCrew("said"), fromCrew("file")];
+        const turns = [turn("own", "How is it going?"), ...quiet.map((id) => fromCrew(id)), fromCrew("said"), fromCrew("file"), fromCrew("warned")];
         await page.evaluate(([t, b]) => window.fixture.hydrate(t, b), [turns, [text("own", 1, "All good."), ...note("n1", 10), ...note("n2", 20), ...note("n3", 30),
           // Review of #331: length and place don't make a note a message (M2), files always show (M1).
           text("short", 40, `Note of ${"S".repeat(271)}`), shell("short", 41, "pwd"), text("long", 50, `Note of ${"S".repeat(272)}`), shell("long", 51, "pwd"),
           text("alone", 60, "Note of alone."), text("alone", 61, "[no-reply]"),
           shell("said", 70, "pwd"), text("said", 71, "REPLYFINAL"), { ...text("said", 72, "hm"), kind: "thinking" },
-          text("file", 80, "The export:\n\n```files\nreports/q4.csv\n```"), shell("file", 81, "pwd"), text("file", 82, "[no-reply]"), text("file", 83, "  ")]]);
+          text("file", 80, "The export:\n\n```files\nreports/q4.csv\n```"), shell("file", 81, "pwd"), text("file", 82, "[no-reply]"), text("file", 83, "  "),
+          // Turn 851: a finished answer before more crew news, then [no-reply].
+          text("warned", 90, "Note of warned."), shell("warned", 91, "gh pr view"), text("warned", 92, "Found a bug that is live now."),
+          { id: "st-warned", kind: "steer", steerId: "sw", turnId: "warned", seq: 93, text: '[message from TH-7 "Fix migrations"]\nCI is red.', source: crew, createdAt: iso(1000) },
+          text("warned", 94, "Note of the second part."), shell("warned", 95, "pwd"), text("warned", 96, "[no-reply]")]]);
         await page.getByText("All good.").waitFor();
         for (const id of quiet) expect(await page.locator(`[data-transcript-turn="${id}"]`).evaluate((el) => el.offsetHeight)).toBe(0);
         expect(await page.locator('[data-slot="transcript-turns"]').innerText()).not.toMatch(/TH-7|Note of|View|wrote/);
         await page.getByText("q4.csv").first().waitFor();
+        await page.getByText("Found a bug that is live now.").waitFor();
+        expect(await page.locator('[data-transcript-turn="warned"] [data-slot="chat-answer"]').count()).toBe(1);
         if (width > 640) {
           // The trace doesn't repeat the answer in the bubble (L1).
           await page.locator('[data-transcript-turn="said"] [data-slot="chat-answer"]').hover();

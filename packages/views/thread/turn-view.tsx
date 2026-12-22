@@ -646,6 +646,6 @@ export const TurnView = React.memo(function TurnView({
   );
   // A crew message that needs a look (a failure, a question, a file) is one update line; an error
   // while drawing it shows the full turn (review v5 M15).
-  if (crew.mode === "row" && room) return <ShownTextsContext.Provider value={crew.shown ?? null}><CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} segments={allSegments} decision={crew.decision} shown={crew.shown} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} /></ShownTextsContext.Provider>;
+  if (crew.mode === "row" && room) return <ShownTextsContext.Provider value={crew.shown ?? null}><CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} decision={crew.decision} shown={crew.shown} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} /></ShownTextsContext.Provider>;
   return fullTurn;
 });

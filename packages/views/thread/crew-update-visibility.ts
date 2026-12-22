@@ -10,8 +10,8 @@ import { findImageTextIndexes, isActionCardBlock, type TurnSegment } from "./tra
  * Crew messages stay out of the captain chat (TON-357, owner): crew talk is read in the crew
  * threads. Only the crew's message rows go. The captain's replies, a person's messages, cards,
  * errors and files are drawn as in any other turn, and a turn with none of that draws nothing.
- * Ending with `[no-reply]` is the captain saying "nothing here for the owner": working notes between
- * its steps then draw nothing either, no row and no link to them (TON-379). They stay stored.
+ * Answering a crew message with `[no-reply]` is the captain saying "nothing here for the owner": its
+ * working notes then draw nothing either, no row and no link to them (TON-379). They stay stored.
  *
  * A crew row goes only on positive evidence in what the server stored: a sender's thread id and a
  * report that asks for nothing. It stays when the crew failed, asks, proposes a plan or a flow change,
@@ -47,13 +47,12 @@ function mutedWhileArriving(block: TextBlock): TextBlock {
   return block.streaming && text && SENTINEL.startsWith(text) ? { ...block, content: "" } : block;
 }
 
-/** The captain's last word in the turn: nothing it did or said comes after it, thoughts and blanks aside. */
-function lastWord(segments: readonly TurnSegment[]): TextBlock | null {
-  const counts = (b: ChatBlock) =>
-    b.kind !== "thinking" && b.kind !== "diff" && b.kind !== "error" && !(b.kind === "text" && !b.content.trim()) && !(b.kind === "tool_call" && isActionCardBlock(b));
-  const seg = segments.findLast((s) => s.subagentTasks.length > 0 || s.blocks.some(counts));
-  const last = seg?.blocks.findLast(counts);
-  if (!seg || last?.kind !== "text" || isSilentReplyText(last.content)) return null;
+/** The text a segment ends on: nothing the captain did or said comes after it, thoughts and blanks aside. */
+function closingText(seg: TurnSegment): TextBlock | null {
+  const last = seg.blocks.findLast(
+    (b) => b.kind !== "thinking" && b.kind !== "diff" && b.kind !== "error" && !(b.kind === "text" && !b.content.trim()) && !(b.kind === "tool_call" && isActionCardBlock(b)),
+  );
+  if (last?.kind !== "text" || isSilentReplyText(last.content)) return null;
   return seg.subagentTasks.some((t) => t.seq > last.seq) ? null : last;
 }
 
@@ -62,20 +61,27 @@ const holdsMedia = (block: TextBlock) => block.content.includes("![") || findIma
 
 /**
  * What an ended turn shows of the captain's text; its bubbles, the crew row and the trace all go by it
- * (TON-379). Media always shows. A turn that ends on a real text shows that and what a chat turn
- * shows anyway. Any other turn of only crew messages has nothing for the owner: its plain texts are
- * working notes, whatever their length or place.
+ * (TON-379). Decided per segment, the part between two incoming messages, because `[no-reply]` answers
+ * only what came in last. Media always shows. A segment that ends on a real text is a finished answer
+ * and shows as in any chat turn. One that answers only crew and doesn't end on a text has nothing for
+ * the owner: its plain texts are working notes, whatever their length or place.
+ * `fromCrew` tells whether a message is the crew's (null: the turn's own message).
  */
-export function shownTexts(segments: readonly TurnSegment[], onlyCrew: boolean): ReadonlySet<ChatBlock> {
-  const last = lastWord(segments);
+export function shownTexts(segments: readonly TurnSegment[], fromCrew: (steer: SteerBlock | null) => boolean): ReadonlySet<ChatBlock> {
   const shown = new Set<ChatBlock>();
-  for (const seg of segments) {
+  let onlyCrew = true;
+  segments.forEach((seg, i) => {
+    const before = segments[i - 1];
+    // Messages that came in back to back, with nothing said or done between them, are answered together.
+    const answered = !before || before.subagentTasks.length > 0 || before.blocks.some((b) => b.kind !== "thinking" && !(b.kind === "text" && !b.content.trim()));
+    onlyCrew = fromCrew(before?.steerAfter ?? null) && (answered || onlyCrew);
+    const closing = closingText(seg);
     const drawn = new Set<ChatBlock>([...seg.pureTextBlocks, ...seg.liftedTextBlocks, ...(seg.finalTextBlock ? [seg.finalTextBlock] : [])]);
     for (const b of seg.blocks) {
       if (b.kind !== "text" || isSilentReplyText(b.content)) continue;
-      if (holdsMedia(b) || b === last || (drawn.has(b) && (last || !onlyCrew))) shown.add(b);
+      if (holdsMedia(b) || b === closing || (drawn.has(b) && (closing || !onlyCrew))) shown.add(b);
     }
-  }
+  });
   return shown;
 }
 
@@ -112,9 +118,9 @@ export function crewTurnView({ inChat, inbound, turn, segments, chronological, h
 }): CrewTurnView {
   const asIs: CrewTurnView = { mode: "full", hidePrompt: false, segments, decision: { draw: false, requests: [] } };
   if (!inChat || turn.status === "failed" || turn.status === "cancelled" || turn.errorCode || turn.errorMessage) return asIs;
-  const hide = (hidePrompt: boolean, routine: boolean): CrewTurnView => {
+  const hide = (hidePrompt: boolean): CrewTurnView => {
     if (!hidePrompt && !segments.some((seg) => seg.steerAfter && isHiddenCrewSteer(seg.steerAfter))) return asIs;
-    const shown = isActiveTurn ? undefined : shownTexts(segments, routine);
+    const shown = isActiveTurn ? undefined : shownTexts(segments, (steer) => (steer ? isHiddenCrewSteer(steer) : hidePrompt));
     return {
       ...asIs,
       hidePrompt,
@@ -134,7 +140,7 @@ export function crewTurnView({ inChat, inbound, turn, segments, chronological, h
   if (!isActiveTurn && !routine && turn.source && isCrewTraffic(inbound)) {
     const decision = decideCrewUpdate({ roomPresent: true, inbound, turn, segments, chronological, hasSetupView });
     const media = segments.some((seg) => seg.blocks.some((b) => b.kind === "text" && holdsMedia(b)));
-    if (decision.draw && !media) return { ...asIs, mode: "row", shown: shownTexts(segments, true), decision };
+    if (decision.draw && !media) return { ...asIs, mode: "row", shown: shownTexts(segments, () => true), decision };
   }
-  return hide(routinePrompt, routine);
+  return hide(routinePrompt);
 }
