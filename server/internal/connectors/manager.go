@@ -14,6 +14,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -57,8 +58,8 @@ type WorkspaceOwnerResolver interface {
 	WorkspaceOwnerUserID(ctx context.Context, workspaceID string) (string, error)
 }
 
-// connectorOwner is the ton618 user a message runs as when no person is known (GitHub
-// comments; Lark messages always carry their linked sender). It used to be the server's local
+// connectorOwner is the ton618 user a message runs as when no person is known (Lark messages and
+// GitHub mentions always carry their linked sender). It used to be the server's local
 // default user, which is not even a member of other workspaces on a multi-workspace server.
 func (m *Manager) connectorOwner(ctx context.Context, c protocol.Connector) string {
 	if tg, ok := m.deps.Store.(ThreadGetter); ok {
@@ -156,6 +157,7 @@ type Manager struct {
 	mu       sync.Mutex
 	baseCtx  context.Context
 	cancel   context.CancelFunc
+	mentions atomic.Pointer[GitHubMentions]
 	runners  map[string]*runnerHandle
 	statuses map[string]statusEntry
 	// workspaces maps connector id to its workspace, so connectors.updated reaches that
@@ -569,6 +571,8 @@ type inbound struct {
 	meta        protocol.ExternalConversationMeta
 	// userID is the ton618 user the sender is linked to ("" = the workspace owner).
 	userID string
+	// threadID is the thread the message goes to instead of the captain (a pull request's own).
+	threadID string
 	// attachments are images delivered with the turn.
 	attachments []protocol.TurnAttachment
 	// preview is the conversation's "last message" text when text carries extra context.
@@ -616,6 +620,9 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	directToBot := boundGroupID != "" || isWorkstream || c.IsWorkstreamsScope()
 	integration := !directToBot && m.integrationsEnabled(ctx, c)
 	threadID := c.BotID
+	if in.threadID != "" {
+		threadID, integration, directToBot, isWorkstream = in.threadID, false, false, false
+	}
 	if integration {
 		threadID = "" // linked to the conversation's integration thread below
 	}
@@ -879,15 +886,6 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 	})
 	m.broadcast(c.ID, "")
 	return res, nil
-}
-
-// GitHubLogin returns the login of the server's `gh` account (used to pre-fill allowed logins).
-func (m *Manager) GitHubLogin(ctx context.Context) (string, error) {
-	gh, err := m.gh()
-	if err != nil {
-		return "", err
-	}
-	return ghLogin(ctx, gh)
 }
 
 // NewLarkAPI builds a Lark API client for cfg with the manager's factory (the SDK, or a test fake).

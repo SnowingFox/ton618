@@ -28,10 +28,12 @@ const (
 	gitAccessNotConnected  gitAccessState = "not_connected"  // connect the account
 	gitAccessReconnect     gitAccessState = "reconnect"      // the connection expired or was revoked
 	gitAccessAppMissing    gitAccessState = "app_missing"    // GitHub: the App isn't on the owner's account
+	gitAccessAppRequested  gitAccessState = "app_requested"  // GitHub: the person asked its owner to install the App
 	gitAccessAppSuspended  gitAccessState = "app_suspended"  // GitHub: it is, but suspended
 	gitAccessNotIncluded   gitAccessState = "not_included"   // GitHub: it is, for other repositories
 	gitAccessNone          gitAccessState = "no_access"      // the account can't reach it
 	gitAccessNotForShared  gitAccessState = "not_for_shared" // GitLab: the token may not leave the person's own computer
+	gitAccessPersonLeft    gitAccessState = "person_left"    // they aren't a member of the workspace any more
 	gitAccessNotConfigured gitAccessState = "not_configured" // this server has no GitHub App, or can't tell the host's kind
 )
 
@@ -81,10 +83,15 @@ func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAcce
 		return gitAccess{}, err
 	}
 	out := gitAccess{Ref: ref, PersonID: s.gitPersonIn(ctx, in.WorkspaceID, in.PersonID), Certain: true}
+	resolve := s.gitHostAccess
 	if ref.HostKind == githost.HostGitHub {
-		return s.gitHubAccess(ctx, in, out)
+		resolve = s.gitHubAccess
 	}
-	return s.gitHostAccess(ctx, in, out)
+	a, err := resolve(ctx, in, out)
+	if left := strings.TrimSpace(in.PersonID); err == nil && left != "" && a.PersonID == "" && !a.usable() {
+		a.State, a.PersonID = gitAccessPersonLeft, left
+	}
+	return a, err
 }
 
 func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitAccess) (gitAccess, error) {
@@ -224,6 +231,10 @@ func (s *Server) gitAccessHelp(ctx context.Context, a gitAccess) (message, fix s
 		return fmt.Sprintf("%s's %s connection expired. Reconnect it to use %s: %s", person, host, repo, page), connect
 	case gitAccessAppMissing:
 		return fmt.Sprintf("%s can't use %s: the ton618 GitHub App isn't installed on %s%s", account, repo, owner, either), protocol.CheckoutFixInstallApp
+	case gitAccessAppRequested:
+		return fmt.Sprintf("%s asked an owner of %s to install the ton618 GitHub App. %s can be used once they approve it", person, owner, repo), protocol.CheckoutFixRetry
+	case gitAccessPersonLeft:
+		return fmt.Sprintf("%s is no longer in this workspace, so this can't use %s as them. Start it again as someone who has access", person, repo), protocol.CheckoutFixRetry
 	case gitAccessAppSuspended:
 		return fmt.Sprintf("The ton618 GitHub App is suspended on %s. An owner of %s has to unsuspend it on GitHub", owner, owner), protocol.CheckoutFixRepoAccess
 	case gitAccessNotIncluded:

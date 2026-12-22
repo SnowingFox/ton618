@@ -30,7 +30,7 @@ func TestGitAccessIsEachPersonsOwn(t *testing.T) {
 		{"bob reads", f.bob, gitHubPrivate, false, true, gitAccessOK},
 		{"eve has no access", f.eve, gitHubPrivate, false, true, gitAccessAppMissing},
 		{"dan isn't connected", f.dan, gitHubPrivate, false, true, gitAccessNotConnected},
-		{"someone who left", former, gitHubPrivate, false, true, gitAccessNotConnected},
+		{"someone who left", former, gitHubPrivate, false, true, gitAccessPersonLeft},
 		{"nobody", "", gitHubPrivate, false, true, gitAccessNotConnected},
 		{"dan, public", f.dan, gitHubPublic, false, true, gitAccessPublic},
 		{"nobody, public", "", gitHubPublic, false, true, gitAccessPublic},

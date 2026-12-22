@@ -189,5 +189,7 @@ func (p *Platform) endUserConnection(ctx context.Context, workspaceID, userID st
 		return &row, nil
 	})
 	p.forgetScopedTokens(userID)
-	_ = p.upsertUserAccount(ctx, workspaceID, userID, who.ID, who.Login, "needs_reconnect")
+	if workspaceID != "" { // a webhook names the person only
+		_ = p.upsertUserAccount(ctx, workspaceID, userID, who.ID, who.Login, "needs_reconnect")
+	}
 }

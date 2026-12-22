@@ -43,6 +43,7 @@ func (g *GitHub) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login/oauth/access_token", g.oauthToken)
 	mux.HandleFunc("GET /app", g.app)
+	mux.HandleFunc("GET /app/installation-requests", g.installRequests)
 	mux.HandleFunc("POST /app/installations/{id}/access_tokens", g.installationToken)
 	mux.HandleFunc("GET /user", g.user)
 	mux.HandleFunc("GET /user/installations", g.userInstallations)
@@ -128,6 +129,24 @@ func (g *GitHub) app(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"permissions": g.Permissions})
+}
+
+// installRequests lists every open request, whoever made it: only the App itself may ask.
+func (g *GitHub) installRequests(w http.ResponseWriter, r *http.Request) {
+	if !g.appJWT(r) {
+		refuse(w, http.StatusUnauthorized)
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	list := []map[string]any{}
+	for i, q := range g.requests {
+		list = append(list, map[string]any{"id": i + 1, "created_at": "2026-12-20T10:00:00Z",
+			"account":   map[string]any{"login": q.Account, "id": g.accountID(q.Account), "type": "Organization"},
+			"requester": map[string]any{"login": q.Requester, "id": g.users[q.Requester], "type": "User"}})
+	}
+	from, to := page(r, len(list))
+	reply(w, http.StatusOK, list[from:to])
 }
 
 func repoSet(names []string) map[string]bool {

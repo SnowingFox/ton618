@@ -789,8 +789,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	seenPRs := make(map[string]bool)
 	combined := make([]protocol.PullRequestInfo, 0)
 
-	// Every GitHub project repository the bot and its crew work in, as the asking person.
-	gitPerson := s.requestGitPerson(r)
+	gitPerson := s.requestGitPerson(r) // every repository is read as the asking person
 	appRepos := map[string]bool{}
 	addAppPRs := func(projectID string) {
 		proj, ok := getProject(projectID)

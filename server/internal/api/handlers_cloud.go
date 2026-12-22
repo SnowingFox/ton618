@@ -13,7 +13,6 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/selfupdate"
@@ -681,7 +680,7 @@ func (s *Server) handleRebuildCloudSnapshot(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	snap, err := s.cloud.RebuildSnapshot(gitperson.With(r.Context(), s.requestGitPerson(r)), proj.ID, proj.WorkspaceID, s.CloudRepoInfo(r.Context(), proj), strings.TrimSpace(in.Branch))
+	snap, err := s.cloud.RebuildSnapshot(s.withGitPerson(r), proj.ID, proj.WorkspaceID, s.CloudRepoInfo(r.Context(), proj), strings.TrimSpace(in.Branch))
 	if err != nil {
 		writeError(w, http.StatusConflict, "rebuild_failed", err.Error())
 		return

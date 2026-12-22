@@ -19,6 +19,7 @@ const (
 	AccessNotConnected RepoAccessState = "not_connected" // connect GitHub
 	AccessReconnect    RepoAccessState = "reconnect"     // the connection expired or was revoked
 	AccessAppMissing   RepoAccessState = "app_missing"   // the App isn't on the owner's account
+	AccessAppRequested RepoAccessState = "app_requested" // the person asked its owner to install the App
 	AccessAppSuspended RepoAccessState = "app_suspended" // it is, but suspended
 	AccessNotIncluded  RepoAccessState = "not_included"  // it is, for selected repositories only
 	AccessNone         RepoAccessState = "no_access"     // it is, for all: the person lacks access
@@ -100,6 +101,9 @@ func (p *Platform) CheckRepoAccess(ctx context.Context, workspaceID, userID, own
 		default:
 			out.State, out.Certain = AccessNone, false
 		}
+	}
+	if out.State == AccessAppMissing && !out.Certain && p.installRequested(ctx, who.ID, owner) {
+		out.State = AccessAppRequested
 	}
 	return out, nil
 }

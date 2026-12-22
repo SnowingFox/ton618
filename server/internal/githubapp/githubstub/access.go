@@ -43,6 +43,9 @@ type Installation struct {
 	Suspended   bool
 }
 
+// InstallRequest is a member's request to install the App on an organization.
+type InstallRequest struct{ Account, Requester string }
+
 type token struct {
 	login        string // user tokens
 	installation int64  // installation tokens
@@ -64,6 +67,7 @@ type GitHub struct {
 	users     map[string]int64
 	repos     map[string]Repo
 	installs  []Installation
+	requests  []InstallRequest
 	tokens    map[string]*token
 	refresh   map[string]string // refresh token -> its user access token
 	codes     map[string]string // OAuth code -> login
@@ -117,6 +121,13 @@ func (g *GitHub) SetInstallations(list ...Installation) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.installs = list
+}
+
+// SetInstallRequests replaces the open requests to install the App.
+func (g *GitHub) SetInstallRequests(list ...InstallRequest) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.requests = list
 }
 
 // IssueUserToken signs login in and returns their access and refresh token.

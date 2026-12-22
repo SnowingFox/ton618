@@ -186,32 +186,6 @@ func (p *Platform) SetInstallationSuspended(ctx context.Context, installationID 
 	return p.db.SetGitHubInstallationSuspended(ctx, installationID, at)
 }
 
-// UnlinkInstallation removes an installation from one workspace (it stays installed on GitHub).
-// db.ErrNotFound when the workspace hadn't linked it.
-func (p *Platform) UnlinkInstallation(ctx context.Context, workspaceID string, installationID int64) error {
-	rows, err := p.db.ListGitHubInstallations(ctx, workspaceID)
-	if err != nil {
-		return err
-	}
-	login := ""
-	for _, r := range rows {
-		if r.InstallationID == installationID {
-			login = r.AccountLogin
-		}
-	}
-	ok, err := p.db.DeleteGitHubInstallationForWorkspace(ctx, workspaceID, installationID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return db.ErrNotFound
-	}
-	if login != "" {
-		_ = p.markAppAccount(ctx, workspaceID, login, "disabled")
-	}
-	return nil
-}
-
 func (p *Platform) forgetInstallationTokens(installationID int64) {
 	prefix := fmt.Sprintf("%d|", installationID)
 	p.mu.Lock()
@@ -250,13 +224,6 @@ func (p *Platform) UserConnectionStatus(ctx context.Context, workspaceID, userID
 	if row.ExpiresAt != nil && !now.Before(*row.ExpiresAt) &&
 		(len(row.RefreshTokenEnc) == 0 || (row.RefreshExpiresAt != nil && !now.Before(*row.RefreshExpiresAt))) {
 		c.Stale = true
-	}
-	if accts, err := p.db.ListConnectorAccounts(ctx, workspaceID, "github"); err == nil {
-		for _, a := range accts {
-			if a.Source == SourceUser && a.OwnerUserID == userID && strings.EqualFold(a.AccountLabel, UserAccountLabel(row.GitHubLogin)) && a.Status == "needs_reconnect" {
-				c.Stale = true
-			}
-		}
 	}
 	return c, nil
 }

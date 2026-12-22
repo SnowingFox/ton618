@@ -118,7 +118,7 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	case res.ExitCode == 3:
 		return branch, "", sandbox.ErrProtectedBranch
 	case res.ExitCode != 0:
-		return branch, "", errors.New(execFailure(res))
+		return branch, "", errors.New(pushFailure(res))
 	}
 	out := strings.TrimSpace(res.Stdout)
 	if commit, ok := strings.CutPrefix(out, "pushed "); ok {

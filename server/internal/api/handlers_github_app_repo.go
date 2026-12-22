@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -59,6 +60,11 @@ func (s *Server) requestGitPerson(r *http.Request) string {
 		return s.threadGitPerson(r.Context(), th)
 	}
 	return s.callerUserID(r)
+}
+
+// withGitPerson is the request's context, carrying whose Git access work it starts uses.
+func (s *Server) withGitPerson(r *http.Request) context.Context {
+	return gitperson.With(r.Context(), s.requestGitPerson(r))
 }
 
 // projectRepoSlug is the project's GitHub "owner/name" from its repo URL ("" when none).

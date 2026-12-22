@@ -1,6 +1,9 @@
 package api
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -240,5 +243,67 @@ func TestDisconnectEndsAccess(t *testing.T) {
 	}
 	if again, _, code := f.credential(turn.token, "acme/api", ""); again != "" || code != "github_not_connected" {
 		t.Errorf("after disconnecting: token %v, %s", again != "", code)
+	}
+}
+
+// GitHub tells the server when someone revokes the App: their connection ends in every workspace,
+// nobody else's does, and a late message doesn't end a new connection.
+func TestRevokedOnGitHubEndsTheConnection(t *testing.T) {
+	f := newGitPeople(t)
+	hook := func(id int64) {
+		t.Helper()
+		body := fmt.Sprintf(`{"action":"revoked","sender":{"id":%d,"login":"x"}}`, id)
+		mac := hmac.New(sha256.New, []byte("hook"))
+		mac.Write([]byte(body))
+		rec := f.callWith("POST", "/api/webhooks/github", map[string]string{"X-GitHub-Event": "github_app_authorization",
+			"X-Hub-Signature-256": "sha256=" + hex.EncodeToString(mac.Sum(nil))}, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("webhook: %d %s", rec.Code, rec.Body)
+		}
+	}
+	connected := func(person string) bool {
+		return strings.Contains(f.call("GET", "/api/integrations/github", f.session(person), "").Body.String(), `"connected":true`)
+	}
+	hook(201) // the account is still good on GitHub
+	if !connected(f.ada) {
+		t.Fatal("a late message ended a working connection")
+	}
+	f.gh.Revoke("ada-gh")
+	hook(201)
+	if conn, err := f.srv.github.UserConnectionStatus(f.ctx, f.ws, f.ada); err != nil || conn == nil || !conn.Stale {
+		t.Errorf("ada after revoking: %+v %v", conn, err)
+	}
+	if !connected(f.bob) {
+		t.Error("bob's connection ended with ada's")
+	}
+}
+
+// An organization whose owner hasn't answered yet, and an account that left, each say so.
+func TestAccessWaitingForAnOwnerOrGone(t *testing.T) {
+	f := newGitPeople(t)
+	f.gh.SetInstallRequests(githubstub.InstallRequest{Account: "acme", Requester: "eve-gh"}, githubstub.InstallRequest{Account: "secret-org", Requester: "bob-gh"})
+	page := func(person string) string {
+		return f.call("GET", "/api/integrations/github", f.session(person), "").Body.String()
+	}
+	if p := page(f.eve); !strings.Contains(p, `"installRequests":[{"account":"acme"`) || strings.Contains(p, "secret-org") {
+		t.Errorf("eve's page: %s", p)
+	}
+	if p := page(f.ada); !strings.Contains(p, `"installRequests":[]`) {
+		t.Errorf("ada's page shows someone else's request: %s", p)
+	}
+	help := func(person string) (gitAccessState, string) {
+		a, err := f.srv.gitAccessFor(f.ctx, gitAccessRequest{WorkspaceID: f.ws, PersonID: person, RepoURL: gitHubPrivate, Shared: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, _ := f.srv.gitAccessHelp(f.ctx, a)
+		return a.State, msg
+	}
+	if st, msg := help(f.eve); st != gitAccessAppRequested || !strings.Contains(msg, "Eve asked an owner of acme") {
+		t.Errorf("eve: %s %q", st, msg)
+	}
+	mustExecAPI(t, f.store, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, f.ws, f.ada)
+	if st, msg := help(f.ada); st != gitAccessPersonLeft || !strings.Contains(msg, "Ada is no longer in this workspace") {
+		t.Errorf("ada left: %s %q", st, msg)
 	}
 }

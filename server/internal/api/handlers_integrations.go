@@ -163,6 +163,8 @@ type GitHubIntegration struct {
 	Account       *GitHubIntegrationAccount       `json:"account"`
 	Installations []GitHubIntegrationInstallation `json:"installations"`
 	NeedsUserAuth bool                            `json:"needsUserAuth"`
+	// InstallRequests: organizations the caller asked to install the App, waiting for an owner.
+	InstallRequests []githubapp.InstallRequest `json:"installRequests"`
 	// InstallationsError: the account is connected but GitHub couldn't be asked for the list.
 	InstallationsError string `json:"installationsError,omitempty"`
 	// CanManage: the caller may register the server's App (self-hosting).
@@ -183,7 +185,7 @@ func (s *Server) handleGetGitHubIntegration(w http.ResponseWriter, r *http.Reque
 	}
 	ctx := r.Context()
 	ws, uid := s.callerWorkspaceID(r), s.callerUserID(r)
-	out := GitHubIntegration{Installations: []GitHubIntegrationInstallation{}, CanManage: s.canManageIntegrations(p)}
+	out := GitHubIntegration{Installations: []GitHubIntegrationInstallation{}, InstallRequests: []githubapp.InstallRequest{}, CanManage: s.canManageIntegrations(p)}
 	if out.CanManage {
 		out.ConfigProblem = s.cfg.GitHubApp.Problem
 	}
@@ -223,6 +225,10 @@ func (s *Server) handleGetGitHubIntegration(w http.ResponseWriter, r *http.Reque
 		}
 		for _, in := range list {
 			out.Installations = append(out.Installations, personalInstallation(in))
+		}
+		// Best effort: without it the page shows the App as not installed there, which is true.
+		if asked, err := s.github.InstallRequests(ctx, conn.GitHubID); err == nil {
+			out.InstallRequests = asked
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -760,12 +766,23 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		Installation struct {
 			ID int64 `json:"id"`
 		} `json:"installation"`
+		Sender struct {
+			ID int64 `json:"id"`
+		} `json:"sender"`
 	}
 	if err := json.Unmarshal(payload, &ev); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "invalid JSON")
 		return
 	}
 	event := r.Header.Get("X-GitHub-Event")
+	if event == "github_app_authorization" && ev.Action == "revoked" { // about a person, not an installation
+		if err := s.github.EndRevokedConnections(ctx, ev.Sender.ID); err != nil {
+			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"received": true})
+		return
+	}
 	id := ev.Installation.ID
 	if id <= 0 {
 		writeJSON(w, http.StatusOK, map[string]bool{"received": true})

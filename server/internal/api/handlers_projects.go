@@ -51,8 +51,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		// Folders (TON-194): several existing folders on the target, in order. The first is the
 		// primary (cwd when cwd is empty); the rest are extra folders. At most MaxProjectFolders.
 		Folders []string `json:"folders"`
-		// ShareCreatorGitToken (TON-230): explicit creator opt-in to share their sealed non-GitHub
-		// token for read-only clones/fetches/MR lists with workspace teammates. Default false.
+		// ShareCreatorGitToken is accepted from older clients and ignored (TON-371).
 		ShareCreatorGitToken bool `json:"shareCreatorGitToken"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
@@ -480,7 +479,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		Archived *bool `json:"archived"`
 		// SortOrder moves the project to this 1-based sidebar position; the others are renumbered.
 		SortOrder *int `json:"sortOrder"`
-		// ShareCreatorGitToken (TON-230): only the project creator may toggle sharing their token.
+		// ShareCreatorGitToken is accepted from older clients and ignored (TON-371).
 		ShareCreatorGitToken *bool `json:"shareCreatorGitToken"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
