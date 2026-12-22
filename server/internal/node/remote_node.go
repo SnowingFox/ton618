@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,69 +20,23 @@ import (
 
 const (
 	defaultRPCTimeout        = 30 * time.Second
-	heartbeatInterval        = 20 * time.Second
 	wsWriteTimeout           = 10 * time.Second
 	maxAsyncPipeBufBytes     = 16 << 20 // 16 MiB safety cap per stream pipe
 	nodeRegisterReadLimit    = 1 << 20  // 1 MiB max pre-auth node.register frame
-	nodeWSReadLimit          = 16 << 20 // 16 MiB max authenticated /ws/nodes frame
+	MaxFrameBytes            = 16 << 20 // 16 MiB max authenticated /ws/nodes frame
 	maxConcurrentUnsolicited = 16       // max concurrent unsolicited frame handlers per node
 	maxConcurrentBusyReplies = 16       // max concurrent overload error replies per node
 )
 
-type remoteStream struct {
-	id     string
-	stdout *asyncPipe
-	stderr *asyncPipe
-	done   chan error
-	once   sync.Once
-}
+// Heartbeat timing (vars so tests can shrink them; see setHeartbeatForTest).
+var (
+	heartbeatInterval = 20 * time.Second
+	heartbeatTimeout  = 8 * time.Second
+)
 
-func (s *remoteStream) finish(err error) {
-	s.once.Do(func() {
-		s.stdout.closeWithError(nil)
-		s.stderr.closeWithError(nil)
-		s.done <- err
-		close(s.done)
-	})
-}
-
-type remoteStdinWriter struct {
-	node     *RemoteDaemonNode
-	streamID string
-	mu       sync.Mutex
-	closed   bool
-}
-
-func (w *remoteStdinWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed {
-		return 0, io.ErrClosedPipe
-	}
-	cp := append([]byte(nil), p...)
-	f, err := marshalFrame(w.streamID, FrameExecStreamStdin, StreamChunkPayload{Data: cp}, "")
-	if err != nil {
-		return 0, err
-	}
-	if err := w.node.writeFrame(f); err != nil {
-		return 0, err
-	}
-	return len(p), nil
-}
-
-func (w *remoteStdinWriter) Close() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed {
-		return nil
-	}
-	w.closed = true
-	f, err := marshalFrame(w.streamID, FrameExecStreamStdin, StreamChunkPayload{EOF: true}, "")
-	if err != nil {
-		return err
-	}
-	return w.node.writeFrame(f)
-}
+// heartbeatMisses is how many heartbeats in a row may go unanswered. One late answer (a busy
+// computer, a changing network) must not cost the connection.
+const heartbeatMisses = 3
 
 // RemoteDaemonNode implements NodeRuntime over a WebSocket tunnel to ton618-daemon.
 type RemoteDaemonNode struct {
@@ -94,13 +49,27 @@ type RemoteDaemonNode struct {
 
 	mu           sync.Mutex
 	pending      map[string]chan Frame
-	streams      map[string]*remoteStream
 	ptys         map[string]*remotePTY
 	proxyStreams map[string]*proxyStream
 	closed       bool
 	started      bool
-	doneCh       chan struct{}
-	closeOne     sync.Once
+	// superseded: a newer connection of the same device is taking over; no new streams here.
+	superseded bool
+	// ended: closed for good, not lost; the device is not waited for.
+	ended       bool
+	connectedAt time.Time
+
+	// Streams belong to the hub's keeper, not to this connection (TON-374).
+	identity NodeIdentity
+	keeper   *streamKeeper
+	resumes  bool          // both sides continue streams after a reconnect
+	grace    time.Duration // how long streams wait for this device
+	// successor returns the device's current connection, once it has a newer one.
+	successor func() *RemoteDaemonNode
+
+	doneCh    chan struct{}
+	lastFrame atomic.Int64 // when the last frame arrived (unix ns)
+	closeOne  sync.Once
 
 	onDisconnect func(*RemoteDaemonNode)
 
@@ -175,7 +144,7 @@ func (n *RemoteDaemonNode) dispatchUnsolicited(f Frame) {
 // disconnects or immediate frames (e.g. boot.ready) never race with registration.
 func NewRemoteDaemonNode(conn *websocket.Conn, info protocol.NodeInfo, frameHandler func(Frame) (any, error), onDisconnect func(*RemoteDaemonNode)) *RemoteDaemonNode {
 	if conn != nil {
-		conn.SetReadLimit(nodeWSReadLimit)
+		conn.SetReadLimit(MaxFrameBytes)
 	}
 	info.Status = protocol.NodeStatusOnline
 	info.LastSeenAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -184,7 +153,9 @@ func NewRemoteDaemonNode(conn *websocket.Conn, info protocol.NodeInfo, frameHand
 		conn:           conn,
 		info:           info,
 		pending:        make(map[string]chan Frame),
-		streams:        make(map[string]*remoteStream),
+		keeper:         newStreamKeeper(),
+		identity:       NodeIdentity{NodeID: info.ID, WorkspaceID: info.WorkspaceID},
+		connectedAt:    time.Now(),
 		ptys:           make(map[string]*remotePTY),
 		proxyStreams:   make(map[string]*proxyStream),
 		doneCh:         make(chan struct{}),
@@ -206,8 +177,25 @@ func (n *RemoteDaemonNode) Done() <-chan struct{} {
 	return n.doneCh
 }
 
-// Close closes the underlying WebSocket tunnel and fails all in-flight RPCs/streams.
-func (n *RemoteDaemonNode) Close() error {
+// Close ends the connection and everything that runs over it, streams included.
+func (n *RemoteDaemonNode) Close() error { return n.end("closed by the server", errRemoteDisconnected) }
+
+// end closes the connection for good: its streams finish with err.
+func (n *RemoteDaemonNode) end(reason string, err error) error { return n.shut(reason, false, err) }
+
+// drop closes a lost connection: its streams wait for the device to come back.
+func (n *RemoteDaemonNode) drop(reason string) { _ = n.shut(reason, true, errRemoteDisconnected) }
+
+func (n *RemoteDaemonNode) lost(err error) {
+	if websocket.IsCloseError(err, closeDaemonStopped) {
+		// It says goodbye: its processes stopped with it, so there is nothing to wait for.
+		_ = n.end("the daemon on the device stopped", ErrStreamLost)
+		return
+	}
+	n.drop(err.Error())
+}
+
+func (n *RemoteDaemonNode) shut(reason string, hold bool, streamErr error) error {
 	var closeErr error
 	n.closeOne.Do(func() {
 		n.infoMu.Lock()
@@ -216,10 +204,9 @@ func (n *RemoteDaemonNode) Close() error {
 
 		n.mu.Lock()
 		n.closed = true
+		n.ended = !hold
 		pending := n.pending
 		n.pending = make(map[string]chan Frame)
-		streams := n.streams
-		n.streams = make(map[string]*remoteStream)
 		ptys := n.ptys
 		n.ptys = make(map[string]*remotePTY)
 		proxyStreams := n.proxyStreams
@@ -228,26 +215,66 @@ func (n *RemoteDaemonNode) Close() error {
 
 		for _, ch := range pending {
 			select {
-			case ch <- Frame{Type: FrameError, Error: "remote daemon disconnected"}:
+			case ch <- Frame{Type: FrameError, Error: errRemoteDisconnected.Error()}:
 			default:
 			}
 			close(ch)
 		}
-		for _, st := range streams {
-			st.finish(errors.New("remote daemon disconnected"))
-		}
 		n.closeAllPTYs(ptys)
 		for _, ps := range proxyStreams {
-			ps.abort(errors.New("remote daemon disconnected"))
+			ps.abort(errRemoteDisconnected)
 		}
 
+		// Tell the device why, so its log and the Devices page can (best effort).
+		_ = n.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, clipText(reason, 40)), time.Now().Add(time.Second))
 		closeErr = n.conn.Close()
+		kept, ended := n.releaseStreams(hold, streamErr)
+		log.Printf("device %s disconnected: %q (connected for %s, streams kept: %d, ended: %d)",
+			n.identity.NodeID, reason, time.Since(n.connectedAt).Round(time.Second), kept, ended)
 		close(n.doneCh)
 		if n.onDisconnect != nil {
 			n.onDisconnect(n)
 		}
 	})
 	return closeErr
+}
+
+// supersede stops new streams on this connection while a newer one takes over.
+func (n *RemoteDaemonNode) supersede() {
+	n.mu.Lock()
+	n.superseded = true
+	n.mu.Unlock()
+}
+
+// reconnectWait is how long a command waits for a device that is between two connections.
+const reconnectWait = 90 * time.Second
+
+// live returns the device's current connection. A turn holds on to the connection it started
+// with; after a drop its next command must use the new one.
+func (n *RemoteDaemonNode) live(ctx context.Context) (*RemoteDaemonNode, error) {
+	deadline := time.Now().Add(reconnectWait)
+	for {
+		n.mu.Lock()
+		gone, ended := n.closed || n.superseded, n.ended
+		n.mu.Unlock()
+		if !gone {
+			return n, nil
+		}
+		if n.successor == nil || !n.resumes || ended {
+			return nil, errRemoteDisconnected
+		}
+		if next := n.successor(); next != nil && next != n && next.identity == n.identity {
+			return next, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, errRemoteDisconnected
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func (n *RemoteDaemonNode) writeFrame(f Frame) error {
@@ -259,8 +286,7 @@ func (n *RemoteDaemonNode) writeFrame(f Frame) error {
 	if closed {
 		return errors.New("remote daemon disconnected")
 	}
-	_ = n.conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
-	return n.conn.WriteJSON(f)
+	return writeFrameTo(n.conn, f)
 }
 
 // Call sends a request frame to the daemon and waits for its reply (an error reply is an error).
@@ -317,16 +343,19 @@ func (n *RemoteDaemonNode) callRPC(ctx context.Context, frameType string, payloa
 }
 
 func (n *RemoteDaemonNode) readLoop() {
-	defer func() { _ = n.Close() }()
-
 	for {
 		var f Frame
 		if err := n.conn.ReadJSON(&f); err != nil {
+			n.lost(err)
 			return
 		}
+		n.lastFrame.Store(time.Now().UnixNano())
 		n.infoMu.Lock()
 		n.info.LastSeenAt = time.Now().UTC().Format(time.RFC3339Nano)
 		n.infoMu.Unlock()
+		if n.handleStreamFrame(f) {
+			continue
+		}
 
 		switch f.Type {
 		case FramePing:
@@ -334,46 +363,6 @@ func (n *RemoteDaemonNode) readLoop() {
 		case FramePong:
 			if f.ID != "" {
 				n.deliverPending(f)
-			}
-		case FrameExecStreamStdout:
-			var chunk StreamChunkPayload
-			if err := json.Unmarshal(f.Payload, &chunk); err == nil {
-				if st := n.getStream(f.ID); st != nil {
-					if len(chunk.Data) > 0 {
-						st.stdout.push(chunk.Data)
-					}
-					if chunk.EOF {
-						st.stdout.closeWithError(nil)
-					}
-				}
-			}
-		case FrameExecStreamStderr:
-			var chunk StreamChunkPayload
-			if err := json.Unmarshal(f.Payload, &chunk); err == nil {
-				if st := n.getStream(f.ID); st != nil {
-					if len(chunk.Data) > 0 {
-						st.stderr.push(chunk.Data)
-					}
-					if chunk.EOF {
-						st.stderr.closeWithError(nil)
-					}
-				}
-			}
-		case FrameExecStreamExit:
-			var exitPayload StreamExitPayload
-			_ = json.Unmarshal(f.Payload, &exitPayload)
-			n.mu.Lock()
-			st := n.streams[f.ID]
-			delete(n.streams, f.ID)
-			n.mu.Unlock()
-			if st != nil {
-				var err error
-				if exitPayload.Error != "" {
-					err = errors.New(exitPayload.Error)
-				} else if exitPayload.ExitCode != 0 {
-					err = fmt.Errorf("remote command exited with code %d", exitPayload.ExitCode)
-				}
-				st.finish(err)
 			}
 		case FramePTYOutput:
 			n.handlePTYOutput(f)
@@ -407,24 +396,25 @@ func (n *RemoteDaemonNode) deliverPending(f Frame) bool {
 	return ok
 }
 
-func (n *RemoteDaemonNode) getStream(id string) *remoteStream {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.streams[id]
-}
-
 func (n *RemoteDaemonNode) heartbeatLoop() {
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 
+	missed := 0
 	for {
 		select {
 		case <-ticker.C:
-			pingCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			asked := time.Now()
+			pingCtx, cancel := context.WithTimeout(context.Background(), heartbeatTimeout)
 			_, err := n.callRPC(pingCtx, FramePing, nil)
 			cancel()
-			if err != nil {
-				_ = n.Close()
+			// Anything the device sent meanwhile proves it is there.
+			if err == nil || n.lastFrame.Load() > asked.UnixNano() {
+				missed = 0
+				continue
+			}
+			if missed++; missed >= heartbeatMisses {
+				n.drop(fmt.Sprintf("no answer to %d heartbeats in a row", missed))
 				return
 			}
 		case <-n.doneCh:

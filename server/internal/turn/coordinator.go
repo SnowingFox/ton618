@@ -361,6 +361,12 @@ func (c *Coordinator) ActiveTurnWaitingOn(threadID string) int {
 	return norm.WaitingOnTasks()
 }
 
+// ActiveTurnReconnecting reports whether the active turn waits for its device to reconnect.
+func (c *Coordinator) ActiveTurnReconnecting(threadID string) bool {
+	norm, _ := c.activeTurnNormalizer(threadID)
+	return norm != nil && norm.Reconnecting()
+}
+
 // activeTurnNormalizer reads the active turn's normalizer and turnID under c.mu.RLock so
 // concurrent callers never race with StartTurn populating the placeholder slot.
 func (c *Coordinator) activeTurnNormalizer(threadID string) (*Normalizer, string) {

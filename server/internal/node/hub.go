@@ -31,7 +31,15 @@ type NodeIdentity struct {
 	Kind        string // daemon|device|pool|machine
 	MachineID   string
 	Generation  int64
+	// CredentialID identifies the token the daemon authenticated with. A running stream continues
+	// only on a connection with the same identity, credential included (TON-374).
+	CredentialID string
 }
+
+// ResumeForwarder passes a daemon's connection on to the draining server process that owns the
+// streams it wants to continue. It returns once the connection is over, or false when that
+// process is not there.
+type ResumeForwarder func(serverID string, id NodeIdentity, register Frame, conn *websocket.Conn) bool
 
 // NodeFrameHandler receives unsolicited daemon → server frames (metrics, events, credential
 // requests). For request frames it returns the reply payload (or an error string).
@@ -53,6 +61,38 @@ type NodeHub struct {
 	noDefault bool
 	// sshStore serves SSH host nodes ("ssh-…", TON-160) from the server itself.
 	sshStore SSHHostStore
+	// serverID names this server process; streams belong to it (TON-374).
+	serverID      string
+	keeper        *streamKeeper
+	epochs        map[string]uint64 // see ConnectionEpoch
+	onDisconnect  func(nodeID string)
+	forwardResume ResumeForwarder
+}
+
+// ServerID names this server process to daemons.
+func (h *NodeHub) ServerID() string { return h.serverID }
+
+// SetResumeForwarder installs the way to a draining predecessor.
+func (h *NodeHub) SetResumeForwarder(fn ResumeForwarder) {
+	h.mu.Lock()
+	h.forwardResume = fn
+	h.mu.Unlock()
+}
+
+// SetStreamsHeldHandler is told when a device's running streams start to wait for it (held,
+// until when) and when they continue.
+func (h *NodeHub) SetStreamsHeldHandler(fn func(nodeID string, held bool, until time.Time)) {
+	h.keeper.mu.Lock()
+	h.keeper.onHeld = fn
+	h.keeper.mu.Unlock()
+}
+
+// SetStreamsLostHandler is told why a device's running streams are about to end (ErrDeviceAway,
+// ErrStreamLost, ErrDeviceRevoked, or a plain disconnect of an older daemon), before they do.
+func (h *NodeHub) SetStreamsLostHandler(fn func(nodeID string, err error)) {
+	h.keeper.mu.Lock()
+	h.keeper.onLost = fn
+	h.keeper.mu.Unlock()
 }
 
 // SetAuthenticator installs daemon registration auth (nil = accept as before).
@@ -77,14 +117,30 @@ func (h *NodeHub) Identity(nodeID string) (NodeIdentity, bool) {
 	return id, ok
 }
 
-// Disconnect closes a connected daemon node (token revoked, machine stopped).
+// Disconnect cuts a daemon node off for good (token revoked, machine stopped): its connection
+// closes and its streams end, also the ones waiting for a device that is away.
 func (h *NodeHub) Disconnect(nodeID string) {
 	h.mu.RLock()
 	rt := h.nodes[nodeID]
 	h.mu.RUnlock()
 	if remote, ok := rt.(*RemoteDaemonNode); ok {
-		_ = remote.Close()
+		_ = remote.end("disconnected by the server", ErrDeviceRevoked)
 	}
+	h.keeper.end(nodeID, ErrDeviceRevoked)
+	h.mu.RLock()
+	fn := h.onDisconnect
+	h.mu.RUnlock()
+	if fn != nil {
+		fn(nodeID)
+	}
+}
+
+// SetDisconnectHandler is told when a device is cut off, so a draining predecessor that still
+// runs a turn there cuts it off too.
+func (h *NodeHub) SetDisconnectHandler(fn func(nodeID string)) {
+	h.mu.Lock()
+	h.onDisconnect = fn
+	h.mu.Unlock()
 }
 
 // BeginDrain runs when this server generation hands over to a new one (TON-145). Every daemon
@@ -123,7 +179,7 @@ func (h *NodeHub) BeginDrain(keep map[string]bool, grace time.Duration) {
 		time.Sleep(grace)
 		for id, r := range remotes {
 			if !keep[id] {
-				_ = r.Close()
+				_ = r.end("handed over to the new server process", errRemoteDisconnected)
 			}
 		}
 	}()
@@ -160,6 +216,9 @@ func NewNodeHub(defaultWorkspaceID string, onNodeChange func(info protocol.NodeI
 		nodes:        make(map[string]NodeRuntime),
 		identities:   make(map[string]NodeIdentity),
 		defaultWSID:  defaultWorkspaceID,
+		serverID:     uuid.NewString(),
+		keeper:       newStreamKeeper(),
+		epochs:       make(map[string]uint64),
 		onNodeChange: onNodeChange,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  32 * 1024,
@@ -323,13 +382,79 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if authn != nil {
 		authed, authErr := authn(r, reg)
 		if authErr != nil {
-			_ = conn.WriteJSON(Frame{ID: regFrame.ID, Type: FrameError, Error: "unauthorized: " + authErr.Error()})
+			msg := "unauthorized: " + authErr.Error()
+			if errors.Is(authErr, ErrAuthUnavailable) {
+				msg = "unavailable: " + authErr.Error() // the device keeps its work and tries again
+			}
+			_ = conn.WriteJSON(Frame{ID: regFrame.ID, Type: FrameError, Error: msg})
 			_ = conn.Close()
 			return
 		}
 		identity = authed
-		nodeID, wsID = authed.NodeID, authed.WorkspaceID
 	}
+	h.serveNode(conn, regFrame, reg, identity)
+}
+
+// ErrAuthUnavailable: the server could not check the token right now (its database is down). It
+// says nothing about the token.
+var ErrAuthUnavailable = errors.New("could not check the node token")
+
+// ServeForwarded serves a daemon connection another server process authenticated and passed on
+// (this one is draining and owns the streams the daemon wants to continue).
+func (h *NodeHub) ServeForwarded(conn *websocket.Conn, register Frame, identity NodeIdentity) error {
+	var reg RegisterPayload
+	if err := json.Unmarshal(register.Payload, &reg); err != nil {
+		return err
+	}
+	if reg.ResumeServerID != h.serverID {
+		return fmt.Errorf("connection is for server %s", reg.ResumeServerID)
+	}
+	h.serveNode(conn, register, reg, identity)
+	return nil
+}
+
+// Shutdown ends every device connection because this server process stops.
+func (h *NodeHub) Shutdown() {
+	h.mu.Lock()
+	h.onNodeChange = nil // the next process owns the device status
+	var remotes []*RemoteDaemonNode
+	for _, rt := range h.nodes {
+		if r, ok := rt.(*RemoteDaemonNode); ok {
+			remotes = append(remotes, r)
+		}
+	}
+	h.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, r := range remotes {
+		wg.Go(func() { _ = r.end("the server is restarting", errRemoteDisconnected) })
+	}
+	wg.Wait()
+}
+
+// ConnectionEpoch changes whenever a device of the workspace connects. Whatever was learned from
+// its devices before (a failed check, a missing model) is not reused after it.
+func (h *NodeHub) ConnectionEpoch(workspaceID string) uint64 {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.epochs[workspaceID]
+}
+
+// unknownServer answers a connection for a server process that is not there (any more).
+const unknownServer = "unknown_server"
+
+// serveNode registers an authenticated daemon connection and starts serving it.
+func (h *NodeHub) serveNode(conn *websocket.Conn, regFrame Frame, reg RegisterPayload, identity NodeIdentity) {
+	if want := strings.TrimSpace(reg.ResumeServerID); want != "" && want != h.serverID {
+		h.mu.RLock()
+		forward := h.forwardResume
+		h.mu.RUnlock()
+		if forward == nil || !forward(want, identity, regFrame, conn) {
+			_ = conn.WriteJSON(Frame{ID: regFrame.ID, Type: FrameError, Error: unknownServer})
+		}
+		_ = conn.Close()
+		return
+	}
+	nodeID, wsID := identity.NodeID, identity.WorkspaceID
 	name := strings.TrimSpace(reg.Name)
 	if name == "" {
 		name = reg.Hostname
@@ -359,16 +484,34 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		LastSeenAt:   nowStr,
 		CreatedAt:    nowStr,
 	}
+	if d := reg.Drops; d != nil && d.Last24h > 0 {
+		info.Drops = &protocol.ConnectionDrops{Last24h: d.Last24h, LastAt: clipText(d.LastAt, 40), LastReason: clipText(d.LastReason, 200)}
+	}
 	if identity.Kind == "sandbox" {
 		// A cloud sandbox's daemon (TON-203): never a device. Lists filter it out and its row
 		// is not persisted; the sandbox service tracks it.
 		info.Kind = "sandbox"
 	}
 
-	ack, _ := marshalFrame(regFrame.ID, FrameNodeRegistered, RegisteredPayload{Node: info}, "")
+	grace := min(time.Duration(max(reg.StreamGraceMS, 0))*time.Millisecond, maxStreamHold)
+	resumes := reg.StreamResume && grace > 0
+	h.mu.RLock()
+	replaced, _ := h.nodes[nodeID].(*RemoteDaemonNode)
+	h.mu.RUnlock()
+	if replaced != nil {
+		replaced.supersede()
+	}
+	streams, positions := h.keeper.offer(identity, resumes, grace)
+
+	ack, _ := marshalFrame(regFrame.ID, FrameNodeRegistered, RegisteredPayload{
+		Node: info, StreamResume: true, ServerID: h.serverID, Streams: positions,
+	}, "")
 	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
 	if err := conn.WriteJSON(ack); err != nil {
 		_ = conn.Close()
+		if replaced != nil {
+			replaced.drop("the device opened a new connection that failed")
+		}
 		return
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
@@ -402,21 +545,30 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	remote := NewRemoteDaemonNode(conn, info, frameHandler, onDisconnect)
+	remote.identity, remote.keeper, remote.resumes, remote.grace = identity, h.keeper, resumes, grace
+	remote.successor = func() *RemoteDaemonNode {
+		h.mu.RLock()
+		defer h.mu.RUnlock()
+		next, _ := h.nodes[nodeID].(*RemoteDaemonNode)
+		return next
+	}
 
 	h.mu.Lock()
-	var replaced *RemoteDaemonNode
-	if prev, ok := h.nodes[nodeID]; ok {
-		if prevRemote, isRemote := prev.(*RemoteDaemonNode); isRemote {
-			replaced = prevRemote
-		}
-	}
+	// Two connections of one device can race here; the last one in replaces whatever is there.
+	replaced, _ = h.nodes[nodeID].(*RemoteDaemonNode)
 	h.nodes[nodeID] = remote
 	h.identities[nodeID] = identity
+	h.epochs[wsID]++
 	h.mu.Unlock()
 
 	if replaced != nil {
-		_ = replaced.Close()
+		replaced.drop("replaced by a newer connection of the same device")
 	}
+	h.keeper.endOthers(nodeID, streams)
+	for i, st := range streams {
+		st.resumeOn(remote, positions[i].Received)
+	}
+	h.keeper.notify(nodeID, false, time.Time{})
 
 	if fn := h.nodeChangeFn(); fn != nil {
 		fn(info)
@@ -477,6 +629,14 @@ func ResolveTargetNode(r NodeLookup, tgt protocol.ExecutionTarget) (NodeRuntime,
 		return nil, fmt.Errorf("%w: local target %q has no node and no embedded local node is running", ErrNodeUnavailable, tgt.ID)
 	}
 	return rt, nil
+}
+
+func clipText(s string, max int) string {
+	s = strings.ToValidUTF8(strings.TrimSpace(s), "")
+	if r := []rune(s); len(r) > max {
+		return string(r[:max])
+	}
+	return s
 }
 
 // normalizeUpdateMode keeps only the known RegisterPayload.UpdateMode values.

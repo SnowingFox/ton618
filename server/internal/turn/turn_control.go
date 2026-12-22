@@ -136,8 +136,9 @@ func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
 		return c.reconcileStuckThread(ctx, threadID)
 	}
 	// If background subagents or shells are running, interrupt only the main turn so
-	// those background tasks keep running (matches Claude Code ESC behaviour).
-	if active != nil {
+	// those background tasks keep running (matches Claude Code ESC behaviour). A device that is
+	// away can't answer an interrupt: Stop then ends the whole turn at once (TON-374).
+	if active != nil && !m.device.waiting() {
 		if interruptible, ok := active.(harness.InterruptibleTurn); ok {
 			if keptAlive, err := interruptible.InterruptMain(ctx); err == nil && keptAlive {
 				return nil

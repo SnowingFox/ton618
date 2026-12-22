@@ -278,6 +278,8 @@ type TurnRecord struct {
 	CompletedAt               string           `json:"completedAt,omitempty"`
 	DurationMS                *int64           `json:"durationMs,omitempty"`
 	WaitingOnTasks            int              `json:"waitingOnTasks,omitempty"`
+	// Reconnecting (live only): the turn waits for its device to reconnect (turn_waiting).
+	Reconnecting              bool             `json:"reconnecting,omitempty"`
 	HarnessUserMessageID      string           `json:"-"`
 	HarnessAssistantMessageID string           `json:"-"`
 

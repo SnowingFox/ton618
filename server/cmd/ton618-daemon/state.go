@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/node"
 )
 
 // daemonState is <config>.state.json (~/.ton618/daemon.state.json), written by the running
@@ -33,6 +35,8 @@ type daemonState struct {
 	UpdateMode string        `json:"updateMode,omitempty"`
 	Update     *updateStatus `json:"update,omitempty"`
 	UpdatedAt  string        `json:"updatedAt,omitempty"`
+	// Drops are the connections lost in the last 24 hours (TON-374).
+	Drops []connectionDrop `json:"drops,omitempty"`
 }
 
 func statePathFor(configPath string) string {
@@ -66,6 +70,9 @@ type stateWriter struct {
 
 func newStateWriter(path string, initial daemonState) *stateWriter {
 	w := &stateWriter{path: path, st: initial, now: time.Now}
+	if previous, err := readState(path); err == nil && len(initial.Drops) == 0 {
+		w.st.Drops = recentDrops(previous.Drops, w.now())
+	}
 	w.update(func(*daemonState) {})
 	return w
 }
@@ -101,12 +108,19 @@ func (w *stateWriter) disconnected(err error) {
 	w.update(func(st *daemonState) {
 		if st.Connected {
 			st.DisconnectedAt = w.now().UTC().Format(time.RFC3339Nano)
+			st.Drops = recentDrops(append(st.Drops, connectionDrop{At: w.now().UTC(), Reason: dropReason(err)}), w.now())
 		}
 		st.Connected = false
 		if err != nil {
 			st.LastError = err.Error()
 		}
 	})
+}
+
+func (w *stateWriter) drops() *node.ConnectionDrops {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return summarizeDrops(w.st.Drops, w.now())
 }
 
 func (w *stateWriter) stopped() {

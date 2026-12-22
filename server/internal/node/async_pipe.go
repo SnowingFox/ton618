@@ -14,6 +14,8 @@ type asyncPipe struct {
 	buf    bytes.Buffer
 	closed bool
 	err    error
+	// drained runs (without the lock) when a read brings the buffer below streamWindowBytes.
+	drained func()
 }
 
 func newAsyncPipe() *asyncPipe {
@@ -54,8 +56,12 @@ func (p *asyncPipe) Read(dst []byte) (int, error) {
 	for p.buf.Len() == 0 && !p.closed {
 		p.cond.Wait()
 	}
-	if p.buf.Len() > 0 {
-		return p.buf.Read(dst)
+	if before := p.buf.Len(); before > 0 {
+		n, err := p.buf.Read(dst)
+		if p.drained != nil && before >= streamWindowBytes && p.buf.Len() < streamWindowBytes {
+			go p.drained()
+		}
+		return n, err
 	}
 	if p.err != nil {
 		return 0, p.err
@@ -63,7 +69,20 @@ func (p *asyncPipe) Read(dst []byte) (int, error) {
 	return 0, io.EOF
 }
 
+// size is what a reader has yet to read (0 once nobody will).
+func (p *asyncPipe) size() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return 0
+	}
+	return p.buf.Len()
+}
+
 func (p *asyncPipe) Close() error {
 	p.closeWithError(io.ErrClosedPipe)
+	if p.drained != nil {
+		go p.drained() // nobody reads any more: let the sender go on
+	}
 	return nil
 }

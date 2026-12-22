@@ -119,6 +119,20 @@ export function DeviceFacts({ device, editable }: { device: PairedDevice; editab
           )}
         </>
       )}
+      {device.drops && device.drops.last24h > 0 && (
+        <>
+          <FactRow label="Connection drops">
+            <span className="tabular-nums">{device.drops.last24h} in the last 24 hours</span>
+          </FactRow>
+          {device.drops.lastReason && (
+            <FactRow label="Last drop">
+              <span className="truncate text-muted-foreground-1" title={device.drops.lastReason}>
+                {[formatRelativeTimeAgo(device.drops.lastAt), device.drops.lastReason].filter(Boolean).join(" · ")}
+              </span>
+            </FactRow>
+          )}
+        </>
+      )}
       {!device.online && device.lastSeenAt && !hint?.lastSeen && (
         <FactRow label="Last seen">
           <span className="text-muted-foreground-1">{formatRelativeTimeAgo(device.lastSeenAt)}</span>

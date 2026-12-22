@@ -47,6 +47,8 @@ type cachedNodeMagpie struct {
 	url       string
 	reachable bool
 	checkedAt time.Time
+	// on is the connection the check ran on: a result from before a reconnect is not reused.
+	on node.NodeRuntime
 }
 
 // Relay forwards `/gateway/v1/*` model API requests through an online NodeRuntime
@@ -419,7 +421,7 @@ func (r *Relay) MagpieOnNode(ctx context.Context, nodeID string) bool {
 func (r *Relay) probeNodeMagpie(ctx context.Context, nodeID string, rt node.NodeRuntime, force bool) (string, bool) {
 	if !force {
 		r.mu.RLock()
-		if entry, ok := r.cache[nodeID]; ok && time.Since(entry.checkedAt) < nodeProbeCacheTTL {
+		if entry, ok := r.cache[nodeID]; ok && entry.on == rt && time.Since(entry.checkedAt) < nodeProbeCacheTTL {
 			r.mu.RUnlock()
 			return entry.url, entry.reachable
 		}
@@ -466,6 +468,7 @@ func (r *Relay) probeNodeMagpie(ctx context.Context, nodeID string, rt node.Node
 		url:       magpieURL,
 		reachable: reachable,
 		checkedAt: time.Now(),
+		on:        rt,
 	}
 	r.mu.Unlock()
 	return magpieURL, reachable

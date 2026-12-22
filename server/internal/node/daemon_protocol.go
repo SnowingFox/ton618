@@ -22,6 +22,9 @@ const (
 	FrameExecStreamStderr  = "node.exec_stream.stderr"
 	FrameExecStreamCancel  = "node.exec_stream.cancel"
 	FrameExecStreamExit    = "node.exec_stream.exit"
+	// FrameExecStreamAck (both ways, no reply): Frame.Seq is the last message of the stream the
+	// sender has handled (TON-374). Only between peers that both announce StreamResume.
+	FrameExecStreamAck = "node.exec_stream.ack"
 
 	FrameReadFile       = "node.read_file"
 	FrameReadFileResult = "node.read_file.result"
@@ -88,6 +91,26 @@ type Frame struct {
 	Type    string          `json:"type"`
 	Payload json.RawMessage `json:"payload,omitempty"`
 	Error   string          `json:"error,omitempty"`
+	// Seq numbers the messages of one stream, per direction, from 1 (TON-374). 0: not numbered.
+	Seq uint64 `json:"seq,omitempty"`
+}
+
+// closeDaemonStopped is the WebSocket close code of a daemon that shuts down. Proxies send the
+// standard codes (1001) on their own restarts, so those say nothing about the device.
+const closeDaemonStopped = 4001
+
+// ConnectionDrops is how often a daemon lost its connection, sent in node.register so the Devices
+// page can show it.
+type ConnectionDrops struct {
+	Last24h    int    `json:"last24h"`
+	LastAt     string `json:"lastAt,omitempty"`
+	LastReason string `json:"lastReason,omitempty"`
+}
+
+// StreamPosition is a stream the server still holds and the last message it has of it.
+type StreamPosition struct {
+	ID       string `json:"id"`
+	Received uint64 `json:"received"`
 }
 
 // RegisterPayload is sent by ton618-daemon immediately after opening /ws/nodes.
@@ -113,6 +136,15 @@ type RegisterPayload struct {
 	// foreground run). Empty for daemons from before self-update; only "auto" accepts
 	// node.update_check.
 	UpdateMode string `json:"updateMode,omitempty"`
+	// StreamResume: this daemon numbers stream messages and continues streams after a reconnect
+	// (TON-374). StreamGraceMS is how long it keeps their processes without a connection.
+	StreamResume  bool  `json:"streamResume,omitempty"`
+	StreamGraceMS int64 `json:"streamGraceMs,omitempty"`
+	// ResumeServerID: this connection is for the streams of that server process only (one that
+	// drains). Another process passes the connection on to it or answers unknown_server.
+	ResumeServerID string `json:"resumeServerId,omitempty"`
+	// Drops is this daemon's own record of lost connections.
+	Drops *ConnectionDrops `json:"drops,omitempty"`
 }
 
 // UpdateCheckPayload is node.update_check (server → daemon).
@@ -176,6 +208,11 @@ type CredentialResultPayload struct {
 // RegisteredPayload is returned by ton618-server upon accepting registration.
 type RegisteredPayload struct {
 	Node protocol.NodeInfo `json:"node"`
+	// StreamResume, ServerID and Streams (TON-374): the server continues streams, which process
+	// it is, and the streams it still holds for this daemon. The daemon stops the others.
+	StreamResume bool             `json:"streamResume,omitempty"`
+	ServerID     string           `json:"serverId,omitempty"`
+	Streams      []StreamPosition `json:"streams,omitempty"`
 }
 
 // WireTarget carries a target config to a daemon with its real environment values.
@@ -198,6 +235,9 @@ type ExecOnceResultPayload struct {
 type ExecStreamStartPayload struct {
 	Target  WireTarget         `json:"target"`
 	Request target.ExecRequest `json:"request"`
+	// Once: run it to the end and answer with one node.exec_once.result on the stream, so a
+	// setup command survives a lost connection like a turn does. Only for resuming daemons.
+	Once bool `json:"once,omitempty"`
 }
 
 // StreamChunkPayload carries raw bytes (base64 encoded in JSON) for stdin/stdout/stderr.

@@ -641,6 +641,8 @@ func runLocked(ctx context.Context, configPath string, saved savedConfig, wsURL,
 			}
 		},
 		OnDisconnected: state.disconnected,
+		StreamGrace:    deviceStreamGrace(logger),
+		Drops:          state.drops,
 		OnUpdateCheck:  upd.requestNow,
 		RetryAfter: func(err error) time.Duration {
 			if err != nil && tokenRejected(err.Error()) {

@@ -111,6 +111,10 @@ type StreamEvent struct {
 	// turn_waiting: the main agent is idle, waiting on N background tasks (0 clears).
 	WaitingOn *int `json:"waitingOn,omitempty"`
 
+	// turn_waiting (TON-374): the turn's device lost its connection and the turn waits for
+	// it (true), or it is back (false).
+	Reconnecting *bool `json:"reconnecting,omitempty"`
+
 	// sandbox_status (TON-203): the turn is waiting for its cloud sandbox (Status = stage:
 	// requesting|starting|resuming|connecting|ready|failed, Message = one line). SandboxID is
 	// the cloud_sandboxes id; StartedFrom is "snapshot" or "template" on starting.

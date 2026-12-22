@@ -86,9 +86,15 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 		userID = s.userID
 	}
 	cacheKey := workspaceID + "|" + userID + "|" + nodeID + "|" + targetID
+	// Read before looking: a device that connects while we look makes the answer stale (TON-374:
+	// "Magpie isn't reachable" from a 1 s drop failed every send for 30 s).
+	var epoch uint64
+	if s.nodeHub != nil {
+		epoch = s.nodeHub.ConnectionEpoch(workspaceID)
+	}
 	if !force {
 		s.discoveryMu.RLock()
-		if entry, ok := s.discoveryCache[cacheKey]; ok && entry.disc != nil && time.Since(entry.at) < cacheTTL {
+		if entry, ok := s.discoveryCache[cacheKey]; ok && entry.disc != nil && entry.epoch == epoch && time.Since(entry.at) < cacheTTL {
 			s.discoveryMu.RUnlock()
 			return entry.disc
 		}
@@ -205,7 +211,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	if s.discoveryCache == nil {
 		s.discoveryCache = make(map[string]cachedDiscoveryEntry)
 	}
-	s.discoveryCache[cacheKey] = cachedDiscoveryEntry{disc: disc, at: time.Now()}
+	s.discoveryCache[cacheKey] = cachedDiscoveryEntry{disc: disc, at: time.Now(), epoch: epoch}
 	s.discoveryMu.Unlock()
 	return disc
 }

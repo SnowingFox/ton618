@@ -219,6 +219,7 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 					if waitingOn > 0 {
 						detail.Turns[i].WaitingOnTasks = waitingOn
 					}
+					detail.Turns[i].Reconnecting = s.coordinator.ActiveTurnReconnecting(id)
 				}
 			}
 		}

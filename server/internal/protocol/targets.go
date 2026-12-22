@@ -34,6 +34,15 @@ type NodeInfo struct {
 	// UpdateMode is how a connected daemon gets new versions (TON-198): auto | desktop | off |
 	// managed | dev | terminal; empty for older daemons. Live only (not stored).
 	UpdateMode string `json:"updateMode,omitempty"`
+	// Drops is how often a connected daemon lost its connection lately (TON-374). Live only.
+	Drops *ConnectionDrops `json:"-"`
+}
+
+// ConnectionDrops is a device's own record of lost connections.
+type ConnectionDrops struct {
+	Last24h    int    `json:"last24h"`
+	LastAt     string `json:"lastAt,omitempty"`
+	LastReason string `json:"lastReason,omitempty"`
 }
 
 // TargetKind matches @ton618/core/protocol TargetKind.

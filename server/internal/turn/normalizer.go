@@ -39,6 +39,7 @@ type Normalizer struct {
 
 	planProposed   bool
 	waitingOnTasks int
+	reconnecting   bool
 	lastUsage      *protocol.TurnUsage
 	finalText      strings.Builder
 }
@@ -93,6 +94,13 @@ func (n *Normalizer) WaitingOnTasks() int {
 	return n.waitingOnTasks
 }
 
+// Reconnecting reports whether the turn shows that it waits for its device.
+func (n *Normalizer) Reconnecting() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.reconnecting
+}
+
 // HasVisibleOutput reports whether this turn has already emitted substantive assistant output
 // (text, thinking, tool calls, tasks, or plans). Used to guard transparent fresh-session retries.
 func (n *Normalizer) HasVisibleOutput() bool {
@@ -145,6 +153,14 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	n.mu.Lock()
 	switch ev.Type {
 	case "turn_waiting":
+		if ev.Reconnecting != nil {
+			// The same event type, so a tab with an older web build keeps working: it reads
+			// waitingOn and ignores the rest.
+			n.reconnecting = *ev.Reconnecting
+			count := n.waitingOnTasks
+			ev.WaitingOn = &count
+			break
+		}
 		if ev.WaitingOn != nil && *ev.WaitingOn > 0 {
 			n.waitingOnTasks = *ev.WaitingOn
 		} else {
@@ -153,6 +169,9 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	case "text_delta", "thinking_delta", "tool_call_started", "turn_steered",
 		"turn_completed", "turn_failed", "turn_cancelled":
 		n.waitingOnTasks = 0
+	}
+	if ev.Type == "turn_completed" || ev.Type == "turn_failed" || ev.Type == "turn_cancelled" {
+		n.reconnecting = false
 	}
 	ev = n.assignBlockIDLocked(ev)
 	n.mu.Unlock()

@@ -876,6 +876,8 @@ export interface TurnRecord {
   durationMs?: number;
   /** Live only: number of background tasks the idle main agent is waiting on (turn_waiting). */
   waitingOnTasks?: number;
+  /** Live only: the turn waits for its device to reconnect (turn_waiting); it keeps running. */
+  reconnecting?: boolean;
   /** Cloud machine wake/boot progress for this turn (machine_status events); cleared at "ready". */
   machineStatus?: { stage: import("./machines").MachineStatusStage; message?: string };
   /** Cloud sandbox progress for this turn (sandbox_status events); cleared at "ready". */
