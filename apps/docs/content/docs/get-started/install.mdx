@@ -87,7 +87,12 @@ Agents always run the version that belongs to their server.
 
 **In Cloud** the copy is in `~/.ton618/cli`, and `ton` in `~/.local/bin` points to it. Nothing there is yours to keep.
 
-Codex on your own computers gets everything your `.zshenv`, `.zprofile`, `.zshrc`, `.profile` and `.bashrc` export, such as `JAVA_HOME` or proxy settings. The values stay on that computer. Aliases and shell functions from those files are not available to it.
+Codex on your own computers also gets what the files of your login shell export, such as `JAVA_HOME` or proxy settings: `.zshenv`, `.zprofile` and `.zshrc` for zsh, `.profile` (or `.bash_profile`) and `.bashrc` for bash. The values stay on that computer. It doesn't get:
+
+- anything the turn sets itself, such as the model address, the Git identity and `TON618_*`. The turn's value wins;
+- a few names that belong to the shell or to Codex, such as `TERM`, `PAGER` and `CODEX_*`;
+- aliases and shell functions;
+- anything at all when the files take longer than 5 seconds or end the shell.
 
 ### Signing the CLI in
 

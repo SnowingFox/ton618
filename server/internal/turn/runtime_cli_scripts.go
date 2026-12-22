@@ -83,7 +83,11 @@ pick_node() {
     "$(command -v bun)" "$HOME/.bun/bin/bun"; do
     [ -n "$n" ] && [ -x "$n" ] || continue
     case $n in */bun) ;; *) [ -n "$first" ] || first=$n ;; esac
-    if starts "$n"; then printf '%s\n' "$n" > "$d/.node.$$" && mv -f "$d/.node.$$" "$d/.node"; return 0; fi
+    if starts "$n"; then
+      # bin/ton and start-codex run the recorded one, so a choice that can't be recorded is a failure.
+      printf '%s\n' "$n" > "$d/.node.$$" && mv -f "$d/.node.$$" "$d/.node" && return 0
+      exit 5
+    fi
   done
   rm -f "$d/.node"
   [ -n "$first" ] && printf 'tried=%s\n' "$("$first" --version </dev/null 2>/dev/null | head -n 1)"

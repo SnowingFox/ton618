@@ -387,6 +387,47 @@ func TestRuntimeCLINoticesWhenTheSameNodeStopsWorking(t *testing.T) {
 	}
 }
 
+func TestRuntimeCLISaysWhenItCannotRecordAnotherNode(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	m, _ := newLaptop(t)
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.path = toolsWithout(t, map[string]string{"node": "#!/bin/sh\nexec " + target.ShellQuote(node) + " \"$@\"\n"})
+	c := serverWithCLI(t, testBundleV1)
+	env, _, cerr := ensureCLI(t, c, m)
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
+	// The recorded Node.js stops working, another one works, and the folder can't be written to.
+	writeBundle(t, filepath.Join(m.path, "node"), "#!/bin/sh\nexit 1\n")
+	old := systemNodes
+	systemNodes = node
+	defer func() { systemNodes = old }()
+	if err := os.Chmod(env.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(env.dir, 0o700) }()
+	broken, _, cerr := ensureCLI(t, c, m)
+	if cerr == nil || cerr.reason != "~/.ton618 on MacBook can't be written to" || broken.path.bin != "" {
+		t.Fatalf("err = %v env = %+v, want the reason and no broken ton on PATH", cerr, broken)
+	}
+	// The install script finds the same copy when another launch was faster.
+	b, _ := c.cliBundle.current()
+	res, err := m.ExecOnce(context.Background(), target.ExecRequest{Command: runtimeCLIInstallScript(runtimeCLIKey(b)), Shell: true, Stdin: b.data})
+	if err != nil || res.ExitCode != 5 || strings.Contains(res.Stdout, "state=ready") {
+		t.Fatalf("install: %+v %v", res, err)
+	}
+	_ = os.Chmod(env.dir, 0o700)
+	fixed, _, cerr := ensureCLI(t, c, m)
+	if cerr != nil || runTon(t, m, fixed) != "ton v1" {
+		t.Fatalf("after the fix: %v", cerr)
+	}
+}
+
 func TestRuntimeCLICleanupKeepsWhatItDidNotMake(t *testing.T) {
 	m, _ := newLaptop(t)
 	root := filepath.Join(m.home, ".ton618", "agent-cli")
