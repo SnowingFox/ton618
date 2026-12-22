@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -94,9 +95,9 @@ func (m *managedTurn) drainPending() []pendingSend {
 // acknowledges them by steer id.
 func foldPending(ctx context.Context, norm *Normalizer, turnID string, input *StartTurnInput, pending []pendingSend) {
 	for _, p := range pending {
-		text := strings.TrimSpace(p.text)
+		text := harness.MessageText(p.text)
 		promptChunk := text
-		if replyPrefix := formatReplyPromptPrefix(p.replyTo); replyPrefix != "" && !strings.HasPrefix(text, "/") {
+		if replyPrefix := formatReplyPromptPrefix(p.replyTo); replyPrefix != "" && !harness.IsSlashCommand(text) {
 			promptChunk = replyPrefix + text
 		}
 		if promptChunk != "" {
@@ -144,7 +145,7 @@ func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender,
 	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) {
 		return protocol.SteerReceipt{}, false
 	}
-	id, ok := m.queuePending(strings.TrimSpace(text), attachments, source, steerFromPerson(ctx, source), intent, replyTo)
+	id, ok := m.queuePending(harness.MessageText(text), attachments, source, steerFromPerson(ctx, source), intent, replyTo)
 	if !ok {
 		return protocol.SteerReceipt{}, false
 	}

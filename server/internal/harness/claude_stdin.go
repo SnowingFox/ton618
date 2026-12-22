@@ -273,8 +273,8 @@ func (t *claudeActiveTurn) Steer(ctx context.Context, text string) error {
 }
 
 func joinSteerTexts(a, b string) string {
-	a = strings.TrimSpace(a)
-	b = strings.TrimSpace(b)
+	a = MessageText(a)
+	b = MessageText(b)
 	switch {
 	case a == "":
 		return b

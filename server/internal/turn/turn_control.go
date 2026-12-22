@@ -383,8 +383,8 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 // so its steer block shows who sent it. A steer forwarded to a draining older server keeps its
 // text header but loses the structured source; the UI falls back to parsing that header.
 func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource) (protocol.SteerReceipt, error) {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" && len(attachments) == 0 {
+	text = harness.MessageText(text)
+	if text == "" && len(attachments) == 0 {
 		return protocol.SteerReceipt{}, errors.New("steer text is required")
 	}
 	if err := harness.ValidateAttachments(attachments); err != nil {
@@ -395,19 +395,19 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	if err := c.checkTurnInput(threadID, sender); err != nil {
 		return protocol.SteerReceipt{}, err
 	}
-	attachments = c.withTypedMentionsFor(ctx, threadID, sender, trimmed, attachments)
+	attachments = c.withTypedMentionsFor(ctx, threadID, sender, text, attachments)
 	intent := SteerIntentFrom(ctx)
 	replyTo := SteerReplyToFrom(ctx)
 	person := steerFromPerson(ctx, source)
-	if receipt, ok := c.queueWhilePreparing(ctx, threadID, sender, trimmed, attachments, source, intent, replyTo); ok {
+	if receipt, ok := c.queueWhilePreparing(ctx, threadID, sender, text, attachments, source, intent, replyTo); ok {
 		return receipt, nil
 	}
 	replyPrefix := ""
-	promptText := trimmed
-	if !strings.HasPrefix(trimmed, "/") {
+	promptText := text
+	if !harness.IsSlashCommand(text) {
 		replyPrefix = formatReplyPromptPrefix(replyTo)
 		if replyPrefix != "" {
-			promptText = replyPrefix + trimmed
+			promptText = replyPrefix + text
 		}
 	}
 	m, active := c.liveTurn(ctx, threadID)
@@ -464,7 +464,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			Text:        promptText,
 			Attachments: harnessAtts,
 			FromPerson:  sentByPerson(source),
-			Origin:      steerOrigin(source, person, sender, trimmed),
+			Origin:      steerOrigin(source, person, sender, text),
 		})
 		unknown := errors.Is(err, harness.ErrInputUnknown) // it may still arrive: keep what belongs to it
 		if err != nil && !unknown {
@@ -523,8 +523,8 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			Type:        "turn_steered",
 			TurnID:      m.turnID,
 			SteerID:     steerID,
-			Text:        trimmed,
-			SteerText:   trimmed,
+			Text:        text,
+			SteerText:   text,
 			Attachments: compactBlobAttachmentsForEvent(threadID, attachments),
 			Source:      source,
 			Intent:      intent,
