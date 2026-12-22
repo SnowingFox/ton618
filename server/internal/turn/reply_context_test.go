@@ -27,6 +27,7 @@ func TestReplyToInjectedIntoPromptAndSteerWhileKeepingDisplayedMessageClean(t *t
 	var mu sync.Mutex
 	var prompts []string
 	release := make(chan struct{})
+	started := make(chan struct{})
 	var activeFake *steerableFakeTurn
 	reg := harness.NewRegistry(nil)
 	reg.Register(&steerableFakeRunner{
@@ -48,6 +49,7 @@ func TestReplyToInjectedIntoPromptAndSteerWhileKeepingDisplayedMessageClean(t *t
 				fake.out = &harness.TurnOutcome{}
 				close(fake.done)
 			}()
+			close(started)
 			return fake
 		},
 	})
@@ -69,6 +71,7 @@ func TestReplyToInjectedIntoPromptAndSteerWhileKeepingDisplayedMessageClean(t *t
 	if err != nil || first.Turn == nil {
 		t.Fatalf("first SendOrSteer: %+v %v", first, err)
 	}
+	waitStarted(t, started)
 	if first.Turn.UserMessage != "cool" {
 		t.Fatalf("persisted UserMessage must stay clean, got %q", first.Turn.UserMessage)
 	}

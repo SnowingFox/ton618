@@ -21,6 +21,7 @@ func TestSteerKeepsFirstLineIndentation(t *testing.T) {
 		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle,
 	}
 	release := make(chan struct{})
+	started := make(chan struct{})
 	var fake *steerableFakeTurn
 	var firstPrompt string
 	reg := harness.NewRegistry(nil)
@@ -34,6 +35,7 @@ func TestSteerKeepsFirstLineIndentation(t *testing.T) {
 				fake.out = &harness.TurnOutcome{}
 				close(fake.done)
 			}()
+			close(started)
 			return fake
 		},
 	})
@@ -51,6 +53,7 @@ func TestSteerKeepsFirstLineIndentation(t *testing.T) {
 	if first, err := coord.SendOrSteer(plain, threadID, turn.StartTurnInput{Message: "// note", ReplyTo: quote}); err != nil || first.Turn == nil {
 		t.Fatalf("first send = %+v err=%v", first, err)
 	}
+	waitStarted(t, started)
 	replying := turn.WithSteerReplyTo(plain, quote)
 	for _, tc := range []struct {
 		name string

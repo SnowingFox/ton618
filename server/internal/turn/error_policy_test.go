@@ -679,11 +679,12 @@ func TestCoordinatorAutoRecoversMissingProviderSession(t *testing.T) {
 	if calls[0].Prompt != "is it live?" {
 		t.Fatalf("attempt 1 resumes natively and carries nothing, got %q", calls[0].Prompt)
 	}
-	gotTurn := store.turns[rec.ID]
+	store.mu.Lock() // the background title job may still write
+	gotTurn, gotThread := store.turns[rec.ID], store.threads["th-stale"]
+	store.mu.Unlock()
 	if gotTurn.Status != protocol.TurnStatusCompleted {
 		t.Fatalf("turn status = %q (err=%q), want completed", gotTurn.Status, gotTurn.ErrorMessage)
 	}
-	gotThread := store.threads["th-stale"]
 	if gotThread.HarnessSessionID != "fresh-session-9999" {
 		t.Fatalf("thread HarnessSessionID = %q, want fresh-session-9999", gotThread.HarnessSessionID)
 	}
