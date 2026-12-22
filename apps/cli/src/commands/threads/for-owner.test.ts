@@ -24,7 +24,7 @@ describe('ton threads for-owner', () => {
     }) as typeof fetch;
     try {
       const { createTonCommandRuntime } = await import('../../runtime');
-      const runtime = createTonCommandRuntime({ env: { TON618_THREAD_ID: SELF_ID, TON618_TURN_ID: 'turn-9', TON618_API_URL: 'http://127.0.0.1:1' } });
+      const runtime = createTonCommandRuntime('/repo', { env: { TON618_THREAD_ID: SELF_ID, TON618_TURN_ID: 'turn-9', TON618_API_URL: 'http://127.0.0.1:1' } });
       await runtime.createClient().markTurnForOwner(SELF_ID);
     } finally {
       globalThis.fetch = original;
