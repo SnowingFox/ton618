@@ -136,7 +136,8 @@ func (d *DB) UpsertBlock(ctx context.Context, b protocol.ChatBlock) (protocol.Ch
 	if b.ID == "" {
 		b.ID = uuid.NewString()
 	}
-	args, err := upsertBlockArgs(&b, time.Now().UTC())
+	now := time.Now().UTC()
+	args, err := upsertBlockArgs(&b, now, now)
 	if err != nil {
 		return protocol.ChatBlock{}, err
 	}
@@ -252,6 +253,9 @@ func decodeChatBlock(id, threadID, turnID, kind string, seq int64, rawPayload []
 	b.CreatedAt = formatTS(createdAt)
 	b.UpdatedAt = formatTS(updatedAt)
 	protocol.StampToolBlock(&b)
+	if b.Kind == protocol.BlockKindToolCall && b.Input == nil {
+		b.Input = map[string]any{} // Open pages with older web code read it unchecked.
+	}
 	return b
 }
 

@@ -313,7 +313,7 @@ type ChatBlock struct {
 	ToolKind    ToolKind        `json:"toolKind,omitempty"`
 	Display     ToolDisplay     `json:"display,omitempty"`
 	Status      string          `json:"status,omitempty"`
-	Input       map[string]any  `json:"input,omitempty"`
+	Input       map[string]any  `json:"input,omitzero"` // {} is sent, only nil is left out
 	Output      any             `json:"output,omitempty"`
 	Error       string          `json:"error,omitempty"`
 	StartedAt   string          `json:"startedAt,omitempty"`

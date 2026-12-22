@@ -41,11 +41,14 @@ func (d *DB) GetThreadDetail(ctx context.Context, threadID string) (protocol.Thr
 // it gets every word exactly once.
 func (d *DB) GetThreadDetailWindow(ctx context.Context, threadID string, opts ThreadDetailOptions) (protocol.ThreadDetail, error) {
 	var out protocol.ThreadDetail
-	err := pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var err error
+	read := func(tx pgx.Tx) (err error) {
 		out, err = threadDetailWindow(ctx, tx, threadID, opts)
 		return err
-	})
+	}
+	err := d.readAtOneMoment(ctx, read)
+	if err == nil && d.repairInterruptedTurns(ctx, out.Turns) {
+		err = d.readAtOneMoment(ctx, read)
+	}
 	if err != nil {
 		return protocol.ThreadDetail{}, err
 	}
@@ -129,12 +132,20 @@ func (d *DB) ListThreadHistoryPage(ctx context.Context, threadID string, beforeT
 	}
 
 	var out protocol.ThreadHistoryPage
-	err := pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var err error
+	read := func(tx pgx.Tx) (err error) {
 		out, err = threadHistoryPage(ctx, tx, threadID, beforeTurnIndex, limit, compactAttachments)
 		return err
-	})
+	}
+	err := d.readAtOneMoment(ctx, read)
+	if err == nil && d.repairInterruptedTurns(ctx, out.Turns) {
+		err = d.readAtOneMoment(ctx, read)
+	}
 	return out, err
+}
+
+// readAtOneMoment runs fn on one snapshot of the database.
+func (d *DB) readAtOneMoment(ctx context.Context, fn func(pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
 }
 
 func threadHistoryPage(ctx context.Context, q rowQuerier, threadID string, beforeTurnIndex, limit int, compactAttachments bool) (protocol.ThreadHistoryPage, error) {

@@ -283,7 +283,7 @@ type TurnRecord struct {
 	HarnessUserMessageID      string           `json:"-"`
 	HarnessAssistantMessageID string           `json:"-"`
 	// BlocksThroughSeq is the last event the turn's stored blocks contain, set only by reads that
-	// list turns. nil: the turn ended with complete blocks, or an older server runs it (TON-357).
+	// list turns. -1: the turn ended and its blocks are complete. nil: an older server ran it (TON-357).
 	BlocksThroughSeq *int64 `json:"-"`
 
 	// SandboxRequestID: the cloud sandbox request id (req_…) of a cloud turn, kept on the turn

@@ -266,7 +266,7 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 	// One transaction each, after the statuses are safe: until a turn's blocks are completed here,
 	// thread reads complete them on the fly.
 	for _, id := range cancelledTurns {
-		if err := d.completeTurnBlocks(ctx, id, true); err != nil {
+		if err := d.StoreUnstoredEvents(ctx, id); err != nil {
 			log.Printf("complete the blocks of interrupted turn %s: %v", id, err)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"slices"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 // records the last event its rows contain (turns.blocks_through_seq), written together with them, so
 // a read can apply exactly the events after it (TON-357).
 
+// blocksComplete is the blocks_through_seq of an ended turn whose rows hold everything.
+const blocksComplete int64 = -1
+
 // rowQuerier is a pool or a transaction.
 type rowQuerier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -26,7 +30,10 @@ type rowQuerier interface {
 // StoreTurnBlocks stores blocks as the turn's exact state after event throughSeq, all or nothing.
 // ended says that was the turn's last event, so the rows are complete from now on.
 func (d *DB) StoreTurnBlocks(ctx context.Context, turnID string, blocks []protocol.ChatBlock, throughSeq int64, ended bool) error {
-	batch, err := turnBlocksBatch(turnID, blocks, throughSeq, ended)
+	if ended {
+		throughSeq = blocksComplete
+	}
+	batch, err := turnBlocksBatch(turnID, blocks, throughSeq, time.Time{})
 	if err != nil {
 		return err
 	}
@@ -34,17 +41,22 @@ func (d *DB) StoreTurnBlocks(ctx context.Context, turnID string, blocks []protoc
 	return d.pool.SendBatch(ctx, batch).Close()
 }
 
-func turnBlocksBatch(turnID string, blocks []protocol.ChatBlock, throughSeq int64, ended bool) (*pgx.Batch, error) {
+// turnBlocksBatch dates the rows now, or, for a turn that ended at endedAt, when their blocks began
+// and the turn ended.
+func turnBlocksBatch(turnID string, blocks []protocol.ChatBlock, throughSeq int64, endedAt time.Time) (*pgx.Batch, error) {
 	batch := &pgx.Batch{}
-	var through *int64
-	if !ended {
-		through = &throughSeq
-	}
 	// The turn first: everything that writes a turn's blocks locks in this order.
-	batch.Queue(`UPDATE turns SET blocks_through_seq = $2 WHERE id = $1`, turnID, through)
+	batch.Queue(`UPDATE turns SET blocks_through_seq = $2 WHERE id = $1`, turnID, throughSeq)
 	now := time.Now().UTC()
 	for _, b := range blocks {
-		args, err := upsertBlockArgs(&b, now)
+		created, updated := now, now
+		if !endedAt.IsZero() {
+			updated = endedAt
+			if began, err := time.Parse(time.RFC3339Nano, b.CreatedAt); err == nil {
+				created = began
+			}
+		}
+		args, err := upsertBlockArgs(&b, created, updated)
 		if err != nil {
 			return nil, err
 		}
@@ -56,7 +68,7 @@ func turnBlocksBatch(turnID string, blocks []protocol.ChatBlock, throughSeq int6
 // upsertBlockSQL writes one block row; its arguments come from upsertBlockArgs.
 const upsertBlockSQL = `
 	INSERT INTO thread_blocks (id, thread_id, turn_id, kind, seq, payload, created_at, updated_at)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	ON CONFLICT (id) DO UPDATE SET
 		turn_id = COALESCE(EXCLUDED.turn_id, thread_blocks.turn_id),
 		kind = EXCLUDED.kind,
@@ -64,16 +76,16 @@ const upsertBlockSQL = `
 		payload = EXCLUDED.payload,
 		updated_at = EXCLUDED.updated_at`
 
-func upsertBlockArgs(b *protocol.ChatBlock, now time.Time) ([]any, error) {
+func upsertBlockArgs(b *protocol.ChatBlock, created, updated time.Time) ([]any, error) {
 	if b.CreatedAt == "" {
-		b.CreatedAt = formatTS(now)
+		b.CreatedAt = formatTS(created)
 	}
-	b.UpdatedAt = formatTS(now)
+	b.UpdatedAt = formatTS(updated)
 	payload, err := json.Marshal(b)
 	if err != nil {
 		return nil, fmt.Errorf("marshal chat block: %w", err)
 	}
-	return []any{b.ID, b.ThreadID, nullableString(b.TurnID), string(b.Kind), b.Seq, payload, now}, nil
+	return []any{b.ID, b.ThreadID, nullableString(b.TurnID), string(b.Kind), b.Seq, payload, created, updated}, nil
 }
 
 // withUnstoredEvents returns blocks with the events applied that the rows of turns don't contain
@@ -81,7 +93,7 @@ func upsertBlockArgs(b *protocol.ChatBlock, now time.Time) ([]any, error) {
 func withUnstoredEvents(ctx context.Context, q rowQuerier, turns []protocol.TurnRecord, blocks []protocol.ChatBlock) ([]protocol.ChatBlock, error) {
 	for i, turn := range turns {
 		running := turn.Status == protocol.TurnStatusRunning || turn.Status == protocol.TurnStatusQueued
-		if !running && turn.BlocksThroughSeq == nil {
+		if through := turn.BlocksThroughSeq; (through == nil && !running) || (through != nil && *through == blocksComplete) {
 			continue
 		}
 		var after int64
@@ -184,38 +196,70 @@ func replayUnstoredEvents(ctx context.Context, q rowQuerier, turn protocol.TurnR
 }
 
 // StoreUnstoredEvents completes the blocks of a turn whose server is gone from its events. Tasks and
-// tools that were still running stay so.
+// tools that were still running stay so while the turn is not marked cancelled.
 func (d *DB) StoreUnstoredEvents(ctx context.Context, turnID string) error {
-	return d.completeTurnBlocks(ctx, turnID, false)
-}
-
-func (d *DB) completeTurnBlocks(ctx context.Context, turnID string, cancel bool) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		turn := protocol.TurnRecord{ID: turnID}
-		if err := tx.QueryRow(ctx, `SELECT thread_id, blocks_through_seq FROM turns WHERE id = $1 FOR UPDATE`, turnID).
-			Scan(&turn.ThreadID, &turn.BlocksThroughSeq); err != nil {
+		var endedAt *time.Time
+		// The lock makes this happen once when several people open the thread together.
+		if err := tx.QueryRow(ctx, `SELECT thread_id, status, completed_at, blocks_through_seq FROM turns WHERE id = $1 FOR UPDATE`, turnID).
+			Scan(&turn.ThreadID, &turn.Status, &endedAt, &turn.BlocksThroughSeq); err != nil {
 			return mapNotFound(err)
 		}
-		blocks, err := listBlocksForTurns(ctx, tx, turn.ThreadID, []string{turnID}, false)
+		if turn.BlocksThroughSeq != nil && *turn.BlocksThroughSeq == blocksComplete {
+			return nil
+		}
+		if endedAt == nil {
+			now := time.Now().UTC()
+			endedAt = &now
+		}
+		stored, err := listBlocksForTurns(ctx, tx, turn.ThreadID, []string{turnID}, false)
 		if err != nil {
 			return err
 		}
-		state, err := replayUnstoredEvents(ctx, tx, turn, blocks, 0)
+		// A row written after the turn ended (a task that reported later) is newer than the log.
+		newer := map[string]bool{}
+		for _, b := range stored {
+			if at, err := time.Parse(time.RFC3339Nano, b.UpdatedAt); err == nil && at.After(*endedAt) {
+				newer[b.ID] = true
+			}
+		}
+		state, err := replayUnstoredEvents(ctx, tx, turn, stored, 0)
 		if err != nil {
 			return err
 		}
 		if state == nil {
-			state = turnblocks.Load(turn.ThreadID, blocks)
+			state = turnblocks.Load(turn.ThreadID, stored)
 		}
-		now := formatTS(time.Now().UTC())
-		state.EndStreaming(now)
-		if cancel {
-			state.Cancel(now)
+		ts := formatTS(*endedAt)
+		state.EndStreaming(ts)
+		if turn.Status == protocol.TurnStatusCancelled {
+			state.Cancel(ts)
 		}
-		batch, err := turnBlocksBatch(turnID, state.Changed(), 0, true)
+		changed := slices.DeleteFunc(state.Changed(), func(b protocol.ChatBlock) bool { return newer[b.ID] })
+		batch, err := turnBlocksBatch(turnID, changed, blocksComplete, *endedAt)
 		if err != nil {
 			return err
 		}
 		return tx.SendBatch(ctx, batch).Close()
 	})
+}
+
+// repairInterruptedTurns completes the turns a server restart cut short while an older server was in
+// charge, before migration 094 or during a rollback: their last words are only in the event log. Each
+// is rebuilt once, by the first read that meets it. It reports whether the thread must be read again.
+func (d *DB) repairInterruptedTurns(ctx context.Context, turns []protocol.TurnRecord) bool {
+	repaired := false
+	for _, turn := range turns {
+		if turn.Status != protocol.TurnStatusCancelled || turn.ErrorCode != "server_restarted" ||
+			(turn.BlocksThroughSeq != nil && *turn.BlocksThroughSeq == blocksComplete) {
+			continue
+		}
+		if err := d.StoreUnstoredEvents(ctx, turn.ID); err != nil {
+			log.Printf("complete the blocks of interrupted turn %s: %v", turn.ID, err)
+			continue
+		}
+		repaired = true
+	}
+	return repaired
 }
