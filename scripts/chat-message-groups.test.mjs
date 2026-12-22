@@ -164,9 +164,11 @@ describe.skipIf(!hasChromium())("message groups in Chromium (TON-382)", () => {
     }
   }, 20_000);
 
-  for (const width of [1440, 390]) {
-    test(`${width}px: loading older messages from the same sender moves nothing on screen`, async () => {
-      const at = (i) => ({ turn: woken(`t${i}`, { turnIndex: i }), blocks: [text(`t${i}`, i * 10, `Update ${i}. ${"word ".repeat(i % 3 ? 60 : 200)}`)] });
+  for (const [width, first] of [[1440, "t21"], [390, "t21"], [1440, "t22"], [390, "t22"]]) {
+    // With t22 first, t21 right below the button is silent: a turn of no height is no anchor.
+    test(`${width}px: loading older messages from the same sender moves nothing on screen (first message ${first})`, async () => {
+      const silent = first === "t22" ? 21 : 0;
+      const at = (i) => ({ turn: woken(`t${i}`, { turnIndex: i }), blocks: [text(`t${i}`, i * 10, i === silent ? "[no-reply]" : `Update ${i}. ${"word ".repeat(i % 3 ? 60 : 200)}`)] });
       const range = (from, to) => Array.from({ length: to - from + 1 }, (_, k) => at(from + k));
       let release;
       const page = await mountChat(browser, {
@@ -199,15 +201,16 @@ describe.skipIf(!hasChromium())("message groups in Chromium (TON-382)", () => {
             .filter(([, r]) => r.bottom > box.top && r.top < box.bottom).map(([id, r]) => [id, r.top]));
         });
         const before = await answers();
-        expect(before.t21).toBeDefined();
+        expect(before[first]).toBeDefined();
+        if (silent) expect(await page.locator('[data-transcript-turn="t21"]').evaluate((el) => el.offsetHeight)).toBe(0);
         expect(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(200);
-        expect((await rows(page))[0]).toMatchObject({ turn: "t21", name: "Atlas" });
+        expect((await rows(page))[0]).toMatchObject({ turn: first, name: "Atlas" });
         release();
         await page.locator('[data-transcript-turn="t20"]').waitFor({ state: "attached" });
         await page.waitForTimeout(300);
         const after = await answers();
         for (const id of Object.keys(before)) expect([id, Math.abs(after[id] - before[id]) <= 1]).toEqual([id, true]);
-        expect((await rows(page)).find((r) => r.turn === "t21").name).toBe("");
+        expect((await rows(page)).find((r) => r.turn === first).name).toBe("");
       } finally {
         await page.close();
       }
