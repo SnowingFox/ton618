@@ -5,6 +5,8 @@ import type {
   AnswerIssueAskInput,
   AskIssueInput,
   Issue,
+  IssueAnswerItem,
+  IssueAnswerResult,
   IssueDetail,
 } from "../protocol/issues";
 import { queryKeys } from "./keys";
@@ -51,6 +53,34 @@ export function useAskIssue() {
       syncIssueInCaches(queryClient, updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
     },
+  });
+}
+
+const LOST_REPLY_RETRY_MS = 800;
+
+/** Answers or skips several questions in one request. Every item has its own result. */
+export function useSubmitIssueAnswers() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useWorkspaceMutation<IssueAnswerResult[], Error, readonly IssueAnswerItem[]>({
+    mutationFn: async (items, assertCurrent) => {
+      try {
+        return await api.submitIssueAnswers(items);
+      } catch (error) {
+        if (error instanceof Ton618ApiError && error.status < 500) throw error;
+        // The reply got lost, maybe after the answers were stored. The same submission is safe to
+        // repeat: the server says "sent" for what already counts.
+        await new Promise((resolve) => setTimeout(resolve, LOST_REPLY_RETRY_MS));
+        assertCurrent();
+        return api.submitIssueAnswers(items);
+      }
+    },
+    onSuccess: (results) => {
+      for (const { issue } of results) if (issue) syncIssueInCaches(queryClient, issue);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+    },
+    // The answers may have arrived even when the reply did not: show what is still open.
+    onError: () => void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all }),
   });
 }
 

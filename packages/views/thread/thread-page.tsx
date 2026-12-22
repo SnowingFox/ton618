@@ -449,6 +449,11 @@ function ThreadPageContent({
                       onOpenCrewOverview={docks.openCrewOverview}
                       integrationNotice={docks.integrationNotice}
                       onOpenIntegrationNotice={docks.openIntegrationNotice}
+                      captainRequests={docks.captainRequests}
+                      requestsOpen={docks.requestsOpen}
+                      onOpenCaptainRequests={docks.openCaptainRequests}
+                      onCloseCaptainRequests={docks.closeCaptainRequests}
+                      onOpenIssue={ws.handleSelectIssue}
                       pendingApprovals={docks.pendingApprovals}
                       activeApproval={docks.activeApproval}
                       approvalMinimized={docks.approvalMinimized}

@@ -1,0 +1,171 @@
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { chromium } from "playwright";
+
+// TON-387 in a real browser with fixture data only: the button never opens by itself or takes the
+// focus, a live update that arrives before the reply keeps the reason on screen, a submission
+// settles after the tray was closed, and drafts survive a reload.
+const at = (n) => `2026-12-22T0${n}:00:00Z`;
+const issue = (n, question, options, askId = `ask-${n}`) => ({
+  id: `i${n}`, code: `TON-${n}`, number: n, title: `Issue ${n}`, captainId: "cap", status: "needs_you", priority: "normal",
+  createdAt: at(1), updatedAt: at(n),
+  activeAsk: { id: askId, issueId: `i${n}`, question, options: options.map((label) => ({ label })), allowOther: false, status: "pending", createdAt: at(n) },
+});
+const three = () => [issue(1, "Which backend?", ["R2", "Local disk"]), issue(2, "Who gets the notes?", ["Everyone", "Beta"]), issue(3, "Which organisation?", [])];
+const done = (it) => ({ ...it, status: "in_progress", activeAsk: undefined });
+
+async function build() {
+  const out = await Bun.build({
+    entrypoints: [resolve(import.meta.dir, "../packages/views/thread/__tests__/captain-requests.fixture.tsx")],
+    target: "browser", format: "esm", define: { "process.env.NODE_ENV": '"production"' },
+  });
+  if (!out.success) throw new AggregateError(out.logs);
+  return out.outputs.find((file) => file.path.endsWith(".js")).text();
+}
+
+async function mount(browser, script, state) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const app = { page, posts: [], errors: [] };
+  page.on("pageerror", (e) => app.errors.push(e.message));
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<div id="root"></div><script type="module" src="/fixture.js"></script>' });
+    if (url.pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
+    if (url.pathname === "/api/issues/answers") {
+      app.posts.push(route.request().postDataJSON().items);
+      return route.fulfill({ json: { results: await state.reply(app.posts.at(-1)) } });
+    }
+    if (url.pathname === "/api/issues") {
+      expect(url.searchParams.get("answerable")).toBe("true");
+      return route.fulfill({ json: state.open });
+    }
+    return route.fulfill({ json: [] });
+  });
+  app.pill = page.locator('[data-slot="captain-requests-pill"]');
+  app.tray = page.locator('[data-slot="question-tray"]');
+  app.chip = (name) => app.tray.getByRole("tab", { name });
+  app.submit = () => app.tray.getByRole("button", { name: "Submit", exact: true });
+  app.refresh = () => page.evaluate(() => window.refresh());
+  app.focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.getAttribute("role") ?? document.activeElement?.tagName);
+  await page.goto("https://fixture.invalid/");
+  await app.pill.waitFor();
+  return app;
+}
+
+test.skipIf(!existsSync(chromium.executablePath()))("a captain's open requests: focus, live updates, closing, drafts", async () => {
+  const [script, browser] = await Promise.all([build(), chromium.launch()]);
+  try {
+    // ── Only a click opens the tray, and someone who types keeps the focus ──
+    {
+      const state = { open: three().slice(0, 1) };
+      const { page, pill, tray, refresh, focused, chip, errors } = await mount(browser, script, state);
+      const message = page.getByLabel("Message");
+      await message.click();
+      state.open = three();
+      await refresh();
+      await page.getByLabel("Needs you, 3 open questions").waitFor();
+      expect([await tray.count(), await focused()]).toEqual([0, "Message"]);
+      await pill.click();
+      await tray.waitFor();
+      await page.waitForTimeout(100);
+      expect(await focused()).toBe("Which backend?");
+      await message.click();
+      await page.keyboard.type("2 weeks");
+      state.open = three().slice(1);
+      await refresh();
+      await chip("TON-1").waitFor({ state: "detached" });
+      expect([await message.inputValue(), await focused()]).toEqual(["2 weeks", "Message"]);
+      // The issue opens from its code; Escape closes the tray, skips nothing and returns to the button.
+      await tray.locator('[data-slot="issue-entity-chip"]').click();
+      expect(await page.locator("output").innerText()).toBe("TON-2");
+      await tray.getByRole("listbox").focus();
+      await page.keyboard.press("Escape");
+      await tray.waitFor({ state: "detached" });
+      await page.waitForTimeout(100);
+      expect(errors).toEqual([]);
+      await page.close();
+    }
+
+    // ── One answered elsewhere, one replaced, one sent; the live update is faster than the reply ──
+    {
+      const [a, b, c] = three();
+      const replaced = issue(2, "Today or Monday?", ["Today", "Monday"], "ask-new");
+      let answer;
+      const state = { open: [a, b, c], reply: () => new Promise((r) => { answer = r; }) };
+      const { page, pill, tray, chip, submit, refresh, posts, errors } = await mount(browser, script, state);
+      await pill.click();
+      await tray.getByRole("option", { name: /Local disk/ }).click();
+      await tray.getByText("Who gets the notes?").waitFor();
+      await tray.getByText("Other…").click();
+      await tray.getByLabel("Your answer").fill("Beta first");
+      await chip("TON-3").click();
+      await tray.getByLabel("Your answer").fill("acme");
+      await chip("Submit").click();
+      await submit().click();
+      await page.waitForTimeout(100);
+      expect(posts).toEqual([[
+        { issueId: "i1", askId: "ask-1", answer: "Local disk" }, { issueId: "i2", askId: "ask-2", answer: "Beta first" }, { issueId: "i3", askId: "ask-3", answer: "acme" },
+      ]]);
+      state.open = [replaced];
+      await refresh();
+      await page.waitForTimeout(150);
+      expect(await chip("TON-1").count()).toBe(1); // nothing moves until the reply says why
+      answer([
+        { issueId: "i1", askId: "ask-1", status: "taken", by: "Alice", issue: done(a) },
+        { issueId: "i2", askId: "ask-2", status: "changed", issue: replaced },
+        { issueId: "i3", askId: "ask-3", status: "sent", issue: done(c) },
+      ]);
+      await tray.getByText("Alice answered this first. Your answer was not sent.").waitFor();
+      expect(await chip("TON-3").count()).toBe(0);
+      // Keys do nothing on the closed question, and its old answer never goes out.
+      await page.keyboard.press("1");
+      await chip("TON-2").click();
+      await tray.getByText("The question changed after you wrote this").waitFor();
+      await chip("Submit").click();
+      expect(await submit().isDisabled()).toBe(true);
+      await chip("TON-2").click();
+      await tray.getByText("Beta first").click();
+      await chip("Submit").click();
+      state.reply = async () => [{ issueId: "i2", askId: "ask-new", status: "sent", issue: done(replaced) }];
+      state.open = [];
+      await submit().click();
+      await tray.waitFor({ state: "detached" });
+      expect(posts[1]).toEqual([{ issueId: "i2", askId: "ask-new", answer: "Beta first" }]);
+      expect([await pill.count(), errors.length]).toEqual([0, 0]);
+      await page.close();
+    }
+
+    // ── Closed while sending: the answer still settles. Drafts and skips survive a reload ──
+    {
+      const [a, b, c] = three();
+      let answer;
+      const state = { open: [a, b, c], reply: () => new Promise((r) => { answer = r; }) };
+      const { page, pill, tray, chip, submit, posts, errors } = await mount(browser, script, state);
+      await pill.click();
+      await chip("TON-2").click();
+      await tray.getByRole("button", { name: "Skip" }).click();
+      await tray.getByLabel("Your answer").fill("acme");
+      await page.reload();
+      await pill.click();
+      await chip("Submit").click();
+      await tray.getByText("Review your answers").waitFor();
+      const review = (await tray.innerText()).replace(/\s+/g, "");
+      expect(review).toContain("Whichbackend?StaysopenWhogetsthenotes?SkippedWhichorganisation?acme");
+      await submit().click();
+      await page.waitForTimeout(100);
+      await tray.getByRole("button", { name: "Minimize question" }).click();
+      await tray.waitFor({ state: "detached" });
+      state.open = [a];
+      answer([{ issueId: "i2", askId: "ask-2", status: "sent", issue: done(b) }, { issueId: "i3", askId: "ask-3", status: "sent", issue: done(c) }]);
+      await page.getByLabel("Needs you, 1 open question").waitFor();
+      expect(posts).toEqual([[{ issueId: "i2", askId: "ask-2", skipped: true }, { issueId: "i3", askId: "ask-3", answer: "acme" }]]);
+      expect(await page.evaluate(() => localStorage.getItem("ton618.captain-request-drafts"))).toBeNull();
+      expect(errors).toEqual([]);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}, 60_000);

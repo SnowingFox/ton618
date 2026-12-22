@@ -22,7 +22,10 @@ type IssueFilter struct {
 	// Status is a canonical status or "open" (needs_you | todo | in_progress | in_review).
 	// needs_you also matches open issues whose assigned thread waits on the owner
 	// (awaiting approval, a question or a plan decision), mirroring Issue.NeedsYou.
-	Status           string
+	Status string
+	// OpenRequests keeps issues that ask a person themselves (status needs_you, never derived). With
+	// CaptainID it adds the requests on its crew's issues that have no captain (TON-387).
+	OpenRequests     bool
 	ParentIssueID    string
 	RootOnly         bool
 	AssignedThreadID string
@@ -334,7 +337,15 @@ func (d *DB) issueFilterConds(ctx context.Context, f IssueFilter) ([]string, []a
 		conds = append(conds, "i.project_id = "+addArg(pid))
 	}
 	if cid := strings.TrimSpace(f.CaptainID); cid != "" {
-		conds = append(conds, "i.captain_id = "+addArg(cid))
+		arg := addArg(cid)
+		owned := "i.captain_id = " + arg
+		if f.OpenRequests {
+			owned = "(" + owned + " OR (i.captain_id IS NULL AND i.assigned_thread_id IN (SELECT id FROM threads WHERE captain_id = " + arg + ")))"
+		}
+		conds = append(conds, owned)
+	}
+	if f.OpenRequests {
+		conds = append(conds, "i.status = 'needs_you'")
 	}
 	if st := strings.ToLower(strings.TrimSpace(f.Status)); st != "" {
 		switch norm := protocol.NormalizeIssueStatus(st); {

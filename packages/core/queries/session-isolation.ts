@@ -23,6 +23,7 @@ const resetListeners = new Set<ClientStateResetListener>();
 const PERSISTED_VIEW_STORAGE_KEYS = [
   "ton618.workspace-panel",
   "ton618.side-chats",
+  "ton618.captain-request-drafts",
 ] as const;
 
 const NON_WORKSPACE_QUERY_ROOTS = new Set([

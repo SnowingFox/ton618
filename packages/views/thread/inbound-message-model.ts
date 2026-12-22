@@ -8,7 +8,7 @@ export interface InboundMessage {
   kind: MessageSourceKind;
   /** Message body with the agent-facing header stripped (empty for crew updates). */
   body: string;
-  /** crew_update: one row per crew thread. */
+  /** crew_update: one row per crew thread. issue_comment: the issues of one submission of answers. */
   items: MessageSourceItem[];
   /** thread: the sending thread. */
   threadId?: string;
@@ -66,10 +66,29 @@ const ISSUE_HEADER_RE = /^\[issue (?:comment|answer)\]\s*(.*)$/;
 const WAKE_HEADER_RE = /^\[(automation|outcome check|wake-up|flow stale)\]\s*(.*)$/;
 const CONNECTOR_HEADER_RE = /^\[via ([^·\]]+?)\s*·\s*conversation [^·\]]*·\s*from ([^·\]]*?)\s*·\s*(.*)\]$/;
 const ISSUE_REPLY_HINT_RE = /\n*\s*(?:Reply directly on the issue with|Continue the work and update)[\s\S]*$/;
-const ISSUE_ANSWER_FENCE_RE = /\n?\[ton618: quoted answer data below[^\]]*\]\n(<{3,})\n([\s\S]*?)\n>{3,}(?=\s*$)/;
+const ISSUE_ANSWER_FENCE_RE = /\n?\[ton618: quoted answer data below[^\]]*\]\n(<{3,})\n/;
+/** `[issue answer] 3 issues — …`: one submission answered several (TON-387); the source names them. */
+const SEVERAL_ISSUES_RE = /^\d+ issues\s*(?=—)/;
 const CREW_LINE_STATUS_RE = /^\[([^\]]+)\]\s*/;
 const CREW_LINE_BRANCH_RE = /^\(branch: ([^)]*)\)\s*/;
 const ISSUE_CODE_RE = /^([A-Z][A-Z0-9]*-\d+)(?:\s+([a-z_]+))?\s*/;
+
+/** The words of an [issue …] message for people: no reply hint, and every answer without its fence. */
+function issueMessageBody(body: string): string {
+  let rest = body.replace(ISSUE_REPLY_HINT_RE, "");
+  let out = "";
+  for (let open = ISSUE_ANSWER_FENCE_RE.exec(rest); open; open = ISSUE_ANSWER_FENCE_RE.exec(rest)) {
+    // The closing marker is as long as the opening one, and longer than any run in the answer.
+    const start = open.index + open[0].length;
+    const mark = `\n${">".repeat(open[1]!.length)}`;
+    const end = rest.indexOf(mark, start - 1);
+    if (end < 0) break;
+    out += `${rest.slice(0, open.index)}\n${rest.slice(start, end)}`;
+    rest = rest.slice(end + mark.length);
+  }
+  return (out + rest).trim();
+}
+
 /** Parses one `- TH-78 "title" [status] TON-57 in_progress (branch: x) — summary` line. */
 export function parseCrewUpdateLine(line: string): MessageSourceItem | null {
   let rest = line.replace(/^\s*-\s*/, "").trim();
@@ -139,10 +158,10 @@ function parseLegacy(text: string, hasFileAttachments = false): InboundMessage |
 
   const issue = ISSUE_HEADER_RE.exec(header);
   if (issue) {
-    let rest = issue[1]!.trim();
+    let rest = issue[1]!.trim().replace(SEVERAL_ISSUES_RE, "");
     const out: InboundMessage = { kind: "issue_comment", body: "", items: [] };
     const code = /^(\S+)\s*/.exec(rest);
-    if (code && !code[1]!.startsWith('"')) {
+    if (code && !/^["—]/.test(code[1]!)) {
       out.issueCode = code[1];
       rest = rest.slice(code[0].length);
     }
@@ -156,9 +175,9 @@ function parseLegacy(text: string, hasFileAttachments = false): InboundMessage |
       out.issueStatus = status[1];
       rest = rest.slice(status[0].length);
     }
-    const author = /^—\s*(.*?)\s+(?:commented|(?:answered|skipped)(?: your question)?):$/.exec(rest);
+    const author = /^—\s*(.*?)\s+(?:commented|(?:answered|skipped)(?: your questions?)?):$/.exec(rest);
     if (author) out.author = author[1];
-    out.body = body.replace(ISSUE_REPLY_HINT_RE, "").replace(ISSUE_ANSWER_FENCE_RE, "\n$2").trim();
+    out.body = issueMessageBody(body);
     return out;
   }
 
@@ -299,7 +318,7 @@ function stripAnyHeader(text: string, kind: MessageSourceKind, hasFileAttachment
   // A thread message loses only ton618's own sender envelope; a brief that merely starts with a
   // bracket ("[Sprint 7] Map …") is kept whole (TON-349 M5).
   if (kind === "thread" && !THREAD_HEADER_RE.test(header)) return text.trim();
-  if (kind === "issue_comment") return body.replace(ISSUE_REPLY_HINT_RE, "").replace(ISSUE_ANSWER_FENCE_RE, "\n$2").trim();
+  if (kind === "issue_comment") return issueMessageBody(body);
   if (kind === "connector") return stripConnectorPromptMetadata(body, hasFileAttachments);
   return body.trim();
 }

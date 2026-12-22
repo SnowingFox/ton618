@@ -71,7 +71,8 @@ type MessageSource struct {
 	ExternalMessageID string   `json:"externalMessageId,omitempty"`
 	MergedMessageIDs  []string `json:"mergedMessageIds,omitempty"`
 
-	// crew_update
+	// crew_update: the crew threads. issue_comment: the issues, when one submission of a person
+	// answered several (TON-387); IssueCode, IssueStatus and Title are then empty.
 	Items []MessageSourceItem `json:"items,omitempty"`
 
 	// automation / outcome: the automation that fired (outcome checks run through one too).

@@ -11,6 +11,7 @@ import type {
   EffortLevel,
   ExecutionTarget,
   HarnessId,
+  Issue,
   ModelCatalogEntry,
   PermissionMode,
   PlanBlock,
@@ -46,6 +47,9 @@ import {
   IntegrationNeedsYouPill,
   type useIntegrationNeedsYou,
 } from "./integration-needs-you";
+import type { CaptainRequest } from "./captain-requests-model";
+import { CaptainRequestsPill } from "./captain-requests-pill";
+import { CaptainRequestsTray } from "./captain-requests-tray";
 import { PlanTray } from "./plan-tray";
 import { QuestionTray } from "./question-tray";
 import { ReadOnlyComposer } from "./read-only-composer";
@@ -90,6 +94,12 @@ export interface ThreadBottomDockProps {
   onOpenCrewOverview: () => void;
   integrationNotice: ReturnType<typeof useIntegrationNeedsYou>;
   onOpenIntegrationNotice: () => void;
+  /** Open requests on this captain's issues, answered from the pill strip (TON-387). */
+  captainRequests: readonly CaptainRequest[] | undefined;
+  requestsOpen: boolean;
+  onOpenCaptainRequests: () => void;
+  onCloseCaptainRequests: () => void;
+  onOpenIssue: (issue: Issue) => void;
   pendingApprovals: ApprovalBlock[];
   activeApproval: ApprovalBlock | null;
   approvalMinimized: boolean;
@@ -99,7 +109,7 @@ export interface ThreadBottomDockProps {
   onSetMinimizedQuestionId: (id: string | null) => void;
   activePlan: PlanBlock | null;
   planDock: PlanDockState;
-  activeTrayKind: "approval" | "question" | "plan" | null;
+  activeTrayKind: "approval" | "question" | "requests" | "plan" | null;
   onSetMinimizedPlanId: (id: string | null) => void;
   onSetDismissedPlanId: (id: string | null) => void;
   onPlanApproved: (mode: PermissionMode) => void;
@@ -178,6 +188,11 @@ export function ThreadBottomDock({
   onOpenCrewOverview,
   integrationNotice,
   onOpenIntegrationNotice,
+  captainRequests,
+  requestsOpen,
+  onOpenCaptainRequests,
+  onCloseCaptainRequests,
+  onOpenIssue,
   pendingApprovals,
   activeApproval,
   approvalMinimized,
@@ -230,6 +245,7 @@ export function ThreadBottomDock({
   subagentUsage,
 }: ThreadBottomDockProps): React.JSX.Element {
   const showFooterUsage = Boolean(isBot || thread?.isCaptain);
+  const requestsPill = React.useRef<HTMLButtonElement>(null);
 
   return (
     <div
@@ -255,7 +271,7 @@ export function ThreadBottomDock({
           <div
             className={cn(
               "mx-auto flex w-full max-w-[var(--conversation-width,740px)] flex-wrap items-center gap-1.5 px-0.5",
-              diffStats.hasChanges ? "justify-between" : "justify-center",
+              !thread?.isCaptain && diffStats.hasChanges ? "justify-between" : "justify-center",
             )}
           >
             {!thread?.isCaptain && diffStats.hasChanges && (
@@ -286,6 +302,10 @@ export function ThreadBottomDock({
                     leaving={crewPillLeaving}
                     onOpen={onOpenCrewOverview}
                   />
+                )}
+
+                {captainRequests && captainRequests.length > 0 && activeTrayKind !== "requests" && (
+                  <CaptainRequestsPill ref={requestsPill} count={captainRequests.length} onOpen={onOpenCaptainRequests} />
                 )}
 
                 {integrationNotice && (
@@ -429,6 +449,24 @@ export function ThreadBottomDock({
             onMinimizedChange={(min) =>
               onSetMinimizedQuestionId(min ? activeQuestion.questionId : null)
             }
+          />
+        )}
+
+        {thread?.isCaptain && threadId && (
+          <CaptainRequestsTray
+            key={threadId}
+            captainId={threadId}
+            requests={captainRequests}
+            open={requestsOpen}
+            covered={activeTrayKind !== "requests"}
+            onOpenIssue={onOpenIssue}
+            onClose={() => {
+              onCloseCaptainRequests();
+              // Back to the button, unless the focus already moved on (to the composer).
+              requestAnimationFrame(() => {
+                if (document.activeElement === document.body) requestsPill.current?.focus({ preventScroll: true });
+              });
+            }}
           />
         )}
 

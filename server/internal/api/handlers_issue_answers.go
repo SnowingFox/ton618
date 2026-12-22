@@ -1,0 +1,218 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+const (
+	// maxIssueAnswerItems matches the most requests the chat lists for one captain.
+	maxIssueAnswerItems = 250
+	// issueAnswersTimeout bounds a submission that goes on after its browser went away.
+	issueAnswersTimeout = 60 * time.Second
+)
+
+type issueAnswerItem struct {
+	IssueID string `json:"issueId"`
+	AskID   string `json:"askId"`
+	Answer  string `json:"answer,omitempty"`
+	Skipped bool   `json:"skipped,omitempty"`
+}
+
+type issueAnswerStatus string
+
+const (
+	// issueAnswerSent: this answer or skip counts, now or in an earlier try whose reply got lost.
+	issueAnswerSent issueAnswerStatus = "sent"
+	// issueAnswerTaken: the question was answered or skipped before (By, Skipped).
+	issueAnswerTaken issueAnswerStatus = "taken"
+	// issueAnswerChanged: the question was replaced or withdrawn.
+	issueAnswerChanged issueAnswerStatus = "changed"
+	issueAnswerFailed  issueAnswerStatus = "failed"
+)
+
+type issueAnswerResult struct {
+	IssueID string            `json:"issueId"`
+	AskID   string            `json:"askId"`
+	Status  issueAnswerStatus `json:"status"`
+	// Issue is the issue as it is now, when the caller may see it.
+	Issue *protocol.Issue `json:"issue,omitempty"`
+	// By and Skipped say how a taken question was closed.
+	By      string `json:"by,omitempty"`
+	Skipped bool   `json:"skipped,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// issueAskRefusal is why an answer did not go through, as an HTTP reply or one item's result.
+type issueAskRefusal struct {
+	status    int
+	code, msg string
+	cause     error
+}
+
+// loadAnswerableIssue reads an issue the caller may answer. Access is checked per issue.
+func (s *Server) loadAnswerableIssue(r *http.Request, idOrCode string) (protocol.Issue, *issueAskRefusal) {
+	iss, err := s.db.GetIssue(r.Context(), s.callerWorkspaceID(r), strings.TrimSpace(idOrCode))
+	if err != nil {
+		status, code, msg := dbErrorResponse(err, "issue not found")
+		return protocol.Issue{}, &issueAskRefusal{status, code, msg, err}
+	}
+	if ok, notFound := s.canAnswerIssue(r, iss); notFound {
+		return protocol.Issue{}, &issueAskRefusal{status: http.StatusNotFound, code: "not_found", msg: "issue not found"}
+	} else if !ok {
+		msg := "you can view this issue but not answer its ask; ask its owner for edit access"
+		if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn || s.issueActor(r).Kind != protocol.IssueActorUser {
+			msg = "only a person who can edit the issue may answer; agents cannot answer asks"
+		}
+		return protocol.Issue{}, &issueAskRefusal{status: http.StatusForbidden, code: "forbidden", msg: msg}
+	}
+	return iss, nil
+}
+
+// resolveIssueAsk answers or skips one question and tells the workspace. Waking the asker is left
+// to the caller, so several answers become one message.
+func (s *Server) resolveIssueAsk(ctx context.Context, actor db.IssueActor, iss protocol.Issue, in db.AnswerIssueAskInput) (db.AnswerIssueAskResult, *issueAskRefusal) {
+	res, err := s.db.AnswerIssueAsk(db.WithIssueActor(ctx, actor), iss.WorkspaceID, iss.ID, in)
+	switch {
+	case err == nil:
+		s.broadcastIssueEvent("issue.updated", res.Issue.ID, &res.Issue)
+		s.syncWorkstreamIssueForIssue(res.Issue)
+		return res, nil
+	case db.IsIssueAskValidationError(err):
+		return res, &issueAskRefusal{http.StatusBadRequest, "validation_error", err.Error(), err}
+	case errors.Is(err, db.ErrNoPendingAsk):
+		return res, &issueAskRefusal{http.StatusConflict, "no_pending_ask", err.Error(), err}
+	case errors.Is(err, db.ErrAskConflict):
+		return res, &issueAskRefusal{http.StatusConflict, "ask_conflict", err.Error(), err}
+	}
+	status, code, msg := dbErrorResponse(err, "issue not found")
+	return res, &issueAskRefusal{status, code, msg, err}
+}
+
+// handleSubmitIssueAnswers answers or skips several questions in one request (TON-387). Every item
+// stands alone, with the checks of a single answer, and gets its own result, so one lost race never
+// holds back the rest. Each thread that asked hears once, with all answers for it. Sending the same
+// submission again reports "sent" without answering or waking twice.
+func (s *Server) handleSubmitIssueAnswers(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Items []issueAnswerItem `json:"items"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if len(in.Items) == 0 || len(in.Items) > maxIssueAnswerItems {
+		writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("send 1 to %d answers", maxIssueAnswerItems))
+		return
+	}
+	// A closed tab must not leave a submission half done, with answers nobody is told about.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), issueAnswersTimeout)
+	defer cancel()
+	r = r.WithContext(ctx)
+
+	actor := s.issueActor(r)
+	results := make([]issueAnswerResult, len(in.Items))
+	resolved := make([]turn.ResolvedIssueAsk, 0, len(in.Items))
+	for i, item := range in.Items {
+		item.IssueID, item.AskID = strings.TrimSpace(item.IssueID), strings.TrimSpace(item.AskID)
+		var ask *protocol.IssueAsk
+		if results[i], ask = s.submitIssueAnswer(r, actor, item); ask != nil {
+			resolved = append(resolved, turn.ResolvedIssueAsk{Issue: *results[i].Issue, Ask: *ask})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.callerUserID(r), actor, resolved)
+}
+
+// submitIssueAnswer resolves one item. ask is set only when this call closed the question.
+func (s *Server) submitIssueAnswer(r *http.Request, actor db.IssueActor, item issueAnswerItem) (out issueAnswerResult, ask *protocol.IssueAsk) {
+	ctx := r.Context()
+	out = issueAnswerResult{IssueID: item.IssueID, AskID: item.AskID, Status: issueAnswerFailed}
+	fail := func(refusal *issueAskRefusal) (issueAnswerResult, *protocol.IssueAsk) {
+		out.Code, out.Error = refusal.code, refusal.msg
+		return out, nil
+	}
+	show := func(iss protocol.Issue) {
+		s.redactInaccessibleIssue(ctx, auth.FromContext(ctx), &iss)
+		out.Issue = &iss
+	}
+	iss, refusal := s.loadAnswerableIssue(r, item.IssueID)
+	if refusal != nil {
+		return fail(refusal)
+	}
+	res, refusal := s.resolveIssueAsk(ctx, actor, iss, db.AnswerIssueAskInput{AskID: item.AskID, Answer: item.Answer, Skipped: item.Skipped})
+	if refusal == nil {
+		out.Status = issueAnswerSent
+		show(res.Issue)
+		return out, &res.Ask
+	}
+	if !errors.Is(refusal.cause, db.ErrNoPendingAsk) && !errors.Is(refusal.cause, db.ErrAskConflict) {
+		return fail(refusal)
+	}
+
+	closed, found, err := s.db.IssueAskResolutionOf(ctx, iss.ID, item.AskID)
+	if err == nil {
+		iss, err = s.db.GetIssue(ctx, iss.WorkspaceID, iss.ID)
+	}
+	if err != nil {
+		_, code, msg := dbErrorResponse(err, "issue not found")
+		return fail(&issueAskRefusal{code: code, msg: msg})
+	}
+	show(iss)
+	switch {
+	case !found:
+		out.Status = issueAnswerChanged
+	case closed.ByID == actor.ID && closed.Skipped == item.Skipped && closed.Answer == strings.TrimSpace(item.Answer):
+		out.Status = issueAnswerSent
+	default:
+		out.Status, out.By, out.Skipped = issueAnswerTaken, closed.ByName, closed.Skipped
+	}
+	return out, nil
+}
+
+// wakeOnIssueAskAnswers tells each thread that asked, once, what a person just answered or skipped.
+func (s *Server) wakeOnIssueAskAnswers(p auth.Principal, senderUserID string, actor db.IssueActor, resolved []turn.ResolvedIssueAsk) {
+	senderUserID = strings.TrimSpace(senderUserID)
+	if s.coordinator == nil || s.db == nil || len(resolved) == 0 || actor.Kind != protocol.IssueActorUser ||
+		senderUserID == "" || senderUserID != strings.TrimSpace(actor.ID) {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var targets []string
+		perTarget := make(map[string][]turn.ResolvedIssueAsk)
+		for _, a := range resolved {
+			var writable []protocol.Thread
+			for _, th := range s.issueAskWakeCandidates(ctx, p, a.Issue, a.Ask) {
+				if s.canWriteThread(ctx, p, th) {
+					writable = append(writable, th)
+				}
+			}
+			id := turn.ResolveIssueAskAnswerWakeTarget(a.Issue, a.Ask, writable)
+			if id == "" {
+				continue
+			}
+			if perTarget[id] == nil {
+				targets = append(targets, id)
+			}
+			perTarget[id] = append(perTarget[id], a)
+		}
+		for _, id := range targets {
+			if err := s.coordinator.NotifyIssueAskAnswers(ctx, id, perTarget[id], actor.Name, senderUserID); err != nil {
+				log.Printf("issues: wake %s for %d ask answers: %v", id, len(perTarget[id]), err)
+			}
+		}
+	}()
+}

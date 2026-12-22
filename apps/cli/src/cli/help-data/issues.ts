@@ -66,7 +66,7 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
         ['--context <text>', 'Optional short background or trade-off'],
         ['--for <who>', 'Optional name of who the question is for'],
         ['--confirm', 'Add a single "Done" confirmation option when no --option is passed'],
-        ['--no-other', 'Disable the custom free-text "Other" choice alongside options'],
+        ['--no-other', 'Say that you expect one of the options; people can still answer in their own words'],
       ],
     },
     {

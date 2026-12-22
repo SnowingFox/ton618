@@ -19,6 +19,7 @@ import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
 import {
   applyWorkWorkspaceEvent,
   invalidateFlowsShowing,
+  invalidateAnswerableIssues,
 } from "./workspace-event-work";
 
 export function applyWorkspaceEventToQueryClient(
@@ -73,7 +74,10 @@ export function applyWorkspaceEventToQueryClient(
     case "thread.updated": {
       // Crew reply texts follow access (TON-349 H1): an id-only notice resets (in
       // resetThreadIssueAccess); a full snapshot only when its sharing actually changed (M11).
-      if (event.thread && threadAccessChanged(queryClient, event.threadId, event.thread)) resetCrewReplies(queryClient, event.threadId);
+      if (event.thread && threadAccessChanged(queryClient, event.threadId, event.thread)) {
+        resetCrewReplies(queryClient, event.threadId);
+        invalidateAnswerableIssues(queryClient);
+      }
       if (event.thread) refreshPendingCrewReplies(queryClient, event.threadId);
       if (!event.thread) resetThreadIssueAccess(queryClient, event.threadId);
       if (event.thread) {
