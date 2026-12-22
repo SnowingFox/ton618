@@ -38,7 +38,7 @@ export function GitHubAccountSection({ data }: { data: GitHubIntegration }): Rea
             </span>
           )}
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-label font-medium text-foreground">
+            <span className="text-label font-medium text-foreground">
               {account ? "Personal GitHub account" : "Not connected"}
             </span>
             <span className="text-caption text-muted-foreground-2">
@@ -53,7 +53,7 @@ export function GitHubAccountSection({ data }: { data: GitHubIntegration }): Rea
             <IntegrationStatusPill status={stale ? "needs_reconnect" : "connected"} className="max-sm:hidden" />
           )}
           {(!account || stale) && (
-            <Button size="xs" variant="primary" disabled={pending} onClick={() => open({ intent: "connect" })}>
+            <Button size="xs" variant="outline" disabled={pending} onClick={() => open({ intent: "connect" })}>
               {connecting && <DotGridLoader size={12} label="Opening GitHub" />}
               <span>{account ? "Reconnect" : "Connect GitHub"}</span>
             </Button>

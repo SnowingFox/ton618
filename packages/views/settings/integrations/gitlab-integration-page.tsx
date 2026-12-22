@@ -79,7 +79,7 @@ export function GitLabIntegrationPage(): React.JSX.Element {
                   Connect it so agents can use your private repositories. Public ones clone without it.
                 </span>
               </div>
-              <Button size="xs" variant="primary" onClick={() => setDialog({ open: true })}>
+              <Button size="xs" variant="outline" onClick={() => setDialog({ open: true })}>
                 Connect GitLab
               </Button>
             </div>
@@ -119,7 +119,7 @@ function HostCard({ token, onReplace }: { token: GitHostToken; onReplace: () => 
         </div>
         <IntegrationStatusPill status={expired ? "needs_reconnect" : "connected"} className="max-sm:hidden" />
         {(expired || expiry.state === "soon") && (
-          <Button size="xs" variant={expired ? "primary" : "outline"} onClick={onReplace}>
+          <Button size="xs" variant="outline" onClick={onReplace}>
             Replace token
           </Button>
         )}

@@ -63,7 +63,7 @@ describe("Settings → Account → Integrations", () => {
     const html = render(<GitHubIntegrationPage />, { github: base });
     expect(html).toContain("Not connected");
     expect(html).toContain("Public ones clone without it");
-    expect((html.match(/data-variant="primary"/g) ?? []).length).toBe(1);
+    expect((html.match(/>Connect GitHub</g) ?? []).length).toBe(1);
     expect(html).toContain("Connect your account to see where the app is installed.");
     expect(html).not.toContain("Install on");
     expect(html).not.toContain(">Repositories</span></h2>");
