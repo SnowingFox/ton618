@@ -13,6 +13,7 @@ export const CONNECTORS_GROUP_COMMAND: HelpCommand = {
   options: [
     ['--file <path>', 'Read the reply text from a file (reply; for long or multi-line replies)'],
     ['--attach <path>', 'Send an image or file with the reply (Lark only; repeatable; images up to 10 MB go inline, files up to 30 MB)'],
+    ['--retry <replyId>', 'Send what is missing of a reply that failed half-way, without text or files (reply; the error names the id)'],
     ['-o, --output <path>', 'Where to save the downloaded file (file; default: the file name in the current folder)'],
     ['--message <messageId>', 'The Lark message that carries the file (file; default: the latest one)'],
     ['--bot <id>', 'Only conversations routed to this bot (list)'],

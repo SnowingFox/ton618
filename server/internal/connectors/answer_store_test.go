@@ -28,28 +28,31 @@ func (s *memAnswers) TakeChatAnswers(context.Context, time.Duration, int) ([]db.
 	s.waiting = nil
 	for i := range out {
 		out[i].Tries = 1
-		for _, r := range s.replies {
-			if r.ConversationID == out[i].ConversationID && slices.ContainsFunc(r.MessageIDs, func(id string) bool { return slices.Contains(out[i].MessageIDs, id) }) {
-				out[i].Parts = []string{r.Entry("said")}
-			}
-		}
+		out[i].Replied = slices.ContainsFunc(s.replies, func(r db.ChatAnswer) bool {
+			return r.TurnID == out[i].TurnID && r.ConversationID == out[i].ConversationID
+		})
 	}
 	return out, nil
 }
 
-func (s *memAnswers) BeginChatReply(_ context.Context, a db.ChatAnswer, _ string, _ time.Duration) (db.ChatAnswer, error) {
+func (s *memAnswers) BeginChatReply(_ context.Context, a db.ChatAnswer, _ time.Duration) (db.ChatAnswer, error) {
 	s.amu.Lock()
 	defer s.amu.Unlock()
-	a.ID, a.Reply = fmt.Sprintf("reply-%d", len(s.replies)), 1
+	a.ID, a.Own = fmt.Sprintf("reply-%d", len(s.replies)), true
 	s.replies = append(s.replies, a)
 	return a, nil
 }
 
-func (s *memAnswers) EndChatReply(context.Context, db.ChatAnswer, string) error { return nil }
+func (s *memAnswers) RetryChatReply(context.Context, string, string, time.Duration) (db.ChatAnswer, error) {
+	return db.ChatAnswer{}, db.ErrNotFound
+}
+func (s *memAnswers) SaveChatMessages(context.Context, db.ChatAnswer, []string) (bool, error) {
+	return true, nil
+}
 func (s *memAnswers) KeepChatAnswer(context.Context, db.ChatAnswer, time.Duration) (bool, error) {
 	return true, nil
 }
-func (s *memAnswers) ChatPartSent(context.Context, string, string) error { return nil }
+func (s *memAnswers) ChatMessagesSent(context.Context, string, int) error { return nil }
 func (s *memAnswers) SettleChatAnswer(_ context.Context, a db.ChatAnswer, failure string) error {
 	s.amu.Lock()
 	defer s.amu.Unlock()
@@ -73,9 +76,6 @@ func (s *memAnswers) AddTurnError(_ context.Context, _, _, _, _, message string)
 func (s *memAnswers) put(answers []db.ChatAnswer) {
 	s.amu.Lock()
 	defer s.amu.Unlock()
-	for i := range answers {
-		answers[i].ID = answers[i].TurnID + "|" + answers[i].ConversationID
-	}
 	for _, a := range answers {
 		delete(s.settled, a.ID)
 	}

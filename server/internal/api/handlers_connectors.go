@@ -567,6 +567,8 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 	var in struct {
 		Text  string           `json:"text"`
 		Files []replyFileInput `json:"files"`
+		// Retry sends what is missing of the stored reply with this id, instead of a new one.
+		Retry string `json:"retry"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -587,12 +589,22 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" && len(files) == 0 {
+	retry, empty := strings.TrimSpace(in.Retry), strings.TrimSpace(in.Text) == "" && len(files) == 0
+	if retry == "" && empty {
 		writeError(w, http.StatusBadRequest, "validation_error", "text is required")
+		return
+	}
+	if retry != "" && !empty {
+		writeError(w, http.StatusBadRequest, "validation_error", "a retry sends the stored reply: leave out the text and the files")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
+	if retry != "" {
+		res, err := s.connectors.RetryReply(ctx, conv.ID, retry)
+		writeReplyResult(w, res, err, "no reply with this id is stored for this conversation")
+		return
+	}
 	reply := connectors.ReplyInput{Text: in.Text, Files: files}
 	p := auth.FromContext(r.Context())
 	actingThreadID := strings.TrimSpace(r.Header.Get(ActingThreadHeader))
@@ -628,18 +640,5 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 		}
 	}
 	res, err := s.connectors.ReplyWith(ctx, chi.URLParam(r, "id"), reply)
-	if err != nil {
-		switch {
-		case errors.Is(err, db.ErrNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "conversation not found")
-		case errors.Is(err, connectors.ErrConnectorDisabled):
-			writeError(w, http.StatusConflict, "connector_disabled", err.Error())
-		case errors.Is(err, db.ErrChatReplyRunning):
-			writeError(w, http.StatusConflict, "reply_running", err.Error())
-		default:
-			writeError(w, http.StatusBadGateway, "reply_failed", err.Error())
-		}
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+	writeReplyResult(w, res, err, "conversation not found")
 }

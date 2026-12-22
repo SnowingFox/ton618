@@ -31,7 +31,7 @@ func TestTurnEndAndChatAnswerAreStoredTogether(t *testing.T) {
 		t.Helper()
 		var status string
 		var n int
-		if err := store.Pool().QueryRow(ctx, `SELECT status, (SELECT COUNT(*) FROM chat_answers WHERE ending->>'turnId' = $1) FROM turns WHERE id = $1`, tr.ID).Scan(&status, &n); err != nil {
+		if err := store.Pool().QueryRow(ctx, `SELECT status, (SELECT COUNT(*) FROM chat_answers WHERE turn_id = $1) FROM turns WHERE id = $1`, tr.ID).Scan(&status, &n); err != nil {
 			t.Fatal(err)
 		}
 		return status, n

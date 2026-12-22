@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -222,20 +223,26 @@ func (p *slackStubProvider) DownloadMedia(_ context.Context, _ protocol.Connecto
 	return m, nil
 }
 
-func (p *slackStubProvider) Reply(_ context.Context, _ protocol.Connector, req ChatReplyRequest) (ChatReplyResult, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.nextID++
-	ts := fmt.Sprintf("1700000000.%06d", p.nextID)
-	files := make([]ReplyFile, len(req.Files))
-	copy(files, req.Files)
-	p.sent = append(p.sent, slackSentMessage{
+func (p *slackStubProvider) PlanReply(_ context.Context, _ protocol.Connector, req ChatReplyRequest) ([]string, error) {
+	b, err := json.Marshal(slackSentMessage{
 		Channel:  req.Target.ChatID,
 		ThreadTS: firstNonEmpty(req.Target.ThreadID, req.Target.RootMessageID, req.Target.ReplyToMessageID),
 		Text:     req.Text,
-		Files:    files,
+		Files:    req.Files,
 	})
-	return ChatReplyResult{ExternalMessageID: ts, ExternalIDs: []string{ts}}, nil
+	return []string{string(b)}, err
+}
+
+func (p *slackStubProvider) PostMessage(_ context.Context, _ protocol.Connector, request, _ string) (string, error) {
+	var msg slackSentMessage
+	if err := json.Unmarshal([]byte(request), &msg); err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.nextID++
+	p.sent = append(p.sent, msg)
+	return fmt.Sprintf("1700000000.%06d", p.nextID), nil
 }
 
 func (p *slackStubProvider) SendNotice(_ context.Context, _ protocol.Connector, msg ChatMessage, text string) error {

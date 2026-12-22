@@ -271,6 +271,7 @@ type fakeLarkAPI struct {
 	reactions map[string]string // reaction id -> message id (live reactions)
 	nextReact int
 	onReply   func(content, key string) error // fails a reply
+	imageErr  error
 }
 
 func (f *fakeLarkAPI) Send(_ context.Context, idType, id, msgType, content, _ string) (string, error) {
@@ -298,6 +299,9 @@ func (f *fakeLarkAPI) Resource(_ context.Context, messageID, key, kind string) (
 func (f *fakeLarkAPI) UploadImage(_ context.Context, data []byte) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.imageErr != nil {
+		return "", f.imageErr
+	}
 	f.uploads = append(f.uploads, "image")
 	return fmt.Sprintf("img_up_%d", len(f.uploads)), nil
 }

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,37 +9,38 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-var (
-	// ErrChatReplyRunning: the same reply is being sent right now.
-	ErrChatReplyRunning = errors.New("the same reply is still being sent")
-	// ErrChatBusy: something else is being sent there right now.
-	ErrChatBusy = errors.New("another answer to the same message is being sent")
-)
+// ErrChatReplyRunning: this reply is being sent right now.
+var ErrChatReplyRunning = errors.New("this reply is still being sent")
 
-// ChatAnswer is what is said in a chat in answer to a message there (table chat_answers): what a turn ended
-// with, or a reply of the captain's own.
+// ChatAnswer is one delivery to a chat conversation (table chat_answers): a reply of the agent's own, or
+// what a turn ended with.
 type ChatAnswer struct {
-	ID             string           `json:"-"`
-	ConversationID string           `json:"-"`
-	MessageIDs     []string         `json:"messageIds,omitempty"` // what it answers; the last one gets the reply
-	TurnID         string           `json:"turnId,omitempty"`
-	ThreadID       string           `json:"threadId,omitempty"`
-	Status         ChatAnswerStatus `json:"status,omitempty"`
-	Text           string           `json:"text,omitempty"`
-	Reason         string           `json:"reason,omitempty"` // why the turn failed; never sent to the chat
-	Author         string           `json:"author,omitempty"` // who wrote the message
-	Integration    bool             `json:"integration,omitempty"`
+	ID             string `json:"-"`
+	TurnID         string `json:"-"`
+	ThreadID       string `json:"-"`
+	ConversationID string `json:"-"`
+	Own            bool   `json:"-"`
 
-	Reply      int      `json:"-"` // the captain's own reply with this number; 0 = what the turn ended with
-	ReplyError string   `json:"-"` // why the captain's last own reply is not complete
-	Parts      []string `json:"-"` // the messages in the chat so far, see Entry
-	Claim      int      `json:"-"`
-	Tries      int      `json:"-"`
+	Text        string           `json:"text,omitempty"`
+	Files       []string         `json:"files,omitempty"` // their names
+	Status      ChatAnswerStatus `json:"status,omitempty"`
+	Reason      string           `json:"reason,omitempty"`     // why the turn failed; never sent to the chat
+	Author      string           `json:"author,omitempty"`     // who wrote the message
+	MessageIDs  []string         `json:"messageIds,omitempty"` // what it answers; the last one gets the reply
+	Integration bool             `json:"integration,omitempty"`
+
+	Messages []string `json:"-"` // empty until they are stored
+	Sent     int      `json:"-"`
+	Claim    int      `json:"-"`
+	Tries    int      `json:"-"`
+	Error    string   `json:"-"`
+	Replied  bool     `json:"-"` // what the turn ended with stays unsaid: the agent replied itself
 }
 
 // ChatAnswerStatus is how the turn ended.
@@ -52,28 +52,6 @@ const (
 	ChatAnswerNotStarted  ChatAnswerStatus = "not_started"
 	ChatAnswerNothingToDo ChatAnswerStatus = "cancelled" // only the typing sign goes
 )
-
-// Entry is a message of this answer in Parts: who said it, and the names of what it carries.
-func (a ChatAnswer) Entry(names ...string) string {
-	return fmt.Sprintf("%d %s", a.Reply, strings.Join(names, " "))
-}
-
-// Sent reports whether this answer has brought the named thing into the chat.
-func (a ChatAnswer) Sent(name string) bool {
-	return slices.ContainsFunc(a.Parts, func(entry string) bool {
-		f := strings.Fields(entry)
-		return f[0] == fmt.Sprint(a.Reply) && slices.Contains(f[1:], name)
-	})
-}
-
-// Said reports whether anything is in the chat that match says yes to: 0 is what the turn ended with.
-func (a ChatAnswer) Said(match func(reply int) bool) bool {
-	return slices.ContainsFunc(a.Parts, func(entry string) bool {
-		var reply int
-		_, err := fmt.Sscan(entry, &reply)
-		return err == nil && match(reply)
-	})
-}
 
 // ChatAnswersFor makes the answers of a turn: one for each conversation that wrote to it, at its start or
 // while it ran.
@@ -89,8 +67,8 @@ func ChatAnswersFor(th protocol.Thread, turnID string, status ChatAnswerStatus, 
 		if !ok {
 			i = len(out)
 			at[src.ConversationID] = i
-			out = append(out, ChatAnswer{TurnID: turnID, ConversationID: src.ConversationID, ThreadID: th.ID, Status: status, Text: text, Reason: reason,
-				Integration: th.IntegrationBotID != "" && !th.IsCaptain})
+			out = append(out, ChatAnswer{ID: turnID + "|" + src.ConversationID, TurnID: turnID, ThreadID: th.ID, ConversationID: src.ConversationID,
+				Status: status, Text: text, Reason: reason, Integration: th.IntegrationBotID != "" && !th.IsCaptain})
 		}
 		if src.Author != "" {
 			out[i].Author = src.Author
@@ -104,57 +82,35 @@ func ChatAnswersFor(th protocol.Thread, turnID string, status ChatAnswerStatus, 
 	return out
 }
 
-// answered is what the row of an answer is found by. GitHub comments have no message to answer.
-func answered(messageIDs []string, turnID string) []string {
-	if len(messageIDs) == 0 {
-		return []string{"turn:" + turnID}
+// insertChatAnswer adds a row unless it is there, or its conversation is gone. Postgres refuses NUL characters.
+func insertChatAnswer(ctx context.Context, tx pgx.Tx, a ChatAnswer, claim time.Duration) error {
+	for _, text := range []*string{&a.Text, &a.Reason, &a.Author} {
+		*text = strings.ReplaceAll(*text, "\x00", "")
 	}
-	return messageIDs
+	content, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO chat_answers (id, turn_id, conversation_id, own, content, claim, try_at, error)
+		SELECT $1, $2, id, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), $8 FROM external_conversations WHERE id = $3
+		ON CONFLICT (id) DO NOTHING`, a.ID, a.TurnID, a.ConversationID, a.Own, content, a.Claim, claim.Seconds(), a.Error)
+	return err
 }
 
-// chatAnswerRow locks the row for messages in a conversation, or makes it. With several, one in which the
-// captain replied goes first. "" when the conversation is gone.
-func chatAnswerRow(ctx context.Context, tx pgx.Tx, conversationID string, messages []string) (id string, err error) {
-	// One at a time per conversation, so nobody makes a second row for the same message.
-	err = tx.QueryRow(ctx, `SELECT id FROM external_conversations WHERE id = $1 FOR NO KEY UPDATE`, conversationID).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	err = tx.QueryRow(ctx, `SELECT id FROM chat_answers WHERE conversation_id = $1 AND messages && $2
-		ORDER BY replies > 0 DESC, created_at DESC LIMIT 1 FOR UPDATE`, conversationID, messages).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		id = conversationID + "|" + messages[0]
-		_, err = tx.Exec(ctx, `INSERT INTO chat_answers (id, conversation_id, messages) VALUES ($1, $2, $3)`, id, conversationID, messages)
-	}
-	return id, err
+// lockTurn lets one at a time decide whether the agent's own reply or the turn's text goes to the chat.
+func lockTurn(ctx context.Context, tx pgx.Tx, turnID string) error {
+	return mapNotFound(tx.QueryRow(ctx, `SELECT id FROM turns WHERE id = $1 FOR NO KEY UPDATE`, turnID).Scan(new(string)))
 }
 
 // EndTurnWithAnswers stores how a turn ended together with what it has to say in chats, both or neither: a
-// turn that a restart cut and that goes on has said nothing yet. A message that has its answer gets no other.
+// turn that a restart cut and that goes on has said nothing yet. Storing it again adds nothing.
 func (d *DB) EndTurnWithAnswers(ctx context.Context, turnID string, status protocol.TurnStatus, errCode, errMsg string, durationMS *int64, answers []ChatAnswer) error {
-	answers = slices.SortedFunc(slices.Values(answers), func(a, b ChatAnswer) int { return cmp.Compare(a.ConversationID, b.ConversationID) })
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if _, err := updateTurnStatus(ctx, tx, turnID, status, errCode, errMsg, durationMS); err != nil {
 			return err
 		}
 		for _, a := range answers {
-			for _, text := range []*string{&a.Text, &a.Reason, &a.Author} {
-				*text = strings.ReplaceAll(*text, "\x00", "") // Postgres refuses it, and the turn could never end
-			}
-			ending, err := json.Marshal(a)
-			if err != nil {
-				return fmt.Errorf("store chat answer: %w", err)
-			}
-			messages := answered(a.MessageIDs, turnID)
-			id, err := chatAnswerRow(ctx, tx, a.ConversationID, messages)
-			if err == nil && id != "" {
-				_, err = tx.Exec(ctx, `UPDATE chat_answers SET ending = $2, messages = ARRAY(SELECT DISTINCT unnest(messages || $3)) WHERE id = $1 AND ending IS NULL`,
-					id, ending, messages)
-			}
-			if err != nil {
+			if err := insertChatAnswer(ctx, tx, a, 0); err != nil {
 				return fmt.Errorf("store chat answer: %w", err)
 			}
 		}
@@ -162,61 +118,15 @@ func (d *DB) EndTurnWithAnswers(ctx context.Context, turnID string, status proto
 	})
 }
 
-// TakeChatAnswers claims what turns ended with and what is not dealt with, each for one caller, for as long
-// as claim. A caller that stops before it is done loses the claim, and the next one goes on after what is
-// sent. An ending waits while a reply of the captain's own is being sent.
-func (d *DB) TakeChatAnswers(ctx context.Context, claim time.Duration, limit int) ([]ChatAnswer, error) {
-	rows, err := d.pool.Query(ctx, `
-		WITH due AS (
-			SELECT id FROM chat_answers WHERE ending IS NOT NULL AND settled_at IS NULL AND try_at <= clock_timestamp()
-			ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED
-		)
-		UPDATE chat_answers a SET holder = 'ending', claim = a.claim + 1, tries = a.tries + 1, try_at = clock_timestamp() + make_interval(secs => $1)
-		FROM due WHERE a.id = due.id
-		RETURNING a.id, a.conversation_id, a.ending, a.reply_error, a.parts, a.claim, a.tries`, claim.Seconds(), limit)
-	if err != nil {
-		return nil, fmt.Errorf("take chat answers: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (a ChatAnswer, err error) {
-		var ending []byte
-		if err := row.Scan(&a.ID, &a.ConversationID, &ending, &a.ReplyError, &a.Parts, &a.Claim, &a.Tries); err != nil {
-			return a, err
-		}
-		return a, json.Unmarshal(ending, &a)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("take chat answers: %w", err)
-	}
-	return out, nil
-}
-
-// BeginChatReply claims the row of a message for a reply of the captain's own. It goes before the ending of
-// the turn, unless that is being sent right now (ErrChatBusy: wait). After a reply that is not complete it
-// goes on with that one: what is in the chat stays, the rest follows.
-func (d *DB) BeginChatReply(ctx context.Context, a ChatAnswer, contentKey string, claim time.Duration) (ChatAnswer, error) {
-	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) (err error) {
-		if a.ID, err = chatAnswerRow(ctx, tx, a.ConversationID, answered(a.MessageIDs, a.TurnID)); err != nil {
+// BeginChatReply stores that the agent sends a reply of its own. From now on, what its turn ends with is
+// not sent to that conversation.
+func (d *DB) BeginChatReply(ctx context.Context, a ChatAnswer, claim time.Duration) (ChatAnswer, error) {
+	a.ID, a.Own, a.Claim, a.Error = uuid.NewString(), true, 1, "the server stopped while it was being sent"
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := lockTurn(ctx, tx, a.TurnID); err != nil {
 			return err
 		}
-		if a.ID == "" {
-			return ErrNotFound
-		}
-		var holder string
-		if err := tx.QueryRow(ctx, `SELECT CASE WHEN try_at > clock_timestamp() THEN holder ELSE '' END FROM chat_answers WHERE id = $1`, a.ID).Scan(&holder); err != nil {
-			return err
-		}
-		switch holder {
-		case contentKey:
-			return ErrChatReplyRunning
-		case "", "ending":
-		default:
-			return ErrChatBusy
-		}
-		return tx.QueryRow(ctx, `UPDATE chat_answers SET holder = $2, claim = claim + 1,
-				tries = tries - CASE WHEN holder = 'ending' AND try_at > clock_timestamp() THEN 1 ELSE 0 END, -- it was not tried
-				try_at = clock_timestamp() + make_interval(secs => $3),
-				replies = replies + CASE WHEN reply_error = '' THEN 1 ELSE 0 END, reply_error = 'the server stopped while it was being sent'
-			WHERE id = $1 RETURNING replies, parts, claim`, a.ID, contentKey, claim.Seconds()).Scan(&a.Reply, &a.Parts, &a.Claim)
+		return insertChatAnswer(ctx, tx, a, claim)
 	})
 	if err != nil {
 		return a, fmt.Errorf("begin chat reply: %w", err)
@@ -224,39 +134,103 @@ func (d *DB) BeginChatReply(ctx context.Context, a ChatAnswer, contentKey string
 	return a, nil
 }
 
-// EndChatReply gives the row back after a reply of the captain's own. With a failure the reply stays open.
-func (d *DB) EndChatReply(ctx context.Context, a ChatAnswer, failure string) error {
-	if _, err := d.pool.Exec(ctx, `UPDATE chat_answers SET holder = '', try_at = clock_timestamp(), reply_error = $3 WHERE id = $1 AND claim = $2`,
-		a.ID, a.Claim, failure); err != nil {
-		return fmt.Errorf("end chat reply: %w", err)
+// RetryChatReply claims a stored reply again. ErrNotFound: the conversation has none with this id whose
+// messages are stored.
+func (d *DB) RetryChatReply(ctx context.Context, conversationID, id string, claim time.Duration) (ChatAnswer, error) {
+	rows, err := d.pool.Query(ctx, `UPDATE chat_answers a SET claim = a.claim + 1, try_at = clock_timestamp() + make_interval(secs => $3),
+			settled_at = CASE WHEN a.error = '' THEN a.settled_at END
+		FROM turns t WHERE t.id = a.turn_id AND a.id = $1 AND a.conversation_id = $2 AND a.own AND a.messages IS NOT NULL
+			AND (a.settled_at IS NOT NULL OR a.try_at <= clock_timestamp())
+		RETURNING `+chatAnswerColumns, id, conversationID, claim.Seconds())
+	if err != nil {
+		return ChatAnswer{}, fmt.Errorf("retry chat reply: %w", err)
 	}
-	return nil
+	a, err := pgx.CollectExactlyOneRow(rows, scanChatAnswer)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = mapNotFound(d.pool.QueryRow(ctx, `SELECT id FROM chat_answers WHERE id = $1 AND conversation_id = $2 AND own
+			AND settled_at IS NULL AND try_at > clock_timestamp()`, id, conversationID).Scan(new(string)))
+		if err == nil {
+			err = ErrChatReplyRunning
+		}
+	}
+	if err != nil {
+		return ChatAnswer{}, fmt.Errorf("retry chat reply: %w", err)
+	}
+	return a, nil
 }
 
-// KeepChatAnswer extends the claim before a message is sent. False: somebody else has the row by now, and
-// nothing more may be sent.
+const chatAnswerColumns = `a.id, a.turn_id, t.thread_id, a.conversation_id, a.own, a.content, a.messages, a.sent, a.claim, a.tries, a.error,
+	NOT a.own AND EXISTS (SELECT 1 FROM chat_answers o WHERE o.own AND o.turn_id = a.turn_id AND o.conversation_id = a.conversation_id)`
+
+func scanChatAnswer(row pgx.CollectableRow) (a ChatAnswer, err error) {
+	var content []byte
+	if err := row.Scan(&a.ID, &a.TurnID, &a.ThreadID, &a.ConversationID, &a.Own, &content, &a.Messages, &a.Sent, &a.Claim, &a.Tries, &a.Error, &a.Replied); err != nil {
+		return a, err
+	}
+	return a, json.Unmarshal(content, &a)
+}
+
+// TakeChatAnswers claims what is left to do, each for one caller, for as long as claim: what turns ended
+// with, and replies of the agent's own that are not complete although their turn is over. A caller that
+// stops before it is done loses the claim, and the next one goes on.
+func (d *DB) TakeChatAnswers(ctx context.Context, claim time.Duration, limit int) ([]ChatAnswer, error) {
+	rows, err := d.pool.Query(ctx, `
+		WITH due AS (
+			SELECT c.id FROM chat_answers c JOIN turns ct ON ct.id = c.turn_id
+			WHERE c.settled_at IS NULL AND c.try_at <= clock_timestamp() AND (NOT c.own OR ct.status NOT IN ('queued', 'running'))
+			ORDER BY c.created_at LIMIT $2 FOR UPDATE OF c SKIP LOCKED
+		)
+		UPDATE chat_answers a SET claim = a.claim + 1, tries = a.tries + 1, try_at = clock_timestamp() + make_interval(secs => $1)
+		FROM due, turns t WHERE a.id = due.id AND t.id = a.turn_id
+		RETURNING `+chatAnswerColumns, claim.Seconds(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("take chat answers: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, scanChatAnswer)
+	if err != nil {
+		return nil, fmt.Errorf("take chat answers: %w", err)
+	}
+	return out, nil
+}
+
+// SaveChatMessages stores the messages of an answer before the first one goes out. False: nothing may be
+// sent, because somebody else has the answer by now, or the agent has begun a reply of its own.
+func (d *DB) SaveChatMessages(ctx context.Context, a ChatAnswer, messages []string) (mine bool, err error) {
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := lockTurn(ctx, tx, a.TurnID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE chat_answers a SET messages = $3 WHERE a.id = $1 AND a.claim = $2 AND a.messages IS NULL AND (a.own OR NOT EXISTS (
+			SELECT 1 FROM chat_answers o WHERE o.own AND o.turn_id = a.turn_id AND o.conversation_id = a.conversation_id))`, a.ID, a.Claim, messages)
+		mine = err == nil && tag.RowsAffected() == 1
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("store chat messages: %w", err)
+	}
+	return mine, nil
+}
+
+// KeepChatAnswer extends the claim. False: somebody else has the answer by now, and nothing may be sent.
 func (d *DB) KeepChatAnswer(ctx context.Context, a ChatAnswer, claim time.Duration) (bool, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE chat_answers SET holder = CASE holder WHEN 'ending' THEN 'ending-sending' ELSE holder END,
-			try_at = GREATEST(try_at, clock_timestamp() + make_interval(secs => $3))
-		WHERE id = $1 AND claim = $2 AND holder <> ''`, a.ID, a.Claim, claim.Seconds())
+	tag, err := d.pool.Exec(ctx, `UPDATE chat_answers SET try_at = clock_timestamp() + make_interval(secs => $3) WHERE id = $1 AND claim = $2`, a.ID, a.Claim, claim.Seconds())
 	if err != nil {
 		return false, fmt.Errorf("keep chat answer: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
 }
 
-// ChatPartSent notes a message that is in the chat.
-func (d *DB) ChatPartSent(ctx context.Context, id, entry string) error {
-	if _, err := d.pool.Exec(ctx, `UPDATE chat_answers SET parts = array_append(parts, $2) WHERE id = $1`, id, entry); err != nil {
+// ChatMessagesSent notes that the first n messages are in the chat. Noting it again changes nothing.
+func (d *DB) ChatMessagesSent(ctx context.Context, id string, n int) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE chat_answers SET sent = GREATEST(sent, $2) WHERE id = $1`, id, n); err != nil {
 		return fmt.Errorf("note a sent chat message: %w", err)
 	}
 	return nil
 }
 
-// SettleChatAnswer ends the ending of a turn: it is in the chat, or, with failure, it never will be.
+// SettleChatAnswer ends a delivery: it is complete, or, with failure, the thread says that it is not.
 func (d *DB) SettleChatAnswer(ctx context.Context, a ChatAnswer, failure string) error {
-	if _, err := d.pool.Exec(ctx, `UPDATE chat_answers SET holder = '', settled_at = clock_timestamp(), error = $3 WHERE id = $1 AND claim = $2`,
-		a.ID, a.Claim, failure); err != nil {
+	if _, err := d.pool.Exec(ctx, `UPDATE chat_answers SET settled_at = clock_timestamp(), error = $3 WHERE id = $1 AND claim = $2`, a.ID, a.Claim, failure); err != nil {
 		return fmt.Errorf("settle chat answer: %w", err)
 	}
 	return nil
@@ -264,16 +238,16 @@ func (d *DB) SettleChatAnswer(ctx context.Context, a ChatAnswer, failure string)
 
 // ReleaseChatAnswer gives the claim back after a failure: the next try is after the wait.
 func (d *DB) ReleaseChatAnswer(ctx context.Context, a ChatAnswer, wait time.Duration, failure string) error {
-	if _, err := d.pool.Exec(ctx, `UPDATE chat_answers SET holder = '', try_at = clock_timestamp() + make_interval(secs => $3), error = $4 WHERE id = $1 AND claim = $2`,
+	if _, err := d.pool.Exec(ctx, `UPDATE chat_answers SET try_at = clock_timestamp() + make_interval(secs => $3), error = $4 WHERE id = $1 AND claim = $2`,
 		a.ID, a.Claim, wait.Seconds(), failure); err != nil {
 		return fmt.Errorf("release chat answer: %w", err)
 	}
 	return nil
 }
 
-// PruneChatAnswers removes rows older than maxAge.
+// PruneChatAnswers removes deliveries that ended longer than maxAge ago, never one that is still open.
 func (d *DB) PruneChatAnswers(ctx context.Context, maxAge time.Duration) error {
-	_, err := d.pool.Exec(ctx, `DELETE FROM chat_answers WHERE created_at < clock_timestamp() - make_interval(secs => $1)`, maxAge.Seconds())
+	_, err := d.pool.Exec(ctx, `DELETE FROM chat_answers WHERE settled_at < clock_timestamp() - make_interval(secs => $1)`, maxAge.Seconds())
 	return err
 }
 

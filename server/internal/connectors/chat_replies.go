@@ -76,42 +76,20 @@ func (m *Manager) clearChatTyping(ctx context.Context, p ChatProvider, c protoco
 	}
 }
 
-func (m *Manager) replyChat(ctx context.Context, p ChatProvider, c protocol.Connector, conv protocol.ExternalConversation, in ReplyInput, progress *ReplyProgress) (protocol.ConnectorReplyResult, error) {
+// chatReplyRequest is what a provider gets for a reply to conv.
+func chatReplyRequest(p ChatProvider, conv protocol.ExternalConversation, in ReplyInput) ChatReplyRequest {
 	kind := ChatKind(p.ConversationKind(conv))
 	if kind == "" {
 		kind = ChatKindGroup
 	}
-	replyMsgID := firstNonEmpty(strings.TrimSpace(in.ReplyToMessageID), conv.Meta.ReplyToMessageID)
-	target := ChatReplyTarget{
+	return ChatReplyRequest{Text: in.Text, Files: in.Files, Target: ChatReplyTarget{
 		ChatID:           conv.Meta.ChatID,
 		ChatKind:         kind,
 		ChatType:         conv.Meta.ChatType,
-		ReplyToMessageID: replyMsgID,
+		ReplyToMessageID: firstNonEmpty(strings.TrimSpace(in.ReplyToMessageID), conv.Meta.ReplyToMessageID),
 		RootMessageID:    conv.Meta.RootMessageID,
 		ThreadID:         conv.Meta.ThreadID,
-	}
-	m.clearChatTypingForMessage(ctx, p, c, conv, replyMsgID)
-	res, err := p.Reply(ctx, c, ChatReplyRequest{
-		Target: target,
-		Text:   in.Text,
-		Files:  in.Files,
-
-		Progress: progress,
-	})
-	for _, id := range res.ExternalIDs {
-		if id != "" {
-			_, _ = m.deps.Store.MarkConnectorMessage(ctx, c.ID, p.ExternalMessageID(id))
-		}
-	}
-	out := protocol.ConnectorReplyResult{
-		ExternalMessageID: res.ExternalMessageID,
-		ExternalIDs:       res.ExternalIDs,
-		URL:               res.URL,
-	}
-	if out.ExternalMessageID == "" && len(out.ExternalIDs) > 0 {
-		out.ExternalMessageID = out.ExternalIDs[len(out.ExternalIDs)-1]
-	}
-	return out, err
+	}}
 }
 
 // NotifyMessagesDropped clears typing reactions left on queued or setup-buffered connector
@@ -164,11 +142,8 @@ func (m *Manager) NotifyMessagesDropped(th protocol.Thread, sources []*protocol.
 				author := cleanProviderName(p, src.Author)
 				m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "the group")+" could not start a turn: "+reason)
 			}
-			if _, rerr := m.replyChat(ctx, p, c, conv, ReplyInput{Text: chatTurnFailedText, ReplyToMessageID: targetMsgID}, nil); rerr != nil {
+			if _, rerr := m.sendReply(ctx, c, conv, ReplyInput{Text: chatTurnFailedText, ReplyToMessageID: targetMsgID}, "connector", nil); rerr != nil {
 				m.log.Printf("connector %s: tell chat its message was dropped: %v", c.ID, rerr)
-			} else {
-				m.logMessage(ctx, protocol.ConversationMessage{ConversationID: conv.ID, Direction: "out", SenderKind: "connector", Text: chatTurnFailedText})
-				m.broadcast(c.ID, "")
 			}
 			continue
 		}
