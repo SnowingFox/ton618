@@ -3,7 +3,6 @@ import { beforeEach, describe, it } from "node:test";
 import type { TurnAttachment } from "../protocol/targets";
 import {
   NEW_THREAD_DRAFT_KEY,
-  mergeRestoredDraft,
   newThreadDraftKey,
   useComposerStore,
 } from "./composer-store";
@@ -116,10 +115,15 @@ describe("restoreDraft", () => {
   });
 
   it("never duplicates text already in the composer", () => {
-    assert.equal(mergeRestoredDraft("hello", ""), "hello");
-    assert.equal(mergeRestoredDraft("hello", "hello"), "hello");
-    assert.equal(mergeRestoredDraft("hello", "hello\n\nmore"), "hello\n\nmore");
-    assert.equal(mergeRestoredDraft("", "kept"), "kept");
+    const restored = (text: string, current: string) => {
+      useComposerStore.getState().setDraft("t1", current);
+      useComposerStore.getState().restoreDraft("t1", text);
+      return useComposerStore.getState().draftsByThread.t1;
+    };
+    assert.equal(restored("hello", ""), "hello");
+    assert.equal(restored("hello", "hello"), "hello");
+    assert.equal(restored("hello", "hello\n\nmore"), "hello\n\nmore");
+    assert.equal(restored("", "kept"), "kept");
   });
 });
 

@@ -164,6 +164,7 @@ describe("crew pane send (TON-349 H2)", () => {
       const { get, root } = mount(thread, { thread, turns: [], blocks: [], latestSeq: 1, liveActive: false }, true);
       try {
         nextTurnError = err;
+        useComposerStore.getState().setDraft(thread.id, "/plan Assess the change");
         const first = resolveComposerSubmitAction({ value: "/plan Assess the change", isStreaming: false, hasAttachments: false });
         if (first.type !== "submit") throw new Error("expected submit");
         flushSync(() => get().handleSubmit(first.text, { planMode: first.planMode, skills: first.skills }));
@@ -189,7 +190,7 @@ describe("crew pane send (TON-349 H2)", () => {
   }
 
   // v3 H2: a pane that closed before the refusal still gets its draft back as `/plan …`, and the
-  // optimistic turn is dropped (the restore lives in the mutation hook, not the pane).
+  // optimistic turn is dropped (`onAnswer` does not depend on the pane).
   test("a plan refused after the pane closed restores '/plan …' and drops the optimistic turn", async () => {
     const thread = crewThread();
     let releaseTurn: (() => void) | null = null;
@@ -202,6 +203,7 @@ describe("crew pane send (TON-349 H2)", () => {
       return json({});
     }) as typeof fetch;
     const { get, root } = mount(thread, { thread, turns: [], blocks: [], latestSeq: 1, liveActive: false }, true);
+    useComposerStore.getState().setDraft(thread.id, "/plan Assess the change");
     const action = resolveComposerSubmitAction({ value: "/plan Assess the change", isStreaming: false, hasAttachments: false });
     if (action.type !== "submit") throw new Error("expected submit");
     flushSync(() => get().handleSubmit(action.text, { planMode: action.planMode, skills: action.skills }));

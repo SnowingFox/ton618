@@ -59,7 +59,6 @@ import {
 import {
   DEFAULT_THREAD_WINDOW_TURNS,
 } from "./threads";
-import { restoreRefusedPlanSend } from "./plan-send-restore";
 import {
   seedThreadDetailReactions,
 } from "./reactions";
@@ -79,10 +78,6 @@ export function useSendTurn() {
        * sent it unmounted (callbacks passed to `mutate` do not).
        */
       localSendId?: string;
-      /** Client only: the optimistic turn to drop if a plan request is refused (H2). */
-      optimisticId?: string;
-      /** Client only: the person's exact draft, restored verbatim if a plan is refused (v4 H2). */
-      composerText?: string;
     },
     { senderId: string | undefined }
   >({
@@ -102,14 +97,7 @@ export function useSendTurn() {
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
     },
-    onError: (err, { threadId, input, localSendId, optimisticId, composerText }) => {
-      // A refused plan request goes back exactly as typed, with its quote, mounted or not (H2/M12).
-      if (input.planMode) {
-        restoreRefusedPlanSend({
-          threadId, prompt: input.message, composerText, attachments: input.attachments, replyTo: input.replyTo,
-          replyToRejected: (err as { code?: string }).code === "invalid_reply_to", optimisticId: optimisticId ?? localSendId,
-        });
-      }
+    onError: (err, { localSendId }) => {
       if (!localSendId) return;
       // A 409 is handed to /steer as the same send by the view (TON-355 L5). If the view is gone,
       // nothing converts it: release it shortly after, unless it was converted meanwhile.

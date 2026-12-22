@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronDown, ChevronRight, Cloud, GitBranch, Laptop } from "lucide-react";
 import {
+  messageOf,
   newThreadDraftKey,
   useBootstrap,
   useCloudConfig,
@@ -10,6 +11,7 @@ import {
   useProjects,
   useTargets,
   useWorkspaceStore,
+  withoutSent,
   type ExecutionTarget,
   type Project,
 } from "@ton618/core";
@@ -27,10 +29,14 @@ import {
   Kbd,
   ModelName,
   Skeleton,
+  Textarea,
   cn,
   toast,
 } from "@ton618/ui";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
+import { PastedCards } from "../composer/pasted-card";
+import { usePastedDraft } from "../composer/use-pasted-draft";
+import { useStableCallback } from "../composer/use-stable-callback";
 import { getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
 import { findModelEntry, isModelSelectable, pickCompatibleModel } from "../model-picker/model-compat";
 import { useNavigation } from "../navigation";
@@ -113,9 +119,12 @@ function NewThreadPaletteBody({
 
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const draftKey = newThreadDraftKey(activeWorkspaceId || bootstrapQuery.data?.workspace?.id);
-  const draft = useComposerStore((s) => s.draftsByThread[draftKey] ?? "");
-  const setDraft = useComposerStore((s) => s.setDraft);
-  const clearDraft = useComposerStore((s) => s.clearDraft);
+  const { draft, typed, cards, edit, setTyped, ...pasted } = usePastedDraft(draftKey);
+  const inputRef = React.useRef<HTMLTextAreaElement>(null);
+  const showAsText = useStableCallback((id: string) => {
+    pasted.showAsText(id);
+    inputRef.current?.focus();
+  });
   const harness = useComposerStore((s) => s.harness);
   const modelKey = useComposerStore((s) => s.modelKey);
   const routeId = useComposerStore((s) => s.routeId);
@@ -177,8 +186,8 @@ function NewThreadPaletteBody({
   };
 
   const start = async () => {
-    const text = draft.trim();
-    if (!text || createThread.isPending || (cloudLoading && !explicitDevice)) return;
+    const { text } = messageOf(draft);
+    if (!text || !pasted.checkComplete() || createThread.isPending || (cloudLoading && !explicitDevice)) return;
     const resolved = model;
     if (resolved && (resolved.key !== modelKey || resolved.routeId !== routeId)) {
       setModel(resolved.key, resolved.routeId);
@@ -200,7 +209,8 @@ function NewThreadPaletteBody({
         permissionMode,
         initialMessage: text,
       });
-      clearDraft(draftKey);
+      // What was written while it was created stays.
+      edit((now) => withoutSent(now, draft));
       onClose();
       nav.push(`/threads/${thread.id}`);
     } catch (err) {
@@ -240,11 +250,18 @@ function NewThreadPaletteBody({
         <span className="text-foreground">New thread</span>
       </div>
 
-      <textarea
+      <div className="flex flex-wrap items-center gap-2 px-4 pt-3 empty:hidden">
+        <PastedCards cards={cards} onShowAsText={showAsText} onRemove={pasted.removeCard} />
+      </div>
+
+      <Textarea
+        ref={inputRef}
         autoFocus
-        value={draft}
-        onChange={(e) => setDraft(draftKey, e.target.value)}
+        value={typed}
+        onChange={(e) => setTyped(e.target.value, e.target.selectionStart)}
+        onPaste={pasted.onPaste}
         onKeyDown={(e) => {
+          pasted.onKeyDown(e);
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void start();
@@ -253,7 +270,7 @@ function NewThreadPaletteBody({
         placeholder="Ask anything"
         aria-label="Message"
         rows={4}
-        className="min-h-28 w-full flex-1 resize-none bg-transparent px-4 py-3 text-label text-foreground outline-none placeholder:text-muted-foreground-2 max-sm:min-h-40"
+        className="block field-sizing-fixed min-h-28 w-full flex-1 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-label text-foreground shadow-none outline-none placeholder:text-muted-foreground-2 focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 max-sm:min-h-40"
       />
 
       {/* Where it runs: machine, branch, model. */}

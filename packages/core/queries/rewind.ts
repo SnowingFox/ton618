@@ -16,8 +16,8 @@ export function rewoundDraftText(result: Pick<RewindTurnResult, "userMessage" | 
     return `/outcomes new ${text.replace(OUTCOME_KICKOFF_RE, "").trim()}`;
   }
   if (!result.planMode || PLAN_TOKEN_RE.test(text)) return text;
-  const body = text.trimStart();
-  return body ? `/plan ${body}` : "/plan ";
+  // An indented first line goes on a line of its own, so that it stays indented.
+  return `/plan${text.trim() && /^\s/.test(text) ? "\n" : " "}${text}`;
 }
 
 /**

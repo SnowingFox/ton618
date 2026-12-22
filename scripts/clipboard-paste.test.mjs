@@ -1,0 +1,354 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { hasChromium } from "./chat-motion-browser.mjs";
+import { LINE, LOG, launchPasteBrowser, until } from "./clipboard-paste-browser.mjs";
+
+// TON-220 in a real browser: the real composer, send hooks, queue and new-thread palette with real
+// paste events. HTTP is mocked, and the clipboard is the headless browser's own.
+
+const P = "    head\nline2\n\nline4\nline5";
+const Q = "another\nb\nc\nd\ne";
+const HUGE = "x".repeat(1_200_000);
+
+let app;
+beforeAll(async () => {
+  app = await launchPasteBrowser();
+}, 60_000);
+afterAll(async () => {
+  await app?.close();
+});
+
+const onPage = (body, options) => async () => {
+  const t = await app.open(options);
+  try {
+    await body(t);
+  } finally {
+    await t.context.close();
+  }
+};
+const settle = () => Bun.sleep(250);
+const card = (t, name) => t.page.getByRole("button", { name });
+
+describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => {
+  test("become cards; the message is what the composer shows, in its order", onPage(async (t) => {
+    await t.paste(t.box, "two\nlines");
+    expect(await t.box.inputValue()).toBe("two\nlines");
+    await t.box.fill("Why does this fail?");
+    await t.paste(t.box, LINE);
+    await t.paste(t.box, P);
+    expect(await t.box.inputValue()).toBe("Why does this fail?");
+    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard (1 line)\n18 KB", "Clipboard (5 lines)\n27 B"]);
+    await t.send();
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0].message).toBe(`Why does this fail?\n\n${LINE}\n\n${P}`);
+    expect([await t.box.inputValue(), await t.chips.count()]).toEqual(["", 0]);
+    expect(t.seen.filter((s) => s.includes("line4") || s.includes("xxxx"))).toEqual([]);
+
+    // Typed after the paste, right where the card sits: in front of it, so a command still works.
+    await t.paste(t.box, P);
+    await t.page.keyboard.type("/plan fix this");
+    await t.send();
+    await until(() => t.posts.turns.length === 2);
+    expect(t.posts.turns[1]).toMatchObject({ planMode: true, message: `fix this\n\n${P}` });
+
+    // Pasted in front of a typed command, or right behind it: the command still counts.
+    for (const at of [0, 5]) {
+      await t.box.fill(at ? "/plan" : "/plan fix");
+      await t.box.evaluate((el, pos) => el.setSelectionRange(pos, pos), at);
+      await t.paste(t.box, P);
+      // The first Enter on a bare `/plan` picks it from the menu.
+      if (at) {
+        await t.page.keyboard.press("Enter");
+        // The menu puts the caret behind it on the next frame.
+        await until(() => t.box.evaluate((el) => el.selectionStart === 6));
+      }
+      await t.send();
+      await until(() => t.posts.turns.length === 3);
+      expect(t.posts.turns.pop()).toMatchObject({ planMode: true, message: at ? P : `${P}\n\nfix` });
+    }
+
+    // Shown as text, a paste in front of a command goes behind it as well.
+    await t.box.fill("/plan fix");
+    await t.box.evaluate((el) => el.setSelectionRange(0, 0));
+    await t.paste(t.box, P);
+    await card(t, /Clipboard \(5 lines\).*B$/).click();
+    await card(t, "Insert as text").click();
+    await until(async () => (await t.box.inputValue()) === `/plan\n\n${P}\n\nfix`);
+    // Focus and caret follow on the next frame.
+    await until(() => t.box.evaluate((el) => document.activeElement === el && el.selectionStart === el.value.length));
+
+    // Pasted in the middle of the text: there it stays.
+    await t.box.fill("Compare\n\nwith the last run");
+    await t.box.evaluate((el) => el.setSelectionRange(7, 7));
+    await t.paste(t.box, P);
+    await t.send();
+    await until(() => t.posts.turns.length === 3);
+    expect(t.posts.turns[2].message).toBe(`Compare\n\n${P}\n\nwith the last run`);
+  }), 20_000);
+
+  test("preview, put back as text, remove, and send a card alone", onPage(async (t) => {
+    await t.paste(t.box, LOG);
+    await t.paste(t.box, LINE);
+    await card(t, /Clipboard \(48 lines\).*KB/).click();
+    const preview = t.page.locator('[data-slot="pasted-preview"]').first();
+    expect(await preview.locator("pre").innerText()).toBe(LOG);
+    await card(t, "Insert as text").click();
+    await until(async () => (await t.box.inputValue()) === LOG);
+    await until(() => t.box.evaluate((el) => document.activeElement === el));
+    await card(t, "Remove Clipboard (1 line)").click();
+    expect(await t.chips.count()).toBe(0);
+    await t.box.fill("");
+    await t.paste(t.box, `\n \n${P}\n`);
+    await card(t, "Send message").click();
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0].message).toBe(P);
+  }), 20_000);
+
+  test("stay text over a selection, with a command, with mentions, and with Shift", onPage(async (t) => {
+    await t.box.focus();
+    await t.page.keyboard.type("old draft");
+    await t.page.keyboard.press("ControlOrMeta+A");
+    await t.paste(t.box, P);
+    expect(await t.box.inputValue()).toBe(P);
+    await t.page.keyboard.press("ControlOrMeta+Z");
+    expect(await t.box.inputValue()).toBe("old draft");
+    for (const text of [`/plan Fix it\n${P}`, `Ask @\u2007ton618\n${P}`]) {
+      await t.box.fill("");
+      await t.paste(t.box, text);
+      expect(await t.box.inputValue()).toBe(text);
+    }
+    // Headless Chromium runs no paste command for this shortcut, so both events are sent here.
+    const prevented = await t.box.evaluate((el, text) => {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "V", code: "KeyV", metaKey: true, shiftKey: true, bubbles: true }));
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, P);
+    expect([prevented, await t.chips.count()]).toEqual([false, 0]);
+  }), 20_000);
+
+  test("a skill or a mention beside or inside a card goes along; Escape keeps the quote", onPage(async (t) => {
+    await until(() => t.seen.some((s) => s.includes("/skills")));
+    await t.page.evaluate(() => window.pasteFixture.mention());
+    await t.box.press("ControlOrMeta+End");
+    await t.paste(t.box, `Use /paper for this\n${P}`);
+    await t.page.evaluate(() => window.pasteFixture.quote());
+    await t.box.focus();
+    await t.page.keyboard.press("Escape");
+    await t.send();
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0].message).toBe(`ask @captain:ton618 about this\n\nUse /paper for this\n${P}`);
+    expect(t.posts.turns[0].attachments.map((a) => a.id).sort()).toEqual(["captain:c1", "skill:paper"]);
+    expect(t.posts.turns[0].replyTo.turnId).toBe("turn-0");
+  }), 20_000);
+
+  test("a draft survives a reload; one too large to store refuses to be sent short", onPage(async (a) => {
+    await a.box.fill("/plan fix");
+    await a.paste(a.box, P);
+    await a.reload();
+    expect([await a.box.inputValue(), await a.chips.count()]).toEqual(["/plan fix", 1]);
+
+    await a.box.fill("summarize this");
+    await a.paste(a.box, HUGE);
+    expect(await a.chips.last().innerText()).toBe("Clipboard (1 line)\n1.1 MB · Lost on reload");
+    // Another tab and a reload say what is missing, and nothing they do changes this tab.
+    const b = await a.tab();
+    expect(await b.box.inputValue()).toBe("summarize this");
+    expect(await b.chips.allInnerTexts()).toEqual(["Clipboard (5 lines)\n27 B", "Clipboard\nNot kept. Paste it again"]);
+    await b.send();
+    await b.page.getByText("A pasted text was not kept").waitFor();
+    expect(a.posts.turns).toEqual([]);
+    await b.paste(b.box, HUGE);
+    await b.send();
+    await until(() => a.posts.turns.length === 1);
+    expect(a.posts.turns[0].message).toBe(`summarize this\n\n${P}\n\n${HUGE}`);
+    expect(await a.chips.count()).toBe(2);
+    await a.send();
+    await until(() => a.posts.turns.length === 2);
+    expect(a.posts.turns[1].message === a.posts.turns[0].message).toBe(true);
+  }), 25_000);
+
+  test("the new-thread palette takes a paste, and keeps what is written while it starts", onPage(async (t) => {
+    const palette = t.page.locator('[data-slot="new-thread-palette"]');
+    const input = palette.locator("textarea");
+    const cards = palette.locator('[data-slot="pasted-card"]');
+    const release = t.hold("threads");
+    await t.page.evaluate(() => window.pasteFixture.openPalette());
+    await input.fill("first");
+    await t.paste(input, P);
+    await t.page.keyboard.press("Enter");
+    await until(() => t.posts.threads.length === 1);
+    await t.page.keyboard.type(" and more");
+    await t.paste(input, Q);
+    expect(await cards.count()).toBe(2);
+    release();
+    await palette.waitFor({ state: "detached" });
+    await t.page.evaluate(() => window.pasteFixture.openPalette());
+    expect([await input.inputValue(), await cards.count()]).toEqual(["and more", 1]);
+    await t.page.keyboard.press("Enter");
+    await until(() => t.posts.threads.length === 2);
+    expect(t.posts.threads.map((x) => x.initialMessage)).toEqual([`first\n\n${P}`, `and more\n\n${Q}`]);
+  }), 20_000);
+
+  test("text typed in front of a card goes in front of it, also when it begins like what follows", onPage(async (t) => {
+    await t.box.fill("what is it");
+    await t.box.evaluate((el) => el.setSelectionRange(0, 0));
+    await t.paste(t.box, P);
+    await t.page.keyboard.type("why ");
+    await t.send();
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0].message).toBe(`why\n\n${P}\n\nwhat is it`);
+  }), 20_000);
+
+  test("390px: card and preview stay on screen, at the height of the file cards", onPage(async (t) => {
+    await t.paste(t.box, LINE);
+    await t.paste(t.box, LOG);
+    for (const chip of await t.chips.all()) {
+      const box = await chip.boundingBox();
+      expect(box.height).toBe(56);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+    }
+    await card(t, /Clipboard \(1 line\).*KB/).click();
+    const preview = await t.page.locator('[data-slot="pasted-preview"]').first().boundingBox();
+    expect(preview.x).toBeGreaterThanOrEqual(0);
+    expect(preview.x + preview.width).toBeLessThanOrEqual(390);
+    expect(preview.y).toBeGreaterThanOrEqual(0);
+    expect(await t.page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  }, { width: 390, height: 844 }), 20_000);
+});
+
+describe.skipIf(!hasChromium())("a message with a large paste that comes back (TON-220)", () => {
+  for (const [label, text, kind] of [
+    ["a message", "check", "turns"],
+    ["a refused /plan", "/plan check", "turns"],
+    ["a /side question", "/side check", "side-threads"],
+  ]) {
+    test(`${label} is in its draft again, also after the view closed`, onPage(async (t) => {
+      const release = t.hold(kind, 409, kind === "turns" ? "plan_needs_idle" : "unavailable");
+      await t.box.fill(text);
+      await t.paste(t.box, P);
+      await t.send();
+      await until(() => t.posts[kind].length === 1);
+      await t.show({ threadId: "th-2" });
+      release();
+      await settle();
+      expect([await t.box.inputValue(), await t.chips.count()]).toEqual(["", 0]);
+      await t.show({ threadId: "th-1" });
+      expect([await t.box.inputValue(), await t.chips.count()]).toEqual([text, 1]);
+      await t.send();
+      await until(() => t.posts[kind].length === 2);
+      expect(t.posts[kind][1].message).toBe(t.posts[kind][0].message);
+    }), 20_000);
+  }
+
+  test("a failed /plan that waited in the queue keeps its card, trailing spaces included", onPage(async (t) => {
+    await t.show({ running: true });
+    await t.box.fill("/plan fix");
+    await t.paste(t.box, `${P}  `);
+    await t.send();
+    await until(() => t.posts.steer.length === 1);
+    expect(t.posts.steer[0].text).toBe(`fix\n\n${P}  `);
+    await card(t, "Edit queued message").click();
+    await until(async () => (await t.box.inputValue()) === "fix");
+    expect(await t.chips.count()).toBe(1);
+  }), 20_000);
+
+  test("goes in front of what was typed meanwhile, whatever its size", onPage(async (t) => {
+    for (const [n, size] of [[1, 5], [3, 100_001]]) {
+      const text = size === 5 ? P : "p".repeat(size);
+      const release = t.hold("turns", 503, "unavailable");
+      await t.box.fill("question A");
+      await t.paste(t.box, text);
+      await t.send();
+      await until(() => t.posts.turns.length === n);
+      await t.box.fill("question B");
+      await t.paste(t.box, Q);
+      release();
+      await until(async () => (await t.box.inputValue()) === "question A\n\nquestion B");
+      await t.send();
+      await until(() => t.posts.turns.length === n + 1);
+      expect(t.posts.turns[n].message === `question A\n\n${text}\n\nquestion B\n\n${Q}`).toBe(true);
+    }
+  }), 20_000);
+
+  test("nothing comes back after sign-out", onPage(async (t) => {
+    const release = t.hold("turns", 503, "unavailable");
+    await t.page.evaluate(() => window.pasteFixture.signIn("u-1"));
+    await t.box.fill("secret");
+    await t.paste(t.box, P);
+    await t.send();
+    await until(() => t.posts.turns.length === 1);
+    await t.page.evaluate(() => window.pasteFixture.signOut());
+    release();
+    await settle();
+    expect([await t.box.inputValue(), await t.chips.count()]).toEqual(["", 0]);
+    expect(await t.page.evaluate(() => JSON.stringify(localStorage).includes("secret"))).toBe(false);
+  }), 20_000);
+
+  test("queued messages: Edit, a failed Send now, and one whose text was too large to keep", onPage(async (t) => {
+    await t.page.evaluate(() => (location.hash = "running"));
+    await t.reload();
+    const edit = t.page.locator('[data-slot="steer-queue-row"]:not([data-leaving]) [data-slot="steer-edit"]:enabled');
+    for (const [question, text] of [["A", P], ["B", P]]) {
+      await t.box.fill(question);
+      await t.paste(t.box, text);
+      await t.send();
+    }
+    await until(async () => (await edit.count()) === 2);
+    await edit.last().click();
+    await until(async () => (await t.box.inputValue()) === "B");
+    await until(async () => (await edit.count()) === 1);
+    await edit.first().click();
+    await until(async () => (await t.box.inputValue()) === "A\n\nB");
+    expect(await t.chips.count()).toBe(2);
+
+    // Held here because the turn is somebody else's, sent together, failed, and sent again.
+    t.answer("steer", 409, "turn_owner_only");
+    await t.send();
+    await until(() => t.posts.steer.length === 3);
+    await settle();
+    await t.box.fill("C");
+    await t.paste(t.box, Q);
+    await t.send();
+    await until(async () => (await t.page.locator('[data-slot="steer-queue-row"]:not([data-leaving])').count()) === 2);
+    t.answer("turns", 503, "unavailable");
+    await card(t, "Send now").first().click();
+    await until(async () => (await t.box.inputValue()) === "A\n\nB\n\nC");
+    const whole = `A\n\n${P}\n\nB\n\n${P}\n\nC\n\n${Q}`;
+    expect(t.posts.turns[0].message).toBe(whole);
+    await t.send();
+    await until(() => t.posts.steer.length === 4);
+    expect(t.posts.steer[3].text).toBe(whole);
+
+    await t.box.fill("look at this");
+    await t.paste(t.box, HUGE);
+    await t.send();
+    await until(() => t.posts.steer.length === 5);
+    await until(async () => (await edit.count()) === 2);
+    await t.reload();
+    const row = t.page.locator('[data-slot="steer-queue-row"]').last();
+    await row.waitFor();
+    expect(await row.innerText()).toContain("[A pasted text of 1,200,000 characters was not kept]");
+    // The agent still gets the whole message: it must not be taken back from the server.
+    for (const [action, off] of [["edit", true], ["send-now", true], ["remove", false]]) {
+      expect([action, await row.locator(`[data-slot="steer-${action}"]`).isDisabled()]).toEqual([action, off]);
+    }
+  }), 30_000);
+
+  test("a steer refused after the person left waits in its thread", onPage(async (t) => {
+    await t.show({ running: true });
+    const release = t.hold("steer", 409, "no_active_turn");
+    await t.box.fill("check");
+    await t.paste(t.box, P);
+    await t.send();
+    await until(() => t.posts.steer.length === 1);
+    await t.show({ threadId: "th-2" });
+    release();
+    await settle();
+    await t.show({ threadId: "th-1" });
+    await card(t, "Edit queued message").click();
+    await until(async () => (await t.box.inputValue()) === "check");
+    expect([await t.chips.count(), t.posts.turns]).toEqual([1, []]);
+  }), 20_000);
+});

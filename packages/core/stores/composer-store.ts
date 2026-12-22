@@ -11,7 +11,18 @@ import {
   type TurnAttachment,
   type TurnReplyRef,
 } from "../protocol/targets";
+import {
+  MAX_STORED_DRAFT_CHARS,
+  NO_PASTED,
+  joinMessages,
+  movePasted,
+  putInFront,
+  storable,
+  type Draft,
+  type PastedPart,
+} from "./pasted-parts";
 
+export const COMPOSER_STORAGE_KEY = "ton618.composer";
 export const NEW_THREAD_DRAFT_KEY = "__new__";
 
 /**
@@ -24,24 +35,13 @@ export function newThreadDraftKey(workspaceId: string | null | undefined): strin
   return ws ? `${NEW_THREAD_DRAFT_KEY}:${ws}` : NEW_THREAD_DRAFT_KEY;
 }
 
-/**
- * Text to put back in the composer: `text` first, then whatever was already there (never
- * dropped). Restoring the same text twice does not duplicate it.
- */
-export function mergeRestoredDraft(text: string, current: string | undefined): string {
-  const restored = text.trim();
-  const existing = (current ?? "").trim();
-  if (!existing) return text;
-  if (!restored || existing === restored || existing.startsWith(`${restored}\n\n`)) {
-    return current ?? "";
-  }
-  return `${text}\n\n${existing}`;
-}
-
 export const EMPTY_ATTACHMENTS: TurnAttachment[] = [];
 
 export interface ComposerState {
+  /** The full text of every draft, pasted texts included. */
   draftsByThread: Record<string, string>;
+  /** Which parts of a draft are shown as cards (TON-220). */
+  pastedByThread: Record<string, readonly PastedPart[]>;
   attachmentsByThread: Record<string, TurnAttachment[]>;
   replyToByThread: Record<string, TurnReplyRef | null>;
   harness: HarnessId;
@@ -61,7 +61,9 @@ export interface ComposerState {
 }
 
 export interface ComposerActions {
+  /** Sets the full text. Cards whose text is still in it stay cards. */
   setDraft: (threadId: string, text: string) => void;
+  editDraft: (threadId: string, change: (draft: Draft) => Draft) => void;
   clearDraft: (threadId: string) => void;
   setReplyTo: (threadId: string, replyTo: TurnReplyRef | null) => void;
   clearReplyTo: (threadId: string) => void;
@@ -70,7 +72,12 @@ export interface ComposerActions {
    * send): its text goes before the current draft and its attachments before the current
    * ones, so nothing the user already typed is lost.
    */
-  restoreDraft: (threadId: string, text: string, attachments?: readonly TurnAttachment[]) => void;
+  restoreDraft: (
+    threadId: string,
+    text: string,
+    attachments?: readonly TurnAttachment[],
+    pasted?: readonly PastedPart[],
+  ) => void;
   /**
    * Move a draft left under the old global new-thread key into `key` (the per-workspace
    * key) when that one is still empty.
@@ -119,6 +126,7 @@ export type ComposerStore = ComposerState & ComposerActions;
 
 export const DEFAULT_COMPOSER_STATE: ComposerState = {
   draftsByThread: {},
+  pastedByThread: {},
   attachmentsByThread: {},
   replyToByThread: {},
   harness: "claude-code",
@@ -140,26 +148,55 @@ function isSameFavorite(a: FavoriteModelSlot, b: FavoriteModelSlot): boolean {
   return a.modelKey === b.modelKey && a.routeId === b.routeId;
 }
 
+type Drafts = Pick<ComposerState, "draftsByThread" | "pastedByThread">;
+
+export function draftAt(state: Drafts, threadId: string): Draft {
+  return {
+    text: state.draftsByThread[threadId] ?? "",
+    pasted: state.pastedByThread[threadId] ?? NO_PASTED,
+  };
+}
+
+function withDraft(state: Drafts, key: string, { text, pasted }: Draft): Drafts {
+  const pastedByThread = { ...state.pastedByThread };
+  if (pasted.length > 0) pastedByThread[key] = pasted;
+  else delete pastedByThread[key];
+  // The draft written last goes last: its pasted text is the first to be kept.
+  const { [key]: _before, ...others } = state.draftsByThread;
+  return { draftsByThread: { ...others, [key]: text }, pastedByThread };
+}
+
+/** The drafts as a reload finds them. */
+export function storedDrafts(state: Drafts): Drafts {
+  const keys = Object.keys(state.draftsByThread);
+  const drafts = storable(keys.map((key) => draftAt(state, key)), MAX_STORED_DRAFT_CHARS);
+  return keys.reduce<Drafts>((out, key, i) => withDraft(out, key, drafts[i]!), {
+    draftsByThread: {},
+    pastedByThread: {},
+  });
+}
+
 export const useComposerStore = create<ComposerStore>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       ...DEFAULT_COMPOSER_STATE,
 
       setDraft: (threadId, text) =>
-        set((state) => ({
-          draftsByThread: {
-            ...state.draftsByThread,
-            [threadId || NEW_THREAD_DRAFT_KEY]: text,
-          },
-        })),
+        get().editDraft(threadId, (draft) => ({ text, pasted: movePasted(draft, text) })),
+
+      editDraft: (threadId, change) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          return withDraft(state, key, change(draftAt(state, key)));
+        }),
 
       clearDraft: (threadId) =>
         set((state) => {
           const key = threadId || NEW_THREAD_DRAFT_KEY;
           if (!(key in state.draftsByThread)) return state;
-          const next = { ...state.draftsByThread };
-          delete next[key];
-          return { draftsByThread: next };
+          const { draftsByThread, pastedByThread } = withDraft(state, key, { text: "", pasted: NO_PASTED });
+          delete draftsByThread[key];
+          return { draftsByThread, pastedByThread };
         }),
 
       setReplyTo: (threadId, replyTo) =>
@@ -188,13 +225,14 @@ export const useComposerStore = create<ComposerStore>()(
           return { replyToByThread: next };
         }),
 
-      restoreDraft: (threadId, text, attachments) =>
+      restoreDraft: (threadId, text, attachments, pasted = NO_PASTED) =>
         set((state) => {
           const key = threadId || NEW_THREAD_DRAFT_KEY;
-          const nextDraft = mergeRestoredDraft(text, state.draftsByThread[key]);
-          const patch: Partial<ComposerState> = {
-            draftsByThread: { ...state.draftsByThread, [key]: nextDraft },
-          };
+          const patch: Partial<ComposerState> = withDraft(
+            state,
+            key,
+            putInFront({ text, pasted }, draftAt(state, key)),
+          );
           if (attachments && attachments.length > 0) {
             const current = state.attachmentsByThread[key] ?? [];
             const restoredIds = new Set(attachments.map((a) => a.id));
@@ -213,10 +251,11 @@ export const useComposerStore = create<ComposerStore>()(
           if (key === NEW_THREAD_DRAFT_KEY) return state;
           const legacy = state.draftsByThread[NEW_THREAD_DRAFT_KEY];
           if (legacy === undefined) return state;
-          const next = { ...state.draftsByThread };
-          delete next[NEW_THREAD_DRAFT_KEY];
-          if (!(next[key] ?? "").trim() && legacy.trim()) next[key] = legacy;
-          return { draftsByThread: next };
+          const free = !(state.draftsByThread[key] ?? "").trim() && Boolean(legacy.trim());
+          const next = free ? withDraft(state, key, draftAt(state, NEW_THREAD_DRAFT_KEY)) : state;
+          const { draftsByThread, pastedByThread } = withDraft(next, NEW_THREAD_DRAFT_KEY, { text: "", pasted: NO_PASTED });
+          delete draftsByThread[NEW_THREAD_DRAFT_KEY];
+          return { draftsByThread, pastedByThread };
         }),
 
       setHarness: (harness) => set({ harness }),
@@ -352,7 +391,7 @@ export const useComposerStore = create<ComposerStore>()(
       reset: () => set({ ...DEFAULT_COMPOSER_STATE }),
     }),
     {
-      name: "ton618.composer",
+      name: COMPOSER_STORAGE_KEY,
       version: 4,
       // v4: permission picker removed from the composer toolbar; always default to Skip permissions.
       migrate: (persisted, version) => {
@@ -364,18 +403,17 @@ export const useComposerStore = create<ComposerStore>()(
       },
       storage: createJSONStorage(() => personStorage),
       merge: (persisted, current) => {
-        const saved = (persisted ?? {}) as Partial<ComposerState>;
+        const saved = { draftsByThread: {}, pastedByThread: {}, ...(persisted as Partial<ComposerState> | undefined) };
         // Typed while the server could not say yet who this is (it was away): behind the saved draft, as typed.
-        const draftsByThread = { ...saved.draftsByThread };
-        for (const [key, text] of Object.entries(current.draftsByThread)) {
-          const before = draftsByThread[key] ?? "";
-          if (!before.trim() || before === text) draftsByThread[key] = text;
-          else if (text.trim()) draftsByThread[key] = `${before}\n\n${text}`;
-        }
-        return { ...current, ...saved, draftsByThread };
+        const drafts = Object.keys(current.draftsByThread).reduce<Drafts>((out, key) => {
+          const before = draftAt(saved, key);
+          const typed = draftAt(current, key);
+          return withDraft(out, key, before.text === typed.text ? typed : joinMessages([before, typed]));
+        }, saved);
+        return { ...current, ...saved, draftsByThread: drafts.draftsByThread, pastedByThread: drafts.pastedByThread };
       },
       partialize: (state) => ({
-        draftsByThread: state.draftsByThread,
+        ...storedDrafts(state),
         harness: state.harness,
         modelKey: state.modelKey,
         routeId: state.routeId,

@@ -1,6 +1,10 @@
 import * as React from "react";
 import { useParams } from "react-router-dom";
 import {
+  NO_PASTED,
+  mapTyped,
+  messageOf,
+  movePasted,
   useComposerStore,
   useModels,
   useThemeStore,
@@ -14,6 +18,7 @@ import {
 } from "@ton618/core";
 import { cn, toast } from "@ton618/ui";
 import {
+  clampEffort,
   findModelEntry,
   isModelCompatible,
   isModelSelectable,
@@ -38,13 +43,17 @@ import {
   resolveComposerSubmitAction,
   shouldShowComposerRunningIndicator,
   stripLeadingPlanToken,
+  type ComposerSubmitAction,
   type ComposerSubmitMeta,
 } from "./composer-logic";
 import { ComposerToolbar } from "./composer-toolbar";
 import { MentionMenu } from "./mention-menu";
 import { toDisplayText, toWireText } from "./mention-tokens";
+import { PastedCards } from "./pasted-card";
 import { SlashMenu } from "./slash-menu";
 import { useComposerMenus } from "./use-composer-menus";
+import { inOrder, usePastedDraft } from "./use-pasted-draft";
+import { useStableCallback } from "./use-stable-callback";
 
 export interface ComposerCardProps {
   /** Controlled text. Omit it and pass `draftKey` to let the card own its draft. */
@@ -60,7 +69,7 @@ export interface ComposerCardProps {
   onCancel?: () => void;
   /** While streaming, Enter / the send arrow call `onSteer ?? onSubmit`. */
   onSteer?: (text: string, meta?: ComposerSubmitMeta) => void;
-  /** Open a side chat via `/side <question>` (or `/btw`) without interrupting the main turn. */
+  /** Open a side chat via `/side <question>` (or `/btw`); it takes the draft out of the composer. */
   onSide?: (question: string) => void;
   /** `/outcomes` alone: open this captain's Outcomes (the panel tab). */
   onOpenOutcomes?: () => void;
@@ -113,24 +122,7 @@ export interface ComposerCardProps {
   className?: string;
 }
 
-/** A callback whose identity never changes but always calls the latest `fn`. */
-function useStableCallback<A extends unknown[], R>(
-  fn: (...args: A) => R,
-): (...args: A) => R {
-  const ref = React.useRef(fn);
-  React.useLayoutEffect(() => {
-    ref.current = fn;
-  });
-  return React.useCallback((...args: A) => ref.current(...args), []);
-}
-
-function clampEffort(
-  efforts: readonly EffortLevel[],
-  effort: EffortLevel,
-): EffortLevel {
-  if (efforts.length === 0 || efforts.includes(effort)) return effort;
-  return efforts[Math.min(efforts.length - 1, 2)] ?? efforts[0] ?? effort;
-}
+type SendAction = Extract<ComposerSubmitAction, { type: "steer" | "submit" }>;
 
 export function ComposerCard({
   value: valueProp,
@@ -178,21 +170,6 @@ export function ComposerCard({
   const nav = useNavigation();
   const enterToSend = useThemeStore((s) => s.enterToSend);
   const favorites = useComposerStore((s) => s.favorites);
-  const storeDraft = useComposerStore((s) =>
-    draftKey ? (s.draftsByThread[draftKey] ?? "") : "",
-  );
-  const setStoreDraft = useComposerStore((s) => s.setDraft);
-  const value = valueProp ?? storeDraft;
-  /** The last text this card wrote: any other value came from outside (a rewind, a restore). */
-  const ownValueRef = React.useRef<string | undefined>(undefined);
-  const onChange = React.useCallback(
-    (next: string) => {
-      ownValueRef.current = next;
-      if (onChangeProp) onChangeProp(next);
-      else if (draftKey) setStoreDraft(draftKey, next);
-    },
-    [onChangeProp, draftKey, setStoreDraft],
-  );
   const modelsQuery = useModels();
   const models = modelsQuery.data;
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
@@ -215,8 +192,21 @@ export function ComposerCard({
     onRemove: onRemoveAttachment,
     onDeferredSend: () => deferredSendRef.current(),
     focusInput: () => textareaRef.current?.focus(),
-    scopeKey: resolvedThreadId ?? draftKey ?? "__default__",
+    // Not the draft key: a new thread's changes once its workspace loads, mid-upload.
+    scopeKey: resolvedThreadId ?? "__default__",
   });
+  const { draft, typed, cards, edit, setTyped, ...pasted } = usePastedDraft(draftKey, intake.cancelQueuedSend);
+  const value = valueProp ?? typed;
+  /** The last text this card wrote: any other value came from outside (a rewind, a restore). */
+  const ownValueRef = React.useRef<string | undefined>(undefined);
+  const onChange = React.useCallback(
+    (next: string, caret?: number) => {
+      ownValueRef.current = next;
+      if (onChangeProp) onChangeProp(next);
+      else setTyped(next, caret);
+    },
+    [onChangeProp, setTyped],
+  );
   const lightboxItem = React.useMemo(
     () =>
       lightboxId
@@ -328,7 +318,7 @@ export function ComposerCard({
       focusInputAt(next.length);
     } else if (!planMode && hasLeadingPlanToken(value)) {
       const next = stripLeadingPlanToken(value);
-      onChange(next);
+      onChange(next, 0);
       if (document.activeElement === textareaRef.current) {
         focusInputAt(0);
       }
@@ -378,29 +368,44 @@ export function ComposerCard({
     ownValueRef.current = value;
     if (!value.includes("@") || menus.mentionTokens.size === 0) return;
     const display = toDisplayText(value, attachments);
-    if (display !== value) onChange(display);
-  }, [value, attachments, menus.mentionTokens, onChange]);
+    if (display === value) return;
+    ownValueRef.current = display;
+    if (onChangeProp) onChangeProp(display);
+    else edit((d) => mapTyped(d, (text) => toDisplayText(text, attachments)));
+  }, [value, attachments, menus.mentionTokens, onChangeProp, edit]);
 
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const next = event.target.value;
     if (intake.isWaitingToSend) intake.cancelQueuedSend();
     if (menus.mentionTokens.size > 0) menus.pruneMentions(next);
     const caret = event.target.selectionStart ?? next.length;
-    onChange(next);
+    onChange(next, caret);
     menus.syncPlanModeFromText(next);
     setCaretPos(caret);
     menus.setMenuDismissed(false);
   };
 
+  const showAsText = useStableCallback((id: string) => {
+    pasted.showAsText(id);
+    menus.setMenuDismissed(true);
+    focusInputAt(message.text.length);
+  });
+
+  /** What is sent: every pasted text at its place, and `@captain:ton618` for its chip (TON-186). */
+  const message = React.useMemo(() => {
+    const written = valueProp === undefined ? draft : { text: valueProp, pasted: NO_PASTED };
+    return messageOf(mapTyped(inOrder(written), (text) => toWireText(text, attachments)));
+  }, [draft, valueProp, attachments]);
+
   const submitAction = React.useMemo(
     () =>
       resolveComposerSubmitAction({
-        value,
+        value: message.text,
         isStreaming,
         hasAttachments: hasUploadAttachments,
         availableSkills: menus.availableSkills,
       }),
-    [value, isStreaming, hasUploadAttachments, menus.availableSkills],
+    [message.text, isStreaming, hasUploadAttachments, menus.availableSkills],
   );
 
   const hasValidModel = React.useMemo(() => {
@@ -420,6 +425,10 @@ export function ComposerCard({
         !isSubmitting &&
         (!requiresModel || hasValidModel);
 
+  const metaOf = ({ text, planMode, skills, intent }: SendAction): ComposerSubmitMeta => ({
+    planMode, skills, intent, pasted: movePasted(message, text, 0),
+  });
+
   const executePrimaryAction = () => {
     switch (submitAction.type) {
       case "none":
@@ -428,10 +437,11 @@ export function ComposerCard({
         menus.executeSlash(submitAction.command);
         return;
       case "side":
-        onChange("");
+        // It takes the draft itself, or leaves it: another side thread is still being created.
         if (onSide) {
-          onSide(toWireText(submitAction.question, attachments));
+          onSide(submitAction.question);
         } else {
+          onChange("");
           toast.info("Open a thread to start a /side chat.");
         }
         return;
@@ -444,30 +454,21 @@ export function ComposerCard({
         }
         return;
       case "steer":
-        // The message carries `@captain:ton618`, not the chip's display text (TON-186).
-        (onSteer ?? onSubmit)(toWireText(submitAction.text, attachments), {
-          planMode: submitAction.planMode,
-          skills: submitAction.skills,
-          intent: submitAction.intent,
-        });
+        (onSteer ?? onSubmit)(submitAction.text, metaOf(submitAction));
         return;
       case "submit":
         if (!hasValidModel) {
           toast.error("Select a model before sending.");
           return;
         }
-        onSubmit(toWireText(submitAction.text, attachments), {
-          planMode: submitAction.planMode,
-          skills: submitAction.skills,
-          intent: submitAction.intent,
-        });
+        onSubmit(submitAction.text, metaOf(submitAction));
         return;
     }
   };
   deferredSendRef.current = executePrimaryAction;
 
   const triggerPrimaryAction = () => {
-    if (submitAction.type === "none") return;
+    if (submitAction.type === "none" || !pasted.checkComplete()) return;
     if (submitAction.type === "slash") {
       menus.executeSlash(submitAction.command);
       return;
@@ -484,6 +485,7 @@ export function ComposerCard({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    pasted.onKeyDown(event);
     // IME composition guard
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
       return;
@@ -501,7 +503,7 @@ export function ComposerCard({
       return;
     }
 
-    if (event.key === "Escape" && replyTo && !value.trim()) {
+    if (event.key === "Escape" && replyTo && !message.text) {
       event.preventDefault();
       clearReply();
       return;
@@ -530,7 +532,7 @@ export function ComposerCard({
 
   const primaryControl = resolveComposerPrimaryControl({
     isStreaming,
-    value,
+    value: message.text,
     hasAttachments: hasUploadAttachments,
   });
   const showRunningIndicator = shouldShowComposerRunningIndicator({
@@ -606,13 +608,17 @@ export function ComposerCard({
         />
       )}
 
-      {/* Attachments: 48px rounded image thumbnails + file/mention chips */}
-      <ComposerAttachmentStrip
-        items={intake.items}
-        onRemove={canRemoveAttachments ? intake.remove : undefined}
-        onRetry={intake.retry}
-        onPreview={openLightbox}
-      />
+      {/* Attachments: image thumbnails, file cards and large pastes, in one row */}
+      <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3 empty:hidden">
+        <ComposerAttachmentStrip
+          items={intake.items}
+          onRemove={canRemoveAttachments ? intake.remove : undefined}
+          onRetry={intake.retry}
+          onPreview={openLightbox}
+          className="contents"
+        />
+        <PastedCards cards={cards} onShowAsText={showAsText} onRemove={pasted.removeCard} />
+      </div>
 
       <ComposerEditorSurface
         textareaRef={textareaRef}
@@ -624,7 +630,10 @@ export function ComposerCard({
         hasHighlightedTokens={menus.hasHighlightedTokens}
         menusOpen={menus.mentionOpen || menus.slashOpen}
         onChange={handleInputChange}
-        onPaste={intake.onPaste}
+        onPaste={(event) => {
+          pasted.onPaste(event);
+          intake.onPaste(event);
+        }}
         onSelect={(el) => setCaretPos(menus.snapCaretOutOfChip(el))}
         onKeyDown={handleKeyDown}
       />

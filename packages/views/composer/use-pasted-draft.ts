@@ -1,0 +1,93 @@
+import * as React from "react";
+import {
+  NO_PASTED,
+  boxOf,
+  cardsBehind,
+  draftAt,
+  isIncomplete,
+  mapTyped,
+  pasteInDraft,
+  pastedAsText,
+  removePasted,
+  typeInDraft,
+  useComposerStore,
+  type Draft,
+} from "@ton618/core";
+import { toast } from "@ton618/ui";
+import { isPlainPasteKey, largePasteText } from "./clipboard-paste-model";
+import { commandEnd, hasLeadingPlanToken, stripLeadingPlanToken } from "./composer-logic";
+
+/** A command the text box shows in front opens the message, wherever a card sits. */
+export const inOrder = (draft: Draft): Draft => cardsBehind(draft, commandEnd(boxOf(draft).typed));
+
+/** The draft at `draftKey`: its text box, and the large pastes shown as cards (TON-220). */
+export function usePastedDraft(
+  draftKey: string | null | undefined,
+  /** Runs before a card is added, removed or shown as text (e.g. to hold a queued send). */
+  onEdit?: () => void,
+) {
+  const text = useComposerStore((s) => (draftKey && s.draftsByThread[draftKey]) || "");
+  const pasted = useComposerStore((s) => (draftKey && s.pastedByThread[draftKey]) || NO_PASTED);
+  const draft = React.useMemo<Draft>(() => ({ text, pasted }), [text, pasted]);
+  const { typed, cards } = React.useMemo(() => boxOf(draft), [draft]);
+
+  const edit = React.useCallback(
+    (change: (draft: Draft) => Draft) => {
+      if (draftKey) useComposerStore.getState().editDraft(draftKey, change);
+    },
+    [draftKey],
+  );
+  const onEditRef = React.useRef(onEdit);
+  onEditRef.current = onEdit;
+  const editCards = React.useCallback(
+    (change: (draft: Draft) => Draft) => {
+      onEditRef.current?.();
+      edit(change);
+    },
+    [edit],
+  );
+  /** The last key pressed was "paste as plain text". Its paste event comes right after it. */
+  const plainPasteRef = React.useRef(false);
+
+  return {
+    draft,
+    typed,
+    cards,
+    edit,
+    /** `caret`: nothing behind it was changed. */
+    setTyped: React.useCallback(
+      (next: string, caret?: number) => edit((d) => typeInDraft(d, next, caret)),
+      [edit],
+    ),
+    removeCard: React.useCallback((id: string) => editCards((d) => removePasted(d, id)), [editCards]),
+    showAsText: React.useCallback((id: string) => editCards((d) => pastedAsText(inOrder(d), id)), [editCards]),
+    /** False, with a message, while a pasted text is missing: it must never be left out silently. */
+    checkComplete: (): boolean => {
+      if (!isIncomplete(pasted)) return true;
+      toast.error("A pasted text was not kept. Paste it again or remove its card.");
+      return false;
+    },
+    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+      plainPasteRef.current = isPlainPasteKey(event);
+    },
+    onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const plain = plainPasteRef.current;
+      plainPasteRef.current = false;
+      const { selectionStart, selectionEnd } = event.currentTarget;
+      // Over a selection the paste stays text: the browser's undo cannot take a card away again.
+      if (plain || !draftKey || selectionStart !== selectionEnd) return;
+      const large = largePasteText(event.clipboardData);
+      if (large === undefined) return;
+      event.preventDefault();
+      editCards((d) => pasteInDraft(d, selectionStart, large));
+    },
+  };
+}
+
+/** Takes a leftover `/plan` out of a composer. The rest of its draft stays. */
+export function exitPlanDraft(threadId: string): void {
+  const composer = useComposerStore.getState();
+  if (!hasLeadingPlanToken(boxOf(draftAt(composer, threadId)).typed)) return;
+  composer.editDraft(threadId, (draft) => mapTyped(draft, stripLeadingPlanToken));
+  if (!useComposerStore.getState().draftsByThread[threadId]?.trim()) composer.clearDraft(threadId);
+}
