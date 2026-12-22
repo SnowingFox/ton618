@@ -58,13 +58,9 @@ export function captainRequestsBlockId(captainId: string): string {
   return CAPTAIN_REQUESTS_BLOCK_PREFIX + captainId;
 }
 
-/** All open requests as one ask, so the agent's own question tray shows them. */
-export function captainRequestsBlock(captainId: string, requests: readonly CaptainRequest[]): QuestionBlock {
-  const id = captainRequestsBlockId(captainId);
-  return {
-    id, turnId: "", seq: 0, kind: "question", questionId: id, status: "pending",
-    questions: requests.map((r) => r.question as QuestionItem),
-  };
+/** Several requests as one ask, so the agent's own question tray shows them. */
+export function captainRequestsBlock(id: string, questions: readonly QuestionLike[]): QuestionBlock {
+  return { id, turnId: "", seq: 0, kind: "question", questionId: id, status: "pending", questions: questions as QuestionItem[] };
 }
 
 type Drafts = Record<string, QuestionDraft>;

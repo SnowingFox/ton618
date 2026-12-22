@@ -36,6 +36,9 @@ func TestIssueAnswerSubmissionHasOneOwner(t *testing.T) {
 	if asks, err := store.FinishIssueAnswerSubmission(ctx, key, []byte(`["sent"]`)); err != nil || len(asks) != 0 {
 		t.Fatal(asks, err)
 	}
+	if asks, err := store.FinishIssueAnswerSubmission(ctx, key, []byte(`["again"]`)); err != nil || asks != nil {
+		t.Fatalf("a done submission is finished once: %v %v", asks, err)
+	}
 	if owner, results := claim(now.Add(time.Hour)); owner || results != `["sent"]` {
 		t.Fatalf("a finished submission gives its results: owner %v, results %q", owner, results)
 	}

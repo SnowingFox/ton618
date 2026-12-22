@@ -171,7 +171,7 @@ test.skipIf(!existsSync(chromium.executablePath()))("a captain's open requests: 
       await page.close();
     }
 
-    // ── No reply at all: the same submission is the only thing left to send, also after a reload ──
+    // ── No reply at all: the tray shows what was sent, also after a reload, and sends exactly that ──
     {
       const [a, b, c] = three();
       const state = { open: [a, b, c], reply: () => null };
@@ -188,8 +188,13 @@ test.skipIf(!existsSync(chromium.executablePath()))("a captain's open requests: 
       await page.reload();
       await pill.click();
       await tray.getByText("Your answers may not have been sent").waitFor();
+      const words = async () => (await tray.innerText()).replace(/\s+/g, "");
+      expect(await words()).toContain("Whichbackend?LocaldiskWhichorganisation?acmeYouranswers");
       expect(await tray.getByRole("button", { name: /Next|Submit|Skip/ }).count()).toBe(0);
+      await chip("TON-1").click();
       await tray.getByRole("option", { name: /R2/ }).click(); // nothing can be changed under it
+      await chip("TON-3").click();
+      expect(await tray.getByLabel("Your answer").isEnabled()).toBe(false);
       state.open = [b];
       const both = [a, b, c];
       state.reply = async (items) => items.map(({ issueId, askId }) => ({ issueId, askId, status: "sent", issue: done(both.find((it) => it.id === issueId)) }));
@@ -207,26 +212,63 @@ test.skipIf(!existsSync(chromium.executablePath()))("a captain's open requests: 
     {
       const [a, , c] = three();
       const state = { open: [a], reply: () => null };
-      const { page, pill, tray, refresh, ids, errors } = await mount(browser, script, state);
+      const { page, pill, tray, chip, refresh, ids, errors } = await mount(browser, script, state);
       await pill.click();
       await tray.getByRole("option", { name: /Local disk/ }).click(); // a lone question is sent at once
       await tray.getByRole("button", { name: "Send again" }).waitFor();
       state.open = [];
       await refresh();
-      await tray.getByText("This question is closed now, so check the issue").waitFor();
+      await page.waitForTimeout(200);
+      expect(await tray.getByRole("button", { name: "Send again" }).count()).toBe(1);
       const left = await stored(page);
       expect([left.length, left[0].startsWith("needs-you-submission:cap:")]).toEqual([1, true]);
-      // Also the next page still knows it.
+      // The next page still knows it, and says what became of an answer whose question is gone.
       state.open = [c];
-      state.reply = async () => [{ issueId: "i1", askId: "ask-1", status: "sent", issue: done(a) }];
+      state.reply = async () => [{ issueId: "i1", askId: "ask-1", status: "taken", by: "Alice", issue: done(a) }];
       await page.reload();
       await pill.click();
+      await tray.getByText("Which backend?").waitFor();
       await tray.getByRole("button", { name: "Send again" }).click();
-      await tray.waitFor({ state: "detached" });
-      await pill.click();
+      await tray.getByText("Alice answered this first. Your answer was not sent.").waitFor();
+      await chip("TON-3").click();
       expect(await tray.getByLabel("Your answer").isEnabled()).toBe(true);
       expect([await stored(page), new Set(ids).size, errors]).toEqual([[], 1, []]);
       await page.close();
+    }
+
+    // ── Another tab writes something else meanwhile: shown and sent is the submission, until given up ──
+    {
+      const context = await browser.newContext();
+      const state = { open: three(), reply: () => null };
+      const [a, b] = [await mount(context, script, state), await mount(context, script, state)];
+      const field = (app) => app.tray.getByLabel("Your answer");
+      await a.pill.click();
+      await b.pill.click();
+      for (const app of [a, b]) await app.chip("TON-3").click();
+      await field(a).fill("north");
+      await a.chip("Submit").click();
+      await a.submit().click();
+      await a.tray.getByRole("button", { name: "Send again" }).waitFor();
+      await field(b).fill("south");
+      await a.page.reload();
+      await a.pill.click();
+      await a.tray.getByRole("button", { name: "Send again" }).waitFor();
+      expect([await field(a).inputValue(), await field(a).isEnabled()]).toEqual(["north", false]);
+      await a.tray.getByRole("button", { name: "Send again" }).click();
+      await a.page.waitForTimeout(1200);
+      expect(a.posts.map(([item]) => item.answer)).toEqual(["north", "north", "north", "north"]);
+      expect(new Set(a.ids).size).toBe(1);
+      // Given up: back to the drafts, and a new submission.
+      await a.tray.getByRole("button", { name: "Change answers" }).click();
+      expect(await stored(a.page)).toEqual(["needs-you:ask-3"]);
+      await a.chip("TON-3").click();
+      expect([await field(a).inputValue(), await field(a).isEnabled()]).toEqual(["south", true]);
+      state.reply = async (items) => items.map(({ issueId, askId }) => ({ issueId, askId, status: "sent", issue: done(three()[2]) }));
+      await a.chip("Submit").click();
+      await a.submit().click();
+      await a.tray.waitFor({ state: "detached" });
+      expect([a.posts.at(-1)[0].answer, new Set(a.ids).size, b.posts, a.errors, b.errors]).toEqual(["south", 2, [], [], []]);
+      await context.close();
     }
 
     // ── Two tabs: each writes only what its person types, also when a question changes under them ──

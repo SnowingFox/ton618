@@ -27,7 +27,7 @@ describe("the captain's requests as one ask", () => {
       issue(1, { at: 3 }), issue(2, { at: 1 }), issue(3, undefined, { title: "Create the App", updatedAt: "2026-12-22T02:00:00Z" }),
       issue(4, { at: 4 }, { status: "in_progress" }), // needs you only because its crew waits: nothing to answer
     ]);
-    const block = captainRequestsBlock("cap", requests);
+    const block = captainRequestsBlock("cap", requests.map((r) => r.question));
     expect(block.questions.map((q) => [q.header, q.prompt])).toEqual([["TON-2", "Question 2?"], ["TON-3", "Create the App"], ["TON-1", "Question 1?"]]);
     expect(new Set(block.questions.map((q) => q.id)).size).toBe(3);
     expect(requests[1]!.askId).toBe("legacy:2026-12-22T02:00:00Z");

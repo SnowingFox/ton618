@@ -51,16 +51,21 @@ func addSubmissionAskTx(ctx context.Context, tx pgx.Tx, key string, ask protocol
 	return nil
 }
 
-// FinishIssueAnswerSubmission stores the owner's results for every other copy. It returns every
-// question the submission closed, also under an earlier owner that went away, and forgets their answers.
+// FinishIssueAnswerSubmission turns a submission from open to done, once: it stores the results for
+// every other copy and hands the caller every question the submission closed, also under an earlier
+// owner that went away. Only who gets them may wake the askers. For a submission that is already done
+// there are none.
 func (d *DB) FinishIssueAnswerSubmission(ctx context.Context, key string, results []byte) ([]protocol.IssueAsk, error) {
 	var raw []byte
 	err := d.pool.QueryRow(ctx, `
-		WITH before AS (SELECT answered FROM issue_answer_submissions WHERE key = $1 FOR UPDATE)
+		WITH before AS (SELECT answered FROM issue_answer_submissions WHERE key = $1 AND results IS NULL FOR UPDATE)
 		UPDATE issue_answer_submissions s SET results = $2, answered = '[]'
 		FROM before WHERE s.key = $1
 		RETURNING before.answered
 	`, key, results).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("finish issue answer submission: %w", err)
 	}

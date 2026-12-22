@@ -1,7 +1,7 @@
 import * as React from "react";
 import {
   isSubmissionRefused, useSubmitIssueAnswers, useWorkspaceStore,
-  type Issue, type IssueAnswerSubmission, type QuestionAnswers,
+  type Issue, type QuestionAnswers,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { IssueEntityChip } from "../entities";
@@ -10,7 +10,9 @@ import {
   CAPTAIN_REQUESTS_LIMIT, answerItems, askIdOfKey, captainRequestsBlock, captainRequestsBlockId, keepStep,
   reconcileRequests, requestKey, settleAnswers, type CaptainRequest,
 } from "./captain-requests-model";
-import { forgetSubmission, startSubmission, unknownSubmissions } from "./captain-requests-submission";
+import {
+  forgetSubmission, startSubmission, submissionFlow, unknownSubmissions, type RequestSubmission,
+} from "./captain-requests-submission";
 import { goToStep, questionFlowStore, useQuestionFlow, type QuestionLike } from "./question-model";
 import { QuestionTray } from "./question-tray";
 import { useIsPhone } from "./question-tray-parts";
@@ -41,8 +43,8 @@ export function CaptainRequestsTray({ captainId, requests, open, covered, onClos
   const [shown, setShown] = React.useState<readonly CaptainRequest[]>([]);
   const [notes, setNotes] = React.useState<Readonly<Record<string, string>>>({});
   const [sending, setSending] = React.useState(false);
-  /** Sent, but nobody knows whether it arrived: the only thing to do is to send the same again. */
-  const [unknown, setUnknown] = React.useState<IssueAnswerSubmission>();
+  /** Sent, but nobody knows whether it arrived. The tray shows exactly this, not the drafts. */
+  const [unknown, setUnknown] = React.useState<RequestSubmission>();
   /** Decided by the last submission, though the list may not know yet. */
   const settled = React.useRef(new Set<string>());
   const problems = React.useRef<ReadonlySet<string>>(new Set());
@@ -50,7 +52,18 @@ export function CaptainRequestsTray({ captainId, requests, open, covered, onClos
   const ours = React.useRef<Set<string>>(null);
   const openNow = React.useRef(open);
   openNow.current = open;
-  const block = React.useMemo(() => captainRequestsBlock(captainId, shown), [captainId, shown]);
+  const unknownBlockId = `${blockId}:unknown`;
+  const block = React.useMemo(
+    () => unknown ? captainRequestsBlock(unknownBlockId, unknown.questions) : captainRequestsBlock(blockId, shown.map((r) => r.question)),
+    [blockId, unknownBlockId, shown, unknown],
+  );
+
+  const unknownOfOurs = () => unknownSubmissions(captainId).filter((s) => ours.current?.has(s.id));
+  function showUnknown(next: RequestSubmission | undefined) {
+    if (next?.id === unknown?.id) return;
+    if (next) questionFlowStore.set(unknownBlockId, submissionFlow(next));
+    setUnknown(next);
+  }
 
   // Follow the list, but not while sending: live updates arrive before the reply says why.
   React.useLayoutEffect(() => {
@@ -67,7 +80,7 @@ export function CaptainRequestsTray({ captainId, requests, open, covered, onClos
     }
     const firstList = !ours.current;
     ours.current ??= new Set(unknownSubmissions(captainId).map((s) => s.id));
-    const submissions = unknownSubmissions(captainId).filter((s) => ours.current?.has(s.id));
+    const submissions = unknownOfOurs();
     const unsure = new Set(submissions.flatMap((s) => s.items.map((i) => requestKey(i.issueId, i.askId))));
     const next = reconcileRequests(drafts, shown, still, { onScreen: open, unsure });
     const moved = keepStep({ ...current, drafts: next.drafts }, shown, next.shown);
@@ -81,19 +94,26 @@ export function CaptainRequestsTray({ captainId, requests, open, covered, onClos
       if (firstList) dropForgottenDrafts(captainId, new Set(requests.map((r) => r.askId)));
     }
     // Also when its questions are closed by now: only the server's answer says that the captain was told.
-    setUnknown(submissions[0]);
-    if (open && next.shown.length === 0) onClose();
+    showUnknown(submissions[0]);
+    if (open && next.shown.length === 0 && submissions.length === 0) onClose();
     // `shown` is this effect's own result; the list, the tray and the reply are what it follows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requests, open, sending, blockId]);
 
-  async function send(submission: IssueAnswerSubmission, again: boolean) {
+  async function send(submission: RequestSubmission, again: boolean) {
     const session = useWorkspaceStore.getState().scopeRevision;
     setSending(true);
     try {
       const results = await submitAnswers.mutateAsync(submission);
       forgetSubmission(captainId, submission.id);
-      const out = settleAnswers(shown, results, questionFlowStore.get(blockId).drafts);
+      // A question that closed before a retry is not in the list any more, but its answer needs a reason.
+      const gone = submission.questions.flatMap((question): CaptainRequest[] => {
+        const result = results.find((r) => requestKey(r.issueId, r.askId) === question.id);
+        if (!result?.issue || shown.some((r) => r.key === question.id)) return [];
+        return [{ key: question.id, issue: result.issue, askId: result.askId, askedAt: result.issue.updatedAt, question }];
+      });
+      const known = [...shown, ...gone];
+      const out = settleAnswers(known, results, { ...submissionFlow(submission).drafts, ...questionFlowStore.get(blockId).drafts });
       for (const r of results) {
         if (r.status !== "sent" && r.status !== "taken") continue;
         settled.current.add(requestKey(r.issueId, r.askId));
@@ -102,7 +122,7 @@ export function CaptainRequestsTray({ captainId, requests, open, covered, onClos
       for (const r of out.closed) settled.current.add(r.key);
       problems.current = out.problems;
       setNotes(out.notes);
-      setShown(shown.filter((r) => !settled.current.has(r.key)).concat(out.closed));
+      setShown(known.filter((r) => !settled.current.has(r.key)).concat(out.closed));
       if (out.problems.size > 0) {
         questionFlowStore.set(blockId, (prev) => ({ ...prev, drafts: out.drafts }));
       } else {
@@ -125,14 +145,23 @@ export function CaptainRequestsTray({ captainId, requests, open, covered, onClos
   function submit(answers: QuestionAnswers, skipped: string[]) {
     const items = answerItems(shown, { answers, skipped });
     if (items.length === 0 || sending) return;
-    const submission = startSubmission(captainId, items);
+    const submission = startSubmission(captainId, items, shown.map((r) => r.question));
     ours.current?.add(submission.id);
     void send(submission, false);
   }
 
+  function changeAnswers() {
+    if (!unknown) return;
+    forgetSubmission(captainId, unknown.id);
+    const next = unknownOfOurs()[0];
+    showUnknown(next);
+    if (!next && shown.length === 0) onClose();
+  }
+
   function meta(question: QuestionLike) {
     const request = shown.find((r) => r.key === question.id);
-    if (!request) return null;
+    if (unknown && submissionFlow(unknown).drafts[question.id]?.skipped) return <p className="text-[12px] leading-snug text-foreground">Skipped</p>;
+    if (unknown || !request) return null;
     const { issue } = request;
     const note = request.note ?? notes[request.key] ?? (flow.drafts[request.key]?.held ? HELD_NOTE : undefined);
     return (
@@ -168,7 +197,10 @@ export function CaptainRequestsTray({ captainId, requests, open, covered, onClos
       onSubmit={(answers, _none, skipped) => submit(answers, skipped)}
       readOnly={Boolean(unknown)}
       readOnlyNotice={UNKNOWN_NOTE}
-      readOnlyAction={unknown && { label: sending ? "Sending…" : "Send again", onAction: () => void send(unknown, true) }}
+      readOnlyActions={unknown && [
+        { label: "Change answers", onAction: changeAnswers },
+        { label: sending ? "Sending…" : "Send again", onAction: () => void send(unknown, true) },
+      ]}
     />
   );
 }

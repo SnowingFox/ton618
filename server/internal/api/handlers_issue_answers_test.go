@@ -533,6 +533,52 @@ func TestTakenOverSubmissionTellsEverything(t *testing.T) {
 	}
 }
 
+// When the result can't be stored nobody is woken, and the same submission sent again wakes once.
+func TestUnfinishedSubmissionWakesOnlyOnRetry(t *testing.T) {
+	f := newIssueAnswersFixture(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.store.Pool().Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day, colour := f.ask("Day", "Which day?", "", ""), f.ask("Colour", "Which colour?", "", "")
+	items := []issueAnswerItem{answerOf(day, "Monday"), answerOf(colour, "Indigo")}
+	send := func() *httptest.ResponseRecorder {
+		return f.request(ctx, f.alice, http.MethodPost, "/api/issues/answers", map[string]any{"submissionId": "one", "items": items})
+	}
+
+	exec(`ALTER TABLE issue_answer_submissions ADD CONSTRAINT test_no_results CHECK (results IS NULL) NOT VALID`)
+	t.Cleanup(func() {
+		_, _ = f.store.Pool().Exec(context.Background(), `ALTER TABLE issue_answer_submissions DROP CONSTRAINT IF EXISTS test_no_results`)
+	})
+	if rec := send(); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("submission without a stored result = %d %s, want 503", rec.Code, rec.Body)
+	}
+	f.noWake()
+
+	exec(`ALTER TABLE issue_answer_submissions DROP CONSTRAINT test_no_results`)
+	exec(`UPDATE issue_answer_submissions SET claimed_at = claimed_at - make_interval(secs => $1)`, issueAnswersLease.Seconds()+1)
+	for range 2 {
+		var out struct {
+			Results []issueAnswerResult `json:"results"`
+		}
+		rec := send()
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil || len(out.Results) != 2 {
+			t.Fatalf("retry = %d %s", rec.Code, rec.Body)
+		}
+		f.wantStatuses(out.Results, issueAnswerSent, issueAnswerSent)
+	}
+	if w := f.wake(); !strings.Contains(w.prompt, "Monday") || !strings.Contains(w.prompt, "Indigo") {
+		t.Fatalf("the retry tells everything:\n%s", w.prompt)
+	}
+	f.noWake()
+	if f.resolutions(day.ID) != 1 || f.resolutions(colour.ID) != 1 {
+		t.Fatal("want one resolution per question")
+	}
+}
+
 // Someone's few questions are not lost behind many newer ones they can't answer.
 func TestAnswerableListLimitsAfterRights(t *testing.T) {
 	f := newIssueAnswersFixture(t)

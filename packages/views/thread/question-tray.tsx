@@ -94,8 +94,8 @@ export interface QuestionTrayProps {
   readOnly?: boolean;
   /** Quiet footer notice shown when `readOnly` is true. */
   readOnlyNotice?: string;
-  /** The one thing left to do while `readOnly`, beside the notice. */
-  readOnlyAction?: { label: string; onAction: () => void };
+  /** What is left to do while `readOnly`, beside the notice. The last one is the main one. */
+  readOnlyActions?: ReadonlyArray<{ label: string; onAction: () => void }>;
   /** The person changed a question here. Changes made to the shared flow from outside don't count. */
   onDraftChange?: (questionId: string, draft: QuestionDraft, before: QuestionDraft) => void;
   /** Optional leading icon in the single-question header. */
@@ -136,7 +136,7 @@ export function QuestionTray({
   autoFocus = true,
   readOnly = false,
   readOnlyNotice,
-  readOnlyAction,
+  readOnlyActions = [],
   onDraftChange,
   headerIcon,
   headerExtra,
@@ -684,10 +684,17 @@ export function QuestionTray({
     readOnly ? (
       <div className="mt-2 flex items-center justify-between gap-3 px-0.5">
         <p className="text-[12px] text-muted-foreground-2">{readOnlyNotice}</p>
-        {readOnlyAction && (
-          <Button type="button" variant="primary" size="sm" className="px-3 md:px-3" disabled={pending} onClick={readOnlyAction.onAction}>
-            {readOnlyAction.label}
-          </Button>
+        {readOnlyActions.length > 0 && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {readOnlyActions.map(({ label, onAction }, index) => {
+              const main = index === readOnlyActions.length - 1;
+              return (
+                <Button key={index} type="button" variant={main ? "primary" : "ghost"} size="sm" className={cn(main && "px-3 md:px-3")} disabled={pending} onClick={onAction}>
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
         )}
       </div>
     ) : (

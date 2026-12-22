@@ -151,19 +151,17 @@ func (s *Server) handleSubmitIssueAnswers(w http.ResponseWriter, r *http.Request
 	}
 
 	results := make([]issueAnswerResult, len(in.Items))
-	var own []protocol.IssueAsk
 	for i, item := range in.Items {
 		item.IssueID, item.AskID = strings.TrimSpace(item.IssueID), strings.TrimSpace(item.AskID)
-		var ask *protocol.IssueAsk
-		if results[i], ask = s.submitIssueAnswer(r, actor, key, item); ask != nil {
-			own = append(own, *ask)
-		}
+		results[i] = s.submitIssueAnswer(r, actor, key, item)
 	}
-	// The wake is built from what the submission closed, also under an owner that went away before.
+	// Finishing comes first and gives the right to wake. Without it nobody is told yet: the same
+	// submission sent again finds the answers noted and finishes.
 	asks, err := s.finishIssueAnswerSubmission(ctx, key, results)
 	if err != nil {
-		log.Printf("issues: store the results of a submission of %d answers: %v", len(results), err)
-		asks = own
+		log.Printf("issues: finish a submission of %d answers: %v", len(results), err)
+		writeError(w, http.StatusServiceUnavailable, "not_finished", "your answers were not passed on yet; send them again")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.callerUserID(r), actor, withResultIssues(asks, results))
@@ -240,13 +238,13 @@ func (s *Server) withCurrentIssues(r *http.Request, results []issueAnswerResult)
 	return results
 }
 
-// submitIssueAnswer resolves one item. ask is set only when this call closed the question.
-func (s *Server) submitIssueAnswer(r *http.Request, actor db.IssueActor, submission string, item issueAnswerItem) (out issueAnswerResult, ask *protocol.IssueAsk) {
+// submitIssueAnswer resolves one item. The question it closes is noted in the submission.
+func (s *Server) submitIssueAnswer(r *http.Request, actor db.IssueActor, submission string, item issueAnswerItem) issueAnswerResult {
 	ctx := r.Context()
-	out = issueAnswerResult{IssueID: item.IssueID, AskID: item.AskID, Status: issueAnswerFailed}
-	fail := func(refusal *issueAskRefusal) (issueAnswerResult, *protocol.IssueAsk) {
+	out := issueAnswerResult{IssueID: item.IssueID, AskID: item.AskID, Status: issueAnswerFailed}
+	fail := func(refusal *issueAskRefusal) issueAnswerResult {
 		out.Code, out.Error = refusal.code, refusal.msg
-		return out, nil
+		return out
 	}
 	show := func(iss protocol.Issue) {
 		s.redactInaccessibleIssue(ctx, auth.FromContext(ctx), &iss)
@@ -260,7 +258,7 @@ func (s *Server) submitIssueAnswer(r *http.Request, actor db.IssueActor, submiss
 	if refusal == nil {
 		out.Status = issueAnswerSent
 		show(res.Issue)
-		return out, &res.Ask
+		return out
 	}
 	if !errors.Is(refusal.cause, db.ErrNoPendingAsk) && !errors.Is(refusal.cause, db.ErrAskConflict) {
 		return fail(refusal)
@@ -283,7 +281,7 @@ func (s *Server) submitIssueAnswer(r *http.Request, actor db.IssueActor, submiss
 	default:
 		out.Status, out.By, out.Skipped = issueAnswerTaken, closed.ByName, closed.Skipped
 	}
-	return out, nil
+	return out
 }
 
 // wakeOnIssueAskAnswers tells each thread that asked, once, what a person just answered or skipped.
