@@ -3,7 +3,7 @@ import { Activity, Clock3 } from "lucide-react";
 import { useAdminTrace, type ChatBlock } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, cn } from "@ton618/ui";
 import { formatDurationMs } from "../common/format";
-import { traceSteps, traceToolCount } from "./chat-trace-steps";
+import { traceToolCount, useTraceSteps } from "./chat-trace-steps";
 import { TranscriptStepList } from "./transcript-steps";
 
 export interface ChatTraceDialogProps {
@@ -34,7 +34,7 @@ export function ChatTraceDialog({
   const controlled = open !== undefined;
   const isOpen = controlled ? open : internalOpen;
   const setOpen = onOpenChange ?? setInternalOpen;
-  const steps = React.useMemo(() => traceSteps(blocks ?? []), [blocks]);
+  const steps = useTraceSteps(blocks);
   const trace = useAdminTrace(isOpen && steps.length === 0 ? turnId : null);
   const spans = trace.data?.spans ?? [];
   const visibleStepCount = stepCount ?? traceToolCount(steps);

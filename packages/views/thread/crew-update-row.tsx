@@ -17,7 +17,7 @@ import { useIsMobile } from "../composer/use-is-mobile";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
 import { ChatTraceDialog } from "./chat-trace-dialog";
-import { traceSteps, traceToolCount } from "./chat-trace-steps";
+import { traceToolCount, useTraceSteps } from "./chat-trace-steps";
 import { CrewReplyPreview, CrewReplyRow } from "./crew-reply-text";
 import {
   crewStatusWord,
@@ -131,7 +131,7 @@ export function CrewUpdateRow({ room, turn, blocks, pairs, extraReplies, label, 
   const extra = pairs.length - 1;
   const endIso = turn.completedAt ?? turn.startedAt;
   const time = formatChatTime(endIso);
-  const steps = React.useMemo(() => traceSteps(blocks), [blocks]);
+  const steps = useTraceSteps(blocks);
   const status = first ? crewStatusWord(first.status) : "";
   const summary = pairs.length === 1 ? first?.summary : undefined;
   const bodyId = `crew-update-${turn.id}`;

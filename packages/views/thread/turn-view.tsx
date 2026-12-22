@@ -62,8 +62,8 @@ import {
   PLAN_PREFIX_RE,
 } from "./turn-attachments";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
-import { ChatTraceDialog } from "./chat-trace-dialog";
 import { ChatRowGap, ChatTailPublisher, chatPromptRow, useChatTail } from "./chat-row-rhythm";
+import { ShownTextsContext } from "./chat-trace-steps";
 import { ChatSendEnter } from "./chat-send-enter";
 import { TurnArticle } from "./turn-article";
 import { TurnSegmentStream } from "./turn-segment-stream";
@@ -598,7 +598,7 @@ export const TurnView = React.memo(function TurnView({
   );
 
   // Nothing but crew messages here: no row, gap or avatar, just the turn's anchor.
-  if (crew.hidePrompt && silentChatTurn && !crew.offerTrace && !segments.some((seg) => seg.steerAfter)) {
+  if (crew.hidePrompt && silentChatTurn && !segments.some((seg) => seg.steerAfter)) {
     return (
       <TurnArticle turnId={turn.id} quiet>
         <ChatTailPublisher turnId={turn.id} above={prevTurnId} />
@@ -631,14 +631,9 @@ export const TurnView = React.memo(function TurnView({
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       {room ? (
-        <>
+        <ShownTextsContext.Provider value={crew.mode === "full" ? (crew.shown ?? null) : null}>
           <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
-          {crew.offerTrace && (
-            <div className="pl-8">
-              <ChatTraceDialog turnId={turn.id} threadId={threadId} blocks={blocks} captainName={captainTitle} />
-            </div>
-          )}
-        </>
+        </ShownTextsContext.Provider>
       ) : (
         <WorkstreamCaptainFrame room={null} meta={chatMeta}>
           {setupPreStreamNode}
@@ -651,6 +646,6 @@ export const TurnView = React.memo(function TurnView({
   );
   // A crew message that needs a look (a failure, a question, a file) is one update line; an error
   // while drawing it shows the full turn (review v5 M15).
-  if (crew.mode === "row" && room) return <CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} segments={allSegments} decision={crew.decision} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />;
+  if (crew.mode === "row" && room) return <ShownTextsContext.Provider value={crew.shown ?? null}><CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} decision={crew.decision} shown={crew.shown} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} /></ShownTextsContext.Provider>;
   return fullTurn;
 });
