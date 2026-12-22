@@ -453,12 +453,12 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	t.steers = append(t.steers, input.Text)
 	t.stateMu.Unlock()
 
-	writeCtx := ctx
+	send := writeWithin
 	if len(parts) > 1 {
 		// This frame also carries an earlier steer that Claude already gave back: it must go out.
-		writeCtx = context.WithoutCancel(ctx)
+		send = writeAnyway
 	}
-	err = writeWithin(writeCtx, func(w *inputWrite) error { return t.writeRawLineAs(w, frameBytes) })
+	err = send(ctx, func(w *inputWrite) error { return t.writeRawLineAs(w, frameBytes) })
 	if errors.Is(err, ErrInputUnknown) {
 		return SteerReceipt{}, err // still pending: Claude reports it if it arrives
 	}

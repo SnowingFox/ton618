@@ -34,8 +34,11 @@ func (t *claudeActiveTurn) sendInterrupt(ctx context.Context) error {
 type inputWaitKey struct{}
 
 // inputWrite is one message waiting for its turn to be written. Until it begins, its sender can
-// take it back; from then on it can't be recalled. A nil one always begins.
-type inputWrite struct{ state atomic.Int32 }
+// take it back, unless it mustGo; from then on it can't be recalled. A nil one always begins.
+type inputWrite struct {
+	state  atomic.Int32
+	mustGo bool
+}
 
 const (
 	inputQueued int32 = iota
@@ -47,7 +50,9 @@ func (w *inputWrite) begin() bool {
 	return w == nil || w.state.CompareAndSwap(inputQueued, inputBegun)
 }
 
-func (w *inputWrite) takeBack() bool { return w.state.CompareAndSwap(inputQueued, inputTakenBack) }
+func (w *inputWrite) takeBack() bool {
+	return !w.mustGo && w.state.CompareAndSwap(inputQueued, inputTakenBack)
+}
 
 // writeWithin runs write, which may block while the agent does not read, for as long as ctx
 // allows. write calls begin right before its first byte. When ctx ends before that, the message is
@@ -56,7 +61,16 @@ func writeWithin(ctx context.Context, write func(w *inputWrite) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	w := &inputWrite{}
+	return awaitWrite(ctx, &inputWrite{}, write)
+}
+
+// writeAnyway is writeWithin for a message that has to go out even if its sender gives up. The
+// sender still waits only as long as ctx allows; then the error is ErrInputUnknown.
+func writeAnyway(ctx context.Context, write func(w *inputWrite) error) error {
+	return awaitWrite(ctx, &inputWrite{mustGo: true}, write)
+}
+
+func awaitWrite(ctx context.Context, w *inputWrite, write func(w *inputWrite) error) error {
 	done := make(chan error, 1)
 	go func() { done <- write(w) }()
 	var limit <-chan time.Time

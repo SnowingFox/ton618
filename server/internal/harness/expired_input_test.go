@@ -211,10 +211,83 @@ func TestACombinedSteerIsNotTakenBack(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	g.giveUp = cancel
-	if _, err := g.turn.SteerWithOptions(ctx, SteerInput{Text: "second message", SteerID: "s2"}); err != nil {
+	if _, err := g.turn.SteerWithOptions(ctx, SteerInput{Text: "second message", SteerID: "s2"}); err != nil && !errors.Is(err, ErrInputUnknown) {
 		t.Fatalf("the combined steer = %v", err)
 	}
 	if msg := <-g.got; !strings.Contains(msg, "first message") || !strings.Contains(msg, "second message") {
 		t.Fatalf("combined steer = %s", msg)
+	}
+}
+
+// combinedInput gives the first steer back when asked, and holds one write: the combined steer, or
+// another message that got in line right before it.
+type combinedInput struct {
+	*gatedInput
+	turn   *claudeActiveTurn
+	before bool
+}
+
+func (in *combinedInput) Write(b []byte) (int, error) {
+	if !strings.Contains(string(b), "cancel_async_message") {
+		return in.gatedInput.Write(b)
+	}
+	var req struct {
+		ID string `json:"request_id"`
+	}
+	_ = json.Unmarshal(b, &req)
+	in.turn.ctrlMu.Lock()
+	ch := in.turn.pendingCtrl[req.ID]
+	in.turn.ctrlMu.Unlock()
+	if in.before {
+		in.turn.stateMu.Lock() // the sender stops here until the other message holds the input
+		go func() { _ = in.turn.writeJSONLine(map[string]string{"text": in.hold}) }()
+		go func() { <-in.first; in.turn.stateMu.Unlock() }()
+	}
+	ch <- claudeCtrlReply{subtype: "success", payload: json.RawMessage(`{"cancelled":true}`)}
+	return len(b), nil
+}
+
+// The combined steer goes out, once, but its sender waits no longer than their own deadline.
+func TestACombinedSteerDoesNotHoldItsSender(t *testing.T) {
+	for _, tc := range []struct {
+		name, hold string
+		before     bool
+	}{{"on its way", "second message", false}, {"waiting behind another message", "earlier", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := &combinedInput{gatedInput: newGatedInput(tc.hold), before: tc.before}
+			c := claudeTurnOn(in)
+			in.turn = c
+			if _, err := c.SteerWithOptions(context.Background(), SteerInput{Text: "first message", SteerID: "s1"}); err != nil {
+				t.Fatal(err)
+			}
+			<-in.later
+			err := expiring(t, in.gatedInput, func(ctx context.Context) error {
+				_, err := c.SteerWithOptions(ctx, SteerInput{Text: "second message", SteerID: "s2"})
+				return err
+			})
+			if !errors.Is(err, ErrInputUnknown) {
+				t.Fatalf("err = %v", err)
+			}
+			c.stateMu.Lock()
+			st := c.pendingSteers["s2"]
+			if st == nil || len(st.parts) != 2 {
+				t.Fatalf("the combined steer is not kept: %+v", st)
+			}
+			c.stateMu.Unlock()
+			close(in.release)
+			if !tc.before {
+				in.neverGets(t, "message") // the held write was the only one
+				return
+			}
+			select {
+			case msg := <-in.later:
+				if !strings.Contains(msg, "first message") || !strings.Contains(msg, "second message") {
+					t.Fatalf("combined steer = %s", msg)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("the combined steer never went out")
+			}
+			in.neverGets(t, "message")
+		})
 	}
 }
