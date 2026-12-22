@@ -34,9 +34,12 @@ export interface GitHostsApi {
   detect(input: { repoUrl: string; probe?: boolean }): Promise<GitHostDetectResult>;
   createPull(input: CreateGitHostPullInput): Promise<CreateGitHostPullResult>;
   createGitHubPull(input: CreateGitHubPullInput): Promise<CreateGitHubPullResult>;
-  /** How agents push to a GitHub repository in this workspace (TON-348; no secrets). */
+  /** Whose account and commit identity Git work uses for the caller (no secrets). */
   getGitHubPushIdentity(repo?: string, signal?: AbortSignal): Promise<GitHubPushIdentity>;
-  /** `ton git-credential`: a short-lived push token for the turn's own repository. Never log it. */
+  /**
+   * `ton git-credential`: the acting person's own access to the turn's one repository. `repo` is
+   * owner/name on GitHub, the https address elsewhere. Never log the answer.
+   */
   createGitHubPushCredential(input: { repo: string; action?: "write" | "read" }): Promise<GitHubPushCredential>;
   mergeGitHubPull(
     number: number,

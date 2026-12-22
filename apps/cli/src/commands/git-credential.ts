@@ -3,14 +3,15 @@ import type { TonCommandRuntime } from '../runtime';
 
 /**
  * `ton git-credential get|store|erase`: the git credential helper an agent turn configures for
- * its project's GitHub repository when the workspace pushes as its GitHub App (TON-348).
+ * its project's repository on a computer that isn't the person's own (TON-371).
  *
- * `get` asks the server (turn token) for a short-lived installation token scoped to that one
- * repository and prints it to git on stdout in the credential-helper format. That is the only
- * place the token is ever written: every failure goes to stderr as a fixed message built from
- * the request (repository) and the server's error code. No response text, no token and no
- * headers ever reach stderr, since git shows stderr to the agent and it ends up in the
- * transcript. `store` and `erase` are no-ops: nothing is cached.
+ * `get` asks the server (turn token) for the account of the person the turn works for and prints
+ * it to git on stdout in the credential-helper format: on GitHub a short-lived token limited to
+ * that one repository, on GitLab their token. That is the only place it is ever written: every
+ * failure goes to stderr as a fixed message built from the request (repository) and the server's
+ * error code. No response text, no token and no headers ever reach stderr, since git shows stderr
+ * to the agent and it ends up in the transcript. `store` and `erase` are no-ops: nothing is
+ * cached, so git asks again at every operation and a long turn never runs out of a token.
  */
 
 export type GitCredentialInput = { protocol?: string; host?: string; path?: string };
@@ -29,27 +30,29 @@ export const parseGitCredentialInput = (text: string): GitCredentialInput => {
   return out;
 };
 
-/** "owner/name" from a credential path ("owner/name.git", "/owner/name/") or undefined. */
+/** The repository path of a credential path ("owner/name", or "group/sub/name" on GitLab). */
 export const credentialRepo = (path: string | undefined): string | undefined => {
   const parts = (path ?? '').replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '').split('/');
-  if (parts.length < 2) return undefined;
-  const [owner, name] = parts;
-  const ok = (s: string | undefined): s is string => !!s && /^[A-Za-z0-9._-]+$/.test(s) && s !== '.' && s !== '..';
-  return ok(owner) && ok(name) ? `${owner}/${name.replace(/\.git$/i, '')}` : undefined;
+  const ok = (s: string): boolean => /^[A-Za-z0-9._-]+$/.test(s) && s !== '.' && s !== '..';
+  return parts.length >= 2 && parts.every(ok) ? parts.join('/') : undefined;
 };
+
+const ACCOUNT_PAGE = 'Settings → Account → Integrations';
 
 /** Server error codes git may show the agent, each with a fixed, token-free explanation. */
 const REASONS: Record<string, string> = {
   turn_ended: 'this agent turn has ended',
-  repo_mismatch: "push credentials cover only this thread's project repository",
+  repo_mismatch: "credentials cover only this thread's project repository",
   read_only: 'side threads are read-only',
-  device_identity: "this workspace pushes with the device's own git login",
-  github_app_missing: "the workspace GitHub App doesn't cover this repository (Settings → Integrations → GitHub)",
+  github_not_connected: `the person this turn works for has to connect GitHub: ${ACCOUNT_PAGE} → GitHub`,
+  github_app_missing: `the connected GitHub account can't use this repository: ${ACCOUNT_PAGE} → GitHub shows why`,
+  git_host_auth_missing: `the person this turn works for has to connect their account on this Git host: ${ACCOUNT_PAGE} → GitLab`,
+  sandbox_token_disallowed: `their token for this Git host may only be used on their own computer; they can allow more: ${ACCOUNT_PAGE} → GitLab`,
   rate_limited: 'too many credential requests from this turn; wait a minute',
-  forbidden: 'only agent turns get push credentials',
+  forbidden: 'only agent turns get Git credentials',
   not_found: 'thread not found',
-  github_error: "GitHub didn't issue a token; try again",
-  no_turn_token: 'this shell has no agent turn token (push credentials are issued only inside an agent turn)',
+  github_error: "the Git host didn't answer; try again",
+  no_turn_token: 'this shell has no agent turn token (credentials are issued only inside an agent turn)',
 };
 
 const readAll = async (): Promise<string> => {
@@ -81,16 +84,18 @@ export const runGitCredential = async (
   }
   const input = parseGitCredentialInput(await stdin().catch(() => ''));
   const host = (input.host ?? '').toLowerCase();
-  if (input.protocol !== 'https' || (host !== 'github.com' && host !== 'www.github.com')) {
+  if (input.protocol !== 'https' || !/^[a-z0-9.-]+(:\d+)?$/.test(host)) {
     return 0; // not ours: let git try its other helpers (none are configured for this URL)
   }
-  const repo = credentialRepo(input.path);
-  if (!repo) {
-    runtime.stderr('ton: git asked for github.com credentials without a repository path\n');
+  const path = credentialRepo(input.path);
+  if (!path) {
+    runtime.stderr(`ton: git asked for ${host} credentials without a repository path\n`);
     return 1;
   }
+  const github = host === 'github.com' || host === 'www.github.com';
+  const repo = github ? path : `${host}/${path}`;
   const fail = (code: string): number => {
-    runtime.stderr(`ton: no GitHub credential for ${repo}: ${REASONS[code] ?? 'the server refused the request'}\n`);
+    runtime.stderr(`ton: no Git credential for ${repo}: ${REASONS[code] ?? 'the server refused the request'}\n`);
     return 1;
   };
   // Only a turn token authenticates this call (the server refuses everything else, TON-348): the
@@ -102,7 +107,7 @@ export const runGitCredential = async (
   if (!turnToken) return fail('no_turn_token');
   let res: { username?: unknown; password?: unknown };
   try {
-    res = await runtime.createClient({ token: turnToken }).gitHosts.createGitHubPushCredential({ repo, action: 'write' });
+    res = await runtime.createClient({ token: turnToken }).gitHosts.createGitHubPushCredential({ repo: github ? path : `https://${repo}`, action: 'write' });
   } catch (err) {
     // Only the error *code* is used: the message and details are never printed.
     const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : '';
@@ -117,7 +122,7 @@ export const runGitCredential = async (
 
 export const registerGitCredentialCommand = (cli: CAC, runtime: TonCommandRuntime): void => {
   cli
-    .command('git-credential [op]', 'Git credential helper for agent pushes through the workspace GitHub App (get|store|erase)')
+    .command('git-credential [op]', "Git credential helper for agent turns: the person's own Git access, one repository (get|store|erase)")
     .action(async (op: string | undefined) => {
       const code = await runGitCredential(op, runtime);
       if (code !== 0) process.exitCode = code;

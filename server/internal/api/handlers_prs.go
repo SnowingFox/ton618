@@ -789,7 +789,6 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	seenPRs := make(map[string]bool)
 	combined := make([]protocol.PullRequestInfo, 0)
 
-	gitPerson := s.requestGitPerson(r) // every repository is read as the asking person
 	appRepos := map[string]bool{}
 	addAppPRs := func(projectID string) {
 		proj, ok := getProject(projectID)
@@ -802,7 +801,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		appRepos[key] = true
-		prs, aerr := s.gitHubPRs(ctx, wsID, gitPerson, slug, refresh)
+		prs, aerr := s.gitHubPRs(ctx, wsID, s.requestGitPerson(r), slug, refresh)
 		if aerr != nil {
 			return
 		}
@@ -820,7 +819,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		projectIDs = append(projectIDs, th.ProjectID)
 		addAppPRs(th.ProjectID)
 	}
-	combined = s.appendBotHostMRs(ctx, gitPerson, projectIDs, getProject, refresh, seenPRs, combined)
+	combined = s.appendBotHostMRs(ctx, s.requestGitPerson(r), projectIDs, getProject, refresh, seenPRs, combined)
 
 	rootRepo := make(map[string]string, len(roots))
 	for _, root := range roots {

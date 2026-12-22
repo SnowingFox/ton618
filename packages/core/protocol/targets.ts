@@ -290,18 +290,15 @@ export interface CreateGitHubPullResult {
   via: "user" | "app" | (string & {});
 }
 
-/** Who agents push and open pull requests as (workspace setting, TON-348). "" = auto. */
-export type PRIdentitySetting = "" | "app" | "device";
-
-/** GET /api/github/identity: how agents push to one GitHub repository (no secrets). */
+/** GET /api/github/identity: who commits, pushes and opens pull requests for the caller (no secrets). */
 export interface GitHubPushIdentity {
-  setting: PRIdentitySetting;
   repo: string;
-  /** Pushes and PRs go through the workspace GitHub App's short-lived repository token. */
-  useApp: boolean;
-  /** The setting requires the App but no installation covers the repository. */
-  appMissing: boolean;
-  bot?: { login: string; id: number; name: string; email: string };
+  host: string;
+  /** The connected account on the Git host, "" when none is. */
+  login: string;
+  name: string;
+  email: string;
+  connected: boolean;
 }
 
 /** POST /api/github/credential (turn tokens only). `password` is a secret: never print or log it. */
