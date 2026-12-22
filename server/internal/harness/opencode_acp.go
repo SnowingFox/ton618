@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,16 +32,16 @@ type openCodeACPTurn struct {
 	turnCtx    context.Context
 	cancelTurn context.CancelFunc
 
-	mu               sync.Mutex
-	finalText        strings.Builder
-	activeThinkingID string
-	thinkingStart    time.Time
-	thinkingBuf      strings.Builder
-	thinkingTitle    string
-	blockSeq         int
-	started          map[string]bool
-	toolNames        map[string]string
-	toolInputs       map[string]map[string]any
+	mu                   sync.Mutex
+	finalText            strings.Builder
+	activeThinkingID     string
+	thinkingStart        time.Time
+	thinkingBuf          strings.Builder
+	thinkingTitle        string
+	blockSeq             int
+	started              map[string]bool
+	toolNames            map[string]string
+	toolInputs           map[string]map[string]any
 	activeTasks          map[string]*protocol.BackgroundTask
 	usage                *protocol.TurnUsage
 	completedPromptUsage protocol.TurnUsage
@@ -51,7 +52,9 @@ type openCodeACPTurn struct {
 	ctxWindow    int
 	steers       []string
 	queuedSteers []*queuedOpenCodeSteer
-	cancelled    atomic.Bool
+	// inputClosed: no prompt will follow, so a steer accepted now would be lost (TON-388).
+	inputClosed bool
+	cancelled   atomic.Bool
 	// sessionFallback: req.ProviderSessionID could not be loaded (TON-141).
 	sessionFallback bool
 
@@ -67,6 +70,20 @@ func (t *openCodeACPTurn) Steer(ctx context.Context, text string) error {
 	return err
 }
 
+// AcceptsInput reports whether a steer would still be sent to the agent.
+func (t *openCodeACPTurn) AcceptsInput() bool {
+	t.mu.Lock()
+	closed := t.inputClosed
+	t.mu.Unlock()
+	return !closed && !t.cancelled.Load() && t.conn.Alive()
+}
+
+func (t *openCodeACPTurn) closeInput() {
+	t.mu.Lock()
+	t.inputClosed = true
+	t.mu.Unlock()
+}
+
 func (t *openCodeACPTurn) SteerWithOptions(ctx context.Context, input SteerInput) (SteerReceipt, error) {
 	if err := ctx.Err(); err != nil {
 		return SteerReceipt{}, err
@@ -75,7 +92,7 @@ func (t *openCodeACPTurn) SteerWithOptions(ctx context.Context, input SteerInput
 		return SteerReceipt{}, errors.New("turn cancelled")
 	}
 	if !t.conn.Alive() {
-		return SteerReceipt{}, errors.New("opencode acp connection closed")
+		return SteerReceipt{}, fmt.Errorf("%w: opencode acp connection closed", ErrTurnClosing)
 	}
 	if err := ValidateAttachments(input.Attachments); err != nil {
 		return SteerReceipt{}, err
@@ -85,6 +102,10 @@ func (t *openCodeACPTurn) SteerWithOptions(ctx context.Context, input SteerInput
 		steerID = uuid.NewString()
 	}
 	t.mu.Lock()
+	if t.inputClosed {
+		t.mu.Unlock()
+		return SteerReceipt{}, fmt.Errorf("%w: opencode turn finished", ErrTurnClosing)
+	}
 	t.steers = append(t.steers, input.Text)
 	t.queuedSteers = append(t.queuedSteers, &queuedOpenCodeSteer{
 		steerID:     steerID,
@@ -117,6 +138,8 @@ func (t *openCodeACPTurn) CancelSteer(_ context.Context, steerID string) error {
 	return ErrSteerAlreadyDelivered
 }
 
+// popQueuedSteer returns the next steer to send. With none left it closes the input under the same
+// lock, so a steer is either sent or refused, never accepted and forgotten.
 func (t *openCodeACPTurn) popQueuedSteer() *queuedOpenCodeSteer {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -127,6 +150,7 @@ func (t *openCodeACPTurn) popQueuedSteer() *queuedOpenCodeSteer {
 			return next
 		}
 	}
+	t.inputClosed = true
 	return nil
 }
 
@@ -219,6 +243,7 @@ func (t *openCodeACPTurn) runPrompt() {
 		}
 	}
 
+	t.closeInput() // also after an error or Stop
 	t.closeThinkingIfOpen()
 	t.conn.SetHandlers(nil, nil)
 
@@ -242,22 +267,7 @@ func (t *openCodeACPTurn) runPrompt() {
 		out.ErrorMessage = err.Error()
 	}
 
-	if !out.Cancelled && out.ErrorMessage == "" && t.conn.Alive() && t.runner.pool != nil && t.sessionID != "" {
-		t.runner.pool.Release(&WarmSession{
-			Key: WarmSessionKey{
-				Harness:   protocol.HarnessOpenCode,
-				SessionID: t.sessionID,
-				TargetID:  t.req.TargetID,
-			},
-			Process: t.conn.proc,
-			Handle:  t.conn,
-			AliveFn: t.conn.Alive,
-			CloseFn: t.conn.Close,
-		})
-	} else {
-		_ = t.conn.Close()
-	}
-
+	t.conn.closeAtTurnEnd()
 	t.outcome = out
 }
 

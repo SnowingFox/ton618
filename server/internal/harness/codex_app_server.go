@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,33 +20,37 @@ type codexAppServerTurn struct {
 	runner     *CodexRunner
 	execTarget target.ExecutionTarget
 	req        TurnRequest
-	cb        Callbacks
-	conn      *jsonRPCConn
-	sessionID string
+	cb         Callbacks
+	conn       *jsonRPCConn
+	sessionID  string
 	// sessionFallback: req.ProviderSessionID could not be resumed (TON-141).
 	sessionFallback bool
 	codexTurnID     string
 	turnCtx         context.Context
 	cancelTurn      context.CancelFunc
 
-	mu                 sync.Mutex
-	finalText          strings.Builder
-	activeThinkingID   string
-	thinkingStart      time.Time
-	thinkingBuf        strings.Builder
-	thinkingTitle      string
-	blockSeq           int
-	streamedAgents     map[string]bool
-	toolNames          map[string]string
-	toolInputs         map[string]map[string]any
-	activeTasks        map[string]*protocol.BackgroundTask
-	usage              *protocol.TurnUsage
-	usageRestored      *bool
-	lastUsageAccum     protocol.UsageCounters
-	stopReason         string
-	errCode            string
-	errMessage         string
-	turnCompleted      bool
+	mu               sync.Mutex
+	finalText        strings.Builder
+	activeThinkingID string
+	thinkingStart    time.Time
+	thinkingBuf      strings.Builder
+	thinkingTitle    string
+	blockSeq         int
+	streamedAgents   map[string]bool
+	toolNames        map[string]string
+	toolInputs       map[string]map[string]any
+	activeTasks      map[string]*protocol.BackgroundTask
+	usage            *protocol.TurnUsage
+	usageRestored    *bool
+	lastUsageAccum   protocol.UsageCounters
+	stopReason       string
+	errCode          string
+	errMessage       string
+	turnCompleted    bool
+	// inputClosed: the turn is over, so a steer would reach no turn (TON-388).
+	inputClosed bool
+	// steersInFlight: turn/steer requests whose answer is still to come.
+	steersInFlight     sync.WaitGroup
 	cancelled          atomic.Bool
 	completeSignalOnce sync.Once
 	turnCompleteCh     chan struct{}
@@ -83,9 +88,49 @@ func (t *codexAppServerTurn) Steer(ctx context.Context, text string) error {
 	return err
 }
 
+// AcceptsInput reports whether a steer would still reach the running turn.
+func (t *codexAppServerTurn) AcceptsInput() bool {
+	t.mu.Lock()
+	closed := t.inputClosed
+	t.mu.Unlock()
+	return !closed && !t.cancelled.Load() && t.conn.Alive()
+}
+
+// closeInputAndSettle refuses further steers and waits for the answers to those already sent, so
+// stopping the process doesn't leave open whether one was taken.
+func (t *codexAppServerTurn) closeInputAndSettle() {
+	t.mu.Lock()
+	t.inputClosed = true
+	t.mu.Unlock()
+	if t.cancelled.Load() {
+		return
+	}
+	answered := make(chan struct{})
+	go func() {
+		t.steersInFlight.Wait()
+		close(answered)
+	}()
+	timer := time.NewTimer(turnEndCloseWait)
+	defer timer.Stop()
+	select {
+	case <-answered:
+	case <-timer.C:
+	}
+}
+
+// codexRefusedLateSteer: the turn ended before the steer arrived. Codex took nothing, so the
+// message can go to a new turn.
+func codexRefusedLateSteer(err error) bool {
+	var refused *rpcError
+	return errors.As(err, &refused) && strings.Contains(strings.ToLower(refused.Message), "no active turn")
+}
+
 func (t *codexAppServerTurn) SteerWithOptions(ctx context.Context, input SteerInput) (SteerReceipt, error) {
 	if t.cancelled.Load() {
 		return SteerReceipt{}, errors.New("turn cancelled")
+	}
+	if !t.AcceptsInput() {
+		return SteerReceipt{}, fmt.Errorf("%w: codex turn finished", ErrTurnClosing)
 	}
 	steerID := strings.TrimSpace(input.SteerID)
 	if steerID == "" {
@@ -98,15 +143,17 @@ func (t *codexAppServerTurn) SteerWithOptions(ctx context.Context, input SteerIn
 	t.mu.Lock()
 	tid := t.codexTurnID
 	sid := t.sessionID
-	alreadyCleaned := t.tempsCleaned
-	if !alreadyCleaned {
+	closed := t.inputClosed || t.tempsCleaned
+	if !closed {
 		t.tempCleanups = append(t.tempCleanups, cleanup)
+		t.steersInFlight.Add(1)
 	}
 	t.mu.Unlock()
-	if alreadyCleaned {
+	if closed {
 		cleanup()
-		return SteerReceipt{}, errors.New("turn completed")
+		return SteerReceipt{}, fmt.Errorf("%w: codex turn finished", ErrTurnClosing)
 	}
+	defer t.steersInFlight.Done()
 
 	params := map[string]any{
 		"threadId":            sid,
@@ -119,6 +166,9 @@ func (t *codexAppServerTurn) SteerWithOptions(ctx context.Context, input SteerIn
 	if _, err := t.conn.Call(ctx, "turn/steer", params); err != nil {
 		if !errors.Is(err, ErrInputUnknown) { // it may still arrive and read its images
 			cleanup()
+		}
+		if codexRefusedLateSteer(err) {
+			return SteerReceipt{}, fmt.Errorf("%w: codex has no active turn", ErrTurnClosing)
 		}
 		return SteerReceipt{}, err
 	}
@@ -192,6 +242,7 @@ func (t *codexAppServerTurn) waitLoop() {
 		_ = t.Cancel(context.Background())
 	}
 
+	t.closeInputAndSettle()
 	t.closeThinkingIfOpen()
 	t.conn.SetHandlers(nil, nil)
 
@@ -212,27 +263,13 @@ func (t *codexAppServerTurn) waitLoop() {
 	completed := t.turnCompleted
 	t.mu.Unlock()
 
-	if !cancelled && completed && out.ErrorMessage == "" && t.conn.Alive() && t.runner.pool != nil && t.sessionID != "" {
-		t.runner.pool.Release(&WarmSession{
-			Key: WarmSessionKey{
-				Harness:   protocol.HarnessCodex,
-				SessionID: t.sessionID,
-				TargetID:  t.req.TargetID,
-			},
-			Process: t.conn.proc,
-			Handle:  t.conn,
-			AliveFn: t.conn.Alive,
-			CloseFn: t.conn.Close,
-		})
-	} else {
-		_ = t.conn.Close()
-		if !cancelled && !completed && out.ErrorMessage == "" {
-			out.ErrorCode = "codex_disconnected"
-			if stderr := t.conn.Stderr(); stderr != "" {
-				out.ErrorMessage = stderr
-			} else {
-				out.ErrorMessage = "codex app-server exited before turn/completed"
-			}
+	t.conn.closeAtTurnEnd()
+	if !cancelled && !completed && out.ErrorMessage == "" {
+		out.ErrorCode = "codex_disconnected"
+		if stderr := t.conn.Stderr(); stderr != "" {
+			out.ErrorMessage = stderr
+		} else {
+			out.ErrorMessage = "codex app-server exited before turn/completed"
 		}
 	}
 
