@@ -533,7 +533,7 @@ describe("Workstreams v3 polish (TON-240)", () => {
     );
     expect(thinkingHtml.match(/data-slot="chat-working-summary"/g)).toHaveLength(1);
     expect(thinkingHtml).toContain('data-slot="text-shimmer"');
-    expect(thinkingHtml).toContain("Working");
+    expect(thinkingHtml).toContain("Thinking");
     expect(thinkingHtml).not.toContain('data-slot="dot-grid-loader"');
 
     // Traditional non-captain thread (ChatRoomContext = null) stays in transcript layout
