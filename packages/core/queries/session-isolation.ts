@@ -1,7 +1,7 @@
 import type { Query, QueryClient } from "@tanstack/react-query";
 import { forgetAllOwnTurns } from "../ads/own-turns";
 import type { WorkspaceWSClient } from "../api/ws-client";
-import { closePersonStorage, openPersonStorage } from "../platform/person-storage";
+import { closePersonStorage, forgetPersonStorage, openPersonStorage } from "../platform/person-storage";
 import { getCoreStorageAdapter } from "../platform/storage";
 import type { AuthMe } from "../protocol/auth";
 import { useComposerStore } from "../stores/composer-store";
@@ -72,13 +72,14 @@ export function isWorkspaceScopedQuery(query: Pick<Query, "queryKey">): boolean 
   return true;
 }
 
-/** `coming`: who signs in, once the server named them. What they wrote here themselves stays. */
-function resetPersistedAuthStores(clearWorkspaceStorage: boolean, coming: string | null): void {
+/** `coming`: who signs in, once the server named them. `signedOut`: the person asked to sign out. */
+function resetPersistedAuthStores(clearWorkspaceStorage: boolean, coming: string | null, signedOut = false): void {
   forgetAllOwnTurns();
   clearThreadSnapshots();
   useThreadStreamStore.getState().reset();
   const leaving = useWorkspaceStore.getState().lastUserId;
-  closePersonStorage(leaving === coming ? null : leaving);
+  if (signedOut) forgetPersonStorage();
+  else closePersonStorage();
   useShellStore.getState().reset();
   void useShellStore.persist?.clearStorage?.();
   useWorkspaceStore.getState().clear();
@@ -125,6 +126,8 @@ export interface AuthResetOptions {
     workspaceId?: string | null;
     userId?: string | null;
   };
+  /** The person asked to sign out: what they wrote in this browser goes too. It stays when a session just ends. */
+  signedOut?: boolean;
   /** Keep `["devAuth", ...]` personas cached on TON618_DEV_AUTH servers. */
   preserveDevAuth?: boolean;
 }
@@ -141,7 +144,7 @@ export function resetClientStateForAuthChange(options: AuthResetOptions): void {
       options.nextSession?.workspaceId ||
       options.nextSession?.userId,
   );
-  resetPersistedAuthStores(!hasNextSession, options.nextSession?.userId?.trim() || null);
+  resetPersistedAuthStores(!hasNextSession, options.nextSession?.userId?.trim() || null, options.signedOut);
 
   if (options.nextSession) {
     const store = useWorkspaceStore.getState();
@@ -254,7 +257,8 @@ export function syncAuthIdentityToClientState(
   const prevUserId = store.lastUserId;
   const nextUserId = me.userId?.trim() || null;
 
-  if (prevUserId && nextUserId && prevUserId !== nextUserId) {
+  // A caller without a user id is somebody else too: nothing of the last person stays on screen.
+  if (prevUserId && prevUserId !== nextUserId) {
     const nextWorkspaceId =
       me.activeWorkspaceId || me.workspaceId || me.workspaces?.[0]?.id || null;
     // First: whatever mounts during the change must not take the last person's answer for a new one.

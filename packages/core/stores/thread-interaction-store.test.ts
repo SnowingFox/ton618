@@ -70,7 +70,7 @@ describe("useThreadInteractionStore", () => {
     assert.equal(restored?.[0]?.status, "queued");
     // Restored rows are settled against the server, never sent on their own (TON-129).
     assert.equal(restored?.[0]?.restored, true);
-    closePersonStorage("ana");
+    closePersonStorage();
   });
 });
 

@@ -51,7 +51,7 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
 
   beforeEach(() => {
     setCoreStorageAdapter(storage);
-    closePersonStorage(null);
+    closePersonStorage();
     useComposerStore.getState().reset();
     useThreadInteractionStore.getState().reset();
     useShellStore.getState().reset();
@@ -136,7 +136,7 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
       storage.setItem("ton618.workspace-panel", JSON.stringify({ state: { byThread: { "th-alice": {} } } }));
       storage.setItem("ton618.side-chats", JSON.stringify({ state: { byThread: { "th-alice": [] } } }));
 
-      resetClientStateForAuthChange({ queryClient, workspaceWs: ws });
+      resetClientStateForAuthChange({ queryClient, workspaceWs: ws, signedOut: true });
       await inFlight;
       unsubObs();
 

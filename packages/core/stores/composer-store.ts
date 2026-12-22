@@ -365,10 +365,12 @@ export const useComposerStore = create<ComposerStore>()(
       storage: createJSONStorage(() => personStorage),
       merge: (persisted, current) => {
         const saved = (persisted ?? {}) as Partial<ComposerState>;
-        // Typed while the server could not say yet who this is (it was away): kept behind the saved draft.
+        // Typed while the server could not say yet who this is (it was away): behind the saved draft, as typed.
         const draftsByThread = { ...saved.draftsByThread };
         for (const [key, text] of Object.entries(current.draftsByThread)) {
-          draftsByThread[key] = mergeRestoredDraft(draftsByThread[key] ?? "", text);
+          const before = draftsByThread[key] ?? "";
+          if (!before.trim() || before === text) draftsByThread[key] = text;
+          else if (text.trim()) draftsByThread[key] = `${before}\n\n${text}`;
         }
         return { ...current, ...saved, draftsByThread };
       },

@@ -17,13 +17,15 @@ let disk: StorageAdapter;
 async function freshPage(): Promise<void> {
   const saved = disk;
   setCoreStorageAdapter(createMemoryStorage());
-  closePersonStorage(null);
+  closePersonStorage();
   useWorkspaceStore.getState().clear();
   setCoreStorageAdapter(saved);
   await useWorkspaceStore.persist.rehydrate();
 }
-const serverSays = (userId: string) =>
+/** `undefined`: a caller that is no user. */
+const serverSays = (userId: string | undefined) =>
   syncAuthIdentityToClientState({ kind: "user", userId, signedIn: true } as AuthMe, new QueryClient());
+const signOut = () => resetClientStateForAuthChange({ queryClient: new QueryClient(), signedOut: true });
 const write = (text: string) => useComposerStore.getState().setDraft("t1", text);
 const draft = () => useComposerStore.getState().draftsByThread.t1;
 const everything = () => disk.keys().map((key) => `${key}=${disk.getItem(key)}`).join("\n");
@@ -39,7 +41,7 @@ describe("what a person wrote belongs to them (TON-394)", () => {
     await freshPage();
   });
   afterEach(() => {
-    closePersonStorage(null);
+    closePersonStorage();
     useWorkspaceStore.getState().clear();
     setCoreStorageAdapter(original);
   });
@@ -60,35 +62,85 @@ describe("what a person wrote belongs to them (TON-394)", () => {
     assert.ok(everything().includes("server was away") && everything().includes("queued meanwhile"));
   });
 
-  it("stays when the same person signs in again, and goes when somebody else does", async () => {
+  it("comes behind the saved draft exactly as it was typed", async () => {
+    serverSays("ana");
+    write("saved before");
+    await freshPage();
+    write("    return example  \n");
+    serverSays("ana");
+    assert.equal(draft(), "saved before\n\n    return example  \n");
+    await freshPage();
+    serverSays("ana");
+    assert.equal(draft(), "saved before\n\n    return example  \n");
+  });
+
+  it("shows only to its person, however often the account changes", async () => {
     serverSays("ana");
     write("ana's words");
-    await freshPage(); // the session ran out while the browser was closed
-    const signIn = (userId: string) => resetClientStateForAuthChange({ queryClient: new QueryClient(), nextSession: { userId } });
-    signIn("ana");
-    signIn("ana"); // the desktop app clears twice: once for the answer, once for its new session
-    assert.equal(draft(), "ana's words");
-    signIn("ben");
+    serverSays("ben");
     assert.equal(draft(), undefined);
-    assert.ok(!everything().includes("ana's words"));
+    write("ben's words");
+    await freshPage(); // the session ran out while the browser was closed
+    resetClientStateForAuthChange({ queryClient: new QueryClient(), nextSession: { userId: "ana" } });
+    assert.equal(draft(), "ana's words");
+    resetClientStateForAuthChange({ queryClient: new QueryClient() }); // it ended by itself
+    assert.equal(draft(), undefined);
+    serverSays("ben");
+    assert.equal(draft(), "ben's words");
   });
 
-  it("goes when the person signs out, but not what somebody else is writing in another tab", async () => {
-    serverSays("ana");
-    write("ana's words");
-    personStorage.setItem("needs-you:a", "ana's answer");
-    disk.setItem("ton618.person:ben:ton618.composer", "ben's words");
-    resetClientStateForAuthChange({ queryClient: new QueryClient() });
-    assert.deepEqual(everything().includes("ana's"), false);
-    assert.equal(disk.getItem("ton618.person:ben:ton618.composer"), "ben's words");
-  });
-
-  it("does not mix up people whose ids start alike", () => {
+  it("goes when its person asks to sign out, and nobody else's goes with it", () => {
     serverSays("ana:x");
     write("of ana:x");
     serverSays("ana");
+    write("of ana");
+    personStorage.setItem("needs-you:a", "an answer of ana");
+    signOut();
+    assert.ok(!everything().includes("of ana\"") && !everything().includes("an answer of ana"));
+    assert.deepEqual(disk.keys().filter((key) => key.startsWith("ton618.person-used:")), ["ton618.person-used:ana%3Ax"]);
+    serverSays("ana:x");
+    assert.equal(draft(), "of ana:x");
+  });
+
+  it("a late answer for the last person removes nothing of the new one", async () => {
+    serverSays("ana");
+    await freshPage(); // it has asked who this is, and the answer says Ana
+    disk.setItem("ton618.person:ben:ton618.composer", "ben's words");
+    serverSays("ana");
+    assert.equal(disk.getItem("ton618.person:ben:ton618.composer"), "ben's words");
+  });
+
+  it("a caller that is no user sees and saves nothing", () => {
+    serverSays("ana");
+    write("ana's words");
+    serverSays(undefined);
     assert.equal(draft(), undefined);
-    assert.ok(!everything().includes("of ana:x"));
+    write("nobody's words");
+    serverSays(undefined);
+    assert.equal(draft(), "nobody's words");
+    assert.ok(!everything().includes("nobody's words"));
+    serverSays("ana");
+    assert.equal(draft(), "ana's words\n\nnobody's words");
+  });
+
+  it("goes when nobody used it for 30 days", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    serverSays("ana");
+    write("ana's words");
+    for (const [days, kept] of [[29, true], [31, false]] as const) {
+      disk.setItem("ton618.person-used:ana", String(Date.now() - days * day));
+      await freshPage();
+      serverSays("ben");
+      assert.equal(everything().includes("ana's words"), kept);
+    }
+    assert.equal(disk.getItem("ton618.person-used:ana"), null);
+  });
+
+  it("text saved by a tab that missed the sign-out in another tab is cleaned up later too", () => {
+    serverSays("ana");
+    for (const key of disk.keys().filter((k) => k.includes("ana"))) disk.removeItem(key); // the other tab
+    write("ana's words");
+    assert.ok(Number(disk.getItem("ton618.person-used:ana")) > 0);
   });
 
   it("takes over what the version before left, once, for the person who was here last", async () => {

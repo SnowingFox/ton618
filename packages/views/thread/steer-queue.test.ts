@@ -58,7 +58,7 @@ describe("restored steers are never replayed (TON-129)", () => {
     openPersonStorage("ana", null);
     useThreadInteractionStore.getState().enqueueSteer("th1", steer({}));
     const saved = personStorage.getItem("ton618.thread-interactions")!;
-    closePersonStorage("ana");
+    closePersonStorage();
     expect(saved).toContain("G3-STEER");
 
     // Browser A opens again: the persisted queue is restored on load.

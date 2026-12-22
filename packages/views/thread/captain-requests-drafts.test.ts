@@ -15,13 +15,13 @@ const keys = () => personStorage.keys().sort();
 
 beforeEach(() => {
   setCoreStorageAdapter(createMemoryStorage());
-  closePersonStorage(null); // also empties what other test files left in the stores
+  closePersonStorage(); // also empties what other test files left in the stores
   useWorkspaceStore.getState().setLastUserId("ana");
   openPersonStorage("ana", "ana");
 });
 afterEach(() => {
   questionFlowStore.clearAll();
-  closePersonStorage(null);
+  closePersonStorage();
   useWorkspaceStore.getState().clear();
   setCoreStorageAdapter(original);
 });
@@ -100,7 +100,7 @@ test("signing out removes drafts and submissions, and what the open tab holds", 
   saveRequestDraft("atlas", "a", typed("private words"), EMPTY_DRAFT);
   startSubmission("atlas", [{ issueId: "i1", askId: "a", answer: "private words" }], [{ id: "i1:a", prompt: "Who?", options: [] }]);
   questionFlowStore.set("captain-requests:atlas", (flow) => updateDraft(flow, "i1:a", () => typed("private words")));
-  resetClientStateForAuthChange({ queryClient: createDefaultQueryClient() });
+  resetClientStateForAuthChange({ queryClient: createDefaultQueryClient(), signedOut: true });
   expect(getCoreStorageAdapter().keys().filter((key) => key.includes("needs-you"))).toEqual([]);
   expect(questionFlowStore.get("captain-requests:atlas")).toBe(INITIAL_FLOW);
 });

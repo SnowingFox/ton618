@@ -102,7 +102,7 @@ export function AuthGate({
     // before sign-in, so the return path below is just /invite (TON-197).
     if (location.pathname === INVITE_LINK_PATH) captureInviteToken();
     if (hadSession) {
-      // The session ended while this tab was in use: nothing of it may stay for the next person.
+      // The session ended while this tab was in use: nothing of it may show for the next person.
       requestCacheClear(api);
       resetClientStateForAuthChange({ queryClient, workspaceWs });
     }

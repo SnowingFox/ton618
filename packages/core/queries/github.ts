@@ -177,7 +177,7 @@ export function useLogout() {
     mutationFn: () => api.logout(),
     onSuccess: () => {
       requestCacheClear(api);
-      resetClientStateForAuthChange({ queryClient, workspaceWs });
+      resetClientStateForAuthChange({ queryClient, workspaceWs, signedOut: true });
     },
   });
 }
