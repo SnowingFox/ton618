@@ -107,7 +107,7 @@ func (s *Server) handleGetThreadContext(w http.ResponseWriter, r *http.Request) 
 
 		if strings.TrimSpace(thread.HarnessSessionID) != "" {
 			execTarget, _, turnReq := s.coordinator.BuildAuxTurnRequest(ctx, thread)
-			if execTarget != nil {
+			if execTarget != nil && !turn.LacksMagpie(turnReq) {
 				if usage, err := harness.QueryClaudeContextUsage(ctx, execTarget, turnReq); err == nil && usage != nil {
 					if usage.Model == "" {
 						usage.Model = thread.ModelKey

@@ -114,16 +114,17 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 			rt, ok = s.resolveNodeRuntime(nodeID)
 		}
 	} else if s.cfg.AuthMode == "jwt" && s.nodeHub != nil && s.db != nil {
+		var own []node.NodeRuntime
 		if dbNodes, err := s.db.ListNodes(ctx, workspaceID); err == nil {
 			for _, n := range dbNodes {
 				if n.Kind == "device" && n.OwnerUserID == userID && s.nodeVisibleTo(ctx, workspaceID, userID, n.ID) {
 					if candidate, online := s.nodeHub.GetNode(n.ID); online {
-						rt, ok = candidate, true
-						break
+						own = append(own, candidate)
 					}
 				}
 			}
 		}
+		rt, ok = s.pickDiscoveryNode(ctx, own)
 	} else {
 		rt, ok = s.resolveNodeRuntime("")
 	}
@@ -208,6 +209,23 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	s.discoveryCache[cacheKey] = cachedDiscoveryEntry{disc: disc, at: time.Now()}
 	s.discoveryMu.Unlock()
 	return disc
+}
+
+// pickDiscoveryNode picks which of the caller's own online devices discovery runs on: the first
+// one with a running Magpie, else the first. A second computer without Magpie must not hide the
+// models of the one that has it (TON-378).
+func (s *Server) pickDiscoveryNode(ctx context.Context, own []node.NodeRuntime) (node.NodeRuntime, bool) {
+	if len(own) == 0 {
+		return nil, false
+	}
+	if len(own) > 1 && s.gateway != nil {
+		for _, rt := range own {
+			if s.gateway.MagpieOnNode(ctx, rt.Info().ID) {
+				return rt, true
+			}
+		}
+	}
+	return own[0], true
 }
 
 // officialForCaller keeps only the Official models the caller has operator supply for when
