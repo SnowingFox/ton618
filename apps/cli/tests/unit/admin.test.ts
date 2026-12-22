@@ -296,20 +296,32 @@ describe('ton admin', () => {
 });
 
 describe('ton admin hold | resume | status (TON-386)', () => {
-  const off = { active: false, runningTurns: 0, awaitingPerson: 0, waitingMessages: 0, waitingThreads: 0 };
+  const off = { active: false, ready: false, runningTurns: 0, awaitingPerson: 0, startingSandboxes: 0, waitingMessages: 0, waitingThreads: 0 };
 
   test('holds for 15 minutes by default, and says what to wait for', async () => {
     const { runtime, requests, output } = createTestRuntime(() => ({
       body: { ...off, active: true, heldUntil: '2027-01-01T00:00:00Z', runningTurns: 2, awaitingPerson: 1, waitingMessages: 3, waitingThreads: 2 },
     }));
     expect(await runCli(ton('admin', 'hold'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/admin/turn-hold', body: { minutes: 15 } });
+    expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/admin/turn-hold', body: { minutes: 15, changeEnd: false } });
     const text = plain(output.stdout);
     expect(text).toContain('still running:   2 turns, 1 wait for a person');
     expect(text).toContain('waiting:         3 messages in 2 threads');
     expect(text).toContain('Wait until no turn runs');
-    expect(await runCli(ton('admin', 'hold', '--minutes', '45'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)?.body).toEqual({ minutes: 45 });
+    expect(text).toContain('A hold was already on, so nothing changed. Add --change-end to move its end.');
+    expect(await runCli(ton('admin', 'hold', '--minutes', '45', '--change-end'), '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({ minutes: 45, changeEnd: true });
+  });
+
+  test('says who holds and why, and recommends the update only when the server is ready', async () => {
+    let hold = { ...off, active: true, startedBy: 'deploy script', reason: 'install 1.4.2', heldUntil: '2027-01-01T00:00:00Z', startingSandboxes: 1 };
+    const { runtime, output } = createTestRuntime(() => ({ body: hold }));
+    expect(await runCli(ton('admin', 'status'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('by deploy script: install 1.4.2');
+    expect(plain(output.stdout)).not.toContain('you can install');
+    hold = { ...hold, startingSandboxes: 0, ready: true };
+    expect(await runCli(ton('admin', 'status'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('you can install the update');
   });
 
   test('refuses more than an hour before it asks the server', async () => {

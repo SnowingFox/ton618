@@ -220,6 +220,13 @@ func (d *DB) StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandb
 	return tag.RowsAffected() == 1, nil
 }
 
+// RequeueCloudSnapshotBuild puts a claimed build that could not start yet back in the queue.
+func (d *DB) RequeueCloudSnapshotBuild(ctx context.Context, snapshotID string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET status = 'queued', build_sandbox_id = '', build_started_at = NULL,
+		build_steps = '[]'::jsonb, build_request_id = '', updated_at = NOW() WHERE id = $1 AND status = 'building'`, snapshotID)
+	return err
+}
+
 // SetCloudSnapshotBuildSandbox records the build sandbox once it exists.
 func (d *DB) SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error {
 	_, err := d.pool.Exec(ctx, `UPDATE cloud_snapshots SET build_sandbox_id = $2, updated_at = NOW() WHERE id = $1`, snapshotID, sandboxID)

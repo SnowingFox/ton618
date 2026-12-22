@@ -73,11 +73,27 @@ func (s *queueMemStore) NextQueuedRun(ctx context.Context, threadID string) ([]p
 	return db.QueuedRun(slices.DeleteFunc(list, func(q protocol.QueuedMessage) bool { return q.StartError != "" })), nil
 }
 
-func (s *queueMemStore) CreateQueuedTurn(ctx context.Context, tr protocol.TurnRecord, ids []string) (protocol.TurnRecord, error) {
+func (s *memStore) StartThreadTurn(ctx context.Context, tr protocol.TurnRecord, _ []string, settings *protocol.Thread) (protocol.TurnRecord, error) {
+	out, err := s.CreateTurn(ctx, tr)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if thr, ok := s.threads[tr.ThreadID]; ok && err == nil {
+		if settings != nil {
+			lastTurn, count := thr.LastTurnID, thr.MessageCount
+			thr = *settings
+			thr.LastTurnID, thr.MessageCount = lastTurn, count
+		}
+		thr.Status = protocol.ThreadStatusRunning
+		s.threads[tr.ThreadID] = thr
+	}
+	return out, err
+}
+
+func (s *queueMemStore) StartThreadTurn(ctx context.Context, tr protocol.TurnRecord, ids []string, settings *protocol.Thread) (protocol.TurnRecord, error) {
 	if !s.take(ids) {
 		return protocol.TurnRecord{}, db.ErrQueuedMessageGone
 	}
-	return s.CreateTurn(ctx, tr)
+	return s.memStore.StartThreadTurn(ctx, tr, ids, settings)
 }
 
 func (s *queueMemStore) DropQueuedMessages(_ context.Context, _ string, ids []string, _ string) error {

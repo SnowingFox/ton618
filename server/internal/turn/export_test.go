@@ -20,5 +20,14 @@ func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
 	c.cfgMu.Unlock()
 }
 
-// SweepQueues is one round of RunQueueSweeper.
-func (c *Coordinator) SweepQueues(ctx context.Context) { c.sweepQueues(ctx, map[string]time.Time{}) }
+// SweepQueues is one round of RunQueueSweeper that doesn't wait for its turn among the servers.
+func (c *Coordinator) SweepQueues(ctx context.Context) { c.SweepQueuesAfter(ctx, 0) }
+
+// SweepQueuesAfter is one round, only when the last one on any server is at least gap ago.
+func (c *Coordinator) SweepQueuesAfter(ctx context.Context, gap time.Duration) {
+	c.sweepQueues(ctx, map[string]time.Time{}, gap)
+}
+
+// SendLeftCrewUpdates and RetryTurnEnds are the other parts of a round.
+func (c *Coordinator) SendLeftCrewUpdates(ctx context.Context) { c.sendLeftCrewUpdates(ctx) }
+func (c *Coordinator) RetryTurnEnds(ctx context.Context)       { c.retryTurnEnds(ctx) }

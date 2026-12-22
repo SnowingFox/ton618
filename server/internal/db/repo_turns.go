@@ -14,10 +14,39 @@ import (
 
 // CreateTurn creates a turn. It returns ErrTurnsHeld while an operator holds new turns.
 func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol.TurnRecord, error) {
-	return d.createTurn(ctx, turn, nil)
+	return d.createTurn(ctx, turn, nil, nil)
 }
 
-func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs []string) (protocol.TurnRecord, error) {
+// StartThreadTurn creates a turn and marks its thread as running, all or nothing: a start that is
+// refused leaves no trace. settings are the thread's settings and place when this start changes
+// them (nil = unchanged). queuedIDs are the queued messages the turn is made of: they leave the queue
+// here, so a crash leaves either them or the turn. Those are refused with ErrThreadBusy while another
+// turn of the thread runs, and with ErrQueuedMessageGone when one was withdrawn or already sent.
+func (d *DB) StartThreadTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs []string, settings *protocol.Thread) (protocol.TurnRecord, error) {
+	return d.createTurn(ctx, turn, queuedIDs, func(ctx context.Context, tx pgx.Tx) error {
+		return markThreadRunning(ctx, tx, turn.ThreadID, settings)
+	})
+}
+
+func markThreadRunning(ctx context.Context, tx pgx.Tx, threadID string, s *protocol.Thread) error {
+	var err error
+	if s == nil {
+		_, err = tx.Exec(ctx, `UPDATE threads SET status = 'running' WHERE id = $1`, threadID)
+	} else {
+		_, err = tx.Exec(ctx, `UPDATE threads SET status = 'running', project_id = $2, target_id = $3, cwd = $4, branch = $5, worktree_path = $6,
+			harness = $7, model_key = $8, route_id = $9, effort = $10, fast_mode = $11, plan_mode = $12, permission_mode = $13,
+			harness_session_id = $14, resume_session_at = $15 WHERE id = $1`,
+			threadID, nullableString(s.ProjectID), s.TargetID, s.Cwd, s.Branch, s.WorktreePath,
+			string(s.Harness), s.ModelKey, s.RouteID, string(s.Effort), s.FastMode, s.PlanMode, s.PermissionMode,
+			s.HarnessSessionID, s.ResumeSessionAt)
+	}
+	if err != nil {
+		return fmt.Errorf("update thread for new turn: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs []string, start func(context.Context, pgx.Tx) error) (protocol.TurnRecord, error) {
 	if turn.ID == "" {
 		turn.ID = uuid.NewString()
 	}
@@ -56,8 +85,26 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 	if err := refuseWhileHeld(ctx, tx); err != nil {
 		return protocol.TurnRecord{}, err
 	}
-	if err := takeQueuedMessages(ctx, tx, turn.ThreadID, turn.ID, queuedIDs); err != nil {
-		return protocol.TurnRecord{}, err
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM threads WHERE id = $1 FOR NO KEY UPDATE`, turn.ThreadID); err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("lock thread: %w", err)
+	}
+	if len(queuedIDs) > 0 {
+		if err := refuseBusyThread(ctx, tx, turn.ThreadID); err != nil {
+			return protocol.TurnRecord{}, err
+		}
+		if err := takeQueuedMessages(ctx, tx, turn.ThreadID, turn.ID, queuedIDs); err != nil {
+			return protocol.TurnRecord{}, err
+		}
+	} else {
+		queuedIDs = []string{}
+		if err := settleCrewUpdates(ctx, tx, turn.Source); err != nil {
+			return protocol.TurnRecord{}, err
+		}
+	}
+	if start != nil {
+		if err := start(ctx, tx); err != nil {
+			return protocol.TurnRecord{}, err
+		}
 	}
 
 	now := time.Now().UTC()
@@ -85,14 +132,14 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
 			harness_user_message_id, harness_assistant_message_id, source, intent, reply_to,
-			created_at, updated_at
+			created_at, updated_at, queued_ids
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11, $12,
 			$13, $14, $15, $16, NULL, NULL,
 			$17, $18, $19, $20, $21,
-			$16, $16
+			$16, $16, $22
 		)
 		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
@@ -101,7 +148,7 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 	`, turn.ID, turn.ThreadID, nullableString(turn.UserID), turnIdx, turn.UserMessage, attJSON,
 		string(turn.Harness), turn.ModelKey, turn.RouteID, string(turn.Effort), turn.FastMode, turn.PlanMode,
 		string(turn.Status), turn.ErrorCode, turn.ErrorMessage, now,
-		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID, sourceJSON, string(turn.Intent), replyToJSON).Scan(
+		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID, sourceJSON, string(turn.Intent), replyToJSON, queuedIDs).Scan(
 		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,

@@ -247,24 +247,13 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		return protocol.TurnRecord{}, fmt.Errorf("no runner registered for harness %q", thread.Harness)
 	}
 
-	statusBefore := thread.Status
+	// The turn, the messages it is made of and the thread's settings are stored together, or none is.
 	thread.Status = protocol.ThreadStatusRunning
+	var settings *protocol.Thread
 	if threadDirty {
-		if updated, err := c.store.UpdateThread(ctx, thread); err == nil {
-			thread = updated
-		}
-	} else {
-		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusRunning)
+		settings = &thread
 	}
-
-	// Persist TurnRecord.
-	createTurn := c.store.CreateTurn
-	if qs, ok := c.queueStore(); ok && len(queued) > 0 {
-		createTurn = func(ctx context.Context, rec protocol.TurnRecord) (protocol.TurnRecord, error) {
-			return qs.CreateQueuedTurn(ctx, rec, queued)
-		}
-	}
-	turnRecord, err := createTurn(ctx, protocol.TurnRecord{
+	turnRecord, err := c.store.StartThreadTurn(ctx, protocol.TurnRecord{
 		ID:          uuid.NewString(),
 		ThreadID:    thread.ID,
 		UserID:      input.UserID,
@@ -280,9 +269,8 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		FastMode:    thread.FastMode,
 		PlanMode:    thread.PlanMode,
 		Status:      protocol.TurnStatusRunning,
-	})
+	}, queued, settings)
 	if err != nil {
-		_ = c.store.UpdateThreadStatus(context.WithoutCancel(ctx), thread.ID, statusBefore)
 		return protocol.TurnRecord{}, fmt.Errorf("create turn record: %w", err)
 	}
 

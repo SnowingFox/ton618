@@ -477,6 +477,7 @@ export const registerAdminCommand = (cli: CAC, runtime: TonCommandRuntime) => {
     .option('--action <action>', 'Audit action filter (audit)')
     .option('--api-key <id>', 'API key ID filter (gateway)')
     .option('--minutes <n>', 'How long new turns are held (hold; default 15, max 60)')
+    .option('--change-end', 'Move the end of the hold that is on (hold)')
     .action((args: string[] | undefined, options: AdminCommandOptions) =>
       runAdminCommand((args ?? []).map(String), options, runtime)
     );

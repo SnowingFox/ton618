@@ -3,8 +3,8 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -12,10 +12,12 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
-// The operator holds new turns while an update is installed (TON-386): /api/admin/turn-hold.
+// The operator holds new turns while an update is installed (TON-386): /api/admin/turn-hold. The rules
+// are in the database (migration 096), where a deploy script can use them too.
 
 func (s *Server) mountTurnHoldRoutes(r chi.Router) {
 	r.Get("/turn-hold", s.handleGetTurnHold)
@@ -44,53 +46,49 @@ func (s *Server) handleGetTurnHold(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, err := s.coordinator.TurnHoldStatus(r.Context())
-	writeTurnHold(w, st, err)
+	s.writeTurnHold(w, r, st, err)
 }
 
+// handleHoldTurns: {minutes, changeEnd}. The database checks the length. A hold that is on is returned as
+// it is, unless changeEnd moves its end.
 func (s *Server) handleHoldTurns(w http.ResponseWriter, r *http.Request) {
 	if !s.requireTurnHoldOperator(w, r) {
 		return
 	}
 	var in struct {
-		Minutes int `json:"minutes"`
+		Minutes   int32 `json:"minutes"`
+		ChangeEnd bool  `json:"changeEnd"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	most := int(turn.MaxTurnHold / time.Minute)
-	if in.Minutes == 0 {
-		in.Minutes = int(turn.DefaultTurnHold / time.Minute)
+	hold := s.coordinator.HoldTurns
+	if in.ChangeEnd {
+		hold = s.coordinator.ChangeHoldEnd
 	}
-	if in.Minutes < 1 || in.Minutes > most {
-		writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("minutes must be 1..%d", most))
-		return
-	}
-	st, err := s.coordinator.HoldTurns(r.Context(), s.callerUserID(r), time.Duration(in.Minutes)*time.Minute)
-	if err == nil {
-		s.audit(r, "turns.hold", "server", "allowed", map[string]any{"minutes": in.Minutes, "running_turns": st.RunningTurns})
-	}
-	writeTurnHold(w, st, err)
+	st, err := hold(r.Context(), s.callerUserID(r), int(in.Minutes))
+	s.writeTurnHold(w, r, st, err)
 }
 
 func (s *Server) handleResumeTurns(w http.ResponseWriter, r *http.Request) {
 	if !s.requireTurnHoldOperator(w, r) {
 		return
 	}
-	st, err := s.coordinator.ResumeTurns(r.Context())
-	if err == nil {
-		s.audit(r, "turns.resume", "server", "allowed", map[string]any{"waiting_messages": st.WaitingMessages})
-	}
-	writeTurnHold(w, st, err)
+	st, err := s.coordinator.ResumeTurns(r.Context(), s.callerUserID(r))
+	s.writeTurnHold(w, r, st, err)
 }
 
-func writeTurnHold(w http.ResponseWriter, st turn.TurnHoldStatus, err error) {
-	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, turn.ErrHoldUnavailable) {
-			status = http.StatusServiceUnavailable
-		}
-		writeError(w, status, "turn_hold_failed", err.Error())
+func (s *Server) writeTurnHold(w http.ResponseWriter, r *http.Request, st db.TurnHoldStatus, err error) {
+	switch {
+	case errors.Is(err, db.ErrTurnHoldInput):
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	case errors.Is(err, turn.ErrHoldUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "turn_hold_failed", err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "turn_hold_failed", err.Error())
 		return
 	}
 	at := func(t *time.Time) string {
@@ -99,9 +97,50 @@ func writeTurnHold(w http.ResponseWriter, st turn.TurnHoldStatus, err error) {
 		}
 		return t.UTC().Format(time.RFC3339)
 	}
-	writeJSON(w, http.StatusOK, protocol.TurnHold{Active: st.Active, StartedAt: at(st.StartedAt), StartedBy: st.StartedBy, HeldUntil: at(st.HeldUntil),
-		EndedAt: at(st.EndedAt), EndedReason: st.EndedReason, RunningTurns: st.RunningTurns, AwaitingPerson: st.AwaitingPerson,
-		WaitingMessages: st.WaitingMessages, WaitingThreads: st.WaitingThreads})
+	who := func(by string) string {
+		name, _ := s.holdActor(r.Context(), by)
+		return name
+	}
+	writeJSON(w, http.StatusOK, protocol.TurnHold{Active: st.Active, Ready: st.Ready, StartedAt: at(st.StartedAt), StartedBy: who(st.StartedBy), Reason: st.Reason,
+		HeldUntil: at(st.HeldUntil), EndedAt: at(st.EndedAt), EndedBy: who(st.EndedBy), EndedReason: st.EndedReason, RunningTurns: st.RunningTurns,
+		AwaitingPerson: st.AwaitingPerson, StartingSandboxes: st.StartingSandboxes, WaitingMessages: st.WaitingMessages, WaitingThreads: st.WaitingThreads})
+}
+
+// holdActor names who changed the hold: a person, or a script by what it calls itself.
+func (s *Server) holdActor(ctx context.Context, by string) (name string, person bool) {
+	if by == "" || s.db == nil {
+		return by, false
+	}
+	u, err := s.db.GetUser(ctx, by)
+	if err != nil {
+		return by, false
+	}
+	return firstNonEmptyString(strings.TrimSpace(u.Name), u.Email, by), true
+}
+
+// auditTurnHold writes a change of the hold to the audit log, whoever made it: the operator here, or a
+// deploy script in the database.
+func (s *Server) auditTurnHold(ch db.TurnHoldChange) {
+	if s.telemetry == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	kind, actor := "script", ch.By
+	if _, person := s.holdActor(ctx, ch.By); person {
+		kind = string(auth.PrincipalUser)
+	} else if ch.By == "" {
+		kind, actor = "system", "system"
+	}
+	detail := map[string]any{"running_turns": ch.RunningTurns}
+	if ch.Reason != "" {
+		detail["reason"] = ch.Reason
+	}
+	if ch.HeldUntil != nil {
+		detail["held_until"] = ch.HeldUntil.UTC().Format(time.RFC3339)
+	}
+	s.telemetry.Audit(telemetry.AuditEntry{Time: ch.At.UTC(), WorkspaceID: s.workspaceID, ActorKind: kind, ActorID: actor,
+		Action: "turns." + ch.Action, Resource: "server", Outcome: "allowed", Detail: detail})
 }
 
 // writeQueued answers a send that waits on the server: 202 {queued}.

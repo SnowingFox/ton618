@@ -27,6 +27,9 @@ type Store interface {
 	AdmitCreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, maxWorkspaceRunning int, candidates []db.CloudServiceAdmission, evRequested, evCreating db.CloudEventRow) (db.CloudAdmissionOutcome, error)
 	ClaimNextCloudService(ctx context.Context, id string, expectVersion int64, candidates []db.CloudServiceAdmission) (db.CloudSandboxRow, bool, error)
 	AdmitResumeCloudSandbox(ctx context.Context, id string, expectVersion int64, workspaceID, serviceID string, maxWorkspaceRunning, maxServiceRunning int, evResuming db.CloudEventRow) (db.CloudAdmissionOutcome, error)
+	GetTurnHold(ctx context.Context) (db.TurnHold, error)
+	BeginCloudStart(ctx context.Context, id string) error
+	EndCloudStart(ctx context.Context, id string) error
 	GetCloudSandbox(ctx context.Context, id string) (db.CloudSandboxRow, error)
 	GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
 	TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
@@ -45,6 +48,7 @@ type Store interface {
 	ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]db.CloudSnapshotRow, error)
 	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger string) (db.CloudSnapshotRow, bool, error)
 	StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error)
+	RequeueCloudSnapshotBuild(ctx context.Context, snapshotID string) error
 	SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error
 	UpdateCloudSnapshotLog(ctx context.Context, snapshotID, log string) error
 	SetCloudSnapshotBuildSteps(ctx context.Context, snapshotID string, steps []protocol.CheckoutStep, requestID string) error
@@ -170,14 +174,13 @@ type Service struct {
 	conns          map[string]Conn // sandbox id → live connection (access token in memory)
 	leases         map[string]*sandboxLease
 	leaseSeq       uint64
-	threadLocks    map[string]*threadLock     // owner thread id → context-cancellable Ensure lock
-	sandboxOpLocks map[string]*opLock         // sandbox id → lease transition serialization lock
-	building       map[string]bool            // snapshot ids being built in this process
-	orphansSeen    map[string]bool            // service id + provider ref: orphaned in the last reconcile pass
-	startHold      func(context.Context) bool // SetStartHold
-	deletingSnaps  bool                       // background released-snapshot delete worker is active
-	deleteDirty    bool                       // another release arrived while the delete worker ran
-	lastEventPrune time.Time                  // last periodic cloud_sandbox_events data retention pass
+	threadLocks    map[string]*threadLock // owner thread id → context-cancellable Ensure lock
+	sandboxOpLocks map[string]*opLock     // sandbox id → lease transition serialization lock
+	building       map[string]bool        // snapshot ids being built in this process
+	orphansSeen    map[string]bool        // service id + provider ref: orphaned in the last reconcile pass
+	deletingSnaps  bool                   // background released-snapshot delete worker is active
+	deleteDirty    bool                   // another release arrived while the delete worker ran
+	lastEventPrune time.Time              // last periodic cloud_sandbox_events data retention pass
 	setup          SetupRunner
 	saver          WorkSaver
 

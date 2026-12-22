@@ -141,8 +141,8 @@ func TestTurnReplyToPersistenceAndQueuedWorkstreamMessages(t *testing.T) {
 	if len(next) != 1 || next[0].ID != q1.ID || next[0].ReplyTo == nil || *next[0].ReplyTo != *wantReply {
 		t.Fatalf("expected only q1 in first run (distinct reply target from q2), got %+v", next)
 	}
-	if _, err := store.CreateQueuedTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "q1"}, []string{q1.ID}); err != nil {
-		t.Fatalf("CreateQueuedTurn: %v", err)
+	if _, err := store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "q1"}, []string{q1.ID}, nil); err != nil {
+		t.Fatalf("StartThreadTurn: %v", err)
 	}
 	left, err := store.ListThreadQueuedMessages(ctx, th.ID)
 	if err != nil || len(left) != 1 || left[0].ID != q2.ID {

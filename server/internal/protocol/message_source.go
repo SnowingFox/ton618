@@ -42,6 +42,8 @@ type MessageSourceItem struct {
 	StackBehind int    `json:"stackBehind,omitempty"`
 	// RestackChildren are branches stacked on this crew's branch that are now behind it.
 	RestackChildren []string `json:"restackChildren,omitempty"`
+	// UpdateID is the stored update (crew_updates) this item delivers.
+	UpdateID string `json:"updateId,omitempty"`
 }
 
 // MessageSource describes a non-owner origin of a turn prompt or steer. Nil means the owner.

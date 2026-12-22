@@ -106,7 +106,11 @@ func TestQueuedMessagesRunsAndClaims(t *testing.T) {
 		for i, q := range run {
 			ids[i] = q.ID
 		}
-		if _, err := store.CreateQueuedTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "run"}, ids); err != nil {
+		tr, err := store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "run"}, ids, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.UpdateTurnStatus(ctx, tr.ID, protocol.TurnStatusCompleted, "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 		return run
@@ -184,12 +188,17 @@ func TestQueueCapAndConcurrentClaims(t *testing.T) {
 				if err != nil || len(run) == 0 {
 					return
 				}
-				_, err = store.CreateQueuedTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: run[0].Message, TurnIndex: 1}, []string{run[0].ID})
+				var tr protocol.TurnRecord
+				tr, err = store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: run[0].Message, TurnIndex: 1}, []string{run[0].ID}, nil)
 				switch {
 				case err == nil:
 					seen <- run[0].ID
-				case !errors.Is(err, db.ErrQueuedMessageGone):
-					t.Errorf("CreateQueuedTurn: %v", err)
+					if _, err := store.UpdateTurnStatus(ctx, tr.ID, protocol.TurnStatusCompleted, "", "", nil); err != nil {
+						t.Error(err)
+						return
+					}
+				case !errors.Is(err, db.ErrQueuedMessageGone) && !errors.Is(err, db.ErrThreadBusy):
+					t.Errorf("StartThreadTurn: %v", err)
 					return
 				}
 			}

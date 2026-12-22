@@ -32,16 +32,20 @@ func newHoldEnv(t *testing.T) *holdEnv {
 	if err := store.SeedLocalDefaults(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Pool().Exec(ctx, `DELETE FROM thread_queued_messages`); err != nil {
-		t.Fatal(err)
+	for _, table := range []string{"thread_queued_messages", "crew_updates", "turn_hold_log"} {
+		if _, err := store.Pool().Exec(ctx, `DELETE FROM `+table); err != nil {
+			t.Fatal(err)
+		}
 	}
-	end := func() { _, _, _ = store.EndTurnHold(context.Background()) }
+	end := func() { _, _ = store.EndTurnHold(context.Background(), "test") }
 	end()
 	t.Cleanup(end)
 	return &holdEnv{t: t, store: store, ws: db.DefaultWorkspaceID, started: make(chan string, 64), finish: make(chan struct{}, 64)}
 }
 
-func (e *holdEnv) server() *turn.Coordinator {
+func (e *holdEnv) server() *turn.Coordinator { return e.serverOn(e.store) }
+
+func (e *holdEnv) serverOn(store turn.Store) *turn.Coordinator {
 	e.t.Helper()
 	reg := harness.NewRegistry(nil)
 	reg.Register(&steerableFakeRunner{id: protocol.HarnessClaudeCode, onTurn: func(ctx context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn {
@@ -57,7 +61,7 @@ func (e *holdEnv) server() *turn.Coordinator {
 		}()
 		return ft
 	}})
-	c := turn.NewCoordinator(e.store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
+	c := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
 	e.t.Cleanup(func() { e.stop(c) })
 	return c
 }
@@ -79,9 +83,9 @@ func (e *holdEnv) thread(captain bool) protocol.Thread {
 	return th
 }
 
-func (e *holdEnv) hold(c *turn.Coordinator, length time.Duration) {
+func (e *holdEnv) hold(c *turn.Coordinator) {
 	e.t.Helper()
-	if st, err := c.HoldTurns(context.Background(), "u-op", length); err != nil || !st.Active {
+	if st, err := c.HoldTurns(context.Background(), "u-op", 1); err != nil || !st.Active {
 		e.t.Fatalf("hold: %+v, %v", st, err)
 	}
 }
@@ -133,7 +137,7 @@ func TestHeldWorkSurvivesARestartAndRunsInOrder(t *testing.T) {
 	ctx := context.Background()
 	first := e.server()
 	bot := e.thread(true)
-	e.hold(first, time.Minute)
+	e.hold(first)
 
 	fast := true
 	e.keep(first, bot.ID, turn.StartTurnInput{Message: "one", UserID: db.DefaultUserID, FastMode: &fast})
@@ -168,7 +172,7 @@ func TestHeldWorkSurvivesARestartAndRunsInOrder(t *testing.T) {
 		t.Fatalf("turns while held: %q", got)
 	}
 
-	if _, err := second.ResumeTurns(ctx); err != nil {
+	if _, err := second.ResumeTurns(ctx, "u-op"); err != nil {
 		t.Fatal(err)
 	}
 	// Written after the hold: it waits behind the stored ones.
@@ -209,7 +213,7 @@ func TestRunningTurnDuringAHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitStarted()
-	e.hold(c, time.Minute)
+	e.hold(c)
 	if res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "also this", UserID: db.DefaultUserID}); err != nil || res.Steer == nil {
 		t.Fatalf("a message to a running turn = %+v, %v, want a steer", res, err)
 	}
@@ -233,14 +237,14 @@ func TestHeldThreadsStartGradually(t *testing.T) {
 	e := newHoldEnv(t)
 	ctx := context.Background()
 	a, b := e.server(), e.server()
-	e.hold(a, time.Minute)
+	e.hold(a)
 	var threads []protocol.Thread
 	for i := range 7 {
 		th := e.thread(false)
 		threads = append(threads, th)
 		e.keep([]*turn.Coordinator{a, b}[i%2], th.ID, turn.StartTurnInput{Message: fmt.Sprint("m", i), UserID: db.DefaultUserID})
 	}
-	if _, err := b.ResumeTurns(ctx); err != nil {
+	if _, err := b.ResumeTurns(ctx, "u-op"); err != nil {
 		t.Fatal(err)
 	}
 	a.SweepQueues(ctx)
@@ -272,8 +276,11 @@ func TestHoldEndsByItself(t *testing.T) {
 	ctx := context.Background()
 	c := e.server()
 	th := e.thread(false)
-	e.hold(c, 400*time.Millisecond)
+	e.hold(c)
 	e.keep(c, th.ID, turn.StartTurnInput{Message: "later", UserID: db.DefaultUserID})
+	if _, err := e.store.Pool().Exec(ctx, `UPDATE turn_hold SET held_until = clock_timestamp() + INTERVAL '400 milliseconds' WHERE id`); err != nil {
+		t.Fatal(err)
+	}
 	c.SweepQueues(ctx)
 	e.noneStarted()
 	time.Sleep(400 * time.Millisecond)
@@ -297,9 +304,9 @@ func TestHeldMessageThatCannotStart(t *testing.T) {
 		return nil
 	})
 	th := e.thread(false)
-	e.hold(c, time.Minute)
+	e.hold(c)
 	e.keep(c, th.ID, turn.StartTurnInput{Message: "no access", UserID: db.DefaultUserID})
-	if _, err := c.ResumeTurns(ctx); err != nil {
+	if _, err := c.ResumeTurns(ctx, "u-op"); err != nil {
 		t.Fatal(err)
 	}
 	c.SweepQueues(ctx)
@@ -327,9 +334,9 @@ func TestHeldCloudWorkWaitsForCloud(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.hold(c, time.Minute)
+	e.hold(c)
 	e.keep(c, th.ID, turn.StartTurnInput{Message: "in cloud", UserID: db.DefaultUserID})
-	if _, err := c.ResumeTurns(ctx); err != nil {
+	if _, err := c.ResumeTurns(ctx, "u-op"); err != nil {
 		t.Fatal(err)
 	}
 	for range 8 {
@@ -358,7 +365,7 @@ func TestHoldBeginsWhileATurnStarts(t *testing.T) {
 			}
 		})
 	}
-	e.hold(c, time.Minute)
+	e.hold(c)
 	n := func() (n int) {
 		for _, th := range threads {
 			n += len(e.messages(th.ID))
@@ -395,19 +402,18 @@ func TestCrewUpdateDuringAHoldSurvivesTheRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitStarted()
-	e.hold(first, time.Minute)
+	e.hold(first)
 	e.finish <- struct{}{}
 	if err := first.WaitThreadIdle(ctx, crew.ID); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond) // the wake is queued right after the turn
 	e.stop(first)
 	second := e.server()
 	q := second.QueuedMessages(ctx, bot.ID)
 	if len(q) != 1 || q[0].Source == nil || q[0].Source.Kind != protocol.MessageSourceCrewUpdate {
 		t.Fatalf("the captain's queue after the restart = %+v", q)
 	}
-	if _, err := second.ResumeTurns(ctx); err != nil {
+	if _, err := second.ResumeTurns(ctx, "u-op"); err != nil {
 		t.Fatal(err)
 	}
 	second.SweepQueues(ctx)

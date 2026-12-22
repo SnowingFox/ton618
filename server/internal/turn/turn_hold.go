@@ -3,6 +3,7 @@ package turn
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -16,28 +17,27 @@ import (
 // runs after the hold, in order. The database decides: every turn is created in a transaction
 // that reads the hold (db.CreateTurn), so all servers on it agree.
 
-// Limits of a hold: it always has an end, so it can't be forgotten.
-const (
-	DefaultTurnHold = 15 * time.Minute
-	MaxTurnHold     = 60 * time.Minute
-)
-
-// After a hold the waiting threads start a few at a time.
+// After a hold the waiting threads start a few at a time, over all servers together.
 const (
 	queueSweepEvery   = 2 * time.Second
+	queueSweepGap     = 1900 * time.Millisecond // a little less, so one server never skips its own round
 	queueSweepStarts  = 2
 	queueRetryAfter   = 30 * time.Second
 	queueSweepStartup = 5 * time.Second
+	leftUpdatesEvery  = 30 * time.Second
 )
 
 // TurnHoldStore is the optional Store extension (satisfied by *db.DB) behind the hold.
 type TurnHoldStore interface {
 	GetTurnHold(ctx context.Context) (db.TurnHold, error)
-	StartTurnHold(ctx context.Context, by string, length time.Duration) (db.TurnHold, error)
-	EndTurnHold(ctx context.Context) (db.TurnHold, bool, error)
-	ExpireTurnHold(ctx context.Context) (db.TurnHold, bool, error)
-	CountTurnHold(ctx context.Context) (db.TurnHoldCounts, error)
+	TurnHoldStatus(ctx context.Context) (db.TurnHoldStatus, error)
+	StartTurnHold(ctx context.Context, by string, minutes int) (db.TurnHoldStatus, error)
+	ChangeTurnHoldEnd(ctx context.Context, by string, minutes int) (db.TurnHoldStatus, error)
+	EndTurnHold(ctx context.Context, by string) (db.TurnHoldStatus, error)
+	ExpireTurnHold(ctx context.Context) (db.TurnHoldStatus, error)
+	TakeTurnHoldChanges(ctx context.Context) ([]db.TurnHoldChange, error)
 	ThreadMustWait(ctx context.Context, threadID string) (bool, error)
+	ClaimQueueSweep(ctx context.Context, every time.Duration) (bool, error)
 }
 
 // ErrHoldUnavailable: the store can't hold turns (tests, older stores).
@@ -69,78 +69,108 @@ func (c *Coordinator) mustWait(ctx context.Context, threadID string) (bool, erro
 	return hs.ThreadMustWait(ctx, threadID)
 }
 
-// TurnHoldStatus is the hold with what it waits for and what waits for it.
-type TurnHoldStatus struct {
-	db.TurnHold
-	db.TurnHoldCounts
+func (c *Coordinator) TurnHoldStatus(ctx context.Context) (db.TurnHoldStatus, error) {
+	return c.withHold(func(hs TurnHoldStore) (db.TurnHoldStatus, error) { return hs.TurnHoldStatus(ctx) })
 }
 
-func (c *Coordinator) TurnHoldStatus(ctx context.Context) (TurnHoldStatus, error) {
-	hs, ok := c.holdStore()
-	if !ok {
-		return TurnHoldStatus{}, ErrHoldUnavailable
-	}
-	h, err := hs.GetTurnHold(ctx)
-	if err != nil {
-		return TurnHoldStatus{}, err
-	}
-	n, err := hs.CountTurnHold(ctx)
-	return TurnHoldStatus{h, n}, err
+// HoldTurns holds new turns (minutes 0 = the default). A hold that is on stays as it is.
+func (c *Coordinator) HoldTurns(ctx context.Context, by string, minutes int) (db.TurnHoldStatus, error) {
+	defer c.noticeHold(ctx)
+	return c.withHold(func(hs TurnHoldStore) (db.TurnHoldStatus, error) { return hs.StartTurnHold(ctx, by, minutes) })
 }
 
-// HoldTurns starts a hold, or changes the end of the one that is on.
-func (c *Coordinator) HoldTurns(ctx context.Context, by string, length time.Duration) (TurnHoldStatus, error) {
-	hs, ok := c.holdStore()
-	if !ok {
-		return TurnHoldStatus{}, ErrHoldUnavailable
-	}
-	h, err := hs.StartTurnHold(ctx, by, length)
-	if err != nil {
-		return TurnHoldStatus{}, err
-	}
-	log.Printf("turns: new turns are held until %s (by %s)", h.HeldUntil.UTC().Format(time.RFC3339), by)
-	c.broadcastWaitingQueues(ctx)
-	return c.TurnHoldStatus(ctx)
+// ChangeHoldEnd is HoldTurns that also moves the end of a hold that is on.
+func (c *Coordinator) ChangeHoldEnd(ctx context.Context, by string, minutes int) (db.TurnHoldStatus, error) {
+	defer c.noticeHold(ctx)
+	return c.withHold(func(hs TurnHoldStore) (db.TurnHoldStatus, error) { return hs.ChangeTurnHoldEnd(ctx, by, minutes) })
 }
 
 // ResumeTurns ends the hold. The waiting messages start through the queue sweeper.
-func (c *Coordinator) ResumeTurns(ctx context.Context) (TurnHoldStatus, error) {
-	hs, ok := c.holdStore()
-	if !ok {
-		return TurnHoldStatus{}, ErrHoldUnavailable
-	}
-	_, ended, err := hs.EndTurnHold(ctx)
-	if err != nil {
-		return TurnHoldStatus{}, err
-	}
-	st, err := c.TurnHoldStatus(ctx)
-	if ended {
-		log.Printf("turns: the hold was ended, %d messages in %d threads start now", st.WaitingMessages, st.WaitingThreads)
-		c.broadcastWaitingQueues(ctx)
-	}
-	return st, err
+func (c *Coordinator) ResumeTurns(ctx context.Context, by string) (db.TurnHoldStatus, error) {
+	defer c.noticeHold(ctx)
+	return c.withHold(func(hs TurnHoldStore) (db.TurnHoldStatus, error) { return hs.EndTurnHold(ctx, by) })
 }
 
-// expireHold reports whether turns are held, and switches a hold off when its time is over. It says
-// so once, on one server.
-func (c *Coordinator) expireHold(ctx context.Context) (held bool) {
+func (c *Coordinator) withHold(fn func(TurnHoldStore) (db.TurnHoldStatus, error)) (db.TurnHoldStatus, error) {
+	hs, ok := c.holdStore()
+	if !ok {
+		return db.TurnHoldStatus{}, ErrHoldUnavailable
+	}
+	return fn(hs)
+}
+
+// SetOnTurnHoldChanged wires the audit log for changes of the hold, whoever made them.
+func (c *Coordinator) SetOnTurnHoldChanged(fn func(db.TurnHoldChange)) {
+	c.cfgMu.Lock()
+	c.onHoldChanged = fn
+	c.cfgMu.Unlock()
+}
+
+// noticeHold reports whether turns are held. It ends a hold at its time, logs what changed since the last
+// look (one server does) and redraws the queues of this server's viewers. A change can come from
+// anywhere: the operator, another server, a deploy script in the database.
+func (c *Coordinator) noticeHold(ctx context.Context) (held bool) {
 	hs, ok := c.holdStore()
 	if !ok {
 		return false
 	}
 	h, err := hs.GetTurnHold(ctx)
-	if err != nil || h.Active || h.HeldUntil == nil || h.EndedAt != nil {
-		return err != nil || h.Active
+	if err != nil {
+		return true
 	}
-	h, ended, err := hs.ExpireTurnHold(ctx)
-	if err != nil || !ended {
-		return err != nil
+	if !h.Active && h.HeldUntil != nil && h.EndedAt == nil {
+		st, err := hs.ExpireTurnHold(ctx)
+		if err != nil {
+			return true
+		}
+		h = st.TurnHold
 	}
-	n, _ := hs.CountTurnHold(ctx)
-	log.Printf("turns: the hold from %s ended by itself at its time, %d messages in %d threads start now",
-		h.StartedAt.UTC().Format(time.RFC3339), n.WaitingMessages, n.WaitingThreads)
+	c.mu.Lock()
+	changed := !sameHold(c.holdSeen, h)
+	c.holdSeen = h
+	c.mu.Unlock()
+	if !changed {
+		return h.Active
+	}
+	changes, err := hs.TakeTurnHoldChanges(ctx)
+	if err != nil {
+		log.Printf("turns: %v", err)
+	}
+	c.cfgMu.RLock()
+	report := c.onHoldChanged
+	c.cfgMu.RUnlock()
+	for _, ch := range changes {
+		log.Printf("turns: %s", describeHoldChange(ch))
+		if report != nil {
+			report(ch)
+		}
+	}
 	c.broadcastWaitingQueues(ctx)
-	return false
+	return h.Active
+}
+
+func sameHold(a, b db.TurnHold) bool {
+	same := func(x, y *time.Time) bool { return (x == nil) == (y == nil) && (x == nil || x.Equal(*y)) }
+	return a.Active == b.Active && same(a.StartedAt, b.StartedAt) && same(a.HeldUntil, b.HeldUntil) && same(a.EndedAt, b.EndedAt)
+}
+
+func describeHoldChange(ch db.TurnHoldChange) string {
+	until, why := "", ""
+	if ch.HeldUntil != nil {
+		until = ch.HeldUntil.UTC().Format(time.RFC3339)
+	}
+	if ch.Reason != "" {
+		why = ": " + ch.Reason
+	}
+	switch ch.Action {
+	case "hold":
+		return fmt.Sprintf("%s holds new turns until %s%s (%d still run)", ch.By, until, why, ch.RunningTurns)
+	case "change_end":
+		return fmt.Sprintf("%s changed the end of the hold to %s%s", ch.By, until, why)
+	case "resume":
+		return ch.By + " ended the hold, waiting messages start now"
+	}
+	return "the hold ended by itself at " + until + ", waiting messages start now"
 }
 
 // broadcastWaitingQueues redraws every queue: what its messages wait for has changed.
@@ -231,29 +261,37 @@ func (c *Coordinator) cloudNotReady(ctx context.Context, thread protocol.Thread)
 
 // RunQueueSweeper starts what waits in the queues of idle threads: after a hold, and what is left
 // from before a restart. The longest waiting thread goes first, a few at a time, so an update is
-// not followed by every waiting turn at once. It also ends a hold at its time.
+// not followed by every waiting turn at once. It also ends a hold at its time, delivers crew
+// updates that were left behind and stores ends of turns that could not be stored.
 func (c *Coordinator) RunQueueSweeper(ctx context.Context) {
 	retryAt := map[string]time.Time{}
 	timer := time.NewTimer(queueSweepStartup)
 	defer timer.Stop()
+	var leftAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			c.sweepQueues(ctx, retryAt)
+			c.retryTurnEnds(ctx)
+			if time.Since(leftAt) >= leftUpdatesEvery && !c.crewWakeForwardSet() {
+				leftAt = time.Now()
+				c.sendLeftCrewUpdates(ctx)
+			}
+			c.sweepQueues(ctx, retryAt, queueSweepGap)
 			timer.Reset(queueSweepEvery)
 		}
 	}
 }
 
-// sweepQueues starts at most queueSweepStarts turns. retryAt: threads whose start failed wait.
-func (c *Coordinator) sweepQueues(ctx context.Context, retryAt map[string]time.Time) {
+// sweepQueues starts at most queueSweepStarts turns, on one server per gap. retryAt: threads whose start
+// failed wait.
+func (c *Coordinator) sweepQueues(ctx context.Context, retryAt map[string]time.Time, gap time.Duration) {
 	qs, ok := c.queueStore()
 	if !ok || c.crewWakeForwardSet() {
 		return
 	}
-	held := c.expireHold(ctx)
+	held := c.noticeHold(ctx)
 	ids, err := qs.ThreadsWithQueuedMessages(ctx)
 	if err != nil {
 		return
@@ -264,6 +302,11 @@ func (c *Coordinator) sweepQueues(ctx context.Context, retryAt map[string]time.T
 	}
 	if held {
 		return
+	}
+	if hs, ok := c.holdStore(); ok {
+		if mine, err := hs.ClaimQueueSweep(ctx, gap); err != nil || !mine {
+			return
+		}
 	}
 	started := 0
 	for _, id := range ids {

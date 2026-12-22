@@ -21,9 +21,8 @@ type WorkstreamQueueStore interface {
 	EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage, workspaceID string) (protocol.QueuedMessage, error)
 	ListThreadQueuedMessages(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error)
 	DeleteThreadQueuedMessage(ctx context.Context, threadID, id, senderUserID string) (bool, error)
-	// NextQueuedRun reads the messages of the next turn; CreateQueuedTurn takes them.
+	// NextQueuedRun reads the messages of the next turn; Store.StartThreadTurn takes them.
 	NextQueuedRun(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error)
-	CreateQueuedTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs []string) (protocol.TurnRecord, error)
 	DropQueuedMessages(ctx context.Context, threadID string, ids []string, reason string) error
 	SetQueuedStartError(ctx context.Context, threadID string, ids []string, reason string) error
 	ThreadsWithQueuedMessages(ctx context.Context) ([]string, error)
@@ -42,7 +41,7 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 	if err != nil {
 		return QueueResult{}, err
 	}
-	q, err := qs.EnqueueThreadMessage(ctx, protocol.QueuedMessage{
+	msg := protocol.QueuedMessage{
 		ThreadID:     thread.ID,
 		SenderUserID: strings.TrimSpace(input.UserID),
 		Message:      input.Message,
@@ -51,8 +50,11 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 		Intent:       input.Intent,
 		ReplyTo:      cloneTurnReplyRef(input.ReplyTo),
 		Held:         held,
-		Options:      queuedOptions(input),
-	}, thread.WorkspaceID)
+	}
+	if held { // behind another member's turn it runs with the thread's settings
+		msg.Options = queuedOptions(input)
+	}
+	q, err := qs.EnqueueThreadMessage(ctx, msg, thread.WorkspaceID)
 	if err != nil {
 		return QueueResult{}, err
 	}
@@ -148,8 +150,8 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 			queuedRetries.Delete(ids[0])
 			c.broadcastQueue(ctx, thread)
 			return drainStarted
-		case errors.Is(err, db.ErrTurnsHeld), errors.Is(err, ErrTurnAlreadyActive):
-			return drainIdle // still queued
+		case errors.Is(err, db.ErrTurnsHeld), errors.Is(err, ErrTurnAlreadyActive), errors.Is(err, db.ErrThreadBusy):
+			return drainIdle // still queued; ErrThreadBusy: another server runs a turn of this thread
 		case errors.Is(err, db.ErrQueuedMessageGone):
 			continue // withdrawn, or another server started it
 		case queuedRunUnsendable(err):

@@ -14,12 +14,12 @@ export function useTurnHold() {
   });
 }
 
-/** `minutes` holds new turns (or moves the end of the hold); `null` resumes them. */
+/** `minutes` holds new turns (`changeEnd` moves the end of the hold that is on); `null` resumes them. */
 export function useSetTurnHold() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<TurnHold, Error, { minutes: number | null }>({
-    mutationFn: ({ minutes }) => (minutes === null ? api.turnHold.resume() : api.turnHold.hold(minutes)),
+  return useMutation<TurnHold, Error, { minutes: number | null; changeEnd?: boolean }>({
+    mutationFn: ({ minutes, changeEnd }) => (minutes === null ? api.turnHold.resume() : api.turnHold.hold(minutes, changeEnd)),
     onSuccess: (hold) => queryClient.setQueryData(queryKeys.admin.turnHold(), hold),
   });
 }

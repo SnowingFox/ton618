@@ -90,9 +90,15 @@ func (s *checkoutTestStore) UpdateThreadStatus(_ context.Context, id string, st 
 	s.threads[id] = t
 	return nil
 }
-func (s *checkoutTestStore) CreateTurn(_ context.Context, tr protocol.TurnRecord) (protocol.TurnRecord, error) {
+func (s *checkoutTestStore) StartThreadTurn(_ context.Context, tr protocol.TurnRecord, _ []string, settings *protocol.Thread) (protocol.TurnRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	t := s.threads[tr.ThreadID]
+	if settings != nil {
+		t = *settings
+	}
+	t.Status = protocol.ThreadStatusRunning
+	s.threads[tr.ThreadID] = t
 	max := 0
 	for _, e := range s.turns {
 		if e.ThreadID == tr.ThreadID && e.TurnIndex > max {

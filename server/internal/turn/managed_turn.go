@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -362,29 +363,33 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	}
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	durMS := time.Since(l.m.startedAt).Milliseconds()
+	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
+		c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, status: status, code: code, message: msg, durationMS: durMS, thread: threadStatus})
+	}
+	var update db.CrewUpdate
+	tellCaptain := false
 	if code == "" {
 		cCode, cMsg, reason := "", "", "cancelled"
 		if l.m.shutdown.Load() {
 			cCode, cMsg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
 		}
-		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusCancelled, cCode, cMsg, &durMS)
+		end(protocol.TurnStatusCancelled, cCode, cMsg, protocol.ThreadStatusIdle)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
 			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: reason, Code: cCode, Message: cMsg, CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusIdle)
 	} else {
-		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusFailed, code, launchErr.Error(), &durMS)
+		if !l.m.shutdown.Load() {
+			update, tellCaptain = c.storeCrewUpdate(ctx, l.thread, "failed", launchErr.Error())
+		}
+		end(protocol.TurnStatusFailed, code, launchErr.Error(), protocol.ThreadStatusError)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
 			Type: "turn_failed", TurnID: l.turnRecord.ID, Code: code, Message: launchErr.Error(), CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusError)
 	}
-	if code != "" && !l.m.shutdown.Load() && !l.thread.IsCaptain && strings.TrimSpace(l.thread.CaptainID) != "" {
-		errText := ""
-		if launchErr != nil {
-			errText = launchErr.Error()
-		}
-		c.maybeNotifyCaptainCrewEvent(ctx, l.thread, "failed", errText)
+	if tellCaptain {
+		c.sendCrewUpdate(ctx, update)
 	}
 	c.releaseSlot(l.m)
 	c.broadcastThreadSnapshot(ctx, l.thread.ID)

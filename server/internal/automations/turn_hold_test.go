@@ -57,8 +57,11 @@ func TestHeldRunsAndTimersFireOnce(t *testing.T) {
 	}
 
 	for _, q := range stored {
-		tr, err := f.store.CreateQueuedTurn(ctx, protocol.TurnRecord{ThreadID: f.captain.ID, UserMessage: q.Message}, []string{q.ID})
+		tr, err := f.store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: f.captain.ID, UserMessage: q.Message}, []string{q.ID}, nil)
 		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.UpdateTurnStatus(ctx, tr.ID, protocol.TurnStatusCompleted, "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 		if q.Source.WakeupID == w.ID {

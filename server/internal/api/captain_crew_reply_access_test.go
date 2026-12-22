@@ -150,3 +150,55 @@ func TestCrewReplyStatusFollowsDelivery(t *testing.T) {
 		t.Fatalf("steer whose turn ended without taking it: status=%q, want cancelled", st)
 	}
 }
+
+// A captain's message that waits in the crew thread's queue (TON-386) reads "pending" until its turn has
+// started, and "cancelled" when it was taken back.
+func TestCrewReplyThatWaitsInTheQueue(t *testing.T) {
+	f := newSharingFixture(t)
+	captain := f.thread("workspace", true)
+	crew, err := f.store.CreateThread(f.ctx, protocol.Thread{
+		WorkspaceID: f.teamWS.ID, TargetID: "tgt-" + f.teamWS.ID, CreatedByUserID: f.creator.ID,
+		Visibility: "workspace", Title: "Crew", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: captain.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capTurn, err := f.store.CreateTurn(f.ctx, protocol.TurnRecord{ThreadID: captain.ID, UserMessage: "[crew update]", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tell := func(text string, seq int64) (queuedID, path string) {
+		t.Helper()
+		q, err := f.store.EnqueueThreadMessage(f.ctx, protocol.QueuedMessage{ThreadID: crew.ID, SenderUserID: f.creator.ID, Message: text, Held: true}, crew.WorkspaceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		callID := "cr-" + q.ID
+		if _, err := f.store.UpsertBlock(f.ctx, protocol.ChatBlock{ID: "b-" + q.ID, ThreadID: captain.ID, TurnID: capTurn.ID, Seq: seq, Kind: protocol.BlockKindToolCall,
+			CallID: callID, ToolName: protocol.CrewReplyToolName, Status: string(protocol.ToolCallCompleted),
+			Input: map[string]any{"threadId": crew.ID, "via": "tell", "queuedId": q.ID}}); err != nil {
+			t.Fatal(err)
+		}
+		return q.ID, "/api/threads/" + captain.ID + "/crew-replies/" + callID
+	}
+	want := func(path, status, text string) {
+		t.Helper()
+		var v crewReplyView
+		rec := f.do(f.creatorTok, f.teamWS.ID, http.MethodGet, path, nil)
+		if json.Unmarshal(rec.Body.Bytes(), &v) != nil || v.Status != status || v.Text != text || v.Pending != (status == crewReplyPending) {
+			t.Fatalf("reply = %+v, want %s %q", v, status, text)
+		}
+	}
+	first, firstPath := tell("Review the queue.", 1)
+	second, secondPath := tell("And the docs.", 2)
+	want(firstPath, crewReplyPending, "")
+	if _, err := f.store.StartThreadTurn(f.ctx, protocol.TurnRecord{ThreadID: crew.ID, UserMessage: "Review the queue.", Status: protocol.TurnStatusRunning}, []string{first}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(firstPath, crewReplyDelivered, "Review the queue.")
+	want(secondPath, crewReplyPending, "")
+	if ok, err := f.store.DeleteThreadQueuedMessage(f.ctx, crew.ID, second, ""); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	want(secondPath, crewReplyCancelled, "")
+}

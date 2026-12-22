@@ -15,7 +15,7 @@ const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 
 
 export const formatTurnHoldText = (hold: TurnHold, now: Date): string => {
   const state = hold.active
-    ? `on, ends ${formatUntil(hold.heldUntil, now)} (${hold.heldUntil})`
+    ? `on, ends ${formatUntil(hold.heldUntil, now)} (${hold.heldUntil}), by ${hold.startedBy || 'somebody'}${hold.reason ? `: ${hold.reason}` : ''}`
     : hold.endedReason === 'expired'
       ? `off (the last one ended by itself, ${formatUntil(hold.endedAt, now)})`
       : 'off';
@@ -28,9 +28,11 @@ export const formatTurnHoldText = (hold: TurnHold, now: Date): string => {
   ];
   if (hold.active) {
     lines.push(
-      hold.runningTurns === 0
+      hold.ready
         ? 'No turn is running: you can install the update. Then run `ton admin resume`.'
-        : 'Wait until no turn runs before you install the update.'
+        : hold.runningTurns > 0
+          ? 'Wait until no turn runs before you install the update.'
+          : 'A sandbox is starting. Wait for it before you install the update.'
     );
   } else if (hold.waitingMessages > 0) {
     lines.push('The waiting ones start a few at a time.');
@@ -38,20 +40,24 @@ export const formatTurnHoldText = (hold: TurnHold, now: Date): string => {
   return lines.join('\n');
 };
 
-/** `ton admin hold [--minutes N] | resume | status` (server operator only). */
+/** `ton admin hold [--minutes N] [--change-end] | resume | status` (server operator only). */
 export const runTurnHoldCommand = async (
   command: TurnHoldCommand,
-  options: GlobalCliOptions & { minutes?: number | string },
+  options: GlobalCliOptions & { minutes?: number | string; changeEnd?: boolean },
   runtime: TonCommandRuntime
 ): Promise<number> => {
   const { turnHold } = runtime.createClient(options);
-  const hold =
-    command === 'hold'
-      ? await turnHold.hold(optInt(options.minutes, '--minutes', 1, MAX_MINUTES) ?? DEFAULT_MINUTES)
-      : command === 'resume'
-        ? await turnHold.resume()
-        : await turnHold.status();
+  let hold: TurnHold;
+  let note = '';
+  if (command === 'hold') {
+    const minutes = optInt(options.minutes, '--minutes', 1, MAX_MINUTES) ?? DEFAULT_MINUTES;
+    const before = await turnHold.status();
+    hold = await turnHold.hold(minutes, options.changeEnd === true);
+    if (before.active && !options.changeEnd) note = 'A hold was already on, so nothing changed. Add --change-end to move its end.';
+  } else {
+    hold = command === 'resume' ? await turnHold.resume() : await turnHold.status();
+  }
   if (isJsonMode(options)) writeJson(runtime, hold);
-  else writeLine(runtime, formatTurnHoldText(hold, runtime.now()));
+  else writeLine(runtime, [note, formatTurnHoldText(hold, runtime.now())].filter(Boolean).join('\n'));
   return 0;
 };

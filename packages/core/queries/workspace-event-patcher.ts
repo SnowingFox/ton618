@@ -120,6 +120,7 @@ export function applyWorkspaceEventToQueryClient(
         queryKeys.threads.detail(event.threadId),
         (prev) => (prev ? { ...prev, queuedMessages } : prev),
       );
+      refreshPendingCrewReplies(queryClient, event.threadId); // a captain's waiting message left the queue
       break;
     }
 

@@ -117,6 +117,9 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 	if n >= limit {
 		return protocol.QueuedMessage{}, ErrQueueFull
 	}
+	if err := settleCrewUpdates(ctx, tx, q.Source); err != nil {
+		return protocol.QueuedMessage{}, err
+	}
 	out, err := scanQueuedMessage(tx.QueryRow(ctx, `
 		INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp(), $10, $11)

@@ -95,7 +95,6 @@ func (c *Coordinator) SetCloud(svc *sandbox.Service, repoInfo CloudRepoInfoFunc)
 	if svc != nil {
 		svc.SetWorkSaver(cloudWorkSaver{c: c})
 		svc.SetSetupRunner(cloudSetupRunner{c: c})
-		svc.SetStartHold(c.TurnsHeld)
 	}
 }
 

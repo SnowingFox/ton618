@@ -21,10 +21,11 @@ type CrewReply struct {
 	ThreadID string
 	// Via: tell | answer | approve | plan.
 	Via string
-	// TurnID / SteerID: what the reply became in the crew thread (a new turn, or a steer into
-	// its live turn). Empty for gate decisions.
-	TurnID  string
-	SteerID string
+	// TurnID / SteerID / QueuedID: what the reply became in the crew thread (a new turn, a steer into
+	// its live turn, or a message that waits there and becomes a turn later). Empty for gate decisions.
+	TurnID   string
+	SteerID  string
+	QueuedID string
 }
 
 // RecordCrewReply adds a hidden ton618_crew_reply block to the captain's live turn, so the
@@ -70,6 +71,9 @@ func crewReplyInput(reply CrewReply, at string) map[string]any {
 	}
 	if id := strings.TrimSpace(reply.SteerID); id != "" {
 		input["steerId"] = id
+	}
+	if id := strings.TrimSpace(reply.QueuedID); id != "" {
+		input["queuedId"] = id
 	}
 	return input
 }

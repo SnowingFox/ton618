@@ -18,7 +18,7 @@ import {
   SettingsSection,
   toast,
 } from "@ton618/ui";
-import { AdminNotice, AdminPageHeader, KeyValueGrid } from "./admin-shared";
+import { AdminNotice, AdminPageHeader, KeyValueGrid, useNow } from "./admin-shared";
 
 const MINUTES = [5, DEFAULT_TURN_HOLD_MINUTES, 30, 45, MAX_TURN_HOLD_MINUTES];
 const DESCRIPTION = "Hold new turns while you install an update, so none is cut off.";
@@ -30,12 +30,20 @@ const clock = (iso: string | undefined) => {
   return Number.isNaN(at.getTime()) ? "" : at.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 };
 
-/** One sentence for the state of the hold. */
-export function turnHoldSummary(hold: TurnHold): string {
+/** An answer older than this says nothing about now: the page asks every 3 seconds. */
+const FRESH_MS = 10_000;
+
+/** The state of the hold in words. It recommends the update only on an answer that is true now. */
+export function turnHoldSummary(hold: TurnHold, check: { now: number; checkedAt: number; failed: boolean }): string {
+  if (check.failed || check.now - check.checkedAt > FRESH_MS) {
+    return "Can't check the state right now. Don't install the update until this page shows it again.";
+  }
   if (hold.active) {
-    return hold.runningTurns === 0
-      ? `New turns are held until ${clock(hold.heldUntil)}. No turn is running: you can install the update.`
-      : `New turns are held until ${clock(hold.heldUntil)}. Wait until no turn runs before you install the update.`;
+    if (Date.parse(hold.heldUntil ?? "") <= check.now) return "This hold is over, so new turns can start. Hold them again before you install the update.";
+    const held = `${hold.startedBy || "Somebody"} holds new turns until ${clock(hold.heldUntil)}${hold.reason ? ` (${hold.reason})` : ""}.`;
+    if (hold.ready) return `${held} No turn is running: you can install the update.`;
+    if (hold.runningTurns > 0) return `${held} Wait until no turn runs before you install the update.`;
+    return `${held} A sandbox is starting. Wait for it before you install the update.`;
   }
   if (hold.waitingMessages > 0) return "New turns start again. The waiting ones start a few at a time.";
   if (hold.endedReason === "expired") return `New turns start normally. The last hold ended by itself at ${clock(hold.endedAt)}.`;
@@ -48,6 +56,7 @@ export function AdminUpdatesPage(): React.JSX.Element {
   const set = useSetTurnHold();
   const [minutes, setMinutes] = React.useState(DEFAULT_TURN_HOLD_MINUTES);
   const hold = query.data;
+  const now = useNow(1000);
   const forbidden = query.error instanceof Ton618ApiError && (query.error.status === 403 || query.error.status === 401);
 
   if (forbidden) {
@@ -58,7 +67,8 @@ export function AdminUpdatesPage(): React.JSX.Element {
       </div>
     );
   }
-  const run = (value: number | null) => set.mutate({ minutes: value }, { onError: (e) => toast.error(e.message) });
+  const run = (value: number | null) =>
+    set.mutate({ minutes: value, changeEnd: hold?.active }, { onError: (e) => toast.error(e.message) });
   const running = hold
     ? plural(hold.runningTurns, "turn") + (hold.awaitingPerson > 0 ? `, ${hold.awaitingPerson} wait for a person` : "")
     : "";
@@ -72,7 +82,9 @@ export function AdminUpdatesPage(): React.JSX.Element {
         <SettingsCard>
           <div className="flex flex-col gap-4 px-4 py-4">
             <p data-slot="turn-hold-summary" aria-live="polite" className="min-h-4 text-caption text-foreground">
-              {hold ? turnHoldSummary(hold) : query.isError ? `Couldn't load the state. ${query.error.message}` : ""}
+              {hold
+                ? turnHoldSummary(hold, { now: Math.max(now, query.dataUpdatedAt), checkedAt: query.dataUpdatedAt, failed: query.isError })
+                : query.isError ? `Couldn't load the state. ${query.error.message}` : ""}
             </p>
             <KeyValueGrid
               loading={!hold && !query.isError}

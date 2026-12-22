@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -23,7 +26,7 @@ import (
 func TestTurnHoldAPI(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()
-	end := func() { _, _, _ = store.EndTurnHold(context.Background()) }
+	end := func() { _, _ = store.EndTurnHold(context.Background(), "test") }
 	end()
 	t.Cleanup(end)
 	base := t.TempDir()
@@ -76,6 +79,15 @@ func TestTurnHoldAPI(t *testing.T) {
 	if code := do(op, "POST", "/api/admin/turn-hold", map[string]any{}, &st); code != http.StatusOK || !st.Active || st.StartedBy != "u-op" {
 		t.Fatalf("hold = %d %+v", code, st)
 	}
+	// Again changes nothing by accident, only on request.
+	first := st.HeldUntil
+	if code := do(op, "POST", "/api/admin/turn-hold", map[string]any{"minutes": 60}, &st); code != http.StatusOK || st.HeldUntil != first {
+		t.Fatalf("second hold = %d %+v, want the end %s", code, st, first)
+	}
+	if code := do(op, "POST", "/api/admin/turn-hold", map[string]any{"minutes": 60, "changeEnd": true}, &st); code != http.StatusOK || st.HeldUntil <= first {
+		t.Fatalf("changed end = %d %+v, want it after %s", code, st, first)
+	}
+	st.HeldUntil = first
 	until, err := time.Parse(time.RFC3339, st.HeldUntil)
 	if left := time.Until(until); err != nil || left < 14*time.Minute || left > 15*time.Minute {
 		t.Fatalf("held until %q, want 15 minutes by default", st.HeldUntil)
@@ -110,6 +122,71 @@ func TestTurnHoldAPI(t *testing.T) {
 	if turns, err := store.ListTurns(ctx, th.ID); err != nil || len(turns) != 1 || turns[0].UserMessage != "first" {
 		t.Fatalf("turns after the hold = %+v, %v", turns, err)
 	}
+}
+
+// The operator sees a hold that a deploy script set in the database, with who and why, and can end it. The
+// audit log names both.
+func TestOperatorSeesAScriptsHold(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	end := func() { _, _ = store.EndTurnHold(context.Background(), "test") }
+	end()
+	t.Cleanup(end)
+	if _, err := store.TakeTurnHoldChanges(ctx); err != nil {
+		t.Fatal(err)
+	}
+	coord := turn.NewCoordinator(store, nil, nil, nil, nil)
+	cfg := config.Config{AuthMode: "jwt"}
+	cfg.OfficialGateway.OwnerUserID = db.DefaultUserID
+	sink := &auditSink{}
+	router := NewServer(Dependencies{Config: cfg, DB: store, Coordinator: coord, Telemetry: sink}).Router()
+	op := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: db.DefaultWorkspaceID, UserID: db.DefaultUserID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}}
+	call := func(method, path string) (st protocol.TurnHold) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		withPrincipal(router, op).ServeHTTP(rec, httptest.NewRequest(method, path, bytes.NewBufferString("{}")))
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &st) != nil {
+			t.Fatalf("%s %s = %d %s", method, path, rec.Code, rec.Body)
+		}
+		return st
+	}
+	if _, err := store.Pool().Exec(ctx, `SELECT turn_hold_start('deploy script', 60, 'install 1.4.2')`); err != nil {
+		t.Fatal(err)
+	}
+	if st := call("GET", "/api/admin/turn-hold"); !st.Active || st.StartedBy != "deploy script" || st.Reason != "install 1.4.2" || st.HeldUntil == "" {
+		t.Fatalf("status = %+v", st)
+	}
+	user, err := store.GetUser(ctx, db.DefaultUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := call("POST", "/api/admin/turn-hold/resume"); st.Active || st.EndedBy != user.Name {
+		t.Fatalf("resume = %+v, want it ended by %s", st, user.Name)
+	}
+	got := sink.entries()
+	if len(got) != 2 || got[0].Action != "turns.hold" || got[0].ActorKind != "script" || got[0].ActorID != "deploy script" || got[0].Detail["reason"] != "install 1.4.2" ||
+		got[1].Action != "turns.resume" || got[1].ActorKind != "user" || got[1].ActorID != db.DefaultUserID {
+		t.Fatalf("audit = %+v", got)
+	}
+}
+
+// auditSink keeps audit entries.
+type auditSink struct {
+	telemetry.Sink
+	mu  sync.Mutex
+	all []telemetry.AuditEntry
+}
+
+func (s *auditSink) Audit(e telemetry.AuditEntry) {
+	s.mu.Lock()
+	s.all = append(s.all, e)
+	s.mu.Unlock()
+}
+
+func (s *auditSink) entries() []telemetry.AuditEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.all)
 }
 
 // A person who left, or lost write access, while their message waited: it does not run.
