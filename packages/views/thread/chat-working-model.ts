@@ -63,10 +63,24 @@ export function chatActivity(blocks: readonly ChatBlock[]) {
     run.push(step);
   }
   flush();
-  const summary = tools.length
-    ? buildStepGroupSummary(computeExplorationCounts(tools), running).label
-    : activities.find((a) => a.kind === "tools")?.label;
-  return { summary, activities };
+  // `detail` holds the same words as `summary`, split so its counts can roll.
+  const detail = tools.length ? buildStepGroupSummary(computeExplorationCounts(tools), running) : undefined;
+  const summary = detail?.label ?? activities.find((a) => a.kind === "tools")?.label;
+  return { summary, detail, activities };
+}
+
+/**
+ * The live line's clock in whole seconds (as ms), from the turn's own start. It never runs
+ * backwards: a start that moves later (an optimistic send confirmed by the server) or a system
+ * clock set back holds the number already shown until the time catches up.
+ */
+export function nextTurnElapsedMs(shownMs: number, startMs: number, nowMs: number): number {
+  return Math.max(shownMs, Math.floor((nowMs - startMs) / 1000) * 1000, 0);
+}
+
+/** Time until the clock's next second, so ticks follow the turn's seconds and none is skipped. */
+export function msToNextTurnSecond(startMs: number, nowMs: number): number {
+  return 1000 - Math.max(0, nowMs - startMs) % 1000;
 }
 
 /**

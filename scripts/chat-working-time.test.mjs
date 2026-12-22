@@ -1,0 +1,193 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chromium } from "playwright";
+import { buildAppCss, buildFixture, hasChromium, iso, mountChat, shell, turn } from "./chat-motion-browser.mjs";
+
+// TON-375: the live line of a chat turn says for how long, rolls its digits and eases its width.
+// Real transcript, real CSS, real Chromium.
+
+const LINE = '[data-slot="chat-working-summary"]';
+let browser;
+let script;
+let css;
+beforeAll(async () => {
+  if (!hasChromium()) return;
+  [script, css] = await Promise.all([buildFixture(), buildAppCss()]);
+  browser = await chromium.launch();
+});
+afterAll(async () => {
+  await browser?.close();
+});
+
+const read = (seq, file) => ({ ...shell("lv", seq, ""), toolName: "Read", category: "read", toolKind: "read", input: { file_path: file } });
+
+/** A live turn that began `ago` ms ago, with the steps given. */
+async function openLive(options, ago, steps = []) {
+  const page = await mountChat(browser, { script, css, ...options });
+  const live = turn("lv", "Go", { status: "running", completedAt: undefined, startedAt: iso(ago) });
+  await page.evaluate(([turns, blocks]) => window.fixture.hydrate(turns, blocks, "lv"), [[live], steps]);
+  await page.locator(LINE).waitFor();
+  return page;
+}
+
+const addStep = (page, n) =>
+  page.evaluate((id) => window.fixture.event({ type: "tool_call_started", turnId: "lv", callId: id, toolName: "Bash", category: "shell", input: { command: "ls" } }), `new-${n}`);
+
+/** Every frame for `ms`: the row's width, the chevron's place, the time and what is rolling. */
+const record = (page, ms) =>
+  page.evaluate(
+    ([line, span]) =>
+      new Promise((resolve) => {
+        const frames = [];
+        const root = document.querySelector(line);
+        const until = performance.now() + span;
+        const tick = () => {
+          const box = root.querySelector('[data-slot="auto-width"]');
+          const chevron = root.querySelector("svg.lucide-chevron-right");
+          frames.push({
+            width: box.getBoundingClientRect().width,
+            chevron: chevron ? chevron.getBoundingClientRect().left - box.getBoundingClientRect().right : null,
+            timeLeft: root.querySelector('[role="timer"]').getBoundingClientRect().left,
+            time: root.querySelector('[role="timer"]').getAttribute("aria-label"),
+            digits: root.querySelectorAll('[role="timer"] .glass-number-roll-exit').length,
+            counts: root.querySelectorAll('[data-slot="chat-working-steps"] .glass-number-roll-exit').length,
+            words: root.querySelectorAll(".glass-text-roll-exit").length,
+            moving: root.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && !/shimmer/.test(a.animationName ?? "")).length,
+          });
+          if (performance.now() < until) requestAnimationFrame(tick);
+          else resolve(frames);
+        };
+        tick();
+      }),
+    [LINE, ms],
+  );
+
+/** The width gets from its first to its last value in several steps, not one jump. */
+function expectEased(frames) {
+  const widths = frames.map((f) => f.width);
+  const total = Math.abs(widths.at(-1) - widths[0]);
+  expect(total).toBeGreaterThan(2);
+  const steps = widths.slice(1).map((w, i) => Math.abs(w - widths[i]));
+  expect(Math.max(...steps)).toBeLessThan(total);
+  expect(steps.filter((d) => d > 0.05).length).toBeGreaterThan(3);
+}
+
+describe.skipIf(!hasChromium())("the live line's time in Chromium (TON-375)", () => {
+  test("Thinking becomes Working on the same clock: the word rolls and the row eases", async () => {
+    const page = await openLive({}, 8_100);
+    try {
+      expect(await page.locator(`${LINE} [role=timer]`).getAttribute("aria-label")).toBe("8s");
+      const frames = record(page, 700);
+      await addStep(page, 1);
+      const seen = await frames;
+      expect(seen.some((f) => f.words > 0)).toBe(true);
+      expectEased(seen);
+      expect(["8s", "9s"]).toContain(seen.at(-1).time);
+      // The time stays where it is while the word before it changes.
+      expect(new Set(seen.map((f) => Math.round(f.timeLeft * 10))).size).toBe(1);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("59s to 1m 0s and one more command roll and ease, and the chevron keeps its place", async () => {
+    const page = await openLive({}, 58_600, [shell("lv", 1, "ls")]);
+    try {
+      const minute = await record(page, 2_000);
+      expect([...new Set(minute.map((f) => f.time))]).toEqual(["58s", "59s", "1m 0s"]);
+      expect(minute.some((f) => f.digits > 0)).toBe(true);
+      expectEased(minute);
+      const frames = record(page, 700);
+      await addStep(page, 2);
+      const counted = await frames;
+      expect(counted.some((f) => f.counts > 0)).toBe(true);
+      expectEased(counted);
+      for (const f of [...minute, ...counted]) expect(Math.abs(f.chevron - 6)).toBeLessThan(0.6);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("a second passes without touching the transcript outside the time", async () => {
+    const page = await openLive({}, 20_000, [shell("lv", 1, "ls")]);
+    try {
+      await page.waitForTimeout(500);
+      const outside = await page.evaluate(
+        (line) =>
+          new Promise((resolve) => {
+            const timer = document.querySelector(`${line} [role="timer"]`);
+            let inside = 0;
+            const out = [];
+            new MutationObserver((records) => {
+              for (const r of records) timer.contains(r.target) ? (inside += 1) : out.push(r.target.nodeName);
+            }).observe(document.querySelector('[data-slot="transcript-scroll"]'), { subtree: true, childList: true, attributes: true, characterData: true });
+            setTimeout(() => resolve({ inside, out }), 2_300);
+          }),
+        LINE,
+      );
+      expect(outside.inside).toBeGreaterThan(1);
+      expect(outside.out).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("a second mount shows the same time", async () => {
+    const page = await openLive({}, 72_300, [shell("lv", 1, "ls")]);
+    try {
+      await page.evaluate(() => window.fixture.mount(false));
+      await page.evaluate(() => window.fixture.mount(true));
+      await page.locator(LINE).waitFor();
+      expect(["1m 12s", "1m 13s"]).toContain(await page.locator(`${LINE} [role=timer]`).getAttribute("aria-label"));
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("at 390px the time stays whole and the summary truncates; the row still opens", async () => {
+    const steps = [read(1, "a.ts"), ...[2, 3, 4].map((n) => shell("lv", n, "ls")),
+      { ...shell("lv", 5, ""), toolName: "Grep", category: "search", toolKind: "search", input: { pattern: "x" } },
+      { ...shell("lv", 6, ""), toolName: "Edit", category: "edit", toolKind: "edit", input: { file_path: "a.ts" } }];
+    const page = await openLive({ width: 390, height: 844 }, 3_725_000, steps);
+    try {
+      await page.waitForTimeout(400);
+      const box = await page.locator(LINE).evaluate((root) => {
+        const rect = (el) => el.getBoundingClientRect();
+        const steps = root.querySelector('[data-slot="chat-working-steps"]');
+        const time = rect(root.querySelector('[role="timer"]'));
+        return {
+          time: root.querySelector('[role="timer"]').getAttribute("aria-label"),
+          gap: rect(steps).left - time.right,
+          cut: steps.scrollWidth > steps.clientWidth,
+          // An unbreakable part would vanish whole at the cut and leave a hole before the chevron.
+          blocks: [...steps.querySelectorAll('[data-slot="number-roll"]')].filter((n) => getComputedStyle(n.parentElement).display !== "inline").length,
+          over: rect(root.querySelector("svg.lucide-chevron-right")).right - rect(root).right,
+          page: document.documentElement.scrollWidth - innerWidth,
+        };
+      });
+      expect(box.time).toMatch(/^1h 2m \d+s$/);
+      expect(box.gap).toBeGreaterThan(0);
+      expect(box.cut).toBe(true);
+      expect(box.blocks).toBe(0);
+      expect(box.over).toBeLessThanOrEqual(0);
+      expect(box.page).toBeLessThanOrEqual(0);
+      await page.locator(`${LINE} [aria-expanded]`).first().click();
+      await page.locator('[data-slot="chat-working-trace"]').waitFor();
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("reduced motion: the values change with nothing animating", async () => {
+    const page = await openLive({ reducedMotion: "reduce" }, 58_600, [shell("lv", 1, "ls")]);
+    try {
+      const frames = record(page, 1_900);
+      await addStep(page, 2);
+      const seen = await frames;
+      expect(seen.at(-1).time).toBe("1m 0s");
+      expect(seen.reduce((most, f) => Math.max(most, f.moving), 0)).toBe(0);
+      expect(await page.locator(`${LINE} [data-slot="chat-working-steps"]`).textContent()).toContain("2");
+    } finally {
+      await page.close();
+    }
+  });
+});
