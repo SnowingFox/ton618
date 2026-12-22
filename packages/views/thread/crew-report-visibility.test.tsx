@@ -82,6 +82,12 @@ describe("a routine crew message", () => {
     nothing(chat(opened(wrote("routine"), [text("Told TH-7."), steer(update("routine", "completed")), tool(), text("Told TH-8.")])));
   });
 
+  test("several that waited together count by their common mark", () => {
+    const folded = { mergedSteerIds: ["a", "b"], text: "[crew update]\n\n[crew update]" };
+    nothing(chat(opened(wrote("routine"), [text("Told TH-7."), steer(update("routine", "completed"), folded), text("Told TH-8.")])));
+    shows(chat(opened(wrote("routine"), [text("Told TH-7."), steer(update("done", "completed"), folded), text("All are merged.")])), "All are merged.");
+  });
+
   test("an image or a file in the captain's text still shows", () => {
     expect(chat(opened(wrote("routine"), [text("Here: ![shot](/api/drive/cap-1/files/a.png)"), tool(), text("[no-reply]")]))).toContain("a.png");
   });

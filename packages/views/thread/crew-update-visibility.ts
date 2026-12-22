@@ -59,11 +59,14 @@ function audienceOf(source: MessageSource | null | undefined, text: string, atta
 
 const turnAudience = (turn: TurnRecord): MessageAudience => audienceOf(turn.source, turn.userMessage, turn.attachments);
 const steerAudience = (steer: SteerBlock): MessageAudience =>
-  steerPresentation(steer) === "inbound" ? audienceOf(steer.source, steer.steerText || steer.text || "", steer.attachments) : "other";
+  fromOneSender(steer) ? audienceOf(steer.source, steer.steerText || steer.text || "", steer.attachments) : "other";
+
+/** One sender's message, or several that the server put together because they have the same sender and mark. */
+const fromOneSender = (steer: SteerBlock): boolean => steerPresentation(steer) === "inbound" || Boolean(steer.source?.report);
 
 /** A mid-turn crew message whose row stays out of the chat. */
 export function isHiddenCrewSteer(steer: SteerBlock): boolean {
-  return steerPresentation(steer) === "inbound" && isRoutineCrewMessage(steer.source, steer.steerText || steer.text || "", steer.attachments);
+  return fromOneSender(steer) && isRoutineCrewMessage(steer.source, steer.steerText || steer.text || "", steer.attachments);
 }
 
 /** `[no-reply]` while it streams in: "[no-re" must not flash as a bubble. */
