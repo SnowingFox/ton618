@@ -58,10 +58,18 @@ describe("what of a streaming text can be seen", () => {
     expect(seen("| a | b |\n| - | - |\n| c")).toBe("| a | b |\n| - | - |");
   });
 
+  test("a first row with an escape or an entity is a table too, or stays a line of text", () => {
+    for (const row of ["| A\\|B | Notes |", "| A &amp; B | Notes |", "| A\\|B | **No"]) expect(drawn(row)).toMatch(/<table[\s\S]*Notes?|<table[\s\S]*No/);
+    for (const row of ["|", "||"]) expect(drawn(row)).toBe("");
+    for (const row of ["| \\|", "|\\|", "| \\", "| `a\\|b", "| [x\\|", "| &#124;"]) expect(() => drawn(row)).not.toThrow();
+  });
+
   test("open bold and struck text looks closed; italic waits for its end", () => {
     expect(drawn("a **bold and `code` too")).toMatch(/<strong[^>]*>bold and <code[^>]*>code<\/code> too<\/strong>/);
     expect(drawn("a ~~old **both")).toMatch(/<del[^>]*>old <strong[^>]*>both<\/strong><\/del>/);
     expect(drawn("5 ** 3 and x__y")).not.toContain("<strong");
+    expect(drawn("\\*\\*a **R&amp;D now")).toMatch(/\*\*a <strong[^>]*>R&amp;D now<\/strong>/);
+    expect(drawn("run `a\\*b &amp; c")).toMatch(/<code[^>]*>a\\\*b &amp;amp; c<\/code>/);
     expect(seen("use _config fi")).toBe("use");
     expect(drawn("use _config file")).toContain("use _config file");
   });
@@ -92,6 +100,8 @@ describe("what is drawn is only ever a beginning of the finished text", () => {
     lists: "- One **two**\n- Three\n  - nested `x` item\n\n1. First\n2. Second _word_ here\n\n- [ ] open\n- [x] done",
     links: "See [the **bold** guide](https://e.f/a_b) and https://e.f/x_y_z now, or [this](https://e.f).",
     table: "Before.\n\n| Name | Value |\n| --- | --- |\n| a_b | **1** |\n| `c` | [d](https://e.f) |\n\nAfter.",
+    "a table with escapes": "| A\\|B | No&amp;tes | `c\\|d` |\n| --- | --- | --- |\n| 1 \\| 2 | &lt;x&gt; | **y\\|z** |\n\nEnd.",
+    "escapes and entities": "A \\*star\\* and **R&amp;D &lt;now&gt;** or `a\\b`.\n\n&copy; 2026 \\[not a link\\] ~~a &amp; b~~.",
     quote: "> A quote with **bold**\n> and more _text_ in it\n\nEnd.",
     Chinese: "导入**最大 50 MB**的文件，说明是*哪一列*。\n\n- 按 `Esc` 停止，见[导入指南](https://e.f)\n\n| 文件 | 行数 |\n| --- | --- |\n| 客户 | 12 |\n\n完成。",
     Thai: "ระบบจะ**บันทึก**ข้อความ\n\n- ของคุณโดย `auto`\n\nเสร็จ",

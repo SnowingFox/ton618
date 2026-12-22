@@ -19,6 +19,7 @@ export interface MdastNode {
   type: string
   value?: string
   url?: string
+  align?: unknown
   children?: MdastNode[]
   position?: { start: MdastPoint; end: MdastPoint }
 }
@@ -38,10 +39,23 @@ export interface StreamTail {
 }
 
 const CONTAINERS = new Set(["root", "blockquote", "list", "listItem", "table", "tableRow", "footnoteDefinition"])
-/** Link definitions and footnotes reach across parts. */
-const CROSS_REFERENCE_RE = /^ {0,3}\[[^\]\n]+\]:/m
 
 const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).freeze()
+
+export function parseMarkdown(text: string): MdastNode {
+  return parser.parse(text) as MdastNode
+}
+
+/** A link definition or a footnote, also in a quote or a list: it reaches across parts. */
+function hasDefinition(node: MdastNode): boolean {
+  if (node.type === "definition" || node.type === "footnoteDefinition") return true
+  return CONTAINERS.has(node.type) && node.children!.some(hasDefinition)
+}
+
+/** What a part is, without where it is. */
+function shape(nodes: readonly MdastNode[]): string {
+  return JSON.stringify(nodes, (key, value) => (key === "position" ? undefined : value))
+}
 
 /** The innermost block that a parsed text ends in. */
 export function lastBlock(tree: MdastNode): MdastNode {
@@ -61,6 +75,7 @@ export class StreamBlocks {
   private closed: StreamPart[] = []
   /** Where the rest starts. */
   private from = 0
+  /** Once a definition was seen the text stays in one piece. */
   private whole = false
 
   read(text: string): void {
@@ -68,26 +83,34 @@ export class StreamBlocks {
     if (!text.startsWith(this.text)) {
       this.closed = []
       this.from = 0
+      this.whole = false
     }
     this.text = text
-    this.whole = CROSS_REFERENCE_RE.test(text)
     const base = this.from
-    const tree = parser.parse(text.slice(base)) as MdastNode
-    for (const [i, next] of tree.children!.entries()) {
-      if (i === 0) continue
-      const start = lineStartOf(text, base + next.position!.start.offset!)
-      // Until its first line is complete it may still turn out to belong to the block above.
-      if (text.indexOf("\n", start) < 0) break
-      // Right below other text the parser reads some lines differently than at the start of a part.
-      if (text.slice(lineStartOf(text, start - 1), start).trim()) continue
-      // The same goes for what follows an empty list item.
-      if (lastBlock(tree.children![i - 1]!).type === "listItem") continue
-      this.closed.push({ start: this.from, text: text.slice(this.from, start) })
-      this.from = start
+    const tree = parseMarkdown(text.slice(base))
+    this.whole ||= hasDefinition(tree)
+    const cut = this.lastCut(text, base, tree.children!)
+    if (cut > base) {
+      this.closed.push({ start: base, text: text.slice(base, cut) })
+      this.from = cut
     }
     const last = lastBlock(tree)
     const kind = last.type === "code" ? "code" : last.type === "tableCell" ? "cell" : last.type === "paragraph" || last.type === "heading" ? "prose" : "other"
     this.tail = { kind, start: base + (last.position?.start.offset ?? 0) }
+  }
+
+  /** The last place where the text can be cut without changing what it is, or `base`. */
+  private lastCut(text: string, base: number, blocks: readonly MdastNode[]): number {
+    for (let i = blocks.length - 1; i > 0; i -= 1) {
+      const start = lineStartOf(text, base + blocks[i]!.position!.start.offset!)
+      // Until its first line is complete it may still turn out to belong to the block above.
+      if (text.indexOf("\n", start) < 0) continue
+      // Right below other text, or below an empty list item, the parser reads some lines differently.
+      if (text.slice(lineStartOf(text, start - 1), start).trim() || lastBlock(blocks[i - 1]!).type === "listItem") continue
+      // One try per read, so a long text that comes at once is not parsed again for each of its blocks.
+      return shape(parseMarkdown(text.slice(start)).children!) === shape(blocks.slice(i)) ? start : base
+    }
+    return base
   }
 
   /** The first `length` characters in parts. */

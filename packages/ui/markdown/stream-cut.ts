@@ -104,7 +104,7 @@ function textEnd(text: string, from: number): number {
   if (!run) return bare(text, text.length)
   const { 0: marks, 1: mark } = run
   const before = text.slice(from, text.length - marks.length)
-  const closes = !isSpace(before.at(-1) ?? " ") && new RegExp(`(?<!\\${mark})\\${mark}{${marks.length}}(?!\\${mark})`).test(before)
+  const closes = !isSpace(before.at(-1) ?? " ") && new RegExp(`(?<![\\\\\\${mark}])\\${mark}{${marks.length}}(?!\\${mark})`).test(before)
   return closes ? text.length : bare(text, text.length)
 }
 

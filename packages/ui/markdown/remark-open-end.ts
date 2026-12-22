@@ -1,4 +1,4 @@
-import { lastBlock, type MdastNode, type MdastPoint } from "./stream-parts"
+import { lastBlock, parseMarkdown, type MdastNode, type MdastPoint } from "./stream-parts"
 
 /**
  * Draws text whose end has not come yet as it will look then (TON-389): bold and struck text, inline
@@ -18,26 +18,36 @@ function opens(mark: string, before: string | undefined, after: string | undefin
   return !PUNCTUATION_RE.test(after!) || isSpace(before) || PUNCTUATION_RE.test(before!)
 }
 
-/** Cuts a text node in two at `index`, or null when it is not in the source as it is here (an escape). */
-function cut(node: MdastNode, index: number, skip: number, source: string): [MdastNode, MdastNode] | null {
-  const end = node.position?.end
+/** Where the text after a mark starts in the source, or -1 when the mark is not one there (an escape). */
+function afterMark(node: MdastNode, index: number, mark: string, source: string): number {
+  const end = node.position?.end.offset
+  if (end === undefined) return -1
   const rest = node.value!.slice(index)
-  if (end?.offset === undefined || source.slice(end.offset - rest.length, end.offset) !== rest) return null
-  const point = (offset: number): MdastPoint => ({ line: end.line, column: end.column - (end.offset! - offset), offset })
-  const at = end.offset - rest.length
-  return [
-    { type: "text", value: node.value!.slice(0, index), position: { start: node.position!.start, end: point(at) } },
-    { type: "text", value: rest.slice(skip), position: { start: point(at + skip), end } },
-  ]
+  if (source.slice(end - rest.length, end) === rest) return end - rest.length + mark.length
+  // An escape or entity behind it makes the source longer: the parser says which mark it is.
+  const inside = rest.slice(mark.length)
+  let tries = 0
+  for (let at = source.lastIndexOf(mark, end - 1); at >= node.position!.start.offset! && tries < 8; at = source.lastIndexOf(mark, at - 1)) {
+    if (source[at - 1] === "\\") continue
+    tries += 1
+    const [block, ...more] = parseMarkdown(source.slice(at + mark.length, end)).children!
+    if (more.length === 0 && block?.children?.length === 1 && block.children[0]!.value === inside) return at + mark.length
+    if (at === 0) break
+  }
+  return -1
 }
 
-/** Puts what follows from `index` in child `i` into a node of its own. */
-function wrap(parent: MdastNode, i: number, index: number, skip: number, source: string, make: (children: MdastNode[]) => MdastNode): MdastNode | null {
-  const halves = cut(parent.children![i]!, index, skip, source)
-  if (!halves) return null
-  const inside = [halves[1], ...parent.children!.slice(i + 1)].filter((node) => node.value !== "")
-  const made = { ...make(inside), position: { start: halves[1].position!.start, end: parent.position!.end } }
-  parent.children = [...parent.children!.slice(0, i), ...(halves[0].value ? [halves[0]] : []), made]
+/** Puts what follows the mark at `index` of child `i` into a node of its own. */
+function wrap(parent: MdastNode, i: number, index: number, mark: string, source: string, make: (children: MdastNode[], from: number) => MdastNode): MdastNode | null {
+  const node = parent.children![i]!
+  const from = afterMark(node, index, mark, source)
+  if (from < 0) return null
+  const { start, end } = node.position!
+  const place = (offset: number): MdastPoint => ({ line: end.line, column: Math.max(1, end.column - (end.offset! - offset)), offset })
+  const before: MdastNode = { type: "text", value: node.value!.slice(0, index), position: { start, end: place(from - mark.length) } }
+  const inside: MdastNode = { type: "text", value: node.value!.slice(index + mark.length), position: { start: place(from), end } }
+  const made = { ...make([inside, ...parent.children!.slice(i + 1)].filter((child) => child.value !== ""), from), position: { start: place(from), end: parent.position!.end } }
+  parent.children = [...parent.children!.slice(0, i), ...(before.value ? [before] : []), made]
   return made
 }
 
@@ -47,15 +57,16 @@ function closeMarks(parent: MdastNode, source: string): void {
     if (node.type !== "text") continue
     for (const { 0: mark, index } of node.value!.matchAll(OPENING_RE)) {
       if (mark[0] === "`") {
-        // Everything after it is literal. With other nodes behind it, it stays as it is.
-        if (i === parent.children!.length - 1 && node.value!.length > index + mark.length) {
-          wrap(parent, i, index, mark.length, source, ([text]) => ({ type: "inlineCode", value: text!.value }))
-        }
-        return
+        // Everything after it is literal, so it comes from the source. With other nodes behind it, it stays as it is.
+        if (i !== parent.children!.length - 1 || node.value!.length === index + mark.length) return
+        const end = node.position?.end.offset
+        if (wrap(parent, i, index, mark, source, (_, from) => ({ type: "inlineCode", value: source.slice(from, end) }))) return
+        continue
       }
       if (!opens(mark, node.value![index - 1], node.value![index + mark.length])) continue
-      const made = wrap(parent, i, index, mark.length, source, (children) => ({ type: TYPES[mark]!, children }))
-      if (made) closeMarks(made, source)
+      const made = wrap(parent, i, index, mark, source, (children) => ({ type: TYPES[mark]!, children }))
+      if (!made) continue
+      closeMarks(made, source)
       return
     }
   }
@@ -64,33 +75,32 @@ function closeMarks(parent: MdastNode, source: string): void {
 function closeLabel(parent: MdastNode, source: string): void {
   const i = parent.children!.findLastIndex((node) => node.type === "text" && node.value!.includes("["))
   if (i < 0) return
-  const index = parent.children![i]!.value!.lastIndexOf("[")
-  wrap(parent, i, index, 1, source, (children) => ({ type: "link", url: "", children }))
+  wrap(parent, i, parent.children![i]!.value!.lastIndexOf("["), "[", source, (children) => ({ type: "link", url: "", children }))
 }
 
-/** A line that starts with a bar is the first row of a table. */
-function toTable(row: MdastNode, source: string): MdastNode {
-  const cells: MdastNode[] = []
-  const add = (node: MdastNode): void => void cells.at(-1)?.children!.push(node)
-  for (const child of row.children!) {
-    if (child.type !== "text") {
-      add(child)
-      continue
-    }
-    let rest = child
-    for (let bar = rest.value!.indexOf("|"); bar >= 0; bar = rest.value!.indexOf("|")) {
-      const halves = cut(rest, bar, 1, source)
-      if (!halves) break
-      if (halves[0].value!.trim()) add(halves[0])
-      cells.push({ type: "tableCell", children: [], position: { start: halves[1].position!.start, end: row.position!.end } })
-      rest = halves[1]
-    }
-    if (rest.value!.trim()) add(rest)
-  }
-  if (cells.length > 1 && cells.at(-1)!.children!.length === 0) cells.pop()
-  row.type = "table"
-  row.children = [{ type: "tableRow", children: cells, position: row.position }]
-  return cells.at(-1)!
+/** Moves a tree that was parsed on its own to its place in the source. */
+function moveTo(node: MdastNode, place: MdastPoint): void {
+  const move = (point: MdastPoint): MdastPoint => ({ line: place.line, column: place.column + point.column - 1, offset: place.offset! + point.offset! })
+  if (node.position) node.position = { start: move(node.position.start), end: move(node.position.end) }
+  for (const child of node.children ?? []) moveTo(child, place)
+}
+
+/**
+ * A line that starts with a bar is the first row of a table. The parser reads it as one, with the line
+ * that makes a table behind it. Returns its last cell, or null when it is no table: then nothing changes.
+ */
+function toTable(row: MdastNode, source: string): MdastNode | null {
+  const { start, end } = row.position!
+  const line = source.slice(start.offset, end.offset)
+  // As a row of another table the parser tells how many cells it has.
+  const cells = parseMarkdown(`| a |\n| - |\n${line}`).children![0]?.children?.[1]?.children?.length ?? 0
+  if (cells === 0) return null
+  const table = parseMarkdown(`${line}\n|${" - |".repeat(cells)}`).children![0]
+  const last = table?.children?.[0]?.children?.at(-1)
+  if (table?.type !== "table" || !last) return null
+  moveTo(table, start)
+  Object.assign(row, { type: "table", align: table.align, children: [table.children![0]] })
+  return last
 }
 
 /** Remark plugin. `label`: the text ends with a link's label, and its address is still coming. */
@@ -100,7 +110,7 @@ export function remarkOpenEnd({ label }: { label: boolean }) {
     let last = lastBlock(tree)
     if (last.type !== "paragraph" && last.type !== "heading" && last.type !== "tableCell") return
     const { start, end } = last.position!
-    if (last.type === "paragraph" && source[start.offset!] === "|" && start.line === end.line) last = toTable(last, source)
+    if (last.type === "paragraph" && source[start.offset!] === "|" && start.line === end.line) last = toTable(last, source) ?? last
     if (label) closeLabel(last, source)
     closeMarks(last, source)
   }

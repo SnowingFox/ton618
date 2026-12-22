@@ -33,6 +33,7 @@ describe("parts of a streaming message", () => {
 
   test("link definitions and footnotes keep the document in one piece", () => {
     expect(splitStreamParts("A [ref][1].\n\nB.\n\n[1]: https://e.f")).toHaveLength(1);
-    expect(splitStreamParts("A [link](https://e.f) and [x] y\n\nB.\n\nC.\n")).toHaveLength(3);
+    expect(splitStreamParts("A [ref][1].\n\nB.\n\n> [1]: https://e.f\n\nC.\n")).toHaveLength(1);
+    expect(splitStreamParts("A [link](https://e.f) and [x] y\n\nB.\n\nC.\n")).toHaveLength(2);
   });
 });

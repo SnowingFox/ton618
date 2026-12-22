@@ -1,14 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { MarkdownPart } from "./Markdown";
 import { remarkOpenEnd } from "./remark-open-end";
 import { HOLD_MS, StreamPlan } from "./stream-plan";
 import type { MdastNode } from "./stream-parts";
 
 /*
  * TON-389: code is literal. At every length of a streamed message, every code block that is drawn (and
- * that Copy takes its text from) is exactly what the parser finds in the plain text up to there.
+ * that Copy takes its text from) is exactly what the parser finds in the plain text up to there. The
+ * parts a message is drawn in are the same document as the whole one, link definitions included.
  * FUZZ_CASES=5000 runs more random documents.
  */
 
@@ -31,6 +34,9 @@ function drawnCode(plan: StreamPlan, content: string): string[] {
   });
 }
 
+/** What the parser finds, without where it is. */
+const shape = (nodes: readonly MdastNode[]) => JSON.stringify(nodes, (key, value) => (key === "position" ? undefined : value));
+
 function check(doc: string): string | null {
   const plan = new StreamPlan("", true);
   for (let end = 1; end <= doc.length; end += 1) {
@@ -42,6 +48,9 @@ function check(doc: string): string | null {
     const drawn = drawnCode(plan, content);
     const wanted = plainCode(content.slice(0, plan.length));
     if (JSON.stringify(drawn) !== JSON.stringify(wanted)) return `${JSON.stringify(content.slice(0, plan.length))}\ndrawn  ${JSON.stringify(drawn)}\nwanted ${JSON.stringify(wanted)}`;
+    const parts = shape(plan.parts(content).flatMap((part) => (parser.parse(part.text) as MdastNode).children!));
+    const whole = shape((parser.parse(content.slice(0, plan.length)) as MdastNode).children!);
+    if (parts !== whole) return `in parts: ${JSON.stringify(content.slice(0, plan.length))}\n${parts}\n${whole}`;
     if (!late) continue;
     const all = plainCode(content).filter((code) => code.trim());
     const shown = drawn.filter((code) => code.trim());
@@ -71,13 +80,55 @@ const FIXED: Record<string, string> = {
   "fence in a quote": `> Run:\n>\n> \`\`\`sh\n${CODE.split("\n").map((line) => `> ${line}`).join("\n")}\n> \`\`\`\n\nDone.`,
   "fence in a quote in a list": "- a\n  > ~~~\n  > echo **x\n  > ```\n  > ~~~\n- b",
   "two blocks": `\`\`\`ts\n${CODE}\n\`\`\`\n\n\`\`\`\n${CODE}\n\`\`\`\n`,
+  "a table with an escaped bar in its first row": "Cost report\n\n| A\\|B | Notes |\n| --- | --- |\n| x\\|y | `c\\|d` |\n\n    echo **a",
+  "a table with an entity in its first row": "| A &amp; B | &#124; **N |\n| --- | --- |\n| &lt;x&gt; | ~~y |\n\n```\n&amp; **b\n```",
+  "tables in a list and a quote": "- | a \\| b | **c |\n  | --- | --- |\n  | 1 | `2 |\n\n      echo __d\n\n> | &copy; | e |\n> | - | - |\n> | f |\n>\n>     echo ~~g",
+  "escapes and entities around code": "\\*\\*a **R&amp;D `x\\*\n\n~~~\n&lt;b> **c \\*\n~~~\n\n\\`not code &lt;d **e",
+  "a definition in a quote": "See [the guide][g] and `x`.\n\n> [g]: https://e.f\n\n    echo **a\n\nEnd.",
+  "a definition in a list": "See [the guide][g].\n\n- [g]: https://e.f\n- b\n\n      echo **a",
+  "an empty item after code": "    a\n\n> - \n      de\n\nEnd.",
   "a footnote": "Text[^1] here.\n\n    echo **a\n\n[^1]: note\n\n        echo __b",
 };
 
 describe("code is literal at every length", () => {
   for (const [name, doc] of Object.entries(FIXED)) test(name, () => expect(check(doc)).toBeNull());
 
-  const LINES = ["text **bo", "a `b", "is *it", "see [the li", "[x](http", "---", "***", "===", "--", "# Head **x", "    echo **f", "    ~~x", "      deep `y", "\t_tab **z", "", "", "", "- item", "- ", "  more **q", "1. one", "   ```sh", "```", "```js", "~~~", "~~~md", "``", "> quote **a", "> ```", ">     code **b", "> ", "| a | b |", "| - | - |", "| **c | d |", "<!-- c -->", "<div>", "</div>", "- [ ] n", "-     code **i", "  ~~~", "    ---", "    - ", "    ```", "$ x _y", "*", "  ", "[a]: http://x", "[^1]: note", "导入**最大", "- 按 `Esc"];
+  test("all of them can be drawn at every length, and look right at the end without being opened again", () => {
+    const failed = spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      for (const doc of Object.values(FIXED)) {
+        const plan = new StreamPlan("", true);
+        for (let end = 1; end <= doc.length; end += 1) {
+          const content = doc.slice(0, end);
+          plan.update(content, LIVE, end * 1000);
+          plan.parts(content).forEach((part, i, parts) => renderToStaticMarkup(<MarkdownPart text={part.text} mode="full" open={i === parts.length - 1} label={content.startsWith("](", plan.length)} />));
+        }
+        plan.update(doc, { ...LIVE, streaming: false }, 1e9);
+        const ended = plan.parts(doc).map((part) => renderToStaticMarkup(<MarkdownPart text={part.text} mode="full" />)).join("\n");
+        expect(ended).toBe(renderToStaticMarkup(<MarkdownPart text={doc} mode="full" />).trimEnd());
+      }
+      expect(failed).not.toHaveBeenCalled();
+    } finally {
+      failed.mockRestore();
+    }
+  }, 60_000);
+
+  test("when an open end can't be completed, the text is drawn as it came", () => {
+    const failed = spyOn(console, "error").mockImplementation(() => undefined);
+    const real = Array.prototype.findLastIndex;
+    Array.prototype.findLastIndex = () => {
+      throw new Error("broken");
+    };
+    try {
+      expect(renderToStaticMarkup(<MarkdownPart text="See [the guide **now" mode="full" open label />)).toContain("See [the guide **now");
+      expect(failed).toHaveBeenCalledTimes(1);
+    } finally {
+      Array.prototype.findLastIndex = real;
+      failed.mockRestore();
+    }
+  });
+
+  const LINES = ["text **bo", "a `b", "is *it", "see [the li", "[x](http", "---", "***", "===", "--", "# Head **x", "    echo **f", "    ~~x", "      deep `y", "\t_tab **z", "", "", "", "- item", "- ", "  more **q", "1. one", "   ```sh", "```", "```js", "~~~", "~~~md", "``", "> quote **a", "> ```", ">     code **b", "> ", "| a | b |", "| - | - |", "| **c | d |", "<!-- c -->", "<div>", "</div>", "- [ ] n", "-     code **i", "  ~~~", "    ---", "    - ", "    ```", "$ x _y", "*", "  ", "[a]: http://x", "[^1]: note", "导入**最大", "- 按 `Esc", "| A\\|B | No", "| A &amp; B | **N", "| \\| | `x\\|y", "|", "||", "| \\", "\\*\\*a **b", "a &lt;b **c", "&copy; `d", "x\\[ [li", "&amp;&amp; ~~e", "| &#124; | [z", "see [a] and [b][a]", "  | - | - |", "- | a | **b |", "> [a]: http://y", "- [a]: http://z", "x[^1]"];
   test("random documents", () => {
     let seed = Number(process.env.FUZZ_SEED ?? 389);
     const random = (below: number) => (seed = (seed * 16807) % 2147483647) % below;

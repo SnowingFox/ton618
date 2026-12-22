@@ -389,13 +389,21 @@ interface StreamEnd {
 function parsedStreamingMarkdown(text: string, mode: RenderMode, { pieces, offset, open, label }: StreamEnd): React.ReactElement {
   markdownParseCount += 1
   const plugins = mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS
-  return ReactMarkdown({
+  const draw = (open: boolean) => ReactMarkdown({
     remarkPlugins: [...(open ? [[remarkOpenEnd, { label }] as const] : []), remarkPlacedBreaks, ...plugins] as RemarkPluginsList,
     rehypePlugins: [[rehypeStreamFade, { pieces, offset }]],
     components: { ...COMPONENTS_BY_MODE[mode], ...streamPieceComponents(pieces) },
     urlTransform: markdownUrlTransform,
     children: text,
   })
+  if (!open) return draw(false)
+  try {
+    return draw(true)
+  } catch (error) {
+    // It only makes open marks look closed: without it the marks show, and the chat stays.
+    console.error("Could not complete the end of a streaming message", error)
+    return draw(false)
+  }
 }
 
 function parsedMarkdown(text: string, mode: RenderMode): React.ReactElement {

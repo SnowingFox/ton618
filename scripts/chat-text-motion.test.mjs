@@ -494,6 +494,37 @@ describe.skipIf(!hasChromium())("nothing waits long, and nothing is changed (TON
     }, 20_000);
   }
 
+  for (const [name, header] of [["an escaped bar", "| A\\|B | Notes |"], ["an entity", "| A &amp; B | Notes |"]]) {
+    test(`a table with ${name} in its first row does not take the chat down`, async () => {
+      await withLiveTurn({}, async ({ page, stream, end }) => {
+        const errors = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        await stream(`Cost report\n\n${header}`, 200, 500);
+        await stream("\n| --- | --- |\n| Plane | Arrived |\n\nDelivery complete.", 200, 300);
+        await end();
+        await page.waitForTimeout(500);
+        const answer = page.locator(ANSWER).last();
+        expect(await answer.locator("td").allTextContents()).toEqual(["Plane", "Arrived"]);
+        expect(await answer.textContent()).toContain("Delivery complete.");
+        expect(errors).toEqual([]);
+      });
+    }, 20_000);
+  }
+
+  for (const [name, definition] of [["a quote", "> [guide]: https://example.org/guide"], ["a list", "- [guide]: https://example.org/guide"]]) {
+    test(`a link whose address is in ${name} works without opening the chat again`, async () => {
+      await withLiveTurn({}, async ({ page, stream, end }) => {
+        await stream("Read [the guide][guide] today.\n\n", 200, 300);
+        await stream(`${definition}\n\nThank you.`, 200, 300);
+        await end();
+        await page.waitForTimeout(500);
+        const answer = page.locator(ANSWER).last();
+        expect(await answer.locator("a").evaluateAll((links) => links.map((link) => link.getAttribute("href")))).toEqual(["https://example.org/guide"]);
+        expect(await answer.textContent()).not.toContain("[");
+      });
+    }, 20_000);
+  }
+
   test("a busy moment right after the first word does not hide it", async () => {
     await withLiveTurn({}, async ({ page }) => {
       const seen = await page.evaluate(async ([selector, visibleText]) => {
