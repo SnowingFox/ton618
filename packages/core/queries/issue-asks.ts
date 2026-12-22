@@ -5,6 +5,8 @@ import type {
   AnswerIssueAskInput,
   AskIssueInput,
   Issue,
+  IssueAnswerResult,
+  IssueAnswerSubmission,
   IssueDetail,
 } from "../protocol/issues";
 import { queryKeys } from "./keys";
@@ -51,6 +53,44 @@ export function useAskIssue() {
       syncIssueInCaches(queryClient, updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
     },
+  });
+}
+
+const LOST_REPLY_RETRY_MS = 800;
+
+/** The server said no to the whole submission, so nothing was decided. Any other error leaves it unknown. */
+export function isSubmissionRefused(error: unknown): error is Ton618ApiError {
+  return error instanceof Ton618ApiError && error.status >= 400 && error.status < 500;
+}
+
+/**
+ * Answers or skips several questions in one request. Every item has its own result. After an error that
+ * is no refusal only the same submission may be sent again.
+ */
+export function useSubmitIssueAnswers() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useWorkspaceMutation<IssueAnswerResult[], Error, IssueAnswerSubmission>({
+    mutationFn: async ({ id, items }, assertCurrent) => {
+      try {
+        return await api.submitIssueAnswers(id, items);
+      } catch (lost) {
+        if (isSubmissionRefused(lost)) throw lost;
+        await new Promise((resolve) => setTimeout(resolve, LOST_REPLY_RETRY_MS));
+        assertCurrent();
+        try {
+          return await api.submitIssueAnswers(id, items);
+        } catch {
+          throw lost; // a refusal now says nothing about the first request
+        }
+      }
+    },
+    onSuccess: (results) => {
+      for (const { issue } of results) if (issue) syncIssueInCaches(queryClient, issue);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+    },
+    // The answers may have arrived even when the reply did not: show what is still open.
+    onError: () => void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all }),
   });
 }
 

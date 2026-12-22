@@ -9,6 +9,7 @@ import {
 import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { summarizeActivity } from "./activity-tray";
+import { captainRequests } from "./captain-requests-model";
 import { ThreadBottomDock, type ThreadBottomDockProps } from "./thread-bottom-dock";
 
 const platform: PlatformAdapter = {
@@ -54,7 +55,7 @@ function dock(patch: Partial<ThreadBottomDockProps> = {}): React.JSX.Element {
       showingChangesTab={false} onToggleDiff={noop} showPillStrip={false} showOtherPills={false}
       activitySummary={summarizeActivity([])} activityTab={null} activityVisible={false} onActivityTabChange={noop}
       crewPillValue={null} crewPillLeaving={false} onOpenCrewOverview={noop} integrationNotice={null}
-      onOpenIntegrationNotice={noop} pendingApprovals={[]} activeApproval={null} approvalMinimized={false}
+      onOpenIntegrationNotice={noop} captainRequests={[]} requestsOpen={false} onOpenCaptainRequests={noop} onCloseCaptainRequests={noop} onOpenIssue={noop} pendingApprovals={[]} activeApproval={null} approvalMinimized={false}
       onSetMinimizedApprovalId={noop} activeQuestion={null} questionMinimized={false} onSetMinimizedQuestionId={noop}
       activePlan={null} planDock="hidden" activeTrayKind={null} onSetMinimizedPlanId={noop} onSetDismissedPlanId={noop}
       onPlanApproved={noop} jumpVisible={false} jumpLeaving={false} onJumpToLatest={noop} chatRoom={null}
@@ -70,7 +71,6 @@ function dock(patch: Partial<ThreadBottomDockProps> = {}): React.JSX.Element {
   );
 }
 
-/** Everything the removed dock (TON-358) used to read is in the cache, so it would show if it were back. */
 function render(element: React.ReactNode): string {
   const client = createDefaultQueryClient();
   client.setQueryData(queryKeys.issues.list({ captainId: "cap", status: "needs_you", limit: 250 }), [statusOnly, asked]);
@@ -86,14 +86,21 @@ function render(element: React.ReactNode): string {
   );
 }
 
-describe("ThreadBottomDock with requests waiting on the owner (TON-358)", () => {
-  test("a captain chat keeps its normal composer and never lists the requests", () => {
-    const html = render(dock());
+describe("ThreadBottomDock with requests waiting on the owner (TON-387)", () => {
+  const requests = captainRequests([statusOnly, asked]);
+  const waiting = { captainRequests: requests, showPillStrip: true, showOtherPills: true };
+
+  test("one small button with the number, and none of the questions", () => {
+    const html = render(dock(waiting));
+    expect(html.match(/data-slot="captain-requests-pill"/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Needs you, 2 open questions"');
     expect(html.match(/data-slot="composer-card"/g)).toHaveLength(1);
-    expect(html).toContain("Reply to Atlas");
-    expect(html).not.toContain("inert");
-    for (const gone of ["Needs you", "Which bucket", "Create the GitHub App", "Send answer", "type your own answer"]) {
-      expect(html).not.toContain(gone);
+    for (const hidden of ["Which bucket", "Create the GitHub App", 'data-slot="question-tray"']) expect(html).not.toContain(hidden);
+  });
+
+  test("no button without requests, or while the questions are open", () => {
+    for (const patch of [{ captainRequests: [] }, { captainRequests: undefined }, { requestsOpen: true, activeTrayKind: "requests" as const }]) {
+      expect(render(dock({ ...waiting, ...patch }))).not.toContain("captain-requests-pill");
     }
   });
 

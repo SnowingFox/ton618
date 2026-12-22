@@ -722,7 +722,7 @@ export function DesktopTab({
                     value={clipboardDraft}
                     onChange={(e) => setClipboardDraft(e.target.value)}
                     placeholder="Paste text to send to remote desktop…"
-                    className="w-full resize-none rounded-md border-[0.5px] border-border-2 bg-background px-2 py-1.5 text-[12px] text-foreground placeholder:text-muted-foreground-3 outline-none focus:border-foreground/40"
+                    className="w-full resize-none rounded-md border-[0.5px] border-border-2 bg-background px-2 py-1.5 text-[12px] text-foreground placeholder:text-muted-foreground-3 outline-none"
                   />
                   <div className="flex justify-end">
                     <Button

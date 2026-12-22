@@ -1,7 +1,6 @@
 import type * as React from "react"
 import { Input as InputPrimitive } from "@base-ui/react/input"
 
-import { fieldFocus } from "../../lib/field-focus"
 import { cn } from "../../lib/utils"
 
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
@@ -10,7 +9,6 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
       type={type}
       data-slot="input"
       className={cn(
-        fieldFocus,
         "h-[var(--h-control-base)] w-full min-w-0 rounded-md border-[0.5px] border-input bg-field-bg px-2.5 py-1 text-label text-foreground outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-label file:font-medium file:text-foreground placeholder:text-muted-foreground-2 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20",
         className
       )}

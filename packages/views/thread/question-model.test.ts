@@ -9,6 +9,7 @@ import {
   applyPick,
   buildQuestionAnswers,
   canSubmit,
+  confirmShownText,
   draftAnswer,
   formatAnswer,
   getComposerQuestionRouting,
@@ -21,6 +22,8 @@ import {
   moveHighlight,
   trayHandlesKey,
   questionFlowStore,
+  questionSubmission,
+  reviewAnswer,
   rowIndexForDigit,
   setOtherOpen,
   setOtherText,
@@ -28,6 +31,7 @@ import {
   skipCurrent,
   summarizeQuestionBlock,
   updateDraft,
+  type QuestionDraft,
   type QuestionLike,
 } from "./question-model";
 
@@ -175,6 +179,64 @@ describe("stepper", () => {
       answers: { features: ["Auth"] },
     });
     expect(canSubmit(questions, answered)).toBe(true);
+  });
+});
+
+describe("questions that may stay open (TON-387)", () => {
+  const questions = [DB, FEATURES, NAME];
+  const flowWith = (drafts: Record<string, QuestionDraft>) => ({ ...INITIAL_FLOW, drafts });
+
+  test("a submission says what is answered and what is skipped; the rest is in neither", () => {
+    const flow = flowWith({
+      db: applyPick(DB, EMPTY_DRAFT, "SQLite"),
+      features: { ...EMPTY_DRAFT, skipped: true },
+    });
+    expect(questionSubmission(questions, flow.drafts)).toEqual({ answers: { db: "SQLite" }, skipped: ["features"] });
+    expect(questionSubmission(questions, {})).toEqual({ answers: {}, skipped: [] });
+  });
+
+  test("the review names what each question will do", () => {
+    const text = (draft?: QuestionDraft, optional = true) => reviewAnswer(DB, draft, { optional });
+    expect(text(applyPick(DB, EMPTY_DRAFT, "SQLite"))).toEqual({ text: "SQLite", answered: true });
+    expect(text({ ...EMPTY_DRAFT, skipped: true })).toEqual({ text: "Skipped", answered: false });
+    expect(text(undefined)).toEqual({ text: "Stays open", answered: false });
+    // An agent's question can't stay open: it is waiting for the whole answer.
+    expect(text(undefined, false)).toEqual({ text: "Skipped", answered: false });
+  });
+
+  test("typed text survives an option pick and a skip", () => {
+    const typed = setOtherText(setOtherOpen(DB, EMPTY_DRAFT, true), "DuckDB");
+    const picked = applyPick(DB, typed, "SQLite");
+    expect(draftAnswer(DB, picked)).toBe("SQLite");
+    expect(draftAnswer(DB, setOtherOpen(DB, picked, true))).toBe("DuckDB");
+
+    const outcome = skipCurrent(questions, flowWith({ db: typed }));
+    if (outcome.kind !== "advance") throw new Error("a skipped question moves on");
+    const skipped = outcome.flow.drafts.db!;
+    expect(draftAnswer(DB, skipped)).toBeUndefined();
+    expect(draftAnswer(DB, setOtherOpen(DB, skipped, true))).toBe("DuckDB");
+  });
+
+  test("Next on a skipped question that shows its text takes the text again", () => {
+    const skipped: QuestionDraft = { ...EMPTY_DRAFT, otherText: "ton618", skipped: true };
+    expect(draftAnswer(NAME, confirmShownText(NAME, skipped))).toBe("ton618");
+    // An option question shows no answer after a skip, so it stays skipped.
+    expect(confirmShownText(DB, skipped)).toBe(skipped);
+  });
+
+  test("text held over from a changed question is no answer until someone confirms or edits it", () => {
+    const held: QuestionDraft = { ...EMPTY_DRAFT, otherText: "ton618", held: true };
+    expect(draftAnswer(NAME, held)).toBeUndefined();
+    expect(questionSubmission([NAME], { name: held })).toEqual({ answers: {}, skipped: [] });
+    expect(draftAnswer(NAME, confirmShownText(NAME, held))).toBe("ton618");
+    expect(draftAnswer(NAME, setOtherText(held, "ton619"))).toBe("ton619");
+    expect(draftAnswer(DB, applyPick(DB, held, "SQLite"))).toBe("SQLite");
+    expect(draftAnswer(DB, setOtherOpen(DB, held, true))).toBe("ton618");
+  });
+
+  test("a skipped secret is not kept", () => {
+    const outcome = skipCurrent([TOKEN, NAME], flowWith({ token: setOtherText(EMPTY_DRAFT, "s3cret") }));
+    expect(outcome.kind === "advance" && outcome.flow.drafts.token?.otherText).toBe("");
   });
 });
 

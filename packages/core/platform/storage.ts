@@ -13,6 +13,9 @@ export function createMemoryStorage(): StorageAdapter {
     removeItem(key: string): void {
       store.delete(key);
     },
+    keys(): string[] {
+      return [...store.keys()];
+    },
   };
 }
 
@@ -77,6 +80,17 @@ export function createBrowserStorage(prefix = ""): StorageAdapter {
           // Ignore security errors; in-memory fallback already updated.
         }
       }
+    },
+
+    keys(): string[] {
+      const all = new Set(fallback.keys());
+      try {
+        const ls = getLocalStorage();
+        for (let i = 0; ls && i < ls.length; i++) all.add(ls.key(i) ?? "");
+      } catch {
+        // Ignore security errors; the in-memory fallback has this tab's keys.
+      }
+      return [...all].filter((key) => key !== "" && key.startsWith(prefix)).map((key) => key.slice(prefix.length));
     },
   };
 }

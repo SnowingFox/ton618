@@ -25,6 +25,9 @@ const PERSISTED_VIEW_STORAGE_KEYS = [
   "ton618.side-chats",
 ] as const;
 
+/** The same for values with one key each: answers typed or being sent in a captain chat (TON-387). */
+const PERSISTED_VIEW_STORAGE_PREFIXES = ["needs-you:", "needs-you-submission:"] as const;
+
 const NON_WORKSPACE_QUERY_ROOTS = new Set([
   "health",
   "desktop",
@@ -89,7 +92,8 @@ function resetPersistedAuthStores(clearWorkspaceStorage: boolean): void {
   }
   resetCloudManualSleepState();
   const storage = getCoreStorageAdapter();
-  for (const key of PERSISTED_VIEW_STORAGE_KEYS) {
+  const prefixed = storage.keys().filter((key) => PERSISTED_VIEW_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix)));
+  for (const key of [...PERSISTED_VIEW_STORAGE_KEYS, ...prefixed]) {
     try {
       void storage.removeItem(key);
     } catch {

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Popover, PopoverContent, cn, fieldFocusWithin } from "@ton618/ui";
+import { Popover, PopoverContent, cn } from "@ton618/ui";
 import { PhoneSheet, useIsPhone } from "../settings/responsive";
 
 /**
@@ -197,7 +197,7 @@ export function ComboboxSheetInput({
   trailing?: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <div className={cn("flex h-10 items-center gap-2 rounded-lg border-[0.5px] border-input bg-field-bg px-3", fieldFocusWithin)}>
+    <div className="flex h-10 items-center gap-2 rounded-lg border-[0.5px] border-input bg-field-bg px-3">
       {icon}
       <input
         autoComplete="off"

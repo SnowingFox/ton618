@@ -132,12 +132,7 @@ func (s *Server) canAccessIssueWith(ctx context.Context, p auth.Principal, iss p
 	if s.db == nil {
 		return true
 	}
-	thread := func(id string) (protocol.Thread, error) {
-		if th, ok := loaded[id]; ok {
-			return th, nil
-		}
-		return s.db.GetThread(ctx, id)
-	}
+	thread := func(id string) (protocol.Thread, error) { return s.issueThread(ctx, loaded, id) }
 	if capID := strings.TrimSpace(iss.CaptainID); capID != "" {
 		capTh, err := thread(capID)
 		if err != nil {
@@ -163,20 +158,32 @@ func (s *Server) canAccessIssueWith(ctx context.Context, p auth.Principal, iss p
 	return true
 }
 
+func (s *Server) issueThread(ctx context.Context, loaded map[string]protocol.Thread, id string) (protocol.Thread, error) {
+	if th, ok := loaded[id]; ok {
+		return th, nil
+	}
+	return s.db.GetThread(ctx, id)
+}
+
 // canHumanEditIssue reports whether a human principal p may mutate/delete/comment/answer iss:
 //   - 404 (notFound=true) whenever !canAccessIssue;
 //   - captain-owned issue: caller must have canWriteThread on the captain (or on the assigned thread);
 //   - captain-less assigned issue: caller must have canWriteThread on the assigned thread;
 //   - captain-less, unassigned workspace issue: any workspace member with threads write scope.
 func (s *Server) canHumanEditIssue(ctx context.Context, p auth.Principal, iss protocol.Issue) (allowed bool, notFound bool) {
-	if !s.canAccessIssue(ctx, p, iss) {
+	return s.canHumanEditIssueWith(ctx, p, iss, nil)
+}
+
+// canHumanEditIssueWith is canHumanEditIssue reading owning threads from loaded when present.
+func (s *Server) canHumanEditIssueWith(ctx context.Context, p auth.Principal, iss protocol.Issue, loaded map[string]protocol.Thread) (allowed bool, notFound bool) {
+	if !s.canAccessIssueWith(ctx, p, iss, loaded) {
 		return false, true
 	}
 	if s.db == nil || p.Kind == auth.PrincipalLocalOwner {
 		return true, false
 	}
 	if capID := strings.TrimSpace(iss.CaptainID); capID != "" {
-		capTh, err := s.db.GetThread(ctx, capID)
+		capTh, err := s.issueThread(ctx, loaded, capID)
 		if err != nil {
 			return false, errors.Is(err, db.ErrNotFound)
 		}
@@ -187,14 +194,14 @@ func (s *Server) canHumanEditIssue(ctx context.Context, p auth.Principal, iss pr
 			return true, false
 		}
 		if aid := strings.TrimSpace(iss.AssignedThreadID); aid != "" {
-			if ath, aErr := s.db.GetThread(ctx, aid); aErr == nil && s.canWriteThread(ctx, p, ath) {
+			if ath, aErr := s.issueThread(ctx, loaded, aid); aErr == nil && s.canWriteThread(ctx, p, ath) {
 				return true, false
 			}
 		}
 		return false, false
 	}
 	if aid := strings.TrimSpace(iss.AssignedThreadID); aid != "" {
-		ath, err := s.db.GetThread(ctx, aid)
+		ath, err := s.issueThread(ctx, loaded, aid)
 		if err != nil {
 			return false, errors.Is(err, db.ErrNotFound)
 		}
@@ -362,16 +369,10 @@ func (s *Server) issueListVisibilityFilter(r *http.Request, f *db.IssueFilter) {
 	}
 }
 
-func (s *Server) filterAccessibleIssues(ctx context.Context, p auth.Principal, items []protocol.Issue) []protocol.Issue {
-	if len(items) == 0 || s.db == nil {
-		if items == nil {
-			return []protocol.Issue{}
-		}
-		return items
-	}
-	// One query for every owning captain / assigned thread on the page (TON-338): the per-row
-	// GetThread made a 5,000-row read cost 5,000 thread lookups. Missing ids fall back to a
-	// single lookup, which fails closed exactly like before.
+// issueThreads loads every owning captain and assigned thread of items in one query (TON-338): a
+// GetThread per row made a 5,000-row read cost 5,000 thread lookups. Missing ids fall back to a
+// single lookup, which fails closed exactly like before.
+func (s *Server) issueThreads(ctx context.Context, items []protocol.Issue) map[string]protocol.Thread {
 	seen := make(map[string]bool)
 	var ids []string
 	for _, iss := range items {
@@ -388,6 +389,17 @@ func (s *Server) filterAccessibleIssues(ctx context.Context, p auth.Principal, i
 			loaded[th.ID] = th
 		}
 	}
+	return loaded
+}
+
+func (s *Server) filterAccessibleIssues(ctx context.Context, p auth.Principal, items []protocol.Issue) []protocol.Issue {
+	if len(items) == 0 || s.db == nil {
+		if items == nil {
+			return []protocol.Issue{}
+		}
+		return items
+	}
+	loaded := s.issueThreads(ctx, items)
 	out := make([]protocol.Issue, 0, len(items))
 	for _, iss := range items {
 		if s.canAccessIssueWith(ctx, p, iss, loaded) {

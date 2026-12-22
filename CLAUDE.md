@@ -5,6 +5,10 @@
 - Keep surfaces flat and restrained. Overview section header bars (Flows, Drive, Memory, Integrations, Outcomes, PR stacks, Issues) keep their light grey pill fill (`SECTION_BAR` in `packages/views/workspace-panel/section-bar.ts`: `bg-secondary`, `hover:bg-secondary-hover` when interactive). The content cards and lists under them stay borderless with no background fill. Use spacing, quiet icons and muted metadata for hierarchy.
 - Use one 0.5px hairline under the page header. Avoid stacked horizontal dividers. Give sidebar resize handles a generous invisible hit area without a second visible seam, and keep scrollbars unobtrusive.
 - Use an icon-only `+` with an accessible name for header create actions. Keep desktop controls, buttons and rows at 12–13px in normal weights. Reserve 16px for mobile touch inputs.
+- **Flat surfaces.** A surface in a page or in the chat is either a card (`CARD_CLASS`: white, one 0.5px edge) or a grey well (`bg-section`, no edge), never both. No drop shadows, and nothing lifts, moves or grows a border on hover; the fill goes one step darker. Shadows belong to things that float: menus, popovers, dialogs, sheets.
+- **A text field looks the same focused and at rest.** No darker border, ring, halo or shadow on focus: the caret already says where typing goes. This covers the composers, `Input`, `Textarea`, search boxes and comboboxes. Controls without a caret (buttons, `Select` triggers, switches, rows) keep their `focus-visible` ring for keyboard users.
+- **Third-party UI wears our look.** Never ship an embedded widget in its default style. Redraw it with our tokens, type sizes and `Button` until it could pass for a row in Settings or Devices, and keep only what its provider requires, such as an ad label. Example: `packages/views/ads/answer-ad-card.tsx`.
+- **Compare before you show.** Put new UI next to Issues, Devices, Settings and the chat, in light, dark and at phone width, before you call it done. The full spec is [docs/design-system.md](docs/design-system.md).
 
 ## UI
 

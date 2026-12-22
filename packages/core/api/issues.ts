@@ -1,5 +1,7 @@
 import type {
   AnswerIssueAskInput,
+  IssueAnswerItem,
+  IssueAnswerResult,
   AskIssueInput,
   CreateIssueInput,
   CreateIssueLinkInput,
@@ -54,6 +56,7 @@ function listIssuesQuery(params: Omit<ListIssuesParams, "limit">) {
     projectId: params.projectId,
     captainId: params.captainId,
     status: params.status,
+    answerable: params.answerable,
     parentIssueId: params.parentIssueId,
     rootOnly: params.rootOnly,
     ownedWorkstreams: params.ownedWorkstreams,
@@ -188,3 +191,9 @@ export const answerIssueAskReq = (
   input: AnswerIssueAskInput,
 ): Promise<Issue> =>
   req<Issue>(`/api/issues/${enc(idOrCode)}/answer`, { method: "POST", body: input });
+
+/** `submissionId` names this submission: every copy of it gets the first one's result. */
+export async function submitIssueAnswersReq(req: IssueRequestFn, submissionId: string, items: readonly IssueAnswerItem[]): Promise<IssueAnswerResult[]> {
+  const data = await req<{ results?: IssueAnswerResult[] }>("/api/issues/answers", { method: "POST", body: { submissionId, items } });
+  return asArr<IssueAnswerResult>(data?.results);
+}

@@ -33,6 +33,8 @@ export type QuestionLike = Omit<QuestionItem, "options"> & {
   context?: string;
   /** Markdown preview for the question (fallback when options have none). */
   preview?: string;
+  /** Can't be answered any more (someone else did): shown with what was typed, never sent. */
+  closed?: boolean;
   options: QuestionOptionLike[];
 };
 
@@ -58,6 +60,8 @@ export interface QuestionDraft {
   otherText: string;
   /** Explicitly skipped in a multi-question flow. */
   skipped?: boolean;
+  /** Text written for an earlier wording of the question: shown, but no answer until confirmed. */
+  held?: boolean;
 }
 
 export const EMPTY_DRAFT: QuestionDraft = Object.freeze({
@@ -120,12 +124,13 @@ export function applyPick(
     return {
       ...draft,
       skipped: false,
+      held: false,
       selected: has
         ? draft.selected.filter((value) => value !== label)
         : [...draft.selected, label],
     };
   }
-  return { ...draft, skipped: false, selected: [label], otherOpen: false };
+  return { ...draft, skipped: false, held: false, selected: [label], otherOpen: false };
 }
 
 /** Open/close the "Other" row; for single-select it replaces the picked option. */
@@ -138,13 +143,23 @@ export function setOtherOpen(
   return {
     ...draft,
     skipped: false,
+    held: false,
     otherOpen: true,
     selected: question.multiSelect ? draft.selected : [],
   };
 }
 
 export function setOtherText(draft: QuestionDraft, text: string): QuestionDraft {
-  return { ...draft, otherText: text, skipped: false };
+  return { ...draft, otherText: text, skipped: false, held: false };
+}
+
+/**
+ * Going on from a question whose field still shows text takes that text as the answer again,
+ * after a skip or when the question changed under it. Without visible text nothing changes.
+ */
+export function confirmShownText(question: QuestionLike, draft: QuestionDraft): QuestionDraft {
+  const shown = (draft.otherOpen || isFreeTextQuestion(question)) && Boolean(draft.otherText.trim());
+  return shown && (draft.skipped || draft.held) ? setOtherText(draft, draft.otherText) : draft;
 }
 
 /** The answer a draft currently represents, or undefined when unanswered. */
@@ -153,7 +168,7 @@ export function draftAnswer(
   draft: QuestionDraft | undefined,
   harness?: string,
 ): string | string[] | undefined {
-  if (!draft || draft.skipped) return undefined;
+  if (!draft || question.closed || draft.skipped || draft.held) return undefined;
   const other =
     (draft.otherOpen || isFreeTextQuestion(question)) &&
     (allowsOther(question, harness) || isFreeTextQuestion(question))
@@ -187,6 +202,35 @@ export function buildQuestionAnswers(
     if (answer !== undefined) answers[question.id] = answer;
   }
   return answers;
+}
+
+export interface QuestionSubmission {
+  answers: QuestionAnswers;
+  /** Ids of the questions given up on. A question in neither list has no decision yet. */
+  skipped: string[];
+}
+
+export function questionSubmission(
+  questions: readonly QuestionLike[],
+  drafts: Readonly<Record<string, QuestionDraft>>,
+  harness?: string,
+): QuestionSubmission {
+  return {
+    answers: buildQuestionAnswers(questions, drafts, harness),
+    skipped: questions.filter((q) => !q.closed && drafts[q.id]?.skipped).map((q) => q.id),
+  };
+}
+
+/** What the review step says a question will do. `optional`: without an answer it stays open. */
+export function reviewAnswer(
+  question: QuestionLike,
+  draft: QuestionDraft | undefined,
+  { optional, harness }: { optional?: boolean; harness?: string } = {},
+): { text: string; answered: boolean } {
+  const answer = draftAnswer(question, draft, harness);
+  if (answer !== undefined) return { text: formatAnswer(question, answer), answered: true };
+  if (question.closed) return { text: "Not sent", answered: false };
+  return { text: optional && !draft?.skipped ? "Stays open" : "Skipped", answered: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -293,7 +337,10 @@ export function skipCurrent(
   }
   const question = questions[flow.step];
   if (!question) return { kind: "skip-all" };
-  const skipped = updateDraft(flow, question.id, () => ({ ...EMPTY_DRAFT, skipped: true }));
+  // Typed text stays with the skipped question, so opening "Other" brings it back.
+  const skipped = updateDraft(flow, question.id, (d) => ({
+    ...EMPTY_DRAFT, otherText: question.secret ? "" : d.otherText, skipped: true,
+  }));
   const next = goToStep(skipped, questions, flow.step + 1);
   return { kind: "advance", flow: next };
 }
@@ -442,7 +489,7 @@ export function summarizeQuestionBlock(block: QuestionBlock): QuestionSummary {
 // Shared flow store (tray ↔ composer ↔ side view), keyed by questionId
 // ---------------------------------------------------------------------------
 
-type Listener = () => void;
+type Listener = (questionId: string) => void;
 const flows = new Map<string, QuestionFlowState>();
 const listeners = new Set<Listener>();
 
@@ -458,11 +505,17 @@ export const questionFlowStore = {
     const value = typeof next === "function" ? next(prev) : next;
     if (value === prev) return;
     flows.set(questionId, value);
-    listeners.forEach((listener) => listener());
+    listeners.forEach((listener) => listener(questionId));
   },
   clear(questionId: string): void {
     if (!flows.delete(questionId)) return;
-    listeners.forEach((listener) => listener());
+    listeners.forEach((listener) => listener(questionId));
+  },
+  /** Sign-out: the next person on this browser must not see half-written answers. */
+  clearAll(): void {
+    const ids = [...flows.keys()];
+    flows.clear();
+    for (const id of ids) listeners.forEach((listener) => listener(id));
   },
   subscribe(listener: Listener): () => void {
     listeners.add(listener);

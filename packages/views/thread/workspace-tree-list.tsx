@@ -340,7 +340,7 @@ export function WorkspaceTreeList({
               onChange={(e) => setFilter(e.target.value)}
               placeholder={compact ? "Filter files…" : "Filter files by name or path…"}
               aria-label="Filter workspace files"
-              className="h-7 w-full rounded-md border-[0.5px] border-border-2 bg-field-bg py-0 pr-6 pl-7 text-caption text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus:border-ring focus-visible:border-ring focus-visible:shadow-none focus-visible:ring-0"
+              className="h-7 w-full rounded-md border-[0.5px] border-border-2 bg-field-bg py-0 pr-6 pl-7 text-caption text-foreground shadow-none outline-none placeholder:text-muted-foreground-3 focus-visible:shadow-none focus-visible:ring-0"
             />
             {filter && (
               <Pressable

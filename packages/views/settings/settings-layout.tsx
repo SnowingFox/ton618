@@ -82,7 +82,8 @@ export function SettingsLayout(): React.JSX.Element {
         <Route path="billing" element={<BillingSettings />} />
         <Route path="diagnostics" element={<DiagnosticsSettings />} />
         <Route path="updates" element={<UpdatesSettings />} />
-        <Route path="*" element={<Navigate to={{ pathname: "general", search, hash }} replace />} />
+        {/* Absolute: a relative target is added to the unknown address, without end (TON-392). */}
+        <Route path="*" element={<Navigate to={{ pathname: "/settings/general", search, hash }} replace />} />
       </Routes>
     </SettingsErrorBoundary>
   );

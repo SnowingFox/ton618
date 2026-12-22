@@ -766,7 +766,7 @@ export function DuePicker({
             }
           }}
           aria-label="Due date"
-          className="h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card px-2 text-caption text-foreground tabular-nums outline-none focus-visible:border-border-3"
+          className="h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card px-2 text-caption text-foreground tabular-nums outline-none"
         />
         <div className="flex items-center justify-between gap-1.5">
           <Pressable
@@ -881,7 +881,7 @@ export function LabelsEditor({
           }}
           placeholder="Add a label and press Enter"
           aria-label="New label"
-          className="h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card px-2 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
+          className="h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card px-2 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
         />
       </PopoverContent>
     </Popover>

@@ -423,7 +423,7 @@ function BotHomeFilesList({
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter bot files…"
             aria-label="Filter bot files"
-            className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
+            className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
           />
           {filter && (
             <Pressable

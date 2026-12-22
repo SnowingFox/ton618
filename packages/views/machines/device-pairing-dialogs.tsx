@@ -350,7 +350,8 @@ function ApprovePairingDialog({
               type="checkbox"
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
-              className="mt-0.5 h-auto w-auto rounded-none border-0 bg-transparent p-0 shadow-none accent-[var(--color-primary)] focus-visible:border-0 focus-visible:shadow-none"
+              // The keyboard outline every plain checkbox has; the field style takes it away.
+              className="mt-0.5 h-auto w-auto rounded-none border-0 bg-transparent p-0 shadow-none accent-[var(--color-primary)] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/70"
             />
             <span>I see this code on a computer I'm setting up.</span>
           </label>

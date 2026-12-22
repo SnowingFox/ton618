@@ -144,7 +144,6 @@
   --shadow-plate: var(--sh-plate);
   --shadow-card: var(--sh-card);
   --shadow-overlay: var(--sh-overlay);
-  --shadow-composer: var(--sh-composer);
   --shadow-sheet: var(--sh-sheet);
 
   /* Motion durations (TON-170): duration-fast / -base / -slow / -exit utilities

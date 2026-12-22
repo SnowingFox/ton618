@@ -2,11 +2,8 @@ package api
 
 import (
 	"context"
-	"errors"
-	"log"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -32,13 +29,14 @@ func (s *Server) mountIssueRoutes(api chi.Router) {
 	api.Post("/issues/{id}/comments", s.handleAddIssueComment)
 	api.Post("/issues/{id}/ask", s.handleAskIssue)
 	api.Post("/issues/{id}/answer", s.handleAnswerIssueAsk)
+	api.Post("/issues/answers", s.handleSubmitIssueAnswers)
 }
 
 // issueTurnMayWrite is the TurnTokenMayCall rule for /api/issues writes: agents may create,
 // update, comment, link, import, and ask on issues, but may never delete issues (except a
 // captain's own via captainTurnMayCall) or answer or skip an issue ask (humans decide).
 func issueTurnMayWrite(method string, seg []string) bool {
-	if len(seg) >= 3 && seg[2] == "answer" {
+	if len(seg) >= 3 && seg[2] == "answer" || len(seg) == 2 && seg[1] == "answers" {
 		return false
 	}
 	return method == http.MethodPost || method == http.MethodPatch
@@ -65,6 +63,24 @@ func (s *Server) canAnswerIssue(r *http.Request, iss protocol.Issue) (allowed bo
 // issue may ask.
 func (s *Server) canAskIssue(r *http.Request, iss protocol.Issue) (allowed bool, notFound bool) {
 	return s.canWriteIssue(r, iss)
+}
+
+// filterAnswerableIssues is GET /api/issues?answerable=true: the open requests the caller may answer,
+// by the rule of canAnswerIssue. An agent answers none.
+func (s *Server) filterAnswerableIssues(r *http.Request, items []protocol.Issue) []protocol.Issue {
+	ctx, out := r.Context(), []protocol.Issue{}
+	p := auth.FromContext(ctx)
+	if s.db == nil || p.Kind == auth.PrincipalTurn || s.issueActor(r).Kind != protocol.IssueActorUser {
+		return out
+	}
+	loaded := s.issueThreads(ctx, items)
+	for _, iss := range items {
+		if ok, _ := s.canHumanEditIssueWith(ctx, p, iss, loaded); ok {
+			out = append(out, iss)
+		}
+	}
+	s.redactInaccessibleIssueLinks(ctx, p, out)
+	return out
 }
 
 func (s *Server) annotateIssueDetailPermissions(r *http.Request, detail *protocol.IssueDetail) {
@@ -141,29 +157,12 @@ func (s *Server) handleAskIssue(w http.ResponseWriter, r *http.Request) {
 // handleAnswerIssueAsk resolves the pending ask with `{askId, answer}`, or gives up on it with
 // `{askId, skipped: true}`. Both need the same access and lose a race with a 409.
 func (s *Server) handleAnswerIssueAsk(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	actor := s.issueActor(r)
-	ctx := db.WithIssueActor(r.Context(), actor)
-	wsID := s.callerWorkspaceID(r)
-
-	iss, err := s.db.GetIssue(ctx, wsID, id)
-	if err != nil {
-		handleDBError(w, err, "issue not found")
+	iss, refusal := s.loadAnswerableIssue(r, chi.URLParam(r, "id"))
+	if refusal != nil {
+		writeError(w, refusal.status, refusal.code, refusal.msg)
 		return
 	}
-	if ok, notFound := s.canAnswerIssue(r, iss); !ok {
-		if notFound {
-			writeError(w, http.StatusNotFound, "not_found", "issue not found")
-			return
-		}
-		msg := "you can view this issue but not answer its ask; ask its owner for edit access"
-		if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn || actor.Kind != protocol.IssueActorUser {
-			msg = "only a person who can edit the issue may answer; agents cannot answer asks"
-		}
-		writeError(w, http.StatusForbidden, "forbidden", msg)
-		return
-	}
-
 	var in struct {
 		AskID   string `json:"askId"`
 		Answer  string `json:"answer"`
@@ -173,61 +172,13 @@ func (s *Server) handleAnswerIssueAsk(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-
-	res, err := s.db.AnswerIssueAsk(ctx, wsID, iss.ID, db.AnswerIssueAskInput{
-		AskID:   in.AskID,
-		Answer:  in.Answer,
-		Skipped: in.Skipped,
-	})
-	if err != nil {
-		switch {
-		case db.IsIssueAskValidationError(err):
-			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
-		case errors.Is(err, db.ErrNoPendingAsk):
-			writeError(w, http.StatusConflict, "no_pending_ask", err.Error())
-		case errors.Is(err, db.ErrAskConflict):
-			writeError(w, http.StatusConflict, "ask_conflict", err.Error())
-		default:
-			handleDBError(w, err, "answer issue ask failed")
-		}
+	res, refusal := s.resolveIssueAsk(r.Context(), actor, iss, db.AnswerIssueAskInput{AskID: in.AskID, Answer: in.Answer, Skipped: in.Skipped})
+	if refusal != nil {
+		writeError(w, refusal.status, refusal.code, refusal.msg)
 		return
 	}
-
-	s.broadcastIssueEvent("issue.updated", res.Issue.ID, &res.Issue)
-	s.syncWorkstreamIssueForIssue(res.Issue)
 	writeJSON(w, http.StatusOK, res.Issue)
-	s.maybeWakeOnIssueAskAnswer(writerPrincipal(r), wsID, s.callerUserID(r), actor, res.Issue, res.Ask)
-}
-
-func (s *Server) maybeWakeOnIssueAskAnswer(p auth.Principal, wsID, senderUserID string, callerActor db.IssueActor, iss protocol.Issue, ask protocol.IssueAsk) {
-	if s.coordinator == nil || s.db == nil {
-		return
-	}
-	if callerActor.Kind != protocol.IssueActorUser {
-		return
-	}
-	senderUserID = strings.TrimSpace(senderUserID)
-	if senderUserID == "" || senderUserID != strings.TrimSpace(callerActor.ID) {
-		return
-	}
-	go func() {
-		wakeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		candidates := s.issueAskWakeCandidates(wakeCtx, p, iss, ask)
-		writable := make([]protocol.Thread, 0, len(candidates))
-		for _, th := range candidates {
-			if s.canWriteThread(wakeCtx, p, th) {
-				writable = append(writable, th)
-			}
-		}
-		targetID := turn.ResolveIssueAskAnswerWakeTarget(iss, ask, writable)
-		if targetID == "" {
-			return
-		}
-		if err := s.coordinator.NotifyIssueAskAnswer(wakeCtx, targetID, iss, ask, callerActor.Name, senderUserID); err != nil {
-			log.Printf("issues: wake %s for ask answer on %s: %v", targetID, iss.Code, err)
-		}
-	}()
+	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.callerUserID(r), actor, []turn.ResolvedIssueAsk{{Issue: res.Issue, Ask: res.Ask}})
 }
 
 func (s *Server) issueAskWakeCandidates(ctx context.Context, p auth.Principal, iss protocol.Issue, ask protocol.IssueAsk) []protocol.Thread {

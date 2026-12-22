@@ -20,11 +20,21 @@ function invalidateIssueQueries(queryClient: QueryClient): void {
   schedulePanelIssueRefresh(queryClient);
 }
 
+/** Who may answer a request follows the sharing of its captain and crew (TON-387). */
+export function invalidateAnswerableIssues(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({
+    queryKey: ["issues", "list"],
+    predicate: ({ queryKey }) => Boolean((queryKey[2] as ListIssuesParams | undefined)?.answerable),
+  });
+}
+
 function issueMatchesListParams(
   issue: Issue,
   params: ListIssuesParams | undefined,
 ): boolean {
   if (!params) return true;
+  // Whether the viewer may answer it is the server's call; the refetch after the event brings it.
+  if (params.answerable) return false;
   if (params.projectId && issue.projectId !== params.projectId) return false;
   if (params.captainId && issue.captainId !== params.captainId) return false;
   if (params.parentIssueId && issue.parentIssueId !== params.parentIssueId) {

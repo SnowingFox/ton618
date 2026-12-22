@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
   Activity,
   ArrowLeft,
@@ -48,6 +48,7 @@ const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
 /** Admin area: its own left nav (the main sidebar is hidden, as in Settings). */
 export function AdminLayout(): React.JSX.Element {
   const nav = useNavigation();
+  const { search, hash } = useLocation();
   const platform = usePlatform();
   const compact = useMediaQuery(COMPACT_QUERY);
   const whoami = useWhoAmI();
@@ -84,7 +85,8 @@ export function AdminLayout(): React.JSX.Element {
           <Route path="updates" element={<AdminUpdatesPage />} />
           <Route path="billing" element={<AdminBillingPage />} />
           <Route path="permissions" element={<AdminPermissionsPage />} />
-          <Route path="*" element={<Navigate to="overview" replace />} />
+          {/* Absolute: a relative target is added to the unknown address, without end (TON-392). */}
+          <Route path="*" element={<Navigate to={{ pathname: "/admin/overview", search, hash }} replace />} />
         </Routes>
       </SettingsErrorBoundary>
     ))

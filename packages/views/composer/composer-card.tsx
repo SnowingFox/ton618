@@ -547,10 +547,8 @@ export function ComposerCard({
       data-docked={docked || undefined}
       {...intake.dropZoneProps}
       className={cn(
-        // TON-171 (owner-18): one 0.5px hairline on the card and a barely-there lift. Focus
-        // darkens the hairline a step and lets the lift grow softly (no second ring), over
-        // the fast duration on ease-out-quint; instant under reduced motion.
-        "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-[var(--composer-surface,var(--card))] shadow-composer transition-[border-color,box-shadow] duration-fast ease-out-quint focus-within:border-(--focus-border) focus-within:shadow-(--sh-composer-focus) motion-reduce:transition-none",
+        // The same flat edge as every card, focused or not: the caret says where typing goes.
+        "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-[var(--composer-surface,var(--card))] shadow-card",
         "max-sm:rounded-2xl",
         !replyTo && className,
       )}

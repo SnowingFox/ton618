@@ -7,6 +7,10 @@ Read [CLAUDE.md](CLAUDE.md) first; it holds the project conventions for every ag
 - Keep surfaces flat and restrained. Overview section header bars (Flows, Drive, Memory, Integrations, Outcomes, PR stacks, Issues) keep their light grey pill fill (`SECTION_BAR` in `packages/views/workspace-panel/section-bar.ts`: `bg-secondary`, `hover:bg-secondary-hover` when interactive). The content cards and lists under them stay borderless with no background fill. Use spacing, quiet icons and muted metadata for hierarchy.
 - Use one 0.5px hairline under the page header. Avoid stacked horizontal dividers. Give sidebar resize handles a generous invisible hit area without a second visible seam, and keep scrollbars unobtrusive.
 - Use an icon-only `+` with an accessible name for header create actions. Keep desktop controls, buttons and rows at 12–13px in normal weights. Reserve 16px for mobile touch inputs.
+- Flat surfaces: a card (`CARD_CLASS`) or a grey well (`bg-section`), never both, with no drop shadow and no lift on hover. Shadows are for menus, popovers, dialogs and sheets.
+- A text field or composer looks the same focused and at rest: no darker border, ring, halo or shadow. Controls without a caret keep their `focus-visible` ring.
+- Third-party UI is redrawn with our tokens and components, never shipped in its default style.
+- Compare new UI with Issues, Devices, Settings and the chat (light, dark, phone width) before calling it done. Full spec: [docs/design-system.md](docs/design-system.md).
 
 ## UI primitives (`@ton618/ui`) — no raw controls in new or modified UI
 

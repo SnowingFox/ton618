@@ -118,6 +118,13 @@ func steerOrigin(source *protocol.MessageSource, person bool, sender, text strin
 			source.ThreadID, source.ThreadCode, source.IssueCode, source.AutomationID,
 			source.OutcomeID, source.WakeupID,
 		)
+		if source.Kind == protocol.MessageSourceIssueComment && len(source.Items) > 0 {
+			// Answers to several issues name no single one: the person and the issues tell them apart.
+			key = source.Author
+			for _, it := range source.Items {
+				key += "/" + it.IssueCode
+			}
+		}
 		if source.Kind == protocol.MessageSourceConnector {
 			key = source.Via + "/" + source.ConversationID + "/" + source.Author
 		}
