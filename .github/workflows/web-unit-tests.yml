@@ -1,0 +1,23 @@
+name: web-unit-tests
+
+# The unit tests of the web app, its packages and the CLI. Until now only the checks of file sizes,
+# UI primitives, test databases and forbidden terms ran here, so a failing web test reached main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2 # the version the deploy uses
+      - run: bun install --frozen-lockfile
+      - run: bun test --timeout 30000 packages/ui packages/core packages/views apps/cli
