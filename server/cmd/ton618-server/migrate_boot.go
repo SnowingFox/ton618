@@ -53,13 +53,20 @@ func migrationOptionsFromEnv(getenv func(string) string, logger *log.Logger) db.
 
 // openAndMigrateDB opens the PostgreSQL pool with a short connect timeout, then runs schema
 // migrations under their own generous migration timeout so heavy backfills or lock retries
-// neither abort at 20s nor starve subsequent startup steps (TON-281).
-func openAndMigrateDB(dsn string, logger *log.Logger) (*db.DB, error) {
+// neither abort at 20s nor starve subsequent startup steps (TON-281). A cold start first looks for
+// another server on the database; a successor runs beside the one that started it.
+func openAndMigrateDB(dsn string, coldStart bool, logger *log.Logger) (*db.DB, error) {
 	openCtx, cancelOpen := context.WithTimeout(context.Background(), defaultDBConnectTimeout)
 	store, err := db.Open(openCtx, dsn)
 	cancelOpen()
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to PostgreSQL: %w", err)
+	}
+	if coldStart {
+		if err := refuseSecondServer(context.Background(), store, otherServerPatience, logger); err != nil {
+			store.Close()
+			return nil, err
+		}
 	}
 
 	migTimeout := migrationTimeout(os.Getenv)
