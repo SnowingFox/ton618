@@ -260,7 +260,7 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 		t.Fatalf("live sandbox %+v err %v", live, err)
 	}
 	if f.mach.count(func(r target.ExecRequest) bool {
-		return r.Shell && strings.Contains(r.Command, "git push -q -u origin")
+		return r.Shell && strings.Contains(r.Command, `push -q origin "$sha:refs/heads/$cur"`)
 	}) == 0 {
 		t.Fatal("the thread branch was not pushed at the end of the turn")
 	}

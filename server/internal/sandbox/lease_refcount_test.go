@@ -271,11 +271,11 @@ type countWorkSaver struct {
 	calls int
 }
 
-func (w *countWorkSaver) SaveWork(context.Context, *sandbox.Started, string) (string, string, error) {
+func (w *countWorkSaver) SaveWork(context.Context, *sandbox.Started, string) (sandbox.SavedWork, error) {
 	w.mu.Lock()
 	w.calls++
 	w.mu.Unlock()
-	return "ton618/wip", "abc1234", nil
+	return sandbox.SavedWork{Branch: "ton618/wip", Commit: "abc1234"}, nil
 }
 
 // TON-213 x TON-217 risk #3: POST /pause on a provider without pause falls back to Kill(..., user, CloudEndIdle).

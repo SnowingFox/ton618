@@ -42,6 +42,10 @@ Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sa
 
 - At the end of each cloud turn the daemon makes sure the thread branch is pushed. The agent is told to commit and push before it finishes a turn.
 - Before a timeout kill, any uncommitted changes are committed as `WIP: …` on the **thread's own branch** and pushed. The default branch and other people's branches are never touched. This writes a `wip_pushed` event (data: `branch`, `commit`), or `wip_failed` (data: `branch`, `error`).
+- **ton618's own pushes never publish a secret file.** The two pushes above (end of turn, and before a kill) use the deny list of cloud folder uploads (`cloudsync.IsSecretPath`: `.env`, keys, credential files).
+  - The WIP commit leaves such files out, and the event names them in `not_saved` (at most 50 names, never content) with the full number in `not_saved_count`. When nothing else changed, the event is `wip_failed`.
+  - When a commit the remote doesn't have yet contains one, the branch is not pushed, even if a later commit deletes the file: `wip_failed` names the files. When ton618 can't tell which commits a push would publish, it doesn't push.
+  - What an agent or a person pushes is not affected.
 - The next sandbox gets everything back through injection.
 
 ## Model routes
@@ -96,7 +100,7 @@ Event types:
 - Turns and user actions: `turn_started`, `turn_ended`, `extended`, `wip_pushed`, `wip_failed`.
 - Prebuilds: `setup_started`, `setup_finished`, `snapshot_saved`, `snapshot_failed`, `snapshot_expired` (on the prebuild sandbox that built it; also logged with the request id).
 
-Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`.
+Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`, `not_saved`, `not_saved_count`.
 
 ## Routes (all under `/api`, JSON, errors `{code, error, message}`)
 
