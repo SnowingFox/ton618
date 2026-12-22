@@ -38,6 +38,16 @@ const detail = (t, said = SAID) => ({
   blocks: [{ id: `text-${t.id}`, turnId: `turn-${t.id}`, seq: 2, kind: "text", content: said, createdAt: at, updatedAt: at }],
 });
 
+/** An outcome the captain Atlas started from its chat. */
+const outcome = {
+  outcome: {
+    id: "out", code: "OUT-1", captainId: "cap", title: "Faster checkout", metric: "Checkout time", unit: "s", direction: "down", kind: "one_time",
+    baseline: 9, target: 4, current: 7, status: "running", budget: {}, tasks: [], readings: [], links: [], createdAt: at, updatedAt: at,
+  },
+  readings: [],
+  events: [{ id: "ev", kind: "started_from_chat", threadId: "cap", turnId: "turn-cap", actorKind: "user", createdAt: at }],
+};
+
 /** One browser profile on `/threads/th-a`, with every request and open socket on record. */
 async function open({ width = 1440, height = 900, path = "/threads/th-a", all = threads(), status = {} } = {}) {
   const context = await browser.newContext({ viewport: { width, height } });
@@ -66,6 +76,7 @@ async function open({ width = 1440, height = 900, path = "/threads/th-a", all = 
       if (app.status[id]) return route.fulfill({ status: app.status[id], json: { code: "not_found", error: "thread not found", message: "thread not found" } });
       return route.fulfill({ json: detail(app.all[id]) });
     }
+    if (p === "/api/outcomes/OUT-1") return route.fulfill({ json: outcome });
     if (p === "/api/fleet/summary") return route.fulfill({ json: { threads: [], captains: [], totalThreads: 0, workingCount: 0 } });
     return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found", message: "not found" } });
   });
@@ -271,6 +282,49 @@ describe.skipIf(!hasChromium())("another thread beside the page's (TON-219)", ()
     await page.evaluate(() => window.tabs.subagent("th-c"));
     await page.waitForURL("**/threads/th-c");
     await page.locator('[data-tab="subagent"]').waitFor();
+  }), TIMEOUT);
+
+  test("a message refused after its tab was left comes back to its own thread", () => run({}, async ({ page, chat, chip, pane, tab }) => {
+    const written = "TH-2 Check the order before I ship\nA second line.";
+    await chat.locator("textarea").fill("Notes for the page");
+    await chip(chat, "th-b").click();
+    await pane.getByText("Question to Fix uploads").waitFor();
+    const refusal = Promise.withResolvers();
+    await page.route("**/api/threads/th-b/turns", async (route) => {
+      await refusal.promise;
+      await route.fulfill({ status: 503, json: { code: "busy", error: "Try again later", message: "Try again later" } });
+    });
+    await pane.locator("textarea").fill(written);
+    const sent = page.waitForRequest("**/api/threads/th-b/turns");
+    await pane.locator("textarea").press("Enter");
+    await sent;
+    await chip(chat, "th-c").click();
+    await pane.getByText("Question to Slow query").waitFor();
+    refusal.resolve();
+    await page.getByText("Try again later").first().waitFor();
+    expect(await pane.locator("textarea").inputValue()).toBe("");
+    await tab("th-b").getByRole("tab").click();
+    await pane.getByText("Question to Fix uploads").waitFor();
+    expect(await pane.locator("textarea").inputValue()).toBe(written);
+    await page.waitForTimeout(400); // The draft is saved with a short delay.
+    await page.reload();
+    await pane.getByText("Question to Fix uploads").waitFor();
+    expect(await pane.locator("textarea").inputValue()).toBe(written);
+    expect(await chat.locator("textarea").inputValue()).toBe("Notes for the page");
+  }), TIMEOUT);
+
+  test("an outcome's Started from chat is a real link to that turn", () => run({ path: "/captains/outcomes/OUT-1" }, async ({ context, page, path }) => {
+    const link = page.locator('[data-slot="outcome-activity-turn"]');
+    await link.waitFor();
+    for (const how of [{ button: "middle" }, { modifiers: ["ControlOrMeta"] }]) {
+      const [popup] = await Promise.all([context.waitForEvent("page"), link.click(how)]);
+      const url = new URL(popup.url());
+      expect([url.pathname + url.hash, path()]).toEqual(["/captains/cap#turn-turn-cap", "/captains/outcomes/OUT-1"]);
+      await popup.close();
+    }
+    await link.click();
+    await page.waitForURL("**/captains/cap**");
+    await page.locator('[data-turn-id="turn-cap"][data-focus-ring]').waitFor();
   }), TIMEOUT);
 
   test("tabs survive a reload; a thread closed since then drops out without a word", () => run({}, async (app) => {
