@@ -498,6 +498,8 @@ func writePeerTurnErr(w http.ResponseWriter, err error) {
 		writePeerErr(w, http.StatusConflict, "turn_owner_only", err.Error())
 	case errors.Is(err, turn.ErrNoActiveTurn):
 		writePeerErr(w, http.StatusNotFound, "no_active_turn", err.Error())
+	case errors.Is(err, harness.ErrInputUnknown):
+		writePeerErr(w, http.StatusConflict, "input_unknown", err.Error())
 	case errors.Is(err, harness.ErrSteerNotFound):
 		writePeerErr(w, http.StatusNotFound, "steer_not_found", err.Error())
 	case errors.Is(err, harness.ErrSteerAlreadyDelivered):

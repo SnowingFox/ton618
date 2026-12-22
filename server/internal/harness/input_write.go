@@ -3,11 +3,19 @@ package harness
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 )
 
+// ErrInputUnknown: the message was at least partly on its way when its sender stopped waiting.
+// It may still arrive, so it must not be sent again by itself.
+var ErrInputUnknown = errors.New("the agent did not confirm this message, so it is unknown whether it arrived; check before you send it again")
+
 // errInputBlocked: a message did not reach the agent because the agent is not reading its input.
 var errInputBlocked = errors.New("the agent is not reading its input")
+
+// errInputDropped ends a queued write whose sender gave up. Nobody sees it.
+var errInputDropped = errors.New("not sent: its sender gave up")
 
 // interruptInputWait is how long Stop waits for the agent to take its interrupt before it stops
 // the process.
@@ -25,11 +33,32 @@ func (t *claudeActiveTurn) sendInterrupt(ctx context.Context) error {
 // inputWaitKey carries a shorter limit for the write alone than ctx has for the whole request.
 type inputWaitKey struct{}
 
+// inputWrite is one message waiting for its turn to be written. Until it begins, its sender can
+// take it back; from then on it can't be recalled. A nil one always begins.
+type inputWrite struct{ state atomic.Int32 }
+
+const (
+	inputQueued int32 = iota
+	inputBegun
+	inputTakenBack
+)
+
+func (w *inputWrite) begin() bool {
+	return w == nil || w.state.CompareAndSwap(inputQueued, inputBegun)
+}
+
+func (w *inputWrite) takeBack() bool { return w.state.CompareAndSwap(inputQueued, inputTakenBack) }
+
 // writeWithin runs write, which may block while the agent does not read, for as long as ctx
-// allows. A write that is given up ends with the process.
-func writeWithin(ctx context.Context, write func() error) error {
+// allows. write calls begin right before its first byte. When ctx ends before that, the message is
+// never sent and the error is ctx's own; after that the error is ErrInputUnknown.
+func writeWithin(ctx context.Context, write func(w *inputWrite) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	w := &inputWrite{}
 	done := make(chan error, 1)
-	go func() { done <- write() }()
+	go func() { done <- write(w) }()
 	var limit <-chan time.Time
 	if d, ok := ctx.Value(inputWaitKey{}).(time.Duration); ok {
 		timer := time.NewTimer(d)
@@ -40,8 +69,17 @@ func writeWithin(ctx context.Context, write func() error) error {
 	case err := <-done:
 		return err
 	case <-limit:
+		w.takeBack()
 		return errInputBlocked
 	case <-ctx.Done():
-		return ctx.Err()
+		if w.takeBack() {
+			return ctx.Err()
+		}
+		select {
+		case err := <-done:
+			return err
+		default:
+			return ErrInputUnknown
+		}
 	}
 }

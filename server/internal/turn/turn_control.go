@@ -466,7 +466,8 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			FromPerson:  sentByPerson(source),
 			Origin:      steerOrigin(source, person, sender, trimmed),
 		})
-		if err != nil {
+		unknown := errors.Is(err, harness.ErrInputUnknown) // it may still arrive: keep what belongs to it
+		if err != nil && !unknown {
 			if cleanupSteerAtts != nil {
 				cleanupSteerAtts(context.Background())
 			}
@@ -486,6 +487,9 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			}
 		}
 		steerAccepted = true
+		if unknown {
+			return protocol.SteerReceipt{}, err
+		}
 		status := receipt.Status
 		if status == "" {
 			status = "queued"

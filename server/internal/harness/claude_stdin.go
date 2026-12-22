@@ -27,11 +27,16 @@ func marshalJSONLines(frames ...any) ([]byte, error) {
 	return buf, nil
 }
 
-func (t *claudeActiveTurn) writeRawLine(buf []byte) error {
+func (t *claudeActiveTurn) writeRawLine(buf []byte) error { return t.writeRawLineAs(nil, buf) }
+
+func (t *claudeActiveTurn) writeRawLineAs(w *inputWrite, buf []byte) error {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 	if t.stdinClosed || t.proc.Stdin == nil {
 		return fmt.Errorf("%w: claude stdin closed", ErrTurnClosing)
+	}
+	if !w.begin() {
+		return errInputDropped
 	}
 	_, err := t.proc.Stdin.Write(buf)
 	return err
@@ -322,9 +327,9 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 
 	// Snapshot any unconsumed previous steer and verify stdin is open before cancelling Steer #1.
 	t.stateMu.Lock()
-	t.writeMu.Lock()
-	stdinClosed := t.stdinClosed || t.proc.Stdin == nil
-	t.writeMu.Unlock()
+	// Not through writeMu: a write that waits for the agent holds it, and stateMu must stay free
+	// for Stop.
+	stdinClosed := t.inputClosed.Load() || t.proc.Stdin == nil
 	if stdinClosed {
 		t.stateMu.Unlock()
 		return SteerReceipt{}, fmt.Errorf("%w: claude stdin closed", ErrTurnClosing)
@@ -359,9 +364,7 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	// Pin stdin open against concurrent idle-close (result / task_notification / grace timer)
 	// while we cancel Steer #1 and write the replacement frame.
 	t.stateMu.Lock()
-	t.writeMu.Lock()
-	stdinClosed = t.stdinClosed || t.proc.Stdin == nil
-	t.writeMu.Unlock()
+	stdinClosed = t.inputClosed.Load() || t.proc.Stdin == nil
 	if stdinClosed {
 		t.stateMu.Unlock()
 		return SteerReceipt{}, fmt.Errorf("%w: claude stdin closed", ErrTurnClosing)
@@ -450,7 +453,16 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	t.steers = append(t.steers, input.Text)
 	t.stateMu.Unlock()
 
-	if err := t.writeRawLine(frameBytes); err != nil {
+	writeCtx := ctx
+	if len(parts) > 1 {
+		// This frame also carries an earlier steer that Claude already gave back: it must go out.
+		writeCtx = context.WithoutCancel(ctx)
+	}
+	err = writeWithin(writeCtx, func(w *inputWrite) error { return t.writeRawLineAs(w, frameBytes) })
+	if errors.Is(err, ErrInputUnknown) {
+		return SteerReceipt{}, err // still pending: Claude reports it if it arrives
+	}
+	if err != nil {
 		t.stateMu.Lock()
 		delete(t.pendingSteers, steerID)
 		if t.lastPendingSteerID == steerID {
