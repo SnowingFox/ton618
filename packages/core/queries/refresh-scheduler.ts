@@ -17,8 +17,10 @@ interface RefreshState {
   maxWait?: ReturnType<typeof setTimeout>;
   /** An event arrived while a read was in flight: one trailing refresh after it settles. */
   dirty: boolean;
-  /** An event arrived during a read, whose answer may be older than the event: don't sit out the gap. */
+  /** An event arrived during a read, whose answer may be older than the event. */
   overtaken?: boolean;
+  /** The current refresh already skipped a gap. */
+  skippedGap?: boolean;
   /** Unsubscribes the cache watcher that runs the trailing refresh. */
   watching?: () => void;
   /** Runs until the next refresh may start (`minGapMs`). */
@@ -51,6 +53,9 @@ export function createRefreshScheduler(
     clearTimeout(st.maxWait);
     st.debounce = st.maxWait = undefined;
   };
+  // An overtaken read may have put an older state on screen, so its follow-up doesn't sit out the
+  // gap. Once per gap: events that keep landing during reads must not undo the limit.
+  const mayStart = (st: RefreshState): boolean => !st.rest || Boolean(st.overtaken && !st.skippedGap);
   const reading = (client: QueryClient): boolean => client.isFetching({ predicate: matches }) > 0;
 
   // The refresh reads the server after every event queued so far, so their timers are dropped.
@@ -58,6 +63,7 @@ export function createRefreshScheduler(
     clearTimers(st);
     st.dirty = false;
     st.overtaken = false;
+    st.skippedGap = st.rest !== undefined;
     if (minGapMs > 0) {
       clearTimeout(st.rest);
       st.rest = setTimeout(() => {
@@ -73,14 +79,14 @@ export function createRefreshScheduler(
       if (reading(client)) return;
       st.watching = undefined;
       unsubscribe();
-      if (st.dirty && (!st.rest || st.overtaken)) start(client, st);
+      if (st.dirty && mayStart(st)) start(client, st);
     });
     st.watching = unsubscribe;
   };
   const flush = (client: QueryClient): void => {
     const st = stateOf(client);
     clearTimers(st);
-    if (st.rest && !st.overtaken) {
+    if (!mayStart(st)) {
       st.dirty = true; // read once the gap is over
     } else if (reading(client)) {
       st.dirty = true;

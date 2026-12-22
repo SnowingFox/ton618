@@ -20,8 +20,8 @@ const settle = async () => {
   for (let i = 0; i < 30; i++) await Promise.resolve();
 };
 
-/** A captain page's thread queries, mounted, each answered at once unless `slow` names it. */
-async function mountPage(slow?: string) {
+/** A captain page's thread queries, mounted. Each answers after `latencyMs`; `slow` waits for `release`. */
+async function mountPage(slow?: string, latencyMs = 0) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: false } } });
   const requests: Record<string, number> = {};
   const release: (() => void)[] = [];
@@ -32,6 +32,7 @@ async function mountPage(slow?: string) {
       queryKey,
       queryFn: async () => {
         requests[name]! += 1;
+        if (latencyMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, latencyMs));
         if (name === slow) await new Promise<void>((resolve) => release.push(resolve));
         return reply();
       },
@@ -42,6 +43,10 @@ async function mountPage(slow?: string) {
   watch("detail", queryKeys.threads.detail("cap"), () => ({ thread: thread("cap"), turns: [], blocks: [] }));
   watch("prs", queryKeys.threads.prs("cap"), () => ({ pullRequests: [] }));
   await settle();
+  if (latencyMs > 0) {
+    mock.timers.tick(latencyMs);
+    await settle();
+  }
   for (const name of Object.keys(requests)) requests[name] = 0;
   const tick = async (ms: number) => {
     for (let left = ms; left > 0; left -= 50) {
@@ -85,6 +90,19 @@ describe("thread list requests per change (TON-360)", () => {
     for (const i of LISTS.keys()) assert.ok(page.requests[`list${i}`]! <= 3, JSON.stringify(page.requests));
     page.stop();
   });
+
+  for (const every of [400, 450, 500]) {
+    it(`edits every ${every} ms that keep landing during a read stay limited too`, async () => {
+      const page = await mountPage(undefined, 100);
+      for (let i = 0; i < 7; i++) {
+        applyWorkspaceEventToQueryClient(page.client, updated("cap", { title: `t${i}` }));
+        await page.tick(every);
+      }
+      await page.tick(6_000);
+      for (const i of LISTS.keys()) assert.ok(page.requests[`list${i}`]! <= 4, JSON.stringify(page.requests));
+      page.stop();
+    });
+  }
 
   it("a steady stream of updates still refreshes, at most once every two seconds", async () => {
     const page = await mountPage();
