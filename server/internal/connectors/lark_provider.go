@@ -147,68 +147,97 @@ func (p *larkProvider) Reply(ctx context.Context, c protocol.Connector, req Chat
 	api := p.m.larkAPI(c)
 	inThread := req.Target.ChatType != "p2p" && req.Target.RootMessageID != "" && req.Target.RootMessageID != req.Target.ReplyToMessageID
 
-	// Upload media first: images go inline, everything else (or an image Lark refuses) as files.
-	var imageKeys []string
-	var fileKeys []string
-	for _, f := range req.Files {
-		if isReplyImage(f) {
-			if key, err := api.UploadImage(ctx, f.Data); err == nil {
-				imageKeys = append(imageKeys, key)
-				continue
-			} else {
-				p.m.log.Printf("connector %s: upload image %s: %v (sending as a file)", c.ID, f.Name, err)
+	msgs, err := p.replyMessages(ctx, c, api, req)
+	if err != nil {
+		return ChatReplyResult{}, err
+	}
+	var res ChatReplyResult
+	for _, msg := range msgs {
+		id, err := req.Progress.Send(ctx, msg.parts, func(ctx context.Context, key string) (string, error) {
+			if target != "" {
+				return api.Reply(ctx, target, msg.MsgType, msg.Content, inThread, key)
 			}
+			return api.Send(ctx, "chat_id", chatID, msg.MsgType, msg.Content, key)
+		})
+		if err != nil {
+			return res, err
+		}
+		if id != "" {
+			res.ExternalIDs = append(res.ExternalIDs, id)
+			res.ExternalMessageID = id
+		}
+	}
+	return res, nil
+}
+
+// larkMessage is one message of a reply and the parts of the reply it carries.
+type larkMessage struct {
+	LarkPayload
+	parts []string
+}
+
+// replyMessages uploads the files and makes the messages of a reply that are not in the chat yet: the text
+// with the images in its last message, then the other files.
+func (p *larkProvider) replyMessages(ctx context.Context, c protocol.Connector, api LarkAPI, req ChatReplyRequest) ([]larkMessage, error) {
+	var out, files []larkMessage
+	var images, imageParts []string
+	for i, f := range req.Files {
+		part := fmt.Sprintf("file:%d", i)
+		if req.Progress.Sent(part) {
+			continue
+		}
+		if isReplyImage(f) {
+			key, err := api.UploadImage(ctx, f.Data)
+			if err == nil {
+				images, imageParts = append(images, key), append(imageParts, part)
+				continue
+			}
+			p.m.log.Printf("connector %s: upload image %s: %v (sending as a file)", c.ID, f.Name, err)
 		}
 		if len(f.Data) > LarkMaxFileBytes {
-			return ChatReplyResult{}, fmt.Errorf("%s is larger than the 30 MB Lark file limit", f.Name)
+			return nil, fmt.Errorf("%s is larger than the 30 MB Lark file limit", f.Name)
 		}
 		key, err := api.UploadFile(ctx, firstNonEmpty(f.Name, "file"), f.Data)
 		if err != nil {
-			return ChatReplyResult{}, fmt.Errorf("upload %s: %w", f.Name, err)
+			return nil, fmt.Errorf("upload %s: %w", f.Name, err)
 		}
-		fileKeys = append(fileKeys, key)
+		b, _ := json.Marshal(map[string]string{"file_key": key})
+		files = append(files, larkMessage{LarkPayload{"file", string(b)}, []string{part}})
 	}
-
-	payloads := LarkReplyPayloads(req.Text, imageKeys...)
-	for _, k := range fileKeys {
-		b, _ := json.Marshal(map[string]string{"file_key": k})
-		payloads = append(payloads, LarkPayload{"file", string(b)})
+	chunks := len(splitText(req.Text, larkTextLimit))
+	last := fmt.Sprintf("text:%d", chunks-1)
+	inline := chunks > 0 && !req.Progress.Sent(last)
+	texts := LarkReplyPayloads(req.Text)
+	if inline {
+		texts = LarkReplyPayloads(req.Text, images...)
 	}
-	var ids []string
-	for _, pl := range payloads {
-		var (
-			id  string
-			err error
-		)
-		if target != "" {
-			id, err = api.Reply(ctx, target, pl.MsgType, pl.Content, inThread)
-		} else {
-			id, err = api.Send(ctx, "chat_id", chatID, pl.MsgType, pl.Content)
+	for i := range chunks {
+		msg := larkMessage{texts[i], []string{fmt.Sprintf("text:%d", i)}}
+		if inline && i == chunks-1 {
+			msg.parts = append(msg.parts, imageParts...)
 		}
-		if err != nil {
-			return ChatReplyResult{ExternalIDs: ids}, err
-		}
-		if id != "" {
-			ids = append(ids, id)
+		if !req.Progress.Sent(msg.parts[0]) {
+			out = append(out, msg)
 		}
 	}
-	res := ChatReplyResult{ExternalIDs: ids}
-	if len(ids) > 0 {
-		res.ExternalMessageID = ids[len(ids)-1]
+	if !inline {
+		for i, payload := range LarkReplyPayloads("", images...) {
+			out = append(out, larkMessage{payload, imageParts[i : i+1]})
+		}
 	}
-	return res, nil
+	return append(out, files...), nil
 }
 
 func (p *larkProvider) SendNotice(ctx context.Context, c protocol.Connector, msg ChatMessage, text string) error {
 	body, _ := json.Marshal(map[string]string{"text": text})
 	inThread := msg.ChatType != "p2p" && (msg.ThreadID != "" || msg.RootID != "")
-	_, err := p.m.larkAPI(c).Reply(ctx, msg.MessageID, "text", string(body), inThread)
+	_, err := p.m.larkAPI(c).Reply(ctx, msg.MessageID, "text", string(body), inThread, "")
 	return err
 }
 
 func (p *larkProvider) SendDirectMessage(ctx context.Context, c protocol.Connector, externalUserID, text string) error {
 	body, _ := json.Marshal(map[string]string{"text": text})
-	_, err := p.m.larkAPI(c).Send(ctx, "open_id", externalUserID, "text", string(body))
+	_, err := p.m.larkAPI(c).Send(ctx, "open_id", externalUserID, "text", string(body), "")
 	return err
 }
 

@@ -515,9 +515,9 @@ func TestChatProviderStubSlackEndToEnd(t *testing.T) {
 		t.Fatalf("ListGroups: %+v %v", groups, err)
 	}
 
-	// 6. NotifyTurnLaunchFailed routes generically through ChatProvider.
+	// 6. A turn that did not start is told generically through ChatProvider.
 	before := h.slack.sentCount()
-	h.m.NotifyTurnLaunchFailed(th, protocol.TurnRecord{
+	h.m.turnNotStarted(th, protocol.TurnRecord{
 		ID: "turn-fail", ThreadID: th.ID, UserID: "user-ada",
 		Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "slack", Author: "Ada Lovelace"},
 	}, "model_error", errors.New("secret error"))

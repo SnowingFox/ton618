@@ -45,19 +45,18 @@ type Coordinator struct {
 	magpieLocator         MagpieLocator // SetMagpieLocator (TON-378)
 	onTurnStarted         func(threadID, turnID string)
 	onTurnFinished        func(threadID string)
-	onTurnCompleted       func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource)
-	onLaunchFailed        func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
+	onChatAnswers         func()
 	onMessagesDropped     func(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string)
 	onThreadSnapshot      func(thread protocol.Thread)
 	peers                 PeerProxy
 	tonProbe              tonCLIProbe
 	gitHelper             gitHelperCheck
-	cliBundle             cliBundleSource         // the server's `ton` CLI for agents (SetCLIBundlePath)
-	cliSync               cliSyncer               // per machine: which CLI bundle is installed
-	runtimeCLI            runtimeCLIs             // TON-370: `ton` for agents on personal computers
-	checkouts             projectCheckouts        // per foreign target: where a project's repo is checked out
-	gitAccessSource       GitAccessSource         // the turn's person's own access to its repository (TON-371)
-	pushIdentity          PushIdentitySource      // whose identity git uses (TON-371)
+	cliBundle             cliBundleSource    // the server's `ton` CLI for agents (SetCLIBundlePath)
+	cliSync               cliSyncer          // per machine: which CLI bundle is installed
+	runtimeCLI            runtimeCLIs        // TON-370: `ton` for agents on personal computers
+	checkouts             projectCheckouts   // per foreign target: where a project's repo is checked out
+	gitAccessSource       GitAccessSource    // the turn's person's own access to its repository (TON-371)
+	pushIdentity          PushIdentitySource // whose identity git uses (TON-371)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
 	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged
@@ -244,14 +243,6 @@ func (c *Coordinator) SetOnTurnStarted(fn func(threadID, turnID string)) {
 	c.cfgMu.Unlock()
 }
 
-// SetOnLaunchFailed registers a callback for turns that failed before their harness started
-// (route preflight, checkout, machine), e.g. so a chat connector can tell the person who wrote.
-func (c *Coordinator) SetOnLaunchFailed(fn func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)) {
-	c.cfgMu.Lock()
-	c.onLaunchFailed = fn
-	c.cfgMu.Unlock()
-}
-
 // SetOnTurnFinished registers a callback invoked whenever a turn finishes (used to invalidate context caches).
 func (c *Coordinator) SetOnTurnFinished(fn func(threadID string)) {
 	c.cfgMu.Lock()
@@ -259,13 +250,10 @@ func (c *Coordinator) SetOnTurnFinished(fn func(threadID string)) {
 	c.cfgMu.Unlock()
 }
 
-// SetOnTurnCompleted registers a callback invoked after a turn ends (completed, failed, or
-// cancelled, excluding graceful server shutdown), receiving the thread, turn record, final status,
-// assistant text, and any steer sources collected while the turn ran (used by chat connectors to
-// mirror replies to bound Workstream groups).
-func (c *Coordinator) SetOnTurnCompleted(fn func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource)) {
+// SetOnChatAnswers registers a callback for when a turn has stored what it has to say in a chat.
+func (c *Coordinator) SetOnChatAnswers(fn func()) {
 	c.cfgMu.Lock()
-	c.onTurnCompleted = fn
+	c.onChatAnswers = fn
 	c.cfgMu.Unlock()
 }
 

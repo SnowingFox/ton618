@@ -33,10 +33,11 @@ type LarkAPI interface {
 	// BotInfo returns the app's bot identity (also a credential check).
 	BotInfo(ctx context.Context) (LarkBot, error)
 	// Reply answers messageID with a message of msgType ("text" | "post" | "interactive" |
-	// "image" | "file") and JSON content, returning the new message id.
-	Reply(ctx context.Context, messageID, msgType, content string, inThread bool) (string, error)
+	// "image" | "file") and JSON content, returning the new message id. Lark posts calls with the same
+	// key ("" = none, at most 50 characters) once within an hour.
+	Reply(ctx context.Context, messageID, msgType, content string, inThread bool, key string) (string, error)
 	// Send posts a new message to receiveID of receiveIDType ("chat_id" | "open_id"), returning its id.
-	Send(ctx context.Context, receiveIDType, receiveID, msgType, content string) (string, error)
+	Send(ctx context.Context, receiveIDType, receiveID, msgType, content, key string) (string, error)
 	// ResolveEmails maps emails to open_ids (requires the contact:user.id:readonly scope).
 	ResolveEmails(ctx context.Context, emails []string) (map[string]string, error)
 	// RecentMessages returns a chat's newest messages, newest first.
@@ -125,15 +126,12 @@ func (a *sdkLarkAPI) BotInfo(ctx context.Context) (LarkBot, error) {
 	return LarkBot{OpenID: body.Bot.OpenID, Name: body.Bot.AppName}, nil
 }
 
-func (a *sdkLarkAPI) Reply(ctx context.Context, messageID, msgType, content string, inThread bool) (string, error) {
-	req := larkim.NewReplyMessageReqBuilder().
-		MessageId(messageID).
-		Body(larkim.NewReplyMessageReqBodyBuilder().
-			MsgType(msgType).
-			Content(content).
-			ReplyInThread(inThread).
-			Build()).
-		Build()
+func (a *sdkLarkAPI) Reply(ctx context.Context, messageID, msgType, content string, inThread bool, key string) (string, error) {
+	body := larkim.NewReplyMessageReqBodyBuilder().MsgType(msgType).Content(content).ReplyInThread(inThread)
+	if key != "" {
+		body.Uuid(key)
+	}
+	req := larkim.NewReplyMessageReqBuilder().MessageId(messageID).Body(body.Build()).Build()
 	resp, err := a.client.Im.V1.Message.Reply(ctx, req)
 	if err != nil {
 		return "", err
@@ -711,26 +709,6 @@ var markdownRe = regexp.MustCompile("(?m)(```|\\*\\*|^#{1,6} |^\\s*[-*] |^\\s*\\
 func looksLikeMarkdown(s string) bool { return markdownRe.MatchString(s) }
 
 func utf8Len(s string) int { return len([]rune(s)) }
-
-// ReplyFile is an image or file an agent sends with a reply.
-type ReplyFile struct {
-	Name string
-	Data []byte
-}
-
-// ReplyInput is what an agent sends to an external conversation.
-type ReplyInput struct {
-	Text  string
-	Files []ReplyFile
-	// ReplyToMessageID optionally pins the reply to a specific inbound message id (used when
-	// concurrent queued workstream turns finish in order after a newer message arrived).
-	ReplyToMessageID string
-	// FromOwner marks a reply typed by a person in ton618 (the Integrations view) rather than the
-	// captain's turn; SenderID / SenderName say who, for the conversation log.
-	FromOwner  bool
-	SenderID   string
-	SenderName string
-}
 
 // isReplyImage reports whether a reply file can go out as an inline image (type and size).
 func isReplyImage(f ReplyFile) bool {

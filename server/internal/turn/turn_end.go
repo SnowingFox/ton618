@@ -20,12 +20,19 @@ type turnEnd struct {
 	code, message    string
 	durationMS       int64
 	thread           protocol.ThreadStatus
-	tell, summary    string // the crew update's status ("" = none, or it is stored) and text
+	tell, summary    string          // the crew update's status ("" = none, or it is stored) and text
+	answers          []db.ChatAnswer // for the chats that wrote to the turn, until they are stored
 }
 
 const turnEndTries = 3
 
-// writeTurnEnd stores the crew update and then how the turn ended. It returns the update for
+// chatAnswerStore is the optional Store extension (satisfied by *db.DB) that keeps what turns have to say in
+// chats. Whichever server is connected to the chat sends it (connectors.Manager).
+type chatAnswerStore interface {
+	PutChatAnswers(ctx context.Context, answers []db.ChatAnswer) error
+}
+
+// writeTurnEnd stores the crew update, the answers for chats and then how the turn ended. It returns the update for
 // sendCrewUpdate. While something can't be stored, the turn counts as running in the database: a hold is
 // not ready, and the thread's queue waits. The queue sweeper tries again.
 func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) (update *db.CrewUpdate) {
@@ -54,6 +61,18 @@ func (c *Coordinator) storeTurnEnd(ctx context.Context, e *turnEnd) (update *db.
 			return nil, err
 		}
 		e.tell = ""
+	}
+	if as, ok := c.store.(chatAnswerStore); ok && len(e.answers) > 0 {
+		if err = as.PutChatAnswers(ctx, e.answers); err != nil {
+			return update, err
+		}
+		e.answers = nil
+		c.cfgMu.RLock()
+		onAnswers := c.onChatAnswers
+		c.cfgMu.RUnlock()
+		if onAnswers != nil {
+			onAnswers()
+		}
 	}
 	if _, err := c.store.UpdateTurnStatus(ctx, e.turnID, e.status, e.code, e.message, &e.durationMS); err != nil && !errors.Is(err, db.ErrNotFound) {
 		return update, err
@@ -107,6 +126,9 @@ func (c *Coordinator) logLostUpdates() {
 	for _, e := range c.unwrittenEnds() {
 		if e.tell != "" {
 			log.Printf("thread %s: LOST: its captain was not told that turn %s ended (%s), because that could not be saved", e.threadID, e.turnID, e.tell)
+		}
+		if len(e.answers) > 0 {
+			log.Printf("thread %s: LOST: the answer of turn %s to its chat could not be saved", e.threadID, e.turnID)
 		}
 	}
 }

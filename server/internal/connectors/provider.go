@@ -191,6 +191,8 @@ type ChatReplyRequest struct {
 	Target ChatReplyTarget
 	Text   string
 	Files  []ReplyFile
+	// Progress sends each message of the reply (ReplyProgress.Send), so a second try only sends the rest.
+	Progress *ReplyProgress
 }
 
 // ChatReplyResult describes the message(s) posted by a ChatProvider.

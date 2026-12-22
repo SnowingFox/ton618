@@ -115,7 +115,7 @@ func TestLarkTurnLaunchFailureIsGenericInChat(t *testing.T) {
 	before := h.api.replyCount()
 	tr := protocol.TurnRecord{ID: "turn-1", ThreadID: th.ID, UserID: "user-me",
 		Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", Author: "Me"}}
-	h.m.NotifyTurnLaunchFailed(th, tr, "personal_route_not_yours", errors.New("this model uses Olive's personal API key: pick your own model"))
+	h.m.turnNotStarted(th, tr, "personal_route_not_yours", errors.New("this model uses Olive's personal API key: pick your own model"))
 	waitFor(t, "chat notice", func() bool { return h.api.replyCount() == before+1 })
 	if txt := replyText(t, h.api.lastReply(t)); txt != larkTurnFailedText || strings.Contains(txt, "Olive") {
 		t.Fatalf("chat got %q", txt)
@@ -124,8 +124,8 @@ func TestLarkTurnLaunchFailureIsGenericInChat(t *testing.T) {
 		t.Fatalf("notice %q should carry the reason", conn.LastError)
 	}
 	// Not for the captain's own threads, nor turns nobody sent from chat.
-	h.m.NotifyTurnLaunchFailed(protocol.Thread{ID: c.BotID, IsCaptain: true}, tr, "x", errors.New("x"))
-	h.m.NotifyTurnLaunchFailed(th, protocol.TurnRecord{ID: "turn-2", ThreadID: th.ID}, "x", errors.New("x"))
+	h.m.turnNotStarted(protocol.Thread{ID: c.BotID, IsCaptain: true}, tr, "x", errors.New("x"))
+	h.m.turnNotStarted(th, protocol.TurnRecord{ID: "turn-2", ThreadID: th.ID}, "x", errors.New("x"))
 	time.Sleep(50 * time.Millisecond)
 	if h.api.replyCount() != before+1 {
 		t.Fatal("notified a chat for a turn it did not start")

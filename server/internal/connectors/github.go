@@ -528,7 +528,7 @@ func (r *githubRunner) getJSON(ctx context.Context, endpoint string, dst any) er
 
 // --- Reply & test ---
 
-func (m *Manager) replyGitHub(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation, text string) (protocol.ConnectorReplyResult, error) {
+func (m *Manager) replyGitHub(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation, text string, progress *ReplyProgress) (protocol.ConnectorReplyResult, error) {
 	repo, num := conv.Meta.Repo, conv.Meta.Number
 	if repo == "" || num <= 0 {
 		return protocol.ConnectorReplyResult{}, errors.New("conversation has no GitHub issue to reply to")
@@ -542,9 +542,11 @@ func (m *Manager) replyGitHub(ctx context.Context, c protocol.Connector, conv pr
 	}
 	marker := GitHubMarker(c.BotID)
 	var res protocol.ConnectorReplyResult
-	for _, chunk := range splitText(text, githubCommentLimit) {
+	for i, chunk := range splitText(text, githubCommentLimit) {
 		body, _ := json.Marshal(map[string]string{"body": chunk + "\n\n" + marker})
-		out, err := gh.Run(ctx, []string{"api", "-X", "POST", fmt.Sprintf("repos/%s/issues/%d/comments", repo, num), "--input", "-"}, body)
+		out, err := progress.Send(ctx, []string{fmt.Sprintf("text:%d", i)}, func(ctx context.Context, _ string) (string, error) {
+			return gh.Run(ctx, []string{"api", "-X", "POST", fmt.Sprintf("repos/%s/issues/%d/comments", repo, num), "--input", "-"}, body)
+		})
 		if err != nil {
 			return res, err
 		}

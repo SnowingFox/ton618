@@ -616,9 +616,13 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 			}
 		}
 		if turnID != "" {
-			if tr, terr := s.db.GetTurn(r.Context(), turnID); terr == nil &&
-				tr.Source != nil && tr.Source.ConversationID == conv.ID &&
-				strings.TrimSpace(tr.Source.ExternalMessageID) != "" {
+			tr, terr := s.db.GetTurn(r.Context(), turnID)
+			if terr != nil && !errors.Is(terr, db.ErrNotFound) {
+				handleDBError(w, terr, "load turn failed")
+				return
+			}
+			reply.TurnID = tr.ID
+			if tr.Source != nil && tr.Source.ConversationID == conv.ID {
 				reply.ReplyToMessageID = strings.TrimSpace(tr.Source.ExternalMessageID)
 			}
 		}
@@ -630,6 +634,8 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 			writeError(w, http.StatusNotFound, "not_found", "conversation not found")
 		case errors.Is(err, connectors.ErrConnectorDisabled):
 			writeError(w, http.StatusConflict, "connector_disabled", err.Error())
+		case errors.Is(err, db.ErrChatReplyRunning):
+			writeError(w, http.StatusConflict, "reply_running", err.Error())
 		default:
 			writeError(w, http.StatusBadGateway, "reply_failed", err.Error())
 		}
