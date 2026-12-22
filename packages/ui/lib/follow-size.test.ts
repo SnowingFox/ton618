@@ -85,3 +85,30 @@ describe("SizeFollower", () => {
     expect(queue.size).toBe(0);
   });
 });
+
+describe("a size to come", () => {
+  test("is the same whenever it is asked for between two steps", () => {
+    const frames: ((now: number) => void)[] = [];
+    const g = globalThis as { requestAnimationFrame?: unknown; cancelAnimationFrame?: unknown };
+    const saved = [g.requestAnimationFrame, g.cancelAnimationFrame];
+    g.requestAnimationFrame = (run: (now: number) => void) => frames.push(run);
+    g.cancelAnimationFrame = () => undefined;
+    try {
+      const follower = new SizeFollower({ width: 0, height: 0 }, () => undefined);
+      follower.to({ width: 100, height: 40 });
+      const start = performance.now();
+      frames.shift()!(start);
+      const until = start + 50;
+      const first = follower.sizeAt(until);
+      while (performance.now() < start + 8);
+      expect(follower.sizeAt(until)).toEqual(first);
+      // And it is where the steps on the way arrive.
+      for (let at = 10; at <= 50; at += 10) frames.shift()!(start + at);
+      expect(follower.sizeAt(until).width).toBeCloseTo(first.width, 6);
+      expect(first.width).toBeGreaterThan(20);
+      follower.stop();
+    } finally {
+      [g.requestAnimationFrame, g.cancelAnimationFrame] = saved;
+    }
+  });
+});

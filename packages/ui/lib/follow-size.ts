@@ -72,8 +72,9 @@ export class SizeFollower {
     return this.target
   }
 
-  /** Its size `seconds` from now. */
-  ahead(seconds: number): BoxSize {
+  /** Its size at a time to come (`performance.now()`), counted from its last step, not from this call. */
+  sizeAt(time: number): BoxSize {
+    const seconds = Math.max(0, time - (this.last || performance.now())) / 1000
     return { width: springStep(this.width, this.target.width, seconds).value, height: springStep(this.height, this.target.height, seconds).value }
   }
 

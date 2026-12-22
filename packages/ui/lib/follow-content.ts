@@ -12,8 +12,8 @@ export interface FollowContentOptions {
 
 /** Text may stand this far past the inner edge, on the padding, while the box arrives. */
 const ON_PADDING = 3
-/** A fade that begins now can't be seen for this long (seconds). */
-const UNSEEN = 0.05
+/** A fade can't be seen for this long after it began (ms). */
+const UNSEEN_MS = 42
 
 /** Not text: the box may uncover it while it grows, instead of jumping to its size when it loads. */
 const CLIPPED = "img"
@@ -106,19 +106,19 @@ export class ContentFollower {
     if (!this.engaged || el.matches(CLIPPED)) return true
     if (this.stale) this.changed()
     const needs = this.sizeFor(el)
-    const soon = this.follower.ahead(UNSEEN)
+    const soon = this.follower.sizeAt(performance.now() + UNSEEN_MS)
     return needs.width <= Math.max(this.shown.width, soon.width) + ON_PADDING && needs.height <= Math.max(this.shown.height, soon.height) + ON_PADDING
   }
 
   /**
-   * `el` began to fade in `age` seconds ago. If the box does not contain it by the time it can be seen,
+   * `el` began to fade in at `begun`. If the box does not contain it by the time it can be seen,
    * it takes the size it needs at once.
    */
-  include(el: Element, age: number): void {
+  include(el: Element, begun: number): void {
     if (!this.engaged || el.matches(CLIPPED)) return
     if (this.stale) this.changed()
     const needs = this.sizeFor(el)
-    const soon = this.follower.ahead(Math.max(0, UNSEEN - age))
+    const soon = this.follower.sizeAt(begun + UNSEEN_MS)
     if (needs.width > Math.max(this.shown.width, soon.width) + ON_PADDING || needs.height > Math.max(this.shown.height, soon.height) + ON_PADDING) this.follower.atLeast(needs)
   }
 

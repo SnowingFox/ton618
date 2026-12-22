@@ -3,7 +3,7 @@ import { MOTION_TEXT_EASE_CSS, MOTION_TEXT_MS } from "../lib/motion"
 import type { StreamPiece } from "./stream-plan"
 
 /** How far the visible text stays behind the arriving one, so bursts come out as an even flow. */
-const CATCH_UP_MS = 90
+const CATCH_UP_MS = 65
 /** After the last delta everything that is left becomes visible within this long. */
 const FINISH_MS = 160
 /** Never slower than this (characters per ms). */
@@ -194,8 +194,7 @@ export class StreamReveal {
   /** Text that is visible may have moved with the change (its line broke elsewhere): the box goes along. */
   private contain(): void {
     const box = followerOf(this.root)
-    const age = (performance.now() - this.last.at) / 1000
-    for (const el of this.last.els) if (el.isConnected) box?.include(el, age)
+    for (const el of this.last.els) if (el.isConnected) box?.include(el, this.last.at)
   }
 
   private step = (): void => {

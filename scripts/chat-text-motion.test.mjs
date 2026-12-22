@@ -109,7 +109,11 @@ describe.skipIf(!hasChromium())("streamed text and its bubble (TON-389)", () => 
         await end();
         await page.waitForTimeout(900);
         const seen = (await frames()).filter((frame) => frame.h > 0);
-        expect(Math.max(...steps(seen, "h"))).toBeLessThan(26);
+        // Now and then a line breaks elsewhere under a word that is visible already: the bubble then
+        // takes one larger step, because it always contains its text.
+        const [largest, next] = steps(seen, "h").sort((x, y) => y - x);
+        expect(largest).toBeLessThan(32);
+        expect(next).toBeLessThan(26);
         expect(Math.max(...steps(seen, "w"))).toBeLessThan(56);
         expect(await page.locator(ANSWER).last().evaluate((el) => el.style.width + el.style.height)).toBe("");
       });
