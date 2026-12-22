@@ -18,7 +18,9 @@ export function requestFocusTurn(detail: FocusTurnDetail): void {
 
 const HIGHLIGHT_MS = 1600;
 
-/** A focus request for a thread that is not open yet; the next page for it picks it up. */
+/** The threads on screen (the page's and the pane's): each answers its own focus requests. */
+const onScreen = new Map<string, number>();
+/** A focus request for a thread that is not open yet; the next view of it picks it up. */
 let pendingFocus: FocusTurnDetail | null = null;
 const MAX_PAGES = 30;
 
@@ -28,6 +30,9 @@ function findTurnEl(turnId: string): HTMLElement | null {
 }
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+/** The transcript's moment to draw what was just loaded. */
+const SETTLE_MS = 400;
+const settle = () => new Promise((r) => window.setTimeout(r, SETTLE_MS));
 
 /**
  * Scroll to a turn when asked (`ton618:focus-turn`): loads the history pages down to the one
@@ -38,9 +43,28 @@ const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)))
 export function useFocusTurn(
   threadId: string | undefined,
   loadEarlier: (options?: LoadEarlierOptions) => Promise<boolean>,
+  { loaded, followHash = true }: {
+    /** The server's current answer for the thread is here. Until then no turn counts as missing. */
+    loaded: boolean;
+    /** The address's `#turn-…` is about this thread: off in the right pane. */
+    followHash?: boolean;
+  },
 ): void {
   const loadRef = React.useRef(loadEarlier);
   loadRef.current = loadEarlier;
+  const loadedRef = React.useRef(false);
+  const onLoaded = React.useRef<(() => void)[]>([]);
+  // An effect, so the answer is in the stream store (the caller's stream hook runs before this one).
+  React.useEffect(() => {
+    loadedRef.current = loaded;
+    if (loaded) for (const go of onLoaded.current.splice(0)) go();
+  }, [loaded, threadId]);
+  // Counts the threads this view has shown: a jump belongs to one and ends with it.
+  const visit = React.useRef(0);
+  React.useEffect(() => () => {
+    visit.current += 1;
+    onLoaded.current = [];
+  }, [threadId]);
 
   const run = React.useCallback(async (detail: FocusTurnDetail) => {
     // Tells the transcript to render down to the turn, stop following the end and hold its
@@ -52,9 +76,11 @@ export function useFocusTurn(
         }),
       );
     let revealed = false;
+    const mine = visit.current;
     for (let page = 0; page <= MAX_PAGES; page++) {
       // Wait a frame so freshly loaded or revealed turns are in the DOM.
       await nextFrame();
+      if (visit.current !== mine) return;
       const el = findTurnEl(detail.turnId);
       if (el) {
         reveal();
@@ -75,7 +101,10 @@ export function useFocusTurn(
       }
       const oldest = stream?.oldestTurnIndex ?? stream?.turnsById[stream?.turnOrder[0] ?? ""]?.turnIndex;
       if (!stream?.hasMoreTurns || (detail.turnIndex !== undefined && oldest !== undefined && oldest !== null && detail.turnIndex >= oldest)) {
-        break;
+        if (loadedRef.current) break;
+        await new Promise<void>((go) => onLoaded.current.push(go));
+        await settle();
+        continue;
       }
       const loaded = await loadRef.current(
         detail.turnIndex !== undefined ? { untilTurnIndex: detail.turnIndex } : undefined,
@@ -92,8 +121,8 @@ export function useFocusTurn(
       const detail = (e as CustomEvent<FocusTurnDetail>).detail;
       if (!detail?.turnId) return;
       if (detail.threadId !== threadId) {
-        // Navigating there first: run once that thread's page is mounted.
-        pendingFocus = detail;
+        // Opening it first: run once a view of that thread is mounted.
+        if (!onScreen.has(detail.threadId)) pendingFocus = detail;
         return;
       }
       void run(detail);
@@ -103,16 +132,25 @@ export function useFocusTurn(
   }, [threadId, run]);
 
   React.useEffect(() => {
+    if (!threadId) return;
+    onScreen.set(threadId, (onScreen.get(threadId) ?? 0) + 1);
+    return () => {
+      const left = (onScreen.get(threadId) ?? 1) - 1;
+      if (left > 0) onScreen.set(threadId, left);
+      else onScreen.delete(threadId);
+    };
+  }, [threadId]);
+
+  React.useEffect(() => {
     const detail = pendingFocus;
     if (!detail || detail.threadId !== threadId) return;
     pendingFocus = null;
-    // Give the transcript a moment to hydrate after navigation.
-    const id = window.setTimeout(() => void run(detail), 400);
+    const id = window.setTimeout(() => void run(detail), SETTLE_MS);
     return () => window.clearTimeout(id);
   }, [threadId, run]);
 
   React.useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !followHash) return;
     const fromHash = (): FocusTurnDetail | null => {
       const hash = window.location.hash;
       if (!hash.startsWith("#turn-")) return null;
@@ -129,7 +167,7 @@ export function useFocusTurn(
       const detail = fromHash();
       if (!detail) return;
       if (timer !== undefined) window.clearTimeout(timer);
-      timer = window.setTimeout(() => void run(detail), 400);
+      timer = window.setTimeout(() => void run(detail), SETTLE_MS);
     };
     focusHash();
     window.addEventListener("hashchange", focusHash);
@@ -137,5 +175,5 @@ export function useFocusTurn(
       if (timer !== undefined) window.clearTimeout(timer);
       window.removeEventListener("hashchange", focusHash);
     };
-  }, [threadId, run]);
+  }, [threadId, run, followHash]);
 }

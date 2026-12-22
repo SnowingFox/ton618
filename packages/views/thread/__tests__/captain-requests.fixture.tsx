@@ -4,12 +4,13 @@
  */
 import * as React from "react";
 import { createRoot } from "react-dom/client";
-import { CoreProvider, createDefaultQueryClient, queryKeys } from "@ton618/core";
+import { CoreProvider, createDefaultQueryClient, openPersonStorage, queryKeys } from "@ton618/core";
 import { Textarea } from "@ton618/ui";
 import { NavigationProvider } from "../../navigation";
 import { CaptainRequestsPill, useCaptainRequests } from "../captain-requests-pill";
 import { CaptainRequestsTray } from "../captain-requests-tray";
 
+openPersonStorage("ana", "ana");
 const queryClient = createDefaultQueryClient();
 queryClient.setDefaultOptions({ queries: { retry: false, staleTime: 0 } });
 const platform = {

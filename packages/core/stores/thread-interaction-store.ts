@@ -1,13 +1,16 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { createCoreZustandStorage } from "../platform/storage";
+import { personStorage, registerPersonStore } from "../platform/person-storage";
 import type { TurnAttachment, TurnReplyRef } from "../protocol/targets";
+import { MAX_STORED_QUEUE_CHARS, NO_PASTED, storable, type PastedPart } from "./pasted-parts";
 
 export type ThreadQueuedSteerStatus = "sending" | "queued" | "delivered";
 
 export interface ThreadQueuedSteer {
   id: string;
   text: string;
+  /** Which parts of `text` are pasted: Edit shows them as cards again (TON-220). */
+  pasted?: readonly PastedPart[];
   attachments?: TurnAttachment[];
   /** Earlier message this steer replies to (TON-316). */
   replyTo?: TurnReplyRef;
@@ -80,6 +83,21 @@ export function restorePersistedSteerQueue(
     }
   }
   return out;
+}
+
+/** The queues as a reload finds them. */
+function storedSteerQueues(
+  queues: Record<string, ThreadQueuedSteer[]>,
+): Record<string, ThreadQueuedSteer[]> {
+  const rows = Object.values(queues).flat();
+  const texts = storable(
+    rows.map(({ text, pasted = NO_PASTED }) => ({ text, pasted })),
+    MAX_STORED_QUEUE_CHARS,
+  );
+  const stored = new Map(rows.map((row, i) => [row, { ...row, ...texts[i] }]));
+  return Object.fromEntries(
+    Object.entries(queues).map(([id, queue]) => [id, queue.map((row) => stored.get(row)!)]),
+  );
 }
 
 function restorePersistedSteerQueues(
@@ -282,22 +300,34 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
     }),
     {
       name: "ton618.thread-interactions",
-      storage: createJSONStorage(() => createCoreZustandStorage()),
+      storage: createJSONStorage(() => personStorage),
       partialize: (state) => ({
         // Messages waiting as "Next step" must survive a page reload.
-        steerQueueByThread: state.steerQueueByThread,
+        steerQueueByThread: storedSteerQueues(state.steerQueueByThread),
       }),
       merge: (persisted, current) => {
         // Only the steer queue is kept; older saves may still hold the removed /btw lists.
         const saved = (persisted ?? {}) as Partial<ThreadInteractionState>;
-        return {
-          ...current,
-          steerQueueByThread: restorePersistedSteerQueues(
-            saved.steerQueueByThread,
-            Date.now(),
-          ),
-        };
+        const steerQueueByThread = restorePersistedSteerQueues(saved.steerQueueByThread, Date.now());
+        // Queued before the server could say who this is: kept behind the saved ones.
+        for (const [threadId, queue] of Object.entries(current.steerQueueByThread)) {
+          const known = new Set(steerQueueByThread[threadId]?.map((q) => q.id));
+          steerQueueByThread[threadId] = [
+            ...(steerQueueByThread[threadId] ?? []),
+            ...queue.filter((q) => !known.has(q.id)),
+          ];
+        }
+        return { ...current, steerQueueByThread };
       },
     },
   ),
 );
+
+registerPersonStore({
+  reset: () => useThreadInteractionStore.getState().reset(),
+  load: () => {
+    const queued = Object.keys(useThreadInteractionStore.getState().steerQueueByThread).length > 0;
+    void useThreadInteractionStore.persist.rehydrate();
+    if (queued) useThreadInteractionStore.setState({}); // loading alone saves nothing
+  },
+});

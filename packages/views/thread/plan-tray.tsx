@@ -10,15 +10,12 @@ import {
   X,
 } from "lucide-react";
 import {
-  useComposerStore,
+  onAnswer,
   useDecidePlan,
   type PermissionMode,
   type PlanBlock,
 } from "@ton618/core";
-import {
-  hasLeadingPlanToken,
-  stripLeadingPlanToken,
-} from "../composer/composer-logic";
+import { exitPlanDraft } from "../composer/use-pasted-draft";
 import { Pressable,
   Button,
   CollapsibleStep,
@@ -39,6 +36,7 @@ import { Pressable,
   toast,
 } from "@ton618/ui";
 import { showPlanDecisionError } from "./plan-decision";
+import { useThreadRunSettings } from "./thread-run-settings";
 
 export function extractPlanOverview(plan: PlanBlock): string {
   if (plan.overview && plan.overview.trim().length > 0) {
@@ -100,6 +98,7 @@ export function PlanTray({
   className,
 }: PlanTrayProps): React.JSX.Element {
   const decidePlan = useDecidePlan();
+  const runSettings = useThreadRunSettings();
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [dialogTab, setDialogTab] = React.useState<"read" | "edit">("read");
   const [editedMarkdown, setEditedMarkdown] = React.useState(plan.markdown);
@@ -117,23 +116,16 @@ export function PlanTray({
     // Exit Plan Mode in the composer immediately (and strip any leftover `/plan `
     // prefix from the draft). The `/decide` endpoint atomically persists both
     // `permissionMode` and `planMode: false` on the server, avoiding a racing PATCH.
-    const composer = useComposerStore.getState();
-    composer.setPlanMode(false);
-    composer.setPermissionMode(overrideMode);
-    const currentDraft = composer.draftsByThread[threadId] ?? "";
-    if (hasLeadingPlanToken(currentDraft)) {
-      const stripped = stripLeadingPlanToken(currentDraft);
-      if (stripped.trim()) composer.setDraft(threadId, stripped);
-      else composer.clearDraft(threadId);
-    }
+    runSettings.planApproved(overrideMode);
+    exitPlanDraft(threadId);
     if (onPlanApproved) {
       onPlanApproved(overrideMode);
     } else {
       onPermissionModeChange?.(overrideMode);
     }
 
-    decidePlan.mutate(
-      {
+    onAnswer(
+      decidePlan.mutateAsync({
         threadId,
         planId: plan.planId,
         input: hasEdits
@@ -146,7 +138,7 @@ export function PlanTray({
               decision: "approve",
               permissionMode: overrideMode,
             },
-      },
+      }),
       {
         onSuccess: () => {
           setDialogOpen(false);
@@ -166,15 +158,15 @@ export function PlanTray({
       toast.error("Describe what should change in the plan.");
       return;
     }
-    decidePlan.mutate(
-      {
+    onAnswer(
+      decidePlan.mutateAsync({
         threadId,
         planId: plan.planId,
         input: {
           decision: "request_changes",
           feedback: trimmed,
         },
-      },
+      }),
       {
         onSuccess: () => {
           setDialogOpen(false);

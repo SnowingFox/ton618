@@ -1,4 +1,5 @@
 export * from "./composer-store";
+export { useDraftSaving } from "./draft-saving";
 export {
   confirmLocalSteer,
   convertLocalSendToSteer,
@@ -9,6 +10,7 @@ export {
   settleParkedSend,
   steerEnterKey,
 } from "./local-send-registry";
+export * from "./pasted-parts";
 export * from "./shell-store";
 export * from "./theme-store";
 export * from "./thread-interaction-store";

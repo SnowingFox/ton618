@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
-  createDefaultQueryClient, createMemoryStorage, getCoreStorageAdapter, resetClientStateForAuthChange,
+  closePersonStorage, createDefaultQueryClient, createMemoryStorage, getCoreStorageAdapter, openPersonStorage, personStorage, resetClientStateForSignOut,
   setCoreStorageAdapter, useWorkspaceStore, type IssueAnswerItem,
 } from "@ton618/core";
 import {
@@ -11,11 +11,17 @@ import { EMPTY_DRAFT, INITIAL_FLOW, questionFlowStore, reviewAnswer, setOtherTex
 
 const original = getCoreStorageAdapter();
 const typed = (text: string): QuestionDraft => setOtherText({ ...EMPTY_DRAFT, otherOpen: true }, text);
-const keys = () => getCoreStorageAdapter().keys().sort();
+const keys = () => personStorage.keys().sort();
 
-beforeEach(() => setCoreStorageAdapter(createMemoryStorage()));
+beforeEach(() => {
+  setCoreStorageAdapter(createMemoryStorage());
+  closePersonStorage(); // also empties what other test files left in the stores
+  useWorkspaceStore.getState().setLastUserId("ana");
+  openPersonStorage("ana", "ana");
+});
 afterEach(() => {
   questionFlowStore.clearAll();
+  closePersonStorage();
   useWorkspaceStore.getState().clear();
   setCoreStorageAdapter(original);
 });
@@ -40,7 +46,7 @@ describe("half-written answers of a captain chat (TON-387)", () => {
 
   test("broken storage reads as no draft", () => {
     for (const text of ["{", "[]", "7", "null", '{"selected":[4]}']) {
-      getCoreStorageAdapter().setItem(`${REQUEST_DRAFT_PREFIX}a`, text);
+      personStorage.setItem(`${REQUEST_DRAFT_PREFIX}a`, text);
       expect(readRequestDraft("a")).toBeNull();
     }
   });
@@ -48,7 +54,7 @@ describe("half-written answers of a captain chat (TON-387)", () => {
   test("a draft of an ask that closed unseen goes after a day, and only for this captain", () => {
     for (const ask of ["open", "closed", "fresh"]) saveRequestDraft("atlas", ask, typed(ask), EMPTY_DRAFT);
     saveRequestDraft("vega", "other", typed("other"), EMPTY_DRAFT);
-    const storage = getCoreStorageAdapter();
+    const storage = personStorage;
     for (const ask of ["open", "closed", "other"]) {
       const key = REQUEST_DRAFT_PREFIX + ask;
       storage.setItem(key, JSON.stringify({ ...JSON.parse(storage.getItem(key)!), at: Date.now() - 25 * 60 * 60 * 1000 }));
@@ -85,7 +91,7 @@ describe("submissions without an answer from the server (TON-387)", () => {
   });
 
   test("broken entries are no submission", () => {
-    for (const [id, text] of [["x", "{"], ["y", "[]"], ["z", '{"items":[{"answer":"Yes"}],"questions":[{"id":"i1:a"}]}']]) getCoreStorageAdapter().setItem(`needs-you-submission:atlas:${id}`, text!);
+    for (const [id, text] of [["x", "{"], ["y", "[]"], ["z", '{"items":[{"answer":"Yes"}],"questions":[{"id":"i1:a"}]}']]) personStorage.setItem(`needs-you-submission:atlas:${id}`, text!);
     expect(unknownSubmissions("atlas")).toEqual([]);
   });
 });
@@ -94,7 +100,7 @@ test("signing out removes drafts and submissions, and what the open tab holds", 
   saveRequestDraft("atlas", "a", typed("private words"), EMPTY_DRAFT);
   startSubmission("atlas", [{ issueId: "i1", askId: "a", answer: "private words" }], [{ id: "i1:a", prompt: "Who?", options: [] }]);
   questionFlowStore.set("captain-requests:atlas", (flow) => updateDraft(flow, "i1:a", () => typed("private words")));
-  resetClientStateForAuthChange({ queryClient: createDefaultQueryClient() });
-  expect(keys().filter((key) => key.startsWith("needs-you"))).toEqual([]);
+  resetClientStateForSignOut("ana", { queryClient: createDefaultQueryClient() });
+  expect(getCoreStorageAdapter().keys().filter((key) => key.includes("needs-you"))).toEqual([]);
   expect(questionFlowStore.get("captain-requests:atlas")).toBe(INITIAL_FLOW);
 });

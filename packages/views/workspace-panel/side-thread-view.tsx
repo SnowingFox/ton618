@@ -1,59 +1,62 @@
 import * as React from "react";
-import { ArrowUpRight, GitFork } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
   composerFolder,
   useCancelTurn,
+  useCompactThread,
   useComposerStore,
   useLoadEarlierTurns,
+  useShellStore,
   useTargets,
   useThreadAccess,
   useThreadFolder,
   useThreadStream,
-  useUpdateThread,
-  type ModelCatalogEntry,
   type Thread,
   type WorkstreamMember,
 } from "@ton618/core";
-import { Pressable, cn, toast } from "@ton618/ui";
+import { cn, toast } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
-import { AppLink } from "../navigation";
+import { ThreadPageScope } from "../entities/open-thread-beside";
+import { threadRoutePath, useNavigation } from "../navigation";
 import { ActivityPanel, ActivityPills, activityDockState, useActivitySummary, type ActivityTab } from "../thread/activity-tray";
+import { useReadWhileOpen } from "../thread/keep-unread";
 import { collectThreadTasks } from "../thread/transcript-model";
 import { isCheckoutPreparing } from "../thread/checkout-status-model";
 import { setupEnvironmentView } from "../thread/setup-environment-model";
 import { SteerQueue } from "../thread/steer-queue";
 import { TranscriptList } from "../thread/transcript-list";
 import { TranscriptSkeleton } from "../thread/transcript-skeleton";
+import { RequestTrayPills, RequestTrays } from "../thread/request-trays";
+import { ThreadImages, driveCaptainId } from "../thread/thread-images";
 import { ThreadReadOnlyContext } from "../thread/thread-read-only";
+import { ThreadRunSettingsProvider } from "../thread/thread-run-settings";
+import { useFocusTurn } from "../thread/use-focus-turn";
+import { useRequestTrays } from "../thread/use-request-trays";
 import { QueuedMessages } from "../workstreams";
+import { SideThreadDivider } from "./side-thread-divider";
 import { SideThreadLoadError, sideThreadLoadFailure } from "./side-thread-load-error";
+import { sideThreadRelation } from "./side-thread-relation";
 import { useSideThreadSend } from "./use-side-thread-send";
+import { useSideThreadSettings } from "./use-side-thread-settings";
 
 const EMPTY_MEMBERS: readonly WorkstreamMember[] = [];
 
 /**
- * A side thread in the parent's panel (TON-163): the normal transcript and the full composer
- * (model + effort, attachments, @ and / menus, context ring, loader, steer/stop, rewind/edit),
- * with the parent's harness shown locked and read-only. Its model and effort are its own; they
- * are kept on the side thread, never in the page's composer state (the main thread's).
+ * A thread in the page's right pane: a side thread (TON-163), or any thread opened from a link on
+ * the page (TON-219). The normal transcript, the trays for what its turn waits for, and the full
+ * composer (model + effort, attachments, @ and / menus, context ring, loader, steer/stop,
+ * rewind/edit) with its harness locked. All of it belongs to this thread: model and effort are kept
+ * on it, never in the page's composer, and links in here open the full page.
  */
 export interface SideThreadViewProps {
   sideThreadId: string;
+  /** The thread of the page. */
   parent?: Thread;
   /** Jump back to the parent thread's conversation. */
   onOpenParent?: () => void;
   /** `/side` typed inside the side thread opens a sibling side thread. */
-  onNewSideThread?: (question: string) => void;
+  onNewSideThread?: (question: string, composerId: string) => void;
   className?: string;
-}
-
-/**
- * A crew thread opened beside its captain's chat (TON-349): the side tab shows it like a side
- * thread, with its own full composer (it is not read-only) and a "Crew of" divider.
- */
-export function isCrewOf(thread: Pick<Thread, "captainId" | "parentThreadId"> | undefined, parent: Pick<Thread, "id"> | undefined): boolean {
-  return Boolean(thread && parent && !thread.parentThreadId && thread.captainId === parent.id);
 }
 
 export function SideThreadView({
@@ -72,7 +75,10 @@ export function SideThreadView({
   } = useThreadStream(sideThreadId, { secondary: true });
   const { loadEarlier, loadingEarlier, hasMoreTurns, totalTurns } = useLoadEarlierTurns(sideThreadId);
   const thread = detail?.thread;
-  const crew = isCrewOf(thread, parent);
+  useFocusTurn(sideThreadId, loadEarlier, { loaded: Boolean(detail) && !detailFetching, followHash: false });
+  const relation = sideThreadRelation(thread, parent);
+  // A side thread is read-only work on the page's thread; everything else is a thread of its own.
+  const own = relation !== undefined && relation !== "side";
   const queuedMessages = detail?.queuedMessages;
   const access = useThreadAccess(thread);
   const readOnly = Boolean(thread) && !access.canEdit;
@@ -91,29 +97,23 @@ export function SideThreadView({
     () =>
       setupEnvironmentView(thread?.checkoutStatus, {
         isCloud: onCloud,
-        isSideThread: true,
+        isSideThread: !own,
         branch: thread?.branch,
       }),
-    [thread?.checkoutStatus, onCloud, thread?.branch],
+    [thread?.checkoutStatus, onCloud, own, thread?.branch],
   );
   const cancelTurn = useCancelTurn();
-  const updateThread = useUpdateThread();
+  const compactThread = useCompactThread();
+  useReadWhileOpen(thread);
+  const { settings, selectModel, selectEffort, selectFastMode } = useSideThreadSettings(thread, readOnly);
 
-  // The side thread's own model and effort: local state seeded from the thread, so picking
-  // one never changes the main thread's composer.
-  const [modelKey, setModelKey] = React.useState(thread?.modelKey ?? "");
-  const [routeId, setRouteId] = React.useState(thread?.routeId ?? "");
-  const [effort, setEffort] = React.useState(thread?.effort ?? "high");
-  const [fastMode, setFastMode] = React.useState(Boolean(thread?.fastMode));
-  const seededRef = React.useRef<string | null>(null);
+  // A subagent opens on the thread's own page, like every other link in the pane.
+  const nav = useNavigation();
+  const fullPageHref = threadRoutePath(thread ?? { id: sideThreadId });
+  const subagentOpened = useShellStore((s) => s.rightPanel?.kind === "subagent" && s.rightPanel.threadId === sideThreadId);
   React.useEffect(() => {
-    if (!thread || seededRef.current === thread.id) return;
-    seededRef.current = thread.id;
-    setModelKey(thread.modelKey);
-    setRouteId(thread.routeId);
-    setEffort(thread.effort);
-    setFastMode(Boolean(thread.fastMode));
-  }, [thread]);
+    if (subagentOpened && own) nav.push(fullPageHref);
+  }, [subagentOpened, own, nav, fullPageHref]);
 
   const attachments = useComposerStore((s) => s.attachmentsByThread[sideThreadId] ?? EMPTY_ATTACHMENTS);
   const addAttachment = useComposerStore((s) => s.addAttachment);
@@ -135,11 +135,7 @@ export function SideThreadView({
     Boolean(activeTurnId) ||
     (stream?.status !== undefined && stream.status !== "idle" && stream.status !== "error");
 
-  const patchThread = (patch: Parameters<typeof updateThread.mutate>[0]["patch"]) => {
-    if (!thread || readOnly) return;
-    updateThread.mutate({ id: thread.id, patch }, { onError: (err) => toast.error(err.message) });
-  };
-
+  const { questionRouting, ...trays } = useRequestTrays({ threadId: sideThreadId, stream, harness: thread?.harness });
   const { handleSubmit, steer, isSubmitting } = useSideThreadSend({
     sideThreadId,
     thread,
@@ -148,35 +144,27 @@ export function SideThreadView({
     stream,
     activeTurnId,
     isStreaming,
-    modelKey,
-    routeId,
-    effort,
-    fastMode,
-    allowPlanMode: crew,
+    ...settings,
+    allowPlanMode: own,
+    questionRouting,
   });
 
-  const handleSelectModel = (entry: ModelCatalogEntry) => {
-    setModelKey(entry.key);
-    setRouteId(entry.routeId);
-    patchThread({ modelKey: entry.key, routeId: entry.routeId });
-  };
-
-  const failure = sideThreadLoadFailure(error, stream);
-  if (error && failure) {
+  const failure = sideThreadLoadFailure(error, stream, thread);
+  if (failure) {
     return (
       <div data-slot="side-thread-view" data-side-thread-id={sideThreadId} className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}>
-        <SideThreadLoadError failure={failure} error={error} fullPageHref={`/threads/${sideThreadId}`} />
+        <SideThreadLoadError failure={failure} error={error} fullPageHref={fullPageHref} />
       </div>
     );
   }
   return (
-    <ThreadReadOnlyContext.Provider value={readOnly}>
+    <PaneThreadScope thread={thread} threadId={sideThreadId} settings={settings} readOnly={readOnly}>
       <div
         data-slot="side-thread-view"
         data-side-thread-id={sideThreadId}
         className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
       >
-        <SideThreadDivider parent={parent} onOpenParent={onOpenParent} crew={crew} fullPageHref={crew ? `/threads/${sideThreadId}` : undefined} />
+        <SideThreadDivider relation={relation} thread={thread} parent={parent} onOpenParent={onOpenParent} fullPageHref={own ? fullPageHref : undefined} />
         {isLoading && !stream ? (
           <TranscriptSkeleton />
         ) : (stream?.turnOrder.length ?? 0) === 0 ? (
@@ -184,12 +172,14 @@ export function SideThreadView({
             data-slot="side-thread-empty"
             className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
           >
-            {crew ? (
+            {own ? (
               <>
                 <p className="text-caption text-muted-foreground-1">No messages yet</p>
-                <p className="max-w-[30ch] text-micro text-muted-foreground-3">
-                  The captain's brief and this crew thread's work show here.
-                </p>
+                {relation === "crew" && (
+                  <p className="max-w-[30ch] text-micro text-muted-foreground-3">
+                    The captain's brief and this crew thread's work show here.
+                  </p>
+                )}
               </>
             ) : (
               <>
@@ -228,10 +218,14 @@ export function SideThreadView({
           {dock.visible && activityTab && (
             <ActivityPanel threadId={sideThreadId} summary={activity} tab={activityTab} onTabChange={setActivityTab} />
           )}
-          {dock.pill && (
-            <div className="flex min-w-0 justify-center">
-              <ActivityPills summary={activity} tab={null} onTabChange={setActivityTab} />
+          {(dock.pill || (trays.hasPill && !readOnly)) && (
+            <div className="flex min-w-0 flex-wrap justify-center gap-1.5">
+              {dock.pill && <ActivityPills summary={activity} tab={null} onTabChange={setActivityTab} />}
+              {!readOnly && <RequestTrayPills trays={trays} />}
             </div>
+          )}
+          {!readOnly && (
+            <RequestTrays threadId={sideThreadId} thread={thread} cwd={folder.cwd} trays={trays} ownsKeyboard={false} />
           )}
           {queuedMessages && queuedMessages.length > 0 && (
             <QueuedMessages
@@ -264,35 +258,30 @@ export function SideThreadView({
             <ComposerCard
               threadId={sideThreadId}
               draftKey={sideThreadId}
-              sideThread={!crew}
-              harnessLocked={crew}
+              sideThread={!own}
+              harnessLocked={own}
               onSubmit={handleSubmit}
               onSteer={steer.handleSteer}
-              onSide={crew ? undefined : onNewSideThread}
+              onSide={own || !onNewSideThread ? undefined : (q) => onNewSideThread(q, sideThreadId)}
               onCancel={() => cancelTurn.mutate(sideThreadId, { onError: (err) => toast.error(err.message) })}
+              onCompact={own ? () => compactThread.mutate(sideThreadId, {
+                onSuccess: () => toast.success("Compacted thread context"),
+                onError: (err) => toast.error(err.message),
+              }) : undefined}
               onClear={() => {
                 clearDraft(sideThreadId);
                 clearAttachments(sideThreadId);
               }}
               isStreaming={isStreaming}
               isSubmitting={isSubmitting}
-              placeholder="Ask anything, @ to mention, / for commands"
+              placeholder={questionRouting.answerAsOther ? questionRouting.placeholder : "Ask anything, @ to mention, / for commands"}
               target={target}
               cwd={composerFolder(folder)}
               harness={thread?.harness ?? parent?.harness ?? "claude-code"}
-              modelKey={modelKey}
-              routeId={routeId}
-              onSelectModel={handleSelectModel}
-              effort={effort}
-              onEffortChange={(next) => {
-                setEffort(next);
-                patchThread({ effort: next });
-              }}
-              fastMode={fastMode}
-              onFastModeChange={(next) => {
-                setFastMode(next);
-                patchThread({ fastMode: next });
-              }}
+              {...settings}
+              onSelectModel={selectModel}
+              onEffortChange={selectEffort}
+              onFastModeChange={selectFastMode}
               planMode={false}
               onPlanModeChange={() => undefined}
               onHarnessChange={() => undefined}
@@ -303,59 +292,25 @@ export function SideThreadView({
           )}
         </div>
       </div>
-    </ThreadReadOnlyContext.Provider>
+    </PaneThreadScope>
   );
 }
 
-/**
- * "Side thread of <parent>" with the parent's title as the one link (hairlines both sides); a
- * crew thread opened from its captain reads "Crew of <captain>" (TON-349).
- */
-export function SideThreadDivider({
-  parent,
-  onOpenParent,
-  crew = false,
-  fullPageHref,
-}: {
-  parent?: Thread;
-  onOpenParent?: () => void;
-  crew?: boolean;
-  /** Set for a crew thread: opens it on its own page (TON-357). */
-  fullPageHref?: string;
+/** What everything drawn in the pane reads as its thread: links, images, turn settings, rights. */
+function PaneThreadScope({ thread, threadId, settings, readOnly, children }: {
+  thread: Thread | undefined;
+  threadId: string;
+  settings: ReturnType<typeof useSideThreadSettings>["settings"];
+  readOnly: boolean;
+  children: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <div
-      data-slot="side-thread-divider"
-      className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-1 text-micro text-muted-foreground-2"
-    >
-      <span aria-hidden="true" className="h-px flex-1 bg-border-1" />
-      <span className="flex min-w-0 items-center gap-1.5">
-        {!crew && <GitFork aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />}
-        <span className="shrink-0">{crew ? "Crew of" : "Side thread of"}</span>
-        {parent ? (
-          <Pressable
-            type="button"
-            onClick={onOpenParent}
-            title={parent.title}
-            className="min-w-0 cursor-pointer truncate text-[var(--text-link)] outline-none hover:underline focus-visible:underline"
-          >
-            {parent.title || parent.code || "the main thread"}
-          </Pressable>
-        ) : (
-          <span className="inline-block h-3 w-24 animate-pulse rounded-sm bg-secondary" />
-        )}
-      </span>
-      <span aria-hidden="true" className="h-px flex-1 bg-border-1" />
-      {fullPageHref && (
-        <AppLink
-          to={fullPageHref}
-          aria-label="Open full page"
-          title="Open full page"
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
-        >
-          <ArrowUpRight aria-hidden="true" className="size-3.5" />
-        </AppLink>
-      )}
-    </div>
+    <ThreadPageScope threadId={null}>
+      <ThreadImages threadId={threadId} captainId={driveCaptainId(thread)}>
+        <ThreadRunSettingsProvider thread={thread} {...settings}>
+          <ThreadReadOnlyContext.Provider value={readOnly}>{children}</ThreadReadOnlyContext.Provider>
+        </ThreadRunSettingsProvider>
+      </ThreadImages>
+    </ThreadPageScope>
   );
 }

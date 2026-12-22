@@ -11,7 +11,8 @@ function subscribe(onStoreChange: () => void): () => void {
   return () => mql.removeEventListener("change", onStoreChange);
 }
 
-function getSnapshot(): boolean {
+/** The same answer read once, for a click handler. */
+export function isMobileViewport(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return false;
   }
@@ -24,5 +25,5 @@ function getServerSnapshot(): boolean {
 
 /** True when the viewport is narrower than 640px (phone layout). */
 export function useIsMobile(): boolean {
-  return React.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  return React.useSyncExternalStore(subscribe, isMobileViewport, getServerSnapshot);
 }

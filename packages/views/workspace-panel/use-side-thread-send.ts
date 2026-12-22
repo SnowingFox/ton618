@@ -1,9 +1,13 @@
 import * as React from "react";
 import {
   EMPTY_ATTACHMENTS,
+  NO_PASTED,
+  draftAt,
   isQueuedSendResponse,
   isSteeredTurnResponse,
   newId,
+  onAnswer,
+  returnMessage,
   useComposerStore,
   useRememberQueuedMessage,
   useSendTurn,
@@ -11,6 +15,7 @@ import {
   useThreadInteractionStore,
   useThreadStreamStore,
   type EffortLevel,
+  type PastedPart,
   type Thread,
   type ThreadDetail,
   type ThreadStreamState,
@@ -23,7 +28,7 @@ import { planRefusedMessage } from "../thread/plan-send-refusal";
 import { errorCode, type SendMessageOptions } from "../thread/use-thread-send";
 import { useThreadSteerQueue } from "../thread/use-thread-steer-queue";
 
-const NOOP_QUESTION_ROUTING = {
+const NOOP_QUESTION_ROUTING: { answerAsOther: boolean; submitText: (text: string) => boolean } = {
   answerAsOther: false,
   submitText: () => false,
 };
@@ -40,8 +45,10 @@ export interface UseSideThreadSendParams {
   routeId: string;
   effort: EffortLevel;
   fastMode: boolean;
-  /** A crew pane (TON-349): `/plan` starts a planning turn. Side threads never plan. */
+  /** Any thread but a side thread (TON-349): `/plan` starts a planning turn. */
   allowPlanMode?: boolean;
+  /** Text typed here answers the thread's open question when that takes free text (TON-219). */
+  questionRouting?: typeof NOOP_QUESTION_ROUTING;
 }
 
 /**
@@ -63,6 +70,7 @@ export function useSideThreadSend({
   effort,
   fastMode,
   allowPlanMode = false,
+  questionRouting = NOOP_QUESTION_ROUTING,
 }: UseSideThreadSendParams) {
   const sendTurn = useSendTurn();
   const rememberQueued = useRememberQueuedMessage();
@@ -71,30 +79,19 @@ export function useSideThreadSend({
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
   const clearReplyTo = useComposerStore((s) => s.clearReplyTo);
 
-  const restoreToComposer = React.useCallback(
-    (text: string, restoredAttachments?: TurnAttachment[], restoredReplyTo?: TurnReplyRef) => {
-      const uploads = restoredAttachments?.filter((a) => a.kind !== "skill");
-      const store = useComposerStore.getState();
-      store.restoreDraft(sideThreadId, text, uploads && uploads.length > 0 ? uploads : undefined);
-      if (restoredReplyTo && !store.replyToByThread[sideThreadId]) {
-        store.setReplyTo(sideThreadId, restoredReplyTo);
-      }
-    },
-    [sideThreadId],
-  );
-
   const enqueueLocalPending = React.useCallback(
     (
       targetThreadId: string,
       text: string,
       pendingAttachments?: TurnAttachment[],
       replyTo?: TurnReplyRef,
+      pasted?: readonly PastedPart[],
     ) => {
-      const trimmed = text.trim();
-      if (!trimmed && (!pendingAttachments || pendingAttachments.length === 0)) return;
+      if (!text.trim() && (!pendingAttachments || pendingAttachments.length === 0)) return;
       useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
         id: newId(),
-        text: trimmed,
+        text,
+        pasted,
         attachments:
           pendingAttachments && pendingAttachments.length > 0
             ? [...pendingAttachments]
@@ -114,7 +111,9 @@ export function useSideThreadSend({
     (text: string, options: SendMessageOptions = { fromComposer: true }) => {
       if (!thread) return;
       const composer = useComposerStore.getState();
-      const planComposerText = composer.draftsByThread[sideThreadId] ?? undefined;
+      const { pasted = NO_PASTED } = options;
+      // What comes back if it is not sent: the draft exactly as it was written, `/plan` included.
+      const written = options.fromComposer ? draftAt(composer, sideThreadId) : { text, pasted };
       const uploads = options.fromComposer
         ? (composer.attachmentsByThread[sideThreadId] ?? EMPTY_ATTACHMENTS).filter(
             (a) => a.kind !== "skill",
@@ -123,11 +122,14 @@ export function useSideThreadSend({
       const extraAttachments = options.attachments ?? [];
       const outgoing = options.fromComposer ? [...uploads, ...extraAttachments] : extraAttachments;
       if (!text.trim() && outgoing.length === 0) return;
-      // A crew pane carries /plan (TON-349 H2); a read-only side thread never plans.
-      const planMode = allowPlanMode && Boolean(options.planMode);
+      // /plan starts a planning turn (TON-349 H2), and a thread that is planning keeps planning: a
+      // message from here never ends its plan mode. A read-only side thread never plans.
+      const planMode = allowPlanMode && Boolean(options.planMode || thread.planMode);
       const replyTo = options.fromComposer
         ? (composer.replyToByThread[sideThreadId] ?? undefined)
         : options.replyTo;
+      const returnedReply = (err: unknown) =>
+        errorCode(err) === "invalid_reply_to" ? undefined : replyTo;
 
       if (options.fromComposer) {
         clearDraft(sideThreadId);
@@ -155,8 +157,8 @@ export function useSideThreadSend({
         });
       }
 
-      sendTurn.mutate(
-        {
+      onAnswer(
+        sendTurn.mutateAsync({
           threadId: sideThreadId,
           input: {
             message: text,
@@ -169,10 +171,7 @@ export function useSideThreadSend({
             planMode,
             intent: options.intent,
           },
-          optimisticId: tempId ?? undefined,
-          // The exact draft, so a refused plan comes back verbatim (TON-349 v4 H2).
-          composerText: options.fromComposer ? planComposerText : undefined,
-        },
+        }),
         {
           onSuccess: (res) => {
             if (isSteeredTurnResponse(res)) {
@@ -197,7 +196,8 @@ export function useSideThreadSend({
                   ?.steers ?? [];
               useThreadInteractionStore.getState().enqueueSteer(sideThreadId, {
                 id: newId(),
-                text: trimmed,
+                text,
+                pasted,
                 attachments: outgoing.length > 0 ? [...outgoing] : undefined,
                 turnId: res.turnId,
                 baseline: turnSteers.filter((s) => s.trim() === trimmed).length,
@@ -224,9 +224,10 @@ export function useSideThreadSend({
             if (tempId) {
               useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId);
             }
-            // A refused plan request is restored as `/plan …` for this thread by the send hook
-            // itself, even if this pane closed meanwhile (TON-349 H2); never queued or steered.
+            // A refused plan request comes back as it was written, `/plan` included (TON-349 H2):
+            // it is never queued or steered.
             if (planMode) {
+              returnMessage(sideThreadId, written, outgoing, returnedReply(err));
               toast.info(planRefusedMessage(err));
               return;
             }
@@ -236,6 +237,7 @@ export function useSideThreadSend({
                 text,
                 outgoing.length > 0 ? outgoing : undefined,
                 replyTo,
+                pasted,
               );
               return;
             }
@@ -257,7 +259,8 @@ export function useSideThreadSend({
               }
               useThreadInteractionStore.getState().enqueueSteer(sideThreadId, {
                 id: queueId,
-                text: trimmed,
+                text,
+                pasted,
                 attachments: att,
                 replyTo,
                 turnId,
@@ -265,8 +268,8 @@ export function useSideThreadSend({
                 status: "sending",
                 createdAt: Date.now(),
               });
-              steerTurn.mutate(
-                { threadId: sideThreadId, text: trimmed, attachments: att, replyTo },
+              onAnswer(
+                steerTurn.mutateAsync({ threadId: sideThreadId, text, attachments: att, replyTo }),
                 {
                   onSuccess: (receipt) => {
                     if (att && receipt?.steerId) {
@@ -299,22 +302,14 @@ export function useSideThreadSend({
                       return;
                     }
                     useThreadInteractionStore.getState().removeSteer(sideThreadId, queueId);
-                    restoreToComposer(
-                      text,
-                      att,
-                      errorCode(steerErr) === "invalid_reply_to" ? undefined : replyTo,
-                    );
+                    returnMessage(sideThreadId, written, att, returnedReply(steerErr));
                     toast.error(steerErr.message);
                   },
                 },
               );
               return;
             }
-            restoreToComposer(
-              text,
-              outgoing.length > 0 ? outgoing : undefined,
-              errorCode(err) === "invalid_reply_to" ? undefined : replyTo,
-            );
+            returnMessage(sideThreadId, written, outgoing, returnedReply(err));
             toast.error(err.message);
           },
         },
@@ -336,21 +331,25 @@ export function useSideThreadSend({
       rememberQueued,
       steerTurn,
       enqueueLocalPending,
-      restoreToComposer,
     ],
   );
 
   const handleSubmit = React.useCallback(
     (text: string, meta?: ComposerSubmitMeta) => {
+      if (questionRouting.answerAsOther && questionRouting.submitText(text)) {
+        clearDraft(sideThreadId);
+        clearReplyTo(sideThreadId);
+        return;
+      }
       const skills: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({
         id: `skill:${sk.name}`,
         kind: "skill",
         name: sk.name,
         path: sk.path,
       }));
-      sendMessage(text, { fromComposer: true, attachments: skills, planMode: meta?.planMode, intent: meta?.intent });
+      sendMessage(text, { fromComposer: true, attachments: skills, planMode: meta?.planMode, intent: meta?.intent, pasted: meta?.pasted });
     },
-    [sendMessage],
+    [sendMessage, questionRouting, sideThreadId, clearDraft, clearReplyTo],
   );
 
   const queue = useThreadSteerQueue({
@@ -363,9 +362,8 @@ export function useSideThreadSend({
     isStreaming,
     hasChatRoom: false,
     chatRoomViewerId: undefined,
-    questionRouting: NOOP_QUESTION_ROUTING,
+    questionRouting,
     sendMessage,
-    restoreToComposer,
     enqueueLocalPending,
     getSendSettings: () => ({ modelKey, routeId, effort, fastMode }),
   });

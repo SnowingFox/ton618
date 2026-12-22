@@ -1,6 +1,13 @@
 import * as React from "react";
 import { ArrowUp, ImageIcon, Pencil, X } from "lucide-react";
-import type { ChatBlock, TurnAttachment, TurnReplyRef } from "@ton618/core";
+import {
+  isIncomplete,
+  joinMessages,
+  type ChatBlock,
+  type PastedPart,
+  type TurnAttachment,
+  type TurnReplyRef,
+} from "@ton618/core";
 import { Pressable,
   TextShimmer,
   Tooltip,
@@ -16,6 +23,8 @@ export type QueuedSteerStatus = "sending" | "queued" | "delivered";
 export interface QueuedSteer {
   id: string;
   text: string;
+  /** Which parts of `text` are pasted (TON-220). */
+  pasted?: readonly PastedPart[];
   attachments?: TurnAttachment[];
   /** Earlier message this steer replies to (TON-316). */
   replyTo?: TurnReplyRef;
@@ -42,11 +51,8 @@ export interface QueuedSteer {
  * concatenated attachments) so they are delivered together instead of one by one.
  */
 export function mergeQueuedSteers(
-  items: readonly Pick<QueuedSteer, "text" | "attachments" | "replyTo">[],
-): { text: string; attachments?: TurnAttachment[]; replyTo?: TurnReplyRef } {
-  const texts = items
-    .map((item) => item.text.trim())
-    .filter((t) => t.length > 0);
+  items: readonly Pick<QueuedSteer, "text" | "pasted" | "attachments" | "replyTo">[],
+): { text: string; pasted: readonly PastedPart[]; attachments?: TurnAttachment[]; replyTo?: TurnReplyRef } {
   const attachments: TurnAttachment[] = [];
   let replyTo: TurnReplyRef | undefined;
   for (const item of items) {
@@ -58,7 +64,7 @@ export function mergeQueuedSteers(
     }
   }
   return {
-    text: texts.join("\n\n"),
+    ...joinMessages(items),
     attachments: attachments.length > 0 ? attachments : undefined,
     ...(replyTo ? { replyTo } : {}),
   };
@@ -283,6 +289,7 @@ function QueueRow({
   const open = entered && !leaving;
   // Local-only items and server-queued items with a receipt id can be edited/removed.
   const cancellable = (Boolean(item.localOnly) || Boolean(item.steerId)) && item.status === "queued";
+  const incomplete = isIncomplete(item.pasted);
   const imageCount = (item.attachments ?? []).filter((a) => a.kind === "image").length;
   const waiting = waitingFor !== undefined && item.status !== "delivered";
   const label =
@@ -358,7 +365,8 @@ function QueueRow({
               label="Edit queued message"
               hint="Edit — take it back into the composer"
               onClick={() => onEdit(item)}
-              disabled={!cancellable || item.busy || leaving}
+              // Taking back a message the server still has whole would lose its pasted text.
+              disabled={!cancellable || item.busy || leaving || Boolean(item.steerId && incomplete)}
             >
               <Pencil className="size-3.5" />
             </QueueIconButton>
@@ -368,7 +376,7 @@ function QueueRow({
               label="Send now"
               hint="Send queued messages together without stopping subagents"
               onClick={() => onSendNow(item)}
-              disabled={interruptPending || item.busy || leaving || item.status === "sending"}
+              disabled={interruptPending || item.busy || leaving || item.status === "sending" || incomplete}
             >
               <ArrowUp className="size-3.5" />
             </QueueIconButton>

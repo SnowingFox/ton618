@@ -1,11 +1,10 @@
 import * as React from "react";
 import {
+  returnMessage,
   useThreadInteractionStore,
   useThreadStreamStore,
   type ThreadDetail,
   type ThreadStreamState,
-  type TurnAttachment,
-  type TurnReplyRef,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import {
@@ -27,7 +26,6 @@ export function useRestoredSteerSettlement({
   stream,
   liveActiveTurnId,
   steerQueue,
-  restoreToComposer,
 }: {
   threadId: string | undefined;
   detail: ThreadDetail | undefined;
@@ -35,11 +33,6 @@ export function useRestoredSteerSettlement({
   stream: ThreadStreamState | undefined;
   liveActiveTurnId: string | null;
   steerQueue: readonly QueuedSteer[];
-  restoreToComposer: (
-    text: string,
-    restoredAttachments?: TurnAttachment[],
-    restoredReplyTo?: TurnReplyRef,
-  ) => void;
 }): void {
   React.useLayoutEffect(() => {
     if (threadId) useThreadInteractionStore.getState().markSteersRestored(threadId);
@@ -85,8 +78,8 @@ export function useRestoredSteerSettlement({
       .setSteerQueue(threadId, (prev) => prev.filter((q) => !settledIds.has(q.id)));
     if (toComposer.length > 0) {
       const merged = mergeQueuedSteers(toComposer);
-      restoreToComposer(merged.text, merged.attachments, merged.replyTo);
+      returnMessage(threadId, merged, merged.attachments, merged.replyTo);
       toast.message("Unsent message moved back to the composer");
     }
-  }, [threadId, serverDetailLoaded, detail, liveActiveTurnId, steerQueue, restoreToComposer]);
+  }, [threadId, serverDetailLoaded, detail, liveActiveTurnId, steerQueue]);
 }

@@ -3,10 +3,14 @@ import {
   EMPTY_ATTACHMENTS,
   EMPTY_STEER_QUEUE,
   confirmLocalSteer,
+  draftAt,
+  isIncomplete,
   isQueuedSendResponse,
   registerLocalSteer,
   isSteeredTurnResponse,
   newId,
+  onAnswer,
+  returnMessage,
   useCancelSteer,
   useComposerStore,
   useRememberQueuedMessage,
@@ -16,6 +20,7 @@ import {
   useThreadStreamStore,
   type EffortLevel,
   type HarnessId,
+  type PastedPart,
   type PermissionMode,
   type ThreadDetail,
   type ThreadStreamState,
@@ -61,16 +66,12 @@ export interface UseThreadSteerQueueParams {
     submitText: (text: string) => boolean;
   };
   sendMessage: (text: string, options?: SendMessageOptions) => void;
-  restoreToComposer: (
-    text: string,
-    restoredAttachments?: TurnAttachment[],
-    restoredReplyTo?: TurnReplyRef,
-  ) => void;
   enqueueLocalPending: (
     targetThreadId: string,
     text: string,
     attachments?: TurnAttachment[],
     replyTo?: TurnReplyRef,
+    pasted?: readonly PastedPart[],
   ) => void;
   /** Override model/effort settings used when flushing local steers (e.g. SideThreadView). */
   getSendSettings?: () => SteerFlushSettings;
@@ -88,7 +89,6 @@ export function useThreadSteerQueue({
   chatRoomViewerId,
   questionRouting,
   sendMessage,
-  restoreToComposer,
   enqueueLocalPending,
   getSendSettings,
 }: UseThreadSteerQueueParams) {
@@ -125,6 +125,14 @@ export function useThreadSteerQueue({
   // Rows stay mounted in place (`busy: true`) while the request is in flight so the
   // Next step bar never collapses/remounts and no optimistic turn flashes or jumps.
   const localFlushInFlightRef = React.useRef(false);
+  /** The thread on screen, or none once this view is gone. */
+  const shownThreadRef = React.useRef<string | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    shownThreadRef.current = threadId;
+    return () => {
+      shownThreadRef.current = undefined;
+    };
+  }, [threadId]);
   const [localFlushBackoffMs, setLocalFlushBackoffMs] = React.useState(0);
   const flushLocalQueued = React.useCallback(
     (targetThreadId: string, opts?: { manual?: boolean }) => {
@@ -138,6 +146,7 @@ export function useThreadSteerQueue({
           q.localOnly &&
           q.acknowledgedAt === undefined &&
           !q.busy &&
+          !isIncomplete(q.pasted) &&
           (opts?.manual || !q.restored),
       );
       if (pending.length === 0) return;
@@ -150,8 +159,8 @@ export function useThreadSteerQueue({
 
       const composer = useComposerStore.getState();
       const settings = getSendSettingsRef.current?.();
-      sendTurn.mutate(
-        {
+      onAnswer(
+        sendTurn.mutateAsync({
           threadId: targetThreadId,
           input: {
             message: merged.text,
@@ -179,7 +188,7 @@ export function useThreadSteerQueue({
                 }),
             planMode: false,
           },
-        },
+        }),
         {
           onSuccess: (res) => {
             localFlushInFlightRef.current = false;
@@ -209,7 +218,8 @@ export function useThreadSteerQueue({
                     q.id === primaryId
                       ? {
                           ...q,
-                          text: trimmed,
+                          text: merged.text,
+                          pasted: merged.pasted,
                           attachments: merged.attachments,
                           turnId: res.turnId,
                           baseline: turnSteers.filter((s) => s.trim() === trimmed).length,
@@ -258,8 +268,9 @@ export function useThreadSteerQueue({
             useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
               prev.filter((q) => !pendingIds.has(q.id)),
             );
-            restoreToComposer(
-              merged.text,
+            returnMessage(
+              targetThreadId,
+              merged,
               merged.attachments,
               errorCode(err) === "invalid_reply_to" ? undefined : merged.replyTo,
             );
@@ -268,19 +279,27 @@ export function useThreadSteerQueue({
         },
       );
     },
-    [sendTurn, rememberQueued, restoreToComposer],
+    [sendTurn, rememberQueued],
   );
 
   const handleSteer = (
     text: string,
     meta?: ComposerSubmitMeta,
-    options?: { fromComposer?: boolean; attachments?: TurnAttachment[]; replyTo?: TurnReplyRef },
+    options?: {
+      fromComposer?: boolean;
+      attachments?: TurnAttachment[];
+      replyTo?: TurnReplyRef;
+      pasted?: readonly PastedPart[];
+    },
   ) => {
     if (!threadId) return;
     const targetThreadId = threadId;
+    // Only to match what the stream shows: the message keeps the indentation of its first line.
     const trimmed = text.trim();
     const fromComposer = options?.fromComposer ?? true;
     const composer = useComposerStore.getState();
+    const pasted = meta?.pasted ?? options?.pasted;
+    const written = fromComposer ? draftAt(composer, targetThreadId) : { text, pasted };
     const replyTo = fromComposer
       ? (composer.replyToByThread[targetThreadId] ?? undefined)
       : options?.replyTo;
@@ -314,8 +333,9 @@ export function useThreadSteerQueue({
     // every member sees it. Delegate before clearing composer state so a blocked funding gate
     // keeps the user's draft and attachments intact (TON-295).
     if (hasChatRoom && activeTurnOwner && chatRoomViewerId && activeTurnOwner !== chatRoomViewerId) {
-      sendMessage(trimmed, {
+      sendMessage(text, {
         fromComposer,
+        pasted,
         attachments: fromComposer ? skillAttachments : steerAttachments,
         planMode: meta?.planMode ?? false,
         intent: meta?.intent,
@@ -329,7 +349,8 @@ export function useThreadSteerQueue({
       clearDraft(targetThreadId);
       if (steerAttachments) clearAttachments(targetThreadId);
       clearReplyTo(targetThreadId);
-      if (composer.planMode) composer.setPlanMode(false);
+      // With its own settings this is a thread beside the page: the composer's plan mode is the page's.
+      if (composer.planMode && !getSendSettings) composer.setPlanMode(false);
     }
 
     // If messages are already held locally waiting for a draining turn to settle,
@@ -338,7 +359,7 @@ export function useThreadSteerQueue({
       useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? []
     ).some((q) => q.localOnly && q.acknowledgedAt === undefined);
     if (existingLocal) {
-      enqueueLocalPending(targetThreadId, trimmed, steerAttachments, replyTo);
+      enqueueLocalPending(targetThreadId, text, steerAttachments, replyTo, pasted);
       return;
     }
 
@@ -362,7 +383,8 @@ export function useThreadSteerQueue({
     registerLocalSteer(targetThreadId, id, trimmed);
     useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
       id,
-      text: trimmed,
+      text,
+      pasted,
       attachments: steerAttachments,
       replyTo,
       turnId,
@@ -370,14 +392,14 @@ export function useThreadSteerQueue({
       status: "sending",
       createdAt: Date.now(),
     });
-    steerTurn.mutate(
-      {
+    onAnswer(
+      steerTurn.mutateAsync({
         threadId: targetThreadId,
-        text: trimmed,
+        text,
         attachments: steerAttachments,
         intent: meta?.intent,
         replyTo,
-      },
+      }),
       {
         onSuccess: (receipt) => {
           if (steerAttachments && receipt?.steerId) {
@@ -419,12 +441,14 @@ export function useThreadSteerQueue({
               localOnly: true,
               steerId: undefined,
             });
-            flushLocalQueued(targetThreadId);
+            // From another page it would go out with the model chosen there: it waits here.
+            if (shownThreadRef.current === targetThreadId) flushLocalQueued(targetThreadId);
             return;
           }
           useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
-          restoreToComposer(
-            trimmed,
+          returnMessage(
+            targetThreadId,
+            written,
             steerAttachments,
             errorCode(err) === "invalid_reply_to" ? undefined : replyTo,
           );
@@ -476,7 +500,6 @@ export function useThreadSteerQueue({
     stream,
     liveActiveTurnId,
     steerQueue,
-    restoreToComposer,
   });
 
   // When a turn ends without consuming queued steers, combine them and send together
@@ -500,11 +523,12 @@ export function useThreadSteerQueue({
         ? useThreadStreamStore.getState().threads[threadId]?.turnsById[lastTurnId]?.status
         : undefined;
       if (lastTurnStatus === "cancelled") {
-        restoreToComposer(merged.text, merged.attachments, merged.replyTo);
+        returnMessage(threadId, merged, merged.attachments, merged.replyTo);
         toast.message("Turn stopped — queued messages moved back to composer");
       } else {
         sendMessage(merged.text, {
           fromComposer: false,
+          pasted: merged.pasted,
           attachments: merged.attachments,
           replyTo: merged.replyTo,
           skipOptimistic: true,
@@ -518,7 +542,6 @@ export function useThreadSteerQueue({
     steerQueue,
     activeTurnId,
     liveActiveTurnId,
-    restoreToComposer,
     sendMessage,
   ]);
 
@@ -551,8 +574,8 @@ export function useThreadSteerQueue({
         return;
       }
       updateQueued(item.id, { busy: true });
-      cancelSteer.mutate(
-        { threadId, steerId: item.steerId },
+      onAnswer(
+        cancelSteer.mutateAsync({ threadId, steerId: item.steerId }),
         {
           onSuccess: () => onDone(true),
           onError: (err) => {
@@ -574,9 +597,9 @@ export function useThreadSteerQueue({
 
   const handleEditQueued = (item: QueuedSteer) =>
     withdrawSteer(item, (ok) => {
-      if (!ok) return;
+      if (!ok || !threadId) return;
       dismissQueued(item.id);
-      restoreToComposer(item.text, item.attachments, item.replyTo);
+      returnMessage(threadId, item, item.attachments, item.replyTo);
     });
 
   const handleRemoveQueued = (item: QueuedSteer) =>
@@ -595,7 +618,8 @@ export function useThreadSteerQueue({
     const queuedOnServer = steerQueue.filter(
       (q) => !q.localOnly && q.acknowledgedAt === undefined && q.status === "queued" && q.steerId,
     );
-    if (queuedOnServer.length > 1) {
+    // Taking back one whose pasted text was not kept would lose it: then they stay as they are.
+    if (queuedOnServer.length > 1 && !queuedOnServer.some((q) => isIncomplete(q.pasted))) {
       for (const q of queuedOnServer) updateQueued(q.id, { busy: true });
       const results = await Promise.allSettled(
         queuedOnServer.map((q) =>
@@ -617,6 +641,7 @@ export function useThreadSteerQueue({
       for (const q of queuedOnServer) dismissQueued(q.id);
       handleSteer(merged.text, undefined, {
         fromComposer: false,
+        pasted: merged.pasted,
         attachments: merged.attachments,
         replyTo: merged.replyTo,
       });

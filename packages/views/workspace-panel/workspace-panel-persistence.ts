@@ -5,10 +5,14 @@ import {
   isFlowTabId,
   isIssueTabId,
   isSideTabId,
+  parseSideTabId,
+  type SideTabId,
 } from "./panel-tab-ids";
 import { isPreviewTabId } from "./preview-tab-ids";
+import { isLegacySideChatId } from "./side-chat-store";
 import { isShellTabId, parseShellTabId } from "./shell-tab-ids";
 import {
+  DEFAULT_CAPTAIN_PANEL_TABS,
   WORKSPACE_PANEL_TABS,
   seedLegacyCaptainOpenTabs,
 } from "./workspace-panel-tab-registry";
@@ -21,6 +25,12 @@ import type {
 /** Most bots whose panel tabs are remembered across reloads. */
 export const WORKSPACE_PANEL_PERSIST_MAX_ENTRIES = 200;
 
+/** Most other threads whose thread tabs are remembered (TON-219); they never push a bot out. */
+const MAX_SAVED_THREAD_PAGES = 50;
+
+/** Most tabs opened from a link that a page saves: as many as a captain's strip starts with. */
+export const MAX_SAVED_THREAD_TABS = DEFAULT_CAPTAIN_PANEL_TABS.length;
+
 export const WORKSPACE_PANEL_PERSIST_KEY = "ton618.workspace-panel";
 
 /**
@@ -32,8 +42,9 @@ export const WORKSPACE_PANEL_PERSIST_VERSION = 2;
 export interface PersistedWorkspacePanelThreadState {
   activeTab: WorkspacePanelTabId;
   openTabs: WorkspacePanelTabId[];
-  isBot: true;
+  isBot: boolean;
   focusedBotFilePath?: string | null;
+  linkedTabs?: SideTabId[];
 }
 
 export interface PersistedWorkspacePanelState {
@@ -60,23 +71,50 @@ function isWorkspacePanelTabId(tab: unknown): tab is WorkspacePanelTabId {
   );
 }
 
+/** A tab showing a thread; an old local side chat is not one. */
+function isThreadTabId(tab: string): tab is SideTabId {
+  return isSideTabId(tab) && !isLegacySideChatId(parseSideTabId(tab) ?? "");
+}
+
 /**
- * What is written to storage: bot entries only, without transient focus state, capped
- * to the most recently updated 200 (insertion order is recency).
+ * The tabs worth saving. Of the tabs opened from a link only the newest, and always the open one;
+ * a side thread has no other way back, so it stays. Without a bot nothing but thread tabs counts.
+ */
+function savedTabs(entry: WorkspacePanelThreadState): Pick<PersistedWorkspacePanelThreadState, "openTabs" | "linkedTabs"> {
+  const linked = (entry.linkedTabs ?? []).filter((tab) => entry.openTabs.includes(tab));
+  const newest = [...linked].sort((a, b) => Number(b === entry.activeTab) - Number(a === entry.activeTab)).slice(0, MAX_SAVED_THREAD_TABS);
+  const dropped = new Set<string>(linked.filter((tab) => !newest.includes(tab)));
+  const openTabs = entry.openTabs.filter(
+    (tab) => !dropped.has(tab) && (entry.isBot || tab === "overview" || tab === "issues" || isThreadTabId(tab)),
+  );
+  const linkedTabs = linked.filter((tab) => !dropped.has(tab));
+  return { openTabs, ...(linkedTabs.length > 0 ? { linkedTabs } : {}) };
+}
+
+/** The most recently updated entries (insertion order is recency), bots and others counted apart. */
+function newestEntries<T>(entries: [string, T][], isBot: (entry: T) => boolean): [string, T][] {
+  const keep = new Set([
+    ...entries.filter(([, e]) => isBot(e)).slice(-WORKSPACE_PANEL_PERSIST_MAX_ENTRIES),
+    ...entries.filter(([, e]) => !isBot(e)).slice(-MAX_SAVED_THREAD_PAGES),
+  ]);
+  return entries.filter((entry) => keep.has(entry));
+}
+
+/**
+ * What is written to storage, without transient focus state: bots with all their tabs, and other
+ * threads that have a thread tab with those.
  */
 export function partializeWorkspacePanelState(
   byThread: Record<string, WorkspacePanelThreadState>,
 ): PersistedWorkspacePanelState {
-  const botEntries = Object.entries(byThread).filter(([, entry]) => entry?.isBot);
-  const kept = botEntries.slice(
-    Math.max(0, botEntries.length - WORKSPACE_PANEL_PERSIST_MAX_ENTRIES),
-  );
+  const worthSaving = Object.entries(byThread).filter(([, entry]) => entry?.isBot || entry?.openTabs.some(isThreadTabId));
+  const kept = newestEntries(worthSaving, (entry) => Boolean(entry.isBot));
   const out: Record<string, PersistedWorkspacePanelThreadState> = {};
   for (const [threadId, entry] of kept) {
     out[threadId] = {
       activeTab: entry.activeTab,
-      openTabs: [...entry.openTabs],
-      isBot: true,
+      isBot: Boolean(entry.isBot),
+      ...savedTabs(entry),
       ...(entry.focusedBotFilePath
         ? { focusedBotFilePath: entry.focusedBotFilePath }
         : {}),
@@ -112,7 +150,9 @@ function sanitizePersistedEntry(value: unknown): WorkspacePanelThreadState | nul
     focusedIssueId: null,
     focusedBotFilePath,
     focusedWorkspaceDir: null,
-    isBot: true,
+    isBot: raw.isBot !== false,
+    linkedTabs: Array.isArray(raw.linkedTabs) ? tabs.filter(isThreadTabId).filter((tab) => (raw.linkedTabs as unknown[]).includes(tab)) : undefined,
+    restoredTabs: tabs.filter(isThreadTabId),
   };
 }
 
@@ -123,11 +163,12 @@ export function sanitizePersistedWorkspacePanel(
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const byThread = (value as { byThread?: unknown }).byThread;
   if (!byThread || typeof byThread !== "object" || Array.isArray(byThread)) return {};
-  const entries = Object.entries(byThread as Record<string, unknown>);
+  const entries = newestEntries(
+    Object.entries(byThread as Record<string, unknown>),
+    (raw) => (raw as { isBot?: unknown } | null)?.isBot !== false,
+  );
   const out: Record<string, WorkspacePanelThreadState> = {};
-  for (const [threadId, raw] of entries.slice(
-    Math.max(0, entries.length - WORKSPACE_PANEL_PERSIST_MAX_ENTRIES),
-  )) {
+  for (const [threadId, raw] of entries) {
     if (!threadId) continue;
     const entry = sanitizePersistedEntry(raw);
     if (entry) out[threadId] = entry;

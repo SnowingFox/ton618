@@ -59,6 +59,8 @@ import {
   type PanelAddMenuPage,
 } from "./panel-add-menu-model";
 import { deriveShellTabLabel } from "./shell-model";
+import { isLegacySideChatId } from "./side-chat-store";
+import { ThreadTabClose } from "./thread-tab";
 import {
   FlowTabLabel,
   IssueTabLabel,
@@ -221,7 +223,7 @@ export function WorkspacePanelTabBar({
       left: Math.max(0, target),
       behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
-  }, [activeTab, visibleTabs.length]);
+  }, [activeTab, visibleTabs.length, visibleTabs.indexOf(activeTab)]);
 
   const handleOpenPage = (id: PanelAddMenuPage) => {
     setMenuOpen(false);
@@ -370,7 +372,9 @@ export function WorkspacePanelTabBar({
                     </span>
                   )}
                 </Button>
-                {closeable && (
+                {sideRef && !isLegacySideChatId(sideRef) ? (
+                  <ThreadTabClose threadId={sideRef} selected={selected} onClose={() => onCloseTab(tab)} />
+                ) : closeable && (
                   <Button
                     type="button"
                     variant="ghost"

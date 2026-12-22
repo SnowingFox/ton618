@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { closePersonStorage, openPersonStorage } from "../platform/person-storage";
 import { createMemoryStorage, setCoreStorageAdapter } from "../platform/storage";
 import { useComposerStore } from "../stores/composer-store";
 import { useShellStore } from "../stores/shell-store";
@@ -17,6 +18,7 @@ import {
   isWorkspaceScopedQuery,
   registerClientStateResetListener,
   resetClientStateForAuthChange,
+  resetClientStateForSignOut,
   resetClientStateForWorkspaceSwitch,
   syncAuthIdentityToClientState,
   type ClientStateResetScope,
@@ -50,6 +52,7 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
 
   beforeEach(() => {
     setCoreStorageAdapter(storage);
+    closePersonStorage();
     useComposerStore.getState().reset();
     useThreadInteractionStore.getState().reset();
     useShellStore.getState().reset();
@@ -134,7 +137,7 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
       storage.setItem("ton618.workspace-panel", JSON.stringify({ state: { byThread: { "th-alice": {} } } }));
       storage.setItem("ton618.side-chats", JSON.stringify({ state: { byThread: { "th-alice": [] } } }));
 
-      resetClientStateForAuthChange({ queryClient, workspaceWs: ws });
+      resetClientStateForSignOut("u-alice", { queryClient, workspaceWs: ws });
       await inFlight;
       unsubObs();
 
@@ -304,6 +307,7 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
 
     try {
       useWorkspaceStore.getState().setLastUserId("u-alice");
+      openPersonStorage("u-alice", null);
       useWorkspaceStore.getState().setActiveWorkspaceId("ws-alice");
       useComposerStore.getState().setDraft("th-alice", "alice private draft");
       queryClient.setQueryData(queryKeys.drive.summary("cap-alice"), { files: 9 });

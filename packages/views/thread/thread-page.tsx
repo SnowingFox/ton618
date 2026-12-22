@@ -3,24 +3,19 @@ import { useParams } from "react-router-dom";
 import {
   EMPTY_ATTACHMENTS,
   hasNoFolder,
-  useApi,
   useComposerStore,
   useLoadEarlierTurns,
   useThread,
   useThreadStream,
-  useWorkspaceWsStatus,
 } from "@ton618/core";
-import {
-  MarkdownImageResolverProvider,
-  cn,
-  threadImageUrl,
-} from "@ton618/ui";
+import { cn } from "@ton618/ui";
 import { AnswerAdSample } from "../ads/answer-ad-card";
 import { useAnswerAdSample } from "../ads/use-answer-ad-sample";
 import { FundingSheet } from "../billing/funding-sheet";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { ThreadEntityResolverProvider } from "../entities";
-import { chatRouteKindFromPathname, useNavigation, useOptionalNavigation } from "../navigation";
+import { ThreadPageScope, useOpenThread } from "../entities/open-thread-beside";
+import { chatRouteKindFromPathname, useOptionalNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { WorkspacePanel, getWorkspacePanelStore } from "../workspace-panel";
 import { ChatRoomContext } from "../workstreams";
@@ -35,6 +30,7 @@ import { GitDiffDrawer } from "./git-diff-drawer";
 import { ScrollTopFade } from "./scroll-top-fade";
 import { ThreadTopBarActions } from "./thread-actions-menu";
 import { ThreadBottomDock } from "./thread-bottom-dock";
+import { ThreadImages, driveCaptainId } from "./thread-images";
 import { ThreadReadOnlyContext } from "./thread-read-only";
 import { ThreadWorkspaceTabBar } from "./thread-workspace-tab-bar";
 import { TranscriptList } from "./transcript-list";
@@ -64,40 +60,14 @@ export function ThreadPage({
   const chatRouteKind: ChatRouteKind | null =
     (nav && chatRouteKindFromPathname(nav.pathname)) || (isBotRoute ? "bot" : null);
   const effectiveIsBotRoute = Boolean(chatRouteKind);
-  const api = useApi();
-  const threadQuery = useThread(threadId);
-  const captainId = React.useMemo(() => {
-    const t = threadQuery.data?.thread;
-    if (t?.isCaptain) return t.id;
-    if (t?.integrationBotId) return t.integrationBotId;
-    if (t?.captainId) return t.captainId;
-    return effectiveIsBotRoute ? threadId : undefined;
-  }, [threadQuery.data?.thread, effectiveIsBotRoute, threadId]);
-  // Local image paths (`![shot](/tmp/shot.png)`) load through the thread image endpoint;
-  // Captain Drive URLs (`![shot](/api/drive/...)` or `drive://...`) resolve straight to Drive.
-  const resolveMarkdownImage = React.useCallback(
-    (src: string) =>
-      threadId ? threadImageUrl(api.baseUrl, threadId, src, captainId) : null,
-    [api.baseUrl, threadId, captainId],
-  );
-  // Images that failed while the server was down reload once the workspace socket reconnects
-  const wsStatus = useWorkspaceWsStatus();
-  const [imageRetryKey, setImageRetryKey] = React.useState(0);
-  const lastWsStatusRef = React.useRef(wsStatus);
-  React.useEffect(() => {
-    const prev = lastWsStatusRef.current;
-    lastWsStatusRef.current = wsStatus;
-    if (wsStatus === "connected" && prev !== "connected" && prev !== "idle") {
-      setImageRetryKey((n) => n + 1);
-    }
-  }, [wsStatus]);
+  const thread = useThread(threadId).data?.thread;
+  const captainId = driveCaptainId(thread) ?? (effectiveIsBotRoute ? threadId : undefined);
   return (
-    <MarkdownImageResolverProvider
-      resolve={resolveMarkdownImage}
-      retryKey={imageRetryKey}
-    >
-      <ThreadPageContent chatRouteKind={chatRouteKind} />
-    </MarkdownImageResolverProvider>
+    <ThreadPageScope threadId={threadId ?? null}>
+      <ThreadImages threadId={threadId} captainId={captainId}>
+        <ThreadPageContent chatRouteKind={chatRouteKind} />
+      </ThreadImages>
+    </ThreadPageScope>
   );
 }
 
@@ -107,7 +77,7 @@ function ThreadPageContent({
   chatRouteKind: ChatRouteKind | null;
 }): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
-  const nav = useNavigation();
+  const openThread = useOpenThread();
   const {
     detail,
     stream,
@@ -122,7 +92,7 @@ function ThreadPageContent({
     hasMoreTurns,
     totalTurns,
   } = useLoadEarlierTurns(threadId);
-  useFocusTurn(threadId, loadEarlier);
+  useFocusTurn(threadId, loadEarlier, { loaded: Boolean(detail) && !detailFetching });
 
   // Side views dock beside the transcript, slide over it, or go full screen on phones
   const threadLayout = useThreadLayout();
@@ -189,7 +159,6 @@ function ThreadPageContent({
     chatRoomViewerId: d.chatRoom?.viewerId,
     questionRouting: docks.questionRouting,
     sendMessage: send.sendMessage,
-    restoreToComposer: send.restoreToComposer,
     enqueueLocalPending: send.enqueueLocalPending,
   });
 
@@ -205,7 +174,6 @@ function ThreadPageContent({
     subagentPanelActive: Boolean(docks.subagentPanel),
     openWorkspacePanel: docks.openWorkspacePanel,
     closeRightPanel: docks.closeRightPanel,
-    restoreToComposer: send.restoreToComposer,
   });
 
   const threadTopBarActions = (
@@ -463,18 +431,7 @@ function ThreadPageContent({
                       onOpenCaptainRequests={docks.openCaptainRequests}
                       onCloseCaptainRequests={docks.closeCaptainRequests}
                       onOpenIssue={ws.handleSelectIssue}
-                      pendingApprovals={docks.pendingApprovals}
-                      activeApproval={docks.activeApproval}
-                      approvalMinimized={docks.approvalMinimized}
-                      onSetMinimizedApprovalId={docks.setMinimizedApprovalId}
-                      activeQuestion={docks.activeQuestion}
-                      questionMinimized={docks.questionMinimized}
-                      onSetMinimizedQuestionId={docks.setMinimizedQuestionId}
-                      activePlan={docks.activePlan}
-                      planDock={docks.planDock}
-                      activeTrayKind={docks.activeTrayKind}
-                      onSetMinimizedPlanId={docks.setMinimizedPlanId}
-                      onSetDismissedPlanId={docks.setDismissedPlanId}
+                      trays={docks.trays}
                       onPlanApproved={(mode) => {
                         setPermissionMode(mode);
                         if (threadId) d.exitThreadPlanMode(threadId);
@@ -517,7 +474,7 @@ function ThreadPageContent({
                       }}
                       onSubmit={send.handleSend}
                       onSteer={steer.handleSteer}
-                      onSide={(q) => ws.handleSide(q, true)}
+                      onSide={(q) => ws.handleSide(q, threadId)}
                       onOpenOutcomes={
                         d.isBot && threadId
                           ? () => {
@@ -571,14 +528,14 @@ function ThreadPageContent({
               onOpenWorkspaceFile={(p) => ws.openFileTab(threadId, p)}
               onOpenWorkspaceChanges={() => ws.handleOpenDiff()}
               isCloud={d.onCloud}
-              onNavigateThread={(id) => nav.push(`/threads/${id}`)}
+              onNavigateThread={(id) => openThread({ id })}
               onOpenEditBotDialog={
                 d.isBot ? () => openEditCaptainDialog(threadId) : undefined
               }
               onNewSideThread={
                 d.readOnly || d.thread?.parentThreadId
                   ? undefined
-                  : (q) => ws.handleSide(q, false)
+                  : ws.handleSide
               }
               onFocusMainThread={() => {
                 if (threadLayout.mode !== "docked") docks.closeWorkspacePanel();

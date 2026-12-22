@@ -5,6 +5,7 @@ import {
   CoreProvider,
   applyWorkspaceEventToQueryClient,
   createDefaultQueryClient,
+  useWorkspaceStore,
   type ExecutionTarget,
   type PlatformAdapter,
   type Project,
@@ -65,6 +66,7 @@ beforeEach(() => {
   answer = undefined;
   held = [];
   requests = [];
+  useWorkspaceStore.getState().clear(); // no person of an earlier test file: this server names nobody
   getWorkspacePanelStore().resetAll();
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : String(input));

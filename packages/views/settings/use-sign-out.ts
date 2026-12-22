@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { isOffline, useLogout } from "@ton618/core";
+import { isOffline, isSomebodyElseHere, useLogout, useWorkspaceStore } from "@ton618/core";
 import { toast } from "@ton618/ui";
 
 const TOAST_ID = "sign-out";
@@ -28,6 +28,7 @@ export function useSignOut({ returnHere = true, onSignedOut }: { returnHere?: bo
   const signOut = () => {
     if (busy.current) return;
     busy.current = true;
+    const leaving = useWorkspaceStore.getState().lastUserId;
     const offline = isOffline();
     const slow = setTimeout(() => toast.loading("Logging out…", { id: TOAST_ID }), SLOW_MS);
     // A promise, not mutate() callbacks: those are dropped when the menu it came from unmounts.
@@ -36,6 +37,7 @@ export function useSignOut({ returnHere = true, onSignedOut }: { returnHere?: bo
       .then(
         () => {
           toast.dismiss(TOAST_ID);
+          if (isSomebodyElseHere(leaving)) return; // a late answer: this page is theirs now
           onSignedOut?.();
           navigate(returnHere ? signInPath(location) : "/signin", { replace: true });
         },
