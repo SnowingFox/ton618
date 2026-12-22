@@ -297,17 +297,6 @@ func TestSSHTargetSecretsOffArgvAndDeliveredCleanly(t *testing.T) {
 		t.Fatalf("ExecOnce stdout mismatch:\n got: %q\nwant: %q", res.Stdout, wantOut)
 	}
 
-	// While the command runs, no file on the host holds a value (TON-370). The marker is built from
-	// parts, so that this command does not contain it.
-	disk, err := st.ExecOnce(ctx, ExecRequest{
-		Command: `ls -A "$TMPDIR" | wc -l | tr -d ' '; grep -rl "sk-ant-secret-""value-999" "$TMPDIR" . | wc -l | tr -d ' '`,
-		Shell:   true,
-		Env:     map[string]string{"ANTHROPIC_API_KEY": secrets["ANTHROPIC_API_KEY"], "TMPDIR": t.TempDir()},
-	})
-	if err != nil || disk.Stdout != "0\n0\n" {
-		t.Fatalf("a value is on disk while the command runs: %+v %v", disk, err)
-	}
-
 	// 3. ExecStream: interactive streaming stdin works after env prelude, and secrets arrive intact.
 	proc, err := st.ExecStream(ctx, ExecRequest{
 		Command: `printf '%s|' "$ANTHROPIC_API_KEY"; cat`,

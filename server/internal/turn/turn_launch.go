@@ -112,10 +112,17 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 	}
 	codexCommand, shellEnv := ownCLI.apply(thread.Harness, extraEnv)
-	projectVars := 0
 	if cloud == nil && l.tgtCfg.MachineID == "" {
-		var leftOut []string
-		projectVars, leftOut = c.addProjectVariables(ctx, thread, extraEnv)
+		vars, leftOut, verr := c.projectVariablesFor(ctx, thread, extraEnv)
+		if ctx.Err() != nil {
+			c.failLaunch(l, "", nil)
+			return
+		}
+		if verr != nil {
+			c.failLaunch(l, "start_turn_failed", verr)
+			return
+		}
+		l.m.projectVars = vars
 		if note := leftOutVariablesNote(leftOut); note != "" {
 			assembled.systemInstructions = strings.TrimSpace(assembled.systemInstructions + "\n\n" + note)
 		}
@@ -144,7 +151,6 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		ExtraEnv:           extraEnv,
 		CodexCommand:       codexCommand,
 		ShellEnv:           shellEnv,
-		EnvOffDisk:         projectVars > 0,
 		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
 	}
 
@@ -210,7 +216,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.carried.Store(carry.carried)
 	makeCallbacks := c.buildTurnCallbacksFactory(thread, turnRecord, turnReq, l.m, norm, assembled.readOnly)
 	harnessStart := time.Now()
-	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != ""))
+	active, err := l.runner.StartTurn(ctx, execTarget, forAgent(turnReq, l.m.projectVars), makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != ""))
 	if err != nil {
 		if ctx.Err() != nil {
 			c.failLaunch(l, "", nil)

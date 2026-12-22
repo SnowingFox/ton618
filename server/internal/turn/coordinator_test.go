@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -407,7 +408,7 @@ func (s *memStore) GetProject(_ context.Context, id string) (protocol.Project, e
 	defer s.mu.Unlock()
 	p, ok := s.projects[id]
 	if !ok {
-		return protocol.Project{}, errors.New("project not found")
+		return protocol.Project{}, db.ErrNotFound
 	}
 	return p, nil
 }

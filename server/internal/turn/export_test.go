@@ -26,3 +26,13 @@ func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
 func (c *Coordinator) CompleteOutOfTurnForTest(ctx context.Context, th protocol.Thread, prompt string) (string, error) {
 	return c.completeOutOfTurn(ctx, th, prompt)
 }
+
+// SetProjectVariablePausesForTest shortens the waits between reads of a project's variables.
+func SetProjectVariablePausesForTest(d time.Duration) func() {
+	old := projectVariablePauses
+	projectVariablePauses = []time.Duration{d, d}
+	return func() { projectVariablePauses = old }
+}
+
+// SetStoreForTest replaces the store before any turn runs.
+func (c *Coordinator) SetStoreForTest(s Store) { c.store = s }

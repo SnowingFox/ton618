@@ -115,7 +115,7 @@ func (c *Coordinator) finishTurn(
 			if !m.carried.Load() {
 				retryReq.Prompt = c.carryoverPrefix(WithSender(ctx, strings.TrimSpace(turnRecord.UserID)), thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, carryoverReasonLost, m.normalizer) + retryReq.Prompt
 			}
-			if retryActive, retryErr := runner.StartTurn(turnCtx, execTarget, retryReq, makeCallbacks(false)); retryErr == nil {
+			if retryActive, retryErr := runner.StartTurn(turnCtx, execTarget, forAgent(retryReq, m.projectVars), makeCallbacks(false)); retryErr == nil {
 				c.mu.Lock()
 				m.active = retryActive
 				c.mu.Unlock()

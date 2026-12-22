@@ -2,14 +2,19 @@ package turn
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 func TestVariablesThatCouldRunCodeStayOffPeoplesComputers(t *testing.T) {
@@ -39,10 +44,18 @@ func TestVariablesThatCouldRunCodeStayOffPeoplesComputers(t *testing.T) {
 type variableStore struct {
 	*checkoutTestStore
 	vars map[string]map[string]string
+	fail *atomic.Int32 // how many of the next reads fail
 }
 
 func (s variableStore) GetEnvironmentByProject(_ context.Context, projectID string) (machines.Environment, error) {
-	return machines.Environment{Spec: machines.EnvironmentSpec{EnvVars: s.vars[projectID]}}, nil
+	if s.fail.Add(-1) >= 0 {
+		return machines.Environment{}, errors.New("raw storage error")
+	}
+	vars, ok := s.vars[projectID]
+	if !ok {
+		return machines.Environment{}, db.ErrNotFound
+	}
+	return machines.Environment{Spec: machines.EnvironmentSpec{EnvVars: vars}}, nil
 }
 
 func variableLaptop(t *testing.T, vars map[string]string) (*checkoutTestStore, *fakeMachineTarget, *reqRunner, *Coordinator) {
@@ -61,7 +74,11 @@ func variableLaptop(t *testing.T, vars map[string]string) (*checkoutTestStore, *
 	store.threads["thr"] = thr
 	reg := harness.NewRegistry(nil)
 	reg.Register(run)
-	c := NewCoordinator(variableStore{store, map[string]map[string]string{"p1": vars}}, testNodes{rt: testNodeRuntime{tgt: m}}, reg, nil, nil)
+	byProject := map[string]map[string]string{}
+	if vars != nil {
+		byProject["p1"] = vars
+	}
+	c := NewCoordinator(variableStore{store, byProject, new(atomic.Int32)}, testNodes{rt: testNodeRuntime{tgt: m}}, reg, nil, nil)
 	c.SetCLIBundlePath(bundle)
 	return store, m, run, c
 }
@@ -107,27 +124,24 @@ func TestOnlyTheThreadsOwnProjectGivesVariables(t *testing.T) {
 		p := store.projects["p1"]
 		p.WorkspaceID = "other"
 		store.projects["p1"] = p
-		env := map[string]string{}
-		if n, _ := c.addProjectVariables(context.Background(), store.threads["thr"], env); n != 0 || len(env) != 0 {
-			t.Fatalf("env = %v", env)
+		if got, _, err := c.projectVariablesFor(context.Background(), store.threads["thr"], nil); err != nil || len(got) != 0 {
+			t.Fatalf("variables = %v %v", got, err)
 		}
 	})
 	t.Run("no project", func(t *testing.T) {
 		store, _, _, c := variableLaptop(t, vars)
 		thr := store.threads["thr"]
 		thr.ProjectID = ""
-		env := map[string]string{}
-		if n, _ := c.addProjectVariables(context.Background(), thr, env); n != 0 || len(env) != 0 {
-			t.Fatalf("env = %v", env)
+		if got, _, err := c.projectVariablesFor(context.Background(), thr, nil); err != nil || len(got) != 0 {
+			t.Fatalf("variables = %v %v", got, err)
 		}
 	})
 	t.Run("a captain has its project's", func(t *testing.T) {
 		store, _, _, c := variableLaptop(t, vars)
 		thr := store.threads["thr"]
 		thr.IsCaptain = true
-		env := map[string]string{}
-		if n, _ := c.addProjectVariables(context.Background(), thr, env); n != 1 || env["API_URL"] != "x" {
-			t.Fatalf("env = %v", env)
+		if got, _, err := c.projectVariablesFor(context.Background(), thr, nil); err != nil || got["API_URL"] != "x" {
+			t.Fatalf("variables = %v %v", got, err)
 		}
 	})
 	t.Run("without variables nothing changes", func(t *testing.T) {
@@ -136,4 +150,102 @@ func TestOnlyTheThreadsOwnProjectGivesVariables(t *testing.T) {
 			t.Fatalf("EnvOffDisk = %v", req.EnvOffDisk)
 		}
 	})
+}
+
+// Titles are written by a second Claude process that ton618 starts for itself. It is not the
+// agent, so it gets no project variable.
+func TestTheTitleProcessGetsNoProjectVariables(t *testing.T) {
+	store, m, run, c := variableLaptop(t, map[string]string{"API_URL": "x"})
+	thr := store.threads["thr"]
+	thr.Title, thr.TitleSource = "New Thread", "default"
+	store.threads["thr"] = thr
+
+	if req := runLaptopTurn(t, c, run); req.ExtraEnv["API_URL"] != "x" {
+		t.Fatalf("the agent's API_URL = %q", req.ExtraEnv["API_URL"])
+	}
+	titles := func() (envs []map[string]string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for _, call := range m.calls {
+			if call.Command == "claude" {
+				envs = append(envs, call.Env)
+			}
+		}
+		return envs
+	}
+	for deadline := time.Now().Add(10 * time.Second); len(titles()) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no title process was started, so this proves nothing")
+		}
+	}
+	for _, env := range titles() {
+		if v, ok := env["API_URL"]; ok {
+			t.Fatalf("the title process got API_URL = %q", v)
+		}
+	}
+}
+
+// A temporary read error is tried again; when it stays, the turn stops before the agent starts.
+func TestTurnNeverRunsWithoutTheVariablesItCouldNotRead(t *testing.T) {
+	defer func(old []time.Duration) { projectVariablePauses = old }(projectVariablePauses)
+	projectVariablePauses = []time.Duration{time.Millisecond, time.Millisecond}
+	store, _, run, c := variableLaptop(t, map[string]string{"APP_STAGE": "integration"})
+	fail := c.store.(variableStore).fail
+
+	fail.Store(2)
+	if req := runLaptopTurn(t, c, run); req.ExtraEnv["APP_STAGE"] != "integration" {
+		t.Fatalf("after two failed reads APP_STAGE = %q", req.ExtraEnv["APP_STAGE"])
+	}
+
+	fail.Store(3)
+	rec, err := c.StartTurn(context.Background(), "thr", StartTurnInput{Message: "deploy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.WaitThreadIdle(context.Background(), "thr"); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	got := store.turns[rec.ID]
+	store.mu.Unlock()
+	if len(run.reqs) != 1 || got.Status != protocol.TurnStatusFailed || got.ErrorMessage != "Couldn't read the project's variables. Try again" {
+		t.Fatalf("agent starts = %d, turn = %s %q", len(run.reqs), got.Status, got.ErrorMessage)
+	}
+
+	fail.Store(0)
+	if req := runLaptopTurn(t, c, run); req.ExtraEnv["APP_STAGE"] != "integration" {
+		t.Fatal("the next turn has no variables")
+	}
+}
+
+// When the agent's session is gone, the same turn starts it again.
+func TestAnAgentStartedAgainKeepsTheVariables(t *testing.T) {
+	store, _, _, c := variableLaptop(t, map[string]string{"API_URL": "x"})
+	thr := store.threads["thr"]
+	thr.HarnessSessionID = "gone"
+	store.threads["thr"] = thr
+	run := &lostSessionRunner{}
+	c.registry.Register(run)
+	runLaptopTurn(t, c, &run.reqRunner)
+	if len(run.reqs) != 2 || run.reqs[0].ExtraEnv["API_URL"] != "x" || run.reqs[1].ExtraEnv["API_URL"] != "x" || !run.reqs[1].EnvOffDisk {
+		t.Fatalf("starts = %+v", run.reqs)
+	}
+}
+
+type lostSessionRunner struct{ reqRunner }
+
+func (r *lostSessionRunner) StartTurn(ctx context.Context, tgt target.ExecutionTarget, req harness.TurnRequest, cb harness.Callbacks) (harness.ActiveTurn, error) {
+	if _, err := r.reqRunner.StartTurn(ctx, tgt, req, cb); err != nil {
+		return nil, err
+	}
+	if req.ProviderSessionID != "" {
+		return lostSessionTurn{}, nil
+	}
+	return doneTurn{}, nil
+}
+
+type lostSessionTurn struct{ doneTurn }
+
+func (lostSessionTurn) Wait() (*harness.TurnOutcome, error) {
+	return &harness.TurnOutcome{ErrorCode: "error", ErrorMessage: "No conversation found with session ID: gone"}, nil
 }

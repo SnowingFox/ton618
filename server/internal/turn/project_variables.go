@@ -2,9 +2,15 @@ package turn
 
 import (
 	"context"
+	"errors"
+	"log"
+	"maps"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -12,9 +18,10 @@ import (
 // are set for the agent's process only: never in a shell file, never on disk. Cloud sandboxes
 // get theirs from cloud_inject.go.
 //
-// Whoever edits the project is not the person whose computer it is, so a variable that makes
-// programs run code, load other settings or send traffic elsewhere is left out there. In a
-// sandbox it can only affect the sandbox.
+// Whoever edits the project is not always the person whose computer it is, so names known to make
+// programs run code, load other settings or send traffic elsewhere are left out there. That is a
+// safety net, not a guarantee: whoever may edit a project can influence what its agents run, as
+// with the repository's code. In a sandbox it can only affect the sandbox.
 
 // maxProjectVariableBytes keeps one value below what Linux accepts for a new process (128 KiB).
 const maxProjectVariableBytes = 100 << 10
@@ -95,31 +102,77 @@ func variableAllowedOnComputer(name, value string) bool {
 	return true
 }
 
-// addProjectVariables adds the thread's project variables to env, the agent's environment on
-// someone's computer. A name env already has keeps its value (the target's, the captain's and
-// ton618's own win). It returns how many it set and the names it left out.
-func (c *Coordinator) addProjectVariables(ctx context.Context, thread protocol.Thread, env map[string]string) (set int, leftOut []string) {
+// errProjectVariables stops a turn before its agent starts: with the project's settings unknown,
+// the agent would silently work with others. The person sees this line and Retry.
+var errProjectVariables = errors.New("Couldn't read the project's variables. Try again")
+
+// projectVariablePauses are the waits before the second and third try.
+var projectVariablePauses = []time.Duration{500 * time.Millisecond, time.Second}
+
+// loadProjectVariables reads a project and its variables, a few times when the store fails. No
+// project, or one without variables, is not a failure.
+func (c *Coordinator) loadProjectVariables(ctx context.Context, projectID string) (*protocol.Project, map[string]string, error) {
+	for try := 0; ; try++ {
+		proj, err := c.store.GetProject(ctx, projectID)
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, nil, nil
+		}
+		var vars map[string]string
+		if err == nil {
+			vars, err = c.projectVariables(ctx, &proj)
+		}
+		if err == nil {
+			return &proj, vars, nil
+		}
+		if try == len(projectVariablePauses) || ctx.Err() != nil {
+			log.Printf("project %s: read its variables: %v", projectID, err)
+			return nil, nil, errProjectVariables
+		}
+		select {
+		case <-time.After(projectVariablePauses[try]):
+		case <-ctx.Done():
+		}
+	}
+}
+
+// projectVariablesFor returns the thread's project variables for its agent on someone's computer,
+// and the names left out. A name env already has is not returned: the target's, the captain's and
+// ton618's own values win.
+func (c *Coordinator) projectVariablesFor(ctx context.Context, thread protocol.Thread, env map[string]string) (vars map[string]string, leftOut []string, err error) {
 	projectID := strings.TrimSpace(thread.ProjectID)
 	if persona, ok := c.botProjectPersona(ctx, thread); ok {
 		projectID = strings.TrimSpace(persona.ProjectID)
 	}
-	if projectID == "" || env == nil {
-		return 0, nil
+	if projectID == "" {
+		return nil, nil, nil
 	}
-	proj, err := c.store.GetProject(ctx, projectID)
-	if err != nil || (proj.WorkspaceID != "" && thread.WorkspaceID != "" && proj.WorkspaceID != thread.WorkspaceID) {
-		return 0, nil
+	proj, all, err := c.loadProjectVariables(ctx, projectID)
+	if err != nil || proj == nil || (proj.WorkspaceID != "" && thread.WorkspaceID != "" && proj.WorkspaceID != thread.WorkspaceID) {
+		return nil, nil, err
 	}
-	for name, value := range c.projectVariables(ctx, &proj) {
+	vars = make(map[string]string, len(all))
+	for name, value := range all {
 		if !variableAllowedOnComputer(name, value) {
 			leftOut = append(leftOut, name)
 		} else if _, taken := env[name]; !taken {
-			env[name] = value
-			set++
+			vars[name] = value
 		}
 	}
 	sort.Strings(leftOut)
-	return set, leftOut
+	return vars, leftOut, nil
+}
+
+// forAgent is req for starting the turn's agent, with the project's variables. Processes that
+// ton618 starts for itself (a title, a compaction, a usage check) are given req, which never has
+// them.
+func forAgent(req harness.TurnRequest, vars map[string]string) harness.TurnRequest {
+	if len(vars) == 0 {
+		return req
+	}
+	env := maps.Clone(vars)
+	maps.Copy(env, req.ExtraEnv)
+	req.ExtraEnv, req.EnvOffDisk = env, true
+	return req
 }
 
 // leftOutVariablesNote tells the agent which project variables it doesn't have, so a missing one
