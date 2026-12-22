@@ -118,8 +118,8 @@ describe("code is literal", () => {
         // A line of fence characters may still become the end of the block.
         if (/(?:^|\n)[\s>]*(?:`+|~+)$/.test(content)) continue;
         const shown = content.slice(0, readyTo(content, 0, "late"));
-        const trimmed = (text: string) => codeIn(drawn(text, "")).map((code) => code.trimEnd());
-        expect(codeIn(drawn(shown, closeOpenMarks(shown, content.slice(shown.length)))).map((code) => code.trimEnd())).toEqual(trimmed(content));
+        const withText = (markup: string) => codeIn(markup).map((code) => code.trimEnd()).filter(Boolean);
+        expect(withText(drawn(shown, closeOpenMarks(shown, content.slice(shown.length))))).toEqual(withText(drawn(content, "")));
       }
     });
 

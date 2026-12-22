@@ -49,6 +49,8 @@ export class CodeScan {
   private items: number[] = []
   /** Indented code can begin at the next line: it does not go on with a paragraph. */
   private free = true
+  /** The last line with text was indented code. */
+  private indentedLast = false
   /** Where the paragraph, list item, heading or table row starts that the next line may go on with. */
   private prose = 0
 
@@ -70,6 +72,12 @@ export class CodeScan {
     return BLOCK_START_RE.test(line) ? lineStart : this.prose
   }
 
+  /** Whether the line at `lineStart`, with nothing in it so far, comes right after indented code. */
+  followsIndented(text: string, lineStart: number): boolean {
+    this.goTo(text, lineStart)
+    return this.indentedLast
+  }
+
   private goTo(text: string, lineStart: number): void {
     if (lineStart < this.at) {
       this.at = 0
@@ -77,6 +85,7 @@ export class CodeScan {
       this.items = []
       this.free = true
       this.prose = 0
+      this.indentedLast = false
     }
     while (this.at < lineStart) {
       const newline = text.indexOf("\n", this.at)
@@ -101,7 +110,8 @@ export class CodeScan {
       this.free = true
       return
     }
-    if (this.indented(line)) {
+    this.indentedLast = this.indented(line)
+    if (this.indentedLast) {
       this.free = true
       return
     }
