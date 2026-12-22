@@ -19,6 +19,9 @@ import type {
   SetThreadWorktreeInput,
   UpdateThreadInput,
 } from "../api/client";
+import { noteOwnTurn } from "../ads/own-turns";
+import { detailWithThread } from "./only-viewer-cache";
+import { signedInUserId } from "./signed-in-user";
 import {
   useApi,
 } from "../platform/context";
@@ -380,9 +383,11 @@ export function useCreateSideThread() {
 export function useCreateThread() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<Thread, Error, CreateThreadInput>({
+  return useMutation<Thread, Error, CreateThreadInput, { senderId: string | undefined }>({
+    onMutate: () => ({ senderId: signedInUserId(queryClient) }),
     mutationFn: (input) => api.createThread(input),
-    onSuccess: () => {
+    onSuccess: (created, input, { senderId }) => {
+      if (input.initialMessage) noteOwnTurn(created.lastTurnId, senderId);
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
     },
   });
@@ -398,7 +403,7 @@ export function useUpdateThread() {
       queryClient.setQueryData<ThreadDetail>(
         queryKeys.threads.detail(updated.id),
         // The PATCH reply has no per-person fields (unread, TON-170): keep the cached ones.
-        (prev) => (prev ? { ...prev, thread: { ...updated, unread: prev.thread.unread } } : prev),
+        (prev) => (prev ? detailWithThread(prev, { ...updated, unread: prev.thread.unread }) : prev),
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
       if (vars.patch.targetId !== undefined || vars.patch.machineId !== undefined) {
@@ -478,7 +483,7 @@ export function useSetThreadWorktree() {
       const updated = result.thread;
       queryClient.setQueryData<ThreadDetail>(
         queryKeys.threads.detail(updated.id),
-        (prev) => (prev ? { ...prev, thread: updated } : prev),
+        (prev) => (prev ? detailWithThread(prev, updated) : prev),
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
       void queryClient.invalidateQueries({

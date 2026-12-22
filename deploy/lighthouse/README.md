@@ -116,6 +116,16 @@ Check a drain: `curl -s 127.0.0.1:8000/api/health` (`drainingPeers`, `drainingTu
 `systemctl status ton618-server` (the draining process is listed in the cgroup) and
 `journalctl -u ton618-server | grep drain`.
 
+## Ads
+
+A sample ad built into the app can stand under an answer (`packages/views/ads`). It asks nobody,
+loads nothing and needs no key. It is off unless `/etc/ton618/site.env` has the line `ADS_SAMPLE=1`,
+which a deploy reads when it builds the site. To turn it off, remove the line and deploy again.
+
+It shows only to a person alone with their own work: a thread they created that nobody else can see
+(private and unshared, or in a workspace with no second member, open invitation or invite link),
+under the newest finished answer to a message they sent, and not after a reload.
+
 ## Configuration
 
 - `/etc/ton618/env` (root, 0600) holds secrets and per-host values: public URL, allowed
