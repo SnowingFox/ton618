@@ -67,7 +67,7 @@ function turnHasNotice(turn: TurnRecord): boolean {
 
 /**
  * Decides whether a captain turn draws as a crew update line. `inbound` is the turn prompt's
- * inbound view; `hasSetupView` is true when the page attached a setup status to the turn.
+ * inbound view; `hasSetupView` is true when the turn has a setup status or note to show.
  */
 export function decideCrewUpdate({
   roomPresent,

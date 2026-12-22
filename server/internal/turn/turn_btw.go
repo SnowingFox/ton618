@@ -143,6 +143,8 @@ func LacksMagpie(req harness.TurnRequest) bool {
 
 // completeOutOfTurn answers prompt once on the thread's own harness, model and machine.
 func (c *Coordinator) completeOutOfTurn(ctx context.Context, th protocol.Thread, prompt string) (string, error) {
+	ctx, cancel := context.WithCancel(ctx) // ends the call's token
+	defer cancel()
 	execTarget, _, req := c.buildAuxTurnRequest(ctx, th)
 	if execTarget == nil {
 		return "", errors.New("execution target unavailable")
@@ -267,9 +269,13 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 		if tok == "" && !magpieElsewhere {
 			return nil, "", harness.TurnRequest{}, nil
 		}
-		if tok != "" && magpieElsewhere {
-			// On a device the token ends with this one call.
-			context.AfterFunc(ctx, func() { tokens.RevokeTurnToken(context.WithoutCancel(ctx), tok) })
+		if tok != "" {
+			// The token ends with this one call: ctx is the caller's, cancelled when it returns.
+			context.AfterFunc(ctx, func() {
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				tokens.RevokeTurnToken(rctx, tok)
+			})
 		}
 		base := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
 		if cloud {
@@ -306,6 +312,10 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 	if tgtCfg.MachineID != "" {
 		c.cachedMachineCLIPath(tgtCfg).apply(extraEnv)
 	}
+	codexCommand, shellEnv := "", map[string]string(nil)
+	if !cloud && tgtCfg.MachineID == "" {
+		codexCommand, shellEnv = c.lastRuntimeCLI(tgtCfg).apply(thread.Harness, extraEnv)
+	}
 
 	return execTarget, effectiveCwd, harness.TurnRequest{
 		ThreadID:          thread.ID,
@@ -318,5 +328,7 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 		ProviderSessionID: thread.HarnessSessionID,
 		PermissionMode:    thread.PermissionMode,
 		ExtraEnv:          extraEnv,
+		CodexCommand:      codexCommand,
+		ShellEnv:          shellEnv,
 	}, nil
 }

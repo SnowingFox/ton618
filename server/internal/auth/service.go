@@ -723,43 +723,6 @@ type turnTokenRecord struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// RevokeTurnToken forgets a turn token (turn ended).
-func (s *Service) RevokeTurnToken(ctx context.Context, token string) {
-	hash := HashSecret(strings.TrimSpace(token))
-	s.turnMu.Lock()
-	delete(s.turns, hash)
-	s.turnMu.Unlock()
-	if s.values != nil {
-		_ = s.values.DeleteValue(ctx, turnTokenKVKey+hash)
-	}
-}
-
-// RevokeUserTurnTokens forgets the live turn tokens this instance minted for userID in
-// workspaceID (they were removed from it). Turns still running on their behalf lose their
-// gateway and `ton` access; new turns mint fresh tokens. Tokens another server instance
-// minted live in its memory and expire with their turn (at most MaxTurnTokenTTL).
-func (s *Service) RevokeUserTurnTokens(ctx context.Context, workspaceID, userID string) int {
-	workspaceID, userID = strings.TrimSpace(workspaceID), strings.TrimSpace(userID)
-	if workspaceID == "" || userID == "" {
-		return 0
-	}
-	var hashes []string
-	s.turnMu.Lock()
-	for h, e := range s.turns {
-		if e.p.WorkspaceID == workspaceID && e.p.UserID == userID {
-			hashes = append(hashes, h)
-			delete(s.turns, h)
-		}
-	}
-	s.turnMu.Unlock()
-	if s.values != nil {
-		for _, h := range hashes {
-			_ = s.values.DeleteValue(ctx, turnTokenKVKey+h)
-		}
-	}
-	return len(hashes)
-}
-
 func (s *Service) resolveTurnToken(ctx context.Context, token string) (Principal, error) {
 	hash := HashSecret(token)
 	now := s.now()
@@ -800,7 +763,7 @@ func (s *Service) resolveTurnToken(ctx context.Context, token string) (Principal
 			return p, nil
 		}
 	}
-	return Principal{}, ErrInvalidToken
+	return Principal{}, s.deadTurnTokenError(ctx, hash)
 }
 
 func (s *Service) sweepTurnsLocked(now time.Time) {

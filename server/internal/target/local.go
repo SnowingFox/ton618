@@ -112,6 +112,10 @@ var serverPrivateEnvVars = map[string]bool{
 	"TON618_SETUP_KEY":              true,
 	"STRIPE_SECRET_KEY":             true,
 	"STRIPE_WEBHOOK_SECRET":         true,
+
+	// A server started by an agent took these for its own and looked for a listener it never got.
+	"TON618_INHERITED_MACHINE_LISTENER_FD": true,
+	"TON618_INHERITED_MACHINE_ADDR":        true,
 }
 
 // isServerPrivateEnv reports a variable a target command must never inherit from the server or

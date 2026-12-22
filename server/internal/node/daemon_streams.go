@@ -17,9 +17,10 @@ import (
 // next one (TON-374).
 type daemonStream struct {
 	id string
-	// serverID is the server process that owns the stream.
-	serverID string
-	link     *streamLink
+	// serverID is the server process that owns the stream, "" for a server from before TON-374.
+	serverID  string
+	startedOn frameConn
+	link      *streamLink
 
 	mu        sync.Mutex
 	proc      *target.StreamProcess // nil until started
@@ -38,6 +39,16 @@ type daemonStream struct {
 // maxInputQueueBytes bounds the input that waits for a process. A server that resumes streams
 // stops at one window; an older one can't be told to wait.
 const maxInputQueueBytes = 64 << 20
+
+// ofServer reports whether the server process with this id owns the stream. A server from before
+// TON-374 has no id, and its successor after a reload looks just like it, so no id never matches.
+func (st *daemonStream) ofServer(id string) bool { return id != "" && st.serverID == id }
+
+// endsWith reports whether the stream ends with this connection: nobody can continue it on
+// another one, because its server has no id to ask for.
+func (st *daemonStream) endsWith(conn frameConn) bool {
+	return st.serverID == "" && st.startedOn == conn
+}
 
 // setProc records the started process, or stops it when the stream was stopped meanwhile.
 func (st *daemonStream) setProc(p *target.StreamProcess) {
@@ -169,7 +180,7 @@ func giveInput(stdin io.WriteCloser, f Frame) error {
 }
 
 func newDaemonStream(id, serverID string, numbered bool, conn frameConn) *daemonStream {
-	st := &daemonStream{id: id, serverID: serverID, link: newStreamLink(id, numbered, conn), inputMax: maxInputQueueBytes}
+	st := &daemonStream{id: id, serverID: serverID, startedOn: conn, link: newStreamLink(id, numbered, conn), inputMax: maxInputQueueBytes}
 	st.inputCond = sync.NewCond(&st.inputMu)
 	return st
 }
@@ -458,7 +469,7 @@ func stopStreams(streams []*daemonStream) {
 func (s *daemonSession) releaseStreams() {
 	c := s.client
 	mine := c.streamsWhere(func(st *daemonStream) bool {
-		return st.link.on(s) || (st.serverID == s.serverID && isDetached(st))
+		return st.link.on(s) || st.endsWith(s) || (st.ofServer(s.serverID) && isDetached(st))
 	})
 	grace := c.cfg.StreamGrace
 	shuttingDown := s.parent != nil && s.parent.Err() != nil
@@ -492,7 +503,7 @@ func (s *daemonSession) resumeStreams(list []StreamPosition) {
 	}
 	var gone []*daemonStream
 	resumed := 0
-	for _, st := range c.streamsWhere(func(st *daemonStream) bool { return st.serverID == s.serverID }) {
+	for _, st := range c.streamsWhere(func(st *daemonStream) bool { return st.ofServer(s.serverID) }) {
 		at, ok := held[st.id]
 		if ok {
 			st.mu.Lock()
@@ -530,7 +541,7 @@ func (c *DaemonClient) resumeElsewhere(ctx context.Context, current string) {
 	c.streamMu.Lock()
 	defer c.streamMu.Unlock()
 	for _, st := range c.streams {
-		if st.serverID == current || !isDetached(st) || c.resuming[st.serverID] {
+		if st.serverID == "" || st.ofServer(current) || !isDetached(st) || c.resuming[st.serverID] {
 			continue
 		}
 		c.resuming[st.serverID] = true
@@ -539,7 +550,7 @@ func (c *DaemonClient) resumeElsewhere(ctx context.Context, current string) {
 }
 
 func (c *DaemonClient) resumeOn(ctx context.Context, serverID string) {
-	theirs := func(st *daemonStream) bool { return st.serverID == serverID && isDetached(st) }
+	theirs := func(st *daemonStream) bool { return st.ofServer(serverID) && isDetached(st) }
 	for {
 		c.streamMu.Lock()
 		waiting := false

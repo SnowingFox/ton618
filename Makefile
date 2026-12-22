@@ -34,11 +34,15 @@ db-up:
 db-down:
 	docker compose down
 
+# The server has no default database: DATABASE_URL wins, else the local one from `make db-up`.
+LOCAL_DATABASE_URL ?= postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable
+WITH_DATABASE = DATABASE_URL="$${DATABASE_URL:-$(LOCAL_DATABASE_URL)}"
+
 server: build-server
-	cd server && ./bin/ton618-server
+	cd server && $(WITH_DATABASE) ./bin/ton618-server
 
 dev-auth: build-server
-	cd server && TON618_AUTH_MODE=jwt TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} TON618_EMAIL_SIGNIN=$${TON618_EMAIL_SIGNIN:-on} TON618_ALLOWED_ORIGINS="http://localhost:5178,http://127.0.0.1:5178,https://ton618.ai-skills.sh" ./bin/ton618-server
+	cd server && $(WITH_DATABASE) TON618_AUTH_MODE=jwt TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} TON618_EMAIL_SIGNIN=$${TON618_EMAIL_SIGNIN:-on} TON618_ALLOWED_ORIGINS="http://localhost:5178,http://127.0.0.1:5178,https://ton618.ai-skills.sh" ./bin/ton618-server
 
 # Developer mock sign-in (docs/auth-and-product-setup.md "Developer mock sign-in"): a separate
 # jwt server with /api/dev/auth/* personas on its own port and its own throwaway database
@@ -74,7 +78,7 @@ reload: build-server
 		fi; echo ""; \
 	else \
 		echo "No running ton618-server on http://$$ADDR; starting fresh..."; \
-		cd server && ./bin/ton618-server; \
+		cd server && $(WITH_DATABASE) ./bin/ton618-server; \
 	fi
 
 daemon:

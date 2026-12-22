@@ -77,7 +77,22 @@ ton --version
 ton status         # server health, gateway, nodes, machines, fleet, jobs
 ```
 
-Every agent thread ton618 starts gets `ton` on its `PATH` (it is baked into the cloud machine image too) along with `TON618_API_URL`, `TON618_THREAD_ID` and friends, so agents can inspect and coordinate the workspace themselves.
+Every agent thread ton618 starts gets `ton` on its `PATH` along with `TON618_API_URL`, `TON618_THREAD_ID` and friends, so agents can inspect and coordinate the workspace themselves.
+
+### The ton CLI your agents use
+
+Agents always run the version that belongs to their server.
+
+**On your own computers** (devices, SSH hosts and the computer the server runs on), the server puts a copy in `~/.ton618/agent-cli` at the start of a turn and adds it to the agent's `PATH` only. The `ton` you installed yourself, `~/.local/bin` and your shell files stay as they are. Copies that nothing used for two weeks are removed when a new version arrives. The copy needs Node.js 20.19 or later. When it can't be set up (no Node.js, no space, no access to the folder), the turn runs anyway and says why.
+
+**In Cloud** the copy is in `~/.ton618/cli`, and `ton` in `~/.local/bin` points to it. Nothing there is yours to keep.
+
+Codex on your own computers also gets what the files of your login shell export, such as `JAVA_HOME` or proxy settings: `.zshenv`, `.zprofile` and `.zshrc` for zsh, `.profile` (or `.bash_profile`) and `.bashrc` for bash. The values stay on that computer. It doesn't get:
+
+- anything the turn sets itself, such as the model address, the Git identity and `TON618_*`. The turn's value wins;
+- a few names that belong to the shell or to Codex, such as `TERM`, `PAGER` and `CODEX_*`;
+- aliases and shell functions;
+- anything at all when the files take longer than 5 seconds or end the shell.
 
 ### Signing the CLI in
 

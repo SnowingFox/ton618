@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -299,6 +300,28 @@ func (c *jsonRPCConn) Respond(id json.RawMessage, result any, rpcErr *rpcError) 
 }
 
 // Close terminates the underlying process group cleanly.
+// turnEndCloseWait bounds how long a finished turn waits for its agent process to stop. It takes
+// well under 100 ms on a computer that answers; a device that is away must not hold the turn open.
+const turnEndCloseWait = 2 * time.Second
+
+// closeAtTurnEnd stops the agent process together with its turn (TON-388). A process keeps the
+// variables it was started with (the turn's token, turn id, git identity, route key), and the token
+// dies with the turn, so no later turn may run on it: the next one starts its own and resumes the
+// session.
+func (c *jsonRPCConn) closeAtTurnEnd() {
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = c.Close()
+	}()
+	timer := time.NewTimer(turnEndCloseWait)
+	defer timer.Stop()
+	select {
+	case <-stopped:
+	case <-timer.C:
+	}
+}
+
 func (c *jsonRPCConn) Close() error {
 	var err error
 	c.closeSeq.Do(func() {

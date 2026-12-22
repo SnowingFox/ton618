@@ -12,7 +12,7 @@ icon: ServerCog
 | --- | --- | --- |
 | Bun | 1.x | Installing the workspace (`bun.lock`) and building the web app, the desktop app and the `ton` CLI |
 | Go | 1.25 (`server/go.mod`) | Building `ton618-server` and `ton618-daemon` |
-| PostgreSQL | 17 | All durable state. `make db-up` starts `postgres:17-alpine` on `127.0.0.1:5438` with Docker Compose, which matches the default `DATABASE_URL`. |
+| PostgreSQL | 17 | All durable state. `make db-up` starts `postgres:17-alpine` on `127.0.0.1:5438` with Docker Compose, which matches the `DATABASE_URL` that `make server` uses. |
 | An agent CLI | `claude`, `codex` or `opencode` | Running agents. Install and sign in to at least one on every computer where agents run; see [Agent CLIs](/docs/get-started/install#agent-clis). |
 | Docker | With Docker Compose | `make db-up` and `docker compose up`. Agents never run in Docker on the server: cloud work runs in [Cloud sandboxes](/docs/cli/cloud) on an E2B-compatible endpoint. |
 | Node.js | 20.19 or later | Running the built `ton` CLI |
@@ -43,7 +43,7 @@ A server is **internet-facing** when `TON618_ENV=production`, `TON618_ADDR` bind
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `TON618_ADDR` | `127.0.0.1:8618` | Listen address for the API, WebSockets and the web app. |
-| `DATABASE_URL` | `postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable` | PostgreSQL connection string. |
+| `DATABASE_URL` | None (required) | PostgreSQL connection string. `make server` and the desktop app use `postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable` when it is not set. Run one server per database: a start gives up after 10 seconds when another server is using it. If that server's computer was lost, Postgres notices in about a minute; start again then. |
 | `TON618_AUTH_MODE` | `local` | `local`: one owner, no sign-in. `jwt`: everyone signs in. Any other value means `local`. See [Auth modes](/docs/account/teams#auth-modes). |
 | `TON618_PUBLIC_URL` | None | The URL people and machines reach the server at, e.g. `https://ton618.ai-skills.sh`. OAuth callbacks, device setup and approval links are built from it, it is an allowed browser origin, and cloud machines and daemons connect through it. An `https` URL also turns on HSTS and `Secure` cookies. Without it, links use the host of each request. |
 | `TON618_ALLOWED_ORIGINS` | None | Extra browser origins allowed to call the API, comma-separated. `localhost` and `127.0.0.1` on any port and the desktop app are always allowed. |
@@ -101,7 +101,7 @@ Mail carries sign-in codes and workspace invitations.
 | `TON618_MAGPIE_URL` | None | A Magpie gateway, discovered as a `magpie` route. Without it, the address in `~/.config/magpie/gateway.json` is used when that file exists. It is also the Official gateway's upstream when `TON618_OFFICIAL_UPSTREAM_URL` is unset. See [Magpie](/docs/get-started/models#magpie). |
 | `TON618_CLOUD_PROVIDER` | Off | `e2b` turns on [Cloud sandboxes](/docs/cli/cloud): threads that run in a disposable sandbox on an E2B-compatible endpoint. Set the endpoint with the official E2B variables (`E2B_API_KEY`, and `E2B_DOMAIN` or `E2B_API_URL` for a self-hosted one); setting `E2B_API_KEY` alone also turns it on. |
 | `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The address sandboxes use to reach this server (`/ws/nodes`, `/api`, `/gateway`). Cloud reports unavailable without it or a public URL. |
-| `TON618_CLI_BUNDLE` | `../share/ton618/cli.js` next to the binary, else `apps/cli/dist/cli.js` in a source checkout | The `ton` CLI bundle that the server copies into every Cloud sandbox and machine at turn start. Agents there use it to read issues, open PRs and message threads. The Docker image, `make release-server` and the Lighthouse deploy all ship it at the default path. The startup log names the bundle it found, or says there is none. |
+| `TON618_CLI_BUNDLE` | `../share/ton618/cli.js` next to the binary, else `apps/cli/dist/cli.js` in a source checkout | The `ton` CLI bundle that the server hands to agents at turn start, in Cloud and on [your own computers](/docs/get-started/install#the-ton-cli-your-agents-use). Agents use it to read issues, open PRs and message threads. The Docker image, `make release-server` and the Lighthouse deploy all ship it at the default path. The startup log names the bundle it found, or says there is none. |
 | `TON618_MACHINES_ENABLED` | `false` | Legacy cloud machines, retired and operator-only (Cloudflare provider only). New servers leave it off. |
 | `TON618_MACHINE_DEFAULT_PROVIDER` | None | `cloudflare` when it is configured. The `docker` provider is retired. |
 | `TON618_CF_WORKER_URL`, `TON618_CF_TOKEN` | None | The Cloudflare Containers provider, on when both are set. See [Providers](/docs/workspace/machines#providers). |
