@@ -104,6 +104,7 @@ var serverPrivateEnvVars = map[string]bool{
 	"TON618_MACHINE_ADDR":           true,
 	"TON618_INHERITED_LISTENER_FD":  true,
 	"TON618_READY_FD":               true,
+	"TON618_RESPAWNED":              true,
 	// (A server started by an agent took these for its own and looked for a listener it never got.)
 	"TON618_INHERITED_MACHINE_LISTENER_FD": true,
 	"TON618_INHERITED_MACHINE_ADDR":        true,

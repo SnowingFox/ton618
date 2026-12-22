@@ -2,42 +2,49 @@ package db
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// LockHolder is the database session that holds an advisory lock.
-type LockHolder struct {
-	PID int32
-	// Quiet is how long the session has sent nothing. A server that died without closing its
-	// connection (a lost host) can keep a lock for hours.
-	Quiet time.Duration
+// LockSessions returns the database sessions that hold the session lock id in this database, and
+// the ones that wait for it.
+func (d *DB) LockSessions(ctx context.Context, id int64) (holding, waiting []int32, err error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT pid, granted FROM pg_locks
+		WHERE locktype = 'advisory' AND objsubid = 1
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND classid = (($1::bigint >> 32) & 4294967295)::oid
+			AND objid = ($1::bigint & 4294967295)::oid
+	`, id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("look up lock %d: %w", id, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pid int32
+		var granted bool
+		if err := rows.Scan(&pid, &granted); err != nil {
+			return nil, nil, fmt.Errorf("look up lock %d: %w", id, err)
+		}
+		if granted {
+			holding = append(holding, pid)
+		} else {
+			waiting = append(waiting, pid)
+		}
+	}
+	return holding, waiting, rows.Err()
 }
 
-// AdvisoryLockHolder returns who holds the session lock id in this database, nil when it is free.
-func (d *DB) AdvisoryLockHolder(ctx context.Context, id int64) (*LockHolder, error) {
-	var h LockHolder
-	var quietSeconds float64
-	err := d.pool.QueryRow(ctx, `
-		SELECT a.pid, COALESCE(EXTRACT(EPOCH FROM clock_timestamp() - a.state_change), 0)::float8
-		FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-		WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
-			AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-			AND l.classid = (($1::bigint >> 32) & 4294967295)::oid
-			AND l.objid = ($1::bigint & 4294967295)::oid
-		LIMIT 1
-	`, id).Scan(&h.PID, &quietSeconds)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+// NoticeLostHost makes Postgres check this connection, so a session lock of a computer that is gone
+// is free after about a minute. By default that takes two hours.
+func NoticeLostHost(ctx context.Context, conn *pgx.Conn) error {
+	_, err := conn.Exec(ctx, `SELECT set_config('tcp_keepalives_idle', '30', false),
+		set_config('tcp_keepalives_interval', '10', false), set_config('tcp_keepalives_count', '3', false)`)
 	if err != nil {
-		return nil, fmt.Errorf("look up the holder of lock %d: %w", id, err)
+		return fmt.Errorf("set the connection's keepalive: %w", err)
 	}
-	h.Quiet = time.Duration(quietSeconds * float64(time.Second))
-	return &h, nil
+	return nil
 }
 
 // HasActiveTurns reports whether a turn is stored as running or queued. It works on a database

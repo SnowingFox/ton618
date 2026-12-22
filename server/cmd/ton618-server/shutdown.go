@@ -109,7 +109,7 @@ func respawnSuccessor(addr, execPath string) (*hotreload.Child, error) {
 		return nil, fmt.Errorf("listen %s: %w", addr, err)
 	}
 	defer ln.Close() // the child holds its own copy
-	return hotreload.SpawnChild(execPath, os.Args[1:], ln, nil, "", nil, reloadReadyTimeout(os.Getenv))
+	return hotreload.SpawnChild(execPath, os.Args[1:], ln, nil, "", map[string]string{respawnedEnv: "1"}, reloadReadyTimeout(os.Getenv))
 }
 
 // defaultDrainTimeout caps how long a draining generation waits for its turns (TON-145).

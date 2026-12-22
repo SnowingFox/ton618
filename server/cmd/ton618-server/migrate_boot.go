@@ -53,23 +53,21 @@ func migrationOptionsFromEnv(getenv func(string) string, logger *log.Logger) db.
 
 // openAndMigrateDB opens the PostgreSQL pool with a short connect timeout, then runs schema
 // migrations under their own generous migration timeout so heavy backfills or lock retries
-// neither abort at 20s nor starve subsequent startup steps (TON-281). mayUse, when set, decides
-// before anything is written whether this process may use the database.
-func openAndMigrateDB(dsn string, mayUse func(context.Context, *db.DB) error, logger *log.Logger) (*db.DB, error) {
+// neither abort at 20s nor starve subsequent startup steps (TON-281). claim claims the database
+// for this process before anything is written.
+func openAndMigrateDB(dsn string, claim func(context.Context, *db.DB) error, logger *log.Logger) (*db.DB, error) {
 	openCtx, cancelOpen := context.WithTimeout(context.Background(), defaultDBConnectTimeout)
 	store, err := db.Open(openCtx, dsn)
 	cancelOpen()
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to PostgreSQL: %w", err)
 	}
-	if mayUse != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		err := mayUse(ctx, store)
-		cancel()
-		if err != nil {
-			store.Close()
-			return nil, err
-		}
+	claimCtx, cancelClaim := context.WithTimeout(context.Background(), time.Minute)
+	err = claim(claimCtx, store)
+	cancelClaim()
+	if err != nil {
+		store.Close()
+		return nil, err
 	}
 
 	migTimeout := migrationTimeout(os.Getenv)

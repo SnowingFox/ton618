@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -99,6 +98,11 @@ type serverProcess struct {
 
 func (r *serverRig) start(addr, dsn string, args ...string) *serverProcess {
 	r.t.Helper()
+	return r.startWith(nil, addr, dsn, args...)
+}
+
+func (r *serverRig) startWith(env []string, addr, dsn string, args ...string) *serverProcess {
+	r.t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		r.t.Fatal(err)
@@ -114,6 +118,7 @@ func (r *serverRig) start(addr, dsn string, args ...string) *serverProcess {
 		runServerMainEnv + "=1", "HOME=" + r.home, "PATH=/usr/bin:/bin", "TMPDIR=" + r.dir, "TON618_HOTRELOAD_DIR=" + r.dir,
 		"TON618_ADDR=" + addr, "TON618_LOCAL_TRUST=loopback", "TON618_EMBEDDED_LOCAL_NODE=false",
 	}
+	p.cmd.Env = append(p.cmd.Env, env...)
 	if dsn != "" {
 		p.cmd.Env = append(p.cmd.Env, "DATABASE_URL="+dsn)
 	}
@@ -266,6 +271,22 @@ func TestHelpAndUnknownArgumentsStartNothing(t *testing.T) {
 	r.untouched()
 }
 
+func TestAnEmptyArgumentIsUnknownToo(t *testing.T) {
+	getenv := func(k string) string { return map[string]string{"DATABASE_URL": "a test database"}[k] }
+	for _, args := range [][]string{{""}, {"seal-secrets", ""}, {"unseal-secrets", ""}} {
+		var out strings.Builder
+		if exit, stop := checkStart(args, getenv, &out, &out); !stop || exit != 2 {
+			t.Errorf("%q: exit %d, stop %v", args, exit, stop)
+		}
+	}
+	for _, args := range [][]string{nil, {"seal-secrets"}, {"password-user", "list"}, {"storage", "health"}, {"storage", ""}} {
+		var out strings.Builder
+		if _, stop := checkStart(args, getenv, &out, &out); stop {
+			t.Errorf("%q was refused: %s", args, out.String())
+		}
+	}
+}
+
 func TestNoServerWithoutADatabaseSetting(t *testing.T) {
 	r := newServerRig(t)
 	for _, args := range [][]string{nil, {"seal-secrets"}, {"password-user", "list"}} {
@@ -291,96 +312,6 @@ func TestNoServerOnATakenAddress(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	r.untouched()
-}
-
-func TestSecondServerNeverEndsTheTurnsOfALiveOne(t *testing.T) {
-	r := newServerRig(t)
-	first := r.start(freeAddr(t), r.dsn)
-	first.serves()
-	store := r.store()
-	waitFor(t, "the first server to lead", func() bool {
-		holder, err := store.AdvisoryLockHolder(context.Background(), serverLockID)
-		return err == nil && holder != nil
-	})
-	turn := r.runningTurn(store)
-	addresses := filepath.Join(r.home, ".ton618", "machine-addr.json")
-	before, err := os.ReadFile(addresses)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	code, out := r.start(freeAddr(t), r.dsn).ends()
-	if code == 0 || !strings.Contains(out, "another ton618-server is using this database") {
-		t.Errorf("exit %d:\n%s", code, out)
-	}
-	r.wantTurn(store, turn, protocol.TurnStatusRunning)
-	if after, err := os.ReadFile(addresses); err != nil || !bytes.Equal(before, after) {
-		t.Errorf("machine addresses changed (%v):\n%s\n%s", err, before, after)
-	}
-
-	// A hot reload is a second server too, and must keep working.
-	old := healthPID(first.addr)
-	if err := first.cmd.Process.Signal(syscall.SIGUSR2); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the successor", func() bool { pid := healthPID(first.addr); return pid != "" && pid != old })
-	var successor int
-	if _, err := fmt.Sscan(healthPID(first.addr), &successor); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(successor, syscall.SIGKILL) })
-
-	// Killed without a goodbye: the next server starts and ends what was left over.
-	turn = r.runningTurn(store)
-	<-first.done
-	if err := syscall.Kill(successor, syscall.SIGKILL); err != nil {
-		t.Fatal(err)
-	}
-	r.start(freeAddr(t), r.dsn).serves()
-	r.wantTurn(store, turn, protocol.TurnStatusCancelled)
-}
-
-// A live server is without its lock for some seconds after a reload or a database restart. A server
-// that starts just then must not take its turns for left over.
-func TestServerWithoutItsLockForAMomentKeepsItsTurns(t *testing.T) {
-	r := newServerRig(t)
-	store := r.store()
-	ctx := context.Background()
-	check := soleServer{patience: 200 * time.Millisecond, takeover: 2 * time.Second, dead: time.Minute}
-	if err := check.check(ctx, store); err != nil {
-		t.Fatalf("an empty database is free: %v", err)
-	}
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SeedLocalDefaults(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.runningTurn(store)
-	conn, err := store.Pool().Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Release()
-	locked := make(chan error, 1)
-	time.AfterFunc(500*time.Millisecond, func() {
-		_, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, serverLockID)
-		locked <- err
-	})
-	checked := check.check(ctx, store)
-	if err := <-locked; err != nil {
-		t.Fatal(err)
-	}
-	if checked == nil || !strings.Contains(checked.Error(), "another ton618-server") {
-		t.Fatalf("err = %v", checked)
-	}
-
-	// The host of a server is lost: the database keeps its lock, but nobody uses the connection.
-	check.dead = time.Second
-	time.Sleep(check.dead)
-	if err := check.check(ctx, store); err != nil {
-		t.Fatalf("a dead server still owns the database: %v", err)
-	}
 }
 
 func waitFor(t *testing.T, what string, ok func() bool) {

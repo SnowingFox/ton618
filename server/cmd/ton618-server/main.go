@@ -68,15 +68,17 @@ func main() {
 	if err != nil {
 		logger.Fatalf("failed to bind listener on %s: %v", cfg.Addr, err)
 	}
-	var sole func(context.Context, *db.DB) error
-	if !inherited { // a hot reload runs beside the server that started it
-		sole = newSoleServer(logger).check
-	}
-	store, err := openAndMigrateDB(cfg.DatabaseURL, sole, logger)
+	reloaded := inherited && os.Getenv(respawnedEnv) == "" // the server that started this one still serves
+	var owner *databaseOwner
+	store, err := openAndMigrateDB(cfg.DatabaseURL, func(ctx context.Context, store *db.DB) (err error) {
+		owner, err = claimDatabase(ctx, store, reloaded, defaultOwnerTiming, logger)
+		return err
+	}, logger)
 	if err != nil {
 		logger.Fatalf("%v", err)
 	}
 	defer store.Close()
+	defer owner.release()
 
 	reloadDir := hotreload.DirFor(cfg.Addr, cfg.DatabaseURL)
 	if err := hotreload.EnsureDir(reloadDir); err != nil {
@@ -111,11 +113,18 @@ func main() {
 		logger.Printf("attached to %d draining peer(s) with %d active turn(s)", peerHub.PeerCount(), len(alivePeerThreads))
 	}
 
-	if stats, err := store.ReconcileOrphanedActiveStateExcluding(bootCtx, alivePeerThreads); err != nil {
-		logger.Printf("warning: failed to reconcile orphaned active state: %v", err)
-	} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 || stats.TasksStopped > 0 || stats.ToolCallsStopped > 0 {
-		logger.Printf("reconciled orphaned state on boot: turns=%d threads=%d tasks=%d toolCalls=%d",
-			stats.TurnsCancelled, stats.ThreadsReset, stats.TasksStopped, stats.ToolCallsStopped)
+	reconcile := func() {
+		if stats, err := store.ReconcileOrphanedActiveStateExcluding(bootCtx, alivePeerThreads); err != nil {
+			logger.Printf("warning: failed to reconcile orphaned active state: %v", err)
+		} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 || stats.TasksStopped > 0 || stats.ToolCallsStopped > 0 {
+			logger.Printf("reconciled orphaned state on boot: turns=%d threads=%d tasks=%d toolCalls=%d",
+				stats.TurnsCancelled, stats.ThreadsReset, stats.TasksStopped, stats.ToolCallsStopped)
+		}
+	}
+	if reloaded {
+		reconcile()
+	} else if err := owner.endLeftovers(bootCtx, reconcile); err != nil {
+		logger.Fatalf("%v", err)
 	}
 
 	var cloudSvc *sandbox.Service
@@ -488,6 +497,7 @@ func main() {
 	})
 
 	runServeLoop(serveLoopDeps{
+		owner:             owner,
 		startTracking:     apiServer.PrepareWorkstreamTracking(watchCtx, peerHub.WaitForWorkstreamIssueReaders),
 		cfg:               cfg,
 		execPath:          execPath,
