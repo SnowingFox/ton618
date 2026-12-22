@@ -445,9 +445,14 @@ func (c *DaemonClient) resumeAfter(ctx context.Context, sess *daemonSession) {
 	c.sessMu.Lock()
 	current := c.sess
 	c.sessMu.Unlock()
-	if ctx.Err() == nil && current != nil && current != sess && current.resumes {
-		c.resumeElsewhere(ctx, current.serverID)
+	if ctx.Err() != nil || current == nil || current == sess {
+		return
 	}
+	if !current.resumes {
+		c.killDetached() // the successor is older: it can't pass a connection on
+		return
+	}
+	c.resumeElsewhere(ctx, current.serverID)
 }
 
 func (c *DaemonClient) forgetDraining(s *daemonSession) {
