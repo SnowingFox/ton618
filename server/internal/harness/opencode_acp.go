@@ -242,22 +242,7 @@ func (t *openCodeACPTurn) runPrompt() {
 		out.ErrorMessage = err.Error()
 	}
 
-	if !out.Cancelled && out.ErrorMessage == "" && t.conn.Alive() && t.runner.pool != nil && t.sessionID != "" {
-		t.runner.pool.Release(&WarmSession{
-			Key: WarmSessionKey{
-				Harness:   protocol.HarnessOpenCode,
-				SessionID: t.sessionID,
-				TargetID:  t.req.TargetID,
-			},
-			Process: t.conn.proc,
-			Handle:  t.conn,
-			AliveFn: t.conn.Alive,
-			CloseFn: t.conn.Close,
-		})
-	} else {
-		_ = t.conn.Close()
-	}
-
+	t.conn.closeAtTurnEnd()
 	t.outcome = out
 }
 

@@ -212,27 +212,13 @@ func (t *codexAppServerTurn) waitLoop() {
 	completed := t.turnCompleted
 	t.mu.Unlock()
 
-	if !cancelled && completed && out.ErrorMessage == "" && t.conn.Alive() && t.runner.pool != nil && t.sessionID != "" {
-		t.runner.pool.Release(&WarmSession{
-			Key: WarmSessionKey{
-				Harness:   protocol.HarnessCodex,
-				SessionID: t.sessionID,
-				TargetID:  t.req.TargetID,
-			},
-			Process: t.conn.proc,
-			Handle:  t.conn,
-			AliveFn: t.conn.Alive,
-			CloseFn: t.conn.Close,
-		})
-	} else {
-		_ = t.conn.Close()
-		if !cancelled && !completed && out.ErrorMessage == "" {
-			out.ErrorCode = "codex_disconnected"
-			if stderr := t.conn.Stderr(); stderr != "" {
-				out.ErrorMessage = stderr
-			} else {
-				out.ErrorMessage = "codex app-server exited before turn/completed"
-			}
+	t.conn.closeAtTurnEnd()
+	if !cancelled && !completed && out.ErrorMessage == "" {
+		out.ErrorCode = "codex_disconnected"
+		if stderr := t.conn.Stderr(); stderr != "" {
+			out.ErrorMessage = stderr
+		} else {
+			out.ErrorMessage = "codex app-server exited before turn/completed"
 		}
 	}
 
