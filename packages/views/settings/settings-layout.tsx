@@ -15,8 +15,8 @@ import { GeneralSettings } from "./general-settings";
 import { GitHubAppCallback } from "./github-settings";
 import { HarnessesSettings } from "./harnesses-settings";
 import { GitHubIntegrationPage } from "./integrations/github-integration-page";
-import { GitHostsIntegrationPage } from "./integrations/git-hosts-page";
-import { IntegrationsPage } from "./integrations/integrations-page";
+import { GitLabIntegrationPage } from "./integrations/gitlab-integration-page";
+import { AccountIntegrationsPage, IntegrationsPage } from "./integrations/integrations-page";
 import { McpSettings } from "./mcp-settings";
 import { ModelsSettings } from "./models-settings";
 import { COMPACT_QUERY, useMediaQuery } from "./responsive";
@@ -63,6 +63,9 @@ export function SettingsLayout(): React.JSX.Element {
         <Route index element={<Navigate to={{ pathname: scope === "workspace" ? "workspace" : "general", search, hash }} replace />} />
         <Route path="general" element={<GeneralSettings />} />
         <Route path="account" element={<AccountSettings />} />
+        <Route path="account/integrations" element={<AccountIntegrationsPage />} />
+        <Route path="account/integrations/github" element={<GitHubIntegrationPage />} />
+        <Route path="account/integrations/gitlab" element={<GitLabIntegrationPage />} />
         <Route path="workspace" element={<WorkspaceSettings />} />
         <Route path="appearance" element={<AppearanceSettings />} />
         <Route path="shortcuts" element={<ShortcutsSettings />} />
@@ -70,8 +73,6 @@ export function SettingsLayout(): React.JSX.Element {
         <Route path="harnesses" element={<HarnessesSettings />} />
         <Route path="mcp" element={<McpSettings />} />
         <Route path="integrations" element={<IntegrationsPage />} />
-        <Route path="integrations/github" element={<GitHubIntegrationPage />} />
-        <Route path="integrations/git-hosts" element={<GitHostsIntegrationPage />} />
         <Route path="integrations/lark" element={<LarkIntegrationPage />} />
         <Route path="machines" element={<MachinesSettings />} />
         <Route path="git" element={<GitSettings />} />

@@ -149,6 +149,7 @@ func ghLogin(ctx context.Context, gh GHRunner) (string, error) {
 // --- GitHub API shapes ---
 
 type ghUser struct {
+	ID    int64  `json:"id"`
 	Login string `json:"login"`
 	Type  string `json:"type"`
 }
@@ -198,6 +199,7 @@ type githubRunner struct {
 	trigger string
 	allowed map[string]bool
 	state   githubState
+	ignored string // the last mention that didn't count, and why
 	now     func() time.Time
 }
 
@@ -220,8 +222,7 @@ func (r *githubRunner) run(ctx context.Context, rep *reporter) error {
 	if interval < minGitHubPoll {
 		interval = minGitHubPoll
 	}
-	notice := r.notice()
-	rep.running(notice)
+	rep.running(r.notice())
 	wait := time.Duration(0)
 	failures := 0
 	for {
@@ -244,7 +245,7 @@ func (r *githubRunner) run(ctx context.Context, rep *reporter) error {
 		}
 		failures = 0
 		wait = interval
-		rep.running(notice)
+		rep.running(r.notice())
 	}
 }
 
@@ -274,9 +275,6 @@ func (r *githubRunner) setup(ctx context.Context) error {
 	for _, l := range normalizeList(r.cfg.AllowedLogins) {
 		r.allowed[strings.ToLower(strings.TrimPrefix(l, "@"))] = true
 	}
-	if len(r.allowed) == 0 {
-		r.allowed[strings.ToLower(login)] = true // default: only the gh account owner
-	}
 
 	if len(r.conn.State) > 0 {
 		_ = json.Unmarshal(r.conn.State, &r.state)
@@ -305,7 +303,11 @@ func (r *githubRunner) notice() string {
 		logins = append(logins, l)
 	}
 	sort.Strings(logins)
-	return fmt.Sprintf("Polling %s as %s for %q from %s.", strings.Join(r.repos, ", "), r.login, r.trigger, strings.Join(logins, ", "))
+	from := "members with a connected GitHub account"
+	if len(logins) > 0 {
+		from = strings.Join(logins, ", ") + " (once connected)"
+	}
+	return fmt.Sprintf("Polling %s as %s for %q from %s.%s", strings.Join(r.repos, ", "), r.login, r.trigger, from, r.ignored)
 }
 
 func (r *githubRunner) saveState(ctx context.Context) {
@@ -339,6 +341,7 @@ type githubItem struct {
 	externalID string
 	issue      ghIssue
 	author     string
+	authorID   int64
 	body       string
 	url        string
 	isComment  bool
@@ -376,6 +379,7 @@ func (r *githubRunner) pollRepo(ctx context.Context, repo string) error {
 			externalID: "gh:issue:" + strconv.FormatInt(is.ID, 10),
 			issue:      is,
 			author:     is.User.Login,
+			authorID:   is.User.ID,
 			body:       strings.TrimSpace(is.Title + "\n\n" + is.Body),
 			url:        is.HTMLURL,
 			at:         is.CreatedAt,
@@ -395,6 +399,7 @@ func (r *githubRunner) pollRepo(ctx context.Context, repo string) error {
 			externalID: "gh:comment:" + strconv.FormatInt(c.ID, 10),
 			issue:      ghIssue{Number: num},
 			author:     c.User.Login,
+			authorID:   c.User.ID,
 			body:       c.Body,
 			url:        c.HTMLURL,
 			isComment:  true,
@@ -405,6 +410,10 @@ func (r *githubRunner) pollRepo(ctx context.Context, repo string) error {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].at.Before(items[j].at) })
 
 	var failedAt *time.Time
+	retry := func(it githubItem) {
+		t := it.updatedAt
+		failedAt = earliest(failedAt, &t)
+	}
 	for _, it := range items {
 		if !r.triggers(it) {
 			continue
@@ -413,22 +422,29 @@ func (r *githubRunner) pollRepo(ctx context.Context, repo string) error {
 			parent, ok := byNumber[it.issue.Number]
 			if !ok {
 				if err := r.getJSON(ctx, fmt.Sprintf("repos/%s/issues/%d", repo, it.issue.Number), &parent); err != nil {
-					t := it.updatedAt
-					failedAt = earliest(failedAt, &t)
+					retry(it)
 					continue
 				}
 				byNumber[parent.Number] = parent
 			}
 			it.issue = parent
 		}
+		to, counts, err := r.route(ctx, repo, it)
+		if err != nil {
+			r.m.log.Printf("connector %s: route %s: %v", r.conn.ID, it.externalID, err)
+			retry(it)
+			continue
+		}
+		if !counts {
+			continue
+		}
 		if !r.m.claim(ctx, r.conn.ID, it.externalID) {
 			continue
 		}
-		if _, err := r.m.deliver(ctx, r.conn, r.inbound(repo, it)); err != nil {
+		if _, err := r.m.deliver(ctx, r.conn, r.inbound(repo, it, to)); err != nil {
 			r.m.log.Printf("connector %s: deliver %s: %v", r.conn.ID, it.externalID, err)
 			r.m.unclaim(r.conn.ID, it.externalID)
-			t := it.updatedAt
-			failedAt = earliest(failedAt, &t)
+			retry(it)
 		}
 	}
 	// A full page means GitHub has more after its last item: stop the cursor there (results are
@@ -456,19 +472,13 @@ func earliest(a, b *time.Time) *time.Time {
 	return a
 }
 
-// triggers reports whether an item should reach the bot: an allowed author, the trigger word, and
-// no ton618 marker (bot replies never trigger).
+// triggers reports whether an item is a mention: the trigger word, and no ton618 marker (bot
+// replies never trigger). route then decides whether its author counts.
 func (r *githubRunner) triggers(it githubItem) bool {
-	if HasGitHubMarker(it.body) {
-		return false
-	}
-	if !r.allowed[strings.ToLower(it.author)] {
-		return false
-	}
-	return containsTrigger(it.body, r.trigger)
+	return !HasGitHubMarker(it.body) && containsTrigger(it.body, r.trigger)
 }
 
-func (r *githubRunner) inbound(repo string, it githubItem) inbound {
+func (r *githubRunner) inbound(repo string, it githubItem, to mentionRoute) inbound {
 	kind := "issue"
 	if it.issue.isPR() {
 		kind = "pull request"
@@ -484,10 +494,15 @@ func (r *githubRunner) inbound(repo string, it githubItem) inbound {
 	if it.isComment && it.url != "" {
 		sb.WriteString("\n\n(comment: " + it.url + ")")
 	}
+	if to.threadID != "" { // only captains are told how a connection works
+		sb.WriteString("\n\nThis is your pull request. Answer there with `ton connectors reply <conversationId> \"...\"`.")
+	}
 	return inbound{
 		externalID:  it.externalID,
 		externalKey: fmt.Sprintf("github:%s#%d", repo, it.issue.Number),
 		sender:      it.author,
+		userID:      to.userID,
+		threadID:    to.threadID,
 		where:       where,
 		text:        sb.String(),
 		meta: protocol.ExternalConversationMeta{

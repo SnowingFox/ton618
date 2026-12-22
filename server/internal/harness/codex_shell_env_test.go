@@ -25,6 +25,14 @@ func TestCodexShellEnvArgs(t *testing.T) {
 	}
 }
 
+// Without our own start script the person's login shell stays, but project variables still don't
+// reach Codex's snapshot file.
+func TestCodexKeepsProjectVariablesOffTheDisk(t *testing.T) {
+	if got := strings.Join(codexConfigArgs(TurnRequest{EnvOffDisk: true}), " "); got != "-c features.shell_snapshot=false" {
+		t.Fatalf("args = %s", got)
+	}
+}
+
 func TestCodexEnvNamesWhatTheTurnSets(t *testing.T) {
 	req := TurnRequest{RouteKind: protocol.RouteKindBYOK, RouteMeta: RouteMeta{BaseURL: "http://route", APIKey: "k"},
 		ExtraEnv: map[string]string{"TON618_TOKEN": "t", "PATH": "/bin"}}

@@ -52,3 +52,13 @@ func (c *Coordinator) SaveCrewTurnEnd(ctx context.Context, tr protocol.TurnRecor
 func (c *Coordinator) ReportCrewProgress(ctx context.Context, captainID string, tr protocol.TurnRecord, status string) {
 	c.enqueueCrewWake(ctx, protocol.Thread{ID: tr.ThreadID}, captainID, crewWakeEvent{TurnIndex: tr.TurnIndex, Status: status})
 }
+
+// SetProjectVariablePausesForTest shortens the waits between reads of a project's variables.
+func SetProjectVariablePausesForTest(d time.Duration) func() {
+	old := projectVariablePauses
+	projectVariablePauses = []time.Duration{d, d}
+	return func() { projectVariablePauses = old }
+}
+
+// SetStoreForTest replaces the store before any turn runs.
+func (c *Coordinator) SetStoreForTest(s Store) { c.store = s }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githubapp/githubstub"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -163,56 +164,47 @@ func TestCloudSideThreadAPIEndpointsRuntimeSwitchAndCredentials(t *testing.T) {
 	//    - side thread write -> DENIED;
 	//    - side thread default/empty action -> clamped to ActionRead with parent thread principal;
 	//    - unrelated thread -> thread principal dropped.
-	broker := &fakeBroker{}
-	f.srv.grants = broker
+	gh := f.connectGitHub(t, f.creator.ID, "creator-gh")
+	gh.SetRepo(githubstub.Repo{FullName: "acme/widgets", Private: true, Access: map[string]githubstub.Perm{"creator-gh": githubstub.Write}})
+	gh.SetInstallations(githubstub.Installation{ID: 7, Account: "acme", AccountType: "Organization"})
+	gstore := grants.NewStore(f.store, grants.StoreOptions{})
+	gstore.RegisterConnector(grants.NewGitHubConnector(grants.NoHostGitHubResolver))
+	f.srv.grants = grants.NewBroker(gstore, grants.BrokerOptions{})
 	sbIdentity := node.NodeIdentity{NodeID: sandbox.NodeIDFor(row.ID), WorkspaceID: f.teamWS.ID, Kind: "sandbox", MachineID: row.ID}
-	frame := func(p node.CredentialRequestPayload) node.Frame {
-		raw, _ := json.Marshal(p)
-		return node.Frame{ID: "f1", Type: node.FrameCredential, Payload: raw}
+	ask := func(threadID, action string) (string, error) {
+		raw, _ := json.Marshal(node.CredentialRequestPayload{
+			Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: threadID, Action: action,
+		})
+		reply, err := f.srv.HandleNodeFrame(sbIdentity, node.Frame{ID: "f1", Type: node.FrameCredential, Payload: raw})
+		if err != nil {
+			return "", err
+		}
+		return reply.(node.CredentialResultPayload).Password, nil
+	}
+	canPush := func(token string) bool {
+		return gh.Allowed(token, "acme/widgets", githubstub.Write, "contents") == http.StatusOK
 	}
 	// Main write: allowed.
-	broker.last = grants.Request{}
-	if _, err := f.srv.HandleNodeFrame(sbIdentity, frame(node.CredentialRequestPayload{
-		Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: parent.ID, Action: "write",
-	})); err != nil {
-		t.Fatalf("main thread write credential failed: %v", err)
+	if tok, err := ask(parent.ID, "write"); err != nil || !canPush(tok) {
+		t.Fatalf("main thread write credential: can push %v, %v", canPush(tok), err)
 	}
-	if broker.last.Action != grants.ActionWrite {
-		t.Fatalf("main action = %s, want write", broker.last.Action)
-	}
-	// Side non-read actions (write, empty, unknown) MUST fail closed before hitting the broker.
-	for _, action := range []string{"write", "WRITE", "", "unknown"} {
-		broker.last = grants.Request{}
-		if _, err := f.srv.HandleNodeFrame(sbIdentity, frame(node.CredentialRequestPayload{
-			Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: side.ID, Action: action,
-		})); err == nil {
-			t.Fatalf("side thread %q credential must be refused", action)
-		}
-		if broker.last.Connector != "" {
-			t.Fatalf("side thread %q request must not reach broker: %+v", action, broker.last)
+	// Side non-read actions (write, empty, unknown) and unnamed main actions MUST fail closed
+	// before GitHub is asked for a token.
+	asked := len(gh.Calls())
+	for _, c := range []struct{ thread, action string }{
+		{side.ID, "write"}, {side.ID, "WRITE"}, {side.ID, ""}, {side.ID, "unknown"}, {parent.ID, ""}, {parent.ID, "admin"},
+	} {
+		if _, err := ask(c.thread, c.action); err == nil {
+			t.Fatalf("%s %q credential must be refused", c.thread, c.action)
 		}
 	}
-	// Main thread empty/unknown action also fails closed before hitting the broker.
-	for _, action := range []string{"", "admin"} {
-		broker.last = grants.Request{}
-		if _, err := f.srv.HandleNodeFrame(sbIdentity, frame(node.CredentialRequestPayload{
-			Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: parent.ID, Action: action,
-		})); err == nil {
-			t.Fatalf("main thread %q credential must fail closed", action)
-		}
-		if broker.last.Connector != "" {
-			t.Fatalf("main thread %q request must not reach broker: %+v", action, broker.last)
-		}
+	if n := len(gh.Calls()); n != asked {
+		t.Fatalf("a refused request reached GitHub: %v", gh.Calls()[asked:])
 	}
-	// Side explicit read action succeeds with ActionRead.
-	broker.last = grants.Request{}
-	if _, err := f.srv.HandleNodeFrame(sbIdentity, frame(node.CredentialRequestPayload{
-		Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: side.ID, Action: "read",
-	})); err != nil {
-		t.Fatalf("side thread read credential failed: %v", err)
-	}
-	if broker.last.Action != grants.ActionRead {
-		t.Fatalf("side thread read action = %s, want read", broker.last.Action)
+	// Side explicit read action succeeds, with a token that can only read.
+	tok, err := ask(side.ID, "read")
+	if err != nil || gh.Allowed(tok, "acme/widgets", githubstub.Read, "contents") != http.StatusOK || canPush(tok) {
+		t.Fatalf("side thread read credential: can push %v, %v", canPush(tok), err)
 	}
 
 	// 5. Moving parent off Cloud or archiving parent while a side thread holds the sandbox lease

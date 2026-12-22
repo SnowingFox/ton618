@@ -168,7 +168,7 @@ func (d *DB) PatchUserPreferences(ctx context.Context, userID string, patch User
 
 // DismissibleCards are the sidebar cards a person may close (TON-196). Other ids are dropped,
 // so the column never grows with arbitrary client input.
-var DismissibleCards = map[string]bool{"finish-setup": true, "magpie-guide": true}
+var DismissibleCards = map[string]bool{"finish-setup": true, "magpie-guide": true, "connect-github": true}
 
 // NormalizeDismissedCards keeps known card ids, once each, in a stable order.
 func NormalizeDismissedCards(ids []string) []string {

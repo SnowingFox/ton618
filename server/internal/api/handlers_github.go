@@ -12,7 +12,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/ghcli"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -22,13 +21,16 @@ import (
 var ghSlugRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // resolveHostLocalTarget returns a local target on the node a user request names (?nodeId=),
-// for running the caller's own `gh`. TON-114: the node must be one the caller may use (their
-// workspace; a personal device only its owner's). Without a node id: the server's default
-// node in local mode, and no node at all in jwt mode, never another tenant's daemon.
+// for running the caller's own `gh`. The computer must be their own: on a shared one gh is
+// somebody else's login (TON-371). Without a node id: the server's default node in local mode,
+// and no node at all in jwt mode, never another tenant's daemon (TON-114).
 func (s *Server) resolveHostLocalTarget(r *http.Request, nodeID string) (target.ExecutionTarget, error) {
 	rt, ok := s.resolveCallerNode(r, nodeID)
+	if ok && s.db != nil {
+		ok = s.personsOwnComputer(r.Context(), protocol.ExecutionTarget{NodeID: rt.Info().ID, Kind: protocol.TargetKindLocal}, s.requestGitPerson(r))
+	}
 	if !ok {
-		return nil, fmt.Errorf("no device is online; connect GitHub in Settings → Integrations → GitHub instead")
+		return nil, fmt.Errorf("no device is online; connect GitHub in Settings → Account → Integrations → GitHub instead")
 	}
 	return rt.Target(protocol.ExecutionTarget{
 		ID:   rt.Info().ID,
@@ -38,9 +40,10 @@ func (s *Server) resolveHostLocalTarget(r *http.Request, nodeID string) (target.
 
 // serverHostLocalTarget is the server's own host (the embedded local node) for a `gh`
 // fallback that no request names a node for. Local mode only: in jwt mode the host is the
-// operator's machine and any other node belongs to some tenant (TON-114 / TON-119).
-func (s *Server) serverHostLocalTarget() (target.ExecutionTarget, error) {
-	if s.cfg.AuthMode == "jwt" {
+// operator's machine and any other node belongs to some tenant (TON-114 / TON-119). Its login is
+// the server owner's, so it answers only for them.
+func (s *Server) serverHostLocalTarget(personID string) (target.ExecutionTarget, error) {
+	if s.cfg.AuthMode == "jwt" || (s.db != nil && personID != s.userID) {
 		return nil, fmt.Errorf("no host gh in multi-tenant mode")
 	}
 	rt, ok := s.resolveNodeRuntime("")
@@ -51,19 +54,12 @@ func (s *Server) serverHostLocalTarget() (target.ExecutionTarget, error) {
 }
 
 func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
-	// The GitHub App integration wins when the workspace linked an installation: repositories
-	// come from installation tokens, not a node's gh login.
-	if s.github != nil && s.db != nil && s.github.HasLiveInstallations(r.Context(), s.callerWorkspaceID(r)) {
-		st := protocol.GitHubStatus{Available: true, Installed: true, Authenticated: true, Source: "app"}
-		if conn, _ := s.github.UserConnectionStatus(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r)); conn != nil {
-			st.Login, st.Username = conn.Login, conn.Login
-		} else if rows, err := s.db.ListGitHubInstallations(r.Context(), s.callerWorkspaceID(r)); err == nil {
-			if accts := sortedInstallationAccounts(rows); len(accts) > 0 {
-				st.Login, st.Username = accts[0], accts[0]
-			}
+	// The caller's own connected account; else the gh login of a computer they may use.
+	if s.github != nil && s.db != nil {
+		if conn, _ := s.github.UserConnectionStatus(r.Context(), s.callerWorkspaceID(r), s.requestGitPerson(r)); conn != nil && !conn.Stale {
+			writeJSON(w, http.StatusOK, protocol.GitHubStatus{Available: true, Installed: true, Authenticated: true, Source: "app", Login: conn.Login, Username: conn.Login})
+			return
 		}
-		writeJSON(w, http.StatusOK, st)
-		return
 	}
 	hostTarget, err := s.resolveHostLocalTarget(r, r.URL.Query().Get("nodeId"))
 	if err != nil {
@@ -90,20 +86,22 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 		limit = 100
 	}
 
-	// Prefer the GitHub App integration (installation tokens, scoped to the caller's
-	// workspace); fall back to the node's gh CLI when the workspace linked no installation.
-	if repos, ok, err := s.integrationRepos(r); ok {
-		if err != nil {
+	// The caller's own account; the node's gh CLI while they haven't connected one.
+	if s.github != nil && s.db != nil {
+		repos, err := s.github.PersonalRepos(r.Context(), s.callerWorkspaceID(r), s.requestGitPerson(r), 0)
+		if err == nil {
+			list := filterIntegrationRepos(repos, q, limit)
+			out := make([]protocol.GitHubRepo, 0, len(list))
+			for _, repo := range list {
+				out = append(out, repo.GitHubRepo)
+			}
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
+		if !errors.Is(err, githubapp.ErrNoUserToken) && !errors.Is(err, githubapp.ErrReauthorize) && !errors.Is(err, githubapp.ErrNotConfigured) {
 			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
 			return
 		}
-		list := filterIntegrationRepos(repos, q, limit)
-		out := make([]protocol.GitHubRepo, 0, len(list))
-		for _, repo := range list {
-			out = append(out, repo.GitHubRepo)
-		}
-		writeJSON(w, http.StatusOK, out)
-		return
 	}
 
 	hostTarget, err := s.resolveHostLocalTarget(r, r.URL.Query().Get("nodeId"))
@@ -212,22 +210,25 @@ func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// A repository a linked installation covers: list branches with an installation token.
-	if s.github != nil && s.db != nil && s.github.HasLiveInstallations(r.Context(), s.callerWorkspaceID(r)) {
-		def, branches, err := s.github.RepoBranches(r.Context(), s.callerWorkspaceID(r), owner+"/"+repo)
-		if err == nil {
-			writeJSON(w, http.StatusOK, protocol.BranchList{Current: def, DefaultBranch: def, Branches: branches})
-			return
-		}
-		if !errors.Is(err, db.ErrNotFound) && !githubapp.IsStatus(err, http.StatusNotFound, http.StatusUnprocessableEntity) {
+	why := "Connect GitHub to list its branches."
+	if who, err := s.repoReader(r.Context(), s.callerWorkspaceID(r), s.requestGitPerson(r), owner+"/"+repo); err == nil {
+		def, branches, err := who.RepoBranches(r.Context())
+		if err != nil {
 			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
 			return
 		}
+		writeJSON(w, http.StatusOK, protocol.BranchList{Current: def, DefaultBranch: def, Branches: branches})
+		return
+	} else if !errors.Is(err, errNoRepoAccess) {
+		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+		return
+	} else if _, help, ok := strings.Cut(err.Error(), ": "); ok {
+		why = help
 	}
 
 	hostTarget, err := s.resolveHostLocalTarget(r, r.URL.Query().Get("nodeId"))
 	if err != nil {
-		writeError(w, http.StatusConflict, "github_app_missing", "Add "+owner+"/"+repo+" to the ton618 GitHub App to list its branches.")
+		writeError(w, http.StatusConflict, "github_app_missing", why)
 		return
 	}
 

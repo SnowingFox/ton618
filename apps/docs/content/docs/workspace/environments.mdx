@@ -16,10 +16,20 @@ An **environment** tells cloud machines how to get a project ready to work: whic
 | **Repositories** | Cloned under `/workspace`, each with a branch, a path and two scripts: `initialize` runs once on a fresh clone, `refresh` runs when a restored checkout moves to a newer commit. |
 | **Startup tasks** | Run in order on every boot, each in its own terminal. A task with a port is ready once the port listens; others when they exit 0. |
 | **Commands** | Named actions you or the agent launch on demand: test, typecheck, a database reset. They never run on their own. |
-| **Environment variables** | Non-secret `KEY=value` lines loaded into setup scripts, startup tasks and the agent's shell. `TON618_*` keys are reserved. |
+| **Environment variables** | Non-secret `KEY=value` lines for setup scripts, startup tasks and the agent, in Cloud and on [your own computers](#variables-on-your-own-computers). `TON618_*` keys are reserved. |
 | **Snapshots** | Prebuild a machine image so new machines boot ready (below). |
 
 Saving creates a new **version** with an optional note.
+
+## Variables on your own computers
+
+On devices, SSH hosts and the computer the server runs on, the agent of a project's thread gets the project's variables too. They are set for the agent's process only, and ton618 writes them to no file there. Generated titles and summaries don't get them.
+
+Names known to change how programs start or load code are left out there: `PATH`, `HOME`, `NODE_OPTIONS`, `LD_*`, `DYLD_*`, `GIT_*`, proxy settings, and names ending in `_OPTIONS`, `_COMMAND` or `_CONFIG_PATH`, among others. The agent is told which names it doesn't have. If you need one, set it on that computer yourself.
+
+This is a safety net, not a guarantee. Whoever may edit a project can influence what its agents run on your computer, just as with the repository's code.
+
+When ton618 can't read a project's variables, the turn stops before the agent starts, and you can retry it.
 
 ## setup.json
 

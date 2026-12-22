@@ -28,8 +28,6 @@ type GitHubTargetResolver func(ctx context.Context) (target.ExecutionTarget, str
 // memory).
 type GitHubConnector struct {
 	resolve GitHubTargetResolver
-	// app mints from the platform GitHub App (installation and user tokens); nil = gh_cli only.
-	app GitHubAppTokens
 }
 
 var (
@@ -133,39 +131,7 @@ func (c *GitHubConnector) LookupUserID(ctx context.Context, login string) (int64
 
 // Mint returns the gh token of acct as an HTTPS git credential (username x-access-token).
 // The token's own scopes bound what it can do; grants decided whether it may be handed out.
-//
-// With the platform GitHub App set (SetGitHubApp) and no grant bound to a specific account,
-// the app sources come first in PlanGitHubSourcesFor order: the thread creator's own token for
-// writes (a machine's git push takes the repo-scoped installation token first), an installation token scoped to the one repository for reads, and the gh login last.
 func (c *GitHubConnector) Mint(ctx context.Context, acct Account, resource string, action Action) (Credential, error) {
-	mr, ok := mintRequestFrom(ctx)
-	switch {
-	case ok && mr.bound && acct.Source == SourceGitHubApp:
-		return c.mintBoundApp(ctx, acct, resource, action)
-	case ok && mr.bound && acct.Source == SourceGitHubUser:
-		cred, source, handled, err := c.mintFromApp(ctx, mr.req.WorkspaceID,
-			GitHubSourcePlan{Sources: []string{SourceGitHubUser}, UserID: metaString(acct.Metadata, "userId")}, resource, action)
-		if !handled {
-			if err == nil {
-				err = fmt.Errorf("%w: the granted GitHub sign-in of %s is not usable; sign in again", ErrNoAccount, acct.AccountLabel)
-			}
-			return Credential{}, err
-		}
-		cred.AccountID, cred.Source = acct.ID, source
-		return cred, nil
-	case ok && !mr.bound:
-		cred, source, handled, err := c.mintFromApp(ctx, mr.req.WorkspaceID, PlanGitHubSourcesFor(mr.req), resource, action)
-		if handled {
-			cred.AccountID, cred.Source = acct.ID, source
-			return cred, nil
-		}
-		if acct.Source != SourceGHCLI {
-			if err != nil {
-				return Credential{}, err
-			}
-			return Credential{}, fmt.Errorf("%w: no GitHub App installation or sign-in covers %s, and the host has no gh login", ErrNoAccount, resource)
-		}
-	}
 	if acct.Source != SourceGHCLI {
 		return Credential{}, fmt.Errorf("github account %s has source %q; only gh_cli accounts can mint", acct.AccountLabel, acct.Source)
 	}
@@ -185,23 +151,6 @@ func (c *GitHubConnector) Mint(ctx context.Context, acct Account, resource strin
 		return Credential{}, err
 	}
 	return Credential{Username: "x-access-token", Secret: token, AccountID: acct.ID}, nil
-}
-
-// mintBoundApp mints from the installation a grant bound (account app:<login>).
-func (c *GitHubConnector) mintBoundApp(ctx context.Context, acct Account, resource string, action Action) (Credential, error) {
-	if c.app == nil {
-		return Credential{}, fmt.Errorf("%w: the GitHub App is not configured", ErrNoAccount)
-	}
-	mr, _ := mintRequestFrom(ctx)
-	secret, exp, inst, err := c.app.RepoToken(ctx, mr.req.WorkspaceID, strings.TrimPrefix(resource, "repo:"), action == ActionWrite || action == ActionAdmin)
-	if err != nil {
-		return Credential{}, err
-	}
-	cred := Credential{Username: "x-access-token", Secret: secret, AccountID: acct.ID, Source: fmt.Sprintf("%s:%d", SourceGitHubApp, inst)}
-	if !exp.IsZero() {
-		cred.ExpiresAt = &exp
-	}
-	return cred, nil
 }
 
 var (

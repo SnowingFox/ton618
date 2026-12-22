@@ -270,7 +270,7 @@ func TestInterruptedBuildSettlesItsSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.store.QueueCloudSnapshotBuild(ctx, row.ID, "", protocol.CloudTriggerManual); err != nil {
+	if _, _, err := e.store.QueueCloudSnapshotBuild(ctx, row.ID, "", protocol.CloudTriggerManual, ""); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := e.store.StartCloudSnapshotBuild(ctx, row.ID, "", time.Now().Add(-time.Hour)); err != nil || !ok {

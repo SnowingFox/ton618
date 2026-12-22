@@ -2,84 +2,18 @@ package grants
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
-	"time"
 )
 
-// Account sources the GitHub connector mints from, besides SourceGHCLI.
+// Account sources besides SourceGHCLI. They are listed, never minted from: a person's own token
+// is handed out by the API server's gitAccessFor (TON-371).
 const (
-	// SourceGitHubApp: installation tokens of the platform GitHub App, scoped to one repo.
-	SourceGitHubApp = "github_app"
-	// SourceGitHubUser: a signed-in user's user-to-server token (pushes attributed to them).
+	SourceGitHubApp  = "github_app"
 	SourceGitHubUser = "github_user"
 )
 
-// GitHubAppTokens is the platform GitHub App as the connector needs it (githubapp.Platform
-// satisfies it through an adapter in package githubapp). Every method returns ErrNoAccount
-// (wrapped) when it has nothing for the request, so the connector falls back.
-type GitHubAppTokens interface {
-	// RepoToken mints an installation token limited to one repository ("owner/name"),
-	// read-only unless write. ErrNoAccount when no installation covers the repository.
-	RepoToken(ctx context.Context, workspaceID, ownerRepo string, write bool) (secret string, expiresAt time.Time, installationID int64, err error)
-	// UserToken returns a signed-in user's (refreshed) access token and GitHub identity.
-	// ErrNoAccount when the user never signed in or must sign in again.
-	UserToken(ctx context.Context, workspaceID, userID string) (secret string, expiresAt time.Time, githubID int64, login string, err error)
-}
-
-// SetGitHubApp lets the GitHub connector mint from the platform app: installation tokens
-// (github_app) for reads and the thread creator's token (github_user) for writes, with the
-// host's gh login (gh_cli) as the fallback. nil disables both app sources.
-func (c *GitHubConnector) SetGitHubApp(app GitHubAppTokens) { c.app = app }
-
-// GitHubSourcePlan is the order the GitHub connector tries sources in for one request.
-type GitHubSourcePlan struct {
-	Sources []string // SourceGitHubUser, SourceGitHubApp, SourceGHCLI
-	UserID  string   // the creating user (github_user)
-}
-
-// PlanGitHubSources picks the credential source order:
-//   - write: the thread creator's own token first, so pushes and PRs are attributed to them;
-//     then the app installation; then the host gh login.
-//   - read (clone, fetch, gh api reads): the app installation (narrowest: one repo, read-only
-//     permissions), then the creator's token, then the host gh login.
-//
-// A grant bound to a specific account short-circuits this (pickAccount keeps it).
-func PlanGitHubSources(action Action, principals []PrincipalRef) GitHubSourcePlan {
-	plan := GitHubSourcePlan{UserID: creatorUser(principals)}
-	write := action == ActionWrite || action == ActionAdmin
-	switch {
-	case write && plan.UserID != "":
-		plan.Sources = []string{SourceGitHubUser, SourceGitHubApp, SourceGHCLI}
-	case write:
-		plan.Sources = []string{SourceGitHubApp, SourceGHCLI}
-	case plan.UserID != "":
-		plan.Sources = []string{SourceGitHubApp, SourceGitHubUser, SourceGHCLI}
-	default:
-		plan.Sources = []string{SourceGitHubApp, SourceGHCLI}
-	}
-	return plan
-}
-
 // PurposeGitCredential is a git credential helper request from a machine (clone, fetch, push).
 const PurposeGitCredential = "git-credential"
-
-// PlanGitHubSourcesFor is PlanGitHubSources for a whole request: a machine's git credential
-// (clone, fetch, push) prefers the installation token scoped to the one repository even for a
-// push (TON-74: least privilege; the commits still carry the creator's identity through the
-// git identity, and pull requests are opened server-side with the creator's own sign-in).
-// The user's token, which reaches every repository they can, is the fallback.
-func PlanGitHubSourcesFor(req Request) GitHubSourcePlan {
-	plan := PlanGitHubSources(req.Action, req.Principals)
-	if req.Purpose != PurposeGitCredential {
-		return plan
-	}
-	if plan.UserID != "" {
-		plan.Sources = []string{SourceGitHubApp, SourceGitHubUser, SourceGHCLI}
-	}
-	return plan
-}
 
 // creatorUser is the most specific user principal (a thread's creator comes before a
 // machine owner after ExpandPrincipals).
@@ -90,55 +24,6 @@ func creatorUser(principals []PrincipalRef) string {
 		}
 	}
 	return ""
-}
-
-// mintFromApp tries the app sources of plan in order, stopping at the first gh_cli entry.
-// handled=false means the caller should mint from the gh_cli account it was given.
-func (c *GitHubConnector) mintFromApp(ctx context.Context, workspaceID string, plan GitHubSourcePlan, resource string, action Action) (Credential, string, bool, error) {
-	if c.app == nil {
-		return Credential{}, "", false, nil
-	}
-	ownerRepo := strings.TrimPrefix(resource, "repo:")
-	write := action == ActionWrite || action == ActionAdmin
-	var lastErr error
-	for _, src := range plan.Sources {
-		switch src {
-		case SourceGHCLI:
-			return Credential{}, "", false, lastErr
-		case SourceGitHubUser:
-			if plan.UserID == "" {
-				continue
-			}
-			secret, exp, _, login, err := c.app.UserToken(ctx, workspaceID, plan.UserID)
-			if errors.Is(err, ErrNoAccount) {
-				continue
-			}
-			if err != nil {
-				lastErr = err
-				continue
-			}
-			cred := Credential{Username: "x-access-token", Secret: secret}
-			if !exp.IsZero() {
-				cred.ExpiresAt = &exp
-			}
-			return cred, SourceGitHubUser + ":" + login, true, nil
-		case SourceGitHubApp:
-			secret, exp, inst, err := c.app.RepoToken(ctx, workspaceID, ownerRepo, write)
-			if errors.Is(err, ErrNoAccount) {
-				continue
-			}
-			if err != nil {
-				lastErr = err
-				continue
-			}
-			cred := Credential{Username: "x-access-token", Secret: secret}
-			if !exp.IsZero() {
-				cred.ExpiresAt = &exp
-			}
-			return cred, fmt.Sprintf("%s:%d", SourceGitHubApp, inst), true, nil
-		}
-	}
-	return Credential{}, "", false, lastErr
 }
 
 // --- git commit identity ---
@@ -286,26 +171,7 @@ type AccountOrderer interface {
 	OrderAccounts(accts []Account)
 }
 
-type mintRequestKey struct{}
-
-type mintRequest struct {
-	req   Request
-	bound bool
-}
-
-// withMintRequest gives Connector.Mint the decided request (principals expanded) and whether
-// a grant bound the account.
-func withMintRequest(ctx context.Context, req Request, bound bool) context.Context {
-	return context.WithValue(ctx, mintRequestKey{}, mintRequest{req: req, bound: bound})
-}
-
-func mintRequestFrom(ctx context.Context) (mintRequest, bool) {
-	m, ok := ctx.Value(mintRequestKey{}).(mintRequest)
-	return m, ok
-}
-
-// OrderAccounts puts gh_cli logins first: app and user accounts are reached through the plan
-// (mintFromApp), and the gh_cli account is the fallback the broker hands Mint.
+// OrderAccounts puts gh_cli logins first: they are the only ones Mint can use.
 func (c *GitHubConnector) OrderAccounts(accts []Account) {
 	rank := func(a Account) int {
 		switch a.Source {

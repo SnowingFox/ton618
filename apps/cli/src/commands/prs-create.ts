@@ -13,7 +13,7 @@ import {
   originRemoteUrl,
   originRepoSlug,
 } from './prs-githost';
-import { appOnlyMessage, gitIdentityMode, hostFallbackAllowed } from './prs-identity';
+import { hostFallbackAllowed, noAccessMessage } from './prs-identity';
 import { trackLayer } from './prs-layers';
 import { resolveStackOnBase, type PRsCommandOptions } from './prs-scope';
 
@@ -77,8 +77,8 @@ export const runCreatePRCommand = async (
   }
 
   if (needsPush) {
-    // In an App-identity turn (TON-348) the environment already routes this repository's push
-    // through `ton git-credential` (a short-lived App token for it only).
+    // On a computer that isn't the person's own, the turn's environment already sends this push
+    // through `ton git-credential` (their access, for this repository only).
     const pushRes = await runtime.runGit(
       ['push', '-u', 'origin', 'HEAD'],
       runtime.cwd
@@ -91,18 +91,17 @@ export const runCreatePRCommand = async (
   }
 
   const body = optString(options.body) ?? '';
-  // Cloud-first (TON-74): the server opens the PR through the ton618 GitHub App, so no gh login
-  // is needed. A repository the app doesn't cover falls back to the local gh CLI, except in a
-  // turn whose workspace pushes as the App (TON-348), which never uses the host's gh login.
+  // The server opens the PR with the person's connected GitHub account, so no gh login is needed.
+  // Without that access, gh steps in on their own computer only.
   let prUrl: string | undefined;
-  let via = 'app';
+  let via = 'user';
+  let refusal = '';
   const head = await currentBranchOf(runtime);
   const originUrl = await originRemoteUrl(runtime);
   const repoSlug = await originRepoSlug(runtime);
   const threadId = runtime.env.TON618_THREAD_ID?.trim() || undefined;
   const isNonGitHubOrigin = Boolean(originUrl && !repoSlug);
-  const appOnly = gitIdentityMode(runtime) === 'app';
-  let fallbackToGh = !isNonGitHubOrigin && !appOnly && (!head || (!repoSlug && !threadId));
+  let fallbackToGh = !isNonGitHubOrigin && hostFallbackAllowed(runtime) && (!head || (!repoSlug && !threadId));
   if (isNonGitHubOrigin) {
     ({ prUrl, via } = await createNonGitHubChangeRequest(client, {
       repoUrl: originUrl!, threadId, head, title, body, draft: options.draft === true,
@@ -129,7 +128,8 @@ export const runCreatePRCommand = async (
         prUrl = details.pullRequest.htmlUrl;
         via = 'existing';
       } else if (code === 'github_app_missing' || code === 'not_found' || code === 'http_404' || code === 'validation_error') {
-        if (!hostFallbackAllowed(runtime, err)) throw new SilentError(appOnlyMessage(err));
+        if (!hostFallbackAllowed(runtime, err)) throw new SilentError(noAccessMessage(err));
+        refusal = (err as Error).message;
         fallbackToGh = true;
       } else {
         throw new SilentError(`Creating the pull request failed: ${(err as Error).message}`);
@@ -147,8 +147,8 @@ export const runCreatePRCommand = async (
     const ghRes = await runtime.runGh(ghArgs, runtime.cwd);
     if (ghRes.exitCode !== 0) {
       throw new SilentError(
-        `The ton618 GitHub App doesn't cover this repository and gh pr create failed: ${ghRes.stderr.trim() || ghRes.stdout.trim() || `exit ${ghRes.exitCode}`}\n` +
-          'Add the repository to the app in Settings → Integrations → GitHub (or sign in to gh on this machine).'
+        `${refusal ? `${refusal}\n` : ''}gh pr create on this computer failed too: ${ghRes.stderr.trim() || ghRes.stdout.trim() || `exit ${ghRes.exitCode}`}\n` +
+          'Connect GitHub in Settings → Account → Integrations → GitHub, or sign in to gh on this computer.'
       );
     }
     prUrl = extractPRUrlFromGhOutput(ghRes.stdout);

@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
@@ -314,151 +313,9 @@ func (s *Server) isSideThreadRequest(ctx context.Context, workspaceID, threadID 
 	return strings.TrimSpace(th.ParentThreadID) != ""
 }
 
-// brokerCredential maps a git credential request from a machine onto the grants broker:
-// connector github, resource repo:<owner>/<name>, action write (git push), principals the
-// requesting thread (only one the server knows runs on this machine), the machine and the
-// workspace. Side threads are strictly read-only and never receive write/push credentials.
-func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialRequestPayload) (node.CredentialResultPayload, error) {
-	host := strings.ToLower(strings.TrimSpace(req.Host))
-	if host != "github.com" && host != "www.github.com" {
-		// TON-230: GitLab.com and self-hosted GitLab-compatible hosts use the project creator's
-		// sealed token, strictly pinned to the requesting sandbox/machine thread's project repo.
-		return s.brokerNonGitHubCredential(id, req)
-	}
-	if p := strings.TrimSpace(req.Protocol); p != "" && p != "https" {
-		return node.CredentialResultPayload{}, fmt.Errorf("unsupported protocol %q", req.Protocol)
-	}
-	repo := node.RepoFromCredentialPath(req.Path)
-	if repo == "" {
-		return node.CredentialResultPayload{}, fmt.Errorf("git credential request for %s has no repository path (set credential.useHttpPath)", req.Host)
-	}
-
-	workspaceID := id.WorkspaceID
-	if workspaceID == "" {
-		workspaceID = s.workspaceID
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	action := strings.ToLower(strings.TrimSpace(req.Action))
-	if action != string(grants.ActionRead) && action != string(grants.ActionWrite) {
-		return node.CredentialResultPayload{}, errors.New("unrecognized git operation action; credential requests must specify read or write")
-	}
-	var (
-		principals []grants.PrincipalRef
-		sideThread bool
-		resource   = "repo:" + repo
-	)
-	if id.Kind == "sandbox" {
-		scope, err := s.resolveSandboxCredentialScope(ctx, id, workspaceID, req.ThreadID, action, true)
-		if err != nil {
-			return node.CredentialResultPayload{}, err
-		}
-		reqRes, err := cleanGitHubCredentialRepo(req.Path)
-		if err != nil {
-			s.auditSandboxCredentialDenied(workspaceID, id, "invalid_repo_path", map[string]any{"host": host, "boundThreadId": scope.ownerThread.ID})
-			return node.CredentialResultPayload{}, fmt.Errorf("invalid git credential path for %s: %w", req.Host, err)
-		}
-		projRes, err := projectGitHubResource(scope.project.RepoURL)
-		if err != nil || !strings.EqualFold(reqRes, projRes) {
-			s.auditSandboxCredentialDenied(workspaceID, id, "repo_mismatch", map[string]any{
-				"host":          host,
-				"requested":     reqRes,
-				"boundThreadId": scope.ownerThread.ID,
-				"projectId":     scope.project.ID,
-			})
-			return node.CredentialResultPayload{}, fmt.Errorf("credential request for %s/%s does not match this thread's project repository", host, repo)
-		}
-		resource = reqRes
-		sideThread = scope.sideThread
-		// Always bind the DB-verified sandbox thread principal (never omit {Type: "thread"}).
-		principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalThread, ID: scope.ownerThread.ID})
-		principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalWorkspace, ID: workspaceID})
-	} else {
-		sideThread = s.isSideThreadRequest(ctx, workspaceID, req.ThreadID)
-		if sideThread && action != string(grants.ActionRead) {
-			return node.CredentialResultPayload{}, errors.New("side threads are read-only and cannot receive write credentials")
-		}
-		if t := s.credentialThread(ctx, id, workspaceID, req.ThreadID); t != "" {
-			principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalThread, ID: t})
-		} else if sideThread {
-			return node.CredentialResultPayload{}, errors.New("side thread does not belong to this node")
-		}
-		if id.MachineID != "" && id.Kind == "machine" {
-			principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalMachine, ID: id.MachineID})
-		}
-		principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalWorkspace, ID: workspaceID})
-	}
-
-	purpose := strings.TrimSpace(req.Purpose)
-	if purpose == "" {
-		purpose = grants.PurposeGitCredential
-	}
-	breq := grants.Request{
-		WorkspaceID: workspaceID,
-		Connector:   grants.ConnectorGitHub,
-		Resource:    resource,
-		Action:      grants.ActionWrite,
-		Principals:  principals,
-		Purpose:     purpose,
-	}
-	if sideThread || action == string(grants.ActionRead) {
-		breq.Action = grants.ActionRead
-	}
-	cred, err := s.grants.Credential(ctx, breq)
-	if err != nil {
-		return node.CredentialResultPayload{}, err
-	}
-	out := node.CredentialResultPayload{Username: cred.Username, Password: cred.Secret}
-	if out.Username == "" {
-		out.Username = "x-access-token"
-	}
-	if cred.ExpiresAt != nil {
-		out.ExpiresAt = cred.ExpiresAt.UTC().Format(time.RFC3339)
-	}
-	return out, nil
-}
-
 func parseFrameTime(ts string) time.Time {
 	if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(ts)); err == nil {
 		return t.UTC()
 	}
 	return time.Now().UTC()
-}
-
-// brokerGitIdentity answers node.git_identity: the GitHub account the machine's commits are
-// attributed to (the thread creator's sign-in, else the account the broker pushes with). No
-// identity is an empty answer with a reason, not an error: the daemon then leaves git alone.
-func (s *Server) brokerGitIdentity(id node.NodeIdentity, req node.GitIdentityRequestPayload) node.GitIdentityPayload {
-	workspaceID := id.WorkspaceID
-	if workspaceID == "" {
-		workspaceID = s.workspaceID
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	var principals []grants.PrincipalRef
-	if id.Kind == "sandbox" {
-		scope, err := s.resolveSandboxCredentialScope(ctx, id, workspaceID, req.ThreadID, "", false)
-		if err != nil {
-			return node.GitIdentityPayload{Reason: err.Error()}
-		}
-		principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalThread, ID: scope.ownerThread.ID})
-		principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalWorkspace, ID: workspaceID})
-	} else {
-		if t := s.credentialThread(ctx, id, workspaceID, req.ThreadID); t != "" {
-			principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalThread, ID: t})
-		}
-		if id.MachineID != "" {
-			principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalMachine, ID: id.MachineID})
-		}
-		principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalWorkspace, ID: workspaceID})
-	}
-	resource := ""
-	if repo := node.RepoFromCredentialPath(req.Repo); repo != "" {
-		resource = "repo:" + repo
-	}
-	ident, err := s.grants.Identity(ctx, grants.IdentityRequest{WorkspaceID: workspaceID, Principals: principals, Resource: resource})
-	if err != nil {
-		return node.GitIdentityPayload{Reason: err.Error()}
-	}
-	return node.GitIdentityPayload{Name: ident.Name, Email: ident.Email, Login: ident.Login, ID: ident.ID, Source: ident.Source}
 }

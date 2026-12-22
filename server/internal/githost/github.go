@@ -4,16 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
-	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 )
 
 // GitHubProvider adapts ton618's first-class GitHub App platform to the githost.Provider
-// interface. All GitHub App guarantees (single-repo scoped installation tokens, user sign-in
-// attribution for pull requests, short-lived expiry) stay intact.
+// interface: every call uses the acting person's own token, limited to the one repository.
 type GitHubProvider struct {
 	platform *githubapp.Platform
 }
@@ -34,36 +31,51 @@ func (g *GitHubProvider) ready(ctx context.Context) error {
 	return nil
 }
 
-func (g *GitHubProvider) GitCredentials(ctx context.Context, ref RepoRef, auth AuthContext) (GitCredential, error) {
+// person is the acting person limited to ref (nobody, for a public repository read without an account).
+func (g *GitHubProvider) person(ctx context.Context, ref RepoRef, auth AuthContext) (*githubapp.Person, error) {
 	if err := g.ready(ctx); err != nil {
+		return nil, err
+	}
+	who, err := g.platform.Person(ctx, auth.WorkspaceID, auth.ActingUserID)
+	if err == nil {
+		who = who.Only(ref.RepoPath, auth.Write)
+		err = who.Ready(ctx)
+	}
+	switch {
+	case err == nil:
+		return who, nil
+	case errors.Is(err, githubapp.ErrNoUserToken), errors.Is(err, githubapp.ErrReauthorize), errors.Is(err, githubapp.ErrRepoUnreachable):
+		if auth.AllowAnonymous && !auth.Write {
+			if a, aerr := g.platform.CheckRepoAccess(ctx, auth.WorkspaceID, auth.ActingUserID, ref.RepoPath); aerr == nil && a.State == githubapp.AccessPublicOnly {
+				return g.platform.Public(ref.RepoPath), nil
+			}
+		}
+		return nil, fmt.Errorf("%w: %v", ErrAuthRequired, err)
+	}
+	return nil, err
+}
+
+func (g *GitHubProvider) GitCredentials(ctx context.Context, ref RepoRef, auth AuthContext) (GitCredential, error) {
+	auth.AllowAnonymous = false
+	who, err := g.person(ctx, ref, auth)
+	if err != nil {
 		return GitCredential{}, err
 	}
-	tok, instID, err := g.platform.RepoToken(ctx, auth.WorkspaceID, ref.RepoPath, auth.Write)
+	tok, err := who.Credential(ctx, "")
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) || errors.Is(err, githubapp.ErrNotConfigured) {
-			return GitCredential{}, fmt.Errorf("%w: no GitHub App installation covers %s", ErrAuthRequired, ref.RepoPath)
-		}
 		return GitCredential{}, err
 	}
 	exp := tok.ExpiresAt
-	return GitCredential{
-		Username:  "x-access-token",
-		Secret:    tok.Value,
-		ExpiresAt: &exp,
-		Source:    "github_app:" + strconv.FormatInt(instID, 10),
-		HostKind:  HostGitHub,
-	}, nil
+	return GitCredential{Username: "x-access-token", Secret: tok.Value, ExpiresAt: &exp, Source: "user:" + who.Account().Login, HostKind: HostGitHub, UserID: auth.ActingUserID}, nil
 }
 
 func (g *GitHubProvider) RepoInfo(ctx context.Context, ref RepoRef, auth AuthContext) (RepoInfo, error) {
-	if err := g.ready(ctx); err != nil {
+	who, err := g.person(ctx, ref, auth)
+	if err != nil {
 		return RepoInfo{}, err
 	}
-	info, err := g.platform.RepoInfo(ctx, auth.WorkspaceID, ref.RepoPath)
+	info, err := who.RepoInfo(ctx)
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return RepoInfo{}, fmt.Errorf("%w: no GitHub App installation covers %s", ErrAuthRequired, ref.RepoPath)
-		}
 		return RepoInfo{}, err
 	}
 	outRef := ref
@@ -86,7 +98,8 @@ func (g *GitHubProvider) RepoInfo(ctx context.Context, ref RepoRef, auth AuthCon
 }
 
 func (g *GitHubProvider) ListChangeRequests(ctx context.Context, ref RepoRef, auth AuthContext, opts ListCROptions) ([]ChangeRequest, error) {
-	if err := g.ready(ctx); err != nil {
+	who, err := g.person(ctx, ref, auth)
+	if err != nil {
 		return nil, err
 	}
 	state := strings.ToLower(strings.TrimSpace(opts.State))
@@ -97,11 +110,8 @@ func (g *GitHubProvider) ListChangeRequests(ctx context.Context, ref RepoRef, au
 	if limit <= 0 {
 		limit = 40
 	}
-	raw, err := g.platform.RepoPulls(ctx, auth.WorkspaceID, ref.RepoPath, state, limit)
+	raw, err := who.RepoPulls(ctx, state, limit)
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return nil, fmt.Errorf("%w: no GitHub App installation covers %s", ErrAuthRequired, ref.RepoPath)
-		}
 		return nil, err
 	}
 	out := make([]ChangeRequest, 0, len(raw))
@@ -114,34 +124,13 @@ func (g *GitHubProvider) ListChangeRequests(ctx context.Context, ref RepoRef, au
 	return out, nil
 }
 
-func (g *GitHubProvider) writeToken(ctx context.Context, ref RepoRef, auth AuthContext) (token, source string, err error) {
-	if err := g.ready(ctx); err != nil {
-		return "", "", err
-	}
-	if _, err := g.platform.InstallationForRepo(ctx, auth.WorkspaceID, ref.RepoPath); err != nil {
-		if errors.Is(err, db.ErrNotFound) || errors.Is(err, githubapp.ErrNotConfigured) {
-			return "", "", fmt.Errorf("%w: no GitHub App installation covers %s", ErrAuthRequired, ref.RepoPath)
-		}
-		return "", "", err
-	}
-	if auth.ActingUserID != "" {
-		if tok, who, uerr := g.platform.UserAccessToken(ctx, auth.WorkspaceID, auth.ActingUserID); uerr == nil && tok.Value != "" {
-			return tok.Value, "user:" + who.Login, nil
-		}
-	}
-	tok, instID, err := g.platform.RepoToken(ctx, auth.WorkspaceID, ref.RepoPath, true)
-	if err != nil {
-		return "", "", err
-	}
-	return tok.Value, "app:" + strconv.FormatInt(instID, 10), nil
-}
-
 func (g *GitHubProvider) CreateChangeRequest(ctx context.Context, ref RepoRef, auth AuthContext, in CreateCRInput) (ChangeRequest, error) {
-	tok, _, err := g.writeToken(ctx, ref, auth)
+	auth.Write = true
+	who, err := g.person(ctx, ref, auth)
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	pr, err := g.platform.CreatePull(ctx, tok, ref.RepoPath, githubapp.CreatePullInput{
+	pr, err := who.CreatePull(ctx, githubapp.CreatePullInput{
 		Head: in.Head, Base: in.Base, Title: in.Title, Body: in.Body, Draft: in.Draft,
 	})
 	if err != nil {
@@ -155,19 +144,21 @@ func (g *GitHubProvider) CreateChangeRequest(ctx context.Context, ref RepoRef, a
 }
 
 func (g *GitHubProvider) MergeChangeRequest(ctx context.Context, ref RepoRef, auth AuthContext, number int, method string) (string, error) {
-	tok, _, err := g.writeToken(ctx, ref, auth)
+	auth.Write = true
+	who, err := g.person(ctx, ref, auth)
 	if err != nil {
 		return "", err
 	}
-	return g.platform.MergePull(ctx, tok, ref.RepoPath, number, method)
+	return who.MergePull(ctx, number, method)
 }
 
 func (g *GitHubProvider) UpdateChangeRequestBase(ctx context.Context, ref RepoRef, auth AuthContext, number int, baseRef string) (ChangeRequest, error) {
-	tok, _, err := g.writeToken(ctx, ref, auth)
+	auth.Write = true
+	who, err := g.person(ctx, ref, auth)
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	pr, err := g.platform.UpdatePullBase(ctx, tok, ref.RepoPath, number, baseRef)
+	pr, err := who.UpdatePullBase(ctx, number, baseRef)
 	if err != nil {
 		return ChangeRequest{}, err
 	}

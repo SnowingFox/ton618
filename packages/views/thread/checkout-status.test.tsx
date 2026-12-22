@@ -12,6 +12,7 @@ import {
   formatSettledSetupDuration,
   formatSetupStepDetail,
   resolveSetupAnchor,
+  checkoutFixFor,
   setupEnvironmentView,
   setupStepPhrase,
   splitSetupError,
@@ -201,6 +202,13 @@ describe("setupEnvironmentView", () => {
     expect(setupEnvironmentView({ ...err, fix: "add_repo_access" })?.fix?.label).toBe(
       "Add repository access",
     );
+    expect(setupEnvironmentView({ ...err, fix: "connect_gitlab" })?.fix?.label).toBe("Connect GitLab");
+    expect(setupEnvironmentView({ ...err, fix: "install_github_app" })?.fix?.label).toBe("Install the GitHub App");
+    // A Git account is its owner's to connect: another member gets Retry (TON-371).
+    const adas = setupEnvironmentView({ ...err, fix: "connect_github", fixUserId: "ada" })!.fix!;
+    expect(checkoutFixFor(adas, "ada")).toEqual({ kind: "connect_github", label: "Connect GitHub" });
+    expect(checkoutFixFor(adas, "bob")).toEqual({ kind: "retry", label: "Retry" });
+    expect(checkoutFixFor(adas, undefined).kind).toBe("connect_github"); // a server without sign-in
     expect(setupEnvironmentView({ phase: "error", repo: "acme/web" })?.error).toBe(
       "Couldn't clone acme/web",
     );

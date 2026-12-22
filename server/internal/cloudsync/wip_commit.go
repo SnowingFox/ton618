@@ -92,7 +92,11 @@ func (p BranchPush) commit(ctx context.Context, work uncommittedWork, message st
 	if work.stagedOnly {
 		two = "1"
 	}
-	res, err := p.run(ctx, "was="+work.head+" read="+work.read+" staged="+shQuote(work.staged)+" all="+shQuote(work.all)+" two="+two+
+	name, email := p.AuthorName, p.AuthorEmail
+	if name == "" || email == "" {
+		name, email = "ton618", "noreply@ton618.dev"
+	}
+	res, err := p.run(ctx, "name="+shQuote(name)+" email="+shQuote(email)+" was="+work.head+" read="+work.read+" staged="+shQuote(work.staged)+" all="+shQuote(work.all)+" two="+two+
 		" message="+shQuote(message)+"\n"+commitScript, nil)
 	return strings.TrimSpace(res) == "committed", err
 }
@@ -132,7 +136,10 @@ fi
 // cancel waits, because a lock left behind would block the person's next git command.
 const commitScript = `changed() { echo "$1 during the save" >&2; exit 5; }
 if [ "${sha:-none}" != "$was" ]; then changed "the branch moved"; fi
-commit() { git -c user.name=ton618 -c user.email=noreply@ton618.dev commit-tree "$@" -m "$message"; }
+commit() {
+  GIT_AUTHOR_NAME="$name" GIT_AUTHOR_EMAIL="$email" GIT_COMMITTER_NAME="$name" GIT_COMMITTER_EMAIL="$email" \
+    git commit-tree "$@" -m "$message"
+}
 merging=$(git rev-parse --git-path MERGE_HEAD)
 new=$sha
 : > "$tmp/paths"

@@ -7,8 +7,8 @@ icon: Lock
 ## Stored credentials and runtime access [#credentials-stay-on-the-control-plane]
 
 - **Model provider keys** stay on the server. Agents call the [gateway](/docs/get-started/models#the-gateway) with a turn token. The gateway attaches the key.
-- **GitHub** credentials can reach `git` and `gh` in Cloud after the server checks access. A GitHub App installation token can be limited to one repository. An authorized user credential may have broader permissions.
-- **GitLab and self-hosted Git** tokens are encrypted on the server per user and host. A token enabled for Cloud can be passed to the sandbox with its original permissions. Review [Git host tokens](/docs/workspace/projects#git-host-tokens) before granting access.
+- **GitHub** access is personal. `git` and `gh` in Cloud and on shared computers get a short-lived token of the person the turn works for, limited to the project’s repository. It is never stored there.
+- **GitLab and self-hosted Git** tokens are encrypted on the server per user and host. Only its owner’s work uses it. If they enable it for Cloud and shared computers, it can be passed there with its original permissions. Review [Git host tokens](/docs/workspace/projects#git-host-tokens) before granting access.
 
 ## Local owner and the local secret
 
@@ -25,7 +25,7 @@ Cloud machine daemons connect to a **separate listener** (`TON618_MACHINE_ADDR`,
 
 ## Credential broker and grants
 
-Connector accounts (for example the workspace's GitHub account) hold credentials; **grants** say who may use them on which resource.
+**Grants** say which principals may use which resource. For GitHub they only narrow: they never give someone access their own GitHub account doesn't have.
 
 | Part | Values |
 | --- | --- |
@@ -33,7 +33,7 @@ Connector accounts (for example the workspace's GitHub account) hold credentials
 | Resource | e.g. `repo:owner/name` |
 | Actions | `read`, `write`, `admin` |
 
-For a GitHub request from a Cloud sandbox, the server checks the thread’s project repository, the requested action and the applicable grants. The broker can then supply the [appropriate credential](/docs/integrations/github#credentials-for-git-on-machines) to the requesting tool. A side thread can only request read access.
+For a GitHub request from a Cloud sandbox, the server checks the thread’s project repository, the requested action and the applicable grants. The broker then supplies [the acting person’s own access](/docs/integrations/github#credentials-for-git-on-machines) to the requesting tool. A side thread can only request read access.
 
 ```bash
 ton grants connectors                      # connectors, resource syntax, accounts

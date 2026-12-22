@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -121,6 +122,8 @@ type checkoutEntry struct {
 	path string
 	err  error
 	at   time.Time
+	// person: whose access a failed attempt used. It says nothing about anyone else.
+	person string
 }
 
 // projectCheckouts caches, per (target connection, project, repository), where the project is
@@ -169,73 +172,6 @@ type CheckoutStore interface {
 	SetThreadCheckoutStatus(ctx context.Context, threadID string, st *protocol.ThreadCheckoutStatus) error
 }
 
-// CloneAuth is what a git host provider can do for one clone: a short-lived or per-user read
-// credential (Username + Token, plus canonical HTTPS CloneURL when authenticating an SSH remote),
-// or why not.
-type CloneAuth struct {
-	Username string
-	Token    string
-	// CloneURL, when set alongside Token, overrides an SSH project.RepoURL with its canonical
-	// HTTPS URL so git's HTTPS credential helper is actually invoked.
-	CloneURL string
-	// State: "ok" (Token set), "not_connected" (no App installation or saved host token),
-	// "no_access" (installed, but this repository isn't covered), "" (not covered / plain git).
-	State string
-}
-
-// CloneTokenSource returns credentials for cloning repoURL in workspaceID.
-type CloneTokenSource func(ctx context.Context, workspaceID, repoURL string) CloneAuth
-
-// ProjectCloneTokenSource returns credentials for cloning a project's repository (carrying the
-// project creator ID so GitLab / self-hosted hosts can resolve the project creator's sealed token).
-type ProjectCloneTokenSource func(ctx context.Context, workspaceID string, project protocol.Project) CloneAuth
-
-// SetCloneTokenSource wires the GitHub App token broker used for clones (private repos on a
-// device that has no git login of its own).
-func (c *Coordinator) SetCloneTokenSource(fn CloneTokenSource) {
-	c.cfgMu.Lock()
-	c.cloneTokens = fn
-	c.cfgMu.Unlock()
-}
-
-// SetProjectCloneTokenSource wires a project-aware clone credential resolver (GitHub App +
-// GitLab/self-hosted project-creator tokens).
-func (c *Coordinator) SetProjectCloneTokenSource(fn ProjectCloneTokenSource) {
-	c.cfgMu.Lock()
-	c.projectCloneTokens = fn
-	c.cfgMu.Unlock()
-}
-
-func (c *Coordinator) cloneAuth(ctx context.Context, workspaceID, repoURL string) CloneAuth {
-	c.cfgMu.RLock()
-	fn := c.cloneTokens
-	c.cfgMu.RUnlock()
-	if fn == nil {
-		return CloneAuth{}
-	}
-	actx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	return fn(actx, workspaceID, repoURL)
-}
-
-func (c *Coordinator) cloneAuthForProject(ctx context.Context, workspaceID string, project protocol.Project) CloneAuth {
-	c.cfgMu.RLock()
-	pfn := c.projectCloneTokens
-	fn := c.cloneTokens
-	c.cfgMu.RUnlock()
-	if pfn != nil {
-		actx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		return pfn(actx, workspaceID, project)
-	}
-	if fn == nil {
-		return CloneAuth{}
-	}
-	actx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	return fn(actx, workspaceID, project.RepoURL)
-}
-
 // checkoutProgress receives checkout steps: phase is cloning or preparing; pct is git's own
 // progress when it reports one.
 type checkoutProgress func(phase, step string, pct *int)
@@ -253,9 +189,10 @@ type checkoutOptions struct {
 	device bool
 	// recorded is a path recorded for this project on this target earlier ("" if none).
 	recorded string
-	username string
-	token    string
-	cloneURL string
+	// access is the person's credential for this clone or fetch.
+	access GitAccess
+	// renew asks for access again when the Git host refused its token (nil = never).
+	renew    renewGitAccess
 	progress checkoutProgress
 	// retry: a clone or fetch that fails on a transient network error is tried once more after
 	// checkoutRetryBackoff (sandboxes: injection and prebuild, TON-212).
@@ -305,9 +242,15 @@ func (c *Coordinator) ensureProjectCheckoutResult(ctx context.Context, execTarge
 	if execTarget == nil || repoURL == "" {
 		return checkoutResult{}, errors.New("project has no repository to check out")
 	}
+	// Before a checkout is reused as well: another member may have made it (TON-371).
+	access, err := c.requireGitAccess(ctx, workspaceID, tgtCfg, project, GitAccess{})
+	if err != nil {
+		return checkoutResult{}, err
+	}
+	person := gitperson.From(ctx)
 	key := checkoutKey(tgtCfg.ID, c.nodeEpoch(tgtCfg.NodeID), project)
 	useCached := func(e checkoutEntry) bool {
-		return e.err == nil || (backoff && time.Since(e.at) < checkoutRetryAfter)
+		return e.err == nil || (backoff && e.person == person && time.Since(e.at) < checkoutRetryAfter)
 	}
 	if e, ok := c.checkouts.get(key); ok && useCached(e) {
 		return checkoutResult{path: e.path}, e.err
@@ -318,23 +261,30 @@ func (c *Coordinator) ensureProjectCheckoutResult(ctx context.Context, execTarge
 		return checkoutResult{path: e.path}, e.err
 	}
 
+	renew := func(ctx context.Context, after GitAccess) (GitAccess, error) {
+		return c.requireGitAccess(ctx, workspaceID, tgtCfg, project, after)
+	}
+	if access.OwnComputer {
+		// Their connected account helps a computer without a git login; without it theirs applies.
+		renew = func(ctx context.Context, after GitAccess) (GitAccess, error) {
+			return c.gitAccess(ctx, workspaceID, tgtCfg, project, true, after)
+		}
+		if a, err := renew(ctx, GitAccess{}); err == nil {
+			access = a
+		}
+	}
 	device := !remoteTarget(tgtCfg)
 	store, _ := c.store.(CheckoutStore)
-	opts := checkoutOptions{device: device, progress: progress, retry: isCloudTarget(tgtCfg)}
+	opts := checkoutOptions{device: device, access: access, renew: renew, progress: progress, retry: isCloudTarget(tgtCfg)}
 	if device && store != nil {
 		if p, _, err := store.GetProjectCheckoutPath(ctx, project.ID, tgtCfg.ID); err == nil {
 			opts.recorded = p
 		}
 	}
-	if auth := c.cloneAuthForProject(ctx, firstNonEmptyStr(workspaceID, project.WorkspaceID), project); auth.Token != "" {
-		opts.username = auth.Username
-		opts.token = auth.Token
-		opts.cloneURL = auth.CloneURL
-	}
 
 	res, err := ensureProjectCheckout(ctx, execTarget, project, opts)
 	if ctx.Err() == nil || err == nil { // a cancelled turn says nothing about the target
-		c.checkouts.put(key, checkoutEntry{path: res.path, err: err, at: time.Now()})
+		c.checkouts.put(key, checkoutEntry{path: res.path, err: err, at: time.Now(), person: person})
 	}
 	who := firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID)
 	if err != nil {
@@ -447,7 +397,10 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 		if pr.state == "present" && sameRepoURL(pr.origin, repoURL) {
 			opts.progress.report(protocol.CheckoutPhasePreparing, "Fetching", nil)
 			path := firstNonEmptyStr(pr.path, pr.dest)
-			retried := fetchCheckout(ctx, tgt, path, opts.retry, opts.progress)
+			retried, denied := fetchCheckout(ctx, tgt, path, repoURL, opts)
+			if denied != nil {
+				return checkoutResult{retried: retried}, denied
+			}
 			return checkoutResult{path: path, legacy: pr.kind == candLegacy, retried: retried}, nil
 		}
 	}
@@ -479,11 +432,14 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 		return checkoutResult{}, &checkoutOccupiedError{strings.Join(reasons, "; ")}
 	}
 	opts.progress.report(protocol.CheckoutPhaseCloning, "", nil)
-	effectiveURL := repoURL
-	if opts.token != "" && strings.TrimSpace(opts.cloneURL) != "" {
-		effectiveURL = strings.TrimSpace(opts.cloneURL)
-	}
-	path, retried, err := cloneCheckout(ctx, tgt, effectiveURL, dest, strings.TrimSpace(project.DefaultBranch), opts.username, opts.token, opts.progress, opts.retry)
+	path, retried := "", false
+	err = WithGitToken(ctx, repoURL, opts.access, opts.renew, func(a GitAccess) error {
+		again := false
+		var err error
+		path, again, err = cloneCheckout(ctx, tgt, firstNonEmptyStr(strings.TrimSpace(a.CloneURL), repoURL), dest, strings.TrimSpace(project.DefaultBranch), a.gitCredential(), opts.progress, opts.retry)
+		retried = retried || again
+		return err
+	})
 	if err != nil {
 		return checkoutResult{retried: retried}, err
 	}
@@ -599,36 +555,38 @@ func projectCheckoutAltName(project protocol.Project) string {
 
 // fetchCheckout refreshes origin's refs so new worktrees start from the remote tip. Best effort:
 // a failure leaves the checkout as is. With retry, a transient network failure is tried once
-// more after checkoutRetryBackoff (TON-212). Reports whether it retried.
-func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, path string, retry bool, progress checkoutProgress) (retried bool) {
+// more after checkoutRetryBackoff (TON-212). Reports whether it retried. denied: the Git host
+// refused the person twice, so they may not work in a checkout that somebody else may have made.
+func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, path, repoURL string, opts checkoutOptions) (retried bool, denied error) {
+	access, retry, progress := opts.access, opts.retry, opts.progress
 	for {
-		err := fetchOnce(ctx, tgt, path)
+		err := WithGitToken(ctx, repoURL, access, opts.renew, func(a GitAccess) error {
+			access = a
+			return fetchOnce(ctx, tgt, path, a)
+		})
 		if err == nil {
-			return retried
+			return retried, nil
+		}
+		if refused := (*gitAccessError)(nil); errors.As(err, &refused) {
+			return retried, refused
 		}
 		if !retry || retried || ctx.Err() != nil || !transientGitError(err) {
 			log.Printf("git fetch in %s failed (using the checkout as is): %v", path, err)
-			return retried
+			return retried, nil
 		}
 		log.Printf("git fetch in %s failed, retrying once: %v", path, err)
 		progress.report(protocol.CheckoutPhasePreparing, "Fetch failed on a network error; retrying", nil)
 		if !sleepCtx(ctx, checkoutRetryBackoff) {
-			return retried
+			return retried, nil
 		}
 		retried = true
 	}
 }
 
-func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string) error {
+func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string, access GitAccess) error {
 	fctx, cancel := context.WithTimeout(ctx, checkoutFetchTimeout)
 	defer cancel()
-	res, err := tgt.ExecOnce(fctx, target.ExecRequest{
-		Command: "git",
-		Args:    []string{"fetch", "--quiet", "--prune", "origin"},
-		Cwd:     path,
-		Env:     map[string]string{"GIT_TERMINAL_PROMPT": "0"},
-		Timeout: checkoutFetchTimeout,
-	})
+	res, err := target.FetchWithCredential(fctx, tgt, path, strings.TrimSpace(access.CloneURL), access.gitCredential(), checkoutFetchTimeout)
 	switch {
 	case err == nil && res != nil && res.ExitCode == 0:
 		return nil
@@ -645,13 +603,13 @@ func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string) err
 				exitCode = res.ExitCode
 			}
 		}
-		return &fetchExecError{full: full, summary: target.SafeGitRemoteError(full, "", exitCode)}
+		return &fetchExecError{full: full, summary: target.SafeGitRemoteError(full, access.Token, exitCode)}
 	}
 }
 
 // cloneCheckout clones repoURL into dest. With retry, a transient network failure is tried once
 // more after checkoutRetryBackoff (TON-212); retried says it was, on failure too.
-func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, dest, branch, username, token string, progress checkoutProgress, retry bool) (path string, retried bool, err error) {
+func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, dest, branch string, cred target.GitCredential, progress checkoutProgress, retry bool) (path string, retried bool, err error) {
 	var last time.Time
 	onProgress := func(p target.CloneProgress) {
 		// git redraws many times a second: forward at most ~4 updates/s, always the 100%.
@@ -673,7 +631,7 @@ func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, des
 		}
 		return path, err
 	}
-	req := target.CloneRequest{RepoURL: repoURL, Dest: dest, Branch: branch, Username: username, Token: token, Timeout: checkoutCloneTimeout}
+	req := target.CloneRequest{RepoURL: repoURL, Dest: dest, Branch: branch, Username: cred.Username, Token: cred.Token, Isolated: cred.Isolated, Timeout: checkoutCloneTimeout}
 	path, err = clone(req)
 	if err != nil && branch != "" && ctx.Err() == nil && strings.Contains(err.Error(), "not found in upstream") {
 		// The project's default branch is gone upstream: take the remote's default instead.

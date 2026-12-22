@@ -2,7 +2,6 @@ import * as React from "react";
 import {
   useCaptains,
   useCreateConnector,
-  useGitHubStatus,
   useUpdateConnector,
   type Connector,
   type ConnectorKind,
@@ -52,7 +51,6 @@ export function ConnectorDialog({
 }): React.JSX.Element {
   const editing = state.mode === "edit";
   const captainsQuery = useCaptains();
-  const ghStatus = useGitHubStatus({ enabled: !editing && state.kind === "github" });
   const create = useCreateConnector();
   const update = useUpdateConnector();
   const bots = (captainsQuery.data ?? []).filter((b) => !b.archived);
@@ -63,18 +61,11 @@ export function ConnectorDialog({
   const set = <K extends keyof ConnectorDraft>(key: K, value: ConnectorDraft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
 
-  // Pre-select the only bot, and pre-fill allowed logins with the gh account.
+  // Pre-select the only bot.
   const onlyBotId = bots.length === 1 ? bots[0]?.id : undefined;
   React.useEffect(() => {
     if (onlyBotId) setDraft((d) => (d.botId ? d : { ...d, botId: onlyBotId }));
   }, [onlyBotId]);
-  const ghLogin = ghStatus.data?.username ?? "";
-  React.useEffect(() => {
-    if (editing || !ghLogin) return;
-    setDraft((d) =>
-      d.kind === "github" && !d.githubAllowedLogins ? { ...d, githubAllowedLogins: ghLogin } : d,
-    );
-  }, [editing, ghLogin]);
 
   const pending = create.isPending || update.isPending;
   const kindLabel = draft.kind === "lark" ? (draft.larkDomain === "lark" ? "Lark" : "Feishu") : "GitHub";
@@ -195,8 +186,8 @@ export function ConnectorDialog({
                   <Field label="Trigger word" htmlFor="conn-trigger">
                     <Input id="conn-trigger" value={draft.githubTriggerWord} onChange={(e) => set("githubTriggerWord", e.target.value)} placeholder="@ton618" className="font-mono" />
                   </Field>
-                  <Field label="Allowed logins" htmlFor="conn-logins" hint={ghLogin ? `gh: ${ghLogin}` : undefined}>
-                    <Input id="conn-logins" value={draft.githubAllowedLogins} onChange={(e) => set("githubAllowedLogins", e.target.value)} placeholder="your-login" className="font-mono" />
+                  <Field label="Allowed logins" htmlFor="conn-logins" hint="Empty: any member who may message the captain. Everyone needs a connected GitHub account.">
+                    <Input id="conn-logins" value={draft.githubAllowedLogins} onChange={(e) => set("githubAllowedLogins", e.target.value)} placeholder="Optional" className="font-mono" />
                   </Field>
                 </div>
               </>

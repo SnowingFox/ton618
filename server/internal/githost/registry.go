@@ -86,7 +86,7 @@ func (r *Registry) ProbeTargetURL(ref RepoRef, timeout time.Duration) (string, *
 }
 
 // Resolve parses repoURL and refines its HostKind using any saved per-user token configuration
-// for the candidate users in auth (so a self-hosted host like "code.example.org" registered as
+// for the acting person (so a self-hosted host like "code.example.org" registered as
 // "gitlab" is recognized automatically even though its hostname doesn't contain "gitlab").
 func (r *Registry) Resolve(ctx context.Context, repoURL string, auth AuthContext) (RepoRef, Provider, error) {
 	ref, err := ParseURL(repoURL)
@@ -98,12 +98,9 @@ func (r *Registry) Resolve(ctx context.Context, repoURL string, auth AuthContext
 	}
 	// Consult saved per-user host tokens first to learn the configured host kind for custom domains.
 	if r.store != nil {
-		for _, uid := range auth.CandidateUserIDs() {
+		if uid := auth.ActingUserID; uid != "" {
 			row, gerr := r.store.GetUserGitHostToken(ctx, uid, ref.Host)
-			if errors.Is(gerr, db.ErrNotFound) {
-				continue
-			}
-			if gerr != nil {
+			if gerr != nil && !errors.Is(gerr, db.ErrNotFound) {
 				return ref, nil, gerr
 			}
 			if HostKind(row.HostKind) == HostGitLab {
@@ -145,9 +142,9 @@ func (r *Registry) Detect(ctx context.Context, workspaceID, userID, repoURL stri
 	res := DetectResult{Ref: ref}
 	if ref.HostKind == HostGitHub {
 		if r.github != nil && r.github.platform != nil && r.github.platform.Configured(ctx) {
-			if _, ierr := r.github.platform.InstallationForRepo(ctx, workspaceID, ref.RepoPath); ierr == nil {
-				res.HasToken = true
-				res.CloudReady = true
+			if a, aerr := r.github.platform.CheckRepoAccess(ctx, workspaceID, userID, ref.RepoPath); aerr == nil {
+				res.HasToken, res.AccountLogin = a.State == githubapp.AccessOK, a.Login
+				res.CloudReady = res.HasToken || a.State == githubapp.AccessPublicOnly
 			}
 		}
 		return res, nil

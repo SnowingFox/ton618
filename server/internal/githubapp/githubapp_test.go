@@ -297,8 +297,7 @@ func mustBox(t *testing.T) *grants.SecretBox {
 }
 
 // TON-117: on a multi-tenant (jwt) server with a manifest-registered app, a sync never copies
-// the app's whole installation list (every tenant's) into the caller's workspace, and a repo
-// token miss doesn't either.
+// the app's whole installation list (every tenant's) into the caller's workspace.
 func TestMultiTenantSyncNeverLinksTheAppsInstallations(t *testing.T) {
 	f := newPlatform(t)
 	ctx := context.Background()
@@ -313,9 +312,6 @@ func TestMultiTenantSyncNeverLinksTheAppsInstallations(t *testing.T) {
 	if _, err := mt.SyncInstallations(ctx, f.ws); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := mt.RepoToken(ctx, f.ws, "acme/api", false); err == nil {
-		t.Fatal("a repo token through an installation the workspace never linked")
-	}
 	rows, err := f.store.ListGitHubInstallations(ctx, f.ws)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("multi-tenant sync linked %d installations (%v)", len(rows), err)
@@ -326,76 +322,6 @@ func TestMultiTenantSyncNeverLinksTheAppsInstallations(t *testing.T) {
 	}
 	if rows, _ := f.store.ListGitHubInstallations(ctx, f.ws); len(rows) != 1 {
 		t.Fatalf("single-tenant sync: %d rows", len(rows))
-	}
-}
-
-func TestInstallationTokensScopedAndCached(t *testing.T) {
-	f := newPlatform(t)
-	ctx := context.Background()
-	if _, _, err := f.p.RepoToken(ctx, f.ws, "acme/api", false); !errors.Is(err, githubapp.ErrNotConfigured) {
-		t.Fatalf("no app: %v", err)
-	}
-	if _, err := f.p.CompleteManifest(ctx, "good-code", "u", ""); err != nil {
-		t.Fatal(err)
-	}
-	f.gh.installs = []map[string]any{
-		{"id": 7, "account": map[string]any{"login": "acme", "id": 9, "type": "Organization"}, "repository_selection": "selected"},
-		{"id": 8, "account": map[string]any{"login": "octo", "id": 42, "type": "User"}, "repository_selection": "all"},
-	}
-	f.gh.selected = []string{"acme/api"}
-
-	// Read: one repository, read-only permissions (workflows dropped).
-	tok, inst, err := f.p.RepoToken(ctx, f.ws, "acme/api", false)
-	if err != nil || inst != 7 || !strings.HasPrefix(tok.Value, "ghs_inst_") {
-		t.Fatalf("RepoToken: %+v %d %v", tok, inst, err)
-	}
-	f.gh.mu.Lock()
-	last := f.gh.tokenBody[len(f.gh.tokenBody)-1]
-	f.gh.mu.Unlock()
-	if fmt.Sprint(last["repositories"]) != "[api]" || fmt.Sprint(last["permissions"]) != "map[contents:read metadata:read]" {
-		t.Fatalf("token request body = %v", last)
-	}
-	calls := f.gh.tokenCalls.Load()
-	again, _, err := f.p.RepoToken(ctx, f.ws, "acme/api", false)
-	if err != nil || again.Value != tok.Value || f.gh.tokenCalls.Load() != calls {
-		t.Fatalf("second read must reuse the cached token (calls %d→%d)", calls, f.gh.tokenCalls.Load())
-	}
-	// 56 minutes later the token is inside the 5 minute margin: a new one is minted.
-	*f.clock = f.clock.Add(56 * time.Minute)
-	if fresh, _, err := f.p.RepoToken(ctx, f.ws, "acme/api", false); err != nil || fresh.Value == tok.Value {
-		t.Fatalf("expiring token must be replaced: %v", err)
-	}
-	// Write: no permissions narrowing; separate cache entry.
-	if _, _, err := f.p.RepoToken(ctx, f.ws, "acme/api", true); err != nil {
-		t.Fatal(err)
-	}
-	f.gh.mu.Lock()
-	last = f.gh.tokenBody[len(f.gh.tokenBody)-1]
-	f.gh.mu.Unlock()
-	// TON-123: a write token is least privilege: contents (and PRs/issues when the app has
-	// them), never workflows, which could exfiltrate Actions secrets.
-	if fmt.Sprint(last["permissions"]) != "map[contents:write metadata:read]" {
-		t.Fatalf("write token permissions = %v, want contents:write metadata:read (no workflows)", last["permissions"])
-	}
-	// "all" installation covers any repo of the account; an unselected repo of acme isn't.
-	if _, inst, err := f.p.RepoToken(ctx, f.ws, "octo/anything", false); err != nil || inst != 8 {
-		t.Fatalf("all-repos installation: %d %v", inst, err)
-	}
-	if _, _, err := f.p.RepoToken(ctx, f.ws, "acme/other", false); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("unselected repo: %v", err)
-	}
-	// The broker adapter maps "nothing applies" to grants.ErrNoAccount.
-	if _, _, _, err := (githubapp.BrokerSource{P: f.p}).RepoToken(ctx, f.ws, "nobody/x", false); !errors.Is(err, grants.ErrNoAccount) {
-		t.Fatalf("adapter: %v", err)
-	}
-	// Installations became github_app connector accounts.
-	accts, _ := f.store.ListConnectorAccounts(ctx, f.ws, "github")
-	labels := []string{}
-	for _, a := range accts {
-		labels = append(labels, a.AccountLabel+"/"+a.Source)
-	}
-	if strings.Join(labels, ",") != "app:acme/github_app,app:octo/github_app" {
-		t.Fatalf("accounts = %v", labels)
 	}
 }
 
@@ -454,9 +380,6 @@ func TestUserTokenRefresh(t *testing.T) {
 	f.gh.refreshErr = "bad_refresh_token"
 	if _, _, err := f.p.UserAccessToken(ctx, f.ws, userID); !errors.Is(err, githubapp.ErrReauthorize) {
 		t.Fatalf("want ErrReauthorize, got %v", err)
-	}
-	if _, _, _, _, err := (githubapp.BrokerSource{P: f.p}).UserToken(ctx, f.ws, userID); !errors.Is(err, grants.ErrNoAccount) {
-		t.Fatalf("adapter: %v", err)
 	}
 	accts, _ := f.store.ListConnectorAccounts(ctx, f.ws, "github")
 	if len(accts) != 1 || accts[0].AccountLabel != "user:octo" || accts[0].Status != "needs_reconnect" || accts[0].OwnerUserID != userID {

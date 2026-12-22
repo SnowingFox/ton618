@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { GitHubIntegrationInstallation } from "@ton618/core";
 import { activeSettingsPage, SETTINGS_PAGES } from "../settings-registry";
 import {
-  installationReach,
+  installationNote,
   integrationStatusLabel,
+  openInstallRequests,
   parseGitHubReturn,
   sortIntegrationInstallations,
   stripGitHubReturn,
@@ -17,8 +18,6 @@ const inst = (over: Partial<GitHubIntegrationInstallation>): GitHubIntegrationIn
   repositoryCount: 0,
   suspended: false,
   manageUrl: "https://github.com/organizations/acme/settings/installations/1",
-  linked: true,
-  updatedAt: "2026-12-01T00:00:00Z",
   ...over,
 });
 
@@ -43,10 +42,20 @@ describe("integrations model", () => {
     expect(stripGitHubReturn("?error=x")).toBe("");
   });
 
-  test("installation reach and stable order", () => {
-    expect(installationReach(inst({ repositorySelection: "all" }))).toBe("All repositories");
-    expect(installationReach(inst({ repositoryCount: 1 }))).toBe("1 repository");
-    expect(installationReach(inst({ repositoryCount: 3 }))).toBe("3 repositories");
+  test("what is wrong with an installation, and who has to act", () => {
+    expect(installationNote(inst({}))).toBe("");
+    expect(installationNote(inst({ suspended: true }))).toContain("until an owner unsuspends it");
+    expect(installationNote(inst({ pendingPermissions: ["checks"] }))).toContain("An owner of acme has to accept them");
+    expect(installationNote(inst({ accountType: "User", pendingPermissions: ["checks"] }))).toContain("Accept them on GitHub");
+  });
+
+  test("a request is over once its account has the app", () => {
+    const ask = (account: string) => ({ account, accountType: "Organization", accountId: 1, requestedAt: "" });
+    expect(openInstallRequests([ask("zeta"), ask("Acme"), ask("beta")], [inst({ account: "acme" })]).map((r) => r.account)).toEqual(["beta", "zeta"]);
+    expect(openInstallRequests(undefined, [])).toEqual([]);
+  });
+
+  test("stable order", () => {
     const sorted = sortIntegrationInstallations([
       inst({ id: 3, account: "zeta" }),
       inst({ id: 2, account: "Acme" }),
@@ -66,7 +75,8 @@ describe("settings registry", () => {
   });
 
   test("sub-pages light up their parent entry", () => {
-    expect(activeSettingsPage("/settings/integrations/github")?.slug).toBe("integrations");
+    expect(activeSettingsPage("/settings/account/integrations/github")?.slug).toBe("account-integrations");
+    expect(activeSettingsPage("/settings/account")?.slug).toBe("account");
     expect(activeSettingsPage("/settings/integrations/lark")?.slug).toBe("integrations");
     expect(activeSettingsPage("/settings/integrations")?.slug).toBe("integrations");
   });

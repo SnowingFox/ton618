@@ -495,11 +495,11 @@ export function useOnboardingWizard() {
     [discovery],
   );
 
-  // GitHub connects through Settings → Integrations' flow: authorize the account, then
+  // GitHub connects through Settings → Account → Integrations' flow: authorize the account, then
   // install the platform app (the server picks the next GitHub page and returns here).
   const githubIntegration = useGitHubIntegration({ enabled: step === S.github, retry: false });
   const connectGitHub = useConnectGitHubIntegration();
-  const githubConnectHref = "/settings/integrations/github";
+  const githubConnectHref = "/settings/account/integrations/github";
   const isGithubExternalInstall = false;
   const githubConnected =
     Boolean(githubIntegration.data?.account?.connected) &&

@@ -194,7 +194,7 @@ func (s *checkoutTestStore) GetProject(_ context.Context, id string) (protocol.P
 	defer s.mu.Unlock()
 	p, ok := s.projects[id]
 	if !ok {
-		return p, errors.New("project not found")
+		return p, db.ErrNotFound
 	}
 	return p, nil
 }

@@ -85,7 +85,6 @@ export type UpdateWorkspaceInput = Partial<{
   defaultThreadVisibility: "workspace" | "private";
   allowPrivateThreads: boolean;
   creditsFallback: "ask_before_credits" | "auto_credits" | "block";
-  prIdentity: "" | "app" | "device";
 }>;
 
 export interface CreateWorkspaceInvitationInput {
@@ -502,13 +501,6 @@ export const authWorkspaceClientMethods = {
       method: "POST",
       body: {},
     });
-  },
-
-  unlinkGitHubInstallation(this: Ton618ApiTransport, id: number): Promise<{ unlinked: boolean; id: number }> {
-    return this.request<{ unlinked: boolean; id: number }>(
-      `/api/integrations/github/installations/${enc(String(id))}`,
-      { method: "DELETE" },
-    );
   },
 
   disconnectGitHubAccount(this: Ton618ApiTransport): Promise<{ disconnected: boolean }> {

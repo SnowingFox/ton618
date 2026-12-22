@@ -80,8 +80,8 @@ func TestIntegrationsGitHubConnectLinkForwardedToAnotherBrowserStoresNothing(t *
 		}
 	}
 	f.assertNoGitHubToken(f.bob)
-	if got := f.linked(f.wsA); len(got) != 0 {
-		t.Fatalf("victim installations linked into the attacker's workspace: %v", got)
+	if got := f.sees(f.bob); len(got) != 0 {
+		t.Fatalf("the attacker sees the victim's installations: %v", got)
 	}
 	if rec := f.do("GET", "/api/integrations/github/repos?q=notes", "", f.bob); strings.Contains(rec.Body.String(), "carol-gh/notes") {
 		t.Fatalf("attacker sees the victim's private repo: %s", rec.Body)
@@ -107,8 +107,8 @@ func TestIntegrationsGitHubCallbackNeedsTheStartersSession(t *testing.T) {
 	}
 	f.assertNoGitHubToken(f.alice)
 	f.assertNoGitHubToken(f.carol)
-	if got := f.linked(f.wsA); len(got) != 0 {
-		t.Fatalf("linked: %v", got)
+	if got := f.sees(f.alice); len(got) != 0 {
+		t.Fatalf("alice sees %v", got)
 	}
 	// A wrong binding cookie value is refused too.
 	state, challenge, ab3 := f.connect(f.alice)
@@ -119,17 +119,13 @@ func TestIntegrationsGitHubCallbackNeedsTheStartersSession(t *testing.T) {
 	f.assertNoGitHubToken(f.alice)
 }
 
-// The install leg: an install state forwarded to someone else's browser links nothing, and
+// The install leg: an install state forwarded to someone else's browser changes nothing, and
 // the integration callback path itself (setup URL) is bound the same way.
 func TestIntegrationsGitHubInstallStateForwardedIsRefused(t *testing.T) {
 	f := newIntegrationFixture(t)
 	state, challenge, ab := f.connect(f.alice)
 	if loc := f.authorize(ab, "alice-gh", state, challenge, "").Header().Get("Location"); !strings.Contains(loc, "connected=1") {
 		t.Fatalf("alice connect: %s", loc)
-	}
-	// Unlink so a successful forged install would be visible.
-	if rec := f.do("DELETE", fmt.Sprintf("/api/integrations/github/installations/%d", f.instAlice), "", f.alice); rec.Code != 200 {
-		t.Fatalf("unlink: %d", rec.Code)
 	}
 	handoff, intent := f.startConnect(f.alice, `{}`)
 	installURL := f.handoff(ab, handoff)
@@ -141,11 +137,9 @@ func TestIntegrationsGitHubInstallStateForwardedIsRefused(t *testing.T) {
 	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "error=browser_mismatch") {
 		t.Fatalf("forwarded install: %s", loc)
 	}
-	if got := f.linked(f.wsA); len(got) != 0 {
-		t.Fatalf("linked after a forwarded install: %v", got)
-	}
-	if got := f.linked(f.wsB); len(got) != 0 {
-		t.Fatalf("linked into the clicker's workspace: %v", got)
+	f.assertNoGitHubToken(f.carol)
+	if got := f.sees(f.carol); len(got) != 0 {
+		t.Fatalf("the clicker sees alice's installation: %v", got)
 	}
 }
 

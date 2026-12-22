@@ -46,7 +46,7 @@ type Store interface {
 	ListCloudSnapshotsWithPendingDeletes(ctx context.Context) ([]db.CloudSnapshotRow, error)
 	ListBuildingCloudSnapshots(ctx context.Context) ([]db.CloudSnapshotRow, error)
 	ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]db.CloudSnapshotRow, error)
-	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger string) (db.CloudSnapshotRow, bool, error)
+	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger, userID string) (db.CloudSnapshotRow, bool, error)
 	StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error)
 	RequeueCloudSnapshotBuild(ctx context.Context, snapshotID string) error
 	SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error

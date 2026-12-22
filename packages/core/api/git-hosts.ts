@@ -29,15 +29,19 @@ const enc = (segment: string): string => encodeURIComponent(segment);
 export interface GitHostsApi {
   listTokens(signal?: AbortSignal): Promise<GitHostToken[]>;
   saveToken(input: SaveGitHostTokenInput): Promise<SaveGitHostTokenResult>;
+  updateToken(id: string, input: { allowSandbox: boolean }): Promise<GitHostToken>;
   deleteToken(id: string): Promise<void>;
   testToken(id: string): Promise<TestGitHostTokenResult>;
   detect(input: { repoUrl: string; probe?: boolean }): Promise<GitHostDetectResult>;
   createPull(input: CreateGitHostPullInput): Promise<CreateGitHostPullResult>;
   createGitHubPull(input: CreateGitHubPullInput): Promise<CreateGitHubPullResult>;
-  /** How agents push to a GitHub repository in this workspace (TON-348; no secrets). */
+  /** Whose account and commit identity Git work uses for the caller (no secrets). */
   getGitHubPushIdentity(repo?: string, signal?: AbortSignal): Promise<GitHubPushIdentity>;
-  /** `ton git-credential`: a short-lived push token for the turn's own repository. Never log it. */
-  createGitHubPushCredential(input: { repo: string; action?: "write" | "read" }): Promise<GitHubPushCredential>;
+  /**
+   * `ton git-credential`: the acting person's own access to the turn's one repository. `repo` is
+   * owner/name on GitHub, the https address elsewhere. Never log the answer.
+   */
+  createGitHubPushCredential(input: { repo: string; action?: "write" | "read" }, signal?: AbortSignal): Promise<GitHubPushCredential>;
   mergeGitHubPull(
     number: number,
     input: { repo?: string; threadId?: string; projectId?: string; method?: "squash" | "merge" | "rebase" },
@@ -60,6 +64,9 @@ export function createGitHostsApi(req: GitHostsRequestFn): GitHostsApi {
     deleteToken(id) {
       return req<void>(`/api/git-hosts/tokens/${enc(id)}`, { method: "DELETE" });
     },
+    updateToken(id, input) {
+      return req<GitHostToken>(`/api/git-hosts/tokens/${enc(id)}`, { method: "PATCH", body: input });
+    },
     testToken(id) {
       return req<TestGitHostTokenResult>(`/api/git-hosts/tokens/${enc(id)}/test`, { method: "POST", body: {} });
     },
@@ -72,8 +79,8 @@ export function createGitHostsApi(req: GitHostsRequestFn): GitHostsApi {
     createGitHubPull(input) {
       return req<CreateGitHubPullResult>("/api/github/pulls", { method: "POST", body: input });
     },
-    createGitHubPushCredential(input) {
-      return req<GitHubPushCredential>("/api/github/credential", { method: "POST", body: input });
+    createGitHubPushCredential(input, signal) {
+      return req<GitHubPushCredential>("/api/github/credential", { method: "POST", body: input, signal });
     },
     getGitHubPushIdentity(repo, signal) {
       const q = repo ? `?repo=${enc(repo)}` : "";

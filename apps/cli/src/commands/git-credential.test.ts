@@ -5,7 +5,7 @@ import { createTestRuntime } from '../../tests/unit/helpers';
 import { TURN_ENDED_MESSAGE } from '../turn-ended';
 import { credentialRepo, parseGitCredentialInput, runGitCredential } from './git-credential';
 
-const SECRET = 'ghs_SECRETSECRETSECRET';
+const SECRET = 'ghu_SECRETSECRETSECRET';
 const TURN = 'ton_tt_turnTOKENforTHEhelper';
 // Every helper call below runs inside an agent turn (the turn exported its token).
 const inTurn = { env: { TON618_GIT_CREDENTIAL_TOKEN: TURN } };
@@ -20,6 +20,8 @@ describe('ton git-credential', () => {
     });
     expect(credentialRepo('acme/api.git')).toBe('acme/api');
     expect(credentialRepo('/acme/api/')).toBe('acme/api');
+    expect(credentialRepo('group/sub/app.git')).toBe('group/sub/app');
+    expect(credentialRepo('group/../app')).toBeUndefined();
     expect(credentialRepo('acme')).toBeUndefined();
     expect(credentialRepo('../api')).toBeUndefined();
     expect(credentialRepo(undefined)).toBeUndefined();
@@ -38,6 +40,36 @@ describe('ton git-credential', () => {
     expect(output.stderr).toBe('');
     expect(requests[0]?.body).toEqual({ repo: 'acme/api', action: 'write' });
     expect(auth).toBe(`Bearer ${TURN}`);
+  });
+
+  test('a server that never answers ends the helper instead of holding up git', async () => {
+    const { runtime, output } = createTestRuntime(() => notFound, {
+      ...inTurn,
+      client: {
+        gitHosts: {
+          createGitHubPushCredential: (_input: unknown, signal?: AbortSignal) =>
+            new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted')))),
+        },
+      } as never,
+    });
+    expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api'), timeoutMs: 50 })).toBe(1);
+    expect(output.stdout).toBe('');
+    expect(output.stderr).toContain('no Git credential for acme/api');
+  }, 5000);
+
+  test('a request limit says to wait', async () => {
+    const { runtime, output } = createTestRuntime(() => ({ status: 502, body: { code: 'git_host_limited', error: SECRET } }), inTurn);
+    expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(1);
+    expect(output.stderr).toContain('limiting requests right now; wait a few minutes');
+    expect(output.stderr).not.toContain(SECRET);
+  });
+
+  test('another Git host is asked for by its full address, nested groups included', async () => {
+    const { runtime, output, requests } = createTestRuntime(
+      () => ({ status: 200, body: { username: 'oauth2', password: SECRET } }), inTurn);
+    expect(await runGitCredential('get', runtime, { readStdin: gitInput('group/sub/app.git', 'gitlab.example.com') })).toBe(0);
+    expect(requests[0]?.body).toEqual({ repo: 'https://gitlab.example.com/group/sub/app', action: 'write' });
+    expect(output.stdout).toBe(`username=oauth2\npassword=${SECRET}\n`);
   });
 
   test('only a turn token authenticates the call: never the local secret or a saved login', async () => {
@@ -68,16 +100,22 @@ describe('ton git-credential', () => {
       body: { code, error: `leak ${SECRET}`, message: `leak ${SECRET}`, password: SECRET, details: SECRET },
     });
     for (const [code, status, reason] of [
-      ['repo_mismatch', 403, "push credentials cover only this thread's project repository"],
+      ['repo_mismatch', 403, "credentials cover only this thread's project repository"],
       ['rate_limited', 429, 'too many credential requests'],
-      ['github_app_missing', 409, "doesn't cover this repository"],
-      ['device_identity', 409, "device's own git login"],
+      ['github_not_connected', 409, 'has to connect GitHub: Settings → Account → Integrations → GitHub'],
+      ['github_app_missing', 409, "can't use this repository"],
+      ['git_account_changed', 409, 'just connected another GitHub account; try again'],
+      ['git_token_refused', 502, 'or reconnect it: Settings → Account → Integrations → GitHub'],
+      ['git_person_left', 409, 'is no longer in this workspace'],
+      ['git_repo_unavailable', 409, "has no access to this repository, or it doesn't exist"],
+      ['git_host_auth_missing', 409, 'Settings → Account → Integrations → GitLab'],
+      ['sandbox_token_disallowed', 409, 'only be used on their own computer'],
       ['', 500, 'the server refused the request'],
     ] as const) {
       const { runtime, output } = createTestRuntime(() => leaky(code, status), inTurn);
       expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(1);
       expect(output.stdout).toBe('');
-      expect(output.stderr).toContain('ton: no GitHub credential for acme/api: ');
+      expect(output.stderr).toContain('ton: no Git credential for acme/api: ');
       expect(output.stderr).toContain(reason);
       expect(output.stderr).not.toContain(SECRET);
       expect(output.stderr).not.toContain('leak');
@@ -114,9 +152,8 @@ describe('ton git-credential', () => {
     }
   });
 
-  test('other hosts and protocols are left to git; store/erase do nothing', async () => {
+  test('other protocols are left to git; store/erase do nothing', async () => {
     const { runtime, output, requests } = createTestRuntime(() => notFound, inTurn);
-    expect(await runGitCredential('get', runtime, { readStdin: gitInput('a/b', 'gitlab.com') })).toBe(0);
     expect(await runGitCredential('get', runtime, { readStdin: gitInput('a/b', 'github.com', 'http') })).toBe(0);
     expect(await runGitCredential('store', runtime, { readStdin: async () => `password=${SECRET}\n` })).toBe(0);
     expect(await runGitCredential('erase', runtime, { readStdin: async () => '' })).toBe(0);
@@ -129,7 +166,7 @@ describe('ton git-credential', () => {
   });
 });
 
-describe('ton prs create with the App push identity (TON-348)', () => {
+describe('ton prs create opens the PR as the person (TON-371)', () => {
   const runGit: RunGit = async (args) => {
     if (args[0] === 'rev-parse') return { stdout: 'origin/feat/x\n', stderr: '', exitCode: 0 };
     if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '', exitCode: 0 };
@@ -140,10 +177,10 @@ describe('ton prs create with the App push identity (TON-348)', () => {
   };
   const missing = (hostFallback?: boolean) => () => ({
     status: 409,
-    body: { code: 'github_app_missing', error: 'not covered', ...(hostFallback === undefined ? {} : { hostFallback }) },
+    body: { code: 'github_app_missing', error: 'Dan has to connect GitHub to use acme/private', ...(hostFallback === undefined ? {} : { hostFallback }) },
   });
 
-  test('app mode never falls back to the host gh login', async () => {
+  test("a computer that isn't the person's own never uses its gh login", async () => {
     const ghCalls: string[][] = [];
     const runGh: RunGh = async (args) => {
       ghCalls.push(args);
@@ -154,10 +191,11 @@ describe('ton prs create with the App push identity (TON-348)', () => {
     });
     expect(await runCli(['node', 'ton', 'prs', 'create', '--title', 'X'], '/repo', runtime)).toBe(1);
     expect(ghCalls).toEqual([]);
+    expect(output.stderr).toContain('Dan has to connect GitHub to use acme/private');
     expect(output.stderr).toContain("gh on this computer isn't used");
   });
 
-  test('the server can forbid the host fallback (workspace requires the App)', async () => {
+  test('the server can rule gh out whatever the environment says', async () => {
     const ghCalls: string[][] = [];
     const runGh: RunGh = async (args) => {
       ghCalls.push(args);
@@ -168,14 +206,14 @@ describe('ton prs create with the App push identity (TON-348)', () => {
     expect(ghCalls).toEqual([]);
   });
 
-  test("app+host (the owner's own computer) may still fall back to gh", async () => {
+  test("on the person's own computer gh may step in", async () => {
     const ghCalls: string[][] = [];
     const runGh: RunGh = async (args) => {
       ghCalls.push(args);
       return { stdout: 'https://github.com/acme/private/pull/3\n', stderr: '', exitCode: 0 };
     };
     const { runtime, output } = createTestRuntime(missing(true), {
-      env: { TON618_THREAD_ID: 't1', TON618_GIT_IDENTITY: 'app+host' }, runGit, runGh,
+      env: { TON618_THREAD_ID: 't1' }, runGit, runGh,
     });
     expect(await runCli(['node', 'ton', 'prs', 'create', '--title', 'X', '--json'], '/repo', runtime)).toBe(0);
     expect(ghCalls[0]?.slice(0, 2)).toEqual(['pr', 'create']);
