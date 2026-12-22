@@ -119,10 +119,11 @@ var gitAccessTimeout = 25 * time.Second
 
 // gitHostProblem says why gitAccessFor returned an error. It is never the person's fault.
 func gitHostProblem(host string, err error) string {
+	var answer *githost.APIError
 	switch {
 	case errors.Is(err, githubapp.ErrAccountChanged):
 		return err.Error()
-	case githubapp.IsLimited(err):
+	case githubapp.IsLimited(err), errors.As(err, &answer) && answer.StatusCode == http.StatusTooManyRequests:
 		return host + " is limiting requests right now. Try again in a few minutes"
 	case errors.Is(err, errNoGitHubToken):
 		return host + " gave no working token for it, although the account has access. Try again in a few minutes, or reconnect the account: Settings → Account → Integrations → GitHub"
@@ -283,6 +284,11 @@ func (s *Server) savedTokenExpired(ctx context.Context, personID, host string) b
 	return err == nil && row.ExpiresAt != nil && !time.Now().Before(*row.ExpiresAt)
 }
 
+// temporaryStatus: an answer that says "later", not "no".
+func temporaryStatus(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooEarly || status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
+}
+
 // publicOnHost asks a host, without credentials, whether it lets anyone read ref. An error means
 // the host didn't answer; one this server may not reach or can't find has nothing public for it.
 func (s *Server) publicOnHost(ctx context.Context, ref githost.RepoRef) (bool, error) {
@@ -292,7 +298,7 @@ func (s *Server) publicOnHost(ctx context.Context, ref githost.RepoRef) (bool, e
 	switch {
 	case err == nil:
 		return true, nil
-	case errors.As(err, &refused) && refused.StatusCode < http.StatusInternalServerError,
+	case errors.As(err, &refused) && !temporaryStatus(refused.StatusCode),
 		errors.Is(err, githost.ErrBlockedHost), errors.Is(err, netguard.ErrBlockedAddress), errors.As(err, &dns) && dns.IsNotFound:
 		return false, nil
 	}

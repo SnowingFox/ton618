@@ -2,12 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -165,6 +167,73 @@ func TestSilentGitHostIsNotAMissingPermission(t *testing.T) {
 	}
 }
 
+// Nor is one that only asks to come back later. A refusal still is.
+func TestBusyGitHostIsNotAMissingPermission(t *testing.T) {
+	f := newGitFolders(t)
+	var status atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(int(status.Load())) }))
+	defer host.Close()
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Policy: githost.DialPolicy{AllowAllForTests: true},
+		GitLabBaseURLOverride: func(string) string { return host.URL }}))
+	for code, want := range map[int]struct{ status, says string }{
+		408: {"no_answer", "didn't answer"}, 425: {"no_answer", "didn't answer"}, 429: {"no_answer", "limiting requests"}, 503: {"no_answer", "didn't answer"},
+		401: {"no_access", "has to connect"}, 403: {"no_access", "has to connect"}, 404: {"no_access", "has to connect"}, 410: {"no_access", "has to connect"},
+	} {
+		status.Store(int32(code))
+		p := f.create(f.dan, fmt.Sprintf("answers-%d", code), gitLabPrivate)
+		if p.RepoURL != "" || p.GitCheck == nil || p.GitCheck.Status != want.status || !strings.Contains(p.GitCheck.Message, want.says) {
+			t.Errorf("HTTP %d: address %q, check %+v", code, p.RepoURL, p.GitCheck)
+		}
+	}
+}
+
+// Saving an address waits for the Git host. What others save meanwhile stays, and a request that
+// isn't allowed any more on the project as it is then changes nothing.
+func TestSavingAnAddressKeepsWhatOthersSavedMeanwhile(t *testing.T) {
+	f := newGitFolders(t)
+	asked, answer := make(chan struct{}), make(chan struct{})
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked <- struct{}{}
+		<-answer
+		gitRefsAnswer(w)
+	}))
+	defer host.Close()
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Policy: githost.DialPolicy{AllowAllForTests: true},
+		GitLabBaseURLOverride: func(string) string { return host.URL }}))
+	p := f.create(f.ada, "shared", "")
+	path, ada := "/api/projects/"+p.ID, f.session(f.ada)
+	saving := func(body string, meanwhile func()) *httptest.ResponseRecorder {
+		t.Helper()
+		done := make(chan *httptest.ResponseRecorder)
+		go func() { done <- f.call("PATCH", path, ada, body) }()
+		<-asked
+		meanwhile()
+		answer <- struct{}{}
+		return <-done
+	}
+
+	got := f.read(saving(`{"repoUrl":"`+gitLabPublic+`","color":"#2563eb"}`, func() {
+		f.read(f.as(f.bob, "PATCH", path, map[string]any{"description": "from another tab", "name": "renamed"}), http.StatusOK)
+	}), http.StatusOK)
+	now, err := f.store.GetProject(f.ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for who, v := range map[string]protocol.Project{"answered": got, "saved": now} {
+		if v.RepoURL != gitLabPublic || v.Color != "#2563eb" || v.Description != "from another tab" || v.Name != "renamed" {
+			t.Errorf("%s: %q %q %q %q", who, v.RepoURL, v.Color, v.Description, v.Name)
+		}
+	}
+
+	// The path was checked for the device the project was on.
+	rec := saving(`{"repoUrl":"https://gitlab.example.com/team/open2.git","cwd":"/srv/elsewhere"}`, func() {
+		mustExecAPI(t, f.store, `UPDATE projects SET target_id = NULL WHERE id = $1`, p.ID)
+	})
+	if now, _ = f.store.GetProject(f.ctx, p.ID); rec.Code != http.StatusConflict || now.RepoURL != gitLabPublic || now.Cwd == "/srv/elsewhere" {
+		t.Errorf("the project moved meanwhile: %d %s, saved %q %q", rec.Code, rec.Body.String(), now.RepoURL, now.Cwd)
+	}
+}
+
 // Checks that are already running, in other tabs, only delay the next one.
 func TestProjectOriginCheckWaitsForItsTurn(t *testing.T) {
 	f := newGitFolders(t)
@@ -224,6 +293,16 @@ func TestProjectGitAddressSetChangeClear(t *testing.T) {
 
 	if got := f.read(set(f.ada, ""), http.StatusOK); got.RepoURL != "" || f.saved(p.ID) != "" {
 		t.Fatalf("cleared: %q", got.RepoURL)
+	}
+	// An address and the move to the cloud it allows go in one request. Clearing it with the move doesn't.
+	both := f.create(f.ada, "both", "")
+	for address, want := range map[string]int{"": http.StatusBadRequest, "https://github.com/acme/none.git": http.StatusUnprocessableEntity} {
+		if rec := f.as(f.ada, "PATCH", "/api/projects/"+both.ID, map[string]any{"repoUrl": address, "targetId": "cloud"}); rec.Code != want {
+			t.Errorf("to the cloud with %q: %d %s", address, rec.Code, rec.Body.String())
+		}
+	}
+	if got := f.read(f.as(f.ada, "PATCH", "/api/projects/"+both.ID, map[string]any{"repoUrl": gitHubPublic, "targetId": "cloud"}), http.StatusOK); got.RepoURL != gitHubPublic || got.TargetID != "" {
+		t.Errorf("to the cloud with its address: %q on %q", got.RepoURL, got.TargetID)
 	}
 	// A project without a folder has nothing but its address.
 	cloud := f.project(gitHubPublic)

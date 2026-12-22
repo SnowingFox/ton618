@@ -2,19 +2,35 @@ package turn_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
+
+// folderLookups is the store, with lookups of a thread's copied folder that fail on demand.
+type folderLookups struct {
+	*db.DB
+	down atomic.Bool
+}
+
+func (s *folderLookups) GetCloudThreadSync(ctx context.Context, threadID string) (db.CloudThreadSyncRow, error) {
+	if s.down.Load() {
+		return db.CloudThreadSyncRow{}, errors.New("connection reset by peer")
+	}
+	return s.DB.GetCloudThreadSync(ctx, threadID)
+}
 
 // folderAddressTurn runs one turn and returns its request.
 func folderAddressTurn(t *testing.T, e *cloudSyncEnv, threadID string, fn func(harness.TurnRequest)) harness.TurnRequest {
@@ -122,6 +138,20 @@ func TestCloudFolderCopySurvivesAGitAddress(t *testing.T) {
 		t.Fatalf("side chat runs in %s:\n%s", req.Cwd, req.SystemInstructions)
 	}
 
+	// While the database can't say whether there is a copied folder, nothing runs: neither in the
+	// running sandbox nor in a clone that would hide the thread's files.
+	lookups := &folderLookups{DB: e.pg}
+	e.coord.SetStoreForTest(lookups)
+	lookups.down.Store(true)
+	if req := folderAddressTurn(t, e, side.ID, nil); req.Cwd != "" {
+		t.Fatalf("the side chat ran in %s", req.Cwd)
+	}
+	folderAddressEndSandbox(t, e, th.ID)
+	if req := folderAddressTurn(t, e, th.ID, nil); req.Cwd != "" {
+		t.Fatalf("the thread ran in %s", req.Cwd)
+	}
+	lookups.down.Store(false)
+
 	// The next sandbox: the folder and both turns' work are back.
 	folderAddressEndSandbox(t, e, th.ID)
 	files := map[string]string{}
@@ -186,5 +216,57 @@ func TestCloudFolderThreadClonesWhenItsCopyExpired(t *testing.T) {
 	}
 	if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.Mode != "" {
 		t.Fatalf("mode %q %v", row.Mode, err)
+	}
+}
+
+// A setup script is for a repository. A folder copied before the project had an address keeps its own
+// files when a script for the new repository exists; clones run it. Without an address nothing
+// changes: the environment's script runs in the copy.
+func TestCloudFolderCopyDoesNotRunTheRepositorysSetup(t *testing.T) {
+	ctx := context.Background()
+	e := newCloudSyncEnv(t)
+	local := filepath.Join(t.TempDir(), "notes")
+	writeFile(t, local, "notes.md", "from the device\n")
+	proj, err := e.pg.CreateProject(ctx, protocol.Project{WorkspaceID: e.wsID, TargetID: e.devTgt.ID, Name: "notes", Cwd: local, DefaultBranch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := bareRemote(t)
+	if _, err := e.pg.CreateEnvironment(ctx, machines.Environment{WorkspaceID: e.wsID, ProjectID: proj.ID, Name: "notes", Spec: machines.EnvironmentSpec{
+		Repositories: []machines.EnvironmentRepo{{URL: address, Scripts: machines.SetupScripts{Initialize: "printf x >> setup-ran"}}}}}, "test", ""); err != nil {
+		t.Fatal(err)
+	}
+	thread := func(title string) protocol.Thread {
+		th, err := e.pg.CreateThread(ctx, protocol.Thread{WorkspaceID: e.wsID, ProjectID: proj.ID, TargetID: e.cloudTgt.ID,
+			Title: title, TitleSource: "user", Harness: protocol.HarnessClaudeCode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return th
+	}
+	runs := func(threadID string) (got string) {
+		folderAddressTurn(t, e, threadID, func(req harness.TurnRequest) {
+			b, _ := os.ReadFile(filepath.Join(req.Cwd, "setup-ran"))
+			got = string(b)
+		})
+		return got
+	}
+	copied := thread("Copied")
+	if _, err := e.pg.UpsertCloudThreadSync(ctx, db.CloudThreadSyncRow{ThreadID: copied.ID, WorkspaceID: e.wsID, ProjectID: proj.ID, Mode: "folder",
+		HandoffPending: true, HandoffSourceTargetID: e.devTgt.ID, HandoffSourceDeviceName: e.devTgt.Name, HandoffSourcePath: local, FolderName: "notes"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runs(copied.ID); got != "x" {
+		t.Fatalf("without an address the script ran %q", got)
+	}
+	if err := e.pg.SetProjectRepoURL(ctx, proj.ID, address); err != nil {
+		t.Fatal(err)
+	}
+	folderAddressEndSandbox(t, e, copied.ID)
+	if got := runs(copied.ID); got != "x" { // the saved file of the first run, not a second run
+		t.Errorf("in the copied folder the script ran %q", got)
+	}
+	if got := runs(thread("Cloned").ID); got != "x" {
+		t.Errorf("in the clone the script ran %q", got)
 	}
 }

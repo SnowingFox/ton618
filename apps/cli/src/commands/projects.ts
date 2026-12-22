@@ -32,11 +32,11 @@ export type ProjectsCommandOptions = GlobalCliOptions & {
 const folderList = (raw: string | string[] | undefined): string[] =>
   (Array.isArray(raw) ? raw : raw ? [raw] : []).map((f) => String(f).trim()).filter(Boolean);
 
-/** `--repo-url` of an update: undefined = not given, '' = clear ("none", or "" which cac parses as 0). */
-export const repoUrlPatch = (raw: unknown): string | undefined => {
+/** `--repo-url` of an update: undefined = not given, '' = remove ("none" or ""). */
+const repoUrlPatch = (raw: unknown): string | undefined => {
   if (raw === undefined) return undefined;
   const value = String(raw).trim();
-  return value === '0' || value.toLowerCase() === 'none' ? '' : value;
+  return value.toLowerCase() === 'none' ? '' : value;
 };
 
 /** Why the cloud can't use the project, when the server just found out. */

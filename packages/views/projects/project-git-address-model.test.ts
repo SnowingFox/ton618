@@ -12,6 +12,8 @@ describe("Git address row (TON-368)", () => {
   test("the first check shows a skeleton, never an empty line", () => {
     expect(gitAddressView({ saved: WEB, draft: WEB }).line).toBeUndefined();
     expect(gitAddressView({ saved: WEB, draft: WEB, loadError: new Error("x") })).toMatchObject({ problem: true, canRecheck: true });
+    // Who may edit isn't known yet, so nobody can.
+    expect(gitAddressView({ saved: WEB, draft: NEXT }).canSave).toBe(false);
   });
 
   test("a detected address is offered, never taken over", () => {

@@ -260,6 +260,9 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		switch {
 		case in.repoPath == "":
 			return skip(protocol.CheckoutStepRefresh, "Refresh", "no code")
+		case in.folderMode && strings.TrimSpace(proj.RepoURL) != "":
+			// The project got an address after the folder was copied: the setup is for that repository.
+			return skip(protocol.CheckoutStepRefresh, "Run setup", "it is for the repository, and this thread works on a copied folder")
 		case cl.reused && !in.freshCheckout:
 			return skip(protocol.CheckoutStepRefresh, "Refresh", "the sandbox is already set up")
 		case cl.started.Resumed && !in.freshCheckout:

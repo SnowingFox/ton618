@@ -27,7 +27,7 @@ export function gitAddressView(input: {
   const dirty = draft !== saved;
   const view: GitAddressView = {
     problem: false,
-    canSave: dirty && data?.canEdit !== false,
+    canSave: dirty && data?.canEdit === true,
     clears: dirty && draft === "",
     canRecheck: false,
   };

@@ -91,6 +91,7 @@ describe('ton projects: Git address (TON-368)', () => {
       [['--repo-url', web], web, `repo=${web}`],
       [['--repo-url', 'none'], '', 'repo cleared'],
       [['--repo-url', ''], '', 'repo cleared'],
+      [['--repo-url', '0'], '0', 'repo=0'], // a mistake, for the server to refuse
       [['--name', 'renamed'], undefined, 'Updated project'],
     ] as const) {
       const { runtime, output, requests } = setup({ ...TWO, repoUrl: sent || undefined });

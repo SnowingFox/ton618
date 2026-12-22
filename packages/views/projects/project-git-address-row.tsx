@@ -26,7 +26,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
     else if (back.kind === "requested") toast.success("Installation requested. An owner of the organization has to approve it on GitHub.");
   }, [search, nav]);
 
-  const readOnly = state.data?.canEdit === false;
+  const canEdit = state.data?.canEdit === true; // unknown while loading or after an error
   const view = gitAddressView({ saved, draft, data: state.data, loadError: state.error, saveError: update.error });
   const busy = update.isPending;
   const save = (address: string) => {
@@ -35,8 +35,10 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
     update.mutate(
       { id: project.id, patch: { repoUrl: address.trim() } },
       {
-        onSuccess: (p) =>
-          toast.success(p.repoUrl ? "Git address saved" : "Git address removed", p.gitCheck?.note ? { description: p.gitCheck.note, duration: 10_000 } : undefined),
+        onSuccess: (p) => {
+          setDraft(p.repoUrl ?? ""); // the saved form, also when that is what the project had
+          toast.success(p.repoUrl ? "Git address saved" : "Git address removed", p.gitCheck?.note ? { description: p.gitCheck.note, duration: 10_000 } : undefined);
+        },
       },
     );
   };
@@ -48,7 +50,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
       description={
         <>
           The repository cloud threads clone.
-          {readOnly && <span className="text-muted-foreground-3"> {ADMIN_ONLY_HINT}.</span>}
+          {state.data?.canEdit === false && <span className="text-muted-foreground-3"> {ADMIN_ONLY_HINT}.</span>}
         </>
       }
       stacked
@@ -60,7 +62,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
               aria-label="Git address"
               aria-describedby="proj-git-address-state"
               value={draft}
-              readOnly={readOnly || busy}
+              readOnly={!canEdit || busy}
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
@@ -76,7 +78,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
               }}
               className="font-mono"
             />
-            {!readOnly && (
+            {state.data?.canEdit !== false && (
               <Button type="button" variant="outline" size="sm" disabled={!view.canSave || busy} onClick={() => save(draft)}>
                 {busy && <DotGridLoader size={9} label="Checking the address" />}
                 {view.clears ? "Remove" : "Save"}
@@ -97,7 +99,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
                   Use the folder's remote
                 </Button>
               )}
-              {view.fix && !readOnly && <GitFixButton fix={view.fix} address={draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
+              {view.fix && canEdit && <GitFixButton fix={view.fix} address={draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
               {view.canRecheck && (
                 <Button type="button" variant="ghost" size="xs" disabled={state.isFetching} onClick={() => void state.refetch()}>
                   {state.isFetching && <DotGridLoader size={8} label="Checking" />}

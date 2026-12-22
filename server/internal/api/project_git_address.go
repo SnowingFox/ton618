@@ -162,28 +162,28 @@ func (s *Server) checkGitAddressChange(w http.ResponseWriter, r *http.Request, p
 	return gitAddressChange{set: true, address: address, check: &check}, true
 }
 
-// saveGitAddress writes a checked change to proj. The old repository's cloud snapshots go when this
-// was its last project (TON-212). Its setup scripts stay with it, and the check says so.
-func (s *Server) saveGitAddress(ctx context.Context, proj *protocol.Project, change gitAddressChange) error {
+// finishGitAddressChange is what follows once a change is saved. The old repository's cloud snapshots
+// go when this was its last project (TON-212). Its setup scripts stay with it, and the check says so.
+func (s *Server) finishGitAddressChange(ctx context.Context, proj *protocol.Project, old string, change gitAddressChange) {
 	if !change.set {
-		return nil
-	}
-	if err := s.db.SetProjectRepoURL(ctx, proj.ID, change.address); err != nil {
-		return err
+		return
 	}
 	if s.cloud != nil {
 		s.cloud.DeleteReleasedSnapshots()
 	}
-	old := proj.RepoURL
-	proj.RepoURL, proj.GitCheck = change.address, change.check
-	if env, err := s.db.GetEnvironmentByProject(ctx, proj.ID); err == nil && change.check != nil && envs.RepoKey(old) != envs.RepoKey(change.address) {
-		for _, repo := range env.Spec.Repositories {
-			if old != "" && envs.RepoKey(repo.URL) == envs.RepoKey(old) && (repo.Scripts.Initialize != "" || repo.Scripts.Refresh != "") {
-				change.check.Note = fmt.Sprintf("The setup script stays with %s. Add one for the new address under Dev environment", protocol.RepoFullPath(old))
-			}
+	proj.GitCheck = change.check
+	if old == "" || change.check == nil || envs.RepoKey(old) == envs.RepoKey(change.address) {
+		return
+	}
+	env, err := s.db.GetEnvironmentByProject(ctx, proj.ID)
+	if err != nil {
+		return // nobody opened its environment, so there is no script
+	}
+	for _, repo := range env.Spec.Repositories {
+		if envs.RepoKey(repo.URL) == envs.RepoKey(old) && (repo.Scripts.Initialize != "" || repo.Scripts.Refresh != "") {
+			change.check.Note = fmt.Sprintf("The setup script stays with %s. Add one for the new address under Dev environment", protocol.RepoFullPath(old))
 		}
 	}
-	return nil
 }
 
 // GET /api/projects/{id}/git-address: the saved address, whether the cloud can clone it for the

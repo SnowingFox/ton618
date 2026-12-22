@@ -2,6 +2,7 @@ package turn
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 
@@ -17,6 +18,19 @@ import (
 // handoff that hasn't run yet follows the project: with nothing to clone, the folder is copied.
 func cloudWorksOnFolder(row db.CloudThreadSyncRow, proj *protocol.Project) bool {
 	return row.Mode == "folder" || (row.HandoffPending && strings.TrimSpace(proj.RepoURL) == "")
+}
+
+// cloudThreadSync is the thread's sync state, empty when it has none. An error means the database
+// couldn't say. Then the turn has to stop: a clone in place of the copy would hide the thread's files.
+func cloudThreadSync(ctx context.Context, ss CloudSyncStore, threadID string) (db.CloudThreadSyncRow, error) {
+	row, err := ss.GetCloudThreadSync(ctx, threadID)
+	if errors.Is(err, db.ErrNotFound) {
+		return db.CloudThreadSyncRow{}, nil
+	}
+	if err != nil {
+		return db.CloudThreadSyncRow{}, errors.New(safeSyncStepError("Couldn't look up the thread's saved folder", err))
+	}
+	return row, nil
 }
 
 // cloudThreadWorksOnFolder is the same question for a sandbox that is about to start.
