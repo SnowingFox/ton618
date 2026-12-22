@@ -211,8 +211,8 @@ func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Req
 	}
 
 	why := "Connect GitHub to list its branches."
-	if token, err := s.repoReadToken(r.Context(), s.callerWorkspaceID(r), s.requestGitPerson(r), owner+"/"+repo); err == nil {
-		def, branches, err := s.github.RepoBranches(r.Context(), token, owner+"/"+repo)
+	if who, err := s.repoReader(r.Context(), s.callerWorkspaceID(r), s.requestGitPerson(r), owner+"/"+repo); err == nil {
+		def, branches, err := who.RepoBranches(r.Context())
 		if err != nil {
 			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
 			return

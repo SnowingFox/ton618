@@ -161,44 +161,6 @@ func NoReplyEmail(id int64, login string) string {
 	return fmt.Sprintf("%d+%s@users.noreply.github.com", id, login)
 }
 
-// FetchUser returns the user a token belongs to.
-func (p *Platform) FetchUser(ctx context.Context, token string) (GitHubUser, error) {
-	var u GitHubUser
-	err := p.call(ctx, http.MethodGet, p.api+"/user", bearer(token), nil, &u)
-	if err == nil && (u.ID == 0 || u.Login == "") {
-		err = errors.New("github /user returned no account")
-	}
-	return u, err
-}
-
-// PrimaryEmail returns the user's primary verified email ("" when the app may not read
-// emails or none is verified).
-func (p *Platform) PrimaryEmail(ctx context.Context, token string) string {
-	var emails []struct {
-		Email    string `json:"email"`
-		Primary  bool   `json:"primary"`
-		Verified bool   `json:"verified"`
-	}
-	if err := p.call(ctx, http.MethodGet, p.api+"/user/emails", bearer(token), nil, &emails); err != nil {
-		return ""
-	}
-	for _, e := range emails {
-		if e.Primary && e.Verified {
-			return e.Email
-		}
-	}
-	return ""
-}
-
-// OrgMember reports whether the token's user is an active member of org.
-func (p *Platform) OrgMember(ctx context.Context, token, org string) bool {
-	var m struct {
-		State string `json:"state"`
-	}
-	err := p.call(ctx, http.MethodGet, p.api+"/user/memberships/orgs/"+url.PathEscape(org), bearer(token), nil, &m)
-	return err == nil && m.State == "active"
-}
-
 // --- stored user tokens ---
 
 func userAAD(userID string) []byte { return []byte("user_github_tokens/" + userID) }
@@ -234,23 +196,28 @@ func (p *Platform) upsertUserAccount(ctx context.Context, workspaceID, userID st
 // issued for them (tokens already handed to a running turn too), and the stored pair. When GitHub
 // can't be asked the pair is still dropped; what was handed out then ends by itself.
 func (p *Platform) ForgetUser(ctx context.Context, workspaceID, userID string) error {
-	row, err := p.db.GetUserGitHubToken(ctx, userID)
-	if errors.Is(err, db.ErrNotFound) {
+	who, err := p.Person(ctx, workspaceID, userID)
+	if errors.Is(err, ErrNoUserToken) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if t, usable, err := p.openUserToken(row); err == nil && usable {
-		if err := p.deleteGrant(ctx, t.Value); err != nil && !IsStatus(err, http.StatusNotFound) {
-			p.audit(workspaceID, "user", userID, "github.grant_delete", "error", map[string]any{"error": err.Error()})
-		}
+	// GitHub ends the grant only for a token it still accepts.
+	gctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	_, t, err := who.whoAmI(gctx)
+	if err == nil {
+		err = p.deleteGrant(gctx, t.Value)
+	}
+	if err != nil && !errors.Is(err, ErrReauthorize) && !IsStatus(err, http.StatusNotFound) {
+		p.audit(workspaceID, "user", userID, "github.grant_delete", "error", map[string]any{"error": err.Error()})
 	}
 	if err := p.db.DeleteUserGitHubToken(ctx, userID); err != nil {
 		return err
 	}
 	p.forgetScopedTokens(userID)
-	return p.upsertUserAccount(ctx, workspaceID, userID, row.GitHubID, row.GitHubLogin, "needs_reconnect")
+	return p.upsertUserAccount(ctx, workspaceID, userID, who.account.ID, who.account.Login, "needs_reconnect")
 }
 
 func (p *Platform) deleteGrant(ctx context.Context, accessToken string) error {

@@ -304,7 +304,7 @@ func (p *Platform) appPermissions(ctx context.Context, a *loadedApp) map[string]
 	}
 	jwt, err := SignAppJWT(a.key, a.row.ClientID, p.now())
 	if err == nil {
-		err = p.call(ctx, http.MethodGet, p.api+"/app", bearer(jwt), nil, &app)
+		err = p.call(ctx, http.MethodGet, p.api+"/app", appBearer(jwt), nil, &app)
 	}
 	if err != nil || len(app.Permissions) == 0 {
 		return map[string]string{"contents": "read", "metadata": "read"}
@@ -489,7 +489,7 @@ func (p *Platform) AppInstallations(ctx context.Context) ([]Installation, error)
 		return nil, err
 	}
 	var raw []ghInstallation
-	if err := p.call(ctx, http.MethodGet, p.api+"/app/installations?per_page=100", bearer(jwt), nil, &raw); err != nil {
+	if err := p.call(ctx, http.MethodGet, p.api+"/app/installations?per_page=100", appBearer(jwt), nil, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]Installation, 0, len(raw))
@@ -500,7 +500,7 @@ func (p *Platform) AppInstallations(ctx context.Context) ([]Installation, error)
 			if err != nil {
 				return nil, err
 			}
-			if in.Repositories, err = p.listRepos(ctx, p.api+"/installation/repositories", bearer(tok.Value)); err != nil {
+			if in.Repositories, err = p.listRepos(ctx, p.api+"/installation/repositories", appBearer(tok.Value)); err != nil {
 				return nil, err
 			}
 		}
@@ -615,7 +615,7 @@ func (p *Platform) InstallationToken(ctx context.Context, installationID int64, 
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
-	if err := p.call(ctx, http.MethodPost, fmt.Sprintf("%s/app/installations/%d/access_tokens", p.api, installationID), bearer(jwt), body, &resp); err != nil {
+	if err := p.call(ctx, http.MethodPost, fmt.Sprintf("%s/app/installations/%d/access_tokens", p.api, installationID), appBearer(jwt), body, &resp); err != nil {
 		return Token{}, err
 	}
 	if resp.Token == "" {

@@ -192,10 +192,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if slug := githubapp.RepoSlugFromURL(repoURL); slug != "" {
-			access, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: wsID, PersonID: s.requestGitPerson(r), RepoURL: repoURL})
+			access, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: wsID, PersonID: s.requestGitPerson(r), RepoURL: repoURL, API: true})
 			switch {
-			case err == nil && access.usable():
-				if info, err := s.github.RepoInfo(ctx, access.Token, slug); err == nil {
+			case err == nil && access.GitHub != nil:
+				if info, err := access.GitHub.RepoInfo(ctx); err == nil {
 					// Preserve explicit SSH URLs for device checkouts when clone:false (L1).
 					if in.Clone || strings.HasPrefix(strings.ToLower(repoURL), "https://") {
 						repoURL = "https://github.com/" + info.FullName + ".git"
@@ -205,7 +205,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			case err != nil && in.Clone:
-				writeError(w, http.StatusBadGateway, "github_error", "GitHub didn't answer; try again")
+				writeError(w, http.StatusBadGateway, "github_error", gitHostProblem("GitHub", err))
 				return
 			case in.Clone && access.State != gitAccessNotConfigured:
 				msg, _ := s.gitAccessHelp(ctx, access)

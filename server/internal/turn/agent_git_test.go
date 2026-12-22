@@ -181,6 +181,15 @@ func newGitHubByHTTPS(t *testing.T) *gitHubByHTTPS {
 	return g
 }
 
+func (g *gitHubByHTTPS) credential(person, repo string, write bool) (githubapp.GitHubUser, githubapp.Token, error) {
+	who, err := g.app.Person(g.t.Context(), g.ws, person)
+	if err != nil {
+		return githubapp.GitHubUser{}, githubapp.Token{}, err
+	}
+	t, err := who.Only(repo, write).Credential(g.t.Context(), "")
+	return who.Account(), t, err
+}
+
 type workCopy struct {
 	g                 *gitHubByHTTPS
 	tgt               *target.LocalTarget
@@ -193,7 +202,7 @@ type workCopy struct {
 // does there: with gitEnv, and a `ton` that hands out the person's token.
 func (g *gitHubByHTTPS) clone(repo, person string) (*workCopy, error) {
 	g.t.Helper()
-	token, who, err := g.app.ScopedUserToken(g.t.Context(), g.ws, person, "checks/"+repo, false)
+	who, token, err := g.credential(person, "checks/"+repo, false)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +258,7 @@ func (w *workCopy) commit(branch, file string) {
 // pushes. It returns git's answer.
 func (w *workCopy) push(branch string, between func(token string)) error {
 	w.g.t.Helper()
-	tok, _, err := w.g.app.ScopedUserToken(w.g.t.Context(), w.g.ws, w.person, w.repo, true)
+	_, tok, err := w.g.credential(w.person, w.repo, true)
 	if err != nil {
 		w.g.t.Fatal(err)
 	}

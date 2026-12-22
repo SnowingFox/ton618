@@ -579,8 +579,8 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
 	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) || errors.Is(err, errTeammateDevice) {
 		slug := projectRepoSlug(proj)
-		if token, aerr := s.repoReadToken(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug); aerr == nil {
-			entries, terr := s.github.RepoTree(r.Context(), token, slug, proj.DefaultBranch, query, limit)
+		if who, aerr := s.repoReader(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug); aerr == nil {
+			entries, terr := who.RepoTree(r.Context(), proj.DefaultBranch, query, limit)
 			if terr != nil {
 				writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(terr))
 				return

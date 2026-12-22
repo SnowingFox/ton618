@@ -70,22 +70,23 @@ func SplitRepo(ownerRepo string) (string, string, error) {
 	return owner, name, nil
 }
 
-func (p *Platform) repoBase(ownerRepo string) (string, error) {
+// repoPath is a repository's path in the REST API.
+func repoPath(ownerRepo string) (string, error) {
 	owner, name, err := SplitRepo(ownerRepo)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s/repos/%s/%s", p.api, url.PathEscape(owner), url.PathEscape(name)), nil
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name), nil
 }
 
-// RepoInfo is GET /repos/{owner}/{repo} with token.
-func (p *Platform) RepoInfo(ctx context.Context, token, ownerRepo string) (Repo, error) {
-	base, err := p.repoBase(ownerRepo)
+// RepoInfo is GET /repos/{owner}/{repo}.
+func (x *Person) RepoInfo(ctx context.Context) (Repo, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return Repo{}, err
 	}
 	var g ghRepo
-	if err := p.callWithToken(ctx, http.MethodGet, base, token, nil, &g); err != nil {
+	if err := x.send(ctx, http.MethodGet, base, nil, &g); err != nil {
 		return Repo{}, err
 	}
 	return repoFrom(g, 0), nil
@@ -93,12 +94,12 @@ func (p *Platform) RepoInfo(ctx context.Context, token, ownerRepo string) (Repo,
 
 // RepoPulls lists a repository's pull requests (state open|closed|all, newest first, at most
 // limit), with the checks state of up to 15 open ones.
-func (p *Platform) RepoPulls(ctx context.Context, token, ownerRepo, state string, limit int) ([]PullRequest, error) {
-	return p.listPulls(ctx, token, ownerRepo, state, "", limit)
+func (x *Person) RepoPulls(ctx context.Context, state string, limit int) ([]PullRequest, error) {
+	return x.listPulls(ctx, state, "", limit)
 }
 
-func (p *Platform) listPulls(ctx context.Context, token, ownerRepo, state, head string, limit int) ([]PullRequest, error) {
-	base, err := p.repoBase(ownerRepo)
+func (x *Person) listPulls(ctx context.Context, state, head string, limit int) ([]PullRequest, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return nil, err
 	}
@@ -113,19 +114,19 @@ func (p *Platform) listPulls(ctx context.Context, token, ownerRepo, state, head 
 		q.Set("head", head)
 	}
 	var list []ghPull
-	if err := p.callWithToken(ctx, http.MethodGet, base+"/pulls?"+q.Encode(), token, nil, &list); err != nil {
+	if err := x.send(ctx, http.MethodGet, base+"/pulls?"+q.Encode(), nil, &list); err != nil {
 		return nil, err
 	}
 	out := make([]PullRequest, 0, len(list))
 	for _, g := range list {
 		out = append(out, g.toPull())
 	}
-	p.fillChecks(ctx, token, base, out, 15)
+	x.fillChecks(ctx, base, out, 15)
 	return out, nil
 }
 
 // fillChecks reads the check runs of up to max open pull requests (best effort, in parallel).
-func (p *Platform) fillChecks(ctx context.Context, token, base string, prs []PullRequest, max int) {
+func (x *Person) fillChecks(ctx context.Context, base string, prs []PullRequest, max int) {
 	var wg sync.WaitGroup
 	n := 0
 	for i := range prs {
@@ -142,7 +143,7 @@ func (p *Platform) fillChecks(ctx context.Context, token, base string, prs []Pul
 					Conclusion string `json:"conclusion"`
 				} `json:"check_runs"`
 			}
-			if err := p.callWithToken(ctx, http.MethodGet, fmt.Sprintf("%s/commits/%s/check-runs?per_page=100", base, url.PathEscape(pr.HeadSHA)), token, nil, &runs); err != nil {
+			if err := x.send(ctx, http.MethodGet, fmt.Sprintf("%s/commits/%s/check-runs?per_page=100", base, url.PathEscape(pr.HeadSHA)), nil, &runs); err != nil {
 				return
 			}
 			failing, pending, passing := false, false, false
@@ -190,10 +191,10 @@ func (e *ErrPullExists) Error() string {
 	return fmt.Sprintf("a pull request for %s already exists: %s", e.Existing.HeadRef, e.Existing.HTMLURL)
 }
 
-// CreatePull opens a pull request with token (the caller decided whose). An already open pull
+// CreatePull opens a pull request as the person. An already open pull
 // request for the same head is returned as *ErrPullExists.
-func (p *Platform) CreatePull(ctx context.Context, token, ownerRepo string, in CreatePullInput) (PullRequest, error) {
-	base, err := p.repoBase(ownerRepo)
+func (x *Person) CreatePull(ctx context.Context, in CreatePullInput) (PullRequest, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -201,16 +202,16 @@ func (p *Platform) CreatePull(ctx context.Context, token, ownerRepo string, in C
 		return PullRequest{}, errors.New("head, base and title are required")
 	}
 	var g ghPull
-	err = p.callWithToken(ctx, http.MethodPost, base+"/pulls", token, map[string]any{
+	err = x.send(ctx, http.MethodPost, base+"/pulls", map[string]any{
 		"head": in.Head, "base": in.Base, "title": in.Title, "body": in.Body, "draft": in.Draft,
 	}, &g)
 	if IsStatus(err, http.StatusUnprocessableEntity) {
-		owner, _, _ := SplitRepo(ownerRepo)
+		owner, _, _ := SplitRepo(x.repo)
 		head := in.Head
 		if !strings.Contains(head, ":") {
 			head = owner + ":" + head
 		}
-		if open, lerr := p.listPulls(ctx, token, ownerRepo, "open", head, 5); lerr == nil && len(open) > 0 {
+		if open, lerr := x.listPulls(ctx, "open", head, 5); lerr == nil && len(open) > 0 {
 			return PullRequest{}, &ErrPullExists{Existing: open[0]}
 		}
 	}
@@ -220,9 +221,9 @@ func (p *Platform) CreatePull(ctx context.Context, token, ownerRepo string, in C
 	return g.toPull(), nil
 }
 
-// MergePull merges a pull request (method merge|squash|rebase) with token.
-func (p *Platform) MergePull(ctx context.Context, token, ownerRepo string, number int, method string) (string, error) {
-	base, err := p.repoBase(ownerRepo)
+// MergePull merges a pull request (method merge|squash|rebase).
+func (x *Person) MergePull(ctx context.Context, number int, method string) (string, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return "", err
 	}
@@ -237,20 +238,20 @@ func (p *Platform) MergePull(ctx context.Context, token, ownerRepo string, numbe
 		SHA    string `json:"sha"`
 		Merged bool   `json:"merged"`
 	}
-	if err := p.callWithToken(ctx, http.MethodPut, fmt.Sprintf("%s/pulls/%d/merge", base, number), token, map[string]any{"merge_method": method}, &out); err != nil {
+	if err := x.send(ctx, http.MethodPut, fmt.Sprintf("%s/pulls/%d/merge", base, number), map[string]any{"merge_method": method}, &out); err != nil {
 		return "", err
 	}
 	return out.SHA, nil
 }
 
 // UpdatePullBase retargets a pull request (restack after its parent landed).
-func (p *Platform) UpdatePullBase(ctx context.Context, token, ownerRepo string, number int, baseRef string) (PullRequest, error) {
-	base, err := p.repoBase(ownerRepo)
+func (x *Person) UpdatePullBase(ctx context.Context, number int, baseRef string) (PullRequest, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return PullRequest{}, err
 	}
 	var g ghPull
-	if err := p.callWithToken(ctx, http.MethodPatch, fmt.Sprintf("%s/pulls/%d", base, number), token, map[string]any{"base": baseRef}, &g); err != nil {
+	if err := x.send(ctx, http.MethodPatch, fmt.Sprintf("%s/pulls/%d", base, number), map[string]any{"base": baseRef}, &g); err != nil {
 		return PullRequest{}, err
 	}
 	return g.toPull(), nil
@@ -268,8 +269,8 @@ type Issue struct {
 }
 
 // RepoIssues lists issues (not pull requests) of a repository, newest activity first.
-func (p *Platform) RepoIssues(ctx context.Context, token, ownerRepo, state string, limit int) ([]Issue, error) {
-	base, err := p.repoBase(ownerRepo)
+func (x *Person) RepoIssues(ctx context.Context, state string, limit int) ([]Issue, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +293,7 @@ func (p *Platform) RepoIssues(ctx context.Context, token, ownerRepo, state strin
 		} `json:"labels"`
 	}
 	q := url.Values{"state": {state}, "per_page": {fmt.Sprint(limit)}, "sort": {"updated"}}
-	if err := p.callWithToken(ctx, http.MethodGet, base+"/issues?"+q.Encode(), token, nil, &list); err != nil {
+	if err := x.send(ctx, http.MethodGet, base+"/issues?"+q.Encode(), nil, &list); err != nil {
 		return nil, err
 	}
 	out := make([]Issue, 0, len(list))
@@ -320,8 +321,8 @@ type Commit struct {
 }
 
 // RepoCommits lists the latest commits of ref (default branch when empty).
-func (p *Platform) RepoCommits(ctx context.Context, token, ownerRepo, ref string, limit int) ([]Commit, error) {
-	base, err := p.repoBase(ownerRepo)
+func (x *Person) RepoCommits(ctx context.Context, ref string, limit int) ([]Commit, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +344,7 @@ func (p *Platform) RepoCommits(ctx context.Context, token, ownerRepo, ref string
 			} `json:"author"`
 		} `json:"commit"`
 	}
-	if err := p.callWithToken(ctx, http.MethodGet, base+"/commits?"+q.Encode(), token, nil, &list); err != nil {
+	if err := x.send(ctx, http.MethodGet, base+"/commits?"+q.Encode(), nil, &list); err != nil {
 		return nil, err
 	}
 	out := make([]Commit, 0, len(list))
@@ -357,13 +358,13 @@ func (p *Platform) RepoCommits(ctx context.Context, token, ownerRepo, ref string
 
 // RepoFile reads one file at ref (the default branch when empty). ok=false when it doesn't
 // exist; content is decoded and cut at max bytes (truncated reports the cut).
-func (p *Platform) RepoFile(ctx context.Context, token, ownerRepo, path, ref string, max int) (content []byte, size int64, truncated, ok bool, err error) {
-	return p.contents(ctx, token, ownerRepo, "/contents/"+escapePath(path), ref, max)
+func (x *Person) RepoFile(ctx context.Context, path, ref string, max int) (content []byte, size int64, truncated, ok bool, err error) {
+	return x.contents(ctx, "/contents/"+escapePath(path), ref, max)
 }
 
 // RepoReadme reads the repository's README (GitHub picks the file). ok=false when none.
-func (p *Platform) RepoReadme(ctx context.Context, token, ownerRepo, ref string, max int) (path string, content []byte, ok bool, err error) {
-	base, err := p.repoBase(ownerRepo)
+func (x *Person) RepoReadme(ctx context.Context, ref string, max int) (path string, content []byte, ok bool, err error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return "", nil, false, err
 	}
@@ -372,7 +373,7 @@ func (p *Platform) RepoReadme(ctx context.Context, token, ownerRepo, ref string,
 		u += "?ref=" + url.QueryEscape(ref)
 	}
 	var f ghContent
-	err = p.callWithToken(ctx, http.MethodGet, u, token, nil, &f)
+	err = x.send(ctx, http.MethodGet, u, nil, &f)
 	if IsStatus(err, http.StatusNotFound) {
 		return "", nil, false, nil
 	}
@@ -401,8 +402,8 @@ func (f ghContent) decode() ([]byte, error) {
 	return base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
 }
 
-func (p *Platform) contents(ctx context.Context, token, ownerRepo, rel, ref string, max int) ([]byte, int64, bool, bool, error) {
-	base, err := p.repoBase(ownerRepo)
+func (x *Person) contents(ctx context.Context, rel, ref string, max int) ([]byte, int64, bool, bool, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return nil, 0, false, false, err
 	}
@@ -411,7 +412,7 @@ func (p *Platform) contents(ctx context.Context, token, ownerRepo, rel, ref stri
 		u += "?ref=" + url.QueryEscape(ref)
 	}
 	var f ghContent
-	err = p.callWithToken(ctx, http.MethodGet, u, token, nil, &f)
+	err = x.send(ctx, http.MethodGet, u, nil, &f)
 	if IsStatus(err, http.StatusNotFound) {
 		return nil, 0, false, false, nil
 	}
@@ -477,12 +478,13 @@ func RepoSlugFromURL(raw string) string {
 type TreeEntry struct {
 	Path string `json:"path"`
 	Size int64  `json:"size"`
+	SHA  string `json:"-"`
 }
 
 // RepoTree lists the files of ref (recursive git tree, files only, at most limit, filtered by a
 // case-insensitive substring of the path when query is set).
-func (p *Platform) RepoTree(ctx context.Context, token, ownerRepo, ref, query string, limit int) ([]TreeEntry, error) {
-	base, err := p.repoBase(ownerRepo)
+func (x *Person) RepoTree(ctx context.Context, ref, query string, limit int) ([]TreeEntry, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return nil, err
 	}
@@ -494,9 +496,10 @@ func (p *Platform) RepoTree(ctx context.Context, token, ownerRepo, ref, query st
 			Path string `json:"path"`
 			Type string `json:"type"`
 			Size int64  `json:"size"`
+			SHA  string `json:"sha"`
 		} `json:"tree"`
 	}
-	if err := p.callWithToken(ctx, http.MethodGet, fmt.Sprintf("%s/git/trees/%s?recursive=1", base, url.PathEscape(ref)), token, nil, &tree); err != nil {
+	if err := x.send(ctx, http.MethodGet, fmt.Sprintf("%s/git/trees/%s?recursive=1", base, url.PathEscape(ref)), nil, &tree); err != nil {
 		return nil, err
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
@@ -505,7 +508,7 @@ func (p *Platform) RepoTree(ctx context.Context, token, ownerRepo, ref, query st
 		if e.Type != "blob" || (q != "" && !strings.Contains(strings.ToLower(e.Path), q)) {
 			continue
 		}
-		out = append(out, TreeEntry{Path: e.Path, Size: e.Size})
+		out = append(out, TreeEntry{Path: e.Path, Size: e.Size, SHA: e.SHA})
 		if limit > 0 && len(out) >= limit {
 			break
 		}
@@ -513,13 +516,13 @@ func (p *Platform) RepoTree(ctx context.Context, token, ownerRepo, ref, query st
 	return out, nil
 }
 
-// RepoBranches lists a repository's branches with token ("" = anonymous), the default one first.
-func (p *Platform) RepoBranches(ctx context.Context, token, ownerRepo string) (string, []string, error) {
-	base, err := p.repoBase(ownerRepo)
+// RepoBranches lists a repository's branches, the default one first.
+func (x *Person) RepoBranches(ctx context.Context) (string, []string, error) {
+	base, err := repoPath(x.repo)
 	if err != nil {
 		return "", nil, err
 	}
-	info, err := p.RepoInfo(ctx, token, ownerRepo)
+	info, err := x.RepoInfo(ctx)
 	if err != nil {
 		return "", nil, err
 	}
@@ -531,7 +534,7 @@ func (p *Platform) RepoBranches(ctx context.Context, token, ownerRepo string) (s
 		var list []struct {
 			Name string `json:"name"`
 		}
-		if err := p.callWithToken(ctx, http.MethodGet, fmt.Sprintf("%s/branches?per_page=100&page=%d", base, page), token, nil, &list); err != nil {
+		if err := x.send(ctx, http.MethodGet, fmt.Sprintf("%s/branches?per_page=100&page=%d", base, page), nil, &list); err != nil {
 			return "", nil, err
 		}
 		for _, b := range list {

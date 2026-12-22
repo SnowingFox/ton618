@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githost"
+	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
@@ -277,6 +278,9 @@ func (s *Server) writeGitHostError(w http.ResponseWriter, err error) {
 			return
 		}
 		writeError(w, http.StatusBadGateway, "git_host_error", fmt.Sprintf("%s returned HTTP %d: %s", apiErr.Host, apiErr.StatusCode, apiErr.Message))
+	case errors.Is(err, githubapp.ErrReauthorize), errors.Is(err, githubapp.ErrRepoUnreachable), errors.Is(err, githubapp.ErrAccountChanged),
+		errors.Is(err, githubapp.ErrOutcomeUnknown), githubapp.IsLimited(err), githubapp.IsStatus(err, http.StatusForbidden):
+		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
 	default:
 		// Never forward raw transport or upstream error strings verbatim to HTTP clients.
 		writeError(w, http.StatusBadGateway, "git_host_error", "git host request failed")

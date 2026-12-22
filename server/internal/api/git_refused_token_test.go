@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,6 +56,56 @@ func TestATurnGoesOnAfterGitHubEndedItsTokens(t *testing.T) {
 	}
 }
 
+// The check before a turn hands out the token that works at the end of it, also when GitHub ended the
+// person's own token in the middle: it never says there is none.
+func TestTheCheckBeforeATurnUsesTheRenewedToken(t *testing.T) {
+	for _, path := range []string{"/user", "/token/scoped", "/repos/acme/api"} {
+		t.Run(path, func(t *testing.T) {
+			f := newGitPeople(t)
+			f.gh.Kinder.RefreshOutlivesToken = true
+			next := f.gh.Handler()
+			var once sync.Once
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, path) {
+					once.Do(func() { f.gh.LimitTokens(1); f.gh.IssueUserToken("ada-gh", time.Hour); f.gh.LimitTokens(0) })
+				}
+				next.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			app := f.app
+			app.APIBaseURL, app.WebBaseURL = srv.URL, srv.URL
+			f.srv.github = githubapp.New(app)
+			a, err := f.preflight(gitHubPrivate, inTheCloud)
+			if err != nil || !a.Usable || f.gh.Owner(a.Token) != "ada-gh" || f.gh.Allowed(a.Token, "acme/api", githubstub.Read, "contents") != http.StatusOK {
+				t.Errorf("usable %v, a token of %q, %q, %v", a.Usable, f.gh.Owner(a.Token), a.Message, err)
+			}
+			if f.gh.Refreshes() != 1 {
+				t.Errorf("%d renewals", f.gh.Refreshes())
+			}
+			f.noAppToken()
+		})
+	}
+}
+
+// Work that started as one GitHub account gets no new token of another one: a clone that was refused
+// stops there, and so does git in a turn while the account changes.
+func TestAClonesNewTokenIsTheSameAccounts(t *testing.T) {
+	f := newGitPeople(t)
+	first, err := f.preflight(gitHubPrivate, inTheCloud)
+	if err != nil || first.AccountID != 201 {
+		t.Fatalf("account %d, %v", first.AccountID, err)
+	}
+	connectGitHubAs(t, f.gh, f.srv.github, f.ws, f.ada, "ada-work", 204)
+	f.gh.SetRepo(githubstub.Repo{FullName: "acme/api", Private: true, Access: map[string]githubstub.Perm{"ada-gh": githubstub.Write, "ada-work": githubstub.Write}})
+	again, err := f.srv.turnGitAccess(f.ctx, turn.GitAccessInput{WorkspaceID: f.ws, PersonID: f.ada, Target: inTheCloud, Project: protocol.Project{RepoURL: gitHubPrivate}, After: first})
+	if err == nil || err.Error() != "your GitHub account changed, try again" || again.Token != "" {
+		t.Errorf("token %v, %v", again.Token != "", err)
+	}
+	if next, err := f.preflight(gitHubPrivate, inTheCloud); err != nil || next.AccountID != 204 || f.gh.Owner(next.Token) != "ada-work" {
+		t.Errorf("the next try: account %d, %v", next.AccountID, err)
+	}
+}
+
 // A push to a public repository the App isn't installed on works or doesn't, as GitHub decides. When
 // it doesn't, the person reads what to do, and nobody else's access steps in.
 func TestPushToAPublicRepositoryWithoutTheApp(t *testing.T) {
@@ -84,23 +135,25 @@ func TestPushToAPublicRepositoryWithoutTheApp(t *testing.T) {
 	}
 }
 
-// GitHub gives a token for a public repository and still refuses the pull request: the answer says
-// what to do instead of quoting GitHub.
+// GitHub gives a token and still refuses the pull request: the answer is the one of a refusal known
+// before, with what to do, instead of GitHub's words. Only a 401 is asked again.
 func TestARefusedPullRequestSaysWhatToDo(t *testing.T) {
 	f := newGitPeople(t)
 	turn := f.liveTurn(f.project(gitHubPrivate), f.ada, f.ada, nil)
 	for name, c := range map[string]struct {
 		status     int
 		body, says string
+		answer     int
 	}{
-		"not permitted": {http.StatusForbidden, `{"message":"Resource not accessible by integration"}`, "The ton618 GitHub App has to be installed for this repository"},
-		"limited":       {http.StatusForbidden, `{"message":"You have exceeded a secondary rate limit."}`, "GitHub is limiting requests right now. Try again in a few minutes"},
-		"refused twice": {http.StatusUnauthorized, `{"message":"Bad credentials"}`, "401 Bad credentials"},
+		"not permitted": {http.StatusForbidden, `{"message":"Resource not accessible by integration"}`, "Ada's GitHub account (@ada-gh) can't change acme/api: it needs write access there, and the ton618 GitHub App has to be allowed to write", http.StatusConflict},
+		"limited":       {http.StatusForbidden, `{"message":"You have exceeded a secondary rate limit."}`, "GitHub is limiting requests right now. Try again in a few minutes", http.StatusBadGateway},
+		"refused twice": {http.StatusUnauthorized, `{"message":"Bad credentials"}`, "Reconnect it to use acme/api: Settings → Account → Integrations → GitHub", http.StatusConflict},
+		"GitHub failed": {http.StatusBadGateway, `{"message":"Server Error"}`, "Look at the pull request on GitHub before you try again", http.StatusBadGateway},
 	} {
 		f.gh.Answer("POST /repos/acme/api/pulls", c.status, c.body)
 		before := len(f.gh.Calls())
 		rec := f.call("POST", "/api/github/pulls", turn.token, `{"head":"feat/x","base":"main","title":"x"}`)
-		if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), c.says) {
+		if rec.Code != c.answer || !strings.Contains(rec.Body.String(), c.says) {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
 		tries := 0

@@ -386,8 +386,8 @@ func (s *Server) maybeRefineGenericHostKind(ctx context.Context, ref *githost.Re
 func (s *Server) fallbackProbeDefaultBranch(ctx context.Context, wsID, uid string, humanSession bool, ref githost.RepoRef, hostKind string, savedKind githost.HostKind) string {
 	if hostKind == "github" && humanSession && ref.Scheme == "https" && ref.Host == "github.com" &&
 		s.github != nil {
-		if token, err := s.repoReadToken(ctx, wsID, uid, ref.RepoPath); err == nil {
-			if info, err := s.github.RepoInfo(ctx, token, ref.RepoPath); err == nil {
+		if who, err := s.repoReader(ctx, wsID, uid, ref.RepoPath); err == nil {
+			if info, err := who.RepoInfo(ctx); err == nil {
 				return strings.TrimSpace(info.DefaultBranch)
 			}
 		}

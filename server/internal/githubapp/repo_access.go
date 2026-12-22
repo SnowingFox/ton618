@@ -42,22 +42,32 @@ type RepoAccess struct {
 
 // CheckRepoAccess asks GitHub what a person can do with ownerRepo, as that person.
 func (p *Platform) CheckRepoAccess(ctx context.Context, workspaceID, userID, ownerRepo string) (RepoAccess, error) {
+	who, err := p.Person(ctx, workspaceID, userID)
+	if errors.Is(err, ErrNoUserToken) {
+		owner, _, _ := SplitRepo(ownerRepo)
+		return p.accessWithoutAccount(ctx, RepoAccess{Owner: owner}, ownerRepo, err)
+	}
+	if err != nil {
+		return RepoAccess{}, err
+	}
+	return who.CheckAccess(ctx, ownerRepo)
+}
+
+// CheckAccess is CheckRepoAccess as an account that is fixed already.
+func (x *Person) CheckAccess(ctx context.Context, ownerRepo string) (RepoAccess, error) {
 	owner, _, err := SplitRepo(ownerRepo)
 	if err != nil {
 		return RepoAccess{}, err
 	}
-	out := RepoAccess{Owner: owner}
-	base, err := p.repoBase(ownerRepo)
+	path, err := repoPath(ownerRepo)
 	if err != nil {
-		return out, err
+		return RepoAccess{}, err
 	}
+	out := RepoAccess{Owner: owner, Login: x.account.Login}
 	var g ghRepo
-	tok, who, err := p.asUser(ctx, workspaceID, userID, func(token string) error {
-		return p.call(ctx, http.MethodGet, base, bearer(token), nil, &g)
-	})
-	out.Login = who.Login
+	err = x.send(ctx, http.MethodGet, path, nil, &g)
 	if errors.Is(err, ErrNoUserToken) || errors.Is(err, ErrReauthorize) {
-		return p.accessWithoutAccount(ctx, out, ownerRepo, err)
+		return x.p.accessWithoutAccount(ctx, out, ownerRepo, err)
 	}
 	if err == nil {
 		out.Repo, out.Certain = repoFrom(g, 0), true
@@ -65,7 +75,7 @@ func (p *Platform) CheckRepoAccess(ctx context.Context, workspaceID, userID, own
 		// scoped token says whether the App is there.
 		out.State, out.CanPush = AccessOK, g.Permissions.Push
 		if !g.Private {
-			if _, _, serr := p.ScopedUserToken(ctx, workspaceID, userID, ownerRepo, false); errors.Is(serr, ErrRepoUnreachable) {
+			if serr := x.Only(ownerRepo, false).Ready(ctx); errors.Is(serr, ErrRepoUnreachable) {
 				out.State, out.CanPush = AccessPublicOnly, false
 			} else if serr != nil {
 				return out, serr
@@ -76,17 +86,17 @@ func (p *Platform) CheckRepoAccess(ctx context.Context, workspaceID, userID, own
 	if !IsStatus(err, http.StatusNotFound, http.StatusForbidden) {
 		return out, err
 	}
-	installs, err := p.userInstallations(ctx, tok.Value)
+	installs, err := x.installations(ctx)
 	if err != nil {
 		return out, err
 	}
 	// Someone always sees installations on their own account, so there the answer is certain.
-	out.State, out.Certain = AccessAppMissing, strings.EqualFold(owner, who.Login)
+	out.State, out.Certain = AccessAppMissing, strings.EqualFold(owner, x.account.Login)
 	for _, in := range installs {
 		if !strings.EqualFold(in.Account.Login, owner) {
 			continue
 		}
-		out.ManageURL = p.InstallationManageURL(in.Account.Login, in.Account.Type, in.ID)
+		out.ManageURL = x.p.InstallationManageURL(in.Account.Login, in.Account.Type, in.ID)
 		switch {
 		case in.SuspendedAt != nil:
 			out.State, out.Certain = AccessAppSuspended, true
@@ -96,7 +106,7 @@ func (p *Platform) CheckRepoAccess(ctx context.Context, workspaceID, userID, own
 			out.State, out.Certain = AccessNone, false
 		}
 	}
-	if out.State == AccessAppMissing && !out.Certain && p.installRequested(ctx, who.ID, owner) {
+	if out.State == AccessAppMissing && !out.Certain && x.p.installRequested(ctx, x.account.ID, owner) {
 		out.State = AccessAppRequested
 	}
 	return out, nil
@@ -136,15 +146,15 @@ type userInstallation struct {
 	Permissions map[string]string `json:"permissions"`
 }
 
-// userInstallations lists the App's installations a user token can see.
-func (p *Platform) userInstallations(ctx context.Context, token string) ([]userInstallation, error) {
+// installations lists the App's installations the person can see.
+func (x *Person) installations(ctx context.Context) ([]userInstallation, error) {
 	out := []userInstallation{}
 	for page := 1; page <= 10; page++ {
 		var list struct {
 			TotalCount    int                `json:"total_count"`
 			Installations []userInstallation `json:"installations"`
 		}
-		if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/user/installations?per_page=100&page=%d", p.api, page), bearer(token), nil, &list); err != nil {
+		if err := x.send(ctx, http.MethodGet, fmt.Sprintf("/user/installations?per_page=100&page=%d", page), nil, &list); err != nil {
 			return nil, err
 		}
 		out = append(out, list.Installations...)
@@ -167,11 +177,16 @@ type PersonalInstallation struct {
 // PersonalInstallations lists where the App is installed for a person, read live with their own
 // token and never stored for the workspace.
 func (p *Platform) PersonalInstallations(ctx context.Context, workspaceID, userID string) ([]PersonalInstallation, error) {
-	var list []userInstallation
-	tok, _, err := p.asUser(ctx, workspaceID, userID, func(token string) (err error) {
-		list, err = p.userInstallations(ctx, token)
-		return err
-	})
+	who, err := p.Person(ctx, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return who.personalInstallations(ctx)
+}
+
+func (x *Person) personalInstallations(ctx context.Context) ([]PersonalInstallation, error) {
+	p := x.p
+	list, err := x.installations(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +201,7 @@ func (p *Platform) PersonalInstallations(ctx context.Context, workspaceID, userI
 			ManageURL: p.InstallationManageURL(in.Account.Login, in.Account.Type, in.ID)}
 		if in.SuspendedAt == nil {
 			var repos ghRepoList
-			if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/user/installations/%d/repositories?per_page=1", p.api, in.ID), bearer(tok.Value), nil, &repos); err != nil {
+			if err := x.send(ctx, http.MethodGet, fmt.Sprintf("/user/installations/%d/repositories?per_page=1", in.ID), nil, &repos); err != nil {
 				return nil, err
 			}
 			row.RepositoryCount = repos.TotalCount

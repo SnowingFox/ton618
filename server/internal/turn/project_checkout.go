@@ -243,7 +243,7 @@ func (c *Coordinator) ensureProjectCheckoutResult(ctx context.Context, execTarge
 		return checkoutResult{}, errors.New("project has no repository to check out")
 	}
 	// Before a checkout is reused as well: another member may have made it (TON-371).
-	access, err := c.requireGitAccess(ctx, workspaceID, tgtCfg, project, "")
+	access, err := c.requireGitAccess(ctx, workspaceID, tgtCfg, project, GitAccess{})
 	if err != nil {
 		return checkoutResult{}, err
 	}
@@ -261,15 +261,15 @@ func (c *Coordinator) ensureProjectCheckoutResult(ctx context.Context, execTarge
 		return checkoutResult{path: e.path}, e.err
 	}
 
-	renew := func(ctx context.Context, refused string) (GitAccess, error) {
-		return c.requireGitAccess(ctx, workspaceID, tgtCfg, project, refused)
+	renew := func(ctx context.Context, after GitAccess) (GitAccess, error) {
+		return c.requireGitAccess(ctx, workspaceID, tgtCfg, project, after)
 	}
 	if access.OwnComputer {
 		// Their connected account helps a computer without a git login; without it theirs applies.
-		renew = func(ctx context.Context, refused string) (GitAccess, error) {
-			return c.gitAccess(ctx, workspaceID, tgtCfg, project, true, refused)
+		renew = func(ctx context.Context, after GitAccess) (GitAccess, error) {
+			return c.gitAccess(ctx, workspaceID, tgtCfg, project, true, after)
 		}
-		if a, err := renew(ctx, ""); err == nil {
+		if a, err := renew(ctx, GitAccess{}); err == nil {
 			access = a
 		}
 	}

@@ -530,7 +530,7 @@ func (s *Server) handleGitHubIntegrationCallback(w http.ResponseWriter, r *http.
 			fail("exchange_failed")
 			return
 		}
-		gu, err := s.github.FetchUser(ctx, tok.AccessToken)
+		gu, err := s.github.SignedIn(tok).User(ctx)
 		if err != nil {
 			fail("github_user_failed")
 			return
@@ -701,8 +701,10 @@ func protocolRepo(repo githubapp.Repo) protocol.GitHubRepo {
 func githubErrorMessage(err error) string {
 	var ae *githubapp.APIError
 	switch {
-	case githubapp.IsLimited(err), errors.Is(err, errNoGitHubToken):
+	case githubapp.IsLimited(err), errors.Is(err, errNoGitHubToken), errors.Is(err, githubapp.ErrAccountChanged):
 		return gitHostProblem("GitHub", err)
+	case errors.Is(err, githubapp.ErrOutcomeUnknown):
+		return "GitHub didn't say whether this worked. Look at the pull request on GitHub before you try again"
 	case errors.Is(err, githubapp.ErrReauthorize):
 		return "GitHub ended this connection. Reconnect it: Settings → Account → Integrations → GitHub"
 	case errors.Is(err, githubapp.ErrRepoUnreachable):

@@ -37,20 +37,20 @@ func (s *Server) mountGitHubRepoRoutes(api chi.Router) {
 // sentence for it follows the colon.
 var errNoRepoAccess = errors.New("no access to the repository")
 
-// repoReadToken is personID's token for reading ownerRepo on GitHub ("" = it is public).
-func (s *Server) repoReadToken(ctx context.Context, workspaceID, personID, ownerRepo string) (string, error) {
+// repoReader is personID on GitHub, for reading ownerRepo (nobody when it is only public).
+func (s *Server) repoReader(ctx context.Context, workspaceID, personID, ownerRepo string) (*githubapp.Person, error) {
 	if s.github == nil || s.db == nil || ownerRepo == "" {
-		return "", errNoRepoAccess
+		return nil, errNoRepoAccess
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: personID, RepoURL: "https://github.com/" + ownerRepo + ".git"})
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: personID, RepoURL: "https://github.com/" + ownerRepo + ".git", API: true})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if !a.usable() {
+	if a.GitHub == nil {
 		msg, _ := s.gitAccessHelp(ctx, a)
-		return "", fmt.Errorf("%w: %s", errNoRepoAccess, msg)
+		return nil, fmt.Errorf("%w: %s", errNoRepoAccess, msg)
 	}
-	return a.Token, nil
+	return a.GitHub, nil
 }
 
 // requestGitPerson is whose Git access a request uses: the person who made it, or for an agent
@@ -139,11 +139,11 @@ func (s *Server) gitHubPRs(ctx context.Context, workspaceID, personID, ownerRepo
 	}
 	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	token, err := s.repoReadToken(cctx, workspaceID, personID, ownerRepo)
+	who, err := s.repoReader(cctx, workspaceID, personID, ownerRepo)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := s.github.RepoPulls(cctx, token, ownerRepo, "all", 40)
+	raw, err := who.RepoPulls(cctx, "all", 40)
 	if err != nil {
 		return nil, err
 	}
@@ -156,11 +156,11 @@ func (s *Server) gitHubPRs(ctx context.Context, workspaceID, personID, ownerRepo
 func (s *Server) gitHubIssues(ctx context.Context, workspaceID, personID, ownerRepo, state string) ([]protocol.GitHubIssueSummary, error) {
 	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	token, err := s.repoReadToken(cctx, workspaceID, personID, ownerRepo)
+	who, err := s.repoReader(cctx, workspaceID, personID, ownerRepo)
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.github.RepoIssues(cctx, token, ownerRepo, state, 40)
+	list, err := who.RepoIssues(cctx, state, 40)
 	if err != nil {
 		return nil, err
 	}
@@ -174,33 +174,41 @@ func (s *Server) gitHubIssues(ctx context.Context, workspaceID, personID, ownerR
 
 // --- pull request writes ---
 
-// prWriteToken is personID's token for opening, merging or retargeting a pull request on
-// ownerRepo, limited to that repository, and the account it belongs to.
-func (s *Server) prWriteToken(ctx context.Context, workspaceID, personID, ownerRepo string) (string, string, *gitAccess, error) {
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: personID, RepoURL: "https://github.com/" + ownerRepo + ".git", Write: true})
-	if err != nil {
-		return "", "", nil, err
+// prWriter is personID on GitHub, for opening, merging or retargeting a pull request on ownerRepo.
+func (s *Server) prWriter(ctx context.Context, workspaceID, personID, ownerRepo string) (gitAccess, error) {
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: personID, RepoURL: "https://github.com/" + ownerRepo + ".git", Write: true, API: true})
+	if err == nil && a.State != gitAccessOK {
+		err = errNoRepoAccess
 	}
-	if a.State != gitAccessOK {
-		return "", "", &a, errNoRepoAccess
+	return a, err
+}
+
+// writePRError answers a pull request write that failed. What the person can fix gets the same answer,
+// whether it is known before GitHub is asked for the write or GitHub refuses the write itself.
+func (s *Server) writePRError(w http.ResponseWriter, r *http.Request, a gitAccess, err error) {
+	switch {
+	case errors.Is(err, errNoRepoAccess):
+	case errors.Is(err, githubapp.ErrReauthorize):
+		a.State = gitAccessReconnect
+	case errors.Is(err, githubapp.ErrRepoUnreachable), githubapp.IsStatus(err, http.StatusForbidden):
+		a.State = gitAccessReadOnly
+	default:
+		s.writeAppError(w, err)
+		return
 	}
-	return a.Token, a.Login, nil, nil
+	s.writePRAccessError(w, r, a)
 }
 
 // writePRAccessError answers a refused pull request write: who has to do what, and whether
 // `ton prs create` may use gh instead, which only the person's own computer allows (it is their
 // login). The code is github_app_missing in every case, since that is what older CLIs know.
-func (s *Server) writePRAccessError(w http.ResponseWriter, r *http.Request, a *gitAccess, err error) {
-	if a == nil {
-		s.writeAppError(w, err)
-		return
-	}
+func (s *Server) writePRAccessError(w http.ResponseWriter, r *http.Request, a gitAccess) {
 	own := true // a person at their own CLI or browser
 	if th, ok := s.actingThread(r); ok {
 		tgt, terr := s.db.GetTarget(r.Context(), th.TargetID)
 		own = terr == nil && s.personsOwnComputer(r.Context(), tgt, a.PersonID)
 	}
-	msg, _ := s.gitAccessHelp(r.Context(), *a)
+	msg, _ := s.gitAccessHelp(r.Context(), a)
 	writeJSON(w, http.StatusConflict, map[string]any{"code": "github_app_missing", "error": msg, "message": msg, "hostFallback": own, "state": string(a.State)})
 }
 
@@ -307,20 +315,20 @@ func (s *Server) handleCreateGitHubPull(w http.ResponseWriter, r *http.Request) 
 	if in.Head == "" && thread != nil {
 		in.Head = thread.Branch
 	}
-	token, login, access, err := s.prWriteToken(r.Context(), ws, s.requestGitOwner(r), repo)
+	access, err := s.prWriter(r.Context(), ws, s.requestGitOwner(r), repo)
 	if err != nil {
-		s.writePRAccessError(w, r, access, err)
+		s.writePRError(w, r, access, err)
 		return
 	}
-	pr, err := s.github.CreatePull(r.Context(), token, repo, in.CreatePullInput)
+	pr, err := access.GitHub.CreatePull(r.Context(), in.CreatePullInput)
 	if err != nil {
-		s.writeAppError(w, err)
+		s.writePRError(w, r, access, err)
 		return
 	}
 	s.forgetAppPRCache(ws, repo)
 	kind, actor := s.requestActor(r)
-	s.github.Audit(ws, kind, actor, "github.pull_create", "allowed", map[string]any{"repo": repo, "number": pr.Number, "via": "user:" + login})
-	writeJSON(w, http.StatusCreated, map[string]any{"pullRequest": pr, "repo": repo, "via": "user", "login": login})
+	s.github.Audit(ws, kind, actor, "github.pull_create", "allowed", map[string]any{"repo": repo, "number": pr.Number, "via": "user:" + access.Login})
+	writeJSON(w, http.StatusCreated, map[string]any{"pullRequest": pr, "repo": repo, "via": "user", "login": access.Login})
 }
 
 // POST /api/github/pulls/{number}/merge {repo|threadId|projectId, method}.
@@ -348,19 +356,19 @@ func (s *Server) handleMergeGitHubPull(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "repo (owner/name) is required")
 		return
 	}
-	token, login, access, err := s.prWriteToken(r.Context(), ws, s.requestGitOwner(r), repo)
+	access, err := s.prWriter(r.Context(), ws, s.requestGitOwner(r), repo)
 	if err != nil {
-		s.writePRAccessError(w, r, access, err)
+		s.writePRError(w, r, access, err)
 		return
 	}
-	sha, err := s.github.MergePull(r.Context(), token, repo, number, in.Method)
+	sha, err := access.GitHub.MergePull(r.Context(), number, in.Method)
 	if err != nil {
-		s.writeAppError(w, err)
+		s.writePRError(w, r, access, err)
 		return
 	}
 	s.forgetAppPRCache(ws, repo)
 	kind, actor := s.requestActor(r)
-	s.github.Audit(ws, kind, actor, "github.pull_merge", "allowed", map[string]any{"repo": repo, "number": number, "via": "user:" + login})
+	s.github.Audit(ws, kind, actor, "github.pull_merge", "allowed", map[string]any{"repo": repo, "number": number, "via": "user:" + access.Login})
 	writeJSON(w, http.StatusOK, map[string]any{"merged": true, "sha": sha, "repo": repo, "number": number})
 }
 
@@ -389,14 +397,14 @@ func (s *Server) handleUpdateGitHubPull(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", "repo (owner/name) is required")
 		return
 	}
-	token, _, access, err := s.prWriteToken(r.Context(), ws, s.requestGitOwner(r), repo)
+	access, err := s.prWriter(r.Context(), ws, s.requestGitOwner(r), repo)
 	if err != nil {
-		s.writePRAccessError(w, r, access, err)
+		s.writePRError(w, r, access, err)
 		return
 	}
-	pr, err := s.github.UpdatePullBase(r.Context(), token, repo, number, strings.TrimSpace(in.Base))
+	pr, err := access.GitHub.UpdatePullBase(r.Context(), number, strings.TrimSpace(in.Base))
 	if err != nil {
-		s.writeAppError(w, err)
+		s.writePRError(w, r, access, err)
 		return
 	}
 	s.forgetAppPRCache(ws, repo)

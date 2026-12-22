@@ -71,7 +71,7 @@ func repoFrom(g ghRepo, installationID int64) Repo {
 // fetchInstallation reads one installation with the app JWT.
 func (p *Platform) fetchInstallation(ctx context.Context, jwt string, id int64) (Installation, error) {
 	var g ghInstallation
-	if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/app/installations/%d", p.api, id), bearer(jwt), nil, &g); err != nil {
+	if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/app/installations/%d", p.api, id), appBearer(jwt), nil, &g); err != nil {
 		return Installation{}, err
 	}
 	return g.toInstallation(), nil
@@ -110,7 +110,7 @@ func (p *Platform) RefreshLinkedInstallations(ctx context.Context, workspaceID s
 			if err != nil {
 				return nil, err
 			}
-			if in.Repositories, err = p.listRepos(ctx, p.api+"/installation/repositories", bearer(tok.Value)); err != nil {
+			if in.Repositories, err = p.listRepos(ctx, p.api+"/installation/repositories", appBearer(tok.Value)); err != nil {
 				return nil, err
 			}
 		}
@@ -145,7 +145,7 @@ func (p *Platform) RefreshInstallationEverywhere(ctx context.Context, installati
 		if err != nil {
 			return err
 		}
-		if in.Repositories, err = p.listRepos(ctx, p.api+"/installation/repositories", bearer(tok.Value)); err != nil {
+		if in.Repositories, err = p.listRepos(ctx, p.api+"/installation/repositories", appBearer(tok.Value)); err != nil {
 			return err
 		}
 	}

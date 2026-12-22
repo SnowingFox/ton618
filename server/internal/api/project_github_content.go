@@ -18,14 +18,14 @@ func (s *Server) gitHubProjectOverview(ctx context.Context, personID string, pro
 	}
 	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	token, err := s.repoReadToken(cctx, ws, personID, slug)
+	who, err := s.repoReader(cctx, ws, personID, slug)
 	if err != nil {
 		return protocol.ProjectOverview{}, false
 	}
 	out := protocol.ProjectOverview{ProjectID: proj.ID, IsGitRepo: true, Branch: proj.DefaultBranch,
 		RemoteURL: "https://github.com/" + slug, Commits: []protocol.ProjectCommit{}}
 	if out.Branch == "" {
-		if info, err := s.github.RepoInfo(cctx, token, slug); err == nil {
+		if info, err := who.RepoInfo(cctx); err == nil {
 			out.Branch = info.DefaultBranch
 		}
 	}
@@ -33,7 +33,7 @@ func (s *Server) gitHubProjectOverview(ctx context.Context, personID string, pro
 	if summaryOnly {
 		readmeMax = 4096
 	}
-	if path, raw, ok, err := s.github.RepoReadme(cctx, token, slug, out.Branch, readmeMax); err == nil && ok {
+	if path, raw, ok, err := who.RepoReadme(cctx, out.Branch, readmeMax); err == nil && ok {
 		out.ReadmePath = path
 		text := string(raw)
 		out.ReadmeExcerpt = extractReadmeExcerpt(text)
@@ -42,7 +42,7 @@ func (s *Server) gitHubProjectOverview(ctx context.Context, personID string, pro
 		}
 	}
 	if !summaryOnly {
-		if commits, err := s.github.RepoCommits(cctx, token, slug, out.Branch, commitLimit); err == nil {
+		if commits, err := who.RepoCommits(cctx, out.Branch, commitLimit); err == nil {
 			for _, c := range commits {
 				short := c.SHA
 				if len(short) > 7 {
@@ -63,11 +63,11 @@ func (s *Server) serveAppProjectFile(w http.ResponseWriter, r *http.Request, pro
 	if slug == "" {
 		return false
 	}
-	token, err := s.repoReadToken(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug)
+	who, err := s.repoReader(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug)
 	if err != nil {
 		return false
 	}
-	raw, size, truncated, ok, err := s.github.RepoFile(r.Context(), token, slug, relPath, proj.DefaultBranch, maxProjectFileBytes)
+	raw, size, truncated, ok, err := who.RepoFile(r.Context(), relPath, proj.DefaultBranch, maxProjectFileBytes)
 	switch {
 	case err != nil:
 		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))

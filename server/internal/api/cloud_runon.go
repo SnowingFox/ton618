@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -251,36 +250,14 @@ func (s *Server) lockfileBlobs(ctx context.Context, workspaceID, repoURL, branch
 	if v, ok := lockfileCache.get(key); ok {
 		return v, true
 	}
-	token, err := s.repoReadToken(ctx, workspaceID, gitperson.From(ctx), slug)
+	who, err := s.repoReader(ctx, workspaceID, gitperson.From(ctx), slug)
 	if err != nil {
 		return nil, false
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, "https://api.github.com/repos/"+slug+"/git/trees/"+url.PathEscape(branch)+"?recursive=1", nil)
+	files, err := who.RepoTree(cctx, branch, "", 0)
 	if err != nil {
-		return nil, false
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, false
-	}
-	var tree struct {
-		Tree []struct {
-			Path string `json:"path"`
-			Type string `json:"type"`
-			SHA  string `json:"sha"`
-		} `json:"tree"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&tree); err != nil {
 		return nil, false
 	}
 	want := map[string]bool{}
@@ -288,10 +265,7 @@ func (s *Server) lockfileBlobs(ctx context.Context, workspaceID, repoURL, branch
 		want[n] = true
 	}
 	out := map[string]string{}
-	for _, e := range tree.Tree {
-		if e.Type != "blob" {
-			continue
-		}
+	for _, e := range files {
 		base := e.Path
 		if i := strings.LastIndex(base, "/"); i >= 0 {
 			base = base[i+1:]

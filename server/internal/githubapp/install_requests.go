@@ -39,7 +39,7 @@ func (p *Platform) InstallRequests(ctx context.Context, githubID int64) ([]Insta
 			} `json:"requester"`
 			CreatedAt time.Time `json:"created_at"`
 		}
-		if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/app/installation-requests?per_page=100&page=%d", p.api, page), bearer(jwt), nil, &list); err != nil {
+		if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/app/installation-requests?per_page=100&page=%d", p.api, page), appBearer(jwt), nil, &list); err != nil {
 			return nil, err
 		}
 		for _, r := range list {

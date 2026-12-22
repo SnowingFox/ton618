@@ -120,11 +120,14 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: th.WorkspaceID, PersonID: s.turnGitOwner(ctx, th, turnID), RepoURL: proj.RepoURL, Write: write, Shared: true})
 	if err != nil {
-		code := "github_error"
+		status, code := http.StatusBadGateway, "github_error"
 		if githubapp.IsLimited(err) || errors.Is(err, errNoGitHubToken) {
 			code = "git_host_limited"
 		}
-		deny(http.StatusBadGateway, code, gitHostProblem(own.Host, err), repo)
+		if errors.Is(err, githubapp.ErrAccountChanged) {
+			status, code = http.StatusConflict, "git_account_changed"
+		}
+		deny(status, code, gitHostProblem(own.Host, err), repo)
 		return
 	}
 	repo["person"] = a.PersonID

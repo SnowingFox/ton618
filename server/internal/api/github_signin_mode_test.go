@@ -69,7 +69,7 @@ func TestGitHubSignInOffKeepsTheAppButNotSignIn(t *testing.T) {
 	}
 
 	// No other path admits or provisions a GitHub identity either (shared provisioning).
-	if _, err := f.srv.admitGitHubUser(context.Background(), githubapp.GitHubUser{ID: 4402, Login: "direct", Email: "direct@example.com"}, "ghu_direct", true); err != errGitHubSignInOff {
+	if _, err := f.srv.admitGitHubUser(context.Background(), githubapp.GitHubUser{ID: 4402, Login: "direct", Email: "direct@example.com"}, nil, true); err != errGitHubSignInOff {
 		t.Fatalf("admitGitHubUser with sign-in off: %v", err)
 	}
 	if _, _, err := f.srv.findOrProvisionUserByIdentity(context.Background(), "github", "4403", "prov@example.com", "P", "", true, nil, "prov"); err != errGitHubSignInOff {

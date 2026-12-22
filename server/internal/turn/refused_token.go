@@ -13,8 +13,8 @@ import (
 // allows a person a limited number of them and doesn't document which ones count. So a refused token
 // is never the last word: the same person gets a new one, and the command runs once more.
 
-// renewGitAccess asks for access again. refused is the token the host didn't accept.
-type renewGitAccess func(ctx context.Context, refused string) (GitAccess, error)
+// renewGitAccess asks for access again, after an answer whose token the host didn't accept.
+type renewGitAccess func(ctx context.Context, after GitAccess) (GitAccess, error)
 
 // reTokenRefused is what target.SafeGitRemoteError and git say when a host didn't accept a token, or
 // hid the repository from it (GitHub answers "not found" then).
@@ -40,7 +40,7 @@ func WithGitToken(ctx context.Context, repoURL string, access GitAccess, renew r
 	if access.Token == "" || renew == nil || ctx.Err() != nil || !gitTokenRefused(err) {
 		return err
 	}
-	fresh, rerr := renew(ctx, access.Token)
+	fresh, rerr := renew(ctx, access)
 	if rerr != nil {
 		if ctx.Err() != nil || fresh.OwnComputer {
 			return err

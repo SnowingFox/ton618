@@ -63,10 +63,10 @@ func TestARefusedTokenIsReplacedOnce(t *testing.T) {
 			run.SetGitAccessSource(func(_ context.Context, in GitAccessInput) (GitAccess, error) {
 				people = append(people, in.PersonID)
 				a := GitAccess{Usable: true, Username: "x-access-token", Token: "token-1", CloneURL: "file://" + remote, Account: "Bob's GitHub account (@bob-gh)"}
-				if in.Refused == "" {
+				if in.After.Token == "" {
 					return a, nil
 				}
-				refused = append(refused, in.Refused)
+				refused = append(refused, in.After.Token)
 				switch {
 				case strings.Contains(name, "gone"):
 					return GitAccess{Message: "Bob's account can't use it any more", Fix: protocol.CheckoutFixConnectGitHub}, nil
@@ -108,7 +108,7 @@ func TestARefusedTokenOnTheirOwnComputerKeepsGitsAnswer(t *testing.T) {
 	refused := errors.New("authentication failed (permission denied)")
 	runs := 0
 	err := WithGitToken(context.Background(), "https://github.com/acme/web.git", own,
-		func(context.Context, string) (GitAccess, error) {
+		func(context.Context, GitAccess) (GitAccess, error) {
 			return GitAccess{OwnComputer: true, Usable: true, Token: "token-2"}, nil
 		}, func(GitAccess) error { runs++; return refused })
 	if !errors.Is(err, refused) || runs != 2 {
@@ -118,7 +118,7 @@ func TestARefusedTokenOnTheirOwnComputerKeepsGitsAnswer(t *testing.T) {
 	saved := GitAccess{Usable: true, Token: "token-1", Account: "Bob's account on gitlab.example.com"}
 	runs = 0
 	err = WithGitToken(context.Background(), "https://gitlab.example.com/team/app.git", saved,
-		func(context.Context, string) (GitAccess, error) { return saved, nil }, func(GitAccess) error { runs++; return refused })
+		func(context.Context, GitAccess) (GitAccess, error) { return saved, nil }, func(GitAccess) error { runs++; return refused })
 	if want := "gitlab.example.com refused Bob's account on gitlab.example.com for team/app. Reconnect it in Settings → Account → Integrations → GitLab, then retry"; runs != 1 || err == nil || err.Error() != want {
 		t.Errorf("after %d runs: %v", runs, err)
 	}
@@ -129,7 +129,7 @@ func TestARefusedTokenOnTheirOwnComputerKeepsGitsAnswer(t *testing.T) {
 	}{"no token": {GitAccess{Usable: true}, refused}, "network": {own, errors.New("connection timed out")}} {
 		runs = 0
 		err := WithGitToken(context.Background(), "https://github.com/acme/web.git", c.access,
-			func(context.Context, string) (GitAccess, error) {
+			func(context.Context, GitAccess) (GitAccess, error) {
 				t.Errorf("%s: asked for another token", name)
 				return own, nil
 			},

@@ -76,7 +76,7 @@ If that person disconnects, loses access or leaves the workspace, the run stops 
 
 How a push gets its token there: git asks the server at every operation (`ton git-credential` on a shared computer, the daemon in the cloud), authenticated with that turn's own short-lived ton618 token. The server checks that the turn is running and that the repository is exactly the thread's project repository, and returns that person's access narrowed to this one repository: `contents`, `pull_requests` and `issues` (write) plus `metadata`, `checks` and `statuses` (read), nothing else. Side threads get read access only. The token is handed to git on stdout, never stored on the computer, written to `.git/config` or a keychain, or printed. Because git asks again each time, long turns keep working when a token expires.
 
-When GitHub no longer accepts a token, the same person gets a new one and the clone, fetch or push that ton618 runs is tried once more. An agent is told to do the same with its own pushes. If GitHub refuses again, the message says to reconnect or where the App is missing.
+When GitHub no longer accepts a token, the same person gets a new one and the clone, fetch or push that ton618 runs is tried once more. An agent is told to do the same with its own pushes. If GitHub refuses again, the message says to reconnect or where the App is missing. If the person connects another GitHub account while something runs as the old one, that request stops with "your GitHub account changed, try again".
 
 Pushing to a public repository can need the App on the account that owns it. Cloning it never does.
 

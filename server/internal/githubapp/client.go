@@ -158,12 +158,8 @@ func pathOf(url string) string {
 	return url
 }
 
-// bearer is the Authorization value for token ("" = an anonymous request).
-func bearer(token string) string {
-	if token == "" {
-		return ""
-	}
-	return "Bearer " + token
-}
+// appBearer is the Authorization value for the App itself: its JWT, or a token of one of its
+// installations. Never a person's token (Person.send).
+func appBearer(token string) string { return "Bearer " + token }
 
 func timePtr(t time.Time) *time.Time { return &t }

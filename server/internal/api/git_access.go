@@ -34,6 +34,7 @@ const (
 	gitAccessAppSuspended  gitAccessState = "app_suspended"  // GitHub: it is, but suspended
 	gitAccessNotIncluded   gitAccessState = "not_included"   // GitHub: it is, for other repositories
 	gitAccessNone          gitAccessState = "no_access"      // the account can't reach it
+	gitAccessReadOnly      gitAccessState = "read_only"      // GitHub: the account, or the App for it, may read it only
 	gitAccessNotForShared  gitAccessState = "not_for_shared" // GitLab: the token may not leave the person's own computer
 	gitAccessPersonLeft    gitAccessState = "person_left"    // they aren't a member of the workspace any more
 	gitAccessNotConfigured gitAccessState = "not_configured" // this server has no GitHub App, or can't tell the host's kind
@@ -48,13 +49,23 @@ type gitAccessRequest struct {
 	// Shared: the credential goes to a computer that isn't the person's own (a shared device, the
 	// cloud). A GitLab token can't be narrowed to a repository, so its owner has to allow that.
 	Shared bool
+	// API: only GitHub's API is used, through gitAccess.GitHub. The answer holds no token.
+	API bool
+	// Refused is a token git was refused with ("" = none): it isn't handed out again. AccountID is the
+	// GitHub account that work started as (0 = it starts now): it never goes on as another one.
+	Refused   string
+	AccountID int64
 }
 
-// gitAccess is the answer. Token is set only for gitAccessOK.
+// gitAccess is the answer. Token is for git, and set only for gitAccessOK.
 type gitAccess struct {
 	State     gitAccessState
 	PersonID  string
 	Login     string // the account on the Git host
+	AccountID int64  // its GitHub id
+	// GitHub is the person on GitHub's API, limited to this repository (nobody when it is only
+	// public). nil when they can't use it.
+	GitHub    *githubapp.Person
 	Ref       githost.RepoRef
 	Username  string
 	Token     string
@@ -108,6 +119,8 @@ var gitAccessTimeout = 25 * time.Second
 // gitHostProblem says why gitAccessFor returned an error. It is never the person's fault.
 func gitHostProblem(host string, err error) string {
 	switch {
+	case errors.Is(err, githubapp.ErrAccountChanged):
+		return err.Error()
 	case githubapp.IsLimited(err):
 		return host + " is limiting requests right now. Try again in a few minutes"
 	case errors.Is(err, errNoGitHubToken):
@@ -117,38 +130,72 @@ func gitHostProblem(host string, err error) string {
 }
 
 func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitAccess) (gitAccess, error) {
+	repo := out.Ref.RepoPath
 	if s.github == nil || s.db == nil || !s.github.Configured(ctx) {
 		out.State = gitAccessNotConfigured
 		if s.publicOnHost(ctx, out.Ref) {
 			out.State = gitAccessPublic
+			if s.github != nil {
+				out.GitHub = s.github.Public(repo)
+			}
 		}
 		return out, nil
 	}
-	repo := out.Ref.RepoPath
-	tok, who, err := s.github.ScopedUserToken(ctx, in.WorkspaceID, out.PersonID, repo, in.Write)
-	if err == nil {
-		out.State, out.Login = gitAccessOK, who.Login
-		out.Username, out.Token, out.ExpiresAt = "x-access-token", tok.Value, tok.ExpiresAt
-		return out, nil
+	who, err := s.github.Person(ctx, in.WorkspaceID, out.PersonID)
+	if errors.Is(err, githubapp.ErrNoUserToken) {
+		if in.AccountID != 0 {
+			return out, githubapp.ErrAccountChanged // disconnected since the work started
+		}
+		why, err := s.github.CheckRepoAccess(ctx, in.WorkspaceID, out.PersonID, repo)
+		return s.withoutGitHubToken(out, why), err
 	}
-	if !errors.Is(err, githubapp.ErrNoUserToken) && !errors.Is(err, githubapp.ErrReauthorize) && !errors.Is(err, githubapp.ErrRepoUnreachable) {
-		return out, err
-	}
-	why, err := s.github.CheckRepoAccess(ctx, in.WorkspaceID, out.PersonID, repo)
 	if err != nil {
 		return out, err
 	}
-	out.Login, out.Certain, out.ManageURL = why.Login, why.Certain, why.ManageURL
-	// The state names are githubapp's. "ok" here means access appeared between the two questions.
-	if out.State = gitAccessState(why.State); why.State == githubapp.AccessOK {
-		if in.Write {
-			// They reach it but may not write: git gets the read token, and GitHub refuses the push.
-			in.Write = false
-			return s.gitHubAccess(ctx, in, out)
-		}
-		return out, errNoGitHubToken
+	out.Login, out.AccountID = who.Account().Login, who.Account().ID
+	if in.AccountID != 0 && in.AccountID != out.AccountID {
+		return out, githubapp.ErrAccountChanged
 	}
-	return out, nil
+	for try := 1; ; try++ {
+		x := who.Only(repo, in.Write)
+		tok, err := x.Credential(ctx, in.Refused)
+		if err == nil {
+			out.State, out.GitHub = gitAccessOK, x
+			if !in.API {
+				out.Username, out.Token, out.ExpiresAt = "x-access-token", tok.Value, tok.ExpiresAt
+			}
+			return out, nil
+		}
+		if !errors.Is(err, githubapp.ErrReauthorize) && !errors.Is(err, githubapp.ErrRepoUnreachable) {
+			return out, err
+		}
+		why, err := who.CheckAccess(ctx, repo)
+		if err != nil {
+			return out, err
+		}
+		if why.State != githubapp.AccessOK {
+			return s.withoutGitHubToken(out, why), nil
+		}
+		// They reach it, and yet there was no token. That can pass: access just appeared, or GitHub
+		// ended their own token in between and it was renewed.
+		switch {
+		case in.Write && (!why.CanPush || try > 1):
+			// They may read only: git gets the read token, and GitHub refuses the push.
+			in.Write, try = false, 0
+		case try > 1:
+			return out, errNoGitHubToken
+		}
+	}
+}
+
+// withoutGitHubToken is the answer when there is no token for the repository. The state names are
+// githubapp's.
+func (s *Server) withoutGitHubToken(out gitAccess, why githubapp.RepoAccess) gitAccess {
+	out.State, out.Login, out.Certain, out.ManageURL = gitAccessState(why.State), why.Login, why.Certain, why.ManageURL
+	if out.State == gitAccessPublic {
+		out.GitHub = s.github.Public(out.Ref.RepoPath)
+	}
+	return out
 }
 
 // gitHostAccess is gitAccessFor for GitLab and other HTTPS hosts: the person's saved token.
@@ -300,6 +347,8 @@ func (s *Server) gitAccessHelp(ctx context.Context, a gitAccess) (message, fix s
 		return fmt.Sprintf("%s can't use %s: the ton618 GitHub App on %s doesn't include it%s", account, repo, owner, either), protocol.CheckoutFixRepoAccess
 	case gitAccessNone:
 		return fmt.Sprintf("%s has no access to %s, or it doesn't exist", account, repo), protocol.CheckoutFixRetry
+	case gitAccessReadOnly:
+		return fmt.Sprintf("%s can't change %s: it needs write access there, and the ton618 GitHub App has to be allowed to write. Ask an owner of %s", account, repo, owner), protocol.CheckoutFixRepoAccess
 	case gitAccessNotForShared:
 		return fmt.Sprintf("%s's %s token may only be used on their own computer. Allow it for the cloud and shared computers in %s", person, host, page), connect
 	case gitAccessNotConfigured:

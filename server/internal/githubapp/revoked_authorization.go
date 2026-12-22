@@ -15,12 +15,12 @@ func (p *Platform) EndRevokedConnections(ctx context.Context, githubID int64) er
 	}
 	var failed error
 	for _, id := range ids {
-		_, _, err := p.asUser(ctx, "", id, func(token string) error {
-			_, err := p.FetchUser(ctx, token)
-			return err
-		})
-		if errors.Is(err, ErrReauthorize) || errors.Is(err, ErrNoUserToken) {
-			continue // ended now, or before
+		who, err := p.Person(ctx, "", id)
+		if err == nil {
+			_, err = who.User(ctx)
+		}
+		if errors.Is(err, ErrReauthorize) || errors.Is(err, ErrNoUserToken) || errors.Is(err, ErrAccountChanged) {
+			continue // ended now or before, or another account by now
 		}
 		failed = errors.Join(failed, err)
 	}

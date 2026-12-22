@@ -56,6 +56,7 @@ const REASONS: Record<string, string> = {
   rate_limited: 'too many credential requests from this turn; wait a minute',
   forbidden: 'only agent turns get Git credentials',
   not_found: 'thread not found',
+  git_account_changed: 'the person this turn works for just connected another GitHub account; try again',
   git_host_limited: 'the Git host is limiting requests right now; wait a few minutes and try again',
   github_error: "the Git host didn't answer; try again",
   no_turn_token: 'this shell has no agent turn token (credentials are issued only inside an agent turn)',
