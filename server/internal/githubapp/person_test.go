@@ -235,6 +235,21 @@ func TestWorkStopsWhenTheAccountChanges(t *testing.T) {
 	}
 }
 
+// The new account's own problem is never reported as the old one's.
+func TestAChangedAccountIsSaidEvenWhenItsTokenIsDead(t *testing.T) {
+	f, uid := adasRepo(t)
+	p := f.server()
+	x := f.person(p, uid)
+	f.gh.AddUser("ada-work", 102)
+	gone := time.Now().Add(-time.Minute)
+	if err := p.SaveUserToken(f.ctx, f.ws, uid, githubapp.GitHubUser{ID: 102, Login: "ada-work"}, githubapp.UserToken{AccessToken: "ghu_gone", RefreshToken: "ghr_gone", ExpiresAt: &gone}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Only("acme/api", true).Credential(f.ctx, ""); !errors.Is(err, githubapp.ErrAccountChanged) {
+		t.Errorf("err = %v, want ErrAccountChanged", err)
+	}
+}
+
 // GitHub did nothing when it answers 401, so a change is sent once more. After anything else it may
 // have made the change: it is never sent again, and the error says so.
 func TestAChangeIsSentAgainOnlyAfterA401(t *testing.T) {

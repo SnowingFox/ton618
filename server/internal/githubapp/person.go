@@ -78,7 +78,7 @@ func (x *Person) token(ctx context.Context, dead string) (Token, error) {
 
 func (x *Person) accountToken(ctx context.Context, dead string) (Token, error) {
 	t, account, err := x.p.userAccessToken(ctx, x.workspaceID, x.userID, dead)
-	if err == nil && account.ID != x.account.ID {
+	if account.ID != 0 && account.ID != x.account.ID {
 		return Token{}, ErrAccountChanged
 	}
 	return t, err
