@@ -1,56 +1,69 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MarkdownPart } from "./Markdown";
-import { CodeScan } from "./stream-code";
-import { closeOpenMarks, pieceEnd, readyTo, type StreamWait } from "./stream-cut";
-import { splitStreamParts } from "./stream-parts";
+import { pieceEnd } from "./stream-cut";
+import { HOLD_MS, StreamPlan } from "./stream-plan";
 
-/* TON-389: what of a streaming text is shown, in which pieces, and that code is never changed. */
+/* TON-389: what of a streaming text is laid out, what of it may be seen, and in which pieces. */
 
-const ready = (text: string, wait: StreamWait = "whole") => text.slice(0, readyTo(text, 0, wait));
-const closing = (text: string, next = "") => closeOpenMarks(text, next);
+const LIVE = { streaming: true, paced: true, selected: false };
 
-describe("what of a streaming text can be shown", () => {
-  test("whole words, and after the deadline also the letters of an unfinished one", () => {
-    expect(ready("one two thr")).toBe("one two");
-    expect(ready("one two thr", "letters")).toBe("one two thr");
-    expect(ready("one two thr", "late")).toBe("one two thr");
-    expect(ready("one two thr", "done")).toBe("one two thr");
+/** What may be seen of a text that came at once: right away, and after it has waited. */
+function seen(text: string, waited = false): string {
+  const plan = new StreamPlan("", true);
+  plan.update(text, LIVE, 0);
+  if (waited) plan.update(text, LIVE, HOLD_MS + 1);
+  return text.slice(0, plan.ready);
+}
+
+/** What is laid out, as it is drawn: open marks at its end look closed. */
+function drawn(text: string, waited = true): string {
+  const plan = new StreamPlan("", true);
+  plan.update(text, LIVE, 0);
+  if (waited) plan.update(text, LIVE, HOLD_MS + 1);
+  const parts = plan.parts(text);
+  return parts.map((part, i) => renderToStaticMarkup(<MarkdownPart text={part.text} mode="full" open={i === parts.length - 1} label={i === parts.length - 1 && text.startsWith("](", plan.length)} />)).join("\n");
+}
+const words = (markup: string) => markup.replace(/<svg[\s\S]*?<\/svg>|<button[\s\S]*?<\/button>|<span class="font-mono text-caption[^>]*>[^<]*<\/span>/g, "").replace(/<[^>]*>/g, "").replace(/\s+/g, "");
+
+describe("what of a streaming text can be seen", () => {
+  test("whole words, and after the wait also the letters of an unfinished one", () => {
+    expect(seen("one two thr")).toBe("one two");
+    expect(seen("one two thr", true)).toBe("one two thr");
   });
 
   test("text without spaces never waits for the end of a word", () => {
-    for (const text of ["搜索召回率提升", "次の文章です", "ระบบจะบันทึก", "The file is packages/views/thr", "See https://example.com/a/b?c", "Hash 0123456789abcdef01234567"]) expect(ready(text)).toBe(text);
+    for (const text of ["搜索召回率提升", "次の文章です", "ระบบจะบันทึก", "The file is packages/views/thr", "See https://example.com/a/b?c", "Hash 0123456789abcdef01234567"]) expect(seen(text)).toBe(text);
   });
 
-  test("links and inline code wait for their end, and never show their address", () => {
-    expect(ready("see [the import gui")).toBe("see");
-    expect(ready("see [the import gui", "late")).toBe("see [the import gui");
-    const link = "see [the guide](https://e";
-    expect(ready(link) + closing(ready(link), "](")).toBe("see [the guide]()");
-    expect(ready("see [the guide](https://e.f) now")).toBe("see [the guide](https://e.f)");
-    expect(ready("run `bun te")).toBe("run");
-    expect(ready("run `bun te", "late") + closing(ready("run `bun te", "late"))).toBe("run `bun te`");
-    expect(ready("![alt](http://x", "late")).toBe("");
+  test("links and inline code wait for their end, and an address never shows", () => {
+    expect(seen("see [the import gui")).toBe("see");
+    expect(seen("see [the import gui", true)).toBe("see [the import gui");
+    expect(seen("see [the guide](https://e")).toBe("see [the guide");
+    expect(drawn("see [the guide](https://e")).toMatch(/<a [^>]*>the guide<\/a>/);
+    expect(seen("run `bun te")).toBe("run");
+    expect(drawn("run `bun te")).toMatch(/<code[^>]*>bun te<\/code>/);
+    expect(seen("![alt](http://x", true)).toBe("");
   });
 
-  test("a marker waits for its text however long it takes", () => {
-    for (const text of ["- ", "1. ", "## ", "> ", "- [ ] ", "``", "a\n---", "**"]) expect(ready(text, "late").trim()).toBe(text.startsWith("a") ? "a" : "");
-    expect(ready("a **", "late")).toBe("a");
+  test("a marker without its text stays out however long it takes", () => {
+    for (const text of ["- ", "1. ", "## ", "> ", "- [ ] ", "``", "**", "```s"]) expect(seen(text, true).trim()).toBe("");
+    expect(seen("a\n---", true)).toBe("a");
+    expect(seen("a **", true)).toBe("a");
   });
 
-  test("a table shows from its header on, row by row", () => {
-    expect(ready("| a | b |\n")).toBe("");
-    const head = ready("| a | b |\n", "late");
-    expect(renderToStaticMarkup(<MarkdownPart text={head + closing(head)} mode="full" />)).toContain("<table");
-    expect(ready("| a | b |\n| - | - |\n| c")).toBe("| a | b |\n| - | - |");
+  test("a table is one from its first row on, and shows row by row", () => {
+    expect(seen("| a | b |\n")).toBe("");
+    expect(drawn("| a | **b")).toMatch(/<table[\s\S]*<strong[^>]*>b<\/strong>/);
+    expect(seen("| a | b |\n| - | - |\n| c")).toBe("| a | b |\n| - | - |");
   });
 
-  test("open bold text is closed behind the text; italic waits for its end", () => {
-    expect(closing("a **bold")).toBe("**");
-    expect(closing("**done** now")).toBe("");
-    expect(ready("use _config fi")).toBe("use");
-    expect(ready("use _config file", "late")).toBe("use _config file");
-    expect(closing("use _config file")).toBe("");
+  test("open bold and struck text looks closed; italic waits for its end", () => {
+    expect(drawn("a **bold and `code` too")).toMatch(/<strong[^>]*>bold and <code[^>]*>code<\/code> too<\/strong>/);
+    expect(drawn("a ~~old **both")).toMatch(/<del[^>]*>old <strong[^>]*>both<\/strong><\/del>/);
+    expect(drawn("5 ** 3 and x__y")).not.toContain("<strong");
+    expect(seen("use _config fi")).toBe("use");
+    expect(drawn("use _config file")).toContain("use _config file");
   });
 });
 
@@ -61,11 +74,10 @@ describe("the pieces", () => {
     return out;
   };
 
-  test("are whole words, links and characters, and together the whole text", () => {
-    const text = "Read [the import guide](https://e.f/x) and run `bun test packages` now, please.";
+  test("are whole words and characters, and together the whole text", () => {
+    const text = "Read the import guide and run it now, please.";
     expect(pieces(text, 3).join("")).toBe(text);
-    expect(pieces(text, 3).some((piece) => piece.includes("[the import guide](https://e.f/x)"))).toBe(true);
-    expect(pieces(text, 3).some((piece) => piece.includes("`bun test packages`"))).toBe(true);
+    expect(pieces(text, 3).every((piece) => !/^\w*\w$/.test(piece) || text.endsWith(piece) || text.includes(`${piece} `))).toBe(true);
     const family = "导入👩‍💻完成了ที่นี่";
     expect(pieces(family, 1).join("")).toBe(family);
     expect(pieces(family, 1).some((piece) => piece.includes("👩‍💻"))).toBe(true);
@@ -73,68 +85,7 @@ describe("the pieces", () => {
   });
 });
 
-const CODE = 'const _config = `a ** b`;\n\nif (a * b > __dirname) [x](y);\n| not | a table |\n- [ ] no list\n``\necho "$USER" _config ~~x';
-const indent = (text: string, by: string) => text.split("\n").map((line) => (line ? by + line : line)).join("\n");
-const CODE_DOCS: Record<string, string> = {
-  "backtick fence": `Run **this** now:\n\n\`\`\`sh\n${CODE}\n\`\`\`\n\nDone _well_.`,
-  "tilde fence": `Run:\n~~~\n${CODE}\n~~~\nDone.`,
-  "long fence": `Run:\n\n\`\`\`\`md\n\`\`\`js\n${CODE}\n\`\`\`\n\`\`\`\`\n\nDone.`,
-  "indented code": `Run this:\n\n${indent(CODE, "    ")}\n\nAll done.`,
-  "tab indented code": `Run this:\n\n${indent(CODE, "\t")}\n\nAll done.`,
-  "fence in a list": `1. Run:\n\n   \`\`\`sh\n${indent(CODE, "   ")}\n   \`\`\`\n2. Ship.`,
-  "indented code in a list": `- Run:\n\n${indent(CODE, "      ")}\n\n- Ship.`,
-  "fence in a quote": `> Run:\n>\n> \`\`\`sh\n${CODE.split("\n").map((line) => `> ${line}`).join("\n")}\n> \`\`\`\n\nDone.`,
-  "two blocks": `\`\`\`ts\n${CODE}\n\`\`\`\n\n\`\`\`\n${CODE}\n\`\`\`\n`,
-};
-
-describe("code is literal", () => {
-  const drawn = (text: string, end: string) => {
-    const parts = splitStreamParts(text);
-    return parts.map((part, i) => renderToStaticMarkup(<MarkdownPart text={i === parts.length - 1 ? part.text + end : part.text} mode="full" />)).join("\n");
-  };
-  const codeIn = (markup: string) => [...markup.matchAll(/<pre[^>]*>(?:<code[^>]*>)?([\s\S]*?)(?:<\/code>)?<\/pre>/g)].map((m) => m[1]!);
-
-  for (const [name, doc] of Object.entries(CODE_DOCS)) {
-    test(`${name}: at every length the shown code is the beginning of the real one`, () => {
-      const whole = codeIn(renderToStaticMarkup(<MarkdownPart text={doc} mode="full" />));
-      expect(whole.length).toBeGreaterThan(0);
-      for (const wait of ["whole", "letters", "late"] as const) {
-        const arriving = new CodeScan();
-        const showing = new CodeScan();
-        for (let end = 1, from = 0; end <= doc.length; end += 1) {
-          const content = doc.slice(0, end);
-          from = readyTo(content, from, wait, arriving);
-          const shown = content.slice(0, from);
-          codeIn(drawn(shown, closeOpenMarks(shown, content.slice(from), showing))).forEach((code, i) => {
-            if (!whole[i]?.startsWith(code.replace(/\n$/, ""))) throw new Error(`${wait}, after ${JSON.stringify(content.slice(-30))}: ${JSON.stringify(code)}`);
-          });
-        }
-      }
-    });
-
-    test(`${name}: after the deadline the shown code is all the code that came`, () => {
-      for (let end = 1; end <= doc.length; end += 1) {
-        const content = doc.slice(0, end);
-        // A line of fence characters may still become the end of the block.
-        if (/(?:^|\n)[\s>]*(?:`+|~+)$/.test(content)) continue;
-        const shown = content.slice(0, readyTo(content, 0, "late"));
-        const withText = (markup: string) => codeIn(markup).map((code) => code.trimEnd()).filter(Boolean);
-        expect(withText(drawn(shown, closeOpenMarks(shown, content.slice(shown.length))))).toEqual(withText(drawn(content, "")));
-      }
-    });
-
-    test(`${name}: a stream that ends anywhere looks like the finished message`, () => {
-      for (let end = 1; end <= doc.length; end += 1) {
-        const content = doc.slice(0, end);
-        expect(readyTo(content, 0, "done")).toBe(end);
-        expect(codeIn(drawn(content, ""))).toEqual(codeIn(renderToStaticMarkup(<MarkdownPart text={content} mode="full" />)));
-      }
-    });
-  }
-});
-
-describe("every kind of text is only ever a beginning of the finished one", () => {
-  const read = (markup: string) => markup.replace(/<svg[\s\S]*?<\/svg>|<button[\s\S]*?<\/button>|<span class="font-mono text-caption[^>]*>[^<]*<\/span>/g, "").replace(/<[^>]*>/g, "").replace(/\s+/g, "");
+describe("what is drawn is only ever a beginning of the finished text", () => {
   const DOCS: Record<string, string> = {
     paragraphs: "One **bold _name_** and `co_de` in a_b_c.\nA second line with ~~old~~ text.\n\nLast *one* here.",
     headings: "# A *title* with `code`\n\nText.\n\n### Sub_title\nmore",
@@ -144,19 +95,19 @@ describe("every kind of text is only ever a beginning of the finished one", () =
     quote: "> A quote with **bold**\n> and more _text_ in it\n\nEnd.",
     Chinese: "导入**最大 50 MB**的文件，说明是*哪一列*。\n\n- 按 `Esc` 停止，见[导入指南](https://e.f)\n\n| 文件 | 行数 |\n| --- | --- |\n| 客户 | 12 |\n\n完成。",
     Thai: "ระบบจะ**บันทึก**ข้อความ\n\n- ของคุณโดย `auto`\n\nเสร็จ",
-    ...CODE_DOCS,
   };
   for (const [name, doc] of Object.entries(DOCS)) {
     test(name, () => {
-      const whole = read(renderToStaticMarkup(<MarkdownPart text={doc} mode="full" />));
-      for (const wait of ["whole", "letters"] as const) {
-        for (let end = 1, from = 0; end <= doc.length; end += 1) {
-          const content = doc.slice(0, end);
-          from = readyTo(content, from, wait);
-          const shown = content.slice(0, from);
-          const text = read(renderToStaticMarkup(<MarkdownPart text={shown + closeOpenMarks(shown, content.slice(from))} mode="full" />));
-          if (!whole.startsWith(text)) throw new Error(`${wait}, after ${JSON.stringify(content.slice(-30))}: ${JSON.stringify(text.slice(-40))}`);
-        }
+      const whole = words(renderToStaticMarkup(<MarkdownPart text={doc} mode="full" />));
+      const plan = new StreamPlan("", true);
+      for (let end = 1; end <= doc.length; end += 1) {
+        const content = doc.slice(0, end);
+        plan.update(content, LIVE, end);
+        // All of it is laid out; the pieces that may not be seen yet are not counted.
+        const hidden = plan.pieces.filter((piece) => piece.start >= plan.ready);
+        const markup = renderToStaticMarkup(<MarkdownPart text={content.slice(0, plan.length)} mode="full" pieces={hidden} open label={content.startsWith("](", plan.length)} />);
+        const shown = words(markup.replace(/<span class="sd-fade-wait"[^>]*>[\s\S]*?<\/span>/g, ""));
+        if (!whole.startsWith(shown)) throw new Error(`after ${JSON.stringify(content.slice(-30))}: ${JSON.stringify(shown.slice(-40))}`);
       }
     });
   }

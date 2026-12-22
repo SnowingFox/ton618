@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { Markdown, MarkdownFrame, MarkdownPart, type MarkdownFileClickHandler, type RenderMode } from "./Markdown"
-import { needsWholeParse, splitStreamParts, type StreamPart } from "./stream-parts"
+import type { StreamPart } from "./stream-parts"
 import type { StreamPiece } from "./stream-plan"
 import { useStreamedText } from "./use-streamed-text"
 
@@ -24,7 +24,7 @@ function samePieces(a: readonly StreamPiece[], b: readonly StreamPiece[]): boole
 }
 
 /** Parses again only when its own text or its own fading pieces change. */
-const Part = React.memo(MarkdownPart, (a, b) => a.text === b.text && a.mode === b.mode && a.offset === b.offset && samePieces(a.pieces ?? NO_PIECES, b.pieces ?? NO_PIECES))
+const Part = React.memo(MarkdownPart, (a, b) => a.text === b.text && a.mode === b.mode && a.offset === b.offset && a.open === b.open && a.label === b.label && samePieces(a.pieces ?? NO_PIECES, b.pieces ?? NO_PIECES))
 
 /** The pieces that reach into a part, or the shared empty list. */
 function piecesIn(pieces: readonly StreamPiece[], part: StreamPart, next: StreamPart | undefined): readonly StreamPiece[] {
@@ -66,8 +66,7 @@ export function StreamingMarkdown({
 
 function StreamedMarkdown({ content, isStreaming, fresh, mode = "minimal", ...frame }: StreamingMarkdownProps): React.JSX.Element | null {
   const frameRef = React.useRef<HTMLDivElement>(null)
-  const { text, closing, pieces } = useStreamedText(content, isStreaming, { fresh, frame: frameRef })
-  const parts = React.useMemo(() => (needsWholeParse(text) ? [{ start: 0, text }] : splitStreamParts(text)), [text])
+  const { parts, open, label, pieces } = useStreamedText(content, isStreaming, { fresh, frame: frameRef })
   if (parts.length === 0) return null
   return (
     <MarkdownFrame mode={mode} frameRef={frameRef} {...frame}>
@@ -76,7 +75,9 @@ function StreamedMarkdown({ content, isStreaming, fresh, mode = "minimal", ...fr
         <React.Fragment key={i}>
           {i > 0 && "\n"}
           <Part
-            text={i === parts.length - 1 ? part.text + closing : part.text}
+            text={part.text}
+            open={open && i === parts.length - 1}
+            label={label && i === parts.length - 1}
             mode={mode}
             offset={part.start}
             pieces={piecesIn(pieces, part, parts[i + 1])}

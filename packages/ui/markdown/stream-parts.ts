@@ -1,10 +1,11 @@
-import { CodeScan, FENCE_START_RE, QUOTE_RE } from "./stream-code"
+import remarkGfm from "remark-gfm"
+import remarkParse from "remark-parse"
+import { unified } from "unified"
 
 /**
- * Splits a streaming document into parts that can be parsed on their own, so only the last one is
- * parsed again as text arrives (TON-147). Drawn one after the other inside one element, the parts
- * give the same document as parsing the whole text, so nothing changes when the stream ends
- * (TON-389).
+ * The blocks of a streaming message, as the Markdown parser sees them (TON-389). Only the last ones are
+ * parsed again as text arrives (TON-147). Drawn one after the other inside one element, the parts give
+ * the same document as parsing the whole text, so nothing changes when the stream ends.
  */
 
 export interface StreamPart {
@@ -13,62 +14,97 @@ export interface StreamPart {
   text: string
 }
 
-const QUOTED_RE = /^ {0,3}>/
-const LIST_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/
-/** A code block without a fence: blank lines between its lines belong to it. */
-const INDENTED_RE = /^(?: {4}| {0,3}\t)/
+/** A node of the parsed Markdown. */
+export interface MdastNode {
+  type: string
+  value?: string
+  url?: string
+  children?: MdastNode[]
+  position?: { start: MdastPoint; end: MdastPoint }
+}
+
+export interface MdastPoint {
+  line: number
+  column: number
+  offset?: number
+}
+
+/** What the text ends in: the block that the next character goes to. */
+export interface StreamTail {
+  /** `prose`: text with marks in it. `code`: taken literally. `other`: a rule, an empty list item, HTML. */
+  kind: "prose" | "cell" | "code" | "other"
+  /** Where it starts in the whole text. */
+  start: number
+}
+
+const CONTAINERS = new Set(["root", "blockquote", "list", "listItem", "table", "tableRow", "footnoteDefinition"])
 /** Link definitions and footnotes reach across parts. */
 const CROSS_REFERENCE_RE = /^ {0,3}\[[^\]\n]+\]:/m
 
-/** The text needs one parse for the whole document. */
-export function needsWholeParse(text: string): boolean {
-  return CROSS_REFERENCE_RE.test(text)
+const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).freeze()
+
+/** The innermost block that a parsed text ends in. */
+export function lastBlock(tree: MdastNode): MdastNode {
+  let node = tree
+  while (CONTAINERS.has(node.type) && node.children?.length) node = node.children.at(-1)!
+  return node
 }
 
-export function splitStreamParts(text: string): StreamPart[] {
-  const parts: StreamPart[] = []
-  const code = new CodeScan()
-  let start = -1
-  let end = 0
-  let isList = false
-  let blank = false
-  /** The last line is code: it keeps the blank lines behind it, as it does in the whole document. */
-  let inCode = false
-  const close = () => {
-    if (start >= 0) parts.push({ start, text: text.slice(start, end) })
-    start = -1
-  }
-  let at = 0
-  while (at < text.length) {
-    const newline = text.indexOf("\n", at)
-    const lineEnd = newline < 0 ? text.length : newline
-    const line = text.slice(at, lineEnd)
-    const before = code.openAt(text, at)
-    const after = code.openAt(text, lineEnd + 1)
-    const quoted = QUOTED_RE.test(line)
-    if (before && (after || FENCE_START_RE.test(line.replace(QUOTE_RE, "").trimEnd()))) {
-      end = lineEnd
-      if (!after && !isList && !quoted) close()
-    } else if (!line.trim()) {
-      blank = true
-    } else {
-      const nested = isList && /^\s/.test(line)
-      const indented = INDENTED_RE.test(line)
-      const continues = nested || indented || (isList && LIST_RE.test(line))
-      if ((after && !nested && !quoted) || (blank && !continues)) close()
-      if (start < 0) {
-        start = at
-        isList = false
-      }
-      // Also a list right below a line of text. Taking more into one part is always safe.
-      isList ||= LIST_RE.test(line)
-      end = lineEnd
-      blank = false
-      inCode = indented
+export function lineStartOf(text: string, at: number): number {
+  return text.lastIndexOf("\n", at - 1) + 1
+}
+
+export class StreamBlocks {
+  tail: StreamTail = { kind: "other", start: 0 }
+  private text = ""
+  /** Blocks that nothing can change any more. */
+  private closed: StreamPart[] = []
+  /** Where the rest starts. */
+  private from = 0
+  private whole = false
+
+  read(text: string): void {
+    if (text === this.text) return
+    if (!text.startsWith(this.text)) {
+      this.closed = []
+      this.from = 0
     }
-    at = lineEnd + 1
-    if (at >= text.length && start >= 0 && (after || inCode)) end = text.length
+    this.text = text
+    this.whole = CROSS_REFERENCE_RE.test(text)
+    const base = this.from
+    const tree = parser.parse(text.slice(base)) as MdastNode
+    for (const [i, next] of tree.children!.entries()) {
+      if (i === 0) continue
+      const start = lineStartOf(text, base + next.position!.start.offset!)
+      // Until its first line is complete it may still turn out to belong to the block above.
+      if (text.indexOf("\n", start) < 0) break
+      // Right below other text the parser reads some lines differently than at the start of a part.
+      if (text.slice(lineStartOf(text, start - 1), start).trim()) continue
+      // The same goes for what follows an empty list item.
+      if (lastBlock(tree.children![i - 1]!).type === "listItem") continue
+      this.closed.push({ start: this.from, text: text.slice(this.from, start) })
+      this.from = start
+    }
+    const last = lastBlock(tree)
+    const kind = last.type === "code" ? "code" : last.type === "tableCell" ? "cell" : last.type === "paragraph" || last.type === "heading" ? "prose" : "other"
+    this.tail = { kind, start: base + (last.position?.start.offset ?? 0) }
   }
-  close()
-  return parts
+
+  /** The first `length` characters in parts. */
+  parts(length: number): StreamPart[] {
+    if (!this.text.slice(0, length).trim()) return []
+    if (this.whole) return [{ start: 0, text: this.text.slice(0, length) }]
+    const parts = this.closed.filter((part) => part.start < length)
+    const last = parts.at(-1)
+    if (this.from < length) parts.push({ start: this.from, text: this.text.slice(this.from, length) })
+    else if (last && last.start + last.text.length > length) parts[parts.length - 1] = { start: last.start, text: this.text.slice(last.start, length) }
+    return parts
+  }
+}
+
+/** All of a text in parts. */
+export function splitStreamParts(text: string): StreamPart[] {
+  const blocks = new StreamBlocks()
+  blocks.read(text)
+  return blocks.parts(text.length)
 }

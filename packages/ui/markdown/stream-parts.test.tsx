@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MarkdownPart } from "./Markdown";
-import { needsWholeParse, splitStreamParts } from "./stream-parts";
+import { splitStreamParts } from "./stream-parts";
 
 /* TON-389: a streaming message is drawn in parts. That may not show. */
 
@@ -32,7 +32,7 @@ describe("parts of a streaming message", () => {
   });
 
   test("link definitions and footnotes keep the document in one piece", () => {
-    expect(needsWholeParse("A [ref][1].\n\n[1]: https://e.f")).toBe(true);
-    expect(needsWholeParse("A [link](https://e.f) and [x] y")).toBe(false);
+    expect(splitStreamParts("A [ref][1].\n\nB.\n\n[1]: https://e.f")).toHaveLength(1);
+    expect(splitStreamParts("A [link](https://e.f) and [x] y\n\nB.\n\nC.\n")).toHaveLength(3);
   });
 });

@@ -35,6 +35,12 @@ describe("pieces of streamed text", () => {
     expect(markup).toMatch(/<span class="sd-fade-in"[^>]*><a [^>]*>the guide<\/a><\/span>/);
   });
 
+  test("a line inside a quote or a list item keeps its place", () => {
+    expect(faded(html("> one\n> two three", [12])).join("")).toBe("three");
+    expect(faded(html("- one\n  two three", [12])).join("")).toBe("three");
+    expect(faded(html("1. First\n2", [8]))).toEqual(["2"]);
+  });
+
   test("escapes and entities before a piece do not move it", () => {
     expect(faded(html("5 &lt; 7 \\*yes\\* and more", [21])).join("")).toBe("more");
   });

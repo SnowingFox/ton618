@@ -26,10 +26,22 @@
   --motion-text-ease: cubic-bezier(0.37, 0, 0.63, 1);
 }
 
-/* Streamed text that is laid out but not its turn yet (stream-reveal). Nobody can select or hear it. */
+/* Streamed text that is laid out but not its turn yet (stream-reveal). Nobody can select or hear it.
+   It becomes visible by itself: a busy moment may cost the text its turn, never the text. */
 .sd-fade-wait {
-  opacity: 0;
-  visibility: hidden;
+  animation: sd-fade-late var(--motion-text) var(--motion-text-ease) 800ms both;
+}
+
+@keyframes sd-fade-late {
+  from {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  to {
+    opacity: 1;
+    visibility: visible;
+  }
 }
 
 /* Auto-height collapse: rows 0fr → 1fr. The child clips while closed. */
@@ -202,7 +214,6 @@
   }
 
   .sd-fade-wait {
-    opacity: 1;
-    visibility: visible;
+    animation: none;
   }
 }

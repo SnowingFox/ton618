@@ -21,6 +21,7 @@ import { isServerAssetSrc, markdownUrlTransform, parseDriveFileHref } from "./im
 import { useMarkdownEntityResolver, type MarkdownEntityResolver } from "./MarkdownEntityResolver"
 import { markdownTableComponents } from "./MarkdownTable"
 import { MarkdownImage } from "./MarkdownImage"
+import { remarkOpenEnd, remarkPlacedBreaks } from "./remark-open-end"
 import { rehypeStreamFade, streamPieceComponents } from "./stream-fade"
 import type { StreamPiece } from "./stream-plan"
 import { SvgBlock } from "./SvgBlock"
@@ -377,11 +378,19 @@ export function getMarkdownParseCount(): number {
   return markdownParseCount
 }
 
-/** A part whose newest pieces fade in: never cached (it changes with every piece). */
-function parsedFadingMarkdown(text: string, mode: RenderMode, pieces: readonly StreamPiece[], offset: number): React.ReactElement {
+interface StreamEnd {
+  pieces: readonly StreamPiece[]
+  offset: number
+  open: boolean
+  label: boolean
+}
+
+/** A part that is still changing or fading in: never cached. */
+function parsedStreamingMarkdown(text: string, mode: RenderMode, { pieces, offset, open, label }: StreamEnd): React.ReactElement {
   markdownParseCount += 1
+  const plugins = mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS
   return ReactMarkdown({
-    remarkPlugins: mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS,
+    remarkPlugins: [...(open ? [[remarkOpenEnd, { label }] as const] : []), remarkPlacedBreaks, ...plugins] as RemarkPluginsList,
     rehypePlugins: [[rehypeStreamFade, { pieces, offset }]],
     components: { ...COMPONENTS_BY_MODE[mode], ...streamPieceComponents(pieces) },
     urlTransform: markdownUrlTransform,
@@ -433,19 +442,25 @@ export function MarkdownPart({
   mode,
   pieces = NO_PIECES,
   offset = 0,
+  open = false,
+  label = false,
 }: {
   text: string
   mode: RenderMode
   pieces?: readonly StreamPiece[]
   offset?: number
+  /** More text is coming behind this. */
+  open?: boolean
+  /** It ends with a link's label. */
+  label?: boolean
 }): React.JSX.Element {
   // Parse only when the text or mode changes (TON-147). ReactMarkdown parses the whole
   // document on every render, and a Markdown re-renders whenever its parent or the entity
   // resolver context changes, which during a stream was every delta. The same element
   // makes React skip it; links and code blocks read the handlers context themselves.
   const tree = React.useMemo(
-    () => (pieces.length > 0 ? parsedFadingMarkdown(text, mode, pieces, offset) : parsedMarkdown(text, mode)),
-    [text, mode, pieces, offset]
+    () => (open || pieces.length > 0 ? parsedStreamingMarkdown(text, mode, { pieces, offset, open, label }) : parsedMarkdown(text, mode)),
+    [text, mode, pieces, offset, open, label]
   )
   return <MarkdownSourceContext.Provider value={text}>{tree}</MarkdownSourceContext.Provider>
 }

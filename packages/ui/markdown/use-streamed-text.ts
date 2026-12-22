@@ -1,13 +1,16 @@
 import * as React from "react"
 import { MOTION_TEXT_MS, prefersReducedMotion } from "../lib/motion"
+import type { StreamPart } from "./stream-parts"
 import { StreamPlan, type StreamPiece } from "./stream-plan"
 import { StreamReveal } from "./stream-reveal"
 
 export interface StreamedText {
-  /** What is laid out: all that can be shown, also what is not visible yet. */
-  text: string
-  /** Has to follow `text` for it to look finished, or "". */
-  closing: string
+  /** What is laid out, also what is not visible yet, in parts that are parsed on their own. */
+  parts: readonly StreamPart[]
+  /** More text is coming: marks at the end may still be open. */
+  open: boolean
+  /** The text ends with a link's label, and its address is still coming. */
+  label: boolean
   /** Pieces that wait for their turn or are fading in, oldest first. */
   pieces: readonly StreamPiece[]
 }
@@ -74,9 +77,9 @@ export function useStreamedText(
   })
 
   React.useEffect(() => {
-    const wait = active && plan.heldUntil !== null ? plan.heldUntil - performance.now() : 0
-    if (wait <= 0) return
-    const timer = window.setTimeout(redraw, wait + 1)
+    if (!active || plan.heldUntil === null) return
+    // It may be over already when the page was busy. The next draw makes all of it visible, so this ends.
+    const timer = window.setTimeout(redraw, Math.max(0, plan.heldUntil - performance.now()) + 1)
     return () => window.clearTimeout(timer)
   })
 
@@ -115,9 +118,6 @@ export function useStreamedText(
     []
   )
 
-  return {
-    text: plan.length >= content.length ? content : content.slice(0, plan.length),
-    closing: isStreaming ? plan.closing(content) : "",
-    pieces: plan.pieces,
-  }
+  const parts = React.useMemo(() => plan.parts(content), [plan, content, plan.length])
+  return { parts, open: isStreaming, label: isStreaming && content.startsWith("](", plan.length), pieces: plan.pieces }
 }

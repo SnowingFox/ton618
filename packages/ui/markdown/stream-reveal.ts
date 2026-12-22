@@ -12,6 +12,8 @@ const MIN_RATE = 0.06
 const MAX_DEBT = 4
 
 const FRAME_MS = 16
+/** What waits longer than this has become visible by itself (`.sd-fade-wait`). */
+const LATE_MS = 800
 
 const WAITING = "sd-fade-wait"
 /** Drawn around the text: they appear with the first thing in them. */
@@ -50,6 +52,8 @@ export class StreamReveal {
   /** When each line of a code block began, by its place: the block is drawn anew with its colours. */
   private lines = new WeakMap<Element, (number | null)[]>()
   private queue: Unit[] = []
+  /** Since when an element waits. */
+  private waiting = new WeakMap<Element, number>()
   private last: { els: readonly HTMLElement[]; at: number } = { els: [], at: 0 }
   private frame = 0
   private stepped = 0
@@ -104,6 +108,7 @@ export class StreamReveal {
       return added
     }
     for (const el of this.root.querySelectorAll<HTMLElement>(UNITS)) {
+      if (el.classList.contains(WAITING) && !this.waiting.has(el)) this.waiting.set(el, now)
       const piece = pieceOf.get(el)
       if (piece) {
         const chars = el.textContent!.length
@@ -177,12 +182,21 @@ export class StreamReveal {
 
   private beginPiece(piece: StreamPiece, now: number): void {
     piece.begun ??= now
-    for (const span of piece.spans) span.className = "sd-fade-in"
+    for (const span of piece.spans) {
+      if (this.isLate(span, now)) show(span)
+      else span.className = "sd-fade-in"
+    }
   }
 
   private beginBlock(el: HTMLElement, now: number): void {
     this.known!.add(el)
-    fade(el, performance.now() - now)
+    if (this.isLate(el, now)) show(el)
+    else fade(el, performance.now() - now)
+  }
+
+  /** It is visible already: another fade would make it blink. */
+  private isLate(el: Element, now: number): boolean {
+    return now - (this.waiting.get(el) ?? now) >= LATE_MS
   }
 
   private begin(unit: Unit, now: number): void {

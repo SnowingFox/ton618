@@ -468,6 +468,69 @@ describe.skipIf(!hasChromium())("nothing waits long, and nothing is changed (TON
     });
   }, 20_000);
 
+  for (const [name, before, code, after] of [
+    ["code after a rule", "Run:\n\n---\n    echo first\n    ", "echo **flag", "\n\nAll done."],
+    ["code after an underlined heading", "Commands\n========\n    echo first\n    ", "echo ~~flag", "\n\nAll done."],
+    ["backticks in a tilde block", "~~~md\necho first\n", "```", "\n~~~\n"],
+    ["tildes in a backtick block", "```txt\necho first\n", "~~~", "\n```\n"],
+  ]) {
+    test(`${name}: seen and copied as it came`, async () => {
+      await withLiveTurn({}, async ({ page, stream, end }) => {
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value) => { window.copied = value; } } }));
+        await stream(before, 200, 400);
+        await stream(code, 200, 900);
+        const answer = page.locator(ANSWER).last();
+        const visible = await answer.locator("pre").last().evaluate((el, visibleText) => {
+          (0, eval)(visibleText);
+          return window.visibleText(el);
+        }, VISIBLE);
+        await answer.getByRole("button", { name: "Copy code", exact: true }).click();
+        expect([visible.trimEnd(), await page.evaluate(() => window.copied)]).toEqual([`echo first\n${code}`, `echo first\n${code}`]);
+        await stream(after, 200, 300);
+        await end();
+        await page.waitForTimeout(400);
+        expect((await answer.locator("pre").last().textContent()).trimEnd()).toBe(`echo first\n${code}`);
+      });
+    }, 20_000);
+  }
+
+  test("a busy moment right after the first word does not hide it", async () => {
+    await withLiveTurn({}, async ({ page }) => {
+      const seen = await page.evaluate(async ([selector, visibleText]) => {
+        (0, eval)(visibleText);
+        // In the layout phase of the first draw, longer than a word waits for its end.
+        const real = Element.prototype.querySelectorAll;
+        Element.prototype.querySelectorAll = function (what) {
+          if (what.includes("sd-fade-wait") && this.textContent.includes("Hello")) {
+            Element.prototype.querySelectorAll = real;
+            const until = performance.now() + 320;
+            while (performance.now() < until);
+          }
+          return real.call(this, what);
+        };
+        window.fixture.event({ type: "text_delta", turnId: "b", blockId: "x", delta: "Hello" });
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        return window.visibleText(document.querySelector(selector));
+      }, [ANSWER, VISIBLE]);
+      expect(seen).toBe("Hello");
+    });
+  }, 20_000);
+
+  for (const reducedMotion of ["no-preference", "reduce"]) {
+    test(`text that nothing makes visible becomes visible by itself (${reducedMotion})`, async () => {
+      await withLiveTurn({ reducedMotion }, async ({ page }) => {
+        const look = () => page.evaluate(() => {
+          const style = getComputedStyle(document.querySelector("#alone"));
+          return [style.visibility, Number(style.opacity)];
+        });
+        await page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<span id="alone" class="sd-fade-wait">text</span>'));
+        expect(await look()).toEqual(reducedMotion === "reduce" ? ["visible", 1] : ["hidden", 0]);
+        await page.waitForTimeout(1300);
+        expect(await look()).toEqual(["visible", 1]);
+      });
+    }, 20_000);
+  }
+
   test("a long code block is read line by line once", async () => {
     await withLiveTurn({}, async ({ page, stream, end }) => {
       await stream("Here is a script.\n\n```js\nlet a = 0;\n", 200, 900);
