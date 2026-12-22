@@ -280,6 +280,9 @@ type TurnRecord struct {
 	WaitingOnTasks            int              `json:"waitingOnTasks,omitempty"`
 	HarnessUserMessageID      string           `json:"-"`
 	HarnessAssistantMessageID string           `json:"-"`
+	// HiddenReason: the server decided, when the turn ended, that it stays out of the owner's
+	// captain chat, and why (TON-357). Empty means show it, also on every turn from before.
+	HiddenReason string `json:"hiddenReason,omitempty"`
 
 	// SandboxRequestID: the cloud sandbox request id (req_…) of a cloud turn, kept on the turn
 	// so a failed start shows it after a reload (TON-203). Cloud error codes:

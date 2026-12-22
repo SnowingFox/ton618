@@ -24,6 +24,20 @@ const (
 	// MessageSourceFlow: flow steps sat idle and ton618 nudged their captain (TON-205). Title
 	// holds the flow codes.
 	MessageSourceFlow MessageSourceKind = "flow"
+	// MessageSourceFlowProposal: a crew thread (ThreadID) proposed a flow change; the captain or the
+	// owner decides on it, so it is never routine crew traffic (TON-357).
+	MessageSourceFlowProposal MessageSourceKind = "flow_proposal"
+)
+
+// CrewReport says whether a crew message to its captain is news for the owner (TON-357).
+type CrewReport string
+
+const (
+	// CrewReportDone: the crew's work is finished (`ton threads tell --done`), a crew failed, or
+	// the captain's last working crew finished. The captain's final message shows in its chat.
+	CrewReportDone CrewReport = "done"
+	// CrewReportRoutine: questions, progress, review rounds. The captain's turn stays out of its chat.
+	CrewReportRoutine CrewReport = "routine"
 )
 
 // MessageSourceItem is one crew thread inside a crew_update source.
@@ -58,6 +72,13 @@ type MessageSource struct {
 	// it delivers the message. "captain" = the receiving crew's own captain (TON-349: drawn as
 	// the captain's chat message there). Empty for anyone else and for messages stored before.
 	Relation string `json:"relation,omitempty"`
+	// Report (thread from the captain's own crew, crew_update): whether the owner should hear the
+	// captain's answer (TON-357). Only the server sets it; empty on anything older and on every
+	// other sender.
+	Report CrewReport `json:"report,omitempty"`
+	// BatchID (with Report done): the crew batch this reports on. The captain's answer is the
+	// summary of that batch and of no other.
+	BatchID string `json:"batchId,omitempty"`
 
 	// issue_comment
 	IssueCode   string `json:"issueCode,omitempty"`

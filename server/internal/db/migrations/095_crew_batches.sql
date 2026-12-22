@@ -140,3 +140,7 @@ CREATE OR REPLACE TRIGGER trg_track_crew_batch
 SELECT ton618_crew_starts(t.captain_id, t.id, COALESCE(t.code, ''), COALESCE(t.title, ''))
   FROM threads t
  WHERE ton618_works_for(t.captain_id, t.status, t.archived, t.origin_thread_id, t.is_captain) IS NOT NULL;
+
+-- Why a finished captain turn stays out of the owner's chat. NULL = show it, which is also what every
+-- older turn and every turn of an older server gets. Metadata-only, no table rewrite.
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS hidden_reason TEXT;
