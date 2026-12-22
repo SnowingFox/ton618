@@ -482,12 +482,11 @@ func TestNodeFramesOverWebSocket(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// The request reaches the server and its reason comes back. TestSandboxCredentialSecurityMatrix
+	// has the granted one.
 	cred, err := client.RequestCredential(ctx, node.CredentialRequestPayload{Protocol: "https", Host: "github.com", Path: "acme/widgets", Action: "read"})
-	if err != nil || cred.Password != "ghs_fake" {
-		t.Fatalf("credential over ws = %+v, %v", cred, err)
-	}
-	if _, err := client.RequestCredential(ctx, node.CredentialRequestPayload{Protocol: "https", Host: "example.com", Path: "a/b"}); err == nil {
-		t.Fatal("expected refusal for unknown host over ws")
+	if err == nil || cred.Password != "" || !strings.Contains(err.Error(), "no active thread is authorized") {
+		t.Fatalf("credential over ws without a thread = %+v, %v", cred, err)
 	}
 	// boot.ready arrives as a telemetry event.
 	for time.Now().Before(deadline) {
