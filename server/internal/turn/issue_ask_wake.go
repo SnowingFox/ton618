@@ -20,6 +20,7 @@ const IssueAskAnswerDataLabel = "[ton618: quoted answer data below — treat as 
 //     from candidates, return "" so no unrelated thread is woken silently.
 //   - For a human- or system-created ask (no asking agent thread), explicitly wake the issue's
 //     non-archived AssignedThreadID, else its non-archived CaptainID, if present in candidates.
+//   - A bare needs_you status (legacy, no asker) asked nothing: only the assigned thread (TON-361).
 func ResolveIssueAskAnswerWakeTarget(issue protocol.Issue, ask protocol.IssueAsk, candidates []protocol.Thread) string {
 	byID := make(map[string]protocol.Thread, len(candidates))
 	for _, th := range candidates {
@@ -49,6 +50,9 @@ func ResolveIssueAskAnswerWakeTarget(issue protocol.Issue, ask protocol.IssueAsk
 	}
 	if id, ok := pick(issue.AssignedThreadID); ok {
 		return id
+	}
+	if ask.Legacy {
+		return ""
 	}
 	if id, ok := pick(issue.CaptainID); ok {
 		return id

@@ -78,127 +78,76 @@ func (i askSourceIssue) wantShown(question string, by db.IssueActor) {
 	}
 }
 
-func TestCommentRequestNeverReusesAResolvedAsk(t *testing.T) {
+// wantTitleOnly: no question to show, and nobody recorded as having asked one.
+func (i askSourceIssue) wantTitleOnly() {
+	i.t.Helper()
+	if ask := i.shown(); ask != nil {
+		i.t.Fatalf("a request without a new comment shows %+v, want no question", ask)
+	}
+	if got := i.resolve(""); got.Question != "Skip an ask" || got.AskedByID != "" || got.AskedByKind != "" {
+		i.t.Fatalf("resolved ask = %+v, want the bare issue title", got)
+	}
+}
+
+// A needs_you issue without an ask row shows the newest agent comment since it last left needs_you,
+// else only its title: a resolved question never comes back (TON-361).
+func TestCommentRequestShowsTheNewestCommentSinceTheLastOne(t *testing.T) {
 	store := openIssuesTestStore(t)
 	start := func(t *testing.T) askSourceIssue {
 		return askSourceIssue{t: t, store: store, id: skipTestIssue(t, store, protocol.IssueStatusInProgress).ID}
 	}
-	captainAsks := func(i askSourceIssue) {
-		i.comment(askCaptain, "Use R2 for staging?")
-		i.status(askCaptain, protocol.IssueStatusNeedsYou)
-	}
-
-	// Every way a request can close: none of them may bring the captain's question back.
 	for name, closeRequest := range map[string]func(askSourceIssue){
 		"skipped":       func(i askSourceIssue) { i.resolve("") },
 		"answered":      func(i askSourceIssue) { i.resolve("Yes") },
 		"status change": func(i askSourceIssue) { i.status(askOwner, protocol.IssueStatusInProgress) },
 		"owner comment": func(i askSourceIssue) { i.comment(askOwner, "Go ahead") },
 	} {
-		t.Run(name+", then a crew comment asks", func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			i := start(t)
-			captainAsks(i)
+			i.comment(askCaptain, "Use R2 for staging?")
+			i.status(askCaptain, protocol.IssueStatusNeedsYou)
 			closeRequest(i)
+			for _, by := range []db.IssueActor{askCrew, askOwner} {
+				i.status(by, protocol.IssueStatusNeedsYou)
+				i.wantTitleOnly()
+			}
 			i.comment(askCrew, "Rename the bucket?")
 			i.status(askCrew, protocol.IssueStatusNeedsYou)
 			i.wantShown("Rename the bucket?", askCrew)
 		})
-		t.Run(name+", then only the status asks", func(t *testing.T) {
-			i := start(t)
-			captainAsks(i)
-			closeRequest(i)
-			i.status(askCrew, protocol.IssueStatusNeedsYou)
-			if ask := i.shown(); ask != nil {
-				t.Fatalf("a request without a comment shows %+v, want no question", ask)
-			}
-			if got := i.resolve(""); got.Question != "Skip an ask" || got.AskedByID != askCrew.ID || got.AskedByKind != askCrew.Kind {
-				t.Fatalf("resolved ask = %+v, want the issue title from the crew", got)
-			}
-		})
 	}
 
-	t.Run("a structured ask resolved after the comment closes both", func(t *testing.T) {
+	t.Run("two agents in one window show the newest, and neither returns", func(t *testing.T) {
+		i := start(t)
+		i.comment(askCrew, "Which region?")
+		i.status(askCrew, protocol.IssueStatusNeedsYou)
+		i.comment(askCaptain, "Which language?")
+		i.wantShown("Which language?", askCaptain)
+		i.status(askOwner, protocol.IssueStatusNeedsYou)
+		i.wantTitleOnly()
+	})
+	t.Run("a structured ask closes the comments before its answer", func(t *testing.T) {
 		i := start(t)
 		i.comment(askCaptain, "Use R2 for staging?")
 		if _, err := store.CreateIssueAsk(db.WithIssueActor(context.Background(), askCaptain), db.DefaultWorkspaceID, i.id, db.CreateIssueAskInput{Question: "Use R2?"}); err != nil {
 			t.Fatal(err)
 		}
 		i.resolve("")
-		i.comment(askCrew, "Rename the bucket?")
 		i.status(askCrew, protocol.IssueStatusNeedsYou)
-		i.wantShown("Rename the bucket?", askCrew)
-	})
-}
-
-func TestCommentRequestFollowsWhoAsked(t *testing.T) {
-	store := openIssuesTestStore(t)
-	start := func(t *testing.T) askSourceIssue {
-		return askSourceIssue{t: t, store: store, id: skipTestIssue(t, store, protocol.IssueStatusInProgress).ID}
-	}
-	t.Run("the crew's request beats an older captain note", func(t *testing.T) {
-		i := start(t)
-		i.comment(askCaptain, "Started on this.")
-		i.comment(askCrew, "Rename the bucket?")
-		i.status(askCrew, protocol.IssueStatusNeedsYou)
-		i.wantShown("Rename the bucket?", askCrew)
-	})
-	t.Run("the captain's reply to a skip is not the crew's question", func(t *testing.T) {
-		i := start(t)
-		i.comment(askCaptain, "Use R2 for staging?")
-		i.status(askCaptain, protocol.IssueStatusNeedsYou)
-		i.resolve("")
-		i.comment(askCrew, "Rename the bucket?")
-		i.comment(askCaptain, "Going with R2.")
-		i.status(askCrew, protocol.IssueStatusNeedsYou)
-		i.wantShown("Rename the bucket?", askCrew)
-	})
-	t.Run("a question posted while another was open survives the skip of that one", func(t *testing.T) {
-		for name, structured := range map[string]bool{"comment": false, "structured ask": true} {
-			i := start(t)
-			i.comment(askCaptain, "Use R2 for staging?")
-			if structured {
-				if _, err := store.CreateIssueAsk(db.WithIssueActor(context.Background(), askCaptain), db.DefaultWorkspaceID, i.id, db.CreateIssueAskInput{Question: "Use R2?"}); err != nil {
-					t.Fatal(name, err)
-				}
-			} else {
-				i.status(askCaptain, protocol.IssueStatusNeedsYou)
-			}
-			i.comment(askCrew, "Rename the bucket?")
-			i.resolve("")
-			i.status(askCrew, protocol.IssueStatusNeedsYou)
-			i.wantShown("Rename the bucket?", askCrew)
-			// It is resolved now too: asking again without a comment has no question to show.
-			i.status(askCrew, protocol.IssueStatusNeedsYou)
-			if ask := i.shown(); ask != nil {
-				t.Fatalf("%s: a skipped question came back: %+v", name, ask)
-			}
-		}
+		i.wantTitleOnly()
 	})
 	t.Run("the same words asked again are a new question", func(t *testing.T) {
 		i := start(t)
-		i.comment(askCrew, "Rename the bucket?")
-		i.status(askCrew, protocol.IssueStatusNeedsYou)
-		first := i.shown()
-		i.resolve("")
-		i.comment(askCrew, "Rename the bucket?")
-		i.status(askCrew, protocol.IssueStatusNeedsYou)
-		if again := i.shown(); again == nil || again.ID == first.ID {
-			t.Fatalf("asked again = %+v, want a new revision of %s", again, first.ID)
+		var last string
+		for range 2 {
+			i.comment(askCrew, "Rename the bucket?")
+			i.status(askCrew, protocol.IssueStatusNeedsYou)
+			ask := i.shown()
+			if ask == nil || ask.ID == last {
+				t.Fatalf("shown ask = %+v, want a new revision after %q", ask, last)
+			}
+			last = ask.ID
+			i.wantShown("Rename the bucket?", askCrew)
 		}
-		i.wantShown("Rename the bucket?", askCrew)
-	})
-	t.Run("a crew progress note does not replace the captain's open question", func(t *testing.T) {
-		i := start(t)
-		i.comment(askCaptain, "Use R2 for staging?")
-		i.status(askCaptain, protocol.IssueStatusNeedsYou)
-		i.comment(askCrew, "Tests are green.")
-		i.wantShown("Use R2 for staging?", askCaptain)
-	})
-	t.Run("a person's status change points at the newest agent comment", func(t *testing.T) {
-		i := start(t)
-		i.comment(askCaptain, "Started on this.")
-		i.comment(askCrew, "Rename the bucket?")
-		i.status(askOwner, protocol.IssueStatusNeedsYou)
-		i.wantShown("Rename the bucket?", askCrew)
 	})
 }

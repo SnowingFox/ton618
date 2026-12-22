@@ -1,5 +1,5 @@
 import type { Ton618ApiClient } from '@ton618/core/api';
-import type { CreateIssueInput, UpdateIssueInput } from '@ton618/core/protocol';
+import type { CreateIssueInput, Issue, UpdateIssueInput } from '@ton618/core/protocol';
 import { isJsonMode } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { optList, optString } from '../cli/args';
@@ -20,6 +20,14 @@ import {
 } from './issues-options';
 import { formatIssueWriteLine } from './issues-render';
 
+/** A bare needs_you status asks the owner nothing: point to `ton issues ask` (TON-361). */
+const warnNeedsYouWithoutAsk = (runtime: TonCommandRuntime, status: string | undefined, issue: Issue): void => {
+  if (status !== 'needs_you' || (issue.activeAsk && !issue.activeAsk.legacy)) return;
+  runtime.stderr(
+    `Warning: ${issue.code} is needs_you without a question. Ask it: ton issues ask ${issue.code} --question "..." [--option "..."]...\n`
+  );
+};
+
 export const runIssuesStatusCommand = async (
   client: Ton618ApiClient,
   rest: string[],
@@ -37,6 +45,7 @@ export const runIssuesStatusCommand = async (
   const status = parseIssueStatus(rawStatus);
   const ref = await resolveIssueRef(client, rawRef);
   const updated = await client.updateIssue(ref, { status });
+  warnNeedsYouWithoutAsk(runtime, status, updated);
   if (isJsonMode(options)) {
     writeJson(runtime, updated);
     return 0;
@@ -64,6 +73,7 @@ export const runIssuesAssignCommand = async (
   const patch: UpdateIssueInput = { assignedThreadId };
   if (options.status !== undefined) patch.status = parseIssueStatus(options.status);
   const updated = await client.updateIssue(ref, patch);
+  warnNeedsYouWithoutAsk(runtime, patch.status, updated);
   if (isJsonMode(options)) {
     writeJson(runtime, updated);
     return 0;
@@ -134,6 +144,7 @@ export const runIssuesCreateCommand = async (
   };
 
   const created = await client.createIssue(input);
+  warnNeedsYouWithoutAsk(runtime, status, created);
   if (isJsonMode(options)) {
     writeJson(runtime, created);
     return 0;
@@ -215,6 +226,7 @@ export const runIssuesUpdateCommand = async (
   }
 
   const updated = await client.updateIssue(ref, patch);
+  warnNeedsYouWithoutAsk(runtime, patch.status, updated);
   if (isJsonMode(options)) {
     writeJson(runtime, updated);
     return 0;

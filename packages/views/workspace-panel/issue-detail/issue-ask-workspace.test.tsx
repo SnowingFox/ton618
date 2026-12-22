@@ -135,19 +135,17 @@ describe("Issue Ask session isolation", () => {
     }
   });
 
-  test("an answer updates the open outcomes that link the issue, and no others (TON-361)", async () => {
+  test("an answer shows at once on the outcomes that link the issue (TON-361)", async () => {
     const app = mountAsk();
     try {
-      const linked = { id: "o1", links: [{ kind: "issue", id: issue.id, code: issue.code, title: issue.title, status: "needs_you" }] };
-      const [open, other] = [queryKeys.outcomes.detail("OC-1"), queryKeys.outcomes.detail("OC-2")];
-      app.client.setQueryData(open, { outcome: linked, readings: [], events: [] });
-      app.client.setQueryData(other, { outcome: { id: "o2", links: [] }, readings: [], events: [] });
+      const key = queryKeys.outcomes.detail("OC-1");
+      const links = [{ kind: "issue", id: issue.id, code: issue.code, title: issue.title, status: "needs_you" }];
+      app.client.setQueryData(key, { outcome: { id: "o1", links }, readings: [], events: [] });
       const pending = app.answer();
       await app.started.ready;
       app.release.open();
       await pending;
-      expect(app.client.getQueryState(open)?.isInvalidated).toBe(true);
-      expect(app.client.getQueryState(other)?.isInvalidated).toBe(false);
+      expect(app.client.getQueryData<{ outcome: unknown }>(key)?.outcome).toMatchObject({ links: [{ title: "Response from A" }] });
     } finally {
       app.close();
     }

@@ -427,21 +427,36 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	case <-time.After(350 * time.Millisecond):
 	}
 
-	// 6c. Requests made with a comment and a status: after the captain's is skipped, the crew's later one
-	// shows its own question and tells the crew, never the skipped question or the captain again.
-	for _, step := range []struct{ tok, question, wakes string }{
-		{capTurnTok, "Use R2 for backups?", capTh.ID},
-		{crewTurnTok, "Drop the old bucket?", crewTh.ID},
+	// 6c. needs_you without an ask (TON-361) asks the newest agent comment since the last one closed and
+	// tells its author; with no new comment it is the bare title, told to the assigned thread only.
+	type post struct{ tok, body string }
+	for _, step := range []struct {
+		posts                  []post
+		setBy, question, wakes string
+	}{
+		{[]post{{capTurnTok, "Use R2 for backups?"}}, capTurnTok, "Use R2 for backups?", capTh.ID},
+		{[]post{{crewTurnTok, "Drop the old bucket?"}}, crewTurnTok, "Drop the old bucket?", crewTh.ID},
+		{[]post{{crewTurnTok, "Which region?"}, {capTurnTok, "Which language?"}}, crewTurnTok, "Which language?", capTh.ID},
+		{nil, editorTok, iss.Title, crewTh.ID},
 	} {
-		if rec := do(step.tok, "", http.MethodPost, "/api/issues/"+iss.Code+"/comments", map[string]any{"body": step.question}); rec.Code != http.StatusCreated {
-			t.Fatalf("comment %q = %d %s", step.question, rec.Code, rec.Body)
+		for _, p := range step.posts {
+			if rec := do(p.tok, "", http.MethodPost, "/api/issues/"+iss.Code+"/comments", map[string]any{"body": p.body}); rec.Code != http.StatusCreated {
+				t.Fatalf("comment %q = %d %s", p.body, rec.Code, rec.Body)
+			}
 		}
-		rec := do(step.tok, "", http.MethodPatch, "/api/issues/"+iss.Code, map[string]any{"status": "needs_you"})
+		rec := do(step.setBy, "", http.MethodPatch, "/api/issues/"+iss.Code, map[string]any{"status": "needs_you"})
 		var asking protocol.Issue
-		if err := json.Unmarshal(rec.Body.Bytes(), &asking); rec.Code != http.StatusOK || err != nil || asking.ActiveAsk == nil || asking.ActiveAsk.Question != step.question {
+		if err := json.Unmarshal(rec.Body.Bytes(), &asking); rec.Code != http.StatusOK || err != nil {
 			t.Fatalf("request %q = %d %s", step.question, rec.Code, rec.Body)
 		}
-		if rec := do(editorTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/answer", map[string]any{"askId": asking.ActiveAsk.ID, "skipped": true}); rec.Code != http.StatusOK {
+		askID, shown := "legacy:"+asking.UpdatedAt, asking.Title
+		if asking.ActiveAsk != nil {
+			askID, shown = asking.ActiveAsk.ID, asking.ActiveAsk.Question
+		}
+		if shown != step.question {
+			t.Fatalf("shown %q, want %q", shown, step.question)
+		}
+		if rec := do(editorTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/answer", map[string]any{"askId": askID, "skipped": true}); rec.Code != http.StatusOK {
 			t.Fatalf("skip %q = %d %s", step.question, rec.Code, rec.Body)
 		}
 		select {

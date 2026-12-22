@@ -49,6 +49,15 @@ func TestResolveIssueAskAnswerWakeTarget(t *testing.T) {
 	if got := ResolveIssueAskAnswerWakeTarget(iss, askByHuman, []protocol.Thread{capTh}); got != capTh.ID {
 		t.Fatalf("human ask without assigned got %q, want captain %q", got, capTh.ID)
 	}
+
+	// 5. A bare needs_you status (TON-361) asked nothing: the assigned thread or nobody, never the captain.
+	bare := protocol.IssueAsk{Legacy: true}
+	if got := ResolveIssueAskAnswerWakeTarget(iss, bare, []protocol.Thread{capTh, crewAssigned}); got != crewAssigned.ID {
+		t.Fatalf("bare status got %q, want assigned %q", got, crewAssigned.ID)
+	}
+	if got := ResolveIssueAskAnswerWakeTarget(iss, bare, []protocol.Thread{capTh}); got != "" {
+		t.Fatalf("bare status without a wakeable assignee got %q, want nobody", got)
+	}
 }
 
 func TestFormatIssueAskAnswerWakeMessageForSkip(t *testing.T) {

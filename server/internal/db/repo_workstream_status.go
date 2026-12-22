@@ -19,16 +19,6 @@ import (
 // toggle needs_you only and never count as a person's status choice (TON-342).
 func statusViaAsk() map[string]any { return map[string]any{"via": "ask"} }
 
-// statusViaClosedAsk also says whose question was answered or skipped, so a question another agent
-// posted meanwhile stays usable for its own request (see legacyAskSourceSQL).
-func statusViaClosedAsk(ask protocol.IssueAsk) map[string]any {
-	data := statusViaAsk()
-	if ask.AskedByID != "" {
-		data["askedByKind"], data["askedById"] = string(ask.AskedByKind), ask.AskedByID
-	}
-	return data
-}
-
 // ErrWorkstreamSyncBusy: another writer held the tracking issue past the lock timeout. The
 // reconciler marks the room dirty again and moves on.
 var ErrWorkstreamSyncBusy = errors.New("workstream tracking issue is busy")

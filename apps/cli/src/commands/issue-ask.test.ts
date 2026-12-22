@@ -128,6 +128,34 @@ describe('ton issues ask', () => {
     expect(missingQ).toBe(1);
   });
 
+  test('setting needs_you without a question warns on stderr and points to `ton issues ask`', async () => {
+    let issue = makeAskedIssue({ activeAsk: undefined });
+    const { runtime, output } = createTestRuntime(() => ({ status: 200, body: issue }));
+    const run = async (...args: string[]) => {
+      output.stdout = '';
+      output.stderr = '';
+      expect(await runCli(['node', 'ton', 'issues', ...args], '/repo', runtime)).toBe(0);
+      return output.stderr;
+    };
+    for (const args of [
+      ['status', 'TON-221', 'needs_you'],
+      ['update', 'TON-221', '--status', 'blocked'],
+      ['assign', 'TON-221', 'none', '--status', 'needs_you'],
+      ['create', '--title', 'Pick a region', '--status', 'needs_you'],
+    ]) {
+      expect(await run(...args)).toContain('ton issues ask TON-221 --question');
+    }
+    // JSON on stdout stays parseable, and a comment is not a question.
+    issue = makeAskedIssue({ activeAsk: { ...makeAskedIssue().activeAsk!, legacy: true } });
+    expect(await run('status', 'TON-221', 'needs_you', '--json')).toContain('ton issues ask TON-221');
+    expect(JSON.parse(output.stdout).code).toBe('TON-221');
+
+    expect(await run('update', 'TON-221', '--title', 'Renamed')).toBe('');
+    expect(await run('status', 'TON-221', 'in_progress')).toBe('');
+    issue = makeAskedIssue();
+    expect(await run('status', 'TON-221', 'needs_you')).toBe('');
+  });
+
   test('formatIssueDetailText and describeIssueEvent render ask and answer cleanly', () => {
     const detail: IssueDetail = {
       issue: makeAskedIssue(),

@@ -65,6 +65,7 @@ Answering or skipping wakes one thread:
 
 - If a captain or crew thread asked, only that thread can wake.
 - If a person or the system asked, ton618 tries the assigned thread first, then the Issue’s owning captain.
+- If the Issue was only set to `needs_you`, it shows the newest captain or crew comment posted since it last left `needs_you`, and that comment’s author can wake. Without one there is no question, and only the assigned thread can wake. Use `ton issues ask` instead: the CLI warns when a question is missing.
 
 Only unarchived threads you can write to are eligible. Captains also need automatic wake-ups enabled. If no thread qualifies, the answer stays on the Issue without waking a thread.
 

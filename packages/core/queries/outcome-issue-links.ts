@@ -2,38 +2,83 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { Issue } from "../protocol/issues";
 import type { Outcome, OutcomeDetail } from "../protocol/outcomes";
 
-function linksIssue(outcome: Outcome | undefined, issueId: string): boolean {
-  return Boolean(outcome?.links?.some((link) => link.kind === "issue" && link.id === issueId));
+/** Changes within this window share one refetch of the outcomes that link the changed issues. */
+const REFRESH_DELAY_MS = 400;
+
+/** Changed issues waiting for the next refetch. */
+const pendingByClient = new WeakMap<QueryClient, Set<string>>();
+
+/** Cached outcome lists and details, first loads included. */
+function outcomeQueries(client: QueryClient) {
+  return client.getQueryCache().findAll({
+    queryKey: ["outcomes"],
+    predicate: (q) => q.queryKey[1] === "list" || q.queryKey[1] === "detail",
+  });
+}
+
+const linksOf = (outcome: Outcome) => outcome.links ?? [];
+
+function mapOutcomes(data: unknown, map: (outcome: Outcome) => Outcome): unknown {
+  if (Array.isArray(data)) return (data as Outcome[]).map(map);
+  const detail = data as OutcomeDetail | undefined;
+  return detail?.outcome ? { ...detail, outcome: map(detail.outcome) } : data;
+}
+
+function linksAny(data: unknown, issueIds: ReadonlySet<string>): boolean {
+  let found = false;
+  mapOutcomes(data, (outcome) => {
+    found ||= linksOf(outcome).some((link) => link.kind === "issue" && issueIds.has(link.id));
+    return outcome;
+  });
+  return found;
 }
 
 /**
- * A linked issue changed: show its new status and title on the cached outcomes that link it, then
- * refetch those (plan progress can follow the issue). An issue change sends no outcome event, so an
- * open outcome would otherwise keep the old status (TON-361).
+ * Refetch the outcomes that link a changed issue, once no outcome read is running: a running read is
+ * never cancelled, and a first load says which issues it links only when it settles.
+ */
+function flush(client: QueryClient, issueIds: Set<string>): void {
+  const reading = () => outcomeQueries(client).some((q) => q.state.fetchStatus === "fetching");
+  if (reading()) {
+    const unsubscribe = client.getQueryCache().subscribe(() => {
+      if (reading()) return;
+      unsubscribe();
+      flush(client, issueIds);
+    });
+    return;
+  }
+  pendingByClient.delete(client);
+  const stale = new Set(outcomeQueries(client).filter((q) => linksAny(q.state.data, issueIds)));
+  void client.invalidateQueries({ queryKey: ["outcomes"], predicate: (q) => stale.has(q) }, { cancelRefetch: false });
+}
+
+/**
+ * A linked issue changed. That sends no outcome event, so show its new status and title on the cached
+ * outcomes at once, then refetch those (plan progress can follow the issue) (TON-361).
  */
 export function refreshOutcomesLinkingIssue(
-  queryClient: QueryClient,
+  client: QueryClient,
   issueId: string | undefined,
   issue?: Partial<Pick<Issue, "code" | "title" | "status">>,
 ): void {
-  if (!issueId) return;
-  const patch = (outcome: Outcome): Outcome =>
-    !issue || !linksIssue(outcome, issueId) ? outcome : {
+  const queries = outcomeQueries(client);
+  if (!issueId || queries.length === 0) return;
+  const { code, title, status } = issue ?? {};
+  for (const q of issue ? queries : []) {
+    if (!linksAny(q.state.data, new Set([issueId]))) continue;
+    client.setQueryData(q.queryKey, mapOutcomes(q.state.data, (outcome) => ({
       ...outcome,
-      links: outcome.links.map((link) =>
-        link.kind === "issue" && link.id === issueId
-          ? { ...link, code: issue.code ?? link.code, title: issue.title ?? link.title, status: issue.status ?? link.status }
-          : link,
-      ),
-    };
-  for (const [queryKey, list] of queryClient.getQueriesData<Outcome[]>({ queryKey: ["outcomes", "list"] })) {
-    if (!Array.isArray(list) || !list.some((outcome) => linksIssue(outcome, issueId))) continue;
-    queryClient.setQueryData<Outcome[]>(queryKey, list.map(patch));
-    void queryClient.invalidateQueries({ queryKey, exact: true });
+      links: linksOf(outcome).map((link) => link.kind === "issue" && link.id === issueId
+        ? { ...link, code: code ?? link.code, title: title ?? link.title, status: status ?? link.status }
+        : link),
+    })));
   }
-  for (const [queryKey, detail] of queryClient.getQueriesData<OutcomeDetail>({ queryKey: ["outcomes", "detail"] })) {
-    if (!detail || !linksIssue(detail.outcome, issueId)) continue;
-    queryClient.setQueryData<OutcomeDetail>(queryKey, { ...detail, outcome: patch(detail.outcome) });
-    void queryClient.invalidateQueries({ queryKey, exact: true });
+  const waiting = pendingByClient.get(client);
+  if (waiting) {
+    waiting.add(issueId);
+    return;
   }
+  const issueIds = new Set([issueId]);
+  pendingByClient.set(client, issueIds);
+  setTimeout(() => flush(client, issueIds), REFRESH_DELAY_MS);
 }
