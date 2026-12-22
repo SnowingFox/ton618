@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list projects failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.withProjectLocations(r, items))
+	writeJSON(w, http.StatusOK, s.withProjectLocations(r, s.visibleProjects(auth.FromContext(r.Context()), items)))
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +52,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		// Folders (TON-194): several existing folders on the target, in order. The first is the
 		// primary (cwd when cwd is empty); the rest are extra folders. At most MaxProjectFolders.
 		Folders []string `json:"folders"`
+		// OnlyYou: the person was told that only they will see it, so it isn't shared even when its
+		// Git address can be used by now.
+		OnlyYou bool `json:"onlyYou"`
 		// ShareCreatorGitToken is accepted from older clients and ignored (TON-371).
 		ShareCreatorGitToken bool `json:"shareCreatorGitToken"`
 	}
@@ -287,6 +291,8 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		cwd = made
 	}
 
+	// gitCheck: whether the cloud can clone the project of a folder on a device.
+	var gitCheck *protocol.ProjectGitCheck
 	clonedFresh := false
 	if !cloud && repoURL != "" {
 		shouldClone := in.Clone
@@ -305,6 +311,13 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		if shouldClone {
 			if execTarget == nil {
 				writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline. Add the project on a cloud machine instead, or reconnect the device.")
+				return
+			}
+			// Decided before anything is cloned: a clone that only the device's own Git login can make
+			// is the person's alone (TON-369).
+			_, check := s.checkProjectGitAddress(r, wsID, repoURL)
+			gitCheck = &check
+			if _, ok := s.newProjectAccess(w, r, wsID, gitCheck, in.OnlyYou); !ok {
 				return
 			}
 			// As the person who asks: their account, and on their own computer its git login.
@@ -368,8 +381,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A project made from a folder keeps the folder's origin, or the address it was given, when the
-	// cloud can clone it (TON-368).
-	var gitCheck *protocol.ProjectGitCheck
+	// cloud can clone it (TON-368). Otherwise only the person who adds it sees it (TON-369).
 	if isNewExistingFolderProject {
 		var check protocol.ProjectGitCheck
 		if repoURL != "" {
@@ -378,6 +390,16 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			repoURL, _, check = s.checkFolderOrigin(r, wsID, execTarget, cwd)
 		}
 		gitCheck = &check
+	} else if gitCheck != nil && !gitCheck.OK {
+		repoURL = ""
+	}
+	onlyUserID, ok := s.newProjectAccess(w, r, wsID, gitCheck, in.OnlyYou)
+	if !ok {
+		return
+	}
+	if why := (protocol.Project{Name: name, RepoURL: repoURL, OnlyUserID: onlyUserID}).CloudProblem(tgtForClone); why != "" {
+		writeError(w, http.StatusConflict, errCodeDeviceOnly, why)
+		return
 	}
 
 	created, err := s.db.CreateProject(ctx, protocol.Project{
@@ -389,6 +411,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Cwd:                  cwd,
 		RepoURL:              repoURL,
 		CreatedByUserID:      s.callerUserID(r),
+		OnlyUserID:           onlyUserID,
 		DefaultBranch:        defaultBranch,
 		DefaultHarness:  in.DefaultHarness,
 		DefaultModelKey: strings.TrimSpace(in.DefaultModelKey),
@@ -413,7 +436,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.broadcastProjectsUpdated(wsID)
+	s.broadcastProjectsUpdated(created)
 	created.GitCheck = gitCheck
 	writeJSON(w, http.StatusCreated, s.withProjectLocationsOne(r, created))
 }
@@ -499,6 +522,12 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if projectSharedConfigChanged(before, wanted) && !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
+	if in.Shared != nil && !s.checkProjectSharing(w, r, before, in) {
+		return
+	}
+	if wanted.TargetID != before.TargetID && s.refuseCloudProject(r.Context(), w, before.ID, wanted.TargetID) {
+		return
+	}
 	// Where the project runs and reads files from: another workspace's target or a teammate's
 	// personal device is 404 for everyone, admins included (only a device's owner binds to it).
 	// Changing only the path re-checks the current target too (TON-126: cwd "~" on a device).
@@ -525,8 +554,13 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case in.moves() && (saved.TargetID != before.TargetID || saved.Cwd != before.Cwd),
 			(in.toCloud() || address.set) && isCloudProject(*now) && now.RepoURL == "",
-			projectSharedConfigChanged(saved, *now) && !s.canChangeWorkspaceConfig(auth.FromContext(r.Context())):
+			projectSharedConfigChanged(saved, *now) && !s.canChangeWorkspaceConfig(auth.FromContext(r.Context())),
+			!s.canAccessProject(auth.FromContext(r.Context()), saved),
+			in.Shared != nil && saved.OnlyUserID != "" && now.RepoURL == "":
 			return db.ErrConflict // what was checked above isn't true any more
+		}
+		if in.Shared != nil {
+			now.OnlyUserID = ""
 		}
 		return nil
 	})
@@ -535,7 +569,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.SortOrder != nil {
-		if err := s.moveProjectTo(r.Context(), updated.WorkspaceID, updated.ID, *in.SortOrder); err != nil {
+		if err := s.moveProjectTo(r.Context(), updated, *in.SortOrder); err != nil {
 			handleDBError(w, err, "project not found")
 			return
 		}
@@ -544,7 +578,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.finishGitAddressChange(r.Context(), &updated, oldAddress, address)
-	s.broadcastProjectsUpdated(updated.WorkspaceID)
+	s.broadcastProjectsUpdated(updated)
 	writeJSON(w, http.StatusOK, s.withProjectLocationsOne(r, updated))
 }
 
@@ -562,36 +596,40 @@ func projectSharedConfigChanged(before, after protocol.Project) bool {
 		before.DefaultRouteID != after.DefaultRouteID
 }
 
-// moveProjectTo places projectID at 1-based position (clamped) among the workspace's active
-// projects in stable order (what the sidebar shows); archived projects keep their order after them.
-func (s *Server) moveProjectTo(ctx context.Context, workspaceID, projectID string, position int) error {
-	all, err := s.db.ListProjects(ctx, workspaceID, false)
+// moveProjectTo places moved at 1-based position (clamped) among the active projects the caller
+// sees, in stable order (what the sidebar shows). Projects of other people keep their place, and
+// archived projects keep their order after them.
+func (s *Server) moveProjectTo(ctx context.Context, moved protocol.Project, position int) error {
+	all, err := s.db.ListProjects(ctx, moved.WorkspaceID, false)
 	if err != nil {
 		return err
 	}
-	ids := make([]string, 0, len(all))
+	ids, idx, seen := make([]string, 0, len(all)), -1, 0
 	for _, p := range all {
-		if p.ID != projectID {
-			ids = append(ids, p.ID)
+		if p.ID == moved.ID {
+			continue
 		}
+		if s.canAccessProject(auth.FromContext(ctx), p) {
+			if seen++; idx < 0 && seen >= position {
+				idx = len(ids)
+			}
+		}
+		ids = append(ids, p.ID)
 	}
-	idx := position - 1
 	if idx < 0 {
-		idx = 0
-	}
-	if idx > len(ids) {
 		idx = len(ids)
 	}
-	ids = append(ids[:idx], append([]string{projectID}, ids[idx:]...)...)
-	return s.db.ReorderProjects(ctx, workspaceID, ids)
+	return s.db.ReorderProjects(ctx, moved.WorkspaceID, slices.Insert(ids, idx, moved.ID))
 }
 
-func (s *Server) broadcastProjectsUpdated(workspaceID string) {
+// broadcastProjectsUpdated tells everybody who sees proj to read the projects again.
+func (s *Server) broadcastProjectsUpdated(proj protocol.Project) {
 	if s.realtimeHub == nil {
 		return
 	}
 	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		WorkspaceID: workspaceID,
+		WorkspaceID: proj.WorkspaceID,
+		OnlyUserID:  proj.OnlyUserID,
 		Type:        "projects.updated",
 	})
 }
@@ -602,7 +640,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Deleting a project removes its issues, environment and project MCP servers for everyone.
-	if !s.requireWorkspaceConfigAdmin(w, r) {
+	if !s.canDecideForProject(auth.FromContext(r.Context()), existing) && !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
 	id := existing.ID
@@ -615,6 +653,6 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	if s.cloud != nil {
 		s.cloud.DeleteReleasedSnapshots()
 	}
-	s.broadcastProjectsUpdated(existing.WorkspaceID)
+	s.broadcastProjectsUpdated(existing)
 	w.WriteHeader(http.StatusNoContent)
 }

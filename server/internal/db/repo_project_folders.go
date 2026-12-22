@@ -286,9 +286,9 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTar
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var oldTarget, oldCwd, oldRepo, workspaceID string
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(target_id, ''), cwd, repo_url, workspace_id FROM projects WHERE id = $1 FOR UPDATE`, projectID).
-		Scan(&oldTarget, &oldCwd, &oldRepo, &workspaceID); err != nil {
+	var oldTarget, oldCwd, oldRepo, workspaceID, onlyUserID string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(target_id, ''), cwd, repo_url, workspace_id, only_user_id FROM projects WHERE id = $1 FOR UPDATE`, projectID).
+		Scan(&oldTarget, &oldCwd, &oldRepo, &workspaceID, &onlyUserID); err != nil {
 		return mapNotFound(err)
 	}
 	oldID, err := ensurePrimaryFolderTx(ctx, tx, projectID)
@@ -303,6 +303,9 @@ func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTar
 	if err := tx.QueryRow(ctx, `SELECT position, repo_url FROM project_folders WHERE id = $1 AND project_id = $2`, folderID, projectID).
 		Scan(&newPos, &newRepo); err != nil {
 		return mapNotFound(err)
+	}
+	if onlyUserID != "" {
+		newRepo = "" // an address opens the cloud, and nobody checked this folder's (TON-369)
 	}
 
 	// The old primary's paths: home + recorded checkouts.

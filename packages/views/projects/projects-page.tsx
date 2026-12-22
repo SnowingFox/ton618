@@ -4,6 +4,7 @@ import {
   Cloud,
   Folder,
   Link2,
+  Lock,
   MessageSquare,
   Pin,
   Plus,
@@ -341,6 +342,7 @@ export function ProjectRow({
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-label font-medium text-foreground">{project.name}</span>
               {pinned && <Pin className="size-3 shrink-0 text-muted-foreground-3" />}
+              {project.onlyUserId && <Lock aria-label="Only you see this project" className="size-3 shrink-0 text-muted-foreground-3" />}
             </span>
             <span className="truncate text-micro text-muted-foreground-3 sm:hidden">{summary}</span>
           </span>

@@ -185,6 +185,8 @@ export function CreateStep({
   draft,
   target,
   pending,
+  access,
+  canCreate = true,
   onNameChange,
   onChangeLocation,
   onChangeBranch,
@@ -194,6 +196,10 @@ export function CreateStep({
   draft: NewProjectDraft;
   target: ExecutionTarget | undefined;
   pending: boolean;
+  /** Who will see the project and where it runs (a folder on a machine). */
+  access?: React.ReactNode;
+  /** False until `access` is known, or when the folder can't be added. */
+  canCreate?: boolean;
   onNameChange: (name: string) => void;
   onChangeLocation: () => void;
   onChangeBranch: () => void;
@@ -262,7 +268,7 @@ export function CreateStep({
           className={cn(
             ROW,
             cursor.active === 0 && "bg-popover-hover",
-            (!name || pending) && "opacity-60",
+            (!name || pending || !canCreate) && "opacity-60",
           )}
         >
           {pending ? (
@@ -353,6 +359,7 @@ export function CreateStep({
             )}
           </div>
         )}
+        {access}
       </div>
       <PaletteFooter
         hints={[{ keys: "Esc", label: "Back" }]}
@@ -362,7 +369,7 @@ export function CreateStep({
             <PrimaryButton
               onClick={onSubmit}
               pending={pending}
-              disabled={!name}
+              disabled={!name || !canCreate}
             >
               Create {name || "project"}
             </PrimaryButton>

@@ -384,7 +384,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
-	if !s.botConfigTargetsUsable(w, r, in.BotConfig) {
+	if !s.botConfigTargetsUsable(w, r, in.BotConfig) || s.refuseCloudProject(ctx, w, in.ProjectID, targetID) {
 		return
 	}
 	cwd := strings.TrimSpace(in.Cwd)
@@ -600,10 +600,16 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "project not found")
 			return
 		}
+		if s.refuseSharedReader(ctx, w, *in.ProjectID, existing.ID) {
+			return
+		}
 		existing.ProjectID = strings.TrimSpace(*in.ProjectID)
 	}
 	switchedRuntime, nextMachineID, ok := s.applyCaptainRuntimeSwitch(ctx, w, r, &existing, existing.ProjectID, in.RunOn, in.TargetID, in.MachineID)
 	if !ok {
+		return
+	}
+	if (switchedRuntime || in.ProjectID != nil) && s.refuseCloudProject(ctx, w, existing.ProjectID, existing.TargetID) {
 		return
 	}
 	if switchedRuntime && in.BotConfig == nil {
@@ -844,6 +850,9 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 	}
 	if captain.Visibility == "private" && !drive.CanShareCaptainDrive(existing, captain) {
 		writeError(w, http.StatusConflict, "visibility_mismatch", "cannot recruit a thread shared more widely than a private captain; restrict the thread's sharing first")
+		return
+	}
+	if s.refuseSharedReader(r.Context(), w, existing.ProjectID, captainID) {
 		return
 	}
 	releaseRetire := s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID)

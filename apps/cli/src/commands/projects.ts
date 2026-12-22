@@ -39,9 +39,12 @@ const repoUrlPatch = (raw: unknown): string | undefined => {
   return value.toLowerCase() === 'none' ? '' : value;
 };
 
-/** Why the cloud can't use the project, when the server just found out. */
-const cloudNote = (project: Project): string | undefined =>
-  project.gitCheck && !project.gitCheck.ok ? `Not available in the cloud: ${project.gitCheck.message}` : undefined;
+/** Who sees the project and why the cloud can't use it, when the server just found out. */
+const cloudNote = (project: Project): string | undefined => {
+  if (!project.gitCheck || project.gitCheck.ok) return undefined;
+  const why = project.gitCheck.message;
+  return project.onlyUserId ? `Only you see it, and it runs only on its device: ${why}` : `Not available in the cloud: ${why}`;
+};
 
 /** A project's folders, primary first (older servers: its one folder). */
 export const projectFolderList = (project: Project): ProjectFolder[] => {

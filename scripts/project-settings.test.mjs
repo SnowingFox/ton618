@@ -23,11 +23,11 @@ beforeAll(async () => {
 afterAll(() => browser?.close());
 
 /** Opens the form; `git` is what GET /git-address answers. */
-async function open(repoUrl, git) {
+async function open(repoUrl, git, more = {}) {
   const page = await browser.newPage();
   page.setDefaultTimeout(4000);
   const patches = [];
-  let project = { id: "p", name: "web", description: "", targetId: "mac", cwd: "/w/web", repoUrl };
+  let project = { id: "p", name: "web", description: "", targetId: "mac", cwd: "/w/web", repoUrl, ...more };
   await page.route("**/*", (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -37,7 +37,8 @@ async function open(repoUrl, git) {
     if (path === "/api/projects/p/git-address") return route.fulfill(git(project));
     if (path === "/api/projects/p" && request.method() === "PATCH") {
       patches.push(request.postDataJSON());
-      project = { ...project, repoUrl: SAVED }; // the server saves the https form
+      if (request.postDataJSON().shared) project = { ...project, onlyUserId: undefined };
+      else project = { ...project, repoUrl: SAVED }; // the server saves the https form
     }
     return route.fulfill({ json: path === "/api/projects/p" ? project : [] });
   });
@@ -72,4 +73,36 @@ test.skipIf(skip)("nobody can type an address until the server says that they ma
   const { page, field } = await open(SAVED, () => ({ status: 503, json: { error: "unavailable" } }));
   await page.getByRole("button", { name: "Check again" }).waitFor();
   expect(await field.isEditable()).toBe(false);
+}, 20_000);
+
+// A project only this person sees (TON-369).
+test.skipIf(skip)("checking again saves the remote once it works, and shares nothing", async () => {
+  let works = false;
+  const { page, patches, field } = await open("", (project) => ({ json: project.repoUrl
+    ? { address: project.repoUrl, canEdit: true, check: { ok: true, status: "ok", message: "Ready" } }
+    : { address: "", detected: SAVED, canEdit: true, check: works ? { ok: true, status: "ok", message: "Ready" } : { ok: false, status: "no_access", message: "No access" } } }), { onlyUserId: "u" });
+  await page.getByText("No access").waitFor();
+  const share = page.getByRole("button", { name: "Share with the workspace" });
+  expect(await share.isDisabled()).toBe(true);
+  await page.getByRole("button", { name: "Check again" }).click();
+  await page.getByText("No access").waitFor();
+  expect(patches).toEqual([]);
+  works = true;
+  await page.getByRole("button", { name: "Check again" }).click();
+  await page.waitForFunction((saved) => document.querySelector("#proj-git-address")?.value === saved, SAVED);
+  expect(patches).toEqual([{ repoUrl: SAVED }]);
+  expect(await field.inputValue()).toBe(SAVED);
+
+  await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Share with the workspace" && !b.disabled));
+  await share.click();
+  expect(patches).toHaveLength(1); // it asks first
+  await page.getByRole("dialog").getByRole("button", { name: "Share with the workspace" }).press("Enter"); // no stylesheet here: the backdrop is on top
+  await share.waitFor({ state: "detached" });
+  expect(patches).toEqual([{ repoUrl: SAVED }, { shared: true }]);
+}, 20_000);
+
+test.skipIf(skip)("a project everybody sees has no access row", async () => {
+  const { page } = await open(SAVED, answers);
+  await page.getByText("Ready").waitFor();
+  expect(await page.getByRole("button", { name: "Share with the workspace" }).count()).toBe(0);
 }, 20_000);

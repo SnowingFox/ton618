@@ -37,6 +37,7 @@ import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
 import { usePastedDraft } from "../composer/use-pasted-draft";
 import { useStableCallback } from "../composer/use-stable-callback";
+import { DEVICE_ONLY_HINT, isDeviceOnlyProject } from "../projects/project-access-model";
 import { getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
 import { findModelEntry, isModelSelectable, pickCompatibleModel } from "../model-picker/model-compat";
 import { useNavigation } from "../navigation";
@@ -152,8 +153,9 @@ function NewThreadPaletteBody({
       ? devices.find((t) => t.id === selectedTargetId)
       : undefined;
   // Cloud when chosen (or nothing chosen) and the server has it; else the default device.
-  const onCloud = !explicitDevice && cloudEnabled;
-  const target = onCloud ? undefined : (explicitDevice ?? devices.find((t) => t.isDefault) ?? devices[0]);
+  const deviceOnly = isDeviceOnlyProject(project);
+  const onCloud = !explicitDevice && cloudEnabled && !deviceOnly;
+  const target = onCloud ? undefined : (explicitDevice ?? (deviceOnly ? devices.find((t) => t.id === project?.targetId) : undefined) ?? devices.find((t) => t.isDefault) ?? devices[0]);
   const branch = selectedBranch || project?.defaultBranch || "";
   // The model a send would use: the chosen one when it fits the harness, else the same pick the
   // composer makes (so a fresh session still shows a real model, not an empty chip).
@@ -307,7 +309,7 @@ function NewThreadPaletteBody({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64 flat-overlay">
             <DropdownMenuLabel>Run in</DropdownMenuLabel>
-            {cloudEnabled ? (
+            {cloudEnabled && !deviceOnly ? (
               <DropdownMenuItem data-slot="palette-cloud" onClick={() => pickTarget("cloud")}>
                 <Cloud className="size-3.5" />
                 <span className="flex-1">Cloud</span>
@@ -321,7 +323,7 @@ function NewThreadPaletteBody({
               <DropdownMenuItem disabled data-slot="palette-cloud-off" className="text-muted-foreground-2">
                 <Cloud className="size-3.5" />
                 <span className="flex-1">Cloud</span>
-                <span className="text-micro text-muted-foreground-3">not set up</span>
+                <span className="text-micro text-muted-foreground-3">{cloudEnabled ? DEVICE_ONLY_HINT : "not set up"}</span>
               </DropdownMenuItem>
             )}
             {devices.map((t) => (

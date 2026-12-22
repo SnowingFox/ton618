@@ -22,6 +22,17 @@ type ProjectGitCheck struct {
 	Note string `json:"note,omitempty"`
 }
 
+// ProjectFolderCheck answers POST /api/projects/check-folder: what adding a folder would make.
+type ProjectFolderCheck struct {
+	// Detected is the folder's origin, "" when it has none that can be shown.
+	Detected string          `json:"detected,omitempty"`
+	Check    ProjectGitCheck `json:"check"`
+	// OnlyYou: the project would be the person's alone and stay on its device.
+	OnlyYou bool `json:"onlyYou"`
+	// Refused is why the folder can't be added at all.
+	Refused string `json:"refused,omitempty"`
+}
+
 // ProjectGitAddress is GET /api/projects/{id}/git-address.
 type ProjectGitAddress struct {
 	// Address is the saved one (Project.RepoURL).

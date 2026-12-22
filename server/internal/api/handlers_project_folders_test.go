@@ -402,6 +402,7 @@ func TestProjectFolderWriteRoutesAuthz(t *testing.T) {
 		t.Fatal(err)
 	}
 	apiID := proj.Folders[1].ID
+	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '' WHERE id = $1`, proj.ID) // shared: folders without a remote are one person's
 
 	// Plain member cannot add, delete, or promote folders (403 admin_only).
 	for _, tc := range []struct {

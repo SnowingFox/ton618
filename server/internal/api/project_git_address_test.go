@@ -96,6 +96,15 @@ func (f *gitFolders) create(person, name, origin string) protocol.Project {
 	return f.read(f.as(person, "POST", "/api/projects", map[string]any{"name": name, "targetId": f.target, "cwd": f.folder(name, origin)}), http.StatusCreated)
 }
 
+// createShared is create for a project everybody sees, as every project from before TON-369 is.
+func (f *gitFolders) createShared(person, name, origin string) protocol.Project {
+	f.t.Helper()
+	p := f.create(person, name, origin)
+	mustExecAPI(f.t, f.store, `UPDATE projects SET only_user_id = '' WHERE id = $1`, p.ID)
+	p.OnlyUserID = ""
+	return p
+}
+
 // saved is the address in the database, whatever an answer said.
 func (f *gitFolders) saved(projectID string) string {
 	f.t.Helper()
@@ -200,7 +209,7 @@ func TestSavingAnAddressKeepsWhatOthersSavedMeanwhile(t *testing.T) {
 	defer host.Close()
 	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Policy: githost.DialPolicy{AllowAllForTests: true},
 		GitLabBaseURLOverride: func(string) string { return host.URL }}))
-	p := f.create(f.ada, "shared", "")
+	p := f.createShared(f.ada, "shared", "")
 	path, ada := "/api/projects/"+p.ID, f.session(f.ada)
 	saving := func(body string, meanwhile func()) *httptest.ResponseRecorder {
 		t.Helper()
@@ -253,7 +262,7 @@ func TestProjectOriginCheckWaitsForItsTurn(t *testing.T) {
 // reason when it can't work, and nothing half done.
 func TestProjectGitAddressSetChangeClear(t *testing.T) {
 	f := newGitFolders(t)
-	p := f.create(f.ada, "plain", "")
+	p := f.createShared(f.ada, "plain", "")
 	path := "/api/projects/" + p.ID
 	set := func(person string, address any) *httptest.ResponseRecorder {
 		return f.as(person, "PATCH", path, map[string]any{"repoUrl": address, "description": "with it"})
@@ -295,7 +304,7 @@ func TestProjectGitAddressSetChangeClear(t *testing.T) {
 		t.Fatalf("cleared: %q", got.RepoURL)
 	}
 	// An address and the move to the cloud it allows go in one request. Clearing it with the move doesn't.
-	both := f.create(f.ada, "both", "")
+	both := f.createShared(f.ada, "both", "")
 	for address, want := range map[string]int{"": http.StatusBadRequest, "https://github.com/acme/none.git": http.StatusUnprocessableEntity} {
 		if rec := f.as(f.ada, "PATCH", "/api/projects/"+both.ID, map[string]any{"repoUrl": address, "targetId": "cloud"}); rec.Code != want {
 			t.Errorf("to the cloud with %q: %d %s", address, rec.Code, rec.Body.String())

@@ -54,8 +54,8 @@ func (s *Server) emitAutomationEvent(ev protocol.WorkspaceEvent) {
 // broadcastScopedAutomationEvent sends an automation or wake-up event to the people who may see
 // it, and carries ids only (no instructions, no wake message, no run reason): clients refetch
 // through the access-checked API. The audience is the thread the event is about (a wake-up's
-// thread), else the automation's captain or standing thread; a project automation goes to the
-// workspace (projects are visible to every member). Events nobody may see are dropped.
+// thread), else the automation's captain or standing thread, else the people who see its project.
+// Events nobody may see are dropped.
 func (s *Server) broadcastScopedAutomationEvent(ev protocol.WorkspaceEvent) {
 	if (s.realtimeHub == nil && s.automationEventSink == nil) || s.db == nil {
 		return
@@ -88,6 +88,8 @@ func (s *Server) broadcastScopedAutomationEvent(ev protocol.WorkspaceEvent) {
 				scopeThread = a.CaptainID
 			case a.StandingThreadID != "":
 				scopeThread = a.StandingThreadID
+			case !s.scopeToProject(ctx, &out, a.ProjectID):
+				return
 			}
 		}
 	}
@@ -323,6 +325,9 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 		th.ModelKey, th.RouteID = s.dropOfficialDefault(p.DefaultModelKey, p.DefaultRouteID)
 		if strings.TrimSpace(p.TargetID) == "" {
 			// A cloud project (TON-74): a sleeping cloud machine for this run, like runOn=cloud.
+			if why := p.CloudProblem(protocol.ExecutionTarget{MachineID: newCloudMachine}); why != "" {
+				return protocol.Thread{}, errors.New(why)
+			}
 			if s.machines == nil {
 				return protocol.Thread{}, errors.New("This project runs on cloud machines, which are not enabled on this server")
 			}
@@ -363,6 +368,11 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 	if p, ok := s.runAsPrincipal(ctx, a.WorkspaceID, a.RunAsUserID); ok && machineID == "" {
 		if tgt, err := s.db.GetTarget(ctx, th.TargetID); err == nil && !s.targetUsableBy(ctx, p, tgt) {
 			return protocol.Thread{}, errors.New("The run would use another member's personal device")
+		}
+	}
+	if tgt, err := s.db.GetTarget(ctx, th.TargetID); err == nil && proj != nil {
+		if why := proj.CloudProblem(tgt); why != "" {
+			return protocol.Thread{}, errors.New(why)
 		}
 	}
 	created, err := s.db.CreateThread(ctx, th)

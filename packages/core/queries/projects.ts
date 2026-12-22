@@ -129,6 +129,21 @@ export function useProjectPRs(
   });
 }
 
+/** What adding a folder would make: who sees it, where it runs, and why. Undefined: don't ask. */
+export function useProjectFolderCheck(folder: { targetId: string; cwd: string } | undefined) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.projectFolderCheck(folder?.targetId ?? "", folder?.cwd ?? ""),
+    queryFn: ({ signal }) => api.checkProjectFolder(folder!, signal),
+    enabled: Boolean(folder),
+    staleTime: 0,
+    gcTime: 0, // access changes on the Git host, so every dialog asks again
+    // Back from giving the account access in another window.
+    refetchOnWindowFocus: (query) => query.state.data?.check.ok === false,
+    retry: false,
+  });
+}
+
 /** The project's Git address, whether the cloud can clone it now, and the folder's own origin. */
 export function useProjectGitAddress(project: Pick<Project, "id" | "repoUrl">) {
   const api = useApi();

@@ -112,6 +112,8 @@ func (s *Server) broadcastAutomation(evType string, a db.AutomationRecord, _ *pr
 			if err != nil || !ev.ScopeToThread(th) {
 				return
 			}
+		} else if !s.scopeToProject(context.Background(), &ev, a.ProjectID) {
+			return
 		}
 		s.emitAutomationEvent(ev)
 		return

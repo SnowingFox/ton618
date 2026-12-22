@@ -40,7 +40,9 @@ For a Cloud project, the app can show the README, commits, files, pull requests 
 
 Choose a device and browse to an existing Git checkout. You can navigate through ordinary directories, but only Git repository folders can be selected. The files stay in place. Choose [several folders](#several-folders) for work that spans repositories.
 
-ton618 reads the folder's `origin` remote and saves it as the project's [Git address](#git-address) when the cloud can clone it with your account. Credentials in the remote are never saved. If the cloud can't clone it, the project is still created, runs on the device, and tells you why.
+ton618 reads the folder's `origin` remote and saves it as the project's [Git address](#git-address) when the cloud can clone it with your account. Credentials in the remote are never saved.
+
+Before you create the project, the dialog shows who will see it and where it runs. If the folder has no remote, or your account can't reach it, you can still add it as a project [only you see](#projects-only-you-see).
 
 ### Project defaults
 
@@ -128,13 +130,24 @@ The project page has tabs for the **README**, the project's **Threads**, recent 
 
 ### Git address
 
-The repository a Cloud sandbox clones. Workspace admins can set, change or remove it. ton618 saves a new address only when the cloud can clone it with your own GitHub or GitLab account; otherwise it says why and what to do about it. Other members need their own access to the repository to use it in Cloud.
+The repository a Cloud sandbox clones. Workspace admins can set, change or remove it, and so can you in a project [only you see](#projects-only-you-see). ton618 saves a new address only when the cloud can clone it with your own GitHub or GitLab account; otherwise it says why and what to do about it. Other members need their own access to the repository to use it in Cloud.
 
 An existing project is never changed on its own. When the folder has a remote that isn't saved, or its remote changed, the settings show it with **Use the folder's remote**.
 
 - An SSH remote is saved with its HTTPS address, because a sandbox has no SSH key.
 - A setup script belongs to its repository and runs only where that repository is checked out. It doesn't move to a new address, it is kept when you remove the address, and it doesn't run in a copied folder.
 - Threads that already work on a copy of the folder in Cloud keep that copy and their changes. Threads you start afterwards clone the repository.
+
+### Projects only you see
+
+A project from a Git folder is yours alone when the folder has no remote, when your account can't reach it, or when the Git host doesn't answer. The dialog says which one it is and what you can do about it.
+
+- Nobody else sees the project, its threads, issues or automations. That includes workspace owners and admins. Its threads are always private, so a workspace that doesn't allow private threads refuses the folder.
+- It runs only on its device. Cloud isn't offered, and no files of the folder are uploaded.
+- **Settings → Git address → Check again** tries the remote again. When it works, the address is saved and Cloud is available. The project stays yours alone.
+- **Settings → Access → Share with the workspace** shows it to everyone. It needs a Git address that works, your threads stay private, and you can't undo it.
+
+You don't need to be an admin to change the Git address of such a project or to delete it. Losing access to a repository later doesn't make a shared project private. If you leave the workspace, nobody there sees the project any more, and your folder stays on your computer. An Issue prefix it uses stays taken.
 
 **Context & environment**:
 

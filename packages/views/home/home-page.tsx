@@ -1,5 +1,6 @@
 import * as React from "react";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
+import { DEVICE_ONLY_HINT, isDeviceOnlyProject, newThreadVisibility } from "../projects/project-access-model";
 import {
   Check,
   ChevronDown,
@@ -136,12 +137,15 @@ export function CloudPlaceItem({
   config,
   loading,
   selected,
+  unavailable,
   onSelect,
   onOpenHistory,
 }: {
   config: CloudConfig | undefined;
   loading: boolean;
   selected: boolean;
+  /** Why the project can't run there. */
+  unavailable?: string;
   onSelect: () => void;
   onOpenHistory?: () => void;
 }): React.JSX.Element {
@@ -153,12 +157,12 @@ export function CloudPlaceItem({
       </div>
     );
   }
-  if (!config?.enabled) {
+  if (!config?.enabled || unavailable) {
     return (
       <DropdownMenuItem disabled data-slot="cloud-place-off" className="text-muted-foreground-2">
         <Cloud className="size-3.5 shrink-0 text-muted-foreground-3" />
         <span className="flex-1">Cloud</span>
-        <span className="text-micro text-muted-foreground-3">not set up</span>
+        <span className="text-micro text-muted-foreground-3">{config?.enabled ? unavailable : "not set up"}</span>
       </DropdownMenuItem>
     );
   }
@@ -254,11 +258,6 @@ export function HomePage(): React.JSX.Element {
 
   const workspace = bootstrapQuery.data?.workspace;
   const allowPrivateThreads = workspace?.allowPrivateThreads !== false;
-  const defaultVisibility: "workspace" | "private" =
-    workspace?.defaultThreadVisibility === "private" ? "private" : "workspace";
-  const threadVisibility: "workspace" | "private" = allowPrivateThreads
-    ? (visibilityChoice ?? defaultVisibility)
-    : "workspace";
 
   const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
   const allTargets = targetsQuery.data ?? [];
@@ -277,14 +276,17 @@ export function HomePage(): React.JSX.Element {
     return targets.find((t) => t.id === selectedTargetId);
   }, [selectedTargetId, targets]);
 
-  // Cloud (a sandbox per thread, TON-204) is the default when the server has it and no device
-  // was explicitly chosen. Size comes from the project's setup (no picker here).
-  const isCloudAuto = cloudEnabled && !explicitLocalTarget;
-
   const selectedProject = React.useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId],
   );
+  const deviceOnly = isDeviceOnlyProject(selectedProject);
+  const onlyYou = Boolean(selectedProject?.onlyUserId); // its threads are always private
+  const threadVisibility = newThreadVisibility(selectedProject, workspace, visibilityChoice);
+
+  // Cloud (a sandbox per thread, TON-204) is the default when the server has it and no device
+  // was explicitly chosen. Size comes from the project's setup (no picker here).
+  const isCloudAuto = cloudEnabled && !explicitLocalTarget && !deviceOnly;
 
   // Auto-resolve target: cloud -> undefined, explicit device -> project's device -> default local
   const activeTarget = React.useMemo(() => {
@@ -600,6 +602,7 @@ export function HomePage(): React.JSX.Element {
                   config={cloudConfig}
                   loading={cloudConfigQuery.isLoading}
                   selected={isCloudAuto}
+                  unavailable={deviceOnly ? DEVICE_ONLY_HINT : undefined}
                   onSelect={() => {
                     selectCloudAuto();
                     setTargetMenuOpen(false);
@@ -704,7 +707,9 @@ export function HomePage(): React.JSX.Element {
                         type="button"
                         data-slot="thread-visibility-toggle"
                         aria-pressed={threadVisibility === "private"}
+                        aria-disabled={onlyYou || undefined}
                         onClick={() =>
+                          !onlyYou &&
                           setVisibilityChoice(
                             threadVisibility === "private"
                               ? "workspace"
@@ -733,7 +738,9 @@ export function HomePage(): React.JSX.Element {
                     )}
                   </TooltipTrigger>
                   <TooltipContent side="top">
-                    {threadVisibility === "private"
+                    {onlyYou
+                      ? "Only you see this project, so its threads are private"
+                      : threadVisibility === "private"
                       ? "Private thread — only visible to you"
                       : "Team thread — visible to workspace members"}
                   </TooltipContent>

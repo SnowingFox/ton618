@@ -13,6 +13,17 @@ export interface ProjectGitCheck {
   note?: string;
 }
 
+/** POST /api/projects/check-folder: what adding this folder would make, before it is added. */
+export interface ProjectFolderCheck {
+  /** The folder's origin, when it has one that can be shown. */
+  detected?: string;
+  check: ProjectGitCheck;
+  /** The project would be the person's alone and stay on its device. */
+  onlyYou: boolean;
+  /** Why the folder can't be added at all. */
+  refused?: string;
+}
+
 /** GET /api/projects/{id}/git-address. */
 export interface ProjectGitAddress {
   /** The saved address (`Project.repoUrl`), "" when there is none. */

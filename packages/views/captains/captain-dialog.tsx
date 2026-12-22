@@ -46,6 +46,7 @@ import {
   projectPickPatch,
   renderRuntimeTriggerLabel,
 } from "./captain-dialog-model";
+import { isDeviceOnlyProject } from "../projects/project-access-model";
 import {
   closeCaptainDialog,
   useCaptainDialogState,
@@ -248,6 +249,7 @@ export function CaptainForm({
                             <SelectItem
                               key={t.id}
                               value={`${TARGET_PREFIX}${t.id}`}
+                              disabled={t.kind === "cloud" && isDeviceOnlyProject(f.selectedProject)}
                             >
                               <span className="flex min-w-0 items-center gap-1.5">
                                 <span

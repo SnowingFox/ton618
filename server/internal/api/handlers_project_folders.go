@@ -228,7 +228,7 @@ func (s *Server) writeProject(w http.ResponseWriter, r *http.Request, projectID 
 		handleDBError(w, err, "project not found")
 		return
 	}
-	s.broadcastProjectsUpdated(fresh.WorkspaceID)
+	s.broadcastProjectsUpdated(fresh)
 	writeJSON(w, status, s.withProjectLocationsOne(r, fresh))
 }
 

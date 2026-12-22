@@ -29,6 +29,7 @@ import { Pressable,
   toast,
 } from "@ton618/ui";
 import { projectCwdOnTarget } from "../projects/new-project-model";
+import { isDeviceOnlyProject } from "../projects/project-access-model";
 import { extraFoldersOnTarget } from "../projects/project-folders-model";
 import { compactPath } from "../common/format";
 import { PullRequestBadge } from "../git/pr-badge";
@@ -397,7 +398,7 @@ function DeviceTargetFooter({
               )}
             </div>
 
-            {!readOnly && (
+            {!readOnly && !isDeviceOnlyProject(project) && (
               <div className="flex flex-col p-1.5">
                 <Pressable
                   type="button"

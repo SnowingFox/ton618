@@ -244,7 +244,7 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, "record location failed")
 		return
 	}
-	s.broadcastProjectsUpdated(proj.WorkspaceID)
+	s.broadcastProjectsUpdated(proj)
 	fresh, err := s.db.GetProject(ctx, proj.ID)
 	if err != nil {
 		handleDBError(w, err, "project not found")
@@ -327,7 +327,7 @@ func (s *Server) handleRemoveProjectLocation(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	s.broadcastProjectsUpdated(proj.WorkspaceID)
+	s.broadcastProjectsUpdated(proj)
 	fresh, err := s.db.GetProject(ctx, proj.ID)
 	if err != nil {
 		handleDBError(w, err, "project not found")

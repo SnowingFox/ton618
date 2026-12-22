@@ -4,6 +4,7 @@ import {
   Cloud,
   FolderGit2,
   GitBranch,
+  Lock,
   MessageSquarePlus,
   Pin,
   PinOff,
@@ -282,6 +283,12 @@ export function ProjectDetailPage(): React.JSX.Element {
                         className="ml-0.5 size-1.5 rounded-full bg-warning"
                       />
                     )}
+                  </span>
+                )}
+                {project.onlyUserId && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Lock className="size-3 text-muted-foreground-3" />
+                    <span>Only you</span>
                   </span>
                 )}
                 {project.defaultHarness && (

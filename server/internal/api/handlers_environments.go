@@ -36,14 +36,14 @@ func (s *Server) requireEnvs(w http.ResponseWriter) bool {
 }
 
 // requireAccessibleEnvironment 404s unless environment {envID} belongs to the caller's
-// workspace (TON-104: environment routes looked rows up by id alone).
+// workspace (TON-104: environment routes looked rows up by id alone) and its project is one they see.
 func (s *Server) requireAccessibleEnvironment(w http.ResponseWriter, r *http.Request, envID string) bool {
 	env, err := s.envs.Get(r.Context(), strings.TrimSpace(envID))
 	if err != nil {
 		writeEnvError(w, err, "environment not found")
 		return false
 	}
-	if !s.inCallerWorkspace(auth.FromContext(r.Context()), env.WorkspaceID) {
+	if !s.inCallerWorkspace(auth.FromContext(r.Context()), env.WorkspaceID) || !s.projectAccessibleBy(r, env.ProjectID) {
 		writeError(w, http.StatusNotFound, "not_found", "environment not found")
 		return false
 	}
@@ -229,6 +229,9 @@ func (s *Server) handleStartPrebuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if env, err := s.envs.Get(r.Context(), chi.URLParam(r, "id")); err == nil && s.refuseCloudProject(r.Context(), w, env.ProjectID, newCloudMachine) {
+		return
+	}
 	p, err := s.envs.StartPrebuild(r.Context(), chi.URLParam(r, "id"), in.Test, machines.PrebuildTriggerManual)
 	if err != nil {
 		writeEnvError(w, err, "environment not found")
@@ -246,7 +249,7 @@ func (s *Server) handleGetPrebuild(w http.ResponseWriter, r *http.Request) {
 		writeEnvError(w, err, "prebuild not found")
 		return
 	}
-	if env, eErr := s.envs.Get(r.Context(), p.EnvironmentID); eErr != nil || !s.inCallerWorkspace(auth.FromContext(r.Context()), env.WorkspaceID) {
+	if env, eErr := s.envs.Get(r.Context(), p.EnvironmentID); eErr != nil || !s.inCallerWorkspace(auth.FromContext(r.Context()), env.WorkspaceID) || !s.projectAccessibleBy(r, env.ProjectID) {
 		writeError(w, http.StatusNotFound, "not_found", "prebuild not found")
 		return
 	}

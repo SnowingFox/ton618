@@ -54,6 +54,7 @@ export const queryKeys = {
       ["github", "repos", owner, repo, "branches"] as const,
   },
   /** Apart from `projects`: reading it asks the Git host, so project events must not repeat it. */
+  projectFolderCheck: (targetId: string, cwd: string) => ["projectFolderCheck", targetId, cwd] as const,
   projectGitAddress: (id: string, saved: string) => ["projectGitAddress", id, saved] as const,
   projects: {
     all: ["projects"] as const,

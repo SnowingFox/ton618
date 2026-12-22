@@ -237,6 +237,10 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		assignedThreadID = tid
 	}
 
+	if s.refuseSharedReader(ctx, w, projectID, captainID) || s.refuseSharedReader(ctx, w, projectID, assignedThreadID) {
+		return
+	}
+
 	githubIssueURL := strings.TrimSpace(in.GitHubIssueURL)
 	if githubIssueURL != "" {
 		validated, vErr := validateExternalHTTPURL("githubIssueUrl", githubIssueURL)
@@ -402,6 +406,9 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 			}
 			threadID = tid
 		}
+		if s.refuseSharedReader(ctx, w, existing.ProjectID, threadID) {
+			return
+		}
 		patch.AssignedThreadID = &threadID
 	}
 	if in.CaptainID.Set {
@@ -411,6 +418,9 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		if acting, isAgent := s.actingThread(r); isAgent && !acting.IsCaptain && acting.IntegrationBotID == "" && captainID != existing.CaptainID {
 			writeError(w, http.StatusForbidden, "forbidden", "crew threads cannot reassign an issue's captain")
+			return
+		}
+		if s.refuseSharedReader(ctx, w, existing.ProjectID, captainID) {
 			return
 		}
 		patch.CaptainID = &captainID
@@ -890,7 +900,7 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		return
 	}
 	captainID, ok := s.resolveWritableCaptainRef(w, r, in.CaptainID)
-	if !ok {
+	if !ok || s.refuseSharedReader(ctx, w, proj.ID, captainID) {
 		return
 	}
 

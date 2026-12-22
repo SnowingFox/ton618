@@ -30,9 +30,9 @@ const maxProbeQueueWait = 2
 
 // canEditProjectGitAddress is the one rule for changing a project's Git address. It decides what
 // everybody's cloud threads clone, so it follows the project's other shared settings
-// (projectSharedConfigChanged): workspace admins.
+// (projectSharedConfigChanged): workspace admins, or the one person who sees the project.
 func (s *Server) canEditProjectGitAddress(p auth.Principal, proj protocol.Project) bool {
-	return s.canAccessProject(p, proj) && s.canChangeWorkspaceConfig(p)
+	return s.canDecideForProject(p, proj)
 }
 
 // checkProjectGitAddress reports whether the cloud could clone repoURL for the person who asks.

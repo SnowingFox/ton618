@@ -391,6 +391,8 @@ export interface Project {
   repoUrl?: string;
   /** Only on the answer to a create or update that decided `repoUrl`. */
   gitCheck?: ProjectGitCheck;
+  /** The one person who sees the project (TON-369); empty: everybody in the workspace. */
+  onlyUserId?: string;
   /** User who created the project (used to resolve creator tokens on non-GitHub hosts). */
   createdByUserId?: string;
   /** Where the server checks the project out on a cloud machine (e.g. `/workspace/skills`). */

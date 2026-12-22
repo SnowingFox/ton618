@@ -256,7 +256,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	}
 
 	targetID, machineID, ok := s.workstreamTargetFor(ctx, w, r, wsID, in.RunOn, in.TargetID, in.MachineID)
-	if !ok {
+	if !ok || s.refuseCloudProject(ctx, w, in.ProjectID, targetID) || s.refuseOnlyYouSharing(ctx, w, in.ProjectID, len(members) > 0) {
 		return
 	}
 	ws, err := s.db.GetWorkspace(ctx, wsID)
@@ -363,6 +363,9 @@ func (s *Server) handleSetWorkstreamMembers(w http.ResponseWriter, r *http.Reque
 	editors, status, code, msg := s.validateThreadEditors(ctx, th, in.UserIDs)
 	if status != 0 {
 		writeError(w, status, code, msg)
+		return
+	}
+	if s.refuseOnlyYouSharing(ctx, w, th.ProjectID, len(editors) > 0) {
 		return
 	}
 	updated, err := s.applyWorkstreamMembers(ctx, th, editors, "")

@@ -13,6 +13,7 @@ import {
   useWorkspaceStore,
   type EffortLevel,
   type ExecutionTarget,
+  type Project,
   type HarnessId,
   type WorkspaceMember,
 } from "@ton618/core";
@@ -39,6 +40,7 @@ import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation, workstreamRoutePath } from "../navigation";
 import { decisionPrimary } from "../outcomes/decision-primary";
 import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-dialog";
+import { DEVICE_ONLY_HINT, isDeviceOnlyProject } from "../projects/project-access-model";
 import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
@@ -105,7 +107,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const [peopleFocused, setPeopleFocused] = React.useState(false);
   const [projectId, setProjectId] = React.useState<string>(NO_PROJECT);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
-  const [createdProject, setCreatedProject] = React.useState<{ id: string; name: string } | null>(null);
+  const [createdProject, setCreatedProject] = React.useState<Project | null>(null);
   const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [harness, setHarness] = React.useState<HarnessId>(composer.harness);
   const [modelKey, setModelKey] = React.useState(composer.modelKey);
@@ -139,6 +141,12 @@ export function NewWorkstreamForm(): React.JSX.Element {
       ? undefined
       : (projects.find((p) => p.id === projectId) ??
         (createdProject && createdProject.id === projectId ? createdProject : undefined));
+  // A project that stays on its device can't start in the cloud (TON-369).
+  const deviceOnly = isDeviceOnlyProject(selectedProject);
+  const homeDevice = deviceOnly ? selectedProject?.targetId : undefined;
+  React.useEffect(() => {
+    if (homeDevice && !runtime.startsWith("target:")) setRuntime(`target:${homeDevice}`);
+  }, [homeDevice, runtime]);
   const selectedMachine = runtime.startsWith("machine:")
     ? activeMachines.find((m) => m.id === runtime.slice("machine:".length))
     : undefined;
@@ -360,14 +368,14 @@ export function NewWorkstreamForm(): React.JSX.Element {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent align="end" className="flat-overlay">
-                  <SelectItem value="cloud" disabled={!cloudOn}>
+                  <SelectItem value="cloud" disabled={!cloudOn || deviceOnly}>
                     <span className="flex items-center gap-2">
                       <Cloud className="size-3.5" aria-hidden="true" />
-                      Cloud{!cloudOn ? " · unavailable" : ""}
+                      Cloud{!cloudOn ? " · unavailable" : deviceOnly ? ` · ${DEVICE_ONLY_HINT.toLowerCase()}` : ""}
                     </span>
                   </SelectItem>
                   {activeMachines.map((machine) => (
-                    <SelectItem key={machine.id} value={`machine:${machine.id}`}>
+                    <SelectItem key={machine.id} value={`machine:${machine.id}`} disabled={deviceOnly}>
                       <span className="flex items-center gap-2">
                         <Laptop className="size-3.5" aria-hidden="true" />
                         {machine.name}
@@ -540,7 +548,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
         defaultTargetId={runtime === "cloud" ? CLOUD_PROJECT_TARGET : selectedTarget?.id}
         finalFocus={projectTriggerRef}
         onCreated={(project) => {
-          setCreatedProject({ id: project.id, name: project.name });
+          setCreatedProject(project);
           setProjectId(project.id);
         }}
       />

@@ -1,7 +1,9 @@
 import * as React from "react";
 import {
+  useBootstrap,
   useCreateProject,
   useMachinesConfig,
+  useProjectFolderCheck,
   useProjectFolderActions,
   useTargets,
   useUpdateProject,
@@ -22,6 +24,7 @@ import {
   type NewProjectSource,
   type NewProjectStep,
 } from "./new-project-model";
+import { folderAccessView } from "./project-access-model";
 import {
   MAX_PROJECT_FOLDERS,
   projectNameForPicks,
@@ -116,6 +119,19 @@ export function useNewProjectFlow({
   const [pending, setPending] = React.useState(false);
   const step = stack[stack.length - 1]!;
 
+  // Said before a folder is added: who will see it, where it runs, and why (TON-369).
+  const checksFolder = step.kind === "create" && draft.source === "folder" && Boolean(draft.targetId && draft.path);
+  const folderCheck = useProjectFolderCheck(checksFolder ? { targetId: draft.targetId!, cwd: draft.path!.trim() } : undefined);
+  const workspaceName = useBootstrap().data?.workspace?.name;
+  const access = checksFolder
+    ? folderAccessView({
+        check: folderCheck.data,
+        failed: folderCheck.isError,
+        workspaceName,
+        cloudEnabled,
+      })
+    : undefined;
+
   const go = (next: NewProjectStep) => {
     setError(null);
     setDirection("forward");
@@ -144,9 +160,8 @@ export function useNewProjectFlow({
       meta?.cloudReady === false
         ? `Created ${project.name} (devices only — enable Cloud access in Git host settings to use Cloud sandboxes)`
         : `Created ${project.name}`,
-      // Created, but the cloud can't clone it: say why (TON-368).
-      project.gitCheck && !project.gitCheck.ok
-        ? { description: `Not in the cloud yet: ${project.gitCheck.message}`, duration: 10_000 }
+      project.onlyUserId
+        ? { description: project.repoUrl ? "Only you see it" : "Only you see it, and it runs only on its device" }
         : undefined,
     );
     onClose();
@@ -160,7 +175,7 @@ export function useNewProjectFlow({
 
   const create = async (d: NewProjectDraft = draft) => {
     const name = d.name.trim();
-    if (!name || pending) return;
+    if (!name || pending || access?.canCreate === false) return;
     setPending(true);
     setError(null);
     try {
@@ -176,6 +191,7 @@ export function useNewProjectFlow({
           targetId: d.targetId!,
           defaultBranch: d.branch?.trim() || undefined,
           ...(folders.length > 1 ? { folders } : {}),
+          ...(access?.onlyYou ? { onlyYou: true } : {}),
         });
       } else if (d.source === "empty") {
         created = await createProject.mutateAsync({
@@ -475,6 +491,8 @@ export function useNewProjectFlow({
     step,
     direction,
     draft,
+    access,
+    folderCheck,
     error,
     pending,
     existingFolders,

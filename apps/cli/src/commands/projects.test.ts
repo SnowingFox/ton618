@@ -110,4 +110,14 @@ describe('ton projects: Git address (TON-368)', () => {
     expect(await runCli(['node', 'ton', 'projects', 'create', '--name', 'stack', '--cwd', '/w/web'], '/repo', runtime)).toBe(0);
     expect(stripAnsi(output.stdout)).toContain('Not available in the cloud: The folder has no Git remote.');
   });
+
+  test('create says when only the person who adds it sees the project', async () => {
+    const { runtime, output } = setup({
+      ...TWO,
+      onlyUserId: 'ada',
+      gitCheck: { ok: false, status: 'no_remote', message: 'The folder has no Git remote.' },
+    });
+    expect(await runCli(['node', 'ton', 'projects', 'create', '--name', 'stack', '--cwd', '/w/web'], '/repo', runtime)).toBe(0);
+    expect(stripAnsi(output.stdout)).toContain('Only you see it, and it runs only on its device: The folder has no Git remote.');
+  });
 });
