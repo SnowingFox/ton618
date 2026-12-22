@@ -1,4 +1,10 @@
-import type { SkillEntry, TurnAttachment, TurnIntent } from "@ton618/core";
+import {
+  trimBlankLines,
+  type PastedPart,
+  type SkillEntry,
+  type TurnAttachment,
+  type TurnIntent,
+} from "@ton618/core";
 import {
   MENTION_ICON_SLOT,
   findMentions,
@@ -39,6 +45,8 @@ export interface ComposerSubmitMeta {
   skills: SkillEntry[];
   /** Sent as a command (TON-176: `/outcomes new`); stored on the turn, never shown to the harness. */
   intent?: TurnIntent;
+  /** Which parts of the message are pasted (TON-220). */
+  pasted?: readonly PastedPart[];
 }
 
 export type ComposerTextSegment =
@@ -158,6 +166,12 @@ export function hasLeadingPlanToken(text: string): boolean {
 
 export function hasLeadingSideToken(text: string): boolean {
   return LEADING_SIDE_TOKEN_RE.test(text);
+}
+
+/** Where a command that opens the message ends (`/plan`, `/side`, `/outcomes`), or 0. */
+export function commandEnd(text: string): number {
+  const commands = [LEADING_PLAN_TOKEN_RE, LEADING_SIDE_TOKEN_RE, LEADING_OUTCOMES_TOKEN_RE];
+  return Math.max(...commands.map((re) => re.exec(text)?.[0].length ?? 0));
 }
 
 export function stripLeadingPlanToken(text: string): string {
@@ -520,6 +534,7 @@ export function shouldShowComposerRunningIndicator(params: {
  * `/plan <prompt>` routes to `submit` (or `steer`) with `planMode: true` and
  * the clean prompt body.
  * Immediate commands (`/compact`, `/fast`, `/clear`) execute on exact match.
+ * `value` is the whole message, pasted texts included. They keep the indentation of their first line.
  */
 export function resolveComposerSubmitAction(params: {
   value: string;
@@ -529,9 +544,14 @@ export function resolveComposerSubmitAction(params: {
 }): ComposerSubmitAction {
   const trimmed = params.value.trim();
   const availableSkills = params.availableSkills ?? [];
+  const text = trimBlankLines(params.value);
+  const after = (command: RegExp) => {
+    const rest = text.replace(command, "");
+    return /^[^\S\n]*\n/.test(rest) ? trimBlankLines(rest) : rest.trimStart();
+  };
 
   if (hasLeadingSideToken(trimmed)) {
-    const question = stripLeadingSideToken(trimmed).trim();
+    const question = after(LEADING_SIDE_TOKEN_RE);
     if (!question) return { type: "none" };
     return { type: "side", question };
   }
@@ -546,14 +566,14 @@ export function resolveComposerSubmitAction(params: {
     if (!goal) return { type: "outcomes", goal: "" };
     // Marked as a command (TON-176): the transcript shows the `/outcomes new` token, the
     // captain still reads the plain "New outcome: <goal>" text.
-    const text = outcomeKickoffText(goal);
+    const kickoff = outcomeKickoffText(goal);
     const intent = "outcome_new" as const;
-    if (params.isStreaming) return { type: "steer", text, planMode: false, skills: [], intent };
-    return { type: "submit", text, planMode: false, skills: [], intent };
+    if (params.isStreaming) return { type: "steer", text: kickoff, planMode: false, skills: [], intent };
+    return { type: "submit", text: kickoff, planMode: false, skills: [], intent };
   }
 
   if (hasLeadingPlanToken(trimmed)) {
-    const rest = stripLeadingPlanToken(trimmed).trim();
+    const rest = after(LEADING_PLAN_TOKEN_RE);
     if (!rest && !params.hasAttachments) {
       return { type: "none" };
     }
@@ -582,8 +602,8 @@ export function resolveComposerSubmitAction(params: {
 
   const skills = extractSkillMentions(trimmed, availableSkills);
   if (params.isStreaming) {
-    return { type: "steer", text: trimmed, planMode: false, skills };
+    return { type: "steer", text, planMode: false, skills };
   }
 
-  return { type: "submit", text: trimmed, planMode: false, skills };
+  return { type: "submit", text, planMode: false, skills };
 }

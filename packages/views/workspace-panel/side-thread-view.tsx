@@ -44,7 +44,7 @@ export interface SideThreadViewProps {
   /** Jump back to the parent thread's conversation. */
   onOpenParent?: () => void;
   /** `/side` typed inside the side thread opens a sibling side thread. */
-  onNewSideThread?: (question: string) => void;
+  onNewSideThread?: (question: string, composerId: string) => void;
   className?: string;
 }
 
@@ -268,7 +268,7 @@ export function SideThreadView({
               harnessLocked={crew}
               onSubmit={handleSubmit}
               onSteer={steer.handleSteer}
-              onSide={crew ? undefined : onNewSideThread}
+              onSide={crew || !onNewSideThread ? undefined : (q) => onNewSideThread(q, sideThreadId)}
               onCancel={() => cancelTurn.mutate(sideThreadId, { onError: (err) => toast.error(err.message) })}
               onClear={() => {
                 clearDraft(sideThreadId);

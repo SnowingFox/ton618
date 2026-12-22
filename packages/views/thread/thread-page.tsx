@@ -189,7 +189,6 @@ function ThreadPageContent({
     chatRoomViewerId: d.chatRoom?.viewerId,
     questionRouting: docks.questionRouting,
     sendMessage: send.sendMessage,
-    restoreToComposer: send.restoreToComposer,
     enqueueLocalPending: send.enqueueLocalPending,
   });
 
@@ -205,7 +204,6 @@ function ThreadPageContent({
     subagentPanelActive: Boolean(docks.subagentPanel),
     openWorkspacePanel: docks.openWorkspacePanel,
     closeRightPanel: docks.closeRightPanel,
-    restoreToComposer: send.restoreToComposer,
   });
 
   const threadTopBarActions = (
@@ -517,7 +515,7 @@ function ThreadPageContent({
                       }}
                       onSubmit={send.handleSend}
                       onSteer={steer.handleSteer}
-                      onSide={(q) => ws.handleSide(q, true)}
+                      onSide={(q) => ws.handleSide(q, threadId)}
                       onOpenOutcomes={
                         d.isBot && threadId
                           ? () => {
@@ -578,7 +576,7 @@ function ThreadPageContent({
               onNewSideThread={
                 d.readOnly || d.thread?.parentThreadId
                   ? undefined
-                  : (q) => ws.handleSide(q, false)
+                  : ws.handleSide
               }
               onFocusMainThread={() => {
                 if (threadLayout.mode !== "docked") docks.closeWorkspacePanel();

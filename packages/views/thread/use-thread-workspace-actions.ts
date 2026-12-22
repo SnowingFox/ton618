@@ -1,7 +1,10 @@
 import * as React from "react";
 import { useSearchParams } from "react-router-dom";
 import {
+  draftAt,
   newId,
+  onAnswer,
+  returnMessage,
   useApi,
   useComposerStore,
   useCreateSideThread,
@@ -46,7 +49,6 @@ export interface UseThreadWorkspaceActionsParams {
   subagentPanelActive: boolean;
   openWorkspacePanel: () => void;
   closeRightPanel: () => void;
-  restoreToComposer: (text: string, restoredAttachments?: TurnAttachment[]) => void;
 }
 
 export function useThreadWorkspaceActions({
@@ -61,7 +63,6 @@ export function useThreadWorkspaceActions({
   subagentPanelActive,
   openWorkspacePanel,
   closeRightPanel,
-  restoreToComposer,
 }: UseThreadWorkspaceActionsParams) {
   const api = useApi();
   const nav = useNavigation();
@@ -212,38 +213,39 @@ export function useThreadWorkspaceActions({
 
   // `/side <question>` (or its `/btw` alias), the panel's "New side thread": open a side thread
   // (TON-163) in a panel tab, with the question as its first message. A side thread's own
-  // composer also lands here, so `/side` inside one opens a sibling.
+  // composer also lands here, so `/side` inside one opens a sibling. `composerId` is the thread
+  // whose composer asked: its draft is taken here, and a question that fails goes back there.
   const creatingSideRef = React.useRef(false);
   const handleSide = React.useCallback(
-    (question?: string, fromMainComposer = true) => {
+    (question = "", composerId?: string) => {
       if (!threadId || creatingSideRef.current) return;
-      const trimmed = (question ?? "").trim();
+      const written = composerId ? draftAt(useComposerStore.getState(), composerId) : undefined;
       // Images pasted into the main composer go with the side question, not the next turn.
       const sideAttachments =
-        fromMainComposer && trimmed ? sideChatUploadAttachments(attachments) : [];
+        composerId === threadId && question ? sideChatUploadAttachments(attachments) : [];
       creatingSideRef.current = true;
-      if (fromMainComposer && trimmed) {
-        clearDraft(threadId);
+      if (composerId && question) {
+        clearDraft(composerId);
         for (const att of sideAttachments) removeAttachment(att.id, threadId);
       }
       openWorkspacePanel();
-      createSideThread.mutate(
-        {
+      onAnswer(
+        createSideThread.mutateAsync({
           threadId,
           input: {
-            message: trimmed || undefined,
+            message: question || undefined,
             attachments: sideAttachments.length > 0 ? sideAttachments : undefined,
           },
-        },
+        }),
         {
           onSuccess: (side) => {
             creatingSideRef.current = false;
-            if (trimmed || sideAttachments.length > 0) {
+            if (question || sideAttachments.length > 0) {
               // The question shows at once while the detail loads (optimistic, CLAUDE.md).
               useThreadStreamStore.getState().addOptimisticTurn(side.id, {
                 id: `optimistic-${newId()}`,
                 threadId: side.id,
-                userMessage: trimmed,
+                userMessage: question,
                 attachments: sideAttachments.length > 0 ? sideAttachments : undefined,
                 harness: side.harness,
                 modelKey: side.modelKey,
@@ -258,12 +260,7 @@ export function useThreadWorkspaceActions({
           },
           onError: (err) => {
             creatingSideRef.current = false;
-            if (fromMainComposer && trimmed) {
-              restoreToComposer(
-                `/side ${trimmed}`,
-                sideAttachments.length > 0 ? sideAttachments : undefined,
-              );
-            }
+            if (composerId && written) returnMessage(composerId, written, sideAttachments);
             toast.error(`Couldn't open a side thread: ${err.message}`);
           },
         },
@@ -277,7 +274,6 @@ export function useThreadWorkspaceActions({
       attachments,
       removeAttachment,
       createSideThread,
-      restoreToComposer,
     ],
   );
 

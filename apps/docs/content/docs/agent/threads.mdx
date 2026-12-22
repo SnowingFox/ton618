@@ -37,6 +37,8 @@ A steer waits above the composer until the harness picks it up. Until then you c
 
 Attach files and images by dropping them on the composer; type `@` to mention files and `/` for [commands and skills](/docs/agent/slash-commands).
 
+A long paste (5 lines or more, or 500 characters or more) becomes a **Clipboard** card instead of filling the input. Click the card to preview it, put it back as text or remove it. The whole text is sent at the place where you pasted it; what you type right there goes in front of it. A paste over selected text stays text. To paste straight into the input, press **Cmd/Ctrl+Shift+V** (**Cmd+Option+Shift+V** in the Mac app).
+
 ```bash
 ton threads steer abe88bb5 "Skip the UI tests for now"
 ton threads send abe88bb5 "Summarize your changes"   # steers if a turn is live
