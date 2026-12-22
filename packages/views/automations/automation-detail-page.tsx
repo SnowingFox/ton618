@@ -718,7 +718,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
     const key = automation.captainId || newThreadDraftKey(useWorkspaceStore.getState().activeWorkspaceId || automation.workspaceId);
     const store = useComposerStore.getState();
     const current = store.draftsByThread[key] ?? "";
-    store.setDraft(key, current.trim() ? `${current.trim()}\n\n${text}` : text);
+    store.setDraft(key, current.trim() ? `${current.trimEnd()}\n\n${text}` : text);
     nav.push(automation.captainId ? captainRoutePath(captain ?? automation.captainId) : "/new");
   };
 

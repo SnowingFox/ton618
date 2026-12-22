@@ -102,6 +102,7 @@ describe("full-page plan send retry (TON-349 H2)", () => {
       );
       try {
         nextError = err;
+        useComposerStore.getState().setDraft("th-main", "/plan Assess the change");
         const first = resolveComposerSubmitAction({ value: "/plan Assess the change", isStreaming: false, hasAttachments: false });
         if (first.type !== "submit") throw new Error("expected submit");
         flushSync(() => send!.handleSend(first.text, { planMode: first.planMode, skills: first.skills }));

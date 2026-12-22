@@ -2,10 +2,14 @@ import * as React from "react";
 import {
   convertLocalSendToSteer,
   EMPTY_ATTACHMENTS,
+  NO_PASTED,
   clearCloudThreadManuallySlept,
+  draftAt,
   isQueuedSendResponse,
   isSteeredTurnResponse,
   newId,
+  onAnswer,
+  returnMessage,
   useCancelTurn,
   useCompactThread,
   useComposerStore,
@@ -15,6 +19,7 @@ import {
   useThreadInteractionStore,
   useThreadStreamStore,
   type ExecutionTarget,
+  type PastedPart,
   type ThreadDetail,
   type TurnAttachment,
   type TurnIntent,
@@ -38,6 +43,8 @@ export interface SendMessageOptions {
   fromComposer: boolean;
   /** For messages that left the composer earlier (queued steers / skills). */
   attachments?: TurnAttachment[];
+  /** Which parts of the message are pasted, so that it can come back with its cards (TON-220). */
+  pasted?: readonly PastedPart[];
   planMode?: boolean;
   /** Sent as a command (TON-176: `/outcomes new`). */
   intent?: TurnIntent;
@@ -80,31 +87,19 @@ export function useThreadSend({
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
   const clearReplyTo = useComposerStore((s) => s.clearReplyTo);
 
-  /** Put text (and images / reply reference) back into the composer without losing a current draft. */
-  const restoreToComposer = React.useCallback(
-    (text: string, restoredAttachments?: TurnAttachment[], restoredReplyTo?: TurnReplyRef) => {
-      if (!threadId) return;
-      const store = useComposerStore.getState();
-      store.restoreDraft(threadId, text, restoredAttachments);
-      if (restoredReplyTo && !store.replyToByThread[threadId]) {
-        store.setReplyTo(threadId, restoredReplyTo);
-      }
-    },
-    [threadId],
-  );
-
   const enqueueLocalPending = React.useCallback(
     (
       targetThreadId: string,
       text: string,
       attachments?: TurnAttachment[],
       replyTo?: TurnReplyRef,
+      pasted?: readonly PastedPart[],
     ) => {
-      const trimmed = text.trim();
-      if (!trimmed && (!attachments || attachments.length === 0)) return;
+      if (!text.trim() && (!attachments || attachments.length === 0)) return;
       useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
         id: newId(),
-        text: trimmed,
+        text,
+        pasted,
         attachments: attachments && attachments.length > 0 ? [...attachments] : undefined,
         replyTo,
         turnId: activeTurnId,
@@ -128,7 +123,9 @@ export function useThreadSend({
       const targetThreadId = threadId;
       clearCloudThreadManuallySlept(detail?.thread.parentThreadId || targetThreadId);
       const composer = useComposerStore.getState();
-      const planComposerText = composer.draftsByThread[targetThreadId] ?? undefined;
+      const { pasted = NO_PASTED } = options;
+      // What comes back if it is not sent: the draft exactly as it was written, `/plan` included.
+      const written = options.fromComposer ? draftAt(composer, targetThreadId) : { text, pasted };
 
       // Pre-send funding check for Cloud / official model turns.
       const currentTarget = targets.find((t) => t.id === detail?.thread.targetId);
@@ -138,12 +135,7 @@ export function useThreadSend({
         const missing = fundingGate.checkFunding({ runsOnCloud, usesOfficialModel });
         if (missing.length > 0) {
           if (!options.fromComposer) {
-            restoreToComposer(
-              text,
-              options.attachments && options.attachments.length > 0
-                ? options.attachments
-                : undefined,
-            );
+            returnMessage(targetThreadId, written, options.attachments);
           }
           setFundingNeeds(missing);
           setFundingOpen(true);
@@ -163,6 +155,9 @@ export function useThreadSend({
       const replyTo = options.fromComposer
         ? (composer.replyToByThread[targetThreadId] ?? undefined)
         : options.replyTo;
+
+      const returnedReply = (err: unknown) =>
+        errorCode(err) === "invalid_reply_to" ? undefined : replyTo;
 
       // Clear composer and paint the user bubble IMMEDIATELY (zero wait on POST /turns).
       if (options.fromComposer) {
@@ -196,8 +191,8 @@ export function useThreadSend({
         });
       }
 
-      sendTurn.mutate(
-        {
+      onAnswer(
+        sendTurn.mutateAsync({
           threadId: targetThreadId,
           input: {
             message: text,
@@ -215,10 +210,7 @@ export function useThreadSend({
           },
           // The send's motion bookkeeping settles in the hook, even if this view unmounts (TON-355).
           localSendId: tempTurnId ?? undefined,
-          optimisticId: tempTurnId ?? undefined,
-          // The exact draft, so a refused plan comes back verbatim (TON-349 v4 H2).
-          composerText: options.fromComposer ? planComposerText : undefined,
-        },
+        }),
         {
           onSuccess: (res) => {
             if (isSteeredTurnResponse(res)) {
@@ -249,7 +241,8 @@ export function useThreadSend({
                   ?.steers ?? [];
               useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
                 id: localSteerId,
-                text: trimmed,
+                text,
+                pasted,
                 attachments:
                   outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
                 replyTo,
@@ -273,9 +266,13 @@ export function useThreadSend({
             }
           },
           onError: (err) => {
-            // A refused plan request is restored as `/plan …` by the send hook itself (works
-            // after unmount too, TON-349 H2): never queued, steered or restored as plain text.
+            // A refused plan request comes back as it was written, `/plan` included (TON-349 H2):
+            // it is never queued or steered.
             if (effectivePlanMode) {
+              if (tempTurnId) {
+                useThreadStreamStore.getState().removeOptimisticTurn(targetThreadId, tempTurnId);
+              }
+              returnMessage(targetThreadId, written, outgoingAttachments, returnedReply(err));
               toast.info(planRefusedMessage(err));
               return;
             }
@@ -298,6 +295,7 @@ export function useThreadSend({
                 text,
                 outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
                 replyTo,
+                pasted,
               );
               return;
             }
@@ -323,7 +321,8 @@ export function useThreadSend({
               }
               useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
                 id: queueId,
-                text: trimmed,
+                text,
+                pasted,
                 attachments: att,
                 replyTo,
                 turnId,
@@ -331,10 +330,10 @@ export function useThreadSend({
                 status: "sending",
                 createdAt: Date.now(),
               });
-              steerTurn.mutate(
-                {
+              onAnswer(
+                steerTurn.mutateAsync({
                   threadId: targetThreadId,
-                  text: trimmed,
+                  text,
                   attachments: att,
                   replyTo,
                   // The hook links or releases this fallback's identity, even after unmount.
@@ -342,7 +341,7 @@ export function useThreadSend({
                     fallbackSteerId && tempTurnId
                       ? { localSteerId: fallbackSteerId, tempId: tempTurnId }
                       : undefined,
-                },
+                }),
                 {
                   onSuccess: (receipt) => {
                     if (att && receipt?.steerId) {
@@ -377,22 +376,14 @@ export function useThreadSend({
                       return;
                     }
                     useThreadInteractionStore.getState().removeSteer(targetThreadId, queueId);
-                    restoreToComposer(
-                      text,
-                      att,
-                      errorCode(steerErr) === "invalid_reply_to" ? undefined : replyTo,
-                    );
+                    returnMessage(targetThreadId, written, att, returnedReply(steerErr));
                     toast.error(steerErr.message);
                   },
                 },
               );
               return;
             }
-            restoreToComposer(
-              text,
-              outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
-              errorCode(err) === "invalid_reply_to" ? undefined : replyTo,
-            );
+            returnMessage(targetThreadId, written, outgoingAttachments, returnedReply(err));
             toast.error(err.message);
           },
         },
@@ -409,7 +400,6 @@ export function useThreadSend({
       clearDraft,
       clearAttachments,
       clearReplyTo,
-      restoreToComposer,
       enqueueLocalPending,
       rememberQueued,
       chatRoomViewerId,
@@ -434,6 +424,7 @@ export function useThreadSend({
       fromComposer: true,
       planMode: meta?.planMode ?? false,
       intent: meta?.intent,
+      pasted: meta?.pasted,
       attachments: skillAttachments,
     });
   };
@@ -460,7 +451,6 @@ export function useThreadSend({
     handleSend,
     handleCancel,
     handleCompact,
-    restoreToComposer,
     enqueueLocalPending,
     fundingOpen,
     setFundingOpen,

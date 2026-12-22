@@ -49,9 +49,9 @@ function noteUse(id: string): void {
 export const personStorage: StorageAdapter & StateStorage = {
   getItem: (key) => (person ? getCoreStorageAdapter().getItem(person.area + key) : null),
   setItem: (key, value) => {
-    if (!person) return;
+    if (!person) return true; // nobody to save it for, and nothing was refused
     noteUse(person.id);
-    getCoreStorageAdapter().setItem(person.area + key, value);
+    return getCoreStorageAdapter().setItem(person.area + key, value);
   },
   removeItem: (key) => {
     if (person) getCoreStorageAdapter().removeItem(person.area + key);

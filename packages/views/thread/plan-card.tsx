@@ -15,10 +15,7 @@ import {
 } from "@ton618/core";
 import { Badge, Button, Markdown, Textarea, cn, toast } from "@ton618/ui";
 import { showPlanDecisionError } from "./plan-decision";
-import {
-  hasLeadingPlanToken,
-  stripLeadingPlanToken,
-} from "../composer/composer-logic";
+import { exitPlanDraft } from "../composer/use-pasted-draft";
 
 export interface PlanCardProps {
   threadId: string;
@@ -98,12 +95,7 @@ export function PlanCard({
     const composer = useComposerStore.getState();
     composer.setPlanMode(false);
     composer.setPermissionMode("bypassPermissions");
-    const currentDraft = composer.draftsByThread[threadId] ?? "";
-    if (hasLeadingPlanToken(currentDraft)) {
-      const stripped = stripLeadingPlanToken(currentDraft);
-      if (stripped.trim()) composer.setDraft(threadId, stripped);
-      else composer.clearDraft(threadId);
-    }
+    exitPlanDraft(threadId);
     decidePlan.mutate(
       {
         threadId,

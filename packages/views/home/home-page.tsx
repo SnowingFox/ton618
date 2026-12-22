@@ -22,6 +22,9 @@ import {
 } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
+  boxOf,
+  draftAt,
+  mapTyped,
   newThreadDraftKey,
   useBootstrap,
   useComposerStore,
@@ -34,6 +37,7 @@ import {
   useTargetGit,
   useTargets,
   useWorkspaceStore,
+  withoutSent,
   type CloudConfig,
   type ExecutionTarget,
   type ModelCatalogEntry,
@@ -198,9 +202,9 @@ export function HomePage(): React.JSX.Element {
   React.useEffect(() => {
     useComposerStore.getState().claimLegacyNewThreadDraft(draftKey);
   }, [draftKey]);
-  const draft = useComposerStore((s) => s.draftsByThread[draftKey] ?? "");
-  const setDraft = useComposerStore((s) => s.setDraft);
+  const typed = useComposerStore((s) => boxOf(draftAt(s, draftKey)).typed);
   const clearDraft = useComposerStore((s) => s.clearDraft);
+  const editDraft = useComposerStore((s) => s.editDraft);
   const harness = useComposerStore((s) => s.harness);
   const setHarness = useComposerStore((s) => s.setHarness);
   const modelKey = useComposerStore((s) => s.modelKey);
@@ -423,7 +427,7 @@ export function HomePage(): React.JSX.Element {
       ];
 
       const initialMessage =
-        text.trim() ||
+        text ||
         (attachments.some((a) => a.kind === "image")
           ? "See attached image."
           : attachments.length > 0
@@ -432,6 +436,7 @@ export function HomePage(): React.JSX.Element {
 
       const effectivePlanMode = meta?.planMode ?? false;
 
+      const sent = draftAt(useComposerStore.getState(), draftKey);
       try {
         const thread = await createThread.mutateAsync({
           projectId: selectedProject?.id,
@@ -459,8 +464,9 @@ export function HomePage(): React.JSX.Element {
             outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
         });
         pendingSubmitRef.current = null;
-        clearDraft(draftKey);
-        clearAttachments(draftKey);
+        // What was written while it was created stays.
+        editDraft(draftKey, (now) => withoutSent(now, sent));
+        for (const { id } of attachments) removeAttachment(id, draftKey);
         setPlanMode(false);
         nav.push(`/threads/${thread.id}`);
       } catch (err) {
@@ -472,12 +478,11 @@ export function HomePage(): React.JSX.Element {
     [
       activeTarget,
       attachments,
-      clearAttachments,
-      clearDraft,
       createThread,
       createWorktree,
       currentBranch,
       draftKey,
+      editDraft,
       effectiveCwd,
       effort,
       fastMode,
@@ -490,6 +495,7 @@ export function HomePage(): React.JSX.Element {
       models,
       nav,
       permissionMode,
+      removeAttachment,
       routeId,
       selectedProject?.defaultBranch,
       selectedProject?.id,
@@ -803,8 +809,7 @@ export function HomePage(): React.JSX.Element {
 
           {/* Shared Composer Card */}
           <ComposerCard
-            value={draft}
-            onChange={(val) => setDraft(draftKey, val)}
+            draftKey={draftKey}
             onSubmit={handleSubmit}
             onClear={() => {
               clearDraft(draftKey);
@@ -858,15 +863,14 @@ export function HomePage(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => {
-                      const next = hasLeadingPlanToken(draft)
-                        ? stripLeadingPlanToken(draft)
-                        : prependLeadingPlanToken(draft);
-                      setDraft(draftKey, next);
-                      setPlanMode(hasLeadingPlanToken(next));
+                      const planned = hasLeadingPlanToken(typed);
+                      const change = planned ? stripLeadingPlanToken : prependLeadingPlanToken;
+                      editDraft(draftKey, (d) => mapTyped(d, change));
+                      setPlanMode(!planned);
                     }}
                     className={cn(
                       "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 text-caption shadow-plate backdrop-blur-[2px] transition-colors",
-                      hasLeadingPlanToken(draft)
+                      hasLeadingPlanToken(typed)
                         ? "border-primary/35 bg-primary-soft text-primary-ink"
                         : "border-border-2 bg-card/85 text-muted-foreground-1 hover:border-border-3 hover:bg-card hover:text-foreground",
                     )}
@@ -904,8 +908,7 @@ export function HomePage(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => {
-                      const next = prependLeadingPlanToken(draft);
-                      setDraft(draftKey, next);
+                      editDraft(draftKey, (d) => mapTyped(d, prependLeadingPlanToken));
                       setPlanMode(true);
                     }}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"

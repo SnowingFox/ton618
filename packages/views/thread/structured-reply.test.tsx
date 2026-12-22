@@ -490,7 +490,6 @@ describe("Structured Reply send, steer & composer focus hooks (TON-316)", () => 
         chatRoomViewerId: "u-ana",
         questionRouting: { answerAsOther: false, submitText: () => false },
         sendMessage: send.sendMessage,
-        restoreToComposer: send.restoreToComposer,
         enqueueLocalPending: send.enqueueLocalPending,
       });
       return null;
