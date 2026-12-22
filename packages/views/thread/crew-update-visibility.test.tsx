@@ -243,3 +243,47 @@ test("the trace of a bubble holds the captain's words between its steps", () => 
   const steps = traceSteps([text("Checking CI first."), bash("gh run list"), text("[no-reply]"), crewSteer(), bash("gh pr merge"), text("Merged.")]);
   expect(steps.map((b) => (b.kind === "text" ? b.content : b.kind))).toEqual(["Checking CI first.", "tool_call", "tool_call"]);
 });
+
+describe("no order of words, tools and [no-reply] loses the captain's words (review M2)", () => {
+  type Part = "note" | "tool" | "silent" | "thought";
+  const PARTS: Part[] = ["note", "tool", "silent", "thought"];
+  const orders = (length: number): Part[][] => (length === 0 ? [[]] : orders(length - 1).flatMap((o) => PARTS.map((p) => [...o, p])));
+  const build = (order: readonly Part[], from = 0): ChatBlock[] =>
+    order.map((part, i) => {
+      if (part === "note") return text(`NOTE_${from + i}`);
+      if (part === "tool") return bash("pwd");
+      if (part === "thought") return { ...base(), kind: "thinking", content: "hm" } as ChatBlock;
+      return text("[no-reply]");
+    });
+  /** Notes that are neither on screen nor in a trace something on screen opens. */
+  const lost = (blocks: ChatBlock[]): string[] => {
+    const html = render(turnFrom(wrote), blocks);
+    const opens = [LINE, ANSWER, "View trace"].some((entry) => html.includes(entry));
+    const listed = traceSteps(blocks).flatMap((b) => (b.kind === "text" ? [b.content] : []));
+    expect(html).not.toContain("[no-reply]");
+    expect(listed.filter((t) => t.includes("no-reply"))).toEqual([]);
+    return blocks.flatMap((b) => (b.kind === "text" && b.content.startsWith("NOTE_") && !html.includes(b.content) && !(opens && listed.includes(b.content)) ? [b.content] : []));
+  };
+
+  test("the reported order: TEXT1, pwd, LAST_NOTE, [no-reply]", () => {
+    const blocks = [text("TEXT1"), bash("pwd"), text("LAST_NOTE"), text("[no-reply]")];
+    expect(render(turnFrom(wrote), blocks)).toContain(LINE);
+    expect(traceSteps(blocks).map((b) => (b.kind === "text" ? b.content : b.kind))).toEqual(["TEXT1", "tool_call", "LAST_NOTE"]);
+  });
+
+  test("every order of up to five parts", () => {
+    const failures = [1, 2, 3, 4, 5].flatMap(orders).filter((order) => lost(build(order)).length > 0);
+    expect(failures.map((o) => o.join(" "))).toEqual([]);
+  });
+
+  test("every order of up to three parts on both sides of a person's message", () => {
+    const sides = [1, 2, 3].flatMap(orders);
+    const failures = sides.flatMap((before) => sides.filter((after) => lost([...build(before), steer({ text: "stop", fromPerson: true }), ...build(after, 10)]).length > 0).map((after) => `${before.join(" ")} | ${after.join(" ")}`));
+    expect(failures.slice(0, 20)).toEqual([]);
+  }, 60_000);
+
+  test("what a bubble already shows is not repeated in its trace", () => {
+    expect(traceSteps([bash("ls"), text("Shipped.")]).map((b) => b.kind)).toEqual(["tool_call"]);
+    expect(traceSteps([text("One."), text("Two.")])).toEqual([]);
+  });
+});

@@ -139,13 +139,16 @@ describe.skipIf(!hasChromium())("crew messages stay out of the captain chat (TON
     test(`${width}px: the row a silent turn keeps opens onto what the captain said (review M2)`, async () => {
       const page = await mountChat(browser, { script, css, width, height: h });
       try {
-        const blocks = [text("cw", 1, "TH-7 forgot the down migration."), shell("cw", 2, "pwd"), text("cw", 3, "[no-reply]")];
+        const blocks = [text("cw", 1, "TH-7 forgot the down migration."), shell("cw", 2, "pwd"), text("cw", 3, "Told it to add one."), text("cw", 4, "[no-reply]")];
         await page.evaluate(([t, b]) => window.fixture.hydrate([t], b), [fromCrew("cw"), blocks]);
         await page.getByRole("button", { name: "Show what the captain did" }).click();
         await page.getByText(/View steps/).click();
         const dialog = page.getByRole("dialog");
         await dialog.getByText("TH-7 forgot the down migration.").waitFor();
-        expect(await dialog.innerText()).toContain("pwd");
+        const listed = await dialog.innerText();
+        expect(listed).toContain("pwd");
+        expect(listed).toContain("Told it to add one.");
+        expect(listed).not.toContain("no-reply");
       } finally {
         await page.close();
       }

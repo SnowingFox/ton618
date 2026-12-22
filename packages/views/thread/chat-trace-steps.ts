@@ -3,27 +3,29 @@ import { isSilentReplyText } from "./chat-silent-turn-model";
 import { presentToolCall } from "./tool-presentation";
 
 /**
- * What a chat turn's trace lists, in order: the tools the captain used and what it said between them
- * (TON-357). Left out are bookkeeping calls, `[no-reply]`, and the message a stretch of work ended
- * with: the chat shows that one. Text followed by anything else, even a thought, may not be shown
- * there, so it is listed.
+ * What a chat turn's trace lists, in order: the tools the captain used and everything it said that the
+ * chat does not show (TON-357). It mirrors how a turn is drawn (`finalizeTurnSegment`): between two
+ * mid-turn messages, a stretch of only text is shown whole; in a stretch with work, only its last
+ * block can be on screen. A closing `[no-reply]` or blank text takes that last place without being
+ * shown, so the words before it are listed. Bookkeeping calls and `[no-reply]` itself never are.
  */
 export function traceSteps(blocks: readonly ChatBlock[]): ChatBlock[] {
   const steps: ChatBlock[] = [];
-  let followed = false;
-  for (let i = blocks.length - 1; i >= 0; i -= 1) {
-    const block = blocks[i]!;
-    if (block.kind === "diff" || block.kind === "error") continue; // Drawn on their own, after the text.
-    if (block.kind === "tool_call") {
-      if (presentToolCall(block)?.kind === "hidden") continue;
-      steps.push(block);
-    } else if (block.kind === "text") {
-      if (isSilentReplyText(block.content)) continue;
-      if (followed) steps.push(block);
+  let stretch: ChatBlock[] = [];
+  const close = () => {
+    const last = stretch[stretch.length - 1];
+    if (stretch.some((b) => b.kind !== "text")) {
+      steps.push(...stretch.filter((b) => b.kind === "tool_call" || (b.kind === "text" && b !== last && !isSilentReplyText(b.content))));
     }
-    followed = block.kind !== "steer";
+    stretch = [];
+  };
+  for (const block of blocks) {
+    if (block.kind === "steer") close();
+    // Diffs and errors are drawn on their own; bookkeeping calls are not part of the turn at all.
+    else if (block.kind !== "diff" && block.kind !== "error" && !(block.kind === "tool_call" && presentToolCall(block)?.kind === "hidden")) stretch.push(block);
   }
-  return steps.reverse();
+  close();
+  return steps;
 }
 
 /** How many of the listed steps are tools. */
