@@ -245,6 +245,8 @@ export interface PairedDevice {
   version?: string;
   /** Self-update state and the latest version (TON-198). Absent for SSH hosts. */
   update?: PairedDeviceUpdate;
+  /** How often its connection dropped in the last 24 hours and why (TON-374). Absent for none. */
+  drops?: { last24h: number; lastAt?: string; lastReason?: string };
 }
 
 /**

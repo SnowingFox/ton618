@@ -312,7 +312,7 @@ func main() {
 		logger.Fatalf("failed to bind listener on %s: %v", cfg.Addr, err)
 	}
 
-	reloadCtrl := newHotReloadController(execPath, reloadDir, cfg, ln, machineLn, coordinator, relayBroadcaster, authSvc)
+	reloadCtrl := newHotReloadController(execPath, reloadDir, cfg, ln, machineLn, coordinator, relayBroadcaster, authSvc, nodeHub)
 
 	// Connectors (Lark long connection, GitHub polling) deliver external messages into bot threads.
 	connectorManager := connectors.NewManager(connectors.Deps{
@@ -395,6 +395,11 @@ func main() {
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
 	// telemetry, node.credential → grants broker).
 	nodeHub.SetFrameHandler(apiServer.HandleNodeFrame)
+	// TON-374: running turns wait for a device that lost its connection.
+	nodeHub.SetStreamsHeldHandler(coordinator.DeviceStreamsHeld)
+	nodeHub.SetStreamsLostHandler(coordinator.DeviceStreamsLost)
+	nodeHub.SetResumeForwarder(peerHub.ForwardNode)
+	nodeHub.SetDisconnectHandler(peerHub.DisconnectNode)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

@@ -70,7 +70,7 @@ import { ChatSendEnter } from "./chat-send-enter";
 import { TurnArticle } from "./turn-article";
 import { TurnSegmentStream } from "./turn-segment-stream";
 import { buildAggregateSummary } from "./work-aggregate-summary";
-import { TurnFooter, TurnPreStreamStatus } from "./turn-status-lines";
+import { ReconnectingLine, TurnFooter, TurnPreStreamStatus } from "./turn-status-lines";
 import { TurnUserPrompt, rewoundToast } from "./turn-user-prompt";
 
 export {
@@ -451,6 +451,9 @@ export const TurnView = React.memo(function TurnView({
       ? turn.retrying
       : undefined;
 
+  // The device's connection is lost: the agent keeps running there and the turn goes on (TON-374).
+  const reconnecting = Boolean(turn.reconnecting && (isActiveTurn || turn.status === "running"));
+
   const isSettled =
     !isActiveTurn &&
     (turn.status === "completed" || turn.status === "cancelled");
@@ -470,7 +473,8 @@ export const TurnView = React.memo(function TurnView({
       (!machineStatus && (setupFailedNote || setupStandaloneRow)) ||
       repoWaiting,
   );
-  const hasRetryingPreStream = Boolean(!machineWaking && retrying);
+  const chatReconnecting = Boolean(room && reconnecting);
+  const hasRetryingPreStream = Boolean(!machineWaking && (retrying || chatReconnecting));
   const silentChatTurn = isSilentCompletedChatTurn({
     room,
     turnStatus: turn.status,
@@ -489,7 +493,7 @@ export const TurnView = React.memo(function TurnView({
     isActiveTurn,
     chatHasAnswer,
     machineWaking,
-    retrying: Boolean(retrying),
+    retrying: Boolean(retrying) || chatReconnecting,
     hasAnyErrorBlock,
     hasActiveCrew: hasActiveCrewInChat(room, segments),
   });
@@ -539,7 +543,9 @@ export const TurnView = React.memo(function TurnView({
     />
   );
   const retryingStatusNode =
-    room && hasRetryingPreStream && retrying ? <TurnRetryLine retrying={retrying} /> : null;
+    room && hasRetryingPreStream ? (
+      retrying && !reconnecting ? <TurnRetryLine retrying={retrying} /> : <ReconnectingLine />
+    ) : null;
   const failedFallbackNode = hasTurnLevelFailure ? (
     <TurnFailedFallback
       turn={turn}
@@ -564,6 +570,7 @@ export const TurnView = React.memo(function TurnView({
       timestampLabel={timestampLabel}
       tailWaiting={tailWaiting}
       waitingHint={waitingHint}
+      reconnecting={reconnecting}
     />
   );
 

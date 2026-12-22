@@ -149,6 +149,7 @@ function mergeReplacedOptimisticTurn(
     completedAt: existingReal.completedAt ?? realTurn.completedAt,
     durationMs: existingReal.durationMs ?? realTurn.durationMs,
     waitingOnTasks: existingReal.waitingOnTasks ?? realTurn.waitingOnTasks,
+    reconnecting: existingReal.reconnecting ?? realTurn.reconnecting,
     machineStatus: existingReal.machineStatus ?? realTurn.machineStatus,
     sandboxStatus: existingReal.sandboxStatus ?? realTurn.sandboxStatus,
     retrying: existingReal.retrying ?? realTurn.retrying,

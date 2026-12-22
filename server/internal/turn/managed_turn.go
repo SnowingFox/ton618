@@ -18,11 +18,11 @@ type managedTurn struct {
 	threadID       string
 	parentThreadID string
 	active         harness.ActiveTurn
-	execTarget target.ExecutionTarget
-	cancelCtx  context.CancelFunc
-	normalizer *Normalizer
-	startedAt  time.Time
-	done       chan struct{}
+	execTarget     target.ExecutionTarget
+	cancelCtx      context.CancelFunc
+	normalizer     *Normalizer
+	startedAt      time.Time
+	done           chan struct{}
 	// shutdown is set when the server (not the user) is ending the turn, so still-running
 	// subagents are recorded as interrupted/resumable instead of stopped, and the turn ends as
 	// cancelled with code server_restarted ("Interrupted by a server update", TON-145).
@@ -67,6 +67,8 @@ type managedTurn struct {
 	// nodeID is the device node the turn runs on ("" for cloud machines and the embedded node's
 	// default); a failure while that node is gone reads "device went offline" (TON-144).
 	nodeID string
+	// device: whether the turn waits for its device to reconnect, and why it was given up.
+	device deviceConnection
 	// actingUser is the user the turn acts as (TurnActingUser): its route, turn token and MCP
 	// servers are that user's. Set when the slot is reserved and never changed.
 	actingUser string

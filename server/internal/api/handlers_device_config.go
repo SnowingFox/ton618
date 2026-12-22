@@ -81,6 +81,8 @@ type pairedDevice struct {
 	// with); Update is its self-update state and the latest version (TON-198).
 	Version string              `json:"version,omitempty"`
 	Update  *pairedDeviceUpdate `json:"update,omitempty"`
+	// Drops is how often its connection dropped in the last 24 h and why (TON-374).
+	Drops *protocol.ConnectionDrops `json:"drops,omitempty"`
 }
 
 // pairedDeviceSSH is what an SSH host's row shows. The private key itself is never returned.
@@ -134,6 +136,7 @@ func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 			live = &info
 			out.Online = info.Status == protocol.NodeStatusOnline
 			out.LastSeenAt = info.LastSeenAt
+			out.Drops = info.Drops
 			if info.RunsAs != "" {
 				out.RunsAs = info.RunsAs
 			}

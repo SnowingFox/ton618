@@ -443,6 +443,10 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "no_active_turn", err.Error())
 			return
 		}
+		if errors.Is(err, harness.ErrInputUnknown) {
+			writeError(w, http.StatusInternalServerError, "steer_unknown", err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "steer_failed", err.Error())
 		return
 	}

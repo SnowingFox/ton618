@@ -418,6 +418,9 @@ func TestNodeAuthenticator(t *testing.T) {
 	if err != nil || id.NodeID != "machine-m1" || id.Kind != "machine" || id.MachineID != "m1" || id.Generation != 3 || id.WorkspaceID != "default" {
 		t.Fatalf("machine: %+v %v", id, err)
 	}
+	if id.CredentialID == "" {
+		t.Fatal("the identity must name its token: running streams continue only with the same one")
+	}
 	if _, err := authn(upgrade("192.168.5.2:1", ""), node.RegisterPayload{NodeID: "machine-m1", Token: machineTok, Generation: 2}); err == nil {
 		t.Fatal("stale generation accepted")
 	}

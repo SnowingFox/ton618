@@ -3,11 +3,8 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -61,12 +58,19 @@ func (r *remoteExecutionTarget) ExecOnce(ctx context.Context, req target.ExecReq
 	if !req.Shell {
 		req.Command = target.SanitizeRemoteCommand(req.Command)
 	}
+	n, err := r.node.live(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if n.resumes {
+		return r.execOnceResumable(ctx, n, req)
+	}
 	if req.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, req.Timeout+5*time.Second)
 		defer cancel()
 	}
-	resp, err := r.node.callRPC(ctx, FrameExecOnce, ExecOncePayload{
+	resp, err := n.callRPC(ctx, FrameExecOnce, ExecOncePayload{
 		Target:  WireTarget(r.cfg),
 		Request: req,
 	})
@@ -80,91 +84,92 @@ func (r *remoteExecutionTarget) ExecOnce(ctx context.Context, req target.ExecReq
 	return &out.Result, nil
 }
 
+// commandAnswerSlack is how much longer than the command's limit a connected device may take to
+// answer.
+const commandAnswerSlack = 15 * time.Second
+
+// execOnceResumable runs a one-shot command as a stream with a single result. Its time limit
+// counts on the device, so a lost connection does not use it up. The caller's own ctx still ends
+// the wait at once.
+func (r *remoteExecutionTarget) execOnceResumable(ctx context.Context, n *RemoteDaemonNode, req target.ExecRequest) (*target.ExecResult, error) {
+	if req.Timeout <= 0 {
+		req.Timeout = n.timing.commandLimit
+		if deadline, ok := ctx.Deadline(); ok {
+			req.Timeout = max(time.Until(deadline), time.Millisecond)
+		}
+	}
+	st, err := r.start(n, req, true)
+	if err != nil {
+		return nil, err
+	}
+	const tick = time.Second
+	ticker := time.NewTicker(tick)
+	defer ticker.Stop()
+	var connected time.Duration
+	for {
+		select {
+		case <-st.done:
+			return st.result, st.err
+		case <-ctx.Done():
+			st.cancel()
+			st.finish(ctx.Err())
+			return nil, ctx.Err()
+		case <-ticker.C:
+			if away, _ := st.link.detached(); away {
+				continue
+			}
+			if connected += tick; connected > req.Timeout+commandAnswerSlack {
+				st.cancel()
+				st.finish(context.DeadlineExceeded)
+				return nil, context.DeadlineExceeded
+			}
+		}
+	}
+}
+
+func (r *remoteExecutionTarget) start(n *RemoteDaemonNode, req target.ExecRequest, once bool) (*remoteStream, error) {
+	st, err := n.openStream(once)
+	if err != nil {
+		return nil, err
+	}
+	f, err := marshalFrame(st.id, FrameExecStreamStart, ExecStreamStartPayload{Target: WireTarget(r.cfg), Request: req, Once: once}, "")
+	if err == nil {
+		err = st.link.push(f, len(f.Payload), false)
+	}
+	if err != nil {
+		st.finish(err)
+		return nil, err
+	}
+	return st, nil
+}
+
 func (r *remoteExecutionTarget) ExecStream(ctx context.Context, req target.ExecRequest) (*target.StreamProcess, error) {
 	if !req.Shell {
 		req.Command = target.SanitizeRemoteCommand(req.Command)
 	}
-	streamID := uuid.NewString()
-	st := &remoteStream{
-		id:     streamID,
-		stdout: newAsyncPipe(),
-		stderr: newAsyncPipe(),
-		done:   make(chan error, 1),
-	}
-
-	ackCh := make(chan Frame, 1)
-	r.node.mu.Lock()
-	if r.node.closed {
-		r.node.mu.Unlock()
-		return nil, errors.New("remote daemon disconnected")
-	}
-	r.node.streams[streamID] = st
-	r.node.pending[streamID] = ackCh
-	r.node.mu.Unlock()
-
-	f, err := marshalFrame(streamID, FrameExecStreamStart, ExecStreamStartPayload{
-		Target:  WireTarget(r.cfg),
-		Request: req,
-	}, "")
+	n, err := r.node.live(ctx)
 	if err != nil {
-		r.cleanupStream(streamID)
 		return nil, err
 	}
-	if err := r.node.writeFrame(f); err != nil {
-		r.cleanupStream(streamID)
+	st, err := r.start(n, req, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := st.waitStarted(ctx); err != nil {
 		return nil, err
 	}
 
-	startCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	select {
-	case ack, ok := <-ackCh:
-		if !ok {
-			r.cleanupStream(streamID)
-			return nil, errors.New("remote daemon disconnected while starting stream")
-		}
-		if ack.Error != "" {
-			r.cleanupStream(streamID)
-			return nil, errors.New(ack.Error)
-		}
-	case <-startCtx.Done():
-		r.cleanupStream(streamID)
-		return nil, startCtx.Err()
-	case <-r.node.doneCh:
-		r.cleanupStream(streamID)
-		return nil, errors.New("remote daemon disconnected")
-	}
-
-	stdin := &remoteStdinWriter{node: r.node, streamID: streamID}
-
-	stopWatch := make(chan struct{})
+	stdin := &remoteStdinWriter{st: st}
 	go func() {
 		select {
 		case <-ctx.Done():
-			_ = r.node.writeFrame(Frame{ID: streamID, Type: FrameExecStreamCancel})
-		case <-stopWatch:
-		case <-r.node.doneCh:
+			st.cancel()
+		case <-st.done:
 		}
 	}()
-
-	waitFn := func() error {
-		err := <-st.done
-		close(stopWatch)
-		return err
-	}
-	cancelFn := func() error {
-		_ = stdin.Close()
-		return r.node.writeFrame(Frame{ID: streamID, Type: FrameExecStreamCancel})
-	}
-
-	return target.NewStreamProcess(st.stdout, st.stderr, stdin, waitFn, cancelFn), nil
-}
-
-func (r *remoteExecutionTarget) cleanupStream(streamID string) {
-	r.node.mu.Lock()
-	delete(r.node.streams, streamID)
-	delete(r.node.pending, streamID)
-	r.node.mu.Unlock()
+	// Never through stdin: a write there may wait for the very process this stops.
+	cancelFn := func() error { st.cancel(); return nil }
+	return target.NewStreamProcess(st.stdout, st.stderr, stdin, st.wait, cancelFn), nil
 }
 
 func (r *remoteExecutionTarget) ProbeHarnesses(ctx context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo {

@@ -363,14 +363,12 @@ func (t *claudeActiveTurn) InterruptMain(ctx context.Context) (bool, error) {
 	}
 
 	t.mainInterrupted.Store(true)
-	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if _, err := t.sendControlRequest(callCtx, map[string]any{"subtype": "interrupt"}); err != nil {
+	if err := t.sendInterrupt(ctx); err != nil {
 		// Still keep background tasks alive if stdin remains open and true background tasks are running.
 		t.stateMu.Lock()
 		stillActive := t.countActiveTrueBackgroundTasksLocked()
 		t.stateMu.Unlock()
-		if stillActive == 0 || t.inputClosed.Load() {
+		if stillActive == 0 || t.inputClosed.Load() || errors.Is(err, errInputBlocked) { // blocked: it never reaches Claude, so stop everything
 			t.mainInterrupted.Store(false)
 			return false, err
 		}

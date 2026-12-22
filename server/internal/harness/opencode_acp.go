@@ -135,9 +135,12 @@ func (t *openCodeACPTurn) Cancel(ctx context.Context) error {
 	t.cancelTurn()
 
 	if t.conn.Alive() && t.sessionID != "" {
-		_ = t.conn.Notify("session/cancel", map[string]any{
-			"sessionId": t.sessionID,
-		})
+		// Not waited for: the process may not be reading, and then the timer below stops it.
+		go func() {
+			_ = t.conn.Notify("session/cancel", map[string]any{
+				"sessionId": t.sessionID,
+			})
+		}()
 	}
 
 	timer := time.NewTimer(target.DefaultGracePeriod)

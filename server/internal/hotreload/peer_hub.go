@@ -376,6 +376,9 @@ func (h *PeerHub) SteerTurn(ctx context.Context, threadID, text string, attachme
 	}
 	var out protocol.SteerReceipt
 	err := doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/steer", body, &out)
+	if err != nil && reqCtx.Err() != nil {
+		err = harness.ErrInputUnknown // the other process has it and did not answer in time
+	}
 	return out, err
 }
 
@@ -585,6 +588,8 @@ func doPeerJSON(ctx context.Context, client *http.Client, method, path string, b
 			return turn.ErrTurnOwnerOnly
 		case "no_active_turn":
 			return turn.ErrNoActiveTurn
+		case "input_unknown":
+			return harness.ErrInputUnknown
 		case "steer_not_found":
 			return harness.ErrSteerNotFound
 		case "steer_already_delivered":
