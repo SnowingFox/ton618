@@ -376,6 +376,12 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 	}
 	// Git acts as the turn's person (TON-371). A side thread is read-only but reads as them too.
 	pushID := c.pushIdentityFor(ctx, PushIdentityInput{Thread: thread, Target: l.gitTarget, PersonID: gitperson.From(ctx)})
+	if !readOnly { // a side thread never gets a credential
+		var ok bool
+		if pushID, ok = c.checkGitHelper(ctx, l, thread, pushID, extraEnv["PATH"], res); !ok {
+			return launchPromptAndEnv{}, false
+		}
+	}
 	pushID = withHelperToken(pushID, res, rc.issueTurnTok, tokens)
 	for k, v := range gitEnv(pushID, extraEnv["GIT_CONFIG_PARAMETERS"]) {
 		extraEnv[k] = v

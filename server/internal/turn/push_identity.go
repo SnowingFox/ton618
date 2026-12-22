@@ -21,6 +21,10 @@ type PushIdentity struct {
 	AuthorName, AuthorEmail string
 	// Account is how the agent names the identity ("@ada on GitHub"), "" when nothing is connected.
 	Account string
+	// Connected: the person has an account for the repository's host, so git signs in with it.
+	Connected bool
+	// NoSignIn says why git can't sign in on this computer ("" = it can). Set by checkGitHelper.
+	NoSignIn string
 	// HelperToken is the turn's own token that `ton git-credential` authenticates with. Set at
 	// launch by withHelperToken.
 	HelperToken string
@@ -174,7 +178,9 @@ func PushIdentityNote(id PushIdentity) string {
 	if id.AuthorName != "" {
 		sb.WriteString(fmt.Sprintf("Commits are authored by %s <%s>, the person this turn works for.", id.AuthorName, id.AuthorEmail))
 	}
-	if id.RepoURL != "" && id.Account != "" {
+	if id.NoSignIn != "" {
+		sb.WriteString(" " + id.NoSignIn + ". Pushes and private fetches fail here: if the user asks for one, tell them why and to use another computer.")
+	} else if id.RepoURL != "" && id.Account != "" {
 		sb.WriteString(fmt.Sprintf(" Pushes and pull requests go out as %s: plain `git push` and `ton prs create` already authenticate, for this repository only.", id.Account))
 		sb.WriteString(" GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push.")
 	}

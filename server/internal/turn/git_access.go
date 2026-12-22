@@ -84,17 +84,24 @@ func (c *Coordinator) requireGitAccess(ctx context.Context, workspaceID string, 
 	return a, nil
 }
 
+// goesOnWithoutGit: a captain's conversation doesn't need its repository. A workstream and an
+// automation's run stop: there the person who has to act is not always the one reading.
+func (c *Coordinator) goesOnWithoutGit(ctx context.Context, l turnLaunch, thread protocol.Thread) bool {
+	if l.input.Source != nil && l.input.Source.Kind == protocol.MessageSourceAutomation {
+		return false
+	}
+	persona, ok := c.botProjectPersona(ctx, thread)
+	return ok && !protocol.IsWorkstream(persona)
+}
+
 // checkGitAccess stops a turn before anything starts when its person can't use the project's
-// repository (TON-371): no sandbox, no clone, and no reuse of a checkout someone else made. A
-// captain's conversation goes on without its checkout (ensureBotProjectCheckout says why). A
-// workstream and an automation's run stop: there the person who has to connect is not always the
-// one reading.
+// repository (TON-371): no sandbox, no clone, and no reuse of a checkout someone else made. Where
+// the conversation goes on without it, ensureBotProjectCheckout says why.
 func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread protocol.Thread, res *turnResources) bool {
 	if strings.TrimSpace(thread.ProjectID) == "" {
 		return true
 	}
-	automation := l.input.Source != nil && l.input.Source.Kind == protocol.MessageSourceAutomation
-	if persona, ok := c.botProjectPersona(ctx, thread); ok && !protocol.IsWorkstream(persona) && !automation {
+	if c.goesOnWithoutGit(ctx, l, thread) {
 		return true
 	}
 	proj, err := c.store.GetProject(ctx, thread.ProjectID)

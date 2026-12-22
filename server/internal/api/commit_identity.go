@@ -50,6 +50,23 @@ func (s *Server) repoCommitIdentity(ctx context.Context, workspaceID, personID s
 	return commitAuthor{}
 }
 
+// gitAccountFor is the account git signs in with as personID on ref's host away from their own
+// computer: GitHub without a host. login is "" for a GitLab token whose account isn't known.
+func (s *Server) gitAccountFor(ctx context.Context, workspaceID, personID string, ref githost.RepoRef) (login string, connected bool) {
+	if ref.Host == "" || ref.HostKind == githost.HostGitHub {
+		login = s.commitIdentity(ctx, workspaceID, personID).Login
+		return login, login != ""
+	}
+	if personID == "" || s.db == nil {
+		return "", false
+	}
+	row, err := s.db.GetUserGitHostToken(ctx, personID, ref.Host)
+	if err != nil || !row.AllowSandbox {
+		return "", false
+	}
+	return row.AccountLogin, true
+}
+
 // sshSpellings are the ssh forms of a repository's address, so that a checkout whose origin is
 // ssh also uses the person's account over https.
 func sshSpellings(ref githost.RepoRef) []string {
@@ -77,8 +94,11 @@ func (s *Server) pushIdentityFor(ctx context.Context, in turn.PushIdentityInput)
 	}
 	who := s.repoCommitIdentity(ctx, in.Thread.WorkspaceID, person, ref)
 	out.AuthorName, out.AuthorEmail = who.Name, who.Email
-	if who.Login != "" && ref.Host != "" {
-		out.Account = "@" + who.Login + " on " + ref.Host
+	if ref.Host != "" {
+		var login string
+		if login, out.Connected = s.gitAccountFor(ctx, in.Thread.WorkspaceID, person, ref); login != "" {
+			out.Account = "@" + login + " on " + ref.Host
+		}
 	}
 	return out
 }

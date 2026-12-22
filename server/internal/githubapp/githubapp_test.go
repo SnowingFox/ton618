@@ -104,8 +104,8 @@ func TestBuildManifest(t *testing.T) {
 	if cb := m["callback_urls"].([]any); len(cb) != 1 || cb[0] != "http://localhost:5178/api/auth/github/callback" {
 		t.Errorf("callback_urls = %v", cb)
 	}
-	if hook := m["hook_attributes"].(map[string]any); hook["active"] != false {
-		t.Errorf("webhooks must be off locally: %v", hook)
+	if hook, ok := m["hook_attributes"]; ok {
+		t.Errorf("GitHub can't reach this server, so the manifest must name no webhook: %v", hook)
 	}
 	perms := m["default_permissions"].(map[string]any)
 	for k, v := range map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read",

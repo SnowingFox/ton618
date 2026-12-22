@@ -182,7 +182,8 @@ func (s *Server) handleGitIdentity(w http.ResponseWriter, r *http.Request) {
 		ref, _ = githost.ParseURL(repo)
 	}
 	who := s.repoCommitIdentity(ctx, ws, person, ref)
-	writeJSON(w, http.StatusOK, map[string]any{"repo": ref.RepoPath, "host": ref.Host, "login": who.Login, "name": who.Name, "email": who.Email, "connected": who.Login != ""})
+	login, connected := s.gitAccountFor(ctx, ws, person, ref)
+	writeJSON(w, http.StatusOK, map[string]any{"repo": ref.RepoPath, "host": ref.Host, "login": login, "name": who.Name, "email": who.Email, "connected": connected})
 }
 
 // Credentials per turn: git asks once per remote operation, so a turn that needs more than this in

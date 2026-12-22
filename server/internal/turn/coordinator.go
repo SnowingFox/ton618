@@ -50,6 +50,7 @@ type Coordinator struct {
 	onThreadSnapshot      func(thread protocol.Thread)
 	peers                 PeerProxy
 	tonProbe              tonCLIProbe
+	gitHelper             gitHelperCheck
 	cliBundle             cliBundleSource         // `ton` CLI synced to cloud machines (SetCLIBundlePath)
 	cliSync               cliSyncer               // per machine: which CLI bundle is installed
 	checkouts             projectCheckouts        // per foreign target: where a project's repo is checked out
