@@ -316,7 +316,7 @@ func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAtt
 	if len(refs) == 0 && len(mentions) == 0 && len(drivePaths) == 0 {
 		return text
 	}
-	out := strings.TrimSpace(text)
+	out := MessageText(text)
 	if len(refs) > 0 {
 		if out == "" {
 			out = strings.Join(refs, " ")
